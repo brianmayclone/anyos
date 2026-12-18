@@ -76,7 +76,8 @@ pub const BRING_TO_TOP: u32 = 0x0151;
 pub const DRAW_TEXT: u32 = 0x0152;
 /// A separate command queue for native status icons, including HWND_MESSAGE.
 pub const NOTIFY_ICON: u32 = 0x0153;
-pub const LAST_SERVICE: u32 = NOTIFY_ICON;
+pub const PRIMARY_INSETS: u32 = 0x0154;
+pub const LAST_SERVICE: u32 = PRIMARY_INSETS;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;

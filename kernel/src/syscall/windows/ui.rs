@@ -1116,6 +1116,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == IS_DPI_AWARE {
         return (s.dpi_policy.unwrap_or(0) != 0) as u64;
     }
+    if nr == PRIMARY_INSETS {
+        return crate::task::dll::ui_primary_insets() as u64;
+    }
     if nr == SYSTEM_DPI {
         return s.metrics((0, 0)).dpi as u64;
     }

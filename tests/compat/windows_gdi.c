@@ -6,6 +6,14 @@
 #define WXE_HOST_TEST
 #include "../../libs/libwxecore/gdi.c"
 
+static unsigned insets = 0x48009900; // top 25 and bottom 72 logical pixels
+static unsigned error;
+void SetLastError(unsigned code) { error = code; }
+int GetSystemMetrics(int index) { return index == 0 ? 1024 : index == 1 ? 768 : 0; }
+unsigned GetDpiForSystem(void) { return 144; }
+unsigned WxePrimaryInsets(void) { return insets; }
+#include "../../libs/libwxecore/system_parameters.h"
+
 static unsigned frames;
 Handle GetProcessHeap(void) { return 1; }
 void *HeapAlloc(Handle heap, unsigned flags, size_t bytes) {
@@ -25,6 +33,7 @@ static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param)
   assert(!dc && id == 1 && param == 47 && rect->right == 1024 && rect->bottom == 99);
   struct { MonitorInfo info; char device[32]; } out = { .info.size = sizeof(out) };
   assert(GetMonitorInfoA(id, &out.info) && out.info.monitor.bottom == 768);
+  assert(out.info.work.top == 38 && out.info.work.bottom == 660);
   assert(!strcmp(out.device, "\\\\.\\DISPLAY1") && out.info.flags == 1);
   return 1;
 }
@@ -67,6 +76,14 @@ static void check_borders(void) {
 
 int main(void) {
   check_borders();
+  AppBarData bar = { .size = sizeof bar };
+  assert(SHAppBarMessage(5, &bar) && bar.edge == 1 && bar.rect[2] == 1024 && bar.rect[3] == 38);
+  insets = 0x00308020;
+  uint32_t work[4];
+  assert(SystemParametersInfoW(0x30, 0, work, 0));
+  assert(work[0] == 48 && work[1] == 0 && work[2] == 952 && work[3] == 768);
+  assert(!SHAppBarMessage(5, &bar) && error == 1168 && bar.rect[3] == 38);
+  insets = 0x48009900;
   Rect clip = {12, 0, 2000, 99};
   assert(EnumDisplayMonitors(0, &clip, check_monitor, 47));
   assert(!MonitorFromPoint((Point){-1, 200}, 0));

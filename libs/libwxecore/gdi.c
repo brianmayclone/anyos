@@ -237,13 +237,18 @@ EXPORT int EnumDisplayMonitors(Handle dc, const Rect *clip, MonitorProc callback
     return 1;
   return callback(1, dc, &r, data);
 }
+extern int SystemParametersInfoW(uint32_t, uint32_t, uint32_t *, uint32_t);
 static int monitor_info(Handle monitor, MonitorInfo *info, int wide) {
   if (monitor != 1 || !info)
     return 0;
   unsigned extra = wide ? 64 : 32;
   if (info->size != sizeof(*info) && info->size != sizeof(*info) + extra)
     return 0;
-  info->work = info->monitor = screen_rect();
+  uint32_t work[4];
+  if (!SystemParametersInfoW(0x30, 0, work, 0))
+    return 0;
+  info->monitor = screen_rect();
+  info->work = (Rect){work[0], work[1], work[2], work[3]};
   info->flags = 1; // MONITORINFOF_PRIMARY
   if (info->size > sizeof(*info)) {
     const char name[] = "\\\\.\\DISPLAY1";

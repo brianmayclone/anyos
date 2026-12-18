@@ -9,8 +9,63 @@ int __stdcall GetSystemMetrics(int);
 IMPORT unsigned GetDpiForSystem(void);
 IMPORT int GetSystemMetrics(int);
 #endif
+#ifdef _M_IX86
+static uint32_t WxePrimaryInsets(void) { return wxe_call(0x154, 0, 0, 0, 0); }
+#else
+IMPORT uint32_t WxePrimaryInsets(void);
+#endif
+
+// The compositor publishes logical insets, even for an aware process.
+// Apply the scale of this caller, including its virtual 96 DPI desktop.
+static int desktop_rect(uint32_t *rect, int tray) {
+    uint32_t width = GetSystemMetrics(0), height = GetSystemMetrics(1);
+    uint32_t packed = WxePrimaryInsets();
+    if (!(packed & 0x8000))
+        packed = 0; // A compositor without inset publication reserves no edges.
+    uint32_t dpi = GetDpiForSystem();
+    uint32_t left = ((packed & 255) * dpi + 48) / 96;
+    uint32_t top = (((packed >> 8) & 127) * dpi + 48) / 96;
+    uint32_t right = (((packed >> 16) & 255) * dpi + 48) / 96;
+    uint32_t bottom = ((packed >> 24) * dpi + 48) / 96;
+    if (left + right >= width || top + bottom >= height || (tray && !top)) {
+        SetLastError(1168);
+        return 0;
+    }
+    rect[0] = tray ? 0 : left;
+    rect[1] = tray ? 0 : top;
+    rect[2] = tray ? width : width - right;
+    rect[3] = tray ? top : height - bottom;
+    return 1;
+}
+
+typedef struct {
+    uint32_t size;
+    uintptr_t hwnd;
+    uint32_t callback, edge, rect[4];
+    uintptr_t param;
+} AppBarData;
+_Static_assert(sizeof(AppBarData) == (sizeof(void *) == 8 ? 48 : 36), "APPBARDATA ABI");
+uintptr_t PARAMETERS(SHAppBarMessage, 8) SHAppBarMessage(uint32_t msg, AppBarData *bar) {
+    if (!bar || bar->size != sizeof *bar) {
+        SetLastError(87);
+        return 0;
+    }
+    if (msg == 4) // ABM_GETSTATE, no taskbar auto-hide
+        return 0;
+    if (msg != 5) { // ABM_GETTASKBARPOS
+        SetLastError(50);
+        return 0;
+    }
+    // The notification area belongs to the top menu bar. The Dock
+    // reserves a separate edge of the usable desktop.
+    if (!desktop_rect(bar->rect, 1))
+        return 0;
+    bar->edge = 1; // ABE_TOP
+    return 1;
+}
+
 static void ui_font(uint32_t *out) {
-    static const uint16_t family[] = L"Segoe UI";
+    static const uint16_t family[] = u"Segoe UI";
     for (unsigned i = 0; i < 23; i++)
         out[i] = 0;
     out[0] = 0u - ((GetDpiForSystem() + 4) / 8); // nine points, nearest pixel
@@ -61,10 +116,7 @@ int PARAMETERS(SystemParametersInfoW, 16) SystemParametersInfoW(uint32_t action,
             out[3] = 0;
         return 1;
     case 0x30: // SPI_GETWORKAREA, primary WXE display
-        out[0] = out[1] = 0;
-        out[2] = GetSystemMetrics(0);
-        out[3] = GetSystemMetrics(1);
-        return out[2] && out[3];
+        return desktop_rect(out, 0);
     default:
         SetLastError(50);
         return 0;

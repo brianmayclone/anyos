@@ -1316,6 +1316,13 @@ pub fn is_dll_pd(pd_idx: usize) -> bool {
 // PE processes do not map the native uisys DLIB. Mirror its display scale
 // here so reading it never depends on the active process's address space.
 static UI_SCALE_PERCENT: AtomicU32 = AtomicU32::new(100);
+static UI_PRIMARY_INSETS: AtomicU32 = AtomicU32::new(0);
+
+/// Mirror the compositor's packed logical insets from the same shared
+/// page. Foreign processes do not need to map the native GUI library.
+pub fn ui_primary_insets() -> u32 {
+    UI_PRIMARY_INSETS.load(Ordering::Acquire)
+}
 
 pub fn ui_scale_percent() -> u32 {
     UI_SCALE_PERCENT.load(Ordering::Acquire)
@@ -1349,6 +1356,8 @@ pub fn set_dll_u32(dll_base: u64, offset: u64, value: u32) -> bool {
             if dll_base == 0x0400_0000 && offset == 0x14 {
                 let percent = if (100..=300).contains(&value) { value } else { 100 };
                 UI_SCALE_PERCENT.store(percent, Ordering::Release);
+            } else if dll_base == 0x0400_0000 && offset == 0x18 {
+                UI_PRIMARY_INSETS.store(value, Ordering::Release);
             }
             return true;
         }

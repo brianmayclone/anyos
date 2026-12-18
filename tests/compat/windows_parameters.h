@@ -34,6 +34,46 @@ static int test_window_rect(uintptr_t module) {
            overflow[0] == 10 && overflow[1] == 20 && overflow[2] == INT32_MAX && overflow[3] == 40;
 }
 
+static int test_appbar(const unsigned *work) {
+#ifdef _WIN64
+    uintptr_t module = LoadLibraryA("shell32.dll");
+#else
+    uint32_t module = GetModuleHandleA("shell32.dll");
+#endif
+    uintptr_t (__stdcall *query)(unsigned, void *) = GetProcAddress(module, "SHAppBarMessage");
+    struct {
+        unsigned size;
+        uintptr_t h;
+        unsigned callback, edge, rect[4];
+        uintptr_t param;
+    } bar;
+    bar.size = sizeof bar - 4;
+    bar.h = ~(uintptr_t)0;
+    bar.callback = 0x401;
+    bar.edge = ~0u;
+    bar.param = 42;
+    if (!query || query(5, &bar) || GetLastError() != 87 || bar.edge != ~0u)
+        return 0;
+    bar.size = sizeof bar;
+    if (query(3, &bar) || GetLastError() != 50 || bar.edge != ~0u ||
+        !query(5, &bar) || bar.edge != 1 || bar.rect[0] || bar.rect[1] ||
+        bar.rect[2] < work[2] || !bar.rect[3] || bar.rect[3] != work[1] ||
+        bar.h != ~(uintptr_t)0 || bar.callback != 0x401 || bar.param != 42)
+        return 0;
+#ifdef _WIN64
+    module = LoadLibraryA("user32.dll");
+    int (*monitor)(uintptr_t, unsigned *) = GetProcAddress(module, "GetMonitorInfoW");
+    unsigned info[10];
+    info[0] = sizeof info;
+    if (!monitor || !monitor(1, info) || info[3] != bar.rect[2])
+        return 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (info[5 + i] != work[i])
+            return 0;
+#endif
+    return 1;
+}
+
 static int test_parameters(void) {
 #ifdef _WIN64
     uintptr_t module = LoadLibraryA("user32.dll");
@@ -62,7 +102,8 @@ static int test_parameters(void) {
         hc.size = 0;
         if (query(0x42, sizeof hc, &hc, 0) || GetLastError() != 87 ||
             query(0x43, sizeof hc, &hc, 0) || GetLastError() != 50 ||
-            !query(0x30, 0, rect, 0) || rect[0] || rect[1] || !rect[2] || !rect[3])
+            !query(0x30, 0, rect, 0) || rect[0] >= rect[2] || rect[1] >= rect[3] ||
+            !test_appbar(rect))
             return 0;
         unsigned data[127];
         unsigned count = i ? 86 : 126;
