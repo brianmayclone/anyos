@@ -1538,6 +1538,32 @@ static int named_seqpacket(void) {
     return 0;
 }
 
+static int unix_shutdown(void) {
+    for (int i = 0; i < 2; ++i) {
+        int fds[2];
+        CHECK(!socketpair(AF_UNIX, (i ? SOCK_SEQPACKET : SOCK_STREAM) | SOCK_NONBLOCK, 0, fds));
+        int alias = dup(fds[0]);
+        CHECK(alias >= 0);
+        int ep = epoll_create1(0);
+        struct epoll_event event = { .events = EPOLLIN | EPOLLRDHUP | EPOLLET };
+        CHECK(ep >= 0 && !epoll_ctl(ep, EPOLL_CTL_ADD, fds[1], &event));
+        CHECK(write(alias, "a", 1) == 1 && epoll_wait(ep, &event, 1, 1000) == 1);
+        CHECK((event.events & EPOLLIN) && !(event.events & EPOLLRDHUP));
+        CHECK(!shutdown(alias, SHUT_WR) && !shutdown(fds[0], SHUT_WR));
+        CHECK(epoll_wait(ep, &event, 1, 1000) == 1 && (event.events & EPOLLRDHUP));
+        CHECK(!(event.events & EPOLLHUP));
+        char c;
+        CHECK(read(fds[1], &c, 1) == 1 && c == 'a' && !read(fds[1], &c, 1));
+        CHECK(send(fds[0], "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE);
+        CHECK(write(fds[1], "b", 1) == 1 && read(alias, &c, 1) == 1 && c == 'b');
+        CHECK(!shutdown(fds[0], SHUT_RD) && !read(alias, &c, 1));
+        CHECK(send(fds[1], "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE);
+        CHECK(!close(alias) && !close(fds[0]) && !close(fds[1]) && !close(ep));
+    }
+    puts("UNIX SHUTDOWN PASS");
+    return 0;
+}
+
 static int local_socket(void) {
     char home[] = "/tmp/ipctest-XXXXXX";
     CHECK(mkdtemp(home) != NULL);
@@ -3309,6 +3335,7 @@ int main(int argc, char **argv) {
     CHECK(observe_exit() == 0);
     CHECK(edge_notifications() == 0);
     CHECK(udp_route() == 0);
+    CHECK(unix_shutdown() == 0);
     CHECK(local_socket() == 0);
     CHECK(named_seqpacket() == 0);
     CHECK(credential_socket() == 0);

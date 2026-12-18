@@ -85,6 +85,9 @@ struct AnonPipe {
     reads: u32,
     writes: u32,
     stream: bool,
+    /// One direction of a Unix socket pair. A half-close leaves the
+    /// queue and descriptor ownership intact until their normal close.
+    shutdown: bool,
     /// Capture the sender of plain stream writes when SO_PASSCRED is set.
     passcred: bool,
     /// SOCK_SEQPACKET and packet pipes. Protect boundaries with the data.
@@ -186,6 +189,7 @@ fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<En
                 passcred: false,
                 packets: packet.then_some(packets),
                 stream_rights: VecDeque::new(),
+                shutdown: false,
                 read_refs: 1,
                 write_refs: 1,
                 blocked_readers: readers,
@@ -380,6 +384,28 @@ pub fn decref_read(pipe_id: u32) {
     }
 }
 
+/// Shut down a single AF_UNIX direction for every alias of the socket.
+/// Readers drain the queued data before EOF. A blocked writer must be
+/// woken too, even if the buffer is full and the descriptors stay open.
+pub(crate) fn shutdown_channel(id: u32) {
+    let mut readers = [0; MAX_BLOCKED];
+    let mut writers = [0; MAX_BLOCKED];
+    let (nr, nw) = {
+        let mut guard = PIPES.lock();
+        let Some(pipe) = find_pipe(&mut guard, id) else { return; };
+        if pipe.shutdown { return; }
+        pipe.shutdown = true;
+        pipe.reads = pipe.reads.wrapping_add(1);
+        pipe.writes = pipe.writes.wrapping_add(1);
+        let nr = drain_waiters(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, &mut readers);
+        let nw = drain_waiters(&mut pipe.blocked_writers, &mut pipe.blocked_writer_count, &mut writers);
+        (nr, nw)
+    };
+    for &tid in readers[..nr].iter().chain(&writers[..nw]) {
+        crate::task::scheduler::wake_thread(tid);
+    }
+}
+
 /// Decrement the write-end reference count.
 /// If write_refs drops to 0, wake all blocked readers (they'll get EOF = 0 bytes).
 /// If both refs are 0, destroy the pipe.
@@ -506,7 +532,7 @@ pub fn read_with_info(pipe_id: u32, buf: &mut [u8], nonblock: bool, interruptibl
                     &mut writers_to_wake,
                 );
                 Ok(n as u32)
-            } else if pipe.write_refs == 0 {
+            } else if pipe.write_refs == 0 || pipe.shutdown {
                 // EOF — no writers left
                 Ok(0)
             } else if nonblock {
@@ -627,6 +653,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                 None => return u32::MAX, // pipe destroyed (EPIPE)
             };
 
+            if pipe.shutdown { return u32::MAX; }
             if pipe.read_refs == 0 {
                 // No readers — send SIGPIPE to current thread, return EPIPE
                 let tid = crate::task::scheduler::current_tid();
@@ -783,7 +810,7 @@ pub(crate) fn read_status(pipe_id: u32) -> (bool, bool, u32) {
         // A nonblocking FIFO reader does not report POLLHUP before its
         // first writer has connected. A read still returns EOF.
         let had_writer = !matches!(pipe.endpoint.as_deref(), Some(Endpoint::Fifo(f)) if f.write_opens == 0);
-        (data, had_writer && pipe.write_refs == 0, pipe.writes)
+        (data, pipe.shutdown || (had_writer && pipe.write_refs == 0), pipe.writes)
     })
 }
 
@@ -793,7 +820,7 @@ pub(crate) fn write_status(pipe_id: u32) -> (bool, bool, u32) {
         let room = pipe.buffer.len() < pipe.capacity
             && (!pipe.passcred || pipe.stream_rights.len() < MAX_PACKETS)
             && pipe.packets.as_ref().is_none_or(|q| q.len() < MAX_PACKETS);
-        (room, pipe.read_refs == 0, pipe.reads)
+        (room || pipe.shutdown, pipe.read_refs == 0, pipe.reads)
     })
 }
 

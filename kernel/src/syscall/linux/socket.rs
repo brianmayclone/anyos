@@ -1038,6 +1038,11 @@ pub(super) fn linux_shutdown(fd: u32, how: u64) -> u64 {
     if how > 2 { return linux_err(EINVAL); }
     let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF) };
     match entry.state {
+        LinuxSocketState::UnixPair { rx, tx, .. } => {
+            if how != 1 { anon_pipe::shutdown_channel(rx); }
+            if how != 0 { anon_pipe::shutdown_channel(tx); }
+            0
+        }
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } if how != 0 => {
             if stream::shutdown(tcp_id, entry.stream_key) { 0 } else { linux_err(ENOTCONN) }
@@ -1683,7 +1688,10 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
             let (room, broken, reads) = anon_pipe::write_status(tx);
             let mut result = 0;
             if eof || available { result |= events & POLLIN; }
-            if eof { result |= POLLHUP; }
+            if eof {
+                result |= events & 0x2000; // POLLRDHUP
+                if broken { result |= POLLHUP; }
+            }
             if broken { result |= POLLERR; }
             if !broken && room {
                 result |= events & POLLOUT;
