@@ -53,6 +53,14 @@ const IPC_NOWAIT: u16 = 0o4000;
 const SEM_UNDO: u16 = 0x1000;
 const SEM_MAX: usize = 32;
 
+// A semop vector waits on its first unsatisfied operation. When a value
+// changes, retry the whole vector before deciding which count to join.
+struct SemWaiter {
+    tid: u32,
+    index: usize,
+    zero: bool,
+}
+
 struct SemSet {
     id: u32,
     key: u32,
@@ -61,6 +69,23 @@ struct SemSet {
     count: usize,
     values: [i32; SEM_MAX],
     undo: Vec<(PhysAddr, [i32; SEM_MAX])>,
+    waiters: Vec<SemWaiter>,
+}
+
+impl SemSet {
+    fn unqueue(&mut self, tid: u32) {
+        if let Some(i) = self.waiters.iter().position(|w| w.tid == tid) {
+            self.waiters.swap_remove(i);
+        }
+    }
+
+    fn notify(&self) {
+        for waiter in &self.waiters {
+            // The scheduler may already be locked during deferred SEM_UNDO.
+            // A bounded retry deadline covers contention here.
+            scheduler::try_wake_thread(waiter.tid);
+        }
+    }
 }
 
 static SETS: Spinlock<Vec<SemSet>> = Spinlock::new(Vec::new());
@@ -102,13 +127,14 @@ pub(super) fn linux_semget(key: u64, nsems: u64, flags: u64) -> u64 {
         count: nsems as usize,
         values: [0; SEM_MAX],
         undo: Vec::new(),
+        waiters: Vec::new(),
     });
     id as u64
 }
 
 // Apply the vector atomically, publishing both values and exit adjustments
 // only if every operation can succeed. None means wait and retry.
-fn try_ops(set: &mut SemSet, pd: PhysAddr, ops: &[u8]) -> Option<u64> {
+fn try_ops(set: &mut SemSet, pd: PhysAddr, tid: u32, ops: &[u8]) -> Option<u64> {
     let mut values = set.values;
     let mut adjust = set
         .undo
@@ -127,7 +153,14 @@ fn try_ops(set: &mut SemSet, pd: PhysAddr, ops: &[u8]) -> Option<u64> {
             return Some(linux_err(EACCES));
         }
         if values[n] + delta < 0 || (delta == 0 && values[n] != 0) {
-            return (flags & IPC_NOWAIT != 0).then(|| linux_err(EAGAIN));
+            if flags & IPC_NOWAIT != 0 {
+                return Some(linux_err(EAGAIN));
+            }
+            if set.waiters.try_reserve(1).is_err() {
+                return Some(linux_err(ENOMEM));
+            }
+            set.waiters.push(SemWaiter { tid, index: n, zero: delta == 0 });
+            return None;
         }
         values[n] += delta;
         if flags & SEM_UNDO != 0 {
@@ -149,7 +182,10 @@ fn try_ops(set: &mut SemSet, pd: PhysAddr, ops: &[u8]) -> Option<u64> {
         }
         set.undo.push((pd, adjust));
     }
-    set.values = values;
+    if set.values != values {
+        set.values = values;
+        set.notify();
+    }
     Some(0)
 }
 
@@ -167,32 +203,46 @@ pub(super) fn linux_semop(id: u64, ptr: u64, count: u64, timeout: u64) -> u64 {
         return linux_err(EINVAL);
     };
     let uid = current_linux_id(true);
+    let tid = scheduler::current_tid();
     let mut missing = EINVAL;
     let limit = match super::io::select_timespec_ticks(timeout) {
         Ok(v) => v,
         Err(e) => return linux_err(e),
     };
     let start = crate::arch::hal::timer_current_ticks();
+    let retry = (crate::arch::hal::timer_frequency_hz() / 10).max(1) as u32;
     loop {
+        let interrupted = scheduler::current_signal_interrupts_io();
         {
             let mut sets = SETS.lock();
             let Some(set) = sets.iter_mut().find(|s| s.id == id as u32 && s.uid == uid) else {
                 return linux_err(missing);
             };
-            if let Some(result) = try_ops(set, pd, &ops) {
+            set.unqueue(tid);
+            if let Some(result) = try_ops(set, pd, tid, &ops) {
                 return result;
             }
+            let now = crate::arch::hal::timer_current_ticks();
+            let delay = limit.map_or(retry, |ticks| {
+                ticks.saturating_sub(now.wrapping_sub(start)).min(retry)
+            });
+            if delay == 0 || interrupted {
+                set.unqueue(tid);
+                return linux_err(if delay == 0 { EAGAIN } else { EINTR });
+            }
+            // Publish the blocked state under SETS so neither a successful
+            // vector nor SETVAL/IPC_RMID can race past registration.
+            scheduler::prepare_to_block_until(now.wrapping_add(delay));
         }
         missing = 43; // EIDRM if removed while sleeping
-        if limit.is_some_and(|ticks| {
-            crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= ticks
-        }) {
-            return linux_err(EAGAIN);
-        }
-        if scheduler::current_signal_interrupts_io() {
-            return linux_err(EINTR);
-        }
-        handlers::sys_sleep(2);
+        scheduler::schedule();
+    }
+}
+
+// Forced termination can skip the ordinary return from semop.
+pub(crate) fn cancel_semaphore_wait(tid: u32) {
+    for set in SETS.lock().iter_mut() {
+        set.unqueue(tid);
     }
 }
 
@@ -203,7 +253,7 @@ pub(super) fn linux_semctl(id: u64, num: u64, cmd: u64, arg: u64) -> u64 {
         return linux_err(EINVAL);
     };
     if cmd == 0 {
-        sets.swap_remove(index);
+        sets.swap_remove(index).notify();
         return 0;
     }
     let set = &mut sets[index];
@@ -213,6 +263,9 @@ pub(super) fn linux_semctl(id: u64, num: u64, cmd: u64, arg: u64) -> u64 {
     }
     match cmd {
         12 if set.mode & 0o400 != 0 => set.values[n] as u64,
+        14 | 15 if set.mode & 0o400 != 0 => set.waiters.iter()
+            .filter(|w| w.index == n && w.zero == (cmd == 15))
+            .count() as u64,
         16 if set.mode & 0o200 != 0 => {
             if arg as u32 > 32767 {
                 return linux_err(34);
@@ -221,9 +274,10 @@ pub(super) fn linux_semctl(id: u64, num: u64, cmd: u64, arg: u64) -> u64 {
             for (_, adjustments) in &mut set.undo {
                 adjustments[n] = 0;
             }
+            set.notify();
             0
         }
-        12 | 16 => linux_err(EACCES),
+        12 | 14 | 15 | 16 => linux_err(EACCES),
         _ => linux_err(EINVAL),
     }
 }
@@ -246,6 +300,7 @@ pub(crate) fn undo_semaphores(pd: PhysAddr) {
             for (value, delta) in set.values.iter_mut().zip(adjust) {
                 *value = (*value + delta).clamp(0, 32767);
             }
+            set.notify();
         }
     }
 }

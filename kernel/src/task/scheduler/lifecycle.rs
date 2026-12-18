@@ -194,6 +194,7 @@ pub(super) fn release_fd_kind(kind: &crate::fs::fd_table::FdKind) {
 }
 
 pub(super) fn cleanup_thread_resources(tid: u32) {
+    crate::syscall::linux::cancel_semaphore_wait(tid);
     let closed = close_all_fds_for_thread(tid);
     for kind in closed.iter() {
         release_fd_kind(kind);

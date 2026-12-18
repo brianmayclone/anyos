@@ -42,7 +42,7 @@ use fs::*;
 use utime::*;
 use io::*;
 use ipc::*;
-pub(crate) use ipc::{exec_semaphores, undo_semaphores};
+pub(crate) use ipc::{cancel_semaphore_wait, exec_semaphores, undo_semaphores};
 use memory::*;
 use path::*;
 use process::*;
