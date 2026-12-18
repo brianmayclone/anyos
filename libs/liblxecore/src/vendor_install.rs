@@ -13,7 +13,7 @@ use crate::{
 };
 use alloc::{format, string::String};
 use anyos_std::{
-    fs::{self, Read},
+    fs::{self, Read, Write},
     println, process,
 };
 use libtls::crypto::sha256::Sha256;
@@ -27,13 +27,20 @@ impl Drop for Staged {
     }
 }
 
-fn verify(app: &Package, path: &str) -> Result<()> {
+// Only retain compressed bytes when the reviewed archive supports
+// block-wise extraction. They are exactly the bytes whose digest we check.
+fn verify(app: &Package, path: &str) -> Result<Option<alloc::vec::Vec<u8>>> {
     let bad = "unexpected package size or SHA-256 digest";
     if file_size(path) != app.size {
         return Err(bad);
     }
     let mut input = fs::File::open(path).map_err(|_| "could not open package")?;
     let mut block = alloc::vec![0;128*1024];
+    let mut payload = app.block_xz.then(alloc::vec::Vec::new);
+    if let Some(data) = &mut payload {
+        data.try_reserve_exact(app.size as usize)
+            .map_err(|_| "insufficient memory for the compressed archive")?;
+    }
     let mut digest = Sha256::new();
     let mut total = 0u64;
     loop {
@@ -48,11 +55,67 @@ fn verify(app: &Package, path: &str) -> Result<()> {
             return Err(bad);
         }
         digest.update(&block[..n]);
+        if let Some(data) = &mut payload {
+            data.extend_from_slice(&block[..n]);
+        }
     }
     if !app.verify(total, &digest.finalize()) {
         return Err(bad);
     }
-    Ok(())
+    Ok(payload)
+}
+
+fn extract(config: &LxeConfig, data: &[u8]) -> Result<()> {
+    use crate::rootfs::{path_is_symlink, replace_with_temp_file};
+
+    // Only the native installer writes files under its existing grant.
+    // Do not follow pre-existing symlinks, including parent directories.
+    crate::vendor_archive::visit(data, |rel, file, input| {
+        let path = linux_path_in_rootfs(&config.rootfs, &format!("/{rel}"));
+        if path.len() > 245 || file.size > u32::MAX as u64 {
+            return None;
+        }
+        let mut parent = config.rootfs.clone();
+        let mut parts = rel.split('/').peekable();
+        while let Some(part) = parts.next() {
+            parent.push('/');
+            parent.push_str(part);
+            if path_is_symlink(&parent) {
+                return None;
+            }
+            if parts.peek().is_some() || file.typeflag == b'5' {
+                if !path_exists_no_follow(&parent) && fs::mkdir(&parent) != 0 {
+                    return None;
+                }
+            }
+        }
+        if file.typeflag == b'5' {
+            return Some(());
+        }
+        let temp = Staged(format!("{path}.lxe-tmp"));
+        if path_is_symlink(&temp.0) {
+            return None;
+        }
+        let _ = fs::unlink(&temp.0);
+        let mut output = fs::File::create(&temp.0).ok()?;
+        let mut size = file.size as usize;
+        while size > 0 {
+            let chunk = input.take(size.min(128 * 1024))?;
+            if chunk.is_empty() {
+                return None;
+            }
+            output.write_all(chunk).ok()?;
+            size -= chunk.len();
+        }
+        drop(output);
+        if file_size(&temp.0) != file.size as u32 || !replace_with_temp_file(&temp.0, &path) {
+            return None;
+        }
+        let mode = crate::posix::encode(file.mode as u16 & 0o777, false);
+        let _ = fs::chmod(&path, mode);
+        Some(())
+    })
+    .ok_or("could not extract the verified desktop archive")
 }
 
 pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
@@ -93,7 +156,7 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
         }
         progress.finish();
     }
-    verify(app, &staged.0)?;
+    let payload = verify(app, &staged.0)?;
     println!("lxe: verified SHA-256 for {}", name);
     if !apt_install(config, &app.packages(), true, verbose) {
         return Err("required Debian packages are missing");
@@ -106,17 +169,21 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     if path_exists_no_follow(&link) && !symlink_points_to(&link, &target) {
         return Err("desktop command is already occupied");
     }
-    // dpkg-deb streams the vendor archive to tar. Extract only its payload,
-    // leaving vendor maintainer scripts and APT source setup untouched.
-    let unpack = linux_path_in_rootfs(&config.rootfs, "/usr/bin/dpkg-deb");
-    if run_linux_process(
-        config,
-        "lxe desktop-install",
-        &unpack,
-        &format!("-x {guest} /"),
-    ) != Some(0)
-    {
-        return Err("dpkg-deb extraction failed");
+    if let Some(data) = payload {
+        extract(config, &data)?;
+    } else {
+        // dpkg-deb streams the vendor archive to tar. Extract only its payload,
+        // leaving vendor maintainer scripts and APT source setup untouched.
+        let unpack = linux_path_in_rootfs(&config.rootfs, "/usr/bin/dpkg-deb");
+        if run_linux_process(
+            config,
+            "lxe desktop-install",
+            &unpack,
+            &format!("-x {guest} /"),
+        ) != Some(0)
+        {
+            return Err("dpkg-deb extraction failed");
+        }
     }
     drop(staged);
     let mut manifest = String::new();
@@ -154,7 +221,13 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
             .join(", "),
         pre_depends: String::new(),
     };
-    package::mark_installed(config, &info, &config.rootfs, payload.len() as u32, &manifest);
+    package::mark_installed(
+        config,
+        &info,
+        &config.rootfs,
+        payload.len() as u32,
+        &manifest,
+    );
     if !package::package_installed(config, name, &config.rootfs) {
         return Err("could not record installation");
     }

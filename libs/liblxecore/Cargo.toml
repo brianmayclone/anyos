@@ -8,6 +8,7 @@ anyos_std = { path = "../stdlib" }
 libconf_schema = { path = "../libconf_schema" }
 libhttp_client = { path = "../libhttp_client" }
 libimage_client = { path = "../libimage_client" }
+libzip = { path = "../libzip", features = ["embedded"] }
 libzip_client = { path = "../libzip_client" }
 libtls = { path = "../libtls" }
 libsyscall = { path = "../libsyscall" }

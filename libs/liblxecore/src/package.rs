@@ -1,3 +1,4 @@
+use crate::vendor_archive::ar_entry;
 use crate::config::LxeConfig;
 use crate::model::PackageInfo;
 use crate::rootfs::{
@@ -2068,40 +2069,16 @@ fn resolve_package_link_target(
 
 fn data_tar_reader(data: &[u8], path: &str) -> Option<libzip_client::TarReader> {
     if let Some(tar_data) = ar_entry(data, "data.tar.gz") {
-        return libzip_client::TarReader::from_bytes(&tar_data);
+        return libzip_client::TarReader::from_bytes(tar_data);
     }
     if let Some(xz_data) = ar_entry(data, "data.tar.xz") {
-        let Some(tar_data) = libzip_client::unxz(&xz_data) else {
+        let Some(tar_data) = libzip_client::unxz(xz_data) else {
             println!("lxe pkg: cannot decompress data.tar.xz from '{}'", path);
             return None;
         };
         return libzip_client::TarReader::from_bytes(&tar_data);
     }
     println!("lxe pkg: '{}' has no supported data.tar.* member", path);
-    None
-}
-
-fn ar_entry(data: &[u8], wanted: &str) -> Option<Vec<u8>> {
-    if data.len() < 8 || &data[..8] != b"!<arch>\n" {
-        return None;
-    }
-    let mut pos = 8usize;
-    while pos + 60 <= data.len() {
-        let header = &data[pos..pos + 60];
-        let raw_name = core::str::from_utf8(&header[..16]).ok()?.trim();
-        let name = raw_name.trim_end_matches('/');
-        let size_str = core::str::from_utf8(&header[48..58]).ok()?.trim();
-        let size = parse_decimal(size_str)?;
-        let start = pos + 60;
-        let end = start.checked_add(size)?;
-        if end > data.len() {
-            return None;
-        }
-        if name == wanted {
-            return Some(data[start..end].to_vec());
-        }
-        pos = end + (size & 1);
-    }
     None
 }
 

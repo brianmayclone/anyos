@@ -1907,6 +1907,7 @@ dependencies = [
  "libsvg_client",
  "libsyscall",
  "libtls",
+ "libzip",
  "libzip_client",
 ]
 

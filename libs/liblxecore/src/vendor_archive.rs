@@ -1,0 +1,139 @@
+//! Extract a reviewed data.tar.xz without giving external archive tools
+//! access to the shared runtime. Keep only one decompressed XZ block.
+use alloc::string::String;
+use libzip::{tar::TarEntry, xz::XzReader};
+
+pub(crate) fn ar_entry<'a>(data: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
+    let mut rest = data.strip_prefix(b"!<arch>\n")?;
+    while let Some(header) = rest.get(..60) {
+        if &header[58..] != b"`\n" {
+            return None;
+        }
+        let name = core::str::from_utf8(&header[..16])
+            .ok()?
+            .trim()
+            .trim_end_matches('/');
+        let size = core::str::from_utf8(&header[48..58])
+            .ok()?
+            .trim()
+            .parse::<usize>()
+            .ok()?;
+        rest = &rest[60..];
+        if name == wanted {
+            return rest.get(..size);
+        }
+        rest = rest.get(size.checked_add(size & 1)?..)?;
+    }
+    None
+}
+
+fn valid_path(name: &str) -> Option<&str> {
+    let rel = name
+        .strip_prefix("./")
+        .unwrap_or(name)
+        .trim_end_matches('/');
+    if !rel.starts_with("usr/") && rel != "usr"
+        || rel.contains(['\\', '\0', '\n', '\r'])
+        || rel.split('/').any(|p| matches!(p, "" | "." | ".."))
+    {
+        return None;
+    }
+    Some(rel)
+}
+
+/// Consume exactly the entry size in the callback. These reviewed payloads
+/// contain directories and regular files only, plus GNU long-name records.
+pub(crate) fn visit(
+    deb: &[u8],
+    mut entry: impl FnMut(&str, &TarEntry, &mut XzReader<'_>) -> Option<()>,
+) -> Option<()> {
+    let mut input = XzReader::new(ar_entry(deb, "data.tar.xz")?, 64 * 1024 * 1024)?;
+    let mut long_name = None::<String>;
+    let mut header = [0; 512];
+    loop {
+        input.read_exact(&mut header)?;
+        if header.iter().all(|&b| b == 0) {
+            if long_name.is_some() {
+                return None;
+            }
+            input.read_exact(&mut header)?;
+            if header.iter().any(|&b| b != 0) {
+                return None;
+            }
+            loop {
+                let tail = input.take(65536)?;
+                if tail.is_empty() {
+                    return Some(());
+                }
+                if tail.iter().any(|&b| b != 0) {
+                    return None;
+                }
+            }
+        }
+        let file = TarEntry::from_header(&header, 0)?;
+        let size = usize::try_from(file.size).ok()?;
+        match file.typeflag {
+            b'L' if long_name.is_none() && (1..=4096).contains(&size) => {
+                let mut name = alloc::vec![0; size];
+                input.read_exact(&mut name)?;
+                if name.pop() != Some(0) {
+                    return None;
+                }
+                long_name = Some(String::from_utf8(name).ok()?);
+            }
+            b'5' if size == 0 && file.name == "./" && long_name.is_none() => {}
+            b'0' | 0 | b'5' if file.typeflag != b'5' || size == 0 => {
+                let name = long_name.take().unwrap_or_else(|| file.name.clone());
+                entry(valid_path(&name)?, &file, &mut input)?;
+            }
+            _ => return None,
+        }
+        input.read_exact(&mut header[..(512 - size % 512) % 512])?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_vendor_paths() {
+        assert_eq!(valid_path("./usr/share/app/"), Some("usr/share/app"));
+        for bad in [
+            "/usr/bin",
+            "usr/../etc",
+            "usr//bin",
+            "usr/./x",
+            "usr/a\\b",
+            "etc/passwd",
+        ] {
+            assert_eq!(valid_path(bad), None);
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    #[ignore = "requires a reviewed code.deb in LXE_VENDOR_DIR"]
+    fn read_code_blocks() {
+        use std::{fs, path::PathBuf};
+        let dir = PathBuf::from(std::env::var_os("LXE_VENDOR_DIR").unwrap());
+        let deb = fs::read(dir.join("code.deb")).unwrap();
+        let mut files = 0;
+        let mut paths = crate::vendor::lookup("code").unwrap().payload();
+        visit(&deb, |name, file, reader| {
+            let mut size = file.size as usize;
+            while size > 0 {
+                let slice = reader.take(size)?;
+                if slice.is_empty() {
+                    return None;
+                }
+                size -= slice.len();
+            }
+            paths.retain(|p| p != name);
+            files += 1;
+            Some(())
+        })
+        .unwrap();
+        assert!(paths.is_empty() && files > 1000);
+        assert!(visit(&deb[..deb.len() / 2], |_, _, _| Some(())).is_none());
+    }
+}

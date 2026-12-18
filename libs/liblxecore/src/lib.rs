@@ -11,6 +11,8 @@ mod posix;
 #[cfg(any(not(feature = "host"), test))]
 mod vendor;
 #[cfg(any(not(feature = "host"), test))]
+mod vendor_archive;
+#[cfg(any(not(feature = "host"), test))]
 mod desktop_entry;
 #[cfg(not(feature = "host"))]
 mod desktop;

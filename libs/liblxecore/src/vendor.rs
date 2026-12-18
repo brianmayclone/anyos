@@ -6,6 +6,7 @@ pub(crate) struct Package {
     pub name: &'static str,
     pub version: &'static str,
     directory: &'static str,
+    pub block_xz: bool,
     pub size: u32,
     pub installed_kib: u64,
     checksum: &'static str,
@@ -25,6 +26,7 @@ const PACKAGES: &[Package] = &[
         // Pinned target of update.code.visualstudio.com/1.151.0/linux-deb-x64/stable.
         // Verify against the signed Microsoft APT metadata as before.
         directory: "https://vscode.download.prss.microsoft.com/dbazure/download/stable/b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97",
+        block_xz: true,
         size: 263091182,
         installed_kib: 978900,
         checksum: "052130651145c4e2d1fb95b56af56712cdba64059d3fba89025f3feb8b08cfd4",
@@ -47,6 +49,7 @@ const PACKAGES: &[Package] = &[
         resource: "resources/app.asar",
         version: "19.28495.1",
         directory: "https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop",
+        block_xz: false,
         size: 200155364,
         installed_kib: 695323,
         checksum: "ee0369ee509df6869a6181ea3cf25d0815a8fb802899ab5951b262e468f5b011",
@@ -64,6 +67,7 @@ const PACKAGES: &[Package] = &[
         resource: "resources/app.asar",
         version: "26.1212.42035",
         directory: "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt",
+        block_xz: false,
         size: 534551950,
         installed_kib: 1611163,
         checksum: "fd244a5d0ca4da1b451b78ef310871e44960d15e5c05b4ba12a6adfc081c964f",

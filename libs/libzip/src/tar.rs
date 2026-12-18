@@ -39,6 +39,34 @@ pub struct TarEntry {
     data_offset: usize,
 }
 
+impl TarEntry {
+    /// Decode one checksummed header without retaining its payload.
+    pub fn from_header(header: &[u8], data_offset: usize) -> Option<Self> {
+        if header.len() != BLOCK_SIZE || !verify_checksum(header) {
+            return None;
+        }
+        let name = parse_name(header);
+        let size = parse_octal(&header[OFF_SIZE..OFF_SIZE + 12]);
+        let typeflag = header[OFF_TYPEFLAG];
+        let is_dir = typeflag == b'5' || name.ends_with('/');
+        let mode = parse_octal(&header[OFF_MODE..OFF_MODE + 8]) as u32;
+        let uid = parse_octal(&header[OFF_UID..OFF_UID + 8]) as u32;
+        let gid = parse_octal(&header[OFF_GID..OFF_GID + 8]) as u32;
+        let link_name = String::from(parse_str(&header[OFF_LINKNAME..OFF_LINKNAME + 100]));
+        Some(TarEntry {
+            name,
+            size,
+            is_dir,
+            typeflag,
+            mode,
+            uid,
+            gid,
+            link_name,
+            data_offset,
+        })
+    }
+}
+
 // ── Tar Reader ──────────────────────────────────────────────────────────────
 
 /// Reader for tar (and tar.gz) archives.
@@ -69,34 +97,12 @@ impl TarReader {
                 break;
             }
 
-            // Validate checksum
-            if !verify_checksum(header) {
-                break;
-            }
-
-            // Parse entry
-            let name = parse_name(header);
-            let size = parse_octal(&header[OFF_SIZE..OFF_SIZE + 12]);
-            let typeflag = header[OFF_TYPEFLAG];
-            let is_dir = typeflag == b'5' || name.ends_with('/');
-            let mode = parse_octal(&header[OFF_MODE..OFF_MODE + 8]) as u32;
-            let uid = parse_octal(&header[OFF_UID..OFF_UID + 8]) as u32;
-            let gid = parse_octal(&header[OFF_GID..OFF_GID + 8]) as u32;
-            let link_name = String::from(parse_str(&header[OFF_LINKNAME..OFF_LINKNAME + 100]));
-
             let data_offset = pos + BLOCK_SIZE;
-
-            entries.push(TarEntry {
-                name,
-                size,
-                is_dir,
-                typeflag,
-                mode,
-                uid,
-                gid,
-                link_name,
-                data_offset,
-            });
+            let Some(entry) = TarEntry::from_header(header, data_offset) else {
+                break;
+            };
+            let size = entry.size;
+            entries.push(entry);
 
             // Advance past header + data blocks (data padded to 512-byte boundary)
             let data_blocks = (size as usize + BLOCK_SIZE - 1) / BLOCK_SIZE;

@@ -50,6 +50,57 @@ pub fn xz_decompress_with_limit(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     dec.decode()
 }
 
+/// A single XZ stream with bounded per-block output. Each new block
+/// starts with an independent LZMA2 dictionary. The final read validates
+/// the index, including every compressed and uncompressed block size.
+pub struct XzReader<'a> {
+    decoder: XzDecoder<'a>,
+    cursor: usize,
+    finished: bool,
+}
+
+impl<'a> XzReader<'a> {
+    pub fn new(data: &'a [u8], max_block: usize) -> Option<Self> {
+        let mut decoder = XzDecoder::new(data)?;
+        decoder.limit = max_block;
+        Some(Self { decoder, cursor: 0, finished: false })
+    }
+
+    /// Returns at most `len` bytes, an empty slice at EOF or None on error.
+    pub fn take(&mut self, len: usize) -> Option<&[u8]> {
+        let dec = &mut self.decoder;
+        while self.cursor == dec.out.len() && !self.finished {
+            let end = dec.data.len().checked_sub(12)?;
+            if dec.pos >= end {
+                return None;
+            }
+            if dec.data[dec.pos] == 0 {
+                dec.decode_index(end)?;
+                self.finished = true;
+                break;
+            }
+            dec.out.clear();
+            self.cursor = 0;
+            dec.decode_block(end)?;
+        }
+        let start = self.cursor;
+        self.cursor += len.min(dec.out.len() - start);
+        Some(&dec.out[start..self.cursor])
+    }
+
+    pub fn read_exact(&mut self, mut buf: &mut [u8]) -> Option<()> {
+        while !buf.is_empty() {
+            let chunk = self.take(buf.len())?;
+            if chunk.is_empty() {
+                return None;
+            }
+            buf[..chunk.len()].copy_from_slice(chunk);
+            buf = &mut buf[chunk.len()..];
+        }
+        Some(())
+    }
+}
+
 struct XzDecoder<'a> {
     data: &'a [u8],
     limit: usize,
