@@ -233,6 +233,16 @@ static int test_window_data(int visible) {
         } else if (foreground()) {
             return 0;
         }
+        if (visible) {
+            uintptr_t panel = CreateWindowExW(0, atom, L"Panel", 0x42000000, 0, 0, 100, 80, h, 5, 0, NULL);
+            uintptr_t inner = CreateWindowExW(0, atom, NULL, 0x56000000, 0, 0, 90, 60, panel, 6, 0, NULL);
+            uintptr_t leaf = CreateWindowExW(0, atom, NULL, 0x56000000, 0, 0, 70, 50, inner, 7, 0, NULL);
+            if (!panel || !inner || !leaf || root(leaf, 2) != h || read_field(inner, -8) != panel ||
+                !DestroyWindow(panel) || valid_window(panel) || valid_window(inner) || valid_window(leaf) ||
+                !valid_window(h) || data_events != 15)
+                return 0;
+            data_events = 3;
+        }
         if (data_events != 3 || read_field(h, -4) != (uintptr_t)subclass_proc ||
             read_field(h, -8) != parent || read_field(h, -16) != style ||
             read_field(h, 1) != field_value || write_field(h, 2, 0) || GetLastError() != 1413 ||

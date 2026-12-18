@@ -369,7 +369,10 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         "msctls_statusbar32" => STATUS,
         "msctls_progress32" => PROGRESS,
         "syslink" => SYSLINK,
-        _ if parent == s.shm => CUSTOM_CHILD,
+        _ if parent == s.shm || (parent.wrapping_sub(s.control_base) < CONTROL_LIMIT
+            && desktop(pd, |d| d.children.iter().any(|c| {
+                c.owner == s.owner && c.hwnd == parent
+            })) == Some(true)) => CUSTOM_CHILD,
         _ => return None,
     };
     let text = if regs.r8 == 0 {
@@ -1561,7 +1564,23 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                         if request(surface, child.hwnd, DESTROY, &[], "") != Some(1) {
                             return 0;
                         }
-                        desktop(pd, |d| d.children.retain(|c| c.hwnd != child.hwnd));
+                        // Children are appended after their parent. Retire the entire
+                        // subtree in creation order before dispatching WM_DESTROY.
+                        desktop(pd, |d| {
+                            let mut removed = [false; CONTROL_LIMIT as usize];
+                            removed[(child.hwnd - s.control_base) as usize] = true;
+                            d.children.retain(|c| {
+                                let slot = c.hwnd.wrapping_sub(s.control_base) as usize;
+                                if c.owner != s.owner || slot >= removed.len() {
+                                    return true;
+                                }
+                                let parent = (c.creation[3] as u32).wrapping_sub(s.control_base) as usize;
+                                if removed.get(parent) == Some(&true) {
+                                    removed[slot] = true;
+                                }
+                                !removed[slot]
+                            });
+                        });
                     }
                     _ => {}
                 }

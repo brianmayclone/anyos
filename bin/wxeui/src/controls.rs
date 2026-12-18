@@ -367,7 +367,7 @@ impl Controls {
                 let parent = self
                     .children
                     .iter()
-                    .find(|ch| ch.hwnd == target && ch.kind == REBAR)?;
+                    .find(|ch| ch.hwnd == target && matches!(ch.kind, REBAR | CUSTOM_CHILD))?;
                 Some(ui::View::from_id(parent.ctrl.id()))
             };
             let mut combo = None;
@@ -804,14 +804,23 @@ impl Controls {
                 return Some(core::mem::replace(&mut child.visible, a != 0) as u32);
             }
             DESTROY => {
-                if self.focus == target || self.children.iter().any(|ch| ch.hwnd == self.focus && ch.parent == target) {
+                ctrl.remove();
+                // Native views own all descendants. Retire their HWNDs in
+                // parent-first insertion order, even after slot reuse.
+                let base = self.control_base;
+                let mut removed = [false; CONTROL_LIMIT as usize];
+                self.children.retain(|ch| {
+                    let parent = ch.parent.wrapping_sub(base) as usize;
+                    let drop = ch.hwnd == target || removed.get(parent) == Some(&true);
+                    removed[(ch.hwnd - base) as usize] = drop;
+                    !drop
+                });
+                let gone = |h: u32| removed.get(h.wrapping_sub(base) as usize) == Some(&true);
+                if gone(self.focus) {
                     self.focus = 0;
                 }
-                ctrl.remove();
-                self.children
-                    .retain(|ch| ch.hwnd != target && ch.parent != target);
                 for ch in &mut self.children {
-                    ch.bands.retain(|band| band.hwnd != target);
+                    ch.bands.retain(|band| !gone(band.hwnd));
                 }
                 self.update_title(win, surface);
             }
