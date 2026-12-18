@@ -217,6 +217,62 @@ fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
     data
 }
 
+fn time_argument(addr: u64) -> Result<Option<(u32, u32)>, u32> {
+    if addr == 0 {
+        return Ok(None);
+    }
+    let raw = read_user_u64(addr).ok_or(998u32)?;
+    if raw == 0 {
+        return Ok(None);
+    }
+    // Per-handle suppression of future timestamp updates needs VFS support.
+    if raw == u64::MAX {
+        return Err(50);
+    }
+    let seconds = (raw / WINDOWS_TICK_HZ)
+        .checked_sub(UNIX_TO_WINDOWS_EPOCH_SECS)
+        .and_then(|s| u32::try_from(s).ok())
+        .ok_or(87u32)?;
+    Ok(Some((seconds, (raw % WINDOWS_TICK_HZ) as u32 * 100)))
+}
+
+pub(super) fn set_file_time(handle: u64, created: u64, access: u64, modified: u64) -> Result<u64, u32> {
+    use crate::fs::{permissions, timestamps::TimeUpdate, vfs};
+    let fd = map_fd_handle(handle).ok_or(6u32)?;
+    let io = sharing::io(fd).ok_or(6u32)?;
+    if !io.write_attributes {
+        return Err(5);
+    }
+    // anyOS exFAT stores GID and mode at the creation-time offset.
+    // Reject the whole request before changing any field.
+    if time_argument(created)?.is_some() {
+        return Err(50);
+    }
+    let change = TimeUpdate {
+        atime: time_argument(access)?.map(|t| t.0),
+        mtime: time_argument(modified)?,
+    };
+    let _guard = io.position.lock();
+    if !sharing::io(fd).is_some_and(|s| alloc::sync::Arc::ptr_eq(&s, &io)) {
+        return Err(6);
+    }
+    let id = regular_file(fd).ok_or(6u32)?;
+    if change.atime.is_none() && change.mtime.is_none() {
+        return Ok(1);
+    }
+    let path = vfs::path_for_times(id, false).map_err(file_error)?;
+    let st = vfs::stat(&path).map_err(file_error)?;
+    if st.is_symlink || !permissions::check_permission(st.uid, st.gid, st.mode, permissions::PERM_MODIFY) {
+        return Err(5);
+    }
+    vfs::set_times(&path, change, (st.uid, st.gid, st.mode)).map_err(|e| match e {
+        vfs::FsError::InvalidPath => 87,
+        vfs::FsError::NotSupported => 50,
+        _ => file_error(e),
+    })?;
+    Ok(1)
+}
+
 // FILE_BASIC_INFO and BY_HANDLE_FILE_INFORMATION must refer to the open
 // object even after rename or replacement. Never re-open its old path.
 fn handle_basic(id: u32) -> Option<([u8; 40], u64)> {

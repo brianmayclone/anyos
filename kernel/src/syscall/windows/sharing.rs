@@ -14,6 +14,7 @@ pub(super) struct FileIo {
     pub(super) position: Mutex<()>,
     pub(super) overlapped: bool,
     pub(super) can_write: bool,
+    pub(super) write_attributes: bool,
     range_count: Arc<AtomicUsize>,
 }
 
@@ -38,6 +39,7 @@ const ALL: u32 = READ | WRITE | DELETE;
 pub(super) struct Open {
     path: String,
     access: u32,
+    write_attributes: bool,
     share: u32,
     fd: Option<u32>,
     aliases: Vec<u32>,
@@ -89,6 +91,8 @@ impl Reservation {
         let mut entry = Open {
             path: path.to_string(),
             access,
+            // FILE_WRITE_ATTRIBUTES is independent of permission to write data.
+            write_attributes: desired & (GENERIC_WRITE | 0x1000_0000 | 0x100) != 0,
             share,
             fd: None,
             aliases: Vec::new(),
@@ -143,6 +147,7 @@ impl Reservation {
             position: Mutex::new(()),
             overlapped,
             can_write: file.access & WRITE != 0,
+            write_attributes: file.write_attributes,
             range_count: file.range_count.clone(),
         }));
         self.slot = usize::MAX;

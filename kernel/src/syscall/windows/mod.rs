@@ -553,6 +553,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
+        0x02d7 => return files::set_file_time(a1, a2, a3, a4).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         0x0291 => return files::handle_info(a1, a2).unwrap_or(0),
         0x0292 => return files::attributes_ex(a1, a2 as u32, a3).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
