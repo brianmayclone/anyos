@@ -883,6 +883,8 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
 #endif
   return r ? textout(id, 0, 0, s, 1, n, r, flags) : 0;
 }
+#define DRAW_EX EXPORT int
+#include "gdi_draw_ex.h"
 EXPORT int DrawTextA(Handle id, const char *s, int n, Rect *r, unsigned flags) {
   return r ? textout(id, 0, 0, s, 0, n, r, flags) : 0;
 }

@@ -1557,6 +1557,7 @@ user32.dll!EndPaint=forward:wxegdi.dll!EndPaint
 user32.dll!FillRect=forward:wxegdi.dll!FillRect
 user32.dll!FrameRect=forward:wxegdi.dll!FrameRect
 user32.dll!DrawTextW=forward:wxegdi.dll!DrawTextW
+user32.dll!DrawTextExW=forward:wxegdi.dll!DrawTextExW
 user32.dll!DrawTextA=forward:wxegdi.dll!DrawTextA
 msimg32.dll!AlphaBlend=forward:wxegdi.dll!AlphaBlend
 gdi32.dll!StretchBlt=forward:wxegdi.dll!StretchBlt

@@ -29,6 +29,7 @@ API(H) DispatchMessageW(const void *);
 API(H) CreateSolidBrush(U);
 API(int) DeleteObject(H);
 API(H) SelectObject(H, H);
+API(int) DrawTextExW(H, Text, int, int *, U, U *);
 API(int) Rectangle(H, int, int, int, int);
 
 static H buttons[2];
@@ -87,6 +88,14 @@ void mainCRTStartup(void) {
     dc = GetDC(root);
     if (!dc || !Rectangle(dc, 0, 0, 340, 170) || !ReleaseDC(root, dc))
         ExitProcess(8);
+    dc = GetDC(root);
+    U params[5] = {20, 0, 3, 5, 0};
+    int rect[4] = {0, 0, 300, 30};
+    int plain[4] = {0, 0, 300, 30};
+    if (!DrawTextExW(dc, L"Sample", -1, plain, 0xc20, NULL) ||
+        !DrawTextExW(dc, L"Sample", -1, rect, 0xc20, params) || params[4] != 6 ||
+        rect[2] != plain[2] + 8 || !ReleaseDC(root, dc))
+        ExitProcess(9);
     ShowWindow(root, 5);
     buttons[0] = CreateWindowExW(0, L"BUTTON", L"Small", 0x5003000b, 302, 12, 16, 16, root, 42, module, NULL);
     buttons[1] = CreateWindowExW(0, L"Button", L"Custom", 0x5000000b, 24, 54, 75, 12, root, 43, module, NULL);

@@ -710,3 +710,6 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
         wxe_dc_dirty();
     return result;
 }
+
+#define DRAW_EX int WIN(DrawTextExW, 24)
+#include "../gdi_draw_ex.h"

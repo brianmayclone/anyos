@@ -16,6 +16,7 @@ fn main() {
     println!("cargo:rerun-if-changed=d3d_swap.h");
     println!("cargo:rerun-if-changed=d3d_adapter.h");
     println!("cargo:rerun-if-changed=gdi_text.h");
+    println!("cargo:rerun-if-changed=gdi_draw_ex.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-changed=identity.h");
     println!("cargo:rerun-if-env-changed=NASM");

@@ -39,7 +39,7 @@ if [[ -n ${2:-} ]]; then
         imports kernel32 ExitProcess@4 GetModuleHandleW@4 GetStdHandle@4 WriteFile@20 Sleep@4
         imports user32 GetDC@4 ReleaseDC@8 RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 \
             DestroyWindow@4 ShowWindow@8 MoveWindow@24 UpdateWindow@4 InvalidateRect@12 \
-            GetWindowTextW@12 PeekMessageW@20 DispatchMessageW@4
+            GetWindowTextW@12 DrawTextExW@24 PeekMessageW@20 DispatchMessageW@4
         imports gdi32 GetTextMetricsW@8 GetTextExtentPoint32W@16 CreateSolidBrush@4 DeleteObject@4 \
             SelectObject@8 Rectangle@20
         clang --target="$target-pc-windows-msvc" -O2 -ffreestanding -fno-stack-protector \
