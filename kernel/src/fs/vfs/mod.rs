@@ -3,6 +3,7 @@
 
 mod cache;
 mod esp;
+pub(crate) mod file_bind;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;
@@ -5401,6 +5402,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
         return volume.delete(rel);
     }
     let path = route.writable(path)?;
+    let _change = file_bind::changing(path, None)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return driver.lock().delete(rel);
     }
@@ -5530,6 +5532,7 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
         (tmpfs::Route::Ram(..), _) | (_, tmpfs::Route::Ram(..)) => return Err(FsError::NotSupported),
         (a, b) => (a.writable(old_path)?, b.writable(new_path)?),
     };
+    let _change = file_bind::changing(old_path, Some(new_path))?;
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
     }

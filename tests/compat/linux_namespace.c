@@ -259,6 +259,61 @@ static int mount_attributes(void) {
     return 0;
 }
 
+static int file_bind_child(const char *covered) {
+    CHECK(!unshare(CLONE_NEWNS));
+    char source[128], src[64], dst[64];
+    snprintf(source, sizeof source, "/oldroot%s", covered);
+    const char *target = "/newroot/mounted-file";
+    int from = open(source, O_PATH);
+    int to = open(target, O_CREAT | O_EXCL | O_RDWR, 0600);
+    CHECK(from >= 0 && to >= 0 && write(to, "Z", 1) == 1 && !close(to));
+    to = open(target, O_PATH);
+    CHECK(to >= 0);
+    snprintf(src, sizeof src, "/proc/self/fd/%d", from);
+    snprintf(dst, sizeof dst, "/proc/self/fd/%d", to);
+    CHECK(mount(src, "/newroot", NULL, MS_BIND, NULL) < 0 && errno == ENOTDIR);
+    CHECK(!mount(src, dst, NULL, MS_SILENT | MS_BIND | MS_REC, NULL));
+    CHECK(!close(from) && !close(to));
+    struct stat a, b;
+    CHECK(!stat(target, &a) && !stat(source, &b) && S_ISREG(a.st_mode));
+    CHECK(a.st_dev == b.st_dev && a.st_ino == b.st_ino);
+    int fd = open(target, O_WRONLY);
+    CHECK(fd >= 0 && write(fd, "F", 1) == 1 && !close(fd));
+    char value;
+    fd = open(source, O_RDONLY);
+    CHECK(fd >= 0 && read(fd, &value, 1) == 1 && value == 'F' && !close(fd));
+    CHECK(unlink(target) < 0 && errno == EBUSY);
+    CHECK(!mount("none", target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NODEV, NULL));
+    CHECK(open(target, O_WRONLY) < 0 && errno == EROFS);
+    CHECK(truncate(target, 0) < 0 && errno == EROFS);
+    fd = open(source, O_WRONLY);
+    CHECK(fd >= 0 && write(fd, "G", 1) == 1 && !close(fd));
+    fd = open(target, O_RDONLY);
+    CHECK(fd >= 0 && read(fd, &value, 1) == 1 && value == 'G' && !close(fd));
+    // Drop a namespace copy. The parent's binding still pins the file.
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWNS) && !umount2(target, MNT_DETACH));
+        CHECK(unlink(source) < 0 && errno == EBUSY);
+        char replacement[160];
+        snprintf(replacement, sizeof replacement, "%s-new", source);
+        fd = open(replacement, O_CREAT | O_EXCL | O_RDWR, 0600);
+        CHECK(fd >= 0 && !close(fd));
+        CHECK(rename(replacement, source) < 0 && errno == EBUSY);
+        CHECK(!unlink(replacement));
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(!umount2(target, MNT_DETACH));
+    fd = open(target, O_RDONLY);
+    CHECK(fd >= 0 && read(fd, &value, 1) == 1 && value == 'Z' && !close(fd));
+    CHECK(!unlink(target));
+    puts("REGULAR FILE BIND PASS");
+    return 0;
+}
+
 static int readonly_bind_child(const char *covered) {
     CHECK(!unshare(CLONE_NEWNS));
     CHECK(!mkdir("newroot/etc", 0755) && !mkdir("newroot/proc", 0755));
@@ -429,6 +484,10 @@ static int pivot_child(const char *covered) {
     CHECK(pid >= 0);
     if (!pid) _exit(recursive_bind_child(covered));
     int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(file_bind_child(covered));
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     pid = fork();
     CHECK(pid >= 0);

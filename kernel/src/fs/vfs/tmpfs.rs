@@ -713,6 +713,8 @@ pub(crate) enum Route {
         backing: String,
         readonly: bool,
         pin: Arc<()>,
+        /// Preserve a file bind during I/O even if it is concurrently detached.
+        _file: Option<Arc<super::file_bind::Pin>>,
     },
     Ram(Arc<Volume>, String),
 }

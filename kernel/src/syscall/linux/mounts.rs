@@ -8,6 +8,8 @@ use crate::task::{
 };
 use alloc::{borrow::Cow, format, sync::Arc};
 
+mod files;
+
 pub(super) const MS_RDONLY: u64 = 1;
 pub(super) const MS_NOSUID: u64 = 2;
 pub(super) const MS_NODEV: u64 = 4;
@@ -299,10 +301,21 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
         return Some(tmpfs::Route::Hidden);
     }
     let readonly = bind.flags & MS_RDONLY != 0;
+    let backing = rebase(&source, "/", &root);
+    let file = match &bind.entry {
+        Some(BindEntry::File(pin)) => {
+            if local != bind.target.as_ref() || pin.path() != backing {
+                return Some(tmpfs::Route::Hidden);
+            }
+            Some(pin.clone())
+        }
+        _ => None,
+    };
     Some(tmpfs::Route::Disk {
         pin: bind.pin.clone(),
-        backing: rebase(&source, "/", &root),
+        backing,
         readonly,
+        _file: file,
     })
 }
 
@@ -638,21 +651,32 @@ fn bind_subtree(
     if dst.is_symlink {
         return Err(EOPNOTSUPP);
     }
-    if node.is_some() {
+    let mut source_pin = None;
+    let entry = if let Some(node) = node {
         if dst.file_type != FileType::Regular {
             return Err(ENOTDIR);
         }
+        Some(BindEntry::Socket(node))
     } else {
         let st = crate::fs::vfs::lstat(&src).map_err(fs_errno)?;
         if st.file_type != dst.file_type {
             return Err(ENOTDIR);
         }
-        if st.file_type != FileType::Directory {
-            return Err(EOPNOTSUPP);
+        match st.file_type {
+            FileType::Regular => {
+                let (file, mount) = files::bind_file(source, &src)?;
+                source_pin = Some(mount);
+                Some(BindEntry::File(file))
+            }
+            FileType::Directory => None,
+            _ => return Err(EOPNOTSUPP),
         }
-    }
+    };
     let mut table = ns.bindings.lock();
     let root = covering(&table, source).ok_or(EINVAL)?;
+    if source_pin.is_some_and(|pin| !Arc::ptr_eq(&pin, &root.pin)) {
+        return Err(EBUSY);
+    }
     if root.ram.is_some() {
         return Err(EOPNOTSUPP);
     }
@@ -673,14 +697,14 @@ fn bind_subtree(
     if table.len() == MAX_BINDS {
         return Err(ENOMEM);
     }
-    let leaf = node.is_some();
+    let leaf = entry.is_some();
     let mut copies = alloc::vec![DirectoryBind {
         pin: Arc::new(()),
         target: Arc::from(target),
         source: Arc::from(backing),
         flags: root.flags | inherited,
         ram: None,
-        entry: node.map(BindEntry::Socket),
+        entry,
     }];
     if recursive && !leaf {
         for b in table

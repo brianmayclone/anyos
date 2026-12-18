@@ -56,6 +56,7 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 #[derive(Clone)]
 pub(crate) enum BindEntry {
     Socket(Arc<crate::syscall::linux::SocketNode>),
+    File(Arc<crate::fs::vfs::file_bind::Pin>),
 }
 
 /// Private LXE bindings. Both paths are relative to the Linux
