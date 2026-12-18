@@ -15,7 +15,7 @@ into the Office application directory in an isolated anyOS guest.
 | Manifest transforms | MSXML accepted [both stylesheets](https://github.com/brianmayclone/anyos/issues/557) and [completed both transformations](https://github.com/brianmayclone/anyos/issues/563) in the installer. A separate reference comparison matched all 95,186 output elements. |
 | Shell folders | Setup activated [KnownFolderManager](https://github.com/brianmayclone/anyos/issues/566) and enumerated 24 folders. PE32 and PE32+ probes verified folder definitions and retrieval by canonical name. |
 | Configuration | Setup resolved [Shell32 ordinal 165](https://github.com/brianmayclone/anyos/issues/585) and wrote two XML files in the Click-to-Run catalog. The run with [DOS attributes](https://github.com/brianmayclone/anyos/issues/593) and [file timestamps](https://github.com/brianmayclone/anyos/issues/598) passed the previous `ConfigurePackage` failure. |
-| Package publication | After 50,662 [nodeTypedValue](https://github.com/brianmayclone/anyos/issues/578) calls, [PublishPackage](https://github.com/brianmayclone/anyos/issues/606) returned `0x80070057` during XML processing. The progress indicator remained at **66%**. |
+| Package publication | [XPath predicate support](https://github.com/brianmayclone/anyos/issues/606) cleared the XML error in `PublishPackage`. At **66%** the worker stopped while resolving `USERENV.dll!ExpandEnvironmentStringsForUserW`. |
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in
