@@ -251,17 +251,16 @@ struct Stream {
     u32 refs;
 };
 static const Methods methods;
-#ifdef _M_IX86
 // GDI+ accepts arbitrary seekable IStream implementations. Read through
 // the COM interface and restore the caller's position on all paths.
-int wxe_read_image(void *stream, u8 **bytes, u32 *size) {
+int wxe_read_image(void *stream, Byte **bytes, u32 *size) {
     Stream *s = stream;
     U64 saved, length;
     if (!s || !s->methods || !s->methods->read || !s->methods->seek)
         return 2;
     if (s->methods->seek(s, 0, 1, &saved) || saved > INT64_MAX)
         return 1;
-    u8 *data = NULL;
+    Byte *data = NULL;
     int status = 1;
     if (!s->methods->seek(s, 0, 2, &length) && length && length <= 32 * 1024 * 1024 &&
         !s->methods->seek(s, 0, 0, NULL)) {
@@ -286,7 +285,6 @@ int wxe_read_image(void *stream, u8 **bytes, u32 *size) {
     }
     return status;
 }
-#endif
 enum {
     POINTER = 0x80004003u,
     NO_INTERFACE = 0x80004002u,

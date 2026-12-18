@@ -175,6 +175,23 @@ static void changed(Context *d) {
   if (d && (d == &display || d->screen))
     dirty = 1;
 }
+// GDI+ uses the same pixels as GDI. A positive DIB height stores rows
+// bottom-up, so pass the logical top row and a signed stride.
+Color *wxe_dc_pixels(Handle id, int *width, int *height, int *pitch) {
+  Image *im = image(context(id));
+  if (!im)
+    return NULL;
+  *width = im->w;
+  *height = im->h;
+  *pitch = im->bottom_up ? -im->w : im->w;
+  return row(im, 0);
+}
+int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
+  Image *im = image(context(id));
+  return im && row(im, 0) == bits && im->w == (int)w && im->h == (int)h;
+}
+void wxe_dc_dirty(Handle id) { changed(context(id)); }
+
 EXPORT int GdiFlush(void) {
   if (!dirty)
     return 1;

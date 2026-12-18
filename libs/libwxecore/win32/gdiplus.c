@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: MIT
 // GDI+ flat API. Each startup owns a distinct token. Objects remain
 // available until explicitly disposed, independently of other callers.
-#include "runtime.h"
+#include "dispatcher.h"
+#ifndef _M_IX86
+typedef uint8_t u8;
+int wxe_read_image(void *, u8 **, u32 *);
+int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
+u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
+int wxe_dc_valid(uintptr_t, const u32 *, u32, u32);
+void wxe_dc_dirty(uintptr_t);
+int GdiFlush(void);
+#endif
 void *malloc(size_t);
 void free(void *);
 
@@ -14,13 +23,13 @@ static int active(void) {
             return 1;
     return 0;
 }
-int WIN(GdiplusStartup, 12) GdiplusStartup(u32 *out, const u32 *input, u32 *hooks) {
+int WIN(GdiplusStartup, 12) GdiplusStartup(uintptr_t *out, const u32 *input, uintptr_t *hooks) {
     if (!input || !out)
         return INVALID;
     *out = 0;
     if (*input != 1 && *input != 2)
         return VERSION;
-    if (input[2])
+    if (input[2 * sizeof(uintptr_t) / sizeof(u32)])
         return hooks ? UNSUPPORTED : INVALID;
     if (hooks)
         hooks[0] = hooks[1] = 0;
@@ -34,10 +43,13 @@ int WIN(GdiplusStartup, 12) GdiplusStartup(u32 *out, const u32 *input, u32 *hook
     }
     return NO_MEMORY;
 }
-void WIN(GdiplusShutdown, 4) GdiplusShutdown(u32 token) {
+void WIN(GdiplusShutdown, 4) GdiplusShutdown(uintptr_t value) {
+    if (value > UINT32_MAX)
+        return;
+    u32 token = (u32)value;
     __atomic_compare_exchange_n(&sessions[token & 31], &token, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
-WIN(GdipAlloc, 4) void *GdipAlloc(u32 bytes) { return malloc(bytes); }
+WIN(GdipAlloc, 4) void *GdipAlloc(size_t bytes) { return malloc(bytes); }
 void WIN(GdipFree, 4) GdipFree(void *p) {
     if (p)
         free(p);
@@ -74,7 +86,7 @@ typedef struct {
 } Bitmap;
 typedef struct {
     Bitmap *target;
-    u32 dc;
+    uintptr_t dc;
 } Graphics;
 enum { ARGB32 = 0x26200a, MAX_SIDE = 8192 };
 
@@ -187,18 +199,24 @@ int WIN(GdipGetImageGraphicsContext, 8) GdipGetImageGraphicsContext(Bitmap *b, G
     b->busy = 1;
     return OK;
 }
-int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(u32 dc, Graphics **out) {
+int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out) {
     if (!out)
         return INVALID;
     *out = NULL;
     if (!active())
         return UNINITIALIZED;
     int width, height;
+#ifdef _M_IX86
     u32 *pixels = wxe_dc_pixels(dc, &width, &height);
+    int pitch = width;
+#else
+    int pitch;
+    u32 *pixels = wxe_dc_pixels(dc, &width, &height, &pitch);
+#endif
     if (!pixels)
         return INVALID;
     Bitmap *view;
-    int status = GdipCreateBitmapFromScan0(width, height, width * 4, ARGB32, pixels, &view);
+    int status = GdipCreateBitmapFromScan0(width, height, pitch * 4, ARGB32, pixels, &view);
     if (status)
         return status;
     status = GdipGetImageGraphicsContext(view, out);
@@ -247,7 +265,11 @@ static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, 
     if (!w || !h || x >= dst->width || y >= dst->height || x <= -w || y <= -h)
         return OK;
     if (g->dc)
+#ifdef _M_IX86
         wxe_dc_dirty();
+#else
+        wxe_dc_dirty(g->dc);
+#endif
     for (int j = y < 0 ? -y : 0; j < h && y + j < dst->height; j++) {
         int sy = src ? j * src->height / h : 0;
         for (int i = x < 0 ? -x : 0; i < w && x + i < dst->width; i++) {
