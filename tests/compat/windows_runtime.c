@@ -63,6 +63,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_sddl.h"
 #include "windows_format_message.h"
 #include "windows_attribute_errors.h"
+#include "windows_cabinet.h"
 #include "windows_named_events.h"
 #include "windows_heap_size.h"
 #include "windows_rpc.h"
@@ -313,6 +314,8 @@ void test_runtime(void) {
         ExitProcess(213);
     test_tokens();
     test_locale();
+    if (!setup_cabinet_test())
+        ExitProcess(584);
     if (!test_attribute_errors())
         ExitProcess(583);
     if (!test_format_message(GetModuleHandleA(NULL)))

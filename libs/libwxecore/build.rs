@@ -142,6 +142,7 @@ fn build_graphics() {
         "ndr",
         "nls",
         "find",
+        "cabinet",
         "calendar",
         "version",
         "resource",
@@ -183,7 +184,7 @@ fn build_graphics() {
     ] {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
-            "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "calendar" | "version"
+            "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "math" | "strtod" | "random" | "heap_size" | "rpc" | "ndr"
             | "xml_parser" | "xml_dom" | "automation" | "window_class" | "accprop" => {

@@ -12,6 +12,7 @@ ucrtbase.dll
 vcruntime140.dll
 advapi32.dll
 shell32.dll
+setupapi.dll
 shlwapi.dll
 ole32.dll
 oleaut32.dll
@@ -568,6 +569,7 @@ ucrtbase.dll!memcmp=ucrt:memcmp
 ucrtbase.dll!memchr=crt:leaf
 ole32.dll!CoTaskMemFree=ucrt:free
 ole32.dll!CoTaskMemAlloc=ucrt:malloc
+setupapi.dll!SetupIterateCabinetW=forward:wxegdi.dll!SetupIterateCabinetW
 shell32.dll!Shell_NotifyIconW=forward:wxegdi.dll!Shell_NotifyIconW
 shell32.dll!Shell_NotifyIconA=forward:wxegdi.dll!Shell_NotifyIconA
 shell32.dll!SHGetKnownFolderPath=forward:wxegdi.dll!SHGetKnownFolderPath
@@ -1518,6 +1520,7 @@ const BASE_DLLS: &[&str] = &[
     "vcruntime140.dll",
     "advapi32.dll",
     "shell32.dll",
+    "setupapi.dll",
     "shlwapi.dll",
     "ole32.dll",
     "oleaut32.dll",

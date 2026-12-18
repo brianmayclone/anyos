@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "cabinet.inc"
+#ifdef _M_IX86
 #include "windows_fdi.h"
 static const unsigned char *cab_data = cabinet;
 static unsigned cab_size = sizeof cabinet;
@@ -56,41 +57,54 @@ static int cab_notice(int event, CabNotice *n) {
         return n->file == 4 ? 1 : -1;
     return -1;
 }
-typedef u32 (__stdcall *CabCallback)(void *, u32, u32, u32);
-API int SetupIterateCabinetW(const uint16_t *, u32, CabCallback, void *);
+#endif
+
+typedef uint32_t (__stdcall *CabCallback)(void *, uint32_t, uintptr_t, uintptr_t);
+__declspec(dllimport) int __stdcall SetupIterateCabinetW(const uint16_t *, uint32_t, CabCallback, void *);
 static uint16_t cab_dest[260];
-static u32 cab_action, cab_step;
-static u32 __stdcall cab_callback(void *user, u32 event, u32 param, u32 source) {
+static uint32_t cab_action, cab_step;
+static uint32_t __stdcall cab_callback(void *user, uint32_t event, uintptr_t param, uintptr_t source) {
     if (user != &cab_step || !param)
         return 87;
-    const u32 *words = (const u32 *)param;
-    if (event == 0x10 && cab_step == 0 && words[0] && words[1] && (words[3] & 65535) == 7) {
+    if (event == 0x10 && cab_step == 0 && !source) {
+        const struct { const uint16_t *dir, *file, *disk; uint16_t set, index; } *info = (void *)param;
+        if (!info->dir || !info->file || info->set != 7)
+            return 87;
         ++cab_step;
         return 0;
     }
-    if (event == 0x11 && cab_step == 1 && source && words[0] &&
-        *(const uint16_t *)words[0] == 't' && words[1] == 33792 && !words[2]) {
+    if (event == 0x11 && cab_step == 1 && source) {
+        struct {
+            const uint16_t *name;
+            uint32_t size, error;
+            uint16_t date, time, attributes, target[260];
+        } *member = (void *)param;
+        if (!member->name || *member->name != 't' || member->size != 33792 || member->error)
+            return 87;
         ++cab_step;
-        uint16_t *dest = (uint16_t *)(param + 18);
-        for (u32 i = 0; i < 260; ++i)
-            dest[i] = cab_dest[i];
+        for (unsigned i = 0; i < 260; ++i)
+            member->target[i] = cab_dest[i];
         return cab_action;
     }
-    if (event == 0x13 && cab_step == 2 && !source && words[0] && words[1] && !words[2]) {
+    if (event == 0x13 && cab_step == 2 && !source) {
+        const struct { const uint16_t *target, *source; uint32_t error, flags; } *paths = (void *)param;
+        if (!paths->target || !paths->source || paths->error)
+            return 87;
         ++cab_step;
         return 0;
     }
     return 87;
 }
 
-static int setup_cabinet_test(void) {
+static int setup_cabinet_case(const unsigned char *data_in, unsigned len) {
     uint16_t dir[260], src[260];
-    u32 done;
+    unsigned done;
+    cab_step = 0;
     if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"SRC", 0, src) ||
         !GetTempFileNameW(dir, L"DST", 0, cab_dest))
         return 0;
-    u32 file = CreateFileW(src, 0x40000000, 0, 0, 3, 0, 0);
-    if (file == ~0u || !WriteFile(file, lzx0, sizeof lzx0, &done, 0) || done != sizeof lzx0 ||
+    uintptr_t file = CreateFileW(src, 0x40000000, 0, 0, 3, 0, 0);
+    if (file == UINTPTR_MAX || !WriteFile(file, data_in, len, &done, 0) || done != len ||
         !CloseHandle(file) || SetupIterateCabinetW(src, 1, cab_callback, &cab_step) ||
         GetLastError() != 87)
         return 0;
@@ -106,7 +120,7 @@ static int setup_cabinet_test(void) {
     if (!SetupIterateCabinetW(src, 0, cab_callback, &cab_step) || cab_step != 3)
         return 0;
     file = CreateFileW(cab_dest, 0x80000000, 1, 0, 3, 0, 0);
-    if (file == ~0u)
+    if (file == UINTPTR_MAX)
         return 0;
     unsigned char data[1024];
     for (unsigned i = 0; i < 33; ++i) {
@@ -120,6 +134,16 @@ static int setup_cabinet_test(void) {
            DeleteFileW(src) && DeleteFileW(cab_dest);
 }
 
+static int setup_cabinet_test(void) {
+#ifndef _M_IX86
+    // PE32 already exercises MSZIP and aligned LZX through FDI below.
+    if (!setup_cabinet_case(cabinet, sizeof cabinet) || !setup_cabinet_case(lzx1, sizeof lzx1))
+        return 0;
+#endif
+    return setup_cabinet_case(lzx0, sizeof lzx0);
+}
+
+#ifdef _M_IX86
 static int cabinet_test(void) {
     int err[3];
     void *ctx = FDICreate(cab_alloc, cab_free, cab_open, cab_read, cab_write, cab_close, cab_seek, -1, err);
@@ -147,3 +171,4 @@ static int cabinet_test(void) {
         return 0;
     return FDIDestroy(ctx) && !allocs && setup_cabinet_test();
 }
+#endif

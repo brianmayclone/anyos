@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // FDI is a cdecl callback interface. Input and output streams and allocation
 // belong to the client. A cabinet path is never opened directly by WXE.
-#include "runtime.h"
+#include "dispatcher.h"
+#ifndef _M_IX86
+typedef uint8_t u8;
+#endif
 #define Z_SOLO
 #include "../../../third_party/libgit2/deps/zlib/zlib.h"
 typedef struct {
@@ -11,19 +14,21 @@ typedef struct {
     int size;
     const char *name, *disk, *path;
     void *user;
-    int file;
+    intptr_t file;
     u16 date, time, attr, set, index, folder;
     int error;
 } Notification;
+#ifdef _M_IX86
 _Static_assert(sizeof(Notification) == 40, "FDINOTIFICATION i386");
+#endif
 typedef void *(*Alloc)(u32);
 typedef void (*Free)(void *);
-typedef int (*Open)(const char *, int, int);
-typedef u32 (*Read)(int, void *, u32);
-typedef u32 (*Write)(int, const void *, u32);
-typedef int (*Close)(int);
-typedef int (*Seek)(int, int, int);
-typedef int (*Notify)(int, Notification *);
+typedef intptr_t (*Open)(const char *, int, int);
+typedef u32 (*Read)(intptr_t, void *, u32);
+typedef u32 (*Write)(intptr_t, const void *, u32);
+typedef int (*Close)(intptr_t);
+typedef int (*Seek)(intptr_t, int, int);
+typedef intptr_t (*Notify)(int, Notification *);
 typedef struct {
     Alloc alloc;
     Free release;
@@ -265,7 +270,7 @@ static int extract(Context *ctx, const u8 *data, u32 len, Notify notify, void *u
         note.time = le16(f + 12);
         note.attr = le16(f + 14);
         note.file = 0;
-        int target = notify(2, &note); // fdintCOPY_FILE
+        intptr_t target = notify(2, &note); // fdintCOPY_FILE
         if (target == -1) {
             error = 11;
             break;
@@ -286,7 +291,7 @@ static int extract(Context *ctx, const u8 *data, u32 len, Notify notify, void *u
         if (error)
             break;
         note.file = target;
-        int closed = notify(3, &note); // fdintCLOSE_FILE_INFO owns the close
+        intptr_t closed = notify(3, &note); // fdintCLOSE_FILE_INFO owns the close
         if (closed <= 0) {
             error = closed == -1 ? 11 : 8;
             break;
@@ -297,7 +302,7 @@ static int extract(Context *ctx, const u8 *data, u32 len, Notify notify, void *u
     return error;
 }
 
-static int read_cabinet(Context *ctx, int fd, Notify notify, void *user) {
+static int read_cabinet(Context *ctx, intptr_t fd, Notify notify, void *user) {
     int error;
     u8 header[36];
     error = 2;
@@ -350,7 +355,8 @@ int FDICopy(Context *ctx, const char *name, const char *directory, int flags, No
     }
     path[n] = 0;
     ctx->busy = 1;
-    int fd = ctx->open(path, 0x8000, 0), error = 1;
+    intptr_t fd = ctx->open(path, 0x8000, 0);
+    int error = 1;
     if (fd != -1) {
         error = read_cabinet(ctx, fd, notify, user);
         ctx->close(fd);
@@ -376,7 +382,7 @@ typedef struct {
     const u16 *target, *source;
     u32 error, flags;
 } SetupPaths;
-_Static_assert(offsetof(SetupMember, target) == 18, "FILE_IN_CABINET_INFOW");
+_Static_assert(offsetof(SetupMember, target) == sizeof(void *) + 14, "FILE_IN_CABINET_INFOW");
 typedef struct {
     SetupCallback callback;
     void *user;
@@ -387,22 +393,23 @@ typedef struct {
 
 extern void *malloc(size_t);
 extern void free(void *);
-u32 __stdcall GetLastError(void);
-u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
-u32 __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, u32);
-int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
-int __stdcall WriteFile(u32, const void *, u32, u32 *, void *);
-int __stdcall CloseHandle(u32);
-int __stdcall DeleteFileW(const u16 *);
-int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
-u32 __stdcall GetTempFileNameW(const u16 *, const u16 *, u32, u16 *);
-int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+DISPATCH_IMPORT u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
+DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
+DISPATCH_IMPORT int __stdcall DeleteFileW(const u16 *);
+DISPATCH_IMPORT int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
+DISPATCH_IMPORT u32 __stdcall GetTempFileNameW(const u16 *, const u16 *, u32, u16 *);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
-static u32 setup_read(int fd, void *data, u32 n) {
+static void *setup_alloc(u32 bytes) { return malloc(bytes); }
+static u32 setup_read(intptr_t fd, void *data, u32 n) {
     u32 got;
     return ReadFile(fd, data, n, &got, NULL) ? got : UINT32_MAX;
 }
-static u32 setup_write(int fd, const void *data, u32 n) {
+static u32 setup_write(intptr_t fd, const void *data, u32 n) {
     u32 sent = 0;
     while (sent < n) {
         u32 written;
@@ -413,18 +420,18 @@ static u32 setup_write(int fd, const void *data, u32 n) {
     }
     return sent;
 }
-static int setup_close(int fd) { return CloseHandle(fd) ? 0 : -1; }
+static int setup_close(intptr_t fd) { return CloseHandle(fd) ? 0 : -1; }
 
 static int setup_failed(SetupState *s, u32 error) {
     s->error = error ? error : 31;
     return -1;
 }
 
-static int setup_target(SetupState *s, Notification *n) {
+static intptr_t setup_target(SetupState *s, Notification *n) {
     if (!MultiByteToWideChar(n->attr & 0x80 ? 65001 : 0, 0, n->name, -1, s->name, 260))
         return setup_failed(s, 1113);
     SetupMember member = {s->name, (u32)n->size, 0, n->date, n->time, n->attr, {0}};
-    u32 action = s->callback(s->user, 0x11, U(&member), U(s->source));
+    u32 action = s->callback(s->user, 0x11, (uintptr_t)&member, (uintptr_t)s->source);
     if (action == 2) // FILEOP_SKIP
         return 0;
     if (action != 1)
@@ -447,8 +454,8 @@ static int setup_target(SetupState *s, Notification *n) {
     *part = saved;
     if (!ok)
         return setup_failed(s, GetLastError());
-    u32 fd = CreateFileW(s->temporary, 0x40000000, 0, NULL, 3, 0, 0);
-    if (fd == UINT32_MAX)
+    uintptr_t fd = CreateFileW(s->temporary, 0x40000000, 0, NULL, 3, 0, 0);
+    if (fd == UINTPTR_MAX)
         return setup_failed(s, GetLastError());
     if (!fd) {
         CloseHandle(fd);
@@ -457,11 +464,11 @@ static int setup_target(SetupState *s, Notification *n) {
     return fd;
 }
 
-static int setup_notify(int event, Notification *n) {
+static intptr_t setup_notify(int event, Notification *n) {
     SetupState *s = n->user;
     if (event == 0) {
         SetupCabinet info = {s->directory, s->filename, L"", n->set, n->index};
-        u32 error = s->callback(s->user, 0x10, U(&info), 0);
+        u32 error = s->callback(s->user, 0x10, (uintptr_t)&info, 0);
         return error ? setup_failed(s, error) : 0;
     }
     if (event == 2)
@@ -474,7 +481,7 @@ static int setup_notify(int event, Notification *n) {
     else
         s->temporary[0] = 0;
     SetupPaths paths = {s->target, s->source, error, 0};
-    u32 result = s->callback(s->user, 0x13, U(&paths), 0);
+    u32 result = s->callback(s->user, 0x13, (uintptr_t)&paths, 0);
     return error || result ? setup_failed(s, error ? error : result) : 1;
 }
 
@@ -486,10 +493,10 @@ static u32 iterate_cabinet(SetupState *s, const u16 *path) {
     for (unsigned i = 0; i < split; ++i)
         s->directory[i] = s->source[i];
     s->directory[split] = 0;
-    u32 input = CreateFileW(s->source, 0x80000000, 1, NULL, 3, 0, 0);
-    if (input == UINT32_MAX)
+    uintptr_t input = CreateFileW(s->source, 0x80000000, 1, NULL, 3, 0, 0);
+    if (input == UINTPTR_MAX)
         return GetLastError() ? GetLastError() : 2;
-    Context ctx = {.alloc = malloc, .release = free, .read = setup_read,
+    Context ctx = {.alloc = setup_alloc, .release = free, .read = setup_read,
                    .write = setup_write, .close = setup_close};
     int error = read_cabinet(&ctx, input, setup_notify, s);
     CloseHandle(input);

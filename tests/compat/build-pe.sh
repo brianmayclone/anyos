@@ -244,16 +244,18 @@ EXPORTS
  NdrClientCall2
  NdrServerCall2
 DEF
-for dll in rpc locale util_heap util_math util_runtime util_time util_utility ucrt string user32 convert vcrt stdio shell32 ole32 advapi32 secur32 normaliz version winhttp wininet rt; do
+python3 "$(dirname "$0")/windows_cabinet.py" > "$tmp/cabinet.inc"
+printf 'LIBRARY SETUPAPI.dll\nEXPORTS\n SetupIterateCabinetW\n' > "$tmp/setupapi.def"
+for dll in setupapi rpc locale util_heap util_math util_runtime util_time util_utility ucrt string user32 convert vcrt stdio shell32 ole32 advapi32 secur32 normaliz version winhttp wininet rt; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/hello.c" -o "$tmp/hello.obj"
-clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_runtime.c" -o "$tmp/runtime.obj"
+clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -I"$tmp" -c "$(dirname "$0")/windows_runtime.c" -o "$tmp/runtime.obj"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_winsock.c" -o "$tmp/winsock.obj"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_msi.c" -o "$tmp/msi.obj"
 llvm-rc /fo "$tmp/version.res" "$(dirname "$0")/windows_version.rc"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$out" "$tmp/version.res" "$tmp/hello.obj" \
-    "$tmp/runtime.obj" "$tmp/winsock.obj" "$tmp/msi.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
+    "$tmp/runtime.obj" "$tmp/setupapi.lib" "$tmp/winsock.obj" "$tmp/msi.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
     "$tmp/locale.lib" "$tmp/rpc.lib" "$tmp/util_heap.lib" "$tmp/util_math.lib" "$tmp/util_runtime.lib" "$tmp/util_time.lib" "$tmp/util_utility.lib" \
     "$tmp/convert.lib" "$tmp/vcrt.lib" "$tmp/stdio.lib" "$tmp/shell32.lib" "$tmp/ole32.lib" "$tmp/advapi32.lib" "$tmp/secur32.lib" "$tmp/normaliz.lib" "$tmp/version.lib" "$tmp/winhttp.lib" "$tmp/wininet.lib" "$tmp/rt.lib"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/dialog.c" -o "$tmp/dialog.obj"
