@@ -254,6 +254,7 @@ struct Dispatch {
     Context *resume;
     volatile int transferred;
     U64 callback_sp;
+    Dispatch *parent, *propagate;
 };
 
 static int executable(const Image *img, U64 pc);
@@ -364,7 +365,7 @@ static __declspec(noinline) int call_handler(Routine handler, Dispatch *d, Point
 }
 
 static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target,
-                  U64 *accepted, Frame *first) {
+                  U64 *accepted, Frame *first, Dispatch **crossed) {
     Routine handler = language_handler(f);
     if (!handler)
         return -1;
@@ -382,9 +383,12 @@ static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target,
     d.first = first;
     d.original = info;
     Dispatch *old = thread->active;
+    d.parent = old;
     thread->active = &d;
     int result = call_handler(handler, &d, info);
     thread->active = old;
+    if (result == TRANSFERRED && crossed && d.propagate)
+        *crossed = d.propagate;
     if (accepted)
         *accepted = d.accepted;
     return d.invalid ? -1 : result;
@@ -396,7 +400,7 @@ static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointe
     for (Frame *f = first; f <= last; ++f) {
         if (f == last)
             info->record->flags |= 0x20; // EXCEPTION_TARGET_UNWIND
-        if ((f->land.flags & 2) && invoke(thread, f, info, target, NULL, NULL) != 1)
+        if ((f->land.flags & 2) && invoke(thread, f, info, target, NULL, NULL, NULL) != 1)
             fatal(info->record->code);
     }
     info->record->flags = flags;
@@ -468,8 +472,8 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
     duplicate(&cursor, info->context, sizeof(cursor));
     for (unsigned i = 0; i < FRAME_LIMIT; ++i) {
         if (cursor.rip == (U64)wxe_consolidate_return) {
-            Dispatch *outer = thread->active;
-            if (*crossed || !outer || !outer->callback_sp || cursor.reg[4] != outer->callback_sp ||
+            Dispatch *outer = *crossed ? (*crossed)->parent : thread->active;
+            if (!outer || !outer->callback_sp || cursor.reg[4] != outer->callback_sp ||
                 outer->frame->saved.reg[4] <= cursor.reg[4])
                 return 0;
             // Resume the logical stack at the frame whose catch is
@@ -492,7 +496,7 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         if (!(f->land.flags & 1))
             continue;
         U64 target = 0;
-        int result = invoke(thread, f, info, 0, &target, frames + first);
+        int result = invoke(thread, f, info, 0, &target, frames + first, crossed);
         if (result == TRANSFERRED)
             return 2;
         if (result < 0)
@@ -593,8 +597,15 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     thread->record = old;
     thread->context = previous;
     --thread->depth;
-    if (resume == 2 && crossed)
-        transfer(crossed, ctx);
+    if (resume == 2 && crossed) {
+        // Return through each suspended dispatcher in turn. Jumping straight
+        // to the outermost one would leak its inner frame arrays and leave
+        // the thread's current exception and nesting counters inconsistent.
+        Dispatch *inner = thread->active;
+        if (inner != crossed)
+            inner->propagate = crossed;
+        transfer(inner, ctx);
+    }
     if (resume) {
         if (resume == 2 || !(flags & NONCONTINUABLE))
             return;

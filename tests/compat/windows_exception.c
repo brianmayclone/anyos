@@ -135,6 +135,12 @@ static U64 complete_catch(Record *r) {
     if (r->code != 0x80000029 || r->count != 2 || r->args[1] != 123 || stage != 3)
         ExitProcess(90);
     ++stage;
+    if (consolidate == 3) {
+        // A second native catch raises across both suspended callbacks.
+        consolidate = 2;
+        invoke_registered();
+        ExitProcess(96);
+    }
     if (consolidate == 2)
         RaiseException(0xe0012347, 1, 0, NULL);
     return (U64)resume_registered;
@@ -226,6 +232,14 @@ static int run(void) {
     } __except(_exception_code() == 0xe0012347) {
         if (stage != 5 || *__current_exception())
             return 94;
+    }
+    consolidate = 3;
+    __try {
+        invoke_registered();
+        return 97;
+    } __except(_exception_code() == 0xe0012347) {
+        if (stage != 6 || *__current_exception() || *__current_exception_context())
+            return 98;
     }
     int rtti = check_rtti();
     return rtti ? rtti : check_catch();
