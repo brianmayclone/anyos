@@ -82,3 +82,26 @@ fn optional_header_bounds_exclude_trailing_section_data() {
         assert!(pe::inspect(&image).is_err());
     }
 }
+
+#[test]
+fn sparse_installer_preflight_reads_only_headers() {
+    for wide in [false, true] {
+        let mut image = header(wide);
+        let offset = 0x0800_0000u32;
+        image[60..64].copy_from_slice(&offset.to_le_bytes());
+        let mut bytes = 0;
+        let info = pe::inspect_reader(|pos, buf| {
+            let start = if pos == 0 {
+                0
+            } else {
+                PE + (pos - u64::from(offset)) as usize
+            };
+            bytes += buf.len();
+            buf.copy_from_slice(&image[start..start + buf.len()]);
+            Some(())
+        })
+        .unwrap();
+        assert!(info.launchable_tier0());
+        assert_eq!(bytes, 64 + image.len() - PE);
+    }
+}

@@ -216,12 +216,29 @@ fn inspect(config: &WxeConfig, args: &[&str]) {
     let native_path =
         resolve_windows_path(config, &config.default_drive, &config.default_cwd, path)
             .unwrap_or_else(|| String::from(*path));
-    match fs::read_to_vec(&native_path) {
-        Ok(data) => {
-            print!("{}", crate::pe::diagnose(&data));
-        }
-        Err(_) => log_error!("wxe inspect: failed to read '{}'", native_path),
+    print!("{}", crate::pe::describe(inspect_file(&native_path)));
+}
+
+fn inspect_file(path: &str) -> Result<crate::pe::PeInfo, &'static str> {
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return Err("cannot open PE file");
     }
+    let result = crate::pe::inspect_reader(|offset, mut buf| {
+        if fs::lseek64(fd, offset as i64, fs::SEEK_SET)? != offset {
+            return None;
+        }
+        while !buf.is_empty() {
+            let count = fs::read(fd, buf) as usize;
+            if count == 0 || count > buf.len() {
+                return None;
+            }
+            buf = &mut buf[count..];
+        }
+        Some(())
+    });
+    fs::close(fd);
+    result
 }
 
 fn ensure_runtime(config: &WxeConfig) -> bool {
@@ -463,12 +480,9 @@ fn run(config: &WxeConfig, args: &[&str]) -> bool {
 }
 
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
-    let Ok(data) = fs::read_to_vec(native_path) else {
-        log_error!("wxe run: could not read '{}'", native_path);
-        return None;
-    };
-    print!("{}", crate::pe::diagnose(&data));
-    let Ok(pe) = crate::pe::inspect(&data) else {
+    let result = inspect_file(native_path);
+    print!("{}", crate::pe::describe(result));
+    let Ok(pe) = result else {
         log_error!("wxe run: invalid or unsupported PE header");
         return None;
     };
@@ -481,7 +495,6 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
         );
         return None;
     }
-    drop(data);
     let tid = process::wxe_spawn(native_path, &join_args(args));
     if tid == u32::MAX {
         log_fatal!("wxe run: failed to start '{}'", native_path);
@@ -902,10 +915,7 @@ fn shell_inspect(config: &WxeConfig, drive: &str, cwd: &str, target: &str) {
         log_error!("inspect: unsupported drive");
         return;
     };
-    match fs::read_to_vec(&native) {
-        Ok(data) => print!("{}", crate::pe::diagnose(&data)),
-        Err(_) => log_error!("inspect: failed to read '{}'", native),
-    }
+    print!("{}", crate::pe::describe(inspect_file(&native)));
 }
 
 fn shell_run(config: &WxeConfig, drive: &str, cwd: &str, target: &str, args: &[String]) {

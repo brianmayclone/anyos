@@ -66,33 +66,35 @@ impl PeInfo {
 }
 
 pub fn inspect(data: &[u8]) -> Result<PeInfo, &'static str> {
-    if data.len() < 0x40 {
-        return Err("file too small for DOS header");
-    }
-    if read_u16(data, 0)? != IMAGE_DOS_SIGNATURE {
+    inspect_reader(|offset, buf| {
+        let start = usize::try_from(offset).ok()?;
+        buf.copy_from_slice(data.get(start..start.checked_add(buf.len())?)?);
+        Some(())
+    })
+}
+
+/// Read only the DOS, NT and optional headers. Neither e_lfanew nor an
+/// installer payload determines how much memory the launcher allocates.
+pub fn inspect_reader(
+    mut read_at: impl FnMut(u64, &mut [u8]) -> Option<()>,
+) -> Result<PeInfo, &'static str> {
+    let mut dos = [0; 64];
+    read_at(0, &mut dos).ok_or("file too small for DOS header")?;
+    if read_u16(&dos, 0)? != IMAGE_DOS_SIGNATURE {
         return Err("missing MZ DOS signature");
     }
-
-    let pe_offset = read_u32(data, 0x3c)? as usize;
-    if pe_offset
-        .checked_add(24)
-        .map_or(true, |end| end > data.len())
-    {
-        return Err("PE header offset out of bounds");
-    }
-    if read_u32(data, pe_offset)? != IMAGE_NT_SIGNATURE {
+    let pe_offset = u64::from(read_u32(&dos, 0x3c)?);
+    let mut nt = [0; 24];
+    read_at(pe_offset, &mut nt).ok_or("PE header offset out of bounds")?;
+    if read_u32(&nt, 0)? != IMAGE_NT_SIGNATURE {
         return Err("missing PE signature");
     }
-
-    let coff = pe_offset + 4;
-    let machine = read_u16(data, coff)?;
-    let sections = read_u16(data, coff + 2)?;
-    let optional_size = read_u16(data, coff + 16)? as usize;
-    let opt = coff + 20;
-    let end = opt
-        .checked_add(optional_size)
-        .ok_or("optional header out of bounds")?;
-    let header = data.get(opt..end).ok_or("optional header out of bounds")?;
+    let machine = read_u16(&nt, 4)?;
+    let sections = read_u16(&nt, 6)?;
+    let optional_size = read_u16(&nt, 20)? as usize;
+    let mut optional = alloc::vec![0; optional_size];
+    read_at(pe_offset + 24, &mut optional).ok_or("optional header out of bounds")?;
+    let header = optional.as_slice();
     let optional_magic = read_u16(header, 0)?;
     // NumberOfRvaAndSizes immediately precedes the data directories.
     // PE32 includes BaseOfData and has narrower image and stack fields.
@@ -116,7 +118,7 @@ pub fn inspect(data: &[u8]) -> Result<PeInfo, &'static str> {
         machine,
         sections,
         optional_magic,
-        is_dll: read_u16(data, coff + 18)? & IMAGE_FILE_DLL != 0,
+        is_dll: read_u16(&nt, 22)? & IMAGE_FILE_DLL != 0,
         subsystem: read_u16(header, 68)?,
         entry_rva: read_u32(header, 16)?,
         image_base: if optional_magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC {
@@ -135,7 +137,11 @@ pub fn inspect(data: &[u8]) -> Result<PeInfo, &'static str> {
 }
 
 pub fn diagnose(data: &[u8]) -> String {
-    match inspect(data) {
+    describe(inspect(data))
+}
+
+pub fn describe(result: Result<PeInfo, &'static str>) -> String {
+    match result {
         Ok(info) => {
             let mut out = String::new();
             out.push_str(info.format_name());
