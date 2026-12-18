@@ -49,6 +49,9 @@ IMPORT U __stdcall GetTempFileNameW(const W *, const W *, U, W *);
 IMPORT uintptr_t __stdcall CreateFileW(const W *, U, U, const U *, U, U, uintptr_t);
 IMPORT int __stdcall WriteFile(uintptr_t, const void *, U, U *, void *);
 IMPORT int __stdcall CloseHandle(uintptr_t);
+IMPORT uintptr_t __stdcall CreateThread(void *, uintptr_t, U (__stdcall *)(void *), void *, U, U *);
+IMPORT U __stdcall WaitForSingleObject(uintptr_t, U);
+IMPORT int __stdcall GetExitCodeThread(uintptr_t, U *);
 IMPORT int __stdcall DeleteFileW(const W *);
 IMPORT U __stdcall GetErrorInfo(U, void **);
 IMPORT __declspec(noreturn) void __stdcall ExitProcess(U);
@@ -572,6 +575,58 @@ static int exercise(Dom *o) {
     return built ? built : save_test(o);
 }
 
+typedef struct { Dom *ordinary, *doc, *root, *model; } Shared;
+
+static U add_children(Shared *shared) {
+    for (U i = 0; i < 80; ++i) {
+        Dom *copy;
+        if (clone(shared->model, -1, &copy) || append(shared->root, copy, NULL))
+            return 83;
+        release(copy);
+    }
+    return 0;
+}
+
+static U __stdcall xml_worker(void *arg) {
+    Shared *shared = arg;
+    Dom *tmp;
+    if (CoInitializeEx(NULL, 0) || child(shared->ordinary, 45, &tmp) != 0x8001010e ||
+        child(shared->doc, 45, &tmp) || !string_is(tmp, 7, L"root"))
+        return 84;
+    release(tmp);
+    U hr = add_children(shared);
+    CoUninitialize();
+    return hr;
+}
+
+static int threaded_test(Dom *ordinary) {
+    static const U doc3[4] = {0x2933bf96, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    U cls[4], tid, code, count;
+    Shared shared = {.ordinary = ordinary};
+    if (CLSIDFromProgID(L"Msxml2.FreeThreadedDOMDocument.6.0", cls) ||
+        cls[0] != 0x88d96a06 || CoCreateInstance(cls, NULL, 1, doc3, (void **)&shared.doc) ||
+        !parse_is(shared.doc, L"<root><i a='1'/></root>", 1) ||
+        child(shared.doc, 45, &shared.root) || child(shared.root, 13, &shared.model))
+        return 85;
+    Dom *list;
+    if (child(shared.root, 12, &list))
+        return 86;
+    uintptr_t h = CreateThread(NULL, 0, xml_worker, &shared, 0, &tid);
+    if (!h || add_children(&shared) || WaitForSingleObject(h, 10000) || !GetExitCodeThread(h, &code))
+        return 87;
+    CloseHandle(h);
+    if (code)
+        return code;
+    if (SLOT(list, 8, U *)(list, &count) || count != 161)
+        return 88;
+    release(list);
+    release(shared.model);
+    release(shared.root);
+    if (release(shared.doc))
+        return 89;
+    return 0;
+}
+
 static int run(void) {
     static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
     static const U factory[4] = {1, 0, 0xc0, 0x46000000};
@@ -622,6 +677,9 @@ static int run(void) {
     if (SLOT(d, 0, const U *, void **)(d, doc3, &extended) || extended != document || !release(extended) ||
         CoCreateInstance(dom60, NULL, 1, doc3, &extended) || !extended)
         return 81;
+    int threaded = threaded_test(d);
+    if (threaded)
+        return threaded;
     int imported = import_test(extended);
     if (release(extended) || imported)
         return imported ? imported : 82;

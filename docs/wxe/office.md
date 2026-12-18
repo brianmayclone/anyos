@@ -441,6 +441,10 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   `IXMLDOMDocument2`. Its early-bound property methods expose
   `ProhibitDTD=true` and `SelectionLanguage=XPath`. Attempts to enable DTDs
   or switch query languages fail. Schema validation remains unsupported.
+- `Msxml2.FreeThreadedDOMDocument.6.0` supports concurrent in-process use.
+  The runtime serializes operations across free-threaded DOMs to protect
+  shared trees and cross-document moves. Ordinary documents still require
+  their creating thread. Moving nodes between threading models is unsupported.
 - [IXMLDOMDocument3 #512](https://github.com/brianmayclone/anyos/issues/512)
   adds the early-bound `importNode` method. It copies a node into the target
   document without inserting it or changing its original parent. A shallow

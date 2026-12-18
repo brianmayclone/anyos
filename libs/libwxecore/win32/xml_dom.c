@@ -7,6 +7,7 @@
 extern void *malloc(size_t);
 extern void free(void *);
 u32 __stdcall GetCurrentThreadId(void);
+void __stdcall Sleep(u32);
 uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, uintptr_t);
 int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
 int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
@@ -43,6 +44,33 @@ static const void *const document_vt[84], *const element_vt[52], *const attribut
                   *const node_vt[43], *const list_vt[12], *const map_vt[17],
                   *const error_vt[14], *const factory_vt[5];
 
+// A zero thread ID identifies a free-threaded DOM and its views.
+// Cross-document operations transfer entire view lists. Serialize those
+// objects together so a source and destination cannot be locked in opposite
+// orders. Reentrant calls reuse the outer guard. Ordinary DOMs retain their
+// existing apartment checks and do not contend on this gate.
+static u32 shared_owner;
+static int lock_dom(const Object *o) {
+    if (o->thread || o->kind == FACTORY)
+        return 0;
+    u32 tid = GetCurrentThreadId();
+    for (;;) {
+        u32 expected = 0;
+        if (__atomic_compare_exchange_n(&shared_owner, &expected, tid, 0,
+                                         __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return 1;
+        if (expected == tid)
+            return 0;
+        Sleep(0);
+    }
+}
+static void unlock_dom(int *locked) {
+    if (*locked)
+        __atomic_store_n(&shared_owner, 0, __ATOMIC_RELEASE);
+}
+#define DOM_LOCK(o) int dom_guard __attribute__((cleanup(unlock_dom))) = lock_dom(o)
+#define DOM_ACCESS(o) DOM_LOCK(o); if ((o)->thread && (o)->thread != GetCurrentThreadId()) return WRONG_THREAD
+
 static u32 __stdcall add_ref(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
 // The owner is strongly held by its same-apartment node wrappers. The
 // reverse links are weak so the document never retains a deleted node.
@@ -62,6 +90,7 @@ static void detach_view(Object *o) {
 }
 
 static u32 __stdcall release(Object *o) {
+    DOM_LOCK(o);
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs && o->kind != FACTORY) {
         SysFreeString(o->namespaces);
@@ -141,6 +170,7 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     default: o->vt = node_vt; break;
     }
     if (source) {
+        o->thread = source->thread;
         attach_view(o, source->owner ? source->owner : source);
         o->tree = source->tree;
         if (o->tree)
@@ -148,8 +178,9 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     }
     return o;
 }
+static Object shared_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
+
 static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **out) {
-    (void)factory;
     if (!out)
         return POINTER;
     *out = NULL;
@@ -158,6 +189,8 @@ static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **
     Object *o = make(NULL, XML_DOCUMENT, 0, 0);
     if (!o)
         return OOM;
+    if (factory == &shared_factory)
+        o->thread = 0;
     u32 hr = query(o, iid, out);
     release(o);
     return hr;
@@ -173,9 +206,9 @@ static u32 __stdcall lock_server(Object *factory, int lock) {
                                                   __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     return count ? 0 : INVALID;
 }
-u32 wxe_xml_factory(const u8 *iid, void **out) {
+u32 wxe_xml_factory(const u8 *iid, void **out, int threaded) {
     static Object factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
-    return query(&factory, iid, out);
+    return query(threaded ? &shared_factory : &factory, iid, out);
 }
 
 static int sep(u16 c) { return c == '\\' || c == '/'; }
@@ -242,8 +275,7 @@ static u32 write_all(uintptr_t file, const u8 *bytes, u32 count) {
 }
 
 static u32 __stdcall save(Object *o, Variant dest) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (dest.type != VT_BSTR)
         return dest.type == VT_UNKNOWN || dest.type == VT_DISPATCH ? UNSUPPORTED : INVALID;
     if (!local_path(dest.string))
@@ -301,8 +333,7 @@ static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
     if (!ok)
         return POINTER;
     *ok = 0;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     xml_release(o->tree);
     o->tree = NULL;
     o->error = (XmlError){0};
@@ -342,11 +373,11 @@ static u32 __stdcall parse_error(Object *o, Object **out) {
     if (!out)
         return POINTER;
     *out = NULL;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     Object *snapshot = make(NULL, ERROR_INFO, 0, 0);
     if (!snapshot)
         return OOM;
+    snapshot->thread = o->thread;
     snapshot->error = o->error;
     *out = snapshot;
     return 0;
@@ -356,8 +387,7 @@ static u32 __stdcall reason(Object *o, u16 **out) { return return_text(out, o->e
     static u32 __stdcall name(Object *o, type *out) {           \
         if (!out)                                               \
             return POINTER;                                     \
-        if (o->thread != GetCurrentThreadId())                   \
-            return WRONG_THREAD;                                \
+        DOM_ACCESS(o);                                           \
         *out = (field);                                         \
         return 0;                                               \
     }
@@ -378,8 +408,7 @@ static u32 __stdcall put_disabled(Object *o, Bool value) {
     return value ? UNSUPPORTED : 0;
 }
 static u32 __stdcall put_preserve(Object *o, Bool value) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     o->preserve = value ? -1 : 0;
     return 0;
 }
@@ -394,6 +423,7 @@ static u32 node(Object *o, u32 i, Object **out) {
     return *out ? 0 : OOM;
 }
 static u32 __stdcall owner(Object *o, Object **out) {
+    DOM_ACCESS(o);
     if (!out)
         return POINTER;
     *out = o->owner;
@@ -403,8 +433,7 @@ static u32 __stdcall owner(Object *o, Object **out) {
     return 0;
 }
 static u32 __stdcall parent(Object *o, Object **out) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (!o->owner || o->kind == XML_ATTRIBUTE)
         return node(o, 0, out);
     u32 index = o->tree->nodes[o->index].parent;
@@ -422,6 +451,7 @@ static u32 detached_copy(Object *doc, Object *source, Bool deep, Object **out) {
         release(copy);
         return OOM;
     }
+    copy->thread = doc->thread;
     attach_view(copy, doc);
     *out = copy;
     return 0;
@@ -433,7 +463,8 @@ static u32 __stdcall import_node(Object *doc, Object *source, Bool deep, Object 
     *out = NULL;
     if (!source || (source->vt != element_vt && source->vt != node_vt && source->vt != attribute_vt))
         return INVALID;
-    if (doc->thread != GetCurrentThreadId() || source->thread != doc->thread)
+    DOM_ACCESS(doc);
+    if (source->thread != doc->thread)
         return WRONG_THREAD;
     return detached_copy(doc, source, deep, out);
 }
@@ -450,14 +481,14 @@ static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
     if (!out)
         return POINTER;
     *out = NULL;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (o->kind != XML_DOCUMENT)
         return detached_copy(o->owner, o, deep, out);
     Object *copy = make(NULL, XML_DOCUMENT, 0, 0);
     if (!copy)
         return OOM;
     // The shared tree becomes private on either document's next edit.
+    copy->thread = o->thread;
     copy->preserve = o->preserve;
     if (o->namespaces && !(copy->namespaces = SysAllocString(o->namespaces))) {
         release(copy);
@@ -475,7 +506,7 @@ static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
 static Object *document(Object *o) { return o->owner ? o->owner : o; }
 
 static int child_type(Object *o) {
-    return o && (o->vt == element_vt || o->vt == node_vt) && o->tree && o->index;
+    return o && (o->vt == element_vt || o->vt == node_vt);
 }
 
 static void bind_node(Object *o, XmlTree *tree, u32 index) {
@@ -550,14 +581,18 @@ static int exclusive_snapshot(Object *doc, XmlTree *tree) {
 }
 
 static u32 edit_child(Object *o, Object *fresh, Object *old, Object **out) {
+    DOM_ACCESS(o);
     if (out)
         *out = NULL;
     if ((o->kind != XML_ELEMENT && o->kind != XML_DOCUMENT) ||
         (!fresh && !old) || (old && !child_type(old)) || (fresh && !child_type(fresh)))
         return INVALID;
-    if (o->thread != GetCurrentThreadId() || (old && o->thread != old->thread) ||
+    if ((old && o->thread != old->thread) ||
         (fresh && o->thread != fresh->thread))
         return WRONG_THREAD;
+    // Inspect mutable node locations only after the threading model check.
+    if ((old && (!old->tree || !old->index)) || (fresh && (!fresh->tree || !fresh->index)))
+        return INVALID;
     Object *dest = document(o), *src = fresh ? document(fresh) : NULL;
     XmlTree *base = o->tree, *input = fresh ? fresh->tree : NULL;
     u32 at = old ? old->index : 0, first = fresh ? fresh->index : 0, target = o->index;
@@ -647,8 +682,7 @@ static u32 __stdcall remove_child(Object *o, Object *old, Object **out) {
 
 #define RELATED(name, field)                                                       \
     static u32 __stdcall name(Object *o, Object **out) {                             \
-        if (o->thread != GetCurrentThreadId())                                       \
-            return WRONG_THREAD;                                                    \
+        DOM_ACCESS(o);                                                               \
         return node(o, o->tree ? o->tree->field : 0, out);                           \
     }
 RELATED(document_element, root)
@@ -659,6 +693,7 @@ RELATED(previous_sibling, nodes[o->index].prev)
 #undef RELATED
 
 static u32 __stdcall node_name(Object *o, u16 **out) {
+    DOM_ACCESS(o);
     switch (o->kind) {
     case XML_DOCUMENT: return return_text(out, L"#document");
     case XML_TEXT: return return_text(out, L"#text");
@@ -668,16 +703,14 @@ static u32 __stdcall node_name(Object *o, u16 **out) {
     }
 }
 static u32 __stdcall raw_xml(Object *o, u16 **out) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     return o->tree ? return_slice(out, o->tree->nodes[o->index].raw) : return_text(out, L"");
 }
 static u32 __stdcall text(Object *o, u16 **out) {
     if (!out)
         return POINTER;
     *out = NULL;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (!o->tree)
         return return_text(out, L"");
     const XmlNode *nodes = o->tree->nodes, *n = nodes + o->index;
@@ -713,8 +746,7 @@ static u32 as_variant(const XmlNode *n, Variant *out) {
     return hr;
 }
 static u32 __stdcall node_value(Object *o, Variant *out) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     return as_variant(o->tree ? o->tree->nodes + o->index : NULL, out);
 }
 // Early-bound clients also pass plain NUL-terminated UTF-16 names here.
@@ -734,16 +766,19 @@ static u32 named_attribute(const XmlNode *nodes, u32 element, const u16 *key) {
     return 0;
 }
 static u32 __stdcall get_attribute(Object *o, const u16 *key, Variant *out) {
+    DOM_ACCESS(o);
     const XmlNode *nodes = o->tree->nodes;
     u32 i = named_attribute(nodes, o->index, key);
     return as_variant(i ? nodes + i : NULL, out);
 }
 static u32 __stdcall attribute_node(Object *o, const u16 *key, Object **out) {
+    DOM_ACCESS(o);
     u32 i = named_attribute(o->tree->nodes, o->index, key);
     return node(o, i, out);
 }
 
 static u32 __stdcall item(Object *o, u32 i, Object **out) {
+    DOM_ACCESS(o);
     if (o->live_children && i < o->count) {
         u32 j = o->tree->nodes[o->index].first;
         while (i--)
@@ -753,8 +788,7 @@ static u32 __stdcall item(Object *o, u32 i, Object **out) {
     return node(o, i < o->count ? o->items[i] : 0, out);
 }
 static u32 __stdcall next(Object *o, Object **out) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     u32 hr = o->live_children ? node(o, o->next_child, out) : item(o, o->cursor, out);
     if (!hr) {
         ++o->cursor;
@@ -764,8 +798,7 @@ static u32 __stdcall next(Object *o, Object **out) {
     return hr;
 }
 static u32 __stdcall reset(Object *o) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     o->cursor = 0;
     if (o->live_children && o->tree)
         o->next_child = o->tree->nodes[o->index].first;
@@ -774,8 +807,7 @@ static u32 __stdcall reset(Object *o) {
 static u32 __stdcall children(Object *o, Object **out) {
     if (!out)
         return POINTER;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     const XmlNode *nodes = o->tree ? o->tree->nodes : NULL;
     u32 first = nodes ? nodes[o->index].first : 0;
     Object *list = *out = make(o, LIST, o->index, 0);
@@ -788,6 +820,7 @@ static u32 __stdcall children(Object *o, Object **out) {
     return 0;
 }
 static u32 __stdcall attributes(Object *o, Object **out) {
+    DOM_ACCESS(o);
     if (!out)
         return POINTER;
     *out = NULL;
@@ -1025,8 +1058,7 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
     return deep || i == root;
 }
 static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int tag_name, Step *steps) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     u32 units = SysStringLen(path);
     if (!units || units > 4096 || (SysStringByteLen(path) & 1))
         return INVALID;
@@ -1182,8 +1214,7 @@ static int property_name(const u16 *s, const char *name) {
     return n == SysStringLen(s) && same_name(s, name);
 }
 static u32 __stdcall set_property(Object *o, const u16 *name, Variant v) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (property_name(name, "prohibitdtd")) {
         if (v.type != VT_BOOL)
             return BAD_TYPE;
@@ -1213,8 +1244,7 @@ static u32 __stdcall get_property(Object *o, const u16 *name, Variant *v) {
     if (!v)
         return POINTER;
     *v = (Variant){0};
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (property_name(name, "prohibitdtd")) {
         v->type = VT_BOOL;
         v->boolean = -1;
