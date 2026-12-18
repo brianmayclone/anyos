@@ -149,6 +149,11 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         172 => LINUX_SYS_PRCTL,
         175 => LINUX_SYS_RT_SIGPROCMASK,
         176 => LINUX_SYS_RT_SIGPENDING,
+        180 | 181 => {
+            // i386 passes the signed 64-bit offset in esi (low), edi (high).
+            args[3] = d | (e << 32);
+            if number == 180 { LINUX_SYS_PREAD64 } else { LINUX_SYS_PWRITE64 }
+        }
         183 => LINUX_SYS_GETCWD,
         191 => return getrlimit(a, b),
         192 => return linux_mmap(a, b, c, d, e as u32, f << 12),

@@ -6,6 +6,9 @@ extern int snprintf(char *, __SIZE_TYPE__, const char *, ...);
 extern long syscall(long, ...);
 extern int open(const char *, int, ...);
 extern int close(int);
+extern long read(int, void *, __SIZE_TYPE__);
+extern long pread64(int, void *, __SIZE_TYPE__, long long);
+extern long pwrite64(int, const void *, __SIZE_TYPE__, long long);
 extern int fsync(int);
 extern int stat(const char *, void *);
 extern int fstat(int, void *);
@@ -86,6 +89,22 @@ static void *change_mask(void *arg) {
     return umask(0007) == 0027 ? arg : (void *)0;
 }
 
+static int check_positioned_io(int fd) {
+    char data[5] = {0};
+    if (pwrite64(fd, "abcd", 4, 0) != 4 || pwrite64(fd, "XY", 2, 1) != 2 ||
+        pread64(fd, data, 3, 1) != 3 || strcmp(data, "XYd"))
+        return 26;
+    // Dropping the high word would turn this EOF into a read from offset one.
+    if (pread64(fd, data, 1, (1LL << 32) + 1) != 0 ||
+        pread64(fd, data, 1, -1) != -1 || *__errno_location() != 22 ||
+        pwrite64(fd, "z", 1, -1) != -1 || *__errno_location() != 22)
+        return 27;
+    // Neither positioned operation may advance the ordinary file offset.
+    if (read(fd, data, 4) != 4 || strcmp(data, "aXYd"))
+        return 28;
+    return 0;
+}
+
 static int check_mkdir_links(int dir, const char *name, const char *path, const char *link) {
     char actual[80], alias[80];
     snprintf(actual, sizeof actual, "%s/sub", path);
@@ -131,6 +150,9 @@ static int check(void) {
         unlink(path);
         return identity;
     }
+    int positioned = check_positioned_io(fd);
+    if (positioned)
+        return positioned;
     if (fchmod(fd, 0711) || fsync(fd) || mode_at(fd, "") != 0711 || close(fd))
         return 4;
     fd = syscall(open_nr, path, 0x42, 0600);
