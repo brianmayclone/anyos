@@ -57,8 +57,69 @@ fn rotate_hw_to_logical(
 // ── Desktop Input Methods ──────────────────────────────────────────────────
 
 impl Desktop {
+    fn move_desktop_cursor(&mut self) {
+        // Update HW cursor position
+        // Multi-monitor HW cursor routing: locate the output whose
+        // virtual rect currently contains the cursor, send a per-
+        // scanout MOVE_CURSOR with the local coordinates, and hide /
+        // show the cursor on the others as needed. Single-output
+        // setups skip the routing and go through the legacy path.
+        if self.compositor.outputs.len() >= 2 {
+            // Find the output the cursor is on. output_at falls back
+            // to the primary if the cursor is in a gap, which is
+            // what we want.
+            let (target_id, lx, ly) = {
+                let o = self.compositor.output_at(self.mouse_x, self.mouse_y);
+                let lx = (self.mouse_x - o.virtual_x).max(0);
+                let ly = (self.mouse_y - o.virtual_y).max(0);
+                (o.id, lx, ly)
+            };
+            // If the cursor crossed an output boundary since the
+            // last move, position the cursor on the new output BEFORE
+            // making it visible there — virtio-gpu's show_cursor uses
+            // the driver's last-known cursor (x, y), which still
+            // points to the previous output's coordinate space and
+            // typically lands off-screen on a smaller secondary
+            // output. Move first, hide-old + show-new second.
+            let prev = self.last_cursor_output.replace(target_id);
+            if prev != Some(target_id) {
+                anyos_std::println!(
+                    "[cursor] output transition: {} -> {} virt=({},{}) local=({},{})",
+                    match prev {
+                        Some(p) => alloc::format!("M{}", p),
+                        None => alloc::string::String::from("(initial)"),
+                    },
+                    target_id,
+                    self.mouse_x,
+                    self.mouse_y,
+                    lx,
+                    ly
+                );
+                self.compositor.move_hw_cursor_on_output(target_id, lx, ly);
+                if let Some(p) = prev {
+                    if p != target_id {
+                        self.compositor.set_hw_cursor_visible_on_output(p, false);
+                    }
+                }
+                self.compositor
+                    .set_hw_cursor_visible_on_output(target_id, true);
+            } else {
+                self.compositor.move_hw_cursor_on_output(target_id, lx, ly);
+            }
+        } else {
+            // Single-output: legacy path. Clamp inside the primary's
+            // bounds so the HW cursor never lands on a garbage offscreen
+            // address.
+            let pw = self.compositor.width() as i32;
+            let ph = self.compositor.height() as i32;
+            let hw_x = self.mouse_x.clamp(0, pw - 1);
+            let hw_y = self.mouse_y.clamp(0, ph - 1);
+            self.compositor.move_hw_cursor(hw_x, hw_y);
+        }
+    }
+
     fn pointer_locked_window(&self) -> Option<u32> {
-        if self.current_cursor != CursorShape::Hidden {
+        if self.approval.is_some() || self.current_cursor != CursorShape::Hidden {
             return None;
         }
         if let Some(fs_win_id) = self.fullscreen_window {
@@ -265,18 +326,26 @@ impl Desktop {
                     }
                     let buttons = evt[1];
                     let down = evt[2] != 0;
-                    self.handle_mouse_button(buttons, down);
+                    if self.approval.is_some() {
+                        if down && buttons & 1 != 0 { self.approval_input(None); }
+                    } else {
+                        self.handle_mouse_button(buttons, down);
+                    }
                     needs_compose = true;
                 }
                 INPUT_MOUSE_SCROLL => {
                     let dz = evt[1] as i32;
-                    self.handle_scroll(dz);
+                    if self.approval.is_none() { self.handle_scroll(dz); }
                 }
                 INPUT_KEY_DOWN => {
-                    self.handle_key(evt[1], evt[2], evt[3], true);
+                    if self.approval.is_some() {
+                        self.approval_input(Some((evt[1], evt[2])));
+                    } else {
+                        self.handle_key(evt[1], evt[2], evt[3], true);
+                    }
                 }
                 INPUT_KEY_UP => {
-                    self.handle_key(evt[1], evt[2], evt[3], false);
+                    if self.approval.is_none() { self.handle_key(evt[1], evt[2], evt[3], false); }
                 }
                 _ => {}
             }
@@ -343,6 +412,12 @@ impl Desktop {
             };
         } else {
             self.mouse_y = new_y;
+        }
+
+        if self.approval.is_some() {
+            self.move_desktop_cursor();
+            self.set_cursor_shape(CursorShape::Arrow);
+            return;
         }
 
         // Handle window drag — clamp Y so windows can never go under the menubar.
@@ -452,64 +527,7 @@ impl Desktop {
             }
         }
 
-        // Update HW cursor position
-        // Multi-monitor HW cursor routing: locate the output whose
-        // virtual rect currently contains the cursor, send a per-
-        // scanout MOVE_CURSOR with the local coordinates, and hide /
-        // show the cursor on the others as needed. Single-output
-        // setups skip the routing and go through the legacy path.
-        if self.compositor.outputs.len() >= 2 {
-            // Find the output the cursor is on. output_at falls back
-            // to the primary if the cursor is in a gap, which is
-            // what we want.
-            let (target_id, lx, ly) = {
-                let o = self.compositor.output_at(self.mouse_x, self.mouse_y);
-                let lx = (self.mouse_x - o.virtual_x).max(0);
-                let ly = (self.mouse_y - o.virtual_y).max(0);
-                (o.id, lx, ly)
-            };
-            // If the cursor crossed an output boundary since the
-            // last move, position the cursor on the new output BEFORE
-            // making it visible there — virtio-gpu's show_cursor uses
-            // the driver's last-known cursor (x, y), which still
-            // points to the previous output's coordinate space and
-            // typically lands off-screen on a smaller secondary
-            // output. Move first, hide-old + show-new second.
-            let prev = self.last_cursor_output.replace(target_id);
-            if prev != Some(target_id) {
-                anyos_std::println!(
-                    "[cursor] output transition: {} -> {} virt=({},{}) local=({},{})",
-                    match prev {
-                        Some(p) => alloc::format!("M{}", p),
-                        None => alloc::string::String::from("(initial)"),
-                    },
-                    target_id,
-                    self.mouse_x,
-                    self.mouse_y,
-                    lx,
-                    ly
-                );
-                self.compositor.move_hw_cursor_on_output(target_id, lx, ly);
-                if let Some(p) = prev {
-                    if p != target_id {
-                        self.compositor.set_hw_cursor_visible_on_output(p, false);
-                    }
-                }
-                self.compositor
-                    .set_hw_cursor_visible_on_output(target_id, true);
-            } else {
-                self.compositor.move_hw_cursor_on_output(target_id, lx, ly);
-            }
-        } else {
-            // Single-output: legacy path. Clamp inside the primary's
-            // bounds so the HW cursor never lands on a garbage offscreen
-            // address.
-            let pw = self.compositor.width() as i32;
-            let ph = self.compositor.height() as i32;
-            let hw_x = self.mouse_x.clamp(0, pw - 1);
-            let hw_y = self.mouse_y.clamp(0, ph - 1);
-            self.compositor.move_hw_cursor(hw_x, hw_y);
-        }
+        self.move_desktop_cursor();
 
         // Update cursor shape
         if self.dragging.is_some() {
@@ -1898,6 +1916,7 @@ impl Desktop {
     /// maps RFB keysyms to `(scancode, char_val)` before calling this.
     /// `mods` uses the same modifier bit encoding as hardware key events.
     pub(crate) fn inject_key_event(&mut self, scancode: u32, char_val: u32, mods: u32, down: bool) {
+        if self.approval.is_some() { return; }
         // Reuse the hardware path — volume-key intercept is intentionally skipped
         // for injected events so vncd cannot mute/unmute the system.
         self.current_modifiers = mods;
@@ -1914,6 +1933,7 @@ impl Desktop {
     /// vmmouse / single-output edge-guard so clicks on a secondary
     /// SPICE display actually land on that output.
     pub(crate) fn inject_pointer_event_virtual(&mut self, x: i32, y: i32, buttons: u8) {
+        if self.approval.is_some() { return; }
         self.apply_mouse_move_absolute_virtual(x, y);
         self.dispatch_injected_buttons(buttons);
     }
@@ -1924,6 +1944,7 @@ impl Desktop {
     /// state change if any button bit differs from the previous state.
     /// `buttons` uses the RFB mask: bit 0 = left, bit 1 = middle, bit 2 = right.
     pub(crate) fn inject_pointer_event(&mut self, x: i32, y: i32, buttons: u8) {
+        if self.approval.is_some() { return; }
         self.apply_mouse_move_absolute(x, y);
         self.dispatch_injected_buttons(buttons);
     }

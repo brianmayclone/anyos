@@ -1,0 +1,302 @@
+//! Interactive approval of a fixed system action. The requester never sees
+//! credentials or receives a new UID, capability set, or transferable token.
+use super::{
+    helpers::{copy_to_user_bytes, copy_user_bytes},
+    is_compositor, sys_desktop_session,
+};
+use crate::{
+    sync::spinlock::Spinlock,
+    task::{scheduler, users},
+};
+
+// Do not let a 32-bit uptime wrap revive an expired approval.
+fn monotonic_ms() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        crate::arch::x86::pit::real_ms_since_boot()
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        crate::arch::hal::timer_current_ticks64()
+    }
+}
+
+const PENDING_MS: u64 = 90_000;
+const ACTIVE_MS: u64 = 600_000;
+const WAIT: u32 = 1;
+const ALLOWED: u32 = 2;
+const DENIED: u32 = 3;
+const BUSY: u32 = 4;
+pub(crate) const LINUX_RUNTIME: u32 = 1;
+pub(crate) const WINDOWS_RUNTIME: u32 = 2;
+
+#[derive(Clone, Copy, PartialEq)]
+struct Owner {
+    tid: u32,
+    address_space: u64,
+    uid: u16,
+    session: u32,
+}
+
+impl Owner {
+    fn current() -> Option<Self> {
+        let session = sys_desktop_session(0);
+        let uid = scheduler::current_thread_uid();
+        if session == 0 || session as u16 != uid {
+            return None;
+        }
+        Some(Self {
+            tid: scheduler::current_tid(),
+            address_space: scheduler::current_thread_page_directory()?.as_u64(),
+            uid,
+            session,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Request {
+    owner: Owner,
+    action: u32,
+    image: u32,
+    id: u32,
+    state: u32,
+    since: u64,
+    failures: u8,
+}
+
+impl Request {
+    fn live(&self, session: u32, now: u64) -> bool {
+        let ttl = if self.state == ALLOWED {
+            ACTIVE_MS
+        } else {
+            PENDING_MS
+        };
+        self.owner.session == session && now.wrapping_sub(self.since) < ttl
+    }
+}
+
+struct Queue {
+    sequence: u32,
+    slots: [Option<Request>; 8],
+}
+
+static QUEUE: Spinlock<Queue> = Spinlock::new(Queue {
+    sequence: 0,
+    slots: [None; 8],
+});
+
+fn administrator(uid: u16, gid: u16) -> bool {
+    uid == 0 || gid == 0 || users::is_member(uid, 0)
+}
+
+fn existing_right() -> bool {
+    let uid = scheduler::current_thread_uid();
+    uid == 0 || administrator(uid, scheduler::current_thread_gid())
+}
+
+fn scope(action: u32) -> u32 {
+    match action {
+        1 | 3 | 4 | 5 => LINUX_RUNTIME,
+        2 | 6 => WINDOWS_RUNTIME,
+        _ => 0,
+    }
+}
+
+pub(crate) fn allowed(action: u32) -> bool {
+    if existing_right() {
+        return true;
+    }
+    let Some(owner) = Owner::current() else {
+        return false;
+    };
+    let now = monotonic_ms();
+    QUEUE.lock().slots.iter().flatten().any(|r| {
+        r.owner == owner
+            && scope(r.action) == action
+            && r.state == ALLOWED
+            && r.live(owner.session, now)
+    })
+}
+
+/// Only the native LXE package tool may delegate a cache refresh to its
+/// directly spawned Debian helper. The child never obtains its own grant.
+pub(crate) fn cache_worker(executables: &[&str]) -> bool {
+    if !scheduler::current_thread_abi().is_linux() {
+        return false;
+    }
+    let mut root = [0; 256];
+    let len = scheduler::current_thread_linux_rootfs(&mut root);
+    if root.get(..len) != Some(b"/System/var/lxe/rootfs") {
+        return false;
+    }
+    let Some(child) = Owner::current() else {
+        return false;
+    };
+    let Some(exe) = scheduler::thread_linux_exe(child.tid) else {
+        return false;
+    };
+    if !executables.contains(&exe.as_ref()) {
+        return false;
+    }
+    let parent = scheduler::current_parent_tid();
+    let Some(pd) = scheduler::thread_page_directory(parent) else {
+        return false;
+    };
+    let owner = Owner {
+        tid: parent,
+        address_space: pd.as_u64(),
+        ..child
+    };
+    let now = monotonic_ms();
+    QUEUE.lock().slots.iter().flatten().any(|r| {
+        r.owner == owner
+            && matches!(r.image, 2 | 4)
+            && matches!(r.action, 1 | 3 | 4)
+            && r.state == ALLOWED
+            && r.live(owner.session, now)
+    })
+}
+
+/// Check, request, poll and release always refer to the current thread.
+/// Compositor-only operations use an opaque sequence number to reject stale replies.
+pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
+    if op >= 4 {
+        if !is_compositor() {
+            return 0;
+        }
+        return dialog(op, arg, ptr);
+    }
+    if scope(arg) == 0 || scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::AnyOs
+    {
+        return 0;
+    }
+    if existing_right() {
+        return ALLOWED;
+    }
+    let Some(owner) = Owner::current() else {
+        return DENIED;
+    };
+    let now = monotonic_ms();
+    let image = scheduler::current_system_image();
+    // Recover slots left behind by a killed process, without nesting locks.
+    if op == 1 {
+        let snapshot = QUEUE.lock().slots;
+        for r in snapshot.iter().flatten() {
+            if scheduler::thread_page_directory(r.owner.tid).map(|p| p.as_u64())
+                != Some(r.owner.address_space)
+            {
+                for slot in &mut QUEUE.lock().slots {
+                    if slot.is_some_and(|candidate| candidate.id == r.id) {
+                        *slot = None;
+                    }
+                }
+            }
+        }
+    }
+    let mut q = QUEUE.lock();
+    for slot in &mut q.slots {
+        if let Some(r) = slot {
+            if !r.live(owner.session, now) {
+                *slot = None;
+            } else if r.owner == owner && r.action == arg {
+                let state = r.state;
+                if op == 3 || (op == 2 && state == DENIED) {
+                    *slot = None;
+                }
+                return state;
+            }
+        }
+    }
+    if op != 1 {
+        return DENIED;
+    }
+    let Some(i) = q.slots.iter().position(Option::is_none) else {
+        return BUSY;
+    };
+    q.sequence = q.sequence.wrapping_add(1).max(1);
+    q.slots[i] = Some(Request {
+        owner,
+        action: arg,
+        image,
+        id: q.sequence,
+        state: WAIT,
+        since: now,
+        failures: 0,
+    });
+    WAIT
+}
+
+fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
+    let session = sys_desktop_session(0);
+    let now = monotonic_ms();
+    let Some(request) = QUEUE
+        .lock()
+        .slots
+        .iter()
+        .flatten()
+        .find(|r| r.state == WAIT && r.live(session, now) && (op == 4 || r.id == id))
+        .copied()
+    else {
+        return 0;
+    };
+    if scheduler::thread_page_directory(request.owner.tid).map(|p| p.as_u64())
+        != Some(request.owner.address_space)
+    {
+        let mut q = QUEUE.lock();
+        for slot in &mut q.slots {
+            if slot.is_some_and(|r| r.id == request.id) {
+                *slot = None;
+            }
+        }
+        return 0;
+    }
+    if op == 4 {
+        let mut body = [0; 16];
+        body[..4].copy_from_slice(&request.id.to_le_bytes());
+        body[4..8].copy_from_slice(&request.action.to_le_bytes());
+        body[8..12].copy_from_slice(&request.owner.tid.to_le_bytes());
+        body[12..].copy_from_slice(&request.image.to_le_bytes());
+        return copy_to_user_bytes(ptr, &body, body.len()) as u32;
+    }
+    if !matches!(op, 5 | 6) {
+        return 0;
+    }
+    // Never hold the queue lock over a user copy, password hash or scheduler request.
+    let verified = op == 6 && authenticate(ptr);
+    let now = monotonic_ms();
+    let session = sys_desktop_session(0);
+    let mut q = QUEUE.lock();
+    let Some(r) = q.slots.iter_mut().flatten().find(|r| {
+        r.id == id && r.state == WAIT && r.owner == request.owner && r.live(session, now)
+    }) else {
+        return 0;
+    };
+    if verified {
+        r.state = ALLOWED;
+        r.since = now;
+    } else {
+        r.failures += 1;
+        if op == 5 || r.failures >= 3 {
+            r.state = DENIED;
+        }
+    }
+    r.state
+}
+
+fn authenticate(ptr: u64) -> bool {
+    let Some(mut buf) = copy_user_bytes(ptr, 160, 160) else {
+        return false;
+    };
+    fn field(bytes: &[u8]) -> Option<&str> {
+        core::str::from_utf8(&bytes[..bytes.iter().position(|&b| b == 0)?]).ok()
+    }
+    let ok = field(&buf[..32])
+        .zip(field(&buf[32..]))
+        .and_then(|(name, password)| users::authenticate(name, password))
+        .is_some_and(|(uid, gid)| administrator(uid, gid));
+    for byte in &mut buf {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    ok
+}

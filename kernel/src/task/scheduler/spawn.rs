@@ -125,6 +125,7 @@ pub(crate) fn prepare_thread_in_current_process(
         parent_cwd,
         parent_caps,
         parent_app_id,
+        parent_system_image,
         parent_uid,
         parent_gid,
         parent_pcid,
@@ -166,6 +167,7 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.cwd,
             thread.capabilities,
             thread.app_id,
+            thread.system_image,
             thread.uid,
             thread.gid,
             thread.pcid,
@@ -216,6 +218,7 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.cwd = parent_cwd;
             thread.capabilities = parent_caps;
             thread.app_id = parent_app_id;
+            thread.system_image = parent_system_image;
             thread.uid = parent_uid;
             thread.gid = parent_gid;
             thread.mmap_next = parent_mmap_next;
@@ -264,6 +267,7 @@ pub fn create_linux_clone_thread(
         parent_exe,
         parent_caps,
         parent_app_id,
+        parent_system_image,
         parent_uid,
         parent_gid,
         parent_linux_identity,
@@ -320,6 +324,7 @@ pub fn create_linux_clone_thread(
             thread.linux_exe.clone(),
             thread.capabilities,
             thread.app_id,
+            thread.system_image,
             thread.uid,
             thread.gid,
             if share_fs { thread.linux_identity.clone() } else { thread.linux_identity.forked() },
@@ -372,6 +377,7 @@ pub fn create_linux_clone_thread(
     thread.linux_exe = parent_exe;
     thread.capabilities = parent_caps;
     thread.app_id = parent_app_id;
+    thread.system_image = parent_system_image;
     thread.uid = parent_uid;
     thread.gid = parent_gid;
     thread.linux_identity = parent_linux_identity;

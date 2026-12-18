@@ -2,6 +2,8 @@
 //! Delegates to the mounted filesystem (exFAT or FAT16) and manages the global open file table.
 
 mod cache;
+mod protected;
+pub(crate) use protected::system_image;
 mod esp;
 pub(crate) mod file_bind;
 pub(crate) mod ofd;
@@ -1204,7 +1206,7 @@ fn execute_detached_open(
                     if plan.flags.truncate && plan.flags.write {
                         let (parent_path, filename) = split_parent_name(q)?;
                         let (pr_inode, _, _) = if plan.fs_id == 3 {
-                            let pr = resolve_exfat_path(&exfat, parent_path, true)?;
+                            let pr = path::write_parent(&exfat, parent_path, filename)?;
                             (pr.inode, pr.file_type, pr.size)
                         } else {
                             exfat.lookup(parent_path)?
@@ -1234,7 +1236,7 @@ fn execute_detached_open(
                 Err(FsError::NotFound) if plan.flags.create => {
                     let (parent_path, filename) = split_parent_name(q)?;
                     let (pr_inode, pr_type, _) = if plan.fs_id == 3 {
-                        let pr = resolve_exfat_path(&exfat, parent_path, true)?;
+                        let pr = path::write_parent(&exfat, parent_path, filename)?;
                         (pr.inode, pr.file_type, pr.size)
                     } else {
                         exfat.lookup(parent_path)?
@@ -2533,6 +2535,7 @@ fn open_routed(
     } else {
         route.backing(path)?
     };
+    if flags.write || flags.create || flags.truncate || flags.append { protected::change(path)?; }
     let slot = open_backing(path, flags, mode, required)?;
     if let tmpfs::Route::Disk { pin, .. } = route {
         // The global slot is still private until the caller publishes it.
@@ -2924,12 +2927,16 @@ fn open_backing(
             let mut exfat_guard = exfat_drv.lock_inner();
             let exfat = &mut *exfat_guard;
             // Resolve symlinks in the path before opening
-            let lookup_result = resolve_exfat_path(exfat, path, true);
+            let lookup_result = if flags.write || flags.append || flags.create || flags.truncate {
+                path::write_parent(exfat, path, "")
+            } else {
+                resolve_exfat_path(exfat, path, true)
+            };
             match lookup_result {
                 Ok(r) => {
                     if flags.truncate && flags.write {
                         let (parent_path, filename) = split_parent_name(path)?;
-                        let pr = resolve_exfat_path(exfat, parent_path, true)?;
+                        let pr = path::write_parent(exfat, parent_path, filename)?;
                         let (pc, _) = crate::fs::exfat::decode_inode(pr.inode);
                         exfat.truncate_file(pc, filename)?;
                         (0u32, r.file_type, 0u64, pc, FileTimes::default())
@@ -2947,7 +2954,7 @@ fn open_backing(
                 }
                 Err(FsError::NotFound) if flags.create => {
                     let (parent_path, filename) = split_parent_name(path)?;
-                    let pr = resolve_exfat_path(exfat, parent_path, true)?;
+                    let pr = path::write_parent(exfat, parent_path, filename)?;
                     if pr.file_type != FileType::Directory {
                         return Err(FsError::NotADirectory);
                     }
@@ -4709,6 +4716,7 @@ fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<(), FsError> {
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Result<usize, FsError> {
     let writer = slot_writer(slot)?;
+    protected::descriptor(slot)?;
     flush_exfat_append_locked(slot, &writer)?;
     let DetachedWritePrep::Ready(plan) = prepare_detached_write(slot, buf.len(), Some(offset))? else {
         return Err(FsError::IoError);
@@ -4722,6 +4730,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
     let writer = slot_writer(slot_id)?;
+    protected::descriptor(slot_id)?;
     seek_append_handle_to_eof(slot_id)?;
     match prepare_exfat_append_buffer_write(slot_id, buf, &writer)? {
         ExFatAppendBufferWrite::Buffered(buffered) => return Ok(buffered),
@@ -5495,6 +5504,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
         return volume.delete(rel);
     }
     let path = route.writable(path)?;
+    protected::change(path)?;
     let _change = file_bind::changing(path, None)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return driver.lock().delete(rel);
@@ -5625,6 +5635,8 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
         (tmpfs::Route::Ram(..), _) | (_, tmpfs::Route::Ram(..)) => return Err(FsError::NotSupported),
         (a, b) => (a.writable(old_path)?, b.writable(new_path)?),
     };
+    protected::change(old_path)?;
+    protected::change(new_path)?;
     let _change = file_bind::changing(old_path, Some(new_path))?;
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
@@ -5758,6 +5770,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
         return volume.mkdir(rel, mode);
     }
     let path = route.writable(path)?;
+    protected::change(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -6355,6 +6368,7 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
         return node.truncate(new_size);
     }
     let path = route.writable(path)?;
+    protected::change(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -6376,7 +6390,7 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
         let (inode, times) = {
             let mut exfat = driver.lock_inner();
             let (parent_path, filename) = split_parent_name(&relative)?;
-            let parent = resolve_exfat_path(&exfat, parent_path, true)?;
+            let parent = path::write_parent(&exfat, parent_path, filename)?;
             if parent.file_type != FileType::Directory {
                 return Err(FsError::NotADirectory);
             }
@@ -7117,6 +7131,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
         return volume.symlink(rel, target);
     }
     let link_path = route.writable(link_path)?;
+    protected::change(link_path)?;
     if esp::volume(link_path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -7156,7 +7171,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
                 return Err(FsError::InvalidPath);
             }
             let mut exfat = exfat.lock_inner();
-            let pr = resolve_exfat_path(&exfat, parent, true)?;
+            let pr = path::write_parent(&exfat, parent, name)?;
             if pr.file_type != FileType::Directory {
                 return Err(FsError::NotADirectory);
             }
@@ -7305,7 +7320,7 @@ fn execute_detached_symlink(plan: &DetachedSymlink) -> Result<(), FsError> {
     match &plan.backend {
         DetachedSymlinkBackend::ExFat(driver) => {
             let mut exfat = driver.lock_inner();
-            let pr = resolve_exfat_path(&exfat, parent, true)?;
+            let pr = path::write_parent(&exfat, parent, name)?;
             if pr.file_type != FileType::Directory {
                 return Err(FsError::NotADirectory);
             }
@@ -7492,6 +7507,7 @@ pub(crate) fn set_times(
         return volume.writable_node(rel)?.set_times(change, checked_permissions);
     }
     let path = route.writable(path)?;
+    protected::change(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
@@ -7525,6 +7541,7 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
         return volume.writable_node(rel)?.chmod(mode);
     }
     let path = route.writable(path)?;
+    protected::change(path)?;
     set_stored_mode(path, mode)?;
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {
@@ -7596,6 +7613,7 @@ pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
         return if st.uid == uid && st.gid == gid { Ok(()) } else { Err(FsError::PermissionDenied) };
     }
     let path = route.writable(path)?;
+    protected::change(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }

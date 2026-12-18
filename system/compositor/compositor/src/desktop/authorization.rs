@@ -1,0 +1,454 @@
+//! Trusted system prompt. It has no client window, IPC input, accessibility
+//! text, clipboard or command line. Credential bytes stay in the compositor.
+use super::{
+    theme::{is_light, FONT_ID, FONT_ID_BOLD},
+    Desktop,
+};
+use crate::compositor::alpha_blend;
+use crate::keys::{encode_scancode, KEY_BACKSPACE, KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use alloc::{vec, vec::Vec};
+use anyos_std::{
+    authorization::{Action, Prompt},
+    ui::window::{font_measure, font_render_buf},
+};
+
+const W: u32 = 456;
+const H: u32 = 326;
+const ICON: u32 = 68;
+const MANAGER: &[u8] = include_bytes!("../../../../../apps/lxemanager/Icon.ico");
+const STORE: &[u8] = include_bytes!("../../../../../apps/store/Icon.ico");
+const TERMINAL: &[u8] = include_bytes!("../../../../utilities/terminal/Icon.ico");
+pub(super) struct Dialog {
+    prompt: Prompt,
+    layer: u32,
+    shades: Vec<u32>,
+    icon: Vec<u32>,
+    german: bool,
+    x: i32,
+    y: i32,
+    fields: [u8; 160],
+    password: bool,
+    failed: bool,
+    done: bool,
+}
+
+impl Drop for Dialog {
+    fn drop(&mut self) {
+        for byte in &mut self.fields {
+            unsafe { core::ptr::write_volatile(byte, 0) };
+        }
+    }
+}
+
+impl Desktop {
+    pub(crate) fn poll_authorization(&mut self, pending: Option<Prompt>) -> bool {
+        if self.approval.as_ref().map(|d| d.prompt) == pending {
+            return false;
+        }
+        if let Some(old) = self.approval.take() {
+            self.compositor.remove_layer(old.layer);
+            for &id in &old.shades {
+                self.compositor.remove_layer(id);
+            }
+            self.compositor.damage_all();
+        }
+        if let Some(prompt) = pending {
+            let output = self.compositor.output_at(self.mouse_x, self.mouse_y);
+            let x = output.virtual_x + (output.fb_width as i32 - W as i32) / 2;
+            let y = output.virtual_y + (output.fb_height as i32 - H as i32) / 2;
+            let mut shades = Vec::new();
+            for index in 0..self.compositor.outputs.len() {
+                let output = &self.compositor.outputs[index];
+                let pos = (
+                    output.virtual_x,
+                    output.virtual_y,
+                    output.fb_width,
+                    output.fb_height,
+                );
+                let shade = self.compositor.add_layer(pos.0, pos.1, pos.2, pos.3, false);
+                if let Some(p) = self.compositor.layer_pixels(shade) {
+                    p.fill(0x94080c16);
+                }
+                shades.push(shade);
+            }
+            let layer = self.compositor.add_layer(x, y, W, H, false);
+            if let Some(surface) = self.compositor.get_layer_mut(layer) {
+                surface.has_shadow = true;
+            }
+            let mut lang = [0; 16];
+            anyos_std::env::get("LANG", &mut lang);
+            let german = lang.starts_with(b"de") || lang.starts_with(b"gsw");
+            let icon = icon(prompt.system_image);
+            let mut fields = [0; 160];
+            fields[..4].copy_from_slice(b"root");
+            self.approval = Some(Dialog {
+                prompt,
+                layer,
+                shades,
+                icon,
+                german,
+                x,
+                y,
+                fields,
+                password: true,
+                failed: false,
+                done: false,
+            });
+            self.paint_authorization();
+        }
+        true
+    }
+
+    pub(crate) fn raise_authorization(&mut self) {
+        if let Some(d) = &self.approval {
+            if self
+                .compositor
+                .layers
+                .last()
+                .is_some_and(|layer| layer.id == d.layer)
+            {
+                return;
+            }
+            for &id in &d.shades {
+                self.compositor.raise_layer(id);
+            }
+            self.compositor.raise_layer(d.layer);
+        }
+    }
+
+    pub(super) fn approval_input(&mut self, key: Option<(u32, u32)>) {
+        let Some(d) = &mut self.approval else {
+            return;
+        };
+        if d.done {
+            return;
+        }
+        if let Some((scan, ch)) = key {
+            match encode_scancode(scan) {
+                KEY_ESCAPE => d.cancel(),
+                KEY_TAB => d.password = !d.password,
+                KEY_ENTER if !d.password => d.password = true,
+                KEY_ENTER => d.attempt(),
+                KEY_BACKSPACE => d.edit(None),
+                _ => {
+                    if let Some(c) = char::from_u32(ch).filter(|c| !c.is_control()) {
+                        d.edit(Some(c));
+                    }
+                }
+            }
+        } else {
+            match (self.mouse_x - d.x, self.mouse_y - d.y) {
+                (28..=427, 135..=173) => d.password = false,
+                (28..=427, 201..=239) => d.password = true,
+                (28..=221, 264..=301) => d.cancel(),
+                (234..=427, 264..=301) => d.attempt(),
+                _ => {}
+            }
+        }
+        self.paint_authorization();
+    }
+
+    fn paint_authorization(&mut self) {
+        let Some(d) = &self.approval else {
+            return;
+        };
+        if let Some(p) = self.compositor.layer_pixels(d.layer) {
+            d.draw(p);
+        } else {
+            d.prompt.cancel();
+        }
+        self.compositor.mark_layer_dirty(d.layer);
+    }
+}
+
+impl Dialog {
+    fn cancel(&mut self) {
+        self.prompt.cancel();
+        self.done = true;
+    }
+
+    fn attempt(&mut self) {
+        self.failed = self.prompt.retry_required(&mut self.fields);
+        self.done = !self.failed;
+        self.password = true;
+    }
+
+    fn edit(&mut self, ch: Option<char>) {
+        let bytes = if self.password {
+            &mut self.fields[32..]
+        } else {
+            &mut self.fields[..32]
+        };
+        let n = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        if let Some(c) = ch {
+            if n + c.len_utf8() < bytes.len() {
+                c.encode_utf8(&mut bytes[n..]);
+            }
+        } else if let Some((i, _)) = core::str::from_utf8(&bytes[..n])
+            .ok()
+            .and_then(|s| s.char_indices().next_back())
+        {
+            bytes[i..n].fill(0);
+        }
+        self.failed = false;
+    }
+
+    fn draw(&self, p: &mut [u32]) {
+        let de = self.german;
+        let tr = |en, german| if de { german } else { en };
+        let (bg, rim, fg, secondary, field, border, button, focus) = if is_light() {
+            (
+                0xfffafafd, 0xffdbdce3, 0xff161821, 0xff525660, 0xffffffff, 0xffc7c9d1, 0xffe6e7ed,
+                0xff0079ef,
+            )
+        } else {
+            (
+                0xff25262b, 0xff505158, 0xfffcfcfe, 0xffc3c4cc, 0xff191a1f, 0xff4b4d55, 0xff414349,
+                0xff459dff,
+            )
+        };
+        let (message, verb) = match self.prompt.action {
+            Action::LinuxRuntime => (
+                tr(
+                    "Install LXE for all users.",
+                    "LXE für alle Benutzer installieren.",
+                ),
+                tr("Install", "Installieren"),
+            ),
+            Action::WindowsRuntime => (
+                tr(
+                    "Install or update the WXE runtime.",
+                    "WXE installieren oder aktualisieren.",
+                ),
+                tr("Authorize", "Erlauben"),
+            ),
+            Action::LinuxPackages => (
+                tr(
+                    "Change shared Linux packages.",
+                    "Gemeinsame Linux-Pakete ändern.",
+                ),
+                tr("Authorize", "Erlauben"),
+            ),
+            Action::LinuxRepair => (
+                tr(
+                    "Repair the shared LXE installation.",
+                    "LXE für alle Benutzer reparieren.",
+                ),
+                tr("Repair", "Reparieren"),
+            ),
+            Action::LinuxRemoval => (
+                tr(
+                    "Remove LXE and its shared data.",
+                    "LXE und zugehörige Daten löschen.",
+                ),
+                tr("Remove", "Entfernen"),
+            ),
+            Action::WindowsRepair => (
+                tr(
+                    "Repair the shared WXE installation.",
+                    "WXE für alle Benutzer reparieren.",
+                ),
+                tr("Repair", "Reparieren"),
+            ),
+        };
+        let app = match self.prompt.system_image {
+            1 => "LXE Manager",
+            2 => "App Store",
+            3 => "Terminal",
+            4 => "LXE",
+            5 => "WXE",
+            _ => tr("Unknown application", "Unbekanntes Programm"),
+        };
+        p.fill(0);
+        panel(p, 0, 0, W, H, 21, rim);
+        panel(p, 1, 1, W - 2, H - 2, 20, bg);
+        for (i, &pixel) in self.icon.iter().enumerate() {
+            let at = (21 + i / ICON as usize) * W as usize + 28 + i % ICON as usize;
+            p[at] = alpha_blend(pixel, p[at]);
+        }
+        // Local lock badge with a recessed rim. The application cannot
+        // supply any part of the approval surface or its labels.
+        panel(p, 70, 62, 32, 32, 16, bg);
+        panel(p, 72, 64, 28, 28, 14, 0xff086ce5);
+        lock(p, 79, 69, 0xffffffff, 0xff086ce5);
+        text(p, 116, 29, 21, fg, app);
+        text(p, 116, 60, 15, secondary, message);
+        panel(p, 28, 106, 400, 1, 0, border);
+        for (y, label, active) in [
+            (
+                136,
+                tr("Administrator account", "Administratorkonto"),
+                !self.password,
+            ),
+            (202, tr("Password", "Passwort"), self.password),
+        ] {
+            text(p, 28, y - 21, 13, secondary, label);
+            if active {
+                panel(p, 26, y - 2, 404, 42, 11, alpha_blend(0x414891ff, bg));
+            }
+            panel(p, 28, y, 400, 38, 9, if active { focus } else { border });
+            panel(p, 29, y + 1, 398, 36, 8, field);
+        }
+        let name = self.fields[..32]
+            .split(|b| *b == 0)
+            .next()
+            .unwrap_or_default();
+        let name = core::str::from_utf8(name).unwrap_or("");
+        let mut shown = name;
+        while font_measure(FONT_ID, 15, shown).0 > 360 {
+            shown = &shown[shown.chars().next().unwrap().len_utf8()..];
+        }
+        text(p, 42, 146, 15, fg, shown);
+        let n = self.fields[32..].iter().take_while(|&&b| b != 0).count();
+        let dots = core::str::from_utf8(&self.fields[32..32 + n])
+            .unwrap_or("")
+            .chars()
+            .count()
+            .min(39);
+        for i in 0..dots {
+            panel(p, 43 + i as i32 * 9, 218, 6, 6, 3, fg);
+        }
+        let caret = if self.password {
+            (43 + dots as i32 * 9, 212)
+        } else {
+            (43 + font_measure(FONT_ID, 15, shown).0 as i32, 146)
+        };
+        panel(p, caret.0, caret.1, 2, 18, 1, focus);
+        if self.failed {
+            text(
+                p,
+                28,
+                244,
+                12,
+                if is_light() { 0xffc42626 } else { 0xffff9a87 },
+                tr(
+                    "Check the administrator name and password.",
+                    "Administratorkonto und Passwort prüfen.",
+                ),
+            );
+        }
+        panel(p, 28, 264, 194, 38, 10, button);
+        let accent = if self.prompt.action == Action::LinuxRemoval {
+            0xffcc3434
+        } else {
+            0xff0879ee
+        };
+        panel(p, 234, 264, 194, 38, 10, accent);
+        for (cx, label, color) in [
+            (125, tr("Cancel", "Abbrechen"), fg),
+            (331, verb, 0xffffffff),
+        ] {
+            let (w, h) = font_measure(FONT_ID, 15, label);
+            text(p, cx - w as i32 / 2, 283 - h as i32 / 2, 15, color, label);
+        }
+    }
+}
+
+fn text(p: &mut [u32], x: i32, y: i32, size: u16, color: u32, label: &str) {
+    font_render_buf(
+        if size > 16 { FONT_ID_BOLD } else { FONT_ID },
+        size,
+        p,
+        W,
+        H,
+        x,
+        y,
+        color,
+        label,
+    );
+}
+
+fn lock(p: &mut [u32], x: i32, y: i32, fg: u32, bg: u32) {
+    panel(p, x + 2, y, 10, 14, 5, fg);
+    panel(p, x + 4, y + 2, 6, 11, 3, bg);
+    panel(p, x, y + 7, 14, 11, 3, fg);
+    panel(p, x + 6, y + 10, 2, 5, 1, bg);
+}
+
+// A 4x4 coverage mask is needed only inside the four small corner squares.
+fn panel(p: &mut [u32], x: i32, y: i32, w: u32, h: u32, r: u32, color: u32) {
+    for j in 0..h {
+        let dy = j.min(h - 1 - j);
+        let offset = (j + y as u32) as usize * W as usize + x as usize;
+        let row = &mut p[offset..offset + w as usize];
+        if dy >= r {
+            row.fill(color);
+            continue;
+        }
+        row[r as usize..(w - r) as usize].fill(color);
+        for dx in 0..r {
+            let mut count = 0;
+            for a in 0..4 {
+                for b in 0..4 {
+                    let u = (r - dx) * 8 - 2 * a - 1;
+                    let v = (r - dy) * 8 - 2 * b - 1;
+                    count += u32::from(u * u + v * v <= r * r * 64);
+                }
+            }
+            let src = (color & 0x00ffffff) | (((count * 255 + 8) / 16) << 24);
+            for i in [dx as usize, (w - 1 - dx) as usize] {
+                row[i] = if row[i] == 0 {
+                    src
+                } else {
+                    alpha_blend(src, row[i])
+                };
+            }
+        }
+    }
+}
+
+fn icon(image: u32) -> Vec<u32> {
+    let source = match image {
+        1 | 4 => MANAGER,
+        2 => STORE,
+        3 => TERMINAL,
+        _ => return system_tile(image),
+    };
+    let Some(info) = libimage_client::probe_ico_size(source, ICON) else {
+        return system_tile(image);
+    };
+    let mut pixels = vec![0; (info.width * info.height) as usize];
+    let mut scratch = vec![0; info.scratch_needed as usize];
+    let mut scaled = vec![0; (ICON * ICON) as usize];
+    if libimage_client::decode_ico_size(source, ICON, &mut pixels, &mut scratch).is_ok()
+        && libimage_client::scale_image(
+            &pixels,
+            info.width,
+            info.height,
+            &mut scaled,
+            ICON,
+            ICON,
+            libimage_client::MODE_CONTAIN,
+        )
+    {
+        scaled
+    } else {
+        system_tile(image)
+    }
+}
+
+fn system_tile(image: u32) -> Vec<u32> {
+    let mut tile = vec![0; (W * H) as usize];
+    panel(
+        &mut tile,
+        2,
+        2,
+        64,
+        64,
+        15,
+        if image == 5 { 0xff097cdf } else { 0xff626773 },
+    );
+    if image == 5 {
+        for x in [15, 36] {
+            for y in [15, 36] {
+                panel(&mut tile, x, y, 17, 17, 1, 0xffffffff);
+            }
+        }
+    } else {
+        text(&mut tile, 19, 17, 26, 0xffffffff, ".a");
+    }
+    tile.chunks_exact(W as usize)
+        .take(ICON as usize)
+        .flat_map(|row| row[..ICON as usize].iter().copied())
+        .collect()
+}

@@ -1,6 +1,7 @@
 //! Desktop manager — coordinates window management, menubar, wallpaper, cursor, and input.
 
 mod actions;
+mod authorization;
 mod title_layout;
 pub mod cursors;
 pub mod drag;
@@ -200,6 +201,7 @@ pub struct Desktop {
     pub(crate) clipboard_shm_addr: u32,
     pub(crate) clipboard_shm_cap: u32,
     /// Volume HUD overlay (centered-bottom).
+    approval: Option<authorization::Dialog>,
     pub(crate) volume_hud: volume_hud::VolumeHud,
     /// Frame ACK queue: (reply target, window_id) pairs to emit after compose.
     /// Populated during compose(), drained by render thread via evt_chan_emit_to.
@@ -335,6 +337,7 @@ impl Desktop {
             clipboard_shm_id: 0,
             clipboard_shm_addr: 0,
             clipboard_shm_cap: 0,
+            approval: None,
             volume_hud: volume_hud::VolumeHud::new(),
             frame_ack_queue: Vec::new(),
             logout_requested: false,

@@ -124,7 +124,11 @@ pub fn resolve_exfat_path(
     path: &str,
     follow_last: bool,
 ) -> Result<ResolvedEntry, FsError> {
-    resolve_exfat_inner(exfat, path, follow_last, 0)
+    resolve_exfat_inner(exfat, path, follow_last, 0, None)
+}
+
+pub(super) fn write_parent(exfat: &ExFatFs, path: &str, leaf: &str) -> Result<ResolvedEntry, FsError> {
+    resolve_exfat_inner(exfat, path, true, 0, Some(leaf))
 }
 
 fn resolve_exfat_inner(
@@ -132,6 +136,7 @@ fn resolve_exfat_inner(
     path: &str,
     follow_last: bool,
     depth: u32,
+    write_leaf: Option<&str>,
 ) -> Result<ResolvedEntry, FsError> {
     if depth > MAX_SYMLINK_DEPTH {
         return Err(FsError::IoError);
@@ -165,7 +170,10 @@ fn resolve_exfat_inner(
         if is_symlink && (!is_last || follow_last) {
             let target = exfat.readlink(inode, size)?;
             let next_path = resolve_symlink_target_path(&components, idx, &target);
-            return resolve_exfat_inner(exfat, &next_path, follow_last, depth + 1);
+            if let Some(leaf) = write_leaf {
+                super::protected::alias(path, &next_path, leaf)?;
+            }
+            return resolve_exfat_inner(exfat, &next_path, follow_last, depth + 1, write_leaf);
         }
 
         if !is_last && file_type != FileType::Directory {

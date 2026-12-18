@@ -80,6 +80,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_BOOT_READY, "boot_ready"),
     (SYS_DISPLAY_MODES, "display_modes"),
     (SYS_DESKTOP_SESSION, "desktop_session"),
+    (SYS_AUTHORIZE, "authorize"),
     (SYS_GPU_HAS_ACCEL, "gpu_has_accel"),
     (SYS_GPU_HAS_HW_CURSOR, "gpu_has_hw_cursor"),
     (SYS_SHM_CREATE, "shm_create"),

@@ -1313,6 +1313,8 @@ fn load_and_run_with_args_abi_stdio(
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     let immutable_app_id = bundle_app_id.as_deref().unwrap_or(name);
     crate::task::scheduler::set_thread_app_id(tid, immutable_app_id);
+    let image = crate::fs::vfs::system_image(load_path);
+    crate::task::scheduler::set_system_image(tid, image);
 
     // Inherit uid/gid from parent thread (processes start with same identity)
     let (parent_uid, parent_gid) = {
