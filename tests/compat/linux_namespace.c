@@ -1761,7 +1761,19 @@ static int network_loopback(void) {
     return 0;
 }
 
+static int check_forwarding(void) {
+    const char *path = "/proc/sys/net/ipv4/ip_forward";
+    char state[4];
+    int fd = open(path, O_RDONLY);
+    CHECK(fd >= 0);
+    CHECK(read(fd, state, sizeof state) == 2 && !memcmp(state, "0\n", 2));
+    CHECK(!close(fd));
+    CHECK(open(path, O_WRONLY) == -1 && errno == EACCES);
+    return 0;
+}
+
 static int network_stacks(void) {
+    CHECK(!check_forwarding());
     int initial = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
     int handles[2], udp[2], tcp[2], local[2], control[2];
     CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, control));
@@ -1776,6 +1788,7 @@ static int network_stacks(void) {
     for (int i = 0; i < 2; i++) {
         CHECK(!unshare(CLONE_NEWNET));
         CHECK(!network_loopback());
+        CHECK(!check_forwarding());
         int handle = open("/proc/self/ns/net", O_RDONLY);
         CHECK(handle >= 0 && !fstat(handle, identity+i));
         CHECK(identity[i].st_ino != original.st_ino);

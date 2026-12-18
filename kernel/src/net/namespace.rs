@@ -20,6 +20,9 @@ pub(super) static INITIAL: NetworkNamespace = NetworkNamespace::empty(0);
 
 pub struct NetworkNamespace {
     id: u32,
+    /// Transit packets may only enter an explicitly installed router.
+    /// Initial and loopback-only stacks currently have no such router.
+    pub(super) forward_ipv4: Option<fn(&NetworkNamespace, &[u8])>,
     pub(crate) tcp: Spinlock<Option<Vec<Option<tcp::tcb::Tcb>>>>,
     pub(super) udp: Spinlock<Option<BTreeMap<u16, udp::PortConfig>>>,
     pub(super) ping: Spinlock<Vec<super::icmp::PingReply>>,
@@ -46,9 +49,14 @@ impl core::fmt::Debug for NetworkNamespace {
 }
 
 impl NetworkNamespace {
+    pub fn ipv4_forwarding(&self) -> bool {
+        self.forward_ipv4.is_some()
+    }
+
     const fn empty(id: u32) -> Self {
         Self {
             id,
+            forward_ipv4: None,
             tcp: Spinlock::new(None),
             udp: Spinlock::new(None),
             ping: Spinlock::new(Vec::new()),

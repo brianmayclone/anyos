@@ -21,6 +21,9 @@ const LINUX_PROC_RANDOM_DIR: u16 = 141;
 const LINUX_PROC_BOOT_ID: u16 = 142;
 pub(super) const LINUX_PROC_NS_NET: u16 = 143;
 const LINUX_PROC_PID_EXE_TARGET: u16 = 144;
+const SYS_NET_DIR: u16 = 145;
+const SYS_IPV4_DIR: u16 = 146;
+const IP_FORWARD: u16 = 147;
 
 /// Namespace descriptors refer to nsfs, even when opened through procfs.
 pub(super) fn namespace_type(file: u16) -> Option<u64> {
@@ -487,6 +490,9 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "loadavg" => Some((LINUX_PROC_LOADAVG, 0)),
         "version" => Some((LINUX_PROC_VERSION, 0)),
         "sys" => Some((LINUX_PROC_SYS_DIR, 0)),
+        "sys/net" => Some((SYS_NET_DIR, 0)),
+        "sys/net/ipv4" => Some((SYS_IPV4_DIR, 0)),
+        "sys/net/ipv4/ip_forward" => Some((IP_FORWARD, 0)),
         "sys/kernel" => Some((LINUX_PROC_SYS_KERNEL_DIR, 0)),
         "sys/kernel/random" => Some((LINUX_PROC_RANDOM_DIR, 0)),
         "sys/kernel/random/boot_id" => Some((LINUX_PROC_BOOT_ID, 0)),
@@ -611,6 +617,9 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
             }
         }
         LINUX_PROC_SYS_DIR => Some(String::from("/proc/sys")),
+        SYS_NET_DIR => Some(String::from("/proc/sys/net")),
+        SYS_IPV4_DIR => Some(String::from("/proc/sys/net/ipv4")),
+        IP_FORWARD => Some(String::from("/proc/sys/net/ipv4/ip_forward")),
         LINUX_PROC_SYS_KERNEL_DIR => Some(String::from("/proc/sys/kernel")),
         LINUX_PROC_RANDOM_DIR => Some(String::from("/proc/sys/kernel/random")),
         LINUX_PROC_BOOT_ID => Some(String::from("/proc/sys/kernel/random/boot_id")),
@@ -639,6 +648,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
             | LINUX_PROC_TASK
             | LINUX_PROC_PID_NS
             | LINUX_PROC_PID_FD_DIR
+            | SYS_NET_DIR | SYS_IPV4_DIR
             | LINUX_PROC_SYS_DIR
             | LINUX_PROC_SYS_KERNEL_DIR
             | LINUX_PROC_RANDOM_DIR
@@ -748,6 +758,7 @@ fuseblk\n"
             .to_vec(),
         LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS => namespace::map_content(file, pid),
         LINUX_PROC_WATCHES => format!("{}\n", inotify::MAX_WATCHES).into_bytes(),
+        IP_FORWARD => alloc::vec![b'0' + u8::from(crate::net::namespace::current().ipv4_forwarding()), b'\n'],
         LINUX_PROC_BOOT_ID => {
             let mut line = String::with_capacity(37);
             for (index, byte) in boot_id().iter().enumerate() {
@@ -1218,7 +1229,10 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 );
             }
         }
+        SYS_NET_DIR => push_dirent(&mut entries, "ipv4", proc_inode(SYS_IPV4_DIR, 0), DT_DIR),
+        SYS_IPV4_DIR => push_dirent(&mut entries, "ip_forward", proc_inode(IP_FORWARD, 0), DT_REG),
         LINUX_PROC_SYS_DIR => {
+            push_dirent(&mut entries, "net", proc_inode(SYS_NET_DIR, 0), DT_DIR);
             push_dirent(
                 &mut entries,
                 "kernel",

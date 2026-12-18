@@ -105,7 +105,7 @@ pub(super) fn send_ipv4_in(stack: &NetworkNamespace, dst: Ipv4Addr, protocol: u8
         let mut packet = alloc::vec::Vec::with_capacity(total_len);
         packet.extend_from_slice(&header);
         packet.extend_from_slice(payload);
-        handle_ipv4_in(stack, &packet);
+        handle_ipv4_in(stack, &packet, true);
         return true;
     }
     let total_len = IPV4_HEADER_LEN + payload.len();
@@ -217,14 +217,31 @@ pub(super) fn send_ipv4_raw(
 
 /// Handle an incoming IPv4 packet
 pub fn handle_ipv4(data: &[u8]) {
-    handle_ipv4_in(&namespace::INITIAL, data)
+    handle_ipv4_in(&namespace::INITIAL, data, false)
 }
 
-fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8]) {
+fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8], loopback: bool) {
     let pkt = match parse(data) {
         Some(p) => p,
         None => return,
     };
+
+    if !loopback {
+        // Never feed transit unicast into local transport sockets. DHCP
+        // replies can arrive before the assigned address is configured.
+        if pkt.dst.0[0] == 127 { return; }
+        let cfg = stack.config();
+        let broadcast = cfg.ip.to_u32() | !cfg.mask.to_u32();
+        let dhcp = pkt.protocol == PROTO_UDP && pkt.payload.starts_with(&[0, 67, 0, 68]);
+        if pkt.dst != cfg.ip && pkt.dst != Ipv4Addr::BROADCAST && pkt.dst.to_u32() != broadcast
+            && !(224..=239).contains(&pkt.dst.0[0]) && !dhcp
+        {
+            if let Some(forward) = stack.forward_ipv4 {
+                forward(stack, &data[..pkt.total_len as usize]);
+            }
+            return;
+        }
+    }
 
     match pkt.protocol {
         PROTO_ICMP => super::icmp::handle_icmp(stack, &pkt),
