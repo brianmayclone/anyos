@@ -15,6 +15,22 @@ u32 WIN(GetCurrentProcess, 0) GetCurrentProcess(void) { return UINT32_MAX; }
 u32 WIN(GetCurrentThread, 0) GetCurrentThread(void) { return UINT32_MAX - 1; }
 u8 *WIN(GetCommandLineA, 0) GetCommandLineA(void) { return PTR(process_block() + 0x3000); }
 u16 *WIN(GetCommandLineW, 0) GetCommandLineW(void) { return PTR(process_block() + 0x3800); }
+int WIN(lstrlenA, 4) lstrlenA(const char *s) {
+    if (!s)
+        return 0;
+    const char *end = s;
+    while (*end)
+        ++end;
+    return (int)(end - s);
+}
+int WIN(lstrlenW, 4) lstrlenW(const u16 *s) {
+    if (!s)
+        return 0;
+    const u16 *end = s;
+    while (*end)
+        ++end;
+    return (int)(end - s);
+}
 u32 WIN(GetModuleFileNameA, 12) GetModuleFileNameA(u32 mod, char *out, u32 n) {
     return wxe_call(0x227, mod, U(out), n, 0);
 }
