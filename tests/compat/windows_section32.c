@@ -15,6 +15,10 @@ API U *MapViewOfFile(U, U, U, U, U);
 API int UnmapViewOfFile(const void *);
 API int FlushViewOfFile(const void *, U);
 API __declspec(noreturn) void ExitProcess(U);
+API U GetCurrentProcessId(void);
+API U GetProcessId(U);
+API int DuplicateHandle(U, U, U, U *, U, int, U);
+API int OpenProcessToken(U, U, U *);
 API U CreateEventW(U *, int, int, const W *);
 API U CreateMutexExW(U *, const W *, U, U);
 API int SetEvent(U);
@@ -46,12 +50,19 @@ static void check_inheritance(void) {
         if (!SetEvent(view[1]) || WaitForSingleObject(view[2], 0) != 258 ||
             !CloseHandle(view[1]) || !CloseHandle(view[2]))
             ExitProcess(46);
+        U code, token;
+        if (GetProcessId(view[3]) != view[4] || view[4] == GetCurrentProcessId() ||
+            !GetExitCodeProcess(view[3], &code) || code != 259 ||
+            WaitForSingleObject(view[3], 0) != 258 ||
+            OpenProcessToken(view[3], 8, &token) || GetLastError() != 5 ||
+            !CloseHandle(view[3]))
+            ExitProcess(47);
         *view = 101;
         ExitProcess(UnmapViewOfFile(view) ? 0 : 44);
     }
     U sa[] = {12, 0, 1}, flags;
     U first = CreateFileMappingW(UINT32_MAX, 0, 4, 0, 8, 0);
-    U h = CreateFileMappingW(UINT32_MAX, sa, 4, 0, 12, 0);
+    U h = CreateFileMappingW(UINT32_MAX, sa, 4, 0, 20, 0);
     volatile U *view = MapViewOfFile(h, 2, 0, 0, 0);
     if (!first || h != first + 1 || !view || !GetHandleInformation(h, &flags) || flags != 1)
         ExitProcess(10);
@@ -59,6 +70,12 @@ static void check_inheritance(void) {
     U mutex = CreateMutexExW(sa, 0, 1, 0x1f0001);
     if (!event || !mutex || !SetHandleInformation(event, 1, 0) ||
         !SetHandleInformation(mutex, 1, 0)) ExitProcess(20);
+    U process;
+    if (!DuplicateHandle(UINT32_MAX, UINT32_MAX, UINT32_MAX, &process, 0, 1, 2) ||
+        !GetHandleInformation(process, &flags) || flags != 1)
+        ExitProcess(23);
+    view[3] = process;
+    view[4] = GetCurrentProcessId();
     *view = 99;
     view[1] = event;
     view[2] = mutex;
@@ -82,7 +99,7 @@ static void check_inheritance(void) {
     if (WaitForSingleObject(event, 0) || WaitForSingleObject(event, 0) != 258 ||
         !ReleaseMutex(mutex) || !CloseHandle(mutex) || !CloseHandle(event))
         ExitProcess(22);
-    if (*view != 101 || !UnmapViewOfFile((const void *)view) ||
+    if (!CloseHandle(process) || *view != 101 || !UnmapViewOfFile((const void *)view) ||
         !CloseHandle(first) || !CloseHandle(h))
         ExitProcess(19);
 }

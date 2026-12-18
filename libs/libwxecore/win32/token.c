@@ -76,7 +76,7 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
         return error(87);
     *out = 0;
 #ifdef _M_IX86
-    if (process != UINTPTR_MAX && !wxe_call(0x2dd, process, 0, 0, 0))
+    if (process != UINTPTR_MAX && !wxe_call(0x2dd, process, 1, 0, 0))
         return 0;
 #else
     if (process != UINTPTR_MAX)

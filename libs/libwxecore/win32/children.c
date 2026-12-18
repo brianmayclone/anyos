@@ -328,9 +328,9 @@ u32 WIN(GetProcessId, 4) GetProcessId(u32 h) {
 #endif
 int WIN(GetExitCodeProcess, 8) GetExitCodeProcess(uintptr_t h, u32 *out) {
 #ifdef _M_IX86
-    if (out && (h == UINT32_MAX || (h >> 24) == 0x52)) {
-        if (!GetProcessId(h))
-            return 0;
+    if (out && (h >> 24) == 0x52)
+        return wxe_call(0x2dd, h, 2, U(out), 0);
+    if (out && h == UINT32_MAX) {
         *out = 259; // STILL_ACTIVE: a self query is necessarily live.
         return 1;
     }

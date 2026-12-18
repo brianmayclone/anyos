@@ -48,7 +48,7 @@ pub(super) enum Object {
         #[cfg(target_arch = "x86_64")]
         worker: Option<Arc<threads::Worker>>,
     },
-    Process { access: u32 },
+    Process { access: u32, pid: u32, status: Arc<AtomicU64> },
     Mutex {
         state: Arc<AtomicU64>,
         access: u32,
@@ -75,6 +75,7 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Handles {
     slots: Vec<Option<Slot>>,
+    status: Arc<AtomicU64>,
     waiters: Vec<Waiter>,
     // Win32 TlsAlloc indices are independent of the loader's static PE TLS.
     tls: Vec<Option<Vec<(u32, u64)>>>,
@@ -172,11 +173,29 @@ pub(super) const GET_PROCESS_ID: u32 = 0x02dd;
 const QUERY: u32 = 0x400;
 const LIMITED_QUERY: u32 = 0x1000;
 
-// Process objects are local to the current WXE process. Do not trust a PID
-// read from a writable TEB or allow requests for another process's rights.
-fn process_id() -> Option<u32> {
+// A process handle retains the original identity and completion state,
+// not the current caller's PID. Never resolve a reused numeric PID.
+const EXIT_KNOWN: u64 = 1 << 32;
+const EXITED: u64 = 1 << 33;
+
+impl Drop for Handles {
+    fn drop(&mut self) {
+        self.status.fetch_or(EXITED, Ordering::Release);
+    }
+}
+
+pub(super) fn record_exit(code: u32) {
+    with_handles(|h| {
+        h.status.store(EXIT_KNOWN | u64::from(code), Ordering::Release);
+        Some(())
+    });
+}
+
+fn current_identity() -> Option<(u32, Arc<AtomicU64>)> {
     let pd = current_process_pd()?;
-    WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)?.identity.map(|(pid, _)| pid)
+    let table = WXE_PROCESSES.lock();
+    let process = table.iter().find(|p| p.pd == pd)?;
+    Some((process.identity?.0, process.handles.status.clone()))
 }
 
 fn process_access(request: u32) -> Option<u32> {
@@ -190,23 +209,46 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
     if pid == 0 {
         return fail(87);
     }
-    if process_id() != Some(pid) {
+    let Some((current, status)) = current_identity() else { return fail(6) };
+    if current != pid {
         return fail(5);
     }
     if inherit {
         return fail(50);
     }
     let Some(access) = process_access(rights) else { return fail(5) };
-    let handle = open(Object::Process { access });
+    let handle = open(Object::Process { access, pid, status });
     if handle == 0 { fail(4) } else { handle }
 }
 
-pub(super) fn get_process_id(handle: u64) -> u64 {
-    let Some(Object::Process { access }) = lookup(handle) else { return fail(6) };
+pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
+    let Some(Object::Process { access, pid, status }) = lookup(handle) else { return fail(6) };
     if access & LIMITED_QUERY == 0 {
         return fail(5);
     }
-    process_id().map(u64::from).unwrap_or_else(|| fail(6))
+    match mode {
+        0 => u64::from(pid),
+        // The token API implements only the caller's own identity.
+        1 => {
+            if current_identity().is_some_and(|(_, me)| Arc::ptr_eq(&status, &me)) {
+                1
+            } else {
+                fail(5)
+            }
+        }
+        2 => {
+            let state = status.load(Ordering::Acquire);
+            let code = if state & EXITED == 0 {
+                259 // STILL_ACTIVE
+            } else if state & EXIT_KNOWN != 0 {
+                state as u32
+            } else {
+                return fail(50); // No status available for an abnormal host exit.
+            };
+            if write_user_u32(out, code) { 1 } else { fail(998) }
+        }
+        _ => fail(87),
+    }
 }
 
 pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u64) -> u64 {
@@ -244,7 +286,10 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             #[cfg(target_arch = "x86_64")]
             worker: threads::current(),
         },
-        NT_CURRENT_PROCESS => Object::Process { access: QUERY | LIMITED_QUERY | SYNCHRONIZE },
+        NT_CURRENT_PROCESS => {
+            let Some((pid, status)) = current_identity() else { return fail(6) };
+            Object::Process { access: QUERY | LIMITED_QUERY | SYNCHRONIZE, pid, status }
+        }
         _ => match lookup(obj) {
             Some(object) => object,
             None => return 0,
@@ -253,10 +298,13 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     if flags & 1 != 0 {
         close(obj);
     }
-    if let Object::Process { access } = &mut copy {
-        if flags & !3 != 0 || stack_arg(regs, 6) != Some(0) {
+    let mut inheritance = None;
+    if let Object::Process { access, .. } = &mut copy {
+        let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
+        if flags & !3 != 0 || (inherit != 0 && base() != BASE32) {
             return fail(50);
         }
+        inheritance = (base() == BASE32).then_some(inherit != 0);
         if flags & 2 == 0 {
             let Some(desired) = stack_arg(regs, 5).and_then(|n| process_access(n as u32)) else {
                 return fail(5);
@@ -267,7 +315,6 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             *access = desired;
         }
     }
-    let mut inheritance = None;
     #[cfg(target_arch = "x86_64")]
     if let Object::Section(_) = &copy {
         // No rights reduction support yet. Never silently retain more
@@ -613,7 +660,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }
-    if matches!(&object, Object::Process { access } | Object::Thread { access, .. } | Object::Mutex { access, .. }
+    if matches!(&object, Object::Process { access, .. } | Object::Thread { access, .. } | Object::Mutex { access, .. }
         | Object::Semaphore { access, .. } | Object::Event { access, .. }
         if access & SYNCHRONIZE == 0) {
         write_user_u32(last_error_address(), 5);
@@ -621,6 +668,11 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
     }
     let start = sys_uptime_ms();
     loop {
+        if let Object::Process { status, .. } = &object {
+            if status.load(Ordering::Acquire) & EXITED != 0 {
+                return 0;
+            }
+        }
         if let Object::Thread { tid, .. } = &object {
             if !crate::task::scheduler::thread_exists(*tid) {
                 return 0;

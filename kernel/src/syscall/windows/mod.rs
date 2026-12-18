@@ -670,7 +670,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         toolhelp::CREATE | toolhelp::NEXT => return toolhelp::dispatch(nr, a1, a2, a3),
         handles::OPEN_PROCESS => return handles::open_process(a1 as u32, a2 != 0, a3 as u32),
-        handles::GET_PROCESS_ID => return handles::get_process_id(a1),
+        handles::GET_PROCESS_ID => return handles::process_query(a1, a2, a3),
         handles::WAIT => return handles::wait(a1, a2 as u32),
         handles::DUPLICATE => return handles::duplicate(regs, a1, a2, a3, a4),
         handles::QUEUE_CONDITION..=handles::WAKE_ALL => return handles::condition(nr, a1, a2 as u32),
@@ -772,6 +772,7 @@ fn system_info(out: u64) -> u64 {
 
 fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
     if process_handle == 0 || process_handle == NT_CURRENT_PROCESS {
+        handles::record_exit(exit_status as u32);
         crate::syscall::handlers::sys_exit(exit_status as u32);
         STATUS_SUCCESS
     } else {
