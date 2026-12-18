@@ -1,0 +1,11 @@
+[package]
+name = "anymail-host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+libjs = { path = "../../libs/libjs", features = ["host"] }
+
+[workspace]
+

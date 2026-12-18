@@ -1,0 +1,44 @@
+# System keyring
+
+`keyringd` provides encrypted per-user, per-application secret storage. Clients
+use `libkeyring`; applications never read the keyring files or master key.
+
+## Security model
+
+- The daemon resolves the caller's UID and immutable bundle/application ID from
+  the kernel instead of accepting either value in the request. Child threads
+  and forked processes inherit this identity; chosen thread names do not affect
+  the namespace.
+- Records use ChaCha20-Poly1305 with a fresh 96-bit nonce. UID, application and
+  secret name are authenticated as additional data, so records cannot be moved
+  between namespaces.
+- The 256-bit master key is created from `random_strong` and stored below the
+  root-only `/System/keyring` directory with mode `0600`.
+- Failed authentication returns no plaintext and clears the temporary buffer.
+- Secret names are metadata; secret values are never listed or logged.
+
+This protects secrets from other unprivileged users and applications and makes
+copied record files useless without the system master key. It does not claim
+TPM-backed protection against an attacker who can read the complete system
+volume as root. A future TPM or login-derived key can wrap the same master key
+without changing the client API or record format.
+
+
+## Client API
+
+```rust
+let mut keyring = libkeyring::Keyring::connect()?;
+keyring.store("accounts/work/imap", b"secret")?;
+let secret = keyring.load("accounts/work/imap")?;
+keyring.delete("accounts/work/imap")?;
+```
+
+The service is started by `svc` from `/System/etc/svc/keyringd`.
+
+## anyMail migration
+
+anyMail stores incoming and SMTP passwords under its own application namespace.
+When it finds an old plaintext confd value, it writes the value to the keyring,
+reads it back, and only then replaces the plaintext with `keyring:v1`. New
+credentials fail closed: if `keyringd` is unavailable, no new plaintext value is
+written. JSON exports always omit passwords.

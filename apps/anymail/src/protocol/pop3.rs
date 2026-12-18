@@ -18,6 +18,17 @@ pub enum Pop3Error {
     NotConnected,
 }
 
+impl core::fmt::Display for Pop3Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Pop3Error::Connection(e) => write!(f, "{}", e),
+            Pop3Error::AuthFailed(m) => write!(f, "login rejected: {}", m),
+            Pop3Error::ServerError(m) => write!(f, "server error: {}", m),
+            Pop3Error::NotConnected => f.write_str("not connected"),
+        }
+    }
+}
+
 impl From<ConnError> for Pop3Error {
     fn from(e: ConnError) -> Self {
         Pop3Error::Connection(e)

@@ -1,0 +1,70 @@
+#![no_std]
+#![no_main]
+use alloc::{format, string::{String, ToString}, vec::Vec};
+use libtls::crypto::chacha20poly1305;
+
+anyos_std::entry!(main);
+const ROOT: &str = "/System/keyring";
+const MASTER: &str = "/System/keyring/master.key";
+const RECORD_VERSION: u8 = 1;
+const THREAD_SIZE: usize = 80;
+
+fn main() {
+    let _ = anyos_std::fs::mkdir(ROOT);
+    let _ = anyos_std::fs::chmod(ROOT, 0o700);
+    let key = match master_key() { Some(k) => k, None => { anyos_std::println!("keyringd: no secure entropy/master key"); return; } };
+    let pipe = anyos_std::ipc::pipe_create("keyringd");
+    if pipe == 0 || pipe == u32::MAX { return; }
+    anyos_std::println!("keyringd: ready");
+    let mut pending = String::new();
+    loop {
+        let mut buf = [0u8; 1024];
+        let n = anyos_std::ipc::pipe_read(pipe, &mut buf);
+        if n == 0 || n == u32::MAX { anyos_std::process::sleep(2); continue; }
+        if let Ok(s) = core::str::from_utf8(&buf[..n as usize]) { pending.push_str(s); }
+        while let Some(pos) = pending.find('\n') {
+            let line = pending[..pos].to_string(); pending.drain(..=pos);
+            handle(&line, &key);
+        }
+        if pending.len() > 40_000 { pending.clear(); }
+    }
+}
+
+fn handle(line: &str, master: &[u8;32]) {
+    let mut fields=line.split('\t');
+    let tid=match fields.next().and_then(|s|s.parse::<u32>().ok()){Some(v)=>v,None=>return};
+    let reply=match fields.next(){Some(v)=>v,None=>return};
+    if !valid_reply(tid, reply) { return; }
+    let (uid, app)=match identity(tid){Some(v)=>v,None=>{send(reply,"ERR\tforbidden");return}};
+    let verb=fields.next().unwrap_or(""); let name=fields.next().unwrap_or("");
+    if !valid_name(name) { send(reply,"ERR\tinvalid"); return; }
+    let path=record_path(uid,&app,name); let aad=format!("{}\0{}\0{}",uid,app,name);
+    match verb {
+        "PUT" => match fields.next().and_then(unhex) { Some(secret) if secret.len()<=16384 => if store(&path,master,aad.as_bytes(),&secret){send(reply,"OK")}else{send(reply,"ERR\tio")}, _=>send(reply,"ERR\tinvalid") },
+        "GET" => match load(&path,master,aad.as_bytes()) { Some(secret)=>send(reply,&format!("OK\t{}",hex(&secret))),None=>send(reply,"ERR\tnot_found") },
+        "DEL" => { let _=anyos_std::fs::unlink(&path); send(reply,"OK") },
+        _=>send(reply,"ERR\tinvalid"),
+    }
+}
+
+fn master_key()->Option<[u8;32]>{
+    if let Ok(v)=anyos_std::fs::read_to_vec(MASTER){if v.len()==32 {let mut k=[0;32];k.copy_from_slice(&v);return Some(k)}}
+    let mut k=[0u8;32]; if !anyos_std::sys::random_strong(&mut k){return None}
+    if anyos_std::fs::write_bytes(MASTER,&k).is_err(){return None} let _=anyos_std::fs::chmod(MASTER,0o600); Some(k)
+}
+fn store(path:&str,key:&[u8;32],aad:&[u8],secret:&[u8])->bool{
+    let mut nonce=[0u8;12]; if !anyos_std::sys::random_strong(&mut nonce){return false}
+    let mut body=secret.to_vec(); let mut tag=[0u8;16]; chacha20poly1305::encrypt(key,&nonce,aad,&mut body,&mut tag);
+    let mut record=Vec::with_capacity(29+body.len());record.push(RECORD_VERSION);record.extend_from_slice(&nonce);record.extend_from_slice(&tag);record.extend_from_slice(&body);
+    anyos_std::fs::write_bytes(path,&record).is_ok()
+}
+fn load(path:&str,key:&[u8;32],aad:&[u8])->Option<Vec<u8>>{let r=anyos_std::fs::read_to_vec(path).ok()?;if r.len()<29||r[0]!=RECORD_VERSION{return None}let mut n=[0;12];n.copy_from_slice(&r[1..13]);let mut t=[0;16];t.copy_from_slice(&r[13..29]);let mut b=r[29..].to_vec();if chacha20poly1305::decrypt(key,&n,aad,&mut b,&t){Some(b)}else{None}}
+fn identity(tid:u32)->Option<(u16,String)>{let mut b=[0u8;THREAD_SIZE*256];let n=anyos_std::sys::sysinfo(1,&mut b) as usize;let mut live_uid=None;for row in b[..n.min(256)*THREAD_SIZE].chunks_exact(THREAD_SIZE){if u32::from_le_bytes(row[0..4].try_into().ok()?)==tid&&row[5]<=2&&row[32..36]!=[0;4]{live_uid=Some(u16::from_le_bytes([row[56],row[57]]));break}}let uid=live_uid?;let mut id=[0u8;68];id[..4].copy_from_slice(&tid.to_le_bytes());if anyos_std::sys::sysinfo(9,&mut id)==u32::MAX{return None}let kernel_uid=u16::from_le_bytes([id[64],id[65]]);if kernel_uid!=uid{return None}let end=id[..64].iter().position(|b|*b==0).unwrap_or(64);let app=core::str::from_utf8(&id[..end]).ok()?;if app.is_empty(){None}else{Some((uid,safe(app)))}}
+fn record_path(uid:u16,app:&str,name:&str)->String{let u=format!("{}/{}",ROOT,uid);let _=anyos_std::fs::mkdir(&u);let _=anyos_std::fs::chmod(&u,0o700);let a=format!("{}/{}",u,app);let _=anyos_std::fs::mkdir(&a);let _=anyos_std::fs::chmod(&a,0o700);format!("{}/{}",a,hex(name.as_bytes()))}
+fn safe(s:&str)->String{s.chars().map(|c|if c.is_ascii_alphanumeric()||c=='-'||c=='_' {c}else{'_'}).collect()}
+fn valid_name(s:&str)->bool{!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-/".contains(&b))}
+fn valid_reply(t:u32,s:&str)->bool{s.starts_with(&format!("keyring-{}-",t))&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')}
+fn send(name:&str,msg:&str){let p=anyos_std::ipc::pipe_open(name);if p!=0&&p!=u32::MAX{let _=anyos_std::ipc::pipe_write(p,format!("{}\n",msg).as_bytes());}}
+fn hex(d:&[u8])->String{const H:&[u8;16]=b"0123456789abcdef";let mut s=String::with_capacity(d.len()*2);for &b in d{s.push(H[(b>>4)as usize]as char);s.push(H[(b&15)as usize]as char)}s}
+fn unhex(s:&str)->Option<Vec<u8>>{if s.len()%2!=0{return None}let mut o=Vec::with_capacity(s.len()/2);for p in s.as_bytes().chunks_exact(2){o.push(nyb(p[0])?<<4|nyb(p[1])?)}Some(o)}fn nyb(b:u8)->Option<u8>{match b{b'0'..=b'9'=>Some(b-b'0'),b'a'..=b'f'=>Some(b-b'a'+10),b'A'..=b'F'=>Some(b-b'A'+10),_=>None}}
+

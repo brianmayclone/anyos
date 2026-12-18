@@ -1,0 +1,18 @@
+[package]
+name = "contactsd"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+
+[dependencies]
+anyos_std = { path = "../../../libs/stdlib" }
+libvcard = { path = "../../../libs/libvcard" }
+libhttp_client = { path = "../../../libs/libhttp_client" }
+libkeyring = { path = "../../../libs/libkeyring" }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

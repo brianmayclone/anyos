@@ -24,6 +24,18 @@ pub enum ImapError {
     NotConnected,
 }
 
+impl core::fmt::Display for ImapError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            ImapError::Connection(e) => write!(f, "{}", e),
+            ImapError::AuthFailed(m) => write!(f, "login rejected: {}", m),
+            ImapError::ServerError(m) => write!(f, "server error: {}", m),
+            ImapError::ParseError(m) => write!(f, "unexpected server reply: {}", m),
+            ImapError::NotConnected => f.write_str("not connected"),
+        }
+    }
+}
+
 impl From<ConnError> for ImapError {
     fn from(e: ConnError) -> Self {
         ImapError::Connection(e)
@@ -118,6 +130,29 @@ impl ImapClient {
             return Err(ImapError::AuthFailed(resp));
         }
         // Update capabilities from login response
+        self.capability()?;
+        Ok(())
+    }
+
+    /// Authenticate with SASL XOAUTH2 (OAuth2 access token).
+    pub fn authenticate_xoauth2(&mut self, user: &str, token: &str) -> Result<(), ImapError> {
+        let tag = alloc::format!("A{:04}", self.next_tag());
+        let cmd = alloc::format!("AUTHENTICATE XOAUTH2 {}", crate::oauth::xoauth2_response(user, token));
+        self.send_tagged(&tag, &cmd)?;
+        loop {
+            let line = self.stream_mut()?.recv_line()?;
+            if line.starts_with('+') {
+                // Error challenge (base64 JSON): acknowledge with an empty line.
+                self.stream_mut()?.send_line("")?;
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix(tag.as_str()) {
+                if rest.trim_start().starts_with("OK") {
+                    break;
+                }
+                return Err(ImapError::AuthFailed(line));
+            }
+        }
         self.capability()?;
         Ok(())
     }

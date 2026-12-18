@@ -1,0 +1,81 @@
+#![cfg_attr(not(feature = "host"), no_std)]
+extern crate alloc;
+
+use alloc::{format, string::String, vec::Vec};
+use core::sync::atomic::{AtomicU32, Ordering};
+
+const PIPE: &str = "keyringd";
+static SEQ: AtomicU32 = AtomicU32::new(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error { Unavailable, Denied, NotFound, Invalid, Protocol }
+
+pub struct Keyring { req: u32, reply: u32, reply_name: String }
+
+impl Keyring {
+    pub fn connect() -> Result<Self, Error> {
+        let req = anyos_std::ipc::pipe_open(PIPE);
+        if req == 0 || req == u32::MAX { return Err(Error::Unavailable); }
+        let tid = current_tid();
+        let reply_name = format!("keyring-{}-{}", tid, SEQ.fetch_add(1, Ordering::Relaxed));
+        let reply = anyos_std::ipc::pipe_create(&reply_name);
+        if reply == 0 || reply == u32::MAX { return Err(Error::Unavailable); }
+        Ok(Self { req, reply, reply_name })
+    }
+
+    pub fn store(&mut self, name: &str, secret: &[u8]) -> Result<(), Error> {
+        validate_name(name)?;
+        if secret.len() > 16 * 1024 { return Err(Error::Invalid); }
+        let response = self.request(&format!("PUT\t{}\t{}", name, hex(secret)))?;
+        if response == "OK" { Ok(()) } else { Err(map_error(&response)) }
+    }
+
+    pub fn load(&mut self, name: &str) -> Result<Vec<u8>, Error> {
+        validate_name(name)?;
+        let response = self.request(&format!("GET\t{}", name))?;
+        if let Some(value) = response.strip_prefix("OK\t") { unhex(value) }
+        else { Err(map_error(&response)) }
+    }
+
+    pub fn delete(&mut self, name: &str) -> Result<(), Error> {
+        validate_name(name)?;
+        let response = self.request(&format!("DEL\t{}", name))?;
+        if response == "OK" || response == "ERR\tnot_found" { Ok(()) }
+        else { Err(map_error(&response)) }
+    }
+
+    fn request(&mut self, command: &str) -> Result<String, Error> {
+        let tid = current_tid();
+        let line = format!("{}\t{}\t{}\n", tid, self.reply_name, command);
+        if anyos_std::ipc::pipe_write(self.req, line.as_bytes()) == u32::MAX { return Err(Error::Unavailable); }
+        let deadline = anyos_std::sys::uptime_ms().wrapping_add(5_000);
+        let mut data = Vec::new();
+        loop {
+            let mut buf = [0u8; 512];
+            let n = anyos_std::ipc::pipe_read(self.reply, &mut buf);
+            if n != 0 && n != u32::MAX {
+                data.extend_from_slice(&buf[..n as usize]);
+                if let Some(pos) = data.iter().position(|b| *b == b'\n') {
+                    return core::str::from_utf8(&data[..pos]).map(String::from).map_err(|_| Error::Protocol);
+                }
+            }
+            if anyos_std::sys::uptime_ms().wrapping_sub(deadline) < 0x8000_0000 { return Err(Error::Unavailable); }
+            anyos_std::process::sleep(2);
+        }
+    }
+}
+
+impl Drop for Keyring { fn drop(&mut self) { let _ = anyos_std::ipc::pipe_close(self.reply); } }
+
+fn validate_name(name: &str) -> Result<(), Error> {
+    if name.is_empty() || name.len() > 128 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b)) { Err(Error::Invalid) } else { Ok(()) }
+}
+fn map_error(s: &str) -> Error { if s.contains("not_found") { Error::NotFound } else if s.contains("forbidden") { Error::Denied } else { Error::Protocol } }
+fn hex(data: &[u8]) -> String { const H: &[u8;16]=b"0123456789abcdef"; let mut s=String::with_capacity(data.len()*2); for &b in data { s.push(H[(b>>4) as usize] as char); s.push(H[(b&15) as usize] as char); } s }
+fn unhex(s: &str) -> Result<Vec<u8>, Error> { if s.len()%2 != 0 { return Err(Error::Protocol); } let mut out=Vec::with_capacity(s.len()/2); for p in s.as_bytes().chunks_exact(2) { let h=nyb(p[0])?; let l=nyb(p[1])?; out.push(h<<4|l); } Ok(out) }
+fn nyb(b:u8)->Result<u8,Error>{match b{b'0'..=b'9'=>Ok(b-b'0'),b'a'..=b'f'=>Ok(b-b'a'+10),b'A'..=b'F'=>Ok(b-b'A'+10),_=>Err(Error::Protocol)}}
+#[cfg(not(feature = "host"))]
+fn current_tid() -> u32 { libsyscall::get_tid() }
+#[cfg(feature = "host")]
+fn current_tid() -> u32 { 1 }
+

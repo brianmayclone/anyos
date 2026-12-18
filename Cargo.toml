@@ -14,10 +14,12 @@ members = [
   "system/daemons/aslnetd",
   "system/daemons/aslobsd",
   "system/daemons/confd",
+  "system/daemons/contactsd",
   "system/daemons/crond",
   "system/daemons/dnsd",
   "system/daemons/ftpd",
   "system/daemons/httpd",
+  "system/daemons/keyringd",
   "system/daemons/logd",
   "system/daemons/lxed",
   "system/daemons/networkd",
@@ -77,6 +79,7 @@ exclude = [
   "bin/vncd",
   # Host-native tools (built with cargo +stable, not part of anyOS image)
   "tools/surf-host",
+  "tools/anymail-host",
   "tools/test262-runner",
   "tools/mkfs-corefs-host",
 ]

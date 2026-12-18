@@ -15,6 +15,8 @@ use crate::storage::schema::schema;
 pub enum IncomingProtocol {
     Imap,
     Pop3,
+    /// Storage only: never connects anywhere.
+    Local,
 }
 
 /// Security/encryption mode.
@@ -44,6 +46,10 @@ pub struct Account {
     pub smtp_security: Security,
     pub smtp_user: String,
     pub smtp_pass: String,
+    /// "google" / "microsoft" when the account signs in with OAuth2.
+    pub oauth_provider: String,
+    /// OAuth2 refresh token (kept in the keyring, never exported).
+    pub oauth_refresh: String,
     // Settings
     pub check_interval_secs: u32,
     pub signature: String,
@@ -67,6 +73,8 @@ impl Account {
             smtp_security: Security::StartTls,
             smtp_user: String::new(),
             smtp_pass: String::new(),
+            oauth_provider: String::new(),
+            oauth_refresh: String::new(),
             check_interval_secs: 300,
             signature: String::new(),
             leave_on_server: true,
@@ -83,6 +91,19 @@ impl Account {
 
     pub fn is_imap(&self) -> bool {
         self.incoming_protocol == IncomingProtocol::Imap
+    }
+
+    pub fn is_oauth(&self) -> bool {
+        !self.oauth_provider.is_empty()
+    }
+
+    pub fn is_local(&self) -> bool {
+        self.incoming_protocol == IncomingProtocol::Local
+    }
+
+    /// Name shown to the user.
+    pub fn label(&self) -> &str {
+        if self.display_name.is_empty() { &self.email } else { &self.display_name }
     }
 
     pub fn is_pop3(&self) -> bool {
@@ -206,10 +227,10 @@ impl MailConfig {
                 acc.email = String::from(item["email"].as_str().unwrap_or(""));
 
                 let proto = item["incoming_protocol"].as_str().unwrap_or("imap");
-                acc.incoming_protocol = if proto == "pop3" {
-                    IncomingProtocol::Pop3
-                } else {
-                    IncomingProtocol::Imap
+                acc.incoming_protocol = match proto {
+                    "pop3" => IncomingProtocol::Pop3,
+                    "local" => IncomingProtocol::Local,
+                    _ => IncomingProtocol::Imap,
                 };
                 acc.incoming_host = String::from(item["incoming_host"].as_str().unwrap_or(""));
                 acc.incoming_port = item["incoming_port"].as_i64().unwrap_or(993) as u16;
@@ -235,6 +256,7 @@ impl MailConfig {
                     String::from(pass_str)
                 };
 
+                acc.oauth_provider = String::from(item["oauth_provider"].as_str().unwrap_or(""));
                 acc.check_interval_secs = item["check_interval"].as_i64().unwrap_or(300) as u32;
                 acc.signature = String::from(item["signature"].as_str().unwrap_or(""));
                 acc.leave_on_server = item["leave_on_server"].as_bool().unwrap_or(true);
@@ -266,7 +288,7 @@ impl MailConfig {
             obj.set("email", acc.email.as_str().into());
             obj.set(
                 "incoming_protocol",
-                (if acc.is_imap() { "imap" } else { "pop3" }).into(),
+                (if acc.is_imap() { "imap" } else if acc.is_local() { "local" } else { "pop3" }).into(),
             );
             obj.set("incoming_host", acc.incoming_host.as_str().into());
             obj.set("incoming_port", (acc.incoming_port as i64).into());
@@ -275,14 +297,15 @@ impl MailConfig {
                 security_str(acc.incoming_security).into(),
             );
             obj.set("incoming_user", acc.incoming_user.as_str().into());
-            // Store passwords in plain text for better compatibility and simpler import/export
-            // (They're already protected by file permissions, not cryptographically)
-            obj.set("incoming_pass", acc.incoming_pass.as_str().into());
+            // Account exports are safe to share by default. Credentials remain
+            // local to the account store and must be entered after import.
+            obj.set("incoming_pass", "".into());
             obj.set("smtp_host", acc.smtp_host.as_str().into());
             obj.set("smtp_port", (acc.smtp_port as i64).into());
             obj.set("smtp_security", security_str(acc.smtp_security).into());
             obj.set("smtp_user", acc.smtp_user.as_str().into());
-            obj.set("smtp_pass", acc.smtp_pass.as_str().into());
+            obj.set("smtp_pass", "".into());
+            obj.set("oauth_provider", acc.oauth_provider.as_str().into());
             obj.set("check_interval", (acc.check_interval_secs as i64).into());
             obj.set("signature", acc.signature.as_str().into());
             obj.set("leave_on_server", acc.leave_on_server.into());
@@ -360,10 +383,10 @@ fn load_structured_account(index: usize) -> Option<Account> {
     let proto = schema()
         .read_string(&join_path(&prefix, "incoming_protocol"))
         .unwrap_or_else(|| String::from("imap"));
-    acc.incoming_protocol = if proto == "pop3" {
-        IncomingProtocol::Pop3
-    } else {
-        IncomingProtocol::Imap
+    acc.incoming_protocol = match proto.as_str() {
+        "pop3" => IncomingProtocol::Pop3,
+        "local" => IncomingProtocol::Local,
+        _ => IncomingProtocol::Imap,
     };
     acc.incoming_host = schema()
         .read_string(&join_path(&prefix, "incoming_host"))
@@ -379,9 +402,10 @@ fn load_structured_account(index: usize) -> Option<Account> {
     acc.incoming_user = schema()
         .read_string(&join_path(&prefix, "incoming_user"))
         .unwrap_or_default();
-    acc.incoming_pass = schema()
+    let incoming_stored = schema()
         .read_string(&join_path(&prefix, "incoming_pass"))
         .unwrap_or_default();
+    acc.incoming_pass = resolve_secret(index, &acc.id, "incoming", &incoming_stored);
     acc.smtp_host = schema()
         .read_string(&join_path(&prefix, "smtp_host"))
         .unwrap_or_default();
@@ -396,9 +420,17 @@ fn load_structured_account(index: usize) -> Option<Account> {
     acc.smtp_user = schema()
         .read_string(&join_path(&prefix, "smtp_user"))
         .unwrap_or_default();
-    acc.smtp_pass = schema()
+    let smtp_stored = schema()
         .read_string(&join_path(&prefix, "smtp_pass"))
         .unwrap_or_default();
+    acc.smtp_pass = resolve_secret(index, &acc.id, "smtp", &smtp_stored);
+    acc.oauth_provider = schema()
+        .read_string(&join_path(&prefix, "oauth_provider"))
+        .unwrap_or_default();
+    let oauth_stored = schema()
+        .read_string(&join_path(&prefix, "oauth_pass"))
+        .unwrap_or_default();
+    acc.oauth_refresh = resolve_secret(index, &acc.id, "oauth", &oauth_stored);
     acc.check_interval_secs = schema()
         .read_i64(&join_path(&prefix, "check_interval_secs"))
         .unwrap_or(300)
@@ -435,7 +467,7 @@ fn save_accounts_to_confd(accounts: &[Account]) {
         write_account_field(
             index,
             "incoming_protocol",
-            if account.is_imap() { "imap" } else { "pop3" },
+            if account.is_imap() { "imap" } else if account.is_local() { "local" } else { "pop3" },
         );
         write_account_field(index, "incoming_host", &account.incoming_host);
         let _ = schema().write_i64(
@@ -448,7 +480,7 @@ fn save_accounts_to_confd(accounts: &[Account]) {
             security_str(account.incoming_security),
         );
         write_account_field(index, "incoming_user", &account.incoming_user);
-        write_account_field(index, "incoming_pass", &account.incoming_pass);
+        persist_secret(index, &account.id, "incoming", &account.incoming_pass);
         write_account_field(index, "smtp_host", &account.smtp_host);
         let _ = schema().write_i64(
             &join_path(&account_prefix(index), "smtp_port"),
@@ -456,7 +488,9 @@ fn save_accounts_to_confd(accounts: &[Account]) {
         );
         write_account_field(index, "smtp_security", security_str(account.smtp_security));
         write_account_field(index, "smtp_user", &account.smtp_user);
-        write_account_field(index, "smtp_pass", &account.smtp_pass);
+        persist_secret(index, &account.id, "smtp", &account.smtp_pass);
+        write_account_field(index, "oauth_provider", &account.oauth_provider);
+        persist_secret(index, &account.id, "oauth", &account.oauth_refresh);
         let _ = schema().write_i64(
             &join_path(&account_prefix(index), "check_interval_secs"),
             account.check_interval_secs as i64,
@@ -482,6 +516,78 @@ fn save_accounts_to_confd(accounts: &[Account]) {
 
 fn write_account_field(index: usize, field: &str, value: &str) {
     let _ = schema().write_string(&join_path(&account_prefix(index), field), value);
+}
+
+const KEYRING_MARKER: &str = "keyring:v1";
+
+/// Store a rotated OAuth refresh token for `account_id` in the keyring.
+pub fn store_oauth_refresh(account_id: &str, token: &str) {
+    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        let _ = keyring.store(&secret_name(account_id, "oauth"), token.as_bytes());
+    }
+}
+
+fn secret_name(account_id: &str, kind: &str) -> String {
+    format!("accounts/{}/{}", account_id, kind)
+}
+
+fn resolve_secret(index: usize, account_id: &str, kind: &str, stored: &str) -> String {
+    let name = secret_name(account_id, kind);
+    if stored == KEYRING_MARKER {
+        return libkeyring::Keyring::connect()
+            .and_then(|mut keyring| keyring.load(&name))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
+    }
+    if stored.is_empty() {
+        return String::new();
+    }
+
+    // One-time migration: only replace the legacy plaintext after the secret
+    // was stored and read back successfully.
+    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        if keyring.store(&name, stored.as_bytes()).is_ok()
+            && keyring.load(&name).ok().as_deref() == Some(stored.as_bytes())
+        {
+            write_account_field(index, &format!("{}_pass", kind), KEYRING_MARKER);
+        }
+    }
+    String::from(stored)
+}
+
+fn persist_secret(index: usize, account_id: &str, kind: &str, secret: &str) {
+    let field = format!("{}_pass", kind);
+    let name = secret_name(account_id, kind);
+    if secret.is_empty() {
+        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            let _ = keyring.delete(&name);
+        }
+        write_account_field(index, &field, "");
+        return;
+    }
+    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        if keyring.store(&name, secret.as_bytes()).is_ok()
+            && keyring.load(&name).ok().as_deref() == Some(secret.as_bytes())
+        {
+            write_account_field(index, &field, KEYRING_MARKER);
+            return;
+        }
+    }
+    // Fail closed: never create a new plaintext credential when keyringd is
+    // unavailable. Existing plaintext remains untouched until migration works.
+    if schema().read_string(&join_path(&account_prefix(index), &field)).as_deref() != Some(secret) {
+        write_account_field(index, &field, "");
+    }
+}
+
+/// Delete every keyring secret that belongs to `account_id`.
+pub fn delete_secrets(account_id: &str) {
+    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        for kind in ["incoming", "smtp", "oauth"] {
+            let _ = keyring.delete(&secret_name(account_id, kind));
+        }
+    }
 }
 
 fn account_prefix(index: usize) -> String {

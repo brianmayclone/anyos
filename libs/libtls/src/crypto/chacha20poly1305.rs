@@ -90,3 +90,28 @@ fn pad16(len: usize) -> usize {
         16 - (len % 16)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_and_tamper_detection() {
+        let key = [0x42; 32];
+        let nonce = [0x24; 12];
+        let aad = b"uid=1000;app=anymail;name=imap";
+        let original = b"correct horse battery staple";
+        let mut ciphertext = original.to_vec();
+        let mut tag = [0; 16];
+        encrypt(&key, &nonce, aad, &mut ciphertext, &mut tag);
+        assert_ne!(ciphertext, original);
+        assert!(decrypt(&key, &nonce, aad, &mut ciphertext, &tag));
+        assert_eq!(ciphertext, original);
+
+        let mut tampered = original.to_vec();
+        encrypt(&key, &nonce, aad, &mut tampered, &mut tag);
+        tampered[0] ^= 1;
+        assert!(!decrypt(&key, &nonce, aad, &mut tampered, &tag));
+        assert!(tampered.iter().all(|byte| *byte == 0));
+    }
+}

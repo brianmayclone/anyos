@@ -20,6 +20,18 @@ pub enum SmtpError {
     NotConnected,
 }
 
+impl core::fmt::Display for SmtpError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            SmtpError::Connection(e) => write!(f, "{}", e),
+            SmtpError::AuthFailed(m) => write!(f, "login rejected: {}", m),
+            SmtpError::ServerError(c, m) => write!(f, "server error {}: {}", c, m),
+            SmtpError::SendFailed(m) => write!(f, "sending failed: {}", m),
+            SmtpError::NotConnected => f.write_str("not connected"),
+        }
+    }
+}
+
 impl From<ConnError> for SmtpError {
     fn from(e: ConnError) -> Self {
         SmtpError::Connection(e)
@@ -116,6 +128,22 @@ impl SmtpClient {
             return Err(SmtpError::AuthFailed(resp));
         }
 
+        Ok(())
+    }
+
+    /// AUTH XOAUTH2 (OAuth2 access token).
+    pub fn auth_xoauth2(&mut self, user: &str, token: &str) -> Result<(), SmtpError> {
+        let cmd = alloc::format!("AUTH XOAUTH2 {}", crate::oauth::xoauth2_response(user, token));
+        let resp = self.send_command(&cmd)?;
+        let code = parse_smtp_code(&resp);
+        if code == 334 {
+            // Error challenge: an empty line yields the final failure reply.
+            let resp = self.send_command("")?;
+            return Err(SmtpError::AuthFailed(resp));
+        }
+        if code != 235 {
+            return Err(SmtpError::AuthFailed(resp));
+        }
         Ok(())
     }
 

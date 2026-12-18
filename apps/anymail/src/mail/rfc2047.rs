@@ -270,3 +270,51 @@ impl AsciiUppercase for str {
         s
     }
 }
+
+/// Encode a header value as RFC 2047 encoded words when it contains
+/// non-ASCII characters; ASCII text is returned unchanged.
+pub fn encode_header(text: &str) -> String {
+    if text.is_ascii() && !text.contains(|c: char| c.is_control()) {
+        return String::from(text);
+    }
+    let mut words: Vec<String> = Vec::new();
+    let mut chunk = String::new();
+    // 45 bytes of UTF-8 -> 60 base64 chars; with the 12 byte wrapper the
+    // encoded word stays below the 75 character limit.
+    for ch in text.chars() {
+        if chunk.len() + ch.len_utf8() > 45 {
+            words.push(core::mem::take(&mut chunk));
+        }
+        chunk.push(ch);
+    }
+    if !chunk.is_empty() {
+        words.push(chunk);
+    }
+    let mut out = String::new();
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            out.push_str("\r\n ");
+        }
+        out.push_str("=?UTF-8?B?");
+        if let Ok(b) = core::str::from_utf8(&base64::encode(w.as_bytes())) {
+            out.push_str(b);
+        }
+        out.push_str("?=");
+    }
+    out
+}
+
+/// Percent-encode a file name for the RFC 2231 `filename*=UTF-8''...` form.
+pub fn encode_param_value(text: &str) -> String {
+    let mut out = String::new();
+    for &b in text.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(char::from_digit((b >> 4) as u32, 16).unwrap().to_ascii_uppercase());
+            out.push(char::from_digit((b & 15) as u32, 16).unwrap().to_ascii_uppercase());
+        }
+    }
+    out
+}

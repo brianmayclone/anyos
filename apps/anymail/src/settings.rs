@@ -1,0 +1,198 @@
+// Copyright (c) 2024-2026 Mike Strathmann
+// SPDX-License-Identifier: MIT
+//! Settings window in the App Store look: sidebar navigation, large titles,
+//! rounded cards and pill buttons.
+
+use anyos_std::{format, String};
+use libanyui_client as anyui;
+use libanyui_client::Widget;
+
+use crate::ui::style::{self, Kind, Pill};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Page {
+    Accounts = 0,
+    Filters = 1,
+    LocalStorage = 2,
+    General = 3,
+}
+
+const SIDE: u32 = 200;
+
+fn page_view(win: &anyui::Window) -> anyui::View {
+    let v = anyui::View::new();
+    v.set_position(SIDE as i32, 0);
+    v.set_size(620, 560);
+    v.set_color(crate::tc().window_bg);
+    win.add(&v);
+    v
+}
+
+fn account_type(a: &crate::storage::account::Account) -> &'static str {
+    let t = anyos_std::i18n::t;
+    if a.is_local() {
+        t("Local storage")
+    } else if a.is_pop3() {
+        "POP3"
+    } else if a.is_oauth() {
+        "IMAP (OAuth)"
+    } else {
+        "IMAP"
+    }
+}
+
+fn fill_accounts(grid: &anyui::DataGrid) {
+    let accounts = &crate::app().config.accounts;
+    grid.set_row_count(accounts.len() as u32);
+    for (i, a) in accounts.iter().enumerate() {
+        let r = i as u32;
+        grid.set_cell(r, 0, a.label());
+        grid.set_cell(r, 1, account_type(a));
+        grid.set_cell(r, 2, if a.is_local() { "-" } else { &a.email });
+    }
+}
+
+fn filter_summary() -> String {
+    let t = anyos_std::i18n::t;
+    let rules = crate::rules::store::load(&crate::app().base_dir);
+    let on = rules.iter().filter(|r| r.enabled).count();
+    format!("{}: {} ({} {})", t("Rules"), rules.len(), on, t("enabled"))
+}
+
+pub(crate) fn open(start: Page) {
+    let t = anyos_std::i18n::t;
+    let colors = crate::tc();
+    let win = anyui::Window::new(t("Settings"), -1, -1, 820, 560);
+    win.set_color(colors.window_bg);
+    win.set_min_size(780, 520);
+
+    style::side_surface(&win, SIDE, 560);
+
+    // ── Accounts ──────────────────────────────────────────────────────
+    let p_acc = page_view(&win);
+    style::title(&p_acc, t("Mail accounts"), 24, 20, 500);
+    style::card(&p_acc, 24, 60, 572, 300);
+    let grid = anyui::DataGrid::new(556, 284);
+    grid.set_position(32, 68);
+    grid.set_columns(&[
+        anyui::ColumnDef::new(t("Name")).width(190),
+        anyui::ColumnDef::new(t("Type")).width(120),
+        anyui::ColumnDef::new(t("Email")).width(240),
+    ]);
+    grid.set_row_height(30);
+    grid.set_header_height(26);
+    grid.set_color(colors.card_bg);
+    grid.set_text_color(colors.text);
+    p_acc.add(&grid);
+    let b_add = Pill::new(&p_acc, 24, 376, 150, 32, t("Add account..."), Kind::Primary);
+    let b_local = Pill::new(&p_acc, 182, 376, 190, 32, t("New local account..."), Kind::Secondary);
+    let b_edit = Pill::new(&p_acc, 380, 376, 100, 32, t("Edit..."), Kind::Secondary);
+    let b_rem = Pill::new(&p_acc, 488, 376, 108, 32, t("Remove"), Kind::Danger);
+    style::note(&p_acc, t("A local account only stores mail on this computer. It never connects to a server."), 24, 428, 572);
+    style::note(&p_acc, t("Tip: use a local account as storage that filters can move or copy mail into."), 24, 450, 572);
+
+    // ── Filters ───────────────────────────────────────────────────────
+    let p_fil = page_view(&win);
+    style::title(&p_fil, t("Filters"), 24, 20, 500);
+    style::card(&p_fil, 24, 60, 572, 120);
+    let fil_info = style::heading(&p_fil, &filter_summary(), 44, 76, 520);
+    style::note(&p_fil, t("Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions."), 44, 104, 540);
+    style::note(&p_fil, t("They run automatically after every mail check."), 44, 126, 540);
+    let b_manage = Pill::new(&p_fil, 24, 200, 180, 32, t("Manage filters..."), Kind::Primary);
+    let b_run = Pill::new(&p_fil, 212, 200, 160, 32, t("Run filters now"), Kind::Secondary);
+    let b_log = Pill::new(&p_fil, 380, 200, 216, 32, t("Filter log and undo..."), Kind::Secondary);
+    style::note(&p_fil, t("Tip: right-click a message and choose \"Create Filter from Message...\"."), 24, 252, 572);
+
+    // ── Local storage ─────────────────────────────────────────────────
+    let p_loc = page_view(&win);
+    style::title(&p_loc, t("Local Storage"), 24, 20, 500);
+    style::card(&p_loc, 24, 60, 572, 100);
+    style::note(&p_loc, t("A local account only stores mail on this computer. It never connects to a server."), 44, 78, 540);
+    style::note(&p_loc, t("Create one here, add your own folders, then pick it as target in a filter."), 44, 102, 540);
+    style::note(&p_loc, t("A local account becomes an IMAP account only when you convert it (Accounts > Edit)."), 44, 126, 540);
+    let b_loc_new = Pill::new(&p_loc, 24, 180, 280, 32, t("New local account or folder..."), Kind::Primary);
+
+    // ── General ───────────────────────────────────────────────────────
+    let p_gen = page_view(&win);
+    style::title(&p_gen, t("General"), 24, 20, 500);
+    style::card(&p_gen, 24, 60, 572, 70);
+    let chk = anyui::Checkbox::new(t("Check mail on startup"));
+    chk.set_position(44, 84);
+    chk.set_size(400, 22);
+    chk.set_state(crate::app().config.check_on_startup as u32);
+    p_gen.add(&chk);
+    let b_contacts = Pill::new(&p_gen, 24, 150, 170, 32, t("Address book..."), Kind::Secondary);
+
+    let pages = [p_acc, p_fil, p_loc, p_gen];
+    let show = move |page: usize| {
+        for (i, p) in pages.iter().enumerate() {
+            p.set_visible(i == page);
+        }
+    };
+    let nav_cell: alloc::rc::Rc<core::cell::RefCell<Option<style::Nav>>> =
+        alloc::rc::Rc::new(core::cell::RefCell::new(None));
+    let nav = style::Nav::new(
+        &win,
+        10,
+        24,
+        SIDE - 20,
+        &[
+            ("mail", t("Accounts")),
+            ("filter", t("Filters")),
+            ("database", t("Local Storage")),
+            ("settings", t("General")),
+        ],
+        {
+            let show = show.clone();
+            let nav_cell = nav_cell.clone();
+            move |i| {
+                show(i);
+                if let Some(n) = nav_cell.borrow().as_ref() {
+                    n.select(i);
+                }
+            }
+        },
+    );
+    // The click callback needs the Nav itself to move the highlight.
+    *nav_cell.borrow_mut() = Some(nav.clone());
+    nav.select(start as usize);
+    show(start as usize);
+    let _ = show;
+
+    fill_accounts(&grid);
+    win.on_focus(move |_| {
+        fill_accounts(&grid);
+        fil_info.set_text(&filter_summary());
+    });
+
+    b_add.on_click(|_| crate::open_account_add());
+    b_local.on_click(|_| crate::open_local_storage());
+    b_loc_new.on_click(|_| crate::open_local_storage());
+    b_edit.on_click(move |_| {
+        let row = grid.selected_row() as usize;
+        let a = crate::app();
+        if row < a.config.accounts.len() {
+            a.current_account = row;
+            a.config.active_account = row;
+            crate::open_account_setup(false);
+        }
+    });
+    b_rem.on_click(move |_| {
+        let row = grid.selected_row() as usize;
+        let a = crate::app();
+        if row < a.config.accounts.len() {
+            a.current_account = row;
+            crate::confirm_remove_account();
+        }
+    });
+    b_manage.on_click(|_| crate::rules::dialog::open());
+    b_run.on_click(|_| crate::run_filters_now());
+    b_log.on_click(|_| crate::rules::review::open_log());
+    b_contacts.on_click(|_| crate::open_contacts());
+    chk.on_checked_changed(|e| {
+        let a = crate::app();
+        a.config.check_on_startup = e.checked;
+        a.config.save();
+    });
+    win.on_close(|_| {});
+}

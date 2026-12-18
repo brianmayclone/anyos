@@ -8,6 +8,17 @@ use super::{base64, rfc2822};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+/// Optional headers of a composed message.
+#[derive(Default)]
+pub struct Extras<'a> {
+    /// Written as `Bcc:` header. Only for drafts; sent mail must not carry it.
+    pub bcc: &'a [EmailAddress],
+    /// 1 = high, 3 = normal (default), 5 = low.
+    pub priority: u8,
+    /// Ask for a return receipt (`Disposition-Notification-To`).
+    pub return_receipt: bool,
+}
+
 /// Build an RFC 2822 MIME message ready for SMTP DATA.
 pub fn build_message(
     from: &EmailAddress,
@@ -20,6 +31,33 @@ pub fn build_message(
     in_reply_to: &str,
     references: &str,
 ) -> Vec<u8> {
+    build_message_ex(
+        from,
+        to,
+        cc,
+        subject,
+        text_body,
+        html_body,
+        attachments,
+        in_reply_to,
+        references,
+        &Extras::default(),
+    )
+}
+
+/// Like [`build_message`] with optional extra headers.
+pub fn build_message_ex(
+    from: &EmailAddress,
+    to: &[EmailAddress],
+    cc: &[EmailAddress],
+    subject: &str,
+    text_body: &str,
+    html_body: &str,
+    attachments: &[Attachment],
+    in_reply_to: &str,
+    references: &str,
+    extra: &Extras,
+) -> Vec<u8> {
     let mut msg = String::new();
 
     // Generate a simple message ID
@@ -27,7 +65,7 @@ pub fn build_message(
 
     // Headers
     msg.push_str("From: ");
-    msg.push_str(&from.to_header_string());
+    msg.push_str(&header_address(from));
     msg.push_str("\r\n");
 
     msg.push_str("To: ");
@@ -40,9 +78,26 @@ pub fn build_message(
         msg.push_str("\r\n");
     }
 
+    if !extra.bcc.is_empty() {
+        msg.push_str("Bcc: ");
+        msg.push_str(&format_address_list(extra.bcc));
+        msg.push_str("\r\n");
+    }
+
     msg.push_str("Subject: ");
-    msg.push_str(subject);
+    msg.push_str(&super::rfc2047::encode_header(subject));
     msg.push_str("\r\n");
+
+    if extra.priority == 1 {
+        msg.push_str("X-Priority: 1 (Highest)\r\nImportance: high\r\n");
+    } else if extra.priority == 5 {
+        msg.push_str("X-Priority: 5 (Lowest)\r\nImportance: low\r\n");
+    }
+    if extra.return_receipt {
+        msg.push_str("Disposition-Notification-To: ");
+        msg.push_str(&header_address(from));
+        msg.push_str("\r\n");
+    }
 
     msg.push_str("Date: ");
     msg.push_str(&rfc2822_date());
@@ -265,14 +320,29 @@ fn write_html_part(msg: &mut String, html: &str) {
 }
 
 fn write_attachment_part(msg: &mut String, att: &Attachment) {
+    let ct = if att.content_type.is_empty() {
+        "application/octet-stream"
+    } else {
+        att.content_type.as_str()
+    };
+    let ascii_name: String = att
+        .filename
+        .chars()
+        .map(|c| if c.is_ascii() && c != '"' && c != '\\' && !c.is_control() { c } else { '_' })
+        .collect();
     msg.push_str("Content-Type: ");
-    msg.push_str(&att.content_type);
+    msg.push_str(ct);
     msg.push_str(";\r\n name=\"");
-    msg.push_str(&att.filename);
+    msg.push_str(&ascii_name);
     msg.push_str("\"\r\n");
     msg.push_str("Content-Disposition: attachment;\r\n filename=\"");
-    msg.push_str(&att.filename);
-    msg.push_str("\"\r\n");
+    msg.push_str(&ascii_name);
+    msg.push('"');
+    if ascii_name != att.filename {
+        msg.push_str(";\r\n filename*=UTF-8''");
+        msg.push_str(&super::rfc2047::encode_param_value(&att.filename));
+    }
+    msg.push_str("\r\n");
     msg.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
 
     // Base64 encode with line wrapping at 76 chars
@@ -291,6 +361,71 @@ fn write_attachment_part(msg: &mut String, att: &Attachment) {
     }
 }
 
+/// `Name <addr>` with the display name quoted / RFC 2047 encoded as needed.
+fn header_address(a: &EmailAddress) -> String {
+    if a.name.is_empty() {
+        return a.address.clone();
+    }
+    let name = if a.name.is_ascii() {
+        let mut q = String::from("\"");
+        for c in a.name.chars() {
+            if c == '"' || c == '\\' {
+                q.push('\\');
+            }
+            if !c.is_control() {
+                q.push(c);
+            }
+        }
+        q.push('"');
+        q
+    } else {
+        super::rfc2047::encode_header(&a.name)
+    };
+    alloc::format!("{} <{}>", name, a.address)
+}
+
+/// MIME type for a file name (by extension).
+pub fn guess_content_type(filename: &str) -> &'static str {
+    let ext = filename
+        .rsplit('.')
+        .next()
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "txt" | "log" | "md" => "text/plain",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "gz" | "tgz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "webp" => "image/webp",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "ics" => "text/calendar",
+        "vcf" => "text/vcard",
+        _ => "application/octet-stream",
+    }
+}
+
 fn format_address_list(addrs: &[EmailAddress]) -> String {
     let mut s = String::new();
     let mut first = true;
@@ -299,8 +434,7 @@ fn format_address_list(addrs: &[EmailAddress]) -> String {
             s.push_str(", ");
         }
         first = false;
-        let h = addr.to_header_string();
-        s.push_str(&h);
+        s.push_str(&header_address(addr));
     }
     s
 }
@@ -331,7 +465,7 @@ fn msg_id_counter() -> u32 {
     }
 }
 
-fn rfc2822_date() -> String {
+pub(crate) fn rfc2822_date() -> String {
     let mut buf = [0u8; 8];
     anyos_std::sys::time(&mut buf);
     let year = buf[0] as u16 | ((buf[1] as u16) << 8);

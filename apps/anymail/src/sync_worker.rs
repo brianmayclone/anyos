@@ -190,6 +190,16 @@ pub fn sync_worker_entry() {
             break;
         }
         let account = &accounts[acct_idx];
+        crate::applog::set_context(&account.email);
+        crate::applog::info(
+            "",
+            &alloc::format!(
+                "Checking mail ({} {}:{})",
+                if account.is_imap() { "IMAP" } else { "POP3" },
+                account.incoming_host,
+                account.incoming_port
+            ),
+        );
 
         if account.is_imap() {
             sync_imap_async(
@@ -200,10 +210,13 @@ pub fn sync_worker_entry() {
                 uid_offset,
                 fetch_limit,
             );
-        } else {
+        } else if account.is_pop3() {
             sync_pop3_async(account, acct_idx, &base_dir, uid_offset, fetch_limit);
         }
     }
+
+    crate::applog::info("", "Mail check finished");
+    crate::applog::set_context("");
 
     // Save contacts (on worker thread — file I/O is safe)
     crate::app().address_book.save();
@@ -238,25 +251,41 @@ fn sync_imap_async(
     let mut client = ImapClient::new();
     let use_tls = account.incoming_use_tls();
     if let Err(e) = client.connect(&account.incoming_host, account.incoming_port, use_tls) {
-        set_worker_error(&alloc::format!("IMAP connect failed: {:?}", e));
+        set_worker_error(&alloc::format!(
+            "IMAP connect to {}:{} failed: {}",
+            account.incoming_host, account.incoming_port, e
+        ));
         return;
     }
 
     // STARTTLS if needed
     if account.incoming_security == Security::StartTls {
         if let Err(e) = client.starttls() {
-            set_worker_error(&alloc::format!("IMAP STARTTLS failed: {:?}", e));
+            set_worker_error(&alloc::format!("IMAP STARTTLS failed: {}", e));
             client.logout();
             return;
         }
     }
 
     // Login
-    if let Err(e) = client.login(&account.incoming_user, &account.incoming_pass) {
-        set_worker_error(&alloc::format!("IMAP login failed: {:?}", e));
+    let login = if account.is_oauth() {
+        let user = if account.incoming_user.is_empty() { &account.email } else { &account.incoming_user };
+        crate::oauth::imap_login(&mut client, account, user)
+    } else {
+        client
+            .login(&account.incoming_user, &account.incoming_pass)
+            .map_err(|e| alloc::format!("{}", e))
+    };
+    if let Err(e) = login {
+        set_worker_error(&alloc::format!(
+            "IMAP login for {} failed: {}",
+            account.incoming_user, e
+        ));
         client.logout();
         return;
     }
+
+    crate::applog::info("", "IMAP login successful"); // keep before phase 2
 
     // ── Phase 2: Sync Folder Hierarchy ───────────────────────────
     ss.phase
@@ -297,7 +326,13 @@ fn sync_imap_async(
 
         let folder_status = match client.select(folder_name) {
             Ok(s) => s,
-            Err(_) => continue,
+            Err(e) => {
+                crate::applog::warn(
+                    "",
+                    &alloc::format!("Folder {} could not be opened: {}", folder_name, e),
+                );
+                continue;
+            }
         };
 
         // Load existing local index
@@ -454,7 +489,10 @@ fn sync_pop3_async(
     match client.connect(&account.incoming_host, account.incoming_port, use_tls) {
         Ok(_) => {}
         Err(e) => {
-            set_worker_error(&alloc::format!("POP3 connect failed: {:?}", e));
+            set_worker_error(&alloc::format!(
+                "POP3 connect to {}:{} failed: {}",
+                account.incoming_host, account.incoming_port, e
+            ));
             return;
         }
     }
@@ -462,7 +500,7 @@ fn sync_pop3_async(
     // STARTTLS
     if account.incoming_security == Security::StartTls {
         if let Err(e) = client.starttls() {
-            set_worker_error(&alloc::format!("POP3 STARTTLS failed: {:?}", e));
+            set_worker_error(&alloc::format!("POP3 STARTTLS failed: {}", e));
             client.quit();
             return;
         }
@@ -470,7 +508,7 @@ fn sync_pop3_async(
 
     // Login
     if let Err(e) = client.login(&account.incoming_user, &account.incoming_pass) {
-        set_worker_error(&alloc::format!("POP3 login failed: {:?}", e));
+        set_worker_error(&alloc::format!("POP3 login failed: {}", e));
         client.quit();
         return;
     }
@@ -481,7 +519,8 @@ fn sync_pop3_async(
     // Get UIDL list
     let uidls = match client.uidl() {
         Ok(u) => u,
-        Err(_) => {
+        Err(e) => {
+            crate::applog::error("", &alloc::format!("POP3 message list (UIDL) failed: {}", e));
             client.quit();
             return;
         }
@@ -617,6 +656,7 @@ fn set_worker_status(text: &str) {
 }
 
 fn set_worker_error(text: &str) {
+    crate::applog::error("", text);
     let ss = sync_state();
     ss.acquire();
     ss.error_text = String::from(text);

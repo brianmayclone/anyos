@@ -8,10 +8,23 @@
 #![no_std]
 #![no_main]
 
+mod applog;
+mod compose_win;
+mod html_view;
+mod image_loader;
+mod link;
+mod oauth;
 mod mail;
+mod layout;
+mod msgview;
+mod search;
 mod protocol;
+mod rules;
+mod settings;
+mod state;
 mod storage;
 mod sync_worker;
+mod ui;
 
 use alloc::rc::Rc;
 use anyos_std::format;
@@ -33,6 +46,8 @@ use crate::storage::account::*;
 use crate::storage::contacts::{AddressBook, Contact};
 use crate::storage::maildir;
 use crate::sync_worker::SyncPhase;
+use crate::ui::style;
+use crate::state::{AccountProvider, AppState, CategoryFilter, FolderInfo};
 
 anyos_std::entry!(main);
 
@@ -42,111 +57,6 @@ anyos_std::entry!(main);
 
 const CHECK_INTERVAL_MS: u32 = 300_000; // 5 minutes
 const NUM_GRID_COLS: usize = 6;
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Folder info stored per tree node
-// ═══════════════════════════════════════════════════════════════════════════
-
-struct FolderInfo {
-    account_idx: usize,
-    folder_name: String,
-    special_use: SpecialUse,
-    node_id: u32,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum CategoryFilter {
-    All,
-    Primary,
-    Transactions,
-    Updates,
-    Promotions,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AccountProvider {
-    ICloud,
-    Gmail,
-    Outlook,
-    Yahoo,
-    Fastmail,
-    Gmx,
-    WebDe,
-    Custom,
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// App State
-// ═══════════════════════════════════════════════════════════════════════════
-
-struct AppState {
-    // Paths
-    base_dir: String,
-
-    // Config
-    config: MailConfig,
-    address_book: AddressBook,
-
-    // UI handles — main window
-    win: anyui::Window,
-    toolbar: anyui::Toolbar,
-    filter_bar: anyui::View,
-    search_field: anyui::SearchField,
-    filter_all: anyui::Button,
-    filter_primary: anyui::Button,
-    filter_transactions: anyui::Button,
-    filter_updates: anyui::Button,
-    filter_promotions: anyui::Button,
-    filter_unread: anyui::Button,
-    filter_starred: anyui::Button,
-    filter_attach: anyui::Button,
-    category_summary: anyui::Label,
-    folder_tree: anyui::TreeView,
-    msg_grid: anyui::DataGrid,
-    preview_header: anyui::Label,
-    preview_body: anyui::TextEditor,
-    status_label: anyui::Label,
-
-    // UI handles — buttons
-    btn_new: anyui::IconButton,
-    btn_reply: anyui::IconButton,
-    btn_reply_all: anyui::IconButton,
-    btn_forward: anyui::IconButton,
-    btn_delete: anyui::IconButton,
-    btn_junk: anyui::IconButton,
-    btn_archive: anyui::IconButton,
-    btn_getmail: anyui::IconButton,
-
-    // Folder tree data
-    folders: Vec<FolderInfo>,
-
-    // Current message list (filtered)
-    messages: Vec<MessageSummary>,
-    all_messages: Vec<MessageSummary>,
-
-    // Current selection
-    current_account: usize,
-    current_folder: String,
-    selected_msg_idx: Option<usize>,
-    current_full_msg: Option<FullMessage>,
-
-    // Filters
-    filter_text: String,
-    category_filter: CategoryFilter,
-    filter_unread_on: bool,
-    filter_starred_on: bool,
-    filter_attach_on: bool,
-
-    // Timer
-    check_timer_id: u32,
-    sync_poll_timer_id: u32,
-
-    // Async sync / lazy loading
-    folder_total_count: u32,
-    folder_loaded_count: u32,
-    has_more_messages: bool,
-    loading_more: bool,
-}
 
 anyos_std::global_app_state!(AppState);
 
@@ -163,7 +73,7 @@ fn home_dir() -> String {
     String::from(core::str::from_utf8(&buf[..len as usize]).unwrap_or("/tmp"))
 }
 
-fn now_string() -> String {
+pub(crate) fn now_string() -> String {
     let mut buf = [0u8; 8];
     anyos_std::sys::time(&mut buf);
     let year = buf[0] as u16 | ((buf[1] as u16) << 8);
@@ -189,6 +99,36 @@ fn category_label(filter: CategoryFilter) -> &'static str {
         CategoryFilter::Transactions => "Transactions",
         CategoryFilter::Updates => "Updates",
         CategoryFilter::Promotions => "Promotions",
+    }
+}
+
+/// OAuth2 provider behind a mail provider preset, if any.
+fn oauth_provider_for(provider: AccountProvider) -> Option<oauth::Provider> {
+    match provider {
+        AccountProvider::Gmail => Some(oauth::Provider::Google),
+        AccountProvider::Outlook => Some(oauth::Provider::Microsoft),
+        _ => None,
+    }
+}
+
+/// Report the outcome of a browser sign-in to the user.
+fn oauth_tick() {
+    match oauth::poll() {
+        oauth::Poll::Done(grant) => {
+            applog::info(&grant.email, "OAuth sign-in successful");
+            set_status(&format!("{}: {}", anyos_std::i18n::t("Signed in"), grant.email));
+            anyui::MessageBox::show(
+                anyui::MessageBoxType::Info,
+                anyos_std::i18n::t("Signed in. Continue and save the account."),
+                Some("OK"),
+            );
+        }
+        oauth::Poll::Failed(msg) => {
+            applog::error("", &format!("OAuth sign-in failed: {}", msg));
+            set_status(anyos_std::i18n::t("Sign-in failed"));
+            anyui::MessageBox::show(anyui::MessageBoxType::Alert, &msg, Some("OK"));
+        }
+        _ => {}
     }
 }
 
@@ -299,7 +239,7 @@ fn provider_heading(provider: AccountProvider) -> (&'static str, &'static str, &
 
 fn protocol_to_index(protocol: IncomingProtocol) -> u32 {
     match protocol {
-        IncomingProtocol::Imap => 0,
+        IncomingProtocol::Imap | IncomingProtocol::Local => 0,
         IncomingProtocol::Pop3 => 1,
     }
 }
@@ -559,6 +499,7 @@ fn build_account_from_form(
         acc.incoming_user.clone()
     };
     acc.smtp_pass = acc.incoming_pass.clone();
+    oauth::attach(&mut acc, &app().config.accounts);
     acc
 }
 
@@ -571,6 +512,7 @@ fn test_account_settings(account: &Account) -> Result<(), String> {
     }
 
     match account.incoming_protocol {
+        IncomingProtocol::Local => return Ok(()),
         IncomingProtocol::Imap => {
             let mut client = connect_imap_client(account)?;
             client.logout();
@@ -583,18 +525,21 @@ fn test_account_settings(account: &Account) -> Result<(), String> {
                     account.incoming_port,
                     account.incoming_use_tls(),
                 )
-                .map_err(|e| format!("{:?}", e))?;
+                .map_err(|e| format!("{}", e))?;
             if account.incoming_security == Security::StartTls {
-                client.starttls().map_err(|e| format!("{:?}", e))?;
+                client.starttls().map_err(|e| format!("{}", e))?;
             }
             let user = if account.incoming_user.is_empty() {
                 &account.email
             } else {
                 &account.incoming_user
             };
+            if account.is_oauth() {
+                return Err(String::from("OAuth sign-in is only available for IMAP accounts."));
+            }
             client
                 .login(user, &account.incoming_pass)
-                .map_err(|e| format!("{:?}", e))?;
+                .map_err(|e| format!("{}", e))?;
             client.quit();
         }
     }
@@ -606,13 +551,13 @@ fn test_account_settings(account: &Account) -> Result<(), String> {
             account.smtp_port,
             account.smtp_use_tls(),
         )
-        .map_err(|e| format!("{:?}", e))?;
+        .map_err(|e| format!("{}", e))?;
         smtp.ehlo(domain_of_email(&account.email))
-            .map_err(|e| format!("{:?}", e))?;
+            .map_err(|e| format!("{}", e))?;
         if account.smtp_use_starttls() {
-            smtp.starttls().map_err(|e| format!("{:?}", e))?;
+            smtp.starttls().map_err(|e| format!("{}", e))?;
             smtp.ehlo(domain_of_email(&account.email))
-                .map_err(|e| format!("{:?}", e))?;
+                .map_err(|e| format!("{}", e))?;
         }
         let smtp_user = if account.smtp_user.is_empty() {
             &account.email
@@ -624,12 +569,14 @@ fn test_account_settings(account: &Account) -> Result<(), String> {
         } else {
             &account.smtp_pass
         };
-        if smtp.has_capability("AUTH PLAIN") {
+        if account.is_oauth() {
+            oauth::smtp_login(&mut smtp, account, smtp_user)?;
+        } else if smtp.has_capability("AUTH PLAIN") {
             smtp.auth_plain(smtp_user, smtp_pass)
-                .map_err(|e| format!("{:?}", e))?;
+                .map_err(|e| format!("{}", e))?;
         } else if smtp.has_capability("AUTH LOGIN") {
             smtp.auth_login(smtp_user, smtp_pass)
-                .map_err(|e| format!("{:?}", e))?;
+                .map_err(|e| format!("{}", e))?;
         }
         smtp.quit();
     }
@@ -678,7 +625,22 @@ fn remote_imap_append(account: &Account, folder: &str, message: &[u8]) -> Result
     Ok(())
 }
 
+/// Log a failed send step and show it in the status bar.
+fn smtp_fail(account: &str, what: &str, why: &impl core::fmt::Display) {
+    applog::error(account, &format!("{}: {}", what, why));
+    set_status(&format!("{}: {}", what, why));
+}
+
 fn connect_imap_client(account: &Account) -> Result<ImapClient, String> {
+    let r = connect_imap_client_inner(account);
+    match &r {
+        Ok(_) => applog::info(&account.email, &format!("IMAP connected to {}:{}", account.incoming_host, account.incoming_port)),
+        Err(e) => applog::error(&account.email, &format!("IMAP connection to {}:{} failed: {}", account.incoming_host, account.incoming_port, e)),
+    }
+    r
+}
+
+fn connect_imap_client_inner(account: &Account) -> Result<ImapClient, String> {
     let mut client = ImapClient::new();
     client
         .connect(
@@ -686,13 +648,18 @@ fn connect_imap_client(account: &Account) -> Result<ImapClient, String> {
             account.incoming_port,
             account.incoming_use_tls(),
         )
-        .map_err(|e| format!("{:?}", e))?;
+        .map_err(|e| format!("{}", e))?;
     if account.incoming_security == Security::StartTls {
-        client.starttls().map_err(|e| format!("{:?}", e))?;
+        client.starttls().map_err(|e| format!("{}", e))?;
     }
-    client
-        .login(&account.incoming_user, &account.incoming_pass)
-        .map_err(|e| format!("{:?}", e))?;
+    if account.is_oauth() {
+        let user = if account.incoming_user.is_empty() { &account.email } else { &account.incoming_user };
+        oauth::imap_login(&mut client, account, user)?;
+    } else {
+        client
+            .login(&account.incoming_user, &account.incoming_pass)
+            .map_err(|e| format!("{}", e))?;
+    }
     Ok(client)
 }
 
@@ -748,6 +715,8 @@ fn update_category_summary() {
 // ═══════════════════════════════════════════════════════════════════════════
 
 fn main() {
+    // Optional: remote image loading degrades gracefully if libhttp is missing.
+    let _ = libhttp_client::init();
     if !anyui::init() {
         return;
     }
@@ -759,6 +728,7 @@ fn main() {
     let stored_ref = storage::schema::schema().read_external_ref("state/mail_store_ref");
     let base_dir = storage::maildir::prepare_base_dir(stored_ref.as_deref(), &default_base_dir)
         .unwrap_or_else(|| String::from("/tmp/.anymail"));
+    applog::init(&base_dir);
     let config_path = format!("{}/accounts.json", base_dir);
     let contacts_path = format!("{}/contacts.json", base_dir);
     let _ = storage::schema::schema().write_external_ref("state/mail_store_ref", &base_dir);
@@ -791,7 +761,7 @@ fn main() {
     let toolbar = anyui::Toolbar::new();
     toolbar.set_dock(anyui::DOCK_TOP);
     toolbar.set_size(1100, 46);
-    toolbar.set_color(colors.toolbar_bg);
+    toolbar.set_color(colors.window_bg);
     toolbar.set_padding(4, 4, 4, 4);
 
     // Compose/Reply buttons with icons (34x34 with tooltips, no inline text)
@@ -847,7 +817,12 @@ fn main() {
     let btn_accounts = toolbar.add_icon_button("");
     btn_accounts.set_size(34, 34);
     btn_accounts.set_system_icon("settings", anyui::IconType::Outline, colors.text, 24);
-    btn_accounts.set_tooltip(t("Accounts"));
+    btn_accounts.set_tooltip(t("Settings"));
+
+    let btn_filters = toolbar.add_icon_button("");
+    btn_filters.set_size(34, 34);
+    btn_filters.set_system_icon("filter", anyui::IconType::Outline, colors.text, 24);
+    btn_filters.set_tooltip(t("Filters"));
 
     let btn_contacts = toolbar.add_icon_button("");
     btn_contacts.set_size(34, 34);
@@ -860,22 +835,10 @@ fn main() {
     // ── Filter Bar (DOCK_TOP) ──────────────────────────────────────────
     let filter_bar = anyui::View::new();
     filter_bar.set_dock(anyui::DOCK_TOP);
-    filter_bar.set_size(1100, 58);
-    filter_bar.set_color(colors.card_bg);
+    filter_bar.set_size(1100, 48);
+    filter_bar.set_color(colors.window_bg);
     filter_bar.set_padding(8, 6, 8, 6);
 
-    let search_field = anyui::SearchField::new();
-    search_field.set_placeholder(t("Search messages..."));
-    search_field.set_position(8, 6);
-    search_field.set_size(310, 24);
-    filter_bar.add(&search_field);
-
-    let category_summary = anyui::Label::new("Focus 0 | T 0 | U 0 | P 0 | Unread 0");
-    category_summary.set_position(640, 8);
-    category_summary.set_size(430, 18);
-    category_summary.set_text_color(colors.text_secondary);
-    category_summary.set_font_size(12);
-    filter_bar.add(&category_summary);
 
     let filter_all = anyui::Button::new(t("All Mail"));
     filter_all.set_position(8, 30);
@@ -920,14 +883,60 @@ fn main() {
     filter_attach.set_visible(false);
     filter_bar.add(&filter_attach);
 
+    // Category filter as a segmented control; the old buttons stay as state
+    // holders but are hidden.
+    for b in [&filter_all, &filter_primary, &filter_transactions, &filter_updates, &filter_promotions] {
+        b.set_visible(false);
+    }
+    let category_seg = anyui::SegmentedControl::new(&format!(
+        "{}|{}|{}|{}|{}",
+        t("All Mail"),
+        t("Primary"),
+        t("Transactions"),
+        t("Updates"),
+        t("Promotions")
+    ));
+    category_seg.set_position(12, 9);
+    category_seg.set_size(520, 30);
+    filter_bar.add(&category_seg);
+    category_seg.on_active_changed(|e| {
+        app().category_filter = match e.index {
+            1 => CategoryFilter::Primary,
+            2 => CategoryFilter::Transactions,
+            3 => CategoryFilter::Updates,
+            4 => CategoryFilter::Promotions,
+            _ => CategoryFilter::All,
+        };
+        apply_filters();
+    });
+
+    // Search: list search (sender, subject, preview) plus optional scan of
+    // the message texts.
+    let search_field = anyui::SearchField::new();
+    search_field.set_placeholder(t("Search messages..."));
+    search_field.set_position(548, 9);
+    search_field.set_size(250, 30);
+    filter_bar.add(&search_field);
+    let body_check = anyui::Checkbox::new(t("Message text"));
+    body_check.set_position(808, 12);
+    body_check.set_size(170, 24);
+    filter_bar.add(&body_check);
+
     win.add(&filter_bar);
 
     // ── Status Bar (DOCK_BOTTOM) ───────────────────────────────────────
     let status_bar = anyui::View::new();
     status_bar.set_dock(anyui::DOCK_BOTTOM);
     status_bar.set_size(1100, 24);
-    status_bar.set_color(colors.toolbar_bg);
+    status_bar.set_color(colors.sidebar_bg);
     status_bar.set_padding(8, 2, 8, 2);
+
+    let category_summary = anyui::Label::new("Focus 0 | T 0 | U 0 | P 0 | Unread 0");
+    category_summary.set_dock(anyui::DOCK_RIGHT);
+    category_summary.set_size(380, 18);
+    category_summary.set_text_color(colors.text_secondary);
+    category_summary.set_font_size(12);
+    status_bar.add(&category_summary);
 
     let status_label = anyui::Label::new(t("Ready"));
     status_label.set_dock(anyui::DOCK_FILL);
@@ -944,14 +953,9 @@ fn main() {
     main_split.set_split_ratio(20);
 
     // Left panel: Folder tree
-    let folder_tree = anyui::TreeView::new(200, 600);
-    folder_tree.set_color(colors.sidebar_bg);
-    folder_tree.set_text_color(colors.text);
-    folder_tree.set_row_height(22);
-    main_split.add(&folder_tree);
-
-    let folder_ctx_menu = anyui::ContextMenu::new("Refresh Folder|Check Mail|-|Compose");
-    folder_tree.set_context_menu(&folder_ctx_menu);
+    let (sidebar_panel, folder_tree, folder_ctx_menu) =
+        ui::sidebar::build_panel(&colors, t, || open_compose(ComposeMode::New));
+    main_split.add(&sidebar_panel);
     main_split.add(&folder_ctx_menu);
 
     // Right panel: vertical split (message grid 40% | preview 60%)
@@ -960,52 +964,38 @@ fn main() {
     content_split.set_split_ratio(40);
 
     // Message grid (top of right)
-    let msg_grid = anyui::DataGrid::new(800, 300);
-    msg_grid.set_columns(&[
-        anyui::ColumnDef::new("").width(30), // Flags (star/unread)
-        anyui::ColumnDef::new(t("From")).width(180),
-        anyui::ColumnDef::new(t("Subject")).width(300),
-        anyui::ColumnDef::new(t("Category")).width(110),
-        anyui::ColumnDef::new(t("Date")).width(120),
-        anyui::ColumnDef::new(t("Size"))
-            .width(70)
-            .align(anyui::ALIGN_RIGHT),
-    ]);
-    msg_grid.set_row_height(22);
-    msg_grid.set_header_height(24);
-    msg_grid.set_color(colors.editor_bg);
-    msg_grid.set_text_color(colors.text);
+    let msg_grid = ui::list::build(colors.editor_bg, colors.text, t);
     content_split.add(&msg_grid);
 
     // Preview pane (bottom of right)
-    let preview_panel = anyui::View::new();
+    let (preview_panel, preview_header, preview_body) = ui::preview::build(
+        colors.card_bg,
+        colors.editor_bg,
+        colors.text_secondary,
+        colors.text,
+    );
 
-    // Preview header (from/to/subject/date)
-    let preview_header = anyui::Label::new("");
-    preview_header.set_dock(anyui::DOCK_TOP);
-    preview_header.set_size(800, 74);
-    preview_header.set_color(colors.card_bg);
-    preview_header.set_text_color(colors.text_secondary);
-    preview_header.set_font_size(12);
-    preview_header.set_padding(8, 4, 8, 4);
-    preview_panel.add(&preview_header);
-
-    // Preview body
-    let preview_body = anyui::TextEditor::new(800, 350);
-    preview_body.set_dock(anyui::DOCK_FILL);
-    preview_body.set_color(colors.editor_bg);
-    preview_body.set_text_color(colors.text);
-    preview_body.set_show_line_numbers(false);
-    preview_panel.add(&preview_body);
-
+    html_view::init(&preview_panel, 74);
     content_split.add(&preview_panel);
-    main_split.add(&content_split);
+
+    // Right side: tab bar (only visible while message tabs are open) and the
+    // mailbox page; opened messages become further pages next to it.
+    let right_view = anyui::View::new();
+    let tab_bar = anyui::TabBar::new("");
+    tab_bar.set_dock(anyui::DOCK_TOP);
+    tab_bar.set_size(800, 30);
+    right_view.add(&tab_bar);
+    content_split.set_dock(anyui::DOCK_FILL);
+    right_view.add(&content_split);
+    main_split.add(&right_view);
+    msgview::init(&tab_bar, &right_view, &content_split);
+    layout::init(&main_split, &sidebar_panel, &content_split, &preview_panel, layout::load(&base_dir));
 
     win.add(&main_split);
 
     // ── Context menu for message grid ──────────────────────────────────
     let ctx_items = format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         t("Mark as Read"),
         t("Mark as Unread"),
         t("Toggle Star"),
@@ -1013,7 +1003,11 @@ fn main() {
         t("Move to Trash"),
         t("Move to Archive"),
         t("Copy to Folder..."),
-        t("Delete Permanently")
+        t("Delete Permanently"),
+        t("Create Filter from Message..."),
+        t("Open in New Tab"),
+        t("Open in New Window"),
+        t("View Source")
     );
     let ctx_menu = anyui::ContextMenu::new(&ctx_items);
     msg_grid.set_context_menu(&ctx_menu);
@@ -1078,6 +1072,8 @@ fn main() {
         .menu("File")
         .item(1, "Check Mail", 0)
         .separator()
+        .item(30, "Settings...", 0)
+        .separator()
         .item(2, "Quit", 0)
         .end_menu()
         .menu("Message")
@@ -1086,10 +1082,30 @@ fn main() {
         .item(12, "Forward", 0)
         .separator()
         .item(13, "Delete", 0)
+        .separator()
+        .item(14, "Open in New Tab", 0)
+        .item(15, "Open in New Window", 0)
+        .item(16, "View Source", 0)
+        .item(17, "Close Tab", 0)
+        .end_menu()
+        .menu("View")
+        .item(40, "Layout: Folders | List above Preview", 0)
+        .item(41, "Layout: Folders | List | Preview", 0)
+        .item(42, "Layout: List above Preview (no folders)", 0)
+        .item(43, "Layout: Folders | List (no preview)", 0)
         .end_menu()
         .menu("Tools")
         .item(20, "Account Settings", 0)
+        .item(28, "Add Account", 0)
+        .item(29, "Remove Account", 0)
         .item(21, "Address Book", 0)
+        .separator()
+        .item(22, "Filters", 0)
+        .item(23, "Run Filters Now", 0)
+        .item(24, "Filter Log", 0)
+        .separator()
+        .item(25, "Local Storage", 0)
+        .item(27, "Log Viewer", 0)
         .end_menu();
     let menu_data = mb.build();
     let menu_bar = anyui::MenuBar::set(win.id(), menu_data);
@@ -1100,8 +1116,23 @@ fn main() {
         11 => open_compose(ComposeMode::Reply),
         12 => open_compose(ComposeMode::Forward),
         13 => on_delete(),
+        14 => open_selected(OpenKind::Tab),
+        15 => open_selected(OpenKind::Window),
+        16 => open_selected(OpenKind::Source),
+        17 => {
+            msgview::close_active_tab();
+        }
+        40..=43 => layout::apply(layout::Layout::from_index(e.item_id - 40), true),
         20 => open_account_setup(false),
+        30 => settings::open(settings::Page::Accounts),
+        28 => open_account_add(),
+        29 => confirm_remove_account(),
         21 => open_contacts(),
+        22 => rules::dialog::open(),
+        23 => run_filters_now(),
+        24 => rules::review::open_log(),
+        25 => open_local_storage(),
+        27 => ui::logview::open(),
         _ => {}
     });
 
@@ -1133,11 +1164,19 @@ fn main() {
     btn_getmail.on_click(|_| {
         on_get_mail();
     });
+    btn_filters.on_click(|_| {
+        settings::open(settings::Page::Filters);
+    });
     btn_accounts.on_click(|_| {
-        open_account_setup(false);
+        settings::open(settings::Page::Accounts);
     });
     btn_contacts.on_click(|_| {
         open_contacts();
+    });
+
+    body_check.on_checked_changed(|e| {
+        search::BODY.store(e.checked, core::sync::atomic::Ordering::Relaxed);
+        apply_filters();
     });
 
     search_field.on_text_changed(|e| {
@@ -1199,6 +1238,8 @@ fn main() {
         }
         1 => on_get_mail(),
         3 => open_compose(ComposeMode::New),
+        5 => open_account_add(),
+        6 => confirm_remove_account(),
         _ => {}
     });
 
@@ -1208,10 +1249,14 @@ fn main() {
     });
 
     msg_grid.on_submit(|_| {
-        // Double-click: open full message in compose (for drafts) or viewer
+        // Double-click: drafts open in compose, other mails in a tab.
         if let Some(idx) = app().selected_msg_idx {
-            if idx < app().messages.len() && app().messages[idx].is_draft() {
-                open_compose(ComposeMode::Draft);
+            if idx < app().messages.len() {
+                if app().messages[idx].is_draft() {
+                    open_compose(ComposeMode::Draft);
+                } else {
+                    open_selected(OpenKind::Tab);
+                }
             }
         }
     });
@@ -1235,6 +1280,12 @@ fn main() {
                 app().search_field.focus();
             } else if c == b'm' as u32 || c == b'M' as u32 {
                 on_get_mail();
+            } else if c == b'w' as u32 || c == b'W' as u32 {
+                msgview::close_active_tab();
+            } else if e.keycode == anyui::KEY_TAB {
+                msgview::cycle_tab(if e.shift() { -1 } else { 1 });
+            } else if c == b'u' as u32 || c == b'U' as u32 {
+                open_selected(OpenKind::Source);
             }
         } else {
             let k = e.keycode;
@@ -1257,6 +1308,8 @@ fn main() {
         poll_sync_state();
     });
     app().sync_poll_timer_id = sync_poll_timer;
+    anyui::set_timer(500, oauth_tick);
+    anyui::set_timer(40, search::tick);
 
     // ── Start periodic mail check timer ──────────────────────────────
     if has_accounts {
@@ -1310,6 +1363,7 @@ fn populate_folder_tree() {
             account.display_name.clone()
         };
         let root = a.folder_tree.add_root(&acct_label);
+        ui::style::tree_icon(&a.folder_tree, root, if account.is_local() { "database" } else { "mail" }, tc().text_secondary);
         a.folder_tree.set_node_style(root, 1); // bold
         a.folder_tree.set_expanded(root, true);
 
@@ -1329,12 +1383,27 @@ fn populate_folder_tree() {
 
         for (i, folder_name) in default_folders.iter().enumerate() {
             let node_id = a.folder_tree.add_child(root, folder_name);
+            ui::style::tree_icon(&a.folder_tree, node_id, ui::style::folder_glyph(folder_name), tc().accent);
             a.folders.push(FolderInfo {
                 account_idx: acct_idx,
                 folder_name: String::from(*folder_name),
                 special_use: special_uses[i],
                 node_id,
             });
+        }
+
+        // Folders the user created in a storage-only account.
+        {
+            for name in storage::local::folders(&a.base_dir, &account.id) {
+                let node_id = a.folder_tree.add_child(root, &name);
+                ui::style::tree_icon(&a.folder_tree, node_id, "folder", tc().accent);
+                a.folders.push(FolderInfo {
+                    account_idx: acct_idx,
+                    folder_name: name,
+                    special_use: SpecialUse::None,
+                    node_id,
+                });
+            }
         }
     }
 }
@@ -1373,6 +1442,8 @@ fn load_folder_messages() {
 
     // Clear preview
     a.preview_header.set_text("");
+    html_view::hide(0);
+    a.preview_body.set_visible(true);
     a.preview_body.set_text("");
 
     update_category_summary();
@@ -1394,6 +1465,60 @@ fn load_folder_messages() {
 // ═══════════════════════════════════════════════════════════════════════════
 // Filtering & Grid Display
 // ═══════════════════════════════════════════════════════════════════════════
+
+/// Category and unread/starred/attachment toggles (without the text query).
+fn passes_flag_filters(m: &MessageSummary) -> bool {
+    let a = app();
+    category_matches(m, a.category_filter)
+        && !(a.filter_unread_on && m.is_seen())
+        && !(a.filter_starred_on && !m.is_flagged())
+        && !(a.filter_attach_on && !m.has_attachment())
+}
+
+#[derive(Clone, Copy)]
+enum OpenKind {
+    Tab,
+    Window,
+    Source,
+}
+
+/// Parse the selected list entry again for use outside the preview pane.
+fn load_selected_full() -> Option<FullMessage> {
+    let a = app();
+    let msg = a.messages.get(a.selected_msg_idx?)?;
+    let account = a.config.accounts.get(a.current_account)?;
+    let path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
+    let raw = maildir::load_message(&path)?;
+    Some(crate::mail::mime::parse_message(&raw))
+}
+
+/// Open the selected message in a tab, its own window or as raw source. With
+/// a message tab in front, "source" applies to that tab.
+fn open_selected(kind: OpenKind) {
+    if let (OpenKind::Source, Some(full)) = (kind, msgview::active_full()) {
+        msgview::open_source(full);
+        return;
+    }
+    let Some(full) = load_selected_full() else {
+        set_status(anyos_std::i18n::t("Select a message first."));
+        return;
+    };
+    match kind {
+        OpenKind::Tab => msgview::open_tab(full),
+        OpenKind::Window => msgview::open_window(full),
+        OpenKind::Source => msgview::open_source(&full),
+    }
+}
+
+/// Mailbox actions work on the list selection; refuse them while a message
+/// tab is in front so nothing else gets deleted by accident.
+fn mailbox_action_blocked() -> bool {
+    if msgview::tab_in_front() {
+        set_status(anyos_std::i18n::t("Switch to the Mailbox tab first."));
+        return true;
+    }
+    false
+}
 
 fn apply_filters() {
     let a = app();
@@ -1438,6 +1563,20 @@ fn apply_filters() {
             true
         })
         .collect();
+
+    // Optionally look into the message texts of everything the header
+    // search did not match.
+    if search::BODY.load(core::sync::atomic::Ordering::Relaxed) && !query_lower.is_empty() {
+        let rest: Vec<MessageSummary> = a
+            .all_messages
+            .iter()
+            .filter(|m| !a.messages.iter().any(|h| h.uid == m.uid))
+            .cloned()
+            .collect();
+        search::start(rest, &query);
+    } else {
+        search::cancel();
+    }
 
     let unread = a.all_messages.iter().filter(|m| !m.is_seen()).count();
     let filter_text = format!(
@@ -1513,6 +1652,7 @@ fn refresh_grid() {
             colors.text_secondary
         };
 
+        let row_color = rules::tags::color_of(&msg.message_id).unwrap_or(row_color);
         for col in 0..NUM_GRID_COLS {
             text_colors[row * NUM_GRID_COLS + col] = row_color;
         }
@@ -1533,6 +1673,8 @@ fn on_message_selected(row: u32) {
     if idx >= a.messages.len() {
         a.selected_msg_idx = None;
         a.preview_header.set_text("");
+        html_view::hide(0);
+        a.preview_body.set_visible(true);
         a.preview_body.set_text("");
         return;
     }
@@ -1563,15 +1705,19 @@ fn on_message_selected(row: u32) {
         let msg_path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
         if let Some(raw) = maildir::load_message(&msg_path) {
             let full = crate::mail::mime::parse_message(&raw);
-            // Show text body in preview
-            if !full.text_body.is_empty() {
-                a.preview_body.set_text(&full.text_body);
-            } else if !full.html_body.is_empty() {
-                // Strip HTML tags for text preview
-                a.preview_body.set_text(&strip_html(&full.html_body));
+            // HTML bodies are rendered with libwebview; plain text uses the editor.
+            if !full.html_body.is_empty() {
+                a.preview_body.set_visible(false);
+                html_view::show(0, &full.html_body, &full.attachments);
             } else {
-                a.preview_body
-                    .set_text(anyos_std::i18n::t("(No message body)"));
+                html_view::hide(0);
+                a.preview_body.set_visible(true);
+                if !full.text_body.is_empty() {
+                    a.preview_body.set_text(&full.text_body);
+                } else {
+                    a.preview_body
+                        .set_text(anyos_std::i18n::t("(No message body)"));
+                }
             }
 
             // Show attachment count
@@ -1583,6 +1729,8 @@ fn on_message_selected(row: u32) {
 
             a.current_full_msg = Some(full);
         } else {
+            html_view::hide(0);
+            a.preview_body.set_visible(true);
             a.preview_body.set_text(&msg.preview);
             a.current_full_msg = None;
         }
@@ -1688,6 +1836,8 @@ fn move_selected_message_to(target_folder: &str, extra_flags: u32, status_text: 
     a.selected_msg_idx = None;
     a.current_full_msg = None;
     a.preview_header.set_text("");
+    html_view::hide(0);
+    a.preview_body.set_visible(true);
     a.preview_body.set_text("");
     apply_filters();
     if let Some(err) = remote_result {
@@ -1702,6 +1852,9 @@ fn move_selected_message_to(target_folder: &str, extra_flags: u32, status_text: 
 // ═══════════════════════════════════════════════════════════════════════════
 
 fn on_delete() {
+    if mailbox_action_blocked() {
+        return;
+    }
     let a = app();
     if let Some(idx) = a.selected_msg_idx {
         if idx < a.messages.len() {
@@ -1720,6 +1873,8 @@ fn on_delete() {
                 a.selected_msg_idx = None;
                 a.current_full_msg = None;
                 a.preview_header.set_text("");
+                html_view::hide(0);
+                a.preview_body.set_visible(true);
                 a.preview_body.set_text("");
                 apply_filters();
                 set_status(anyos_std::i18n::t("Message deleted"));
@@ -1735,6 +1890,9 @@ fn on_delete() {
 }
 
 fn on_mark_junk() {
+    if mailbox_action_blocked() {
+        return;
+    }
     let a = app();
     if let Some(idx) = a.selected_msg_idx {
         if idx < a.messages.len() {
@@ -1766,6 +1924,9 @@ fn on_mark_junk() {
 }
 
 fn on_archive() {
+    if mailbox_action_blocked() {
+        return;
+    }
     if app().current_folder == "Archive" {
         return;
     }
@@ -1797,6 +1958,10 @@ fn on_context_action(index: u32) {
         4 => on_delete(),  // Move to Trash
         5 => on_archive(), // Move to Archive
         7 => on_delete(),  // Delete Permanently
+        8 => create_filter_from_selected(),
+        9 => open_selected(OpenKind::Tab),
+        10 => open_selected(OpenKind::Window),
+        11 => open_selected(OpenKind::Source),
         _ => {}
     }
 }
@@ -2031,6 +2196,18 @@ fn poll_sync_state() {
         let a = app();
         a.btn_getmail.set_text(anyos_std::i18n::t("Get Mail"));
         a.loading_more = false;
+        // Auto-apply filter rules on all watched folders.
+        {
+            let rules_list = rules::store::load(&a.base_dir);
+            if rules_list.iter().any(|r| r.enabled) {
+                let known: Vec<(usize, String)> =
+                    a.folders.iter().map(|f| (f.account_idx, f.folder_name.clone())).collect();
+                let rep = rules::apply::run_all(&a.base_dir, &rules_list, &a.config.accounts, &known);
+                if rep.matched > 0 || rep.errors > 0 {
+                    set_status(&rules::apply::summary(&rep));
+                }
+            }
+        }
         // Reload current folder from disk (final authoritative state)
         load_folder_messages();
         set_status(&format!(
@@ -2118,6 +2295,7 @@ fn update_folder_tree(acct_idx: usize, imap_folders: &[ImapFolder]) {
             // Find account root node (first root = index 0, etc.)
             let root_idx = acct_idx as u32; // simplified
             let node_id = a.folder_tree.add_child(root_idx, &imap_folder.name);
+            ui::style::tree_icon(&a.folder_tree, node_id, "folder", tc().accent);
             a.folders.push(FolderInfo {
                 account_idx: acct_idx,
                 folder_name: imap_folder.name.clone(),
@@ -2149,468 +2327,213 @@ fn build_contact_suggestions(address_book: &AddressBook) -> String {
 // ═══════════════════════════════════════════════════════════════════════════
 
 fn open_compose(mode: ComposeMode) {
-    let a = app();
-    if a.config.accounts.is_empty() {
-        anyui::MessageBox::show(
-            anyui::MessageBoxType::Warning,
-            anyos_std::i18n::t("No email account configured.\nPlease add an account first."),
-            Some("OK"),
-        );
-        return;
-    }
-
-    let account = &a.config.accounts[a.current_account];
-
-    // Prepare compose data based on mode
-    let (to_str, cc_str, subject, body, in_reply_to, references) = match mode {
-        ComposeMode::New => (
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-        ),
-        ComposeMode::Reply | ComposeMode::ReplyAll => {
-            if let Some(ref full) = a.current_full_msg {
-                let (to, cc, subj, body, irt, refs) =
-                    crate::mail::compose::prepare_reply(full, mode == ComposeMode::ReplyAll);
-                let to_str = to
-                    .iter()
-                    .map(|addr: &EmailAddress| addr.to_header_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let cc_str = cc
-                    .iter()
-                    .map(|addr: &EmailAddress| addr.to_header_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                (to_str, cc_str, subj, body, irt, refs)
-            } else {
-                return;
-            }
-        }
-        ComposeMode::Forward => {
-            if let Some(ref full) = a.current_full_msg {
-                let (subj, body) = crate::mail::compose::prepare_forward(full);
-                (
-                    String::new(),
-                    String::new(),
-                    subj,
-                    body,
-                    String::new(),
-                    String::new(),
-                )
-            } else {
-                return;
-            }
-        }
-        ComposeMode::Draft => {
-            if let Some(ref full) = a.current_full_msg {
-                let to_str = full
-                    .summary
-                    .to
-                    .iter()
-                    .map(|addr: &EmailAddress| addr.to_header_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let cc_str = full
-                    .cc
-                    .iter()
-                    .map(|addr: &EmailAddress| addr.to_header_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                (
-                    to_str,
-                    cc_str,
-                    full.summary.subject.clone(),
-                    full.text_body.clone(),
-                    String::new(),
-                    String::new(),
-                )
-            } else {
-                return;
-            }
-        }
-    };
-
-    // Create compose window
-    let t = anyos_std::i18n::t;
-    let compose_win = anyui::Window::new(t("Compose Message"), -1, -1, 700, 550);
-    let colors = tc();
-    compose_win.set_color(colors.window_bg);
-
-    // Toolbar
-    let comp_toolbar = anyui::Toolbar::new();
-    comp_toolbar.set_dock(anyui::DOCK_TOP);
-    comp_toolbar.set_size(700, 46);
-    comp_toolbar.set_color(colors.toolbar_bg);
-    comp_toolbar.set_padding(4, 4, 4, 4);
-
-    let btn_send = comp_toolbar.add_icon_button("");
-    btn_send.set_size(34, 34);
-    btn_send.set_system_icon("mail-fast", IconType::Outline, colors.text, 24);
-    btn_send.set_tooltip(t("Send"));
-
-    let btn_attach = comp_toolbar.add_icon_button("");
-    btn_attach.set_size(34, 34);
-    btn_attach.set_system_icon("paperclip", IconType::Outline, colors.text, 24);
-    btn_attach.set_tooltip(t("Attach"));
-
-    let btn_save_draft = comp_toolbar.add_icon_button("");
-    btn_save_draft.set_size(34, 34);
-    btn_save_draft.set_system_icon("device-floppy", IconType::Outline, colors.text, 24);
-    btn_save_draft.set_tooltip(t("Save Draft"));
-
-    compose_win.add(&comp_toolbar);
-
-    // Header fields
-    let header_panel = anyui::View::new();
-    header_panel.set_dock(anyui::DOCK_TOP);
-    header_panel.set_size(700, 120);
-    header_panel.set_color(colors.card_bg);
-    header_panel.set_padding(8, 4, 8, 4);
-
-    // From label
-    let from_label = anyui::Label::new(&format!("{}: {}", t("From"), account.email));
-    from_label.set_position(8, 6);
-    from_label.set_size(680, 20);
-    from_label.set_text_color(colors.text_secondary);
-    header_panel.add(&from_label);
-
-    // To field (with autocomplete)
-    let to_label = anyui::Label::new(&format!("{}:", t("To")));
-    to_label.set_position(8, 30);
-    to_label.set_size(40, 20);
-    to_label.set_text_color(colors.text_secondary);
-    header_panel.add(&to_label);
-    let to_field = anyui::AutoCompleteTextField::new();
-    to_field.set_position(50, 28);
-    to_field.set_size(630, 22);
-    to_field.set_text(&to_str);
-    to_field.set_placeholder(t("recipient@example.com"));
-    let suggestions = build_contact_suggestions(&a.address_book);
-    to_field.set_suggestions(&suggestions);
-    header_panel.add(&to_field);
-
-    // Cc field (with autocomplete)
-    let cc_label = anyui::Label::new(&format!("{}:", t("Cc")));
-    cc_label.set_position(8, 54);
-    cc_label.set_size(40, 20);
-    cc_label.set_text_color(colors.text_secondary);
-    header_panel.add(&cc_label);
-    let cc_field = anyui::AutoCompleteTextField::new();
-    cc_field.set_position(50, 52);
-    cc_field.set_size(630, 22);
-    cc_field.set_text(&cc_str);
-    cc_field.set_placeholder(t("recipient@example.com"));
-    cc_field.set_suggestions(&suggestions);
-    header_panel.add(&cc_field);
-
-    // Subject field
-    let subj_label = anyui::Label::new(&format!("{}:", t("Subject")));
-    subj_label.set_position(8, 78);
-    subj_label.set_size(40, 20);
-    subj_label.set_text_color(colors.text_secondary);
-    header_panel.add(&subj_label);
-    let subj_field = anyui::TextField::new();
-    subj_field.set_position(50, 76);
-    subj_field.set_size(630, 22);
-    subj_field.set_text(&subject);
-    header_panel.add(&subj_field);
-
-    compose_win.add(&header_panel);
-
-    // Body editor (DOCK_FILL)
-    let body_editor = anyui::TextEditor::new(700, 400);
-    body_editor.set_dock(anyui::DOCK_FILL);
-    body_editor.set_color(colors.editor_bg);
-    body_editor.set_text_color(colors.text);
-    body_editor.set_show_line_numbers(false);
-    body_editor.set_text(&body);
-
-    // Add signature if available
-    if !account.signature.is_empty() && mode == ComposeMode::New {
-        let with_sig = format!("\n\n-- \n{}", account.signature);
-        body_editor.set_text(&with_sig);
-    }
-
-    compose_win.add(&body_editor);
-
-    // ── Compose callbacks ──────────────────────────────────────────────
-
-    // Clone values for closures
-    let acct_idx = a.current_account;
-    let irt = String::from(in_reply_to.as_str());
-    let refs = String::from(references.as_str());
-
-    btn_send.on_click(move |_| {
-        on_send(
-            &to_field,
-            &cc_field,
-            &subj_field,
-            &body_editor,
-            acct_idx,
-            &irt,
-            &refs,
-        );
-    });
-
-    btn_attach.on_click(|_| {
-        if let Some(path) = anyui::FileDialog::open_file() {
-            // Attachment handling - load file and add to message
-            // For now just notify the user
-            anyui::MessageBox::show(
-                anyui::MessageBoxType::Info,
-                &format!("{}: {}", anyos_std::i18n::t("Attachment added"), path),
-                Some("OK"),
-            );
-        }
-    });
-
-    btn_save_draft.on_click(move |_| {
-        save_draft(&to_field, &cc_field, &subj_field, &body_editor, acct_idx);
-    });
-
-    compose_win.on_key_down(move |e| {
-        if e.ctrl() && (e.char_code == b'S' as u32 || e.char_code == b's' as u32) {
-            save_draft(&to_field, &cc_field, &subj_field, &body_editor, acct_idx);
-        }
-    });
-
-    compose_win.on_close(|_| {});
+    open_compose_with(mode, None);
 }
 
-fn on_send(
-    to_field: &anyui::AutoCompleteTextField,
-    cc_field: &anyui::AutoCompleteTextField,
-    subj_field: &anyui::TextField,
-    body_editor: &anyui::TextEditor,
-    acct_idx: usize,
-    in_reply_to: &str,
-    references: &str,
-) {
-    let a = app();
-    if acct_idx >= a.config.accounts.len() {
-        return;
-    }
-    let account = a.config.accounts[acct_idx].clone();
-
-    // Read fields
-    let to_str = get_field_text(to_field);
-    let cc_str = get_field_text(cc_field);
-    let subj_str = get_field_text(subj_field);
-
-    let mut body_buf = vec![0u8; 64 * 1024];
-    let body_len = body_editor.get_text(&mut body_buf);
-    let body_str = String::from(core::str::from_utf8(&body_buf[..body_len as usize]).unwrap_or(""));
-
-    if to_str.is_empty() {
-        anyui::MessageBox::show(
-            anyui::MessageBoxType::Warning,
-            anyos_std::i18n::t("Please enter a recipient."),
-            Some("OK"),
-        );
-        return;
-    }
-
-    // Parse addresses
-    let from = EmailAddress::with_name(&account.display_name, &account.email);
-    let to_addrs = crate::mail::rfc2822::parse_address_list(&to_str);
-    let cc_addrs = crate::mail::rfc2822::parse_address_list(&cc_str);
-
-    // Build MIME message
-    let message_data = crate::mail::compose::build_message(
-        &from,
-        &to_addrs,
-        &cc_addrs,
-        &subj_str,
-        &body_str,
-        "",
-        &[],
-        in_reply_to,
-        references,
-    );
-
-    // Connect to SMTP
-    set_status(&format!(
-        "Sending via {}:{}...",
-        account.smtp_host, account.smtp_port
-    ));
-
-    let mut smtp = SmtpClient::new();
-    let smtp_tls = account.smtp_use_tls();
-
-    if let Err(e) = smtp.connect(&account.smtp_host, account.smtp_port, smtp_tls) {
-        set_status(&format!("SMTP connect failed: {:?}", e));
-        return;
-    }
-
-    // EHLO
-    let domain = crate::mail::rfc2822::domain_of(&account.email);
-    if let Err(e) = smtp.ehlo(domain) {
-        set_status(&format!("SMTP EHLO failed: {:?}", e));
-        smtp.quit();
-        return;
-    }
-
-    // STARTTLS if needed
-    if account.smtp_use_starttls() {
-        if let Err(e) = smtp.starttls() {
-            set_status(&format!("SMTP STARTTLS failed: {:?}", e));
-            smtp.quit();
-            return;
-        }
-        // Re-EHLO after TLS
-        let _ = smtp.ehlo(domain);
-    }
-
-    // AUTH
-    let user = if account.smtp_user.is_empty() {
-        &account.incoming_user
-    } else {
-        &account.smtp_user
-    };
-    let pass = if account.smtp_pass.is_empty() {
-        &account.incoming_pass
-    } else {
-        &account.smtp_pass
-    };
-
-    if smtp.has_capability("AUTH PLAIN") {
-        if let Err(e) = smtp.auth_plain(user, pass) {
-            set_status(&format!("SMTP AUTH failed: {:?}", e));
-            smtp.quit();
-            return;
-        }
-    } else {
-        if let Err(e) = smtp.auth_login(user, pass) {
-            set_status(&format!("SMTP AUTH failed: {:?}", e));
-            smtp.quit();
-            return;
-        }
-    }
-
-    // Send
-    let recipients: Vec<&str> = to_addrs
-        .iter()
-        .chain(cc_addrs.iter())
-        .map(|a| a.address.as_str())
-        .collect();
-
-    if let Err(e) = smtp.send_mail(&account.email, &recipients, &message_data) {
-        set_status(&format!("Send failed: {:?}", e));
-        smtp.quit();
-        return;
-    }
-
-    smtp.quit();
-
-    // Save to Sent folder
-    let base = app().base_dir.clone();
-    let sent_idx_path = maildir::index_path(&base, &account.id, "Sent");
-    let mut sent_msgs = maildir::load_index(&sent_idx_path);
-    let next_uid = sent_msgs.iter().map(|m| m.uid).max().unwrap_or(0) + 1;
-
-    let mut summary = MessageSummary::new();
-    summary.uid = next_uid;
-    summary.from = from;
-    summary.to = to_addrs;
-    summary.subject = String::from(&subj_str);
-    summary.date = now_string();
-    summary.size = message_data.len() as u64;
-    summary.flags = FLAG_SEEN;
-
-    let msg_path = maildir::message_path(&base, &account.id, "Sent", next_uid);
-    maildir::save_message(&msg_path, &message_data);
-    sent_msgs.push(summary);
-    maildir::save_index(&sent_idx_path, &sent_msgs);
-
-    if account.is_imap() {
-        if let Err(err) = remote_imap_append(&account, "Sent", &message_data) {
-            set_status(&format!("Sent locally, IMAP append pending: {}", err));
-            return;
-        }
-    }
-
-    set_status(anyos_std::i18n::t("Message sent successfully"));
-    anyui::MessageBox::show(
-        anyui::MessageBoxType::Info,
-        anyos_std::i18n::t("Message sent."),
-        Some("OK"),
-    );
+/// Open the compose window; `prefill` (from a `mailto:` link) only applies
+/// to new messages.
+fn open_compose_with(mode: ComposeMode, prefill: Option<link::Mailto>) {
+    open_compose_src(mode, prefill, msgview::active_full());
 }
 
-fn save_draft(
-    to_field: &anyui::AutoCompleteTextField,
-    cc_field: &anyui::AutoCompleteTextField,
-    subj_field: &anyui::TextField,
-    body_editor: &anyui::TextEditor,
-    acct_idx: usize,
-) {
-    let a = app();
-    if acct_idx >= a.config.accounts.len() {
-        return;
-    }
-    let account = a.config.accounts[acct_idx].clone();
+/// Reply/forward `full` (message of a tab or window).
+fn open_compose_from(mode: ComposeMode, full: &FullMessage) {
+    open_compose_src(mode, None, Some(full));
+}
 
-    let to_str = get_field_text(to_field);
-    let cc_str = get_field_text(cc_field);
-    let subj_str = get_field_text(subj_field);
-
-    let mut body_buf = vec![0u8; 64 * 1024];
-    let body_len = body_editor.get_text(&mut body_buf);
-    let body_str = String::from(core::str::from_utf8(&body_buf[..body_len as usize]).unwrap_or(""));
-
-    let from = EmailAddress::with_name(&account.display_name, &account.email);
-    let to_addrs = crate::mail::rfc2822::parse_address_list(&to_str);
-    let cc_addrs = crate::mail::rfc2822::parse_address_list(&cc_str);
-
-    let message_data = crate::mail::compose::build_message(
-        &from,
-        &to_addrs,
-        &cc_addrs,
-        &subj_str,
-        &body_str,
-        "",
-        &[],
-        "",
-        "",
-    );
-
-    let base = a.base_dir.clone();
-    let drafts_path = maildir::index_path(&base, &account.id, "Drafts");
-    let mut drafts = maildir::load_index(&drafts_path);
-    let next_uid = drafts.iter().map(|m| m.uid).max().unwrap_or(0) + 1;
-
-    let mut summary = MessageSummary::new();
-    summary.uid = next_uid;
-    summary.from = from;
-    summary.to = to_addrs;
-    summary.subject = String::from(&subj_str);
-    summary.date = now_string();
-    summary.size = message_data.len() as u64;
-    summary.flags = FLAG_DRAFT | FLAG_SEEN;
-
-    let msg_path = maildir::message_path(&base, &account.id, "Drafts", next_uid);
-    maildir::save_message(&msg_path, &message_data);
-    drafts.push(summary);
-    maildir::save_index(&drafts_path, &drafts);
-
-    if account.is_imap() {
-        let _ = remote_imap_append(&account, "Drafts", &message_data);
-    }
-
-    set_status(anyos_std::i18n::t("Draft saved"));
+fn open_compose_src(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option<&FullMessage>) {
+    compose_win::open(mode, prefill, src);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Account Setup Dialog
 // ═══════════════════════════════════════════════════════════════════════════
 
-fn open_account_setup(first_run: bool) {
+/// Ask for confirmation, then remove the currently selected account.
+fn confirm_remove_account() {
+    let a = app();
+    if a.current_account >= a.config.accounts.len() {
+        set_status(anyos_std::i18n::t("No account selected"));
+        return;
+    }
     let t = anyos_std::i18n::t;
-    let title = if first_run {
+    let idx = a.current_account;
+    let account = &a.config.accounts[idx];
+    let label = if account.display_name.is_empty() {
+        account.email.clone()
+    } else {
+        format!("{} <{}>", account.display_name, account.email)
+    };
+
+    let colors = tc();
+    let win = anyui::Window::new(t("Remove Account"), -1, -1, 440, 170);
+    win.set_color(colors.window_bg);
+
+    let msg = anyui::Label::new(&format!(
+        "{} {}?",
+        t("Remove the account"),
+        label
+    ));
+    msg.set_position(20, 20);
+    msg.set_size(400, 24);
+    msg.set_text_color(colors.text);
+    win.add(&msg);
+
+    let note = anyui::Label::new(t(
+        "Mail already downloaded stays on disk; the saved password is deleted.",
+    ));
+    note.set_position(20, 52);
+    note.set_size(400, 40);
+    note.set_text_color(colors.text_secondary);
+    win.add(&note);
+
+    let btn_cancel = style::Pill::new(&win, 220, 110, 100, 32, t("Cancel"), style::Kind::Secondary);
+
+    let btn_ok = style::Pill::new(&win, 330, 110, 90, 32, t("Remove"), style::Kind::Danger);
+
+    btn_cancel.on_click({
+        let win = win.clone();
+        move |_| win.destroy()
+    });
+    btn_ok.on_click({
+        let win = win.clone();
+        move |_| {
+            remove_account(idx);
+            win.destroy();
+        }
+    });
+    win.on_close(|_| {});
+}
+
+fn remove_account(idx: usize) {
+    let a = app();
+    if idx >= a.config.accounts.len() {
+        return;
+    }
+
+    // Stop a running sync: it works on a stale copy of the account list.
+    let ss = sync_worker::sync_state();
+    if ss.worker_active.load(core::sync::atomic::Ordering::Relaxed) {
+        ss.cancel_requested
+            .store(true, core::sync::atomic::Ordering::Release);
+    }
+
+    let removed = a.config.accounts.remove(idx);
+    delete_secrets(&removed.id);
+
+    a.current_account = if a.config.accounts.is_empty() {
+        0
+    } else {
+        idx.min(a.config.accounts.len() - 1)
+    };
+    a.config.active_account = a.current_account;
+    a.current_folder = String::from("INBOX");
+    a.config.save();
+
+    populate_folder_tree();
+    a.all_messages.clear();
+    a.messages.clear();
+    a.selected_msg_idx = None;
+    a.current_full_msg = None;
+    msgview::close_all_tabs();
+    search::cancel();
+    if a.config.accounts.is_empty() {
+        a.preview_header.set_text("");
+        a.preview_body.set_text("");
+        set_status("Start by adding a mail account.");
+        open_account_setup(true);
+    } else {
+        load_folder_messages();
+        set_status(anyos_std::i18n::t("Account removed"));
+    }
+}
+
+fn open_account_setup(first_run: bool) {
+    open_account_dialog(first_run, false, None);
+}
+
+/// Open the wizard to add another account next to the existing ones.
+fn open_account_add() {
+    open_account_dialog(false, true, None);
+}
+
+/// Settings of a storage-only account. It becomes an IMAP account only when
+/// the user asks for it here.
+fn open_local_account_settings(idx: usize) {
+    let t = anyos_std::i18n::t;
+    let colors = tc();
+    let win = anyui::Window::new(t("Local Storage"), -1, -1, 460, 250);
+    win.set_color(colors.window_bg);
+    win.set_modal(&app().win);
+    let p = anyui::View::new();
+    p.set_dock(anyui::DOCK_FILL);
+    p.set_color(colors.window_bg);
+    win.add(&p);
+
+    let info = anyui::Label::new(t("A local account only stores mail on this computer. It never connects to a server."));
+    info.set_position(12, 8);
+    info.set_size(436, 36);
+    info.set_text_color(colors.text_secondary);
+    p.add(&info);
+    let l = anyui::Label::new(&format!("{}:", t("Name")));
+    l.set_position(12, 56);
+    l.set_size(60, 20);
+    l.set_text_color(colors.text_secondary);
+    p.add(&l);
+    let name = anyui::TextField::new();
+    name.set_position(76, 54);
+    name.set_size(250, 24);
+    name.set_text(app().config.accounts[idx].label());
+    p.add(&name);
+    let save = style::Pill::new(&p, 334, 52, 100, 28, t("Save"), style::Kind::Primary);
+
+    let note = anyui::Label::new(t("Converting keeps all stored mail and turns the account into an IMAP account that connects to a server."));
+    note.set_position(12, 110);
+    note.set_size(436, 36);
+    note.set_text_color(colors.text_secondary);
+    p.add(&note);
+    let convert = style::Pill::new(&p, 12, 152, 230, 28, t("Convert to IMAP account..."), style::Kind::Primary);
+    let msg = anyui::Label::new("");
+    msg.set_position(12, 192);
+    msg.set_size(436, 20);
+    msg.set_text_color(colors.text_secondary);
+    p.add(&msg);
+
+    save.on_click(move |_| {
+        let n = get_field_text(&name);
+        let n = n.trim();
+        if n.is_empty() {
+            msg.set_text(anyos_std::i18n::t("Enter a valid name."));
+            return;
+        }
+        let a = app();
+        if let Some(acc) = a.config.accounts.get_mut(idx) {
+            acc.display_name = String::from(n);
+            a.config.save();
+            populate_folder_tree();
+            msg.set_text(anyos_std::i18n::t("Account saved"));
+        }
+    });
+    convert.on_click(move |_| {
+        win.destroy();
+        open_account_dialog(false, false, Some(idx));
+    });
+    win.on_close(|_| {});
+}
+
+fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>) {
+    let t = anyos_std::i18n::t;
+    if convert.is_none() && !first_run && !add_new {
+        let a = app();
+        if a.config.accounts.get(a.current_account).map(|x| x.is_local()).unwrap_or(false) {
+            let idx = a.current_account;
+            open_local_account_settings(idx);
+            return;
+        }
+    }
+    let title = if convert.is_some() {
+        t("Convert to IMAP account")
+    } else if first_run || add_new {
         "Add Mail Account"
     } else {
         t("Account Settings")
@@ -2621,7 +2544,7 @@ fn open_account_setup(first_run: bool) {
 
     let editing_index = {
         let a = app();
-        if !first_run && a.current_account < a.config.accounts.len() {
+        if convert.is_none() && !first_run && !add_new && a.current_account < a.config.accounts.len() {
             Some(a.current_account)
         } else {
             None
@@ -2641,6 +2564,8 @@ fn open_account_setup(first_run: bool) {
 
     let hero_title = anyui::Label::new(if first_run {
         "Welcome to anyMail"
+    } else if add_new {
+        "Add another account"
     } else {
         "Refine your mail account"
     });
@@ -2652,6 +2577,8 @@ fn open_account_setup(first_run: bool) {
 
     let hero_subtitle = anyui::Label::new(if first_run {
         "Choose a provider and let anyMail prepare a clean account setup."
+    } else if add_new {
+        "Connect an additional mailbox. All accounts appear side by side in the folder list."
     } else {
         "Adjust provider defaults, credentials and transport settings in one guided flow."
     });
@@ -2796,6 +2723,12 @@ fn open_account_setup(first_run: bool) {
     autofill_note.set_text_color(colors.text_secondary);
     page_login.add(&autofill_note);
 
+    // Browser sign-in (OAuth2) for providers that support it.
+    let btn_oauth = anyui::Button::new(t("Sign in with browser"));
+    btn_oauth.set_position(8, y + 52);
+    btn_oauth.set_size(220, 28);
+    page_login.add(&btn_oauth);
+
     let page_review = anyui::View::new();
     page_review.set_position(0, 108);
     page_review.set_size(580, 340);
@@ -2938,6 +2871,7 @@ fn open_account_setup(first_run: bool) {
         &provider_card_note,
     );
     login_note.set_text(provider_heading(initial_provider).2);
+    btn_oauth.set_visible(oauth_provider_for(initial_provider).is_some());
 
     if let Some(idx) = editing_index {
         let a = app();
@@ -2962,8 +2896,10 @@ fn open_account_setup(first_run: bool) {
         let provider_card_subtitle = provider_card_subtitle.clone();
         let provider_card_note = provider_card_note.clone();
         let login_note = login_note.clone();
+        let btn_oauth = btn_oauth.clone();
         move |_| {
             let provider = provider_from_selector(&provider_list);
+            btn_oauth.set_visible(oauth_provider_for(provider).is_some());
             update_provider_copy(
                 provider,
                 &provider_card_title,
@@ -2980,6 +2916,29 @@ fn open_account_setup(first_run: bool) {
             let email = get_widget_text(&email_field);
             if !email.is_empty() && get_widget_text(&user_field).is_empty() {
                 user_field.set_text(&email);
+            }
+        }
+    });
+
+    btn_oauth.on_click({
+        let provider_list = provider_list.clone();
+        let email_field = email_field.clone();
+        move |_| {
+            let email = get_widget_text(&email_field);
+            if email.is_empty() {
+                anyui::MessageBox::show(
+                    anyui::MessageBoxType::Warning,
+                    "Please enter an email address before signing in.",
+                    Some("OK"),
+                );
+                return;
+            }
+            let Some(provider) = oauth_provider_for(provider_from_selector(&provider_list)) else {
+                return;
+            };
+            match oauth::start_login(provider, &email) {
+                Ok(()) => set_status(anyos_std::i18n::t("Waiting for the browser sign-in...")),
+                Err(e) => anyui::MessageBox::show(anyui::MessageBoxType::Alert, &e, Some("OK")),
             }
         }
     });
@@ -3119,12 +3078,28 @@ fn open_account_setup(first_run: bool) {
                     return;
                 }
                 let a = app();
-                let target_idx = editing_index.or_else(|| {
+                let mut acc = acc;
+                if let Some(ci) = convert {
+                    // Keep the id so all stored mail stays with the account.
+                    match a.config.accounts.get(ci) {
+                        Some(old) => acc.id = old.id.clone(),
+                        None => return,
+                    }
+                }
+                let target_idx = convert.or(editing_index).or_else(|| {
                     a.config
                         .accounts
                         .iter()
                         .position(|existing| existing.id == acc.id)
                 });
+                // A storage-only account changes type only through "Convert".
+                if convert.is_none()
+                    && target_idx.and_then(|i| a.config.accounts.get(i)).map(|x| x.is_local()).unwrap_or(false)
+                {
+                    set_status(anyos_std::i18n::t("Use \"Convert to IMAP account\" to connect a local account."));
+                    return;
+                }
+                let is_new_account = target_idx.is_none() || convert.is_some();
                 if let Some(idx) = target_idx {
                     a.config.accounts[idx] = acc.clone();
                     a.current_account = idx;
@@ -3138,6 +3113,9 @@ fn open_account_setup(first_run: bool) {
                 maildir::ensure_dirs(&a.base_dir, &acc.id);
                 populate_folder_tree();
                 load_folder_messages();
+                if is_new_account {
+                    on_get_mail();
+                }
                 set_status(anyos_std::i18n::t("Account saved"));
                 anyui::MessageBox::show(
                     anyui::MessageBoxType::Info,
@@ -3185,6 +3163,7 @@ fn open_account_setup(first_run: bool) {
             ));
             match test_account_settings(&acc) {
                 Ok(()) => {
+                    applog::info(&acc.email, "Connection test successful");
                     set_status(anyos_std::i18n::t("Connection test successful!"));
                     anyui::MessageBox::show(
                         anyui::MessageBoxType::Info,
@@ -3193,6 +3172,7 @@ fn open_account_setup(first_run: bool) {
                     );
                 }
                 Err(err) => {
+                    applog::error(&acc.email, &format!("Connection test failed: {}", err));
                     set_status(&format!("Connection failed: {}", err));
                     anyui::MessageBox::show(anyui::MessageBoxType::Alert, &err, Some("OK"));
                 }
@@ -3278,15 +3258,9 @@ fn import_accounts() {
         question.set_text_color(colors.text_secondary);
         panel.add(&question);
 
-        let btn_merge = anyui::Button::new(t("Merge"));
-        btn_merge.set_position(80, 90);
-        btn_merge.set_size(100, 30);
-        panel.add(&btn_merge);
+        let btn_merge = style::Pill::new(&panel, 80, 90, 100, 30, t("Merge"), style::Kind::Primary);
 
-        let btn_replace = anyui::Button::new(t("Replace All"));
-        btn_replace.set_position(200, 90);
-        btn_replace.set_size(100, 30);
-        panel.add(&btn_replace);
+        let btn_replace = style::Pill::new(&panel, 200, 90, 100, 30, t("Replace All"), style::Kind::Danger);
 
         import_win.add(&panel);
 
@@ -3352,8 +3326,188 @@ fn import_accounts() {
 // Contacts Dialog
 // ═══════════════════════════════════════════════════════════════════════════
 
+/// Plans and executes all enabled filter rules on every watched folder.
+pub(crate) fn run_filters_now() {
+    let a = app();
+    let rules = rules::store::load(&a.base_dir);
+    let known: Vec<(usize, String)> = a.folders.iter().map(|f| (f.account_idx, f.folder_name.clone())).collect();
+    let rep = rules::apply::run_all(&a.base_dir, &rules, &a.config.accounts, &known);
+    reload_after_filters(&rules::apply::summary(&rep));
+}
+
+/// Refresh the current folder after filters changed the store.
+pub(crate) fn reload_after_filters(status: &str) {
+    if rules::apply::FOLDERS_DIRTY.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        populate_folder_tree();
+    }
+    load_folder_messages();
+    set_status(status);
+}
+
+/// Opens an SMTP session for `account` (EHLO, STARTTLS and AUTH done).
+pub(crate) fn connect_smtp_client(account: &Account) -> Result<SmtpClient, String> {
+    let r = connect_smtp_client_inner(account);
+    match &r {
+        Ok(_) => applog::info(&account.email, &format!("SMTP connected to {}:{}", account.smtp_host, account.smtp_port)),
+        Err(e) => applog::error(&account.email, &format!("SMTP connection to {}:{} failed: {}", account.smtp_host, account.smtp_port, e)),
+    }
+    r
+}
+
+fn connect_smtp_client_inner(account: &Account) -> Result<SmtpClient, String> {
+    let mut smtp = SmtpClient::new();
+    smtp.connect(&account.smtp_host, account.smtp_port, account.smtp_use_tls())
+        .map_err(|e| format!("{}", e))?;
+    let domain = crate::mail::rfc2822::domain_of(&account.email);
+    smtp.ehlo(domain).map_err(|e| format!("{}", e))?;
+    if account.smtp_use_starttls() {
+        smtp.starttls().map_err(|e| format!("{}", e))?;
+        let _ = smtp.ehlo(domain);
+    }
+    let user = if account.smtp_user.is_empty() { &account.incoming_user } else { &account.smtp_user };
+    let pass = if account.smtp_pass.is_empty() { &account.incoming_pass } else { &account.smtp_pass };
+    let auth = if account.is_oauth() {
+        oauth::smtp_login(&mut smtp, account, user)
+    } else if smtp.has_capability("AUTH PLAIN") {
+        smtp.auth_plain(user, pass).map_err(|e| format!("{}", e))
+    } else {
+        smtp.auth_login(user, pass).map_err(|e| format!("{}", e))
+    };
+    if let Err(e) = auth {
+        smtp.quit();
+        return Err(e);
+    }
+    Ok(smtp)
+}
+
+/// Context menu: new filter prefilled from the selected message.
+fn create_filter_from_selected() {
+    use rules::engine::*;
+    let a = app();
+    let Some(idx) = a.selected_msg_idx else { return };
+    let Some(msg) = a.messages.get(idx).cloned() else { return };
+    let Some(account) = a.config.accounts.get(a.current_account).cloned() else { return };
+    let mut rule = Rule::new(&format!("{} {}", anyos_std::i18n::t("Filter:"), msg.from.display_short()));
+    rule.account = account.id.clone();
+    if a.current_folder != "INBOX" {
+        rule.folder = a.current_folder.clone();
+    }
+    // Mailing lists are better identified by List-Id than by sender.
+    let list_id = maildir::load_message(&maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid))
+        .and_then(|raw| parse_headers(&raw).into_iter().find(|(n, _)| n == "list-id"))
+        .map(|(_, v)| v);
+    rule.cond.children.push(Node::Leaf(match list_id {
+        Some(v) => Leaf { field: Field::Header, arg: String::from("List-Id"), op: Op::Equals, value: v, negate: false },
+        None => Leaf { field: Field::From, arg: String::new(), op: Op::Equals, value: msg.from.address.clone(), negate: false },
+    }));
+    rules::dialog::open_with(Some(rule));
+}
+
+/// Dialog: create a storage-only account and folders in it.
+fn open_local_storage() {
+    let t = anyos_std::i18n::t;
+    let win = anyui::Window::new(t("Local Storage"), -1, -1, 440, 250);
+    let colors = tc();
+    win.set_color(colors.window_bg);
+    win.set_modal(&app().win);
+    let p = anyui::View::new();
+    p.set_dock(anyui::DOCK_FILL);
+    p.set_color(colors.window_bg);
+    win.add(&p);
+    let hint = anyui::Label::new(t("A local account only stores mail on this computer. It never connects to a server."));
+    hint.set_position(12, 8);
+    hint.set_size(416, 36);
+    hint.set_text_color(colors.text_secondary);
+    p.add(&hint);
+
+    let l1 = anyui::Label::new(&format!("{}:", t("New local account")));
+    l1.set_position(12, 54);
+    l1.set_size(130, 20);
+    l1.set_text_color(colors.text_secondary);
+    p.add(&l1);
+    let name = anyui::TextField::new();
+    name.set_position(146, 52);
+    name.set_size(180, 24);
+    p.add(&name);
+    let b_acc = style::Pill::new(&p, 334, 50, 90, 28, t("Create"), style::Kind::Primary);
+
+    let l2 = anyui::Label::new(&format!("{}:", t("New folder in")));
+    l2.set_position(12, 100);
+    l2.set_size(130, 20);
+    l2.set_text_color(colors.text_secondary);
+    p.add(&l2);
+    let combo = anyui::ComboBox::new();
+    combo.set_position(146, 98);
+    combo.set_size(180, 24);
+    p.add(&combo);
+    let folder = anyui::TextField::new();
+    folder.set_placeholder(t("Folder name"));
+    folder.set_position(146, 130);
+    folder.set_size(180, 24);
+    p.add(&folder);
+    let b_fold = style::Pill::new(&p, 334, 128, 90, 28, t("Create"), style::Kind::Primary);
+    let msg = anyui::Label::new("");
+    msg.set_position(12, 176);
+    msg.set_size(416, 20);
+    msg.set_text_color(colors.text_secondary);
+    p.add(&msg);
+
+    fn refresh(combo: &anyui::ComboBox) {
+        let mut items = String::new();
+        for acc in app().config.accounts.iter().filter(|a| a.is_local()) {
+            if !items.is_empty() {
+                items.push('|');
+            }
+            items.push_str(acc.label());
+        }
+        combo.set_items(&items);
+        combo.set_selected_index(if items.is_empty() { None } else { Some(0) });
+    }
+    refresh(&combo);
+
+    b_acc.on_click(move |_| {
+        let n = get_field_text(&name);
+        let n = n.trim();
+        if !storage::local::valid_folder_name(n) {
+            msg.set_text(anyos_std::i18n::t("Enter a valid name."));
+            return;
+        }
+        let a = app();
+        let acc = storage::local::new_account(n);
+        if a.config.accounts.iter().any(|x| x.id == acc.id) {
+            msg.set_text(anyos_std::i18n::t("This name is already in use."));
+            return;
+        }
+        a.config.accounts.push(acc.clone());
+        a.config.save();
+        maildir::ensure_dirs(&a.base_dir, &acc.id);
+        populate_folder_tree();
+        name.set_text("");
+        refresh(&combo);
+        msg.set_text(anyos_std::i18n::t("Local account created."));
+    });
+    b_fold.on_click(move |_| {
+        let a = app();
+        let locals: Vec<String> = a.config.accounts.iter().filter(|x| x.is_local()).map(|x| x.id.clone()).collect();
+        let Some(id) = combo.selected_index().and_then(|i| locals.get(i as usize)).cloned() else {
+            msg.set_text(anyos_std::i18n::t("Create a local account first."));
+            return;
+        };
+        let n = get_field_text(&folder);
+        if storage::local::add_folder(&a.base_dir, &id, n.trim()) {
+            populate_folder_tree();
+            folder.set_text("");
+            msg.set_text(anyos_std::i18n::t("Folder created."));
+        } else {
+            msg.set_text(anyos_std::i18n::t("Invalid or existing folder name."));
+        }
+    });
+    win.on_close(|_| {});
+}
+
 fn open_contacts() {
     let t = anyos_std::i18n::t;
+    app().address_book.refresh();
     let contacts_win = anyui::Window::new(t("Address Book"), -1, -1, 600, 400);
     let colors = tc();
     contacts_win.set_color(colors.window_bg);
@@ -3428,10 +3582,7 @@ fn open_contacts() {
         email_f.set_size(260, 22);
         panel.add(&email_f);
 
-        let save_btn = anyui::Button::new(t("Save"));
-        save_btn.set_position(70, 80);
-        save_btn.set_size(100, 28);
-        panel.add(&save_btn);
+        let save_btn = style::Pill::new(&panel, 70, 80, 100, 28, t("Save"), style::Kind::Primary);
 
         add_win.add(&panel);
 
@@ -3501,20 +3652,6 @@ fn format_to_list(addrs: &[EmailAddress]) -> String {
         s.push_str(anyos_std::i18n::t("(none)"));
     }
     s
-}
-
-fn strip_html(html: &str) -> String {
-    let mut result = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => result.push(c),
-            _ => {}
-        }
-    }
-    result
 }
 
 fn to_lower(s: &str) -> String {

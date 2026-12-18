@@ -79,6 +79,20 @@ mod tls {
 // Connection Error
 // ---------------------------------------------------------------------------
 
+impl core::fmt::Display for ConnError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            ConnError::DnsFailure => "server name could not be resolved (DNS)",
+            ConnError::ConnectFailed => "could not connect to the server",
+            ConnError::TlsHandshakeFailed => "secure (TLS) connection could not be established",
+            ConnError::SendFailed => "sending data to the server failed",
+            ConnError::RecvFailed => "receiving data from the server failed",
+            ConnError::Timeout => "the server did not answer in time",
+            ConnError::Closed => "the server closed the connection",
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum ConnError {
     DnsFailure,
@@ -113,12 +127,20 @@ impl TcpStream {
         // DNS resolve
         let mut ip = [0u8; 4];
         if net::dns(host, &mut ip) != 0 {
+            crate::applog::error("", &alloc::format!("DNS lookup for {} failed", host));
             return Err(ConnError::DnsFailure);
         }
 
         // TCP connect (10 second timeout)
         let sock = net::tcp_connect(&ip, port, 10000);
         if sock == u32::MAX {
+            crate::applog::error(
+                "",
+                &alloc::format!(
+                    "TCP connect to {} ({}.{}.{}.{}):{} failed (refused, unreachable or 10 s timeout)",
+                    host, ip[0], ip[1], ip[2], ip[3], port
+                ),
+            );
             return Err(ConnError::ConnectFailed);
         }
 
@@ -126,8 +148,15 @@ impl TcpStream {
         let tls_handle = if use_tls {
             match tls::connect(sock, host) {
                 Ok(handle) => Some(handle),
-                Err(_) => {
+                Err(code) => {
                     net::tcp_close(sock);
+                    crate::applog::error(
+                        "",
+                        &alloc::format!(
+                            "TLS handshake with {}:{} failed (error {}): certificate not trusted, wrong host name or port does not speak TLS",
+                            host, port, code
+                        ),
+                    );
                     return Err(ConnError::TlsHandshakeFailed);
                 }
             }

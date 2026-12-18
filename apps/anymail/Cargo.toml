@@ -8,9 +8,13 @@ anyos_std = { path = "../../libs/stdlib" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libwebview = { path = "../../libs/libwebview" }
 libimage_client = { path = "../../libs/libimage_client" }
+libhttp_client = { path = "../../libs/libhttp_client" }
 libtls = { path = "../../libs/libtls" }
 libconf_schema = { path = "../../libs/libconf_schema" }
 libdb_client = { path = "../../libs/libdb_client" }
+libjs = { path = "../../libs/libjs" }
+libkeyring = { path = "../../libs/libkeyring" }
+libcontacts = { path = "../../libs/libcontacts" }
 
 [profile.dev]
 panic = "abort"

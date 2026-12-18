@@ -1,0 +1,9 @@
+[package]
+name = "libvcard"
+version = "0.1.0"
+edition = "2021"
+
+# Dependency-free on purpose: the model, vCard and CSV code is shared by
+# contactsd, libcontacts and the Contacts app, and is unit-tested on the host
+# with `cargo +stable test`.
+[dependencies]

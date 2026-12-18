@@ -170,10 +170,28 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf_schema",
+ "libcontacts",
  "libdb_client",
+ "libhttp_client",
  "libimage_client",
+ "libjs",
+ "libkeyring",
  "libtls",
  "libwebview",
+]
+
+[[package]]
+name = "anymail-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libconf_schema",
+ "libcontacts",
+ "libdb_client",
+ "libhttp_client",
+ "libkeyring",
+ "libmcp",
+ "libtls",
 ]
 
 [[package]]
@@ -701,6 +719,28 @@ name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
+name = "contacts"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libcontacts",
+ "libimage_client",
+ "libvcard",
+]
+
+[[package]]
+name = "contactsd"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libhttp_client",
+ "libkeyring",
+ "libvcard",
+]
 
 [[package]]
 name = "corefs-core"
@@ -1578,6 +1618,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyringd"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libtls",
+]
+
+[[package]]
 name = "kill"
 version = "0.1.0"
 dependencies = [
@@ -1656,6 +1704,15 @@ name = "libconf_schema"
 version = "0.1.0"
 dependencies = [
  "libconf",
+]
+
+[[package]]
+name = "libcontacts"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libsyscall",
+ "libvcard",
 ]
 
 [[package]]
@@ -1791,6 +1848,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libkeyring"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libsyscall",
+]
+
+[[package]]
 name = "liblxecore"
 version = "0.1.0"
 dependencies = [
@@ -1896,6 +1961,10 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
 ]
+
+[[package]]
+name = "libvcard"
+version = "0.1.0"
 
 [[package]]
 name = "libvideo"

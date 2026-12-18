@@ -8,13 +8,18 @@ use anyos_std::json::Value;
 
 use crate::storage::schema::schema;
 
-/// A contact entry.
+/// Marker stored in the legacy confd key once the contacts live in `contactsd`.
+const MIGRATED: &str = "migrated-to-contactsd";
+
+/// A contact entry (one e-mail address of a `contactsd` contact).
 #[derive(Clone)]
 pub struct Contact {
     pub name: String,
     pub email: String,
     pub notes: String,
     pub group: String,
+    /// Id of the contact in `contactsd`; empty for entries that only exist locally.
+    pub id: String,
 }
 
 impl Contact {
@@ -24,33 +29,143 @@ impl Contact {
             email: String::from(email),
             notes: String::new(),
             group: String::new(),
+            id: String::new(),
         }
     }
 }
 
 /// The address book.
+///
+/// The system address book (`contactsd`) is authoritative when the service is
+/// running; `contacts` is a per-address view of it for the autocomplete and the
+/// address book dialog. Without the service anyMail falls back to its old
+/// confd-backed list so it keeps working.
 pub struct AddressBook {
     pub contacts: Vec<Contact>,
+    backend: bool,
+    version: u32,
 }
 
 impl AddressBook {
     pub fn new() -> Self {
         Self {
             contacts: Vec::new(),
+            backend: false,
+            version: 0,
         }
+    }
+
+    /// Whether contacts are stored in the system address book.
+    pub fn uses_system_book(&self) -> bool {
+        self.backend
+    }
+
+    /// Reload from `contactsd` if it changed (e.g. edited in the Contacts app).
+    pub fn refresh(&mut self) {
+        if !self.backend {
+            return;
+        }
+        let Ok(mut c) = libcontacts::Contacts::connect() else { return };
+        match c.version() {
+            Ok(v) if v != self.version => {
+                self.version = v;
+                self.fill_from(&mut c);
+            }
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+
+    fn fill_from(&mut self, c: &mut libcontacts::Contacts) {
+        let Ok(list) = c.list(None, libcontacts::Filter::All) else { return };
+        let mut rows = Vec::new();
+        for sc in &list {
+            let name = sc.display();
+            for e in &sc.emails {
+                if e.value.is_empty() {
+                    continue;
+                }
+                rows.push(Contact {
+                    name: name.clone(),
+                    email: e.value.clone(),
+                    notes: sc.notes.clone(),
+                    group: sc.groups.first().cloned().unwrap_or_default(),
+                    id: sc.id.clone(),
+                });
+            }
+        }
+        self.contacts = rows;
+    }
+
+    /// Write one entry to the system address book (create or update by e-mail).
+    fn push_to_system(c: &mut libcontacts::Contacts, entry: &Contact) -> Option<String> {
+        let mut sc = c
+            .find_by_email(&entry.email)
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .and_then(|f| c.get(&f.id).ok())
+            .unwrap_or_default();
+        if sc.emails.iter().all(|e| !e.value.eq_ignore_ascii_case(&entry.email)) {
+            sc.emails.push(libcontacts::Labeled::new("", &entry.email));
+        }
+        let name = entry.name.trim();
+        if !name.is_empty() && name != sc.display() {
+            match name.rsplit_once(' ') {
+                Some((g, f)) => {
+                    sc.given = g.into();
+                    sc.family = f.into();
+                }
+                None => {
+                    sc.given = name.into();
+                    sc.family.clear();
+                }
+            }
+            sc.display_name.clear();
+        }
+        if !entry.notes.is_empty() {
+            sc.notes = entry.notes.clone();
+        }
+        if !entry.group.is_empty() && !sc.groups.iter().any(|g| g.eq_ignore_ascii_case(&entry.group)) {
+            sc.groups.push(entry.group.clone());
+        }
+        c.save(&sc).ok()
     }
 
     /// Load from confd, falling back to a legacy JSON file on first run.
     pub fn load(legacy_path: &str) -> Self {
         let _ = schema().register();
-        if let Some(book) = load_from_confd() {
-            return book;
+        let migrated = schema().read_string("config/contacts_json").as_deref() == Some(MIGRATED);
+        let mut legacy = Self::new();
+        if !migrated {
+            legacy = match load_from_confd() {
+                Some(book) => book,
+                None => {
+                    let book = Self::load_from_path(legacy_path);
+                    if !book.contacts.is_empty() {
+                        book.save();
+                    }
+                    book
+                }
+            };
         }
-        let book = Self::load_from_path(legacy_path);
-        if !book.contacts.is_empty() {
-            book.save();
+        // Prefer the system address book; move the old list over exactly once.
+        if let Ok(mut c) = libcontacts::Contacts::connect() {
+            if c.version().is_ok() {
+                let mut ok = true;
+                for old in &legacy.contacts {
+                    ok &= Self::push_to_system(&mut c, old).is_some();
+                }
+                if ok && !migrated {
+                    let _ = schema().write_string("config/contacts_json", MIGRATED);
+                }
+                let mut book = Self::new();
+                book.backend = true;
+                book.version = c.version().unwrap_or(0);
+                book.fill_from(&mut c);
+                return book;
+            }
         }
-        book
+        legacy
     }
 
     pub fn load_from_path(path: &str) -> Self {
@@ -83,8 +198,12 @@ impl AddressBook {
         Self::from_json_str(text)
     }
 
-    /// Save the authoritative address book to confd.
+    /// Save the address book. With the system address book every change is
+    /// stored immediately, so this only matters for the confd fallback.
     pub fn save(&self) {
+        if self.backend {
+            return;
+        }
         let _ = schema().register();
         let json = self.to_json_string();
         let _ = schema().write_string("config/contacts_json", &json);
@@ -138,13 +257,22 @@ impl AddressBook {
     }
 
     /// Add a contact (avoids duplicates by email).
-    pub fn add(&mut self, contact: Contact) {
+    pub fn add(&mut self, mut contact: Contact) {
+        if self.backend {
+            if let Ok(mut c) = libcontacts::Contacts::connect() {
+                if let Some(id) = Self::push_to_system(&mut c, &contact) {
+                    contact.id = id;
+                    self.version = c.version().unwrap_or(self.version);
+                }
+            }
+        }
         // Update existing or add new
         for c in &mut self.contacts {
             if c.email == contact.email {
                 c.name = contact.name;
                 c.notes = contact.notes;
                 c.group = contact.group;
+                c.id = contact.id;
                 return;
             }
         }
@@ -153,6 +281,23 @@ impl AddressBook {
 
     /// Remove a contact by email.
     pub fn remove(&mut self, email: &str) {
+        if self.backend {
+            if let Ok(mut c) = libcontacts::Contacts::connect() {
+                for found in c.find_by_email(email).unwrap_or_default() {
+                    let Ok(mut full) = c.get(&found.id) else { continue };
+                    full.emails.retain(|e| !e.value.eq_ignore_ascii_case(email));
+                    // Delete the contact when this was its only way to be reached by mail
+                    // and it holds nothing else worth keeping.
+                    let bare = full.phones.is_empty() && full.addresses.is_empty() && full.notes.is_empty();
+                    if full.emails.is_empty() && bare {
+                        let _ = c.delete(&found.id);
+                    } else {
+                        let _ = c.save(&full);
+                    }
+                }
+                self.version = c.version().unwrap_or(self.version);
+            }
+        }
         self.contacts.retain(|c| c.email != email);
     }
 
@@ -173,14 +318,19 @@ impl AddressBook {
     pub fn learn_from_addresses(&mut self, addresses: &[crate::mail::rfc2822::EmailAddress]) {
         for addr in addresses {
             if !addr.address.is_empty() {
-                let exists = self.contacts.iter().any(|c| c.email == addr.address);
+                let exists = self.contacts.iter().any(|c| c.email.eq_ignore_ascii_case(&addr.address));
                 if !exists {
-                    self.contacts.push(Contact {
-                        name: addr.name.clone(),
-                        email: addr.address.clone(),
-                        notes: String::new(),
-                        group: String::from("Auto"),
-                    });
+                    let mut entry = Contact::new(&addr.name, &addr.address);
+                    entry.group = String::from("Auto");
+                    if self.backend {
+                        // One-off connection: this runs on the sync worker thread.
+                        if let Ok(mut c) = libcontacts::Contacts::connect() {
+                            if let Some(id) = Self::push_to_system(&mut c, &entry) {
+                                entry.id = id;
+                            }
+                        }
+                    }
+                    self.contacts.push(entry);
                 }
             }
         }
