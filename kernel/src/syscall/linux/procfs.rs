@@ -44,6 +44,31 @@ pub(super) fn write_oom(tid: u32, ptr: u64, len: u64) -> u64 {
     len
 }
 
+pub(super) const PING_RANGE: u16 = 166;
+
+fn can_set_ping() -> bool {
+    use crate::task::{linux_identity::CAP_NET_ADMIN, scheduler};
+    let identity = scheduler::current_linux_identity();
+    identity.network.is_some() && identity.scope.is_none() && !identity.sealed()
+        && current_linux_id(true) == 0 && identity.root_effective & CAP_NET_ADMIN != 0
+}
+
+pub(super) fn write_ping(net: u32, ptr: u64, len: u64) -> u64 {
+    if !can_set_ping() || net != netns::current_id() { return linux_err(EPERM); }
+    if !(1..=64).contains(&len) { return linux_err(EINVAL); }
+    let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, len as usize, 64) else {
+        return linux_err(EFAULT);
+    };
+    let Ok(value) = core::str::from_utf8(&bytes) else { return linux_err(EINVAL); };
+    let mut ids = value.split_ascii_whitespace().map(|s| s.parse::<u32>());
+    let (Some(Ok(first)), Some(Ok(last)), None) = (ids.next(), ids.next(), ids.next()) else {
+        return linux_err(EINVAL);
+    };
+    if first == u32::MAX || last == u32::MAX { return linux_err(EINVAL); }
+    crate::net::namespace::current().set_ping_groups(first, last);
+    len
+}
+
 fn can_route() -> bool {
     netns::current_id() == 0 && netns::authorized()
         && crate::task::scheduler::current_linux_identity().devices.is_some_and(|m| m.devices.group.root())
@@ -136,9 +161,10 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
         if crate::task::scheduler::linux_oom_adjustment(pid, None).is_none() {
             return linux_err(EACCES);
         }
-    } else if file == IP_FORWARD {
+    } else if matches!(file, IP_FORWARD | PING_RANGE) {
         // sysctl accepts O_CREAT | O_TRUNC on an existing entry.
-        if (linux_flags & 3 != 0 && !can_route()) || linux_flags & 3 == 3 {
+        let allowed = if file == PING_RANGE { can_set_ping() } else { can_route() };
+        if (linux_flags & 3 != 0 && !allowed) || linux_flags & 3 == 3 {
             return linux_err(EACCES);
         }
         if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
@@ -556,6 +582,7 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "sys" => Some((LINUX_PROC_SYS_DIR, 0)),
         "sys/net" => Some((SYS_NET_DIR, 0)),
         "sys/net/ipv4" => Some((SYS_IPV4_DIR, 0)),
+        "sys/net/ipv4/ping_group_range" => Some((PING_RANGE, netns::current_id())),
         "sys/net/ipv4/ip_forward" => Some((IP_FORWARD, 0)),
         "sys/kernel" => Some((LINUX_PROC_SYS_KERNEL_DIR, 0)),
         "sys/kernel/random" => Some((LINUX_PROC_RANDOM_DIR, 0)),
@@ -656,6 +683,9 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 /// /proc/sys is a non-writable directory, including for namespace root.
 pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
     if file == OOM_ADJ { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
+    if file == PING_RANGE {
+        return if mode & 1 == 0 && (mode & 2 == 0 || can_set_ping()) { 0 } else { linux_err(EACCES) };
+    }
     if file == IP_FORWARD {
         return if mode & 1 == 0 && (mode & 2 == 0 || can_route()) { 0 } else { linux_err(EACCES) };
     }
@@ -697,6 +727,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         SYS_NET_DIR => Some(String::from("/proc/sys/net")),
         SYS_IPV4_DIR => Some(String::from("/proc/sys/net/ipv4")),
         OOM_ADJ => Some(format!("/proc/{}/oom_score_adj", crate::task::scheduler::linux_pid_translate(pid, false)?)),
+        PING_RANGE => Some(String::from("/proc/sys/net/ipv4/ping_group_range")),
         IP_FORWARD => Some(String::from("/proc/sys/net/ipv4/ip_forward")),
         LINUX_PROC_SYS_KERNEL_DIR => Some(String::from("/proc/sys/kernel")),
         LINUX_PROC_RANDOM_DIR => Some(String::from("/proc/sys/kernel/random")),
@@ -839,6 +870,10 @@ fuseblk\n"
             .to_vec(),
         LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS => namespace::map_content(file, pid),
         LINUX_PROC_WATCHES => format!("{}\n", inotify::MAX_WATCHES).into_bytes(),
+        PING_RANGE if pid == netns::current_id() => {
+            let (lo, hi) = crate::net::namespace::current().ping_groups();
+            format!("{lo}\t{hi}\n").into_bytes()
+        }
         IP_FORWARD => alloc::vec![b'0' + u8::from(crate::net::namespace::current().ipv4_forwarding()), b'\n'],
         LINUX_PROC_BOOT_ID => {
             let mut line = String::with_capacity(37);
@@ -963,7 +998,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
             0o555
         } else if is_link {
             0o777
-        } else if file == OOM_ADJ || (file == IP_FORWARD && netns::current_id() == 0) {
+        } else if file == OOM_ADJ || (file == PING_RANGE && pid != 0) || (file == IP_FORWARD && netns::current_id() == 0) {
             0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
@@ -1035,7 +1070,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
             0o555
         } else if is_link {
             0o777
-        } else if file == OOM_ADJ || (file == IP_FORWARD && netns::current_id() == 0) {
+        } else if file == OOM_ADJ || (file == PING_RANGE && pid != 0) || (file == IP_FORWARD && netns::current_id() == 0) {
             0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
@@ -1342,7 +1377,10 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
             }
         }
         SYS_NET_DIR => push_dirent(&mut entries, "ipv4", proc_inode(SYS_IPV4_DIR, 0), DT_DIR),
-        SYS_IPV4_DIR => push_dirent(&mut entries, "ip_forward", proc_inode(IP_FORWARD, 0), DT_REG),
+        SYS_IPV4_DIR => {
+            push_dirent(&mut entries, "ip_forward", proc_inode(IP_FORWARD, 0), DT_REG);
+            push_dirent(&mut entries, "ping_group_range", proc_inode(PING_RANGE, netns::current_id()), DT_REG);
+        }
         LINUX_PROC_SYS_DIR => {
             push_dirent(&mut entries, "net", proc_inode(SYS_NET_DIR, 0), DT_DIR);
             push_dirent(

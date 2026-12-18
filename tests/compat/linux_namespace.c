@@ -1738,6 +1738,31 @@ static int network_mount(void) {
     return 0;
 }
 
+static const char ping_range[] = "/proc/sys/net/ipv4/ping_group_range";
+
+static int ping_groups(void) {
+    CHECK(socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP) < 0 && errno == EACCES);
+    CHECK(write_file(ping_range, "10 20") == 5);
+    CHECK(socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP) < 0 && errno == EACCES);
+    CHECK(write_file(ping_range, "0 bad") == -1 && errno == EINVAL);
+    CHECK(write_file(ping_range, "0 2147483647") == 12);
+    int echo = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, IPPROTO_ICMP);
+    int other = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, IPPROTO_ICMP);
+    CHECK(echo >= 0 && other >= 0);
+    struct sockaddr_in dst = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    unsigned char req[] = {8, 0, 0, 0, 0, 1, 0, 7, 'L', 'X', 'E'}, reply[64];
+    CHECK(sendto(echo, req, sizeof req, 0, (struct sockaddr *)&dst, sizeof dst) == sizeof req);
+    CHECK(read(other, reply, sizeof reply) == -1 && errno == EAGAIN);
+    CHECK(recv(echo, reply, sizeof reply, MSG_PEEK) == sizeof req);
+    CHECK(read(echo, reply, sizeof reply) == sizeof req);
+    CHECK(!reply[0] && !reply[1] && (reply[4] || reply[5] > 1));
+    CHECK(!memcmp(reply + 6, req + 6, sizeof req - 6));
+    CHECK(!close(echo) && !close(other));
+    CHECK(write_file(ping_range, "1 0") == 3);
+    CHECK(socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP) < 0 && errno == EACCES);
+    return 0;
+}
+
 static int loopback_flags(int admin) {
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
     struct ifreq req = { .ifr_name = "lo" };
@@ -1836,6 +1861,7 @@ static int network_stacks(void) {
         CHECK(!unshare(CLONE_NEWNET));
         CHECK(!loopback_flags(1));
         CHECK(!network_loopback());
+        CHECK(!ping_groups());
         CHECK(!check_forwarding(0, 0));
         CHECK(write(sysctl, "0", 1) == -1 && errno == EPERM);
         int handle = open("/proc/self/ns/net", O_RDONLY);
@@ -1892,6 +1918,7 @@ static int network_stacks(void) {
         CHECK(!stat("/proc/self/ns/net", &observed) && observed.st_ino == identity[0].st_ino);
         CHECK(!setuid(1000));
         CHECK(!loopback_flags(0));
+        CHECK(write_file(ping_range, "0 1") < 0 && errno == EACCES);
         CHECK(unshare(CLONE_NEWNET) < 0 && errno == EPERM);
         CHECK(setns(initial, CLONE_NEWNET) < 0 && errno == EPERM);
         _exit(0);
