@@ -37,6 +37,8 @@ typedef struct {
     const u16 *reason;
 } XmlError;
 
+enum XmlOutput { XML_OUT_UTF8, XML_OUT_UTF16LE, XML_OUT_UTF16BE };
+enum XmlOutput xml_output_encoding(const XmlTree *tree);
 int xml_equal(XmlSlice a, XmlSlice b);
 int xml_name_start(u16 c);
 int xml_name_char(u16 c);

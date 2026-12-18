@@ -552,6 +552,21 @@ static int declaration(Parser *s) {
     return take(s, "?>");
 }
 
+// Read the current declaration, even if a DOM edit removed the original
+// processing instruction. MSXML writes UTF-8 by default.
+enum XmlOutput xml_output_encoding(const XmlTree *tree) {
+    Parser s = {.p = tree->source};
+    if (!take(&s, "<?xml") || !skip_space(&s) ||
+        !declaration_value(&s, "version", "1.0", 0) || !skip_space(&s))
+        return XML_OUT_UTF8;
+    if (declaration_value(&s, "encoding", "utf-16be", 1))
+        return XML_OUT_UTF16BE;
+    if (declaration_value(&s, "encoding", "utf-16", 1) ||
+        declaration_value(&s, "encoding", "utf-16le", 1))
+        return XML_OUT_UTF16LE;
+    return XML_OUT_UTF8;
+}
+
 static int special(Parser *s, u32 type, const u16 *start) {
     XmlSlice label = {0};
     const char *end = type == XML_PI ? "?>" : type == XML_CDATA ? "]]>" : "--";

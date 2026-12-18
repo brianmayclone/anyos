@@ -306,6 +306,47 @@ static int append_many(Dom *doc) {
     return 0;
 }
 
+static U save(Dom *doc, Value dest) {
+    return SLOT(doc, 66, Value)(doc, dest);
+}
+
+static int save_test(Dom *doc) {
+    W dir[260], path[260];
+    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"XML", 0, path))
+        return 72;
+    Value dest = {.type = 8, .s = SysAllocString(path)}, result;
+    Dom *list;
+    U count;
+    // Persist the multi-chunk result from append_many, then overwrite the
+    // same file with shorter documents to check truncation and encoding.
+    if (save(doc, dest) || !load_is(doc, path, 1) ||
+        lookup(doc, 36, L"/r/a/t", &list) || SLOT(list, 8, U *)(list, &count) || count != 4000)
+        return 73;
+    release(list);
+    const W utf16[] = L"<?xml version='1.0' encoding='UTF-16'?><r>\x00fc&amp;&#x1f642;</r>";
+    if (!parse_is(doc, utf16, 1) || automation(doc, L"save", 64, 1, &dest, &result) ||
+        result.type || !load_is(doc, path, 1) || !string_is(doc, 34, utf16) ||
+        !string_is(doc, 26, L"\x00fc&\xd83d\xde42"))
+        return 74;
+    // The surrogate pair straddles the writer's first UTF-8 conversion.
+    W *wide = SysAllocStringLen(NULL, 32773);
+    if (!wide)
+        return 75;
+    for (U j = 0; j < 32773; ++j)
+        wide[j] = j < 3 ? L"<r>"[j] : j < 32767 ? 'a' : L"\xd83d\xde42</r>"[j-32767];
+    if (!parse_is(doc, wide, 1) || save(doc, dest) || !load_is(doc, path, 1) ||
+        !string_is(doc, 34, wide))
+        return 76;
+    SysFreeString(wide);
+    VariantClear(&dest);
+    dest = (Value){.type = 8, .s = SysAllocString(L"https://invalid.example/doc.xml")};
+    if (save(doc, dest) != 0x80070005 || save(doc, (Value){.type = 3}) != 0x80070057 ||
+        !DeleteFileW(path))
+        return 77;
+    VariantClear(&dest);
+    return 0;
+}
+
 static U replace(Dom *parent, Dom *replacement, Dom *old, Dom **out) {
     return SLOT(parent, 19, Dom *, Dom *, Dom **)(parent, replacement, old, out);
 }
@@ -505,7 +546,8 @@ static int exercise(Dom *o) {
     int cloned = clone_test(o);
     int replaced = cloned ? cloned : replace_test(o);
     int appended = replaced ? replaced : append_test(o);
-    return appended ? appended : append_many(o);
+    int built = appended ? appended : append_many(o);
+    return built ? built : save_test(o);
 }
 
 static int run(void) {

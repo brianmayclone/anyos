@@ -10,6 +10,9 @@ u32 __stdcall GetCurrentThreadId(void);
 uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, uintptr_t);
 int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
 int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, void *);
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+u32 __stdcall GetLastError(void);
 u32 __stdcall GetFileType(uintptr_t);
 int __stdcall CloseHandle(uintptr_t);
 
@@ -218,6 +221,80 @@ done:
     free(bytes);
     return tree;
 }
+static u32 io_error(void) {
+    u32 e = GetLastError();
+    return e ? 0x80070000 | (e & 0xffff) : 0x80004005;
+}
+
+static u32 write_all(uintptr_t file, const u8 *bytes, u32 count) {
+    while (count) {
+        u32 done;
+        if (!WriteFile(file, bytes, count, &done, NULL))
+            return io_error();
+        if (!done || done > count)
+            return 0x8007001d; // ERROR_WRITE_FAULT
+        bytes += done;
+        count -= done;
+    }
+    return 0;
+}
+
+static u32 __stdcall save(Object *o, Variant dest) {
+    if (o->thread != GetCurrentThreadId())
+        return WRONG_THREAD;
+    if (dest.type != VT_BSTR)
+        return dest.type == VT_UNKNOWN || dest.type == VT_DISPATCH ? UNSUPPORTED : INVALID;
+    if (!local_path(dest.string))
+        return 0x80070005;
+    if (!o->tree || !o->tree->root)
+        return 0x80004005;
+
+    // Stream the existing serialization. Avoid allocating a second copy of
+    // an entire multi-megabyte document in the application's address space.
+    enum { CHUNK = 32768 };
+    enum XmlOutput encoding = xml_output_encoding(o->tree);
+    XmlSlice xml = o->tree->nodes[0].raw;
+    u8 *buf = malloc(3 * CHUNK);
+    if (!buf)
+        return OOM;
+    uintptr_t file = CreateFileW(dest.string, 0x40000000, 0, NULL, 2, 0, 0);
+    u32 hr = 0;
+    if (file == UINTPTR_MAX) {
+        hr = io_error();
+        goto done;
+    }
+    if (GetFileType(file) != 1)
+        hr = 0x80070005;
+    if (!hr && encoding != XML_OUT_UTF8) {
+        u16 bom = encoding == XML_OUT_UTF16BE ? 0xfffe : 0xfeff;
+        hr = write_all(file, (const u8 *)&bom, sizeof(bom));
+    }
+    while (!hr && xml.len) {
+        u32 n = xml.len > CHUNK ? CHUNK : xml.len;
+        if (encoding == XML_OUT_UTF8) {
+            if (n < xml.len && (xml.p[n - 1] & 0xfc00) == 0xd800)
+                --n;
+            int bytes = WideCharToMultiByte(65001, 0, xml.p, n, (char *)buf, 3 * CHUNK, NULL, NULL);
+            hr = bytes > 0 ? write_all(file, buf, bytes) : io_error();
+        } else if (encoding == XML_OUT_UTF16BE) {
+            for (u32 j = 0; j < n; ++j) {
+                buf[2 * j] = xml.p[j] >> 8;
+                buf[2 * j + 1] = xml.p[j];
+            }
+            hr = write_all(file, buf, 2 * n);
+        } else {
+            hr = write_all(file, (const u8 *)xml.p, 2 * n);
+        }
+        xml.p += n;
+        xml.len -= n;
+    }
+    if (!CloseHandle(file) && !hr)
+        hr = io_error();
+done:
+    free(buf);
+    return hr;
+}
+
 static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
     if (!ok)
         return POINTER;
@@ -1036,6 +1113,7 @@ static const Member members[] = {
     {"parseerror", 59, DOC, GET, 60, 0, VT_DISPATCH},
     {"async", 61, DOC, GET | PUT, 62, 0, VT_BOOL},
     {"loadxml", 63, DOC, METHOD, 65, VT_BSTR, VT_BOOL},
+    {"save", 64, DOC, METHOD, 66, VT_BSTR, VT_EMPTY},
     {"validateonparse", 65, DOC, GET | PUT, 67, 0, VT_BOOL},
     {"resolveexternals", 66, DOC, GET | PUT, 69, 0, VT_BOOL},
     {"preservewhitespace", 67, DOC, GET | PUT, 71, 0, VT_BOOL},
@@ -1162,7 +1240,7 @@ static u32 invoke_member(Object *o, const Member *m, int put, Variant *arg, Vari
     if (m->out != DYNAMIC)
         v->type = m->out;
     switch (m->out) {
-    case VT_EMPTY: return reset(o);
+    case VT_EMPTY: return m->slot == 66 ? save(o, *arg) : reset(o);
     case VT_I4: {
         u32 value = 0;
         u32 hr = m->mask == ITEMS ? length(o, &value) : ((u32(__stdcall *)(Object *, u32 *))f)(o, &value);
@@ -1258,7 +1336,7 @@ static const void *const document_vt[] = {
     NODE,
     /* 43 */ no1, no1, document_element, no1, no2, no1, no2, no2, no2, no3, no2, no2,
     /* 55 */ tags, no7, no2, load, ready_state, parse_error, no1, disabled, put_disabled,
-    /* 64 */ no0, load_xml, no4, disabled, put_disabled, disabled, put_disabled,
+    /* 64 */ no0, load_xml, save, disabled, put_disabled, disabled, put_disabled,
     /* 71 */ preserve, put_preserve, no4, no4, no4,
     /* 76 */ no1, no1, no4, no1, set_property, get_property
 };

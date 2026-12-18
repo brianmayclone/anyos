@@ -445,6 +445,11 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   UTF-8 or UTF-16 with a byte order mark. `loadXML` accepts a counted
   UTF-16 BSTR. Each input is limited to 16 MiB. The parser allows up to
   128 nested elements, 128 attributes per element and 262,144 total nodes.
+- [Local file saving #503](https://github.com/brianmayclone/anyos/issues/503)
+  supports the `save` method with a local BSTR path through both COM and
+  `IDispatch`. An XML encoding declaration selects UTF-8 or UTF-16. Without
+  a declaration, the writer uses UTF-8. Saving to an object or stream is
+  still unsupported.
 - The reader rejects URLs, UNC paths and DTDs. It decodes the five XML
   predefined entities and numeric character references. It never follows
   processing instructions. Asynchronous loading, validation and external
