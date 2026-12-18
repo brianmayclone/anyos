@@ -51,6 +51,7 @@ enum OptionalCallBase<'a> {
 /// Entry on the label stack, tracking forward jumps for `break label`
 /// and `continue label` (ES2023 §14.13 Labelled Statements).
 struct LabelEntry {
+    try_depth: usize,
     name: String,
     /// Forward-jump indices for `break label` — patched to after the labeled stmt.
     break_jumps: Vec<usize>,
@@ -83,9 +84,11 @@ struct Scope {
     /// body is compiled (while, do-while, for-in, for-of).
     continue_target: Option<usize>,
     scope_depth: u32,
-    /// Stack of finally-block statement lists that must run before any `return`
-    /// inside the try body (innermost last).
+    /// Active exception handlers, innermost last. Catch handlers have
+    /// no cleanup body but must still be removed on a jump.
     pending_finallies: Vec<Vec<Stmt>>,
+    /// (try depth, is loop) for break and continue. A switch only owns break.
+    jump_scopes: Vec<(usize, bool)>,
     /// Stack of active labels (ES2023 §14.13).  Pushed on entry to a
     /// `Labeled` statement, popped on exit.  `break label` / `continue label`
     /// search this stack to find the right jump target.
@@ -117,6 +120,7 @@ impl Scope {
             continue_target: None,
             scope_depth: 0,
             pending_finallies: Vec::new(),
+            jump_scopes: Vec::new(),
             label_stack: Vec::new(),
             last_for_continue_pos: None,
             captured: Vec::new(),
@@ -614,7 +618,7 @@ impl Compiler {
                 let loop_start = self.offset();
                 let old_continue = self.scope_mut().continue_target.take();
                 self.set_continue_target(loop_start);
-                let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+                let old_breaks = self.enter_jump_scope(true);
 
                 self.compile_expr(condition);
                 let exit_jump = self.emit(Op::JumpIfFalse(0));
@@ -627,7 +631,7 @@ impl Compiler {
                 for b in breaks {
                     self.patch_jump(b);
                 }
-                self.scope_mut().break_jumps = old_breaks;
+                self.leave_jump_scope(old_breaks);
                 self.scope_mut().continue_target = old_continue;
                 self.emit(Op::LoadLocal(slot));
             }
@@ -640,7 +644,7 @@ impl Compiler {
                 self.emit(Op::Pop);
                 let loop_start = self.offset();
                 let old_continue = self.scope_mut().continue_target.take();
-                let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+                let old_breaks = self.enter_jump_scope(true);
                 self.set_continue_target(self.offset());
                 self.compile_loop_body_completion(slot, body);
                 let cond_pos = self.offset();
@@ -652,7 +656,7 @@ impl Compiler {
                 for b in breaks {
                     self.patch_jump(b);
                 }
-                self.scope_mut().break_jumps = old_breaks;
+                self.leave_jump_scope(old_breaks);
                 self.scope_mut().continue_target = old_continue;
                 self.emit(Op::LoadLocal(slot));
             }
@@ -704,7 +708,7 @@ impl Compiler {
                 let loop_start = self.offset();
                 let old_continue = self.scope_mut().continue_target.take();
                 let old_continue_jumps = core::mem::take(&mut self.scope_mut().continue_jumps);
-                let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+                let old_breaks = self.enter_jump_scope(true);
                 let exit_jump = if let Some(test) = test {
                     self.compile_expr(test);
                     Some(self.emit(Op::JumpIfFalse(0)))
@@ -734,7 +738,7 @@ impl Compiler {
                 for b in breaks {
                     self.patch_jump(b);
                 }
-                self.scope_mut().break_jumps = old_breaks;
+                self.leave_jump_scope(old_breaks);
                 self.scope_mut().continue_jumps = old_continue_jumps;
                 self.scope_mut().continue_target = old_continue;
                 self.emit(Op::LoadLocal(slot));
@@ -757,7 +761,7 @@ impl Compiler {
                 catch,
                 finally,
             } => {
-                self.compile_try_completion(block, catch, finally);
+                self.compile_try(block, catch, finally, true);
             }
             Stmt::With { object, body } => {
                 if self.is_strict {
@@ -1057,6 +1061,50 @@ impl Compiler {
         }
     }
 
+    fn enter_jump_scope(&mut self, is_loop: bool) -> Vec<usize> {
+        let scope = self.scope_mut();
+        scope.jump_scopes.push((scope.pending_finallies.len(), is_loop));
+        core::mem::take(&mut scope.break_jumps)
+    }
+
+    fn leave_jump_scope(&mut self, old_breaks: Vec<usize>) {
+        let scope = self.scope_mut();
+        scope.jump_scopes.pop();
+        scope.break_jumps = old_breaks;
+    }
+
+    fn emit_jump_cleanup(&mut self, label: Option<&str>, is_continue: bool) {
+        let scope = self.scope();
+        let target = label.and_then(|name| {
+            scope.label_stack.iter().rev().find(|e| e.name == name).map(|e| e.try_depth)
+        }).or_else(|| {
+            scope.jump_scopes.iter().rev().find(|(_, is_loop)| !is_continue || *is_loop)
+                .map(|(depth, _)| *depth)
+        });
+        if let Some(depth) = target {
+            self.emit_try_cleanup(depth);
+        }
+    }
+
+    fn emit_try_cleanup(&mut self, target: usize) {
+        let depth = self.scope().pending_finallies.len();
+        if target >= depth {
+            return;
+        }
+        // Remove one level at a time so an overriding return or jump in a
+        // finally body still unwinds outer blocks without recursing into itself.
+        let mut removed = Vec::new();
+        for _ in target..depth {
+            let frame = self.scope_mut().pending_finallies.pop().unwrap();
+            self.emit(Op::TryEnd);
+            if !frame.is_empty() {
+                self.compile_statement_block(&frame);
+            }
+            removed.push(frame);
+        }
+        self.scope_mut().pending_finallies.extend(removed.into_iter().rev());
+    }
+
     fn emit_leave_with_scopes(&mut self) {
         for _ in 0..self.with_depth {
             self.emit(Op::LeaveWith);
@@ -1193,7 +1241,7 @@ impl Compiler {
                 let loop_start = self.offset();
                 let old_continue = self.scope_mut().continue_target.take();
                 self.set_continue_target(loop_start);
-                let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+                let old_breaks = self.enter_jump_scope(true);
 
                 self.compile_expr(condition);
                 let exit_jump = self.emit(Op::JumpIfFalse(0));
@@ -1207,13 +1255,13 @@ impl Compiler {
                 for b in breaks {
                     self.patch_jump(b);
                 }
-                self.scope_mut().break_jumps = old_breaks;
+                self.leave_jump_scope(old_breaks);
                 self.scope_mut().continue_target = old_continue;
             }
             Stmt::DoWhile { body, condition } => {
                 let loop_start = self.offset();
                 let old_continue = self.scope_mut().continue_target.take();
-                let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+                let old_breaks = self.enter_jump_scope(true);
 
                 let cond_target = self.offset(); // will be updated
                 self.set_continue_target(cond_target);
@@ -1232,7 +1280,7 @@ impl Compiler {
                 for b in breaks {
                     self.patch_jump(b);
                 }
-                self.scope_mut().break_jumps = old_breaks;
+                self.leave_jump_scope(old_breaks);
                 self.scope_mut().continue_target = old_continue;
             }
             Stmt::For {
@@ -1281,7 +1329,7 @@ impl Compiler {
                 let loop_start = self.offset();
                 let old_continue = self.scope_mut().continue_target.take();
                 let old_continue_jumps = core::mem::take(&mut self.scope_mut().continue_jumps);
-                let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+                let old_breaks = self.enter_jump_scope(true);
                 // continue_target stays None during body so Continue emits forward jumps.
 
                 let exit_jump = if let Some(test) = test {
@@ -1327,7 +1375,7 @@ impl Compiler {
                 for b in breaks {
                     self.patch_jump(b);
                 }
-                self.scope_mut().break_jumps = old_breaks;
+                self.leave_jump_scope(old_breaks);
                 self.scope_mut().continue_jumps = old_continue_jumps;
                 self.scope_mut().continue_target = old_continue;
                 self.end_scope();
@@ -1345,19 +1393,12 @@ impl Compiler {
                     self.emit(Op::LoadUndefined);
                 }
                 self.emit_leave_with_scopes();
-                // Inline any pending finally blocks before returning (innermost first).
-                // Temporarily clear pending_finallies to prevent infinite recursion
-                // when the finally block itself contains a `return` statement.
-                let finallies = self.scope().pending_finallies.clone();
-                self.scope_mut().pending_finallies.clear();
-                for fin in finallies.iter().rev() {
-                    self.compile_statement_block(fin);
-                }
-                self.scope_mut().pending_finallies = finallies;
+                self.emit_try_cleanup(0);
                 self.emit(Op::Return);
             }
             Stmt::Break(ref label) => {
                 self.emit_leave_with_scopes();
+                self.emit_jump_cleanup(label.as_deref(), false);
                 if let Some(label_name) = label {
                     // ES2023 §14.9.1 — `break label;` targets the LabelledStatement.
                     // Search the label stack for the matching label.
@@ -1379,6 +1420,7 @@ impl Compiler {
             }
             Stmt::Continue(ref label) => {
                 self.emit_leave_with_scopes();
+                self.emit_jump_cleanup(label.as_deref(), true);
                 if let Some(label_name) = label {
                     // ES2023 §14.8.1 — `continue label;` targets the IterationStatement
                     // labeled by `label`.  Search the label stack.
@@ -1435,7 +1477,7 @@ impl Compiler {
                 catch,
                 finally,
             } => {
-                self.compile_try(block, catch, finally);
+                self.compile_try(block, catch, finally, false);
             }
             Stmt::FunctionDecl {
                 name,
@@ -2170,7 +2212,7 @@ impl Compiler {
         }
 
         let loop_start = self.offset();
-        let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+        let old_breaks = self.enter_jump_scope(true);
 
         self.emit(if is_of { Op::IterNext } else { Op::ForInNext });
         // Stack: [..., iterator, value, has_more_bool]
@@ -2278,7 +2320,7 @@ impl Compiler {
         for b in breaks {
             self.patch_jump_to_pos(b, break_close_pos);
         }
-        self.scope_mut().break_jumps = old_breaks;
+        self.leave_jump_scope(old_breaks);
         self.end_scope();
     }
 
@@ -2324,7 +2366,7 @@ impl Compiler {
         }
 
         let loop_start = self.offset();
-        let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+        let old_breaks = self.enter_jump_scope(true);
         self.emit(if is_of { Op::IterNext } else { Op::ForInNext });
         let exit_jump = self.emit(Op::JumpIfFalse(0));
         match left {
@@ -2422,7 +2464,7 @@ impl Compiler {
         for b in breaks {
             self.patch_jump_to_pos(b, break_close_pos);
         }
-        self.scope_mut().break_jumps = old_breaks;
+        self.leave_jump_scope(old_breaks);
         self.emit(Op::LoadLocal(slot));
         self.end_scope();
     }
@@ -2431,7 +2473,7 @@ impl Compiler {
         self.compile_expr(discriminant);
         self.begin_scope();
         self.prepare_block_functions(cases.iter().flat_map(|case| case.consequent.iter()));
-        let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+        let old_breaks = self.enter_jump_scope(false);
 
         // First pass: emit Dup+compare+JumpIfTrue for each non-default case.
         // Collect the instruction index of each JumpIfTrue for later patching.
@@ -2481,7 +2523,7 @@ impl Compiler {
         for b in breaks {
             self.patch_jump_to_pos(b, pop_pos);
         }
-        self.scope_mut().break_jumps = old_breaks;
+        self.leave_jump_scope(old_breaks);
         self.end_scope();
     }
 
@@ -2495,7 +2537,7 @@ impl Compiler {
         self.compile_expr(discriminant);
         self.begin_scope();
         self.prepare_block_functions(cases.iter().flat_map(|case| case.consequent.iter()));
-        let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
+        let old_breaks = self.enter_jump_scope(false);
 
         let mut case_jumps: Vec<Option<usize>> = Vec::new();
         let mut default_idx: Option<usize> = None;
@@ -2534,7 +2576,7 @@ impl Compiler {
         for b in breaks {
             self.patch_jump_to_pos(b, pop_pos);
         }
-        self.scope_mut().break_jumps = old_breaks;
+        self.leave_jump_scope(old_breaks);
         self.end_scope();
         self.emit(Op::LoadLocal(slot));
     }
@@ -2558,7 +2600,9 @@ impl Compiler {
                 | Stmt::ForOf { .. }
         );
 
+        let try_depth = self.scope().pending_finallies.len();
         self.scope_mut().label_stack.push(LabelEntry {
+            try_depth,
             name: String::from(label),
             break_jumps: Vec::new(),
             continue_jumps: Vec::new(),
@@ -2597,125 +2641,92 @@ impl Compiler {
         }
     }
 
+    fn begin_try_handler(&mut self, cleanup: Vec<Stmt>) -> usize {
+        self.scope_mut().pending_finallies.push(cleanup);
+        self.emit(Op::TryCatch(0, 0))
+    }
+
+    fn end_try_handler(&mut self, handler: usize) -> usize {
+        self.scope_mut().pending_finallies.pop();
+        self.emit(Op::TryEnd);
+        // Exceptional entry already popped this handler in the VM. Jump
+        // over the exception-only code on the normal path.
+        let skip = self.emit(Op::Jump(0));
+        let offset = self.offset() as i32 - handler as i32 - 1;
+        if let Op::TryCatch(ref mut catch, _) = self.scope_mut().chunk.code[handler] {
+            *catch = offset;
+        }
+        // The caller patches the skip once its exception path is complete.
+        skip
+    }
+
     fn compile_try(
         &mut self,
         block: &[Stmt],
         catch: &Option<CatchClause>,
         finally: &Option<Vec<Stmt>>,
+        completion: bool,
     ) {
-        let catch_offset_slot = self.emit(Op::TryCatch(0, 0));
-
-        // Push finally stmts so that any `return` inside the try body inlines them.
-        if let Some(fin) = finally {
-            self.scope_mut().pending_finallies.push(fin.clone());
-        }
-
-        // Try/finally bodies are block statements with their own lexical scope.
-        // Without this, `let`/`const` names declared inside a try block leak into
-        // the surrounding function and can shadow outer bindings with a stale TDZ
-        // slot after the block has completed.
-        self.compile_statement_block(block);
-        let try_end_jump = self.emit(Op::Jump(0));
-
-        // Pop pending finally (we're leaving the try body).
-        if finally.is_some() {
-            self.scope_mut().pending_finallies.pop();
-        }
-
-        // Patch catch offset
-        let catch_pos = self.offset();
-        let catch_off = catch_pos as i32 - catch_offset_slot as i32 - 1;
-        if let Op::TryCatch(ref mut co, _) = self.scope_mut().chunk.code[catch_offset_slot] {
-            *co = catch_off;
-        }
-
-        // Catch block
-        if let Some(cc) = catch {
-            self.begin_scope();
-            if let Some(ref param) = cc.param {
-                self.compile_pattern_binding(param);
-            } else {
-                self.emit(Op::Pop); // pop exception
-            }
-            self.prepare_block_functions(cc.body.iter());
-            for s in &cc.body {
-                self.compile_stmt(s);
-            }
-            self.end_scope();
-        } else {
-            self.emit(Op::Pop); // pop exception
-        }
-
-        self.patch_jump(try_end_jump);
-        self.emit(Op::TryEnd);
-
-        // Finally block (normal path — no exception, no early return).
-        if let Some(fin) = finally {
-            self.compile_statement_block(fin);
-        }
-    }
-
-    fn compile_try_completion(
-        &mut self,
-        block: &[Stmt],
-        catch: &Option<CatchClause>,
-        finally: &Option<Vec<Stmt>>,
-    ) {
-        let slot = self
-            .scope_mut()
-            .add_local(String::from("__try_completion__"));
-        self.emit(Op::LoadEmpty);
-        self.emit(Op::StoreLocal(slot));
-        self.emit(Op::Pop);
-
-        let catch_offset_slot = self.emit(Op::TryCatch(0, 0));
-        if let Some(fin) = finally {
-            self.scope_mut().pending_finallies.push(fin.clone());
-        }
         self.begin_scope();
-        self.prepare_block_functions(block.iter());
-        for s in block {
-            self.compile_stmt_completion(s);
-            self.emit_update_completion(slot);
+        let result = completion.then(|| self.scope_mut().add_local(String::new()));
+        // Nest the catch region inside the finally region. Throws in the
+        // catch still run finally, and finally can override the completion.
+        let cleanup = finally.as_ref().map(|fin| self.begin_try_handler(fin.clone()));
+        let handler = catch.as_ref().map(|_| self.begin_try_handler(Vec::new()));
+        self.compile_try_body(block, None, result);
+        if let (Some(handler), Some(cc)) = (handler, catch) {
+            let skip = self.end_try_handler(handler);
+            self.compile_try_body(&cc.body, Some(cc), result);
+            self.patch_jump(skip);
+        }
+
+        if let (Some(handler), Some(fin)) = (cleanup, finally) {
+            let error = self.scope_mut().add_local(String::new());
+            self.emit(Op::LoadEmpty);
+            self.emit(Op::StoreLocal(error));
+            self.emit(Op::Pop);
+            let skip = self.end_try_handler(handler);
+            self.emit(Op::StoreLocal(error));
+            self.emit(Op::Pop);
+            self.patch_jump(skip);
+
+            // Share the normal and exceptional cleanup code, even when
+            // finally contains nested try statements.
+            self.compile_statement_block(fin);
+            self.emit(Op::LoadLocal(error));
+            self.emit(Op::LoadEmpty);
+            self.emit(Op::StrictEq);
+            let ok = self.emit(Op::JumpIfTrue(0));
+            self.emit(Op::LoadLocal(error));
+            self.emit(Op::Throw);
+            self.patch_jump(ok);
+        }
+        if let Some(slot) = result {
+            self.emit(Op::LoadLocal(slot));
         }
         self.end_scope();
-        let try_end_jump = self.emit(Op::Jump(0));
-        if finally.is_some() {
-            self.scope_mut().pending_finallies.pop();
-        }
-        let catch_pos = self.offset();
-        let catch_off = catch_pos as i32 - catch_offset_slot as i32 - 1;
-        if let Op::TryCatch(ref mut co, _) = self.scope_mut().chunk.code[catch_offset_slot] {
-            *co = catch_off;
-        }
+    }
+
+    fn compile_try_body(&mut self, body: &[Stmt], catch: Option<&CatchClause>, result: Option<u16>) {
+        self.begin_scope();
         if let Some(cc) = catch {
-            self.begin_scope();
             if let Some(ref param) = cc.param {
                 self.compile_pattern_binding(param);
             } else {
                 self.emit(Op::Pop);
             }
-            self.prepare_block_functions(cc.body.iter());
-            for s in &cc.body {
-                self.compile_stmt_completion(s);
-                self.emit_update_completion(slot);
-            }
-            self.end_scope();
-        } else {
+        }
+        self.prepare_block_functions(body.iter());
+        if let Some(slot) = result {
+            self.compile_stmt_list_completion(body);
+            self.emit(Op::StoreLocal(slot));
             self.emit(Op::Pop);
-        }
-        self.patch_jump(try_end_jump);
-        self.emit(Op::TryEnd);
-        if let Some(fin) = finally {
-            self.begin_scope();
-            self.prepare_block_functions(fin.iter());
-            for s in fin {
-                self.compile_stmt_completion(s);
-                self.emit_update_completion(slot);
+        } else {
+            for stmt in body {
+                self.compile_stmt(stmt);
             }
-            self.end_scope();
         }
-        self.emit(Op::LoadLocal(slot));
+        self.end_scope();
     }
 
     /// Compile an expression, inferring a name for anonymous functions/arrows/classes.
