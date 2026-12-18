@@ -46,6 +46,12 @@ pub extern "C" fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint) {
     if ids.contains(&c.bound_element_buffer) {
         c.bound_element_buffer = 0;
     }
+    if ids.contains(&c.copy_read_buffer) {
+        c.copy_read_buffer = 0;
+    }
+    if ids.contains(&c.copy_write_buffer) {
+        c.copy_write_buffer = 0;
+    }
     c.buffers.delete(n, ids);
 }
 
@@ -53,6 +59,8 @@ pub extern "C" fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint) {
 pub extern "C" fn glBindBuffer(target: GLenum, id: GLuint) {
     let c = ctx();
     let binding = match target {
+        GL_COPY_READ_BUFFER => &mut c.copy_read_buffer,
+        GL_COPY_WRITE_BUFFER => &mut c.copy_write_buffer,
         GL_ARRAY_BUFFER => &mut c.bound_array_buffer,
         GL_ELEMENT_ARRAY_BUFFER => &mut c.bound_element_buffer,
         _ => return c.set_error(GL_INVALID_ENUM),
@@ -66,6 +74,8 @@ pub extern "C" fn glBindBuffer(target: GLenum, id: GLuint) {
 fn bound(target: GLenum) -> Option<GLuint> {
     let c = ctx();
     match target {
+        GL_COPY_READ_BUFFER => Some(c.copy_read_buffer),
+        GL_COPY_WRITE_BUFFER => Some(c.copy_write_buffer),
         GL_ARRAY_BUFFER => Some(c.bound_array_buffer),
         GL_ELEMENT_ARRAY_BUFFER => Some(c.bound_element_buffer),
         _ => {
@@ -244,6 +254,38 @@ pub extern "C" fn glCopyNamedBufferSubData(
         .copy(read, write, src as usize, dst as usize, size as usize)
     {
         c.set_error(e);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glCopyBufferSubData(
+    read: GLenum,
+    write: GLenum,
+    src: GLintptr,
+    dst: GLintptr,
+    size: GLsizeiptr,
+) {
+    if let (Some(from), Some(to)) = (bound(read), bound(write)) {
+        glCopyNamedBufferSubData(from, to, src, dst, size);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glGetBufferSubData(
+    target: GLenum,
+    offset: GLintptr,
+    size: GLsizeiptr,
+    data: *mut GLvoid,
+) {
+    if let Some(id) = bound(target) {
+        glGetNamedBufferSubData(id, offset, size, data);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glGetBufferPointerv(target: GLenum, pname: GLenum, out: *mut *mut GLvoid) {
+    if let Some(id) = bound(target) {
+        glGetNamedBufferPointerv(id, pname, out);
     }
 }
 

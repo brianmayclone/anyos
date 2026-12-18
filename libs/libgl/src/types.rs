@@ -55,6 +55,8 @@ pub const GL_TRIANGLE_FAN: GLenum = 0x0006;
 
 // ── Buffer Targets ──────────────────────────────────────────────────────────
 
+pub const GL_COPY_READ_BUFFER: GLenum = 0x8F36;
+pub const GL_COPY_WRITE_BUFFER: GLenum = 0x8F37;
 pub const GL_ARRAY_BUFFER: GLenum = 0x8892;
 pub const GL_ELEMENT_ARRAY_BUFFER: GLenum = 0x8893;
 

@@ -57,6 +57,8 @@ pub const GL_DEPTH_BUFFER_BIT: GLbitfield = 0x00000100;
 pub const GL_TRIANGLES: GLenum = 0x0004;
 pub const GL_TRIANGLE_STRIP: GLenum = 0x0005;
 pub const GL_TRIANGLE_FAN: GLenum = 0x0006;
+pub const GL_COPY_READ_BUFFER: GLenum = 0x8F36;
+pub const GL_COPY_WRITE_BUFFER: GLenum = 0x8F37;
 pub const GL_ARRAY_BUFFER: GLenum = 0x8892;
 pub const GL_ELEMENT_ARRAY_BUFFER: GLenum = 0x8893;
 pub const GL_STATIC_DRAW: GLenum = 0x88E4;
@@ -1132,6 +1134,8 @@ pub struct NamedBuffers {
     sub_data: extern "C" fn(u32, isize, isize, *const u8),
     read: extern "C" fn(u32, isize, isize, *mut u8),
     copy: extern "C" fn(u32, u32, isize, isize, isize),
+    read_bound: extern "C" fn(GLenum, isize, isize, *mut u8),
+    copy_bound: extern "C" fn(GLenum, GLenum, isize, isize, isize),
     map_all: extern "C" fn(u32, GLenum) -> *mut u8,
     param64: extern "C" fn(u32, GLenum, *mut i64),
     param: extern "C" fn(u32, GLenum, *mut i32),
@@ -1169,6 +1173,8 @@ impl NamedBuffers {
                 sub_data: core::mem::transmute(dl_sym(&handle, "glNamedBufferSubData")?),
                 read: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferSubData")?),
                 copy: core::mem::transmute(dl_sym(&handle, "glCopyNamedBufferSubData")?),
+                read_bound: core::mem::transmute(dl_sym(&handle, "glGetBufferSubData")?),
+                copy_bound: core::mem::transmute(dl_sym(&handle, "glCopyBufferSubData")?),
                 map_all: core::mem::transmute(dl_sym(&handle, "glMapNamedBuffer")?),
                 param64: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferParameteri64v")?),
                 param: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferParameteriv")?),
@@ -1207,6 +1213,12 @@ impl NamedBuffers {
     }
     pub fn copy(&self, from: u32, to: u32, src: isize, dst: isize, size: isize) {
         (self.copy)(from, to, src, dst, size);
+    }
+    pub fn read_bound(&self, target: GLenum, offset: isize, dest: &mut [u8]) {
+        (self.read_bound)(target, offset, dest.len() as isize, dest.as_mut_ptr());
+    }
+    pub fn copy_bound(&self, from: GLenum, to: GLenum, src: isize, dst: isize, size: isize) {
+        (self.copy_bound)(from, to, src, dst, size);
     }
     /// Same lifetime as map_range. Access is GL_READ_ONLY, GL_WRITE_ONLY or GL_READ_WRITE.
     pub fn map_all(&self, id: u32, access: GLenum) -> *mut u8 {

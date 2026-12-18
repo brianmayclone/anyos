@@ -752,7 +752,10 @@ The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_
 |--------|-----------|-------------|
 | `glGenBuffers` | `(GLsizei n, GLuint *buffers)` | Generate buffer names |
 | `glDeleteBuffers` | `(GLsizei n, const GLuint *buffers)` | Delete buffers |
-| `glBindBuffer` | `(GLenum target, GLuint buffer)` | Bind buffer to ARRAY_BUFFER or ELEMENT_ARRAY_BUFFER |
+| `glBindBuffer` | `(GLenum target, GLuint buffer)` | Bind a vertex, index, copy-read or copy-write buffer |
+| `glCopyBufferSubData` | `(GLenum read, GLenum write, GLintptr src, GLintptr dst, GLsizeiptr size)` | Copy between buffer targets |
+| `glGetBufferSubData` | `(GLenum target, GLintptr offset, GLsizeiptr size, void *data)` | Read a bound range |
+| `glGetBufferPointerv` | `(GLenum target, GLenum pname, void **out)` | Query the mapped address of a bound buffer |
 | `glBufferData` | `(GLenum target, GLsizeiptr size, const void *data, GLenum usage)` | Upload buffer data |
 | `glBufferSubData` | `(GLenum target, GLintptr offset, GLsizeiptr size, const void *data)` | Update buffer sub-region |
 | `glCreateBuffers` | `(GLsizei n, GLuint *ids)` | Create initialized objects |

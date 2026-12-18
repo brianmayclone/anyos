@@ -104,6 +104,8 @@ pub struct GlContext {
 
     // ── Bound Objects ───────────────────────────────────────────────────
     pub bound_array_buffer: u32,
+    pub copy_read_buffer: u32,
+    pub copy_write_buffer: u32,
     pub bound_element_buffer: u32,
     pub active_texture_unit: u32,
     pub bound_textures: [u32; MAX_TEXTURE_UNITS],
@@ -218,6 +220,8 @@ impl GlContext {
             color_mask: [true; 4],
 
             bound_array_buffer: 0,
+            copy_read_buffer: 0,
+            copy_write_buffer: 0,
             bound_element_buffer: 0,
             active_texture_unit: 0,
             bound_textures: [0; MAX_TEXTURE_UNITS],
