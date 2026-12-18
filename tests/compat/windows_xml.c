@@ -1216,6 +1216,20 @@ static int run(void) {
         result = 5;
     if (result)
         return result;
+    static const U dom30[4] = {0xf5078f32, 0x11d3c551, 0x0000b989, 0x21e21ff8};
+    if (CLSIDFromProgID(L"Msxml2.DOMDocument.3.0", cls))
+        return 191;
+    for (U i = 0; i < 4; ++i)
+        if (cls[i] != dom30[i])
+            return 192;
+    Dom *legacy_node = NULL;
+    if (CoCreateInstance(dom30, NULL, 1, doc, &obj) || !obj ||
+        !parse_is(obj, L"<Root><Name>sample</Name></Root>", 1) ||
+        lookup(obj, 37, L"/Root/Name", &legacy_node) || !legacy_node ||
+        !string_is(legacy_node, 26, L"sample"))
+        return 193;
+    release(legacy_node);
+    release(obj);
     // MSXML 6 can be activated by its versioned CLSID directly as a
     // node. QueryInterface must return a document with the same identity.
     static const U dom60[4] = {0x88d96a05, 0x11d4f192, 0x40005fa6, 0xe5513296};

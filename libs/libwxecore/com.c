@@ -131,6 +131,8 @@ static uint32_t sequence;
 // apartment-local class.
 static const Guid dom_document = {{0x90, 0xbf, 0x33, 0x29, 0x36, 0x7b, 0xd2, 0x11,
                                    0xb2, 0x0e, 0, 0xc0, 0x4f, 0x98, 0x3e, 0x60}};
+static const Guid dom_document30 = {{0x32, 0x8f, 0x07, 0xf5, 0x51, 0xc5, 0xd3, 0x11,
+                                     0x89, 0xb9, 0x00, 0x00, 0xf8, 0x1f, 0xe2, 0x21}};
 static const Guid dom_document60 = {{0x05, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 static const Guid free_document60 = {{0x06, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
@@ -295,7 +297,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         ++match->readers;
     leave();
     if (!match && hr == (uint32_t)CLASS_NOT_REG &&
-        (equal_id(id, &dom_document) || equal_id(id, &dom_document60) || equal_id(id, &free_document60)))
+        (equal_id(id, &dom_document) || equal_id(id, &dom_document30) ||
+         equal_id(id, &dom_document60) || equal_id(id, &free_document60)))
         return wxe_xml_factory(iid->bytes, out, equal_id(id, &free_document60));
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &schema_cache60))
         return wxe_xml_schema_factory(iid->bytes, out);
@@ -430,6 +433,7 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
         const Guid *id;
     } builtins[] = {
         {"microsoft.xmldom", &dom_document},
+        {"msxml2.domdocument.3.0", &dom_document30},
         {"msxml2.domdocument.6.0", &dom_document60},
         {"msxml2.freethreadeddomdocument.6.0", &free_document60},
         {"msxml2.xmlschemacache.6.0", &schema_cache60},
