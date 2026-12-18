@@ -115,14 +115,14 @@ pub fn check_retransmissions() {
         let should_syn_retransmit;
 
         if let Some(tcb) = &table[i] {
-            // TIME_WAIT cleanup
-            should_cleanup = tcb.state == TcpState::TimeWait
-                && now.wrapping_sub(tcb.time_wait_start) >= TIME_WAIT_TICKS;
+            // An orphaned FIN_WAIT_2 entry still must ACK the peer's FIN.
+            // Give the peer a bounded grace period, then reclaim the slot.
+            should_cleanup = tcb.close_expired(now, hz);
 
             // A stream still belongs to a descriptor. Retain its status
             // until close so SO_ERROR cannot see a recycled connection.
             if tcb.state == TcpState::Closed {
-                if tcb.stream.key != 0 { continue; }
+                if tcb.stream.key != 0 && tcb.detached_at.is_none() { continue; }
                 remove_slot_hash(table, i);
                 table[i] = None;
                 continue;

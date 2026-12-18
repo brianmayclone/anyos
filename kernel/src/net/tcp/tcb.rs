@@ -192,6 +192,9 @@ pub(crate) struct Tcb {
 
     // ── TIME_WAIT timer ──
     pub time_wait_start: u32,
+    /// Full close released the last handle after our FIN was acknowledged.
+    /// A shutdown(SHUT_WR) alone must keep the receive half available.
+    pub detached_at: Option<u32>,
 
     // ── Server socket support ──
     pub parent_listener: Option<u16>,
@@ -240,6 +243,7 @@ impl Tcb {
             ack_seg_count: 0,
             last_ack_tick: 0,
             time_wait_start: 0,
+            detached_at: None,
             parent_listener: None,
             accepted: false,
             owner_tid: 0,
@@ -275,6 +279,27 @@ impl Tcb {
         self.recv_buf = VecDeque::new();
         self.ooo_buf = Vec::new();
         self.send_buf = VecDeque::new();
+    }
+
+    /// Retain the tuple and sequence numbers to acknowledge a later peer
+    /// FIN, even if the closing thread exits before the peer is done.
+    pub(super) fn detach_after_fin_ack(&mut self, now: u32) {
+        self.owner_tid = 0;
+        self.detached_at.get_or_insert(now);
+        self.release_buffers();
+    }
+
+    pub(super) fn close_expired(&self, now: u32, hz: u64) -> bool {
+        match self.state {
+            TcpState::FinWait2 => self.detached_at.is_some_and(|start| {
+                u64::from(now.wrapping_sub(start)) >= 60 * hz.max(1)
+            }),
+            TcpState::TimeWait => {
+                (self.stream.key == 0 || self.detached_at.is_some())
+                    && now.wrapping_sub(self.time_wait_start) >= TIME_WAIT_TICKS
+            }
+            _ => false,
+        }
     }
 }
 

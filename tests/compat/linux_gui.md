@@ -319,6 +319,14 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   waits 122 seconds before opening its first display. Both immediate and
   delayed probes complete a round trip, disconnect without mapping a
   window and repeat the round trip on a new XCB connection.
+  The `many` probe opened 48 connections over two passes and checked
+  two capacity rejections. From the first loopback connect to process
+  exit, the same anyOS guest took 25.94 seconds before the TCP close
+  fix and 3.47 and 3.46 seconds in two runs after it. Those times
+  include three seconds of deliberate pauses. A full close now keeps
+  the TCP state needed to acknowledge the peer's FIN. An orphaned
+  `FIN_WAIT_2` entry expires after 60 seconds. A write-only shutdown
+  still leaves the read half open.
 * Pass `--bulk-test` on image creation and replay to run
   [the XCB presenter test](linux_x11_bulk.c). The build host needs XCB
   headers and libxcb. The guest uses Debian's libxcb from the viewers'

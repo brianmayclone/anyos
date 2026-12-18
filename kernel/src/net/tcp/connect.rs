@@ -598,7 +598,13 @@ pub fn close(socket_id: u32) -> u32 {
                 tcb.stream.closing = true;
                 Some(CloseInfo::Drain(tcb.stream.key))
             }
-            TcpState::FinWait1 | TcpState::LastAck if tcb.stream.closing => None,
+            TcpState::FinWait1 | TcpState::LastAck => None,
+            // shutdown(SHUT_WR) can already have completed the local
+            // half of the handshake. Keep the route for the peer's FIN.
+            TcpState::FinWait2 | TcpState::TimeWait => {
+                tcb.detach_after_fin_ack(crate::arch::hal::timer_current_ticks());
+                return 0;
+            }
             TcpState::Established | TcpState::CloseWait => {
                 tcb.state = if tcb.state == TcpState::Established {
                     TcpState::FinWait1
@@ -657,7 +663,8 @@ pub fn close(socket_id: u32) -> u32 {
         None => {}
     }
 
-    // Wait for close to complete (with timeout)
+    // Wait only for our FIN to be acknowledged. Waiting for the peer's
+    // application to close would deadlock two sockets on one event loop.
     let start = crate::arch::hal::timer_current_ticks();
     let timeout = 500; // 5 seconds
     loop {
@@ -676,9 +683,9 @@ pub fn close(socket_id: u32) -> u32 {
                     table[id] = None;
                     return 0;
                 }
-                Some(TcpState::TimeWait) => {
+                Some(TcpState::FinWait2 | TcpState::TimeWait) => {
                     if let Some(tcb) = table[id].as_mut() {
-                        tcb.release_buffers();
+                        tcb.detach_after_fin_ack(crate::arch::hal::timer_current_ticks());
                     }
                     return 0;
                 }

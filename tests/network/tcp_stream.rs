@@ -232,6 +232,29 @@ fn bounded_partial_writes_timeout_and_slot_reuse() {
 }
 
 #[test]
+fn closed_writer_waits_for_peer_fin_but_a_live_half_close_never_expires() {
+    let _g = setup(4096);
+    mutate(|t| {
+        let start = u32::MAX - 300;
+        t.state = TcpState::FinWait2;
+        t.owner_tid = 123;
+        assert!(!t.close_expired(start.wrapping_add(120_000), 1000));
+        t.detach_after_fin_ack(start);
+        assert_eq!(t.owner_tid, 0);
+        assert_eq!(t.recv_buf.capacity(), 0);
+        assert!(!t.close_expired(start.wrapping_add(59_999), 1000));
+        assert!(t.close_expired(start.wrapping_add(60_000), 1000));
+        assert!(t.close_expired(start.wrapping_add(6_000), 100));
+        t.state = TcpState::TimeWait;
+        t.time_wait_start = start.wrapping_add(59_999);
+        assert!(!t.close_expired(t.time_wait_start.wrapping_add(1), 1000));
+        assert!(t.close_expired(t.time_wait_start.wrapping_add(TIME_WAIT_TICKS), 1000));
+        t.detached_at = None;
+        assert!(!t.close_expired(t.time_wait_start.wrapping_add(TIME_WAIT_TICKS), 1000));
+    });
+}
+
+#[test]
 fn shutdown_forces_short_tail_and_defers_fin_until_ack() {
     let _g = setup(100);
     put(b"a");
