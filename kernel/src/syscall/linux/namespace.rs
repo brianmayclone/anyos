@@ -241,7 +241,12 @@ pub(super) fn chroot(path_ptr: u64) -> u64 {
     let Some(root) = identity.root.as_ref() else {
         return linux_err(EPERM);
     };
-    if identity.effective & crate::task::linux_identity::CAP_SYS_CHROOT == 0 {
+    let allowed = if identity.scope.is_some() {
+        identity.effective & crate::task::linux_identity::CAP_SYS_CHROOT != 0
+    } else {
+        scheduler::linux_capable(crate::task::linux_identity::CAP_SYS_CHROOT)
+    };
+    if !allowed {
         return linux_err(EPERM);
     }
     let Some(path) = handlers::helpers::read_user_str_safe(path_ptr) else {

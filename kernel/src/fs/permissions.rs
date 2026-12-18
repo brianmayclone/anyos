@@ -16,6 +16,15 @@ pub const PERM_CREATE: u16 = 8;
 /// Default file mode: full access for everyone (backwards-compatible).
 pub const DEFAULT_MODE: u16 = 0xFFF;
 
+/// Native root and LXE capabilities remain separate authorities.
+pub(crate) fn may_override(uid: u16, capability: u64) -> bool {
+    if crate::task::scheduler::current_thread_abi().is_linux() {
+        crate::task::scheduler::linux_capable(capability)
+    } else {
+        uid == 0
+    }
+}
+
 /// Check if the current thread can perform `needed` permission on a file/dir.
 ///
 /// `file_uid`/`file_gid` are the owner of the file. `mode` is the 12-bit permission mask.
@@ -26,8 +35,8 @@ pub fn check_permission(file_uid: u16, file_gid: u16, mode: u16, needed: u16) ->
     let thread_uid = crate::task::scheduler::current_thread_uid();
     let thread_gid = crate::task::scheduler::current_thread_gid();
 
-    // Root bypasses everything
-    if thread_uid == 0 {
+    // Keep native root behavior. LXE root can drop DAC override.
+    if may_override(thread_uid, crate::task::linux_identity::CAP_DAC_OVERRIDE) {
         return true;
     }
 

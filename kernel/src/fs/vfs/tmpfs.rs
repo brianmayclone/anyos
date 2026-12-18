@@ -331,13 +331,14 @@ impl Node {
         let uid = scheduler::current_thread_uid();
         let shift = if self.uid == uid {
             6
-        } else if self.gid == scheduler::current_thread_gid() {
+        } else if self.gid == scheduler::current_thread_gid()
+            || scheduler::linux_group_member(self.gid as u32).unwrap_or(false) {
             3
         } else {
             0
         };
         let bits = posix::decode(self.data.lock().mode).unwrap_or(0);
-        if uid == 0 || (bits >> shift) & needed == needed {
+        if (bits >> shift) & needed == needed || crate::fs::permissions::may_override(uid, crate::task::linux_identity::CAP_DAC_OVERRIDE) {
             Ok(())
         } else {
             Err(FsError::PermissionDenied)
@@ -347,7 +348,8 @@ impl Node {
     fn may_remove(&self, victim: &Node) -> Result<(), FsError> {
         let uid = scheduler::current_thread_uid();
         if victim.kind == FileType::Device && victim.rdev() == 0 { return Err(FsError::PermissionDenied); }
-        if self.data.lock().mode & STICKY != 0 && uid != 0 && uid != self.uid && uid != victim.uid {
+        if self.data.lock().mode & STICKY != 0 && uid != self.uid && uid != victim.uid
+            && !crate::fs::permissions::may_override(uid, crate::task::linux_identity::CAP_FOWNER) {
             return Err(FsError::PermissionDenied);
         }
         Ok(())
@@ -358,7 +360,7 @@ impl Node {
             return Err(FsError::ReadOnly);
         }
         let uid = scheduler::current_thread_uid();
-        if uid != self.uid && uid != 0 {
+        if uid != self.uid && !crate::fs::permissions::may_override(uid, crate::task::linux_identity::CAP_FOWNER) {
             return Err(FsError::PermissionDenied);
         }
         self.data.lock().mode = mode;

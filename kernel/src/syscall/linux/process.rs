@@ -924,12 +924,11 @@ fn linux_send_signal(pid: i64, sig: u64, code: i32) -> u64 {
     } else {
         return if sig == 0 { 0 } else { linux_err(ESRCH) };
     };
-    if sig == 0 {
-        return if crate::task::scheduler::thread_exists(tid) {
-            0
-        } else {
-            linux_err(ESRCH)
-        };
+    match crate::task::scheduler::linux_signal_allowed(tid) {
+        None => return linux_err(ESRCH),
+        Some(false) => return linux_err(EPERM),
+        Some(true) if sig == 0 => return 0,
+        Some(true) => {}
     }
     let info = crate::ipc::signal::SignalInfo {
         code,

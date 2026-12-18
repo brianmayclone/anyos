@@ -124,7 +124,8 @@ fn allowed(info: &FifoInfo, uid: u32, gid: u32, required: u32) -> bool {
     } else {
         0
     };
-    uid == 0 || (info.mode >> shift) & required == required
+    (info.mode >> shift) & required == required
+        || crate::task::scheduler::linux_capable(crate::task::linux_identity::CAP_DAC_OVERRIDE)
 }
 
 pub(super) fn access(path: &str, mode: u64) -> Option<u64> {

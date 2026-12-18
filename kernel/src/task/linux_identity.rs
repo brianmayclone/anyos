@@ -11,6 +11,13 @@ const DENY_GROUPS: u32 = 4;
 /// procfs so applications can distinguish them from mapped identities.
 pub(crate) const OVERFLOW: u16 = 65534;
 pub const CAP_CHOWN: u64 = 1;
+pub const CAP_DAC_OVERRIDE: u64 = 1 << 1;
+pub const CAP_FOWNER: u64 = 1 << 3;
+pub const CAP_FSETID: u64 = 1 << 4;
+pub const CAP_KILL: u64 = 1 << 5;
+pub const CAP_NET_BIND_SERVICE: u64 = 1 << 10;
+pub const CAP_NET_RAW: u64 = 1 << 13;
+pub const CAP_AUDIT_WRITE: u64 = 1 << 29;
 pub const CAP_SETGID: u64 = 1 << 6;
 pub const CAP_SETUID: u64 = 1 << 7;
 // Only applies to creation of nested namespaces, never to native privileges.
@@ -21,8 +28,12 @@ pub const CAP_NET_ADMIN: u64 = 1 << 12;
 pub const CAP_SETPCAP: u64 = 1 << 8;
 pub const CAP_MKNOD: u64 = 1 << 27;
 pub const CAP_SETFCAP: u64 = 1 << 31;
-// Only advertise bits checked by LXE. SYS_CHROOT is local to user namespaces.
-const ROOT_CAPS: u64 = CAP_MKNOD | CAP_CHOWN | CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP | CAP_NET_ADMIN | CAP_SYS_RESOURCE;
+// Privilege checks do not imply that every underlying operation is
+// available. In particular unsupported raw protocols still fail closed.
+const ROOT_CAPS: u64 = CAP_CHOWN | CAP_DAC_OVERRIDE | CAP_FOWNER | CAP_FSETID
+    | CAP_KILL | CAP_SETGID | CAP_SETUID | CAP_SETPCAP | CAP_NET_BIND_SERVICE
+    | CAP_NET_ADMIN | CAP_NET_RAW | CAP_SYS_CHROOT | CAP_SYS_ADMIN | CAP_SYS_RESOURCE
+    | CAP_MKNOD | CAP_AUDIT_WRITE | CAP_SETFCAP;
 const LOCAL_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SYS_CHROOT;
 const SUPPORTED_CAPS: u64 = ROOT_CAPS | LOCAL_CAPS;
 pub const CAP_LAST: u32 = 63 - SUPPORTED_CAPS.leading_zeros();
@@ -282,6 +293,7 @@ impl LinuxIdentity {
     }
 
     pub fn init_fs(&mut self) {
+        self.root.get_or_insert_with(|| FsRoot::new(false));
         self.oom_adj.get_or_insert_with(|| Arc::new(AtomicI16::new(0)));
         if self.devices.is_none() { self.devices = super::device_groups::Membership::new(); }
         self.umask.get_or_insert_with(|| Arc::new(AtomicU16::new(0o022)));

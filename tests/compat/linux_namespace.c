@@ -2887,6 +2887,88 @@ static int capability_exec(void) {
     return 0;
 }
 
+static int container_capabilities(void) {
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid) {
+        int status;
+        CHECK(waitpid(pid, &status, 0) == pid && !status);
+        puts("CONTAINER CAPABILITIES PASS");
+        return 0;
+    }
+    struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+    struct __user_cap_data_struct cap[2] = {};
+    CHECK(!syscall(SYS_capget, &h, cap));
+    // Default container set. Dropping all other rights must be possible.
+    cap[0].effective = cap[0].permitted = 0xa80425fbU;
+    CHECK(!syscall(SYS_capset, &h, cap));
+
+    int ready[2], done[2];
+    CHECK(!pipe(ready) && !pipe(done));
+    pid_t other = fork();
+    CHECK(other >= 0);
+    char c;
+    if (!other) {
+        close(ready[0]);
+        close(done[1]);
+        CHECK(!setuid(1234));
+        CHECK(write(ready[1], "!", 1) == 1);
+        CHECK(read(done[0], &c, 1) == 1);
+        _exit(0);
+    }
+    close(ready[1]);
+    close(done[0]);
+    CHECK(read(ready[0], &c, 1) == 1 && !kill(other, 0));
+
+    struct sockaddr_un path = { .sun_family = AF_UNIX };
+    snprintf(path.sun_path, sizeof path.sun_path, "/tmp/testns-cap-%d", getpid());
+    int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(sock >= 0 && !bind(sock, (void *)&path, sizeof path));
+    CHECK(!chown(path.sun_path, 333, 444));
+    CHECK(!chmod(path.sun_path, 02640));
+    struct stat st;
+    CHECK(!stat(path.sun_path, &st) && (st.st_mode & S_ISGID));
+    CHECK(!access(path.sun_path, R_OK));
+
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(1019),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    int tcp = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(tcp >= 0 && !bind(tcp, (void *)&addr, sizeof addr) && !close(tcp));
+
+    int audit = socket(AF_NETLINK, SOCK_RAW, NETLINK_AUDIT);
+    CHECK(audit >= 0);
+    struct sockaddr_nl kernel = { .nl_family = AF_NETLINK };
+    struct { struct nlmsghdr h; char msg[4]; } record = {
+        .h = { .nlmsg_len = sizeof record, .nlmsg_type = AUDIT_USER,
+               .nlmsg_flags = NLM_F_REQUEST }, .msg = "abc"
+    };
+    CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == sizeof record);
+    record.h.nlmsg_type = AUDIT_SET;
+    CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == -1 && errno == EOPNOTSUPP);
+
+    cap[0].effective &= ~(1U << CAP_FSETID);
+    CHECK(!syscall(SYS_capset, &h, cap));
+    CHECK(!chmod(path.sun_path, 02640));
+    CHECK(!stat(path.sun_path, &st) && !(st.st_mode & S_ISGID));
+
+    cap[0].effective = cap[0].permitted = 0;
+    CHECK(!syscall(SYS_capset, &h, cap));
+    CHECK(kill(other, 0) == -1 && errno == EPERM);
+    CHECK(write(done[1], "!", 1) == 1);
+    int status;
+    CHECK(waitpid(other, &status, 0) == other && !status);
+    CHECK(chmod(path.sun_path, 0600) == -1 && errno == EPERM);
+    CHECK(access(path.sun_path, R_OK) == -1 && errno == EACCES);
+    CHECK(!close(sock));
+    tcp = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(tcp >= 0 && bind(tcp, (void *)&addr, sizeof addr) == -1 && errno == EACCES);
+    CHECK(socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) == -1 && errno == EPERM);
+    record.h.nlmsg_type = AUDIT_USER;
+    CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == -1 && errno == EPERM);
+    CHECK(chroot("/proc/self/fdinfo") == -1 && errno == EPERM);
+    _exit(0);
+}
+
 static int capability_bounds(void) {
     char text[16] = {};
     int fd = open("/proc/sys/kernel/cap_last_cap", O_RDONLY);
@@ -2895,15 +2977,15 @@ static int capability_bounds(void) {
     CHECK(open("/proc/sys/kernel/cap_last_cap", O_WRONLY) == -1 && errno == EACCES);
     CHECK(prctl(PR_CAPBSET_READ, CAP_SETFCAP + 1) == -1 && errno == EINVAL);
     CHECK(prctl(PR_CAPBSET_DROP, CAP_SETFCAP + 1) == -1 && errno == EINVAL);
-    CHECK(prctl(PR_CAPBSET_READ, CAP_NET_RAW) == 0);
+    CHECK(prctl(PR_CAPBSET_READ, CAP_SYS_TIME) == 0);
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (!pid) {
         struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
         struct __user_cap_data_struct cap[2] = {};
         CHECK(!syscall(SYS_capget, &h, cap) && !cap[1].permitted);
-        CHECK(!(cap[0].effective & (1U << CAP_NET_RAW)));
-        cap[0].permitted |= 1U << CAP_NET_RAW;
+        CHECK(!(cap[0].effective & (1U << CAP_SYS_TIME)));
+        cap[0].permitted |= 1U << CAP_SYS_TIME;
         CHECK(syscall(SYS_capset, &h, cap) == -1 && errno == EPERM);
         CHECK(!syscall(SYS_capget, &h, cap));
         CHECK(syscall(SYS_setxattr, "/", "security.capability", NULL, 0, 0) == -1 && errno == EOPNOTSUPP);
@@ -3089,6 +3171,7 @@ int main(int argc, char **argv) {
     CHECK(!pipe_owners());
     CHECK(!oom_scores());
     CHECK(!capability_keep());
+    CHECK(!container_capabilities());
     CHECK(!capability_bounds());
     CHECK(!supplementary_groups());
     CHECK(!seccomp_filter());

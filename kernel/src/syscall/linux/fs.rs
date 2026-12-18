@@ -1491,7 +1491,7 @@ pub(super) fn linux_change_mode(path: &str, mode: u64) -> u64 {
         Err(e) => return linux_fs_err(e),
     };
     let uid = crate::task::scheduler::current_thread_uid();
-    if uid != 0 && uid != st.uid {
+    if uid != st.uid && !crate::task::scheduler::linux_capable(crate::task::linux_identity::CAP_FOWNER) {
         return linux_err(EPERM);
     }
     let directory = st.file_type == crate::fs::file::FileType::Directory;
@@ -1750,7 +1750,7 @@ pub(super) fn linux_check_access(st: &crate::fs::vfs::StatResult, mode: u64) -> 
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
 
-    if uid == 0 {
+    if crate::task::scheduler::linux_capable(crate::task::linux_identity::CAP_DAC_OVERRIDE) {
         if (mode & X_OK) != 0 && (bits & 0o111) == 0 {
             return linux_err(EACCES);
         }

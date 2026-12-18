@@ -208,6 +208,29 @@ fn loopback_query(buf: &[u8], index: u32) -> bool {
     attrs.is_empty() && (index == LO || named)
 }
 
+pub(super) const AUDIT: u16 = 9;
+
+/// NETLINK_AUDIT user records only. Use kernel credentials for the
+/// sender and keep each record on one line. No audit control, replies
+/// or multicast subscriptions are exposed by this write-only endpoint.
+fn audit_user(kind: u16, flags: u16, data: &[u8]) -> u64 {
+    use crate::task::{linux_identity::CAP_AUDIT_WRITE, scheduler};
+    if !scheduler::linux_capable(CAP_AUDIT_WRITE) {
+        return linux_err(EPERM);
+    }
+    if !matches!(kind, 1005 | 1100..=1199 | 2100..=2999) || flags & !1 != 0 {
+        return linux_err(EOPNOTSUPP);
+    }
+    let text = data.strip_suffix(&[0]).unwrap_or(data);
+    if text.is_empty() || text.len() > 512 || !text.iter().all(|c| (32..=126).contains(c)) {
+        return linux_err(EINVAL);
+    }
+    crate::serial_println!("LXE audit user pid={} uid={} type={} msg={:?}",
+        scheduler::linux_process_id(), scheduler::current_thread_uid(), kind,
+        core::str::from_utf8(text).unwrap());
+    (data.len() + 16) as u64
+}
+
 pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64 {
     if dest != 0 {
         match sockaddr(dest, dest_len) {
@@ -227,6 +250,9 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     let flags = u16::from_le_bytes([buf[6], buf[7]]);
     if word(0) as u64 != len {
         return linux_err(EINVAL);
+    }
+    if socket_entry(id).is_some_and(|entry| entry.protocol == AUDIT) {
+        return audit_user(kind, flags, &buf[16..]);
     }
     let single = flags == 1 || flags == 5; // NLM_F_REQUEST, optional NLM_F_ACK
     if single && len >= 32 {
@@ -327,6 +353,9 @@ pub(super) fn recv(
     let Some(entry) = socket_entry(id) else {
         return linux_err(EBADF);
     };
+    if entry.protocol == AUDIT {
+        return linux_err(EOPNOTSUPP);
+    }
     let LinuxSocketState::Route(route) = entry.state else {
         return linux_err(EBADF);
     };
