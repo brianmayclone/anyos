@@ -66,9 +66,32 @@ entry RaiseException, 0
 entry _CxxThrowException, 1
 entry RtlRaiseException, 2
 
+; Return to the suspended dispatcher after an active language handler
+; has completed the second pass of RtlUnwindEx.
+global wxe_resume_dispatch
+wxe_resume_dispatch:
+    mov r11, rcx
+    jmp restore
+
+; Expose an exact return PC and stack boundary for nested exceptions
+; thrown by a consolidation callback. Its logical caller is the target
+; frame, not the suspended exception dispatcher.
+global wxe_consolidate
+global wxe_consolidate_return
+wxe_consolidate:
+    sub rsp, 40
+    mov [r8], rsp
+    mov rax, rcx
+    mov rcx, rdx
+    call rax
+wxe_consolidate_return:
+    add rsp, 40
+    ret
+
 dispatch:
     call wxe_dispatch_exception
     lea r11, [rsp + 32]
+restore:
     fxrstor64 [r11 + 256]
     ldmxcsr [r11 + 52]
     mov eax, [r11 + 68]

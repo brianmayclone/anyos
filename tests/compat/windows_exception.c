@@ -30,8 +30,10 @@ IMPORT void RtlCaptureContext(Context *);
 IMPORT void *RtlPcToFileHeader(void *, void **);
 IMPORT void *RtlLookupFunctionEntry(U64, U64 *, void *);
 IMPORT void *RtlVirtualUnwind(U32, U64, U64, void *, Context *, void **, U64 *, void *);
+IMPORT __declspec(noreturn) void RtlUnwindEx(U64, U64, Record *, U64, Context *, void *);
 IMPORT Record **__current_exception(void);
 IMPORT Context **__current_exception_context(void);
+IMPORT int *__processing_throw(void);
 unsigned long _exception_code(void);
 void *_exception_info(void);
 static volatile int seen;
@@ -92,6 +94,78 @@ static int match(Pointers *p, U32 code) {
 extern void throw_integer(void);
 extern int check_catch(void);
 
+// Use a real local language handler rather than an import thunk. The
+// handler asks the dispatcher to clean up both this frame and a nested
+// compiler-generated __finally before resuming the target instruction.
+extern int invoke_registered(void);
+extern void resume_registered(void);
+__asm__(".text\n"
+        ".globl invoke_registered\n"
+        ".seh_proc invoke_registered\n"
+        "invoke_registered:\n"
+        "subq $40, %rsp\n"
+        ".seh_stackalloc 40\n"
+        ".seh_endprologue\n"
+        ".seh_handler registered_handler, @except, @unwind\n"
+        "call raise_registered\n"
+        "xorl %eax, %eax\n"
+        ".globl resume_registered\n"
+        "resume_registered:\n"
+        "addq $40, %rsp\n"
+        "ret\n"
+        ".seh_endproc\n");
+static volatile int stage, consolidate;
+static Context scratch;
+void raise_registered(void) {
+    __try {
+        RaiseException(0xe0012346, 1, 0, NULL);
+        stage = -10;
+    } __finally {
+        ++stage;
+    }
+}
+static U64 complete_catch(Record *r) {
+    // The VCRUNTIME extension DLL locates adjacent fields from these
+    // exports. A suspended dispatcher must not occupy the exception spec.
+    U64 current = (U64)__current_exception();
+    if ((U64)__current_exception_context() != current + 8 ||
+        (U64)__processing_throw() != current + 16 || *(void **)(current + 24))
+        ExitProcess(95);
+    if (r->code != 0x80000029 || r->count != 2 || r->args[1] != 123 || stage != 3)
+        ExitProcess(90);
+    ++stage;
+    if (consolidate == 2)
+        RaiseException(0xe0012347, 1, 0, NULL);
+    return (U64)resume_registered;
+}
+int registered_handler(Record *r, U64 frame, Context *ctx, void *dispatch) {
+    if (!dispatch || !frame || !ctx)
+        ExitProcess(91);
+    if (r->code == 0xe0012347) {
+        if (r->flags & 2)
+            ++stage;
+        return 1;
+    }
+    if (r->flags & 2) {
+        if (!(r->flags & 0x20) || stage != 2)
+            ExitProcess(92);
+        ++stage;
+        return 1;
+    }
+    if (r->code != 0xe0012346)
+        return 1;
+    stage = 1;
+    if (!consolidate)
+        RtlUnwindEx(frame, (U64)resume_registered, r, 89, &scratch, NULL);
+    Record redirect;
+    redirect.code = 0x80000029; // STATUS_UNWIND_CONSOLIDATE
+    redirect.flags = 1;
+    redirect.count = 2;
+    redirect.args[0] = (U64)complete_catch;
+    redirect.args[1] = 123;
+    RtlUnwindEx(frame, 0, &redirect, 89, &scratch, NULL);
+}
+
 static int run(void) {
     const char *arg = GetCommandLineA();
     while (*arg && *arg != ' ')
@@ -125,6 +199,19 @@ static int run(void) {
     }
     if (seen != 9)
         return 77;
+    if (invoke_registered() != 89 || stage != 3 || *__current_exception())
+        return 87;
+    consolidate = 1;
+    if (invoke_registered() != 89 || stage != 4 || *__current_exception())
+        return 88;
+    consolidate = 2;
+    __try {
+        invoke_registered();
+        return 93;
+    } __except(_exception_code() == 0xe0012347) {
+        if (stage != 5 || *__current_exception())
+            return 94;
+    }
     return check_catch();
 }
 

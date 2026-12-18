@@ -87,14 +87,28 @@ IMPORT int HeapFree(void *, U32, void *);
 
 typedef struct Dispatch Dispatch;
 typedef struct {
+    // VCRUNTIME140_1 retrieves the x64 CRT thread-data block through
+    // __current_exception and __processing_throw. Its adjacent fields
+    // must not overlap the dispatcher's private state.
+    U32 nlg;
+    void *unexpected, *translator, *purecall;
     Record *record;
     Context *context;
     int processing;
+    void *exception_spec;
+    int rethrowing;
+    void *exit_context, *unwind_context, *frame_info;
+    U64 image_base, throw_image_base;
+    void *foreign_exception;
+
     unsigned depth;
     Dispatch *active;
     void (*terminate)(void);
     struct CatchTransfer *rethrow;
 } ThreadState;
+_Static_assert(offsetof(ThreadState, record) == 0x20 && offsetof(ThreadState, context) == 0x28 &&
+               offsetof(ThreadState, processing) == 0x30 && offsetof(ThreadState, exception_spec) == 0x38 &&
+               offsetof(ThreadState, depth) == 0x78, "x64 VCRUNTIME thread data");
 static U32 slot = UINT32_MAX;
 static void release_state(void *value) { HeapFree(GetProcessHeap(), 0, value); }
 
@@ -167,6 +181,11 @@ struct Dispatch {
     Frame *frame;
     U64 accepted;
     int invalid;
+    Frame *first;
+    Pointers *original;
+    Context *resume;
+    volatile int transferred;
+    U64 callback_sp;
 };
 
 #include "cxxframe.h"
@@ -220,26 +239,62 @@ EXPORT int __C_specific_handler(Record *record, U64 establisher, Context *ctx, D
     return 1;
 }
 
-// Clang's AMD64 linker writes the RVA of an import thunk into .xdata.
-// Only invoke language handlers supported by this dispatcher. An unknown
-// handler must not silently let an outer catch bypass an intervening frame.
+// The handler can be an import thunk, a compiler's local security-cookie
+// wrapper, or another language's routine in the application's PE image.
+static int executable(const Image *img, U64 pc) {
+    U64 rva = pc - (U64)img->base;
+    if (!span(img, rva, 1))
+        return 0;
+    U32 nt = read32(img->base + 60);
+    U32 count = read32(img->base + nt + 4) >> 16;
+    U32 opt = read32(img->base + nt + 20) & 0xffffu;
+    const Byte *sections = span(img, nt + 24 + opt, (U64)count * 40);
+    if (!sections || count > 96)
+        return 0;
+    for (U32 i = 0; i < count; ++i) {
+        const Byte *s = sections + i * 40;
+        if (rva - read32(s + 12) < read32(s + 8))
+            return (read32(s + 36) & 0x20000000u) != 0;
+    }
+    return 0;
+}
+
 static Routine language_handler(Frame *frame) {
     const Image *img = &frame->image;
     U64 offset = (U64)frame->land.handler - (U64)img->base;
     Byte *code = span(img, offset, 6);
-    if (!code || code[0] != 0xff || code[1] != 0x25)
+    if (!code || !executable(img, (U64)code))
         return NULL;
+    if (code[0] != 0xff || code[1] != 0x25)
+        return (Routine)code;
     U64 target = offset + 6 + (int32_t)read32(code + 2);
     void *slot = span(img, target, 8);
     Routine handler = NULL;
     if (slot)
         duplicate(&handler, slot, 8);
-    if (handler == __C_specific_handler || handler == __CxxFrameHandler3)
+    Image dll;
+    if (handler && image_at((U64)handler, &dll) && executable(&dll, (U64)handler))
         return handler;
     return NULL;
 }
 
-static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target, U64 *accepted) {
+enum { TRANSFERRED = 4 };
+static __declspec(noinline) int call_handler(Routine handler, Dispatch *d, Pointers *info) {
+    Context resume;
+    if (d->first) {
+        d->resume = &resume;
+        RtlCaptureContext(&resume);
+        if (d->transferred)
+            return TRANSFERRED;
+    }
+    int result = handler(info->record, d->establisher, info->context, d);
+    // Nested or collided unwinds need separate recovery state. They must
+    // not be mistaken for successful handling or a completed transfer.
+    return result == 0 || result == 1 ? result : -1;
+}
+
+static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target,
+                  U64 *accepted, Frame *first) {
     Routine handler = language_handler(f);
     if (!handler)
         return -1;
@@ -254,21 +309,104 @@ static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target, U64
     d.handler = f->land.handler;
     d.data = f->land.data;
     d.frame = f;
+    d.first = first;
+    d.original = info;
     Dispatch *old = thread->active;
     thread->active = &d;
-    int result = handler(info->record, d.establisher, info->context, &d);
+    int result = call_handler(handler, &d, info);
     thread->active = old;
     if (accepted)
         *accepted = d.accepted;
     return d.invalid ? -1 : result;
 }
 
+static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointers *info, U64 target) {
+    U32 flags = info->record->flags;
+    info->record->flags |= 2; // EXCEPTION_UNWINDING
+    for (Frame *f = first; f <= last; ++f) {
+        if (f == last)
+            info->record->flags |= 0x20; // EXCEPTION_TARGET_UNWIND
+        if ((f->land.flags & 2) && invoke(thread, f, info, target, NULL, NULL) != 1)
+            fatal(info->record->code);
+    }
+    info->record->flags = flags;
+}
+
+__declspec(noreturn) void wxe_resume_dispatch(Context *);
+U64 wxe_consolidate(U64 (*callback)(Record *), Record *, U64 *rsp);
+void wxe_consolidate_return(void);
+
+static __declspec(noreturn) void transfer(Dispatch *d, const Context *ctx) {
+    duplicate(d->original->context, ctx, sizeof *ctx);
+    d->transferred = 1;
+    wxe_resume_dispatch(d->resume);
+}
+
+// Support a language handler's second pass to its current establisher.
+// The search has already walked and checked these exact frames. Neither
+// an arbitrary stack address nor a new target outside that frame's image
+// is sufficient to transfer control.
+EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *record,
+                                             U64 value, Context *ctx, void *history) {
+    (void)history;
+    enum { BAD_TARGET = 0xc0000029u, CONSOLIDATE = 0x80000029u };
+    ThreadState *thread = thread_state();
+    Dispatch *d = thread->active;
+    if (!d || !d->first || !d->resume || !ctx || !frame || d->frame->land.frame != frame)
+        fatal(BAD_TARGET);
+    Record local;
+    if (!record) {
+        clear(&local, sizeof local);
+        local.code = 0xc0000027u; // STATUS_UNWIND
+        local.address = (void *)d->control_pc;
+        record = &local;
+    }
+    if (record->count > 15)
+        fatal(BAD_TARGET);
+    U64 (*consolidate)(Record *) = NULL;
+    if (record->code == CONSOLIDATE) {
+        Image image;
+        if (!record->count || !image_at(record->params[0], &image) ||
+            !executable(&image, record->params[0]))
+            fatal(BAD_TARGET);
+        consolidate = (U64 (*)(Record *))record->params[0];
+    } else if (!executable(&d->frame->image, target))
+        fatal(BAD_TARGET);
+    Pointers info = {record, ctx};
+    Frame *first = d->first;
+    d->first = NULL;
+    unwind_frames(thread, first, d->frame, &info, target);
+    duplicate(ctx, &d->frame->saved, sizeof *ctx);
+    ctx->reg[4] = frame;
+    ctx->reg[0] = value;
+    // STATUS_UNWIND_CONSOLIDATE keeps the throwing stack available to
+    // the C++ runtime. It invokes the catch funclet and returns its IP.
+    if (consolidate) {
+        target = wxe_consolidate(consolidate, record, &d->callback_sp);
+        d->callback_sp = 0;
+        if (!executable(&d->frame->image, target))
+            fatal(BAD_TARGET);
+    }
+    ctx->rip = target;
+    transfer(d, ctx);
+}
+
 enum { FRAME_LIMIT = 128 };
-static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames) {
+static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, Dispatch **crossed) {
     Context cursor;
     unsigned first = 0;
     duplicate(&cursor, info->context, sizeof(cursor));
     for (unsigned i = 0; i < FRAME_LIMIT; ++i) {
+        if (cursor.rip == (U64)wxe_consolidate_return) {
+            Dispatch *outer = thread->active;
+            if (*crossed || !outer || !outer->callback_sp || cursor.reg[4] != outer->callback_sp ||
+                outer->frame->saved.reg[4] <= cursor.reg[4])
+                return 0;
+            // Resume the logical stack at the frame whose catch is
+            // running. Do not visit its already-unwound inner frames.
+            duplicate(&cursor, &outer->frame->saved, sizeof cursor);
+            *crossed = outer;
+        }
         Frame *f = &frames[i];
         f->catching = 0;
         f->catch_dest = NULL;
@@ -282,23 +420,16 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames) {
         if (!(f->land.flags & 1))
             continue;
         U64 target = 0;
-        int result = invoke(thread, f, info, 0, &target);
+        int result = invoke(thread, f, info, 0, &target, frames + first);
+        if (result == TRANSFERRED)
+            return 2;
         if (result < 0)
             return 0;
         if (result == 0)
             return 1; // continue at the exception context
         if (!target)
             continue;
-        U32 flags = info->record->flags;
-        info->record->flags |= 2; // EXCEPTION_UNWINDING
-        for (unsigned j = first; j <= i; ++j) {
-            Frame *cleanup = &frames[j];
-            if (j == i)
-                info->record->flags |= 0x20; // EXCEPTION_TARGET_UNWIND
-            if ((cleanup->land.flags & 2) && invoke(thread, cleanup, info, target, NULL) < 0)
-                fatal(info->record->code);
-        }
-        info->record->flags = flags;
+        unwind_frames(thread, frames + first, f, info, target);
         if (f->catching) {
             target = run_catch(thread, f, info->record, target);
             if (!target) {
@@ -342,9 +473,15 @@ static void make_record(Record *record, Context *ctx, int kind) {
 }
 
 void wxe_dispatch_exception(Context *ctx, int kind) {
-    if (kind == 1 && !ctx->reg[1] && !ctx->reg[2]) {
-        resume_search(ctx);
-        return;
+    int rethrow = kind == 1 && !ctx->reg[1] && !ctx->reg[2];
+    if (rethrow) {
+        ThreadState *state = thread_state();
+        if (state->rethrow) {
+            resume_search(ctx);
+            return;
+        }
+        if (!state->active || !state->record || state->record->code != CXX)
+            fatal(CXX);
     }
     Record local;
     Record *record = &local;
@@ -363,14 +500,19 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     Context *previous = thread->context;
     if (++thread->depth > 8)
         fatal(status);
-    thread->record = record;
-    thread->context = ctx;
+    // A native C++ runtime sees an empty rethrow marker in its handler
+    // while __current_exception still refers to the original object.
+    if (!rethrow) {
+        thread->record = record;
+        thread->context = ctx;
+    }
     if (status == CXX)
         ++thread->processing;
     Frame *frames = HeapAlloc(GetProcessHeap(), 0, FRAME_LIMIT * sizeof(Frame));
     if (!frames)
         fatal(0xc0000017u);
-    int resume = dispatch_frames(thread, &info, frames);
+    Dispatch *crossed = NULL;
+    int resume = dispatch_frames(thread, &info, frames, &crossed);
     HeapFree(GetProcessHeap(), 0, frames);
     if (!resume)
         resume = UnhandledExceptionFilter(&info) == -1;
@@ -379,6 +521,8 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     thread->record = old;
     thread->context = previous;
     --thread->depth;
+    if (resume == 2 && crossed)
+        transfer(crossed, ctx);
     if (resume) {
         if (resume == 2 || !(flags & NONCONTINUABLE))
             return;
