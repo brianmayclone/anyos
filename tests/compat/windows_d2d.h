@@ -64,6 +64,8 @@ static int test_dxgi(void) {
            !D2_DROP(f);
 }
 
+#include "windows_dxgi_surface.h"
+
 int test_d2d(int visible) {
     if (!test_dxgi())
         return 100;
@@ -92,6 +94,8 @@ int test_d2d(int visible) {
     D2_FN(m, 5, void)(m);
     if (x <= 0 || y <= 0 || D2_DROP(m) != 1)
         return 104;
+    int surface_status = test_dxgi_surface(f);
+    if (surface_status) return surface_status;
 
     uintptr_t (*new_dc)(uintptr_t) = GetProcAddress(gdi, "CreateCompatibleDC");
     uintptr_t (*bitmap)(uintptr_t, int, int) = GetProcAddress(gdi, "CreateCompatibleBitmap");

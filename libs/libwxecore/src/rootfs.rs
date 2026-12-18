@@ -1449,6 +1449,7 @@ user32.dll!WxeRegisterClassA=wxe-ui:class:register-a
 user32.dll!WxeRegisterClassW=wxe-ui:class:register-w
 user32.dll!RegisterPointerDeviceNotifications=anyui:pointer:register
 user32.dll!WxeLookupClassW=wxe-ui:class:lookup-w
+user32.dll!WxeGpuFill=anyui:gpu:fill
 user32.dll!GetClassInfoExW=forward:wxegdi.dll!GetClassInfoExW
 user32.dll!WxeWindowClassAtom=wxe-ui:class:atom
 user32.dll!WxeWindowIcon=wxe-ui:window:icon

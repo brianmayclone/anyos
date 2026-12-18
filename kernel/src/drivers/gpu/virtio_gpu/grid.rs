@@ -267,7 +267,10 @@ impl VirtioGpu {
             return false;
         };
         let mut packet = [0; 70];
-        let ok = self.grid_transfer(cached.ctx, cached.sid, data, true)
+        // The literal-only program overwrites every word. No input
+        // transfer is necessary even when the previous color differs.
+        let fill = matches!(job.words(), [grid::MAGIC, _, 2, grid::LITERAL, _]);
+        let ok = (fill || self.grid_transfer(cached.ctx, cached.sid, data, true))
             && self.send_grid(cached.ctx, launch(job, &mut packet))
             && self.grid_transfer(cached.ctx, cached.sid, data, false);
         if ok && owner != 0 {

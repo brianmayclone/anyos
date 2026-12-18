@@ -2,6 +2,7 @@
 // Win64 Direct2D software targets. GDI owns the backing bitmap and delivers
 // EndDraw to the same anyOS surface as the application's ordinary GDI calls.
 #include <stddef.h>
+#include "dxgi_surface.h"
 #include <stdint.h>
 
 typedef uintptr_t Handle;
@@ -29,6 +30,7 @@ IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
 IMPORT Handle GetDC(Handle);
 IMPORT unsigned GetDpiForSystem(void);
+IMPORT unsigned WxeGpuFill(Pixel *, unsigned, unsigned, const Rect *, Pixel);
 IMPORT void EnterCriticalSection(void *);
 IMPORT void LeaveCriticalSection(void *);
 Handle CreateCompatibleDC(Handle);
@@ -76,6 +78,7 @@ struct Factory {
 typedef struct {
     Object base;
     Handle hwnd, dest, dc, bitmap;
+    Surface *surface;
     Pixel *pixels;
     int pitch;
     Size size;
@@ -96,6 +99,7 @@ typedef struct {
 } Brush;
 
 static const void *const factory_methods[27], *const threading_methods[6];
+static const void *const surface_methods[57];
 static const void *const window_methods[60], *const dc_methods[58], *const brush_methods[10];
 
 static void enter(Threading *m) {
@@ -117,12 +121,24 @@ static void *create(Factory *f, Table v, size_t bytes) {
 static unsigned retain(Object *o) {
     return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED);
 }
+// An IDXGISurface can also be supplied by another PE library. Access it
+// only through the documented Win64 methods, including its byte pitch.
+#define SURFACE_FN(s, slot, ...) ((Hr (*)(Surface *, ##__VA_ARGS__))(s)->methods[slot])
+static Hr unmap_surface(Target *t) {
+    if (!t->pixels) return 0;
+    t->pixels = NULL;
+    return SURFACE_FN(t->surface, 10)(t->surface);
+}
 static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (n) return n;
     Factory *f = o->owner;
     if (o->methods == brush_methods) {
         release(&((Brush *)o)->target->base);
+    } else if (o->methods == surface_methods) {
+        Target *t = (Target *)o;
+        unmap_surface(t);
+        SURFACE_FN(t->surface, 2)(t->surface);
     } else if (o->methods == window_methods || o->methods == dc_methods) {
         Target *t = (Target *)o;
         LOCK(f);
@@ -147,7 +163,8 @@ static Hr query(Object *o, const Guid *iid, void **out) {
             ok |= same(iid, &brush) || same(iid, &solid);
         else
             ok |= same(iid, &render) ||
-                  same(iid, o->methods == dc_methods ? &dc_target : &hwnd_target);
+                  (o->methods == dc_methods && same(iid, &dc_target)) ||
+                  (o->methods == window_methods && same(iid, &hwnd_target));
     }
     if (ok) *out = o;
     if (!*out) return NO_INTERFACE;
@@ -251,6 +268,33 @@ static Hr create_hwnd(Factory *f, const Properties *p, const Window *w, Target *
 static Hr create_dc(Factory *f, const Properties *p, Target **out) {
     return make_target(f, p, NULL, out);
 }
+static Hr create_surface(Factory *f, Surface *s, const Properties *p, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!s) return BAD_ARG;
+    Hr result = check_properties(p, 0);
+    if (result) return result;
+    if (p->usage) return UNSUPPORTED;
+    SurfaceDesc desc;
+    result = SURFACE_FN(s, 8, SurfaceDesc *)(s, &desc);
+    if (result) return result;
+    if (desc.format != BGRA8) return BAD_FORMAT;
+    if (desc.samples != 1 || desc.quality) return UNSUPPORTED;
+    if (!desc.width || !desc.height || desc.width > MAX_EDGE || desc.height > MAX_EDGE)
+        return BAD_ARG;
+
+    Target *t = create(f, surface_methods, sizeof *t);
+    if (!t) return NO_MEMORY;
+    SURFACE_FN(s, 1)(s);
+    t->surface = s;
+    t->size = (Size){desc.width, desc.height};
+    t->format = (Format){BGRA8, p->format.alpha ? p->format.alpha : PREMULTIPLIED};
+    t->clip[0] = (Rect){0, 0, (int)desc.width, (int)desc.height};
+    t->matrix = identity;
+    t->dpi = p->dpi.x ? p->dpi : (Point){96, 96};
+    *out = t;
+    return 0;
+}
 static Hr bind_dc(Target *t, Handle dc, const Rect *r) {
     LOCK(t->base.owner);
     int w, h, pitch;
@@ -283,6 +327,21 @@ static void begin(Target *t) {
     LOCK(t->base.owner);
     if (t->drawing) { fail(t, WRONG_STATE); return; }
     t->drawing = 1;
+    if (t->surface) {
+        MappedRect rect;
+        Hr hr = SURFACE_FN(t->surface, 9, MappedRect *, unsigned)(
+            t->surface, &rect, MAP_READ | MAP_WRITE);
+        if (hr) { fail(t, hr); return; }
+        if (!rect.bits || ((uintptr_t)rect.bits & 3) || rect.pitch < (int)t->size.w * 4 ||
+            (rect.pitch & 3) || (uint64_t)rect.pitch * t->size.h > INT32_MAX) {
+            SURFACE_FN(t->surface, 10)(t->surface);
+            fail(t, BAD_FORMAT);
+            return;
+        }
+        t->pixels = rect.bits;
+        t->pitch = rect.pitch / 4;
+        return;
+    }
     if (!t->dest || !t->pixels) fail(t, UNBOUND);
     else if (t->hwnd) {
         if (check_window(t)) fail(t, LOST);
@@ -296,7 +355,12 @@ static Hr present(Target *t, uint64_t *a, uint64_t *b, int end) {
     LOCK(t->base.owner);
     if (!t->drawing) fail(t, WRONG_STATE);
     if (end && t->depth) fail(t, UNBALANCED);
-    if (!t->error) {
+    if (t->surface) {
+        if (end) {
+            Hr hr = unmap_surface(t);
+            if (hr) fail(t, hr);
+        }
+    } else if (!t->error) {
         Rect r = t->destination;
         int w, h, pitch;
         if ((t->hwnd && check_window(t)) || !wxe_dc_pixels(t->dest, &w, &h, &pitch))
@@ -377,7 +441,8 @@ static Size *get_pixels(Target *t, Size *s) { LOCK(t->base.owner); *s = t->size;
 static Format *get_format(Target *t, Format *p) { *p = t->format; return p; }
 static unsigned maximum(Target *t) { (void)t; return MAX_EDGE; }
 static int supported(Target *t, const Properties *p) {
-    return check_properties(p, !t->hwnd) == 0;
+    if (check_properties(p, t->base.methods == dc_methods)) return 0;
+    return !t->surface || !p->usage;
 }
 static void set_aa(Target *t, unsigned mode) {
     LOCK(t->base.owner);
@@ -402,7 +467,7 @@ static void get_tags(Target *t, uint64_t *a, uint64_t *b) {
 
 static int ready(Target *t) {
     if (!t->drawing) fail(t, WRONG_STATE);
-    if (!t->pixels || !t->dest) fail(t, UNBOUND);
+    if (!t->pixels || (!t->dest && !t->surface)) fail(t, UNBOUND);
     return !t->error;
 }
 static float lower(float a, float b) { return a < b ? a : b; }
@@ -459,15 +524,24 @@ static Pixel over(Pixel src, Pixel dst, int ignore_alpha) {
         p |= (((dst >> shift & 255)*inv + 127)/255 + (src >> shift & 255)) << shift;
     return p;
 }
-static void clear(Target *t, const Color *c) {
-    LOCK(t->base.owner);
-    if (!ready(t)) return;
-    Pixel p = pack(c ? *c : (Color){0}, 1, t->format.alpha == IGNORE_ALPHA);
-    Rect r = t->clip[t->depth];
+// A completed kernel operation includes readback. On rejection or a
+// partial failure overwrite the entire rectangle with the same pixels.
+static void solid_fill(Target *t, Rect r, Pixel p) {
+    if (r.l >= r.r || r.t >= r.b) return;
+    if ((r.r - r.l) * (r.b - r.t) >= 16384 &&
+        (uint64_t)t->pitch * t->size.h <= 4 * 1024 * 1024 &&
+        WxeGpuFill(t->pixels, (unsigned)t->pitch * 4, t->size.h, &r, p) == 1)
+        return;
     for (int y = r.t; y < r.b; ++y) {
         Pixel *row = t->pixels + y*t->pitch;
         for (int x = r.l; x < r.r; ++x) row[x] = p;
     }
+}
+static void clear(Target *t, const Color *c) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    Pixel p = pack(c ? *c : (Color){0}, 1, t->format.alpha == IGNORE_ALPHA);
+    solid_fill(t, t->clip[t->depth], p);
 }
 
 enum Shape { RECTANGLE, ROUNDED, ELLIPSE, LINE };
@@ -504,6 +578,15 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
     Matrix m = t->matrix;
     float det = m.a*m.d - m.b*m.c;
     if (t->error || det == 0 || !__builtin_isfinite(det)) return;
+    // A fully covered, opaque rectangle needs no sampling or blending.
+    // Avoid changing edge coverage for scaled or fractional geometry.
+    if (!stroke && kind == RECTANGLE && unit(b->color.a) == 1 && b->props.opacity == 1 &&
+        t->dpi.x == 96 && t->dpi.y == 96 &&
+        m.a == 1 && !m.b && !m.c && m.d == 1 && !m.x && !m.y &&
+        box.l <= r.l && box.t <= r.t && box.r >= r.r && box.b >= r.b) {
+        solid_fill(t, r, pack(b->color, 1, 0));
+        return;
+    }
     // Convert physical sample positions to DIPs and then invert the full
     // affine transform. Supersample edges unless aliased mode was requested.
     unsigned steps = t->aa ? 1 : 2;
@@ -594,7 +677,7 @@ static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
     absent1, absent1, absent1, absent3, absent2, absent, absent3, absent2,
-    absent2, create_hwnd, absent2, create_dc,
+    absent2, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
     absent1, absent3, absent, absent2, absent1, no_effect, no_effect, no_effect, effects, absent1
 };
@@ -617,5 +700,6 @@ static const void *const brush_methods[] = {
     /* Clear, BeginDraw, EndDraw, device metrics (47..56). */ \
     clear, begin, end_draw, get_format, set_dpi, get_dpi, get_size, get_pixels, maximum, supported
 
+static const void *const surface_methods[] = {TARGET_METHODS};
 static const void *const dc_methods[] = {TARGET_METHODS, bind_dc};
 static const void *const window_methods[] = {TARGET_METHODS, check_window, resize, get_hwnd};

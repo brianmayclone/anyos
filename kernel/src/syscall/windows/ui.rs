@@ -1131,10 +1131,42 @@ fn window_owner(pd: u64, handle: u64) -> u32 {
         .map_or(0, |window| window.owner)
 }
 
+/// WxeGpuFill(pixels, pitch_bytes, height, RECT*, bgra). A failed call
+/// requests software fallback. Never submit the PE's pointer to a driver.
+fn gpu_fill(regs: &SyscallRegs) -> Option<bool> {
+    use crate::drivers::gpu::{fill::Fill, with_gpu};
+    use libgpu_abi::{grid, GPU_COMPUTE_GRID};
+    let (pixels, pitch, height) = (regs.r10, regs.rdx as u32, regs.r8 as u32);
+    let bytes = helpers::copy_user_bytes(regs.r9, 16, 16)?;
+    let rect = core::array::from_fn(|i| {
+        u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
+    });
+    let fill = Fill::new(pitch, height, rect)?;
+    let color = stack_arg(regs, 5)? as u32;
+    if with_gpu(|g| g.compute_caps())? & GPU_COMPUTE_GRID == 0
+        || !helpers::is_user_range_writable(pixels, pitch as u64 * height as u64)
+    {
+        return None;
+    }
+    Some(fill.render(
+        color,
+        |job, data| with_gpu(|g| g.compute_grid(job, data)) == Some(true),
+        |offset, row| helpers::copy_to_user_bytes(pixels + offset as u64, row, grid::MAX_BYTES),
+    ))
+}
+
 pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
+    if nr == GPU_FILL {
+        static FIRST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+        let done = gpu_fill(regs).unwrap_or(false);
+        if done && FIRST.swap(false, Ordering::Relaxed) {
+            crate::serial_verbose_println!("WXE: GPU_FILL readback complete");
+        }
+        return done as u64;
+    }
     if nr == ALLOW_FOREGROUND {
         if let Err(code) = foreground(pd, Some(regs.r10 as u32)) {
             write_user_u32(last_error_address(), code);

@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=system_parameters.h");
     println!("cargo:rerun-if-changed=crt_exit.h");
     println!("cargo:rerun-if-changed=gdi_raster.h");
+    println!("cargo:rerun-if-changed=dxgi_surface.h");
     println!("cargo:rerun-if-changed=gdi_text.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-changed=identity.h");
@@ -82,7 +83,7 @@ fn build_graphics() {
             "kernel32",
             "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeRandomStrong WxeMemoryStats WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
-        ("user32", "GetSysColor WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled SendMessageW TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets GetDpiForSystem GetSystemMetrics GetDC GetClientRect RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeWindowIcon WxeNotifyIcon"),
+        ("user32", "GetSysColor WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled SendMessageW TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets GetDpiForSystem GetSystemMetrics GetDC GetClientRect RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowIcon WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),

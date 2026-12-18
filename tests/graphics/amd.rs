@@ -9,6 +9,8 @@ mod abi;
 pub use abi::*;
 #[path = "../../kernel/src/drivers/gpu/firmware.rs"]
 mod firmware;
+#[path = "../../kernel/src/drivers/gpu/fill.rs"]
+mod fill;
 #[path = "../../kernel/src/drivers/gpu/native.rs"]
 mod native;
 #[path = "../../kernel/src/drivers/gpu/nvidia_fb.rs"]

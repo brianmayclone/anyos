@@ -546,3 +546,68 @@ fn gfx11_firmware_file_integrity() {
         }
     }
 }
+
+#[test]
+fn offscreen_fill_checks_bounds_and_requires_readback() {
+    use super::fill::Fill;
+    for (pitch, height, rect) in [
+        (15, 2, [0, 0, 1, 1]),
+        (16, 2, [0, 0, 5, 1]),
+        (16, 2, [0, 0, 1, 3]),
+        (16, 2, [u32::MAX, 0, 2, 1]),
+        (16, 2, [2, 0, 2, 1]),
+        (16, 2, [0, 1, 1, 0]),
+        (16, u32::MAX, [0, 0, 1, 1]),
+        (16384, 1025, [0, 0, 1, 1]),
+    ] {
+        assert!(Fill::new(pitch, height, rect).is_none());
+    }
+    let full = Fill::new(12, 3, [0, 0, 3, 3]).unwrap();
+    assert!(!full.render(1, |_, _| false, |_, _| panic!("no readback")));
+    assert!(full.render(
+        0xff00ff00,
+        |job, data| {
+            assert_eq!(
+                job.words(),
+                &[libgpu_abi::grid::MAGIC, 256, 2, 0, 0xff00ff00]
+            );
+            assert_eq!(job.groups(), 1);
+            assert_eq!(data.len(), 1024);
+            data.fill(42);
+            true
+        },
+        |offset, data| offset == 0 && data == [42; 36]
+    ));
+}
+
+#[cfg(remu)]
+#[test]
+fn gfx1100_fill_preserves_padding_and_neighbor_pixels() {
+    display(|gpu| {
+        let state = Arc::new(State::default());
+        assert!(amd::attach_compute(gpu, EmulatedQueue::new(&state)));
+        let fill = super::fill::Fill::new(80, 23, [1, 2, 18, 19]).unwrap();
+        let mut pixels = [0xaa; 80 * 23];
+        for color in [0x80010203, 0xffbb33ee] {
+            assert!(fill.render(
+                color,
+                |job, data| gpu.compute_grid(job, data),
+                |start, row| {
+                    pixels[start..start + row.len()].copy_from_slice(row);
+                    true
+                }
+            ));
+            for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+                let inside = (1..18).contains(&(i % 20)) && (2..19).contains(&(i / 20));
+                assert_eq!(
+                    pixel,
+                    if inside {
+                        color.to_le_bytes()
+                    } else {
+                        [0xaa; 4]
+                    }
+                );
+            }
+        }
+    });
+}

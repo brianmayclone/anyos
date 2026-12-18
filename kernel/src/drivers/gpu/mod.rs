@@ -5,6 +5,7 @@
 //! resolution changes. Drivers are registered dynamically via PCI detection in the HAL.
 
 mod contexts;
+pub(crate) mod fill;
 mod firmware;
 pub(crate) mod native;
 #[cfg(target_arch = "x86_64")]
