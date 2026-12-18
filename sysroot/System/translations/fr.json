@@ -1,4 +1,7 @@
 {
+  "Less": "Moins",
+  "Installation details": "Détails de l’installation",
+  "Administrator approval was not granted. Installation stopped.": "L’autorisation de l’administrateur manque. L’installation a été arrêtée.",
   "Automatic": "Automatique",
   "Off": "Désactivé",
   "On": "Activé",

@@ -57,7 +57,7 @@ their existing access rules. File writes are rechecked even on descriptors
 opened before release. Approved native LXE package work may launch Debian
 cache builders with narrowly scoped access to their own generated files.
 
-LXE Manager, the welcome offer, the Store and the CLI use the shared
+LXE Manager, the Store and the CLI use the shared
 writer lease. The Store requests the installation of a missing runtime and
 the subsequent package change separately. The WXE launcher checks for a
 ready runtime before asking. Custom WXE layouts retain the caller's existing
@@ -71,5 +71,5 @@ offline snapshots for an administrator and a standard account. The test
 uses the stock test accounts, a 1024×768 display, the German keymap, KVM
 and OVMF. It checks cancellation, an invalid password followed by a retry,
 direct filesystem access, cross-runtime isolation, guard release and WXE
-setup. See [the LXE welcome test](../tests/compat/lxe_welcome.md) for a
-fresh online installation through the original prompt.
+setup. See [the on-demand LXE installation test](../tests/compat/lxe_welcome.md) for a
+fresh online installation through LXE Manager.

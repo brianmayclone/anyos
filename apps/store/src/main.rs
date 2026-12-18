@@ -61,6 +61,7 @@ struct AppState {
     sidebar: ui::Sidebar,
     content: anyui::View,
     status: anyui::Label,
+    details: anyui::Button,
     progress: anyui::ProgressBar,
     artwork: art::Artwork,
     fetch: Vec<feed::Fetch>,
@@ -203,13 +204,13 @@ impl AppState {
         self.content.set_size(inner, h);
         self.status
             .set_position((ui::SIDE + 24) as i32, h as i32 - 42);
-        self.status.set_size(inner - 48, 20);
+        self.status.set_size(inner - 162, 20);
+        self.details.set_position(w as i32 - 124, h as i32 - 48);
+        self.details.set_size(100, 26);
         self.progress
             .set_position((ui::SIDE + 24) as i32, h as i32 - 18);
         self.progress.set_size(inner - 48, 10);
-        if self.install.is_none() {
-            self.status.set_text("");
-        }
+
         if let Some(index) = self.detail {
             ui::detail(self, index, inner);
         } else {
@@ -307,11 +308,13 @@ fn install_native(index: usize, remove: bool) {
 }
 
 fn show_progress(state: &AppState) {
-    let (phase, percent) = progress::read();
-    let target = if lxe::setting_up() {
-        "LXE"
+    let percent = progress::read();
+    let phase = if lxe::setting_up() {
+        "Installing LXE"
+    } else if state.removing {
+        "Removing"
     } else {
-        &state.installing
+        "Installing"
     };
     let (w, h) = state.win.get_size();
     let width = w.max(710) - ui::SIDE - 48;
@@ -327,7 +330,9 @@ fn show_progress(state: &AppState) {
     };
     state
         .status
-        .set_text(&format!("{}  ·  {}{suffix}  ·  {}", t(phase), target, t("Details")));
+        .set_text(&format!("{}  ·  {}{suffix}", t(phase), state.installing));
+    state.status.set_text_color(anyui::theme::colors().text_secondary);
+    state.details.set_visible(true);
     state
         .progress
         .set_position((ui::SIDE + 24 + offset) as i32, h.max(500) as i32 - 18);
@@ -355,13 +360,18 @@ fn show_log() {
     area.set_font(4);
     area.set_font_size(12);
     area.set_text(&text);
+    area.set_cursor(text.len() as u32);
     win.add(&area);
     let close = anyui::Button::new(t("Close"));
     close.set_position(528, 380);
     close.set_size(100, 28);
     win.add(&close);
     let w = win.clone();
-    close.on_click(move |_| w.destroy());
+    close.on_click(move |_| {
+        // Programmatic destruction skips the titlebar close callback.
+        app().log_dialog = None;
+        w.destroy();
+    });
     win.on_close(|_| app().log_dialog = None);
     state.log_dialog = Some(LogDialog { win, area, version });
 }
@@ -383,6 +393,9 @@ fn refresh() {
     if state.install.is_some() || state.refresh_pid.is_some() {
         return;
     }
+    state.installing.clear();
+    state.details.set_visible(false);
+    state.status.set_text_color(anyui::theme::colors().text_secondary);
     state.status.set_text(t("Updating package index..."));
     if state.fetch.is_empty() {
         state.fetch = feed::start();
@@ -400,15 +413,28 @@ fn poll() {
         }
         state.install = None;
         state.progress.set_visible(false);
-        let message = match lxe::finish() {
+        let result = lxe::finish();
+        let message = match result {
             Ok(()) if state.removing => t("removed successfully"),
             Ok(()) => t("installed successfully"),
             Err(e) => t(e),
         };
+        state.details.set_visible(true);
+        let tc = anyui::theme::colors();
+        state.status.set_text_color(if result.is_err() { tc.destructive } else { tc.success });
+        let mut summary = format!("{}  ·  {message}", state.installing);
+        state.status.set_text(&summary);
+        if result.is_err() {
+            if let Some(reason) = lxe::failure_reason() {
+                summary.push_str("\n");
+                summary.push_str(t(&reason));
+            }
+            if let Some(dialog) = state.log_dialog.take() {
+                dialog.win.destroy();
+            }
+            anyui::MessageBox::show(anyui::MessageBoxType::Alert, &summary, None);
+        }
         state.reload();
-        state
-            .status
-            .set_text(&format!("{}  ·  {message}  ·  {}", state.installing, t("Details")));
         return;
     }
     // Never change a selected package while the user is confirming it.
@@ -419,6 +445,9 @@ fn poll() {
     if let Some(pid) = state.refresh_pid {
         if process::try_waitpid(pid) != process::STILL_RUNNING {
             state.refresh_pid = None;
+            if state.installing.is_empty() {
+                state.status.set_text("");
+            }
             reload = true;
         }
     }
@@ -462,7 +491,10 @@ fn main() {
     let status = anyui::Label::new("");
     status.set_text_color(tc.text_secondary);
     status.set_font_size(12);
-    status.on_click(|_| show_log());
+    let details = anyui::Button::new(t("Details"));
+    details.set_visible(false);
+    details.on_click(|_| show_log());
+    win.add(&details);
     win.add(&status);
     let progress = anyui::ProgressBar::new(0);
     progress.set_visible(false);
@@ -485,6 +517,7 @@ fn main() {
             sidebar,
             content,
             status,
+            details,
             progress,
             artwork: art::Artwork::new(),
             fetch,

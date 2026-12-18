@@ -140,6 +140,20 @@ pub fn log_snapshot() -> (u32, String) {
     (LOG_VERSION.load(Ordering::Acquire), with_log(|l| l.clone()))
 }
 
+/// Keep the reason visible when the details window is closed. Skip the
+/// final generic worker summary and look for the CLI's actual diagnostic.
+pub fn failure_reason() -> Option<String> {
+    with_log(|log| {
+        log.lines().rev().find_map(|line| {
+            let text = line.trim();
+            let reason = text.strip_prefix("[ERROR]")
+                .or_else(|| text.strip_prefix("[FATAL]"))?.trim();
+            (!reason.is_empty() && !reason.starts_with("Administrator approval"))
+                .then(|| reason.chars().take(180).collect())
+        })
+    })
+}
+
 pub fn log_version() -> u32 {
     LOG_VERSION.load(Ordering::Acquire)
 }
@@ -177,6 +191,17 @@ pub fn start(request: Job) -> Option<process::Thread> {
             package.name
         )),
     }
+    let stages = match &request {
+        Job::Linux(r) => {
+            let commands = match r.app.id.as_str() {
+                "google-chrome-stable" | "minecraft-launcher" => 3,
+                _ => 1,
+            };
+            commands + u32::from(r.setup)
+        }
+        Job::Native { .. } => 1,
+    };
+    progress::begin(stages);
     SETUP.store(
         matches!(&request, Job::Linux(r) if r.setup),
         Ordering::Release,
@@ -235,7 +260,7 @@ fn native(package: &apkg::PackageInfo, remove: bool, upgrade: bool) -> Result {
     if !apkg::download_package(package, progress::download, 0) {
         return Err("Download failed.");
     }
-    progress::busy(Phase::Install);
+    progress::busy(Phase::Unpack);
     let status = if upgrade {
         apkg::upgrade_package(name)
     } else {
@@ -316,6 +341,9 @@ fn install(request: &Install) -> Result {
             return Err("LXE is unavailable. Reopen this app to set up LXE.")
         }
     }
+    if request.setup {
+        progress::advance();
+    }
     SETUP.store(false, Ordering::Release);
     progress::busy(Phase::Install);
     let local = request.local.as_deref().unwrap_or("");
@@ -346,12 +374,15 @@ fn vendor_deb(id: &str, path: &str) -> Result {
     }
     if id == "minecraft-launcher" {
         run("lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0")?;
+        progress::advance();
         run("lxe apt install -y libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers")?;
     } else {
         // Same dependency groups as the Chrome compatibility test.
         run("lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1")?;
+        progress::advance();
         run("lxe apt install -y fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils")?;
     }
+    progress::advance();
     run(&format!("lxe pkg install {path}"))
 }
 

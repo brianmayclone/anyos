@@ -10,7 +10,6 @@ use alloc::string::String;
 use anyos_std::{fs, sys};
 
 const FS_TYPE_DIRECTORY: u32 = 1;
-const INSTALL_WEIGHT_PERCENT: u32 = 92;
 
 pub struct InstallationInfo {
     pub root: String,
@@ -86,7 +85,7 @@ pub fn install_or_repair(
     );
     ensure_rootfs_layout(config);
 
-    install_missing_bootstrap_packages(config, sink)?;
+    install_missing_bootstrap_packages(config, sink, 2, 94)?;
 
     publish(
         sink,
@@ -155,7 +154,7 @@ pub fn repair_only(
         0,
         0,
     );
-    install_missing_bootstrap_packages(config, sink)?;
+    install_missing_bootstrap_packages(config, sink, 35, 70)?;
     publish(
         sink,
         70,
@@ -198,8 +197,17 @@ pub fn repair_only(
 fn install_missing_bootstrap_packages(
     config: &LxeConfig,
     sink: &mut dyn ManagerProgressSink,
+    start: u32,
+    end: u32,
 ) -> Result<(), String> {
-    let mut observer = BootstrapObserver::new(sink, config.bootstrap_seed.len() as u32);
+    let mut observer = BootstrapObserver {
+        sink,
+        started_ms: sys::uptime_ms(),
+        steps: config.bootstrap_seed.len() as u32,
+        start,
+        end,
+        cached: None,
+    };
     let mut progress = InstallProgress::with_observer(
         false,
         config.bootstrap_seed.len() as u32,
@@ -303,24 +311,21 @@ struct BootstrapObserver<'a> {
     sink: &'a mut dyn ManagerProgressSink,
     started_ms: u32,
     steps: u32,
-}
-
-impl<'a> BootstrapObserver<'a> {
-    fn new(sink: &'a mut dyn ManagerProgressSink, steps: u32) -> Self {
-        Self {
-            sink,
-            started_ms: sys::uptime_ms(),
-            steps,
-        }
-    }
+    start: u32,
+    end: u32,
+    cached: Option<(usize, usize)>,
 }
 
 impl InstallProgressObserver for BootstrapObserver<'_> {
+    fn on_archives_cached(&mut self, done: usize, total: usize) {
+        self.cached = Some((done, total));
+    }
+
     fn on_install_progress(
         &mut self,
         overall_done: u32,
         overall_total: u32,
-        overall_unit: &'static str,
+        _overall_unit: &'static str,
         phase: &str,
         detail: &str,
         package_done: u32,
@@ -330,17 +335,21 @@ impl InstallProgressObserver for BootstrapObserver<'_> {
         download_total: u32,
     ) {
         let total = overall_total.max(1);
-        let sub_percent = if download_total > 0 {
-            download_done.saturating_mul(100) / download_total
-        } else if package_total > 0 {
-            package_done.saturating_mul(100) / package_total
-        } else {
-            0
+        // A single archive's byte count is useful in Details, but is not
+        // progress through the package plan. Reserve the first third for
+        // verified downloads only when there is an actual fetch phase.
+        let span = self.end - self.start;
+        let fetch = if self.cached.is_some() { span / 3 } else { 0 };
+        let percent = match self.cached {
+            Some((done, count)) if done < count => {
+                self.start + (done as u64 * fetch as u64 / count as u64) as u32
+            }
+            _ => {
+                let fraction = package_done as u64 * 100 / package_total.max(1) as u64;
+                let units = overall_done as u64 * 100 + fraction.min(100);
+                self.start + fetch + (units * (span - fetch) as u64 / (total as u64 * 100)) as u32
+            }
         };
-        let install_units = overall_done
-            .saturating_mul(100)
-            .saturating_add(sub_percent.min(100));
-        let percent = 2 + install_units.saturating_mul(INSTALL_WEIGHT_PERCENT) / total / 100;
         let eta = estimate_eta(
             self.started_ms,
             percent.min(99),
@@ -353,7 +362,7 @@ impl InstallProgressObserver for BootstrapObserver<'_> {
             overall_done.saturating_add(1).min(total),
             self.steps.max(total),
             phase,
-            &format!("{} {}", detail, overall_unit),
+            detail,
             download_done,
             download_total,
             eta,

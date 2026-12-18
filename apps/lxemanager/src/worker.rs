@@ -43,7 +43,9 @@ struct SharedSink;
 impl ManagerProgressSink for SharedSink {
     fn update(&mut self, progress: &ManagerProgress) {
         PROGRESS_SEQ.fetch_add(1, Ordering::AcqRel);
-        PROGRESS_PERCENT.store(progress.percent, Ordering::Release);
+        // Retrying a package or moving from repair to bootstrap can reset
+        // the local percentage. Keep the overall indicator monotonic.
+        PROGRESS_PERCENT.fetch_max(progress.percent.min(99), Ordering::Release);
         PROGRESS_STEP.store(progress.step, Ordering::Release);
         PROGRESS_STEPS.store(progress.steps, Ordering::Release);
         PROGRESS_BYTES_DONE.store(progress.bytes_done, Ordering::Release);

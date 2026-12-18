@@ -371,7 +371,9 @@ pub(crate) fn management_loop(
                         .get(..nlen as usize)
                         .and_then(|b| core::str::from_utf8(b).ok())
                         .filter(|s| !s.is_empty());
-                    let welcome = username.is_some_and(persist_last_login_user);
+                    if let Some(name) = username {
+                        persist_last_login_user(name);
+                    }
 
                     if exit_uid != 0 {
                         process::set_identity(exit_uid as u16);
@@ -393,17 +395,6 @@ pub(crate) fn management_loop(
                             anyos_std::env::set("HOME", home);
                         } else {
                             anyos_std::env::set("HOME", &alloc::format!("/Users/{}", username));
-                        }
-                    }
-                    if welcome {
-                        let tid = process::spawn(
-                            "/Applications/Management/LXE Manager.app",
-                            "lxemanager --welcome",
-                        );
-                        if tid != 0 && tid < 0x8000_0000 {
-                            service_tids.push(tid);
-                        } else {
-                            println!("compositor: could not start LXE welcome");
                         }
                     }
                 }
@@ -586,31 +577,21 @@ pub(crate) fn management_loop(
     }
 }
 
-/// Offer optional setup on the first successful desktop login only. An
-/// unreadable profile is not evidence that this is a fresh installation.
-fn persist_last_login_user(username: &str) -> bool {
+fn persist_last_login_user(username: &str) {
     const LAST_USER: &str = "system/login/state/last_user";
     if username.is_empty() {
-        return false;
+        return;
     }
     let Ok(mut client) = ConfClient::connect("compositor") else {
         println!("compositor: ConfD unavailable for last login");
-        return false;
+        return;
     };
-    let first = matches!(
-        client.get(RegistryScope::System, LAST_USER).ok().and_then(|item| item.value),
-        Some(ConfValue::String(value)) if value.is_empty()
-    );
-    match client.set(
+    if let Err(err) = client.set(
         RegistryScope::System,
         LAST_USER,
         ConfValue::String(alloc::string::String::from(username)),
     ) {
-        Ok(_) => first,
-        Err(err) => {
-            println!("compositor: could not save last login: {:?}", err);
-            false
-        }
+        println!("compositor: could not save last login: {:?}", err);
     }
 }
 
