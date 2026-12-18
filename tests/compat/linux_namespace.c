@@ -2261,7 +2261,9 @@ static int proc_container(void) {
         snprintf(link, sizeof link, "/proc/self/fd/%d", target);
         unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
         CHECK(mount("tmpfs", "sys/devices", "tmpfs", flags, "mode=755") < 0);
-        CHECK(!mount("tmpfs", link, "tmpfs", flags, "mode=755") && !close(target));
+        CHECK(!mount("cgroup", link, "tmpfs", flags | MS_REC | MS_RELATIME, "size=1024k") && !close(target));
+        struct statfs cgfs;
+        CHECK(!statfs("sys/fs/cgroup", &cgfs) && cgfs.f_blocks * cgfs.f_bsize == 1024 * 1024);
         CHECK(!mkdir("sys/fs/cgroup/test", 0755));
         CHECK(!umount("sys/fs/cgroup") && access("sys/fs/cgroup/test", F_OK) < 0);
         CHECK(mkdir("sys/fs/cgroup/test", 0755) < 0 && errno == EROFS);
@@ -2304,8 +2306,11 @@ static int proc_container(void) {
         target = open("sys/fs/cgroup/devices", O_PATH | O_DIRECTORY);
         CHECK(target >= 0);
         snprintf(link, sizeof link, "/proc/self/fd/%d", target);
-        CHECK(!mount(group, link, NULL, flags, NULL));
-        CHECK(!mount(group, link, NULL, flags | MS_REMOUNT, NULL));
+        unsigned long initial = (flags & ~MS_RDONLY) | MS_RELATIME;
+        CHECK(mount("/sys/fs/cgroup/devices", link, NULL, initial, NULL) < 0 && errno == EPERM);
+        CHECK(!mount(group, link, NULL, initial, NULL));
+        CHECK(open("sys/fs/cgroup/devices/devices.allow", O_WRONLY) < 0 && errno == EROFS);
+        CHECK(!mount(group, link, NULL, flags | MS_REMOUNT | MS_RELATIME, NULL));
         CHECK(mount(group, link, NULL, (flags | MS_REMOUNT) & ~MS_RDONLY, NULL) < 0);
         CHECK(!close(target));
         target = open("sys/fs/cgroup/devices", O_PATH | O_DIRECTORY);

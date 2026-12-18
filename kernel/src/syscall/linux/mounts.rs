@@ -840,7 +840,7 @@ fn quantity(value: &str) -> Result<usize, i32> {
 
 fn options(data: u64, flags: u64, devtmpfs: bool) -> Result<Arc<tmpfs::Volume>, i32> {
     const MS_STRICTATIME: u64 = 1 << 24;
-    if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_STRICTATIME) != 0 {
+    if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_RELATIME | MS_STRICTATIME) != 0 {
         return Err(EOPNOTSUPP);
     }
     let text = if data != 0 {
@@ -1145,7 +1145,7 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
                 && b.ram.as_ref().is_some_and(|v| !v.readonly && v.quota.noexec)
         }).then_some(()).ok_or(EOPNOTSUPP);
     }
-    if flags & !(MS_REC | MS_SILENT) == (MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
+    if flags & !(MS_REC | MS_SILENT | MS_RELATIME) == (MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
         // OCI runtimes repeat the restrictions via the original covered
         // directory FD. Only accept that exact node or its visible mount.
         let raw = handlers::helpers::read_user_str_safe(target).ok_or(EFAULT)?;
@@ -1273,14 +1273,16 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         flags
     };
     let ns = writable()?;
-    if flags & !MS_SILENT == (MS_BIND | MS_REC | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
-        return bind_ram(&ns, &bind_path(source)?, &bind_path(target)?);
-    }
-    if flags & !(MS_REC | MS_SILENT) == (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
+    if flags & !(MS_REC | MS_SILENT | MS_RELATIME | MS_RDONLY) == (MS_BIND | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
         let path = mount_path(source)?;
         if linux_path_under_rootfs(devices::MOUNT, &path) {
+            // crun sets RDONLY on the subsequent remount. Never expose a
+            // writable controller, even between those two operations.
             return bind_controller(&ns, path, bind_path(target)?);
         }
+    }
+    if flags & !MS_SILENT == (MS_BIND | MS_REC | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
+        return bind_ram(&ns, &bind_path(source)?, &bind_path(target)?);
     }
     // A bind takes precedence over propagation changes. For an nsfs
     // file, sharing is inherited from the target's parent mount.
@@ -1352,6 +1354,8 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
             return mount_ram(&ns, target, volume, "/");
         }
         if name == "tmpfs" {
+            // MS_REC only affects bind/propagation operations. A new tmpfs has no child mounts.
+            let flags = flags & !MS_REC;
             return mount_ram(&ns, bind_path(target)?, options(data, flags, false)?, "/");
         }
     }

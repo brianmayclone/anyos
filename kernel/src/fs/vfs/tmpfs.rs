@@ -172,6 +172,17 @@ fn now() -> FileTimes {
 }
 
 impl Data {
+    // tmpfs has mtime but no separate ctime. Refresh relative access times
+    // after modification or once a day, strictatime on every access.
+    fn accessed(&mut self, strict: bool) {
+        let t = now().atime;
+        if strict || self.times.atime <= self.times.mtime
+            || t.saturating_sub(self.times.atime) >= 86400
+        {
+            self.times.atime = t;
+        }
+    }
+
     fn resize(&mut self, quota: &Quota, len: u64) -> Result<(), FsError> {
         if len > (quota.max_pages * PAGE) as u64 {
             return Err(FsError::NoSpace);
@@ -770,8 +781,8 @@ impl Volume {
             return Err(FsError::NotADirectory);
         }
         parent.check(4)?;
-        if self.quota.strict_atime && !self.readonly {
-            parent.data.lock().times.atime = now().atime;
+        if !self.readonly {
+            parent.data.lock().accessed(self.quota.strict_atime);
         }
         let mut out = Vec::new();
         for entry in tree.entries.iter().filter(|e| e.parent == parent.ino) {
@@ -927,8 +938,8 @@ impl Handle {
         let mut pos = self.position.lock();
         let mut data = self.node.data.lock();
         let n = data.read(offset.unwrap_or(*pos), buf)?;
-        if self.node.quota.strict_atime && !self.node.readonly() && !buf.is_empty() {
-            data.times.atime = now().atime;
+        if !self.node.readonly() && !buf.is_empty() {
+            data.accessed(self.node.quota.strict_atime);
         }
         if offset.is_none() {
             *pos += n as u64;
