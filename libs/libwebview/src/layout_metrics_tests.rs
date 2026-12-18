@@ -822,3 +822,21 @@ fn image_cache_notifies_each_element_once_and_skips_stale_targets() {
     view.navigate_clear();
     assert!(!view.has_pending_js_work());
 }
+
+#[test]
+fn loaded_replaced_images_are_not_covered_by_generated_content() {
+    let mut view = WebView::new_headless(160, 90);
+    view.set_html_dom_only(r#"<style>
+        body { margin:0 }
+        div { position:relative; width:80px; height:40px }
+        img { display:block; color:#aa3300; background-color:#aa3300 }
+        img:not([src])::after { content:""; position:absolute; inset:0;
+          width:100%;height:100%;display:block;background-color:currentColor }
+        </style><body><div><img data-src="photo.webp" width="80" height="40"></div></body>"#);
+    view.relayout();
+    view.add_image("photo.webp", vec![0xff1277cc; 8], 4, 2);
+    view.relayout();
+    let mut pixels = vec![0; 160 * 90];
+    view.snapshot_viewport_pixels(&mut pixels, 160, 90, 0);
+    assert_eq!(pixels[20 * 160 + 40], 0xff1277cc);
+}

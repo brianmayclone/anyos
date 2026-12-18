@@ -556,6 +556,12 @@ fn resolve_styles_prepared_impl(
             NodeType::Element { tag, attrs } => (*tag, attrs),
             _ => continue,
         };
+        // An image with a selected source is a replaced element. It has no
+        // generated child boxes, even when the source comes from picture
+        // or a lazy-loading attribute instead of an explicit src.
+        if tag == Tag::Img && dom.image_source(id).is_some() {
+            continue;
+        }
         pseudo_index.candidates(tag, attrs, &mut candidates);
         // Reset stylesheets often style every ::before and ::after. Only a
         // matching content declaration can generate a box in this renderer.
