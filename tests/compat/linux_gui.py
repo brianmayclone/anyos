@@ -187,6 +187,9 @@ def verify_startup(guest):
     # a failed command into a generic failure code.
     guest.command("lxegui /opt/xstart success", 15)
     guest.command("lxegui /opt/xstart restart", 15, expected_status=42)
+    log = guest.command("lxe gui --user /opt/xstart many", 45)
+    check(b"LXE_X11_CONCURRENT_OK" in log, "X11 connection limit or reuse failed")
+    print("PASS 32 simultaneous XCB clients, overflow rejection and slot reuse")
     guest.enter("lxegui /opt/xstart delay")
     log = guest.wait(rb"lxe linux execve: tid=\d+ linux='/opt/xstart'", 15)
     launcher = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+) ", log)

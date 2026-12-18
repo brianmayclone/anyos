@@ -7,6 +7,7 @@ extern int *__errno_location(void);
 extern int prctl(int, ...);
 extern int fork(void);
 extern int kill(int, int);
+extern int waitid(int, int, void *, int);
 extern int getpid(void);
 extern int getppid(void);
 extern int waitpid(int, int *, int);
@@ -78,6 +79,16 @@ static int subtree(int nested, int forced, int zombie) {
         }
         close(ready[1]);
         char ch;
+        if (forced) {
+            // Observe without consuming. The following waitpid must still
+            // report this PID and a SIGKILL termination.
+            unsigned int info[32];
+            int base = sizeof(void *) == 4 ? 3 : 4;
+            if (waitid(1, parent, info, 4 | 0x01000000) ||
+                info[0] != 17 || info[2] != 2 || info[base] != (unsigned int)parent ||
+                info[base + 2] != 9)
+                _exit(6);
+        }
         if (parent < 0 || waitpid(parent, &status, 0) != parent ||
             status != (forced ? 9 : 0) || read(ready[0], &ch, 1) != 1 || ch != 'Y')
             _exit(5);

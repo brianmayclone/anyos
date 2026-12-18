@@ -213,8 +213,6 @@ struct Display {
     gc: BTreeMap<u32, GraphicsContext>,
     pixels: Vec<u32>,
     dirty: bool,
-    destroyed: Option<u32>,
-    opened: bool,
     dock_artwork: Option<dock_icon::Published>,
 }
 
@@ -423,8 +421,6 @@ impl Display {
         if !surface.override_redirect {
             self.publish_icon(xid);
         }
-        self.destroyed = None;
-        self.opened = true;
         Ok(())
     }
 
@@ -979,11 +975,7 @@ impl Display {
             }
             4 if b.len() == 8 => {
                 self.release_grabs(id(b, 4));
-                let last = self.views.contains_key(&id(b, 4)) && self.views.len() == 1;
                 self.close_view(id(b, 4));
-                if last {
-                    self.destroyed = Some(sys::uptime_ms());
-                }
                 if self.focus.is_some_and(|(xid, _)| xid == id(b, 4)) {
                     self.focus = None;
                 }
@@ -1434,6 +1426,17 @@ struct Connection {
     started: u32,
 }
 
+impl Drop for Connection {
+    fn drop(&mut self) {
+        // A helper may disconnect with mapped windows, including when a
+        // process exits without sending DestroyWindow or XCloseDisplay.
+        for view in self.display.views.values() {
+            view.set_pointer_lock(false);
+            view.window.destroy();
+        }
+    }
+}
+
 impl Connection {
     fn new(socket: Socket, base: u32) -> Self {
         Self {
@@ -1603,6 +1606,22 @@ impl Connection {
     }
 }
 
+// A toolkit can hold several displays open while launching more clients.
+// Keep room for other TCP users and reject overload during setup instead
+// of leaving an accepted client blocked forever waiting for a reply.
+const MAX_X11_CLIENTS: usize = 32;
+
+fn refuse_connection(fd: u32) {
+    // SetupFailed in the little-endian X11 format used by LXE.
+    let mut reply = [0u8; 32];
+    let message = b"Too many X11 connections";
+    reply[1] = message.len() as u8;
+    put16(&mut reply, 2, 11);
+    put16(&mut reply, 6, 6);
+    reply[8..].copy_from_slice(message);
+    let _ = send(fd, &reply);
+}
+
 pub(super) fn serve(
     listener: Socket,
     mut mesa: Option<crate::virpipe::Server>,
@@ -1626,8 +1645,10 @@ pub(super) fn serve(
             }
             next = 1;
         }
-        if clients.len() < 8 {
-            if let Some(socket) = listener.accept_local() {
+        if let Some(socket) = listener.accept_local() {
+            if clients.len() >= MAX_X11_CLIENTS {
+                refuse_connection(socket.0);
+            } else {
                 while clients.iter().any(|c| c.base == (next << 21)) {
                     next = (next - 1) % 126 + 2;
                 }
@@ -1657,15 +1678,12 @@ pub(super) fn serve(
             let (client, after) = remaining.split_first_mut().unwrap();
             let available = net::tcp_recv_available(client.socket.0);
             let gone = available >= u32::MAX - 1;
-            // Keep processing XSync after DestroyWindow during XCloseDisplay.
-            let done = client
-                .display
-                .destroyed
-                .is_some_and(|t| gone || now.wrapping_sub(t) > 2000);
+            // Destroying the last window does not end an X11 session.
+            // A launcher can still use this connection for its main UI.
             // Bound incomplete handshakes independently of the time the
             // application takes to map its first window.
             let timeout = !client.ready && now.wrapping_sub(client.started) > 60_000;
-            let result = if gone || done {
+            let result = if gone {
                 Err("X11 connection lost")
             } else if timeout {
                 Err("X11 handshake timed out")
@@ -1693,49 +1711,16 @@ pub(super) fn serve(
                 if option_env!("LXE_X11_TRACE").is_some() {
                     anyos_std::println!("lxe gui: connection {} closed ({})", index, message);
                 }
-                if index == 0 {
-                    // Some toolkits open a temporary display to probe the
-                    // desktop, then reconnect after choosing a backend.
-                    if timeout || (gone && !client.display.opened && client.queue.is_empty()) {
-                        clients.remove(0);
-                        if clients.is_empty() {
-                            selections = protocol::Selections::default();
-                            break;
-                        }
-                        continue;
-                    }
-                    // XCB may disconnect with DestroyWindow still buffered.
-                    // Closing a mapped display also destroys its resources.
-                    // Keep the actual client exit code through launch's
-                    // waitpid and reject a truncated final request.
-                    let closed = gone && client.display.opened && client.queue.is_empty();
-                    // A toolkit may still be flushing its helper display.
-                    // Keep servicing those requests until XCloseDisplay.
-                    if closed || (done && !gone && client.queue.is_empty()) {
-                        for view in client.display.views.values() {
-                            view.window.destroy();
-                        }
-                        clients.remove(0);
-                        if clients.is_empty() {
-                            selections = protocol::Selections::default();
-                            break;
-                        }
-                        if let Some(active) =
-                            clients.iter().position(|c| !c.display.views.is_empty())
-                        {
-                            clients.swap(0, active);
-                        } else {
-                            clients[0].display.opened = true;
-                            clients[0].display.destroyed = Some(now);
-                        }
-                        continue;
-                    }
+                // Do not turn another client's valid connection into a
+                // timed-out splash display. The transport owns its lifetime.
+                if index == 0 && !timeout && !(gone && client.queue.is_empty()) {
                     return Err(message);
                 }
-                if option_env!("LXE_X11_TRACE").is_some() {
-                    anyos_std::println!("lxe gui: helper connection closed ({})", message);
-                }
                 clients.remove(index);
+                if clients.is_empty() {
+                    selections = protocol::Selections::default();
+                    break;
+                }
                 continue;
             }
             index += 1;

@@ -324,9 +324,12 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   child exit independently of the launcher exit.
 
 Screenshots and serial output appear in the chosen output directory.
-The X11 implementation handles up to eight loopback connections for
-a launch. Each connection owns a separate window tree, sequence numbers,
-atoms and resources. Each tree supports multiple TrueColor top-level
+The X11 implementation handles up to 32 simultaneous loopback connections
+per launch. The next client gets an X11 setup failure until a slot opens.
+Each connection owns its window tree, sequence numbers and resources.
+Connections on the same display share atom names. Closing a splash window
+keeps the connection open. Disconnecting also destroys any remaining native
+windows owned by that connection. Each tree supports multiple TrueColor top-level
 windows, hidden leaders, direct children, pixmap backgrounds,
 window properties, focus changes, pointer and keyboard events.
 TrueColor colormaps share immutable RGB ramps. Windows inherit their
