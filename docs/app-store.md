@@ -5,7 +5,7 @@ selection of editorial recommendations. Search covers both anyOS and LXE.
 To browse one source, choose **anyOS** or **Debian** in the sidebar. Use the
 arrows next to the page number to see more entries.
 
-![Discover on the anyOS desktop](../assets/screenshots/anyos-store-discover.png)
+![Discover featuring Blender and Visual Studio Code](../assets/screenshots/anyos-store-vscode.png)
 
 ## Installing software
 
@@ -63,7 +63,7 @@ Some apps use a dedicated installation path. GIMP, Blender, LibreOffice and
 Vulkan Tools use LXE's setup routines. Chrome and Minecraft Launcher require
 the original Linux x64 `.deb` selected from a local path without spaces.
 Mosaic Studio takes the Linux x86-64 executable built from the project
-example. [ChatGPT and Claude](lxe/vendor-desktops.md) use the built-in
+example. [Visual Studio Code, ChatGPT and Claude](lxe/vendor-desktops.md) use the built-in
 `lxe desktop-install` command. Geekbench downloads
 the pinned Linux x64 archive and verifies its SHA-256 before extraction.
 Installation runs no benchmarks. Running a benchmark separately can upload
@@ -222,11 +222,20 @@ archive length in `src/art.rs`. The Blender feature uses the project's
 rustc +stable --edition 2021 --test tests/compat/store.rs -o /tmp/store-test
 /tmp/store-test
 python3 tests/compat/store_lxe.py build/anyos-uefi.img
+python3 tests/compat/store_lxe.py build/anyos-uefi.img --package code
 ```
 
-The online test uses a disposable fresh desktop. It covers denial and retry,
+Both online tests use a fresh desktop in a disposable snapshot. The default
+test covers denial and retry,
 opening and reopening package details, both administrator approvals and the
 first XZoom window. [Desktop magnification remains open](https://github.com/brianmayclone/anyos/issues/486).
+
+Use a 6 GiB or larger guest disk for the VS Code test. It starts with
+**Get** in Discover, waits for LXE setup and Microsoft package verification,
+then checks that **Open** starts the packaged editor. Inspect the final
+screenshot to confirm the workbench is visible. The test requires the stock
+English desktop at 1024 × 768 and the test image’s standard user and
+administrator accounts.
 
 On a clean offline desktop, verify native browsing, search for
 `libreoffice-calc` and check that a tested LibreOffice entry appears.

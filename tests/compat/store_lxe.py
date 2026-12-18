@@ -2,8 +2,9 @@
 """Check on-demand setup, approval, details and Store activation on a fresh image.
 
 Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
-image's passwordless test administrator and access to Debian mirrors. This
-checks the correct application's first window, not desktop magnification.
+image's passwordless test administrator and access to Debian mirrors.
+The code variant also needs Microsoft's download service and a 6 GiB disk.
+The XZoom check covers opening a window. It does not check magnification.
 """
 import argparse
 import re
@@ -16,9 +17,29 @@ from qmp_mouse import pointer
 from run import check
 
 
+def wait_for_code(guest):
+    # Electron presents an empty light window before the workbench paints.
+    # Require the pinned editor's dark background on the stock desktop.
+    frame = guest.log.with_suffix(".ppm")
+    try:
+        for _ in range(120):
+            guest.send(f'screendump "{frame}"')
+            if frame.read_bytes().count(bytes((18, 19, 20))) > 250_000:
+                time.sleep(4)
+                guest.screenshot("launched")
+                return
+            time.sleep(1)
+        guest.screenshot("blank-editor")
+        raise TimeoutError("VS Code did not paint its workbench")
+    finally:
+        frame.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
+    parser.add_argument("--package", choices=("xzoom", "code"), default="xzoom",
+                        help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--output", type=Path)
@@ -37,7 +58,7 @@ def main():
                     time.sleep(.5)
 
                 def install():
-                    click(552, 189)
+                    click(*action)
                     click(329, 470)
                     guest.wait(rb"spawn: '/System/bin/lxe' -> T")
                     time.sleep(1)
@@ -52,17 +73,22 @@ def main():
                 guest.key("ret")
                 guest.wait(rb"first_present tid=.*size=964x644")
                 time.sleep(1)
-                click(85, 87)
-                for key in ("x", "y", "o", "o", "m"):
-                    guest.key(key)
-                time.sleep(.7)
-                install()
-                guest.key("esc")
-                guest.wait(rb"\[ERROR\] Administrator approval")
-                time.sleep(1)
-                guest.screenshot("denied")
-                guest.key("ret")
-                time.sleep(.8)
+                if args.package == "code":
+                    action = (553, 410)  # Discover, first editor's pick
+                    guest.screenshot("discover")
+                else:
+                    action = (552, 189)
+                    click(85, 87)
+                    for key in ("x", "y", "o", "o", "m"):
+                        guest.key(key)
+                    time.sleep(.7)
+                    install()
+                    guest.key("esc")
+                    guest.wait(rb"\[ERROR\] Administrator approval")
+                    time.sleep(1)
+                    guest.screenshot("denied")
+                    guest.key("ret")
+                    time.sleep(.8)
                 install()
                 guest.screenshot("runtime-approval")
                 click(620, 505)
@@ -79,11 +105,25 @@ def main():
                 time.sleep(1)
                 guest.screenshot("package-approval")
                 click(620, 505)
-                guest.wait(rb"Setting up xzoom ", 300)
+                if args.package == "code":
+                    guest.wait(rb"lxe: verified SHA-256 for code", 900)
+                    result = guest.wait(rb"lxe: desktop package code [^ ]+ ready|"
+                                        rb"\[ERROR\]\s+lxe desktop-install:", 1200)
+                    check(b"lxe: desktop package code " in result, "VS Code install failed")
+                else:
+                    guest.wait(rb"Setting up xzoom ", 300)
                 guest.wait(rb"lxe exit: tid=" + installer + rb" parent=\d+ code=0 ", 180)
                 time.sleep(2)
                 guest.screenshot("installed")
-                click(552, 189)
+                click(*action)
+                if args.package == "code":
+                    guest.wait(rb"PERM_NEEDED for '/Applications/Visual Studio Code.app'")
+                    time.sleep(.8)
+                    guest.key("ret")
+                    guest.wait(rb"execve: .*linux='/usr/share/code/code'", 180)
+                    guest.wait(rb"first_present tid=\d+ win=\d+ size=1024x669", 180)
+                    wait_for_code(guest)
+                    return
                 guest.wait(rb"PERM_NEEDED for '/Applications/Screen Magnifier.app'")
                 time.sleep(.8)
                 guest.key("ret")

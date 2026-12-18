@@ -1,6 +1,16 @@
 # Installing Visual Studio Code, Claude Desktop and ChatGPT in LXE
 
-The Store uses the same installer as the anyOS terminal. On an x86-64 system with LXE installed, choose an application.
+## Install from the App Store
+
+Open **Discover** and choose **Get** for Visual Studio Code. If LXE is missing, choose **Install LXE and app**. A standard account needs administrator approval for the Linux environment and again for the application. The Store shows progress at the bottom of the window. Choose **Details** for package output.
+
+Choose **Open** on the featured card or in the app list. On first launch you can choose **Continue without Signing In** in VS Code.
+
+[![Visual Studio Code ready to open from the featured card and the app list](../../assets/screenshots/anyos-store-vscode-installed.png)](../../assets/screenshots/anyos-store-vscode-installed.png)
+
+## Install from Terminal
+
+The Store and Terminal use the same installer. On x86-64 with LXE installed, run the command for your application.
 
 ```text
 lxe desktop-install code
@@ -8,7 +18,7 @@ lxe desktop-install claude-desktop
 lxe desktop-install chatgpt
 ```
 
-LXE fetches the pinned amd64 package over HTTPS, verifies its exact length and SHA-256, installs Debian dependencies and streams the vendor payload through Debian archive tools. It skips vendor maintainer scripts and leaves the configured APT sources alone. No vendor binaries ship with anyOS. A version change requires a new reviewed pin.
+LXE fetches the pinned amd64 package over HTTPS, verifies its exact length and SHA-256, and installs Debian dependencies. For VS Code, LXE reads the verified payload one XZ block at a time under the approved installation request. Claude and ChatGPT use Debian archive tools. All three installations skip vendor maintainer scripts and leave the configured APT sources alone. No vendor binaries ship with anyOS. A version change requires a new reviewed pin.
 
 The resulting applications appear in Finder under **Applications** alongside native apps. The launcher uses the Linux desktop entry and starts as a non-root Linux user. No sandbox-disabling flags are added.
 
@@ -28,7 +38,7 @@ lxe desktop-install chatgpt /Downloads/chatgpt.deb
 
 ## Compatibility
 
-**Visual Studio Code** is available in Discover under Development. On a fresh guest, LXE verified the local Microsoft archive and installed the Debian dependencies. Finder received the `com.microsoft.VSCode.desktop` launcher and a 128-pixel icon from the package. The original `code --version` CLI reported 1.151.0 x64 as a non-root Linux user and exited successfully.
+**Visual Studio Code** is available in Discover under Development. The [online Store test](https://github.com/brianmayclone/anyos/issues/700) installed LXE and the Microsoft package under a standard account on a fresh 6 GiB guest disk. A separate test used a local copy of the same archive. Finder received the `com.microsoft.VSCode.desktop` launcher and a 128-pixel icon from the package. The original `code --version` CLI reported 1.151.0 x64 as a non-root Linux user and exited successfully.
 
 The registered desktop entry starts Electron with [private network and PID namespaces](https://github.com/brianmayclone/anyos/issues/648) for its sandboxed child. In the guest, `lxe desktop-run com.microsoft.VSCode.desktop` opened the workbench. **Ctrl+N** created a text editor, **Ctrl+S** opened the Save As dialog and the file was written to the Linux home directory.
 
