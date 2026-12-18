@@ -40,8 +40,8 @@ int PARAMETERS(SystemParametersInfoW, 16) SystemParametersInfoW(uint32_t action,
         out[4] = GetSystemMetrics(30);
         out[5] = GetSystemMetrics(4);
         ui_font(out + 6);
-        out[29] = GetSystemMetrics(49);
-        out[30] = GetSystemMetrics(50);
+        out[29] = GetSystemMetrics(52);
+        out[30] = GetSystemMetrics(51);
         ui_font(out + 31);
         out[54] = out[55] = GetSystemMetrics(15);
         ui_font(out + 56);
@@ -113,6 +113,64 @@ int PARAMETERS(SystemParametersInfoA, 16) SystemParametersInfoA(uint32_t action,
     if (size == 344)
         out[85] = buf[125];
     return 1;
+}
+
+// Convert a client rectangle to the required outer bounds. GetSystemMetrics
+// already returns units in the calling process's DPI coordinate space.
+int PARAMETERS(AdjustWindowRectEx, 16)
+    AdjustWindowRectEx(int32_t *rect, uint32_t style, int menu, uint32_t ex) {
+    enum {
+        BORDER = 0x800000, DIALOG_FRAME = 0x400000, CAPTION = BORDER | DIALOG_FRAME,
+        SIZING_FRAME = 0x40000, MODAL_FRAME = 1, TOOL_WINDOW = 0x80,
+        WINDOW_EDGE = 0x100, CLIENT_EDGE = 0x200, STATIC_EDGE = 0x20000
+    };
+    if (!rect) {
+        SetLastError(87);
+        return 0;
+    }
+    // The raised outer edge is included in the fixed and sizing frame
+    // metrics. The sunken client edge is inside either frame.
+    int x = 0, y = 0;
+    if (style & SIZING_FRAME) {
+        x = GetSystemMetrics(32);
+        y = GetSystemMetrics(33);
+    } else if ((style & DIALOG_FRAME) || (ex & MODAL_FRAME)) {
+        x = GetSystemMetrics(7);
+        y = GetSystemMetrics(8);
+    } else {
+        if ((style & BORDER) || (ex & STATIC_EDGE)) {
+            x = GetSystemMetrics(5);
+            y = GetSystemMetrics(6);
+        }
+        if (ex & WINDOW_EDGE) {
+            x += GetSystemMetrics(45);
+            y += GetSystemMetrics(46);
+        }
+    }
+    if (ex & CLIENT_EDGE) {
+        x += GetSystemMetrics(45);
+        y += GetSystemMetrics(46);
+    }
+    // Win32 adds one menu row and ignores WS_HSCROLL and WS_VSCROLL.
+    int top = y;
+    if ((style & CAPTION) == CAPTION)
+        top += GetSystemMetrics(ex & TOOL_WINDOW ? 51 : 4);
+    if (menu)
+        top += GetSystemMetrics(15);
+    if (rect[0] < INT32_MIN + x || rect[1] < INT32_MIN + top ||
+        rect[2] > INT32_MAX - x || rect[3] > INT32_MAX - y) {
+        SetLastError(534); // ERROR_ARITHMETIC_OVERFLOW, no partial write
+        return 0;
+    }
+    rect[0] -= x;
+    rect[1] -= top;
+    rect[2] += x;
+    rect[3] += y;
+    return 1;
+}
+
+int PARAMETERS(AdjustWindowRect, 12) AdjustWindowRect(int32_t *rect, uint32_t style, int menu) {
+    return AdjustWindowRectEx(rect, style, menu, 0);
 }
 
 #undef PARAMETERS
