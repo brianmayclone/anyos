@@ -885,6 +885,27 @@ EXPORT Handle CreateRectRgn(int x1, int y1, int x2, int y2) {
 EXPORT Handle CreateRectRgnIndirect(const Rect *r) {
   return r ? CreateRectRgn(r->left, r->top, r->right, r->bottom) : 0;
 }
+IMPORT int WxeWindowRegion(Handle, unsigned, uint64_t, uint64_t);
+EXPORT int SetWindowRgn(Handle hwnd, Handle id, int redraw) {
+  Rect *r = id ? region(id) : NULL;
+  if (id && !r)
+    return 0;
+  if (!hwnd || hwnd > UINT32_MAX) {
+    SetLastError(1400);
+    return 0;
+  }
+  uint64_t tl = r ? (unsigned)r->left | ((uint64_t)(unsigned)r->top << 32) : 0;
+  uint64_t br = r ? (unsigned)r->right | ((uint64_t)(unsigned)r->bottom << 32) : 0;
+  if (!WxeWindowRegion(hwnd, (!!id) | (!!redraw << 1), tl, br)) {
+    SetLastError(50);
+    return 0;
+  }
+  // The host owns an immutable copy. Retire the transferred GDI handle
+  // immediately so callers cannot change the active mask or free it twice.
+  if (id)
+    DeleteObject(id);
+  return 1;
+}
 EXPORT int GetRgnBox(Handle id, Rect *out) {
   Rect *r = region(id);
   if (!r || !out)

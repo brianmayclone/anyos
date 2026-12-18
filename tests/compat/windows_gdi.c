@@ -37,6 +37,13 @@ int HeapFree(Handle heap, unsigned flags, void *p) {
   return 1;
 }
 static Handle visible = 42;
+int WxeWindowRegion(Handle hwnd, unsigned flags, uint64_t tl, uint64_t br) {
+  if (hwnd != visible)
+    return 0;
+  if (flags == 3)
+    return tl == 0x00000001fffffffeull && br == 0x0000000500000003ull;
+  return !flags && !tl && !br;
+}
 Handle wxe_class_background(Handle id) {
   return id == 43 ? 6 : GetStockObject(4);
 }
@@ -120,6 +127,10 @@ int main(void) {
   assert(!CreateCompatibleBitmap(a, -1, 1) &&
          !CreateCompatibleBitmap(b, 1, 8193));
   Rect bounds;
+  Handle mask = CreateRectRgn(-2, 1, 3, 5);
+  assert(mask && !SetWindowRgn(43, mask, 1) && PtInRegion(mask, 2, 4));
+  assert(SetWindowRgn(42, mask, 1) && !DeleteObject(mask));
+  assert(SetWindowRgn(42, 0, 0));
   Handle r = CreateRectRgn(8, 3, -2, -4);
   assert(r && !SelectObject(a, r) && GetRgnBox(r, &bounds) == 2);
   assert(bounds.left == -2 && bounds.top == -4 && PtInRegion(r, -2, -4) && !PtInRegion(r, 8, 0));

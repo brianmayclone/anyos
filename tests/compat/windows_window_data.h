@@ -82,6 +82,12 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
         extent[3] != 20 || !point(area_id, -4, 2) || point(area_id, 8, 3) ||
         !destroy(area_id) || bounds(area_id, extent))
         return 0;
+    int (*shape)(uintptr_t, uintptr_t, int) = GetProcAddress(user, "SetWindowRgn");
+    area_id = region(-4, 2, 8, 20);
+    if (!shape || !area_id || shape(0, area_id, 0) || bounds(area_id, extent) != 2 ||
+        shape(h, face, 0) || !shape(h, area_id, 1) || destroy(area_id) || bounds(area_id, extent) ||
+        !shape(h, 0, 1))
+        return 0;
     int tm[15], box[4] = {0, 0, 180, 60};
     int line = draw(dc, L"Hall", -1, box, 0x420);
     int ok = dc && face && old && metrics(dc, tm) && tm[0] == 16 &&

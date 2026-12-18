@@ -38,7 +38,7 @@ pub fn run(args: &str) {
     let style = surface.window_style.load(Ordering::Acquire);
     let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
     if style & WS_POPUP != 0 && style & WS_CAPTION != WS_CAPTION {
-        flags |= ui::WIN_FLAG_BORDERLESS;
+        flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_ALPHA_HIT_TEST;
     }
     let win = ui::Window::new_with_flags(
         title,

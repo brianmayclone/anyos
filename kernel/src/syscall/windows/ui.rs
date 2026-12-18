@@ -603,6 +603,10 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             Some(1)
         }
+        WINDOW_REGION if target == s.shm && regs.r10 == u64::from(target) => {
+            // Fixed-width signed edges only. The HRGN stays in the PE process.
+            send(nr, &[a as u32, b as u32, (b >> 32) as u32, c as u32, (c >> 32) as u32], "")
+        }
         WINDOW_ICON if target == s.shm => {
             if a == 0 && b == 0 && c == 0 {
                 return send(nr, &[0, 0], "");

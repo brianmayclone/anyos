@@ -404,6 +404,7 @@ struct AnyuiLib {
     pub(crate) set_scale_factor: extern "C" fn(u32),
     pub(crate) get_scale_factor: extern "C" fn() -> u32,
     // Window title
+    set_window_clip: Option<extern "C" fn(u32, u32, i32, i32, i32, i32) -> u32>,
     set_title_actions: Option<extern "C" fn(u32, *const TitleAction, u32) -> u32>,
     set_title: extern "C" fn(u32, *const u8, u32),
     // Key event info
@@ -782,6 +783,7 @@ pub fn init() -> bool {
             set_scale_factor: resolve(&handle, "anyui_set_scale_factor"),
             get_scale_factor: resolve(&handle, "anyui_get_scale_factor"),
             // Window title
+            set_window_clip: resolve_optional(&handle, "anyui_set_window_clip"),
             set_title_actions: resolve_optional(&handle, "anyui_set_title_actions"),
             set_title: resolve(&handle, "anyui_set_title"),
             // Key event info

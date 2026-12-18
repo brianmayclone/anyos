@@ -277,4 +277,5 @@ anyui_marshal_set_text
     anyui_flush_display
     anyui_tabbar_show_plus
     anyui_tabbar_set_tab_icon
+    anyui_set_window_clip
     anyui_set_title_actions

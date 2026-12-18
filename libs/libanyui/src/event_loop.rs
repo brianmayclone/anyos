@@ -2712,7 +2712,32 @@ pub fn run_once() -> u32 {
         let back_buf = st.comp_windows[wi].back_buffer.as_ptr();
 
         unsafe {
-            if let Some((dx, dy, dw, dh)) = pending_rect {
+            if let Some((edges, source_scale)) = st.comp_windows[wi].clip {
+                // Clip at publication, after child controls and scrolling. Keep
+                // the original back buffer for a later unclipped presentation.
+                let dest_scale = crate::theme::scale_factor() as u64;
+                let scale = source_scale as u64;
+                let [l, t, r, b] = edges.map(|v| {
+                    (v.max(0) as u64 * dest_scale + scale / 2) / scale
+                });
+                let (dx, dy, dw, dh) = pending_rect.unwrap_or((0, 0, sw, sh));
+                let x0 = dx as usize;
+                let x1 = x0 + dw as usize;
+                let left = (l as usize).clamp(x0, x1);
+                let right = (r as usize).clamp(left, x1);
+                for y in dy as usize..dy as usize + dh as usize {
+                    let off = y * sw as usize;
+                    if y < t as usize || y >= b as usize || left == right {
+                        core::ptr::write_bytes(surface_ptr.add(off + x0), 0, x1 - x0);
+                    } else {
+                        core::ptr::write_bytes(surface_ptr.add(off + x0), 0, left - x0);
+                        core::ptr::copy_nonoverlapping(
+                            back_buf.add(off + left), surface_ptr.add(off + left), right - left,
+                        );
+                        core::ptr::write_bytes(surface_ptr.add(off + right), 0, x1 - right);
+                    }
+                }
+            } else if let Some((dx, dy, dw, dh)) = pending_rect {
                 let dx = dx as usize;
                 let dy = dy as usize;
                 let dw = dw as usize;

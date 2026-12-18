@@ -277,6 +277,22 @@ impl Controls {
         let scale = self.scale;
         let pos = |v: u32| dpi::logical_edge((v as i32).clamp(-4096, 4096), scale);
         let size = |v: u32| dpi::logical_size(v.min(4096), scale).max(u32::from(v != 0));
+        if op == WINDOW_REGION && target == self.parent && a <= 3 {
+            // Decorated windows also have compositor-owned title pixels that
+            // cannot be clipped by the client. Never claim a partial change.
+            let style = surface.window_style.load(Ordering::Acquire);
+            if style & 0x80000000 == 0 || style & 0x00c00000 == 0x00c00000 {
+                return None;
+            }
+            let rect = (a & 1 != 0).then_some([b as i32, c as i32, d as i32, e as i32]);
+            if !win.set_clip(rect, scale) {
+                return None;
+            }
+            if a & 2 != 0 {
+                surface.push(WM_PAINT, 0, 0);
+            }
+            return Some(1);
+        }
         if op == WINDOW_CURSOR && target == self.parent && a <= 1 {
             win.set_cursor_visible(a != 0);
             return Some(1);

@@ -59,6 +59,16 @@ impl Window {
         (lib().set_title)(self.container.ctrl.id, title.as_ptr(), title.len() as u32);
     }
 
+    /// Restrict the published surface to [left, top, right, bottom) in source pixels.
+    /// Use WIN_FLAG_ALPHA_HIT_TEST on borderless windows for matching input clipping.
+    pub fn set_clip(&self, rect: Option<[i32; 4]>, scale_percent: u32) -> bool {
+        let scale = if rect.is_some() { scale_percent } else { 0 };
+        let [l, t, r, b] = rect.unwrap_or_default();
+        lib().set_window_clip.is_some_and(|set| {
+            set(self.container.ctrl.id, scale, l, t, r, b) != 0
+        })
+    }
+
     /// Replace the native right-hand title bar commands, left to right.
     /// Up to eight distinct nonzero command IDs. An empty slice clears the bar.
     pub fn set_title_actions(&self, actions: &[crate::TitleAction]) -> bool {

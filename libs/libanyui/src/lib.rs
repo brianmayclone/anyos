@@ -94,6 +94,8 @@ use control::{Callback, Control, ControlId, ControlKind, DockStyle, Orientation}
 /// allocation and back-buffer sizing). `logical_width`/`logical_height` are
 /// what the application (control tree) sees — they equal `physical / scale`.
 pub(crate) struct CompWindow {
+    /// Optional rectangular alpha mask in source pixels and source DPI percent.
+    pub clip: Option<([i32; 4], u32)>,
     pub title_bar: title_bar::TitleBar,
     pub window_id: u32,
     pub shm_id: u32,
@@ -138,6 +140,27 @@ pub(crate) struct CompWindow {
     /// would break those call sites.
     pub frame_x: i32,
     pub frame_y: i32,
+}
+
+/// Change the final SHM mask, keeping the complete backing pixels intact.
+/// Zero scale restores the original window shape.
+#[no_mangle]
+pub extern "C" fn anyui_set_window_clip(id: u32, scale: u32, l: i32, t: i32, r: i32, b: i32) -> u32 {
+    if scale != 0 && !(100..=300).contains(&scale) {
+        return 0;
+    }
+    let st = state();
+    let Some(i) = st.windows.iter().position(|w| *w == id) else {
+        return 0;
+    };
+    let win = &mut st.comp_windows[i];
+    let clip = (scale != 0).then_some(([l, t, r, b], scale));
+    if win.clip != clip {
+        win.clip = clip;
+        win.present_pending = true;
+        win.pending_present_rect = None;
+    }
+    1
 }
 
 impl CompWindow {
@@ -727,6 +750,7 @@ pub extern "C" fn anyui_create_window(
     let (initial_frame_x, initial_frame_y) =
         compositor::get_window_position(st.channel_id, st.sub_id, window_id);
     st.comp_windows.push(CompWindow {
+        clip: None,
         title_bar: title_bar::TitleBar::default(),
         window_id,
         shm_id,
