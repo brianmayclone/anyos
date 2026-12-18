@@ -753,11 +753,10 @@ MakeSelfRelativeSD(WxeDescriptor *d, u32 *out, u32 *size) {
     return 1;
 }
 
-#ifndef _M_IX86
 // Absolute descriptors have native pointers. A self-relative descriptor
 // stores four 32-bit offsets even in Win64, and can share a SID.
 static u32 descriptor_size(const WxeDescriptor *d, u32 limit) {
-    if (!d || d->revision != 1) return 0;
+    if (!d || limit < 20 || d->revision != 1) return 0;
     int relative = !!(d->control & 0x8000);
     u32 length = relative ? 20 : sizeof(*d);
     for (unsigned i = 0; i < 4; ++i) {
@@ -789,7 +788,8 @@ static u32 descriptor_size(const WxeDescriptor *d, u32 limit) {
     return length;
 }
 static u32 descriptor_length(const WxeDescriptor *d) {
-    return descriptor_size(d, UINT32_MAX);
+    uintptr_t room = UINTPTR_MAX - (uintptr_t)d;
+    return descriptor_size(d, room < UINT32_MAX ? (u32)room : UINT32_MAX);
 }
 
 // The offline registry reader passes a slice of the hive. Bound every
@@ -811,6 +811,45 @@ int WIN(IsValidSecurityDescriptor, 4) IsValidSecurityDescriptor(const WxeDescrip
     return descriptor_length(d) != 0;
 }
 
+#ifdef _M_IX86
+// A query returns a borrowed pointer into the descriptor or caller storage.
+// An absent ACL is distinct from a present ACL with a null pointer.
+static int sd_query(WxeDescriptor *d, unsigned field, int *present, void **out, int *inferred) {
+    if (!out || !inferred || (field >= 2 && !present)) return error(87);
+    if (!descriptor_length(d)) return error(1338);
+    const u16 flags[] = {1, 2, 32, 8};
+    if (present) {
+        *present = !!(d->control & (flags[field] >> 1));
+        if (!*present) return 1;
+    }
+    if (d->control & 0x8000) {
+        u32 offset = ((u32 *)d)[field + 1];
+        *out = offset ? (u8 *)d + offset : NULL;
+    } else {
+        void *members[] = {d->owner, d->group, d->sacl, d->dacl};
+        *out = members[field];
+    }
+    *inferred = !!(d->control & flags[field]);
+    return 1;
+}
+
+int WIN(GetSecurityDescriptorOwner, 12)
+GetSecurityDescriptorOwner(WxeDescriptor *d, void **out, int *inferred) {
+    return sd_query(d, 0, NULL, out, inferred);
+}
+int WIN(GetSecurityDescriptorGroup, 12)
+GetSecurityDescriptorGroup(WxeDescriptor *d, void **out, int *inferred) {
+    return sd_query(d, 1, NULL, out, inferred);
+}
+int WIN(GetSecurityDescriptorSacl, 16)
+GetSecurityDescriptorSacl(WxeDescriptor *d, int *present, void **out, int *inferred) {
+    return sd_query(d, 2, present, out, inferred);
+}
+int WIN(GetSecurityDescriptorDacl, 16)
+GetSecurityDescriptorDacl(WxeDescriptor *d, int *present, void **out, int *inferred) {
+    return sd_query(d, 3, present, out, inferred);
+}
+#else
 // In-memory, parent-based inheritance for private objects. No token is
 // consulted and no permissions on native kernel objects are changed.
 int WIN(CreatePrivateObjectSecurityWithMultipleInheritance, 36)

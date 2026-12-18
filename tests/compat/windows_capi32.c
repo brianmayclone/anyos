@@ -35,7 +35,41 @@ static void check_acl(void) {
         ExitProcess(12);
 }
 
+API int SetSecurityDescriptorOwner(void *, void *, int);
+API int SetSecurityDescriptorGroup(void *, void *, int);
+API int GetSecurityDescriptorOwner(void *, void **, int *);
+API int GetSecurityDescriptorGroup(void *, void **, int *);
+API int GetSecurityDescriptorDacl(void *, int *, void **, int *);
+API int GetSecurityDescriptorSacl(void *, int *, void **, int *);
+API U GetSecurityDescriptorLength(void *);
+API int IsValidSecurityDescriptor(void *);
+static void check_descriptor(void) {
+    U sd[5], acl[2], sid[] = {0x101, 0x01000000, 0}, rel[13], n = sizeof rel;
+    int present = 1, inferred;
+    void *ptr;
+    if (!InitializeSecurityDescriptor(sd, 1) ||
+        !GetSecurityDescriptorSacl(sd, &present, &ptr, &inferred) || present ||
+        !SetSecurityDescriptorDacl(sd, 1, 0, 1) ||
+        !GetSecurityDescriptorDacl(sd, &present, &ptr, &inferred) || !present || ptr || !inferred)
+        ExitProcess(13);
+    if (!InitializeAcl(acl, sizeof acl, 2) || !SetSecurityDescriptorDacl(sd, 1, acl, 0) ||
+        !SetSecurityDescriptorOwner(sd, sid, 1) || !SetSecurityDescriptorGroup(sd, sid, 0) ||
+        !GetSecurityDescriptorOwner(sd, &ptr, &inferred) || ptr != sid || !inferred ||
+        GetSecurityDescriptorLength(sd) != sizeof rel || !MakeSelfRelativeSD(sd, rel, &n))
+        ExitProcess(14);
+    if (!IsValidSecurityDescriptor(rel) || GetSecurityDescriptorLength(rel) != n ||
+        !GetSecurityDescriptorGroup(rel, &ptr, &inferred) || ptr != rel + 8 || inferred ||
+        !GetSecurityDescriptorDacl(rel, &present, &ptr, &inferred) ||
+        !present || ptr != rel + 11 || inferred)
+        ExitProcess(15);
+    rel[4] = 8;
+    if (IsValidSecurityDescriptor(rel) || GetSecurityDescriptorLength(rel) ||
+        GetSecurityDescriptorDacl(rel, &present, &ptr, &inferred) || GetLastError() != 1338)
+        ExitProcess(16);
+}
+
 void mainCRTStartup(void) {
+    check_descriptor();
     check_acl();
     U sid[3] = {0x101, 0x01000000, 0}, *list = 0;
     U entries[2][8] = {{1, 1, 3, 0, 0, 0, 5, (U)sid}, {2, 3, 0, 0, 0, 0, 5, (U)sid}};
