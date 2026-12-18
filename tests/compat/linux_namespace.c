@@ -223,6 +223,42 @@ static int recursive_bind_child(const char *covered) {
     return 0;
 }
 
+static int mount_attributes(void) {
+    const unsigned recursive = 0x8000; // AT_RECURSIVE
+    char source[] = "/oldroot/tmp/attrs-XXXXXX", child[128];
+    CHECK(mkdtemp(source));
+    snprintf(child, sizeof(child), "/newroot/etc%s", strrchr(source, '/'));
+    CHECK(!mount("/oldroot/tmp", child, NULL, MS_BIND, NULL));
+    int parent = open("/newroot/etc", O_PATH | O_DIRECTORY);
+    unsigned flags = AT_EMPTY_PATH | recursive;
+    struct {
+        struct mount_attr attr;
+        unsigned long long extra;
+    } buf = { .attr.attr_set = MOUNT_ATTR_NOSUID, .extra = 1 };
+    CHECK(parent >= 0);
+    CHECK(syscall(SYS_mount_setattr, -1, "", flags, &buf.attr, 32) == -1 && errno == EBADF);
+    CHECK(syscall(SYS_mount_setattr, parent, "", 0, &buf.attr, 32) == -1 && errno == ENOENT);
+    CHECK(syscall(SYS_mount_setattr, parent, "", flags, &buf.attr, 31) == -1 && errno == EINVAL);
+    CHECK(syscall(SYS_mount_setattr, parent, "", flags, &buf, sizeof(buf)) == -1 && errno == E2BIG);
+    buf.extra = 0;
+    CHECK(!syscall(SYS_mount_setattr, AT_FDCWD, child, 0, &buf, sizeof(buf)));
+    struct statfs fs;
+    CHECK(!statfs(child, &fs) && (fs.f_flags & 7) == 2);
+    CHECK(!statfs("/newroot/etc", &fs) && !(fs.f_flags & 7));
+    buf.attr.attr_set = MOUNT_ATTR_RDONLY;
+    buf.attr.attr_clr = MOUNT_ATTR_NOSUID;
+    CHECK(syscall(SYS_mount_setattr, parent, "", flags, &buf.attr, 32) == -1 && errno == EPERM);
+    CHECK(!statfs("/newroot/etc", &fs) && !(fs.f_flags & 7));
+    buf.attr.attr_set = MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_RDONLY;
+    buf.attr.attr_clr = 0;
+    CHECK(!syscall(SYS_mount_setattr, parent, "", flags, &buf.attr, 32));
+    CHECK(!statfs("/newroot/etc", &fs) && (fs.f_flags & 7) == 7);
+    CHECK(!statfs(child, &fs) && (fs.f_flags & 7) == 7);
+    CHECK(!close(parent) && !umount2(child, MNT_DETACH) && !rmdir(source));
+    puts("MOUNT ATTRIBUTES PASS");
+    return 0;
+}
+
 static int readonly_bind_child(const char *covered) {
     CHECK(!unshare(CLONE_NEWNS));
     CHECK(!mkdir("newroot/etc", 0755) && !mkdir("newroot/proc", 0755));
@@ -235,6 +271,7 @@ static int readonly_bind_child(const char *covered) {
     snprintf(dst, sizeof(dst), "/proc/self/fd/%d", target);
     CHECK(!mount(src, dst, NULL, MS_SILENT | MS_BIND | MS_REC, NULL));
     CHECK(!close(source) && !close(target));
+    CHECK(!mount_attributes());
     unsigned long flags = MS_BIND | MS_REMOUNT | MS_SILENT | MS_NOSUID | MS_NODEV | MS_RELATIME;
     CHECK(!mount("none", "newroot/etc", NULL, flags | MS_RDONLY, NULL));
     CHECK(mount("none", "newroot/etc", NULL, flags, NULL) < 0 && errno == EPERM);
@@ -380,6 +417,8 @@ static int isolated_mounts(void) {
     CHECK(stat("/proc/self/ns/mnt", &s) == 0);
     b.initial = s.st_ino;
     CHECK(unshare(CLONE_NEWNS) == -1 && errno == EPERM);
+    struct mount_attr attr = {.attr_set = MOUNT_ATTR_NODEV};
+    CHECK(syscall(SYS_mount_setattr, AT_FDCWD, "/", 0, &attr, sizeof(attr)) == -1 && errno == EPERM);
     CHECK(mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL) == -1 && errno == EPERM);
     char base[] = "/tmp/mounts-XXXXXX";
     CHECK(mkdtemp(base));

@@ -106,8 +106,9 @@ official updater finished after about 158 seconds and restarted with
 the downloaded runtime. Its newer checker also exits 0 after
 [directory subtree binds #175](https://github.com/brianmayclone/anyos/issues/175)
 added separate read-only attachments for `/etc`, `/usr` and installed
-library directories. Both sandbox checks reported success. Bubblewrap
-uses its own fallback for the optional `mount_setattr` syscall.
+library directories. Both sandbox checks reported success. The updated
+Bubblewrap completed 16 recursive [`mount_setattr` calls #182](https://github.com/brianmayclone/anyos/issues/182)
+through directory descriptors in the unprivileged guest.
 
 - [Private tmpfs #146](https://github.com/brianmayclone/anyos/issues/146)
   stores data in bounded anyOS memory. The namespace test verifies
@@ -118,7 +119,10 @@ uses its own fallback for the optional `mount_setattr` syscall.
   preserve the visible submounts, procfs and open directory handles. Both
   switches require a private namespace with a single task. Disk bind
   remounts can tighten `ro`, `nosuid` and `nodev`. They cannot relax an
-  established restriction. Disk `noexec` remounts remain unsupported.
+  established restriction. The `mount_setattr` implementation validates
+  the entire visible subtree before it changes any mount. Disk `noexec`
+  remounts, ID mappings and changes to fixed procfs or tmpfs flags
+  remain unsupported.
 - The launcher uses [descriptor links #159](https://github.com/brianmayclone/anyos/issues/159)
   for Bash process substitution and [parent symlinks #162](https://github.com/brianmayclone/anyos/issues/162)
   to create its log directory. The [named pipe #85](https://github.com/brianmayclone/anyos/issues/85)

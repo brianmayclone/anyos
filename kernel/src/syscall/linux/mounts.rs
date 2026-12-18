@@ -91,28 +91,32 @@ fn mount_path(ptr: u64) -> Result<String, i32> {
             return Err(ENOENT);
         }
         let fd = number.parse::<u32>().map_err(|_| ENOENT)?;
-        let native = match scheduler::current_fd_get(fd).ok_or(EBADF)?.kind {
-            crate::fs::fd_table::FdKind::LinuxPath { id } => opath::directory(id)?,
-            crate::fs::fd_table::FdKind::File { .. } => linux_fd_path(fd)?,
-            // A procfs O_PATH descriptor belongs to LXE's synthetic
-            // proc mount. It has no backing directory in the native VFS.
-            crate::fs::fd_table::FdKind::LinuxProc {
-                file: LINUX_PROC_ROOT_DIR,
-                ..
-            } => {
-                return Ok(String::from("/proc"));
-            }
-            _ => return Err(ENOTDIR),
-        };
-        if !linux_path_under_rootfs(&current_linux_rootfs(), &native) {
-            return Err(EPERM);
-        }
-        path = linux_strip_rootfs(&native);
+        path = descriptor_target(fd)?;
     }
     if path.len() > 4096 || path.bytes().any(|b| b.is_ascii_control() || b == b'\\') {
         return Err(EINVAL);
     }
     Ok(path)
+}
+
+fn descriptor_target(fd: u32) -> Result<String, i32> {
+    let native = match scheduler::current_fd_get(fd).ok_or(EBADF)?.kind {
+        crate::fs::fd_table::FdKind::LinuxPath { id } => opath::directory(id)?,
+        crate::fs::fd_table::FdKind::File { .. } => linux_fd_path(fd)?,
+        // A procfs O_PATH descriptor belongs to LXE's synthetic
+        // proc mount. It has no backing directory in the native VFS.
+        crate::fs::fd_table::FdKind::LinuxProc {
+            file: LINUX_PROC_ROOT_DIR,
+            ..
+        } => {
+            return Ok(String::from("/proc"));
+        }
+        _ => return Err(ENOTDIR),
+    };
+    if !linux_path_under_rootfs(&current_linux_rootfs(), &native) {
+        return Err(EPERM);
+    }
+    Ok(linux_strip_rootfs(&native))
 }
 
 fn bind_path(ptr: u64) -> Result<String, i32> {
@@ -834,4 +838,119 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
         drop(removed);
     }
     0
+}
+
+const AT_RECURSIVE: u64 = 0x8000;
+const AT_NO_AUTOMOUNT: u64 = 0x800;
+
+fn attribute_target(dir: i32, path: u64, flags: u64) -> Result<String, i32> {
+    let raw = handlers::helpers::read_user_str_safe(path).ok_or(EFAULT)?;
+    if raw.is_empty() {
+        if flags & LINUX_AT_EMPTY_PATH == 0 {
+            return Err(ENOENT);
+        }
+        return if dir == LINUX_AT_FDCWD {
+            Ok(linux_absolute_path("."))
+        } else {
+            descriptor_target(dir as u32)
+        };
+    }
+    let native = linux_translate_at_path(dir, path)?;
+    let resolved =
+        linux_resolve_translated_path(&native, flags & LINUX_AT_SYMLINK_NOFOLLOW == 0, false)?;
+    if !linux_path_under_rootfs(&current_linux_rootfs(), &resolved) {
+        return Err(EPERM);
+    }
+    Ok(linux_strip_rootfs(&resolved))
+}
+
+fn update_attributes(dir: i32, path: u64, flags: u64, attr: u64, size: u64) -> Result<(), i32> {
+    const ATTR_SIZE: u64 = 32;
+    const ATTRIBUTES: u64 = MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC;
+    if size < ATTR_SIZE
+        || flags
+            & !(AT_RECURSIVE | AT_NO_AUTOMOUNT | LINUX_AT_EMPTY_PATH | LINUX_AT_SYMLINK_NOFOLLOW)
+            != 0
+    {
+        return Err(EINVAL);
+    }
+    if size > 4096 {
+        return Err(E2BIG);
+    }
+    let data = handlers::helpers::copy_user_bytes(attr, size as usize, 4096).ok_or(EFAULT)?;
+    if data[ATTR_SIZE as usize..].iter().any(|&v| v != 0) {
+        return Err(E2BIG);
+    }
+    // Both Linux ABIs pass four fixed-width u64s. Future fields must be
+    // zero. The user namespace fd only applies to unsupported ID maps.
+    let mut fields = [0u64; 4];
+    for (out, bytes) in fields.iter_mut().zip(data.chunks_exact(8)) {
+        *out = u64::from_ne_bytes(bytes.try_into().unwrap());
+    }
+    let [set, clear, propagation, _userns] = fields;
+    if (set | clear) & !ATTRIBUTES != 0 || !matches!(propagation, 0 | MS_PRIVATE | MS_SLAVE) {
+        return Err(EOPNOTSUPP);
+    }
+    let ns = writable()?;
+    let target = attribute_target(dir, path, flags)?;
+    if target.contains('\0') {
+        return Err(EINVAL);
+    }
+    let mut table = ns.bindings.lock();
+    if !pivoted(&table) {
+        return Err(EOPNOTSUPP);
+    }
+    let root = table
+        .iter()
+        .rposition(|b| *b.target == target)
+        .ok_or(EINVAL)?;
+    let recursive = flags & AT_RECURSIVE != 0;
+    let mut updates = Vec::new();
+    updates.try_reserve(table.len()).map_err(|_| ENOMEM)?;
+    // Validate the entire visible subtree before committing any changes.
+    // Covered mounts, including the stacked previous root, remain untouched.
+    for (i, entry) in table.iter().enumerate() {
+        if i != root
+            && (!recursive
+                || entry.target.starts_with(STACK)
+                || (target != "/" && !linux_path_under_rootfs(&target, &entry.target))
+                || table[i + 1..]
+                    .iter()
+                    .any(|other| other.target == entry.target))
+        {
+            continue;
+        }
+        let fixed = if let Some(ram) = entry.ram.as_ref() {
+            Some(MS_NOSUID | MS_NODEV | if ram.quota.noexec { MS_NOEXEC } else { 0 })
+        } else if entry.source.as_ref() == "/proc" {
+            Some(MS_NOSUID | MS_NODEV | MS_NOEXEC)
+        } else {
+            None
+        };
+        let old = fixed.unwrap_or(entry.flags);
+        let next = (old & !clear) | set;
+        if old & !next != 0 {
+            return Err(EPERM);
+        }
+        if old == next {
+            continue;
+        }
+        // Procfs and tmpfs have fixed restrictions. The original LXE
+        // root also includes a synthetic procfs with no separate entry.
+        if fixed.is_some()
+            || next & MS_NOEXEC != 0
+            || (recursive && entry.source.as_ref() == "/" && next & MS_RDONLY != 0)
+        {
+            return Err(EOPNOTSUPP);
+        }
+        updates.push((i, next));
+    }
+    for (i, next) in updates {
+        table[i].flags = next;
+    }
+    Ok(())
+}
+
+pub(super) fn setattr(dir: i32, path: u64, flags: u64, attr: u64, size: u64) -> u64 {
+    update_attributes(dir, path, flags, attr, size).map_or_else(linux_err, |_| 0)
 }

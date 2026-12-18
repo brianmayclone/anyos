@@ -308,6 +308,7 @@ const LINUX_SYS_RSEQ: u64 = 334;
 const LINUX_SYS_CLONE3: u64 = 435;
 const LINUX_SYS_CLOSE_RANGE: u64 = 436;
 const LINUX_SYS_FACCESSAT2: u64 = 439;
+const LINUX_SYS_MOUNT_SETATTR: u64 = 442;
 
 const LINUX_AT_FDCWD: i32 = -100;
 const LINUX_AT_SYMLINK_NOFOLLOW: u64 = 0x100;
@@ -547,6 +548,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_CHROOT => namespace::chroot(a1),
         LINUX_SYS_PIVOT_ROOT => mounts::pivot_root(a1, a2),
         LINUX_SYS_MOUNT => mounts::mount(a1, a2, a3, a4, a5),
+        LINUX_SYS_MOUNT_SETATTR => mounts::setattr(linux_i32_arg(a1), a2, linux_u32_arg(a3) as u64, a4, a5),
         LINUX_SYS_UMOUNT2 => mounts::umount(a1, a2),
         LINUX_SYS_CLONE3 => linux_clone3(regs, a1, a2),
         LINUX_SYS_FORK => linux_fork(regs),
@@ -871,6 +873,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_CHROOT => "chroot",
         LINUX_SYS_PIVOT_ROOT => "pivot_root",
         LINUX_SYS_MOUNT => "mount",
+        LINUX_SYS_MOUNT_SETATTR => "mount_setattr",
         LINUX_SYS_UMOUNT2 => "umount2",
         LINUX_SYS_CLONE3 => "clone3",
         _ => "unknown-linux",

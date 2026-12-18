@@ -269,6 +269,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         435 => LINUX_SYS_CLONE3,
         436 => LINUX_SYS_CLOSE_RANGE,
         439 => LINUX_SYS_FACCESSAT2,
+        442 => LINUX_SYS_MOUNT_SETATTR,
         n => {
             crate::serial_verbose_println!("lxe i386: unsupported syscall {}", n);
             return linux_err(ENOSYS);
