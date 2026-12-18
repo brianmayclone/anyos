@@ -5,7 +5,7 @@ API int SetWindowPos(u32, u32, int, int, int, int, u32);
 API int MoveWindow(u32, int, int, int, int, int);
 
 static struct {
-    u32 atom, ready, proceed, root, child, main;
+    u32 atom, ready, proceed, root, child, main, worker_dc;
 } ui_threads;
 
 static int __stdcall surface_proc(u32 h, u32 msg, u32 w, u32 l) {
@@ -26,6 +26,10 @@ static u32 __stdcall surface_worker(void *arg) {
     u32 first = add_test_button(h, 11), second = add_test_button(h, 12);
     if (!first || !second || SetFocus(first) || SetFocus(second) != first)
         return 2;
+    u32 dc = GetDC(h);
+    if (!dc || !Rectangle(dc, 0, 50, 40, 90))
+        return 6;
+    ui_threads.worker_dc = dc;
     ui_threads.root = h;
     ui_threads.child = first;
     if (!SetEvent(ui_threads.ready) || WaitForSingleObject(ui_threads.proceed, 5000))
@@ -34,6 +38,8 @@ static u32 __stdcall surface_worker(void *arg) {
     if (!PeekMessageW(msg, h, 0x417, 0x417, 1) || msg[0] != h || DispatchMessageW(msg) != 62 ||
         SetFocus(first) != second || !PostMessageW(ui_threads.main, 0x417, 21, 22))
         return 4;
+    if (!Rectangle(dc, 40, 50, 90, 90) || !ReleaseDC(h, dc))
+        return 7;
     return DestroyWindow(h) ? 0 : 5;
 }
 
@@ -63,11 +69,18 @@ static int ui_threads_test(void) {
     if (!first || !second || first == ui_threads.child || GetDlgItem(h, 11) != first ||
         SetFocus(first) || SetFocus(second) != first || !PostMessageW(root, 0x417, 30, 32))
         return 84;
+    u32 dc = GetDC(h);
+    if (!dc || ReleaseDC(root, ui_threads.worker_dc) || !Rectangle(dc, 0, 50, 50, 119) ||
+        !ReleaseDC(h, dc) || !(dc = GetDC(h)) || !MoveWindow(h, 80, 110, 290, 110, 0) ||
+        !Rectangle(dc, 30, 50, 80, 109) ||
+        !ReleaseDC(h, dc) || !(dc = GetDC(h)))
+        return 88;
     if (!SetEvent(ui_threads.proceed) || WaitForSingleObject(thread, 5000) ||
         !GetExitCodeThread(thread, &code) || code)
         return 85;
     u32 msg[7];
-    if (GetWindowThreadProcessId(root, 0) || GetWindowThreadProcessId(ui_threads.child, 0) ||
+    if (!Rectangle(dc, 90, 50, 120, 109) || !ReleaseDC(h, dc) || GetWindowThreadProcessId(root, 0) ||
+        GetWindowThreadProcessId(ui_threads.child, 0) ||
         !PeekMessageW(msg, h, 0x417, 0x417, 1) || msg[0] != h || DispatchMessageW(msg) != 43 ||
         SetFocus(first) != second || !DestroyWindow(h))
         return 86;

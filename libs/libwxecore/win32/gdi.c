@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// GDI objects for the PE32 single-window UI thread.
+// PE32 GDI objects and per-thread window surfaces.
 #include "runtime.h"
 #include "../gdi_raster.h"
 
@@ -9,16 +9,27 @@ int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 // handle prevents a released context from referring to the next occupant.
 enum { DC_BASE = 0x5d000000, STOCK = 0x5c000000 };
 typedef struct {
-    u32 handle, owner, surface, font, brush, pen;
+    u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
     int opaque, painting;
 } Context;
 static Context contexts[32];
-static u32 dc_serial;
+static u32 dc_serial, dc_lock;
+// Only the owning thread paints or releases a DC. Lock the shared slots
+// during lookup and updates, never across a host request or a flush.
+static void enter_dc(void) {
+    while (__atomic_exchange_n(&dc_lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+}
+static void leave_dc(void) { __atomic_store_n(&dc_lock, 0, __ATOMIC_RELEASE); }
+static u32 current_tid(void) { return DWORD(teb() + 0x24); }
 
 static Context *context(u32 dc) {
     Context *d = contexts + (dc & 31);
-    if (!dc || d->handle != dc) {
+    enter_dc();
+    int valid = dc && d->handle == dc && d->tid == current_tid();
+    leave_dc();
+    if (!valid) {
         SetLastError(6);
         return NULL;
     }
@@ -30,11 +41,13 @@ u32 WIN(GetDC, 4) GetDC(u32 owner) {
         SetLastError(1400);
         return 0;
     }
+    enter_dc();
     for (unsigned i = 0; i < 32; i++) {
         if (contexts[i].handle)
             continue;
         u32 handle = DC_BASE | ((++dc_serial & 0x7ffff) << 5) | i;
         contexts[i] = (Context){.handle = handle,
+                                .tid = current_tid(),
                                 .owner = owner,
                                 .surface = surface,
                                 .font = STOCK + 13,
@@ -43,8 +56,10 @@ u32 WIN(GetDC, 4) GetDC(u32 owner) {
                                 .background = 0xffffff,
                                 .dc_brush = 0xffffff,
                                 .opaque = 2};
+        leave_dc();
         return handle;
     }
+    leave_dc();
     SetLastError(8);
     return 0;
 }
@@ -55,7 +70,9 @@ int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
         return 0;
     }
     int ok = GdiFlush();
+    enter_dc();
     *d = (Context){0};
+    leave_dc();
     return ok;
 }
 int WIN(GetDeviceCaps, 8) GetDeviceCaps(u32 handle, int cap) {
@@ -297,7 +314,7 @@ static int get_object(u32 h, int size, u8 *out, int wide) {
 }
 int WIN(GetObjectW, 12) GetObjectW(u32 h, int size, u8 *out) { return get_object(h, size, out, 1); }
 int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) { return get_object(h, size, out, 0); }
-int WIN(DeleteObject, 4) DeleteObject(u32 h) {
+static int delete_object(u32 h) {
     if (h - STOCK < 20 || in_use(h))
         return 0;
     if (pen_object(h)) {
@@ -319,8 +336,33 @@ int WIN(DeleteObject, 4) DeleteObject(u32 h) {
             return 0;
     return __atomic_compare_exchange_n(font_ids + (h & 63), &h, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
+int WIN(DeleteObject, 4) DeleteObject(u32 h) {
+    enter_dc();
+    int ok = delete_object(h);
+    leave_dc();
+    return ok;
+}
 u32 wxe_font_message(u32 hwnd, u32 msg, u32 h) {
+    if (!hwnd)
+        return 0;
+    if (msg != 0x31) {
+        int height = 13;
+        if (h) {
+            const LogicalFont *font = font_object(h);
+            if (!font)
+                return 0;
+            int n = font->attr.height;
+            if (n < -256 || n > 256)
+                return 0;
+            if (n)
+                height = n < 0 ? -n : n;
+        }
+        if (!wxe_call(0x149, hwnd, height, 0, 0))
+            return 0;
+    }
+    enter_dc();
     unsigned slot = 128;
+    u32 result = 0;
     for (unsigned i = 0; i < 128; i++) {
         if (selected[i].hwnd == hwnd) {
             slot = i;
@@ -329,40 +371,38 @@ u32 wxe_font_message(u32 hwnd, u32 msg, u32 h) {
         if (!selected[i].hwnd && slot == 128)
             slot = i;
     }
-    if (!hwnd || slot == 128)
-        return 0;
-    if (msg == 0x31)
-        return selected[slot].font;
-    int height = 13;
-    if (h) {
-        const LogicalFont *font = font_object(h);
-        if (!font)
-            return 0;
-        int n = font->attr.height;
-        if (n < -256 || n > 256)
-            return 0;
-        if (n)
-            height = n < 0 ? -n : n;
+    if (slot < 128) {
+        if (msg == 0x31)
+            result = selected[slot].font;
+        else {
+            selected[slot].hwnd = h ? hwnd : 0;
+            selected[slot].font = h;
+        }
     }
-    if (wxe_call(0x149, hwnd, height, 0, 0)) {
-        selected[slot].hwnd = h ? hwnd : 0;
-        selected[slot].font = h;
-    }
-    return 0;
+    leave_dc();
+    return result;
 }
 // One retained, top-down ARGB client area per WXE window, shared between
 // ordinary GDI and GDI+. Only the checked DIB service sees the final frame.
 void *malloc(size_t);
 void free(void *);
-static struct {
+typedef struct {
     u32 window, width, height, *pixels;
     int dirty;
-} canvas;
+} Canvas;
+// The UI thread owns one native top-level. Its private TEB storage follows
+// the thread exit flag (0x814) and precedes the TLS generations (0x900).
+_Static_assert(0x818 + sizeof(Canvas) <= 0x900, "TEB canvas storage");
+#define canvas (*(Canvas *)PTR(teb() + 0x818))
 static void discard_canvas(u32 window) {
     if (canvas.pixels && canvas.window == window) {
         free(canvas.pixels);
         __builtin_memset(&canvas, 0, sizeof(canvas));
     }
+}
+void wxe_dc_resized(u32 window, u32 w, u32 h) {
+    if (canvas.width != w || canvas.height != h)
+        discard_canvas(window);
 }
 u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
     Context *d = context(handle);
@@ -394,9 +434,10 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
     *height = canvas.height;
     return canvas.pixels;
 }
-int wxe_dc_valid(u32 handle, const u32 *bits) {
+int wxe_dc_valid(u32 handle, const u32 *bits, u32 width, u32 height) {
     Context *d = context(handle);
-    return d && bits && bits == canvas.pixels && canvas.window == d->surface;
+    return d && bits && bits == canvas.pixels && canvas.window == d->surface &&
+           width == canvas.width && height == canvas.height;
 }
 void wxe_dc_dirty(void) { canvas.dirty = 1; }
 int WIN(GdiFlush, 0) GdiFlush(void) {
@@ -441,18 +482,21 @@ int WIN(EndPaint, 8) EndPaint(u32 window, const Paint *ps) {
 
 void wxe_release_window_dc(u32 hwnd) {
     discard_canvas(hwnd);
+    enter_dc();
     for (unsigned i = 0; i < 128; i++)
         if (selected[i].hwnd == hwnd)
             selected[i].hwnd = selected[i].font = 0;
     for (unsigned i = 0; i < 32; i++)
-        if (contexts[i].surface == hwnd)
+        if (contexts[i].tid == current_tid() && contexts[i].surface == hwnd)
             contexts[i] = (Context){0};
+    leave_dc();
 }
 
 u32 WIN(SelectObject, 8) SelectObject(u32 handle, u32 h) {
     Context *d = context(handle);
     if (!d)
         return 0;
+    enter_dc();
     u32 *slot;
     if (font_object(h))
         slot = &d->font;
@@ -461,11 +505,13 @@ u32 WIN(SelectObject, 8) SelectObject(u32 handle, u32 h) {
     else if (pen_object(h))
         slot = &d->pen;
     else {
+        leave_dc();
         SetLastError(6);
         return 0;
     }
     u32 old = *slot;
     *slot = h;
+    leave_dc();
     return old;
 }
 u32 WIN(GetCurrentObject, 8) GetCurrentObject(u32 handle, u32 type) {

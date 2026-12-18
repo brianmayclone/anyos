@@ -41,6 +41,7 @@ u32 wxe_font_message(u32 hwnd, u32 msg, u32 font);
 void wxe_release_window_dc(u32 hwnd);
 
 u32 *wxe_dc_pixels(u32 handle, int *width, int *height);
-int wxe_dc_valid(u32 handle, const u32 *pixels);
+void wxe_dc_resized(u32 window, u32 w, u32 h);
+int wxe_dc_valid(u32 handle, const u32 *pixels, u32 width, u32 height);
 void wxe_dc_dirty(void);
 int __stdcall GdiFlush(void);

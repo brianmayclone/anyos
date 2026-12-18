@@ -215,7 +215,7 @@ int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
     g->target->busy = 0;
     int status = OK;
     if (g->dc) {
-        if (wxe_dc_valid(g->dc, g->target->pixels) && !GdiFlush())
+        if (wxe_dc_valid(g->dc, g->target->pixels, g->target->width, g->target->height) && !GdiFlush())
             status = FAILURE;
         GdipDisposeImage(g->target);
     }
@@ -240,7 +240,7 @@ static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, 
     Bitmap *dst = g->target;
     // A window can have closed since the caller acquired this graphics
     // object. Its non-owning bitmap view must never outlive a live DC.
-    if (g->dc && !wxe_dc_valid(g->dc, dst->pixels))
+    if (g->dc && !wxe_dc_valid(g->dc, dst->pixels, dst->width, dst->height))
         return INVALID;
     if (src == dst)
         return BUSY;

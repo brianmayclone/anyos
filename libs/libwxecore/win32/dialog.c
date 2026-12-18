@@ -294,10 +294,16 @@ int WIN(SetForegroundWindow, 4) SetForegroundWindow(u32 hwnd) {
 }
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) { return wxe_call(0x12c, hwnd, 0, 0, 0); }
 int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
-    return wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);
+    int ok = wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);
+    if (ok && !(flags & 1))
+        wxe_dc_resized(hwnd, w, h);
+    return ok;
 }
 int WIN(MoveWindow, 24) MoveWindow(u32 hwnd, int x, int y, int w, int h, int repaint) {
-    return wxe_call12(0x129, hwnd, x, y, w, h, repaint, 0, 0, 0, 0, 0, 0);
+    int ok = wxe_call12(0x129, hwnd, x, y, w, h, repaint, 0, 0, 0, 0, 0, 0);
+    if (ok)
+        wxe_dc_resized(hwnd, w, h);
+    return ok;
 }
 int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return wxe_call(0x11d, hwnd, U(rect), 0, 0); }
 int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return wxe_call(0x11e, hwnd, U(rect), 0, 0); }
