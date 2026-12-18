@@ -1,0 +1,46 @@
+//! Native anyOS guest probe for the dynamically loaded libgl buffer API.
+#![no_std]
+#![no_main]
+
+use libgl_client as gl;
+anyos_std::entry!(main);
+
+fn main() {
+    assert!(gl::init() && gl::gl_init_software(32, 32));
+    let api = gl::NamedBuffers::load().expect("named buffers");
+    let mut ids = [0; 2];
+    api.create(&mut ids);
+    let [a, b] = ids;
+    assert!(api.is_buffer(a) && api.is_buffer(b));
+    let mut name = [0];
+    gl::gen_buffers(1, &mut name);
+    assert!(!api.is_buffer(name[0]));
+    gl::bind_buffer(gl::GL_ARRAY_BUFFER, name[0]);
+    assert!(api.is_buffer(name[0]));
+    api.storage(a, &[1, 2, 3, 4], 0);
+    api.storage(b, &[0; 4], gl::GL_DYNAMIC_STORAGE_BIT);
+    assert_eq!(api.parameter(a, gl::GL_BUFFER_IMMUTABLE_STORAGE), 1);
+    api.copy(a, b, 0, 0, 4);
+    api.update(b, 1, &[9]);
+    api.copy(b, a, 0, 0, 4);
+    let mut bytes = [0; 4];
+    api.read(a, 0, &mut bytes);
+    assert_eq!(bytes, [1, 9, 3, 4]);
+    gl::buffer_data(gl::GL_ARRAY_BUFFER, &[1; 8], gl::GL_STATIC_DRAW);
+    assert_eq!(api.parameter(name[0], gl::GL_BUFFER_SIZE), 8);
+    assert_eq!(gl::get_error(), 0);
+    api.update(a, 0, &[7]);
+    assert_eq!(gl::get_error(), 0x502);
+    api.data(a, &[0], gl::GL_STATIC_DRAW);
+    assert_eq!(gl::get_error(), 0x502);
+    api.copy(b, b, 0, 1, 3);
+    assert_eq!(gl::get_error(), 0x501);
+    api.read(b, -1, &mut bytes);
+    assert_eq!(gl::get_error(), 0x501);
+    api.storage(name[0], &[0], 0x80);
+    assert_eq!(gl::get_error(), 0x501);
+    gl::delete_buffers(&ids);
+    assert!(!api.is_buffer(a));
+    gl::delete_buffers(&name);
+    anyos_std::println!("NATIVE_NAMED_BUFFERS_PASS");
+}

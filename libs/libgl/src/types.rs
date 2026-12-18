@@ -179,3 +179,15 @@ pub const GL_SHADING_LANGUAGE_VERSION: GLenum = 0x8B8C;
 
 pub const GL_UNPACK_ALIGNMENT: GLenum = 0x0CF5;
 pub const GL_PACK_ALIGNMENT: GLenum = 0x0D05;
+
+// Desktop buffer storage and direct state access.
+pub const GL_DYNAMIC_STORAGE_BIT: GLbitfield = 0x0100;
+pub const GL_CLIENT_STORAGE_BIT: GLbitfield = 0x0200;
+pub const GL_MAP_READ_BIT: GLbitfield = 0x0001;
+pub const GL_MAP_WRITE_BIT: GLbitfield = 0x0002;
+pub const GL_MAP_PERSISTENT_BIT: GLbitfield = 0x0040;
+pub const GL_MAP_COHERENT_BIT: GLbitfield = 0x0080;
+pub const GL_BUFFER_IMMUTABLE_STORAGE: GLenum = 0x821F;
+pub const GL_BUFFER_STORAGE_FLAGS: GLenum = 0x8220;
+pub const GL_BUFFER_SIZE: GLenum = 0x8764;
+pub const GL_BUFFER_USAGE: GLenum = 0x8765;

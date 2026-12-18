@@ -534,7 +534,7 @@ pub fn clear(mask: GLbitfield) {
 
 /// Generate buffer objects.
 pub fn gen_buffers(n: i32, ids: &mut [u32]) {
-    (lib().gen_buffers)(n, ids.as_mut_ptr());
+    (lib().gen_buffers)(n.min(ids.len().min(i32::MAX as usize) as i32), ids.as_mut_ptr());
 }
 
 /// Delete buffer objects.
@@ -1117,4 +1117,67 @@ pub fn physics_set_plane_d(id: u32, d: f32) {
 /// Get number of bodies in the world.
 pub fn physics_body_count() -> u32 {
     (lib().physics_body_count)()
+}
+
+/// Optional desktop buffer entry points. Load after init() to support older
+/// anyOS images that provide only the bound-buffer interface.
+pub struct NamedBuffers {
+    create: extern "C" fn(i32, *mut u32),
+    is_buffer: extern "C" fn(u32) -> u8,
+    data: extern "C" fn(u32, isize, *const u8, GLenum),
+    storage: extern "C" fn(u32, isize, *const u8, GLbitfield),
+    sub_data: extern "C" fn(u32, isize, isize, *const u8),
+    read: extern "C" fn(u32, isize, isize, *mut u8),
+    copy: extern "C" fn(u32, u32, isize, isize, isize),
+    param: extern "C" fn(u32, GLenum, *mut i32),
+}
+
+pub const GL_DYNAMIC_STORAGE_BIT: GLbitfield = 0x0100;
+pub const GL_BUFFER_IMMUTABLE_STORAGE: GLenum = 0x821f;
+pub const GL_BUFFER_STORAGE_FLAGS: GLenum = 0x8220;
+pub const GL_BUFFER_SIZE: GLenum = 0x8764;
+
+impl NamedBuffers {
+    pub fn load() -> Option<Self> {
+        let handle = dl_open("/Libraries/libgl.so")?;
+        unsafe {
+            Some(Self {
+                create: core::mem::transmute(dl_sym(&handle, "glCreateBuffers")?),
+                is_buffer: core::mem::transmute(dl_sym(&handle, "glIsBuffer")?),
+                data: core::mem::transmute(dl_sym(&handle, "glNamedBufferData")?),
+                storage: core::mem::transmute(dl_sym(&handle, "glNamedBufferStorage")?),
+                sub_data: core::mem::transmute(dl_sym(&handle, "glNamedBufferSubData")?),
+                read: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferSubData")?),
+                copy: core::mem::transmute(dl_sym(&handle, "glCopyNamedBufferSubData")?),
+                param: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferParameteriv")?),
+            })
+        }
+    }
+
+    pub fn create(&self, ids: &mut [u32]) {
+        (self.create)(ids.len() as i32, ids.as_mut_ptr());
+    }
+    pub fn is_buffer(&self, id: u32) -> bool {
+        (self.is_buffer)(id) != 0
+    }
+    pub fn data(&self, id: u32, data: &[u8], usage: GLenum) {
+        (self.data)(id, data.len() as isize, data.as_ptr(), usage);
+    }
+    pub fn storage(&self, id: u32, data: &[u8], flags: GLbitfield) {
+        (self.storage)(id, data.len() as isize, data.as_ptr(), flags);
+    }
+    pub fn update(&self, id: u32, offset: isize, data: &[u8]) {
+        (self.sub_data)(id, offset, data.len() as isize, data.as_ptr());
+    }
+    pub fn read(&self, id: u32, offset: isize, dest: &mut [u8]) {
+        (self.read)(id, offset, dest.len() as isize, dest.as_mut_ptr());
+    }
+    pub fn copy(&self, from: u32, to: u32, src: isize, dst: isize, size: isize) {
+        (self.copy)(from, to, src, dst, size);
+    }
+    pub fn parameter(&self, id: u32, key: GLenum) -> i32 {
+        let mut value = 0;
+        (self.param)(id, key, &mut value);
+        value
+    }
 }
