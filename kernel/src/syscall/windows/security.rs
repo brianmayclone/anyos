@@ -1,4 +1,4 @@
-//! Security attributes for WXE mutexes, events and RPC ports. Keep the per-uid object
+//! Security attributes for WXE mutexes, events, services and RPC ports. Keep the per-uid object
 //! namespace. A DACL can further restrict opens, never expand that namespace.
 
 use super::{read_user_u16, read_user_u32, read_user_u64};
@@ -18,6 +18,7 @@ pub(super) enum Kind {
     Mutex,
     Event,
     Port,
+    Service,
 }
 
 impl Kind {
@@ -26,6 +27,7 @@ impl Kind {
             Self::Mutex => 0x1f0001,
             Self::Event => 0x1f0003,
             Self::Port => 0x1f0001,
+            Self::Service => 0xf01ff,
         }
     }
 
@@ -41,19 +43,23 @@ impl Kind {
             mask |= self.all();
         }
         if bits & 0x2000_0000 != 0 {
-            mask |= READ_CONTROL | SYNCHRONIZE;
+            mask |= if self == Self::Service {
+                READ_CONTROL | 0x170
+            } else {
+                READ_CONTROL | SYNCHRONIZE
+            };
             if self == Self::Port {
                 mask |= 1; // PORT_CONNECT
             }
         }
         if bits & 0x4000_0000 != 0 {
             mask |= READ_CONTROL;
-            if self == Self::Event {
+            if matches!(self, Self::Event | Self::Service) {
                 mask |= EVENT_MODIFY_STATE;
             }
         }
         if bits & 0x8000_0000 != 0 {
-            mask |= READ_CONTROL | 1;
+            mask |= READ_CONTROL | if self == Self::Service { 0x8d } else { 1 };
         }
         mask
     }
@@ -114,10 +120,10 @@ impl Trustee {
         })
     }
 
-    fn matches(&self, uid: u16, gid: u16) -> bool {
+    fn matches(&self, uid: u16, gid: u16, owner: bool) -> bool {
         match self {
-            // Only the creator's uid can reach this object's namespace.
-            Self::Everyone | Self::OwnerRights => true,
+            Self::Everyone => true,
+            Self::OwnerRights => owner,
             Self::Administrators => uid == 0,
             Self::User(id) => *id == u32::from(uid),
             Self::Group(id) => *id == u32::from(gid),
@@ -216,7 +222,14 @@ impl Policy {
             return Err(INVALID_ACL);
         }
         let bytes = copy_user_bytes(acl, size, u16::MAX as usize).ok_or(INVALID_ACL)?;
-        if !matches!(bytes[0], 2 | 4) || u16::from_le_bytes([bytes[2], bytes[3]]) as usize != size {
+        Self::parse_acl(&bytes, kind, port_integrity)
+    }
+
+    fn parse_acl(bytes: &[u8], kind: Kind, port_integrity: u32) -> Result<Self, u32> {
+        let size = bytes.len();
+        if size < 8 || size % 4 != 0 || !matches!(bytes[0], 2 | 4)
+            || u16::from_le_bytes([bytes[2], bytes[3]]) as usize != size
+        {
             return Err(INVALID_ACL);
         }
         let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
@@ -257,7 +270,12 @@ impl Policy {
         })
     }
 
-    pub(super) fn permits(&self, uid: u16, gid: u16, mut remaining: u32) -> bool {
+    pub(super) fn permits(&self, uid: u16, gid: u16, remaining: u32) -> bool {
+        // Per-user namespace objects are visible only to their owner.
+        self.check(uid, gid, true, remaining)
+    }
+
+    fn check(&self, uid: u16, gid: u16, owner: bool, mut remaining: u32) -> bool {
         // Same as GetTokenInformation(TokenIntegrityLevel) in win32/token.c.
         let caller = if uid == 0 { 0x3000 } else { 0x2000 };
         if caller < self.port_integrity {
@@ -266,11 +284,11 @@ impl Policy {
         let Some(rules) = &self.rules else {
             return true;
         };
-        if !self.owner_rights {
+        if owner && !self.owner_rights {
             remaining &= !(READ_CONTROL | WRITE_DAC);
         }
         for rule in rules {
-            if rule.mask & remaining == 0 || !rule.trustee.matches(uid, gid) {
+            if rule.mask & remaining == 0 || !rule.trustee.matches(uid, gid, owner) {
                 continue;
             }
             if rule.deny {
@@ -280,4 +298,39 @@ impl Policy {
         }
         remaining == 0
     }
+}
+
+// Machine services have a common namespace. Only uid 0 can create them,
+// and WXE does not support ownership transfer. Intersect this mask with
+// the caller's existing machine-hive permissions, never confer uid 0.
+pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
+    use crate::task::scheduler::{current_thread_gid, current_thread_uid};
+    if !(20..=8192).contains(&size) {
+        return Err(INVALID_DESCRIPTOR);
+    }
+    let bytes = copy_user_bytes(sd, size as usize, 8192).ok_or(INVALID_DESCRIPTOR)?;
+    let control = u16::from_le_bytes([bytes[2], bytes[3]]);
+    if bytes[0..2] != [1, 0] || control & 0x8004 != 0x8004
+        || control & !0x950c != 0 || bytes[4..16] != [0; 12]
+    {
+        return Err(INVALID_DESCRIPTOR);
+    }
+    let policy = match u32::from_le_bytes(bytes[16..20].try_into().unwrap()) {
+        0 if size == 20 => Policy::default(),
+        20 => Policy::parse_acl(&bytes[20..], Kind::Service, 0)?,
+        _ => return Err(INVALID_DESCRIPTOR),
+    };
+    let uid = current_thread_uid();
+    let gid = current_thread_gid();
+    let mut access = 0;
+    for bit in 0..20 {
+        let right = 1 << bit;
+        if right & Kind::Service.all() != 0 && policy.check(uid, gid, uid == 0, right) {
+            access |= right;
+        }
+    }
+    if !super::write_user_u32(out, access) {
+        return Err(87);
+    }
+    Ok(())
 }

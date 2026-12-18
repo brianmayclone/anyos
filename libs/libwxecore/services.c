@@ -4,8 +4,10 @@
 #include "win32/dispatcher.h"
 typedef uintptr_t Handle;
 #ifdef _M_IX86
+static u32 WxeService(u32 op, Handle a, Handle b, Handle c) { return wxe_call(0x2c2, op, a, b, c); }
 static int principal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 0) == 1; }
 #else
+DISPATCH_IMPORT u32 WxeService(u32, Handle, Handle, Handle);
 DISPATCH_IMPORT int WxeCurrentPrincipal(u32 *);
 #define principal WxeCurrentPrincipal
 #endif
@@ -98,13 +100,14 @@ static int equal(const u16 *a, const u16 *b) {
     }
     return *a == *b;
 }
-static int access_mask(u32 kind, u32 *mask) {
+static int access_mask(u32 kind, u32 *mask, u32 acl) {
     u32 identity;
     if (!principal(&identity))
         return fail(DENIED);
     u32 all = kind == MANAGER ? 0xf003f : 0xf01ff;
     u32 read = kind == MANAGER ? 0x20014 : 0x2008d;
     u32 allowed = (identity & 0xffff) ? read | (kind == MANAGER ? 1u : 0u) : all;
+    allowed &= acl;
     u32 requested = *mask;
     u32 rights = requested & ~(0xf0000000u | 0x02000000u);
     if (requested & 0x02000000)
@@ -127,7 +130,7 @@ Handle WIN(OpenSCManagerW, 12) OpenSCManagerW(const u16 *machine, const u16 *db,
         return fail(UNSUPPORTED);
     if (db && !equal(db, L"ServicesActive"))
         return fail(NO_DATABASE);
-    if (!access_mask(MANAGER, &access))
+    if (!access_mask(MANAGER, &access, UINT32_MAX))
         return 0;
     return publish(MANAGER, access | 1, NULL);
 }
@@ -146,13 +149,14 @@ static int service_path(const u16 *name, ServicePath path) {
     path[n] = 0;
     return 1;
 }
-static int service_key(const u16 *name, Handle *key) {
+static int open_key(const u16 *name, u32 mode, Handle *key) {
     ServicePath path;
     if (!service_path(name, path))
         return 0;
-    long err = RegOpenKeyExW(0x80000002u, path, 0, 0x101, key);
+    long err = RegOpenKeyExW(0x80000002u, path, 0, 0x100 | mode, key);
     return err ? fail(err == 2 ? NO_SERVICE : (u32)err) : 1;
 }
+static int service_key(const u16 *name, Handle *key) { return open_key(name, 1, key); }
 static int number(Handle key, const u16 *name, u32 *out) {
     u32 kind, bytes = 4;
     long err = RegQueryValueExW(key, name, NULL, &kind, out, &bytes);
@@ -160,14 +164,16 @@ static int number(Handle key, const u16 *name, u32 *out) {
         return fail(err == 2 ? NO_SERVICE : BAD_DATA);
     return 1;
 }
+static int service_acl(Handle key, u32 *access);
 Handle WIN(OpenServiceW, 12) OpenServiceW(Handle manager, const u16 *name, u32 access) {
     Handle key;
     u32 type;
     if (!lookup(manager, MANAGER, 1, NULL) || !service_key(name, &key))
         return 0;
-    int ok = number(key, L"Type", &type);
+    u32 acl;
+    int ok = number(key, L"Type", &type) && service_acl(key, &acl);
     RegCloseKey(key);
-    if (!ok || !access_mask(SERVICE, &access))
+    if (!ok || !access_mask(SERVICE, &access, acl))
         return 0;
     return publish(SERVICE, access, name);
 }
@@ -314,7 +320,7 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
                const u16 *dependencies, const u16 *account, const u16 *password) {
     ServicePath path;
     if (!lookup(manager, MANAGER, 2, NULL) || !service_path(name, path) ||
-        !access_mask(SERVICE, &access))
+        !access_mask(SERVICE, &access, UINT32_MAX))
         return 0;
     if (!binary || !*binary || start < 2 || start > 4 || error > 3)
         return fail(INVALID);
@@ -368,3 +374,5 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
     }
     return h;
 }
+
+#include "win32/service_config.h"

@@ -17,6 +17,52 @@ typedef uintptr_t (__stdcall *CreateServiceProc)(
     uintptr_t, const uint16_t *, const uint16_t *, unsigned, unsigned, unsigned, unsigned,
     const uint16_t *, const uint16_t *, unsigned *, const uint16_t *, const uint16_t *, const uint16_t *);
 
+static int test_service_security(uintptr_t sc, const uint16_t *name, uintptr_t old) {
+    uintptr_t module = GetModuleHandleA("advapi32.dll");
+    typedef int (__stdcall *Set)(uintptr_t, unsigned, const void *);
+    typedef int (__stdcall *Query)(uintptr_t, unsigned, void *, unsigned, unsigned *);
+    Set set = GetProcAddress(module, "SetServiceObjectSecurity");
+    Query query = GetProcAddress(module, "QueryServiceObjectSecurity");
+    Set change = GetProcAddress(module, "ChangeServiceConfig2W");
+    Query config = GetProcAddress(module, "QueryServiceConfig2W");
+    // D:(D;;LC;;;WD)(A;;GA;;;WD). An explicit deny must win over the
+    // later generic grant, including when asking for MAXIMUM_ALLOWED.
+    static unsigned sd[] = {
+        0x80040001, 0, 0, 0, 20, 0x300002, 2,
+        0x140001, 4, 0x101, 0x1000000, 0,
+        0x140000, 0x10000000, 0x101, 0x1000000, 0
+    };
+    unsigned bytes, status[7], copy[sizeof sd / 4];
+    uintptr_t all = OpenServiceW(sc, name, 0xf01ff);
+    if (!all || !set || !query || !change || !config || set(all, 8, sd) || GetLastError() != 50 ||
+        !set(all, 4, sd) || !QueryServiceStatus(old, status) || OpenServiceW(sc, name, 4) ||
+        GetLastError() != 5 || query(old, 4, NULL, 0, &bytes) || GetLastError() != 5 ||
+        query(all, 4, NULL, 0, &bytes) || GetLastError() != 122 || bytes != sizeof sd)
+        return 567;
+    sd[7] = 0x180001; // Overlong deny ACE. Preserve the previous DACL.
+    if (set(all, 4, sd) || GetLastError() != 1336 || !query(all, 4, copy, sizeof copy, &bytes))
+        return 568;
+    sd[7] = 0x140001;
+    for (unsigned i = 0; i < sizeof sd / 4; ++i)
+        if (sd[i] != copy[i])
+            return 569;
+    uintptr_t max = OpenServiceW(sc, name, 0x02000000);
+    const uint16_t *text = L"Probe";
+    struct { uint16_t *value, data[6]; } desc;
+    if (!max || QueryServiceStatus(max, status) || GetLastError() != 5 ||
+        change(old, 1, &text) || GetLastError() != 5 || !change(all, 1, &text) ||
+        config(max, 1, NULL, 0, &bytes) || GetLastError() != 122 ||
+        bytes != sizeof(void *) + sizeof desc.data ||
+        !config(max, 1, &desc, sizeof desc, &bytes) || desc.value != desc.data ||
+        desc.value[0] != 'P' || desc.value[4] != 'e' || desc.value[5])
+        return 570;
+    text = L"";
+    if (!change(all, 1, &text) || !config(max, 1, &desc, sizeof desc, &bytes) ||
+        desc.value || bytes != sizeof(void *) || !CloseServiceHandle(max) || !CloseServiceHandle(all))
+        return 571;
+    return 0;
+}
+
 static int test_service_install(void) {
     CreateServiceProc create = GetProcAddress(GetModuleHandleA("advapi32.dll"), "CreateServiceW");
     static const uint16_t name[] = L"WXE.Service.Test";
@@ -54,6 +100,9 @@ static int test_service_install(void) {
     for (unsigned i = 0; i < sizeof path / 2; ++i)
         if (cfg.path[i] != path[i])
             return 565;
+    int result = test_service_security(sc, name, h);
+    if (result)
+        return result;
     if (!CloseServiceHandle(h) || RegDeleteKeyExW(0x80000002u, key, 0x100, 0) ||
         OpenServiceW(sc, name, 1) || GetLastError() != 1060 || !CloseServiceHandle(sc))
         return 566;

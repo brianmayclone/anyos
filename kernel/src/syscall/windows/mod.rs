@@ -421,6 +421,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         // Debugger output is independent of the application's standard
         // streams. A redirected pipe may contain a private child protocol.
         0x02c1 => return rpc::dispatch(a1 as u32, a2, a3, a4).err().unwrap_or(0) as u64,
+        0x02c2 if a1 == 1 => return security::service_mask(a2, a3, a4).err().unwrap_or(0) as u64,
         0x02b2 | 0x02b3 => {
             if a1 != 0 && crate::drivers::serial::is_verbose() {
                 if nr == 0x02b3 {
