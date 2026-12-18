@@ -19,6 +19,11 @@ void mainCRTStartup(void) {
     if (RegGetValueW(root, path, L"number", 16, 0, &value, &n) || value != 0x10203040 || n != 4 ||
         RegOpenKeyExW(root, path, 0, 2, &h) || RegSetValueExW(h, L"Reply", 0, 1, L"OK", 6) || RegCloseKey(h))
         ExitProcess(61);
+    path = L"Software\\WXE Test\\MixedABI\\SESSION";
+    if (RegGetValueW(root, path, L"nonce", 16, 0, &value, &n) || value != 0x10203040 || n != 4 ||
+        RegOpenKeyExW(root, path, 0, 2, &h) || RegSetValueExW(h, L"Response", 0, 1, L"OK", 6) ||
+        RegCloseKey(h))
+        ExitProcess(62);
     uint64_t pid;
     unsigned short selector;
     int wow = 1;

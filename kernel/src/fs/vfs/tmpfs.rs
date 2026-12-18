@@ -830,6 +830,9 @@ impl Route {
 }
 
 pub(super) fn route(path: &str) -> Route {
+    if let Some(route) = crate::syscall::windows::registry::route(path) {
+        return route;
+    }
     if crate::task::linux_identity::MountNamespace::active() {
         if let Some(route) = crate::syscall::linux::private_mount(path) {
             return route;

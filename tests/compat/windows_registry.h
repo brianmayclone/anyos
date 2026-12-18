@@ -108,7 +108,28 @@ static int test_enumeration(TestKey key) {
     return 0;
 }
 
+static int test_temporary_keys(void) {
+    TestKey user = (TestKey)(int32_t)0x80000001u, key, sub;
+    unsigned disposition, children = 0, n = 20, stamp[2];
+    uint16_t name[20];
+    if (RegCreateKeyExW(user, L"Software\\WXE Test\\Boot", 0, NULL, 0, 15, NULL, &key, NULL) ||
+        RegCreateKeyExW(key, L"Temporary\\Child", 0, NULL, 1, 3, NULL, &sub, NULL) ||
+        RegSetValueExW(sub, L"Number", 0, 4, &n, 4) || RegCloseKey(sub))
+        return 223;
+    if (RegQueryInfoKeyW(key, NULL, NULL, NULL, &children, NULL, NULL, NULL, NULL, NULL, NULL, NULL) ||
+        children != 1 || RegEnumKeyExW(key, 0, name, &n, NULL, NULL, NULL, stamp) ||
+        n != 9 || name[0] != 'T' || name[8] != 'Y' || name[9])
+        return 224;
+    if (RegCreateKeyExW(key, L"Temporary\\Child", 0, NULL, 0, 3, NULL, &sub, &disposition) ||
+        disposition != 2 || RegDeleteValueW(sub, L"Number") || RegCloseKey(sub) || RegCloseKey(key))
+        return 225;
+    return 0;
+}
+
 static int test_inventory(void) {
+    int temporary = test_temporary_keys();
+    if (temporary)
+        return temporary;
     int classes = test_class_names();
     if (classes)
         return classes;

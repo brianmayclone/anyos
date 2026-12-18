@@ -4,6 +4,12 @@
 use super::*;
 use crate::syscall::handlers::{self, helpers};
 
+// anyOS stores one RMDC nibble per class, including for encoded POSIX
+// modes. The owner modify bit is 0x200, not Unix octal 0200.
+pub(super) fn read_only(mode: u16) -> bool {
+    mode & (crate::fs::permissions::PERM_MODIFY * 0x111) == 0
+}
+
 const MAX_CONVERSION: usize = 1 << 20;
 
 // Search handles are independent of file descriptors. Never truncate the
@@ -148,7 +154,7 @@ fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
     } else {
         FILE_ATTRIBUTE_NORMAL
     };
-    if stat.mode & 0o222 == 0 {
+    if read_only(stat.mode) {
         attrs |= FILE_ATTRIBUTE_READONLY;
     }
     data[0..4].copy_from_slice(&attrs.to_le_bytes());
@@ -221,7 +227,7 @@ fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
     } else {
         FILE_ATTRIBUTE_NORMAL
     };
-    if entry.mode & 0o222 == 0 {
+    if read_only(entry.mode) {
         flags |= FILE_ATTRIBUTE_READONLY;
     }
     attrs[..4].copy_from_slice(&flags.to_le_bytes());
@@ -414,7 +420,7 @@ fn write_crt_entry(entry: &crate::fs::file::DirEntry, out: u64, wide: bool) -> O
     if entry.file_type == crate::fs::file::FileType::Directory {
         buf[0] = FILE_ATTRIBUTE_DIRECTORY as u8;
     }
-    if entry.mode & 0o222 == 0 {
+    if read_only(entry.mode) {
         buf[0] |= FILE_ATTRIBUTE_READONLY as u8;
     }
     buf[8..32].fill(0xff); // directory entries do not carry timestamps
@@ -484,7 +490,10 @@ fn edit_path(name: &str, create: bool) -> Result<String, u32> {
         return Err(5);
     }
     let (uid, gid, mode) = crate::fs::vfs::get_permissions(parent).map_err(|_| 3u32)?;
-    if !check_permission(uid, gid, mode, if create { PERM_CREATE } else { PERM_DELETE }) {
+    // tmpfs validates write + search on its parent at mutation time.
+    // Encoded POSIX directories have no separate native delete bit.
+    let modify = create || crate::fs::vfs::tmpfs::volume(parent).is_some();
+    if !check_permission(uid, gid, mode, if modify { PERM_CREATE } else { PERM_DELETE }) {
         return Err(5);
     }
     Ok(native)
@@ -568,7 +577,7 @@ fn file_error(error: crate::fs::vfs::FsError) -> u32 {
 fn existing_file(ptr: u64) -> Result<String, u32> {
     let path = edit_path(&read_wxe_string(ptr, true).ok_or(87u32)?, false)?;
     let st = crate::fs::vfs::stat(&path).map_err(file_error)?;
-    if st.file_type != crate::fs::file::FileType::Regular || st.is_symlink || st.mode & 0o222 == 0 {
+    if st.file_type != crate::fs::file::FileType::Regular || st.is_symlink || read_only(st.mode) {
         return Err(5);
     }
     Ok(path)

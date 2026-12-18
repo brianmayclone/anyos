@@ -23,6 +23,7 @@ mod sections;
 mod threads;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, ThreadModule, NORMAL_PRIORITY};
+pub(crate) mod registry;
 mod resources;
 mod security;
 mod sharing;
@@ -1099,7 +1100,7 @@ fn wxe_get_file_attributes(name_ptr: u64, wide: bool) -> u64 {
             } else {
                 FILE_ATTRIBUTE_NORMAL
             };
-            if st.mode & 0o222 == 0 {
+            if files::read_only(st.mode) {
                 attrs |= FILE_ATTRIBUTE_READONLY;
             }
             attrs as u64

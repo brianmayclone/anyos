@@ -59,7 +59,7 @@ enum {
 typedef struct {
     Unit path[MAX_PATH_UNITS];
     unsigned root, access, view;
-    int system;
+    int system, temporary;
 } Key;
 static struct {
     unsigned id;
@@ -96,7 +96,7 @@ static int lookup(Handle h, Key *out) {
         out->access = ~0u;
         out->view = sizeof(Handle) == 8 ? VIEW_64 : VIEW_32;
         out->path[0] = 0;
-        out->system = 0;
+        out->system = out->temporary = 0;
         return 0;
     }
     if (h < BASE || h >= BASE + 0x1000000)
@@ -226,6 +226,68 @@ static int directory(Unit *path) {
     return attr != ~0u && (attr & 16) ? 0 : DENIED;
 }
 
+// Temporary keys share the disk key namespace but keep all bytes in the
+// boot hive. K directories in this hive mirror persistent ancestors. T marks
+// the first volatile child so enumeration never exposes a mirror directory.
+static const Unit disk_root[] = L"C:\\Windows\\WXERegistry";
+static const Unit ram_root[] = L"C:\\Windows\\WXEVolatile";
+_Static_assert(sizeof(disk_root) == sizeof(ram_root), "registry root lengths");
+enum { ROOT_UNITS = sizeof(disk_root) / sizeof(Unit) - 1, VOLATILE = 2 };
+
+static int is_directory(const Unit *path) {
+    unsigned attr = GetFileAttributesW(path);
+    return attr != ~0u && (attr & 16);
+}
+
+static int mirror_parents(Unit *path, unsigned marker) {
+    for (unsigned i = ROOT_UNITS + 1; i < marker; ++i) {
+        if (path[i] != '\\')
+            continue;
+        path[i] = 0;
+        int err = directory(path);
+        path[i] = '\\';
+        if (err)
+            return err;
+    }
+    return 0;
+}
+
+// Returns the disposition for just this component. The storage of an
+// existing key is unchanged even if the caller requests a different type.
+static int key_component(Key *key, unsigned marker, int create, unsigned *disposition) {
+    Unit *path = key->path;
+    *disposition = 2;
+    if (is_directory(path))
+        return 0;
+    if (!key->temporary) {
+        copy(path, ram_root, ROOT_UNITS * sizeof(Unit));
+        path[marker] = 'T';
+        if (is_directory(path)) {
+            key->temporary = 1;
+            return 0;
+        }
+        if (create == VOLATILE) {
+            int err = mirror_parents(path, marker);
+            if (err)
+                return err;
+            key->temporary = 1;
+        } else {
+            copy(path, disk_root, ROOT_UNITS * sizeof(Unit));
+            path[marker] = 'K';
+        }
+    }
+    if (!create)
+        return MISSING;
+    if (key->temporary && create != VOLATILE)
+        return 1021; // ERROR_CHILD_MUST_BE_VOLATILE
+    if (CreateDirectoryW(path, NULL)) {
+        *disposition = 1;
+        return 0;
+    }
+    unsigned error = GetLastError();
+    return error == 183 && is_directory(path) ? 0 : (error ? (int)error : DENIED);
+}
+
 static int open_key(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
     if (!out || ((access & 0x300) == 0x300))
         return INVALID;
@@ -251,7 +313,6 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
         return DENIED;
     if (key.root != USER && (create || (access & 6)) && uid != 0)
         return DENIED;
-    int subkey = *name != 0;
     int system = key.root == MACHINE && !key.path[0] && equal(name, system_key);
     if (system && (create || (access & 6)))
         return DENIED;
@@ -260,7 +321,7 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
     Unit *path = key.path;
     unsigned n = 0;
     if (!*path) {
-        const Unit *root = L"C:\\Windows\\WXERegistry";
+        const Unit *root = disk_root;
         while (*root)
             append(path, &n, *root++);
         if (create && (err = directory(path)))
@@ -284,23 +345,13 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
     while (*name) {
         if (*name == '\\')
             return INVALID;
+        unsigned marker = n + 1;
         if ((err = component(path, &n, &name, 0)))
             return err;
         if (*name)
             name++;
-        if (create) {
-            if (CreateDirectoryW(path, NULL))
-                disposition = 1;
-            else if (GetLastError() == 183)
-                disposition = 2;
-            else
-                return (int)GetLastError();
-        }
-    }
-    if (!key.system && subkey && !create) {
-        unsigned attrs = GetFileAttributesW(path);
-        if (attrs == ~0u || !(attrs & 16))
-            return MISSING;
+        if (!key.system && (err = key_component(&key, marker, create, &disposition)))
+            return err;
     }
     err = publish(&key, out);
     if (!err && disp)
@@ -321,9 +372,9 @@ long API(RegCreateKeyExW, 36)
                     unsigned access, void *security, Handle *out, unsigned *disp) {
     if (reserved)
         return INVALID;
-    if (options || security || (cls && *cls))
+    if (options > 1 || security || (cls && *cls))
         return UNSUPPORTED;
-    return open_key(key, name, access, 1, out, disp);
+    return open_key(key, name, access, options ? VOLATILE : 1, out, disp);
 }
 
 static int value_path(Key *key, const Unit *name, unsigned need) {
@@ -367,7 +418,7 @@ typedef struct {
 
 typedef struct {
     unsigned index, units;
-    int directory, found;
+    int directory, found, shadow;
     Unit name[260];
 } Selection;
 
@@ -401,10 +452,12 @@ static int system_inventory(Inventory *inv, Selection *pick) {
 
 // Decode the length in UTF-16 code units. Escaped punctuation and each
 // surrogate occupy five filesystem characters but one registry unit.
-static int add_entry(Inventory *inv, const FindData *entry, Selection *pick) {
+static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int shadow) {
     int directory = (entry->attributes & 16) != 0;
     const Unit *s = entry->name;
-    if (*s++ != (directory ? 'K' : 'V'))
+    if (shadow && !directory)
+        return 0;
+    if (*s++ != (directory ? (shadow ? 'T' : 'K') : 'V'))
         return 0;
     int selected = pick && pick->directory == directory &&
                    (inv->visit || pick->index == (directory ? inv->subkeys : inv->values));
@@ -434,6 +487,7 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick) {
     if (selected) {
         pick->name[units] = 0;
         pick->units = units;
+        pick->shadow = shadow;
         if (inv->visit)
             return units ? inv->visit(inv->context, pick->name, units) : CORRUPT;
         pick->found = 1;
@@ -453,14 +507,18 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick) {
     return 0;
 }
 
-static int inventory(const Key *key, Inventory *inv, Selection *pick) {
-    if (key->system)
-        return system_inventory(inv, pick);
+static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
     Unit pattern[MAX_PATH_UNITS + 2];
     unsigned n = 0;
     while (key->path[n]) {
         pattern[n] = key->path[n];
         ++n;
+    }
+    if (shadow) {
+        copy(pattern, ram_root, ROOT_UNITS * sizeof(Unit));
+        pattern[n] = 0;
+        if (!is_directory(pattern))
+            return 0;
     }
     pattern[n++] = '\\';
     pattern[n++] = '*';
@@ -474,7 +532,7 @@ static int inventory(const Key *key, Inventory *inv, Selection *pick) {
     }
     int err;
     for (;;) {
-        err = add_entry(inv, &data, pick);
+        err = add_entry(inv, &data, pick, shadow);
         if (err || (pick && pick->found))
             break;
         if (!FindNextFileW(search, &data)) {
@@ -487,6 +545,15 @@ static int inventory(const Key *key, Inventory *inv, Selection *pick) {
     if (!FindClose(search) && !err)
         return INVALID_HANDLE;
     return err;
+}
+
+static int inventory(const Key *key, Inventory *inv, Selection *pick) {
+    if (key->system)
+        return system_inventory(inv, pick);
+    int err = scan(key, inv, pick, 0);
+    if (err || key->temporary || (pick && (pick->found || !pick->directory)))
+        return err;
+    return scan(key, inv, pick, 1);
 }
 
 // Internal inventory consumers can enumerate a user key in one pass. Each
@@ -599,7 +666,7 @@ static int select_name(Handle h, Selection *pick, unsigned *length, Key *key) {
     if (!(key->access & need))
         return DENIED;
     Inventory inv = {0};
-    pick->found = 0;
+    pick->found = pick->shadow = 0;
     err = inventory(key, &inv, pick);
     if (err)
         return err;
@@ -651,8 +718,13 @@ long API(RegEnumKeyExW, 32)
         unsigned n = 0, metadata[9];
         while (key.path[n])
             ++n;
+        unsigned marker = n + 1;
         if ((err = component(key.path, &n, &entry, 0)))
             return err;
+        if (pick.shadow) {
+            copy(key.path, ram_root, ROOT_UNITS * sizeof(Unit));
+            key.path[marker] = 'T';
+        }
         if (!GetFileAttributesExW(key.path, 0, metadata))
             return MISSING;
         last_write[0] = metadata[5];
@@ -674,7 +746,7 @@ long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned
         return err;
     // Flush an entire value before exposing it at the destination.
     Unit temp[260];
-    if (!GetTempFileNameW(L"C:\\Windows\\Temp", L"REG", 0, temp))
+    if (!GetTempFileNameW(key.temporary ? ram_root : L"C:\\Windows\\Temp", L"REG", 0, temp))
         return (long)GetLastError();
     Handle file = CreateFileW(temp, 0x40000000u, 0, NULL, 3, 0, 0);
     if (file == (Handle)-1)

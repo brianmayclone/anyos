@@ -259,6 +259,17 @@ static int registry_prepare(void) {
     if (RegCreateKeyExW(0x80000001, regpath, 0, 0, 0, 7, 0, &key, &disposition) ||
         (disposition != 1 && disposition != 2))
         return 60;
+    u32 transient, child;
+    if (RegCreateKeyExW(key, L"Session", 0, 0, 1, 7, 0, &transient, &disposition) ||
+        (disposition != 1 && disposition != 2))
+        return 121;
+    if (RegSetValueExW(transient, L"Nonce", 0, 4, &data, 4) ||
+        RegCreateKeyExW(transient, L"Persistent", 0, 0, 0, 7, 0, &child, 0) != 1021 ||
+        RegCloseKey(transient))
+        return 122;
+    if (RegCreateKeyExW(key, L"session", 0, 0, 0, 1, 0, &transient, &disposition) ||
+        disposition != 2 || RegDeleteValueW(transient, L"Nonce") != 5 || RegCloseKey(transient))
+        return 123;
     if (RegSetValueExW(key, L"Number", 0, 4, &data, 4))
         return 61;
     unsigned char ansi[5] = {99};
@@ -283,6 +294,16 @@ static int registry_prepare(void) {
     if (RegOpenKeyExW(0x80000001, L"Missing\\Key", 0, 1, &key) != 2)
         return 65;
     return 0;
+}
+static int registry_session_reply(void) {
+    uint16_t text[3];
+    u32 bytes = sizeof(text), key;
+    if (RegOpenKeyExW(0x80000001, L"Software\\WXE Test\\MixedABI\\Session", 0, 3, &key) ||
+        RegGetValueW(key, 0, L"Response", 2, 0, text, &bytes) || bytes != 6 ||
+        text[0] != 'O' || text[1] != 'K' || text[2] ||
+        RegDeleteValueW(key, L"Response") || RegDeleteValueW(key, L"Nonce") || RegCloseKey(key))
+        return 0;
+    return 1;
 }
 static int registry_reply(void) {
     uint16_t text[3];
@@ -1703,8 +1724,12 @@ int mainCRTStartup(void) {
         }
         if (av[1][0] == 'c')
             return 42;
-        if (av[1][0] == 'v')
-            return registry_reply() ? 67 : 68;
+        if (av[1][0] == 'v') {
+            u32 gone;
+            return registry_reply() &&
+                   RegOpenKeyExW(0x80000001, L"Software\\WXE Test\\MixedABI\\Session", 0, 1, &gone) == 2
+                       ? 67 : 68;
+        }
         if (av[1][0] == 'h')
             return http_test();
         if (av[1][0] == 'l')
@@ -1791,7 +1816,7 @@ int mainCRTStartup(void) {
     if (WaitForSingleObject(pi[1], 5000) || !GetExitCodeProcess(pi[0], &status) || status != 64 ||
         !CloseHandle(pi[0]) || !CloseHandle(pi[1]) || teb[9] != GetCurrentThreadId())
         return 26;
-    if (!registry_reply())
+    if (!registry_session_reply() || !registry_reply())
         return 66;
     u32 rd, wr, attr[] = {12, 0, 1}, got = 0;
     char data[8];
