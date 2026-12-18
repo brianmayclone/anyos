@@ -99,6 +99,11 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
         !point(saved, 8, 8) || point(saved, 20, 8) || clip(dc, extent) != 2 || extent[0] != 8 ||
         select_clip(dc, 0) != 2 || get_clip(dc, saved) || !destroy(saved))
         return 0;
+    int (*intersect)(uintptr_t, int, int, int, int) = GetProcAddress(gdi, "IntersectClipRect");
+    if (!intersect || intersect(dc, 0, 8, 24, 20) != 2 || intersect(dc, 4, 6, 12, 24) != 2 ||
+        clip(dc, extent) != 2 || extent[0] != 4 || extent[1] != 8 || extent[2] != 12 || extent[3] != 20 ||
+        intersect(dc, 12, 9, 14, 11) != 1 || select_clip(dc, 0) != 2)
+        return 0;
     int tm[15], box[4] = {0, 0, 180, 60};
     int line = draw(dc, L"Hall", -1, box, 0x420);
     int ok = dc && face && old && metrics(dc, tm) && tm[0] == 16 &&

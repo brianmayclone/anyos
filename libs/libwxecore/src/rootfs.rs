@@ -1663,6 +1663,7 @@ user32.dll!GetDpiForWindow=anyui:profile:window-dpi
 user32.dll!SetProcessDPIAware=anyui:profile:set-dpi-aware
 user32.dll!SetProcessDpiAwarenessContext=anyui:profile:set-dpi-context
 user32.dll!IsProcessDPIAware=anyui:profile:is-dpi-aware
+gdi32.dll!IntersectClipRect=forward:wxegdi.dll!IntersectClipRect
 gdi32.dll!SelectClipRgn=forward:wxegdi.dll!SelectClipRgn
 gdi32.dll!GetClipRgn=forward:wxegdi.dll!GetClipRgn
 gdi32.dll!GetClipBox=forward:wxegdi.dll!GetClipBox

@@ -177,6 +177,12 @@ int main(void) {
   assert(SetRectRgn(out_mask, 0, 0, 0, 0) && SelectClipRgn(a, out_mask) == 1);
   assert(FillRect(a, &(Rect){0, 0, 3, 2}, red));
   assert(SelectClipRgn(a, 0) == 2 && GetPixel(a, 1, 0) == 0xffffff);
+  assert(IntersectClipRect(a, -2, 0, 3, 5) == 2 && IntersectClipRect(a, 1, 0, 4, 1) == 2);
+  assert(!IntersectClipRect(a, INT32_MIN, 0, 0, 0) && GetClipRgn(a, out_mask) == 1);
+  assert(GetRgnBox(out_mask, &bounds) == 2 && bounds.left == 1 && bounds.bottom == 1 && bounds.right == 3);
+  assert(IntersectClipRect(a, 0, 0, 1, 1) == 1 && GetClipRgn(a, out_mask) == 1);
+  assert(GetRgnBox(out_mask, &bounds) == 1 && !bounds.left && !bounds.right);
+  assert(IntersectClipRect(a, 0, 0, 3, 2) == 1 && SelectClipRgn(a, 0) == 2);
   assert(DeleteObject(out_mask));
   assert(FillRect(a, &(Rect){-1, -1, 5, 5}, red));
   assert(GetPixel(a, 0, 0) == 255 && GetPixel(a, 3, 1) == UINT32_MAX);

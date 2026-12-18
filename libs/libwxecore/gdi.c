@@ -985,6 +985,26 @@ EXPORT int SelectClipRgn(Handle id, Handle rgn) {
   Rect box;
   return GetClipBox(id, &box);
 }
+EXPORT int IntersectClipRect(Handle id, int left, int top, int right, int bottom) {
+  Context *dc = context(id);
+  if (!dc) {
+    SetLastError(6);
+    return 0;
+  }
+  if (!region_coord(left) || !region_coord(top) || !region_coord(right) || !region_coord(bottom)) {
+    SetLastError(87);
+    return 0;
+  }
+  Rect next = {left, top, right, bottom};
+  if (dc->clipped)
+    next = restrict_bounds(dc->app_clip, next);
+  if (next.left >= next.right || next.top >= next.bottom)
+    next = (Rect){0};
+  dc->app_clip = next;
+  dc->clipped = 1;
+  Rect box;
+  return GetClipBox(id, &box);
+}
 EXPORT int GetClipRgn(Handle id, Handle rgn) {
   Context *dc = context(id);
   Rect *out = region(rgn);
