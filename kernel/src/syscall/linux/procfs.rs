@@ -11,6 +11,24 @@ const LINUX_PROC_SYS_KERNEL_DIR: u16 = 131;
 const LINUX_PROC_OVERFLOWUID: u16 = 132;
 const LINUX_PROC_OVERFLOWGID: u16 = 133;
 const LINUX_PROC_NS_MNT: u16 = 134;
+const LINUX_DEV_FD_LINK: u16 = 135;
+// These conventional /dev links target synthetic procfs nodes. An on-disk
+// symlink would instead be resolved in the backing filesystem by the VFS.
+const DEV_FD_LINKS: [(&str, &str); 4] = [
+    ("/dev/fd", "/proc/self/fd"),
+    ("/dev/stdin", "/proc/self/fd/0"),
+    ("/dev/stdout", "/proc/self/fd/1"),
+    ("/dev/stderr", "/proc/self/fd/2"),
+];
+
+fn dev_fd_link(path: &str) -> Option<(u32, &'static str)> {
+    if !path.starts_with("/dev/") {
+        return None;
+    }
+    DEV_FD_LINKS.iter().enumerate().find_map(|(i, &(alias, target))| {
+        (path == alias).then_some((i as u32, target))
+    })
+}
 const PROCFS_INO_BASE: u64 = 0x7000;
 const DT_REG: u8 = 8;
 const DT_DIR: u8 = 4;
@@ -57,13 +75,17 @@ pub(super) fn linux_open_proc_fd_entry(
     packed: u32,
     linux_flags: u64,
 ) -> Option<u64> {
+    const O_NOFOLLOW: u64 = 0o400000;
+    if linux_flags & O_NOFOLLOW != 0 && (file == LINUX_PROC_PID_FD_ENTRY || dev_fd_link(abs).is_some()) {
+        return Some(linux_err(ELOOP));
+    }
     if file != LINUX_PROC_PID_FD_ENTRY {
         return None;
     }
 
     let flags = map_open_flags(linux_flags);
-    if (flags & 4) != 0 || (flags & 8) != 0 {
-        return Some(linux_err(EACCES));
+    if linux_flags & 0xc0 == 0xc0 { // O_CREAT | O_EXCL
+        return Some(linux_err(EEXIST));
     }
 
     let (target_pid, target_fd) = unpack_proc_fd(packed);
@@ -75,6 +97,13 @@ pub(super) fn linux_open_proc_fd_entry(
         _ => return Some(linux_err(ENOENT)),
     };
 
+    // Shell redirections use O_CREAT and O_TRUNC even for an existing
+    // output pipe or terminal. Neither flag changes these endpoints.
+    use crate::fs::fd_table::FdKind;
+    let output = matches!(entry.kind, FdKind::PipeWrite { .. } | FdKind::PtySlave { .. } | FdKind::Tty);
+    if flags & (4 | 8) != 0 && !(output && linux_flags & 3 == 1) {
+        return Some(linux_err(EACCES));
+    }
     procfd_incref_kind(entry.kind);
     let fd = match crate::task::scheduler::current_fd_alloc(entry.kind) {
         Some(fd) => fd,
@@ -164,6 +193,11 @@ pub(super) fn linux_proc_file_id(path: &str) -> Option<u16> {
 
 pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
     let path = trim_proc_path(path);
+    if path.starts_with("/dev/fd/") {
+        // Share numeric validation and the caller's own descriptor table.
+        return linux_proc_self_node(&path["/dev/".len()..]);
+    }
+    let path = dev_fd_link(path).map_or(path, |(_, target)| target);
     if path == "/dev/urandom" {
         return Some((LINUX_DEV_URANDOM, 0));
     }
@@ -206,6 +240,11 @@ pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
 // Most operations follow /proc/self to the process directory. Keep the
 // symlink itself visible to lstat and statx(AT_SYMLINK_NOFOLLOW).
 pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u32)> {
+    if nofollow {
+        if let Some((index, _)) = dev_fd_link(path) {
+            return Some((LINUX_DEV_FD_LINK, index));
+        }
+    }
     if nofollow && path == "/proc/self" {
         return Some((LINUX_PROC_SELF_LINK, 0));
     }
@@ -284,6 +323,9 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
 }
 
 pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
+    if file == LINUX_DEV_FD_LINK {
+        return DEV_FD_LINKS.get(pid as usize).map_or(0, |(_, target)| target.len() as u64);
+    }
     if file == LINUX_PROC_SELF_LINK {
         return self_link_target().len() as u64;
     }
@@ -306,6 +348,9 @@ pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
 }
 
 pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
+    if let Some((_, target)) = dev_fd_link(path) {
+        return Some(Ok(String::from(target)));
+    }
     let (file, pid) = linux_proc_node(path)?;
     if file == LINUX_PROC_SELF_DIR {
         return Some(Ok(self_link_target()));
@@ -420,7 +465,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
-    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE | LINUX_PROC_SELF_LINK);
+    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE | LINUX_PROC_SELF_LINK | LINUX_DEV_FD_LINK);
     write_linux_stat(
         stat_ptr,
         PROCFS_DEV,
@@ -467,7 +512,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
-    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE | LINUX_PROC_SELF_LINK);
+    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE | LINUX_PROC_SELF_LINK | LINUX_DEV_FD_LINK);
     write_linux_statx(
         statx_ptr,
         PROCFS_DEV,
