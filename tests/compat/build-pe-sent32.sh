@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetCurrentThreadId@0 GetModuleHandleA@4 CreateThread@24 \
     WaitForSingleObject@8 CloseHandle@4 ExitProcess@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageA@16 SendMessageW@16 GetTopWindow@4 GetDlgItem@8 \
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageA@16 SendMessageW@16 GetWindow@8 GetTopWindow@4 GetDlgItem@8 \
     EndDialog@8 DialogBoxParamW@20 >"$work/user32.def"
 for dll in kernel32 user32; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
@@ -15,6 +15,7 @@ cat >"$work/dialog.rc" <<'RC'
 STYLE 0x80C80000
 CAPTION "Progress"
 BEGIN
+    CONTROL "Label", 1001, "Static", 0x50000000, 5, 24, 125, 12
     CONTROL "", 1000, "msctls_progress32", 0x50800000, 5, 6, 125, 12
 END
 RC

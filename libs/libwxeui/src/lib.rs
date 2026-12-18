@@ -93,7 +93,8 @@ pub const GPU_FILL: u32 = 0x015f;
 /// first scanline, row count. The receiving control owns its pixel store.
 pub const CONTROL_PIXELS: u32 = 0x0160;
 pub const TOP_WINDOW: u32 = 0x0161;
-pub const LAST_SERVICE: u32 = TOP_WINDOW;
+pub const RELATED_WINDOW: u32 = 0x0162;
+pub const LAST_SERVICE: u32 = RELATED_WINDOW;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;

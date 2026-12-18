@@ -12,6 +12,7 @@ API int CloseHandle(U);
 API __declspec(noreturn) void ExitProcess(U);
 API int DialogBoxParamW(U, const uint16_t *, U, int(__stdcall *)(U, U, U, U), U);
 API int EndDialog(U, int);
+API U GetWindow(U, U);
 API U GetTopWindow(U);
 API U GetDlgItem(U, int);
 API int SendMessageW(U, U, U, U);
@@ -38,6 +39,12 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
     }
     if (msg == 0x401 || msg == 0x402) {
         U bar = GetDlgItem(dialog, 1000);
+        U label = GetDlgItem(dialog, 1001);
+        if (!label || GetWindow(dialog, 5) != bar || GetWindow(bar, 2) != label ||
+            GetWindow(label, 3) != bar || GetWindow(label, 2) || GetWindow(bar, 3) ||
+            GetWindow(label, 0) != bar || GetWindow(bar, 1) != label ||
+            GetWindow(dialog, 0) != dialog || GetWindow(dialog, 2) || GetWindow(label, 5))
+            ExitProcess(10);
         if (GetTopWindow(0) != dialog || GetTopWindow(dialog) != bar || GetTopWindow(bar) ||
             GetTopWindow(0xdeadbeef))
             ExitProcess(8);

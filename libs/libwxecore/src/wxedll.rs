@@ -451,6 +451,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:session:register-ex" => raw_syscall_stub(libwxeui::SESSION_REGISTER_EX),
         "anyui:session:unregister-ex" => raw_syscall_stub(libwxeui::SESSION_UNREGISTER_EX),
         "anyui:window:allow-foreground" => raw_syscall_stub(libwxeui::ALLOW_FOREGROUND),
+        "anyui:window:related" => raw_syscall_stub(libwxeui::RELATED_WINDOW),
         "anyui:window:top" => raw_syscall_stub(libwxeui::TOP_WINDOW),
         "anyui:window:raise" => raw_syscall_stub(libwxeui::BRING_TO_TOP),
         "anyui:window:next-tab" => raw_syscall_stub(libwxeui::NEXT_DLG_TAB),

@@ -1286,6 +1286,32 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             .find(|w| !w.close_sent && w.quit.is_none())
             .map_or(0, |w| w.shm as u64)).unwrap_or(0);
     }
+    if nr == RELATED_WINDOW {
+        let cmd = regs.rdx as u32;
+        if cmd > 6 {
+            write_user_u32(last_error_address(), 87);
+            return 0;
+        }
+        if cmd != 5 && regs.r10 < 0x4000_0000 {
+            let result = desktop(pd, |d| {
+                let live = |w: &&WindowState| !w.close_sent && w.quit.is_none();
+                let i = d.windows.iter().position(|w| live(&w) && w.shm as u64 == regs.r10)?;
+                let sibling = match cmd {
+                    0 => d.windows.iter().rev().find(live), // GW_HWNDFIRST
+                    1 => d.windows.iter().find(live),       // GW_HWNDLAST
+                    2 => d.windows[..i].iter().rev().find(live),
+                    3 => d.windows[i + 1..].iter().find(live),
+                    6 => Some(&d.windows[i]), // No owned popup in this host.
+                    _ => None,
+                };
+                Some(sibling.map_or(0, |w| w.shm as u64))
+            }).flatten();
+            return result.unwrap_or_else(|| {
+                write_user_u32(last_error_address(), 1400);
+                0
+            });
+        }
+    }
     if nr == BRING_TO_TOP && foreground(pd, None).is_err() {
         return 0;
     }
@@ -1649,13 +1675,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             release_surface(s);
             0
         }
-        TOP_WINDOW => {
+        TOP_WINDOW | RELATED_WINDOW => {
             // Only the owning thread can use this synchronous command slot.
             if arg != s.shm as u64 && arg.wrapping_sub(s.control_base as u64) >= CONTROL_LIMIT as u64 {
                 write_user_u32(last_error_address(), 1400);
                 return 0;
             }
-            let child = request(surface, arg as u32, nr, &[], "").unwrap_or(0);
+            let cmd = if nr == TOP_WINDOW { 5 } else { regs.rdx as u32 };
+            let child = request(surface, arg as u32, nr, &[cmd], "").unwrap_or(0);
             if child.wrapping_sub(s.control_base) < CONTROL_LIMIT { child as u64 } else { 0 }
         }
         BRING_TO_TOP => {

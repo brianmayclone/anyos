@@ -287,7 +287,20 @@ impl Controls {
             }
             return self.fonts_ready.then(|| crate::draw_text::execute(cmd, &mut self.buf))?;
         }
-        if op == TOP_WINDOW {
+        if op == RELATED_WINDOW && a != 5 {
+            let item = self.children.iter().find(|ch| ch.hwnd == target)?;
+            let peers = self.children.iter().filter(|ch| ch.parent == item.parent);
+            let sibling = match a {
+                0 => peers.max_by_key(|ch| ch.z_order),
+                1 => peers.min_by_key(|ch| ch.z_order),
+                2 => peers.filter(|ch| ch.z_order < item.z_order).max_by_key(|ch| ch.z_order),
+                3 => peers.filter(|ch| ch.z_order > item.z_order).min_by_key(|ch| ch.z_order),
+                6 => Some(item),
+                _ => None,
+            };
+            return Some(sibling.map_or(0, |ch| ch.hwnd));
+        }
+        if op == TOP_WINDOW || op == RELATED_WINDOW {
             return Some(self.children.iter().filter(|ch| ch.parent == target)
                 .max_by_key(|ch| ch.z_order).map_or(0, |ch| ch.hwnd));
         }
