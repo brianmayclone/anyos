@@ -23,6 +23,8 @@ mod sections;
 #[cfg(target_arch = "x86_64")]
 mod threads;
 #[cfg(target_arch = "x86_64")]
+mod toolhelp;
+#[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, register_plugin, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod registry;
 #[cfg(target_arch = "x86_64")]
@@ -659,6 +661,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         handles::SET_EVENT | handles::RESET_EVENT => {
             return handles::set_event(a1, nr == handles::SET_EVENT)
         }
+        #[cfg(target_arch = "x86_64")]
+        toolhelp::CREATE | toolhelp::NEXT => return toolhelp::dispatch(nr, a1, a2, a3),
         handles::OPEN_PROCESS => return handles::open_process(a1 as u32, a2 != 0, a3 as u32),
         handles::GET_PROCESS_ID => return handles::get_process_id(a1),
         handles::WAIT => return handles::wait(a1, a2 as u32),

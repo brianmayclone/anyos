@@ -7,6 +7,14 @@ API int LookupAccountSidW(const W *, const void *, W *, U *, W *, U *, U *);
 API int GetUserNameW(W *, U *);
 API int GetComputerNameW(W *, U *);
 API int GetTokenInformation(U, U, void *, U, U *);
+typedef struct {
+    U size, usage, pid, heap, module, threads, parent, priority, flags;
+    W name[260];
+} ProcessEntry;
+_Static_assert(sizeof(ProcessEntry) == 556, "PROCESSENTRY32W");
+API U CreateToolhelp32Snapshot(U, U);
+API int Process32FirstW(U, ProcessEntry *);
+API int Process32NextW(U, ProcessEntry *);
 API U GetCurrentProcessId(void);
 API U OpenProcess(U, int, U);
 API U GetProcessId(U);
@@ -44,6 +52,28 @@ static void check_account(U token) {
         LookupAccountSidW(L"remote", sid, name, &n, domain, &m, &use) || GetLastError() != 50)
         ExitProcess(9);
 }
+static void snapshot(U pid) {
+    if (CreateToolhelp32Snapshot(8, pid) != UINT32_MAX || GetLastError() != 50)
+        ExitProcess(10);
+    U h = CreateToolhelp32Snapshot(2, 0);
+    ProcessEntry item;
+    item.size = sizeof item - 1;
+    if (h == UINT32_MAX || Process32FirstW(h, &item) || GetLastError() != 24)
+        ExitProcess(11);
+    item.size = sizeof item;
+    if (!Process32FirstW(h, &item))
+        ExitProcess(12);
+    U first = item.pid, found = 0;
+    do {
+        if (!item.pid || !item.name[0] || !item.threads)
+            ExitProcess(13);
+        if (item.pid == pid)
+            ++found;
+    } while (Process32NextW(h, &item));
+    if (GetLastError() != 18 || found != 1 || !Process32FirstW(h, &item) || item.pid != first ||
+        !CloseHandle(h) || Process32NextW(h, &item) || GetLastError() != 6)
+        ExitProcess(14);
+}
 void mainCRTStartup(void) {
     U pid = GetCurrentProcessId(), code, token, copy;
     if (!pid || OpenProcess(0x400, 0, 0) || GetLastError() != 87 ||
@@ -67,5 +97,6 @@ void mainCRTStartup(void) {
     if (!h || WaitForSingleObject(h, 0) != 258 || GetProcessId(h) || GetLastError() != 5 ||
         OpenProcessToken(h, 8, &token) || GetLastError() != 5 || !CloseHandle(h))
         ExitProcess(5);
+    snapshot(pid);
     ExitProcess(0);
 }

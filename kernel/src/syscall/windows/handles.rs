@@ -40,6 +40,8 @@ const FAILED: u64 = u32::MAX as u64;
 pub(super) enum Object {
     #[cfg(target_arch = "x86_64")]
     Section(Arc<super::sections::Section>),
+    #[cfg(target_arch = "x86_64")]
+    ProcessSnapshot(Arc<super::toolhelp::Snapshot>),
     Thread {
         tid: u32,
         access: u32,
@@ -532,7 +534,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return FAILED;
     };
     #[cfg(target_arch = "x86_64")]
-    if matches!(object, Object::Section(_)) {
+    if matches!(object, Object::Section(_) | Object::ProcessSnapshot(_)) {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }

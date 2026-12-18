@@ -2,6 +2,18 @@
 // Process, thread and pipe ownership live in children.c and pipes.c.
 #include "dispatcher.h"
 
+u32 WIN(CreateToolhelp32Snapshot, 8) CreateToolhelp32Snapshot(u32 flags, u32 pid) {
+    // TH32CS_SNAPPROCESS ignores the target process ID.
+    (void)pid;
+    return wxe_call(0x2de, flags, 0, 0, 0);
+}
+int WIN(Process32FirstW, 8) Process32FirstW(u32 snapshot, void *entry) {
+    return wxe_call(0x2df, snapshot, U(entry), 1, 0);
+}
+int WIN(Process32NextW, 8) Process32NextW(u32 snapshot, void *entry) {
+    return wxe_call(0x2df, snapshot, U(entry), 0, 0);
+}
+
 u32 WIN(OpenProcess, 12) OpenProcess(u32 rights, int inherit, u32 pid) {
     return wxe_call(0x2dc, rights, inherit, pid, 0);
 }

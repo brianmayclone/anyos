@@ -71,6 +71,12 @@ pub(super) struct Workers {
     loader: Arc<Mutex<()>>,
 }
 
+impl Workers {
+    pub(super) fn count(&self) -> u32 {
+        1 + self.running.len() as u32 // Include the initial thread.
+    }
+}
+
 impl Default for Workers {
     fn default() -> Self {
         Self { modules: Vec::new(), running: Vec::new(), loader: Arc::new(Mutex::new(())) }
