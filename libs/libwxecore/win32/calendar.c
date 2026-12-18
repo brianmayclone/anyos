@@ -92,6 +92,28 @@ int WIN(FileTimeToSystemTime, 8) FileTimeToSystemTime(const int64_t *file, Calen
                       ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000};
     return 1;
 }
+// DOS timestamps encode local time with two-second precision.
+int WIN(FileTimeToDosDateTime, 12) FileTimeToDosDateTime(const int64_t *file, u16 *date, u16 *time) {
+    Calendar t;
+    if (!date || !time || !FileTimeToSystemTime(file, &t) || t.year < 1980 || t.year > 2107)
+        return invalid();
+    *date = ((t.year - 1980) << 9) | (t.month << 5) | t.day;
+    *time = (t.hour << 11) | (t.minute << 5) | (t.second / 2);
+    return 1;
+}
+
+int WIN(DosDateTimeToFileTime, 12) DosDateTimeToFileTime(u16 date, u16 time, int64_t *file) {
+    Calendar t = {1980 + (date >> 9), (date >> 5) & 15, 0, date & 31,
+                  time >> 11, (time >> 5) & 63, (time & 31) * 2, 0};
+    return SystemTimeToFileTime(&t, file);
+}
+
+#ifdef _M_IX86
+int WIN(SetFileTime, 16) SetFileTime(u32 h, const int64_t *created, const int64_t *access, const int64_t *modified) {
+    return wxe_call(0x02d7, h, U(created), U(access), U(modified));
+}
+#endif
+
 DISPATCH_IMPORT int *_errno(void);
 typedef struct {
     int sec, min, hour, mday, mon, year, wday, yday, isdst;
