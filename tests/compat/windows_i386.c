@@ -422,6 +422,7 @@ API int GetObjectW(u32, int, void *);
 API int DeleteObject(u32);
 API u32 FormatMessageA(u32, const void *, u32, u32, void *, u32, const u32 *);
 API u32 FormatMessageW(u32, const void *, u32, u32, void *, u32, const u32 *);
+#include "windows_format_message.h"
 API u32 GetStockObject(u32);
 API u32 CreatePen(int, int, u32);
 API int Rectangle(u32, int, int, int, int);
@@ -500,32 +501,7 @@ static int resource_objects(void) {
     u32 next = CreateSolidBrush(0);
     if (!next || next == brush || DeleteObject(brush) || !DeleteObject(next))
         return 0;
-    uint16_t *text = 0, line[48];
-    u32 args[] = {42, (u32)L"ok"}, va = (u32)args;
-    if (FormatMessageW(0x1300, 0, 5, 0x409, &text, 0, 0) != 19 || !text ||
-        text[0] != 'A' || text[18] != '\n' || text[19] || LocalFree(text) ||
-        FormatMessageW(0x1000, 0, 5, 0, line, 19, 0) || GetLastError() != 122 ||
-        FormatMessageW(0x1000, 0, 0xdead, 0, line, 48, 0) || GetLastError() != 317)
-        return 0;
-    if (FormatMessageW(0x2400, L"%1!04X! %2%%%n%0end", 0, 0, line, 48, args) != 10 ||
-        line[0] != '0' || line[3] != 'A' || line[5] != 'o' || line[7] != '%' ||
-        line[9] != '\n' || line[10] || FormatMessageW(0x400, L"%2", 0, 0, line, 48, &va) != 2 ||
-        line[0] != 'o' || line[1] != 'k' || line[2])
-        return 0;
-    char *ansi = 0, small[8];
-    u32 values[] = {(u32)"\xc3\xa4", 10};
-    small[5] = '!';
-    if (FormatMessageA(0x1300, 0, 5, 0, &ansi, 0, 0) != 19 || !ansi ||
-        ansi[0] != 'A' || ansi[18] != '\n' || ansi[19] || LocalFree(ansi) ||
-        FormatMessageA(0x2400, "%1%2!02X!", 0, 0, small, 4, values) || GetLastError() != 122 ||
-        FormatMessageA(0x2400, "%1%2!02X!", 0, 0, small, 5, values) != 4 ||
-        (unsigned char)small[0] != 0xc3 || (unsigned char)small[1] != 0xa4 || small[2] != '0' ||
-        small[3] != 'A' || small[4] || small[5] != '!' ||
-        FormatMessageA(0x800, (void *)loaded, 42, 0, small, 8, 0) != 3 ||
-        small[0] != 'A' || small[1] != 'B' || small[2] != 'C' || small[3])
-        return 0;
-    return FormatMessageW(0x800, (void *)loaded, 42, 0, line, 48, 0) == 3 &&
-           line[0] == 'A' && line[1] == 'B' && line[2] == 'C' && !line[3];
+    return test_format_message(loaded);
 }
 API u32 RoInitialize(u32);
 API void RoUninitialize(void);

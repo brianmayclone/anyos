@@ -568,8 +568,17 @@ CRT int _i64toa_s(int64_t n, char *out, size_t cap, int base) {
 CRT int _ui64toa_s(uint64_t n, char *out, size_t cap, int base) { return int_string(n, 0, out, cap, base, 0); }
 
 #ifdef _M_IX86
-// FormatMessage works in UTF-16 code units. The PE32 va_list starts with
-// a pointer to the first argument. An argument array points there directly.
+static uintptr_t WxeFindResource(uintptr_t module, uintptr_t kind, uintptr_t name, u32 *len) {
+    return wxe_call(0x2a2, module, kind, name, U(len));
+}
+#else
+#define WIN(name, bytes) CRT
+IMPORT uintptr_t WxeFindResource(uintptr_t, uintptr_t, uintptr_t, u32 *);
+IMPORT void SetLastError(u32);
+#endif
+// FormatMessage works in UTF-16 code units. A va_list starts with a
+// pointer to the first argument. An argument array points there directly.
+// Both arguments and resource addresses use the caller's full pointer width.
 enum {
     ALLOCATE = 0x100,
     IGNORE_INSERTS = 0x200,
@@ -628,16 +637,22 @@ static const u16 *system_text(u32 id) {
 
 // Read the conventional RT_MESSAGETABLE #1. Validate every variable-size
 // entry inside the resource before following the next offset.
-static const u16 *module_text(u32 module, u32 id) {
-    u32 size = 0, table = wxe_call(0x2a2, module, 11, 1, U(&size));
-    if (!table || size < 4 || table > UINT32_MAX - size || (table & 3))
+static u32 message_word(uintptr_t address) {
+    u32 value;
+    __builtin_memcpy(&value, (const void *)address, sizeof value);
+    return value;
+}
+static const u16 *module_text(uintptr_t module, u32 id) {
+    u32 size = 0;
+    uintptr_t table = WxeFindResource(module, 11, 1, &size);
+    if (!table || size < 4 || table > UINTPTR_MAX - size || (table & 3))
         return NULL;
-    u32 count = DWORD(table);
+    u32 count = message_word(table);
     if (count > 4096 || count > (size - 4) / 12)
         return NULL;
     for (u32 j = 0; j < count; ++j) {
-        u32 block = table + 4 + 12 * j;
-        u32 lo = DWORD(block), hi = DWORD(block + 4), off = DWORD(block + 8);
+        uintptr_t block = table + 4 + 12 * j;
+        u32 lo = message_word(block), hi = message_word(block + 4), off = message_word(block + 8);
         if (id < lo || id > hi)
             continue;
         if (off < 4 + 12 * count || id - lo > 65535)
@@ -645,13 +660,13 @@ static const u16 *module_text(u32 module, u32 id) {
         for (u32 k = 0; k <= id - lo; ++k) {
             if (off > size - 4 || off % 4)
                 return NULL;
-            u32 record = DWORD(table + off), len = record & 65535;
+            u32 record = message_word(table + off), len = record & 65535;
             if (len < 4 || len > size - off)
                 return NULL;
             if (k == id - lo) {
                 if (record >> 16 != 1)
                     return NULL;
-                const u16 *s = PTR(table + off + 4);
+                const u16 *s = (const u16 *)(table + off + 4);
                 for (u32 i = 0; i < (len - 4) / 2; ++i)
                     if (!s[i])
                         return s;
@@ -663,7 +678,7 @@ static const u16 *module_text(u32 module, u32 id) {
     return NULL;
 }
 
-static int message(Buffer *b, const u16 *s, u32 flags, const u32 *args, int ansi) {
+static int message(Buffer *b, const u16 *s, u32 flags, const Arg *args, int ansi) {
     u32 p = 0;
     while (p < MSG_CAP && b->used < MSG_CAP) {
         u16 ch = s[p++];
@@ -696,7 +711,7 @@ static int message(Buffer *b, const u16 *s, u32 flags, const u32 *args, int ansi
         u32 slot = ch - '0';
         if (s[p] >= '0' && s[p] <= '9')
             slot = slot * 10 + s[p++] - '0';
-        const u32 *values = flags & ARG_ARRAY ? args : PTR(*args);
+        const Arg *values = flags & ARG_ARRAY ? args : (const Arg *)*args;
         if (!values || p >= MSG_CAP)
             return 0;
         u16 spec[16] = {'%', 's', 0};
@@ -725,7 +740,7 @@ static u32 failed(u32 error) {
 }
 
 static u32 format_message(u32 flags, const void *source, u32 id, u32 lang, u16 *dst, u32 cap,
-                          const u32 *args, int ansi) {
+                          const Arg *args, int ansi) {
     if (!dst || (flags & ~0x3fffu) || !(flags & (FROM_MODULE | FROM_SYSTEM | FROM_STRING)) ||
         ((flags & FROM_STRING) && (!source || (flags & (FROM_MODULE | FROM_SYSTEM)))))
         return failed(87);
@@ -735,7 +750,7 @@ static u32 format_message(u32 flags, const void *source, u32 id, u32 lang, u16 *
         return failed(1815);
     const u16 *s = flags & FROM_STRING ? source : NULL;
     if (flags & FROM_MODULE)
-        s = module_text(U(source), id);
+        s = module_text((uintptr_t)source, id);
     if (!s && flags & FROM_SYSTEM)
         s = system_text(id);
     if (!s)
@@ -771,12 +786,12 @@ static u32 format_message(u32 flags, const void *source, u32 id, u32 lang, u16 *
 }
 
 u32 WIN(FormatMessageW, 28)
-    FormatMessageW(u32 flags, const void *source, u32 id, u32 lang, u16 *dst, u32 cap, const u32 *args) {
+    FormatMessageW(u32 flags, const void *source, u32 id, u32 lang, u16 *dst, u32 cap, const Arg *args) {
     return format_message(flags, source, id, lang, dst, cap, args, 0);
 }
 
 u32 WIN(FormatMessageA, 28)
-    FormatMessageA(u32 flags, const void *source, u32 id, u32 lang, char *dst, u32 cap, const u32 *args) {
+    FormatMessageA(u32 flags, const void *source, u32 id, u32 lang, char *dst, u32 cap, const Arg *args) {
     if (!dst || ((flags & FROM_STRING) && !source))
         return failed(87);
     if ((flags & ALLOCATE) && cap > MSG_CAP)
@@ -828,8 +843,6 @@ u32 WIN(FormatMessageA, 28)
         *(char **)dst = result;
     return bytes - 1;
 }
-
-#endif
 
 // scanf arguments are pointers, plus unsigned capacities following
 // character destinations for the secure CRT. Input need not end in a NUL.

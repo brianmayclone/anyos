@@ -238,6 +238,14 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:type" => priv_syscall_stub(0x0290),
         "win32:file:handle-info" => priv_syscall_stub(0x0291),
         "win32:file:attr-ex-w" => priv_syscall_stub(0x0292),
+        "win32:file:drive-a" | "win32:file:drive-w" => {
+            // The common volume query needs an explicit second argument
+            // indicating UTF-16. The Win32 prototypes have only the path.
+            let mut out = vec![0xba, route.ends_with("-w") as u8, 0, 0, 0]; // mov edx,wide
+            out.extend_from_slice(&priv_syscall_stub(0x02b1));
+            out
+        }
+        "win32:file:disk-space-w" => priv_syscall_stub(0x02a9),
         "win32:file:full-path-w" => priv_syscall_stub(0x0293),
         "win32:file:long-path-w" => priv_syscall_stub(0x0294),
         "win32:handle:close" => nt_status_bool_stub(3),

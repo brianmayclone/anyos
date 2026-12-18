@@ -26,8 +26,4 @@ END
 
 #include "windows_icons.rc"
 
-// One Unicode message-table block with message ID 42.
-1 11
-BEGIN
-    1L, 42L, 42L, 16L, 12, 1, 65, 66, 67, 0
-END
+#include "windows_messages.rc"

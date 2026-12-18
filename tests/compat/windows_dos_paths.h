@@ -33,3 +33,22 @@ static int test_dos_paths(void) {
         return 0;
     return 1;
 }
+
+#ifdef _WIN64
+static int test_win64_volumes(void) {
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    unsigned (*GetDriveTypeW)(const uint16_t *) = GetProcAddress(module, "GetDriveTypeW");
+    unsigned (*GetDriveTypeA)(const char *) = GetProcAddress(module, "GetDriveTypeA");
+    int (*space)(const uint16_t *, uint64_t *, uint64_t *, uint64_t *) =
+        GetProcAddress(module, "GetDiskFreeSpaceExW");
+    if (!GetDriveTypeA || !GetDriveTypeW || !space)
+        return 0;
+    if (GetDriveTypeW(L"C:\\") != 3 || GetDriveTypeA("c:\\") != 3 ||
+        GetDriveTypeW(0) != 3 || GetDriveTypeW(L"\\\\?\\C:\\") != 3 ||
+        GetDriveTypeA("Q:\\") != 1 || GetDriveTypeW(L"\\\\server\\share\\") != 1)
+        return 0;
+    uint64_t available, total, free_bytes;
+    return space(NULL, &available, &total, &free_bytes) && total && available <= free_bytes &&
+           free_bytes <= total && !space(L"Q:\\", NULL, &total, NULL);
+}
+#endif
