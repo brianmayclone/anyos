@@ -230,6 +230,16 @@ pub fn set_process_linux_ids(
         if thread.page_directory != pd {
             continue;
         }
+        // Linux clears PR_SET_PDEATHSIG on a change of effective or fs
+        // credentials. A no-op setresuid/setresgid must leave it armed.
+        let (old_effective, old_fs) = if uid {
+            (thread.uid, thread.linux_fs_uid)
+        } else {
+            (thread.gid, thread.linux_fs_gid)
+        };
+        if effective.is_some_and(|id| id != old_effective) || fs.is_some_and(|id| id != old_fs) {
+            thread.linux_pdeathsig = 0;
+        }
         if uid {
             if let Some(value) = real {
                 thread.linux_real_uid = value;

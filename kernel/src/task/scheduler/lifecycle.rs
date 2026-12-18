@@ -227,6 +227,18 @@ pub fn exit_linux_group(code: u32) {
 }
 
 impl super::Scheduler {
+    /// Keep a normal Linux orphan inside the LXE lifetime boundary. A PID
+    /// namespace cannot outlive its init, nor can a guest outlive its host.
+    fn linux_adopter(&self, parent: usize) -> Option<u32> {
+        let exiting = &self.threads[parent];
+        if !exiting.abi.is_linux() || exiting.linux_identity.is_init(exiting.tid) {
+            return None;
+        }
+        let adopter = &self.threads[self.find_idx(exiting.parent_tid)?];
+        (adopter.abi.is_linux() && adopter.state != ThreadState::Terminated
+            && !adopter.linux_retire_requested).then_some(adopter.tid)
+    }
+
     /// A retiring sibling keeps its address space alive for the reaper,
     /// but ownership of teardown has already transferred to the winner.
     fn owned_pd(&self, idx: usize) -> Option<PhysAddr> {
@@ -330,6 +342,9 @@ fn terminate_same_pd_threads_for_fault(
     code: u32,
     tick: u32,
 ) {
+    if let Some(idx) = sched.find_idx(current_tid) {
+        sched.linux_parent_death(idx, sched.linux_adopter(idx));
+    }
     for idx in 0..sched.threads.len() {
         let should_kill = {
             let t = &sched.threads[idx];
@@ -344,6 +359,7 @@ fn terminate_same_pd_threads_for_fault(
 
         let tid = sched.threads[idx].tid;
         let waiter = sched.threads[idx].exit_waiter_tid;
+        sched.linux_parent_death(idx, sched.linux_adopter(idx));
         sched.remove_from_all_queues(tid);
         if sched.threads[idx].state != ThreadState::Terminated {
             sched.threads[idx].state.set(ThreadState::Terminated);
@@ -381,7 +397,7 @@ pub fn exit_current(mut code: u32) {
     let waiter;
     let abi_tag: u32;
     let pd_to_destroy: Option<PhysAddr>;
-    let killed_children: super::cascade::ChildExits;
+    let mut killed_children: super::cascade::ChildExits;
     let mut wake_kick_cpu: Option<usize> = None;
     crate::sched_diag::set(safe_cpu_id(get_cpu_id()), crate::sched_diag::PHASE_EXIT_CURRENT);
 
@@ -415,6 +431,8 @@ pub fn exit_current(mut code: u32) {
         parent_tid = sched.threads[idx].parent_tid;
         waiter = sched.threads[idx].exit_waiter_tid;
         let tick = crate::arch::hal::timer_current_ticks();
+        let adopter = sched.linux_adopter(idx);
+        let signal_kicks = sched.linux_parent_death(idx, None);
 
         // A Linux pthread may start other workers (e.g. LLD's thread pool).
         // SYS_exit ends only that worker. Killing its children here leaves
@@ -452,15 +470,7 @@ pub fn exit_current(mut code: u32) {
             // exit. Adopt distinct child processes under the nearest live
             // Linux parent. The outer LXE supervisor remains the lifetime
             // boundary, and explicit termination still follows the cascade.
-            if exiting.abi.is_linux()
-                && !exiting.linux_identity.is_init(current_tid)
-                && sched.find_idx(parent_tid).is_some_and(|p| {
-                    let adopter = &sched.threads[p];
-                    adopter.abi.is_linux()
-                        && adopter.state != ThreadState::Terminated
-                        && !adopter.linux_retire_requested
-                })
-            {
+            if let Some(parent_tid) = adopter {
                 let old_pd = exiting.page_directory;
                 for child in &mut sched.threads {
                     if child.parent_tid == current_tid && child.page_directory != old_pd
@@ -473,6 +483,7 @@ pub fn exit_current(mut code: u32) {
             }
             killed_children = sched.terminate_children(idx, tick);
         }
+        killed_children.kicks |= signal_kicks;
         // ── Mark self as Terminated ───────────────────────────────
         sched.threads[idx].state.set(ThreadState::Terminated);
         sched.threads[idx].exit_code = Some(code);
@@ -842,7 +853,7 @@ pub fn kill_thread(tid: u32) -> u32 {
     let abi_tag: u32;
     let is_current;
     let running_on_other_cpu;
-    let killed_children: super::cascade::ChildExits;
+    let mut killed_children: super::cascade::ChildExits;
     let mut wake_kick_cpu: Option<usize> = None;
 
     crate::sched_diag::set(
@@ -884,8 +895,15 @@ pub fn kill_thread(tid: u32) -> u32 {
 
         let tick = crate::arch::hal::timer_current_ticks();
 
-        // ── Cascade kill: terminate all child threads ──────────────
+        // A Linux SIGKILL can also terminate a notifying parent. Keep
+        // explicit termination by the native supervisor a full cascade.
+        let signal_kicks = if sched.current_idx(cpu_id).is_some_and(|i| sched.threads[i].abi.is_linux()) {
+            sched.linux_parent_death(target_idx, sched.linux_adopter(target_idx))
+        } else {
+            0
+        };
         killed_children = sched.terminate_children(target_idx, tick);
+        killed_children.kicks |= signal_kicks;
         sched.threads[target_idx].state.set(ThreadState::Terminated);
         sched.threads[target_idx].exit_code = Some(u32::MAX - 1);
         sched.threads[target_idx].terminated_at_tick = Some(tick);

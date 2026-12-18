@@ -51,6 +51,50 @@ pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) 
 }
 
 impl super::Scheduler {
+    /// Notify the children of the exiting Linux task while the original
+    /// relationship and the sender's PID namespace are still visible.
+    /// Return CPUs to kick only after dropping SCHEDULER.
+    pub(super) fn linux_parent_death(&mut self, parent: usize, adopt: Option<u32>) -> u64 {
+        use crate::ipc::signal::{SIGCONT, SIGKILL};
+        if !self.threads[parent].abi.is_linux() {
+            return 0;
+        }
+        let tid = self.threads[parent].tid;
+        let uid = self.threads[parent].linux_real_uid as u32;
+        let mut kicks = 0;
+        for idx in 0..self.threads.len() {
+            let child = &self.threads[idx];
+            let sig = child.linux_pdeathsig as u32;
+            if sig == 0 || child.parent_tid != tid || child.pd_shared || !child.abi.is_linux()
+                || child.linux_retire_requested || child.state == ThreadState::Terminated
+            {
+                continue;
+            }
+            let visible = child.linux_identity.pids.as_ref().is_none_or(|ns| {
+                ns.contains(self.threads[parent].linux_identity.pids.as_deref())
+            });
+            let child = &mut self.threads[idx];
+            if let Some(adopter) = adopt {
+                child.parent_tid = adopter;
+            }
+            queue_signal(child, sig, SignalInfo {
+                code: 0, // SI_USER
+                pid: if visible { tid } else { 0 },
+                uid,
+                status: 0,
+            });
+            let child_tid = child.tid;
+            if child.state == ThreadState::Stopped && matches!(sig, SIGKILL | SIGCONT) {
+                self.resume_stopped_thread(idx);
+            } else if child.state == ThreadState::Blocked && child.signals.interrupts_io() {
+                if let Some(cpu) = self.wake_thread_inner(child_tid) {
+                    kicks |= 1u64 << cpu;
+                }
+            }
+        }
+        kicks
+    }
+
     /// A remote stop and continue can both arrive before the target CPU
     /// next schedules, even during its assembly switch to this thread.
     /// Keep a still-current thread on that CPU without touching its saved
@@ -460,6 +504,18 @@ pub fn current_signal_interrupts_io() -> bool {
             sched.threads[idx].linux_retire_requested || sched.threads[idx].signals.interrupts_io()
         })
     })
+}
+
+/// Registration and delivery are serialized with exit and reparenting.
+pub(crate) fn current_linux_pdeathsig(new: Option<u8>) -> u8 {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return 0 };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return 0 };
+    let sig = &mut sched.threads[idx].linux_pdeathsig;
+    if let Some(value) = new {
+        *sig = value;
+    }
+    *sig
 }
 
 /// Set parent_tid on a thread (for fork/spawn child).

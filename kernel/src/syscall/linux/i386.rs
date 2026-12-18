@@ -16,6 +16,9 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     unsafe { core::arch::asm!("sti", options(nostack)) };
     scheduler::stop_retired_user_thread();
     frame.rax = dispatch32(frame) as u32 as u64;
+    // INT 0x80 has its own return path. Honor pending default actions
+    // (including parent-death termination) before resuming compatibility mode.
+    handlers::deliver_pending_signal_default();
     crate::memory::virtual_mem::finish_cow_writes();
     scheduler::stop_retired_user_thread();
     unsafe { core::arch::asm!("cli", options(nostack)) };

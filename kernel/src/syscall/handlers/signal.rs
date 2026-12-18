@@ -89,11 +89,8 @@ pub fn sys_sigreturn(regs: &mut super::super::SyscallRegs) -> u32 {
     saved_eax
 }
 
-/// Deliver pending signals using default actions only (64-bit native path).
-///
-/// Called after every syscall on the SYSCALL path. Since 64-bit native programs
-/// (compositor, terminal, Rust apps) don't currently use signal handlers,
-/// this only handles SIG_DFL terminate/ignore and SIG_IGN.
+/// Honor default dispositions and SIG_IGN on native and Linux i386 returns.
+/// Linux x86-64 installs user handler frames in deliver_pending_signal_linux64.
 pub fn deliver_pending_signal_default() {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
 
@@ -107,7 +104,7 @@ pub fn deliver_pending_signal_default() {
     if handler == SIG_DFL {
         if SignalState::default_is_terminate(sig) {
             crate::serial_verbose_println!(
-                "Signal {}: default terminate for T{} (64-bit)",
+                "Signal {}: default terminate for T{}",
                 sig,
                 crate::task::scheduler::current_tid()
             );
@@ -125,11 +122,10 @@ pub fn deliver_pending_signal_default() {
         return;
     }
 
-    // User handler for 64-bit path — not implemented yet.
-    // For now, treat as SIG_DFL.
+    // Neither of these return paths can install a user handler frame yet.
     if SignalState::default_is_terminate(sig) {
         crate::serial_verbose_println!(
-            "Signal {}: no 64-bit trampoline, terminate T{}",
+            "Signal {}: no trampoline, terminate T{}",
             sig,
             crate::task::scheduler::current_tid()
         );

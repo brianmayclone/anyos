@@ -1796,6 +1796,25 @@ fn set_current_linux_ids(
 
 pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
     match option {
+        1 => { // PR_SET_PDEATHSIG
+            // The Linux argument is an int. Zero disarms the notification.
+            let sig = arg2 as u32;
+            if sig > 64 {
+                return linux_err(EINVAL);
+            }
+            if sig >= 32 {
+                return linux_err(EOPNOTSUPP); // No realtime signal queue yet.
+            }
+            crate::task::scheduler::current_linux_pdeathsig(Some(sig as u8));
+            0
+        }
+        2 => { // PR_GET_PDEATHSIG
+            let sig = crate::task::scheduler::current_linux_pdeathsig(None) as u32;
+            if !handlers::helpers::copy_to_user_bytes(arg2, &sig.to_le_bytes(), 4) {
+                return linux_err(EFAULT);
+            }
+            0
+        }
         3 => crate::task::scheduler::current_linux_identity().dumpable as u64,
         4 if arg2 <= 1 => {
             let mut id = crate::task::scheduler::current_linux_identity();

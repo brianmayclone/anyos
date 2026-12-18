@@ -345,6 +345,9 @@ pub struct Thread {
     pub fd_table_released: bool,
     /// POSIX signal state: pending/blocked bitmasks and handler table.
     pub signals: SignalState,
+    /// PR_SET_PDEATHSIG belongs to the calling task. A new task starts
+    /// disarmed even when it inherits the parent's signal dispositions.
+    pub(crate) linux_pdeathsig: u8,
     /// TID of the parent process (set by fork/spawn, 0 for init/kernel threads).
     pub parent_tid: u32,
     /// Userspace ABI personality for syscall dispatch.
@@ -561,6 +564,7 @@ impl Thread {
             fd_table: Arc::new(Spinlock::new(FdTable::new())),
             fd_table_released: false,
             signals: SignalState::new(),
+            linux_pdeathsig: 0,
             parent_tid: 0,
             abi: AbiPersonality::AnyOs,
             linux_rootfs: [0u8; 512],

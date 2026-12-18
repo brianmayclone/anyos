@@ -32,6 +32,7 @@ def prepare(root, opt, glibc):
                                    ("linux_fifo.c", "fifo64", "fifo32"),
                                    ("linux_modes.c", "modes64", "modes32"),
                                    ("linux_ofd.c", "ofd64", "ofd32"),
+                                   ("linux_pdeathsig.c", "death64", "death32"),
                                    ("linux_pselect.c", "ps64", "ps32")):
         subprocess.run(["cc", "-static", "-O2", HERE / source, "-o", opt / native], check=True)
         subprocess.run(["cc", "-m32", "-fPIE", "-ffreestanding", "-fno-stack-protector",
@@ -74,6 +75,10 @@ def main():
                 check(b"LXE_OFD_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " OFD byte-range locking or fd lifetime failed")
             print("PASS OFD range locking, independent opens, fork and dup on i386 and x86-64")
+            for program in ("death32", "death64"):
+                check(b"LXE_PDEATHSIG_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " parent-death signal delivery, fork or exec failed")
+            print("PASS PR_SET_PDEATHSIG, default actions and signalfd sender on both ABIs")
             for program in ("aux32", "aux64"):
                 check(b"LXE_AUXV_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " auxiliary vector, fork or exec identity failed")
