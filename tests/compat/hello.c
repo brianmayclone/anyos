@@ -265,6 +265,30 @@ void mainCRTStartup(void) {
       || CryptDestroyHash(hash) || !CryptReleaseContext(provider, 0))
     ExitProcess(92);
 
+  static const unsigned char expected_md5[] = {
+    0x90,0x01,0x50,0x98,0x3c,0xd2,0x4f,0xb0,0xd6,0x96,0x3f,0x7d,0x28,0xe1,0x7f,0x72
+  };
+  if (CryptAcquireContextW(&provider, 0, L"Microsoft Base Cryptographic Provider v1.0", 24, 0xf0000040)
+      || !CryptAcquireContextW(&provider, 0, L"Microsoft Base Cryptographic Provider v1.0", 1, 0xf0000040)
+      || CryptCreateHash(provider, 0x800c, 0, 0, &hash)
+      || !CryptCreateHash(provider, 0x8003, 0, 0, &hash)
+      || !CryptHashData(hash, "ab", 2, 0) || !CryptHashData(hash, "c", 1, 0))
+    ExitProcess(591);
+  DWORD info;
+  count = sizeof info;
+  if (!CryptGetHashParam(hash, 1, &info, &count, 0) || info != 0x8003 ||
+      !CryptGetHashParam(hash, 4, &info, &count, 0) || info != 16)
+    ExitProcess(592);
+  count = 15;
+  if (CryptGetHashParam(hash, 2, digest, &count, 0) || GetLastError() != 234 ||
+      count != 16 || !CryptGetHashParam(hash, 2, digest, &count, 0))
+    ExitProcess(593);
+  for (DWORD i = 0; i < 16; ++i)
+    if (digest[i] != expected_md5[i]) ExitProcess(594);
+  if (CryptHashData(hash, "z", 1, 0) || !CryptDestroyHash(hash)
+      || !CryptReleaseContext(provider, 0) || CryptCreateHash(provider, 0x8003, 0, 0, &hash))
+    ExitProcess(595);
+
   HANDLE ntlib = LoadLibraryA("ntdll.dll"), crtlib = LoadLibraryA("msvcrt.dll");
   unsigned short (*upcase)(unsigned short) = GetProcAddress(ntlib, "RtlUpcaseUnicodeChar");
   if (!upcase || upcase(0xfc) != 0xdc || upcase(0xd800) != 0xd800) ExitProcess(109);
