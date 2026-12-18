@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT
+// Both ABIs use the actual RPCRT4 imports, including the low-level call path.
+#pragma once
+#include "../../libs/libwxecore/win32/rpc.h"
+#define RPC_IMPORT __declspec(dllimport) unsigned __stdcall
+typedef unsigned (__stdcall *RpcCheck)(void *, uintptr_t);
+RPC_IMPORT UuidCreate(void *);
+RPC_IMPORT UuidToStringW(const void *, uint16_t **);
+RPC_IMPORT RpcStringFreeW(uint16_t **);
+RPC_IMPORT RpcStringBindingComposeW(const uint16_t *, const uint16_t *, const uint16_t *,
+                                    const uint16_t *, const uint16_t *, uint16_t **);
+RPC_IMPORT RpcBindingFromStringBindingW(const uint16_t *, uintptr_t *);
+RPC_IMPORT RpcBindingToStringBindingW(uintptr_t, uint16_t **);
+RPC_IMPORT RpcBindingFree(uintptr_t *);
+RPC_IMPORT RpcBindingSetAuthInfoW(uintptr_t, const uint16_t *, unsigned, unsigned, void *, unsigned);
+RPC_IMPORT RpcBindingInqAuthClientW(uintptr_t, void **, uint16_t **, unsigned *, unsigned *, unsigned *);
+RPC_IMPORT RpcMgmtIsServerListening(uintptr_t);
+RPC_IMPORT RpcServerUseProtseqEpW(const uint16_t *, unsigned, const uint16_t *, const void *);
+RPC_IMPORT RpcServerRegisterAuthInfoW(const uint16_t *, unsigned, void *, void *);
+RPC_IMPORT RpcServerRegisterIf2(RPC_SERVER_INTERFACE *, const void *, void *, unsigned, unsigned,
+                               unsigned, RpcCheck);
+RPC_IMPORT RpcServerUnregisterIf(void *, const void *, int);
+RPC_IMPORT RpcServerListen(unsigned, unsigned, int);
+RPC_IMPORT RpcMgmtWaitServerListen(void);
+RPC_IMPORT RpcMgmtStopServerListening(uintptr_t);
+RPC_IMPORT I_RpcSendReceive(RPC_MESSAGE *);
+#undef RPC_IMPORT
+
+static uintptr_t rpc_binding;
+static void __stdcall rpc_dispatch(RPC_MESSAGE *);
+static RPC_DISPATCH_FUNCTION rpc_functions[] = {rpc_dispatch};
+static RPC_DISPATCH_TABLE rpc_table = {1, rpc_functions, 0};
+static RPC_SERVER_INTERFACE rpc_spec = {
+    sizeof(RPC_SERVER_INTERFACE),
+    {{0xe3,0x68,0x39,0x91,0x5f,0x25,0x44,0x46,0x9c,0x1e,0x74,0x1e,0x85,0x9b,0x46,0xb7},1,0},
+    {{0x04,0x5d,0x88,0x8a,0xeb,0x1c,0xc9,0x11,0x9f,0xe8,0x08,0x00,0x2b,0x10,0x48,0x60},2,0},
+    &rpc_table, 0, NULL, NULL, NULL, 0
+};
+#include "windows_ndr.h"
+
+static unsigned __stdcall rpc_check(void *spec, uintptr_t binding) {
+    unsigned level, service, authz;
+    if (spec != &rpc_spec ||
+        RpcBindingInqAuthClientW(binding, NULL, NULL, &level, &service, &authz) ||
+        level != 6 || service != 10 || authz != 0)
+        return 5;
+    return 0;
+}
+static void __stdcall rpc_dispatch(RPC_MESSAGE *m) {
+    if (m->DataRepresentation != 0x10 || m->ProcNum || m->BufferLength != 4 ||
+        m->RpcInterfaceInformation != &rpc_spec)
+        return;
+    unsigned arg = *(unsigned *)m->Buffer;
+    m->BufferLength = 8;
+    if (!I_RpcGetBuffer(m)) {
+        ((unsigned *)m->Buffer)[0] = arg + 7;
+        ((unsigned *)m->Buffer)[1] = ~arg;
+    }
+}
+static int rpc_exchange(uintptr_t binding, unsigned proc, unsigned expected) {
+    static RPC_MESSAGE m;
+    m.Handle = binding;
+    m.RpcInterfaceInformation = &rpc_spec;
+    m.BufferLength = 4;
+    m.ProcNum = proc;
+    if (I_RpcGetBuffer(&m))
+        return 0;
+    *(unsigned *)m.Buffer = 1234;
+    unsigned result = I_RpcSendReceive(&m);
+    int ok = result == expected && (result || (m.BufferLength == 8 &&
+        ((unsigned *)m.Buffer)[0] == 1241 && ((unsigned *)m.Buffer)[1] == ~1234u));
+    return !I_RpcFreeBuffer(&m) && ok;
+}
+static int test_rpc(void) {
+    static const uint16_t endpoint[] = L"WXE_rpc_check";
+    static const uint16_t complete[] = L"ncalrpc:[WXE_rpc_check]";
+    unsigned char uuid[16];
+    uint16_t *text = NULL;
+    if (UuidCreate(uuid) || (uuid[7] & 0xf0) != 0x40 || (uuid[8] & 0xc0) != 0x80 ||
+        UuidToStringW(uuid, &text) || !text || text[8] != '-' || text[14] != '4' ||
+        text[36] || RpcStringFreeW(&text) || text)
+        return 2371;
+    if (!RpcStringBindingComposeW(NULL, L"ncacn_ip_tcp", NULL, endpoint, NULL, &text) ||
+        !RpcStringBindingComposeW(NULL, L"ncalrpc", L"remote", endpoint, NULL, &text) ||
+        RpcStringBindingComposeW(NULL, L"ncalrpc", NULL, endpoint, NULL, &text) ||
+        RpcBindingFromStringBindingW(text, &rpc_binding) || RpcStringFreeW(&text) ||
+        RpcBindingToStringBindingW(rpc_binding, &text))
+        return 2372;
+    for (unsigned i = 0; i < sizeof complete / sizeof *complete; ++i)
+        if (text[i] != complete[i])
+            return 2373;
+    void *descriptor;
+    if (RpcStringFreeW(&text) || !RpcMgmtIsServerListening(rpc_binding) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GRGWGX;;;WD)S:(ML;OICI;NW;;;LW)", 1, &descriptor, NULL) ||
+        RpcServerUseProtseqEpW(L"ncalrpc", 1, endpoint, descriptor) || LocalFree(descriptor) ||
+        RpcServerUseProtseqEpW(L"ncalrpc", 1, endpoint, NULL) != 1740)
+        return 2374;
+    uintptr_t denied, higher;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(D;;GA;;;WD)", 1, &descriptor, NULL) ||
+        RpcServerUseProtseqEpW(L"ncalrpc", 1, L"WXE_rpc_denied", descriptor) ||
+        LocalFree(descriptor) ||
+        RpcBindingFromStringBindingW(L"ncalrpc:[WXE_rpc_denied]", &denied) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;WD)S:(ML;;NW;;;SI)", 1, &descriptor, NULL) ||
+        RpcServerUseProtseqEpW(L"ncalrpc", 1, L"WXE_rpc_system", descriptor) ||
+        LocalFree(descriptor) ||
+        RpcBindingFromStringBindingW(L"ncalrpc:[WXE_rpc_system]", &higher))
+        return 2375;
+    if (RpcServerRegisterAuthInfoW(NULL, 10, NULL, NULL) ||
+        RpcServerRegisterIf2(&rpc_spec, NULL, NULL, 8 | 32, 1, 16, rpc_check) ||
+        RpcMgmtIsServerListening(0) != 1715 || RpcServerListen(1, 1, 1) ||
+        RpcMgmtIsServerListening(rpc_binding) || RpcMgmtIsServerListening(0))
+        return 2376;
+    if (RpcMgmtIsServerListening(denied) != 5 || !rpc_exchange(denied, 0, 5) ||
+        !rpc_exchange(higher, 0, 5) || RpcBindingFree(&higher) ||
+        RpcBindingFree(&denied) || !rpc_exchange(rpc_binding, 0, 5))
+        return 2377;
+    if (!RpcBindingSetAuthInfoW(rpc_binding, NULL, 6, 10, uuid, 0) ||
+        RpcBindingSetAuthInfoW(rpc_binding, NULL, 6, 10, NULL, 0) ||
+        !rpc_exchange(rpc_binding, 2, 1745) || !rpc_exchange(rpc_binding, 0, 0))
+        return 2378;
+    int ndr = test_ndr();
+    if (ndr)
+        return ndr;
+    uintptr_t old = rpc_binding;
+    if (RpcServerUnregisterIf(&rpc_spec, NULL, 1) || !rpc_exchange(rpc_binding, 0, 1717) ||
+        RpcMgmtStopServerListening(0) || RpcMgmtWaitServerListen() ||
+        RpcMgmtIsServerListening(rpc_binding) != 1715 || RpcBindingFree(&rpc_binding) ||
+        rpc_binding || RpcMgmtIsServerListening(old) != 1702)
+        return 2379;
+    return 0;
+}

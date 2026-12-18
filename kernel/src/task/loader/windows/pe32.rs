@@ -157,6 +157,7 @@ fn link(
                 | "urlmon.dll"
                 | "wininet.dll"
                 | "normaliz.dll"
+                | "rpcrt4.dll"
                 | "ws2_32.dll"
                 | "user32.dll"
         ) || dll.starts_with("api-ms-win-core-")

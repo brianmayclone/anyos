@@ -1,4 +1,4 @@
-//! Security attributes for WXE mutexes and events. Keep the existing per-uid object
+//! Security attributes for WXE mutexes, events and RPC ports. Keep the per-uid object
 //! namespace. A DACL can further restrict opens, never expand that namespace.
 
 use super::{read_user_u16, read_user_u32, read_user_u64};
@@ -17,6 +17,7 @@ pub(super) const EVENT_MODIFY_STATE: u32 = 2;
 pub(super) enum Kind {
     Mutex,
     Event,
+    Port,
 }
 
 impl Kind {
@@ -24,6 +25,7 @@ impl Kind {
         match self {
             Self::Mutex => 0x1f0001,
             Self::Event => 0x1f0003,
+            Self::Port => 0x1f0001,
         }
     }
 
@@ -40,6 +42,9 @@ impl Kind {
         }
         if bits & 0x2000_0000 != 0 {
             mask |= READ_CONTROL | SYNCHRONIZE;
+            if self == Self::Port {
+                mask |= 1; // PORT_CONNECT
+            }
         }
         if bits & 0x4000_0000 != 0 {
             mask |= READ_CONTROL;
@@ -132,6 +137,36 @@ pub(super) struct Policy {
     // None is absent/null. Some(empty) contains no grant.
     rules: Option<Vec<Rule>>,
     owner_rights: bool,
+    port_integrity: u32,
+}
+
+// A local RPC connection both submits requests and reads replies. All
+// three "no ... up" bits therefore restrict the single PORT_CONNECT right.
+// Only a single effective mandatory label is supported. Never silently
+// discard audit ACEs or interpret their SIDs as integrity levels.
+fn port_integrity(sd: u64, offset: u32) -> Result<u32, u32> {
+    if offset < 20 || offset % 4 != 0 {
+        return Err(INVALID_DESCRIPTOR);
+    }
+    let acl = sd.checked_add(offset as u64).ok_or(INVALID_DESCRIPTOR)?;
+    let bytes = copy_user_bytes(acl, 28, 28).ok_or(INVALID_ACL)?;
+    if !matches!(bytes[0], 2 | 4)
+        || bytes[1..8] != [0, 28, 0, 1, 0, 0, 0]
+        || bytes[8] != 17 // SYSTEM_MANDATORY_LABEL_ACE_TYPE
+        || bytes[9] & !7 != 0
+        || bytes[10..12] != [20, 0]
+    {
+        return Err(NOT_SUPPORTED);
+    }
+    let mask = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+    if mask & !7 != 0 || bytes[16..24] != [1, 1, 0, 0, 0, 0, 0, 16] {
+        return Err(INVALID_ACL);
+    }
+    Ok(if mask == 0 {
+        0
+    } else {
+        u32::from_le_bytes(bytes[24..28].try_into().unwrap())
+    })
 }
 
 impl Policy {
@@ -146,14 +181,28 @@ impl Policy {
         if header[0] != 1 || header[1] != 0 || control & 0x8000 == 0 {
             return Err(INVALID_DESCRIPTOR);
         }
-        // No arbitrary ownership changes, SACL/auditing or mandatory
-        // labels. Only the default owner and primary group are supported.
-        if header[4..16] != [0; 12] || control & !(0x8000 | 0x1000 | 0x400 | 0x100 | 0xc) != 0 {
+        // Only the default owner and primary group are supported.
+        let system = if kind == Kind::Port { 0x2a10 } else { 0 };
+        if header[4..12] != [0; 8]
+            || control & !(0x8000 | 0x1000 | 0x400 | 0x100 | 0xc | system) != 0
+        {
             return Err(NOT_SUPPORTED);
         }
+        let sacl = u32::from_le_bytes(header[12..16].try_into().unwrap());
+        let port_integrity = if sacl != 0 {
+            if kind != Kind::Port || control & 0x10 == 0 {
+                return Err(NOT_SUPPORTED);
+            }
+            port_integrity(sd, sacl)?
+        } else {
+            0
+        };
         let offset = u32::from_le_bytes(header[16..20].try_into().unwrap());
         if offset == 0 {
-            return Ok(Self::default());
+            return Ok(Self {
+                port_integrity,
+                ..Self::default()
+            });
         }
         if control & 4 == 0 || offset < 20 || offset % 4 != 0 {
             return Err(INVALID_DESCRIPTOR);
@@ -204,10 +253,16 @@ impl Policy {
         Ok(Self {
             rules: Some(rules),
             owner_rights,
+            port_integrity,
         })
     }
 
     pub(super) fn permits(&self, uid: u16, gid: u16, mut remaining: u32) -> bool {
+        // Same as GetTokenInformation(TokenIntegrityLevel) in win32/token.c.
+        let caller = if uid == 0 { 0x3000 } else { 0x2000 };
+        if caller < self.port_integrity {
+            return false;
+        }
         let Some(rules) = &self.rules else {
             return true;
         };

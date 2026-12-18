@@ -37,6 +37,7 @@ winspool.drv
 ws2_32.dll
 msi.dll
 normaliz.dll
+rpcrt4.dll
 version.dll
 winhttp.dll
 iphlpapi.dll
@@ -618,6 +619,30 @@ kernel32.dll!IdnToAscii=forward:wxegdi.dll!IdnToAscii
 kernel32.dll!IdnToUnicode=forward:wxegdi.dll!IdnToUnicode
 normaliz.dll!IdnToAscii=forward:wxegdi.dll!IdnToAscii
 normaliz.dll!IdnToUnicode=forward:wxegdi.dll!IdnToUnicode
+rpcrt4.dll!UuidCreate=forward:wxegdi.dll!UuidCreate
+rpcrt4.dll!UuidToStringW=forward:wxegdi.dll!UuidToStringW
+rpcrt4.dll!RpcStringFreeW=forward:wxegdi.dll!RpcStringFreeW
+rpcrt4.dll!RpcStringBindingComposeW=forward:wxegdi.dll!RpcStringBindingComposeW
+rpcrt4.dll!RpcBindingFromStringBindingW=forward:wxegdi.dll!RpcBindingFromStringBindingW
+rpcrt4.dll!RpcBindingToStringBindingW=forward:wxegdi.dll!RpcBindingToStringBindingW
+rpcrt4.dll!RpcBindingFree=forward:wxegdi.dll!RpcBindingFree
+rpcrt4.dll!RpcBindingSetAuthInfoW=forward:wxegdi.dll!RpcBindingSetAuthInfoW
+rpcrt4.dll!RpcMgmtIsServerListening=forward:wxegdi.dll!RpcMgmtIsServerListening
+rpcrt4.dll!I_RpcSendReceive=forward:wxegdi.dll!I_RpcSendReceive
+rpcrt4.dll!I_RpcGetBuffer=forward:wxegdi.dll!I_RpcGetBuffer
+rpcrt4.dll!I_RpcFreeBuffer=forward:wxegdi.dll!I_RpcFreeBuffer
+rpcrt4.dll!RpcBindingInqAuthClientW=forward:wxegdi.dll!RpcBindingInqAuthClientW
+rpcrt4.dll!RpcImpersonateClient=forward:wxegdi.dll!RpcImpersonateClient
+rpcrt4.dll!RpcRevertToSelf=forward:wxegdi.dll!RpcRevertToSelf
+rpcrt4.dll!RpcServerUseProtseqEpW=forward:wxegdi.dll!RpcServerUseProtseqEpW
+rpcrt4.dll!RpcServerRegisterAuthInfoW=forward:wxegdi.dll!RpcServerRegisterAuthInfoW
+rpcrt4.dll!RpcServerRegisterIf2=forward:wxegdi.dll!RpcServerRegisterIf2
+rpcrt4.dll!RpcServerUnregisterIf=forward:wxegdi.dll!RpcServerUnregisterIf
+rpcrt4.dll!RpcMgmtWaitServerListen=forward:wxegdi.dll!RpcMgmtWaitServerListen
+rpcrt4.dll!RpcServerListen=forward:wxegdi.dll!RpcServerListen
+rpcrt4.dll!RpcMgmtStopServerListening=forward:wxegdi.dll!RpcMgmtStopServerListening
+rpcrt4.dll!NdrClientCall2=forward:wxegdi.dll!NdrClientCall2
+rpcrt4.dll!NdrServerCall2=forward:wxegdi.dll!NdrServerCall2
 version.dll!GetFileVersionInfoSizeW=forward:wxegdi.dll!GetFileVersionInfoSizeW
 version.dll!GetFileVersionInfoSizeA=forward:wxegdi.dll!GetFileVersionInfoSizeA
 version.dll!GetFileVersionInfoW=forward:wxegdi.dll!GetFileVersionInfoW
@@ -979,6 +1004,7 @@ kernel32.dll!HeapFree=forward:kernelbase.dll!HeapFree
 kernel32.dll!HeapReAlloc=forward:kernelbase.dll!HeapReAlloc
 kernel32.dll!HeapSize=forward:kernelbase.dll!HeapSize
 kernel32.dll!WxeHeapSize=win32:heap:block-size
+kernel32.dll!WxeRpc=win32:rpc
 kernel32.dll!GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
 kernel32.dll!GetLastError=forward:kernelbase.dll!GetLastError
 kernel32.dll!WxeLookupAddress=win32:net:lookup
@@ -1393,6 +1419,7 @@ const BASE_DLLS: &[&str] = &[
     "ws2_32.dll",
     "msi.dll",
     "normaliz.dll",
+    "rpcrt4.dll",
     "version.dll",
     "winhttp.dll",
     "iphlpapi.dll",

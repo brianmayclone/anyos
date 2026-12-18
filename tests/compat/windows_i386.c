@@ -1565,6 +1565,7 @@ static int list_test(void) {
 #include "windows_sddl.h"
 #include "windows_named_events.h"
 #include "windows_heap_size.h"
+#include "windows_rpc.h"
 #include "windows_ucrt_files.h"
 
 static int file_test(void) {
@@ -1701,6 +1702,8 @@ int mainCRTStartup(void) {
     char **av = *__p___argv();
     uint16_t **wv = *__p___wargv();
     if (*__p___argc() == 2 && av && av[1]) {
+        if (av[1][0] == 'j')
+            return ndr_child();
         if (av[1][0] == 'p') {
             // These must never appear in the six-byte stdout/stderr pipe.
             OutputDebugStringA("WXE32_DEBUG_A\n");
@@ -1940,6 +1943,9 @@ int mainCRTStartup(void) {
     int heap_size_error = test_heap_size();
     if (heap_size_error)
         return heap_size_error;
+    int rpc_error = test_rpc();
+    if (rpc_error)
+        return rpc_error;
     int file_error = shared_stream_test();
     if (file_error)
         return file_error;

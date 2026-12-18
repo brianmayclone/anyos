@@ -87,3 +87,15 @@ static void test_children(void) {
     for (unsigned i = 0; i < status; ++i)
         if (data[i] != "outerr"[i]) ExitProcess(226);
 }
+
+// The real 32-bit process calls back into the registered 64-bit server.
+static int launch_ndr_child(void) {
+    static Unit command[] = L"\"/system/bin/i386.exe\" j";
+    static uintptr_t startup[13] = {sizeof startup};
+    ChildInfo child;
+    unsigned status;
+    return CreateProcessW(NULL, command, NULL, NULL, 0, 0, NULL, NULL, startup, &child) &&
+           !WaitForSingleObject(child.process, 10000) &&
+           GetExitCodeProcess(child.process, &status) && status == 80 &&
+           CloseHandle(child.process) && CloseHandle(child.thread);
+}

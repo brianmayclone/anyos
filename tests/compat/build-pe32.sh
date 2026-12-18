@@ -379,13 +379,42 @@ EXPORTS
  strcpy_s
  strcspn
 DEF
+cat > "$work/rpc.def" <<'DEF'
+LIBRARY rpcrt4.dll
+EXPORTS
+ UuidCreate@4
+ UuidToStringW@8
+ RpcStringFreeW@4
+ RpcStringBindingComposeW@24
+ RpcBindingFromStringBindingW@8
+ RpcBindingToStringBindingW@8
+ RpcBindingFree@4
+ RpcBindingSetAuthInfoW@24
+ RpcMgmtIsServerListening@4
+ I_RpcSendReceive@4
+ I_RpcGetBuffer@4
+ I_RpcFreeBuffer@4
+ RpcBindingInqAuthClientW@24
+ RpcImpersonateClient@4
+ RpcRevertToSelf@0
+ RpcServerUseProtseqEpW@16
+ RpcServerRegisterAuthInfoW@16
+ RpcServerRegisterIf2@28
+ RpcServerUnregisterIf@12
+ RpcMgmtWaitServerListen@0
+ RpcServerListen@12
+ RpcMgmtStopServerListening@4
+ NdrClientCall2
+ NdrServerCall2@4
+DEF
+llvm-dlltool -m i386 -k -d "$work/rpc.def" -l "$work/rpc.lib"
 llvm-dlltool -m i386 -d "$work/ucrtbase.def" -l "$work/ucrtbase.lib"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
 clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used "$work/auto.lib" "$work/shlwapi.lib" \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/combase.lib" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/setupapi.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/wininet.lib" "$work/urlmon.lib" "$work/iphelper.lib" "$work/dialog.res"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/combase.lib" "$work/rpc.lib" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/setupapi.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/wininet.lib" "$work/urlmon.lib" "$work/iphelper.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll

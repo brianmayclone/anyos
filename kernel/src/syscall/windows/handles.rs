@@ -272,6 +272,7 @@ pub(super) fn sync_object(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
         0
     };
     let create = || match kind {
+        Kind::Port => unreachable!("sync_object only creates mutexes and events"),
         Kind::Mutex => {
             let state = Arc::new(AtomicU64::new(initial_owner));
             let weak = WeakObject::Mutex(Arc::downgrade(&state));

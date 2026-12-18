@@ -201,7 +201,35 @@ printf 'LIBRARY api-ms-win-crt-time-l1-1-0.dll\nEXPORTS\n _time64\n _gmtime64_s\
 printf 'LIBRARY api-ms-win-crt-locale-l1-1-0.dll\nEXPORTS\n _lock_locales\n _unlock_locales\n setlocale\n' > "$tmp/locale.def"
 printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n round\n log\n log10\n exp\n pow\n' > "$tmp/util_math.def"
 printf 'LIBRARY api-ms-win-crt-heap-l1-1-0.dll\nEXPORTS\n _msize\n malloc\n realloc\n free\n' > "$tmp/util_heap.def"
-for dll in locale util_heap util_math util_runtime util_time util_utility ucrt string user32 convert vcrt stdio shell32 ole32 advapi32 secur32 normaliz version winhttp wininet rt; do
+cat > "$tmp/rpc.def" <<'DEF'
+LIBRARY rpcrt4.dll
+EXPORTS
+ UuidCreate
+ UuidToStringW
+ RpcStringFreeW
+ RpcStringBindingComposeW
+ RpcBindingFromStringBindingW
+ RpcBindingToStringBindingW
+ RpcBindingFree
+ RpcBindingSetAuthInfoW
+ RpcMgmtIsServerListening
+ I_RpcSendReceive
+ I_RpcGetBuffer
+ I_RpcFreeBuffer
+ RpcBindingInqAuthClientW
+ RpcImpersonateClient
+ RpcRevertToSelf
+ RpcServerUseProtseqEpW
+ RpcServerRegisterAuthInfoW
+ RpcServerRegisterIf2
+ RpcServerUnregisterIf
+ RpcMgmtWaitServerListen
+ RpcServerListen
+ RpcMgmtStopServerListening
+ NdrClientCall2
+ NdrServerCall2
+DEF
+for dll in rpc locale util_heap util_math util_runtime util_time util_utility ucrt string user32 convert vcrt stdio shell32 ole32 advapi32 secur32 normaliz version winhttp wininet rt; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/hello.c" -o "$tmp/hello.obj"
@@ -211,7 +239,7 @@ clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(
 llvm-rc /fo "$tmp/version.res" "$(dirname "$0")/windows_version.rc"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$out" "$tmp/version.res" "$tmp/hello.obj" \
     "$tmp/runtime.obj" "$tmp/winsock.obj" "$tmp/msi.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
-    "$tmp/locale.lib" "$tmp/util_heap.lib" "$tmp/util_math.lib" "$tmp/util_runtime.lib" "$tmp/util_time.lib" "$tmp/util_utility.lib" \
+    "$tmp/locale.lib" "$tmp/rpc.lib" "$tmp/util_heap.lib" "$tmp/util_math.lib" "$tmp/util_runtime.lib" "$tmp/util_time.lib" "$tmp/util_utility.lib" \
     "$tmp/convert.lib" "$tmp/vcrt.lib" "$tmp/stdio.lib" "$tmp/shell32.lib" "$tmp/ole32.lib" "$tmp/advapi32.lib" "$tmp/secur32.lib" "$tmp/normaliz.lib" "$tmp/version.lib" "$tmp/winhttp.lib" "$tmp/wininet.lib" "$tmp/rt.lib"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/dialog.c" -o "$tmp/dialog.obj"
 lld-link /entry:mainCRTStartup /subsystem:windows /nodefaultlib /out:"$(dirname "$out")/dialog.exe" "$tmp/dialog.obj" "$tmp/kernel32.lib" "$tmp/user32.lib"

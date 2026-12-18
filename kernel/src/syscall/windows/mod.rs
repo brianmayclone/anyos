@@ -25,6 +25,7 @@ mod threads;
 pub(crate) use threads::{register_module, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod registry;
 mod resources;
+mod rpc;
 mod security;
 mod sharing;
 mod ui;
@@ -247,6 +248,7 @@ pub fn register_process(init: WxeProcessInit) {
 }
 
 pub fn cleanup_process(pd: u64) {
+    rpc::cleanup(pd);
     let mut table = WXE_PROCESSES.lock();
     table.retain(|proc| proc.pd != pd);
 }
@@ -269,6 +271,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             | WXE_NT_QUERY_PERFORMANCE_COUNTER
             | WXE_NT_QUERY_SYSTEM_TIME
             | WXE_NT_DELAY_EXECUTION
+            | 0x02c1 // Local RPC polls can run once per millisecond.
             | 0x02b2 | 0x02b3 // OutputDebugStringA/W already log their payload
             | libwxeui::TRY_MESSAGE
     ) && !(nr == handles::WAIT && a2 == 0) {
@@ -415,6 +418,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02b1 => return files::drive_type(a1, a2 != 0),
         // Debugger output is independent of the application's standard
         // streams. A redirected pipe may contain a private child protocol.
+        0x02c1 => return rpc::dispatch(a1 as u32, a2, a3, a4).err().unwrap_or(0) as u64,
         0x02b2 | 0x02b3 => {
             if a1 != 0 && crate::drivers::serial::is_verbose() {
                 if nr == 0x02b3 {
