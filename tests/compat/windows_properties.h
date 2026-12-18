@@ -29,6 +29,13 @@ static int test_properties(uintptr_t h, uintptr_t peer) {
     uint16_t (__stdcall *release)(uint16_t) = GetProcAddress(kernel, "GlobalDeleteAtom");
     if (!test_rectangles(user) || !set || !get || !drop || !set_a || !get_a || !drop_a || !add || !release)
         return 0;
+    uint16_t *(__stdcall *upper)(uint16_t *) = GetProcAddress(user, "CharUpperW");
+    uint16_t *(__stdcall *lower)(uint16_t *) = GetProcAddress(user, "CharLowerW");
+    uint16_t word[] = {'z', 0x00fc, 0, 'k'};
+    if (!upper || !lower || upper(word) != word || word[0] != 'Z' || word[1] != 0x00dc || word[3] != 'k' ||
+        lower(word) != word || word[0] != 'z' || word[1] != 0x00fc ||
+        (uintptr_t)upper((uint16_t *)'c') != 'C' || (uintptr_t)lower((uint16_t *)'X') != 'x')
+        return 0;
     uint16_t id = add(L"WXE.Test.Prop");
     const uint16_t *key = (const uint16_t *)(uintptr_t)id;
     uintptr_t value = UINTPTR_MAX - 100;
