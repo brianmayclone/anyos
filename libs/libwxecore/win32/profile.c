@@ -190,22 +190,7 @@ int WIN(CompareStringA, 24)
     return result;
 }
 
-// MulDiv rounds halves away from zero. Divide the unsigned magnitude so
-// INT_MIN inputs are valid and check the high word before DIV can fault.
-static u32 magnitude(int x) { return x < 0 ? 0u - (u32)x : (u32)x; }
-int WIN(MulDiv, 12) MulDiv(int a, int b, int divisor) {
-    u32 d = magnitude(divisor);
-    uint64_t n = (uint64_t)magnitude(a) * magnitude(b) + d / 2;
-    if ((u32)(n >> 32) >= d)
-        return -1;
-    u32 q, r;
-    __asm__ volatile("divl %4" : "=a"(q), "=d"(r) : "a"((u32)n), "d"((u32)(n >> 32)), "rm"(d) : "cc");
-    int neg = (a < 0) ^ (b < 0) ^ (divisor < 0);
-    if (q > 0x7fffffffu + (unsigned)neg)
-        return -1;
-    return (int)(neg ? 0u - q : q);
-}
-
+#include "muldiv.h"
 #include "../system_parameters.h"
 
 #include "../keyboard.h"

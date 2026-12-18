@@ -221,6 +221,7 @@ EXPORT uint64_t GetTickCount64(void) {
 }
 EXPORT unsigned GetTickCount(void) { return (unsigned)GetTickCount64(); }
 
+#include "win32/muldiv.h"
 #include "system_parameters.h"
 #include "dos_path.h"
 #include "keyboard.h"

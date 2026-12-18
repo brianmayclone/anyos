@@ -361,6 +361,13 @@ void test_runtime(void) {
     int activation_error = test_activation();
     if (activation_error)
         ExitProcess(420 + activation_error);
+    int (*muldiv)(int, int, int) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "MulDiv");
+    if (!muldiv || muldiv(15, 120, 96) != 19 || muldiv(-7, 1, 2) != -4 ||
+        muldiv(5, -3, -2) != 8 || muldiv(7, 1, -3) != -2 || muldiv(0, 0, 0) != -1 ||
+        muldiv(INT32_MAX, INT32_MAX, INT32_MAX) != INT32_MAX ||
+        muldiv(INT32_MIN, 1, 1) != INT32_MIN || muldiv(INT32_MIN, -1, 1) != -1 ||
+        muldiv(INT32_MIN, INT32_MIN, INT32_MIN) != INT32_MIN || muldiv(INT32_MAX, 2, 1) != -1)
+        ExitProcess(448);
     int icon_error = test_icons64();
     if (icon_error)
         ExitProcess(440 + icon_error);

@@ -893,6 +893,7 @@ kernel32.dll!QueryFullProcessImageNameW=forward:wxegdi.dll!QueryFullProcessImage
 kernel32.dll!GetProcessAffinityMask=forward:wxegdi.dll!GetProcessAffinityMask
 kernel32.dll!EncodePointer=forward:wxegdi.dll!EncodePointer
 kernel32.dll!DecodePointer=forward:wxegdi.dll!DecodePointer
+kernel32.dll!MulDiv=forward:wxegdi.dll!MulDiv
 kernel32.dll!GetPrivateProfileIntW=forward:wxegdi.dll!GetPrivateProfileIntW
 kernel32.dll!CompareStringEx=forward:wxegdi.dll!CompareStringEx
 kernel32.dll!CompareStringOrdinal=forward:wxegdi.dll!CompareStringOrdinal
