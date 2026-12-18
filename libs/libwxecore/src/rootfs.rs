@@ -274,6 +274,7 @@ uxtheme.dll!IsThemeActive=stub:zero
 uxtheme.dll!IsAppThemed=stub:zero
 uxtheme.dll!OpenThemeData=stub:zero
 uxtheme.dll!SetWindowTheme=win32:unsupported
+imm32.dll!ImmDisableIME=forward:wxegdi.dll!ImmDisableIME
 imm32.dll!ImmGetContext=stub:zero
 imm32.dll!ImmAssociateContext=stub:zero
 imm32.dll!ImmGetProperty=stub:zero

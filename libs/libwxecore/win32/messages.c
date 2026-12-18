@@ -59,6 +59,22 @@ static int fail(u32 e) {
     SetLastError(e);
     return 0;
 }
+// The WXE desktop has no active input method contexts. Disabling
+// composition is idempotent. Scope a request to this process, the
+// calling thread, or a live UI queue in our own process.
+int WIN(ImmDisableIME, 4) ImmDisableIME(u32 thread) {
+    if (!thread || thread == UINT32_MAX || thread == me())
+        return 1;
+    enter();
+    int found = 0;
+    for (int i = 0; i < THREADS; ++i)
+        if (threads[i] == thread) {
+            found = 1;
+            break;
+        }
+    leave();
+    return found || fail(87);
+}
 static int ensure_queue(void) {
     u32 tid = me();
     enter();

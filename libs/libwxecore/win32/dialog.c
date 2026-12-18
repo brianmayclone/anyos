@@ -632,16 +632,6 @@ int WIN(GetClipboardFormatNameW, 12) GetClipboardFormatNameW(u32 id, u16 *out, i
     return wxe_call(0x146, id, U(out), n, 0);
 }
 
-// No input-method contexts are provisioned by WXE yet. Disabling them
-// is idempotent for the current thread and for this process. Do not
-// allow requests targeting an arbitrary anyOS thread.
-int WIN(ImmDisableIME, 4) ImmDisableIME(u32 thread) {
-    if (thread && thread != UINT32_MAX && thread != DWORD(teb() + 0x24)) {
-        SetLastError(87);
-        return 0;
-    }
-    return 1;
-}
 int WIN(UnregisterClassW, 8) UnregisterClassW(const u16 *key, u32 instance) {
     return wxe_call(0x14b, U(key), instance, 0, 0);
 }

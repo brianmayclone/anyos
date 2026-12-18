@@ -57,6 +57,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_winrt.h"
 #include "windows_dos_paths.h"
 #include "windows_parameters.h"
+#include "windows_ime.h"
 #include "windows_sddl.h"
 #include "windows_named_events.h"
 #include "windows_heap_size.h"
@@ -304,7 +305,7 @@ void test_runtime(void) {
     test_children();
     test_tokens();
     test_locale();
-    if (!test_dos_paths() || !test_parameters())
+    if (!test_dos_paths() || !test_parameters() || !test_ime())
         ExitProcess(251);
     test_shell_paths();
     if (!known_folder_test()) ExitProcess(187);

@@ -319,6 +319,7 @@ API char *GetCommandLineA(void);
 API void *GetProcAddress(u32, const char *);
 #include "windows_shlwapi.h"
 #include "windows_parameters.h"
+#include "windows_ime.h"
 #include "windows_crt_exit.h"
 API int IsWow64Process(u32, int *);
 API int IsProcessorFeaturePresent(u32);
@@ -1901,7 +1902,7 @@ int mainCRTStartup(void) {
         return 198;
     if (!crt_integer_test())
         return 192;
-    if (!test_exit_tables() || !test_shlwapi() || !test_parameters())
+    if (!test_exit_tables() || !test_shlwapi() || !test_parameters() || !test_ime())
         return 193;
     if (!window_test())
         return 78;
