@@ -3367,7 +3367,41 @@ pub fn close(slot_id: FileDescriptor) -> Result<(), FsError> {
     result
 }
 
-/// Increment the reference count on a global open file slot (for fork/dup).
+/// Copy a process file table and acquire one VFS reference per inherited
+/// descriptor. The VFS mutex must be acquired *before* the short FD-table
+/// spinlock taken by `copy`. Once copied, a sibling may detach a descriptor
+/// but cannot finish close or recycle its slot until we have pinned it.
+pub(crate) fn snapshot_file_refs(
+    copy: impl FnOnce() -> Option<crate::fs::fd_table::FdTable>,
+) -> Option<crate::fs::fd_table::FdTable> {
+    use crate::fs::fd_table::FdKind;
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut()?;
+    let table = copy()?;
+    for (i, entry) in table.entries.iter().enumerate() {
+        let FdKind::File { global_id } = entry.kind else { continue };
+        let slot = state.open_files.get_mut(global_id as usize).and_then(Option::as_mut);
+        if let Some(file) = slot {
+            if let Some(next) = file.refcount.checked_add(1) {
+                file.refcount = next;
+                continue;
+            }
+        }
+        // No other owner can disappear while the VFS mutex is held.
+        // Roll back our increments, including repeated aliases.
+        for pinned in &table.entries[..i] {
+            if let FdKind::File { global_id } = pinned.kind {
+                if let Some(file) = state.open_files[global_id as usize].as_mut() {
+                    file.refcount -= 1;
+                }
+            }
+        }
+        return None;
+    }
+    Some(table)
+}
+
+/// Increment the reference count on a global open file slot (for dup).
 pub fn incref(slot_id: u32) {
     let _ = try_incref(slot_id);
 }

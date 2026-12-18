@@ -7,7 +7,8 @@ mod pending;
 pub(crate) use pending::{store_pending_fork, take_current_fork};
 
 /// Snapshot of a thread's state needed for fork().
-/// All fields captured under a single scheduler lock to prevent TOCTOU.
+/// File references are acquired before taking the scheduler lock. The
+/// snapshot owns them until the child receives the table or fork fails.
 pub struct ForkSnapshot {
     pub pd: PhysAddr,
     pub abi: crate::task::abi::AbiPersonality,
@@ -37,13 +38,14 @@ pub struct ForkSnapshot {
     pub user_pages: u32,
     pub priority: u8,
     pub name: [u8; 32],
-    pub fd_table: crate::fs::fd_table::FdTable,
+    pub(crate) files: super::InheritedFiles,
     pub signals: crate::ipc::signal::SignalState,
     pub parent_tid: u32,
 }
 
-/// Capture all fork-relevant fields from the current thread in a single lock.
+/// Capture the current thread state without nesting VFS under the scheduler.
 pub fn current_thread_fork_snapshot() -> Option<ForkSnapshot> {
+    let files = super::InheritedFiles::fork()?;
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
@@ -51,10 +53,6 @@ pub fn current_thread_fork_snapshot() -> Option<ForkSnapshot> {
     let idx = sched.current_idx(cpu)?;
     let thread = &sched.threads[idx];
     let pd = thread.page_directory?;
-    // Clone the FD table contents into an owned copy before building the
-    // snapshot so the lock guard's borrow of `guard` ends here, not in the
-    // returned value.
-    let fd_table = thread.fd_table.lock().clone();
     Some(ForkSnapshot {
         pd,
         abi: thread.abi,
@@ -84,7 +82,7 @@ pub fn current_thread_fork_snapshot() -> Option<ForkSnapshot> {
         user_pages: thread.user_pages,
         priority: thread.priority,
         name: thread.name,
-        fd_table,
+        files,
         signals: thread.signals.clone(),
         parent_tid: thread.tid,
     })

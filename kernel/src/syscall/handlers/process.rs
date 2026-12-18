@@ -1301,43 +1301,8 @@ pub(crate) fn sys_fork_scoped(
     scheduler::set_thread_mmap_next(child_tid, snap.mmap_next);
     scheduler::set_thread_user_pages(child_tid, snap.user_pages);
 
-    // FD table: clone parent's table and incref all global resources
-    {
-        use crate::fs::fd_table::FdKind;
-        let fd_table = snap.fd_table.clone();
-        for entry in fd_table.iter_open() {
-            match entry.kind {
-                FdKind::File { global_id } => {
-                    crate::fs::vfs::incref(global_id);
-                }
-                FdKind::PipeRead { pipe_id } => {
-                    crate::ipc::anon_pipe::incref_read(pipe_id);
-                }
-                FdKind::PipeWrite { pipe_id } => {
-                    crate::ipc::anon_pipe::incref_write(pipe_id);
-                }
-                FdKind::PipeReadWrite { pipe_id } => {
-                    crate::ipc::anon_pipe::incref_duplex(pipe_id);
-                }
-                FdKind::UnixPty { end } => { end.incref(); }
-                FdKind::LinuxPath { id } => {
-                    crate::syscall::linux::path_incref(id);
-                }
-                FdKind::LinuxEvent { id } => {
-                    crate::syscall::linux::event_incref(id);
-                }
-                FdKind::LinuxSocket { socket_id } => {
-                    crate::syscall::linux::socket_incref(socket_id);
-                }
-                FdKind::Tty
-                | FdKind::PtySlave { .. }
-                | FdKind::LinuxProc { .. }
-                | FdKind::LinuxFramebuffer { .. }
-                | FdKind::None => {}
-            }
-        }
-        scheduler::set_thread_fd_table(child_tid, fd_table);
-    }
+    // Transfer the already-pinned snapshot to the blocked child.
+    snap.files.install(child_tid);
 
     // Child's parent_tid = the forking thread's TID (not grandparent)
     scheduler::set_thread_parent_tid(child_tid, scheduler::current_tid());
@@ -1518,34 +1483,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     scheduler::set_thread_mmap_next(child_tid, snap.mmap_next);
     scheduler::set_thread_user_pages(child_tid, snap.user_pages);
 
-    {
-        use crate::fs::fd_table::FdKind;
-        let fd_table = snap.fd_table.clone();
-        for entry in fd_table.iter_open() {
-            match entry.kind {
-                FdKind::File { global_id } => crate::fs::vfs::incref(global_id),
-                FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
-                FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
-                FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::incref_duplex(pipe_id),
-                FdKind::UnixPty { end } => { end.incref(); }
-                FdKind::LinuxPath { id } => {
-                    crate::syscall::linux::path_incref(id)
-                }
-                FdKind::LinuxEvent { id } => {
-                    crate::syscall::linux::event_incref(id)
-                }
-                FdKind::LinuxSocket { socket_id } => {
-                    crate::syscall::linux::socket_incref(socket_id)
-                }
-                FdKind::Tty
-                | FdKind::PtySlave { .. }
-                | FdKind::LinuxProc { .. }
-                | FdKind::LinuxFramebuffer { .. }
-                | FdKind::None => {}
-            }
-        }
-        scheduler::set_thread_fd_table(child_tid, fd_table);
-    }
+    snap.files.install(child_tid);
 
     scheduler::set_thread_parent_tid(child_tid, scheduler::current_tid());
     scheduler::set_thread_signals(child_tid, snap.signals.clone());

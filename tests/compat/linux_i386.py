@@ -42,6 +42,7 @@ def prepare(root, opt, glibc):
                                    ("linux_proc_tcp.c", "ptcp64", "ptcp32"),
                                    ("linux_auxv.c", "aux64", "aux32"),
                                    ("linux_close_range.c", "close64", "close32"),
+                                   ("linux_fork_fd.c", "forkfd64", "forkfd32"),
                                    ("linux_schedule.c", "sched64", "sched32"),
                                    ("linux_sysinfo.c", "info64", "info32"),
                                    ("linux_futex_time.c", "ftime64", "ftime32"),
@@ -118,6 +119,10 @@ def main():
                 check(b"LXE_CLOSE_RANGE_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " close_range or CLOEXEC across exec failed")
             print("PASS close_range, shared table safety and CLOEXEC across exec on both ABIs")
+            for program in ("forkfd32", "forkfd64"):
+                check(b"LXE_FORK_FD_OK" in guest.command("lxe run --user /opt/" + program, 60),
+                      program + " fork lost a file during concurrent descriptor reuse")
+            print("PASS fork with concurrent descriptor close and reuse on both ABIs")
             for program in ("fifo32", "fifo64"):
                 check(b"LXE_FIFO_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " named FIFO creation, readiness, unlink or rendezvous failed")

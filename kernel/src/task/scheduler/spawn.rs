@@ -151,11 +151,7 @@ pub(crate) fn prepare_thread_in_current_process(
         // worker can cause CloseHandle to release another thread's file.
         use crate::task::abi::AbiPersonality::{WindowsI386, WindowsX86_64};
         let share_files = matches!(thread.abi, WindowsI386 | WindowsX86_64);
-        let fd_table = if share_files {
-            thread.fd_table.clone()
-        } else {
-            alloc::sync::Arc::new(crate::sync::spinlock::Spinlock::new(thread.fd_table.lock().clone()))
-        };
+        let fd_table = thread.fd_table.clone();
         (
             pd,
             thread.brk,
@@ -172,6 +168,12 @@ pub(crate) fn prepare_thread_in_current_process(
         )
     };
 
+    let copied = if share_files {
+        None
+    } else {
+        let Some(files) = InheritedFiles::fork() else { return 0 };
+        Some(files)
+    };
     let effective_pri = if priority == 0 { parent_pri } else { priority };
     let effective_pri = clamp_priority(effective_pri, name);
     let tid = spawn_blocked(
@@ -209,7 +211,7 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.uid = parent_uid;
             thread.gid = parent_gid;
             thread.mmap_next = parent_mmap_next;
-            thread.fd_table = parent_fd_table.clone();
+            thread.fd_table = copied.map_or(parent_fd_table, InheritedFiles::into_shared);
             true
         } else {
             false
@@ -218,10 +220,6 @@ pub(crate) fn prepare_thread_in_current_process(
     if !fd_table_installed {
         super::kill_thread(tid);
         return 0;
-    }
-    if !share_files {
-        let snapshot = parent_fd_table.lock().clone();
-        incref_fd_table(&snapshot);
     }
 
     if !crate::task::loader::store_pending_thread(tid, entry_rip, user_rsp, user_lr) {
@@ -301,11 +299,7 @@ pub fn create_linux_clone_thread(
             Some(pd) => pd,
             None => return 0,
         };
-        let fd_table = if share_files {
-            thread.fd_table.clone()
-        } else {
-            alloc::sync::Arc::new(crate::sync::spinlock::Spinlock::new(thread.fd_table.lock().clone()))
-        };
+        let fd_table = thread.fd_table.clone();
         (
             pd,
             thread.abi,
@@ -381,7 +375,12 @@ pub fn create_linux_clone_thread(
     thread.pty_id = parent_pty_id;
     thread.mmap_next = parent_mmap_next;
     thread.user_pages = parent_user_pages;
-    thread.fd_table = parent_fd_table.clone();
+    let copied = if share_files {
+        None
+    } else {
+        let Some(files) = InheritedFiles::fork() else { return 0 };
+        Some(files)
+    };
     let mut signals = parent_signals;
     signals.pending = 0;
     // CLONE_VM threads must not share the parent's signal stack.
@@ -394,10 +393,6 @@ pub fn create_linux_clone_thread(
     thread.pending_fork = Some(regs);
     thread.linux_clear_child_tid = clear_child_tid;
 
-    let copied = (!share_files).then(|| parent_fd_table.lock().clone());
-    if let Some(table) = &copied {
-        incref_fd_table(table);
-    }
     let tid = {
         let mut guard = SCHEDULER.lock();
         if let Some(sched) = guard.as_mut() {
@@ -410,6 +405,7 @@ pub fn create_linux_clone_thread(
                 thread.batch = parent.batch;
                 thread.linux_job = parent.linux_job;
                 thread.linux_subreaper = parent.linux_subreaper;
+                thread.fd_table = copied.map_or(parent_fd_table, InheritedFiles::into_shared);
                 Some(sched.add_thread_blocked(thread))
             } else {
                 None
@@ -418,22 +414,15 @@ pub fn create_linux_clone_thread(
             None
         }
     };
-    let Some(tid) = tid else {
-        if let Some(table) = &copied {
-            for entry in table.iter_open() {
-                super::lifecycle::release_fd_kind(&entry.kind);
-            }
-        }
-        return 0;
-    };
+    let Some(tid) = tid else { return 0 };
     emit_spawn_event(tid, name);
     tid
 }
 
-fn incref_fd_table(table: &FdTable) {
+fn incref_non_file_handles(table: &FdTable) {
     for entry in table.iter_open() {
         match entry.kind {
-            FdKind::File { global_id } => crate::fs::vfs::incref(global_id),
+            FdKind::File { .. } => {} // already pinned by snapshot_file_refs
             FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
             FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
             FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::incref_duplex(pipe_id),
@@ -456,6 +445,19 @@ fn incref_fd_table(table: &FdTable) {
 pub(crate) struct InheritedFiles(Option<alloc::boxed::Box<FdTable>>);
 
 impl InheritedFiles {
+    fn into_shared(mut self) -> alloc::sync::Arc<crate::sync::spinlock::Spinlock<FdTable>> {
+        let files = self.0.take().expect("uninstalled descriptor table");
+        alloc::sync::Arc::new(crate::sync::spinlock::Spinlock::new(*files))
+    }
+
+    pub(super) fn fork() -> Option<Self> {
+        let files = crate::fs::vfs::snapshot_file_refs(|| {
+            super::with_current_fd_table(|source| source.clone())
+        })?;
+        incref_non_file_handles(&files);
+        Some(Self(Some(alloc::boxed::Box::new(files))))
+    }
+
     /// Map only the two explicitly supplied anonymous pipe ends for a
     /// native request worker. No unrelated inheritable files cross over.
     pub(crate) fn pipe_pair(input: u32, output: u32) -> Option<Self> {
@@ -472,32 +474,34 @@ impl InheritedFiles {
             files.entries[1] = writer;
             Some(())
         })??;
-        incref_fd_table(&files);
+        incref_non_file_handles(&files);
         Some(Self(Some(files)))
     }
 
     pub(crate) fn capture(streams: [u32; 3]) -> Option<Self> {
-        let mut files = alloc::boxed::Box::new(FdTable::new());
-        super::with_current_fd_table(|source| {
-            for (dst, src) in streams.into_iter().enumerate() {
-                let entry = *source.get(src)?;
-                if entry.flags.cloexec {
+        let files = crate::fs::vfs::snapshot_file_refs(|| {
+            super::with_current_fd_table(|source| {
+                let mut files = FdTable::new();
+                for (dst, src) in streams.into_iter().enumerate() {
+                    let entry = *source.get(src)?;
+                    if entry.flags.cloexec {
+                        return None;
+                    }
+                    files.entries[dst] = entry;
+                }
+                if !files.ensure_slot(source.entries.len().saturating_sub(1)) {
                     return None;
                 }
-                files.entries[dst] = entry;
-            }
-            if !files.ensure_slot(source.entries.len().saturating_sub(1)) {
-                return None;
-            }
-            for (dst, src) in files.entries.iter_mut().zip(&source.entries).skip(3) {
-                if !src.flags.cloexec {
-                    *dst = *src;
+                for (dst, src) in files.entries.iter_mut().zip(&source.entries).skip(3) {
+                    if !src.flags.cloexec {
+                        *dst = *src;
+                    }
                 }
-            }
-            Some(())
-        })??;
-        incref_fd_table(&files);
-        Some(Self(Some(files)))
+                Some(files)
+            })?
+        })?;
+        incref_non_file_handles(&files);
+        Some(Self(Some(alloc::boxed::Box::new(files))))
     }
 
     /// The new blocked thread initially has only its terminal slots.
