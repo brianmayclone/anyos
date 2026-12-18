@@ -1300,6 +1300,28 @@ static u32 __stdcall tags(Object *o, const u16 *path, Object **out) {
 
 #include "xml_schema.h"
 
+// A text node shares the explicit Microsoft datatype of its parent.
+// An attribute does not inherit the type of the element it belongs to.
+static const XmlNode *datatype_annotation(Object *o) {
+    if (!o->tree || (o->kind != XML_ELEMENT && o->kind != XML_TEXT))
+        return NULL;
+    const XmlNode *nodes = o->tree->nodes;
+    u32 i = o->kind == XML_ELEMENT ? o->index : nodes[o->index].parent;
+    for (u32 a = 1; a <= nodes[i].attributes; ++a)
+        if (expanded_equal(nodes, i + a, XS_LITERAL("dt"),
+                           XS_LITERAL("urn:schemas-microsoft-com:datatypes")))
+            return nodes + i + a;
+    return NULL;
+}
+
+static u32 __stdcall data_type(Object *o, Variant *out) {
+    if (!out)
+        return INVALID;
+    DOM_ACCESS(o);
+    // MSXML returns S_FALSE and VT_NULL for untyped and XSD nodes.
+    return as_variant(datatype_annotation(o), out);
+}
+
 // MSXML 6 exposes untyped and XSD values as independent BSTRs. For
 // elements this is their text content, whereas nodeValue stays VT_NULL.
 // Do not treat an explicit Microsoft dt:dt annotation as a string.
@@ -1307,16 +1329,9 @@ static u32 __stdcall typed_value(Object *o, Variant *out) {
     if (!out)
         return POINTER;
     DOM_ACCESS(o);
-    if (o->tree && (o->kind == XML_ELEMENT || o->kind == XML_TEXT)) {
-        const XmlNode *nodes = o->tree->nodes;
-        u32 i = o->kind == XML_ELEMENT ? o->index : nodes[o->index].parent;
-        for (u32 a = 1; a <= nodes[i].attributes; ++a) {
-            if (expanded_equal(nodes, i + a, XS_LITERAL("dt"),
-                               XS_LITERAL("urn:schemas-microsoft-com:datatypes"))) {
-                VariantInit(out);
-                return UNSUPPORTED;
-            }
-        }
+    if (datatype_annotation(o)) {
+        VariantInit(out);
+        return UNSUPPORTED;
     }
     if (o->kind == XML_ELEMENT) {
         VariantInit(out);
@@ -1371,6 +1386,7 @@ static const Member members[] = {
     {"clonenode", 19, NODES, METHOD, 24, VT_BOOL, VT_DISPATCH},
     {"text", 24, NODES, GET, 26, 0, VT_BSTR},
     {"nodetypedvalue", 25, NODES, GET, 30, 0, DYNAMIC},
+    {"datatype", 26, NODES, GET, 32, 0, DYNAMIC},
     {"xml", 27, NODES, GET, 34, 0, VT_BSTR},
     {"selectnodes", 29, NODES, METHOD, 36, VT_BSTR, VT_DISPATCH},
     {"selectsinglenode", 30, NODES, METHOD, 37, VT_BSTR, VT_DISPATCH},
@@ -1565,6 +1581,8 @@ static u32 invoke_member(Object *o, const Member *m, int put, Variant *arg, Vari
     default:
         if (m->in)
             return get_attribute(o, arg->string, v);
+        if (m->slot == 32)
+            return data_type(o, v);
         return m->slot == 30 ? typed_value(o, v) : node_value(o, v);
     }
 }
@@ -1618,7 +1636,7 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
 #define NODE DISPATCH, \
     /*  7 */ node_name, node_value, no4, node_type, parent, children, first_child, last_child, \
     /* 15 */ previous_sibling, next_sibling, attributes, no6, replace_child, remove_child, append_child, has_children, owner, \
-    /* 24 */ clone_node, no1, text, no1, no1, no1, typed_value, no4, no1, no1, raw_xml, no2, \
+    /* 24 */ clone_node, no1, text, no1, no1, no1, typed_value, no4, data_type, no1, raw_xml, no2, \
     /* 36 */ select_many, select_one, no1, no1, no1, no1, no5
 
 #include "xml_transform.h"

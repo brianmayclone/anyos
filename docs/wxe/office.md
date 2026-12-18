@@ -14,7 +14,7 @@ into the Office application directory in an isolated anyOS guest.
 | Manifest merge | [App-V registration](https://github.com/brianmayclone/anyos/issues/450) completed in the administrator test. Setup read the merged AppX manifest (6,281,937 bytes) after the [CompareStringW fix](https://github.com/brianmayclone/anyos/issues/555). |
 | Manifest transforms | MSXML accepted [both stylesheets](https://github.com/brianmayclone/anyos/issues/557) and [completed both transformations](https://github.com/brianmayclone/anyos/issues/563) in the installer. A separate reference comparison matched all 95,186 output elements. |
 | Shell folders | Setup activated [KnownFolderManager](https://github.com/brianmayclone/anyos/issues/566) and enumerated 24 folders. PE32 and PE32+ probes verified folder definitions and retrieval by canonical name. |
-| Configuration | The last recorded deployment reached **66%**. |
+| Configuration | Setup reached **66%**, read an XML attribute through [nodeTypedValue](https://github.com/brianmayclone/anyos/issues/578) and stopped while resolving [Shell32 ordinal 165](https://github.com/brianmayclone/anyos/issues/585). |
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in
@@ -455,6 +455,14 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   `IXMLDOMDocument2`. Its early-bound property methods expose
   `ProhibitDTD=true` and `SelectionLanguage=XPath`. Attempts to enable DTDs
   or switch query languages fail.
+- [Node values #578](https://github.com/brianmayclone/anyos/issues/578)
+  support native and Automation reads of `nodeTypedValue` as independent
+  strings for untyped elements and attributes. The
+  [dataType getter](https://github.com/brianmayclone/anyos/issues/584)
+  returns the name from an explicit Microsoft `dt:dt` annotation.
+  Untyped and XSD nodes return `S_FALSE` with `VT_NULL`, following
+  [MSXML dataType semantics](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms762763(v=vs.85)).
+  Conversion of explicitly typed values remains unsupported.
 - [Schema collections #523](https://github.com/brianmayclone/anyos/issues/523)
   expose `Msxml2.XMLSchemaCache.6.0` and both `IXMLDOMSchemaCollection`
   interfaces. Add a parsed document or local XSD file under its target

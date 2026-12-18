@@ -558,6 +558,11 @@ static int exercise(Dom *o) {
     if (lookup(o, 37, L"//Item/@name", &attr) || !string_is(attr, 7, L"name") ||
         !string_is(attr, 26, L"A&B"))
         return 17;
+    Value datatype = {0};
+    if (SLOT(attr, 32, Value *)(attr, NULL) != 0x80070057 ||
+        SLOT(attr, 32, Value *)(attr, &datatype) != 1 || datatype.type != 1 ||
+        automation(attr, L"dataType", 26, 2, NULL, &datatype) != 1 || datatype.type != 1)
+        return 179;
     Value typed = {0}, late = {0};
     if (SLOT(attr, 30, Value *)(attr, NULL) != 0x80004003 ||
         SLOT(attr, 30, Value *)(attr, &typed) || typed.type != 8 ||
@@ -565,6 +570,16 @@ static int exercise(Dom *o) {
         typed.s == late.s || !equal(typed.s, L"A&B") || !equal(late.s, L"A&B"))
         return 176;
     release(attr);
+    if (!parse_is(o, L"<n xmlns:t='urn:schemas-microsoft-com:datatypes' t:dt='i4' a='x'>42</n>", 1) ||
+        child(o, 45, &entry) || SLOT(entry, 32, Value *)(entry, &datatype) ||
+        datatype.type != 8 || !equal(datatype.s, L"i4") || VariantClear(&datatype) ||
+        automation(entry, L"dataType", 26, 2, NULL, &datatype) || datatype.type != 8 ||
+        !equal(datatype.s, L"i4") || VariantClear(&datatype) ||
+        lookup(o, 37, L"//n/@a", &attr) || SLOT(attr, 32, Value *)(attr, &datatype) != 1 ||
+        datatype.type != 1)
+        return 180;
+    release(attr);
+    release(entry);
     if (!parse_is(o, L"<bad>\n</wrong>", 0) || child(o, 45, &entry) != 1 || entry)
         return 18;
     if (!equal(typed.s, L"A&B") || !equal(late.s, L"A&B") ||
