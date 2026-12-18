@@ -49,6 +49,25 @@ pub(crate) fn pids_current(group: &TaskGroup) -> u32 {
     SCHEDULER.lock().as_ref().map_or(0, |s| s.group_count(group, linux))
 }
 
+pub(crate) fn set_cpu_limit(
+    target: &crate::task::device_groups::Member, quota: bool, value: i64,
+) -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(s) = guard.as_ref() else { return false };
+    let Some(i) = s.current_idx(get_cpu_id()) else { return false };
+    let t = &s.threads[i];
+    let id = &t.linux_identity;
+    let Some(groups) = &id.devices else { return false };
+    if id.scope.is_some() || !id.may_admin_mounts(t.uid as u32)
+        || !groups.devices.group.root() || !groups.cpu.group.root()
+        || !groups.cpu.same_tree(target) || target.group.root()
+    {
+        return false;
+    }
+    target.group.set_bandwidth(quota, value);
+    true
+}
+
 pub(crate) fn set_pids_max(group: &TaskGroup, limit: u32) -> bool {
     // Serialize the new limit with admission and publication of children.
     let guard = SCHEDULER.lock();

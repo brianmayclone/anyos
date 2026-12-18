@@ -654,6 +654,7 @@ fn charge_missed(thread: &mut Thread, cpu: usize, missed: u32) {
     #[cfg(target_arch = "x86_64")]
     { thread.kernel_ticks = thread.kernel_ticks.wrapping_add(system); }
     if let Some(groups) = &thread.linux_identity.devices {
+        groups.cpu.group.throttled(missed);
         if user != 0 { groups.cpuacct.group.account(true, user); }
         if system != 0 { groups.cpuacct.group.account(false, system); }
     }
@@ -1776,6 +1777,9 @@ impl Scheduler {
                         return None;
                     }
                 }
+                if thread.linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0)) {
+                    return None;
+                }
                 Some(Action::Run)
             })?;
             let tid = self.per_cpu[cpu].run_queue.take_candidate(priority, offset)?;
@@ -1806,7 +1810,17 @@ impl Scheduler {
                 self.threads[idx].context.save_complete = 1;
             }
             if self.threads[idx].state == ThreadState::Running {
-                running = Some(idx);
+                if self.threads[idx].linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0)) {
+                    // A throttled task must relinquish even a lone CPU.
+                    // Publish it unsaved until the normal switch completes.
+                    let t = &mut self.threads[idx];
+                    t.context.save_complete = 0;
+                    t.state.set(ThreadState::Ready);
+                    t.last_cpu = cpu;
+                    self.per_cpu[cpu].run_queue.enqueue(t.tid, t.priority);
+                } else {
+                    running = Some(idx);
+                }
             } else {
                 self.threads[idx].context.save_complete = 0;
             }
@@ -2475,6 +2489,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
             if sched.threads[idx].state == ThreadState::Running {
                 sched.threads[idx].cpu_ticks += 1;
                 if let Some(groups) = &sched.threads[idx].linux_identity.devices {
+                    groups.cpu.group.throttled(1);
                     groups.cpuacct.group.account(true, 1);
                 }
                 save_user_irq_context(&mut sched.threads[idx], frame_ptr);
@@ -2948,6 +2963,7 @@ fn schedule_inner(source: ScheduleSource) {
                     sched.threads[idx].cpu_ticks += 1;
                     let user = timer_from_user(cpu_id);
                     if let Some(groups) = &sched.threads[idx].linux_identity.devices {
+                        groups.cpu.group.throttled(1);
                         groups.cpuacct.group.account(user, 1);
                     }
                     #[cfg(target_arch = "x86_64")]

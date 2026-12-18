@@ -124,6 +124,8 @@ pub(super) fn content(packed: u32) -> Option<String> {
         45003
     } else if linux_path_under_rootfs(devices::CPUACCT, &path) {
         45004
+    } else if linux_path_under_rootfs(devices::CPU, &path) {
+        45005
     } else if linux_path_under_rootfs(devices::MOUNT, &path) {
         45000
     } else if linux_path_under_rootfs("/sys", &path) {
