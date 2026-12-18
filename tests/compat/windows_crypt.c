@@ -359,6 +359,7 @@ static int check_versions(int odt, int retail) {
 #endif
 
 #include "windows_catalog_attrs.h"
+#include "windows_catalog_admin.h"
 
 static int run(void) {
     int retail = GetFileAttributesW(L"C:/Users/Default/Office/Setup32.exe") != UINT32_MAX;
@@ -395,6 +396,8 @@ static int run(void) {
     if (CryptQueryObject(2, &malformed, 1 << 8, 2, 0, NULL, NULL, NULL, NULL, &msg, NULL) || msg)
         return 120;
     int code = test_catalog_attrs();
+    if (!code)
+        code = test_catalog_admin();
     if (!code)
         code = test_opus();
     if (!code && odt)

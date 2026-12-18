@@ -66,7 +66,7 @@ static int catalog_attrs(Bytes list, Catalog *cat) {
     return 1;
 }
 
-static u32 parse_catalog(Blob file, Catalog **out) {
+static u32 catalog_data(Blob file, Catalog **out, Bytes *members) {
     static const u8 ctl[] = {43, 6, 1, 4, 1, 130, 55, 10, 1};
     SignedData msg;
     Bytes wrapper, fields, list;
@@ -74,7 +74,7 @@ static u32 parse_catalog(Blob file, Catalog **out) {
         return 223; // ERROR_FILE_TOO_LARGE
     if (!signed_data((Bytes){file.data, file.count}, 0, &msg) ||
         !equals_oid(msg.content_id, ctl, sizeof ctl) || !der(&msg.content, 0xa0, &wrapper, NULL) ||
-        msg.content.n || !der(&wrapper, 0x30, &fields, NULL) || wrapper.n || !wxe_catalog_v2(fields, &list))
+        msg.content.n || !der(&wrapper, 0x30, &fields, NULL) || wrapper.n || !wxe_catalog_v2(fields, &list, members))
         return BAD_MSG;
     Catalog *cat = malloc(sizeof(*cat) + list.n);
     if (!cat)
@@ -98,9 +98,9 @@ uintptr_t WIN(CryptCATOpen, 20)
             code = 50; // ERROR_NOT_SUPPORTED
         else {
             Blob file = {0};
-            code = load_file(path, &file);
+            code = load_file(path, &file, ENCODED_LIMIT);
             if (!code)
-                code = parse_catalog(file, &cat);
+                code = catalog_data(file, &cat, NULL);
             free(file.data);
         }
     }

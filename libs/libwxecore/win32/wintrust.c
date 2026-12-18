@@ -387,6 +387,36 @@ static void load_store(AuthStore *store) {
     store->now.clock = t[4] * 10000u + t[5] * 100u + t[6];
 }
 
+static void free_store(AuthStore *store) {
+    free((void *)store->root.p);
+    free((void *)store->root2011.p);
+    free((void *)store->root_crl.p);
+    free((void *)store->root2011_crl.p);
+    free((void *)store->signing_crl.p);
+    free((void *)store->signing2011_crl.p);
+    free((void *)store->timestamp_crl.p);
+}
+
+static int read_bytes(void *context, void *target, u32 count) {
+    Bytes *bytes = context;
+    if (count > bytes->n)
+        return 0;
+    memcpy(target, bytes->p, count);
+    bytes->p += count;
+    bytes->n -= count;
+    return 1;
+}
+
+// Verify the exact bytes that the catalog database will persist or
+// search, including timestamp, both trust chains and current revocation.
+u32 wxe_trust_catalog(Bytes bytes) {
+    AuthStore store = {0};
+    load_store(&store);
+    u32 status = auth_file(&bytes, read_bytes, bytes.n, &store);
+    free_store(&store);
+    return status;
+}
+
 u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action, Trust *data) {
     if (!action || memcmp(action, generic_v2, sizeof generic_v2))
         return 0x800b0002; // TRUST_E_ACTION_UNKNOWN
@@ -419,13 +449,7 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
         status = auth_file((void *)handle, read_exact, (u32)size, &store);
         if (!status && store.record)
             status = publish(state, data, window, store.now);
-        free((void *)store.root.p);
-        free((void *)store.root2011.p);
-        free((void *)store.root_crl.p);
-        free((void *)store.root2011_crl.p);
-        free((void *)store.signing_crl.p);
-        free((void *)store.signing2011_crl.p);
-        free((void *)store.timestamp_crl.p);
+        free_store(&store);
     }
     CloseHandle(handle);
     return status;

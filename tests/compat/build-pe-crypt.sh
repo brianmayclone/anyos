@@ -26,7 +26,10 @@ make_imports crypt32 CryptQueryObject@44 CertCloseStore@8 CryptMsgClose@4 CryptM
     CryptMsgOpenToDecode@24 CryptMsgUpdate@16 CryptDecodeObject@28 CertNameToStrW@20 \
     CertVerifyCertificateChainPolicy@16
 make_imports wintrust WinVerifyTrust@12 WTHelperProvDataFromStateData@4 WTHelperGetProvSignerFromChain@16 \
-    CryptCATOpen@20 CryptCATClose@4 CryptCATEnumerateCatAttr@8
+    CryptCATOpen@20 CryptCATClose@4 CryptCATEnumerateCatAttr@8 \
+    CryptCATAdminAcquireContext@12 CryptCATAdminReleaseContext@8 CryptCATAdminAddCatalog@16 \
+    CryptCATAdminRemoveCatalog@12 CryptCATAdminReleaseCatalogContext@12 CryptCATCatalogInfoFromContext@12 \
+    CryptCATAdminEnumCatalogFromHash@20
 clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_crypt.c" -o "$tmp/probe.obj"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \

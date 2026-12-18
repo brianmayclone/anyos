@@ -495,7 +495,7 @@ static uint32_t revocation(Bytes bytes, AuthTime now, const Certificate *ca,
 
 // A signed catalog authenticates the list itself. Matching a member to
 // external file data requires a separate digest comparison by the caller.
-int wxe_catalog_v2(Bytes fields, Bytes *attrs) {
+int wxe_catalog_v2(Bytes fields, Bytes *attrs, Bytes *members) {
     Bytes usage, id, identifier, algorithm, entries, extensions;
     AuthTime time;
     if (!der(&fields, 0x30, &usage, NULL) || !oid(&usage, &id) || usage.n ||
@@ -504,6 +504,8 @@ int wxe_catalog_v2(Bytes fields, Bytes *attrs) {
         !algorithm_id(algorithm, &id) || !IS_OID(id, catalog_v2_oid) ||
         !der(&fields, 0x30, &entries, NULL) || !entries.n)
         return 0;
+    if (members)
+        *members = entries;
     while (entries.n) {
         Bytes item, key, attributes;
         if (!der(&entries, 0x30, &item, NULL) || !der(&item, 4, &key, NULL) || (key.n != 20 && key.n != 32) ||
@@ -531,7 +533,7 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     if (!message(signature, &msg, kind == CATALOG_FILE ? CATALOG : INDIRECT_DATA))
         return AUTH_BAD_MESSAGE;
     if (kind == CATALOG_FILE) {
-        if (!wxe_catalog_v2(msg.content, NULL))
+        if (!wxe_catalog_v2(msg.content, NULL, NULL))
             return AUTH_BAD_MESSAGE;
     } else {
         Bytes fields = msg.content, object, id, expected;

@@ -21,3 +21,4 @@ typedef struct {
 int wxe_auth_time(AuthTime at, WxeFileTime *out);
 u32 wxe_auth_records(const AuthCertificate *const chain[3], const Signer *signer,
                      WxeCertContext *contexts, u8 *buffer);
+u32 wxe_trust_catalog(Bytes bytes);

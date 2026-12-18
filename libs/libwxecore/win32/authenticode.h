@@ -37,5 +37,5 @@ typedef struct {
     void *context;
     Bytes root2011, root2011_crl, signing2011_crl;
 } AuthStore;
-int wxe_catalog_v2(Bytes fields, Bytes *attrs);
+int wxe_catalog_v2(Bytes fields, Bytes *attrs, Bytes *members);
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store);

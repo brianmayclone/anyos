@@ -170,9 +170,11 @@ def stage(args, work):
         if args.retail_root:
             stage_retail(args.retail_root, profile)
             # Test catalog metadata without copying gigabytes of stream data.
-            catalog = "Office/Data/16.0.17928.20148/stream.x64.x-none.dat.cat"
-            if args.crypto_probe and not payload and (args.retail_root / catalog).exists():
-                stage_payload(args.retail_root, office, only=catalog)
+            if args.crypto_probe and not payload:
+                for name in ("stream.x64.x-none.dat.cat", "i640.cab.cat"):
+                    catalog = "Office/Data/16.0.17928.20148/" + name
+                    if (args.retail_root / catalog).exists():
+                        stage_payload(args.retail_root, office, only=catalog)
         if args.retail_root or german:
             if getattr(args, "trust_root", None):
                 # Private guest only. Never change host or system trust.

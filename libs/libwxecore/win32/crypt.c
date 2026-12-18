@@ -153,7 +153,7 @@ int WIN(CertCloseStore, 8) CertCloseStore(uintptr_t handle, u32 flags) {
 
 // Use WXE's existing Win32 OPEN_EXISTING and synchronous file calls.
 // Parse the file image on disk, never the executable mapped in memory.
-static u32 load_file(const u16 *path, Blob *blob) {
+static u32 load_file(const u16 *path, Blob *blob, u32 limit) {
     uintptr_t fd = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
     if (fd == UINTPTR_MAX) {
         u32 code = GetLastError();
@@ -165,7 +165,7 @@ static u32 load_file(const u16 *path, Blob *blob) {
         code = 30;
     else if (!size)
         code = NO_MATCH;
-    else if (size > 128 * 1024 * 1024u)
+    else if (size > limit)
         code = 223;
     else if (!(blob->data = malloc((u32)size)))
         code = NO_MEMORY;
@@ -187,6 +187,7 @@ static u32 load_file(const u16 *path, Blob *blob) {
 }
 
 #include "catalog.h"
+#include "catalog_admin.h"
 
 static int save(Object *obj, const SignedData *info, int embedded) {
     if (info->encoded.n > ENCODED_LIMIT)
@@ -222,7 +223,7 @@ int WIN(CryptQueryObject, 44) CryptQueryObject(u32 object_type, const void *inpu
     Blob file = {0, NULL};
     const Blob *source = input;
     if (object_type == FILE_OBJECT) {
-        u32 code = load_file(input, &file);
+        u32 code = load_file(input, &file, 128 * 1024 * 1024u);
         if (code) {
             free(file.data);
             return error(code);
