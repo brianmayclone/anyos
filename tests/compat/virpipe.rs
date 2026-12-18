@@ -338,3 +338,48 @@ fn blob_is_one_scoped_linear_allocation() {
     }
     assert!(relocate(&mut words.clone(), Some).is_err());
 }
+
+#[test]
+fn large_submit_uses_whole_packets_and_preserves_order() {
+    // Fill the first DMA buffer to within one word, then send another
+    // two-word SELECT_SUB_CTX. Splitting at a fixed offset would tear it.
+    let mut batch = vec![1 << 16 | 29, 1, 1 << 16 | 28, 1];
+    batch.resize(16375, 0);
+    batch.extend_from_slice(&[1 << 16 | 28, 1]);
+    batch.resize(65536, 0);
+    let mut stream = bytes(&[batch.len() as u32, SUBMIT]);
+    stream.extend(bytes(&batch));
+    assert_eq!(frame(&stream[..stream.len() - 1]), Ok(None));
+    assert_eq!(frame(&stream), Ok(Some((SUBMIT, stream.len()))));
+    assert!(frame(&bytes(&[65537, SUBMIT])).is_err());
+    relocate(&mut batch, Some).unwrap();
+    scope_contexts(&mut batch, 3, &mut Default::default()).unwrap();
+    let mut sizes = Vec::new();
+    let mut result = Vec::new();
+    submit_batch(&batch, |words| {
+        sizes.push(words.len());
+        result.extend_from_slice(words);
+        true
+    })
+    .unwrap();
+    assert_eq!(sizes, [16375, 16376, 16376, 16376, 33]);
+    assert_eq!(result, batch);
+    let mut calls = 0;
+    assert!(submit_batch(&batch, |_| {
+        calls += 1;
+        calls != 2
+    })
+    .is_err());
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn impossible_packet_after_full_chunk_never_reaches_gpu() {
+    let mut batch = vec![0; 16384];
+    batch.push(1 << 16);
+    assert!(submit_batch(&batch, |_| panic!()).is_err());
+    batch[16384] = 16376 << 16;
+    batch.resize(32761, 0);
+    assert_eq!(relocate(&mut batch, Some), Err("oversized VirGL packet"));
+    assert!(submit_batch(&batch, |_| panic!()).is_err());
+}

@@ -381,9 +381,7 @@ impl Client {
                 {
                     res.upload_mapping()?;
                 }
-                if gpu::gpu_3d_submit(&words) != 0 {
-                    return Err("VirGL submit failed");
-                }
+                submit_batch(&words, |chunk| gpu::gpu_3d_submit(chunk) == 0)?;
                 for res in self.resources.values().filter(|r| !r.persistent.is_empty()) {
                     res.publish_mapping()?;
                 }

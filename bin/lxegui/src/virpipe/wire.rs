@@ -9,6 +9,9 @@ pub const UNREF: u32 = 3;
 pub const GET: u32 = 4;
 pub const PUT: u32 = 5;
 pub const SUBMIT: u32 = 6;
+const MAX_BATCH_WORDS: usize = 65_536;
+// The 64 KiB VirtIO command buffer also carries a 32-byte Submit3d header.
+const MAX_SUBMIT_WORDS: usize = (64 * 1024 - 32) / 4;
 pub const WAIT: u32 = 7;
 pub const INIT: u32 = 8;
 pub const PING: u32 = 10;
@@ -108,7 +111,7 @@ pub fn frame(input: &[u8]) -> Result<Option<(u32, usize)>> {
         | (CREATE, 10)
         | (UNREF, 1)
         | (GET, 11)
-        | (SUBMIT, 1..=16384)
+        | (SUBMIT, 1..=MAX_BATCH_WORDS)
         | (WAIT, 2) => count * 4,
         (PUT2, 10..) => {
             // Mesa includes the rounded byte count in its header even
@@ -137,6 +140,40 @@ pub fn frame(input: &[u8]) -> Result<Option<(u32, usize)>> {
     Ok((input.len() >= 8 + size).then_some((op, 8 + size)))
 }
 
+/// Split a fully relocated and scoped Mesa command buffer at packet
+/// boundaries. Preflight every packet before sending any of the batch.
+/// The caller keeps exclusive use of its VirGL context between submits.
+pub fn submit_batch(words: &[u32], mut submit: impl FnMut(&[u32]) -> bool) -> Result<()> {
+    if words.is_empty() || words.len() > MAX_BATCH_WORDS {
+        return Err("invalid VirGL batch");
+    }
+    if words.len() <= MAX_SUBMIT_WORDS {
+        return submit(words).then_some(()).ok_or("VirGL submit failed");
+    }
+    let mut ends = alloc::vec::Vec::new();
+    let mut start = 0;
+    let mut cursor = 0;
+    while cursor < words.len() {
+        let size = (words[cursor] >> 16) as usize + 1;
+        if size > MAX_SUBMIT_WORDS || cursor + size > words.len() {
+            return Err("invalid VirGL packet size");
+        }
+        if cursor + size - start > MAX_SUBMIT_WORDS {
+            ends.push(cursor);
+            start = cursor;
+        }
+        cursor += size;
+    }
+    start = 0;
+    for end in ends.into_iter().chain(core::iter::once(words.len())) {
+        if !submit(&words[start..end]) {
+            return Err("VirGL submit failed");
+        }
+        start = end;
+    }
+    Ok(())
+}
+
 /// Remap only resource IDs. Object IDs are already local to the VirGL
 /// context. Unknown packets must never reach the native queue.
 pub fn relocate(mut words: &mut [u32], lookup: impl Fn(u32) -> Option<u32>) -> Result<()> {
@@ -147,6 +184,10 @@ pub fn relocate(mut words: &mut [u32], lookup: impl Fn(u32) -> Option<u32>) -> R
         let count = (header >> 16) as usize;
         if count >= words.len() {
             return Err("short VirGL packet");
+        }
+        // Reject indivisible packets before committing subcontext changes.
+        if count >= MAX_SUBMIT_WORDS {
+            return Err("oversized VirGL packet");
         }
         let (packet, rest) = words.split_at_mut(count + 1);
         let mut remap = |i: usize| -> Result<()> {
