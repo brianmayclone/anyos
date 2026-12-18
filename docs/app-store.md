@@ -26,10 +26,22 @@ Linux apps show a status based on checks performed under LXE.
 2. If the Linux environment is missing, choose **Install LXE and app** or
    **Cancel**. The Store verifies readiness again after setup and before
    running the installer. If setup fails, retry from the app details.
-3. Wait for the installation to finish. Open desktop apps directly from
+3. Follow the progress bar at the bottom of the window. Percentages apply
+   to the current phase, such as downloading or unpacking packages. When
+   the total is unknown, the Store shows the phase without a percentage.
+4. Once installation finishes, open desktop apps directly from
    **Applications** in Finder. `lxe apps` refreshes these shortcuts. A
    package can include several launchers or none. Command-line tools and
    desktop entries marked `NoDisplay=true` stay out of Finder.
+
+![App Store downloading packages for feh at 19 percent](../assets/screenshots/anyos-store-progress.png)
+
+During initial setup, LXE checks that the Debian package list includes the
+dependencies for APT. If the cached list is incomplete, the Store and LXE
+Manager automatically refresh it and retry. If setup still fails, check
+network access to the Debian mirror before retrying.
+
+## Finding Debian software
 
 The local Debian index covers desktop packages from Bookworm main on amd64.
 If a package is missing from this index, try its exact Debian package ID.
@@ -38,7 +50,7 @@ package must exist in the configured repository. LXE package removal and
 upgrades are outside the current Store controls.
 
 [Firefox ESR and Thunderbird](lxe/cli.md#firefox-esr-and-thunderbird)
-appear on the second Discover page. Both use the standard Debian installer.
+use the standard Debian installer.
 Search for `firefox`, `firefox-esr` or `thunderbird` to see the tested
 entries and their limitations. After installation, Finder and the Store
 use the icons from the Debian packages.
@@ -54,6 +66,13 @@ example. [ChatGPT and Claude](lxe/vendor-desktops.md) use the built-in
 the pinned Linux x64 archive and verifies its SHA-256 before extraction.
 Installation runs no benchmarks. Running a benchmark separately can upload
 results and system information to the vendor.
+
+## Container tools
+
+Search for **Podman** or **Docker Engine** to install the Debian packages.
+These are command-line tools. The version checks for `podman`, `docker` and
+`dockerd` passed. See the [container tests](https://github.com/brianmayclone/anyos/issues/349)
+for the current status of image downloads and local execution.
 
 ## Catalog and release images
 

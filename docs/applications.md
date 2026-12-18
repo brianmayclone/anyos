@@ -1,27 +1,28 @@
 # anyOS Applications Reference
 
-anyOS ships with 33 GUI applications built with the anyui widget framework. All apps are `#![no_std]` Rust programs using `libanyui_client` for the GUI layer.
+This guide covers selected native apps. Open **Applications** in Finder to
+see the apps installed on your system. The [App Store](app-store.md) also
+adds launchers for Linux desktop apps to the same folder.
 
-**Installation path**: `/Applications/<AppName>.app/`
-**Bundle contents**: `Info.conf`, `Icon.ico`, executable, optional resources
-
----
+Native bundles in `/Applications/<AppName>.app/` contain an executable,
+`Info.conf`, an icon and optional resources. Check each app’s
+[manifest in the source tree](../apps/) for its current permissions.
 
 ## Categories
 
 | Category | Apps |
 |---|---|
 | **System** | Installer, Keyboard, Runner, Settings, Updater, App Store, FTP Settings, VNC Settings |
-| **Utilities** | Calculator, Clipboard Manager, Clock, Font Viewer, Icon Browser, Notifications, Web Manager |
-| **Productivity** | Notepad, Diff, Markdown Viewer |
-| **Internet** | Surf (Browser), anyMail, anyzilla (FTP), |
+| **Utilities** | Activity Monitor, Calculator, Clipboard Manager, Clock, Font Viewer, Icon Browser, Notifications, Web Manager |
+| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), Notepad, Diff, Markdown Viewer |
+| **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
-| **Development** | anyOS Code, anyUI Demo, GL Demo |
+| **Development** | AnyCode Studio, anyUI Demo, GL Demo |
 | **Games** | Minesweeper, Forger |
 | **Media** | Video Player |
 | **Benchmark** | anyBench |
 | **Diagnostics** | Diagnostics, Screenshot |
-| **Virtualization** | VM Manager |
+| **Virtualization** | [AVM](avm-control-center.md), VM Manager |
 
 ---
 
@@ -45,17 +46,18 @@ Results are displayed in a DataGrid with scores and comparisons.
 
 ---
 
-### anyOS Code
+### AnyCode Studio
 **Integrated Development Environment**
 
 | | |
 |---|---|
 | ID | `com.anyos.code` |
-| Category | Development |
-| Capabilities | filesystem, dll, event, thread, pipe, shm, process |
+| Bundle name | anyOS Code |
+| Category | System |
+| Capabilities | all |
 | Special | `working_dir=bundle` |
 
-VS Code-inspired IDE with:
+The editor includes the following tools.
 - Syntax-highlighted code editor with line numbers
 - File manager sidebar with tree view
 - Git integration panel (status, diff, commit)
@@ -77,7 +79,7 @@ Reference implementation for complex anyui applications.
 | Category | Internet |
 | Capabilities | filesystem, network, display, dll, event, thread, pipe, shm, process |
 
-Thunderbird-style email client supporting:
+anyMail handles multiple accounts in one window.
 - **Protocols**: IMAP4rev1, POP3, SMTP with TLS/STARTTLS
 - **Features**: Folder tree, message list grid, HTML message view, attachments
 - **Contacts**: Address book with autocomplete in To/CC/BCC fields
@@ -94,9 +96,8 @@ Thunderbird-style email client supporting:
 | Category | Internet |
 | Capabilities | filesystem, network, display, dll, event, thread, pipe, shm, process |
 
-FileZilla-inspired dual-pane FTP client:
+The FTP client displays local and remote files side by side.
 - Site manager with saved server profiles
-- Local and remote file browser side by side
 - PASV mode transfers
 - Directory navigation with breadcrumb path
 - Transfer queue and progress display
@@ -199,8 +200,7 @@ System diagnostics tool for:
 | Category | Productivity |
 | Capabilities | filesystem, dll, event, thread, pipe, shm |
 
-Meld-inspired diff viewer:
-- Side-by-side file comparison
+Compare files side by side.
 - Color-coded lines: green (added), red (deleted), yellow (changed)
 - Hunk navigation (previous/next change)
 - Syntax highlighting
@@ -234,7 +234,7 @@ Previews installed system fonts:
 | Category | Games |
 | Capabilities | dll, event |
 
-Minecraft-inspired 3D voxel world:
+Explore a 3D voxel world.
 - Block placement and removal
 - 3D rendering via libgl (OpenGL ES 2.0)
 - Physics engine integration (libphysics)
@@ -564,7 +564,7 @@ Plays MJV (Motion JPEG Video) files:
 | Category | System |
 | Capabilities | filesystem, dll, event, thread, pipe, shm, process |
 
-VMware Workstation-style VM management:
+VM Manager uses CoreVM and keeps a separate library from [AVM](avm-control-center.md).
 - Create, configure, start, stop VMs
 - VGA framebuffer live display (via shared memory)
 - CPU and memory usage monitoring

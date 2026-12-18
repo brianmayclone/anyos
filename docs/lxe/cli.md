@@ -70,6 +70,12 @@ runtime libraries, `snap version` printed `2.57.6-1+deb12u1+b2` and
 exceeded the 50-second test limit. No application launched. This test
 does not cover a full Debian systemd installation.
 
+A follow-up guest with [per-boot UUID support](https://github.com/brianmayclone/anyos/issues/352)
+and the Debian seccomp helper started the original `snapd` process.
+The daemon reported devmode and failed its cgroup version probe at
+`statfs`. The helper's version check alone does not establish that the
+kernel enforces filters. No confined Snap installation was verified.
+
 ## `lxe status`
 
 Prints the current configuration:

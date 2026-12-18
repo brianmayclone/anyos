@@ -1,0 +1,76 @@
+# anyOS documentation
+
+[Desktop tour](../README.md) · [Try anyOS](../README.md#try-anyos) · [Build and boot](#build-and-boot) · [Testing](#testing)
+
+## Using anyOS
+
+| I want to… | Start here |
+|---|---|
+| Set up a desktop | [Account pictures](profile-art.md) · [Applications](applications.md) · [System updates](system-updates.md) |
+| Install apps | [App Store](app-store.md) · [Open installed Linux apps in Finder](lxe/cli.md#desktop-applications-in-finder) |
+| Run Linux software | [LXE setup](lxe/README.md) · [App guides](lxe/cli.md) · [OpenGL](lxe/glx.md) |
+| Open a Windows executable | [WXE](wxe/README.md) · [Office setup status](wxe/office.md) |
+| Start a guest OS | [AVM control center](avm-control-center.md) · [Boot profiles and hardware](avm.md) |
+| Work with local AI | [Assistant and System MCP](ai-inferenz.md) · [Inference engine](../libs/libinfer/README.md) |
+| Connect remotely | [Remote Desktop](rdp.md) |
+| Check hardware support | [Notebook hardware](notebook-hardware.md) · [GPU initialization](gpu-initialisierung.md) |
+
+## Build and boot
+
+Use a Linux host with Git, rustup, CMake, Ninja, Make, NASM, a C/C++ toolchain,
+Clang, LLD, LLVM including `llvm-dlltool`, Python 3, Pillow, QEMU for x86 and OVMF.
+Keep [CoreFS](https://github.com/corevm-team/corefs) next to the anyOS checkout.
+The example uses the CoreFS revision and Rust nightly used for the x86-64 tests.
+
+```bash
+git clone https://github.com/corevm-team/corefs.git
+git -C corefs checkout --detach 75e0d8a
+git clone https://github.com/brianmayclone/anyos.git
+cd anyos
+rustup toolchain install nightly-2026-06-11 --component rust-src --component llvm-tools-preview
+export RUSTUP_TOOLCHAIN=nightly-2026-06-11
+cmake -S . -B build -G Ninja -DANYOS_OVMF_CODE=/usr/share/qemu/OVMF.fd -DRUSTUP_EXECUTABLE=OFF
+ninja -C build -j 6 image bios-image iso
+bash scripts/run.sh --uefi --kvm --std --snapshot
+```
+
+Adjust the firmware path for your distribution. The last command requires
+access to KVM and runs with standard VGA. Snapshot mode discards guest writes
+on exit. Omit `--snapshot` to keep installed packages. Start with a virtual
+machine and keep backups of data you care about.
+
+## Testing
+
+Start a fresh guest after rebuilding an image. Record the firmware, virtual CPU
+count, memory, display adapter and host graphics backend with your results.
+
+- [Compatibility](../tests/compat/README.md) covers guest setup and application checks.
+- [Linux desktop apps](../tests/compat/linux_gui.md) cover input, windows and rendering.
+- [Graphics](../tests/graphics/README.md) includes [Forger](../tests/graphics/forger.md), [VirGL](../tests/graphics/virgl.md) and [compute](../tests/graphics/compute.md).
+- [Browser tests](../tests/browser/README.md) cover Surf and the web engine.
+
+## Architecture and APIs
+
+The [architecture overview](architecture.md) introduces the kernel and user
+space. System services and the compositor live in [system](../system/).
+Look in [apps](../apps/) for desktop applications, [bin](../bin/) for
+command-line tools and [libs](../libs/) for shared libraries.
+
+- [Syscall Reference](syscalls.md) · [Standard Library API](stdlib-api.md) · [confd](confd.md)
+- [Kernel Configuration](kernel-config.md) · [LXE](lxe/README.md) · [WXE](wxe/README.md)
+- [libimage API](libimage-api.md) · [libfont API](libfont-api.md) · [librender API](librender-api.md)
+- [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)
+- [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libsvg API](libsvg-api.md)
+- [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md)
+- [CoreFS](corefs.md)
+- [anyui](libanyui/anyui-api.md) · [Surf and WebView](surf.md) · [JavaScript execution](../libs/libjs/EXECUTION.md)
+
+## Contributing
+
+Search [GitHub Issues](https://github.com/brianmayclone/anyos/issues) for the
+affected feature. Include steps to reproduce the problem, the expected result
+and the actual result. Keep personal information and private logs out of reports.
+
+Link the issue in your pull request, describe the change and include the guest
+configuration and test results. Add a screenshot for visible desktop changes.
+Use rustfmt for Rust and NASM syntax for x86 assembly.
