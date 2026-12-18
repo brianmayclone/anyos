@@ -225,6 +225,28 @@ fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
     Ok(())
 }
 
+fn character_device(dirfd: i32, ptr: u64, mode: u64, dev: u32) -> Result<(), i32> {
+    let identity = scheduler::current_linux_identity();
+    if identity.scope.is_some() || current_linux_id(true) != 0
+        || identity.root_effective & crate::task::linux_identity::CAP_MKNOD == 0
+    {
+        return Err(EPERM);
+    }
+    if !matches!(dev, 0x103 | 0x105 | 0x107 | 0x108 | 0x109 | 0x500) {
+        return Err(EOPNOTSUPP);
+    }
+    let raw = linux_translate_at_path(dirfd, ptr)?;
+    let path = linux_resolve_translated_path(&raw, false, true)?;
+    if mounts::readonly(&path) { return Err(30); }
+    let (volume, rel) = vfs::tmpfs::volume(&path).ok_or(EOPNOTSUPP)?;
+    if !volume.quota.char_devices { return Err(EPERM); }
+    if socket::unix::metadata(&path).is_some() || metadata(&path).is_some() { return Err(EEXIST); }
+    volume.mknod(&rel, &path, mode as u16 & 0o777 & !identity.umask(), dev).map_err(fs_errno)?;
+    linux_resolve_cache_invalidate_path(&path);
+    inotify::notify(&path, inotify::CREATE);
+    Ok(())
+}
+
 pub(super) fn mknodat(dirfd: i32, ptr: u64, mode: u64, dev: u64) -> u64 {
     let kind = mode & 0o170000;
     if matches!(kind, 0o020000 | 0o060000) {
@@ -233,6 +255,9 @@ pub(super) fn mknodat(dirfd: i32, ptr: u64, mode: u64, dev: u64) -> u64 {
         let minor = (dev & 255) | ((dev >> 12) & 0xfff00);
         if !devices::allowed(kind == 0o060000, major, minor, 4) {
             return linux_err(EPERM);
+        }
+        if kind == 0o020000 {
+            return character_device(dirfd, ptr, mode, dev).map_or_else(linux_err, |_| 0);
         }
     }
     create(dirfd, ptr, mode).map_or_else(linux_err, |_| 0)

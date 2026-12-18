@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 mod abi;
 mod event;
-mod devices;
+pub(crate) mod devices;
 mod fb;
 mod fifo;
 mod fs;

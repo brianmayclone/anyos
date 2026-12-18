@@ -137,7 +137,7 @@ fn update<T>(
     Ok(())
 }
 
-fn pinned_directory(b: &DirectoryBind) -> bool {
+pub(super) fn pinned_directory(b: &DirectoryBind) -> bool {
     b.ram.is_none()
         && (b.source == b.target || b.master != 0)
         && matches!(b.entry, Some(BindEntry::CoveredDirectory { .. }))
@@ -188,7 +188,8 @@ pub(super) fn mount_tmpfs(
                     master: if receiver { shared } else { 0 },
                     source: Arc::from(source),
                     target: Arc::from(target),
-                    flags: MS_NOSUID | MS_NODEV | if volume.readonly { MS_RDONLY } else { 0 },
+                    flags: MS_NOSUID | if volume.quota.char_devices { MS_NOEXEC } else { MS_NODEV }
+                        | if volume.readonly { MS_RDONLY } else { 0 },
                     ram: Some(volume.clone()),
                     entry: Some(BindEntry::CoveredDirectory { _pin: pin.clone() }),
                 })

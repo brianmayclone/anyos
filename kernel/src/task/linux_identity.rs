@@ -19,9 +19,10 @@ pub const CAP_SYS_CHROOT: u64 = 1 << 18;
 pub const CAP_SYS_RESOURCE: u64 = 1 << 24;
 pub const CAP_NET_ADMIN: u64 = 1 << 12;
 pub const CAP_SETPCAP: u64 = 1 << 8;
+pub const CAP_MKNOD: u64 = 1 << 27;
 pub const CAP_SETFCAP: u64 = 1 << 31;
 // Only advertise bits checked by LXE. SYS_CHROOT is local to user namespaces.
-const ROOT_CAPS: u64 = CAP_CHOWN | CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP | CAP_NET_ADMIN | CAP_SYS_RESOURCE;
+const ROOT_CAPS: u64 = CAP_MKNOD | CAP_CHOWN | CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP | CAP_NET_ADMIN | CAP_SYS_RESOURCE;
 const LOCAL_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SYS_CHROOT;
 const SUPPORTED_CAPS: u64 = ROOT_CAPS | LOCAL_CAPS;
 pub const CAP_LAST: u32 = 63 - SUPPORTED_CAPS.leading_zeros();

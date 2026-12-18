@@ -163,6 +163,25 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
     linux_access_translated(&resolved, mode, true)
 }
 
+fn open_tty(linux_flags: u64) -> u64 {
+    // Existing TTY descriptors survive setsid, the controlling TTY does not.
+    if linux_tty_detached() { return linux_err(6); } // ENXIO
+    let pty_id = crate::task::scheduler::current_thread_pty_id();
+    let kind = if pty_id != 0 {
+        crate::fs::fd_table::FdKind::PtySlave { pty_id }
+    } else {
+        crate::fs::fd_table::FdKind::Tty
+    };
+    let fd = match crate::task::scheduler::current_fd_alloc(kind) {
+        Some(fd) => fd,
+        None => return linux_err(EMFILE),
+    };
+    if (linux_flags & 0o2000000) != 0 {
+        crate::task::scheduler::current_fd_set_cloexec(fd, true);
+    }
+    return fd as u64;
+}
+
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = lookup_path!(path);
     if !devices::may_open(&mounts::pseudo(&abs), linux_flags) { return linux_err(EPERM); }
@@ -170,22 +189,7 @@ pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> 
         return result;
     }
     if mounts::pseudo(&abs) == "/dev/tty" {
-        // Existing TTY descriptors survive setsid, the controlling TTY does not.
-        if linux_tty_detached() { return linux_err(6); } // ENXIO
-        let pty_id = crate::task::scheduler::current_thread_pty_id();
-        let kind = if pty_id != 0 {
-            crate::fs::fd_table::FdKind::PtySlave { pty_id }
-        } else {
-            crate::fs::fd_table::FdKind::Tty
-        };
-        let fd = match crate::task::scheduler::current_fd_alloc(kind) {
-            Some(fd) => fd,
-            None => return linux_err(EMFILE),
-        };
-        if (linux_flags & 0o2000000) != 0 {
-            crate::task::scheduler::current_fd_set_cloexec(fd, true);
-        }
-        return fd as u64;
+        return open_tty(linux_flags);
     }
     if linux_fb_is_path(&abs) {
         return linux_fb_open(linux_flags);
@@ -286,6 +290,13 @@ fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u
     let created = inotify::active() && file_flags.create
         && matches!(crate::fs::vfs::lstat(&resolved_path), Err(crate::fs::vfs::FsError::NotFound));
     let mode = file_flags.create.then(|| creation_mode(mode, false));
+    if let Some(node) = crate::fs::vfs::tmpfs::node(&resolved_path) {
+        if node.rdev() == 0x500 {
+            let needed = (if file_flags.read { 4 } else { 0 }) | (if file_flags.write { 2 } else { 0 });
+            if let Err(e) = node.check(needed) { return linux_err(fs_errno(e)); }
+            return open_tty(linux_flags);
+        }
+    }
     let global_id = match crate::fs::vfs::open_posix(&resolved_path, file_flags, mode) {
         Ok(id) => id,
         Err(e) => {
@@ -436,6 +447,28 @@ pub(super) fn linux_log_library_open(
     }
 }
 
+/// Preserve both the tmpfs inode and its character device number, including
+/// when stat is requested through an open or O_PATH descriptor after unlink.
+pub(super) fn character_stat(node: &crate::fs::vfs::tmpfs::Node, ptr: u64, extended: bool) -> bool {
+    let rdev = node.rdev();
+    if rdev == 0 { return false; }
+    let st = node.stat();
+    let (dev, ino) = node.identity();
+    let write = if extended { write_linux_statx } else { write_linux_stat };
+    write(ptr, dev, ino, 2, 0, st.uid as u32, st.gid as u32,
+        linux_visible_mode(2, st.mode as u32), st.times);
+    // Callers verify the complete stat64 or statx output buffer first.
+    unsafe {
+        if extended {
+            write_u32(ptr, 128, rdev >> 8);
+            write_u32(ptr, 132, rdev & 255);
+        } else {
+            write_u64(ptr, if compat32() { 32 } else { 40 }, rdev as u64);
+        }
+    }
+    true
+}
+
 pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -> u64 {
     if let Some(ret) = ptmx::stat_path(path, stat_ptr, false) { return ret; }
     let path = match linux_resolve_translated_path(path, !nofollow, false) {
@@ -471,6 +504,8 @@ pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -
             } else {
                 st.uid as u32
             };
+            if type_val == 2 && crate::fs::vfs::tmpfs::node(&path)
+                .is_some_and(|node| character_stat(&node, stat_ptr, false)) { return 0; }
             let (dev, ino) = linux_stat_identity(&path);
             write_linux_stat(
                 stat_ptr,
@@ -500,6 +535,8 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
         Some(entry) => match entry.kind {
             FdKind::File { global_id } => match crate::fs::vfs::fstat_with_metadata(global_id) {
                 Ok((file_type, size, _position, times, mode)) => {
+                    if file_type == crate::fs::file::FileType::Device && crate::fs::vfs::tmpfs::get(global_id)
+                        .is_some_and(|file| character_stat(&file.node, stat_ptr, false)) { return 0; }
                     let (dev, ino) = linux_fd_identity(global_id);
                     let times = linux_fd_metadata_times(global_id).unwrap_or(times);
                     write_linux_stat(
@@ -621,6 +658,8 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
         Some(entry) => match entry.kind {
             FdKind::File { global_id } => match crate::fs::vfs::fstat_with_metadata(global_id) {
                 Ok((file_type, size, _position, times, mode)) => {
+                    if file_type == crate::fs::file::FileType::Device && crate::fs::vfs::tmpfs::get(global_id)
+                        .is_some_and(|file| character_stat(&file.node, statx_ptr, true)) { return 0; }
                     let (dev, ino) = linux_fd_identity(global_id);
                     let times = linux_fd_metadata_times(global_id).unwrap_or(times);
                     write_linux_statx(
@@ -706,6 +745,8 @@ pub(super) fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool)
             } else {
                 st.uid as u32
             };
+            if type_val == 2 && crate::fs::vfs::tmpfs::node(&path)
+                .is_some_and(|node| character_stat(&node, statx_ptr, true)) { return 0; }
             let (dev, ino) = linux_stat_identity(&path);
             write_linux_statx(
                 statx_ptr,
@@ -1664,6 +1705,12 @@ fn linux_access_translated(path: &str, mode: u64, follow_last: bool) -> u64 {
         Ok(_) if mode & 2 != 0 && mounts::readonly(path) => linux_err(30),
         Ok(st) if mode & 1 != 0 && st.file_type == crate::fs::file::FileType::Regular
             && tmpfs::volume(path).is_some_and(|(ram, _)| ram.quota.noexec) => linux_err(EACCES),
+        Ok(st) if mode != 0 && st.file_type == crate::fs::file::FileType::Device => {
+            if let Some(node) = tmpfs::node(path).filter(|n| n.rdev() != 0) {
+                return node.check(mode as u16).map_or_else(linux_fs_err, |_| 0);
+            }
+            linux_check_access(&st, mode)
+        }
         Ok(st) => linux_check_access(&st, mode),
         Err(crate::fs::vfs::FsError::NotFound) => linux_err(ENOENT),
         Err(crate::fs::vfs::FsError::PermissionDenied) => linux_err(EACCES),
@@ -2041,7 +2088,7 @@ fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, r
             write_u64(ptr, counts + 24, nodes as u64);
             write_u64(ptr, counts + 32, free as u64);
             flags |= 2; // ST_NOSUID
-            if !quota.devtmpfs { flags |= 4; } // ST_NODEV
+            if !quota.devtmpfs && !quota.char_devices { flags |= 4; } // ST_NODEV
             if quota.noexec { flags |= 8; }
         }
         write_u32(ptr, fsid + 8 + width * 2, flags);

@@ -478,7 +478,7 @@ pub(super) fn write(file: u16, id: u32, ptr: u64, len: u64) -> u64 {
 
 /// Device numbers use the Linux ABI presented by LXE. Check before
 /// allocating a PTY, opening a virtual device or creating a special node.
-pub(super) fn allowed(block: bool, major: u32, minor: u32, mask: u8) -> bool {
+pub(crate) fn allowed(block: bool, major: u32, minor: u32, mask: u8) -> bool {
     current().is_some_and(|m| {
         m.group.permits(
             Selector {
@@ -503,6 +503,7 @@ pub(super) fn may_open(path: &str, flags: u64) -> bool {
     let (block, major, minor) = match path {
         "/dev/null" => (false, 1, 3),
         "/dev/zero" => (false, 1, 5),
+        "/dev/full" => (false, 1, 7),
         "/dev/random" => (false, 1, 8),
         "/dev/urandom" => (false, 1, 9),
         "/dev/tty" => (false, 5, 0),

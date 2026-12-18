@@ -838,7 +838,7 @@ fn quantity(value: &str) -> Result<usize, i32> {
         .filter(|&n| n > 0).ok_or(EINVAL)
 }
 
-fn options(data: u64, flags: u64, devtmpfs: bool) -> Result<Arc<tmpfs::Volume>, i32> {
+fn options(data: u64, flags: u64, devtmpfs: bool, char_devices: bool) -> Result<Arc<tmpfs::Volume>, i32> {
     const MS_STRICTATIME: u64 = 1 << 24;
     if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_RELATIME | MS_STRICTATIME) != 0 {
         return Err(EOPNOTSUPP);
@@ -884,9 +884,10 @@ fn options(data: u64, flags: u64, devtmpfs: bool) -> Result<Arc<tmpfs::Volume>, 
         tmpfs::encode_mode(mode, true),
         size,
         nodes,
-        flags & MS_NOEXEC != 0,
+        char_devices || flags & MS_NOEXEC != 0,
         flags & MS_STRICTATIME != 0,
         devtmpfs,
+        char_devices,
     )
     .map_err(fs_errno)
 }
@@ -901,6 +902,7 @@ fn mount_ram(
     if let Some(result) = propagation::mount_tmpfs(ns, &target, &path, &volume, source) {
         return result;
     }
+    if volume.quota.char_devices { return Err(EPERM); }
     // A private disk alias is resolved at VFS dispatch after pivot_root.
     // Pin the covered directory before validation, including for mutations
     // through the original tree or an unrelated namespace.
@@ -1026,6 +1028,7 @@ fn bind_subtree(
         return Err(EBUSY);
     }
     let ram = match (&root.ram, ram_file) {
+        (Some(volume), _) if volume.quota.char_devices => return Err(EPERM),
         (Some(root), Some((source, leaf))) if Arc::ptr_eq(root, &source) => Some(leaf),
         (Some(volume), None) if source == root.target.as_ref() && !volume.file_only() => {
             Some(volume.bind_view())
@@ -1074,6 +1077,9 @@ fn bind_subtree(
             .iter()
             .filter(|b| b.target.as_ref() != source && linux_path_under_rootfs(source, &b.target))
         {
+            if b.ram.as_ref().is_some_and(|v| v.quota.char_devices) {
+                return Err(EPERM);
+            }
             if table.len() + copies.len() >= MAX_BINDS {
                 return Err(ENOMEM);
             }
@@ -1200,7 +1206,7 @@ fn bind_ram(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> 
     }
     let native = canonical(source)?;
     let (volume, rel) = tmpfs::volume(&native).ok_or(EINVAL)?;
-    if rel != "/" || volume.file_only() || volume.readonly || !volume.quota.noexec || volume.quota.devtmpfs {
+    if volume.quota.char_devices || rel != "/" || volume.file_only() || volume.readonly || !volume.quota.noexec || volume.quota.devtmpfs {
         return Err(EOPNOTSUPP);
     }
     require_directory(target)?;
@@ -1321,7 +1327,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                 return Err(EPERM);
             }
             if flags & MS_NODEV != 0 { return Err(EOPNOTSUPP); }
-            let mut volume = options(data, flags | MS_NOEXEC, true)?;
+            let mut volume = options(data, flags | MS_NOEXEC, true, false)?;
             tmpfs::Volume::populate_dev(&mut volume).map_err(fs_errno)?;
             return mount_ram(&ns, String::from("/dev"), volume, "/");
         }
@@ -1356,7 +1362,18 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         if name == "tmpfs" {
             // MS_REC only affects bind/propagation operations. A new tmpfs has no child mounts.
             let flags = flags & !MS_REC;
-            return mount_ram(&ns, bind_path(target)?, options(data, flags, false)?, "/");
+            let target = bind_path(target)?;
+            // Only a private, pre-pivot /dev on a pinned root may opt into
+            // the built-in character endpoints. Never enable raw hardware.
+            let char_devices = flags & (MS_NOSUID | MS_NODEV) == MS_NOSUID
+                && target.ends_with("/dev") && scheduler::current_thread_uid() == 0
+                && scheduler::current_linux_identity().scope.is_none() && {
+                    let table = ns.bindings.lock();
+                    !pivoted(&table) && covering(&table, &target).is_some_and(|parent| {
+                        parent.shared == 0 && parent.master == 0 && propagation::pinned_directory(parent)
+                    })
+                };
+            return mount_ram(&ns, target, options(data, flags, false, char_devices)?, "/");
         }
     }
     if flags & MS_BIND != 0 && flags & !(MS_BIND | MS_REC | MS_SILENT) == 0 {
@@ -1382,6 +1399,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
             if source != target && overlap(&source, &target) { return Err(EINVAL); }
             let path = format!("{}{}", current_linux_rootfs(), source);
             if let Some((ram, rel)) = tmpfs::volume(&path) {
+                if ram.quota.char_devices { return Err(EPERM); }
                 return mount_ram(&ns, target, ram.bind_view(), &rel);
             }
             if source == target && !pivoted(&ns.bindings.lock()) {
@@ -1644,6 +1662,7 @@ fn update_attributes(dir: i32, path: u64, flags: u64, attr: u64, size: u64) -> R
         // Procfs has fixed restrictions. A recursive change on the original
         // disk root would also include its implicit procfs child.
         if procfs
+            || (entry.ram.as_ref().is_some_and(|ram| ram.quota.char_devices) && next & MS_NODEV != 0)
             || (next ^ old) & MS_NOEXEC != 0
             || (recursive && entry.ram.is_none() && entry.source.as_ref() == "/" && next & MS_RDONLY != 0)
         {
