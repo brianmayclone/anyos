@@ -512,7 +512,7 @@ static const u16 *module_text(u32 module, u32 id) {
     return NULL;
 }
 
-static int message(Buffer *b, const u16 *s, u32 flags, const u32 *args) {
+static int message(Buffer *b, const u16 *s, u32 flags, const u32 *args, int ansi) {
     u32 p = 0;
     while (p < MSG_CAP && b->used < MSG_CAP) {
         u16 ch = s[p++];
@@ -562,7 +562,7 @@ static int message(Buffer *b, const u16 *s, u32 flags, const u32 *args) {
             spec[i] = type;
             p += 2;
         }
-        if (!render(b, spec, values + slot - 1, 4))
+        if (!render(b, spec, values + slot - 1, ansi ? 0 : 4))
             return 0;
     }
     return 0;
@@ -573,8 +573,8 @@ static u32 failed(u32 error) {
     return 0;
 }
 
-u32 WIN(FormatMessageW, 28)
-    FormatMessageW(u32 flags, const void *source, u32 id, u32 lang, u16 *dst, u32 cap, const u32 *args) {
+static u32 format_message(u32 flags, const void *source, u32 id, u32 lang, u16 *dst, u32 cap,
+                          const u32 *args, int ansi) {
     if (!dst || (flags & ~0x3fffu) || !(flags & (FROM_MODULE | FROM_SYSTEM | FROM_STRING)) ||
         ((flags & FROM_STRING) && (!source || (flags & (FROM_MODULE | FROM_SYSTEM)))))
         return failed(87);
@@ -590,7 +590,7 @@ u32 WIN(FormatMessageW, 28)
     if (!s)
         return failed(317);
     Buffer b = {NULL, 0, 0, 1};
-    if (!message(&b, s, flags, args))
+    if (!message(&b, s, flags, args, ansi))
         return failed(b.used >= MSG_CAP ? 234 : 87);
     u32 len = b.used;
     if (flags & ALLOCATE) {
@@ -608,7 +608,7 @@ u32 WIN(FormatMessageW, 28)
     }
     b.size = len + 1;
     b.used = 0;
-    if (!message(&b, s, flags, args) || b.used != len) {
+    if (!message(&b, s, flags, args, ansi) || b.used != len) {
         if (flags & ALLOCATE)
             free(b.dest);
         return failed(87);
@@ -617,4 +617,63 @@ u32 WIN(FormatMessageW, 28)
     if (flags & ALLOCATE)
         *(void **)dst = b.dest;
     return len;
+}
+
+u32 WIN(FormatMessageW, 28)
+    FormatMessageW(u32 flags, const void *source, u32 id, u32 lang, u16 *dst, u32 cap, const u32 *args) {
+    return format_message(flags, source, id, lang, dst, cap, args, 0);
+}
+
+u32 WIN(FormatMessageA, 28)
+    FormatMessageA(u32 flags, const void *source, u32 id, u32 lang, char *dst, u32 cap, const u32 *args) {
+    if (!dst || ((flags & FROM_STRING) && !source))
+        return failed(87);
+    if ((flags & ALLOCATE) && cap > MSG_CAP)
+        return failed(234);
+
+    // Keep resources and inserts in UTF-16 until we know the exact byte
+    // count including the terminator in the process ANSI code page.
+    u16 *input = NULL, *text = NULL;
+    if (flags & FROM_STRING) {
+        u32 n = 0;
+        while (n < MSG_CAP && ((const char *)source)[n])
+            ++n;
+        if (n == MSG_CAP)
+            return failed(234);
+        input = malloc((n + 1) * sizeof(u16));
+        if (!input)
+            return failed(8);
+        if (!MultiByteToWideChar(0, 0, source, n + 1, input, n + 1)) {
+            free(input);
+            return failed(1113);
+        }
+        source = input;
+    }
+    u32 len = format_message(flags | ALLOCATE, source, id, lang, (u16 *)&text, 0, args, 1);
+    free(input);
+    if (!text)
+        return 0;
+    int bytes = WideCharToMultiByte(0, 0, text, len + 1, NULL, 0, NULL, NULL);
+    if (bytes <= 0 || bytes > MSG_CAP || (!(flags & ALLOCATE) && cap < (u32)bytes)) {
+        free(text);
+        return failed(bytes <= 0 ? 1113 : bytes > MSG_CAP ? 234 : 122);
+    }
+    char *result = dst;
+    if (flags & ALLOCATE) {
+        result = malloc(cap > (u32)bytes ? cap : (u32)bytes);
+        if (!result) {
+            free(text);
+            return failed(8);
+        }
+    }
+    int written = WideCharToMultiByte(0, 0, text, len + 1, result, bytes, NULL, NULL);
+    free(text);
+    if (written != bytes) {
+        if (flags & ALLOCATE)
+            free(result);
+        return failed(1113);
+    }
+    if (flags & ALLOCATE)
+        *(char **)dst = result;
+    return bytes - 1;
 }

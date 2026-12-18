@@ -376,6 +376,7 @@ API u32 CreateFontIndirectA(const void *);
 API int GetObjectA(u32, int, void *);
 API int GetObjectW(u32, int, void *);
 API int DeleteObject(u32);
+API u32 FormatMessageA(u32, const void *, u32, u32, void *, u32, const u32 *);
 API u32 FormatMessageW(u32, const void *, u32, u32, void *, u32, const u32 *);
 API u32 GetStockObject(u32);
 API u32 CreatePen(int, int, u32);
@@ -466,6 +467,18 @@ static int resource_objects(void) {
         line[0] != '0' || line[3] != 'A' || line[5] != 'o' || line[7] != '%' ||
         line[9] != '\n' || line[10] || FormatMessageW(0x400, L"%2", 0, 0, line, 48, &va) != 2 ||
         line[0] != 'o' || line[1] != 'k' || line[2])
+        return 0;
+    char *ansi = 0, small[8];
+    u32 values[] = {(u32)"\xc3\xa4", 10};
+    small[5] = '!';
+    if (FormatMessageA(0x1300, 0, 5, 0, &ansi, 0, 0) != 19 || !ansi ||
+        ansi[0] != 'A' || ansi[18] != '\n' || ansi[19] || LocalFree(ansi) ||
+        FormatMessageA(0x2400, "%1%2!02X!", 0, 0, small, 4, values) || GetLastError() != 122 ||
+        FormatMessageA(0x2400, "%1%2!02X!", 0, 0, small, 5, values) != 4 ||
+        (unsigned char)small[0] != 0xc3 || (unsigned char)small[1] != 0xa4 || small[2] != '0' ||
+        small[3] != 'A' || small[4] || small[5] != '!' ||
+        FormatMessageA(0x800, (void *)loaded, 42, 0, small, 8, 0) != 3 ||
+        small[0] != 'A' || small[1] != 'B' || small[2] != 'C' || small[3])
         return 0;
     return FormatMessageW(0x800, (void *)loaded, 42, 0, line, 48, 0) == 3 &&
            line[0] == 'A' && line[1] == 'B' && line[2] == 'C' && !line[3];

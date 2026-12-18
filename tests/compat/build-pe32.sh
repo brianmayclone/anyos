@@ -29,6 +29,7 @@ EXPORTS
  ReadFile@20
  FindResourceW@12
  FormatMessageW@28
+ FormatMessageA@28
  FindResourceA@12
  SizeofResource@8
  LoadResource@8
