@@ -3084,6 +3084,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "testmaild"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "textmode_console"
 version = "0.1.0"
 dependencies = [

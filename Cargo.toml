@@ -18,6 +18,7 @@ members = [
   "system/daemons/crond",
   "system/daemons/dnsd",
   "system/daemons/ftpd",
+  "system/daemons/testmaild",
   "system/daemons/httpd",
   "system/daemons/keyringd",
   "system/daemons/logd",
