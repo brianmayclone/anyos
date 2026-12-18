@@ -115,6 +115,7 @@ kernel32.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageF
 kernel32.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
 kernel32.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
 kernel32.dll!GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId
+ole32.dll!IIDFromString=forward:wxegdi.dll!IIDFromString
 ole32.dll!CLSIDFromString=forward:wxegdi.dll!CLSIDFromString
 ole32.dll!CLSIDFromProgID=forward:wxegdi.dll!CLSIDFromProgID
 ole32.dll!CoInitializeSecurity=forward:wxegdi.dll!CoInitializeSecurity

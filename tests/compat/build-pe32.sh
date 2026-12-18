@@ -273,7 +273,7 @@ EXPORTS
  RegDeleteKeyExW@16
 DEF
 llvm-dlltool -m i386 -k -d "$work/events.def" -l "$work/events.lib"
-printf 'LIBRARY OLE32.dll\nEXPORTS\n CreateStreamOnHGlobal@12\n GetHGlobalFromStream@8\n CoCreateGuid@4\n CoTaskMemAlloc@4\n CoTaskMemFree@4\n StringFromGUID2@12\n StringFromCLSID@8\n StringFromIID@8\n' > "$work/ole.def"
+printf 'LIBRARY OLE32.dll\nEXPORTS\n CreateStreamOnHGlobal@12\n GetHGlobalFromStream@8\n CoCreateGuid@4\n CoTaskMemAlloc@4\n CoTaskMemFree@4\n StringFromGUID2@12\n StringFromCLSID@8\n IIDFromString@8\n StringFromIID@8\n' > "$work/ole.def"
 llvm-dlltool -m i386 -k -d "$work/ole.def" -l "$work/ole.lib"
 printf 'LIBRARY OLEAUT32.dll\nEXPORTS\n GetErrorInfo@8 @200 NONAME\n SetErrorInfo@8 @201 NONAME\n' > "$work/auto.def"
 llvm-dlltool -m i386 -k -d "$work/auto.def" -l "$work/auto.lib"

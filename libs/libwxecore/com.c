@@ -430,6 +430,17 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
     return CLASS_NOT_REG;
 }
 
+uint32_t WIN(IIDFromString, 8) IIDFromString(const uint16_t *text, Guid *out) {
+    if (!out)
+        return INVALID_ARG;
+    if (!text) {
+        null_class(out);
+        return 0;
+    }
+    // Interface identifiers never fall back to a ProgID registry lookup.
+    return parse_class(text, out) ? 0x800401f4u : 0; // CO_E_IIDSTRING
+}
+
 uint32_t WIN(CLSIDFromString, 8) CLSIDFromString(const uint16_t *text, Guid *out) {
     if (!out)
         return INVALID_ARG;

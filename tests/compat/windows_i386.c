@@ -97,6 +97,7 @@ API void CoTaskMemFree(void *);
 #include "windows_folders.h"
 API int StringFromGUID2(const void *, uint16_t *, int);
 API u32 StringFromCLSID(const void *, uint16_t **);
+API u32 IIDFromString(const uint16_t *, unsigned char *);
 API u32 StringFromIID(const void *, uint16_t **);
 API int GdiplusStartup(u32 *, u32 *, void *);
 API void GdiplusShutdown(u32);
@@ -229,6 +230,16 @@ static int resource_test(void) {
         if (clsid[i] != text[i] || iid[i] != text[i])
             return 0;
     CoTaskMemFree(clsid);
+    unsigned char parsed[16];
+    if (IIDFromString(iid, parsed))
+        return 0;
+    for (unsigned i = 0; i < 16; ++i)
+        if (parsed[i] != guid[i]) return 0;
+    if (IIDFromString(L"Microsoft.XMLDOM", parsed) != 0x800401f4 ||
+        IIDFromString(iid, NULL) != 0x80070057 || IIDFromString(NULL, parsed))
+        return 0;
+    for (unsigned i = 0; i < 16; ++i)
+        if (parsed[i]) return 0;
     CoTaskMemFree(iid);
     CoTaskMemFree(guid);
     return 1;

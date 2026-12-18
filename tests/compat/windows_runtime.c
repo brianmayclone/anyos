@@ -82,6 +82,7 @@ IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsign
 IMPORT long CoCreateGuid(uint8_t *);
 IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
 IMPORT unsigned StringFromCLSID(const uint8_t *, Unit **);
+IMPORT unsigned IIDFromString(const Unit *, uint8_t *);
 IMPORT unsigned StringFromIID(const uint8_t *, Unit **);
 IMPORT void CoTaskMemFree(void *);
 #include "windows_folders.h"
@@ -464,6 +465,16 @@ void test_runtime(void) {
     for (unsigned i = 0; i < 39; ++i)
         if (class_text[i] != expected[i] || iid_text[i] != expected[i]) ExitProcess(197);
     CoTaskMemFree(class_text);
+    unsigned char parsed[16];
+    if (IIDFromString(iid_text, parsed))
+        ExitProcess(196);
+    for (unsigned i = 0; i < 16; ++i)
+        if (parsed[i] != sample[i]) ExitProcess(196);
+    if (IIDFromString(L"Microsoft.XMLDOM", parsed) != 0x800401f4 ||
+        IIDFromString(iid_text, NULL) != 0x80070057 || IIDFromString(NULL, parsed))
+        ExitProcess(196);
+    for (unsigned i = 0; i < 16; ++i)
+        if (parsed[i]) ExitProcess(196);
     CoTaskMemFree(iid_text);
     uint8_t id[16];
     unsigned status = CoCreateGuid(id);
