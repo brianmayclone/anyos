@@ -267,6 +267,21 @@ static void test_apartments(void) {
 #include "windows_threadpool.h"
 void test_runtime(void) {
     if (!test_threadpool()) ExitProcess(585);
+    uintptr_t userenv = LoadLibraryA("userenv.dll");
+    int (*profile_type)(unsigned *) = GetProcAddress(userenv, "GetProfileType");
+    unsigned flags_out = ~0u;
+    if (!userenv || !profile_type || profile_type(NULL) || GetLastError() != 87 ||
+        !profile_type(&flags_out) || flags_out != 0)
+        ExitProcess(586);
+    int (*profile_dir)(uintptr_t, Unit *, unsigned *) = GetProcAddress(userenv, "GetUserProfileDirectoryW");
+    uintptr_t profile_token;
+    Unit user_dir[48];
+    unsigned user_chars = 0;
+    if (!profile_dir || !OpenProcessToken(GetCurrentProcess(), 8, &profile_token) ||
+        profile_dir(profile_token, NULL, &user_chars) || GetLastError() != 122 ||
+        user_chars != 17 || !profile_dir(profile_token, user_dir, &user_chars) ||
+        user_dir[9] != 'D' || user_dir[16] || !CloseHandle(profile_token))
+        ExitProcess(587);
     if (!test_nested_worker()) ExitProcess(199);
     if (!test_wcsftime()) ExitProcess(200);
     if (!test_timer_queue()) ExitProcess(198);
