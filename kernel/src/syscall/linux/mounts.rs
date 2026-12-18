@@ -165,6 +165,23 @@ fn descriptor_target(fd: u32) -> Result<String, i32> {
                 let source = devices::path(devices::DIR, pid).ok_or(ENOENT)?;
                 return proc_alias(mount, source).ok_or(ENOENT);
             }
+        crate::fs::fd_table::FdKind::LinuxProc {
+            file: LINUX_PROC_SYS_DIR, mount, ..
+        } if mount != 0 => {
+            let ns = current().ok_or(ENOENT)?;
+            let table = ns.bindings.lock();
+            let entry = table.iter().find(|b| b.mount_id == mount && !b.target.starts_with(STACK)
+                && matches!(b.entry, Some(BindEntry::Proc { .. }))).ok_or(ENOENT)?;
+            let name = rebase("/proc/sys", &entry.source, &entry.target);
+            // crun remounts via the descriptor which pinned the covered
+            // directory. Only its own restricted self-bind may cover it.
+            let visible = covering(&table, &name).ok_or(ENOENT)?;
+            if visible.mount_id != mount && !(visible.source.as_ref() == "/proc/sys"
+                && visible.target.as_ref() == name && matches!(visible.entry, Some(BindEntry::Proc { .. }))) {
+                return Err(ENOENT);
+            }
+            return Ok(name);
+        }
         // A procfs O_PATH descriptor belongs to LXE's synthetic
         // proc mount. It has no backing directory in the native VFS.
         crate::fs::fd_table::FdKind::LinuxProc {
@@ -456,7 +473,7 @@ pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
             if path.contains('\0') || !pids.as_ref().is_some_and(|p| Arc::ptr_eq(p, owner)) {
                 return Cow::Borrowed("");
             }
-            return Cow::Owned(rebase(path, &bind.target, "/proc"));
+            return Cow::Owned(rebase(path, &bind.target, &bind.source));
         }
     }
     if !pivoted(&table) {
@@ -835,6 +852,39 @@ fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs:
 
 /// A proc bind references LXE's existing synthetic procfs. It does not
 /// publish native devices or create a global proc mount.
+/// A separate mount for /proc/sys. Never expose a writable interval
+/// while the runtime prepares a subsequent read-only bind remount.
+fn protect_sysctls(ns: &MountNamespace, target: &str, remount: bool) -> Result<(), i32> {
+    let mut table = ns.bindings.lock();
+    let parent = covering(&table, target).ok_or(EPERM)?;
+    let Some(BindEntry::Proc { .. }) = &parent.entry else { return Err(EPERM); };
+    if parent.shared != 0 || parent.master != 0 { return Err(EPERM); }
+    let restrictions = MS_RDONLY | MS_NODEV | MS_NOEXEC | MS_NOSUID;
+    if remount {
+        return (parent.target.as_ref() == target && parent.source.as_ref() == "/proc/sys"
+            && parent.flags == restrictions).then_some(()).ok_or(EINVAL);
+    }
+    if parent.source.as_ref() != "/proc" || target.strip_prefix(parent.target.as_ref()) != Some("/sys")
+        || table.iter().any(|b| linux_path_under_rootfs(target, &b.target)) {
+        return Err(EBUSY);
+    }
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    let entry = parent.entry.clone();
+    table.push(DirectoryBind {
+        pin: Arc::new(()), mount_id: next_mount_id()?, shared: 0, master: 0,
+        source: Arc::from("/proc/sys"), target: Arc::from(target),
+        flags: restrictions, ram: None, entry,
+    });
+    Ok(())
+}
+
+pub(super) fn readonly_sysctls(path: &str) -> bool {
+    let Some(ns) = current() else { return false; };
+    let table = ns.bindings.lock();
+    covering(&table, path).is_some_and(|b| b.source.as_ref() == "/proc/sys"
+        && b.flags & MS_RDONLY != 0 && matches!(b.entry, Some(BindEntry::Proc { .. })))
+}
+
 fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> {
     if source == "/" || target == "/" || pseudo(source) != "/proc" {
         return Err(EPERM);
@@ -1318,6 +1368,22 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         flags
     };
     let ns = writable()?;
+    let sys_flags = MS_BIND | MS_REC | MS_SILENT | MS_REMOUNT | MS_RDONLY
+        | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RELATIME;
+    if flags & MS_BIND != 0 && flags & !sys_flags == 0 {
+        if let Ok(name) = mount_path(target) {
+            let visible = pseudo(&name);
+            if visible == "/proc/sys" {
+                let remount = flags & MS_REMOUNT != 0;
+                if remount && flags & MS_RDONLY == 0 { return Err(EPERM); }
+                if !remount && mount_path(source)? != name { return Err(EPERM); }
+                return protect_sysctls(&ns, &name, remount);
+            }
+            if visible.starts_with("/proc/") && visible_proc_node(&visible).is_none() {
+                return Err(ENOENT);
+            }
+        }
+    }
     if flags & !(MS_REC | MS_SILENT | MS_RELATIME | MS_RDONLY) == (MS_BIND | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
         let path = mount_path(source)?;
         if linux_path_under_rootfs(devices::MOUNT, &path) {
@@ -1520,7 +1586,10 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
         return linux_err(EINVAL);
     }
     let cwd = linux_absolute_path(".");
-    let path = if handlers::helpers::read_user_str_safe(target) == Some("/proc")
+    let path = if handlers::helpers::read_user_str_safe(target) == Some("/proc/sys")
+        && readonly_sysctls("/proc/sys") {
+        String::from("/proc/sys")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/proc")
         && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/proc"
             && matches!(b.entry, Some(BindEntry::Proc { .. })))
     {

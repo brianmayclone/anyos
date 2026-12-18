@@ -166,6 +166,7 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
             return linux_err(EACCES);
         }
     } else if matches!(file, IP_FORWARD | PING_RANGE) {
+        if linux_flags & 3 != 0 && mounts::readonly_sysctls(abs) { return linux_err(30); }
         // sysctl accepts O_CREAT | O_TRUNC on an existing entry.
         let allowed = if file == PING_RANGE { can_set_ping() } else { can_route() };
         if (linux_flags & 3 != 0 && !allowed) || linux_flags & 3 == 3 {
@@ -720,6 +721,9 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
     if matches!(file, mqueue::ENTRY | mqueue::DIR) { return mqueue::access(path, mode); }
     if devices::mounted(file) && mode & 2 != 0 && mounts::proc_mount_id(path) != 0 {
         return linux_err(30); // EROFS
+    }
+    if mode & 2 != 0 && matches!(file, PING_RANGE | IP_FORWARD) && mounts::readonly_sysctls(path) {
+        return linux_err(30);
     }
     if file == OOM_ADJ { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
     if file == PING_RANGE {
@@ -1977,6 +1981,12 @@ fn private_mounts(info: bool) -> Option<String> {
                     id, parent, q.dev >> 8, q.dev & 255, source, target, options, shared, q.max_pages * 4, q.max_nodes);
             } else {
                 let _ = writeln!(out, "tmpfs {} tmpfs {},size={}k,nr_inodes={} 0 0", target, options, q.max_pages * 4, q.max_nodes);
+            }
+        } else if source == "/proc/sys" && matches!(bind.entry, Some(crate::task::linux_identity::BindEntry::Proc { .. })) {
+            if info {
+                let _ = writeln!(out,"{} {} 0:2 /sys {} ro,nosuid,nodev,noexec,relatime - proc proc rw",id,parent,target);
+            } else {
+                let _ = writeln!(out,"proc {} proc ro,nosuid,nodev,noexec,relatime 0 0",target);
             }
         } else if source == "/proc" {
             show_proc(&mut out, id, parent, &target);

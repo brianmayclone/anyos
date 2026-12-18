@@ -2353,6 +2353,13 @@ static int proc_container(void) {
         CHECK(access("proc/secret", F_OK) == -1 && errno == ENOENT);
         int fd = open("proc", O_RDONLY | O_DIRECTORY);
         CHECK(fd >= 0 && !faccessat(fd, "1/status", F_OK, 0));
+        int sysctl = open("proc/sys", O_PATH | O_DIRECTORY);
+        CHECK(sysctl >= 0);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", sysctl);
+        CHECK(!mount(link, link, NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!mount(NULL, link, NULL, MS_BIND | MS_REC | MS_REMOUNT | MS_RDONLY, NULL));
+        CHECK(!close(sysctl));
+        CHECK(open("proc/sys/net/ipv4/ip_forward", O_WRONLY) < 0 && errno == EROFS);
         CHECK(!syscall(SYS_pivot_root, ".", "old") && !chdir("/"));
         CHECK(!umount2("/old", MNT_DETACH) && !rmdir("/old"));
         int stat = openat(fd, "self/status", O_RDONLY);
@@ -2384,6 +2391,14 @@ static int proc_container(void) {
         CHECK(!syscall(SYS_capset, &h, cap));
         CHECK(mknod("/dev/again", S_IFCHR | 0600, makedev(1,3)) < 0 && errno == EPERM);
         puts("PRIVATE CHARACTER DEVICES PASS");
+        CHECK(mount("/proc/bus", "/proc/bus", NULL, MS_BIND | MS_REC, NULL) < 0 && errno == ENOENT);
+        CHECK(access("/proc/sys/net/ipv4/ip_forward", W_OK) < 0 && errno == EROFS);
+        CHECK(!access("/proc/sys/net/ipv4/ip_forward", R_OK));
+        CHECK(!umount2("/proc/sys", MNT_DETACH));
+        CHECK(!mount("/proc/sys", "/proc/sys", NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!mount(NULL, "/proc/sys", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL));
+        CHECK(open("/proc/sys/net/ipv4/ip_forward", O_WRONLY) < 0 && errno == EROFS);
+        puts("READONLY SYSCTL PASS");
         CHECK(!statfs("/dev/shm", &fs) && fs.f_type == 0x01021994);
         CHECK((unsigned long long)fs.f_blocks * fs.f_bsize == 67108864);
         CHECK(!access("/dev/shm/private", F_OK) && !umount("/dev/shm"));
