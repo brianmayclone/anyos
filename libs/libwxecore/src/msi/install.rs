@@ -1,0 +1,106 @@
+use super::Package;
+use alloc::format;
+use anyos_std::{println, process};
+use core::sync::atomic::{AtomicU8, Ordering};
+use libanyui_client as ui;
+
+use super::transaction::*;
+static ACTION: AtomicU8 = AtomicU8::new(0);
+
+pub fn run(drive: &str, path: &str, remove: bool, desktop: bool) -> Result<(), &'static str> {
+    let input = read(path, 6 * 1024 * 1024).ok_or(UNSUPPORTED)?;
+    let Package {
+        name,
+        directory,
+        mut files,
+        ..
+    } = super::parse(&input).ok_or(UNSUPPORTED)?;
+    let base = format!("{drive}/Program Files (x86)");
+    let dir = format!("{base}/{directory}");
+    if dir.len() + 56 > 255 || check(drive, 1).is_none() || check(&base, 1).is_none() {
+        return Err(IO);
+    }
+    files.push((
+        RECEIPT.into(),
+        libtls::crypto::sha256::sha256(&input).to_vec(),
+    ));
+    let action = if remove { "Remove" } else { "Install" };
+    println!("WXE MSI: {} {} in {}", action, name, dir);
+    if !desktop {
+        transaction(&dir, &files, remove, |i| {
+            println!("WXE MSI: {} / {}", i + 1, files.len());
+            true
+        })?;
+        println!("WXE MSI: completed");
+        return Ok(());
+    }
+    if !ui::init() {
+        return Err("Cannot open the Windows Installer window.");
+    }
+    let win = ui::Window::new("Windows Installer", -1, -1, 468, 210);
+    let title = ui::Label::new(&name);
+    title.set_position(24, 22);
+    title.set_size(420, 26);
+    title.set_font_size(18);
+    win.add(&title);
+    let message = ui::Label::new(&format!(
+        "{} {} files in {}",
+        action,
+        files.len() - 1,
+        directory
+    ));
+    message.set_position(24, 62);
+    message.set_size(420, 22);
+    win.add(&message);
+    let bar = ui::ProgressBar::new(0);
+    bar.set_position(24, 112);
+    bar.set_size(420, 10);
+    win.add(&bar);
+    let start = ui::Button::new(action);
+    start.set_position(330, 151);
+    start.set_size(114, 34);
+    win.add(&start);
+    let cancel = ui::Button::new("Cancel");
+    cancel.set_position(204, 151);
+    cancel.set_size(114, 34);
+    win.add(&cancel);
+    ACTION.store(0, Ordering::Release);
+    start.on_click(|_| ACTION.store(1, Ordering::Release));
+    cancel.on_click(|_| ACTION.store(2, Ordering::Release));
+    win.on_close(|_| ACTION.store(2, Ordering::Release));
+    while ACTION.load(Ordering::Acquire) == 0 {
+        ui::run_once();
+        process::sleep(12);
+    }
+    if ACTION.load(Ordering::Acquire) != 1 {
+        return Ok(());
+    }
+    start.set_enabled(false);
+    let result = transaction(&dir, &files, remove, |i| {
+        bar.set_state((100 * i / files.len()) as u32);
+        message.set_text(if i + 1 == files.len() {
+            "Finishing…"
+        } else {
+            &files[i].0
+        });
+        ui::run_once();
+        ACTION.load(Ordering::Acquire) == 1
+    });
+    if result == Err(CANCEL) {
+        return Ok(());
+    }
+    result?;
+    println!("WXE MSI: completed");
+    bar.set_state(100);
+    message.set_text(if remove {
+        "Application removed."
+    } else {
+        "Installation complete."
+    });
+    cancel.set_text("Close");
+    while ACTION.load(Ordering::Acquire) == 1 {
+        ui::run_once();
+        process::sleep(12);
+    }
+    Ok(())
+}

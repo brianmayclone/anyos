@@ -15,11 +15,11 @@ Double-click an **EXE** in Finder to start it under your own account.
 The full file name is preserved, including spaces. An explicit choice
 in **Open With** takes precedence.
 
-Finder also passes **MSI** files to WXE. WXE checks the compound storage
-header and installer package identifier. When a compatible `msiexec.exe`
-is present in the Windows System32 directory, WXE requests installation
-with `/i`. The standard image [does not yet ship an MSI engine](https://github.com/brianmayclone/anyos/issues/577)
-and displays a notice. Use an EXE installer if the publisher offers one.
+Double-click a supported **MSI** in Finder, review the target folder
+and file count, then choose **Install** or **Cancel**. The stock image
+uses the [native file installer](#windows-installer-packages). If you
+provide a compatible `msiexec.exe` in Windows System32, Finder hands
+the validated package to that engine with `/i` instead.
 
 To check the runtime and start the [Mosaic example](../../examples/compat/mosaic/)
 from the [guest suite](../../tests/compat/README.md), use a terminal.
@@ -40,6 +40,52 @@ The [Microsoft Office installer diagnostic](office.md) covers the PE32
 bootstrapper and separate x64 Click-to-Run components. The German x64 deployment
 completed staging and reached 66% during package configuration.
 Installation and application launch remain unverified.
+
+## Windows Installer packages
+
+Use the original MSI for installation and removal. The CLI accepts
+native anyOS paths, including spaces, and runs without a dialog.
+
+```text
+wxe msi /i /check/Package Demo.MsI
+wxe msi /x /check/Package Demo.MsI
+```
+
+[WXE's native installer](https://github.com/brianmayclone/anyos/issues/577)
+accepts a limited class of file-only packages. It reads a CFB v3
+database up to 6 MiB, with one level-one feature, one unconditional
+component and one new directory under `C:\Program Files (x86)`.
+The cabinet must be embedded and contain one folder, up to 512 files
+and up to 8 MiB of stored or MSZIP-compressed content after extraction.
+Use short ASCII names of at most 54 characters. External media,
+registry writes, shortcuts, custom actions, upgrades and
+[multiple components](https://github.com/brianmayclone/anyos/issues/602)
+are outside this subset.
+
+WXE verifies each file after writing it and records the package SHA-256
+in a local `.wxe-msi` receipt. The receipt identifies the package for
+removal. It does not authenticate its publisher or register a product
+in the Windows Installer database. Only open packages you trust.
+Removal stops if the receipt or files differ or the directory contains
+extra items. The installer reverses completed steps on a write failure
+or cancellation between files. Recovery after power loss is unsupported.
+
+To reproduce the offline [desktop test](../../tests/compat/windows_finder.py),
+copy [the WiX fixture](../../tests/compat/windows_msi_payload.wxs)
+to an empty working directory and build it with `wixl`.
+
+```sh
+echo Hello >hello.txt
+echo Again >second.txt
+wixl -o 'Package Demo.MsI' windows_msi_payload.wxs
+```
+
+Put the result and the Windows Mosaic example named `Mosaic Demo.ExE`
+in the test image's otherwise empty `/check` directory. The test signs in
+as a standard user, cancels and reopens the installer, installs the
+payload, launches Mosaic and removes the package from the terminal.
+The [host tests](../../tests/compat/windows_msi_engine.rs) also exercise
+mid-operation rollback and rejection of changed files.
 
 ## Current scope
 

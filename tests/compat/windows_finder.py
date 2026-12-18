@@ -1,8 +1,9 @@
 """Offline desktop regression for WXE startup and Finder associations.
 
 Use an isolated image with only Mosaic Demo.ExE and Package Demo.MsI in
-/check, in the default Finder list view. Supply a real MSI database locally.
-This test expects the stock image without an MSI execution engine.
+/check, in the default Finder list view. Build the package locally
+with wixl using windows_msi_payload.wxs, hello.txt and second.txt (both
+nonempty). Test on a clean stock image without external msiexec.exe.
 """
 import argparse
 from pathlib import Path
@@ -37,10 +38,17 @@ def main():
         guest.wait(rb"first_present tid=\d+ win=\d+ size=750x480")
         time.sleep(1)
         double_click(mouse, 280)
-        guest.wait(rb"WXE cannot install this MSI yet")
-        guest.wait(rb"first_present tid=\d+ win=\d+ size=432x148")
+        guest.wait(rb"first_present tid=\d+ win=\d+ size=468x210")
         guest.screenshot("msi")
-        mouse.drag(663, 453)
+        mouse.drag(537, 473)  # cancel before any writes
+        time.sleep(.6)
+        double_click(mouse, 280)
+        guest.wait(rb"first_present tid=\d+ win=\d+ size=468x210")
+        mouse.drag(666, 473)
+        guest.wait(rb"WXE MSI: completed")
+        time.sleep(.3)
+        guest.screenshot("installed")
+        mouse.drag(537, 473)
         time.sleep(.6)
         double_click(mouse, 252)
         guest.wait(rb"wxe spawn: '/check/Mosaic Demo.ExE'")
@@ -48,6 +56,11 @@ def main():
         guest.screenshot("exe")
         guest.key("q")
         guest.wait(rb"wxe run: process \d+ exited with 0\b")
+        mouse.drag(149, 156)  # return to terminal
+        guest.enter("wxe msi /x /check/package demo.msi")
+        guest.wait(rb"WXE MSI: Remove anyOS MSI Demo")
+        guest.wait(rb"WXE MSI: completed")
+        guest.screenshot("removed")
         check(not re.search(rb"wxe: setting up drive C:", guest.log.read_bytes()),
               "Finder repeated offline setup")
     print("PASS offline WXE startup and Finder EXE/MSI dispatch")

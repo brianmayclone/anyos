@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 libwxeui = { path = "../libwxeui" }
+libanyui_client = { path = "../libanyui_client" }
 anyos_std = { path = "../stdlib" }
 libconf_schema = { path = "../libconf_schema" }
 libhttps = { path = "../libhttps" }
@@ -14,7 +15,7 @@ libzip_client = { path = "../libzip_client" }
 
 [features]
 default = []
-host = ["anyos_std/host", "libconf_schema/host", "libhttp_client/host", "libhttps/host", "libtls/host", "libzip_client/host"]
+host = ["libanyui_client/host", "anyos_std/host", "libconf_schema/host", "libhttp_client/host", "libhttps/host", "libtls/host", "libzip_client/host"]
 
 [lib]
 name = "libwxecore"

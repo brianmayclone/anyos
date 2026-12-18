@@ -62,6 +62,28 @@ pub fn run_cli(raw: &str) {
         }
         Some("repair") => repair(&config),
         Some("bootstrap-ms") => bootstrap_ms(&config, &argv[1..]),
+        Some("msi") => {
+            let Some((action, path)) = raw
+                .trim()
+                .strip_prefix("msi ")
+                .and_then(|s| s.trim().split_once(' '))
+            else {
+                usage();
+                process::exit(1);
+            };
+            if !matches!(action, "/i" | "/x") || !ensure_runtime(&config) {
+                process::exit(1);
+            }
+            if let Err(message) = crate::msi::install::run(
+                &config.drive_c,
+                path.trim().trim_matches('"'),
+                action == "/x",
+                false,
+            ) {
+                log_error!("{}", message);
+                process::exit(1);
+            }
+        }
         Some("inspect") => inspect(&config, &argv[1..]),
         Some("run") => {
             if !run(&config, &argv[1..]) {
@@ -103,6 +125,7 @@ fn usage() {
     println!("  wxe init [--bootstrap-ms --accept-microsoft-licenses]");
     println!("  wxe repair");
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
+    println!("  wxe msi /i|/x <native-package-path>");
     println!("  wxe inspect <windows-pe>");
     println!("  wxe run <windows-pe> [args...]");
     println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (experimental, installed x64 Geekbench 7)");
@@ -456,7 +479,7 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     }
     let engine = join_native(&config.system32(), "msiexec.exe");
     if !crate::rootfs::path_exists(&engine) {
-        return Err("WXE cannot install this MSI yet. Windows Installer is unavailable. Use the vendor's EXE installer if available.");
+        return crate::msi::install::run(&config.drive_c, path, false, true);
     }
     let quoted = alloc::format!("\"{}\"", path);
     match launch(&engine, &["/i", &quoted]) {

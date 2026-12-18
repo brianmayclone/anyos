@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod config;
+pub mod msi;
 #[cfg(not(feature = "host"))]
 mod http;
 
