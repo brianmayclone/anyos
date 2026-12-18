@@ -1,22 +1,32 @@
 # Microsoft Office on WXE
 
-The German Microsoft 365 installer extracts Word, Excel and PowerPoint
-in an isolated anyOS guest. **Installation stops before registration.**
-Launching the applications remains unverified.
+The German Microsoft 365 installer copies Word, Excel and PowerPoint
+into the Office application directory in an isolated anyOS guest.
+**Registration remains incomplete.** Application launch is unverified.
 
 | German x64 deployment · 16.0.18025.20140 | Result |
 | --- | --- |
 | Package verification | Seven cabinets and four catalogs passed signature checks |
 | Extraction | All 11,073 files present in staging match the expected sizes and SHA-256 digests |
 | Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
-| Installation | The service reported 48% before an [offline registry worker](https://github.com/brianmayclone/anyos/issues/369) faulted |
-| Progress window | The [graphics client](https://github.com/brianmayclone/anyos/issues/359) reports a FlexUI initialization error |
+| Offline registry | The [registry worker](https://github.com/brianmayclone/anyos/issues/369) merged and staged the registry |
+| File publication | [RepoMan](https://github.com/brianmayclone/anyos/issues/388) completed publication using the copy fallback on exFAT |
+| Configuration | At 66%, the [App-V Integration Manager](https://github.com/brianmayclone/anyos/issues/450) returned `0x80004005` |
 
-The deployment database records 11,086 file tasks in state 2. The 13
-absent entries are empty `Placeholder.txt` files. All their parent
-directories exist. The operation advanced from state 1
-to state 2. The earlier path error came from a stale last-error value.
-The percentage above comes from the scenario controller in the service.
+The deployment operation moved from state 2 to state 4. In the application
+directory, 11,068 files matched the size and SHA-256 digest recorded in
+the deployment database. The 13 empty placeholders and
+[five nonempty files](https://github.com/brianmayclone/anyos/issues/452)
+were absent. Whether Office intentionally excluded those five files is
+still under investigation.
+
+On exFAT, Office copies the payload when a hard link is unavailable.
+Allow space for both the staged files and the installed copy during this
+phase. The service can stay at 57% while it copies several gigabytes.
+In two overlapping diagnostic VM runs, the Office publication timer
+fell from 19 min 27 s to 4 min 8 s with
+[sampled WXE serial traces](https://github.com/brianmayclone/anyos/issues/437).
+These timings cover publication alone and depend on the diagnostic setup.
 
 The bootstrap programs run in [WXE compatibility mode](pe32.md).
 Selecting `OfficeClientEdition="64"` changes the application architecture.
@@ -27,7 +37,8 @@ The installer itself still needs Win32 support.
 The original 32-bit preparation window now displays its white class
 background and the Microsoft logo without an extra anyOS title bar.
 The Win64 service uses the same native font masks and line wrapping as
-Win32. Some controls in the secondary popup still clip their captions.
+Win32. The installer requests 11-pixel Segoe UI text at 100% scaling.
+WXE uses a substitute font when Segoe UI is unavailable.
 
 The x64 service can unwind nested C++ exceptions, inspect dynamic types,
 extract signed cabinets and verify version 2 catalogs. In the 17928.20148
