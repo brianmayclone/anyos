@@ -34,6 +34,7 @@ def prepare(root, opt, glibc):
                                    ("linux_auxv.c", "aux64", "aux32"),
                                    ("linux_close_range.c", "close64", "close32"),
                                    ("linux_schedule.c", "sched64", "sched32"),
+                                   ("linux_futex_time.c", "ftime64", "ftime32"),
                                    ("linux_semctl.c", "sem64", "sem32"),
                                    ("linux_ptmx.c", "ptmx64", "ptmx32"),
                                    ("linux_timerfd.c", "timer64", "timer32"),
@@ -74,6 +75,10 @@ def main():
                   program + " ppoll readiness, timeout or mask probe failed")
         print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
         if args.glibc:
+            for program in ("ftime32", "ftime64"):
+                check(b"LXE_FUTEX_TIME_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " absolute futex timeout precision failed")
+            print("PASS absolute futex deadlines on i386 time32/time64 and x86-64")
             for program in ("sem32", "sem64"):
                 check(b"LXE_SEMCTL_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " SysV semaphore waiter counts or cleanup failed")

@@ -2003,14 +2003,17 @@ fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, time32: bool
         ns
     } else {
         let clock_ns = if realtime {
-            linux_now_seconds() as u128 * 1_000_000_000
+            // Match CLOCK_REALTIME in clock_gettime and clock_nanosleep.
+            // Dropping the fractional second turns a short wait into a
+            // delay of up to an extra 999 ms on every retry.
+            crate::time::wall_clock_unix_ms() as u128 * 1_000_000
         } else {
             now as u128 * 1_000_000_000 / hz
         };
         ns.saturating_sub(clock_ns)
     };
     if remaining == 0 { return Err(ETIMEDOUT); }
-    let ticks = remaining.saturating_mul(hz).saturating_add(999_999_999) / 1_000_000_000;
+    let ticks = ns_to_ticks(remaining, hz);
     Ok(Some((now as u32).wrapping_add(ticks.min(i32::MAX as u128) as u32)))
 }
 
