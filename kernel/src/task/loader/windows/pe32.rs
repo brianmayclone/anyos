@@ -6,6 +6,9 @@ use crate::syscall::windows::{register_module, ThreadModule};
 use crate::syscall::windows::{register_process, WxeProcessInit, WxeProcessModuleInit};
 use alloc::collections::BTreeMap;
 
+#[path = "pe32_modules.rs"]
+mod modules;
+
 pub(super) const TEB: u64 = 0x6e00_0000;
 const RUNTIME: u64 = 0x6100_0000;
 const RUNTIME_PATH: &str = "/System/var/wxe/drive_c/Windows/SysWOW64/wxe32.dll";
@@ -31,7 +34,7 @@ fn offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Result<usize
     rva_to_file_offset(data, info, rva, len).ok_or(BAD)
 }
 
-fn rebase(data: &mut [u8], info: &mut PeImageInfo) -> Result<(), &'static str> {
+fn rebase_at(data: &mut [u8], info: &mut PeImageInfo, base: u64) -> Result<(), &'static str> {
     // Preserve fixed images when possible. Windows' usual 4 MiB EXE base
     // falls below the anyOS user load floor, so those images need fixups.
     let can_move = info.reloc_rva != 0 && info.reloc_size != 0;
@@ -43,7 +46,7 @@ fn rebase(data: &mut [u8], info: &mut PeImageInfo) -> Result<(), &'static str> {
         }
         return Ok(());
     }
-    let base = PROGRAM_LOAD_ADDR + u64::from(random_page_offset(2048)) * 65536;
+
     let size = info.reloc_size as usize;
     let dir = offset(data, info, info.reloc_rva, size)?;
     let header_end = (info.size_of_headers as usize)
@@ -104,70 +107,75 @@ fn exports(data: &[u8], info: &PeImageInfo) -> Result<BTreeMap<String, u32>, &'s
     Ok(result)
 }
 
+fn system(dll: &str) -> bool {
+    matches!(
+        dll,
+        "kernel32.dll"
+            | "kernelbase.dll"
+            | "ntdll.dll"
+            | "ucrtbase.dll"
+            | "msvcrt.dll"
+            | "vcruntime140.dll"
+            | "shell32.dll"
+            | "userenv.dll"
+            | "shlwapi.dll"
+            | "advapi32.dll"
+            | "ole32.dll"
+            | "oleaut32.dll"
+            | "oleacc.dll"
+            | "combase.dll"
+            | "bcrypt.dll"
+            | "msdelta.dll"
+            | "rstrtmgr.dll"
+            | "wtsapi32.dll"
+            | "crypt32.dll"
+            | "wintrust.dll"
+            | "setupapi.dll"
+            | "cabinet.dll"
+            | "msi.dll"
+            | "gdi32.dll"
+            | "gdiplus.dll"
+            | "comctl32.dll"
+            | "version.dll"
+            | "imm32.dll"
+            | "secur32.dll"
+            | "winhttp.dll"
+            | "iphlpapi.dll"
+            | "urlmon.dll"
+            | "wininet.dll"
+            | "normaliz.dll"
+            | "rpcrt4.dll"
+            | "ws2_32.dll"
+            | "user32.dll"
+    ) || dll.starts_with("api-ms-win-core-")
+        || dll.starts_with("api-ms-win-appmodel-runtime-")
+        || dll.starts_with("api-ms-win-crt-")
+}
+
 fn link(
     pd: PhysAddr,
     data: &[u8],
     info: &PeImageInfo,
     block: &mut [u8],
     exports: &BTreeMap<String, u32>,
+    modules: &[modules::Module],
+    missing: &mut usize,
 ) -> Result<(), &'static str> {
     if info.import_rva == 0 && info.import_size == 0 {
         return Ok(());
     }
     let table = offset(data, info, info.import_rva, info.import_size as usize)?;
-    let mut missing = 0;
     for i in 0..(info.import_size as usize / 20).min(MAX_IMPORT_DESCRIPTORS) {
         let d = table + 20 * i;
         let original = read_u32(data, d)?;
         let name = read_u32(data, d + 12)?;
         let iat = read_u32(data, d + 16)?;
         if original == 0 && name == 0 && iat == 0 {
-            crate::serial_verbose_println!("wxe pe32: {} deferred imports", missing);
             return Ok(());
         }
         let dll = read_cstr_rva(data, info, name, 256)?.to_ascii_lowercase();
-        let core = matches!(
-            dll.as_str(),
-            "kernel32.dll"
-                | "kernelbase.dll"
-                | "ntdll.dll"
-                | "ucrtbase.dll"
-                | "msvcrt.dll"
-                | "vcruntime140.dll"
-                | "shell32.dll"
-                | "userenv.dll"
-                | "shlwapi.dll"
-                | "advapi32.dll"
-                | "ole32.dll"
-                | "oleaut32.dll"
-                | "oleacc.dll"
-                | "combase.dll"
-                | "bcrypt.dll"
-                | "msdelta.dll"
-                | "rstrtmgr.dll"
-                | "wtsapi32.dll"
-                | "crypt32.dll"
-                | "wintrust.dll"
-                | "setupapi.dll"
-                | "cabinet.dll"
-                | "msi.dll"
-                | "gdi32.dll"
-                | "gdiplus.dll"
-                | "comctl32.dll"
-                | "version.dll"
-                | "imm32.dll"
-                | "secur32.dll"
-                | "winhttp.dll"
-                | "iphlpapi.dll"
-                | "urlmon.dll"
-                | "wininet.dll"
-                | "normaliz.dll"
-                | "rpcrt4.dll"
-                | "ws2_32.dll"
-                | "user32.dll"
-        ) || dll.starts_with("api-ms-win-core-")
-            || dll.starts_with("api-ms-win-appmodel-runtime-")
-            || dll.starts_with("api-ms-win-crt-");
+        let core = system(&dll);
+        let local = modules.iter().find(|m| m.name == dll);
         let lookup = if original != 0 { original } else { iat };
         let mut terminated = false;
         for index in 0..MAX_IMPORTS_PER_DLL as u32 {
@@ -190,6 +198,9 @@ fn link(
                     .get(&text)
                     .filter(|_| core && !text.starts_with("Wxe32"))
                     .copied()
+                    .or_else(|| local.and_then(|m| m.resolve(Some(&text), 0)))
+            } else if let Some(module) = local {
+                module.resolve(None, raw & 0x7fff_ffff)
             } else if dll == "comctl32.dll" && raw == 0x8000_0011 {
                 exports.get("InitCommonControls").copied()
             } else if dll == "shell32.dll" && raw == 0x8000_00a5 {
@@ -244,13 +255,13 @@ fn link(
             } else {
                 // A missing stdcall target cannot safely return without knowing
                 // the stack cleanup size. Record its origin and stop on use.
-                if missing >= MAX_MISSING {
+                if *missing >= MAX_MISSING {
                     return Err("wxe: too many unresolved PE32 imports");
                 }
-                word(block, MISSING + missing * 8, info.image_base + name as u64);
-                word(block, MISSING + missing * 8 + 4, symbol);
-                let target = *exports.get("Wxe32Missing").ok_or(BAD)? + 5 * missing as u32;
-                missing += 1;
+                word(block, MISSING + *missing * 8, info.image_base + name as u64);
+                word(block, MISSING + *missing * 8 + 4, symbol);
+                let target = *exports.get("Wxe32Missing").ok_or(BAD)? + 5 * *missing as u32;
+                *missing += 1;
                 target
             };
             copy_to_user_pd(pd, info.image_base + dest as u64, &address.to_le_bytes());
@@ -268,6 +279,7 @@ fn install_tls(
     info: &PeImageInfo,
     block: &mut [u8],
     module: &mut ThreadModule,
+    tls_base: u64,
 ) -> Result<u32, &'static str> {
     word(block, 0x2c, TEB + 0x8000);
     if info.tls_rva == 0 && info.tls_size == 0 {
@@ -286,17 +298,21 @@ fn install_tls(
     if size > 1024 * 1024 || !tls::section_contains(data, info, idx, 4, IMAGE_SCN_MEM_WRITE) {
         return Err(BAD_TLS);
     }
-    let mapped = allocate(pd, TLS, align_up(size.max(1) as u64, PAGE_SIZE) / PAGE_SIZE)?;
+    let mapped = allocate(
+        pd,
+        tls_base,
+        align_up(size.max(1) as u64, PAGE_SIZE) / PAGE_SIZE,
+    )?;
     module.size = size.max(1) as u64;
     if len != 0 {
         let off = offset(data, info, va_rva(start)?, len as usize)?;
         module
             .initial
             .extend_from_slice(&data[off..off + len as usize]);
-        copy_to_user_pd(pd, TLS, &module.initial);
+        copy_to_user_pd(pd, tls_base, &module.initial);
     }
-    copy_to_user_pd(pd, info.image_base + idx as u64, &0u32.to_le_bytes());
-    word(block, 0x8000, TLS);
+    copy_to_user_pd(pd, info.image_base + idx as u64, &module.slot.to_le_bytes());
+    word(block, 0x8000 + 4 * module.slot as usize, tls_base);
     if callbacks != 0 {
         let base = va_rva(callbacks)?;
         for i in 0..64 {
@@ -308,7 +324,11 @@ fn install_tls(
             if !tls::section_contains(data, info, va_rva(target)?, 1, IMAGE_SCN_MEM_EXECUTE) {
                 return Err(BAD_TLS);
             }
-            word(block, 0x9000 + i as usize * 4, target as u64);
+            if module.slot == 0 {
+                word(block, 0x9000 + i as usize * 4, target as u64);
+            } else {
+                module.calls.push(target as u64);
+            }
         }
         return Err(BAD_TLS);
     }
@@ -394,7 +414,8 @@ pub(super) fn load(
     {
         return Err(INVALID_ENTRY);
     }
-    rebase(&mut data, &mut info)?;
+    let base = PROGRAM_LOAD_ADDR + u64::from(random_page_offset(2048)) * 65536;
+    rebase_at(&mut data, &mut info, base)?;
     let mut pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
     pages += map_pe_module_into_pd(&mut runtime, pd, &mut rt)?;
     let stack = 0x6fff_0000 - random_page_offset(256) as u64 * PAGE_SIZE;
@@ -402,9 +423,63 @@ pub(super) fn load(
     pages += allocate(pd, bottom, USER_STACK_PAGES)?;
     pages += allocate(pd, TEB, BLOCK as u64 / PAGE_SIZE)?;
     let mut block = alloc::vec![0u8;BLOCK];
-    link(pd, &data, &info, &mut block, &exports(&runtime, &rt)?)?;
+    let symbols = exports(&runtime, &rt)?;
+    let modules = modules::load(pd, path, &data, &info, &mut pages)?;
+    let mut missing = 0;
+    link(
+        pd,
+        &data,
+        &info,
+        &mut block,
+        &symbols,
+        &modules,
+        &mut missing,
+    )?;
     let mut module = ThreadModule::new(info.image_base);
-    pages += install_tls(pd, &data, &info, &mut block, &mut module)?;
+    let allocated = install_tls(pd, &data, &info, &mut block, &mut module, TLS)?;
+    pages += allocated;
+    let mut tls_base = TLS + allocated as u64 * PAGE_SIZE;
+    let mut threads = Vec::new();
+    // DLL records at 0x9200 contain base, TLS callback, DllMain. Their
+    // order is dependency-first. Wxe32Entry executes them in ring 3.
+    let mut record = 0x9200;
+    for (index, dll) in modules.iter().enumerate() {
+        let m = &dll.info;
+        link(
+            pd,
+            &dll.data,
+            m,
+            &mut block,
+            &symbols,
+            &modules,
+            &mut missing,
+        )?;
+        let mut thread = ThreadModule::new(m.image_base);
+        thread.slot = index as u32 + 1;
+        if tls_base + 1024 * 1024 > bottom {
+            return Err(BAD_TLS);
+        }
+        let count = install_tls(pd, &dll.data, m, &mut block, &mut thread, tls_base)?;
+        pages += count;
+        tls_base += count as u64 * PAGE_SIZE;
+        for callback in thread.calls.drain(..).chain(core::iter::once(0)) {
+            if record + 12 > 0xa000 {
+                return Err("wxe: too many PE32 DLL callbacks");
+            }
+            word(&mut block, record, m.image_base);
+            word(&mut block, record + 4, callback);
+            if callback == 0 && m.entry_rva != 0 {
+                word(&mut block, record + 8, m.image_base + m.entry_rva as u64);
+            }
+            record += 12;
+        }
+        threads.push(thread);
+    }
+    crate::serial_verbose_println!(
+        "wxe pe32: {} deferred imports, {} app DLLs",
+        missing,
+        modules.len()
+    );
     let image = native_to_windows_image_path(path);
     let command = build_windows_command_line(&image, args);
     let env = default_environment_entries(true);
@@ -470,6 +545,9 @@ pub(super) fn load(
     copy_to_user_pd(pd, TEB, &block);
     protect_pe_image(pd, &data, &info)?;
     protect_pe_image(pd, &runtime, &rt)?;
+    for dll in &modules {
+        protect_pe_image(pd, &dll.data, &dll.info)?;
+    }
     register_process(WxeProcessInit {
         pd: pd.as_u64(),
         peb_base: TEB + 0x1000,
@@ -494,9 +572,19 @@ pub(super) fn load(
                 base: RUNTIME,
                 size: rt.size_of_image
             },
-        ],
+        ]
+        .into_iter()
+        .chain(modules.iter().map(|m| WxeProcessModuleInit {
+            name: native_to_windows_image_path(&m.path),
+            base: m.info.image_base,
+            size: m.info.size_of_image,
+        }))
+        .collect(),
     });
     register_module(pd.as_u64(), module);
+    for thread in threads {
+        register_module(pd.as_u64(), thread);
+    }
     for entry in &env {
         if let Some((key, value)) = entry.split_once('=') {
             crate::task::env::set(pd.as_u64(), &key.to_ascii_uppercase(), value);

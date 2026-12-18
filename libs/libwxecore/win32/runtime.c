@@ -102,8 +102,44 @@ int __stdcall SetHandleInformation(u32, u32, u32);
 static void print(const char *s) {
     wxe_call(0x2b2, U(s), 0, 0, 0);
 }
+// The loader records dependency-ordered PE32 DLL callbacks at 0x9200.
+// Run them only in user mode. The executable's TLS list stays at 0x9000.
+typedef int (__stdcall *DllEntry)(void *, u32, void *);
+typedef struct { void *base; Callback tls; DllEntry entry; } DllRecord;
+_Static_assert(sizeof(DllRecord) == 12, "PE32 DLL initialization record");
+static u32 attached;
+static DllRecord *records(void) { return PTR(process_block() + 0x9200); }
+static u32 record_count(void) {
+    u32 count = 0;
+    while (count < (0xa000 - 0x9200) / sizeof(DllRecord) && records()[count].base)
+        ++count;
+    return count;
+}
+static int application_module(u32 base) {
+    for (u32 i = 0, n = record_count(); i < n; ++i)
+        if (U(records()[i].base) == base)
+            return 1;
+    return 0;
+}
+static int dll_notify(u32 reason) {
+    int attach = reason == 1 || reason == 2;
+    u32 n = reason == 1 ? record_count() : attached;
+    if (!reason)
+        attached = 0;
+    for (u32 i = 0; i < n; ++i) {
+        DllRecord *dll = &records()[attach ? i : n - 1 - i];
+        if (dll->tls)
+            dll->tls(dll->base, reason, NULL);
+        if (dll->entry && !dll->entry(dll->base, reason, NULL) && reason == 1)
+            return 0;
+        if (reason == 1)
+            attached = i + 1;
+    }
+    return 1;
+}
 void release_children(void);
 __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
+    dll_notify(0);
     release_children();
     wxe_call(1, 0, code, 0, 0);
     __builtin_trap();
@@ -219,6 +255,8 @@ int WIN(HeapFree, 12) HeapFree(u32 heap, u32 flags, void *p) {
 }
 
 __declspec(noreturn) void Wxe32Entry(void) {
+    if (!dll_notify(1))
+        ExitProcess(0xc0000142u);
     Callback *list = PTR(process_block() + 0x9000);
     for (unsigned i = 0; i < 64 && list[i]; i++)
         list[i](PTR(image()), 1, NULL);
@@ -334,9 +372,13 @@ void *WIN(TlsGetValue, 4) TlsGetValue(u32 index) { return get_slot(tls_slots, in
 int WIN(TlsFree, 4) TlsFree(u32 index) { return free_slot(tls_slots, index); }
 
 static void notify_thread(u32 reason) {
+    if (reason == 2)
+        dll_notify(reason);
     Callback *list = PTR(process_block() + 0x9000);
     for (unsigned i = 0; i < 64 && list[i]; i++)
         list[i](PTR(image()), reason, NULL);
+    if (reason == 3)
+        dll_notify(reason);
 }
 __declspec(noreturn) void WIN(ExitThread, 4) ExitThread(u32 status) {
     if (teb() == process_block())
@@ -606,7 +648,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     u32 app = 0;
     if ((search & 0x200) && !prefer_system) {
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
-        if (app == image())
+        if (app == image() || (app && application_module(app)))
             return app;
     }
     if (i > 0 && i < sizeof(name) - 4) {
@@ -651,15 +693,15 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         return U(&__ImageBase);
     if ((search & 0x200) && prefer_system)
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
-    if (app == image())
+    if (app == image() || (app && application_module(app)))
         return app;
     SetLastError(126);
     return 0;
 }
 u32 WIN(GetModuleHandleA, 4) GetModuleHandleA(const char *s) { return lookup(s, 0, 0xa00, 1); }
 u32 WIN(GetModuleHandleW, 4) GetModuleHandleW(const u16 *s) { return lookup(s, 1, 0xa00, 1); }
-// Only already mapped system DLLs and the process image are currently
-// eligible. Keep the two search categories separate when policy narrows
+// Only already mapped modules are eligible. Keep the system and application
+// search categories separate when policy narrows
 // the set, and prefer the system provider before any application alias.
 static u32 directories = 0x1000, image_policy;
 int WIN(SetDefaultDllDirectories, 4) SetDefaultDllDirectories(u32 flags) {
@@ -739,7 +781,7 @@ u32 WIN(LoadLibraryW, 4) LoadLibraryW(const u16 *s) { return load(s, 1, 0, 0); }
 u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); }
 int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     // Implicit dependencies stay loaded for the life of the process.
-    if (base == U(&__ImageBase))
+    if (base == U(&__ImageBase) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -749,7 +791,7 @@ __declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThr
     ExitThread(status);
 }
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
-    if (base != U(&__ImageBase) && base != image()) {
+    if (base != U(&__ImageBase) && base != image() && !application_module(base)) {
         SetLastError(6);
         return NULL;
     }
