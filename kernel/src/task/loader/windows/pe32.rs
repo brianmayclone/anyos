@@ -158,7 +158,7 @@ fn link(
     pd: PhysAddr,
     data: &[u8],
     info: &PeImageInfo,
-    block: &mut [u8],
+    block: &mut Vec<u8>,
     exports: &BTreeMap<String, u32>,
     modules: &[modules::Module],
     missing: &mut usize,
@@ -259,6 +259,13 @@ fn link(
                 // the stack cleanup size. Record its origin and stop on use.
                 if *missing >= MAX_MISSING {
                     return Err("wxe: too many unresolved PE32 imports");
+                }
+                // Keep the existing DLL/name pointer ABI. Each unresolved
+                // ordinal adds at most seven bytes ("#65535" plus NUL).
+                if symbol == 0 {
+                    symbol = TEB + block.len() as u64;
+                    let label = alloc::format!("#{}\0", raw as u16);
+                    block.extend_from_slice(label.as_bytes());
                 }
                 word(block, MISSING + *missing * 8, info.image_base + name as u64);
                 word(block, MISSING + *missing * 8 + 4, symbol);
@@ -423,7 +430,6 @@ pub(super) fn load(
     let stack = 0x6fff_0000 - random_page_offset(256) as u64 * PAGE_SIZE;
     let bottom = stack - USER_STACK_PAGES * PAGE_SIZE;
     pages += allocate(pd, bottom, USER_STACK_PAGES)?;
-    pages += allocate(pd, TEB, BLOCK as u64 / PAGE_SIZE)?;
     let mut block = alloc::vec![0u8;BLOCK];
     let symbols = exports(&runtime, &rt)?;
     let modules = modules::load(pd, path, &data, &info, &mut pages)?;
@@ -544,6 +550,8 @@ pub(super) fn load(
     // Creation time of the process and its initial thread, in FILETIME units.
     let created = (crate::time::wall_clock_unix_ms() + 11_644_473_600_000) * 10_000;
     block[0x808..0x810].copy_from_slice(&created.to_le_bytes());
+    // Append only as many pages as the actual ordinal labels require.
+    pages += allocate(pd, TEB, (block.len() as u64).div_ceil(PAGE_SIZE))?;
     copy_to_user_pd(pd, TEB, &block);
     protect_pe_image(pd, &data, &info)?;
     protect_pe_image(pd, &runtime, &rt)?;
