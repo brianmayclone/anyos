@@ -44,6 +44,7 @@ pub struct Controls {
     focus: u32,
     buf: Vec<u8>,
     fonts_ready: bool,
+    labels_changed: bool,
     icon: Option<crate::dock_icon::Published>,
 }
 
@@ -58,20 +59,25 @@ impl Controls {
             focus: 0,
             buf: vec![0; TEXT_CAP],
             fonts_ready: false,
+            labels_changed: false,
             icon: crate::artwork::fallback(),
         }
     }
 
-    /// Transparent STATIC labels sit directly over the PE's own canvas.
+    /// Transparent STATIC and SysLink labels sit directly over the PE's own canvas.
     /// Keep the native text color unless it would blend into that surface.
-    pub fn match_label_contrast(&mut self, pixels: &[u32], width: u32) {
+    pub fn match_label_contrast(&mut self, pixels: &[u32], width: u32, painted: bool) {
+        if !painted && !self.labels_changed {
+            return;
+        }
+        self.labels_changed = false;
         fn brightness(color: u32) -> i32 {
             let rgb = color as i32;
             (54 * ((rgb >> 16) & 255) + 183 * ((rgb >> 8) & 255) + 19 * (rgb & 255)) / 256
         }
         let native = brightness(ui::theme::colors().text);
         for ch in &mut self.children {
-            if ch.kind != STATIC || ch.parent != self.parent || !ch.enabled {
+            if !matches!(ch.kind, STATIC | SYSLINK) || ch.parent != self.parent || !ch.enabled {
                 continue;
             }
             let (x, y) = ch.ctrl.get_position();
@@ -93,7 +99,11 @@ impl Controls {
                 0xfffafafa
             };
             if ch.label_color != color {
-                ch.ctrl.set_text_color(color);
+                if let Some(links) = &mut ch.links {
+                    links.set_label_color(color);
+                } else {
+                    ch.ctrl.set_text_color(color);
+                }
                 ch.label_color = color;
             }
         }
@@ -337,6 +347,7 @@ impl Controls {
             if !enabled {
                 ctrl.set_enabled(false);
             }
+            self.labels_changed |= matches!(kind, STATIC | SYSLINK);
             self.children.push(Child {
                 links,
                 parent: target,
@@ -437,6 +448,7 @@ impl Controls {
                 if let Some(links) = &mut child.links {
                     links.clear();
                     *links = crate::syslink::Links::new(text, links.font);
+                    links.set_label_color(child.label_color);
                     links.render(ctrl, target, surface);
                 } else {
                     ctrl.set_text(text);
@@ -478,6 +490,7 @@ impl Controls {
             ENABLE_WINDOW => {
                 let was_disabled = !child.enabled;
                 child.enabled = a != 0;
+                self.labels_changed |= matches!(child.kind, STATIC | SYSLINK);
                 ctrl.set_enabled(child.enabled);
                 return Some(was_disabled as u32);
             }
@@ -582,6 +595,7 @@ impl Controls {
                 return Some(core::mem::replace(&mut self.focus, target));
             }
             SET_POS => {
+                self.labels_changed |= matches!(child.kind, STATIC | SYSLINK);
                 if e & 2 == 0 {
                     ctrl.set_position(pos(a), pos(b));
                 }

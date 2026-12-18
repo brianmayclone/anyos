@@ -16,7 +16,8 @@ pub struct Links {
     pub font: u32,
     parts: Vec<(String, Option<usize>)>,
     items: Vec<Anchor>,
-    controls: Vec<ui::Control>,
+    controls: Vec<(ui::Control, bool)>,
+    label_color: u32,
 }
 
 fn decode(s: &str) -> String {
@@ -82,6 +83,7 @@ impl Links {
             parts,
             items,
             controls: Vec::new(),
+            label_color: 0,
         }
     }
 
@@ -130,8 +132,19 @@ impl Links {
     }
 
     pub fn clear(&mut self) {
-        for ctrl in self.controls.drain(..) {
+        for (ctrl, _) in self.controls.drain(..) {
             ctrl.remove();
+        }
+    }
+
+    // Plain text shares the PE canvas. Clickable anchors retain the
+    // link theme, including their hover and disabled states.
+    pub fn set_label_color(&mut self, color: u32) {
+        self.label_color = color;
+        for (ctrl, plain) in &self.controls {
+            if *plain {
+                ctrl.set_text_color(color);
+            }
         }
     }
 
@@ -152,14 +165,16 @@ impl Links {
                 link.on_click(move |_| surface.push(WM_NOTIFY, index as u32, hwnd));
                 *link
             } else {
-                *ui::Label::new(s)
+                let label = ui::Label::new(s);
+                label.set_text_color(self.label_color);
+                *label
             };
             ctrl.set_font_size(self.font);
             ctrl.set_padding(0, 0, 0, 0);
             ctrl.set_position(x as i32, y as i32);
             ctrl.set_size(w.min(width - x), h.min(height - y));
             parent.add_child(ctrl.id());
-            controls.push(ctrl);
+            controls.push((ctrl, anchor.is_none()));
         });
         self.controls = controls;
     }

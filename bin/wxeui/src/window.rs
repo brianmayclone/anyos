@@ -156,6 +156,8 @@ pub fn run(args: &str) {
             true
         });
         if surface.frame_ready.load(Ordering::Acquire) == 0 {
+            // A PE may create or move a STATIC after presenting its last frame.
+            controls.match_label_contrast(&pixels, dimensions.0, false);
             return;
         }
         let src = (addr + PIXELS) as *const u32;
@@ -164,7 +166,7 @@ pub fn run(args: &str) {
         }
         surface.frame_ready.store(0, Ordering::Release);
         if !pixels.is_empty() {
-            controls.match_label_contrast(&pixels, dimensions.0);
+            controls.match_label_contrast(&pixels, dimensions.0, true);
             canvas.copy_pixels_from(&pixels);
         }
     });
