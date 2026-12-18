@@ -1,0 +1,621 @@
+// SPDX-License-Identifier: MIT
+// Win64 Direct2D software targets. GDI owns the backing bitmap and delivers
+// EndDraw to the same anyOS surface as the application's ordinary GDI calls.
+#include <stddef.h>
+#include <stdint.h>
+
+typedef uintptr_t Handle;
+typedef uint32_t Hr;
+typedef uint32_t Pixel;
+typedef struct { int32_t l, t, r, b; } Rect;
+typedef struct { float x, y; } Point;
+typedef struct { float l, t, r, b; } Box;
+typedef struct { uint32_t w, h; } Size;
+typedef struct { float r, g, b, a; } Color;
+typedef struct { float a, b, c, d, x, y; } Matrix;
+typedef struct { uint32_t dxgi, alpha; } Format;
+typedef struct { uint32_t type; Format format; Point dpi; uint32_t usage, level; } Properties;
+typedef struct { Handle hwnd; Size size; uint32_t present; } Window;
+typedef struct { float opacity; Matrix transform; } BrushProperties;
+typedef struct { Box box; float x, y; } Rounded;
+typedef struct { Point center; float x, y; } Ellipse;
+
+_Static_assert(sizeof(Properties) == 28 && sizeof(Window) == 24 && sizeof(BrushProperties) == 28,
+               "Direct2D Win64 properties");
+
+#define IMPORT __declspec(dllimport)
+IMPORT Handle GetProcessHeap(void);
+IMPORT void *HeapAlloc(Handle, unsigned, size_t);
+IMPORT int HeapFree(Handle, unsigned, void *);
+IMPORT Handle GetDC(Handle);
+IMPORT unsigned GetDpiForSystem(void);
+IMPORT void EnterCriticalSection(void *);
+IMPORT void LeaveCriticalSection(void *);
+Handle CreateCompatibleDC(Handle);
+Handle CreateCompatibleBitmap(Handle, int, int);
+Handle SelectObject(Handle, Handle);
+int DeleteObject(Handle);
+int DeleteDC(Handle);
+int StretchBlt(Handle, int, int, int, int, Handle, int, int, int, int, unsigned);
+int GdiFlush(void);
+Pixel *wxe_dc_pixels(Handle, int *, int *, int *);
+
+enum {
+    POINTER = 0x80004003, NO_INTERFACE = 0x80004002, BAD_ARG = 0x80070057,
+    NO_MEMORY = 0x8007000e, WRONG_STATE = 0x88990001, UNBOUND = 0x88990002,
+    UNSUPPORTED = 0x88990003, NO_HARDWARE = 0x8899000b, LOST = 0x8899000c,
+    BAD_NUMBER = 0x88990011, WRONG_DOMAIN = 0x88990015, UNBALANCED = 0x88990016,
+    BAD_FORMAT = 0x88982f80, MAX_EDGE = 8192, MAX_CLIPS = 32, BGRA8 = 87,
+    PREMULTIPLIED = 1, IGNORE_ALPHA = 3
+};
+typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } Guid;
+static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const Guid factory = {0x06152247,0x6f50,0x465a,{0x92,0x45,0x11,0x8b,0xfd,0x3b,0x60,7}};
+static const Guid factory1 = {0xbb12d362,0xdaee,0x4b9a,{0xaa,0x1d,0x14,0xba,0x40,0x1c,0xfa,0x1f}};
+static const Guid multithread = {0x31e6e7bc,0xe0ff,0x4d46,{0x8c,0x64,0xa0,0xa8,0xc4,0x1c,0x15,0xd3}};
+static const Guid dc_target = {0x1c51bc64,0xde61,0x46fd,{0x98,0x99,0x63,0xa5,0xd8,0xf0,0x39,0x50}};
+#define RESOURCE_ID(n) {n,0x12e2,0x11dc,{0x9f,0xed,0,0x11,0x43,0xa0,0x55,0xf9}}
+static const Guid resource = RESOURCE_ID(0x2cd90691), render = RESOURCE_ID(0x2cd90694),
+                  hwnd_target = RESOURCE_ID(0x2cd90698), brush = RESOURCE_ID(0x2cd906a8),
+                  solid = RESOURCE_ID(0x2cd906a9);
+static const Matrix identity = {1,0,0,1,0,0};
+static int same(const Guid *a, const Guid *b) {
+    return !__builtin_memcmp(a, b, sizeof *a);
+}
+
+typedef const void *const *Table;
+typedef struct Factory Factory;
+typedef struct { Table methods; unsigned refs; Factory *owner; } Object;
+typedef struct { Table methods; Factory *owner; } Threading;
+struct Factory {
+    Object base;
+    Threading threading;
+    uint64_t lock[5];
+    int multi;
+};
+typedef struct {
+    Object base;
+    Handle hwnd, dest, dc, bitmap;
+    Pixel *pixels;
+    int pitch;
+    Size size;
+    Rect destination, clip[MAX_CLIPS + 1];
+    Format format;
+    Point dpi;
+    Matrix matrix;
+    unsigned depth, aa, text_aa;
+    int drawing;
+    Hr error;
+    uint64_t tags[2], error_tags[2];
+} Target;
+typedef struct {
+    Object base;
+    Target *target;
+    Color color;
+    BrushProperties props;
+} Brush;
+
+static const void *const factory_methods[27], *const threading_methods[6];
+static const void *const window_methods[60], *const dc_methods[58], *const brush_methods[10];
+
+static void enter(Threading *m) {
+    if (m->owner->multi) EnterCriticalSection(m->owner->lock);
+}
+static void leave(Threading *m) {
+    if (m->owner->multi) LeaveCriticalSection(m->owner->lock);
+}
+static void unlock(Threading **m) { leave(*m); }
+#define LOCK(f) Threading *guard __attribute__((cleanup(unlock))) = &(f)->threading; enter(guard)
+
+static void *create(Factory *f, Table v, size_t bytes) {
+    Object *o = HeapAlloc(GetProcessHeap(), 8, bytes);
+    if (!o) return NULL;
+    *o = (Object){v, 1, f};
+    if (f) __atomic_add_fetch(&f->base.refs, 1, __ATOMIC_RELAXED);
+    return o;
+}
+static unsigned retain(Object *o) {
+    return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED);
+}
+static unsigned release(Object *o) {
+    unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+    if (n) return n;
+    Factory *f = o->owner;
+    if (o->methods == brush_methods) {
+        release(&((Brush *)o)->target->base);
+    } else if (o->methods == window_methods || o->methods == dc_methods) {
+        Target *t = (Target *)o;
+        LOCK(f);
+        if (t->dc) DeleteDC(t->dc);
+        if (t->bitmap) DeleteObject(t->bitmap);
+    }
+    HeapFree(GetProcessHeap(), 0, o);
+    if (f) release(&f->base);
+    return 0;
+}
+static Hr query(Object *o, const Guid *iid, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid) return BAD_ARG;
+    int ok = same(iid, &unknown);
+    if (o->methods == factory_methods) {
+        ok |= same(iid, &factory) || same(iid, &factory1);
+        if (same(iid, &multithread)) *out = &((Factory *)o)->threading;
+    } else {
+        ok |= same(iid, &resource);
+        if (o->methods == brush_methods)
+            ok |= same(iid, &brush) || same(iid, &solid);
+        else
+            ok |= same(iid, &render) ||
+                  same(iid, o->methods == dc_methods ? &dc_target : &hwnd_target);
+    }
+    if (ok) *out = o;
+    if (!*out) return NO_INTERFACE;
+    retain(o);
+    return 0;
+}
+static Hr mt_query(Threading *m, const Guid *iid, void **out) { return query(&m->owner->base, iid, out); }
+static unsigned mt_add(Threading *m) { return retain(&m->owner->base); }
+static unsigned mt_release(Threading *m) { return release(&m->owner->base); }
+static int mt_protected(Threading *m) { return m->owner->multi; }
+static const void *const threading_methods[] = {mt_query, mt_add, mt_release, mt_protected, enter, leave};
+
+__declspec(dllexport) Hr D2D1CreateFactory(unsigned type, const Guid *iid, const unsigned *options, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (type > 1 || !iid || (options && *options > 3)) return BAD_ARG;
+    Factory *f = create(NULL, factory_methods, sizeof *f);
+    if (!f) return NO_MEMORY;
+    f->threading = (Threading){threading_methods, f};
+    f->multi = type;
+    f->lock[1] = UINT32_MAX;
+    Hr result = query(&f->base, iid, out);
+    release(&f->base);
+    return result;
+}
+static void get_factory(Object *o, Factory **out) {
+    if (out) { retain(&o->owner->base); *out = o->owner; }
+}
+static Hr reload(Factory *f) { (void)f; return GetDpiForSystem() ? 0 : UNBOUND; }
+static void desktop_dpi(Factory *f, float *x, float *y) {
+    (void)f;
+    float dpi = (float)GetDpiForSystem();
+    if (x) *x = dpi;
+    if (y) *y = dpi;
+}
+
+static Hr check_properties(const Properties *p, int dc) {
+    if (!p || p->type > 2 || p->usage & ~3u || p->format.alpha > 3) return BAD_ARG;
+    if (p->type == 2 || p->level) return NO_HARDWARE;
+    if ((p->format.dxgi != BGRA8 && (dc || p->format.dxgi)) ||
+        (p->format.alpha != PREMULTIPLIED && p->format.alpha != IGNORE_ALPHA &&
+         (dc || p->format.alpha))) return BAD_FORMAT;
+    if ((p->dpi.x || p->dpi.y) && (!(p->dpi.x > 0) || !(p->dpi.y > 0) ||
+                                   !__builtin_isfinite(p->dpi.x) || !__builtin_isfinite(p->dpi.y)))
+        return BAD_ARG;
+    return 0;
+}
+static Hr resize_buffer(Target *t, Size s) {
+    if (t->drawing) return WRONG_STATE;
+    if (!s.w || !s.h || s.w > MAX_EDGE || s.h > MAX_EDGE) return BAD_ARG;
+    if (t->size.w == s.w && t->size.h == s.h) return 0;
+    Handle bitmap = CreateCompatibleBitmap(t->dc, (int)s.w, (int)s.h);
+    if (!bitmap) return NO_MEMORY;
+    Handle previous = SelectObject(t->dc, bitmap);
+    if (!previous) { DeleteObject(bitmap); return LOST; }
+    int w, h, pitch;
+    Pixel *pixels = wxe_dc_pixels(t->dc, &w, &h, &pitch);
+    if (!pixels) {
+        SelectObject(t->dc, previous);
+        DeleteObject(bitmap);
+        return LOST;
+    }
+    if (t->bitmap) DeleteObject(t->bitmap);
+    t->bitmap = bitmap;
+    t->pixels = pixels;
+    t->pitch = pitch;
+    t->size = s;
+    t->clip[0] = (Rect){0, 0, (int)s.w, (int)s.h};
+    return 0;
+}
+static Hr make_target(Factory *f, const Properties *p, const Window *w, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    Hr result = check_properties(p, !w);
+    if (result) return result;
+    LOCK(f);
+    Handle dest = 0;
+    if (w && (!w->hwnd || w->present & ~3u || !(dest = GetDC(w->hwnd)))) return BAD_ARG;
+    Target *t = create(f, w ? window_methods : dc_methods, sizeof *t);
+    if (!t) return NO_MEMORY;
+    t->dc = CreateCompatibleDC(0);
+    t->matrix = identity;
+    t->dpi = p->dpi;
+    if (!p->dpi.x) desktop_dpi(f, &t->dpi.x, &t->dpi.y);
+    t->format = (Format){BGRA8, p->format.alpha ? p->format.alpha : IGNORE_ALPHA};
+    if (!t->dc) result = NO_MEMORY;
+    else if (w) {
+        t->hwnd = w->hwnd;
+        t->dest = dest;
+        result = resize_buffer(t, w->size);
+    }
+    if (result) { release(&t->base); return result; }
+    *out = t;
+    return 0;
+}
+static Hr create_hwnd(Factory *f, const Properties *p, const Window *w, Target **out) {
+    if (w) return make_target(f, p, w, out);
+    if (out) *out = NULL;
+    return BAD_ARG;
+}
+static Hr create_dc(Factory *f, const Properties *p, Target **out) {
+    return make_target(f, p, NULL, out);
+}
+static Hr bind_dc(Target *t, Handle dc, const Rect *r) {
+    LOCK(t->base.owner);
+    int w, h, pitch;
+    if (!dc || dc == t->dc || !r || !wxe_dc_pixels(dc, &w, &h, &pitch) ||
+        r->l < 0 || r->t < 0 || r->r > w || r->b > h || r->l >= r->r || r->t >= r->b)
+        return BAD_ARG;
+    Size s = {(unsigned)(r->r - r->l), (unsigned)(r->b - r->t)};
+    Hr result = resize_buffer(t, s);
+    if (!result) {
+        t->dest = dc;
+        t->destination = *r;
+    }
+    return result;
+}
+static unsigned check_window(Target *t) { return GetDC(t->hwnd) != t->dest; }
+static Handle get_hwnd(Target *t) { return t->hwnd; }
+static Hr resize(Target *t, const Size *size) {
+    LOCK(t->base.owner);
+    return size ? resize_buffer(t, *size) : BAD_ARG;
+}
+
+static void fail(Target *t, Hr error) {
+    if (!t->error) {
+        t->error = error;
+        t->error_tags[0] = t->tags[0];
+        t->error_tags[1] = t->tags[1];
+    }
+}
+static void begin(Target *t) {
+    LOCK(t->base.owner);
+    if (t->drawing) { fail(t, WRONG_STATE); return; }
+    t->drawing = 1;
+    if (!t->dest || !t->pixels) fail(t, UNBOUND);
+    else if (t->hwnd) {
+        if (check_window(t)) fail(t, LOST);
+    } else {
+        Rect r = t->destination;
+        if (!StretchBlt(t->dc, 0, 0, t->size.w, t->size.h, t->dest,
+                        r.l, r.t, t->size.w, t->size.h, 0x00cc0020)) fail(t, LOST);
+    }
+}
+static Hr present(Target *t, uint64_t *a, uint64_t *b, int end) {
+    LOCK(t->base.owner);
+    if (!t->drawing) fail(t, WRONG_STATE);
+    if (end && t->depth) fail(t, UNBALANCED);
+    if (!t->error) {
+        Rect r = t->destination;
+        int w, h, pitch;
+        if ((t->hwnd && check_window(t)) || !wxe_dc_pixels(t->dest, &w, &h, &pitch))
+            fail(t, LOST);
+        else {
+            if (t->hwnd) r = (Rect){0, 0, w, h};
+            if (r.r > w || r.b > h ||
+                !StretchBlt(t->dest, r.l, r.t, r.r-r.l, r.b-r.t, t->dc,
+                            0, 0, t->size.w, t->size.h, 0x00cc0020) ||
+                (t->dest == GetDC(0) && !GdiFlush()))
+                fail(t, LOST);
+        }
+    }
+    Hr result = t->error;
+    if (a) *a = result ? t->error_tags[0] : 0;
+    if (b) *b = result ? t->error_tags[1] : 0;
+    if (end) t->drawing = t->depth = 0;
+    t->error = 0;
+    return result;
+}
+static Hr end_draw(Target *t, uint64_t *a, uint64_t *b) { return present(t, a, b, 1); }
+static Hr flush(Target *t, uint64_t *a, uint64_t *b) { return present(t, a, b, 0); }
+
+static float unit(float x) { return x > 0 ? (x < 1 ? x : 1) : 0; }
+static Hr create_brush(Target *t, const Color *color, const BrushProperties *p, Brush **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!color) return BAD_ARG;
+    LOCK(t->base.owner);
+    Brush *b = create(t->base.owner, brush_methods, sizeof *b);
+    if (!b) return NO_MEMORY;
+    retain(&t->base);
+    b->target = t;
+    b->color = *color;
+    b->props = p ? *p : (BrushProperties){1, identity};
+    b->props.opacity = unit(b->props.opacity);
+    *out = b;
+    return 0;
+}
+static void set_opacity(Brush *b, float x) { LOCK(b->base.owner); b->props.opacity = unit(x); }
+static float get_opacity(Brush *b) { LOCK(b->base.owner); return b->props.opacity; }
+static void set_color(Brush *b, const Color *c) { LOCK(b->base.owner); if (c) b->color = *c; }
+// Win64 MSVC returns structures from C++ methods through a hidden argument
+// after 'this', even for the 8-byte D2D1_SIZE_U and D2D1_PIXEL_FORMAT.
+static Color *get_color(Brush *b, Color *c) { LOCK(b->base.owner); *c = b->color; return c; }
+static void set_brush_matrix(Brush *b, const Matrix *m) {
+    LOCK(b->base.owner);
+    if (m) b->props.transform = *m;
+}
+static void get_brush_matrix(Brush *b, Matrix *m) {
+    LOCK(b->base.owner);
+    if (m) *m = b->props.transform;
+}
+static void set_matrix(Target *t, const Matrix *m) {
+    LOCK(t->base.owner);
+    if (m) t->matrix = *m;
+}
+static void get_matrix(Target *t, Matrix *m) {
+    LOCK(t->base.owner);
+    if (m) *m = t->matrix;
+}
+static void set_dpi(Target *t, float x, float y) {
+    LOCK(t->base.owner);
+    if (!x && !y) desktop_dpi(t->base.owner, &x, &y);
+    if (x > 0 && y > 0 && __builtin_isfinite(x) && __builtin_isfinite(y)) t->dpi = (Point){x,y};
+}
+static void get_dpi(Target *t, float *x, float *y) {
+    LOCK(t->base.owner);
+    if (x) *x = t->dpi.x;
+    if (y) *y = t->dpi.y;
+}
+static Point *get_size(Target *t, Point *p) {
+    LOCK(t->base.owner);
+    *p = (Point){t->size.w * 96.f / t->dpi.x, t->size.h * 96.f / t->dpi.y};
+    return p;
+}
+static Size *get_pixels(Target *t, Size *s) { LOCK(t->base.owner); *s = t->size; return s; }
+static Format *get_format(Target *t, Format *p) { *p = t->format; return p; }
+static unsigned maximum(Target *t) { (void)t; return MAX_EDGE; }
+static int supported(Target *t, const Properties *p) {
+    return check_properties(p, !t->hwnd) == 0;
+}
+static void set_aa(Target *t, unsigned mode) {
+    LOCK(t->base.owner);
+    if (mode <= 1) t->aa = mode;
+}
+static unsigned get_aa(Target *t) { LOCK(t->base.owner); return t->aa; }
+static void set_text_aa(Target *t, unsigned mode) {
+    LOCK(t->base.owner);
+    if (mode <= 3) t->text_aa = mode;
+}
+static unsigned get_text_aa(Target *t) { LOCK(t->base.owner); return t->text_aa; }
+static void set_tags(Target *t, uint64_t a, uint64_t b) {
+    LOCK(t->base.owner);
+    t->tags[0] = a;
+    t->tags[1] = b;
+}
+static void get_tags(Target *t, uint64_t *a, uint64_t *b) {
+    LOCK(t->base.owner);
+    if (a) *a = t->tags[0];
+    if (b) *b = t->tags[1];
+}
+
+static int ready(Target *t) {
+    if (!t->drawing) fail(t, WRONG_STATE);
+    if (!t->pixels || !t->dest) fail(t, UNBOUND);
+    return !t->error;
+}
+static float lower(float a, float b) { return a < b ? a : b; }
+static float upper(float a, float b) { return a > b ? a : b; }
+static Point transform(Matrix m, float x, float y) {
+    return (Point){x*m.a + y*m.c + m.x, x*m.b + y*m.d + m.y};
+}
+static Rect bounds(Target *t, Box box) {
+    Rect clip = t->clip[t->depth];
+    Matrix m = t->matrix;
+    Point a = transform(m, box.l, box.t), b = transform(m, box.r, box.t);
+    Point c = transform(m, box.l, box.b), d = transform(m, box.r, box.b);
+    float x = t->dpi.x / 96, y = t->dpi.y / 96;
+    float l = lower(lower(a.x,b.x),lower(c.x,d.x))*x;
+    float r = upper(upper(a.x,b.x),upper(c.x,d.x))*x;
+    float top = lower(lower(a.y,b.y),lower(c.y,d.y))*y;
+    float bottom = upper(upper(a.y,b.y),upper(c.y,d.y))*y;
+    if (!__builtin_isfinite(l + r + top + bottom)) {
+        fail(t, BAD_NUMBER);
+        return (Rect){0};
+    }
+    l = upper(l, (float)clip.l);
+    r = lower(r, (float)clip.r);
+    top = upper(top, (float)clip.t);
+    bottom = lower(bottom, (float)clip.b);
+    if (r <= l || bottom <= top) return (Rect){0};
+    return (Rect){(int)l, (int)top, (int)r + (r > (int)r), (int)bottom + (bottom > (int)bottom)};
+}
+static void push_clip(Target *t, const Box *rect, unsigned mode) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    if (!rect || mode > 1 || t->depth == MAX_CLIPS) { fail(t, BAD_ARG); return; }
+    Rect r = bounds(t, *rect);
+    t->clip[++t->depth] = r;
+}
+static void pop_clip(Target *t) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    if (!t->depth) fail(t, UNBALANCED);
+    else --t->depth;
+}
+
+static Pixel pack(Color c, float opacity, int ignore_alpha) {
+    float a = ignore_alpha ? 255.f : 255.f * unit(c.a) * opacity;
+    return ((unsigned)(a + .5f) << 24) | ((unsigned)(unit(c.r) * a + .5f) << 16) |
+           ((unsigned)(unit(c.g) * a + .5f) << 8) | (unsigned)(unit(c.b) * a + .5f);
+}
+static Pixel over(Pixel src, Pixel dst, int ignore_alpha) {
+    if (ignore_alpha) dst |= 0xff000000u;
+    unsigned inv = 255 - (src >> 24);
+    if (!inv) return src;
+    Pixel p = 0;
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        p |= (((dst >> shift & 255)*inv + 127)/255 + (src >> shift & 255)) << shift;
+    return p;
+}
+static void clear(Target *t, const Color *c) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    Pixel p = pack(c ? *c : (Color){0}, 1, t->format.alpha == IGNORE_ALPHA);
+    Rect r = t->clip[t->depth];
+    for (int y = r.t; y < r.b; ++y) {
+        Pixel *row = t->pixels + y*t->pitch;
+        for (int x = r.l; x < r.r; ++x) row[x] = p;
+    }
+}
+
+enum Shape { RECTANGLE, ROUNDED, ELLIPSE, LINE };
+static int inside(Rounded shape, Point p, float expand) {
+    Box b = shape.box;
+    float half_w = (b.r-b.l)*.5f + expand, half_h = (b.b-b.t)*.5f + expand;
+    float dx = __builtin_fabsf(p.x-(b.l+b.r)*.5f) - half_w;
+    float dy = __builtin_fabsf(p.y-(b.t+b.b)*.5f) - half_h;
+    if (dx >= 0 || dy >= 0) return 0;
+    float rx = lower(shape.x + expand, half_w), ry = lower(shape.y + expand, half_h);
+    if (shape.x <= 0 || shape.y <= 0 || dx <= -rx || dy <= -ry) return 1;
+    dx = (dx+rx)/rx;
+    dy = (dy+ry)/ry;
+    return dx*dx + dy*dy <= 1;
+}
+static int on_line(Box line, Point p, float half) {
+    float x = line.r-line.l, y = line.b-line.t, length = x*x + y*y;
+    float dot = (p.x-line.l)*x + (p.y-line.t)*y;
+    if (!length || dot < 0 || dot > length) return 0;
+    float cross = (p.x-line.l)*y - (p.y-line.t)*x;
+    return cross*cross <= half*half*length;
+}
+static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, void *style,
+                   enum Shape kind) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    if (!b || b->base.methods != brush_methods || b->target != t) { fail(t, WRONG_DOMAIN); return; }
+    if (style) { fail(t, UNSUPPORTED); return; }
+    if (width < 0 || !__builtin_isfinite(width)) { fail(t, BAD_ARG); return; }
+    float half = stroke ? width*.5f : 0;
+    Box box = shape.box;
+    Rect r = bounds(t, (Box){lower(box.l,box.r)-half, lower(box.t,box.b)-half,
+                             upper(box.l,box.r)+half, upper(box.t,box.b)+half});
+    Matrix m = t->matrix;
+    float det = m.a*m.d - m.b*m.c;
+    if (t->error || det == 0 || !__builtin_isfinite(det)) return;
+    // Convert physical sample positions to DIPs and then invert the full
+    // affine transform. Supersample edges unless aliased mode was requested.
+    unsigned steps = t->aa ? 1 : 2;
+    Pixel source[5];
+    for (unsigned i = 1; i <= steps*steps; ++i)
+        source[i] = pack(b->color, b->props.opacity*i/(steps*steps), 0);
+    for (int y = r.t; y < r.b; ++y) {
+        Pixel *row = t->pixels + y*t->pitch;
+        for (int x = r.l; x < r.r; ++x) {
+            unsigned samples = 0;
+            for (unsigned j = 0; j < steps; ++j) {
+                float v = (y+(j+.5f)/steps)*96/t->dpi.y - m.y;
+                for (unsigned i = 0; i < steps; ++i) {
+                    float u = (x+(i+.5f)/steps)*96/t->dpi.x - m.x;
+                    Point p = {(m.d*u-m.c*v)/det, (m.a*v-m.b*u)/det};
+                    samples += kind == LINE ? on_line(box, p, half)
+                               : inside(shape, p, half) && (!stroke || !inside(shape, p, -half));
+                }
+            }
+            if (samples) row[x] = over(source[samples], row[x], t->format.alpha == IGNORE_ALPHA);
+        }
+    }
+}
+static void line(Target *t, Point a, Point b, Brush *p, float width, void *style) {
+    raster(t, (Rounded){{a.x,a.y,b.x,b.y},0,0}, p, 1, width, style, LINE);
+}
+static void rectangle(Target *t, const Box *r, Brush *p, float width, void *style) {
+    if (r) raster(t, (Rounded){*r,0,0}, p, 1, width, style, RECTANGLE);
+}
+static void fill_rect(Target *t, const Box *r, Brush *p) {
+    if (r) raster(t, (Rounded){*r,0,0}, p, 0, 0, NULL, RECTANGLE);
+}
+static void rounded(Target *t, const Rounded *r, Brush *p, float width, void *style) {
+    if (r) raster(t, *r, p, 1, width, style, ROUNDED);
+}
+static void fill_round(Target *t, const Rounded *r, Brush *p) {
+    if (r) raster(t, *r, p, 0, 0, NULL, ROUNDED);
+}
+static Rounded ellipse_rect(const Ellipse *e) {
+    float x = e->center.x, y = e->center.y;
+    return (Rounded){{x-e->x,y-e->y,x+e->x,y+e->y},e->x,e->y};
+}
+static void ellipse(Target *t, const Ellipse *e, Brush *p, float width, void *style) {
+    if (e) raster(t, ellipse_rect(e), p, 1, width, style, ELLIPSE);
+}
+static void fill_ellipse(Target *t, const Ellipse *e, Brush *p) {
+    if (e) raster(t, ellipse_rect(e), p, 0, 0, NULL, ELLIPSE);
+}
+
+// Unsupported creation methods must clear the actual output for each ABI
+// slot. Unsupported void drawing methods report failure at Flush/EndDraw.
+static Hr absent(void *self, void **out) {
+    (void)self;
+    if (!out) return POINTER;
+    *out = NULL;
+    return UNSUPPORTED;
+}
+static Hr absent1(void *self, uintptr_t a, void **out) {
+    (void)a; return absent(self, out);
+}
+static Hr absent2(void *self, uintptr_t a, uintptr_t b, void **out) {
+    (void)b; return absent1(self, a, out);
+}
+static Hr absent3(void *self, uintptr_t a, uintptr_t b, uintptr_t c, void **out) {
+    (void)c; return absent2(self, a, b, out);
+}
+static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out) {
+    (void)d; return absent3(self, a, b, c, out);
+}
+static Hr no_effect(void *self) { (void)self; return UNSUPPORTED; }
+static Hr effects(Factory *f, Guid *items, unsigned count, unsigned *n, unsigned *total) {
+    (void)f;
+    if (count && !items) return BAD_ARG;
+    if (n) *n = 0;
+    if (total) *total = 0;
+    return 0;
+}
+static void unsupported_draw(Target *t) {
+    LOCK(t->base.owner);
+    fail(t, UNSUPPORTED);
+}
+static void text_params(Target *t, void *p) {
+    if (p) unsupported_draw(t);
+}
+static void get_text_params(Target *t, void **out) { (void)t; if (out) *out = NULL; }
+
+static const void *const factory_methods[] = {
+    query, retain, release, reload, desktop_dpi,
+    /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
+    absent1, absent1, absent1, absent3, absent2, absent, absent3, absent2,
+    absent2, create_hwnd, absent2, create_dc,
+    /* ID2D1Factory1 (17..26). */
+    absent1, absent3, absent, absent2, absent1, no_effect, no_effect, no_effect, effects, absent1
+};
+static const void *const brush_methods[] = {
+    query, retain, release, get_factory, set_opacity, set_brush_matrix,
+    get_opacity, get_brush_matrix, set_color, get_color
+};
+#define TARGET_METHODS \
+    query, retain, release, get_factory, \
+    /* Resource creation (4..14). */ \
+    absent4, absent2, absent3, absent3, create_brush, absent4, absent3, absent3, absent4, absent1, absent, \
+    /* Drawing (15..29). */ \
+    line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
+    unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
+    unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
+    /* Drawing state (30..46). */ \
+    set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \
+    set_tags, get_tags, unsupported_draw, unsupported_draw, flush, unsupported_draw, unsupported_draw, \
+    push_clip, pop_clip, \
+    /* Clear, BeginDraw, EndDraw, device metrics (47..56). */ \
+    clear, begin, end_draw, get_format, set_dpi, get_dpi, get_size, get_pixels, maximum, supported
+
+static const void *const dc_methods[] = {TARGET_METHODS, bind_dc};
+static const void *const window_methods[] = {TARGET_METHODS, check_window, resize, get_hwnd};

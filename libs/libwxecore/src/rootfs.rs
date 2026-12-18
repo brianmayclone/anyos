@@ -283,8 +283,8 @@ msvcrt.dll!memmove=ucrt:memmove
 msvcrt.dll!memcmp=ucrt:memcmp
 msvcrt.dll!memchr=crt:leaf
 msvcrt.dll!memset=ucrt:memset
-# Software desktop. No Direct2D, DirectWrite, native themes, IME or printers.
-d2d1.dll!D2D1CreateFactory=crt:leaf
+# Direct2D software targets use the native WXE GDI surfaces.
+d2d1.dll!D2D1CreateFactory=forward:wxegdi.dll!D2D1CreateFactory
 d2d1.dll!D2D1MakeRotateMatrix=crt:leaf
 dwrite.dll!DWriteCreateFactory=crt:leaf
 dwmapi.dll!DwmSetWindowAttribute=win32:unsupported

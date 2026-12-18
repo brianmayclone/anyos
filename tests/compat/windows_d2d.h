@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT
+// Call the documented Win64 COM slots via the public DLL, including its
+// ordinal import. Check the actual pixels in the independently acquired DC.
+typedef struct { void **v; } D2Object;
+typedef struct { unsigned type, format, alpha; float x, y; unsigned usage, level; } D2Props;
+typedef struct { uintptr_t hwnd; unsigned width, height, flags, padding; } D2Window;
+typedef struct { unsigned width, height; } D2Size;
+#define D2_FN(o, slot, result, ...) ((result (*)(D2Object *, ##__VA_ARGS__))(o)->v[slot])
+#define D2_DROP(o) D2_FN(o, 2, unsigned)(o)
+#define D2_QUERY(o, id, result) D2_FN(o, 0, unsigned, const void *, D2Object **)(o, id, result)
+#define D2_BEGIN(o) D2_FN(o, 48, void)(o)
+#define D2_END(o, a, b) D2_FN(o, 49, unsigned, uint64_t *, uint64_t *)(o, a, b)
+
+int test_d2d(int visible) {
+    static const unsigned factory[] = {0x06152247,0x465a6f50,0x8b114592,0x07603bfd};
+    static const unsigned factory1[] = {0xbb12d362,0x4b9adaee,0xba141daa,0x1ffa1c40};
+    static const unsigned multi[] = {0x31e6e7bc,0x4d46e0ff,0xa8a0648c,0xd3151cc4};
+    static const unsigned invalid[] = {0x06152247,0x465a6f50,0x8b114592,0};
+    uintptr_t dll = LoadLibraryA("d2d1.dll"), gdi = LoadLibraryA("gdi32.dll");
+    unsigned (*make)(unsigned, const void *, const unsigned *, D2Object **) =
+        GetProcAddress(dll, (const char *)(uintptr_t)1);
+    if (!make || (void *)make != GetProcAddress(dll, "D2D1CreateFactory"))
+        return 101;
+    D2Object *f = (void *)1, *m, *copy, *t = (void *)1, *b;
+    if (make(0, NULL, NULL, &f) != 0x80070057 || f ||
+        make(0, invalid, NULL, &f) != 0x80004002 || f ||
+        make(2, factory, NULL, &f) != 0x80070057 || f ||
+        make(0, factory, NULL, &f) || !f || D2_DROP(f) ||
+        make(1, factory1, NULL, &f) || !f)
+        return 102;
+    if (D2_QUERY(f, factory, &copy) || copy != f || D2_DROP(copy) != 1 ||
+        D2_QUERY(f, multi, &m) || !m || !D2_FN(m, 3, int)(m))
+        return 103;
+    D2_FN(m, 4, void)(m);
+    float x = 0, y = 0;
+    D2_FN(f, 4, void, float *, float *)(f, &x, &y);
+    D2_FN(m, 5, void)(m);
+    if (x <= 0 || y <= 0 || D2_DROP(m) != 1)
+        return 104;
+
+    uintptr_t (*new_dc)(uintptr_t) = GetProcAddress(gdi, "CreateCompatibleDC");
+    uintptr_t (*bitmap)(uintptr_t, int, int) = GetProcAddress(gdi, "CreateCompatibleBitmap");
+    uintptr_t (*select)(uintptr_t, uintptr_t) = GetProcAddress(gdi, "SelectObject");
+    int (*del)(uintptr_t) = GetProcAddress(gdi, "DeleteObject");
+    int (*del_dc)(uintptr_t) = GetProcAddress(gdi, "DeleteDC");
+    unsigned (*pixel)(uintptr_t, int, int) = GetProcAddress(gdi, "GetPixel");
+    uintptr_t (*get_dc)(uintptr_t) = GetProcAddress(LoadLibraryA("user32.dll"), "GetDC");
+    if (!new_dc || !bitmap || !select || !del || !del_dc || !pixel || !get_dc) return 105;
+    uintptr_t dc, image = 0, old = 0, hwnd = 0;
+    D2Props props = {1,87,3,96,96,0,0};
+    if (visible) {
+        static const uintptr_t wc[10] = {80, (uintptr_t)window_proc, 0,0,0,0,0,0, (uintptr_t)L"WXE64D2D", 0};
+        uint16_t atom = RegisterClassExW(wc);
+        hwnd = CreateWindowExW(0, atom, L"Direct2D", 0x90000000, 0, 0, 256, 160, 0, 0, 0, NULL);
+        if (!atom || !hwnd || !(dc = get_dc(hwnd))) return 106;
+        D2Window w = {hwnd, 32, 32, 0, 0};
+        D2Size s = {256, 160};
+        if (D2_FN(f, 14, unsigned, D2Props *, D2Window *, D2Object **)(f, &props, &w, &t) ||
+            !t || D2_FN(t, 59, uintptr_t)(t) != hwnd || D2_FN(t, 58, unsigned, D2Size *)(t, &s))
+            return 107;
+    } else {
+        dc = new_dc(0);
+        image = bitmap(dc, 80, 64);
+        old = select(dc, image);
+        if (!dc || !image || !old) return 108;
+        props.type = 2;
+        if (D2_FN(f, 16, unsigned, D2Props *, D2Object **)(f, &props, &t) != 0x8899000b || t)
+            return 109;
+        props.type = 1;
+        if (D2_FN(f, 16, unsigned, D2Props *, D2Object **)(f, &props, &t) || !t)
+            return 110;
+        D2_BEGIN(t);
+        if (D2_END(t, NULL, NULL) != 0x88990002) return 111;
+        int r[] = {8, 8, 72, 56};
+        if (D2_FN(t, 57, unsigned, uintptr_t, int *)(t, 0, r) != 0x80070057 ||
+            D2_FN(t, 57, unsigned, uintptr_t, int *)(t, dc, r)) return 112;
+    }
+    D2Size size;
+    if (D2_FN(t, 54, D2Size *, D2Size *)(t, &size) != &size ||
+        size.width != (visible ? 256u : 64u) || size.height != (visible ? 160u : 48u))
+        return 113;
+    float red[] = {1,0,0,1}, blue[] = {0,0,1,1}, rect[] = {0,0,48,32};
+    float matrix[] = {1,0,0,1,4,4}, clip[] = {0,0,32,28};
+    if (D2_FN(t, 8, unsigned, float *, void *, D2Object **)(t, red, NULL, &b) || !b)
+        return 114;
+    D2_FN(b, 3, void, D2Object **)(b, &copy);
+    if (copy != f || D2_DROP(copy) != 3) return 122;
+    if (D2_END(t, NULL, NULL) != 0x88990001) return 123;
+    D2_BEGIN(t);
+    D2Object *foreign = NULL;
+    if (D2_FN(f, 16, unsigned, D2Props *, D2Object **)(f, &props, &foreign)) return 124;
+    D2Object *other_brush = NULL;
+    if (D2_FN(foreign, 8, unsigned, float *, void *, D2Object **)(foreign, red, NULL, &other_brush))
+        return 125;
+    D2_FN(t, 17, void, float *, D2Object *)(t, rect, other_brush);
+    if (D2_END(t, NULL, NULL) != 0x88990015 || D2_DROP(other_brush) || D2_DROP(foreign))
+        return 126;
+    D2_BEGIN(t);
+    D2_FN(t, 47, void, float *)(t, blue);
+    D2_FN(t, 30, void, float *)(t, matrix);
+    D2_FN(t, 45, void, float *, unsigned)(t, clip, 1);
+    D2_FN(t, 17, void, float *, D2Object *)(t, rect, b);
+    D2_FN(t, 46, void)(t);
+    if (D2_END(t, NULL, NULL)) return 115;
+    int offset = visible ? 0 : 8;
+    if (pixel(dc, offset+15, offset+15) != 0xff ||
+        pixel(dc, offset+43, offset+15) != 0xff0000 ||
+        pixel(dc, offset+1, offset+1) != 0xff0000 ||
+        (!visible && pixel(dc, 1, 1))) return 116;
+
+    D2_BEGIN(t);
+    D2_FN(t, 38, void, uint64_t, uint64_t)(t, 123, 456);
+    D2_FN(t, 46, void)(t);
+    uint64_t a, z;
+    if (D2_END(t, &a, &z) != 0x88990016 || a != 123 || z != 456) return 117;
+    D2_BEGIN(t);
+    D2_FN(b, 4, void, float)(b, .5f);
+    float oval[] = {20, 10, 7, 7};
+    D2_FN(b, 8, void, float *)(b, blue);
+    D2_FN(t, 21, void, float *, D2Object *)(t, oval, b);
+    if (D2_END(t, NULL, NULL) || pixel(dc, offset+24, offset+14) != 0x80007f) return 118;
+    if (D2_DROP(b) || D2_DROP(t) || D2_DROP(f)) return 119;
+    if (visible) {
+        if (!DestroyWindow(hwnd)) return 120;
+    } else if (select(dc, old) != image || !del(image) || !del_dc(dc)) return 121;
+    return 0;
+}
+
+#undef D2_FN
+#undef D2_DROP
+#undef D2_QUERY
+#undef D2_BEGIN
+#undef D2_END

@@ -171,6 +171,7 @@ fn build_graphics() {
         "events",
         "slist",
         "gdi",
+        "d2d",
         "profile",
         "crt_exit",
         "strings",

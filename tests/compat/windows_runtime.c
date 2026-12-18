@@ -94,6 +94,7 @@ IMPORT int __std_type_info_compare(const void *, const void *);
 IMPORT void __std_type_info_destroy_list(void *);
 
 #include "windows_dispatch.h"
+#include "windows_d2d.h"
 
 IMPORT void _lock_locales(void);
 IMPORT void _unlock_locales(void);
@@ -286,6 +287,9 @@ void test_runtime(void) {
     test_locale_lock();
     test_calendar();
     test_messages();
+    int d2d_status = test_d2d(0);
+    if (d2d_status)
+        ExitProcess(500 + d2d_status);
     test_process();
     if (!event_test())
         ExitProcess(174);

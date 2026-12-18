@@ -1220,17 +1220,7 @@ function SleepConditionVariableCS
     sleep_cv 1
 endfunction
 
-; The software GDI profile has no COM graphics factories. Always clear
-; the output interface before reporting E_NOTIMPL to the caller.
-function D2D1CreateFactory
-    test r9,r9
-    jz .done
-    mov qword [r9],0
-.done:
-    mov eax,0x80004001
-    ret
-endfunction
-
+; No DirectWrite factory is installed in this profile.
 function DWriteCreateFactory
     test r8,r8
     jz .done
