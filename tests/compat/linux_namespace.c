@@ -3270,6 +3270,55 @@ static int seccomp_filter(void) {
     return 0;
 }
 
+// A fresh user namespace may own a private stack, never join the parent's.
+struct private_network_context { int initial, socket; pid_t parent; struct sockaddr_in local; };
+
+static int private_network_child(void *arg) {
+    struct private_network_context *ctx = arg;
+    int initial = ctx->initial;
+    CHECK(!close(ctx->socket));
+    CHECK(getppid() == 0 && kill(ctx->parent, 0) == -1 && errno == ESRCH);
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/task", ctx->parent);
+    struct stat hidden;
+    CHECK(stat(path, &hidden) == -1 && errno == ENOENT);
+    CHECK(!check_forwarding(0, 0) && !loopback_flags(0));
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    CHECK(fd >= 0 && !bind(fd, (struct sockaddr *)&ctx->local, sizeof(ctx->local)));
+    struct sockaddr_in dst = ctx->local;
+    dst.sin_addr.s_addr = htonl(0xc0000201);
+    CHECK(connect(fd, (struct sockaddr *)&dst, sizeof(dst)) == -1 && errno == ENETUNREACH);
+    CHECK(!close(fd));
+    struct stat own, parent;
+    CHECK(getpid() == 1);
+    CHECK(!fstat(initial, &parent) && !stat("/proc/self/ns/net", &own));
+    CHECK(own.st_ino != parent.st_ino);
+    CHECK(setns(initial, CLONE_NEWNET) == -1 && errno == EPERM);
+    return 0;
+}
+
+static int private_network(void) {
+    int initial = open("/proc/self/ns/net", O_RDONLY);
+    CHECK(initial >= 0);
+    CHECK(unshare(CLONE_NEWNET) == -1 && errno == EPERM);
+    struct private_network_context ctx = {
+        .initial = initial, .parent = getpid(), .socket = socket(AF_INET, SOCK_DGRAM, 0),
+        .local = { .sin_family = AF_INET, .sin_port = htons(38351), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) },
+    };
+    CHECK(ctx.socket >= 0 && !bind(ctx.socket, (struct sockaddr *)&ctx.local, sizeof(ctx.local)));
+    pid_t pid = clone(private_network_child, stack + sizeof(stack),
+                      CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNET | SIGCHLD, &ctx);
+    int status;
+    CHECK(pid > 1 && waitpid(pid, &status, 0) == pid && !status);
+    CHECK(!close(ctx.socket));
+    struct stat before, after;
+    CHECK(!fstat(initial, &before) && !stat("/proc/self/ns/net", &after));
+    CHECK(before.st_ino == after.st_ino && !close(initial));
+    CHECK(!unshare(CLONE_NEWUSER | CLONE_NEWNET));
+    CHECK(!stat("/proc/self/ns/net", &after) && before.st_ino != after.st_ino);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
     if (argc == 2 && !strcmp(argv[1], "groups-exec")) return groups_exec();
@@ -3319,6 +3368,12 @@ int main(int argc, char **argv) {
     CHECK(getgroups(0, NULL) == 0 && setgroups(0, NULL) == -1 && errno == EPERM);
     CHECK(stat("/proc/self/ns/user", &before) == 0);
     CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0) == 0);
+    pid_t net = fork();
+    CHECK(net >= 0);
+    if (!net) _exit(private_network());
+    int net_status;
+    CHECK(waitpid(net, &net_status, 0) == net && !net_status);
+    puts("PRIVATE NETWORK PASS");
     CHECK(isolated_mounts() == 0);
     CHECK(isolated_tmpfs() == 0);
     pid_t pid = clone(child, stack + sizeof(stack), CLONE_NEWUSER | SIGCHLD, &before.st_ino);

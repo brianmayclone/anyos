@@ -399,7 +399,7 @@ pub(super) fn linux_clone(
             } else { crate::task::scheduler::current_linux_identity().forked() };
             if let Err(errno) = objects::create(&mut id, flags) { return linux_err(errno); }
             if new_network {
-                id.network = match netns::create() {
+                id.network = match netns::create(new_user.then_some(&id)) {
                     Ok(network) => Some(network),
                     Err(errno) => return linux_err(errno),
                 };

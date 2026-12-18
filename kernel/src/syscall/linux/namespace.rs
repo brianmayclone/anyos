@@ -54,7 +54,7 @@ pub(super) fn unshare(flags: u64) -> u64 {
     }
     if let Err(errno) = objects::create(&mut identity, flags) { return linux_err(errno); }
     if flags & netns::CLONE_NEWNET != 0 {
-        identity.network = match netns::create() {
+        identity.network = match netns::create((flags & CLONE_NEWUSER != 0).then_some(&identity)) {
             Ok(ns) => Some(ns),
             Err(errno) => return linux_err(errno),
         };

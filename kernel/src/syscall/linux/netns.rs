@@ -119,8 +119,15 @@ pub(super) fn authorized() -> bool {
     identity.scope.is_none() && identity.may_admin_mounts(scheduler::current_thread_uid() as u32)
 }
 
-pub(super) fn create() -> Result<Network, i32> {
-    if !authorized() {
+/// A combined NEWUSER | NEWNET request creates the user namespace
+/// first. Its local capabilities may authorize a fresh private stack,
+/// never access to an existing network namespace via setns.
+pub(super) fn create(fresh_user: Option<&crate::task::linux_identity::LinuxIdentity>) -> Result<Network, i32> {
+    let allowed = match fresh_user {
+        Some(id) => id.scope.is_some() && id.may_admin_mounts(current_linux_id(true)),
+        None => authorized(),
+    };
+    if !allowed {
         return Err(EPERM);
     }
     NetworkNamespace::create().ok_or(ENOMEM)
@@ -168,7 +175,7 @@ fn open() -> Result<u32, i32> {
 pub(crate) fn native(op: u32, arg: u64) -> u32 {
     match op {
         18 => Ok(current_id()),
-        19 => create().map(|network| {
+        19 => create(None).map(|network| {
             let id = network.id();
             scheduler::set_current_network_namespace(Some(network));
             id
