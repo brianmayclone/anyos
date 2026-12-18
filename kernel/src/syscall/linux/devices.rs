@@ -61,9 +61,8 @@ pub(super) fn dev(id: u32) -> u32 {
 
 fn admin() -> bool {
     let identity = scheduler::current_linux_identity();
-    !identity.sealed()
-        && identity.scope.is_none()
-        && scheduler::current_thread_uid() == 0
+    identity.scope.is_none()
+        && identity.may_admin_mounts(scheduler::current_thread_uid() as u32)
         && identity.devices.is_some_and(|m| m.devices.group.root())
 }
 

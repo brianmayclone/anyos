@@ -1657,10 +1657,17 @@ pub(super) fn linux_getgroups(size: i32, list_ptr: u64) -> u64 {
     1
 }
 
+fn may_set_ids(uid: bool) -> bool {
+    use crate::task::linux_identity::{CAP_SETGID, CAP_SETUID};
+    let identity = crate::task::scheduler::current_linux_identity();
+    let bit = if uid { CAP_SETUID } else { CAP_SETGID };
+    identity.scope.is_none() && current_linux_id(true) == 0 && identity.root_effective & bit != 0
+}
+
 pub(super) fn linux_setgroups(size: i32, _list_ptr: u64) -> u64 {
     use crate::task::scheduler;
     let mut id = scheduler::current_linux_identity();
-    if id.scope.is_some() || current_linux_id(true) != 0 {
+    if !may_set_ids(false) {
         return linux_err(EPERM);
     }
     if !(0..=1024).contains(&size) {
@@ -1690,7 +1697,7 @@ pub(super) fn linux_setres_id(real: u32, effective: u32, saved: u32, uid: bool) 
 
     if [real, effective, saved].iter().all(|v| *v == u32::MAX) { return 0; }
     let (old_real, old_effective, old_saved, _old_fs) = current_linux_ids(uid);
-    let privileged = old_effective == 0;
+    let privileged = may_set_ids(uid);
     if !privileged {
         for value in [real, effective, saved] {
             if value != u32::MAX
@@ -1737,7 +1744,7 @@ pub(super) fn linux_setfs_id(id: u32, uid: bool) -> u64 {
     if id > u16::MAX as u32 {
         return old as u64;
     }
-    if effective == 0 || id == real || id == effective || id == saved || id == old {
+    if may_set_ids(uid) || id == real || id == effective || id == saved || id == old {
         set_current_linux_ids(uid, None, None, None, Some(id as u16));
         return old as u64;
     }
@@ -1765,7 +1772,7 @@ pub(super) fn linux_set_root_or_current(id: u32, uid: bool) -> u64 {
         return linux_err(EINVAL);
     }
     let (real, effective, saved, _fs) = current_linux_ids(uid);
-    if effective == 0 {
+    if may_set_ids(uid) {
         return set_current_linux_ids(
             uid,
             Some(id as u16),
@@ -1823,6 +1830,7 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
             }
             0
         }
+        23 | 24 => namespace::bounding(arg2, option == 24),
         3 => crate::task::scheduler::current_linux_identity().dumpable as u64,
         4 if arg2 <= 1 => {
             let mut id = crate::task::scheduler::current_linux_identity();

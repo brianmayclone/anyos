@@ -77,6 +77,22 @@ fn word(bytes: &[u8], i: usize) -> u32 {
     u32::from_ne_bytes(bytes[i * 4..(i + 1) * 4].try_into().unwrap())
 }
 
+pub(super) fn bounding(bit: u64, drop: bool) -> u64 {
+    use crate::task::linux_identity::{CAP_LAST, CAP_SETPCAP};
+    if bit > CAP_LAST as u64 { return linux_err(EINVAL); }
+    let mask = 1u64 << bit;
+    let mut id = scheduler::current_linux_identity();
+    if !drop { return (id.bounding & mask != 0) as u64; }
+    if id.scope.is_some() || id.sealed() || current_linux_id(true) != 0
+        || id.root_effective & CAP_SETPCAP == 0
+    {
+        return linux_err(EPERM);
+    }
+    id.bounding &= !mask;
+    scheduler::set_linux_identity(scheduler::current_tid(), id);
+    0
+}
+
 pub(super) fn capabilities(header: u64, data: u64, write: bool) -> u64 {
     let Some(h) = handlers::helpers::copy_user_bytes(header, 8, 8) else {
         return linux_err(EFAULT);
@@ -104,19 +120,21 @@ pub(super) fn capabilities(header: u64, data: u64, write: bool) -> u64 {
         };
         let mask = |i| word(&d, i) as u64 | (word(&d, i + 3) as u64) << 32;
         let (eff, perm, inher) = (mask(0), mask(1), mask(2));
-        if initial_root {
-            // The initial root identity does not yet support partitioning native privileges.
-            return linux_err(EOPNOTSUPP);
-        }
-        if inher != 0 || (eff & !perm) != 0 || (perm & !id.permitted) != 0 {
+        let allowed = if initial_root { id.root_permitted } else { id.permitted };
+        if inher != 0 || (eff & !perm) != 0 || (perm & !allowed) != 0 {
             return linux_err(EPERM);
         }
-        id.effective = eff;
-        id.permitted = perm;
+        if initial_root {
+            id.root_effective = eff;
+            id.root_permitted = perm;
+        } else {
+            id.effective = eff;
+            id.permitted = perm;
+        }
         scheduler::set_linux_identity(scheduler::current_tid(), id);
     } else {
         let (eff, perm) = if initial_root {
-            (u64::MAX, u64::MAX)
+            (id.root_effective, id.root_permitted)
         } else {
             (id.effective, id.permitted)
         };

@@ -15,7 +15,13 @@ pub const CAP_SETUID: u64 = 1 << 7;
 // Only applies to creation of nested namespaces, never to native privileges.
 pub const CAP_SYS_ADMIN: u64 = 1 << 21;
 pub const CAP_SYS_CHROOT: u64 = 1 << 18;
+pub const CAP_SETPCAP: u64 = 1 << 8;
+pub const CAP_SETFCAP: u64 = 1 << 31;
+// Only advertise bits checked by LXE. SYS_CHROOT is local to user namespaces.
+const ROOT_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP;
 const LOCAL_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SYS_CHROOT;
+const SUPPORTED_CAPS: u64 = ROOT_CAPS | LOCAL_CAPS;
+pub const CAP_LAST: u32 = 63 - SUPPORTED_CAPS.leading_zeros();
 
 // The empty read-only root is shared only by CLONE_FS siblings. A global
 // count keeps the hot path free of scheduler locks in ordinary LXE boots.
@@ -211,6 +217,9 @@ pub struct LinuxIdentity {
     pub(crate) devices: Option<super::device_groups::Membership>,
     pub(crate) mounts: Option<Arc<MountNamespace>>,
     pub root: Option<Arc<FsRoot>>,
+    pub bounding: u64,
+    pub root_effective: u64,
+    pub root_permitted: u64,
     pub effective: u64,
     pub permitted: u64,
     pub no_new_privs: bool,
@@ -230,6 +239,9 @@ impl LinuxIdentity {
             devices: None,
             mounts: None,
             root: None,
+            bounding: SUPPORTED_CAPS,
+            root_effective: ROOT_CAPS,
+            root_permitted: ROOT_CAPS,
             effective: 0,
             permitted: 0,
             no_new_privs: false,
@@ -304,8 +316,11 @@ impl LinuxIdentity {
                 depth,
                 state: AtomicU32::new(state),
             })),
-            effective: LOCAL_CAPS,
-            permitted: LOCAL_CAPS,
+            bounding: self.bounding,
+            root_effective: 0,
+            root_permitted: 0,
+            effective: LOCAL_CAPS & self.bounding,
+            permitted: LOCAL_CAPS & self.bounding,
             no_new_privs: self.no_new_privs,
             dumpable: self.dumpable,
             groups_empty: self.groups_empty,
@@ -344,7 +359,7 @@ impl LinuxIdentity {
     /// the initial filesystem view are outside this permission.
     pub fn may_admin_mounts(&self, euid: u32) -> bool {
         !self.sealed() && match self.scope {
-            None => euid == 0,
+            None => euid == 0 && self.root_effective & CAP_SYS_ADMIN != 0,
             Some(_) => self.effective & CAP_SYS_ADMIN != 0,
         }
     }
@@ -396,6 +411,10 @@ impl LinuxIdentity {
     }
 
     pub fn exec(&mut self) {
+        // A bounding-set drop is inherited immediately. Only exec removes
+        // the corresponding active authority from an existing root task.
+        self.root_permitted &= self.bounding;
+        self.root_effective &= self.root_permitted;
         self.permitted = 0;
         self.effective = 0;
         self.dumpable = true;

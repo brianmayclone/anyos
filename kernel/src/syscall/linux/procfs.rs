@@ -11,6 +11,7 @@ mod fdinfo;
 const LINUX_PROC_SELF_LINK: u16 = 130;
 const LINUX_PROC_SYS_KERNEL_DIR: u16 = 131;
 const LINUX_PROC_OVERFLOWUID: u16 = 132;
+const CAP_LAST_CAP: u16 = 164;
 const LINUX_PROC_OVERFLOWGID: u16 = 133;
 const LINUX_PROC_NS_MNT: u16 = 134;
 const LINUX_DEV_FD_LINK: u16 = 135;
@@ -536,6 +537,7 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "sys/kernel" => Some((LINUX_PROC_SYS_KERNEL_DIR, 0)),
         "sys/kernel/random" => Some((LINUX_PROC_RANDOM_DIR, 0)),
         "sys/kernel/random/boot_id" => Some((LINUX_PROC_BOOT_ID, 0)),
+        "sys/kernel/cap_last_cap" => Some((CAP_LAST_CAP, 0)),
         "sys/kernel/overflowuid" => Some((LINUX_PROC_OVERFLOWUID, 0)),
         "sys/kernel/overflowgid" => Some((LINUX_PROC_OVERFLOWGID, 0)),
         "sys/fs/inotify/max_user_watches" => Some((LINUX_PROC_WATCHES, 0)),
@@ -843,6 +845,7 @@ fuseblk\n"
         LINUX_PROC_AUXV => linux_proc_auxv(pid),
         LINUX_PROC_PID_STATM => linux_proc_pid_statm(pid).into_bytes(),
         LINUX_PROC_FIPS_ENABLED => b"0\n".to_vec(),
+        CAP_LAST_CAP => format!("{}\n", crate::task::linux_identity::CAP_LAST).into_bytes(),
         LINUX_PROC_OVERFLOWUID | LINUX_PROC_OVERFLOWGID => {
             format!("{}\n", crate::task::linux_identity::OVERFLOW).into_bytes()
         }
@@ -1328,6 +1331,7 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         }
         LINUX_PROC_SYS_KERNEL_DIR => {
             push_dirent(&mut entries, "random", proc_inode(LINUX_PROC_RANDOM_DIR, 0), DT_DIR);
+            push_dirent(&mut entries, "cap_last_cap", proc_inode(CAP_LAST_CAP, 0), DT_REG);
             push_dirent(&mut entries, "overflowuid", proc_inode(LINUX_PROC_OVERFLOWUID, 0), DT_REG);
             push_dirent(&mut entries, "overflowgid", proc_inode(LINUX_PROC_OVERFLOWGID, 0), DT_REG);
         }

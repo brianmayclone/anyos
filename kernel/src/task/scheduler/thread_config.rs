@@ -899,7 +899,7 @@ pub(crate) fn move_device_group(tid: u32, dst: crate::task::device_groups::Membe
     let Some(sched) = guard.as_mut() else { return false };
     let Some(caller) = sched.current_idx(get_cpu_id()) else { return false };
     let me = &sched.threads[caller];
-    if me.uid != 0 || me.linux_identity.sealed() || me.linux_identity.scope.is_some()
+    if !me.linux_identity.may_admin_mounts(me.uid as u32) || me.linux_identity.scope.is_some()
         || !me.linux_identity.devices.as_ref().is_some_and(|m| (m.devices.same_tree(&dst) || m.service.same_tree(&dst)) && m.devices.group.root())
     {
         return false;

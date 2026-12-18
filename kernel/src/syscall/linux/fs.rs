@@ -2036,6 +2036,21 @@ fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, r
     0
 }
 
+// Authorize the operation before asking the filesystem. LXE filesystems
+// still cannot store or load executable capability attributes.
+fn check_xattr_write(name_ptr: u64) -> Result<(), i32> {
+    let name = handlers::helpers::read_user_str_safe(name_ptr).ok_or(EFAULT)?;
+    if name == "security.capability" {
+        use crate::task::{linux_identity::CAP_SETFCAP, scheduler};
+        let identity = scheduler::current_linux_identity();
+        if identity.scope.is_some() || current_linux_id(true) != 0
+            || identity.root_effective & CAP_SETFCAP == 0 {
+            return Err(EPERM);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn linux_setxattr(
     path_ptr: u64,
     name_ptr: u64,
@@ -2048,8 +2063,8 @@ pub(super) fn linux_setxattr(
         Ok(()) => {}
         Err(errno) => return linux_err(errno),
     }
-    if name_ptr == 0 || super::handlers::helpers::read_user_str_safe(name_ptr).is_none() {
-        return linux_err(EFAULT);
+    if let Err(errno) = check_xattr_write(name_ptr) {
+        return linux_err(errno);
     }
     linux_err(EOPNOTSUPP)
 }
@@ -2064,8 +2079,8 @@ pub(super) fn linux_fsetxattr(
     if crate::task::scheduler::current_fd_get(fd).is_none() {
         return linux_err(EBADF);
     }
-    if name_ptr == 0 || super::handlers::helpers::read_user_str_safe(name_ptr).is_none() {
-        return linux_err(EFAULT);
+    if let Err(errno) = check_xattr_write(name_ptr) {
+        return linux_err(errno);
     }
     linux_err(EOPNOTSUPP)
 }
@@ -2123,8 +2138,8 @@ pub(super) fn linux_removexattr(path_ptr: u64, name_ptr: u64, nofollow: bool) ->
         Ok(()) => {}
         Err(errno) => return linux_err(errno),
     }
-    if name_ptr == 0 || super::handlers::helpers::read_user_str_safe(name_ptr).is_none() {
-        return linux_err(EFAULT);
+    if let Err(errno) = check_xattr_write(name_ptr) {
+        return linux_err(errno);
     }
     linux_err(ENODATA)
 }
@@ -2133,8 +2148,8 @@ pub(super) fn linux_fremovexattr(fd: u32, name_ptr: u64) -> u64 {
     if crate::task::scheduler::current_fd_get(fd).is_none() {
         return linux_err(EBADF);
     }
-    if name_ptr == 0 || super::handlers::helpers::read_user_str_safe(name_ptr).is_none() {
-        return linux_err(EFAULT);
+    if let Err(errno) = check_xattr_write(name_ptr) {
+        return linux_err(errno);
     }
     linux_err(ENODATA)
 }

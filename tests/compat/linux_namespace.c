@@ -2199,8 +2199,63 @@ static int object_namespaces(void) {
     return 0;
 }
 
+static int capability_exec(void) {
+    struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+    struct __user_cap_data_struct cap[2] = {};
+    CHECK(prctl(PR_CAPBSET_READ, CAP_SYS_ADMIN) == 0);
+    CHECK(!syscall(SYS_capget, &h, cap));
+    CHECK(!(cap[0].permitted & (1U << CAP_SYS_ADMIN)));
+    CHECK(unshare(CLONE_NEWNS) == -1 && errno == EPERM);
+    CHECK(unshare(CLONE_NEWNET) == -1 && errno == EPERM);
+    CHECK(setgid(1001) == -1 && errno == EPERM);
+    cap[0].permitted |= 1U << CAP_SYS_ADMIN;
+    CHECK(syscall(SYS_capset, &h, cap) == -1 && errno == EPERM);
+    return 0;
+}
+
+static int capability_bounds(void) {
+    char text[16] = {};
+    int fd = open("/proc/sys/kernel/cap_last_cap", O_RDONLY);
+    CHECK(fd >= 0 && read(fd, text, sizeof text - 1) > 0 && !close(fd));
+    CHECK(atoi(text) == CAP_SETFCAP);
+    CHECK(open("/proc/sys/kernel/cap_last_cap", O_WRONLY) == -1 && errno == EACCES);
+    CHECK(prctl(PR_CAPBSET_READ, CAP_SETFCAP + 1) == -1 && errno == EINVAL);
+    CHECK(prctl(PR_CAPBSET_DROP, CAP_SETFCAP + 1) == -1 && errno == EINVAL);
+    CHECK(prctl(PR_CAPBSET_READ, CAP_NET_RAW) == 0);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+        struct __user_cap_data_struct cap[2] = {};
+        CHECK(!syscall(SYS_capget, &h, cap) && !cap[1].permitted);
+        CHECK(!(cap[0].effective & (1U << CAP_NET_RAW)));
+        cap[0].permitted |= 1U << CAP_NET_RAW;
+        CHECK(syscall(SYS_capset, &h, cap) == -1 && errno == EPERM);
+        CHECK(!syscall(SYS_capget, &h, cap));
+        CHECK(syscall(SYS_setxattr, "/", "security.capability", NULL, 0, 0) == -1 && errno == EOPNOTSUPP);
+        cap[0].effective &= ~(1U << CAP_SETFCAP);
+        cap[0].effective &= ~(1U << CAP_SETGID);
+        cap[0].permitted &= ~(1U << CAP_SETGID);
+        CHECK(!syscall(SYS_capset, &h, cap));
+        CHECK(syscall(SYS_setxattr, "/", "security.capability", NULL, 0, 0) == -1 && errno == EPERM);
+        CHECK(setgid(1001) == -1 && errno == EPERM);
+        CHECK(!prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN));
+        CHECK(!prctl(PR_CAPBSET_READ, CAP_SYS_ADMIN));
+        CHECK(!syscall(SYS_capget, &h, cap) && (cap[0].effective & (1U << CAP_SYS_ADMIN)));
+        execl("/proc/self/exe", "testns", "cap-exec", NULL);
+        _exit(1);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    CHECK(prctl(PR_CAPBSET_READ, CAP_SYS_ADMIN) == 1);
+    puts("CAPABILITY BOUNDS PASS");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
+    if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
+    CHECK(!capability_bounds());
     CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);
     CHECK(network_mount() == 0);
@@ -2214,6 +2269,7 @@ int main(int argc, char **argv) {
     CHECK(socket_owner() == 0);
     CHECK(!proc_sockets(DROP_UID));
     CHECK(setgroups(0, NULL) == 0 && setgid(1000) == 0 && setuid(1000) == 0);
+    CHECK(prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN) == -1 && errno == EPERM);
     CHECK(!proc_socket_scopes());
     CHECK(getgroups(0, NULL) == 0 && setgroups(0, NULL) == -1 && errno == EPERM);
     CHECK(stat("/proc/self/ns/user", &before) == 0);
