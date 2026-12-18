@@ -61,6 +61,7 @@ pub(crate) fn set_trace_enabled(enabled: bool) {
 const EINVAL: i32 = 22;
 const ENOMEM: i32 = 12;
 const EBADF: i32 = 9;
+const EMFILE: i32 = 24;
 const EFAULT: i32 = 14;
 const ENOENT: i32 = 2;
 const ENOSYS: i32 = 38;

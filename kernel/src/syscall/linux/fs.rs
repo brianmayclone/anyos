@@ -179,7 +179,7 @@ pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> 
         };
         let fd = match crate::task::scheduler::current_fd_alloc(kind) {
             Some(fd) => fd,
-            None => return linux_err(EBADF),
+            None => return linux_err(EMFILE),
         };
         if (linux_flags & 0o2000000) != 0 {
             crate::task::scheduler::current_fd_set_cloexec(fd, true);
@@ -226,6 +226,9 @@ fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u
         truncate: (flags & 8) != 0,
         sync: (flags & 0x20) != 0,
     };
+    if (file_flags.create || file_flags.truncate) && crate::task::scheduler::current_fd_table_full() {
+        return linux_err(EMFILE);
+    }
     let resolved_path = match linux_resolve_translated_path(path, !nofollow, file_flags.create) {
         Ok(path) => path,
         Err(errno) => {
@@ -285,22 +288,13 @@ fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u
     if file_flags.create {
         linux_resolve_cache_invalidate_path(&resolved_path);
     }
-    let local_fd =
-        match crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::File {
-            global_id,
-        }) {
-            Some(fd) => fd,
-            None => {
-                crate::fs::vfs::decref(global_id);
-                return linux_err(EBADF);
-            }
-        };
-    if cloexec {
-        crate::task::scheduler::current_fd_set_cloexec(local_fd, true);
-    }
-    if nonblock {
-        crate::task::scheduler::current_fd_set_nonblock(local_fd, true);
-    }
+    let Some(local_fd) = crate::task::scheduler::current_fd_alloc_flags(
+        crate::fs::fd_table::FdKind::File { global_id },
+        crate::fs::fd_table::FdFlags { cloexec, nonblock },
+    ) else {
+        crate::fs::vfs::decref(global_id);
+        return linux_err(EMFILE);
+    };
     if created {
         inotify::notify(&resolved_path, inotify::CREATE);
     }

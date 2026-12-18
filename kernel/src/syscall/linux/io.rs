@@ -128,6 +128,7 @@ pub(super) fn linux_dup(fd: u64) -> u64 {
         return linux_err(EBADF);
     }
     match handlers::sys_dup(fd as u32) {
+        u32::MAX if crate::task::scheduler::current_fd_get(fd as u32).is_some() => linux_err(EMFILE),
         u32::MAX => linux_err(EBADF),
         ret => ret as u64,
     }
@@ -193,6 +194,14 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
     const F_SETLKW: u32 = 7;
     const F_UNLCK: u16 = 2;
     match cmd {
+        0 | 1030 => { // F_DUPFD, F_DUPFD_CLOEXEC
+            if crate::task::scheduler::current_fd_get(fd).is_none() { return linux_err(EBADF); }
+            if arg as u32 >= crate::fs::fd_table::MAX_FDS as u32 { return linux_err(EINVAL); }
+            match handlers::sys_fcntl(fd, cmd, arg as u32) {
+                u32::MAX => linux_err(EMFILE),
+                value => value as u64,
+            }
+        }
         F_GETFL => linux_fcntl_getfl(fd),
         #[cfg(target_arch = "x86_64")]
         1033 | 1034 => {

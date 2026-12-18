@@ -356,7 +356,9 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
     }
     let start = crate::arch::hal::timer_current_ticks();
     let timeout = io::ms_to_ticks(ms.max(0) as u64);
-    let mut snapshot = Vec::with_capacity(MAX_FDS);
+    // Size the snapshot to this epoll instance, independently of RLIMIT_NOFILE.
+    let watches = list.lock().len();
+    let mut snapshot = Vec::with_capacity(watches);
     loop {
         let mut count = 0;
         snapshot.clear();

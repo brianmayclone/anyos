@@ -9,13 +9,22 @@
 //! cleanup) so the extra lock is irrelevant.
 
 use super::{get_cpu_id, with_current_fd_table, SCHEDULER};
-use crate::fs::fd_table::{FdEntry, FdKind, FdTable, MAX_FDS};
+use crate::fs::fd_table::{FdEntry, FdKind, FdTable};
 use crate::task::thread::{Thread, ThreadState};
 use alloc::vec::Vec;
 
 /// Allocate an FD in the current thread's FD table.
 pub fn current_fd_alloc(kind: FdKind) -> Option<u32> {
     with_current_fd_table(|t| t.alloc(kind)).flatten()
+}
+
+/// Detect an exhausted table before an open can create or truncate a file.
+/// The final allocation still checks the limit under the table lock.
+pub(crate) fn current_fd_table_full() -> bool {
+    with_current_fd_table(|table| {
+        table.entries.len() == crate::fs::fd_table::MAX_FDS
+            && table.entries.iter().all(|e| e.kind != FdKind::None)
+    }).unwrap_or(true)
 }
 
 /// Publish both endpoints and their initial flags together. A fork must
@@ -189,7 +198,9 @@ pub fn current_fd_set_cloexec(fd: u32, cloexec: bool) {
 /// Mark a range in one critical section. An exec must see the whole change.
 pub(crate) fn current_fd_mark_cloexec(first: usize, last: usize) {
     with_current_fd_table(|table| {
-        for entry in &mut table.entries[first..=last] {
+        let end = last.saturating_add(1).min(table.entries.len());
+        if first >= end { return; }
+        for entry in &mut table.entries[first..end] {
             if entry.kind != FdKind::None {
                 entry.flags.cloexec = true;
             }
@@ -235,24 +246,18 @@ pub fn set_thread_fd_table(tid: u32, table: FdTable) {
     }
 }
 
-/// Close all FDs in the current thread's FD table. Returns old FdKinds for cleanup.
-pub fn current_fd_close_all() -> [FdKind; MAX_FDS] {
-    let mut out = [FdKind::None; MAX_FDS];
-    with_current_fd_table(|t| t.close_all(&mut out));
-    out
+/// Return the old table so the caller can release resources outside the lock.
+pub fn current_fd_close_all() -> Vec<FdEntry> {
+    with_current_fd_table(FdTable::close_all).unwrap_or_default()
 }
 
-/// Close all CLOEXEC FDs in the current thread's FD table. Returns old FdKinds.
-pub fn current_fd_close_cloexec() -> [FdKind; MAX_FDS] {
-    let mut out = [FdKind::None; MAX_FDS];
-    with_current_fd_table(|t| t.close_cloexec(&mut out));
-    out
+pub fn current_fd_close_cloexec() -> Vec<FdKind> {
+    with_current_fd_table(FdTable::close_cloexec).unwrap_or_default()
 }
 
-/// Close all FDs for a specific thread (by TID). Returns old FdKinds for cleanup.
-/// Used during sys_exit before destroying the page directory.
-pub fn close_all_fds_for_thread(tid: u32) -> [FdKind; MAX_FDS] {
-    let mut out = [FdKind::None; MAX_FDS];
+/// Only the final owner detaches storage. No large exit buffer is needed.
+pub fn close_all_fds_for_thread(tid: u32) -> Vec<FdEntry> {
+    let mut out = Vec::new();
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
@@ -269,7 +274,7 @@ pub fn close_all_fds_for_thread(tid: u32) -> [FdKind; MAX_FDS] {
                     !t.fd_table_released && alloc::sync::Arc::ptr_eq(&t.fd_table, table)
                 })
             {
-                table.lock().close_all(&mut out);
+                out = table.lock().close_all();
             }
         }
     }

@@ -486,6 +486,9 @@ impl InheritedFiles {
                 }
                 files.entries[dst] = entry;
             }
+            if !files.ensure_slot(source.entries.len().saturating_sub(1)) {
+                return None;
+            }
             for (dst, src) in files.entries.iter_mut().zip(&source.entries).skip(3) {
                 if !src.flags.cloexec {
                     *dst = *src;

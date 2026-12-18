@@ -66,7 +66,7 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
             mount: mounts::proc_mount_id(abs),
         }) {
             Some(fd) => fd,
-            None => return linux_err(EBADF),
+            None => return linux_err(EMFILE),
         };
     if (linux_flags & 0o2000000) != 0 {
         crate::task::scheduler::current_fd_set_cloexec(fd, true);
@@ -149,7 +149,7 @@ pub(super) fn linux_open_proc_fd_entry(
         Some(fd) => fd,
         None => {
             procfd_decref_kind(entry.kind);
-            return Some(linux_err(EBADF));
+            return Some(linux_err(EMFILE));
         }
     };
     if (flags & 0x10) != 0 {

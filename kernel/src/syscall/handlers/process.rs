@@ -38,7 +38,7 @@ pub fn sys_exit(status: u32) -> u32 {
     {
         use crate::fs::fd_table::FdKind;
         let closed = crate::task::scheduler::close_all_fds_for_thread(tid);
-        for kind in closed.iter() {
+        for kind in closed.iter().map(|entry| &entry.kind) {
             match kind {
                 FdKind::File { global_id } => {
                     crate::fs::vfs::decref(*global_id);
