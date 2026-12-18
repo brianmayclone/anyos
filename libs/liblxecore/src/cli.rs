@@ -7,7 +7,7 @@ use crate::daemon;
 use crate::model::PackageInfo;
 use crate::package::{
     format_bytes, install_deb, install_package, install_resolved_plan, package_installed,
-    prefetch_install_plan, resolve_install_plan, sync_dpkg_status, InstallProgress,
+    prefetch_install_plan, prepare_bootstrap_plan, resolve_install_plan, sync_dpkg_status, InstallProgress,
 };
 use crate::readiness::{shell_availability, LxeShellAvailability};
 use crate::rootfs::{
@@ -58,8 +58,12 @@ pub fn run_cli(raw: &str) {
     // Only consume LXE options before the command. In particular,
     // `lxe run /usr/bin/gcc -v` must pass -v to the Linux process.
     let mut args = raw.split_ascii_whitespace().peekable();
-    while matches!(args.peek(), Some(&"--verbose" | &"-v")) {
-        verbose = true;
+    while let Some(&option) = args.peek() {
+        match option {
+            "--verbose" | "-v" => verbose = true,
+            "--progress" => crate::package::REPORT_PROGRESS.store(true, core::sync::atomic::Ordering::Relaxed),
+            _ => break,
+        }
         args.next();
     }
     let argv: Vec<&str> = args.collect();
@@ -908,19 +912,7 @@ fn bootstrap_rootfs(config: &LxeConfig, rootfs: &str, verbose: bool) -> bool {
 
     let mut done = 0u32;
     let mut plan_installed = false;
-    let plan_packages = config.bootstrap_seed.clone();
-    if let Some(plan) = resolve_install_plan(config, &plan_packages, rootfs, &mut progress) {
-        if !plan.is_empty() {
-            log_ok!(
-                "lxe init: downloading {} package archives before install",
-                plan.len()
-            );
-        }
-        if !prefetch_install_plan(config, &plan, &mut progress) {
-            log_warn!(
-                "lxe init: parallel prefetch incomplete; continuing with on-demand downloads"
-            );
-        }
+    if let Some(plan) = prepare_bootstrap_plan(config, rootfs, &mut progress) {
         if install_resolved_plan(config, &plan, rootfs, &mut progress) {
             plan_installed = true;
             done = count_installed_bootstrap_packages(config, rootfs);

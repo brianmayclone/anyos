@@ -22,6 +22,17 @@ const FILE_SCAN_CHUNK: usize = 128 * 1024;
 static mut DOWNLOAD_LAST_PRINT: u32 = 0;
 static mut APT_INDEX_READY: bool = false;
 
+// The CLI can emit bounded, line-delimited phase counters for the Store.
+// An unknown total means that the UI should show activity, not a percent.
+pub(crate) static REPORT_PROGRESS: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+fn report_progress(phase: &str, done: usize, total: usize) {
+    if REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
+        anyos_std::println!("LXE-PROGRESS {} {} {}", phase, done, total);
+    }
+}
+
 fn extract_tar_entry_staged(reader: &libzip_client::TarReader, index: u32, dest: &str) -> bool {
     ensure_parent_dirs(dest);
     let expected_size = reader.entry_size(index);
@@ -135,6 +146,7 @@ pub(crate) struct InstallProgress<'a> {
     verbose: bool,
     overall_done: u32,
     overall_total: u32,
+    cached_index: bool,
     overall_unit: &'static str,
     package_name: String,
     package_version: String,
@@ -150,6 +162,7 @@ impl<'a> InstallProgress<'a> {
             verbose,
             overall_done: 0,
             overall_total,
+            cached_index: false,
             overall_unit,
             package_name: String::from("preparing"),
             package_version: String::new(),
@@ -315,12 +328,43 @@ pub(crate) fn sync_dpkg_status(config: &LxeConfig, rootfs: &str) {
     }
 }
 
+/// A list can contain every bootstrap seed while missing a transitive
+/// dependency, or refer to archives removed by a Debian point release.
+/// Rebuild the whole plan once, before writing any package markers.
+pub(crate) fn prepare_bootstrap_plan(
+    config: &LxeConfig,
+    rootfs: &str,
+    progress: &mut InstallProgress,
+) -> Option<Vec<PackageInfo>> {
+    let mut refreshed = false;
+    loop {
+        let plan = resolve_install_plan(config, &config.bootstrap_seed, rootfs, progress);
+        if let Some(packages) = plan.as_ref() {
+            if !packages.is_empty() {
+                println!("lxe apt: fetching {} bootstrap archives", packages.len());
+            }
+            if prefetch_install_plan(config, packages, progress) {
+                return plan;
+            }
+        }
+        if refreshed || !progress.cached_index {
+            return plan; // The installer can still download archives serially.
+        }
+        refreshed = true;
+        println!("lxe apt: refreshing index after incomplete bootstrap plan or download");
+        if !refresh_apt_index(config, progress) {
+            return plan;
+        }
+    }
+}
+
 pub(crate) fn resolve_install_plan(
     config: &LxeConfig,
     packages: &[String],
     rootfs: &str,
     progress: &mut InstallProgress,
 ) -> Option<Vec<PackageInfo>> {
+    report_progress("resolve", 0, 0);
     progress.phase("apt resolve", "building dependency plan");
     if !ensure_apt_index(config, progress) {
         return None;
@@ -413,6 +457,7 @@ pub(crate) fn prefetch_install_plan(
         return true;
     }
 
+    report_progress("fetch", 0, missing.len());
     let needed = total_package_size(&missing);
     progress.phase(
         "apt fetch",
@@ -424,12 +469,13 @@ pub(crate) fn prefetch_install_plan(
             "apt fetch",
             &alloc::format!("serial cache fill for {} packages", missing.len()),
         );
-        for info in &missing {
+        for (index, info) in missing.iter().enumerate() {
             let dest = package_deb_path(config, info);
             let url = alloc::format!("{}/{}", config.apt_base, info.filename);
             if !download_verified_package(config, info, &url, &dest, progress) {
                 return false;
             }
+            report_progress("fetch", index + 1, missing.len());
         }
         return true;
     }
@@ -443,7 +489,9 @@ pub(crate) fn install_resolved_plan(
     rootfs: &str,
     progress: &mut InstallProgress,
 ) -> bool {
-    for info in plan {
+    for (index, info) in plan.iter().enumerate() {
+        progress.set_overall(index as u32, plan.len() as u32);
+        report_progress("unpack", index, plan.len());
         if is_installed(config, &info.package, rootfs) {
             continue;
         }
@@ -477,6 +525,7 @@ pub(crate) fn install_resolved_plan(
         }
         println!("Setting up {} ({}) ...", info.package, info.version);
     }
+    report_progress("finish", 0, 0);
     true
 }
 
@@ -873,6 +922,7 @@ fn prefetch_packages_with_wget(
             if finish_prefetch_job(&job, status) {
                 fetched_bytes = fetched_bytes.saturating_add(job.info.size);
                 done += 1;
+                report_progress("fetch", done, packages.len());
                 progress.phase(
                     "apt fetch",
                     &alloc::format!(
@@ -1087,9 +1137,11 @@ fn clear_apt_index_ready() {
 }
 
 fn ensure_apt_index(config: &LxeConfig, progress: &mut InstallProgress) -> bool {
+    progress.cached_index = false;
     if apt_index_ready() {
         progress.phase("apt index", "using verified cache");
         if ensure_plain_package_index(config, progress, "ready cache") {
+            progress.cached_index = true;
             return true;
         }
         clear_apt_index_ready();
@@ -1103,7 +1155,6 @@ fn ensure_apt_index(config: &LxeConfig, progress: &mut InstallProgress) -> bool 
         return false;
     }
     ensure_dir_recursive(&config.cache);
-    let packages_gz = config.package_index_gz();
     let packages_txt = config.package_index_txt();
     progress.phase("apt index", "checking cache");
     if file_size(&packages_txt) > 0 {
@@ -1123,12 +1174,21 @@ fn ensure_apt_index(config: &LxeConfig, progress: &mut InstallProgress) -> bool 
             && plain_package_index_has_required_entries(config)
         {
             set_apt_index_ready();
+            progress.cached_index = true;
             println!("lxe apt: cached package index: ok");
             return true;
         }
         println!("lxe apt: cached package index is invalid; refreshing");
         let _ = fs::unlink(&packages_txt);
     }
+    refresh_apt_index(config, progress)
+}
+
+fn refresh_apt_index(config: &LxeConfig, progress: &mut InstallProgress) -> bool {
+    let packages_gz = config.package_index_gz();
+    let dest = config.package_index_txt();
+    // A failed refresh must not destroy an offline installation's list.
+    let packages_txt = alloc::format!("{dest}.incoming");
     let url = config.package_index_url();
 
     for attempt in 1..=config.download_attempts {
@@ -1212,9 +1272,13 @@ fn ensure_apt_index(config: &LxeConfig, progress: &mut InstallProgress) -> bool 
             println!("lxe apt: decompressed package index is not a Packages file");
             continue;
         }
-        if !plain_package_index_has_required_entries(config) {
+        if !missing_required_package_names(&packages_txt, &config.index_required_packages).is_empty() {
             progress.finish();
             println!("lxe apt: decompressed package index is missing bootstrap entries");
+            continue;
+        }
+        if !replace_with_temp_file(&packages_txt, &dest) {
+            println!("lxe apt: failed to publish verified package index");
             continue;
         }
         set_apt_index_ready();
@@ -2662,6 +2726,7 @@ extern "C" fn download_progress(received: u32, total: u32, userdata: u64) {
         }
     };
     if should_print {
+        report_progress("download", received as usize, total as usize);
         if total > 0 {
             println!("lxe download: {} / {} bytes", received, total);
         } else {

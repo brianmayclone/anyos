@@ -1,10 +1,14 @@
 //! LXE setup and install transactions. The worker never accesses anyUI.
 use crate::catalog::{self, Entry, Gate};
+use crate::{
+    apkg,
+    progress::{self, Phase},
+};
 use alloc::{boxed::Box, format, string::String};
-use anyos_std::{fs, process};
+use anyos_std::{fs, ipc, process};
 use core::{
     ptr,
-    sync::atomic::{AtomicPtr, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
 use liblxecore::{config::LxeConfig, readiness, runtime};
 
@@ -16,6 +20,7 @@ fn file(path: &str) -> bool {
 pub fn ready(config: &LxeConfig) -> bool {
     readiness::shell_availability(config).is_ready()
         && file(&format!("{}/usr/bin/env", config.rootfs))
+        && file(&format!("{}/usr/bin/apt", config.rootfs))
         && file(&format!("{}/usr/local/bin/lxe-user", config.rootfs))
 }
 
@@ -48,9 +53,23 @@ pub struct Install {
 }
 
 type Result = core::result::Result<(), &'static str>;
-static REQUEST: AtomicPtr<Install> = AtomicPtr::new(ptr::null_mut());
+pub enum Job {
+    Linux(Install),
+    Native {
+        package: apkg::PackageInfo,
+        remove: bool,
+        upgrade: bool,
+    },
+}
+
+static SETUP: AtomicBool = AtomicBool::new(false);
+
+pub fn setting_up() -> bool {
+    SETUP.load(Ordering::Acquire)
+}
+
+static REQUEST: AtomicPtr<Job> = AtomicPtr::new(ptr::null_mut());
 static RESULT: AtomicPtr<Result> = AtomicPtr::new(ptr::null_mut());
-static PHASE: AtomicU32 = AtomicU32::new(0);
 
 /// Exactly one worker can be active. A swap transfers ownership to the reader.
 fn take<T>(slot: &AtomicPtr<T>) -> Option<Box<T>> {
@@ -58,10 +77,19 @@ fn take<T>(slot: &AtomicPtr<T>) -> Option<Box<T>> {
     (!p.is_null()).then(|| unsafe { Box::from_raw(p) })
 }
 
-pub fn start(request: Install) -> Option<process::Thread> {
-    PHASE.store(u32::from(request.setup), Ordering::Release);
+pub fn start(request: Job) -> Option<process::Thread> {
+    SETUP.store(
+        matches!(&request, Job::Linux(r) if r.setup),
+        Ordering::Release,
+    );
+    progress::busy(match &request {
+        Job::Linux(r) if r.setup => Phase::Setup,
+        Job::Native { remove: true, .. } => Phase::Remove,
+        Job::Native { .. } => Phase::Download,
+        _ => Phase::Install,
+    });
     REQUEST.store(Box::into_raw(Box::new(request)), Ordering::Release);
-    let worker = process::Thread::spawn_with_stack(worker, 512 * 1024, "store-lxe").ok();
+    let worker = process::Thread::spawn_with_stack(worker, 512 * 1024, "store-installer").ok();
     if worker.is_none() {
         drop(take(&REQUEST));
     }
@@ -72,7 +100,14 @@ fn worker() {
     let Some(request) = take(&REQUEST) else {
         return;
     };
-    let result = install(&request);
+    let result = match *request {
+        Job::Linux(request) => install(&request),
+        Job::Native {
+            package,
+            remove,
+            upgrade,
+        } => native(&package, remove, upgrade),
+    };
     RESULT.store(Box::into_raw(Box::new(result)), Ordering::Release);
 }
 
@@ -82,21 +117,75 @@ pub fn finish() -> Result {
         .unwrap_or(Err("The installer stopped unexpectedly."))
 }
 
-pub fn phase() -> &'static str {
-    match PHASE.load(Ordering::Acquire) {
-        1 => "Installing LXE",
-        2 => "Downloading Geekbench",
-        3 => "Updating Applications",
-        _ => "Installing",
+fn native(package: &apkg::PackageInfo, remove: bool, upgrade: bool) -> Result {
+    let name = &package.name;
+    if remove {
+        if apkg::remove_package(name) == 0
+            && !apkg::load_installed()
+                .iter()
+                .any(|entry| entry.name == *name)
+        {
+            return Ok(());
+        }
+        return Err("Failed to remove");
     }
+    if !apkg::download_package(package, progress::download, 0) {
+        return Err("Download failed.");
+    }
+    progress::busy(Phase::Install);
+    let status = if upgrade {
+        apkg::upgrade_package(name)
+    } else {
+        apkg::install_package(name)
+    };
+    if status != 0
+        || apkg::get_status(package, &apkg::load_installed()) != apkg::PkgStatus::Installed
+    {
+        return Err("Failed to install");
+    }
+    Ok(())
 }
 
 fn run(command: &str) -> Result {
     if command.len() > 255 {
         return Err("The file path is too long.");
     }
-    let tid = process::spawn("/System/bin/lxe", command);
-    if tid == u32::MAX || process::waitpid(tid) != 0 {
+    let pipe = if command.len() + " --progress".len() <= 255 {
+        ipc::pipe_create(&format!("store-lxe-{}", process::getpid()))
+    } else {
+        0
+    };
+    let code = if pipe == 0 || pipe == u32::MAX {
+        let tid = process::spawn("/System/bin/lxe", command);
+        if tid == u32::MAX {
+            return Err("Could not start LXE.");
+        }
+        process::waitpid(tid)
+    } else {
+        let args = command.replacen("lxe ", "lxe --progress ", 1);
+        let tid = process::spawn_piped("/System/bin/lxe", &args, pipe);
+        if tid == u32::MAX {
+            ipc::pipe_close(pipe);
+            return Err("Could not start LXE.");
+        }
+        let mut decoder = progress::Decoder::new();
+        let mut data = [0; 2048];
+        let status = loop {
+            let n = ipc::pipe_read(pipe, &mut data);
+            if n > 0 && n != u32::MAX {
+                decoder.feed(&data[..n as usize]);
+                continue;
+            }
+            let status = process::try_waitpid(tid);
+            if status != process::STILL_RUNNING {
+                break status;
+            }
+            process::sleep(25);
+        };
+        ipc::pipe_close(pipe);
+        status
+    };
+    if code != 0 {
         return Err("LXE could not complete installation. Check the network and available space.");
     }
     Ok(())
@@ -105,7 +194,7 @@ fn run(command: &str) -> Result {
 fn install(request: &Install) -> Result {
     let mut cfg = LxeConfig::load();
     if !ready(&cfg) && request.setup {
-        run("lxe setup").map_err(|_| "LXE setup stopped")?;
+        run("lxe setup")?;
         cfg = LxeConfig::load();
     }
     match catalog::gate(ready(&cfg), request.setup) {
@@ -114,7 +203,8 @@ fn install(request: &Install) -> Result {
             return Err("LXE is unavailable. Reopen this app to set up LXE.")
         }
     }
-    PHASE.store(0, Ordering::Release);
+    SETUP.store(false, Ordering::Release);
+    progress::busy(Phase::Install);
     let local = request.local.as_deref().unwrap_or("");
     match request.app.id.as_str() {
         "google-chrome-stable" | "minecraft-launcher" => vendor_deb(&request.app.id, local)?,
@@ -202,7 +292,7 @@ fn mosaic(config: &mut LxeConfig, path: &str) -> Result {
         return Err(e);
     }
     lease.release();
-    PHASE.store(3, Ordering::Release);
+    progress::busy(Phase::UpdateApps);
     run("lxe apps")
 }
 
@@ -213,12 +303,13 @@ const GEEK_SHA256: &str = "95bf6b6daaa69114fec0f512220e2465600151bd75af799a6548d
 const GEEK_FILES: [&str; 3] = ["geekbench7", "geekbench_x86_64", "geekbench-workload.plxr"];
 
 fn geekbench(config: &mut LxeConfig) -> Result {
-    PHASE.store(2, Ordering::Release);
+    progress::busy(Phase::Download);
     let archive = format!("{}/.geekbench-{}.tar.gz", config.cache, process::getpid());
     if !libzip_client::init() || fs::lstat(&archive, &mut [0; 7]) == 0 {
         return Err(WRITE_ERROR);
     }
-    let result = if libhttp_client::download(GEEK_URL, &archive) {
+    let result = if libhttp_client::download_progress(GEEK_URL, &archive, progress::download, 0) {
+        progress::busy(Phase::Unpack);
         extract_geekbench(config, &archive)
     } else {
         Err("Geekbench download failed.")

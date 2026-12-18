@@ -9,6 +9,7 @@ mod art;
 mod catalog;
 mod feed;
 mod lxe;
+mod progress;
 mod ui;
 
 use alloc::{
@@ -64,6 +65,7 @@ struct AppState {
     refresh_pid: Option<u32>,
     install: Option<process::Thread>,
     installing: String,
+    removing: bool,
 }
 
 anyos_std::global_app_state!(AppState);
@@ -191,11 +193,11 @@ impl AppState {
         self.content.set_position(ui::SIDE as i32, 0);
         self.content.set_size(inner, h);
         self.status
-            .set_position((ui::SIDE + 24) as i32, h as i32 - 29);
+            .set_position((ui::SIDE + 24) as i32, h as i32 - 42);
         self.status.set_size(inner - 48, 20);
         self.progress
-            .set_position((ui::SIDE + 24) as i32, h as i32 - 5);
-        self.progress.set_size(inner - 48, 4);
+            .set_position((ui::SIDE + 24) as i32, h as i32 - 18);
+        self.progress.set_size(inner - 48, 10);
         if self.install.is_none() {
             self.status.set_text("");
         }
@@ -247,12 +249,13 @@ fn install_linux(index: usize, allow_setup: bool) {
         }
         _ => None,
     };
+    state.removing = false;
     state.installing = entry.name.clone();
-    state.install = lxe::start(lxe::Install {
+    state.install = lxe::start(lxe::Job::Linux(lxe::Install {
         app: entry,
         setup,
         local,
-    });
+    }));
     if state.install.is_none() {
         state.status.set_text(t("The installer could not start."));
         return;
@@ -260,13 +263,6 @@ fn install_linux(index: usize, allow_setup: bool) {
     state.detail = None;
     state.render();
     poll();
-}
-
-extern "C" fn download_progress_cb(received: u32, total: u32, userdata: u64) {
-    if total != 0 {
-        anyui::Control::from_id(userdata as u32)
-            .set_state(((received as u64 * 100) / total as u64).min(100) as u32);
-    }
 }
 
 fn install_native(index: usize, remove: bool) {
@@ -279,43 +275,56 @@ fn install_native(index: usize, remove: bool) {
         return;
     }
     let status = apkg::get_status(pkg, &state.installed);
-    let name = pkg.name.clone();
-    let message = if remove {
-        if pkg.bundle.is_some() && !state.installed.iter().any(|p| p.name == name) {
-            return;
-        }
-        let code = apkg::remove_package(&name);
-        if code == 0 && !apkg::load_installed().iter().any(|p| p.name == name) {
-            t("removed successfully")
-        } else {
-            t("Failed to remove")
-        }
+    if remove && pkg.bundle.is_some() && !state.installed.iter().any(|p| p.name == pkg.name) {
+        return;
+    }
+    if !remove && status == PkgStatus::Installed {
+        return;
+    }
+    state.installing = pkg.name.clone();
+    state.removing = remove;
+    state.install = lxe::start(lxe::Job::Native {
+        package: pkg.clone(),
+        remove,
+        upgrade: status == PkgStatus::Updatable,
+    });
+    if state.install.is_none() {
+        state.status.set_text(t("The installer could not start."));
+        return;
+    }
+    state.detail = None;
+    state.render();
+    poll();
+}
+
+fn show_progress(state: &AppState) {
+    let (phase, percent) = progress::read();
+    let target = if lxe::setting_up() {
+        "LXE"
     } else {
-        if status == PkgStatus::Installed {
-            return;
-        }
-        state.status.set_text(t("Downloading"));
-        state.progress.set_state(0);
-        state.progress.set_visible(true);
-        let ok = apkg::download_package(pkg, download_progress_cb, state.progress.id() as u64);
-        state.progress.set_visible(false);
-        if !ok {
-            state.status.set_text(t("Download failed."));
-            return;
-        }
-        let code = if status == PkgStatus::Updatable {
-            apkg::upgrade_package(&name)
-        } else {
-            apkg::install_package(&name)
-        };
-        if code == 0 && apkg::get_status(pkg, &apkg::load_installed()) == PkgStatus::Installed {
-            t("installed successfully")
-        } else {
-            t("Failed to install")
+        &state.installing
+    };
+    let (w, h) = state.win.get_size();
+    let width = w.max(710) - ui::SIDE - 48;
+    let (offset, bar_width, fill, suffix) = match percent {
+        Some(n) => (0, width, n, format!("  ·  {n}%")),
+        None => {
+            // Slide a fixed-width segment instead of inventing a percentage.
+            let span = width / 4;
+            let tick = anyos_std::sys::uptime_ms() % 2400;
+            let position = tick.min(2400 - tick) * (width - span) / 1200;
+            (position, span, 100, String::new())
         }
     };
-    state.reload();
-    state.status.set_text(&format!("{name}  ·  {message}"));
+    state
+        .status
+        .set_text(&format!("{}  ·  {}{suffix}", t(phase), target));
+    state
+        .progress
+        .set_position((ui::SIDE + 24 + offset) as i32, h.max(500) as i32 - 18);
+    state.progress.set_size(bar_width, 10);
+    state.progress.set_state(fill);
+    state.progress.set_visible(true);
 }
 
 fn refresh() {
@@ -334,13 +343,13 @@ fn poll() {
     let state = app();
     if let Some(worker) = state.install.as_mut() {
         if worker.try_join().is_none() {
-            state
-                .status
-                .set_text(&format!("{}  ·  {}", t(lxe::phase()), state.installing));
+            show_progress(state);
             return;
         }
         state.install = None;
+        state.progress.set_visible(false);
         let message = match lxe::finish() {
+            Ok(()) if state.removing => t("removed successfully"),
             Ok(()) => t("installed successfully"),
             Err(e) => t(e),
         };
@@ -425,6 +434,7 @@ fn main() {
             refresh_pid: None,
             install: None,
             installing: String::new(),
+            removing: false,
         });
     }
     app().reload();
@@ -455,6 +465,6 @@ fn main() {
             anyui::quit();
         }
     });
-    anyui::set_timer(250, poll);
+    anyui::set_timer(100, poll);
     anyui::run();
 }

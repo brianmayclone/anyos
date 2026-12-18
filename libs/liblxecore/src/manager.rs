@@ -1,8 +1,8 @@
 use crate::config::LxeConfig;
 use crate::daemon;
 use crate::package::{
-    install_package, install_resolved_plan, package_installed, prefetch_install_plan,
-    resolve_install_plan, InstallProgress, InstallProgressObserver,
+    install_package, install_resolved_plan, package_installed, prepare_bootstrap_plan,
+    InstallProgress, InstallProgressObserver,
 };
 use crate::rootfs::{ensure_dir_recursive, ensure_rootfs_layout, file_size, path_exists};
 use alloc::format;
@@ -210,11 +210,7 @@ fn install_missing_bootstrap_packages(
 
     let mut done = 0u32;
     let mut plan_installed = false;
-    let plan_packages = config.bootstrap_seed.clone();
-    if let Some(plan) =
-        resolve_install_plan(config, &plan_packages, &config.rootfs, &mut progress)
-    {
-        let _ = prefetch_install_plan(config, &plan, &mut progress);
+    if let Some(plan) = prepare_bootstrap_plan(config, &config.rootfs, &mut progress) {
         plan_installed = install_resolved_plan(config, &plan, &config.rootfs, &mut progress);
     }
 
