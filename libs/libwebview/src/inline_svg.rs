@@ -112,9 +112,10 @@ impl<'a> LocalSvgRoots<'a> {
         }
         let dom = self.dom;
         let mut imported = alloc::collections::BTreeSet::new();
+        const LIMIT: usize = 256 * 1024;
         let mut defs = String::new();
         let mut pos = 0;
-        while let Some(at) = inner[pos..].find("<use") {
+        'uses: while let Some(at) = inner[pos..].find("<use") {
             pos += at + 4;
             if !inner.as_bytes().get(pos).is_some_and(u8::is_ascii_whitespace) {
                 continue;
@@ -145,23 +146,39 @@ impl<'a> LocalSvgRoots<'a> {
             // reference or assemble recursive definitions.
             let [child] = dom.get(target).children.as_slice() else { continue };
             let NodeType::Text(body) = &dom.get(*child).node_type else { continue };
-            if body.contains("<use") || defs.len().saturating_add(body.len()) > 256 * 1024 {
+            let start = defs.len();
+            let base = "<symbol></symbol>".len().saturating_add(body.len());
+            if base > LIMIT - start || body.contains("<use") {
                 continue;
             }
+            let mut remaining = LIMIT - start - base;
             defs.push_str("<symbol");
             for key in ["id", "fill", "stroke", "style", "viewBox"] {
                 if let Some(v) = dom.attr(target, key) {
+                    // Charge the space, name, equals sign and both quotes.
+                    let Some(rest) = remaining.checked_sub(key.len() + 4) else {
+                        defs.truncate(start);
+                        continue 'uses;
+                    };
+                    remaining = rest;
                     defs.push(' ');
                     defs.push_str(key);
                     defs.push_str("=\"");
                     for ch in v.chars() {
-                        match ch {
-                            '"' => defs.push_str("&quot;"),
-                            '&' => defs.push_str("&amp;"),
-                            '<' => defs.push_str("&lt;"),
-                            '>' => defs.push_str("&gt;"),
-                            _ => defs.push(ch),
-                        }
+                        let mut buf = [0; 4];
+                        let encoded = match ch {
+                            '"' => "&quot;",
+                            '&' => "&amp;",
+                            '<' => "&lt;",
+                            '>' => "&gt;",
+                            _ => ch.encode_utf8(&mut buf),
+                        };
+                        let Some(rest) = remaining.checked_sub(encoded.len()) else {
+                            defs.truncate(start);
+                            continue 'uses;
+                        };
+                        remaining = rest;
+                        defs.push_str(encoded);
                     }
                     defs.push('"');
                 }
@@ -208,7 +225,7 @@ mod tests {
     fn imports_only_local_sibling_svg_roots_once() {
         let dom = crate::html::parse(r##"<body>
             <svg id="icon"><use href="#source"/></svg>
-            <svg id="source" fill="none"><path fill="currentColor" d="M1 1L4 5"/></svg>
+            <svg id="source" fill="none" viewBox="0 0 12 12"><path fill="currentColor" d="M1 1L4 5"/></svg>
             <svg id="recursive"><use href="#icon"/></svg>
         </body>"##);
         let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
@@ -216,11 +233,24 @@ mod tests {
         let uses = r##"<use href = "#source"/><use xlink:href='#source' x="40"/>"##;
         let svg = index.prepare(id, uses.into());
         assert_eq!(svg.matches("<symbol").count(), 1);
-        assert!(svg.starts_with(r#"<symbol id="source" fill="none">"#));
+        assert!(svg.starts_with(r#"<symbol id="source" fill="none" viewBox="0 0 12 12">"#));
         assert!(svg.contains(r#"<path fill="currentColor""#));
         assert!(svg.ends_with(uses));
 
         let other = r##"<use href="#icon"/><use href="x.svg#source"/><use href="#none"/><use href="#recursive"/>"##;
         assert_eq!(index.prepare(id, other.into()), other);
+    }
+
+    #[test]
+    fn escaped_attributes_count_towards_local_symbol_budget() {
+        let doc = alloc::format!(
+            r#"<svg id="large" style="{}"><path/></svg><svg id="small"><rect/></svg>"#,
+            "&amp;".repeat(53000)
+        );
+        let dom = crate::html::parse(&doc);
+        let mut index = LocalSvgRoots::new(&dom);
+        let uses = r##"<use href="#large"/><use href="#small"/>"##;
+        let result = index.prepare(0, uses.into());
+        assert_eq!(result, alloc::format!(r#"<symbol id="small"><rect/></symbol>{uses}"#));
     }
 }
