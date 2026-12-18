@@ -30,6 +30,9 @@ static int file_ids(const uint16_t *src, const uint16_t *dst) {
                   unsigned *, uint16_t *, unsigned) =
         GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetVolumeInformationW");
     int ok = 0;
+    unsigned basic[11];
+    basic[0] = 99;
+    basic[10] = 123;
     unsigned info[13], serial, repeated, limit, flags;
     uint16_t label[12], format[7] = {'?',0,0,0,0,'?', '!'};
     if (!volume || volume(L"Q:\\", NULL, 0, NULL, NULL, NULL, NULL, 0) ||
@@ -45,7 +48,11 @@ static int file_ids(const uint16_t *src, const uint16_t *dst) {
     ok = query && legacy && !query(a,18,x,23) && GetLastError() == 24 && x[0] == 99 &&
         query(a,18,x,24) && query(b,18,y,24) && query(c,18,z,24) &&
         serial == x[0] && x[0] == y[0] && x[0] == z[0] && x[1] && x[1] == y[1] && x[1] != z[1] &&
-        !x[2] && !y[2] && !z[2] && legacy(a,info) && info[7] == x[0] && info[12] == x[1];
+        !x[2] && !y[2] && !z[2] && legacy(a,info) && info[7] == x[0] && info[12] == x[1] &&
+        !query(a, 0, basic, 39) && GetLastError() == 24 && basic[0] == 99 &&
+        query(a, 0, basic, 40) && basic[10] == 123 && basic[8] == info[0] &&
+        basic[2] == info[3] && basic[3] == info[4] &&
+        basic[4] == info[5] && basic[5] == info[6];
 failed:
     if (a != UINTPTR_MAX) CloseHandle(a);
     if (b != UINTPTR_MAX) CloseHandle(b);
