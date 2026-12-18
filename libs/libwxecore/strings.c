@@ -273,8 +273,87 @@ EXPORT int _wtol(const Unit *s) {
 WINMAIN_TAIL(_get_narrow_winmain_command_line, unsigned char, GetCommandLineA)
 WINMAIN_TAIL(_get_wide_winmain_command_line, Unit, GetCommandLineW)
 
+// The C locale uses the ASCII classification ranges. Preserve EOF.
+EXPORT int islower(int ch) { return (unsigned)ch - 'a' < 26; }
+EXPORT int isupper(int ch) { return (unsigned)ch - 'A' < 26; }
+EXPORT int tolower(int ch) { return isupper(ch) ? ch + 32 : ch; }
+EXPORT int toupper(int ch) { return islower(ch) ? ch - 32 : ch; }
+EXPORT int isalpha(int ch) { return islower(ch) || isupper(ch); }
+EXPORT int isdigit(int ch) { return (unsigned)ch - '0' < 10; }
+EXPORT int isalnum(int ch) { return isalpha(ch) || isdigit(ch); }
+EXPORT int isxdigit(int ch) { return isdigit(ch) || (unsigned)tolower(ch) - 'a' < 6; }
+EXPORT int isspace(int ch) { return ch == ' ' || (unsigned)ch - 9 < 5; }
+EXPORT int isprint(int ch) { return (unsigned)ch - 32 < 95; }
+EXPORT int iscntrl(int ch) { return (unsigned)ch < 32 || ch == 127; }
+EXPORT int ispunct(int ch) { return isprint(ch) && !isalnum(ch) && ch != ' '; }
+EXPORT Unit towlower(Unit ch) { return (Unit)tolower(ch); }
+EXPORT Unit towupper(Unit ch) { return (Unit)toupper(ch); }
+EXPORT int iswspace(Unit ch) { return isspace(ch); }
+EXPORT int iswalpha(Unit ch) { return isalpha(ch); }
+EXPORT int iswalnum(Unit ch) { return isalnum(ch); }
+EXPORT int iswdigit(Unit ch) { return isdigit(ch); }
+EXPORT int iswxdigit(Unit ch) { return isxdigit(ch); }
 
-#ifdef _M_IX86
+static int delimiter(Unit ch, const Unit *set) {
+    while (*set)
+        if (*set++ == ch)
+            return 1;
+    return 0;
+}
+EXPORT Unit *wcstok_s(Unit *text, const Unit *sep, Unit **cursor) {
+    if (!sep || !cursor || (!text && !*cursor)) {
+        *_errno() = 22;
+        return NULL;
+    }
+    if (!text)
+        text = *cursor;
+    while (*text && delimiter(*text, sep))
+        text++;
+    Unit *first = text;
+    while (*text && !delimiter(*text, sep))
+        text++;
+    if (*text)
+        *text++ = 0;
+    *cursor = text;
+    return *first ? first : NULL;
+}
+EXPORT int wcsncmp(const Unit *a, const Unit *b, size_t n) {
+    while (n && *a && *a == *b) {
+        a++;
+        b++;
+        n--;
+    }
+    return n ? (int)*a - (int)*b : 0;
+}
+EXPORT int wmemcpy_s(Unit *dst, size_t cap, const Unit *src, size_t count) {
+    if (!count)
+        return 0;
+    if (!dst || cap > SIZE_MAX / sizeof *dst)
+        return *_errno() = 22;
+    if (!src || cap < count) {
+        for (size_t i = 0; i < cap; ++i)
+            dst[i] = 0;
+        return *_errno() = src ? 34 : 22;
+    }
+    for (size_t i = 0; i < count; ++i)
+        dst[i] = src[i];
+    return 0;
+}
+
+EXPORT size_t strcspn(const char *text, const char *reject) {
+    uint32_t mask[8] = {0};
+    for (const uint8_t *p = (const uint8_t *)reject; *p; ++p)
+        mask[*p >> 5] |= 1u << (*p & 31);
+    size_t i = 0;
+    while (text[i]) {
+        unsigned c = (uint8_t)text[i];
+        if (mask[c >> 5] & (1u << (c & 31)))
+            break;
+        ++i;
+    }
+    return i;
+}
+
 EXPORT size_t wcsnlen(const Unit *s, size_t max) {
     size_t i = 0;
     while (i < max && s[i]) i++;
@@ -287,9 +366,11 @@ EXPORT int _wcsnicmp(const Unit *a, const Unit *b, size_t count) {
     }
     return 0;
 }
+#ifdef _M_IX86
 EXPORT int _wcsicmp(const Unit *a, const Unit *b) {
     return _wcsnicmp(a, b, SIZE_MAX);
 }
+#endif
 EXPORT int _strnicmp(const char *a, const char *b, size_t count) {
     while (count--) {
         unsigned x = (uint8_t)*a++, y = (uint8_t)*b++;
@@ -305,12 +386,15 @@ EXPORT int _stricmp(const char *a, const char *b) {
 EXPORT int strcat_s(char *out, size_t cap, const char *src) {
     return append_bounded(out, cap, src, SIZE_MAX-1, 0);
 }
+#ifdef _M_IX86
 EXPORT int wcscat_s(Unit *out, size_t cap, const Unit *src) {
     return append_bounded(out, cap, src, SIZE_MAX-1, 1);
 }
+#endif
 EXPORT int strcpy_s(char *out, size_t cap, const char *src) {
     return copy_bounded(out, cap, src, SIZE_MAX-1, 0);
 }
+#ifdef _M_IX86
 EXPORT int wcscpy_s(Unit *out, size_t cap, const Unit *src) {
     return copy_bounded(out, cap, src, SIZE_MAX-1, 1);
 }

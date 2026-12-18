@@ -1559,6 +1559,7 @@ static int list_test(void) {
            InterlockedFlushSList(&head) == &a && !QueryDepthSList(&head) && !InterlockedPopEntrySList(&head);
 }
 #include "windows_copyfile.h"
+#include "windows_ucrt_strings.h"
 #include "windows_ucrt_files.h"
 
 static int file_test(void) {
@@ -1916,6 +1917,9 @@ int mainCRTStartup(void) {
     int copy_error = test_copy_file();
     if (copy_error)
         return copy_error;
+    int string_error = test_crt_strings();
+    if (string_error)
+        return string_error;
     int file_error = shared_stream_test();
     if (file_error)
         return file_error;

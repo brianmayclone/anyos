@@ -1487,58 +1487,7 @@ u16 WIN(QueryDepthSList, 4) QueryDepthSList(const uint64_t *head) {
     return (u16)(__atomic_load_n(head, __ATOMIC_ACQUIRE) >> 32);
 }
 
-// The C locale uses the ASCII classification ranges. Preserve EOF.
-CRT int islower(int ch) { return (unsigned)ch - 'a' < 26; }
-CRT int isupper(int ch) { return (unsigned)ch - 'A' < 26; }
-CRT int tolower(int ch) { return isupper(ch) ? ch + 32 : ch; }
-CRT int toupper(int ch) { return islower(ch) ? ch - 32 : ch; }
-CRT int isalpha(int ch) { return islower(ch) || isupper(ch); }
-CRT int isdigit(int ch) { return (unsigned)ch - '0' < 10; }
-CRT int isalnum(int ch) { return isalpha(ch) || isdigit(ch); }
-CRT int isxdigit(int ch) { return isdigit(ch) || (unsigned)tolower(ch) - 'a' < 6; }
-CRT int isspace(int ch) { return ch == ' ' || (unsigned)ch - 9 < 5; }
-CRT int isprint(int ch) { return (unsigned)ch - 32 < 95; }
-CRT int iscntrl(int ch) { return (unsigned)ch < 32 || ch == 127; }
-CRT int ispunct(int ch) { return isprint(ch) && !isalnum(ch) && ch != ' '; }
-CRT u16 towlower(u16 ch) { return (u16)tolower(ch); }
-CRT u16 towupper(u16 ch) { return (u16)toupper(ch); }
-CRT int iswspace(u16 ch) { return isspace(ch); }
-CRT int iswalpha(u16 ch) { return isalpha(ch); }
-CRT int iswalnum(u16 ch) { return isalnum(ch); }
-CRT int iswdigit(u16 ch) { return isdigit(ch); }
-CRT int iswxdigit(u16 ch) { return isxdigit(ch); }
-
-static int delimiter(u16 ch, const u16 *set) {
-    while (*set)
-        if (*set++ == ch)
-            return 1;
-    return 0;
-}
-CRT u16 *wcstok_s(u16 *text, const u16 *sep, u16 **cursor) {
-    if (!sep || !cursor || (!text && !*cursor)) {
-        crt_errno = 22;
-        return NULL;
-    }
-    if (!text)
-        text = *cursor;
-    while (*text && delimiter(*text, sep))
-        text++;
-    u16 *first = text;
-    while (*text && !delimiter(*text, sep))
-        text++;
-    if (*text)
-        *text++ = 0;
-    *cursor = text;
-    return *first ? first : NULL;
-}
-CRT int wcsncmp(const u16 *a, const u16 *b, size_t n) {
-    while (n && *a && *a == *b) {
-        a++;
-        b++;
-        n--;
-    }
-    return n ? (int)*a - (int)*b : 0;
-}
+extern int wcsncmp(const u16 *, const u16 *, size_t);
 CRT int strncmp(const char *a, const char *b, size_t n) {
     while (n && *a && *a == *b) {
         a++;
@@ -1558,18 +1507,6 @@ CRT u16 *_wcsdup(const u16 *s) {
     if (copy)
         memcpy(copy, s, (n + 1) * 2);
     return copy;
-}
-CRT int wmemcpy_s(u16 *dst, size_t cap, const u16 *src, size_t count) {
-    if (!count)
-        return 0;
-    if (!dst || cap > UINT32_MAX / 2)
-        return crt_errno = 22;
-    if (!src || cap < count) {
-        memset(dst, 0, 2 * cap);
-        return crt_errno = src ? 34 : 22;
-    }
-    memcpy(dst, src, 2 * count);
-    return 0;
 }
 
 // WXE currently has no per-process affinity restriction. Read the active

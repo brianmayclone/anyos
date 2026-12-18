@@ -343,6 +343,19 @@ EXPORTS
  _ui64tow_s
  _controlfp_s
  __initialize_lconv_for_unsigned_char
+ towlower
+ towupper
+ iswalpha
+ iswspace
+ isxdigit
+ wcstok_s
+ wcsnlen
+ wcsncmp
+ _wcsnicmp
+ _strnicmp
+ wmemcpy_s
+ strcpy_s
+ strcspn
 DEF
 llvm-dlltool -m i386 -d "$work/ucrtbase.def" -l "$work/ucrtbase.lib"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"

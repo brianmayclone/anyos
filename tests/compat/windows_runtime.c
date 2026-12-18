@@ -36,6 +36,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_nested_worker.h"
 #include "windows_wcsftime.h"
 #include "windows_copyfile.h"
+#include "windows_ucrt_strings.h"
 IMPORT unsigned CoInitializeEx(void *, unsigned);
 IMPORT unsigned CoInitialize(void *);
 IMPORT unsigned CoGetApartmentType(int *, int *);
@@ -187,6 +188,9 @@ void test_runtime(void) {
     int copy_error = test_copy_file();
     if (copy_error)
         ExitProcess(copy_error);
+    int string_error = test_crt_strings();
+    if (string_error)
+        ExitProcess(string_error);
     test_pipes();
     test_children();
     test_tokens();
