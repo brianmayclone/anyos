@@ -1204,7 +1204,13 @@ fi
 # scanouts 0..N-1, so each tablet's absolute coords correctly target the
 # right output. Per-output absolute pointers + relative PS/2 fallback.
 INPUT_FLAGS=""
-if [ "$DISPLAYS" -gt 1 ] || [ "${VIRGL_SDL_INPUT:-false}" = true ]; then
+if [ "${VIRGL_SDL_INPUT:-false}" = true ]; then
+    # The USB HID tablet can lose a held-button sequence during fast SDL
+    # motion, which terminates window drags and resizes.  anyOS's virtio-input
+    # path keeps button and absolute-position events in one SYN frame and is
+    # the validated absolute-pointer path for SDL scanouts.
+    INPUT_FLAGS="-device virtio-tablet-pci,id=tablet0"
+elif [ "$DISPLAYS" -gt 1 ]; then
     # USB tablet provides an absolute pointer device that the kernel's
     # USB-HID path injects via inject_absolute() → MoveAbsolute event →
     # compositor's apply_mouse_move_absolute() with multi-monitor
