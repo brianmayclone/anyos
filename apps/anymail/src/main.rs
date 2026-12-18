@@ -27,6 +27,7 @@ mod signatures;
 mod state;
 mod storage;
 mod sync_worker;
+mod testaccount;
 mod ui;
 
 use alloc::rc::Rc;
@@ -811,7 +812,7 @@ fn main() {
     let _ = libdb_client::init();
 
     let home = home_dir();
-    let default_base_dir = format!("{}/.anymail", home);
+    let default_base_dir = storage::maildir::normalize_path(&format!("{}/.anymail", home));
     let stored_ref = storage::schema::schema().read_external_ref("state/mail_store_ref");
     let base_dir = storage::maildir::prepare_base_dir(stored_ref.as_deref(), &default_base_dir)
         .unwrap_or_else(|| String::from("/tmp/.anymail"));
@@ -822,6 +823,7 @@ fn main() {
 
     // Load configuration
     let config = MailConfig::load(&config_path);
+    testaccount::ensure_server(&config);
     let address_book = AddressBook::load(&contacts_path);
     let colors = tc();
     let mut storage_notice = if let Some(old_ref) = stored_ref {
@@ -1043,7 +1045,10 @@ fn main() {
     let (sidebar_panel, folder_tree, folder_ctx_menu) =
         ui::sidebar::build_panel(&colors, t, || open_compose(ComposeMode::New));
     main_split.add(&sidebar_panel);
-    main_split.add(&folder_ctx_menu);
+    // The folder context menu is attached to the tree (`set_context_menu`) and must
+    // not be added here: a SplitView only lays out its first two children, so it
+    // would take the content pane's place and leave the message list empty.
+    let _ = &folder_ctx_menu;
 
     // Right panel: vertical split (message grid 40% | preview 60%)
     let content_split = anyui::SplitView::new();
@@ -1198,6 +1203,9 @@ fn main() {
         .item(25, "Local Storage", 0)
         .item(27, "Log Viewer", 0)
         .end_menu();
+    anyui::set_about_text(
+        "anyMail\nVersion 1.0\n\nThe mail client of anyOS.\nIMAP, POP3, SMTP, Exchange (EWS) and Microsoft 365 (Graph).\nMultiple accounts, OAuth2, offline storage, filter rules,\nsearch, address book and HTML mail.\n\nTest account: test@anyos (local test mail server).\n\nCopyright (c) 2024-2026 Mike Strathmann",
+    );
     let menu_data = mb.build();
     let menu_bar = anyui::MenuBar::set(win.id(), menu_data);
     menu_bar.on_item(|e| match e.item_id {
@@ -1420,7 +1428,7 @@ fn main() {
         set_status("Start by adding a mail account.");
     }
 
-    if !has_accounts {
+    if !has_accounts && !testaccount::offer_on_first_run() {
         open_account_setup(true);
     }
 
@@ -1536,6 +1544,15 @@ fn load_folder_messages() {
 
     update_category_summary();
     apply_filters();
+    applog::info(
+        "",
+        &format!(
+            "{}: {} messages loaded from the local index, {} shown",
+            a.current_folder,
+            a.all_messages.len(),
+            a.messages.len()
+        ),
+    );
 
     let total = a.all_messages.len();
     let unread = a.all_messages.iter().filter(|m| !m.is_seen()).count();
@@ -2415,11 +2432,26 @@ fn poll_sync_state() {
         enforce_storage_limits();
         // Reload current folder from disk (final authoritative state)
         load_folder_messages();
-        set_status(&format!(
+        let (warns, errors) = applog::run_counts();
+        let mut text = format!(
             "{} ({})",
             anyos_std::i18n::t("Mail check complete"),
             now_string()
-        ));
+        );
+        if errors > 0 || warns > 0 {
+            text.push_str(" - ");
+            if errors > 0 {
+                text.push_str(&format!("{} {}", errors, if errors == 1 { "error" } else { "errors" }));
+            }
+            if errors > 0 && warns > 0 {
+                text.push_str(", ");
+            }
+            if warns > 0 {
+                text.push_str(&format!("{} {}", warns, if warns == 1 { "warning" } else { "warnings" }));
+            }
+            text.push_str(" (see Settings > Log)");
+        }
+        set_status(&text);
     } else if phase == SyncPhase::Error as u32 {
         ss.phase.store(SyncPhase::Idle as u32, Ordering::Release);
         ss.acquire();

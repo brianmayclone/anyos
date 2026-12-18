@@ -15,6 +15,7 @@ pub(crate) enum Page {
     Filters = 1,
     LocalStorage = 2,
     General = 3,
+    Log = 4,
 }
 
 const SIDE: u32 = 200;
@@ -166,7 +167,22 @@ pub(crate) fn open(start: Page) {
     let b_senders = Pill::new(&p_gen, 436, 300, 148, 30, t("Clear list"), Kind::Secondary);
     let b_contacts = Pill::new(&p_gen, 24, 360, 170, 32, t("Address book..."), Kind::Secondary);
 
-    let pages = [p_acc, p_fil, p_loc, p_gen];
+    // ── Log ───────────────────────────────────────────────────────────
+    let p_log = page_view(&win);
+    style::title(&p_log, t("Log"), 24, 20, 500);
+    style::card(&p_log, 24, 60, 572, 150);
+    style::note(&p_log, t("The log shows connections, errors and sync steps of all accounts."), 44, 78, 540);
+    let trace_chk = anyui::Checkbox::new(t("Log communication with the mail server"));
+    trace_chk.set_position(44, 108);
+    trace_chk.set_size(520, 22);
+    trace_chk.set_state(crate::applog::trace_on() as u32);
+    p_log.add(&trace_chk);
+    style::note(&p_log, t("Shows every IMAP and SMTP command and the reply. Passwords are never logged."), 44, 138, 540);
+    style::note(&p_log, t("Tip: open the log after \"Get Mail\" to see why a mailbox stays empty."), 44, 162, 540);
+    let b_openlog = Pill::new(&p_log, 24, 230, 190, 32, t("Open log viewer..."), Kind::Primary);
+    let b_clearlog = Pill::new(&p_log, 222, 230, 130, 32, t("Clear log"), Kind::Secondary);
+
+    let pages = [p_acc, p_fil, p_loc, p_gen, p_log];
     let show = move |page: usize| {
         for (i, p) in pages.iter().enumerate() {
             p.set_visible(i == page);
@@ -184,6 +200,7 @@ pub(crate) fn open(start: Page) {
             ("filter", t("Filters")),
             ("database", t("Local Storage")),
             ("settings", t("General")),
+            ("file-text", t("Log")),
         ],
         {
             let show = show.clone();
@@ -228,6 +245,9 @@ pub(crate) fn open(start: Page) {
             crate::confirm_remove_account();
         }
     });
+    b_openlog.on_click(|_| crate::ui::logview::open());
+    b_clearlog.on_click(|_| crate::applog::clear());
+    trace_chk.on_checked_changed(|e| crate::applog::set_trace(e.checked));
     b_manage.on_click(|_| crate::rules::dialog::open());
     b_run.on_click(|_| crate::run_filters_now());
     b_log.on_click(|_| crate::rules::review::open_log());

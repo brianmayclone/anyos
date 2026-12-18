@@ -17,7 +17,34 @@ use libdb_client::Database;
 const MAX_DB_TEXT: usize = 240;
 const MESSAGE_CHUNK_SIZE: usize = 3000;
 
+/// Collapse repeated slashes and a trailing slash (`//.anymail` -> `/.anymail`).
+/// The home directory of the administrator is `/`, which otherwise produces
+/// `//.anymail`.
+pub fn normalize_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for c in path.chars() {
+        if c == '/' {
+            if prev_slash {
+                continue;
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+        }
+        out.push(c);
+    }
+    while out.len() > 1 && out.ends_with('/') {
+        out.pop();
+    }
+    out
+}
+
 pub fn prepare_base_dir(preferred: Option<&str>, fallback: &str) -> Option<String> {
+    let preferred = preferred.map(normalize_path);
+    let preferred = preferred.as_deref();
+    let fallback = normalize_path(fallback);
+    let fallback = fallback.as_str();
     let mut candidates = Vec::new();
     if let Some(path) = preferred {
         if !path.is_empty() {
@@ -574,19 +601,77 @@ fn sanitize_folder(folder: &str) -> String {
 
 fn open_db(base: &str, account_id: &str) -> Option<Database> {
     if !libdb_client::init() {
+        crate::applog::error("", "Mail index: libdb could not be loaded");
         return None;
     }
     if !validate_base_dir(base) {
+        crate::applog::error("", &alloc::format!("Mail index: storage folder {} is not writable", base));
         return None;
     }
-    let path = alloc::format!("{}/accounts/{}/mailindex.db", base, account_id);
+    let path = normalize_path(&alloc::format!("{}/accounts/{}/mailindex.db", base, account_id));
     if let Some(parent) = parent_dir(&path) {
         if !mkdir_recursive(parent) {
+            crate::applog::error("", &alloc::format!("Mail index: cannot create {}", parent));
             return None;
         }
     }
-    let db = Database::open(&path)?;
-    let _ = create_schema(&db);
+    let db = match Database::open(&path) {
+        Some(db) => db,
+        None => {
+            // The index is only a cache of the server state. A file left behind
+            // by an earlier failed run may be unreadable: remove it and retry.
+            let mut st = [0u32; 7];
+            let existed = anyos_std::fs::stat(&path, &mut st) == 0;
+            crate::applog::warn(
+                "",
+                &alloc::format!(
+                    "Index: open failed, file {}, retrying | {}",
+                    if existed { "damaged" } else { "missing" },
+                    path
+                ),
+            );
+            if existed {
+                let _ = anyos_std::fs::unlink(&path);
+            }
+            match Database::open(&path) {
+                Some(db) => db,
+                None => {
+                    // Find out whether the app itself can create files there,
+                    // to tell a libdb problem from a file system problem.
+                    let parent_ok = parent_dir(&path).map(path_exists).unwrap_or(false);
+                    let plain = anyos_std::fs::write_bytes(&path, b"x").is_ok();
+                    if plain {
+                        let _ = anyos_std::fs::unlink(&path);
+                    }
+                    let fd = anyos_std::fs::open(
+                        &path,
+                        anyos_std::fs::O_WRITE | anyos_std::fs::O_CREATE | anyos_std::fs::O_TRUNC,
+                    );
+                    let fd_ok = fd != u32::MAX;
+                    if fd_ok {
+                        anyos_std::fs::close(fd);
+                        let _ = anyos_std::fs::unlink(&path);
+                    }
+                    crate::applog::error(
+                        "",
+                        &alloc::format!(
+                            "Index: {} [{}] | dir={} write={} create={} | {}",
+                            if plain || fd_ok { "libdb fails, fs ok" } else { "fs refuses file" },
+                            Database::last_open_error(),
+                            parent_ok,
+                            if plain { "ok" } else { "FAIL" },
+                            if fd_ok { "ok" } else { "FAIL" },
+                            path
+                        ),
+                    );
+                    return None;
+                }
+            }
+        }
+    };
+    if let Err(e) = create_schema(&db) {
+        crate::applog::error("", &alloc::format!("Mail index: schema setup failed: {}", e));
+    }
     Some(db)
 }
 

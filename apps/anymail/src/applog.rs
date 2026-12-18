@@ -161,7 +161,26 @@ fn line_of(e: &Entry) -> String {
     )
 }
 
+static RUN_WARNS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static RUN_ERRORS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Start counting warnings/errors for a new mail check.
+pub(crate) fn reset_run_counts() {
+    RUN_WARNS.store(0, Ordering::Relaxed);
+    RUN_ERRORS.store(0, Ordering::Relaxed);
+}
+
+/// (warnings, errors) logged since `reset_run_counts`.
+pub(crate) fn run_counts() -> (u32, u32) {
+    (RUN_WARNS.load(Ordering::Relaxed), RUN_ERRORS.load(Ordering::Relaxed))
+}
+
 fn push(level: Level, account: &str, text: &str) {
+    match level {
+        Level::Warn => { RUN_WARNS.fetch_add(1, Ordering::Relaxed); }
+        Level::Error => { RUN_ERRORS.fetch_add(1, Ordering::Relaxed); }
+        Level::Info => {}
+    }
     let entry = Entry {
         time: timestamp(),
         level,
@@ -190,6 +209,25 @@ fn push(level: Level, account: &str, text: &str) {
         }
         l.revision = l.revision.wrapping_add(1);
     });
+}
+
+static TRACE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+
+/// Log the IMAP/SMTP conversation with the server (passwords are masked).
+pub(crate) fn set_trace(on: bool) {
+    TRACE.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn trace_on() -> bool {
+    TRACE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// One line of server communication, only logged while tracing is on.
+pub(crate) fn trace(text: &str) {
+    if trace_on() {
+        let cut: String = text.chars().take(160).collect();
+        push(Level::Info, "", &cut);
+    }
 }
 
 pub(crate) fn info(account: &str, text: &str) {

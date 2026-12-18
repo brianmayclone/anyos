@@ -62,6 +62,7 @@ impl SmtpClient {
         // Read greeting (may be multi-line: 220-... then 220 ...)
         loop {
             let line = stream.recv_line()?;
+            crate::applog::trace(&alloc::format!("SMTP S: {}", line));
             if line.len() >= 4 && &line.as_bytes()[3..4] == b" " {
                 // Final line of greeting
                 let code = parse_smtp_code(&line);
@@ -114,7 +115,7 @@ impl SmtpClient {
 
         // Send base64-encoded username
         let user_b64 = base64::encode_str(user.as_bytes());
-        let resp = self.send_command(&user_b64)?;
+        let resp = self.send_secret(&user_b64)?;
         let code = parse_smtp_code(&resp);
         if code != 334 {
             return Err(SmtpError::AuthFailed(resp));
@@ -122,7 +123,7 @@ impl SmtpClient {
 
         // Send base64-encoded password
         let pass_b64 = base64::encode_str(pass.as_bytes());
-        let resp = self.send_command(&pass_b64)?;
+        let resp = self.send_secret(&pass_b64)?;
         let code = parse_smtp_code(&resp);
         if code != 235 {
             return Err(SmtpError::AuthFailed(resp));
@@ -260,19 +261,38 @@ impl SmtpClient {
     }
 
     fn send_command(&mut self, cmd: &str) -> Result<String, SmtpError> {
+        let shown = if cmd.starts_with("AUTH") {
+            let verb: alloc::vec::Vec<&str> = cmd.split_whitespace().take(2).collect();
+            alloc::format!("{} ***", verb.join(" "))
+        } else {
+            alloc::string::String::from(cmd)
+        };
+        crate::applog::trace(&alloc::format!("SMTP C: {}", shown));
         self.stream_mut()?.send_line(cmd)?;
         let resp = self.stream_mut()?.recv_line()?;
+        crate::applog::trace(&alloc::format!("SMTP S: {}", resp));
+        Ok(resp)
+    }
+
+    /// Like `send_command` but never logs the command (credentials).
+    fn send_secret(&mut self, cmd: &str) -> Result<String, SmtpError> {
+        crate::applog::trace("SMTP C: *** (credentials)");
+        self.stream_mut()?.send_line(cmd)?;
+        let resp = self.stream_mut()?.recv_line()?;
+        crate::applog::trace(&alloc::format!("SMTP S: {}", resp));
         Ok(resp)
     }
 
     /// Send a command and read a multi-line response.
     fn send_multiline(&mut self, cmd: &str) -> Result<Vec<String>, SmtpError> {
+        crate::applog::trace(&alloc::format!("SMTP C: {}", cmd));
         self.stream_mut()?.send_line(cmd)?;
 
         let mut lines = Vec::new();
         loop {
             let line = self.stream_mut()?.recv_line()?;
             let is_last = line.len() >= 4 && line.as_bytes()[3] == b' ';
+            crate::applog::trace(&alloc::format!("SMTP S: {}", line));
             lines.push(line);
             if is_last {
                 break;

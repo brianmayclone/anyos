@@ -98,6 +98,7 @@ impl ImapClient {
 
         // Read server greeting
         let greeting = stream.recv_line()?;
+        crate::applog::trace(&alloc::format!("IMAP S: {}", greeting));
         if !greeting.starts_with("* OK") {
             return Err(ImapError::ServerError(greeting));
         }
@@ -294,6 +295,7 @@ impl ImapClient {
 
             // Check if this is the tagged response
             if line.starts_with(&tag_str) {
+                crate::applog::trace(&alloc::format!("IMAP S: {} [body {} bytes]", line, body_data.len()));
                 break;
             }
 
@@ -510,6 +512,12 @@ impl ImapClient {
 
     fn send_tagged(&mut self, tag: &str, cmd: &str) -> Result<(), ImapError> {
         let line = alloc::format!("{} {}", tag, cmd);
+        if cmd.starts_with("LOGIN") || cmd.starts_with("AUTHENTICATE") {
+            let verb = cmd.split_whitespace().next().unwrap_or("");
+            crate::applog::trace(&alloc::format!("IMAP C: {} {} ***", tag, verb));
+        } else {
+            crate::applog::trace(&alloc::format!("IMAP C: {}", line));
+        }
         self.stream_mut()?.send_line(&line)?;
         Ok(())
     }
@@ -533,6 +541,15 @@ impl ImapClient {
             let line = self.stream_mut()?.recv_line()?;
 
             if line.starts_with(&tag_str) {
+                crate::applog::trace(&alloc::format!(
+                    "IMAP S: {} [{} untagged lines{}]",
+                    line,
+                    untagged.len(),
+                    match untagged.first() {
+                        Some(f) => alloc::format!(", first: {}", f),
+                        None => String::new(),
+                    }
+                ));
                 return Ok((untagged, line));
             }
 
@@ -544,6 +561,7 @@ impl ImapClient {
         loop {
             let line = self.stream_mut()?.recv_line()?;
             if line.starts_with(tag) {
+                crate::applog::trace(&alloc::format!("IMAP S: {}", line));
                 return Ok(line);
             }
         }

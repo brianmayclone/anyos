@@ -473,7 +473,12 @@ fn send(ui: &Ui, state: &Shared) {
     }
     for addr in to.iter().chain(cc.iter()).chain(bcc.iter()) {
         let at = addr.address.find('@');
-        let ok = matches!(at, Some(i) if i > 0 && addr.address[i + 1..].contains('.'));
+        // Single-label domains are valid (intranet hosts, the local test account
+        // test@anyos), so only require a non-empty domain without blanks.
+        let ok = matches!(at, Some(i) if i > 0
+            && i + 1 < addr.address.len()
+            && !addr.address[i + 1..].contains('@')
+            && !addr.address.contains(char::is_whitespace));
         if !ok {
             warn(&format!("{}: {}", t("Invalid recipient address"), addr.address));
             return;

@@ -19,12 +19,13 @@ const ANYMAIL_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("config/remote_images", 0),
     default_string("config/image_senders", ""),
     default_external_ref("state/mail_store_ref", ""),
+    default_bool("state/test_account_offered", false),
 ];
 const ANYMAIL_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const ANYMAIL_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/anymail",
     RegistryScope::User,
-    3,
+    4,
     ANYMAIL_DIRS,
     ANYMAIL_DEFAULTS,
     ANYMAIL_MIGRATIONS,

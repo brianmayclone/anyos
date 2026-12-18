@@ -165,6 +165,7 @@ pub fn sync_state() -> &'static mut SyncState {
 /// Reads all input from SYNC_STATE, writes results back.
 pub fn sync_worker_entry() {
     let ss = sync_state();
+    crate::applog::reset_run_counts();
     ss.phase
         .store(SyncPhase::Connecting as u32, Ordering::Release);
 
@@ -350,6 +351,10 @@ fn sync_imap_async(
             }
         };
 
+        crate::applog::info(
+            "",
+            &alloc::format!("{}: server reports {} messages", folder_name, folder_status.exists),
+        );
         // Load existing local index
         let idx_path = maildir::index_path(base_dir, &account.id, folder_name);
         let existing = maildir::load_index(&idx_path);
@@ -368,8 +373,15 @@ fn sync_imap_async(
 
         let all_uids = match client.search(&search_query) {
             Ok(u) => u,
-            Err(_) => continue,
+            Err(e) => {
+                crate::applog::warn("", &alloc::format!("{}: SEARCH {} failed: {}", folder_name, search_query, e));
+                continue;
+            }
         };
+        crate::applog::info(
+            "",
+            &alloc::format!("{}: SEARCH {} found {} UIDs", folder_name, search_query, all_uids.len()),
+        );
 
         // Filter out UIDs we already have
         let new_uids: Vec<u32> = all_uids
@@ -433,6 +445,9 @@ fn sync_imap_async(
                         } else {
                             client.fetch_body(uid).ok()
                         };
+                        if body.is_none() {
+                            crate::applog::warn("", &alloc::format!("{}: FETCH body of UID {} failed", folder_name, uid));
+                        }
                         if let Some(body_data) = body {
                             let mut s = summary;
                             if !account.headers_only {
@@ -468,9 +483,16 @@ fn sync_imap_async(
                         }
                     }
                 }
-                Err(_) => continue,
+                Err(e) => {
+                    crate::applog::warn("", &alloc::format!("{}: FETCH headers of UID {} failed: {}", folder_name, uid, e));
+                    continue;
+                }
             }
         }
+        crate::applog::info(
+            "",
+            &alloc::format!("{}: delivered {} new messages", folder_name, new_messages.len() - existing.len()),
+        );
 
         // Deliver remaining messages
         deliver_message_batch(
@@ -481,8 +503,20 @@ fn sync_imap_async(
             folder_status.exists,
         );
 
-        // Save updated index
+        // Save updated index, then read it back to prove the storage works.
         maildir::save_index(&idx_path, &new_messages);
+        let readback = maildir::load_index(&idx_path).len();
+        if readback < new_messages.len() {
+            crate::applog::error(
+                "",
+                &alloc::format!(
+                    "{}: local index lost mail: saved {}, read back {} (storage {}/accounts/{}/mailindex.db)",
+                    folder_name, new_messages.len(), readback, base_dir, account.id
+                ),
+            );
+        } else {
+            crate::applog::info("", &alloc::format!("{}: local index holds {} messages", folder_name, readback));
+        }
     }
 
     client.logout();

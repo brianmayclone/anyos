@@ -126,7 +126,10 @@ impl TcpStream {
     pub fn connect(host: &str, port: u16, use_tls: bool) -> Result<Self, ConnError> {
         // DNS resolve
         let mut ip = [0u8; 4];
-        if net::dns(host, &mut ip) != 0 {
+        if let Some(lit) = parse_ipv4_literal(host) {
+            // IP literals (e.g. the local test server) need no DNS lookup.
+            ip = lit;
+        } else if net::dns(host, &mut ip) != 0 {
             crate::applog::error("", &alloc::format!("DNS lookup for {} failed", host));
             return Err(ConnError::DnsFailure);
         }
@@ -420,4 +423,22 @@ impl Drop for TcpStream {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// Parse a dotted IPv4 address; `localhost` maps to 127.0.0.1.
+fn parse_ipv4_literal(host: &str) -> Option<[u8; 4]> {
+    let host = host.trim();
+    if host.eq_ignore_ascii_case("localhost") {
+        return Some([127, 0, 0, 1]);
+    }
+    let mut out = [0u8; 4];
+    let mut n = 0;
+    for part in host.split('.') {
+        if n >= 4 || part.is_empty() || part.len() > 3 {
+            return None;
+        }
+        out[n] = part.parse::<u8>().ok()?;
+        n += 1;
+    }
+    if n == 4 { Some(out) } else { None }
 }
