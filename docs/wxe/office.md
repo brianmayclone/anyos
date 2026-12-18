@@ -1,9 +1,24 @@
 # Microsoft Office on WXE
 
-**Office installation remains blocked.** The original i386 bootstrap
-programs now run code in [WXE compatibility mode](pe32.md). Selecting
-`OfficeClientEdition="64"` in the configuration changes the requested
-application architecture. The installer itself still needs Win32 support.
+The German Microsoft 365 installer extracts Word, Excel and PowerPoint
+in an isolated anyOS guest. **Installation stops before registration.**
+Launching the applications remains unverified.
+
+| German x64 deployment · 16.0.18025.20140 | Result |
+| --- | --- |
+| Package verification | Seven cabinets and four catalogs passed signature checks |
+| Extraction | All 11,073 files present in staging match the expected sizes and SHA-256 digests |
+| Finalization | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) returns `0x80070003` on the first attempt and on retry |
+| Progress window | The [graphics client](https://github.com/brianmayclone/anyos/issues/359) needs a Direct3D device |
+
+The deployment database records 11,086 file tasks in state 2. The 13
+absent entries are empty `Placeholder.txt` files. All their parent
+directories exist. The operation remains in state 1. The cause of the
+path error is still under investigation.
+
+The bootstrap programs run in [WXE compatibility mode](pe32.md).
+Selecting `OfficeClientEdition="64"` changes the application architecture.
+The installer itself still needs Win32 support.
 
 ## Click-to-Run progress
 
@@ -64,10 +79,12 @@ or that Word and Excel can launch.
 
 The separate progress client gets past Direct2D factory creation. Window
 and device-context targets use software rendering. The native guest probes
-verify solid colors, clipping and transforms. DXGI and DirectWrite remain
-unsupported.
+verify solid colors, clipping and transforms. The client can now query DXGI
+and request D3D11 and D3D10.1 devices. WXE reports no compatible device.
+The client also requests WARP, which needs a software Direct3D backend.
+DirectWrite remains unsupported.
 
-## What ran in anyOS
+## Earlier English retail tests
 
 The test used the [Microsoft Office Deployment Tool](https://www.microsoft.com/en-us/download/details.aspx?id=49117)
 16.0.20527.20150 and the English Microsoft 365 Apps retail medium

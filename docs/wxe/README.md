@@ -21,8 +21,9 @@ A normal image can also run `wxe shell` and use the default drive directory
 The [desktop runner](../../tests/compat/windows_apps.md) describes the
 separate test inputs for Wine Notepad, Wine WordPad and a calculator.
 The [Microsoft Office installer diagnostic](office.md) covers the PE32
-bootstrapper and separate x64 Click-to-Run components. Office installation
-is currently blocked.
+bootstrapper and separate x64 Click-to-Run components. The German x64 deployment extracts
+the application files and stops during [staging](https://github.com/brianmayclone/anyos/issues/341).
+Installation and application launch remain unverified.
 
 ## Current scope
 
