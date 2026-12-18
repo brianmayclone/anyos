@@ -29,6 +29,13 @@ impl Object {
         Self { frames: Vec::new(), size: 0 }
     }
 
+    /// Allocate an anonymous, zero-filled object without a VFS name or fd.
+    pub(crate) fn zeroed(size: u64) -> Result<Self, FsError> {
+        let mut object = Self::empty();
+        object.resize(size)?;
+        Ok(object)
+    }
+
     /// Keep a stable slice of a named file alive while MAP_FIXED removes
     /// any previous mappings. No inode lock may span that operation.
     pub(super) fn pin(&self, offset: u64, len: u64) -> Result<Self, FsError> {

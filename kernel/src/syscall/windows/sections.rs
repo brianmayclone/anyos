@@ -1,4 +1,4 @@
-//! Unnamed, file-backed read-only and read/write sections. Capture the file once,
+//! Unnamed anonymous and file-backed sections. Capture the file once,
 //! independently of the caller's seek position. Each view retains its own
 //! references to those frames, even after both handles have been closed.
 use super::*;
@@ -22,6 +22,7 @@ fn pair(hi: u64, lo: u64) -> u64 {
 pub(super) struct Section {
     data: vfs::shm::Object,
     writer: Option<Writer>,
+    writable: bool,
 }
 
 struct Writer(u32);
@@ -49,7 +50,40 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
         return Err(87);
     }
     let limit = pair(regs.r9, stack_arg(regs, 5).ok_or(87u32)?);
-    let fd = map_fd_handle(regs.r10).ok_or(6u32)?;
+    let invalid_handle =
+        if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
+            u32::MAX as u64
+        } else {
+            u64::MAX
+        };
+    let writable = protection == 4;
+    let (data, writer) = if regs.r10 == invalid_handle {
+        if limit == 0 {
+            return Err(87);
+        }
+        (vfs::shm::Object::zeroed(limit).map_err(|_| 8u32)?, None)
+    } else {
+        file_section(regs.r10, limit, writable)?
+    };
+    let section = Arc::new(Section {
+        data,
+        writer,
+        writable,
+    });
+    // Keep a reference outside the process table lock in case insertion fails.
+    let handle = handles::open(handles::Object::Section(section.clone()));
+    if handle == 0 {
+        return Err(4);
+    }
+    Ok(handle)
+}
+
+fn file_section(
+    handle: u64,
+    limit: u64,
+    writable: bool,
+) -> Result<(vfs::shm::Object, Option<Writer>), u32> {
+    let fd = map_fd_handle(handle).ok_or(6u32)?;
     let id = files::regular_file(fd).ok_or(6u32)?;
     if !vfs::try_incref(id) {
         return Err(6);
@@ -59,7 +93,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
         return Err(6);
     }
     let flags = vfs::get_fd_flags(id).map_err(|_| 6u32)?;
-    if !flags.read || (protection == 4 && !flags.write) {
+    if !flags.read || (writable && !flags.write) {
         return Err(5);
     }
     let (kind, len, _, _) = vfs::fstat(id).map_err(|_| 6u32)?;
@@ -71,15 +105,15 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
     }
     let data =
         vfs::shm::Object::load(id, if limit == 0 { len } else { limit }).map_err(|_| 8u32)?;
-    let section = Arc::new(Section {
-        data,
-        writer: (protection == 4).then_some(pin),
-    });
-    let handle = handles::open(handles::Object::Section(section.clone()));
-    if handle == 0 {
-        return Err(4);
+    Ok((data, writable.then_some(pin)))
+}
+
+fn unmap(base: u64, size: u64) -> bool {
+    if base <= u32::MAX as u64 {
+        handlers::sys_munmap(base as u32, size as u32) == 0
+    } else {
+        handlers::sys_munmap_u64(base, size) == 0
     }
-    Ok(handle)
 }
 
 fn with_views<T>(f: impl FnOnce(&mut Vec<View>) -> T) -> Option<T> {
@@ -109,7 +143,7 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
     };
     let writable = match regs.rdx as u32 {
         4 => false,
-        2 | 6 | 0xf001f if section.writer.is_some() => true,
+        2 | 6 | 0xf001f if section.writable => true,
         _ => {
             write_user_u32(last_error_address(), 5);
             return None;
@@ -122,7 +156,18 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
     let size = align_up(bytes, PAGE_SIZE);
     let pd = scheduler::current_thread_page_directory()?;
     let total = size + GRANULARITY - PAGE_SIZE;
-    let start = vma::alloc_region64(pd, total)?;
+    // A PE32 view must be addressable by the caller. Truncating a
+    // high mapping would also leak its reservation and frame references.
+    let start = if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386
+    {
+        vma::alloc_region(pd, u32::try_from(total).ok()?).map(u64::from)
+    } else {
+        vma::alloc_region64(pd, total)
+    }
+    .or_else(|| {
+        write_user_u32(last_error_address(), 8);
+        None
+    })?;
     let base = align_up(start, GRANULARITY);
     vma::free_region64(pd, start, base - start);
     vma::free_region64(pd, base + size, start + total - (base + size));
@@ -163,7 +208,7 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
     .flatten()
     .is_none()
     {
-        handlers::sys_munmap_u64(base, size);
+        unmap(base, size);
         return None;
     }
     Some(base)
@@ -176,7 +221,10 @@ impl View {
         let Some(section) = &self.writable else {
             return Some(());
         };
-        let id = section.writer.as_ref()?.0;
+        let Some(Writer(id)) = section.writer.as_ref() else {
+            return Some(()); // Anonymous views already share physical frames.
+        };
+        let id = *id;
         let mut buf = alloc::vec![0u8; PAGE_SIZE as usize];
         for off in (start & !(PAGE_SIZE - 1)..end).step_by(PAGE_SIZE as usize) {
             if !virtual_mem::pte_is_dirty(VirtAddr::new(self.base + off))? {
@@ -221,7 +269,7 @@ fn writeback(addr: u64, count: u64, remove: bool) -> Result<u64, u32> {
     let end = if count == 0 { v.bytes } else { start + count };
     let result = if v.flush(start, end).is_none() {
         Err(29)
-    } else if remove && handlers::sys_munmap_u64(v.base, v.size) != 0 {
+    } else if remove && !unmap(v.base, v.size) {
         Err(487)
     } else {
         Ok(1)

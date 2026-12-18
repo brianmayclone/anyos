@@ -1393,6 +1393,24 @@ u32 WIN(CreateFileA, 28)
     // WXE's ACP is UTF-8, matching the kernel's narrow path decoder.
     return open_file(0x105, name, access, share, attrs, mode, flags, source);
 }
+u32 WIN(CreateFileMappingW, 24)
+CreateFileMappingW(u32 h, const u32 *attrs, u32 protect, u32 high, u32 low, const u16 *name) {
+    if (attrs && (attrs[0] < 12 || attrs[1] || attrs[2])) {
+        SetLastError(50);
+        return 0;
+    }
+    return wxe_call8(0x26d, h, 0, protect, high, low, U(name), 0, 0);
+}
+void *WIN(MapViewOfFile, 20)
+MapViewOfFile(u32 h, u32 access, u32 high, u32 low, u32 bytes) {
+    return PTR(wxe_call8(0x26e, h, access, high, low, bytes, 0, 0, 0));
+}
+int WIN(FlushViewOfFile, 8) FlushViewOfFile(const void *view, u32 bytes) {
+    return wxe_call(0x2f5, U(view), bytes, 0, 0);
+}
+int WIN(UnmapViewOfFile, 4) UnmapViewOfFile(const void *view) {
+    return wxe_call(0x26f, U(view), 0, 0, 0);
+}
 int WIN(GetFileSizeEx, 8) GetFileSizeEx(u32 h, int64_t *size) { return wxe_call(0x109, h, U(size), 0, 0); }
 u32 WIN(GetDriveTypeW, 4) GetDriveTypeW(const u16 *root) { return wxe_call(0x2b1, U(root), 1, 0, 0); }
 u32 WIN(GetDriveTypeA, 4) GetDriveTypeA(const char *root) { return wxe_call(0x2b1, U(root), 0, 0, 0); }
