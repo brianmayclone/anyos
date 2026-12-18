@@ -17,6 +17,9 @@ extern int access(const char *, int);
 extern int rename(const char *, const char *);
 extern int unlink(const char *);
 extern int mkdir(const char *, unsigned);
+extern int mkdirat(int, const char *, unsigned);
+extern int symlink(const char *, const char *);
+extern int *__errno_location(void);
 extern int rmdir(const char *);
 extern int fork(void);
 extern int waitpid(int, int *, int);
@@ -83,6 +86,32 @@ static void *change_mask(void *arg) {
     return umask(0007) == 0027 ? arg : (void *)0;
 }
 
+static int check_mkdir_links(int dir, const char *name, const char *path, const char *link) {
+    char actual[80], alias[80];
+    snprintf(actual, sizeof actual, "%s/sub", path);
+    snprintf(alias, sizeof alias, "%s/sub", link);
+    // A dangling final symlink already occupies the requested directory entry.
+    enum { eexist = 17 };
+    if (symlink(path, link) || mkdir(link, 0777) != -1 || *__errno_location() != eexist)
+        return 20;
+    // Prime the negative cache under both names before creating through the symlink.
+    if (mkdir(path, 0777) || mode_at(-100, actual) != -1 || mode_at(-100, alias) != -1)
+        return 21;
+    if (mkdir(alias, 0777) || mode_at(-100, actual) != 0750 || mode_at(-100, alias) != 0750)
+        return 22;
+    // mkdirat resolves a relative symlink from its parent directory.
+    if (unlink(link) || symlink(name, link))
+        return 23;
+    snprintf(alias, sizeof alias, "%s-b/other", name);
+    char other[80];
+    snprintf(other, sizeof other, "%s/other", path);
+    if (mkdirat(dir, alias, 0700) || mode_at(-100, other) != 0700)
+        return 24;
+    if (unlink(link) || rmdir(other) || rmdir(actual) || rmdir(path))
+        return 25;
+    return 0;
+}
+
 static int check(void) {
     char name[48], path[64], dst[68];
     snprintf(name, sizeof name, "lxe-mode-%d", getpid());
@@ -117,6 +146,9 @@ static int check(void) {
         return 8;
     if (mkdir(path, 0777) || mode_at(dir, name) != 0750 || rmdir(path))
         return 9;
+    int links = check_mkdir_links(dir, name, path, dst);
+    if (links)
+        return links;
     int pid = fork(), status;
     if (pid == 0)
         _exit(umask(0777) == 0027 ? 0 : 1);

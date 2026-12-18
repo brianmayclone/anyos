@@ -1085,13 +1085,7 @@ pub(super) fn linux_mkdir(path_ptr: u64, mode: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::mkdir_with_mode(&path, Some(creation_mode(mode, true))) {
-        Ok(()) => {
-            linux_resolve_cache_invalidate_path(&path);
-            0
-        }
-        Err(e) => linux_fs_err(e),
-    }
+    linux_mkdir_translated(&path, mode)
 }
 
 pub(super) fn linux_mkdirat(dirfd: i32, path_ptr: u64, mode: u64) -> u64 {
@@ -1099,9 +1093,22 @@ pub(super) fn linux_mkdirat(dirfd: i32, path_ptr: u64, mode: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::mkdir_with_mode(&path, Some(creation_mode(mode, true))) {
+    linux_mkdir_translated(&path, mode)
+}
+
+fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
+    // Follow links in the parent directory. Even a dangling link at the
+    // final component occupies the name and must cause EEXIST.
+    let resolved = match linux_resolve_translated_path(path, false, true) {
+        Ok(path) => path,
+        Err(errno) => return linux_err(errno),
+    };
+    match crate::fs::vfs::mkdir_with_mode(&resolved, Some(creation_mode(mode, true))) {
         Ok(()) => {
-            linux_resolve_cache_invalidate_path(&path);
+            linux_resolve_cache_invalidate_path(path);
+            if resolved != path {
+                linux_resolve_cache_invalidate_path(&resolved);
+            }
             0
         }
         Err(e) => linux_fs_err(e),
