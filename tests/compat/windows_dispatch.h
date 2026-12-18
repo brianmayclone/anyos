@@ -211,6 +211,14 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
         CreateWindowExW(0x08000000, atom, NULL, 0x90000000, 0, 0, 0x80023, 0x8000f, 0, 0, 0, NULL) ||
         CreateWindowExW(0, atom, NULL, 0x80000000, 0, 0, 0x80023, 0x8000f, 0, 0, 0, NULL))
         return 0;
+    int (*info)(uintptr_t, const Unit *, uintptr_t *) = GetProcAddress(user, "GetClassInfoExW");
+    uintptr_t cls[10];
+    cls[0] = 80;
+    if (!info || info(1, (const Unit *)(uintptr_t)atom, cls) || GetLastError() != 1411 ||
+        !info(0, (const Unit *)L"wxe64hiddenpopup", cls) || cls[0] != 80 ||
+        cls[1] != (uintptr_t)helper_proc || !cls[8] || *(const Unit *)cls[8] != 'W' ||
+        !info(0, (const Unit *)(uintptr_t)atom, cls))
+        return 0;
     helper_events = 0;
     uintptr_t h = CreateWindowExW(0x08000000, (uintptr_t)L"WXE64HiddenPopup", L"", 0x80000000,
                                   -20, 0x8001f, 0x80023, 0x8000f, 0, 0, 0, (void *)test_key);
@@ -236,7 +244,8 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
         DispatchMessageW(&msg) != test_key + 7 || !DestroyWindow(h) ||
         helper_events != 15 || valid_window(h) || unwatch(h) || GetLastError() != 1400)
         return 0;
-    return remove_class((const Unit *)(uintptr_t)atom, 0);
+    return remove_class((const Unit *)(uintptr_t)atom, 0) &&
+           !info(0, (const Unit *)(uintptr_t)atom, cls) && GetLastError() == 1411;
 }
 
 static void test_messages(void) {

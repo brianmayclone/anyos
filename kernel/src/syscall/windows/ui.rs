@@ -1260,6 +1260,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return resources::load_string_w(arg, regs.rdx as u32, regs.r8, regs.r9 as i32)
             .unwrap_or(0);
     }
+    if nr == LOOKUP_CLASS_W {
+        return class_info(pd, arg, true, None).map_or(0, |(atom, _)| atom);
+    }
     if matches!(nr, UNREGISTER_A | UNREGISTER_W) {
         return match class_info(pd, arg, nr == UNREGISTER_W, Some(regs.rdx)) {
             Ok(_) => 1,
