@@ -18,6 +18,10 @@ DOS_PATH(PathBuildRootW, 8) uint16_t *PathBuildRootW(uint16_t *root, int drive) 
 }
 
 int DOS_PATH(PathGetDriveNumberW, 4) PathGetDriveNumberW(const uint16_t *path) {
+    // A verbatim DOS path still names a drive. UNC shares and volume
+    // GUIDs have no letter and fail the same check as ordinary UNC paths.
+    if (path && path[0] == '\\' && path[1] == '\\' && path[2] == '?' && path[3] == '\\')
+        path += 4;
     if (!path || !*path || path[1] != ':')
         return -1;
     unsigned drive = (*path | 32u) - 'a';
