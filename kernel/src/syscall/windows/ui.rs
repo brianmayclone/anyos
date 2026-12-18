@@ -112,10 +112,12 @@ pub(super) fn finish_thread() {
 pub(super) struct Class {
     name: String,
     procedure: u64,
+    instance: u64,
 }
 
 fn register(pd: u64, arg: u64, wide: bool) -> Option<u64> {
     let procedure = read_user_u64(arg.checked_add(8)?)?;
+    let instance = read_user_u64(arg.checked_add(24)?)?;
     let name = read_wxe_string(read_user_u64(arg.checked_add(64)?)?, wide)?;
     if name.is_empty() || name.len() > 255 || !helpers::is_user_range_accessible(procedure, 1) {
         return None;
@@ -126,19 +128,19 @@ fn register(pd: u64, arg: u64, wide: bool) -> Option<u64> {
         return None;
     }
     if let Some(index) = classes.iter().position(|c| c.procedure == 0) {
-        classes[index] = Class { name, procedure };
+        classes[index] = Class { name, procedure, instance };
         return Some(0xc000 + index as u64);
     }
     if classes.len() >= 128 {
         return None;
     }
-    classes.push(Class { name, procedure });
+    classes.push(Class { name, procedure, instance });
     Some(0xc000 + classes.len() as u64 - 1)
 }
 
 // Keep atoms stable when a different class is removed. Resolve the name
 // before locking the process table, then check live owners while locked.
-fn class_info(pd: u64, key: u64, wide: bool, remove: bool) -> Result<(u64, u64), u32> {
+fn class_info(pd: u64, key: u64, wide: bool, unregister: Option<u64>) -> Result<(u64, u64), u32> {
     let name = if key > 0xffff {
         Some(read_wxe_string(key, wide).ok_or(87u32)?)
     } else {
@@ -157,7 +159,10 @@ fn class_info(pd: u64, key: u64, wide: bool, remove: bool) -> Result<(u64, u64),
     }
     let atom = 0xc000 + index as u64;
     let procedure = class.procedure;
-    if remove {
+    if let Some(instance) = unregister {
+        if class.instance != instance {
+            return Err(1411); // ERROR_CLASS_DOES_NOT_EXIST for this module
+        }
         if process.ui.windows.iter().any(|w| w.class_atom == atom && !w.close_sent && w.quit.is_none())
             || process.helper_windows.iter().flatten().any(|h| h.class_atom == atom)
         {
@@ -165,6 +170,7 @@ fn class_info(pd: u64, key: u64, wide: bool, remove: bool) -> Result<(u64, u64),
         }
         class.name.clear();
         class.procedure = 0;
+        class.instance = 0;
     }
     Ok((atom, procedure))
 }
@@ -745,7 +751,7 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
 }
 
 fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
-    let Ok((class_atom, procedure)) = class_info(pd, regs.rdx, wide, false) else {
+    let Ok((class_atom, procedure)) = class_info(pd, regs.rdx, wide, None) else {
         write_user_u32(last_error_address(), 1407); // ERROR_CANNOT_FIND_WND_CLASS
         return None;
     };
@@ -1116,7 +1122,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             .unwrap_or(0);
     }
     if matches!(nr, UNREGISTER_A | UNREGISTER_W) {
-        return match class_info(pd, arg, nr == UNREGISTER_W, true) {
+        return match class_info(pd, arg, nr == UNREGISTER_W, Some(regs.rdx)) {
             Ok(_) => 1,
             Err(error) => {
                 write_user_u32(last_error_address(), error);

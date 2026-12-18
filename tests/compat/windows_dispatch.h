@@ -212,6 +212,20 @@ static void test_messages(void) {
         WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) || code ||
         !CloseHandle(thread) || !CloseHandle(handles[0]) || !CloseHandle(handles[1]))
         ExitProcess(195);
+    // A live message-only window holds its class. Test both name
+    // encodings and the atom path before reusing a freed slot.
+    uintptr_t user = LoadLibraryA("user32.dll");
+    int (*remove_w)(const Unit *, uintptr_t) = GetProcAddress(user, "UnregisterClassW");
+    int (*remove_a)(const char *, uintptr_t) = GetProcAddress(user, "UnregisterClassA");
+    hwnd = CreateWindowExW(0, atom, L"worker", 0, 0, 0, 0, 0, UINTPTR_MAX - 2, 0, 0, NULL);
+    if (!user || !remove_w || !remove_a || !hwnd ||
+        remove_w((const Unit *)(uintptr_t)atom, 0) || GetLastError() != 1412 ||
+        !DestroyWindow(hwnd) || remove_w(L"WXE64Queue", 1ull << 32) || GetLastError() != 1411 ||
+        !remove_a("wxe64queue", 0) ||
+        remove_w(L"WXE64Queue", 0) || GetLastError() != 1411 ||
+        RegisterClassExW(wc) != atom || !remove_w((const Unit *)(uintptr_t)atom, 0) ||
+        remove_a((const char *)(uintptr_t)atom, 0) || GetLastError() != 1411)
+        ExitProcess(452);
 }
 
 IMPORT void GetLocalTime(Unit *);

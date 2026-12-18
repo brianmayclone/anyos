@@ -170,6 +170,7 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
     uint64_t native[10] = {0};
     native[0] = sizeof native | ((uint64_t)wc[0] << 32);
     native[1] = wc[1];
+    native[3] = wc[4]; // hInstance
     native[8] = wc[9];
     // A concurrent CreateWindow by name can see the new atom as soon
     // as the service returns. Publish all its local metadata together.

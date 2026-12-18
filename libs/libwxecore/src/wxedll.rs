@@ -379,6 +379,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "stub:zero" => return_u32(0),
         "wxe-ui:class:register-a" | "wxe-ui:class:register-ex-a" => raw_syscall_stub(libwxeui::REGISTER),
         "wxe-ui:class:register-w" | "wxe-ui:class:register-ex-w" => raw_syscall_stub(libwxeui::REGISTER_W),
+        "wxe-ui:class:unregister-a" => raw_syscall_stub(libwxeui::UNREGISTER_A),
+        "wxe-ui:class:unregister-w" => raw_syscall_stub(libwxeui::UNREGISTER_W),
         "wxe-ui:clipboard:register-w" => raw_syscall_stub(libwxeui::REGISTER_CLIPBOARD_FORMAT_W),
         "wxe-ui:clipboard:name-w" => raw_syscall_stub(libwxeui::CLIPBOARD_FORMAT_NAME_W),
         "anyui:window:create-a" => create_window_stub(libwxeui::CREATE_A),
