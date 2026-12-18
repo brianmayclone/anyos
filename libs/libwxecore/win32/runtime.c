@@ -889,6 +889,16 @@ typedef int(__cdecl *MathHandler)(void *);
 static MathHandler math_handler;
 CRT void __setusermatherr(MathHandler handler) { math_handler = handler; }
 CRT int _matherr(void *exception) { return math_handler ? math_handler(exception) : 0; }
+// WXE already returns I/O errors directly. Keep each process's mode so
+// callers can atomically suppress and restore individual dialog flags.
+static u32 error_mode;
+u32 WIN(GetErrorMode, 0) GetErrorMode(void) {
+    return __atomic_load_n(&error_mode, __ATOMIC_SEQ_CST);
+}
+u32 WIN(SetErrorMode, 4) SetErrorMode(u32 mode) {
+    // SEM_NOALIGNMENTFAULTEXCEPT does not apply on x86.
+    return __atomic_exchange_n(&error_mode, mode & 0x8003u, __ATOMIC_SEQ_CST);
+}
 typedef int(__stdcall *Filter)(void *);
 static Filter unhandled;
 Filter WIN(SetUnhandledExceptionFilter, 4) SetUnhandledExceptionFilter(Filter next) {
@@ -1349,6 +1359,27 @@ u32 WIN(CreateFileW, 28)
 int WIN(GetFileSizeEx, 8) GetFileSizeEx(u32 h, int64_t *size) { return wxe_call(0x109, h, U(size), 0, 0); }
 u32 WIN(GetDriveTypeW, 4) GetDriveTypeW(const u16 *root) { return wxe_call(0x2b1, U(root), 1, 0, 0); }
 u32 WIN(GetDriveTypeA, 4) GetDriveTypeA(const char *root) { return wxe_call(0x2b1, U(root), 0, 0, 0); }
+
+// WXE currently maps only C: (dos_path_to_native). Keep its NT name
+// consistent with device_path() in process.c. The last NUL is implicit.
+u32 WIN(QueryDosDeviceW, 12) QueryDosDeviceW(const u16 *name, u16 *out, u32 cap) {
+    static const u16 aliases[] = L"C:\0";
+    static const u16 target[] = L"\\Device\\HarddiskVolume1\0";
+    if ((name && ((name[0] != 'C' && name[0] != 'c') || name[1] != ':' || name[2])) ||
+        GetDriveTypeA("C:\\") == 1) {
+        SetLastError(2);
+        return 0;
+    }
+    const u16 *src = name ? target : aliases;
+    u32 count = (name ? sizeof target : sizeof aliases) / sizeof *src;
+    if (!out || cap < count) {
+        SetLastError(cap < count ? 122 : 87);
+        return 0;
+    }
+    for (u32 i = 0; i < count; ++i)
+        out[i] = src[i];
+    return count;
+}
 u32 WIN(GetLogicalDrives, 0) GetLogicalDrives(void) {
     char root[] = "A:\\";
     u32 mask = 0;

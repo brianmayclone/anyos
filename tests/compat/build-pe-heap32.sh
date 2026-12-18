@@ -7,7 +7,7 @@ printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS InterlockedIncrement@4 InterlockedD
     HeapCreate@12 HeapDestroy@4 HeapAlloc@12 HeapFree@12 \
     HeapReAlloc@16 HeapSize@12 SetHandleCount@4 GetLogicalDrives@0 \
     GetLogicalDriveStringsA@8 GetLogicalDriveStringsW@8 GetProcessHeap@0 HeapSetInformation@16 \
-    GetLastError@0 ExitProcess@4 >"$work/kernel32.def"
+    QueryDosDeviceW@12 GetErrorMode@0 SetErrorMode@4 GetLastError@0 ExitProcess@4 >"$work/kernel32.def"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
 printf '%s\n' 'LIBRARY user32.dll' EXPORTS CharUpperW@4 CharLowerW@4 >"$work/user32.def"
 llvm-dlltool -m i386 -k -d "$work/user32.def" -l "$work/user32.lib"

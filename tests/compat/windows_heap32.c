@@ -2,6 +2,9 @@
 #include <stdint.h>
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
+API U GetErrorMode(void);
+API U SetErrorMode(U);
+API U QueryDosDeviceW(const uint16_t *, uint16_t *, U);
 API U SetHandleCount(U);
 API uint16_t *CharUpperW(uint16_t *);
 API uint16_t *CharLowerW(uint16_t *);
@@ -91,5 +94,21 @@ void mainCRTStartup(void) {
         CharLowerW(word) != word || word[0] != 'z' || word[1] != 0x00fc ||
         (U)CharUpperW((uint16_t *)'c') != 'C' || (U)CharLowerW((uint16_t *)'X') != 'x')
         ExitProcess(20);
+    U original = GetErrorMode();
+    if (SetErrorMode(0x8001) != original || GetErrorMode() != 0x8001 ||
+        SetErrorMode(2) != 0x8001 || SetErrorMode(original) != 2 || GetErrorMode() != original)
+        ExitProcess(21);
+    U chars = QueryDosDeviceW(0, wide, 105);
+    if (chars != 4 || wide[0] != 'C' || wide[1] != ':' || wide[2] || wide[3])
+        ExitProcess(22);
+    if (QueryDosDeviceW(L"C:", wide, 1) || GetLastError() != 122 ||
+        QueryDosDeviceW(L"C:\\", wide, 105) || GetLastError() != 2)
+        ExitProcess(23);
+    chars = QueryDosDeviceW(L"c:", wide, 105);
+    if (chars != sizeof(L"\\Device\\HarddiskVolume1\0") / sizeof *wide)
+        ExitProcess(24);
+    for (U i = 0; i < chars; ++i)
+        if (wide[i] != L"\\Device\\HarddiskVolume1\0"[i])
+            ExitProcess(25);
     ExitProcess(0);
 }
