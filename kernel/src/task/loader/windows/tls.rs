@@ -252,12 +252,13 @@ pub(super) fn plugin(
         copy_to_user_pd(pd, entry, &code);
         protect_mapped_page_range(pd, entry, 1, PAGE_USER)?;
         Ok((entry, pages))
-    })();
+    })().and_then(|mapped| {
+        crate::syscall::windows::register_plugin(pd.as_u64(), module)?;
+        Ok(mapped)
+    });
     if result.is_err() {
         crate::syscall::handlers::discard_process_pages(template, end);
         copy_to_user_pd(pd, SLOT_ARRAY + slot as u64 * 8, &[0; 8]);
-    } else {
-        register_module(pd.as_u64(), module);
     }
     result
 }

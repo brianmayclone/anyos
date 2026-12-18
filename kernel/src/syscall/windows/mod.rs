@@ -22,7 +22,7 @@ mod sections;
 #[cfg(target_arch = "x86_64")]
 mod threads;
 #[cfg(target_arch = "x86_64")]
-pub(crate) use threads::{register_module, ThreadModule, NORMAL_PRIORITY};
+pub(crate) use threads::{register_module, register_plugin, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod registry;
 mod resources;
 mod rpc;
@@ -969,6 +969,13 @@ fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
     }
     #[cfg(target_arch = "x86_64")]
     if let Some(name) = read_wxe_string(name_ptr, wide) {
+        let Some(loader) = current_process_pd().and_then(threads::loader) else { return 0 };
+        let _guard = loader.lock();
+        // A concurrent load may have installed the module while we waited.
+        let base = wxe_get_module_handle(name_ptr, wide);
+        if base != 0 {
+            return base;
+        }
         if let Some(base) = load_plugin(&name, callback) {
             return base;
         }
@@ -1031,6 +1038,10 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
 
 fn plugin_failure(base: u64) -> u64 {
     if let Some(pd) = current_process_pd() {
+        #[cfg(target_arch = "x86_64")]
+        let loader = threads::loader(pd);
+        #[cfg(target_arch = "x86_64")]
+        let _guard = loader.as_ref().map(|l| l.lock());
         let mut table = WXE_PROCESSES.lock();
         if let Some(proc) = table.iter_mut().find(|p| p.pd == pd) {
             // Reserve the slot until process teardown, as the failed

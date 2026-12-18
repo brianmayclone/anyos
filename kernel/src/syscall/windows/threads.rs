@@ -2,6 +2,7 @@
 //! The generated CreateThread code invokes the callbacks in user mode.
 use super::*;
 use crate::syscall::handlers::{self, helpers};
+use crate::sync::mutex::Mutex;
 use crate::task::scheduler;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -60,10 +61,23 @@ pub(crate) fn register_module(pd: u64, module: ThreadModule) {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Workers {
     pub modules: Vec<Arc<ThreadModule>>,
     running: Vec<Arc<Worker>>,
+    loader: Arc<Mutex<()>>,
+}
+
+impl Default for Workers {
+    fn default() -> Self {
+        Self { modules: Vec::new(), running: Vec::new(), loader: Arc::new(Mutex::new(())) }
+    }
+}
+
+// Serialize plugin publication with worker creation and storage teardown.
+// Never hold WXE_PROCESSES across a mapping, filesystem operation or wait.
+pub(super) fn loader(pd: u64) -> Option<Arc<Mutex<()>>> {
+    let table = WXE_PROCESSES.lock();
+    Some(table.iter().find(|p| p.pd == pd)?.workers.loader.clone())
 }
 
 pub(super) struct Worker {
@@ -71,6 +85,7 @@ pub(super) struct Worker {
     suspended: AtomicBool,
     status: AtomicU32,
     storage: Storage,
+    late_tls: Spinlock<Vec<Storage>>,
 }
 
 pub(super) fn current() -> Option<Arc<Worker>> {
@@ -89,6 +104,65 @@ struct Storage {
     start: u64,
     size: u64,
     compat: bool,
+}
+
+/// LoadLibrary already installed the main thread's template. Every other
+/// live thread, including a worker calling LoadLibrary, needs an independent
+/// copy before DLL_PROCESS_ATTACH. The existing callback lists must not
+/// gain retroactive DLL_THREAD_ATTACH or DLL_THREAD_DETACH notifications.
+pub(crate) fn register_plugin(pd: u64, module: ThreadModule) -> Result<(), &'static str> {
+    if module.size == 0 {
+        register_module(pd, module);
+        return Ok(());
+    }
+    let workers = {
+        let processes = WXE_PROCESSES.lock();
+        let process = processes.iter().find(|p| p.pd == pd).ok_or("wxe: no process")?;
+        process.workers.running.clone()
+    };
+    let size = align_up(module.size, PAGE_SIZE);
+    let mut pending = Vec::with_capacity(workers.len());
+    let mut prepare = || -> Result<(), &'static str> {
+        for worker in &workers {
+            // Use the kernel-owned vector location, never a pointer read
+            // back from the guest's TEB. The module slot is loader-checked.
+            let slot = worker.storage.start + PAGE_SIZE + 8 * module.slot as u64;
+            if worker.storage.compat || read_user_u64(slot) != Some(0) {
+                return Err("wxe: unavailable worker TLS slot");
+            }
+            let start = handlers::map_thread_storage(size, true);
+            if start == 0 || start == u64::MAX {
+                return Err("wxe: worker TLS allocation failed");
+            }
+            pending.push((slot, Storage { start, size, compat: false }));
+            // Anonymous pages provide the zero-filled tail.
+            if !module.initial.is_empty() &&
+                !helpers::copy_to_user_bytes(start, &module.initial, module.initial.len())
+            {
+                return Err("wxe: worker TLS initialization failed");
+            }
+        }
+        for (slot, storage) in &pending {
+            if !write_user_u64(*slot, storage.start) {
+                return Err("wxe: worker TLS publication failed");
+            }
+        }
+        Ok(())
+    };
+    if let Err(err) = prepare() {
+        for (slot, storage) in pending {
+            if read_user_u64(slot) == Some(storage.start) {
+                write_user_u64(slot, 0);
+            }
+            storage.release();
+        }
+        return Err(err);
+    }
+    for (worker, (_, storage)) in workers.iter().zip(pending) {
+        worker.late_tls.lock().push(storage);
+    }
+    register_module(pd, module);
+    Ok(())
 }
 
 impl Storage {
@@ -226,6 +300,8 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
     {
         return None;
     }
+    let loader = loader(pd)?;
+    let _guard = loader.lock();
     let modules = {
         let processes = WXE_PROCESSES.lock();
         processes
@@ -284,6 +360,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
         suspended: AtomicBool::new(suspended),
         status: AtomicU32::new(STILL_ACTIVE),
         storage,
+        late_tls: Spinlock::new(Vec::new()),
     });
     let handle = handles::open(handles::Object::Worker(worker.clone()));
     if handle == 0
@@ -359,6 +436,8 @@ pub(super) fn finish(status: u32) {
         return;
     };
     let tid = scheduler::current_tid();
+    let Some(loader) = loader(pd) else { return };
+    let _guard = loader.lock();
     let worker = {
         let mut processes = WXE_PROCESSES.lock();
         let Some(p) = processes.iter_mut().find(|p| p.pd == pd) else {
@@ -372,5 +451,9 @@ pub(super) fn finish(status: u32) {
     };
     worker.status.store(status, Ordering::Release);
     handles::remove_tls(tid);
+    let late = core::mem::take(&mut *worker.late_tls.lock());
+    for storage in late {
+        storage.release();
+    }
     worker.storage.release();
 }

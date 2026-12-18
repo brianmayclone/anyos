@@ -78,7 +78,22 @@ static U32 *data(void) {
 
 #ifdef LIBRARY
 __declspec(dllexport) int dll_ready(void) {
-    return stage == 2 && data()[0] == 0x1235 && data()[1] == 42;
+    return stage == 2 && data() && data()[0] == 0x1235 && data()[1] == 42;
+}
+
+__declspec(dllexport) int claim_template(U32 marker) {
+    U32 *p = data();
+    if (!p || p[0] != initial || p[1])
+        return 0;
+    p[1] = marker;
+    return 1;
+}
+
+// This module refuses process attach. No future thread may call it.
+int reject(Handle module, U32 reason, void *reserved) {
+    if (reason != 1 || stage != 1 || !data() || data()[1] != 42)
+        ExitProcess(61);
+    return 0;
 }
 
 int dllmain(Handle module, U32 reason, void *reserved) {
@@ -96,6 +111,29 @@ IMPORT int dll_ready(void);
 static U32 dynamic_slot, pid, tid;
 static volatile int detached;
 static int (*plugin_ready)(void);
+static int (*claim_template)(U32);
+static Handle plugin;
+
+static U32 load_plugin(void *unused) {
+    if (LoadLibraryA("reject.dll") || GetLastError() != 1114)
+        return 4;
+    plugin = LoadLibraryA("plugin.dll");
+    if (!plugin)
+        return 1;
+    plugin_ready = (int (*)(void))GetProcAddress(plugin, "dll_ready");
+    claim_template = (int (*)(U32))GetProcAddress(plugin, "claim_template");
+    return plugin_ready && plugin_ready() && claim_template ? 0 : 2;
+}
+
+static U32 check_existing(void *unused) {
+    return claim_template(65) ? 0 : 3;
+}
+
+static int completed(Handle thread) {
+    U32 code;
+    return thread && !WaitForSingleObject(thread, 5000) &&
+           GetExitCodeThread(thread, &code) && !code && CloseHandle(thread);
+}
 static unsigned long long lock, changed, section[5];
 static volatile int signaled;
 static U32 fiber;
@@ -166,11 +204,15 @@ void mainCRTStartup(void) {
     if (!event || WaitForSingleObject(event, 0) || WaitForSingleObject(event, 0)
         || !ResetEvent(event) || WaitForSingleObject(event, 0) != 258 || !CloseHandle(event))
         ExitProcess(13);
-    Handle plugin = LoadLibraryA("plugin.dll");
-    if (!plugin || LoadLibraryA("plugin.dll") != plugin)
+    // Load on a worker. Existing threads get their own initial template
+    // without retroactive DLL_THREAD_ATTACH notifications. A later worker
+    // still receives both the TLS callback and the DLL entry point.
+    Handle existing = CreateThread(0, 0, check_existing, 0, 4, 0);
+    if (!existing || !completed(CreateThread(0, 0, load_plugin, 0, 0, 0)) ||
+        LoadLibraryA("plugin.dll") != plugin)
         ExitProcess(14);
-    plugin_ready = (int (*)(void))GetProcAddress(plugin, "dll_ready");
-    if (!plugin_ready || !plugin_ready() || !dll_ready() || data()[1] != 24)
+    if (!claim_template(64) || ResumeThread(existing) != 1 || !completed(existing) ||
+        !dll_ready() || data()[1] != 24)
         ExitProcess(15);
     sync_objects();
     fiber = FlsAlloc(dispose);
@@ -223,7 +265,7 @@ static void attach(Handle module, U32 reason, void *reserved) {
     if (reason == 3 && data()[1] == 66)
         detached = 1;
 #endif
-    if ((reason != 1 && reason != 2) || slot == ~0u || data()[0] != initial || data()[1])
+    if ((reason != 1 && reason != 2) || slot == ~0u || !data() || data()[0] != initial || data()[1])
         return;
 #ifdef LIBRARY
     data()[0]++;

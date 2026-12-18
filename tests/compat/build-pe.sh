@@ -251,6 +251,8 @@ lld-link /dll /nodefaultlib /entry:dllmain /base:0x100100000 /out:"$dir/adjacent
     /implib:"$tmp/adjacent.lib" "$tmp/dll.obj" "$tmp/kernel32.lib"
 lld-link /dll /nodefaultlib /entry:dllmain /base:0x290000000 /out:"$dir/plugin.dll" \
     /implib:"$tmp/plugin.lib" "$tmp/dll.obj" "$tmp/kernel32.lib"
+lld-link /dll /nodefaultlib /entry:reject /base:0x291000000 /out:"$dir/reject.dll" \
+    /implib:"$tmp/reject.lib" "$tmp/dll.obj" "$tmp/kernel32.lib"
 "${compile[@]}" -o "$tmp/client.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/tls.exe" \
     "$tmp/client.obj" "$tmp/adjacent.lib" "$tmp/kernel32.lib"
