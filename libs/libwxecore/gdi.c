@@ -72,6 +72,8 @@ typedef struct {
   Handle id;
   Object *selected[5];
   Point pos, brush_origin;
+  Rect window_bounds;
+  int shaped;
   int bk_mode, rop, stretch, screen, window, dirty;
   Color text, background, dc_brush, dc_pen;
 } Context;
@@ -894,17 +896,65 @@ EXPORT int SetWindowRgn(Handle hwnd, Handle id, int redraw) {
     SetLastError(1400);
     return 0;
   }
+  Context *dc = context(hwnd);
+  if (!dc || !dc->window) {
+    SetLastError(1400);
+    return 0;
+  }
   uint64_t tl = r ? (unsigned)r->left | ((uint64_t)(unsigned)r->top << 32) : 0;
   uint64_t br = r ? (unsigned)r->right | ((uint64_t)(unsigned)r->bottom << 32) : 0;
   if (!WxeWindowRegion(hwnd, (!!id) | (!!redraw << 1), tl, br)) {
     SetLastError(50);
     return 0;
   }
+  dc->shaped = !!r;
+  dc->window_bounds = r ? *r : (Rect){0};
   // The host owns an immutable copy. Retire the transferred GDI handle
   // immediately so callers cannot change the active mask or free it twice.
   if (id)
     DeleteObject(id);
   return 1;
+}
+// WXE supports MM_TEXT and rectangular window regions. Preserve unclamped
+// region edges on the DC, as the client area can grow after SetWindowRgn.
+EXPORT int GetClipBox(Handle id, Rect *out) {
+  if (!out) {
+    SetLastError(87);
+    return 0;
+  }
+  Rect box;
+  if (id == UINT32_MAX && GetDC(0) == id) {
+    box = screen_rect(); // display before the first window
+  } else {
+    Context *dc = context(id);
+    if (!dc) {
+      SetLastError(6);
+      return 0;
+    }
+    if (dc->window) {
+      if (!GetClientRect(id, &box))
+        return 0;
+      if (dc->shaped) {
+        box.left = max_i(box.left, dc->window_bounds.left);
+        box.top = max_i(box.top, dc->window_bounds.top);
+        box.right = min_i(box.right, dc->window_bounds.right);
+        box.bottom = min_i(box.bottom, dc->window_bounds.bottom);
+      }
+    } else if (dc->screen) {
+      box = screen_rect();
+    } else {
+      Object *bm = dc->selected[BITMAP];
+      // The initial monochrome bitmap is logical, with no pixel allocation.
+      box = bm == stock(DEFAULT_BITMAP) ? (Rect){0, 0, 1, 1}
+                                        : (Rect){0, 0, bm->image.w, bm->image.h};
+    }
+  }
+  if (box.left >= box.right || box.top >= box.bottom) {
+    *out = (Rect){0};
+    return 1;
+  }
+  *out = box;
+  return 2;
 }
 EXPORT int GetRgnBox(Handle id, Rect *out) {
   Rect *r = region(id);

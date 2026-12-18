@@ -83,10 +83,13 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
         !destroy(area_id) || bounds(area_id, extent))
         return 0;
     int (*shape)(uintptr_t, uintptr_t, int) = GetProcAddress(user, "SetWindowRgn");
+    int (*clip)(uintptr_t, int *) = GetProcAddress(gdi, "GetClipBox");
     area_id = region(-4, 2, 8, 20);
     if (!shape || !area_id || shape(0, area_id, 0) || bounds(area_id, extent) != 2 ||
         shape(h, face, 0) || !shape(h, area_id, 1) || destroy(area_id) || bounds(area_id, extent) ||
-        !shape(h, 0, 1))
+        !clip || clip(dc, extent) != 2 || extent[0] || extent[1] != 2 || extent[2] != 8 || extent[3] != 20 ||
+        !shape(h, region(3, 3, 3, 4), 0) || clip(dc, extent) != 1 || extent[2] ||
+        !shape(h, 0, 1) || clip(dc, extent) != 2 || extent[2] != 250 || extent[3] != 140)
         return 0;
     int tm[15], box[4] = {0, 0, 180, 60};
     int line = draw(dc, L"Hall", -1, box, 0x420);

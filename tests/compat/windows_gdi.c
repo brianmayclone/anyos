@@ -40,6 +40,8 @@ static Handle visible = 42;
 int WxeWindowRegion(Handle hwnd, unsigned flags, uint64_t tl, uint64_t br) {
   if (hwnd != visible)
     return 0;
+  if (flags == 1)
+    return tl == 6 && br == 0x0000000200000009ull;
   if (flags == 3)
     return tl == 0x00000001fffffffeull && br == 0x0000000500000003ull;
   return !flags && !tl && !br;
@@ -116,6 +118,8 @@ int main(void) {
   Handle screen = CreateDCA("display", NULL, NULL, NULL);
   Handle other = CreateDCW(monitor, NULL, NULL, NULL);
   assert(screen && other && screen != other && GetDeviceCaps(screen, 88) == 144);
+  Rect clip_bounds;
+  assert(GetClipBox(screen, &clip_bounds) == 2 && clip_bounds.right == 1024 && clip_bounds.bottom == 768);
   assert(DeleteDC(screen) && DeleteDC(other) && !GetDeviceCaps(screen, 88));
   assert(!CreateDCA("printer", NULL, NULL, NULL));
   Paint ps;
@@ -130,7 +134,13 @@ int main(void) {
   Handle mask = CreateRectRgn(-2, 1, 3, 5);
   assert(mask && !SetWindowRgn(43, mask, 1) && PtInRegion(mask, 2, 4));
   assert(SetWindowRgn(42, mask, 1) && !DeleteObject(mask));
+  assert(GetClipBox(window, &clip_bounds) == 2 && !clip_bounds.left && clip_bounds.top == 1 && clip_bounds.bottom == 4 && clip_bounds.right == 3);
+  assert(SetWindowRgn(42, CreateRectRgn(6, 0, 9, 2), 0));
+  assert(GetClipBox(window, &clip_bounds) == 1 && !clip_bounds.left && !clip_bounds.right && !clip_bounds.top && !clip_bounds.bottom);
   assert(SetWindowRgn(42, 0, 0));
+  assert(GetClipBox(window, &clip_bounds) == 2 && clip_bounds.right == 6 && clip_bounds.bottom == 4);
+  assert(!GetClipBox(screen, &clip_bounds) && clip_bounds.right == 6 && !GetClipBox(window, NULL));
+  assert(GetClipBox(a, &clip_bounds) == 2 && clip_bounds.right == 1 && clip_bounds.bottom == 1);
   Handle r = CreateRectRgn(8, 3, -2, -4);
   assert(r && !SelectObject(a, r) && GetRgnBox(r, &bounds) == 2);
   assert(bounds.left == -2 && bounds.top == -4 && PtInRegion(r, -2, -4) && !PtInRegion(r, 8, 0));
@@ -143,6 +153,7 @@ int main(void) {
   assert(DeleteObject(other_region) && DeleteObject(r) && !GetRgnBox(r, &bounds));
   Handle small = CreateCompatibleBitmap(window, 3, 2);
   Handle a0 = SelectObject(a, small);
+  assert(GetClipBox(a, &clip_bounds) == 2 && clip_bounds.right == 3 && clip_bounds.bottom == 2);
   assert(a0 && !DeleteObject(small) && !SelectObject(b, small));
   Handle red = CreateSolidBrush(255);
   assert(FillRect(a, &(Rect){-1, -1, 5, 5}, red));
