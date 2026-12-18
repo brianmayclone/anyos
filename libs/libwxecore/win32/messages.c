@@ -337,6 +337,7 @@ u32 WIN(SetWindowLongA, 12) SetWindowLongA(u32 h, int index, u32 value) {
 }
 #endif
 #include "window_props.h"
+#include "rectangles.h"
 
 enum { TOUCH_DEFAULT, TOUCH_CLIENT, TOUCH_NONE };
 int WIN(RegisterTouchHitTestingWindow, 8) RegisterTouchHitTestingWindow(uintptr_t hwnd, u32 policy) {
