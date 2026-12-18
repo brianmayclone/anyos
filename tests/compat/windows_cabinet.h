@@ -1,19 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "cabinet.inc"
-typedef struct {
-    int size;
-    const char *name, *disk, *path;
-    void *user;
-    int file;
-    uint16_t date, time, attr, set, index, folder;
-    int error;
-} CabNotice;
-__declspec(dllimport) void *FDICreate(void *(*)(u32), void (*)(void *), int (*)(const char *, int, int),
-                                      u32 (*)(int, void *, u32), u32 (*)(int, const void *, u32),
-                                      int (*)(int), int (*)(int, int, int), int, int *);
-__declspec(dllimport) int FDICopy(void *, const char *, const char *, int, int (*)(int, CabNotice *), void *,
-                                  void *);
-__declspec(dllimport) int FDIDestroy(void *);
+#include "windows_fdi.h"
+static const unsigned char *cab_data = cabinet;
+static unsigned cab_size = sizeof cabinet;
 static unsigned cursor, delivered, closed, allocs;
 static void *cab_alloc(u32 n) {
     void *p = HeapAlloc(GetProcessHeap(), 0, n);
@@ -32,10 +21,10 @@ static int cab_open(const char *file, int mode, int perm) {
     return file[0] == 'a' ? 3 : -1;
 }
 static u32 cab_read(int fd, void *dst, u32 n) {
-    if (fd != 3 || cursor > sizeof cabinet || n > sizeof cabinet - cursor)
+    if (fd != 3 || cursor > cab_size || n > cab_size - cursor)
         return ~0u;
     for (u32 i = 0; i < n; i++)
-        ((unsigned char *)dst)[i] = cabinet[cursor++];
+        ((unsigned char *)dst)[i] = cab_data[cursor++];
     return n;
 }
 static u32 cab_write(int fd, const void *src, u32 n) {
@@ -52,7 +41,7 @@ static int cab_close(int fd) {
     return 0;
 }
 static int cab_seek(int fd, int offset, int mode) {
-    if (fd != 3 || mode || offset < 0 || (u32)offset > sizeof cabinet)
+    if (fd != 3 || mode || offset < 0 || (u32)offset > cab_size)
         return -1;
     return cursor = offset;
 }
@@ -76,6 +65,21 @@ static int cabinet_test(void) {
     cabinet[sizeof cabinet - 1] ^= 1;
     if (FDICopy(ctx, "a.cab", "", 0, cab_notice, 0, &delivered) || err[0] != 4 || !err[2] ||
         delivered != 33792 || closed != 2)
+        return 0;
+    for (unsigned aligned = 0; aligned < 2; ++aligned) {
+        cab_data = aligned ? lzx1 : lzx0;
+        cab_size = aligned ? sizeof lzx1 : sizeof lzx0;
+        delivered = 0;
+        if (!FDICopy(ctx, "a.cab", "", 0, cab_notice, 0, &delivered) ||
+            delivered != 33792 || err[2] || closed != 3 + aligned)
+            return 0;
+    }
+    // Remove the second frame's packed data while keeping its declared
+    // output size. The codec must reject it before any file callback.
+    delivered = 0;
+    lzx1[cab_size - 6] = 0;
+    if (FDICopy(ctx, "a.cab", "", 0, cab_notice, 0, &delivered) ||
+        err[0] != 4 || !err[2] || delivered || closed != 5)
         return 0;
     return FDIDestroy(ctx) && !allocs;
 }

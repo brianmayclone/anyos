@@ -112,11 +112,11 @@ typedef struct {
     u32 size, files, folder_count, folder_step, reserved;
 } Cabinet;
 
-static int folder(Context *ctx, const Cabinet *cab, u16 index, u8 **result, u32 *size) {
-    const u8 *f = cab->folders + index * cab->folder_step;
+#include "cabinet_lzx.h"
+
+static int decode_folder(Context *ctx, const Cabinet *cab, const u8 *f, Lzx *lzx,
+                         u8 **result, u32 *size) {
     u32 at = le32(f), blocks = le16(f + 4), method = le16(f + 6);
-    if (method > 1)
-        return 6;
     if (!blocks || blocks > MAX_ARCHIVE / BLOCK)
         return 4;
     u8 *dst = ctx->alloc(blocks * BLOCK);
@@ -135,7 +135,10 @@ static int folder(Context *ctx, const Cabinet *cab, u16 index, u8 **result, u32 
         if (sum && sum != checksum(block + 4, 4 + cab->reserved + packed))
             return 4;
         const u8 *src = cab->data + at;
-        if (method == 1) {
+        if (lzx) {
+            if ((i + 1 < blocks && n != BLOCK) || !lzx_frame(lzx, src, packed, dst, used, n))
+                return 4;
+        } else if (method == 1) {
             if (!mszip(ctx, src, packed, dst, used, n))
                 return 4;
         } else {
@@ -147,8 +150,30 @@ static int folder(Context *ctx, const Cabinet *cab, u16 index, u8 **result, u32 
         used += n;
         at += packed;
     }
+    if (lzx) {
+        if (lzx->remaining)
+            return 4;
+        lzx_translate(dst, used, lzx->intel);
+    }
     *size = used;
     return 0;
+}
+
+static int folder(Context *ctx, const Cabinet *cab, u16 index, u8 **result, u32 *size) {
+    const u8 *f = cab->folders + index * cab->folder_step;
+    u32 method = le16(f + 6);
+    if (method <= 1)
+        return decode_folder(ctx, cab, f, NULL, result, size);
+    unsigned bits = method >> 8;
+    if ((method & 255) != 3 || bits < 15 || bits > 21)
+        return 6;
+    Lzx *state = ctx->alloc(sizeof *state);
+    if (!state)
+        return 5;
+    lzx_init(state, bits);
+    int status = decode_folder(ctx, cab, f, state, result, size);
+    ctx->release(state);
+    return status;
 }
 
 static int safe_name(const char *p) {

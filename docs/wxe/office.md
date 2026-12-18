@@ -145,6 +145,19 @@ python3 tests/compat/windows_office.py \
   --output build/office-retail-check
 ```
 
+Add `--cabinet-probe` to decode all four original cabinets in a PE32 guest
+through the public FDI callbacks. The [LZX test](../../tests/compat/windows_office_cab.c)
+checks file counts, lengths and CRC32 values against an independent extraction.
+The four cabinets contain 244 entries and 187,051,487 bytes in total.
+This checks decompression independently of signature validation.
+
+For a local-source deployment attempt, combine `--odt`, `--retail-root`
+and `--odt-local`. The runner stages only the four cabinets under the
+deployment tool's `Office/Data` directory and rechecks the setup executable.
+It sets [SourcePath and Version](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/office-deployment-tool-configuration-options)
+in the XML. The retail disc launcher stays in a separate directory.
+The full Office data streams are still absent.
+
 Add `--inspector-probe` to extract the package inspector with
 `cabextract` and run it independently on a fresh snapshot. The
 [managed runtime #141](https://github.com/brianmayclone/anyos/issues/141)

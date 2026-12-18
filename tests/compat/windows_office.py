@@ -54,10 +54,14 @@ def verify(path, kind):
           f"unexpected {kind} SHA-256, see docs/wxe/office.md")
 
 
-def stage_retail(source, profile):
+def stage_retail(source, profile, *, cabinets_only=False):
     # Preserve the relative layout used by the root launcher. Only copy
     # the bootstrap files listed here, never a full mounted volume.
     for relative, kind in RETAIL_FILES.items():
+        # Do not let the retail launcher collide with the separate ODT
+        # setup.exe on a case-insensitive guest volume.
+        if cabinets_only and not relative.endswith(".cab"):
+            continue
         target = profile / relative
         check(target.resolve() == target and not target.exists(), "unexpected retail destination")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -74,10 +78,14 @@ def stage(args, work):
     drive = root / "System/var/wxe/drive_c"
     profile = drive / "Users/Default"
     office = profile / "odt"
+    config = CONFIG
+    if getattr(args, "odt_local", False):
+        config = CONFIG.replace(
+            '<Add ', r'<Add SourcePath="C:\Users\Default\odt" Version="16.0.17928.20148" AllowCdnFallback="FALSE" ')
     for folder in (drive, profile, office):
         check(folder.resolve() == folder, "unexpected link in private sysroot")
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "odt.xml").write_text(CONFIG)
+        (folder / "odt.xml").write_text(config)
     commands = []
     with (args.output / "stage.log").open("w") as log:
         def run(*cmd):
@@ -104,6 +112,12 @@ def stage(args, work):
             commands.extend(["odt.exe", "setup.exe /configure odt.xml"])
         if args.retail_root:
             stage_retail(args.retail_root, profile)
+            if getattr(args, "odt_local", False):
+                stage_retail(args.retail_root, office, cabinets_only=True)
+                verify(office / "setup.exe", "setup.exe")
+            if getattr(args, "cabinet_probe", False):
+                run(Path(__file__).with_name("build-pe-office-cab.sh"), office / "checkcab.exe")
+                commands.insert(0, "checkcab.exe")
             if args.inspector_probe:
                 # This is a separate dependency probe. The stock medium
                 # keeps the managed helper inside the installation cabinet.
@@ -214,6 +228,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--odt", type=Path, help="Microsoft ODT 16.0.20527.20150")
     parser.add_argument("--retail-root", type=Path, help="Root of mounted en-US retail 16.0.17928.20148 media")
+    parser.add_argument("--cabinet-probe", action="store_true",
+                        help="Check all four pinned retail cabinets through the PE32 FDI API")
+    parser.add_argument("--odt-local", action="store_true",
+                        help="Stage the local retail cabinets beside the extracted deployment tool")
     parser.add_argument("--inspector-probe", action="store_true",
                         help="Also test the managed desktop package inspector from the retail cabinet")
     parser.add_argument("--setup64", type=Path, help="Office/Setup64.exe from 16.0.17928.20148")
@@ -231,6 +249,10 @@ def main():
     args = parser.parse_args()
     if not (args.odt or args.retail_root or args.msaa_probe):
         parser.error("provide --odt, --retail-root or --msaa-probe")
+    if args.cabinet_probe and not args.retail_root:
+        parser.error("--cabinet-probe requires --retail-root")
+    if args.odt_local and not (args.odt and args.retail_root):
+        parser.error("--odt-local requires --odt and --retail-root")
     if args.inspector_probe and not args.retail_root:
         parser.error("--inspector-probe requires --retail-root")
     args.output = args.output.resolve()
