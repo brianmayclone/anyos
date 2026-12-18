@@ -2,7 +2,12 @@
 // Compare an integer grid against OpenCL C via the real Linux ICD loader.
 // The optional native dispatch is a separate prerequisite, never a fallback.
 #define _DEFAULT_SOURCE
+#ifdef TEST_GRID_IL
+#define CL_USE_DEPRECATED_OPENCL_1_2_APIS
+#define CL_TARGET_OPENCL_VERSION 300
+#else
 #define CL_TARGET_OPENCL_VERSION 120
+#endif
 #include <CL/cl.h>
 #include <CL/cl_ext.h>
 #include <stdint.h>
@@ -20,11 +25,16 @@
 } while (0)
 
 enum { LOCAL = 64, N = 4096, BYTES = (N + 1) * sizeof(cl_uint) };
+#ifdef TEST_GRID_IL
+#include "kernel_il.h"
+#else
 static const char *source =
     "__kernel void transform(__global uint *p) {"
     "    uint i = get_global_id(0);"
     "    p[i] = (p[i] * 17u + i) ^ 0x81008001u;"
     "}";
+
+#endif
 
 static cl_uint input(cl_uint i) {
     return 0x80000007u + i * 0x1234567u;
@@ -80,7 +90,14 @@ static void run(cl_platform_id platform, cl_device_id device) {
     CHECK(status);
     cl_command_queue queue = clCreateCommandQueue(context, device, 0, &status);
     CHECK(status);
+#ifdef TEST_GRID_IL
+    const char *unsupported = "__kernel void f() {}";
+    if (clCreateProgramWithSource(context, 1, &unsupported, NULL, &status) ||
+        status != CL_COMPILER_NOT_AVAILABLE) exit(1);
+    cl_program program = clCreateProgramWithIL(context, kernel_il, sizeof(kernel_il), &status);
+#else
     cl_program program = clCreateProgramWithSource(context, 1, &source, NULL, &status);
+#endif
     CHECK(status);
     status = clBuildProgram(program, 1, &device, NULL, NULL, NULL);
     if (status != CL_SUCCESS) {
@@ -101,6 +118,15 @@ static void run(cl_platform_id platform, cl_device_id device) {
     cl_uint in[N + 1], out[N + 1] = {0};
     for (cl_uint i = 0; i <= N; ++i) in[i] = input(i);
     cl_event events[3];
+#ifdef TEST_GRID_IL
+    if (clEnqueueReadBuffer(queue, buffer, CL_TRUE, SIZE_MAX, 4, out, 0, NULL, NULL)
+            != CL_INVALID_VALUE) exit(1);
+    if (clEnqueueWriteBuffer(queue, buffer, CL_FALSE, 0, BYTES, in, 1, NULL, NULL)
+            != CL_INVALID_EVENT_WAIT_LIST) exit(1);
+    size_t invalid = LOCAL - 1;
+    if (clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &global, &invalid, 0, NULL, NULL)
+            != CL_INVALID_WORK_GROUP_SIZE) exit(1);
+#endif
     CHECK(clEnqueueWriteBuffer(queue, buffer, CL_FALSE, 0, BYTES, in, 0, NULL, &events[0]));
     CHECK(clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &global, &local, 1, events, &events[1]));
     CHECK(clEnqueueReadBuffer(queue, buffer, CL_FALSE, 0, BYTES, out, 1, &events[1], &events[2]));

@@ -66,3 +66,41 @@ truncated input and incorrect indexing. Place the executable in `/opt`
 and run `lxe run --user /opt/ilprobe` for the GPU checks. Each of three
 dispatches must match a CPU reference for all 4,096 words and leave an
 extra guard word untouched.
+
+## Isolated OpenCL driver preview
+
+The optional Grid ICD lets a Linux client use the normal OpenCL loader to
+discover a verified Grid device and submit the same offline Kernel IL.
+It publishes a platform only after a successful 64-word hardware readback
+with an intact guard. A virtual adapter keeps its virtual designation.
+No OpenCL conformance version is claimed.
+
+This preview supports one context device, synchronous in-order queues,
+read/write buffers, completion events, and single-argument kernels with a
+local width of 64. The driver accepts the restricted SPIR-V subset through
+`clCreateProgramWithIL`. It has no online OpenCL C compiler, image objects,
+GL sharing or profiling. Applications calling unsupported entry points may
+fail. Keep the driver out of the system-wide vendor directory.
+
+Build on Linux x86-64 with OpenCL headers, the ICD loader development
+package, Clang with a SPIR-V backend, SPIRV-Tools and Python 3.
+
+```sh
+tests/compat/lxe_cl_icd.sh build/anyos-cl
+```
+
+Stage the generated directory at `/opt/anyos-cl` inside the Linux guest.
+Install `ocl-icd-libopencl1` and `clinfo` in LXE. In a Linux shell under
+the standard LXE user, select this driver only for the test process.
+
+```sh
+OCL_ICD_VENDORS=/opt/anyos-cl/vendors clinfo -l
+OCL_ICD_VENDORS=/opt/anyos-cl/vendors /opt/anyos-cl/loaderprobe
+```
+
+The loader probe creates a context, queue, program and kernel. It links
+the write, dispatch and read commands with events and checks the result
+against the CPU reference. In the AMD-backed VirGL guest, `clinfo` found
+one virtual GPU and the probe passed all 4,096 words and the guard.
+Resolve 21.2.2 selected OpenCL automatically, then failed to initialize
+its DVIP board manager. See [the application report](https://github.com/brianmayclone/anyos/issues/488).
