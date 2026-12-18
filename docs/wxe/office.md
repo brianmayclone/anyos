@@ -11,7 +11,7 @@ into the Office application directory in an isolated anyOS guest.
 | Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
 | Offline registry | The [registry worker](https://github.com/brianmayclone/anyos/issues/369) merged and staged the registry |
 | File publication | [RepoMan](https://github.com/brianmayclone/anyos/issues/388) completed publication using the copy fallback on exFAT |
-| Configuration | At 66%, [App-V registration](https://github.com/brianmayclone/anyos/issues/450) reached [RPC interface registration](https://github.com/brianmayclone/anyos/issues/466) |
+| Configuration | At 66%, [App-V registration](https://github.com/brianmayclone/anyos/issues/450) started Integrator and later reported a [duplicate RPC endpoint](https://github.com/brianmayclone/anyos/issues/474) |
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in
@@ -76,6 +76,19 @@ The runtime supports same-process thread queries and short path requests
 on volumes without 8.3 aliases. The BCrypt implementation covers SHA-256
 and random bytes. Restart Manager enumerates files open by same-user WXE
 processes. MSDelta decompression remains unsupported.
+
+The legacy [CryptoAPI Base provider](https://github.com/brianmayclone/anyos/issues/471)
+supports verification-only contexts and MD5 for compatibility with App-V.
+The package and catalog checks retain their SHA-256 verification paths.
+
+The Win64 loader reports error 127 when a named or ordinal export is
+missing. A [guest probe](https://github.com/brianmayclone/anyos/issues/475)
+compares five API set lookups with their existing WXE implementations.
+A second test loads a DLL twice and calls
+[`FreeLibraryAndExitThread`](https://github.com/brianmayclone/anyos/issues/362)
+on a worker. The remaining reference stays usable. WXE tracks explicit
+references and retains mappings until process teardown. Final DLL detach
+and reclamation during the process lifetime remain open.
 
 Win64 file ranges are shared across WXE opens of the same normalized
 path. The guest probe exercises shared and exclusive ranges, high offsets,
@@ -231,6 +244,12 @@ identity. A guest test starts a PE32 child that binds to a Win64 server
 and exchanges UTF-16 strings, an output integer and a return value.
 A truncated request fails before the manager runs. The test also checks
 denied endpoints, unsupported authentication and shutdown.
+
+For [`RpcServerRegisterIf3`](https://github.com/brianmayclone/anyos/issues/466)
+the kernel captures the interface descriptor during registration and
+checks the caller identity recorded when the message was sent. The
+PE32 and PE32+ tests verify that a denied request never enters the
+callback. They also exercise slot reuse and default registration.
 
 The [NDR32 interpreter](https://github.com/brianmayclone/anyos/issues/238)
 supports explicit primitive bindings and a subset of Oi2 procedure
