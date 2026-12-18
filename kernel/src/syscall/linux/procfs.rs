@@ -20,6 +20,7 @@ const LINUX_PROC_NET_TCP6: u16 = 140;
 const LINUX_PROC_RANDOM_DIR: u16 = 141;
 const LINUX_PROC_BOOT_ID: u16 = 142;
 pub(super) const LINUX_PROC_NS_NET: u16 = 143;
+const LINUX_PROC_PID_EXE_TARGET: u16 = 144;
 
 /// Namespace descriptors refer to nsfs, even when opened through procfs.
 pub(super) fn namespace_type(file: u16) -> Option<u64> {
@@ -113,6 +114,24 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     fd as u64
 }
 
+/// Use the loader's executable name, never argv[0]. Resolve it through
+/// the caller's LXE root and mount table, just like a self-exec.
+pub(super) fn executable_path(tid: u32) -> Result<String, i32> {
+    use crate::task::scheduler;
+    if !scheduler::linux_owns_fds(tid) {
+        return Err(EACCES);
+    }
+    let exe = scheduler::thread_linux_exe(tid).ok_or(ENOENT)?;
+    if !exe.starts_with('/') {
+        return Err(ENOENT);
+    }
+    let path = crate::fs::path::normalize(&exe);
+    if linux_path_under_rootfs("/proc", &mounts::pseudo(&path)) {
+        return Err(ENOENT);
+    }
+    Ok(path)
+}
+
 pub(super) fn linux_open_proc_fd_entry(
     abs: &str,
     file: u16,
@@ -120,11 +139,21 @@ pub(super) fn linux_open_proc_fd_entry(
     linux_flags: u64,
 ) -> Option<u64> {
     const O_NOFOLLOW: u64 = 0o400000;
-    if file == LINUX_PROC_PID_ROOT_LINK {
+    if matches!(file, LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_EXE) {
         if linux_flags & 0xc0 == 0xc0 {
             return Some(linux_err(EEXIST));
         }
         if linux_flags & O_NOFOLLOW == 0 {
+            if file == LINUX_PROC_PID_EXE {
+                // Never create, overwrite or truncate through an exe link.
+                if linux_flags & opath::O_PATH == 0 && linux_flags & (3 | 0o100 | 0o1000) != 0 {
+                    return Some(linux_err(EACCES));
+                }
+                return Some(match executable_path(packed) {
+                    Ok(path) => linux_open_linux_path(&path, linux_flags, 0),
+                    Err(errno) => linux_err(errno),
+                });
+            }
             // Return a real directory description of this LXE root. All
             // later *at calls retain the normal mount and rootfs checks.
             return Some(linux_open_linux_path("/", linux_flags, 0));
@@ -215,7 +244,7 @@ pub(super) fn linux_read_proc_file(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
-    if file & PROC_WRITEONLY != 0 || file == LINUX_PROC_PID_ROOT_LINK {
+    if file & PROC_WRITEONLY != 0 || matches!(file, LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_EXE) {
         return linux_err(EBADF);
     }
     let file = file & !PROC_WRITABLE;
@@ -246,7 +275,7 @@ pub(super) fn linux_copy_proc_content(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
-    if file & PROC_WRITEONLY != 0 || file == LINUX_PROC_PID_ROOT_LINK {
+    if file & PROC_WRITEONLY != 0 || matches!(file, LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_EXE) {
         return linux_err(EBADF);
     }
     let file = file & !PROC_WRITABLE;
@@ -444,6 +473,7 @@ pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u
         return Some((LINUX_PROC_SELF_LINK, 0));
     }
     match visible_proc_node(path) {
+        Some((LINUX_PROC_PID_EXE, pid)) if !nofollow => Some((LINUX_PROC_PID_EXE_TARGET, pid)),
         Some((LINUX_PROC_PID_ROOT_LINK, pid)) if !nofollow => Some((LINUX_PROC_PID_ROOT_TARGET, pid)),
         Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && proc_socket_inode(packed).is_some() => {
             Some((LINUX_PROC_PID_SOCKET_TARGET, packed))
@@ -731,6 +761,12 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(stat_ptr, ino, false));
     }
+    if file == LINUX_PROC_PID_EXE_TARGET {
+        return match executable_path(pid) {
+            Ok(path) => linux_stat_translated(&linux_translate_absolute_path(&path), stat_ptr, false),
+            Err(errno) => linux_err(errno),
+        };
+    }
     if file == LINUX_PROC_PID_ROOT_TARGET {
         return linux_stat_translated(&current_linux_rootfs(), stat_ptr, false);
     }
@@ -783,6 +819,12 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(statx_ptr, ino, true));
+    }
+    if file == LINUX_PROC_PID_EXE_TARGET {
+        return match executable_path(pid) {
+            Ok(path) => linux_statx_translated(&linux_translate_absolute_path(&path), statx_ptr, false),
+            Err(errno) => linux_err(errno),
+        };
     }
     if file == LINUX_PROC_PID_ROOT_TARGET {
         return linux_statx_translated(&current_linux_rootfs(), statx_ptr, false);

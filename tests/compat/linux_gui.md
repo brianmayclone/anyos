@@ -320,6 +320,11 @@ name, checks that the field changed, then quits without adding an account.
 The `firefox/` and `thunderbird/` output directories contain screenshots
 and serial logs. The pixel checks expect the default 1024 × 768 desktop.
 
+The [executable link regression](linux_proc_exe.c) opens `/proc/self/exe`
+directly and relative to a procfs directory descriptor. It compares ELF
+bytes, file identity, size and seek position with the loaded executable.
+It also checks that `lstat` and `O_PATH | O_NOFOLLOW` preserve the link.
+
 The kernel regressions in `linux_gui.py` cover Linux process maps,
 shared memory resized after unlink, socket buffer sizes and inspecting
 a child exit status before reaping it. They apply

@@ -528,16 +528,10 @@ pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u
         let Some((LINUX_PROC_PID_EXE, tid)) = linux_proc_node(&linux_path) else {
             return linux_err(ENOENT);
         };
-        if !crate::task::scheduler::linux_owns_fds(tid) {
-            return linux_err(EACCES);
-        }
-        let Some(exe) = crate::task::scheduler::thread_linux_exe(tid) else {
-            return linux_err(ENOENT);
+        linux_path = match procfs::executable_path(tid) {
+            Ok(path) => path,
+            Err(errno) => return linux_err(errno),
         };
-        if !exe.starts_with('/') || exe.starts_with("/proc/") {
-            return linux_err(ENOENT);
-        }
-        linux_path = crate::fs::path::normalize(&exe);
     }
     let translated = linux_translate_absolute_path(&linux_path);
     let resolved = match linux_resolve_translated_path(&translated, true, false) {
