@@ -136,10 +136,13 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         SetLastError(87);
         return 0;
     }
-    // WXE starts console children without allocating a new console and
-    // uses NORMAL_PRIORITY_CLASS. STARTF_USESTDHANDLES selects a remap.
-    if (pa || ta || (flags & ~0x08000020u) || env || (startup->flags & ~0x100u) ||
-        (startup->flags && !inherit)) {
+    // WXE opens windows in their normal state. STARTF_USESHOWWINDOW
+    // with SW_SHOWNORMAL requests exactly that, without inheriting any
+    // handles. Keep rejecting hidden, minimized and maximized startup.
+    const u32 use_show = 0x1, use_std = 0x100;
+    if (pa || ta || (flags & ~0x08000020u) || env || (startup->flags & ~(use_show | use_std)) ||
+        ((startup->flags & use_show) && startup->show != 1) ||
+        ((startup->flags & use_std) && !inherit)) {
         SetLastError(50);
         return 0;
     }
@@ -154,7 +157,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         return 0;
     }
     u32 streams[3] = {0, 1, 2};
-    if (startup->flags & 0x100) {
+    if (startup->flags & use_std) {
         for (u32 i = 0; i < 3; ++i) {
             uintptr_t value = startup->standard[i];
             // Win64 GetStdHandle returns sign-extended console constants.
