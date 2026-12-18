@@ -2251,6 +2251,15 @@ static int proc_container(void) {
         CHECK(!mkdir("sys/fs/cgroup/test", 0755));
         CHECK(!umount("sys/fs/cgroup") && access("sys/fs/cgroup/test", F_OK) < 0);
         CHECK(mkdir("sys/fs/cgroup/test", 0755) < 0 && errno == EROFS);
+        CHECK(!mkdir("dev", 0755));
+        CHECK(!mount("tmpfs", "dev", "tmpfs", MS_NOEXEC | MS_NOSUID, "size=1m,mode=755"));
+        CHECK(!mkdir("dev/shm", 01777) && !mkdir("dev/shm/covered", 0700));
+        target = open("dev/shm", O_PATH | O_DIRECTORY);
+        CHECK(target >= 0);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", target);
+        CHECK(!mount("shm", link, "tmpfs", flags, "mode=1777,size=67108864") && !close(target));
+        CHECK(access("dev/shm/covered", F_OK) < 0 && errno == ENOENT);
+        CHECK(!mkdir("dev/shm/private", 0700) && access("/dev/shm/private", F_OK) < 0);
         CHECK(!mount("tmpfs", "sys/fs/cgroup", "tmpfs", flags, "mode=755"));
         CHECK(!mkdir("sys/fs/cgroup/test", 0755));
         const char *group = "/sys/fs/cgroup/devices/test-bind";
@@ -2293,6 +2302,11 @@ static int proc_container(void) {
         CHECK(mkdir("/sys/fs/cgroup/devices/sub", 0755) < 0 && errno == EROFS);
         puts("READONLY CGROUP BIND PASS");
         puts("PRIVATE CGROUP TMPFS PASS");
+        CHECK(!statfs("/dev/shm", &fs) && fs.f_type == 0x01021994);
+        CHECK((unsigned long long)fs.f_blocks * fs.f_bsize == 67108864);
+        CHECK(!access("/dev/shm/private", F_OK) && !umount("/dev/shm"));
+        CHECK(!access("/dev/shm/covered", F_OK) && access("/dev/shm/private", F_OK) < 0);
+        puts("NESTED SHM PASS");
         CHECK(open("/sys/devices/system/cpu/online", O_WRONLY) < 0 && errno == EROFS);
         CHECK(!umount2("/sys", MNT_DETACH));
         CHECK(!umount2("/proc", MNT_DETACH));
@@ -2304,6 +2318,8 @@ static int proc_container(void) {
     // Top-level /proc remains protected. Clean up from the original namespace.
     char path[128];
     snprintf(path, sizeof path, "%s/proc", dir);
+    CHECK(!rmdir(path));
+    snprintf(path, sizeof path, "%s/dev", dir);
     CHECK(!rmdir(path));
     snprintf(path, sizeof path, "%s/sys", dir);
     CHECK(!rmdir(path) && !rmdir(dir));

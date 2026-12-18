@@ -899,6 +899,7 @@ fn mount_ram(
     // A private disk alias is resolved at VFS dispatch after pivot_root.
     // Pin the covered directory before validation, including for mutations
     // through the original tree or an unrelated namespace.
+    let parent_ram = tmpfs::volume(&path).map(|(volume, _)| volume);
     let covered = if matches!(private_mount(&path), Some(tmpfs::Route::Disk { .. })) {
         Some(files::pin_path(
             &target,
@@ -913,20 +914,24 @@ fn mount_ram(
     if table.len() == MAX_BINDS {
         return Err(ENOMEM);
     }
-    // A sysfs mount owns an immutable, separately pinned directory tree.
-    // Permit a new, non-executable tmpfs over its controller directory.
-    // The pinned disk ancestor still protects the rest of the rootfs.
-    let controller_root = source == "/" && !volume.readonly && volume.quota.noexec
-        && !volume.quota.devtmpfs && covering(&table, &target).is_some_and(|b| {
+    // A private memory mount already covers this part of the pinned disk
+    // tree. Only allow a separate noexec tmpfs inside the same parent that
+    // passed directory validation. Sysfs exposes only its controller root.
+    let nested_tmpfs = source == "/" && !volume.readonly && volume.quota.noexec
+        && !volume.quota.devtmpfs && !volume.file_only()
+        && covering(&table, &target).is_some_and(|b| {
             b.shared == 0 && b.master == 0 && b.source.as_ref() == "/"
-                && b.ram.as_ref().is_some_and(|v| v.quota.sysfs)
-                && target.strip_prefix(b.target.as_ref()) == Some("/fs/cgroup")
+                && b.ram.as_ref().is_some_and(|v| {
+                    parent_ram.as_ref().is_some_and(|parent| Arc::ptr_eq(parent, v))
+                        && ((!v.readonly && !v.file_only())
+                            || (v.quota.sysfs && target.strip_prefix(b.target.as_ref()) == Some("/fs/cgroup")))
+                })
         });
     let pivoted = pivoted(&table);
     if table.iter().any(|b| {
         linux_path_under_rootfs(&target, &b.target)
             || (!pivoted
-                && !controller_root
+                && !nested_tmpfs
                 && b.ram.is_none()
                 && (overlap(&target, &b.source) || overlap(&target, &b.target)))
     }) {
@@ -952,7 +957,7 @@ fn mount_ram(
             flags: MS_NOSUID
                 | (if volume.quota.devtmpfs { 0 } else { MS_NODEV })
                 | (if volume.readonly { MS_RDONLY } else { 0 })
-                | (if controller_root { MS_NOEXEC } else { 0 }),
+                | (if nested_tmpfs { MS_NOEXEC } else { 0 }),
             ram: Some(volume),
             entry,
         },
