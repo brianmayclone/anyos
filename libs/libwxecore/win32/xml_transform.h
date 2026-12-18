@@ -30,7 +30,7 @@ typedef struct Temporary {
 
 typedef struct {
     const XmlNode *style, *xml;
-    u32 sheet, root, current, depth, budget, error, count, allocated;
+    u32 sheet, root, current, depth, budget, search_budget, error, count, allocated;
     Output out;
     Temporary *temp;
     struct {
@@ -225,16 +225,31 @@ static XmlSlice variable(Transform *t, XmlSlice name) {
 static XmlSlice evaluate(Transform *t, XmlSlice expr, u32 depth);
 static int predicate(Transform *t, XmlSlice expr, u32 depth);
 
+static int step(Transform *t) {
+    if (!t->budget || t->error)
+        return 0;
+    --t->budget;
+    return 1;
+}
+
 static u32 find_string(Transform *t, XmlSlice hay, XmlSlice needle) {
     if (!needle.len)
         return 0;
     for (u32 i = 0; i + needle.len <= hay.len; ++i) {
-        if (needle.len > t->budget) {
-            xsl_error(t, UNSUPPORTED);
-            break;
+        // A first-character mismatch costs one comparison, not a full
+        // pattern scan. Repeated long partial matches are still bounded.
+        u32 j = 0;
+        while (j < needle.len) {
+            if (!t->search_budget) {
+                xsl_error(t, UNSUPPORTED);
+                return UINT32_MAX;
+            }
+            --t->search_budget;
+            if (hay.p[i+j] != needle.p[j])
+                break;
+            ++j;
         }
-        t->budget -= needle.len;
-        if (xml_equal((XmlSlice){hay.p + i, needle.len}, needle))
+        if (j == needle.len)
             return i;
     }
     return UINT32_MAX;
@@ -288,7 +303,7 @@ static int predicate(Transform *t, XmlSlice expr, u32 depth) {
 }
 
 static XmlSlice evaluate(Transform *t, XmlSlice expr, u32 depth) {
-    if (depth > 32 || t->error || !t->budget--)
+    if (depth > 32 || !step(t))
         return xsl_error(t, UNSUPPORTED);
     expr = trim(expr);
     const XmlNode *n = t->xml;
@@ -564,14 +579,14 @@ static int root_attribute(Transform *t, u32 instruction, u32 node, XmlSlice path
 static void apply_template(Transform *t, u32 node) {
     const XmlNode *n = t->style, *x = t->xml;
     u32 best = 0, priority = 0, previous = t->current;
-    if (t->depth >= XML_DEPTH_LIMIT || !t->budget--) {
+    if (t->depth >= XML_DEPTH_LIMIT || !step(t)) {
         xsl_error(t, UNSUPPORTED);
         return;
     }
     ++t->depth;
     t->current = node;
     for (u32 j = n[t->sheet].first; j; j = n[j].next) {
-        if (!t->budget--) {
+        if (!step(t)) {
             xsl_error(t, UNSUPPORTED);
             break;
         }
@@ -713,7 +728,7 @@ static void call_template(Transform *t, u32 call) {
         if (INSTRUCTION(n, j, "with-param"))
             assign(t, j);
     for (u32 j = n[t->sheet].first; j; j = n[j].next) {
-        if (!t->budget--) {
+        if (!step(t)) {
             xsl_error(t, UNSUPPORTED);
             break;
         }
@@ -736,7 +751,7 @@ static void execute(Transform *t, u32 parent) {
     u32 count = t->count, allocated = t->allocated;
     Temporary *mark = t->temp;
     for (u32 j = n[parent].first; j && !t->error; j = n[j].next) {
-        if (!t->budget--) {
+        if (!step(t)) {
             xsl_error(t, UNSUPPORTED);
             break;
         }
@@ -791,7 +806,10 @@ static u32 run_sheet(Transform *t, const XmlTree *sheet, const XmlTree *input, P
     t->sheet = sheet->root;
     t->xml = input->nodes;
     t->root = input->root;
-    t->budget = 4000000;
+    // Per-transform limits. The parser caps input at 262144 nodes and
+    // 8388608 UTF-16 units, so these independent counters cannot overflow.
+    t->budget = 4000000 + 16 * input->count;
+    t->search_budget = 4000000 + 8 * input->nodes[0].raw.len;
     for (u32 j = 0; j < p->count; ++j) {
         XmlSlice name = {p->params[j].name, SysStringLen(p->params[j].name)};
         XmlSlice value = {p->params[j].value, SysStringLen(p->params[j].value)};

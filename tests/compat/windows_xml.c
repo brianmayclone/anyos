@@ -897,6 +897,31 @@ static int transform_test(Dom *doc) {
         SLOT(proc, 15, Bool *)(proc, &done) != 0x80004001 || done)
         return 130;
     release(proc);
+    // Both probes use equally long strings. The first differs on the
+    // initial unit at every offset, the second only on the last unit.
+    static W hay[8193], needle[1025];
+    for (U j = 0; j < 8192; ++j)
+        hay[j] = 'a';
+    for (U j = 0; j < 1024; ++j)
+        needle[j] = 'a';
+    needle[0] = 'b';
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:output omit-xml-declaration='yes'/><x:param name='hay'/><x:param name='needle'/>"
+          L"<x:template match='/'><x:if test='not(contains($hay, $needle))'>"
+          L"<x:element name='absent'/></x:if></x:template></x:stylesheet>", 1) ||
+        SLOT(sheet, 7, Dom *)(sheet, style) || child(sheet, 9, &proc) ||
+        SLOT(proc, 7, Value)(proc, input) || parameter(proc, L"hay", hay) ||
+        parameter(proc, L"needle", needle) || SLOT(proc, 15, Bool *)(proc, &done) || !done ||
+        SLOT(proc, 14, Value *)(proc, &result) || result.type != 8 ||
+        !equal(result.s, L"<absent/>") || VariantClear(&result))
+        return 131;
+    needle[0] = 'a';
+    needle[1023] = 'b';
+    if (parameter(proc, L"needle", needle) ||
+        SLOT(proc, 15, Bool *)(proc, &done) != 0x80004001 || done)
+        return 132;
+    release(proc);
     if (release(style) || release(sheet))
         return 126;
     return 0;
