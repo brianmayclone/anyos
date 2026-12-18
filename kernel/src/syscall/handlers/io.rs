@@ -136,6 +136,7 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                 }
                 FdKind::PipeRead { .. }
                 | FdKind::LinuxProc { .. }
+                | FdKind::UnixPty { .. }
                 | FdKind::LinuxPath { .. }
                 | FdKind::LinuxEvent { .. }
                 | FdKind::LinuxSocket { .. }
@@ -234,6 +235,7 @@ pub fn sys_read(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                 }
                 FdKind::PipeWrite { .. }
                 | FdKind::LinuxProc { .. }
+                | FdKind::UnixPty { .. }
                 | FdKind::LinuxPath { .. }
                 | FdKind::LinuxEvent { .. }
                 | FdKind::LinuxSocket { .. }
@@ -550,6 +552,10 @@ pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>
             0 // Tty slot cleared, no resource to decref
         }
         Some(FdKind::LinuxProc { .. }) | Some(FdKind::LinuxFramebuffer { .. }) => 0,
+        Some(FdKind::UnixPty { end }) => {
+            end.decref();
+            0
+        }
         Some(FdKind::LinuxPath { id }) => {
             crate::syscall::linux::path_decref(id);
             0
@@ -630,6 +636,7 @@ pub fn sys_fstat(fd: u32, buf_ptr: u64) -> u32 {
             | FdKind::PipeWrite { .. }
             | FdKind::PipeReadWrite { .. }
             | FdKind::Tty
+            | FdKind::UnixPty { .. }
             | FdKind::PtySlave { .. }
             | FdKind::LinuxProc { .. }
             | FdKind::LinuxPath { .. }
@@ -697,7 +704,7 @@ pub fn sys_isatty(fd: u32) -> u32 {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
-            FdKind::Tty | FdKind::PtySlave { .. } => 1,
+            FdKind::Tty | FdKind::PtySlave { .. } | FdKind::UnixPty { .. } => 1,
             FdKind::File { .. }
             | FdKind::PipeRead { .. }
             | FdKind::PipeWrite { .. }
@@ -960,6 +967,7 @@ fn incref_fd_kind(kind: crate::fs::fd_table::FdKind) {
         FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
         FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
         FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::incref_duplex(pipe_id),
+        FdKind::UnixPty { end } => { end.incref(); }
         FdKind::LinuxPath { id } => crate::syscall::linux::path_incref(id),
         FdKind::LinuxEvent { id } => crate::syscall::linux::event_incref(id),
         FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_incref(socket_id),
@@ -979,6 +987,7 @@ fn decref_fd_kind(kind: crate::fs::fd_table::FdKind) {
         FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::decref_read(pipe_id),
         FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::decref_write(pipe_id),
         FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::decref_duplex(pipe_id),
+        FdKind::UnixPty { end } => { end.decref(); }
         FdKind::LinuxPath { id } => crate::syscall::linux::path_decref(id),
         FdKind::LinuxEvent { id } => crate::syscall::linux::event_decref(id),
         FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_decref(socket_id),

@@ -29,6 +29,8 @@ pub enum FdKind {
     LinuxProc { file: u16, pid: u32, position: u32, mount: u32 },
     /// Socket exposed by the lxe Linux ABI.
     LinuxSocket { socket_id: u32 },
+    /// A descriptor-owned Unix98 terminal endpoint (including SCM_RIGHTS).
+    UnixPty { end: crate::ipc::pty::Endpoint },
     /// Linux O_PATH descriptor retaining metadata only.
     LinuxPath { id: u32 },
     /// LXE eventfd counter or epoll interest list.

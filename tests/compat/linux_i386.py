@@ -30,6 +30,7 @@ def prepare(root, opt, glibc):
                                    ("linux_auxv.c", "aux64", "aux32"),
                                    ("linux_close_range.c", "close64", "close32"),
                                    ("linux_schedule.c", "sched64", "sched32"),
+                                   ("linux_ptmx.c", "ptmx64", "ptmx32"),
                                    ("linux_devfd.c", "devfd64", "devfd32"),
                                    ("linux_fifo.c", "fifo64", "fifo32"),
                                    ("linux_packet.c", "packet64", "packet32"),
@@ -115,6 +116,10 @@ def main():
                 check(b"LXE_SCHEDULE_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " SCHED_BATCH, permissions or inheritance failed")
             print("PASS i386 and x86-64 batch policy, fork and per-thread scheduler state")
+            for program in ("ptmx32", "ptmx64"):
+                check(b"LXE_PTMX_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " Unix98 terminal endpoint probe failed")
+            print("PASS i386 and x86-64 PTY lock, termios, forwarding and last close")
             for program, marker in (("ps64", b"LXE_PSELECT_AMD64_OK"),
                                     ("ps32", b"LXE_PSELECT_I386_OK")):
                 check(marker in guest.command("lxe run --user /opt/" + program),

@@ -1,0 +1,298 @@
+//! Unix98 master/slave endpoints using the native terminal line discipline.
+//! Each installed descriptor or queued SCM_RIGHTS reference owns one end.
+//! The master keeps the slave name alive. Unlocking it never grants access
+//! to another native user.
+
+use super::*;
+
+const LIMIT: usize = 64;
+const CAPACITY: usize = 16 * 1024;
+const LINE: usize = 4096;
+
+pub(super) struct State {
+    pub(super) output: VecDeque<u8>,
+    uid: u16,
+    gid: u16,
+    masters: u32,
+    slaves: u32,
+    opened: bool,
+    locked: bool,
+    eof: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Endpoint {
+    pub id: u32,
+    pub master: bool,
+    pub access: u8,
+}
+
+#[derive(Debug)]
+pub(crate) enum Error {
+    Missing,
+    Access,
+    Locked,
+    Exhausted,
+    WouldBlock,
+    Hangup,
+}
+
+impl Endpoint {
+    pub(crate) fn create(uid: u16, gid: u16, access: u8) -> Result<Self, Error> {
+        let mut read_buf = VecDeque::new();
+        let mut line_buf = Vec::new();
+        let mut output = VecDeque::new();
+        read_buf
+            .try_reserve_exact(CAPACITY)
+            .map_err(|_| Error::Exhausted)?;
+        line_buf
+            .try_reserve_exact(LINE)
+            .map_err(|_| Error::Exhausted)?;
+        output
+            .try_reserve_exact(CAPACITY)
+            .map_err(|_| Error::Exhausted)?;
+        let mut ptys = PTYS.lock();
+        if ptys.iter().filter(|p| p.dynamic.is_some()).count() >= LIMIT {
+            return Err(Error::Exhausted);
+        }
+        let id = NEXT_PTY_ID
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .map_err(|_| Error::Exhausted)?;
+        ptys.try_reserve(1).map_err(|_| Error::Exhausted)?;
+        ptys.push(Pty {
+            id,
+            input_pipe: 0,
+            output_pipe: 0,
+            termios: Termios::default(),
+            rows: 25,
+            cols: 80,
+            read_buf,
+            line_buf,
+            dynamic: Some(State {
+                output,
+                uid,
+                gid,
+                masters: 1,
+                slaves: 0,
+                opened: false,
+                locked: true,
+                eof: false,
+            }),
+        });
+        Ok(Self {
+            id,
+            master: true,
+            access,
+        })
+    }
+
+    pub(crate) fn open(id: u32, uid: u16, access: u8) -> Result<Self, Error> {
+        let mut ptys = PTYS.lock();
+        let state = ptys
+            .iter_mut()
+            .find(|p| p.id == id)
+            .and_then(|p| p.dynamic.as_mut())
+            .filter(|s| s.masters != 0)
+            .ok_or(Error::Missing)?;
+        if state.uid != uid && uid != 0 {
+            return Err(Error::Access);
+        }
+        if state.locked {
+            return Err(Error::Locked);
+        }
+        state.slaves = state.slaves.checked_add(1).ok_or(Error::Exhausted)?;
+        state.opened = true;
+        Ok(Self {
+            id,
+            master: false,
+            access,
+        })
+    }
+
+    pub(crate) fn owner(id: u32, by_path: bool) -> Option<(u16, u16)> {
+        let ptys = PTYS.lock();
+        let state = ptys.iter().find(|p| p.id == id)?.dynamic.as_ref()?;
+        (!by_path || state.masters != 0).then_some((state.uid, state.gid))
+    }
+
+    pub(crate) fn incref(self) -> bool {
+        let mut ptys = PTYS.lock();
+        let Some(s) = ptys
+            .iter_mut()
+            .find(|p| p.id == self.id)
+            .and_then(|p| p.dynamic.as_mut())
+        else {
+            return false;
+        };
+        let count = if self.master {
+            &mut s.masters
+        } else {
+            &mut s.slaves
+        };
+        if *count == 0 || *count == u32::MAX {
+            return false;
+        }
+        *count += 1;
+        true
+    }
+
+    pub(crate) fn decref(self) {
+        let mut ptys = PTYS.lock();
+        let Some(i) = ptys.iter().position(|p| p.id == self.id) else {
+            return;
+        };
+        let Some(s) = ptys[i].dynamic.as_mut() else {
+            return;
+        };
+        let count = if self.master {
+            &mut s.masters
+        } else {
+            &mut s.slaves
+        };
+        *count = count.saturating_sub(1);
+        if s.masters == 0 && s.slaves == 0 {
+            let removed = ptys.swap_remove(i);
+            drop(ptys);
+            drop(removed);
+        }
+    }
+
+    pub(crate) fn lock(self, set: Option<bool>) -> Option<bool> {
+        if !self.master {
+            return None;
+        }
+        let mut ptys = PTYS.lock();
+        let s = ptys
+            .iter_mut()
+            .find(|p| p.id == self.id)?
+            .dynamic
+            .as_mut()?;
+        if let Some(value) = set {
+            s.locked = value;
+        }
+        Some(s.locked)
+    }
+
+    pub(crate) fn status(self) -> Option<(usize, bool, bool, bool)> {
+        let ptys = PTYS.lock();
+        let p = ptys.iter().find(|p| p.id == self.id)?;
+        let s = p.dynamic.as_ref()?;
+        if self.master {
+            let n = s.output.len();
+            Some((n, n != 0, p.accepts_input(), s.opened && s.slaves == 0))
+        } else {
+            let n = p.read_buf.len();
+            Some((
+                n,
+                n != 0 || s.eof,
+                s.output.len() + 2 <= CAPACITY,
+                s.masters == 0,
+            ))
+        }
+    }
+
+    pub(crate) fn read(self, buf: &mut [u8]) -> Result<usize, Error> {
+        let mut ptys = PTYS.lock();
+        let p = ptys
+            .iter_mut()
+            .find(|p| p.id == self.id)
+            .ok_or(Error::Missing)?;
+        let s = p.dynamic.as_mut().ok_or(Error::Missing)?;
+        if self.master {
+            let n = s.output.len().min(buf.len());
+            if n == 0 {
+                return Err(if s.opened && s.slaves == 0 {
+                    Error::Hangup
+                } else {
+                    Error::WouldBlock
+                });
+            }
+            for b in &mut buf[..n] {
+                *b = s.output.pop_front().unwrap();
+            }
+            Ok(n)
+        } else if !p.read_buf.is_empty() {
+            let n = if p.termios.lflag & ICANON != 0 {
+                p.read_buf
+                    .iter()
+                    .take(buf.len())
+                    .position(|&b| b == b'\n')
+                    .map_or(buf.len(), |i| i + 1)
+            } else {
+                buf.len()
+            };
+            Ok(p.copy_ready(&mut buf[..n]) as usize)
+        } else if s.masters == 0 || s.eof {
+            s.eof = false;
+            Ok(0)
+        } else {
+            Err(Error::WouldBlock)
+        }
+    }
+
+    pub(crate) fn write(self, buf: &[u8]) -> Result<usize, Error> {
+        let mut ptys = PTYS.lock();
+        let p = ptys
+            .iter_mut()
+            .find(|p| p.id == self.id)
+            .ok_or(Error::Missing)?;
+        let s = p.dynamic.as_mut().ok_or(Error::Missing)?;
+        let mut n = 0;
+        if self.master {
+            for &b in buf {
+                if !p.accepts_input() {
+                    break;
+                }
+                n += 1;
+                if p.termios.lflag & ICANON != 0 {
+                    if b != 0 && b == p.termios.cc[4] {
+                        if p.line_buf.is_empty() {
+                            p.dynamic.as_mut().unwrap().eof = true;
+                        } else {
+                            p.read_buf.extend(p.line_buf.drain(..));
+                        }
+                        continue;
+                    }
+                    // Discard excess canonical input until a delimiter.
+                    if p.line_buf.len() == LINE - 1
+                        && !matches!(b, b'\n' | 8 | 127)
+                        && !(b == b'\r' && p.termios.iflag & ICRNL != 0)
+                    {
+                        continue;
+                    }
+                }
+                p.accept_input_byte(b);
+            }
+        } else {
+            if s.masters == 0 {
+                return Err(Error::Hangup);
+            }
+            for &b in buf {
+                let cr = b == b'\n' && p.termios.oflag & (OPOST | ONLCR) == (OPOST | ONLCR);
+                if s.output.len() + 1 + cr as usize > CAPACITY {
+                    break;
+                }
+                if cr {
+                    s.output.push_back(b'\r');
+                }
+                s.output.push_back(b);
+                n += 1;
+            }
+        }
+        if n == 0 {
+            Err(Error::WouldBlock)
+        } else {
+            Ok(n)
+        }
+    }
+}
+
+impl Pty {
+    fn accepts_input(&self) -> bool {
+        self.dynamic.as_ref().is_some_and(|s| {
+            !s.eof
+                && self.read_buf.len() + self.line_buf.len() < CAPACITY
+                && (self.termios.lflag & ECHO == 0 || s.output.len() + 3 <= CAPACITY)
+        })
+    }
+}

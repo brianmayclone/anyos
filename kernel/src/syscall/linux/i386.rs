@@ -109,6 +109,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         54 if matches!(
             b,
             0x5401..=0x5404 | 0x540f | 0x5410 | 0x5413 | 0x5414 | 0x541b | 0x5421 | 0x802c542a
+                | 0x80045430 | 0x40045431 | 0x80045439 | 0x5441 // Unix98 PTY controls
         ) =>
         {
             LINUX_SYS_IOCTL

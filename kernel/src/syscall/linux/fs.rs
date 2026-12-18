@@ -155,6 +155,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
         return proc_access(file, mode);
     }
     let path = linux_translate_path(&abs);
+    if let Some(ret) = ptmx::access(&path, mode) { return ret; }
     let resolved = match linux_resolve_translated_path(&path, true, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -164,6 +165,9 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
 
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = lookup_path!(path);
+    if let Some(result) = ptmx::open(&mounts::pseudo(&abs), linux_flags) {
+        return result;
+    }
     if mounts::pseudo(&abs) == "/dev/tty" {
         // Existing TTY descriptors survive setsid, the controlling TTY does not.
         if linux_tty_detached() { return linux_err(6); } // ENXIO
@@ -384,6 +388,7 @@ fn linux_sync_fd(fd: u32, flush_hardware: bool) -> u64 {
             | FdKind::PipeWrite { .. }
             | FdKind::PipeReadWrite { .. }
             | FdKind::Tty
+            | FdKind::UnixPty { .. }
             | FdKind::PtySlave { .. }
             | FdKind::LinuxEvent { .. }
             | FdKind::LinuxSocket { .. }
@@ -429,6 +434,7 @@ pub(super) fn linux_log_library_open(
 }
 
 pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -> u64 {
+    if let Some(ret) = ptmx::stat_path(path, stat_ptr, false) { return ret; }
     let path = match linux_resolve_translated_path(path, !nofollow, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -516,6 +522,7 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                 }
                 0
             }
+            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, false, stat_ptr, false),
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 write_linux_stat(stat_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
                 0
@@ -637,6 +644,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                 }
                 0
             }
+            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, false, statx_ptr, true),
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 write_linux_statx(statx_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
                 0
@@ -663,6 +671,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool) -> u64 {
+    if let Some(ret) = ptmx::stat_path(path, statx_ptr, true) { return ret; }
     let path = match linux_resolve_translated_path(path, !nofollow, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -1568,6 +1577,7 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
         Err(errno) => return linux_err(errno),
     };
     let follow_last = (flags & LINUX_AT_SYMLINK_NOFOLLOW) == 0;
+    if let Some(ret) = ptmx::access(&path, mode) { return ret; }
     let resolved = match linux_resolve_translated_path(&path, follow_last, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),

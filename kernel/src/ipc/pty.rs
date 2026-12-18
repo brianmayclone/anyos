@@ -42,6 +42,10 @@ impl Termios {
     }
 }
 
+mod multiplexer;
+pub use multiplexer::Endpoint;
+pub(crate) use multiplexer::Error as EndpointError;
+
 struct Pty {
     id: u32,
     input_pipe: u32,
@@ -51,6 +55,7 @@ struct Pty {
     cols: u16,
     read_buf: VecDeque<u8>,
     line_buf: Vec<u8>,
+    dynamic: Option<multiplexer::State>,
 }
 
 static PTYS: Spinlock<Vec<Pty>> = Spinlock::new(Vec::new());
@@ -70,6 +75,7 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
         cols: 80,
         read_buf: VecDeque::new(),
         line_buf: Vec::new(),
+        dynamic: None,
     });
     id
 }
@@ -79,7 +85,7 @@ pub fn destroy(id: u32) {
         return;
     }
     let mut ptys = PTYS.lock();
-    ptys.retain(|pty| pty.id != id);
+    ptys.retain(|pty| pty.id != id || pty.dynamic.is_some());
 }
 
 pub fn get_termios(id: u32) -> Option<Termios> {
@@ -92,6 +98,9 @@ pub fn get_termios(id: u32) -> Option<Termios> {
 pub fn set_termios(id: u32, termios: Termios) -> bool {
     let mut ptys = PTYS.lock();
     if let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) {
+        if pty.dynamic.is_some() && termios.lflag & ICANON == 0 {
+            pty.read_buf.extend(pty.line_buf.drain(..));
+        }
         pty.termios = termios;
         true
     } else {
@@ -290,7 +299,11 @@ impl Pty {
         }
     }
 
-    fn echo(&self, bytes: &[u8]) {
+    fn echo(&mut self, bytes: &[u8]) {
+        if let Some(state) = self.dynamic.as_mut() {
+            state.output.extend(bytes);
+            return;
+        }
         let _ = crate::ipc::pipe::write_no_pty_notify(self.output_pipe, bytes);
     }
 }

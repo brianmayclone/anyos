@@ -54,6 +54,9 @@ impl Rights {
                 }
                 target.refs = target.refs.checked_add(1).ok_or(ENOMEM)?;
             }
+            FdKind::UnixPty { end } => {
+                if !end.incref() { return Err(EBADF); }
+            }
             FdKind::PipeRead { pipe_id } => anon_pipe::incref_read(pipe_id),
             FdKind::PipeWrite { pipe_id } => anon_pipe::incref_write(pipe_id),
             FdKind::PipeReadWrite { pipe_id } => anon_pipe::incref_duplex(pipe_id),

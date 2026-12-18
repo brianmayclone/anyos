@@ -52,6 +52,7 @@ pub fn sys_exit(status: u32) -> u32 {
                 FdKind::PipeReadWrite { pipe_id } => {
                     crate::ipc::anon_pipe::decref_duplex(*pipe_id);
                 }
+                FdKind::UnixPty { end } => { end.decref(); }
                 FdKind::LinuxPath { id } => {
                     crate::syscall::linux::path_decref(*id);
                 }
@@ -1318,6 +1319,7 @@ pub(crate) fn sys_fork_scoped(
                 FdKind::PipeReadWrite { pipe_id } => {
                     crate::ipc::anon_pipe::incref_duplex(pipe_id);
                 }
+                FdKind::UnixPty { end } => { end.incref(); }
                 FdKind::LinuxPath { id } => {
                     crate::syscall::linux::path_incref(id);
                 }
@@ -1525,6 +1527,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
                 FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
                 FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
                 FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::incref_duplex(pipe_id),
+                FdKind::UnixPty { end } => { end.incref(); }
                 FdKind::LinuxPath { id } => {
                     crate::syscall::linux::path_incref(id)
                 }

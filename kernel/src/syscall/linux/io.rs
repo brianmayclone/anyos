@@ -358,6 +358,7 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
 
     let mut flags = if entry.flags.nonblock { O_NONBLOCK } else { 0 };
     flags |= match entry.kind {
+        crate::fs::fd_table::FdKind::UnixPty { end } => end.access as u64,
         crate::fs::fd_table::FdKind::LinuxPath { id } => return opath::flags(id),
         crate::fs::fd_table::FdKind::File { global_id } => {
             match crate::fs::vfs::get_fd_flags(global_id) {
@@ -433,6 +434,9 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         return linux_err(EBADF);
     };
     match entry.kind {
+        crate::fs::fd_table::FdKind::UnixPty { end } => {
+            return ptmx::transfer(end, buf_ptr, len, entry.flags.nonblock, false);
+        }
         crate::fs::fd_table::FdKind::LinuxPath { .. } => return linux_err(EBADF),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id }
         | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } => {
@@ -471,6 +475,9 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     let Some(entry) = crate::task::scheduler::current_fd_get(fd) else {
         return linux_err(EBADF);
     };
+    if let crate::fs::fd_table::FdKind::UnixPty { end } = entry.kind {
+        return ptmx::transfer(end, buf_ptr, len, entry.flags.nonblock, true);
+    }
     if let crate::fs::fd_table::FdKind::LinuxPath { .. } = entry.kind { return linux_err(EBADF); }
     if let crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } = entry.kind {
         if file & PROC_WRITABLE == 0 { return linux_err(EBADF); }
@@ -587,6 +594,7 @@ pub(super) fn linux_lseek(fd: u32, offset: u64, whence: u64) -> u64 {
             | crate::fs::fd_table::FdKind::PipeWrite { .. }
             | crate::fs::fd_table::FdKind::PipeReadWrite { .. }
             | crate::fs::fd_table::FdKind::Tty
+            | crate::fs::fd_table::FdKind::UnixPty { .. }
             | crate::fs::fd_table::FdKind::PtySlave { .. }
             | crate::fs::fd_table::FdKind::LinuxEvent { .. }
             | crate::fs::fd_table::FdKind::LinuxSocket { .. } => return linux_err(ESPIPE),
@@ -1379,6 +1387,7 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             return socket::socket_readiness(socket_id, events);
         }
+        crate::fs::fd_table::FdKind::UnixPty { end } => ptmx::poll(end, events),
         crate::fs::fd_table::FdKind::LinuxPath { .. } => 0x20, // POLLNVAL
         crate::fs::fd_table::FdKind::LinuxEvent { id } => event::poll(id, events),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
@@ -1469,6 +1478,7 @@ pub(super) fn ms_to_ticks(ms: u64) -> u32 {
 }
 
 pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
+    if let Some(ret) = ptmx::ioctl(fd, request, arg) { return ret; }
     if let Some(ret) = linux_fb_ioctl(fd, request, arg) {
         return ret;
     }
@@ -1788,21 +1798,16 @@ fn linux_tioclinux(fd: u32, arg: u64) -> u64 {
 }
 
 pub(super) fn linux_fd_is_tty(fd: u32) -> bool {
-    if fd < 3 {
-        return matches!(
-            crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind),
-            Some(crate::fs::fd_table::FdKind::Tty)
-                | Some(crate::fs::fd_table::FdKind::PtySlave { .. })
-        );
-    }
+    use crate::fs::fd_table::FdKind;
     matches!(
         crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind),
-        Some(crate::fs::fd_table::FdKind::Tty) | Some(crate::fs::fd_table::FdKind::PtySlave { .. })
+        Some(FdKind::Tty | FdKind::PtySlave { .. } | FdKind::UnixPty { .. })
     )
 }
 
 fn linux_fd_pty_id(fd: u32) -> Option<u32> {
     match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
+        Some(crate::fs::fd_table::FdKind::UnixPty { end }) => Some(end.id),
         Some(crate::fs::fd_table::FdKind::PtySlave { pty_id }) => Some(pty_id),
         _ => None,
     }

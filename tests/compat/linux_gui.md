@@ -181,7 +181,14 @@ unprivileged guest, an unmodified `steam-runtime-launch-client` inside
 `srt-bwrap` reached Valve's launcher service over a bound session bus
 socket. The service returned exit codes 0 and 42. A shell read from
 the forwarded input file and wrote to both forwarded output files.
-Interactive terminal forwarding still needs `/dev/ptmx`.
+The same launcher pair also forwarded a terminal in an unprivileged
+D-Bus session. The shell recognized all three terminal descriptors,
+wrote to stdout and stderr, and returned 42. The Unix98 multiplexer
+uses the native anyOS terminal line discipline and bounded queues.
+`linux_ptmx.c` checks glibc allocation and unlocking, `/dev/pts/N`,
+canonical and raw I/O, window size, fork, poll and last-close hangup
+on both ABIs. Controlling-terminal assignment and foreground process
+group management on these new endpoints remain unsupported.
 
 An unprivileged `pv-adverb` probe inside anyOS propagated exit statuses 0
 and 42. The full launcher reached Valve's 64-bit `steamrt64/steam` inside

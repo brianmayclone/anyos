@@ -26,6 +26,7 @@ mod opath;
 pub(crate) use opath::{path_incref, path_decref};
 mod process;
 mod procfs;
+mod ptmx;
 mod robust;
 pub(crate) use robust::release_current as release_robust_list;
 mod scheduling;

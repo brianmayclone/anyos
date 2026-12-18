@@ -1589,6 +1589,7 @@ fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
         crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } => {
             crate::ipc::anon_pipe::incref_duplex(pipe_id)
         }
+        crate::fs::fd_table::FdKind::UnixPty { end } => { end.incref(); }
         crate::fs::fd_table::FdKind::LinuxPath { id } => {
             crate::syscall::linux::path_incref(id)
         }
@@ -1614,6 +1615,7 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
         crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } => {
             crate::ipc::anon_pipe::decref_duplex(pipe_id)
         }
+        crate::fs::fd_table::FdKind::UnixPty { end } => { end.decref(); }
         crate::fs::fd_table::FdKind::LinuxPath { id } => {
             crate::syscall::linux::path_decref(id)
         }
@@ -1651,6 +1653,9 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         crate::fs::fd_table::FdKind::PipeRead { pipe_id }
         | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id }
         | crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => Some(format!("pipe:[{}]", pipe_id)),
+        crate::fs::fd_table::FdKind::UnixPty { end } => {
+            Some(if end.master { String::from("/dev/pts/ptmx") } else { format!("/dev/pts/{}", end.id) })
+        }
         crate::fs::fd_table::FdKind::Tty | crate::fs::fd_table::FdKind::PtySlave { .. } => {
             Some(String::from("/dev/tty"))
         }
