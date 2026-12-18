@@ -111,9 +111,6 @@ def verify(args):
                 sample = frog.resize((84, 84)).crop((14, 14, 70, 70))
                 diff = ImageChops.difference(sample, welcome.crop((484, 382, 540, 438)))
                 assert max(ImageStat.Stat(diff).mean) < 48, "wrong returning account"
-                for boot in [0, 1]:
-                    log = (out / str(boot) / "guest.log").read_bytes()
-                    assert (b"LXE Manager.app" in log) == (boot == 0)
                 if args.video:
                     for key in ["right", "right", "left", "ret", "esc", "left", "ret"]:
                         guest.key(key)
@@ -143,6 +140,9 @@ def verify(args):
             print("Saved profile", i, flush=True)
             time.sleep(0.6)
             guest.send("stop")
+            log = guest.log.read_bytes()
+            assert b"LXE Manager.app' -> T" not in log, f"LXE autostart on boot {i}"
+            assert b"lxemanager: ui ready" not in log, f"LXE prompt on boot {i}"
 
 
 if __name__ == "__main__":
