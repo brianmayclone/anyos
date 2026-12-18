@@ -805,18 +805,21 @@ pub(super) fn linux_recvfrom(
 }
 
 pub(super) fn linux_sendmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
+    let id = match fd_socket_id(fd) {
+        Ok(id) => id,
+        Err(errno) => return linux_err(errno),
+    };
+    let Some(entry) = socket_entry(id) else { return linux_err(EBADF); };
     let msg = match Message::read(msg_ptr, false) {
         Ok(v) => v,
         Err(errno) => return linux_err(errno),
     };
-    if let Some(entry) = fd_socket_id(fd).ok().and_then(socket_entry) {
-        if let LinuxSocketState::UnixPair { tx, packet, .. } = entry.state {
-            if packet || msg.capacity != 0 {
-                return rights::send(fd, tx, &msg, flags, packet).unwrap_or_else(linux_err);
-            }
+    if let LinuxSocketState::UnixPair { tx, packet, .. } = entry.state {
+        if packet || msg.capacity != 0 {
+            return rights::send(fd, tx, &msg, flags, packet).unwrap_or_else(linux_err);
         }
     }
-    socket_send_iov(fd, &msg, flags)
+    socket_send_iov(fd, &msg, flags, entry.kind)
 }
 
 pub(super) fn linux_sendmmsg(fd: u32, msgvec_ptr: u64, vlen: u64, flags: u64) -> u64 {
@@ -851,15 +854,15 @@ pub(super) fn linux_sendmmsg(fd: u32, msgvec_ptr: u64, vlen: u64, flags: u64) ->
 }
 
 pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
-    let msg = match Message::read(msg_ptr, true) {
-        Ok(v) => v,
-        Err(errno) => return linux_err(errno),
-    };
     let id = match fd_socket_id(fd) {
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF); };
+    let msg = match Message::read(msg_ptr, true) {
+        Ok(v) => v,
+        Err(errno) => return linux_err(errno),
+    };
     if flags & ipv4_errors::MSG_ERRQUEUE != 0 && entry.kind == LinuxSocketKind::InetDatagram {
         return ipv4_errors::receive(id, msg.name, msg.namelen_ptr(), Some(&msg)).unwrap_or_else(linux_err);
     }
@@ -1136,10 +1139,6 @@ pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bo
     }
 }
 
-fn option_socket(fd: u32) -> Result<u32, i32> {
-    fd_socket_id(fd).map_err(|e| if e == ENOTCONN { 88 } else { e }) // ENOTSOCK
-}
-
 fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u64, i32> {
     if !matches!(
         (level, opt),
@@ -1194,7 +1193,7 @@ pub(super) fn linux_setsockopt(
     optval: u64,
     optlen: u64,
 ) -> u64 {
-    let id = match option_socket(fd) {
+    let id = match fd_socket_id(fd) {
         Ok(id) => id,
         Err(e) => return linux_err(e),
     };
@@ -1233,7 +1232,7 @@ pub(super) fn linux_setsockopt(
 }
 
 pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, optlen: u64) -> u64 {
-    let socket_id = match option_socket(fd) {
+    let socket_id = match fd_socket_id(fd) {
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
@@ -1928,9 +1927,12 @@ fn close_socket_state(state: LinuxSocketState) {
 }
 
 fn fd_socket_id(fd: u32) -> Result<u32, i32> {
+    // send(MSG_NOSIGNAL) users retry with write only for an open
+    // non-socket. ENOTCONN describes a socket without a peer.
+    const ENOTSOCK: i32 = 88;
     match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
         Some(FdKind::LinuxSocket { socket_id }) => Ok(socket_id),
-        Some(_) => Err(ENOTCONN),
+        Some(_) => Err(ENOTSOCK),
         None => Err(EBADF),
     }
 }
@@ -2100,18 +2102,13 @@ fn ipv4_mapped_v6(ip: Ipv4Addr) -> Ipv6Addr {
     Ipv6Addr(out)
 }
 
-fn socket_send_iov(fd: u32, msg: &Message, flags: u64) -> u64 {
+fn socket_send_iov(fd: u32, msg: &Message, flags: u64, socket_kind: LinuxSocketKind) -> u64 {
     if msg.count == 0 {
         return 0;
     }
     let (name, namelen) = (msg.name, msg.namelen);
     let mut total = 0u64;
     let mut datagram = Vec::new();
-    let socket_kind = fd_socket_id(fd)
-        .ok()
-        .and_then(socket_entry)
-        .map(|entry| entry.kind)
-        .unwrap_or(LinuxSocketKind::Empty);
     let is_udp = socket_kind == LinuxSocketKind::InetDatagram
         || socket_kind == LinuxSocketKind::Inet6Datagram;
     for idx in 0..msg.count {

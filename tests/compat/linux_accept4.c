@@ -10,6 +10,7 @@ extern int getpeername(int, void *, unsigned *);
 extern int unlink(const char *);
 extern int snprintf(char *, __SIZE_TYPE__, const char *, ...);
 extern int close(int);
+extern int pipe2(int *, int);
 extern int fcntl(int, int, ...);
 extern int getsockopt(int, int, int, void *, unsigned *);
 extern int getpid(void);
@@ -33,10 +34,33 @@ extern int epoll_wait(int, struct epoll_event *, int, int);
 enum { unix_domain = 1, stream = 1, cloexec = 0x80000, nonblock = 0x800,
        getfd = 1, getfl = 3, peercred = 17 };
 #ifdef __i386__
-enum { accept_nr = 364 };
+enum { accept_nr = 364, sendto_nr = 369, sendmsg_nr = 370, recvfrom_nr = 371, recvmsg_nr = 372 };
 #else
-enum { accept_nr = 288 };
+enum { accept_nr = 288, sendto_nr = 44, sendmsg_nr = 46, recvfrom_nr = 45, recvmsg_nr = 47 };
 #endif
+
+// Wakeup pipes use send(MSG_NOSIGNAL) first and fall back to write on
+// ENOTSOCK only. A closed descriptor must still report EBADF.
+static int non_socket(void) {
+    enum { nosignal = 0x4000, not_socket = 88, bad_fd = 9 };
+    int pair[2];
+    char byte = 0;
+    unsigned long msg[7] = {0};
+    if (pipe2(pair, nonblock)) return 0;
+    if (syscall(sendto_nr, pair[1], "w", 1, nosignal, 0, 0) != -1 || *__errno_location() != not_socket ||
+        write(pair[1], "w", 1) != 1 ||
+        syscall(recvfrom_nr, pair[0], &byte, 1, 0, 0, 0) != -1 || *__errno_location() != not_socket ||
+        read(pair[0], &byte, 1) != 1 || byte != 'w' ||
+        syscall(sendmsg_nr, pair[1], msg, 0) != -1 || *__errno_location() != not_socket ||
+        syscall(recvmsg_nr, pair[0], msg, 0) != -1 || *__errno_location() != not_socket)
+        return 0;
+#ifdef __i386__
+    unsigned args[] = {pair[1], (unsigned)&byte, 1, nosignal};
+    if (syscall(102, 9, args) != -1 || *__errno_location() != not_socket) return 0;
+#endif
+    return !close(pair[0]) && !close(pair[1]) &&
+        syscall(sendto_nr, pair[1], "w", 1, nosignal, 0, 0) == -1 && *__errno_location() == bad_fd;
+}
 
 static int credentials(int fd, int pid) {
     struct { int pid; unsigned uid, gid, guard; } c = {0, 0, 0, 42};
@@ -169,6 +193,7 @@ static int tcp_loopback(unsigned family) {
 }
 
 static int check(void) {
+    if (!non_socket()) return 17;
     int pair[2], pid = getpid();
     if (socketpair(unix_domain, stream, 0, pair) || !credentials(pair[0], pid) ||
         !credentials(pair[1], pid))
