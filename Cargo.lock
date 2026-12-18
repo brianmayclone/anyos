@@ -2152,7 +2152,6 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
- "libconf_schema",
  "liblxecore",
 ]
 
