@@ -42,6 +42,7 @@ struct Desktop {
     screen: (u32, u32),
     area: (u32, u32, u32, u32),
     scale: u32,
+    refresh_mhz: u32,
 }
 
 impl Desktop {
@@ -57,10 +58,14 @@ impl Desktop {
         let right = edge(x + aw, lw, w);
         let bottom = edge(y + ah, lh, h);
         let (x, y) = (dpi::scale_size(x, scale), dpi::scale_size(y, scale));
+        let outputs = anyos_std::display::list(16);
+        let refresh_mhz = outputs.iter().filter(|o| o.is_connected())
+            .max_by_key(|o| o.is_primary()).map_or(0, |o| o.refresh_mhz);
         Self {
             screen: (w, h),
             area: (x, y, right.saturating_sub(x), bottom.saturating_sub(y)),
             scale,
+            refresh_mhz,
         }
     }
 
@@ -188,6 +193,7 @@ struct Display {
     base: u32,
     glx: glx::Glx,
     present_events: present::Present,
+    randr: protocol::randr::Randr,
     regions: protocol::Regions,
     renderer: Option<indirect::Renderer>,
     desktop: Desktop,
@@ -236,6 +242,11 @@ impl Display {
         }
         self.desktop = desktop;
         self.state.set_desktop(desktop.screen, desktop.area);
+        let changes = self.randr.configure(
+            SEQUENCE.load(Ordering::Relaxed), sys::uptime_ms(), desktop.screen,
+            desktop.dpi(), desktop.refresh_mhz,
+        );
+        send(fd, &changes)?;
         if old.scale != desktop.scale {
             self.state.set_dpi(desktop.dpi());
             for xid in self.views.keys().copied().collect::<Vec<_>>() {
@@ -980,6 +991,7 @@ impl Display {
                 let tree = &self.tree;
                 let valid = |win| win == ROOT || tree.surfaces.contains_key(&win);
                 self.selection_events.retire(valid);
+                self.randr.retire(valid);
                 self.present_events.retire(&self.tree);
                 self.do_not_propagate
                     .retain(|id, _| self.tree.surfaces.contains_key(id));
@@ -1215,6 +1227,11 @@ impl Display {
                 send(fd, &reply)?;
             }
             98 | 99 => send(fd, &protocol::query_extension(SEQUENCE.load(Ordering::Relaxed), b))?,
+            protocol::randr::OPCODE => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                let valid = b.len() >= 8 && (id(b, 4) == ROOT || self.tree.get(id(b, 4)).is_ok());
+                send(fd, &self.randr.request(seq, b, valid))?;
+            }
             protocol::XFIXES if b[1] == 2 => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let valid = b.len() >= 8 && (id(b, 4) == ROOT || self.tree.get(id(b, 4)).is_ok());

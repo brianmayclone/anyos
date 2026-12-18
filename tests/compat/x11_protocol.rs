@@ -391,6 +391,64 @@ fn raster_target_resolves_the_window_owner_independently_of_the_gc_owner() {
 }
 
 #[test]
+fn randr_discovers_one_live_mode_and_primary_output() {
+    use protocol::randr::*;
+    let mut ext = req(98, 0, 16);
+    put16(&mut ext, 4, 5);
+    ext[8..13].copy_from_slice(b"RANDR");
+    assert_eq!(&protocol::query_extension(7, &ext)[8..12], &[1, OPCODE, EVENT, ERROR]);
+    let mut rr = Randr::default();
+    assert!(rr.configure(1, 123, (1920, 1080), 144, 59_940).is_empty());
+    let mut get = req(OPCODE, 25, 8);
+    put32(&mut get, 4, 1);
+    let r = rr.request(2, &get, true);
+    assert_eq!(r.len(), 32 + 4 * id(&r, 4) as usize);
+    assert_eq!((id(&r, 8), id(&r, 12)), (123, 123));
+    assert_eq!((word(&r, 16), word(&r, 18), word(&r, 20)), (1, 1, 1));
+    let (crtc, output, mode) = (id(&r, 32), id(&r, 36), id(&r, 40));
+    assert_eq!((word(&r, 44), word(&r, 46)), (1920, 1080));
+    assert_eq!(id(&r, 48), 124_291_584);
+    assert_eq!(&r[72..72 + word(&r, 22) as usize], b"1920x1080");
+    get[1] = 31;
+    assert_eq!(id(&rr.request(3, &get, true), 8), output);
+    let mut info = req(OPCODE, 9, 12);
+    put32(&mut info, 4, output);
+    let o = rr.request(4, &info, false);
+    assert_eq!(id(&o, 12), crtc);
+    assert_eq!((id(&o, 16), id(&o, 20)), (339, 191));
+    assert_eq!((id(&o, 36), id(&o, 40)), (crtc, mode));
+    info[1] = 20;
+    assert_eq!(rr.request(5, &info, false)[1], ERROR + 1);
+    put32(&mut info, 4, crtc);
+    let c = rr.request(6, &info, false);
+    assert_eq!((id(&c, 20), id(&c, 32)), (mode, output));
+    assert_eq!(rr.request(7, &info[..8], true)[1], 16);
+    assert_eq!(rr.request(8, &get, false)[1], 3);
+    assert_eq!(rr.request(9, &req(OPCODE, 7, 20), true)[1], 10);
+}
+
+#[test]
+fn randr_notifications_follow_the_selecting_window_and_actual_changes() {
+    use protocol::randr::*;
+    let mut rr = Randr::default();
+    let mut select = req(OPCODE, 4, 12);
+    put32(&mut select, 4, 100);
+    put16(&mut select, 8, 0xffff);
+    assert_eq!(rr.request(1, &select, true)[1], 2);
+    put16(&mut select, 8, 7);
+    assert!(rr.request(2, &select, true).is_empty());
+    let e = rr.configure(3, 10, (1440, 900), 96, 60_000);
+    assert_eq!(e.len(), 96);
+    assert_eq!((e[0], word(&e, 2), id(&e, 16)), (EVENT, 3, 100));
+    assert_eq!((word(&e, 24), word(&e, 26)), (1440, 900));
+    assert_eq!((e[32], e[33], id(&e, 40)), (EVENT + 1, 0, 100));
+    assert_eq!((e[64], e[65], id(&e, 76)), (EVENT + 1, 1, 100));
+    assert!(rr.configure(4, 11, (1440, 900), 96, 60_000).is_empty());
+    rr.retire(|win| win != 100);
+    assert!(rr.configure(5, 12, (1280, 800), 96, 60_000).is_empty());
+}
+
+#[test]
 fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let mut ext = req(98, 0, 20);
     put16(&mut ext, 4, 12);
@@ -398,8 +456,9 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let answer = protocol::query_extension(7, &ext);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
     let names = protocol::query_extension(8, &req(99, 0, 4));
-    assert_eq!(names[1], 4);
-    assert_eq!(&names[51..], b"\x0cBIG-REQUESTS");
+    assert_eq!(names[1], 5);
+    assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
+    assert_eq!(&names[70..], &[0, 0]);
 
     let count = 256 * 256;
     let size = 28 + count * 4;

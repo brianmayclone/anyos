@@ -49,6 +49,9 @@ def _build_disk(root, disk, args, prepare):
     if getattr(args, "bulk_test", False):
         subprocess.run(["cc", "-O2", HERE / "linux_x11_bulk.c", "-lxcb", "-o", opt / "xbulk"],
                        check=True)
+    if getattr(args, "randr_test", False):
+        subprocess.run(["cc", "-O2", HERE / "linux_x11_randr.c", "-lXrandr", "-lX11",
+                        "-o", opt / "xrandrtest"], check=True)
     if getattr(args, "sqlite_test", False):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / "linux_sqlite.c",
                         "-lsqlite3", "-lm", "-ldl", "-o", opt / "sqltest"], check=True)
@@ -224,6 +227,7 @@ def parser(*, output_required=True):
 def main():
     cli = parser()
     cli.add_argument("--namespace-test", action="store_true", help="run Linux namespace and IPC probes")
+    cli.add_argument("--randr-test", action="store_true", help="query the LXE display through libXrandr")
     cli.add_argument("--sqlite-test", action="store_true", help="run static SQLite mapped-file test")
     cli.add_argument("--startup-test", action="store_true", help="test console exits and delayed X11 startup (122 s)")
     cli.add_argument("--bulk-test", action="store_true", help="test large X11 frames over loopback")
@@ -239,6 +243,8 @@ def main():
             check(b"LXE_MAPS_OK" in guest.command("lxe run /opt/maptest"), "Linux process maps test failed")
             guest.bootstrap()
             guest.command("lxe apt install -y " + " ".join(apps), 900)
+            if args.randr_test:
+                guest.command("lxe apt install -y libxrandr2", 300)
             guest.command("lxe ldconfig")
     with boot(args, disk) as guest:
         if args.namespace_test or not args.image:
@@ -251,6 +257,10 @@ def main():
             verify_startup(guest)
         if args.bulk_test:
             verify_bulk(guest)
+        if args.randr_test:
+            log = guest.command("lxe gui --user /opt/xrandrtest", 30)
+            check(b"LXE_RANDR_OK" in log, "Xlib RandR discovery failed")
+            print("PASS RandR primary output, CRTC, geometry and active mode")
         for app in apps:
             verify(guest, app)
 

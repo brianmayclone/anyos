@@ -4,6 +4,8 @@
 mod colors;
 #[path = "fonts.rs"]
 pub(crate) mod fonts;
+#[path = "randr.rs"]
+pub(super) mod randr;
 use core::cell::RefCell;
 use alloc::{
     rc::Rc,
@@ -27,10 +29,10 @@ const BAD_REGION: u8 = 180;
 pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
     use super::glx;
     if b[0] == 99 && b.len() == 4 {
-        let names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS";
+        let names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR";
         let mut out = reply(seq, names.len());
-        out[1] = 4;
-        out[32..].copy_from_slice(names);
+        out[1] = 5;
+        out[32..32 + names.len()].copy_from_slice(names);
         return out;
     }
     if b[0] != 98 || b.len() < 8 || b.len() != 8 + (word(b, 4) as usize).div_ceil(4) * 4 {
@@ -42,6 +44,7 @@ pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
         b"Present" => out[8..12].copy_from_slice(&[1, PRESENT, 0, 0]),
         b"XFIXES" => out[8..12].copy_from_slice(&[1, XFIXES, SELECTION_NOTIFY, BAD_REGION]),
         b"BIG-REQUESTS" => out[8..12].copy_from_slice(&[1, BIG_REQUESTS, 0, 0]),
+        b"RANDR" => out[8..12].copy_from_slice(&[1, randr::OPCODE, randr::EVENT, randr::ERROR]),
         _ => {}
     }
     out
