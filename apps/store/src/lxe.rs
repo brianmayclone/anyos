@@ -185,6 +185,9 @@ fn run(command: &str) -> Result {
         ipc::pipe_close(pipe);
         status
     };
+    if code == liblxecore::daemon::APPROVAL_FAILED {
+        return Err("Administrator approval was not granted. Installation stopped.");
+    }
     if code != 0 {
         return Err("LXE could not complete installation. Check the network and available space.");
     }

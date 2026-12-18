@@ -8,7 +8,8 @@ select another firmware file. All guest writes go to a disposable snapshot.
 
 The test selects the stock account with UID 1000 and waits for the compositor
 to report that identity. It clicks **Install LXE** on the first-login offer,
-checks the package output through GCC and Make, clicks **Done**, then opens
+confirms the system action using the disposable image’s default passwordless
+admin account, checks the package output through GCC and Make, clicks **Done**, then opens
 Terminal and runs `apt --version` and `gcc --version` inside LXE. Keep the
 serial log and screenshots in the local output directory under `build`.
 

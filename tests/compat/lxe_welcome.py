@@ -33,6 +33,9 @@ def main():
                 guest.wait(rb"lxemanager: ui ready \(welcome=true\)")
                 guest.screenshot("offer")
                 mouse((920, 272), "left-down", "left-up")
+                time.sleep(2)
+                guest.screenshot("approval")
+                mouse((622, 505), "left-down", "left-up")
                 output = guest.wait(rb"Setting up make \(|\[ERROR\]\s+pkg:", 900)
                 check(b"Setting up gcc-12-base " in output and b"Setting up gcc " in output
                       and b"Setting up make " in output, "incomplete GCC bootstrap")

@@ -1,9 +1,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use anyos_std::{ipc, process, sys};
+use anyos_std::{authorization::{Action, Approval}, ipc, process, sys};
 
 use crate::config::LxeConfig;
+
+/// EX_NOPERM for the Store's non-interactive CLI progress protocol.
+pub const APPROVAL_FAILED: u32 = 77;
 
 const PIPE_NAME: &str = "lxed";
 const REQUEST_TIMEOUT_MS: u32 = 8_000;
@@ -16,6 +19,7 @@ pub enum LeaseKind {
 
 pub struct RuntimeLease {
     kind: LeaseKind,
+    _approval: Option<Approval>,
     active: bool,
 }
 
@@ -61,7 +65,29 @@ pub fn acquire_run(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease, 
 }
 
 pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease, String> {
-    acquire(config, LeaseKind::Write, &format!("BEGIN_WRITE {}", label))
+    // Finder synchronization changes desktop shortcuts only. Actual runtime
+    // maintenance is shared across accounts. Ask before taking the writer lock.
+    let approval = if label == "apps" { None } else {
+        let action = match label {
+            "init" | "manager-install" => Action::LinuxRuntime,
+            "repair" | "manager-repair" | "ldconfig" => Action::LinuxRepair,
+            "manager-delete" => Action::LinuxRemoval,
+            _ => Action::LinuxPackages,
+        };
+        match action.request() {
+            Ok(approval) => Some(approval),
+            Err(error) => {
+                if crate::package::REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
+                    anyos_std::println!("[ERROR] {}", error);
+                    process::exit(APPROVAL_FAILED);
+                }
+                return Err(String::from(error));
+            }
+        }
+    };
+    let mut lease = acquire(config, LeaseKind::Write, &format!("BEGIN_WRITE {}", label))?;
+    lease._approval = approval;
+    Ok(lease)
 }
 
 pub fn status() -> Result<RuntimeStatus, String> {
@@ -93,7 +119,7 @@ fn acquire(config: &mut LxeConfig, kind: LeaseKind, command: &str) -> Result<Run
             Ok(response) => {
                 if response.starts_with("OK") {
                     apply_config_fields(config, &response);
-                    return Ok(RuntimeLease { kind, active: true });
+                    return Ok(RuntimeLease { kind, active: true, _approval: None });
                 }
                 if !response.starts_with("BUSY") {
                     return Err(response);

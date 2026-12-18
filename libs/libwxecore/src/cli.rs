@@ -138,7 +138,27 @@ fn status(config: &WxeConfig) {
     println!("  microsoft-payloads: explicit bootstrap/import only");
 }
 
+fn maintenance(config: &WxeConfig, repair: bool) -> Option<anyos_std::authorization::Approval> {
+    let stock = WxeConfig::defaults();
+    if config.root != stock.root || config.drive_c != stock.drive_c ||
+        config.cache != stock.cache || config.db != stock.db {
+        // Private layouts retain the caller's ordinary rights. Never grant a
+        // shared-runtime approval based on a configurable destination.
+        return None;
+    }
+    use anyos_std::authorization::Action;
+    let action = if repair { Action::WindowsRepair } else { Action::WindowsRuntime };
+    match action.request() {
+        Ok(guard) => Some(guard),
+        Err(error) => {
+            log_error!("wxe: {}", error);
+            anyos_std::process::exit(1);
+        }
+    }
+}
+
 fn init(config: &WxeConfig, args: &[&str]) {
+    let _approval = maintenance(config, false);
     if crate::rootfs::ensure_rootfs_layout(config) {
         log_ok!("wxe root ready at {}", config.root);
         log_ok!("drive C: mapped to {}", config.drive_c);
@@ -155,14 +175,21 @@ fn init(config: &WxeConfig, args: &[&str]) {
         }
     } else {
         log_error!("wxe init: root layout incomplete");
+        anyos_std::process::exit(1);
     }
 }
 
 fn repair(config: &WxeConfig) {
-    init(config, &[]);
+    let _approval = maintenance(config, true);
+    if !crate::rootfs::ensure_rootfs_layout(config) {
+        log_error!("wxe repair: root layout incomplete");
+        anyos_std::process::exit(1);
+    }
+    log_ok!("wxe repair: ready at {}", config.drive_c);
 }
 
 fn bootstrap_ms(config: &WxeConfig, args: &[&str]) {
+    let _approval = maintenance(config, false);
     let _ =
         crate::bootstrap::bootstrap_microsoft(config, has_arg(args, "--accept-microsoft-licenses"));
 }
@@ -187,6 +214,7 @@ fn ensure_runtime(config: &WxeConfig) -> bool {
     if crate::rootfs::runtime_ready(config) {
         return true;
     }
+    let _approval = maintenance(config, false);
     log_ok!("wxe: setting up drive C: and WXE libraries");
     if !crate::rootfs::ensure_rootfs_layout(config) {
         log_error!("wxe: setup failed. Check free space and run wxe repair.");
@@ -550,10 +578,7 @@ fn dlls(config: &WxeConfig) {
 fn import_ms(config: &WxeConfig, args: &[&str]) {
     let source = args.first().copied().unwrap_or("<missing>");
     if source == "bootstrap" || source == "sysinternals" || source == "edit" {
-        let _ = crate::bootstrap::bootstrap_microsoft(
-            config,
-            has_arg(args, "--accept-microsoft-licenses"),
-        );
+        bootstrap_ms(config, args);
         return;
     }
     println!("wxe import-ms {}", source);
