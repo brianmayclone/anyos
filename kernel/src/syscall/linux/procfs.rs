@@ -1703,11 +1703,11 @@ fn linux_proc_loadavg() -> String {
     )
 }
 
-fn show_initial_shm(out: &mut String, id: usize, info: bool) {
+fn show_initial_shm(out: &mut String, id: usize, parent: usize, info: bool) {
     let Some(ram) = mounts::initial_shm() else { return };
     let q = &ram.quota;
     if info {
-        let _ = writeln!(out, "{} 1 {}:{} / /dev/shm rw,nosuid,nodev,relatime - tmpfs tmpfs rw,size={}k,nr_inodes={}",
+        let _ = writeln!(out, "{} {parent} {}:{} / /dev/shm rw,nosuid,nodev,relatime - tmpfs tmpfs rw,size={}k,nr_inodes={}",
             id, q.dev >> 8, q.dev & 255, q.max_pages * 4, q.max_nodes);
     } else {
         let _ = writeln!(out, "tmpfs /dev/shm tmpfs rw,nosuid,nodev,relatime,size={}k,nr_inodes={} 0 0",
@@ -1737,7 +1737,9 @@ fn private_mounts(info: bool) -> Option<String> {
         }
         show_proc(&mut out, 2, 1, "/proc");
         devices::show(&mut out, info);
-        show_initial_shm(&mut out, 3 + 2 * mounts::MAX_BINDS, info);
+        let parent = entries.iter().position(|b| b.target.as_ref() == "/dev"
+            && b.ram.as_ref().is_some_and(|v| v.quota.devtmpfs)).map_or(1, |i| i + 3);
+        show_initial_shm(&mut out, 3 + 2 * mounts::MAX_BINDS, parent, info);
     }
     for (i, bind) in entries.iter().enumerate() {
         if bind.target.starts_with(mounts::STACK)
@@ -1766,6 +1768,15 @@ fn private_mounts(info: bool) -> Option<String> {
             }
         } else if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
+            if ram.quota.devtmpfs {
+                if info {
+                    let _ = writeln!(out, "{} {} {}:{} / {} rw,nosuid,noexec{} - devtmpfs devtmpfs rw,size={}k,nr_inodes={}",
+                        id, parent, q.dev >> 8, q.dev & 255, target, shared, q.max_pages * 4, q.max_nodes);
+                } else {
+                    let _ = writeln!(out, "devtmpfs {} devtmpfs rw,nosuid,noexec,size={}k,nr_inodes={} 0 0", target, q.max_pages * 4, q.max_nodes);
+                }
+                continue;
+            }
             if q.squashfs {
                 let device = ram.loop_lease.as_ref().map_or_else(|| String::from("none"), |lease| lease.source());
                 if info {
@@ -1838,7 +1849,7 @@ fn linux_proc_mounts() -> String {
     }
     out.push_str("proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n");
     devices::show(&mut out, false);
-    show_initial_shm(&mut out, 0, false);
+    show_initial_shm(&mut out, 0, 1, false);
     out
 }
 
@@ -1877,7 +1888,7 @@ fn linux_proc_mountinfo() -> String {
         id
     );
     devices::show(&mut out, true);
-    show_initial_shm(&mut out, id as usize + 1, true);
+    show_initial_shm(&mut out, id as usize + 1, 1, true);
     out
 }
 

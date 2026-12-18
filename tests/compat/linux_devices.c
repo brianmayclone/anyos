@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sched.h>
+#include <sys/mount.h>
+#include <dirent.h>
 #include <sys/statfs.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
@@ -37,6 +40,30 @@ static int put(const char *path, const char *data) {
     close(fd);
     errno = err;
     return n == (ssize_t)strlen(data) ? 0 : -1;
+}
+
+static int devtree(void) {
+    CHECK(!unshare(CLONE_NEWNS));
+    int shm = open("/dev/shm/devtest", O_CREAT | O_EXCL | O_RDWR, 0600);
+    CHECK(shm >= 0 && write(shm, "shared", 6) == 6 && !close(shm));
+    CHECK(mount("devtmpfs", "/tmp", "devtmpfs", MS_NOSUID, "mode=755,size=4m") < 0);
+    CHECK(!mount("devtmpfs", "/dev", "devtmpfs", MS_NOSUID | MS_STRICTATIME, "mode=755,size=4m"));
+    CHECK(has("/proc/self/mountinfo", " - devtmpfs devtmpfs rw"));
+    CHECK(has("/dev/shm/devtest", "shared") && !unlink("/dev/shm/devtest"));
+    struct statfs fs;
+    CHECK(!statfs("/dev", &fs) && fs.f_type == 0x01021994 && !(fs.f_flags & 4));
+    DIR *dir = opendir("/dev");
+    CHECK(dir);
+    int seen = 0;
+    for (struct dirent *entry; (entry = readdir(dir));)
+        if (!strcmp(entry->d_name, "zero") || !strcmp(entry->d_name, "ptmx")) ++seen;
+    CHECK(!closedir(dir) && seen == 2);
+    int zero = open("/dev/zero", O_RDONLY);
+    char byte = 1;
+    CHECK(zero >= 0 && read(zero, &byte, 1) == 1 && byte == 0 && !close(zero));
+    int tty = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+    CHECK(tty >= 0 && !close(tty));
+    return 0;
 }
 
 static int sysfs_cpu(void) {
@@ -111,6 +138,7 @@ static int restricted(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "after-exec")) return restricted();
+    CHECK(!devtree());
     CHECK(!sysfs_cpu());
     CHECK(!service_groups());
     // A runtime can ask to keep both fields on inherited streams.
@@ -202,6 +230,7 @@ int main(int argc, char **argv) {
     CHECK(!rmdir(CHILD));
     CHECK(!mkdir(CHILD, 0755) && has(CHILD "/devices.list", "a *:* rwm"));
     CHECK(!rmdir(CHILD));
+    CHECK(!umount("/dev"));
     puts("LXE_DEVICES_OK");
     return 0;
 }

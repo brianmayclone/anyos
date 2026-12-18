@@ -313,6 +313,12 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
         drop(table);
         return devices::route(local).or_else(|| dev_shm::route(&root, local));
     };
+    if bind.ram.as_ref().is_some_and(|ram| ram.quota.devtmpfs)
+        && bind.target.as_ref() == "/dev" && linux_path_under_rootfs(dev_shm::PATH, local)
+    {
+        drop(table);
+        return dev_shm::route(&root, local);
+    }
     if local.contains('\0') && (bind.ram.is_none() || !linux_path_under_rootfs(STACK, &bind.target))
     {
         return Some(tmpfs::Route::Hidden);
@@ -638,7 +644,7 @@ fn quantity(value: &str) -> Result<usize, i32> {
         .filter(|&n| n > 0).ok_or(EINVAL)
 }
 
-fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
+fn options(data: u64, flags: u64, devtmpfs: bool) -> Result<Arc<tmpfs::Volume>, i32> {
     const MS_STRICTATIME: u64 = 1 << 24;
     if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_STRICTATIME) != 0 {
         return Err(EOPNOTSUPP);
@@ -686,6 +692,7 @@ fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
         nodes,
         flags & MS_NOEXEC != 0,
         flags & MS_STRICTATIME != 0,
+        devtmpfs,
     )
     .map_err(fs_errno)
 }
@@ -743,7 +750,7 @@ fn mount_ram(
             master: 0,
             source: Arc::from(source),
             target: Arc::from(target),
-            flags: MS_NOSUID | MS_NODEV | if volume.readonly { MS_RDONLY } else { 0 },
+            flags: MS_NOSUID | (if volume.quota.devtmpfs { 0 } else { MS_NODEV }) | if volume.readonly { MS_RDONLY } else { 0 },
             ram: Some(volume),
             entry,
         },
@@ -880,7 +887,10 @@ fn bind_subtree(
 /// After pivot it is represented in the regular mount table.
 pub(super) fn initial_shm() -> Option<Arc<tmpfs::Volume>> {
     if let Some(ns) = current() {
-        if covering(&ns.bindings.lock(), dev_shm::PATH).is_some() { return None; }
+        if covering(&ns.bindings.lock(), dev_shm::PATH).is_some_and(|b|
+            b.target.as_ref() != "/dev" || !b.ram.as_ref().is_some_and(|v| v.quota.devtmpfs)) {
+            return None;
+        }
     }
     dev_shm::initial(&current_linux_rootfs()).ok().flatten()
 }
@@ -968,6 +978,20 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     }
     if flags & MS_BIND == 0 && fs != 0 {
         let name = handlers::helpers::read_user_str_safe(fs).ok_or(EFAULT)?;
+        if name == "devtmpfs" {
+            // Device endpoints remain controlled by the original LXE
+            // launch. Never grant a new user namespace device authority.
+            if scheduler::current_linux_identity().scope.is_some()
+                || scheduler::current_thread_uid() != 0 || mount_path(target)? != "/dev"
+                || pivoted(&ns.bindings.lock())
+            {
+                return Err(EPERM);
+            }
+            if flags & MS_NODEV != 0 { return Err(EOPNOTSUPP); }
+            let mut volume = options(data, flags | MS_NOEXEC, true)?;
+            tmpfs::Volume::populate_dev(&mut volume).map_err(fs_errno)?;
+            return mount_ram(&ns, String::from("/dev"), volume, "/");
+        }
         if name == "squashfs" {
             let allowed = MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_RELATIME | MS_SILENT;
             if flags & !allowed != 0
@@ -997,7 +1021,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
             return mount_ram(&ns, target, volume, "/");
         }
         if name == "tmpfs" {
-            return mount_ram(&ns, bind_path(target)?, options(data, flags)?, "/");
+            return mount_ram(&ns, bind_path(target)?, options(data, flags, false)?, "/");
         }
     }
     if flags & MS_BIND != 0 && flags & !(MS_BIND | MS_REC | MS_SILENT) == 0 {
@@ -1098,7 +1122,13 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
         return linux_err(EINVAL);
     }
     let cwd = linux_absolute_path(".");
-    let path = if (cwd == STACK || cwd == "/")
+    let path = if handlers::helpers::read_user_str_safe(target) == Some("/dev")
+        && scheduler::current_linux_identity().scope.is_none()
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev"
+            && b.ram.as_ref().is_some_and(|ram| ram.quota.devtmpfs))
+    {
+        String::from("/dev")
+    } else if (cwd == STACK || cwd == "/")
         && handlers::helpers::read_user_str_safe(target) == Some(".")
         && ns
             .bindings

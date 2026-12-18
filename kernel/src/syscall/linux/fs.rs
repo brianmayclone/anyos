@@ -2027,7 +2027,8 @@ fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, r
             };
             write_u64(ptr, counts + 24, nodes as u64);
             write_u64(ptr, counts + 32, free as u64);
-            flags |= 2 | 4; // ST_NOSUID | ST_NODEV
+            flags |= 2; // ST_NOSUID
+            if !quota.devtmpfs { flags |= 4; } // ST_NODEV
             if quota.noexec { flags |= 8; }
         }
         write_u32(ptr, fsid + 8 + width * 2, flags);

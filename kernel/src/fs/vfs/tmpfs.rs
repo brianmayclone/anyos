@@ -46,7 +46,7 @@ fn charge(counter: &AtomicUsize, add: usize, limit: usize) -> Result<(), FsError
 }
 
 enum Backing {
-    Private { strict_atime: bool },
+    Private { strict_atime: bool, devtmpfs: bool },
     SharedMemory,
     SquashFs,
     Sysfs,
@@ -60,6 +60,7 @@ pub(crate) struct Quota {
     pub strict_atime: bool,
     pub squashfs: bool,
     pub sysfs: bool,
+    pub devtmpfs: bool,
     shared_memory: bool,
     open: AtomicUsize,
     pages: AtomicUsize,
@@ -297,7 +298,7 @@ impl Node {
     }
 
     pub(super) fn check(&self, needed: u16) -> Result<(), FsError> {
-        if self.quota.squashfs && self.kind == FileType::Device {
+        if self.kind == FileType::Device {
             return Err(FsError::PermissionDenied);
         }
         let uid = scheduler::current_thread_uid();
@@ -318,6 +319,7 @@ impl Node {
 
     fn may_remove(&self, victim: &Node) -> Result<(), FsError> {
         let uid = scheduler::current_thread_uid();
+        if victim.kind == FileType::Device { return Err(FsError::PermissionDenied); }
         if self.data.lock().mode & STICKY != 0 && uid != 0 && uid != self.uid && uid != victim.uid {
             return Err(FsError::PermissionDenied);
         }
@@ -490,13 +492,32 @@ pub(crate) struct Volume {
 
 impl Volume {
     pub fn new(mode: u16, bytes: usize, nodes: usize, noexec: bool) -> Result<Arc<Self>, FsError> {
-        Self::private(mode, bytes, nodes, noexec, false)
+        Self::private(mode, bytes, nodes, noexec, false, false)
     }
 
-    pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool)
+    pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool, devtmpfs: bool)
         -> Result<Arc<Self>, FsError>
     {
-        Self::allocate(mode, bytes, nodes, noexec, Backing::Private { strict_atime })
+        Self::allocate(mode, bytes, nodes, noexec, Backing::Private { strict_atime, devtmpfs })
+    }
+
+    /// Populate a fresh private /dev. The directory entries describe
+    /// existing LXE endpoints. A raw tmpfs open of a device must fail,
+    /// never read an empty file or bypass the LXE controller.
+    pub(crate) fn populate_dev(volume: &mut Arc<Self>) -> Result<(), FsError> {
+        let volume = Arc::get_mut(volume).ok_or(FsError::Busy)?;
+        let mut tree = volume.tree.lock();
+        for path in ["/shm", "/pts"] {
+            tree.create(path, FileType::Directory, encode_mode(0o755, true), None)?;
+        }
+        for path in ["/null", "/zero", "/console", "/tty", "/urandom", "/ptmx", "/pts/ptmx"] {
+            tree.create(path, FileType::Device, encode_mode(0o666, false), None)?;
+        }
+        for (alias, target) in [("/fd", "/proc/self/fd"), ("/stdin", "/proc/self/fd/0"),
+            ("/stdout", "/proc/self/fd/1"), ("/stderr", "/proc/self/fd/2")] {
+            tree.create(alias, FileType::Regular, encode_mode(0o777, false), Some(target))?;
+        }
+        Ok(())
     }
 
     /// A v1 hierarchy mounts controller filesystems on an actual tmpfs.
@@ -541,7 +562,8 @@ impl Volume {
             max_pages: bytes.div_ceil(PAGE),
             max_nodes: nodes,
             noexec,
-            strict_atime: matches!(backing, Backing::Private { strict_atime: true }),
+            strict_atime: matches!(backing, Backing::Private { strict_atime: true, .. }),
+            devtmpfs: matches!(backing, Backing::Private { devtmpfs: true, .. }),
             shared_memory,
             squashfs,
             sysfs: matches!(backing, Backing::Sysfs),
