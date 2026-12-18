@@ -1897,6 +1897,23 @@ impl Compiler {
         self.emit(Op::Pop); // pop the iterator
     }
 
+    fn compile_pattern_property_read(&mut self, prop: &ObjPatProp) {
+        if let Some(key_expr) = &prop.computed {
+            self.compile_expr(key_expr);
+            self.emit(Op::GetProp);
+        } else {
+            let key = self.add_const(Constant::String(prop.key.clone()));
+            // The named opcode reserves #names for class-private access.
+            // Destructuring always reads a public key.
+            if prop.key.starts_with('#') {
+                self.emit(Op::LoadConst(key));
+                self.emit(Op::GetProp);
+            } else {
+                self.emit(Op::GetPropNamed(key));
+            }
+        }
+    }
+
     fn compile_object_destructure(&mut self, props: &[ObjPatProp]) {
         // ES2023 §13.3.3.5: RequireObjectCoercible — throw TypeError for null/undefined
         self.emit(Op::Dup);
@@ -1919,13 +1936,7 @@ impl Compiler {
                 continue;
             }
             self.emit(Op::Dup);
-            if let Some(key_expr) = &prop.computed {
-                self.compile_expr(key_expr);
-                self.emit(Op::GetProp);
-            } else {
-                let name_idx = self.add_const(Constant::String(prop.key.clone()));
-                self.emit(Op::GetPropNamed(name_idx));
-            }
+            self.compile_pattern_property_read(prop);
             self.compile_pattern_binding(&prop.value);
         }
 
@@ -2099,13 +2110,7 @@ impl Compiler {
                 continue;
             }
             self.emit(Op::Dup);
-            if let Some(key_expr) = &prop.computed {
-                self.compile_expr(key_expr);
-                self.emit(Op::GetProp);
-            } else {
-                let name_idx = self.add_const(Constant::String(prop.key.clone()));
-                self.emit(Op::GetPropNamed(name_idx));
-            }
+            self.compile_pattern_property_read(prop);
             self.compile_pattern_binding_existing(&prop.value);
         }
 
@@ -4308,6 +4313,16 @@ impl Compiler {
                     }
 
                     match &prop.key {
+                        // A quoted CSS selector such as "#header" is an ordinary
+                        // string. Use the same public write as a computed key.
+                        PropKey::String(name) if name.starts_with('#') => {
+                            self.emit(Op::Dup);
+                            let key = self.add_const(Constant::String(name.clone()));
+                            self.emit(Op::LoadConst(key));
+                            self.compile_expr_with_name(&prop.value, name);
+                            self.emit(Op::SetProp);
+                            self.emit(Op::Pop);
+                        }
                         PropKey::Ident(name) | PropKey::String(name) => {
                             self.emit(Op::Dup); // [obj, obj]
                             self.compile_expr_with_name(&prop.value, name); // [obj, obj, val]

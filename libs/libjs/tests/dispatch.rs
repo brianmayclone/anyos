@@ -388,3 +388,28 @@ fn prototype_reads_observe_edits_shadowing_and_getter_receivers() {
         "3/3,5/5,undefined/undefined,6/6,7/7:2",
     );
 }
+
+#[test]
+fn quoted_selector_keys_are_public_properties() {
+    check(
+        r##"
+        const rules = { "#header": [42], "#content .section": 9 };
+        const { "#header": header } = rules;
+        rules["#content .section"]++;
+        header[0] + rules["#content .section"]
+        "##,
+        "52",
+    );
+    check(
+        r##"
+        class Card {
+            #title = 11;
+            read() { return this.#title; }
+        }
+        const card = new Card();
+        card["#title"] = 20;
+        card.read() + card["#title"]
+        "##,
+        "31",
+    );
+}
