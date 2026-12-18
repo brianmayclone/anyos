@@ -150,8 +150,10 @@ container and launches the original 64-bit Steam executable. The SDL
 updater opens, verifies its files and closes. LXE exposes the current
 display through [RandR](https://github.com/brianmayclone/anyos/issues/204).
 Steam opens its animated loading screen. The Chromium helper reaches
-`BrowserReady` and starts the WebUI. The client then reports a
-[local connection error](https://github.com/brianmayclone/anyos/issues/267).
+`BrowserReady`, connects the [WebUI](https://github.com/brianmayclone/anyos/issues/267)
+to the client over both loopback sockets and starts localization. We are
+investigating a [helper restart](https://github.com/brianmayclone/anyos/issues/292)
+and [32-bit window visuals](https://github.com/brianmayclone/anyos/issues/294).
 Sign-in and gameplay remain unverified.
 
 | Steam installation verification · LXE | Steam client startup · LXE |
@@ -192,8 +194,10 @@ the signed bootstrap and version cabinet, extracts the setup files and
 starts the 64-bit Click-to-Run process. That process runs its own C++
 exception handlers and creates its local RPC endpoint. With local x64
 media it saves installation settings, queues the install task and loads
-the original Office UI library. [Installation, Word and Excel](https://github.com/brianmayclone/anyos/issues/38)
-remain unverified.
+the original Office UI library. The installer registers `ClickToRunSvc`
+in WXE and sets its [access permissions](https://github.com/brianmayclone/anyos/issues/291).
+[Service startup](https://github.com/brianmayclone/anyos/issues/287),
+installation and interactive use of Word and Excel remain under test.
 
 | GIMP 2.10.34 · LXE | Vulkan cube · LXE |
 |:---:|:---:|

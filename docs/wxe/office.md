@@ -102,13 +102,23 @@ loaded the signed UI library, existing workers needed its
 The loader now initializes these slots and rolls them back when an
 initialization routine rejects a library.
 
-The installer subsequently queried embedded manifests, display settings
-and window bounds. It reached foreground input registration and loaded
-the original icon resource and the system arrow cursor. The next checks
-cover [window state and callbacks](https://github.com/brianmayclone/anyos/issues/269).
-Reaching the prompt task does not establish that the prompt was usable.
-Service installation, deployment, activation and interactive use of Word
-and Excel remain open.
+The installer subsequently queried embedded manifests, registered raw
+input, loaded its icon and created a Win64 window. WXE handles
+[window data and callbacks](https://github.com/brianmayclone/anyos/issues/269),
+[notification icons](https://github.com/brianmayclone/anyos/issues/275),
+[work area queries](https://github.com/brianmayclone/anyos/issues/282),
+[dialog messages](https://github.com/brianmayclone/anyos/issues/288) and
+[native system colors](https://github.com/brianmayclone/anyos/issues/284).
+The visible-window probe checks focus changes, disabled buttons, Enter,
+Escape and dispatch of application messages through a subclass.
+
+The original worker registered `ClickToRunSvc` in the WXE machine hive.
+Its error dialog showed 0-2031 (17002). The worker log identified the
+earlier error 30088 while setting service permissions. After the
+[DACL implementation](https://github.com/brianmayclone/anyos/issues/291)
+the retail worker reached `StartServiceW`. The WXE service records do
+not modify native anyOS services. [Service startup](https://github.com/brianmayclone/anyos/issues/287),
+full deployment, activation and interactive use of Word and Excel remain open.
 
 ### Local RPC checks
 
@@ -259,8 +269,11 @@ uses a local XML file with a visible UI and automatic license acceptance
 disabled. The runner supplies no account or license key. Only the optional
 `--odt-payload` mode stages Office content streams from local media.
 It reports launcher errors and Windows process exit codes
-separately. A missing import, unhandled PE32 exception or guest thread
-crash fails the check even if the primary process exits successfully.
+separately. A missing import, unhandled exception on either architecture
+or guest thread crash fails the check even if the primary process exits
+successfully. For an unhandled Win64 delay-load failure, WXE reports
+the module and symbol or ordinal when it can validate the exception
+record and the import names in the mapped image.
 Optional lookups after an exception no longer obscure the last preceding
 lookup. The current result is 1.
 Only private staging and serial logs remain in the output directory.

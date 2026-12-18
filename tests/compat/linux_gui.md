@@ -56,6 +56,20 @@ Cleanup runs on ordinary exits, cooperative group retirement and successful
 exec. Priority-inheritance futexes and forced teardown from a different
 address space remain outside this coverage.
 
+The [TCP table probe](linux_proc_tcp.c) compares socket inodes from
+`/proc/self/fd` with the listener and both ends of a live connection in
+`/proc/net/tcp` and `/proc/net/tcp6`. It checks IPv4 and IPv6 addresses,
+ports, state, UID, duplicates and socket slot reuse. An additional guest
+run used Debian's unprivileged `lsof` to identify a parent's loopback
+connection after `fork` and `exec` with all TCP descriptors marked
+close-on-exec.
+
+The [descriptor test](linux_close_range.c) exercises growth up to 1024
+slots on both ABIs. It fills the child's table, checks `EMFILE` for
+`dup` and `open`, verifies that a failed create left no file in
+`/dev/shm`, and checks that `close_range` and close-on-exec handle
+descriptors above 255. The parent retains its own descriptors.
+
 The [packet pipe test](linux_packet.c) calls `pipe2(O_DIRECT | O_CLOEXEC)`
 on both Linux ABIs. Each write stores a separate record. Writes above
 4096 bytes split at that boundary, and a short read discards only the
@@ -231,11 +245,28 @@ have a separate budget. Both glibc ABIs now report semaphore
 [waiter counts](https://github.com/brianmayclone/anyos/issues/259) and
 [operator PIDs](https://github.com/brianmayclone/anyos/issues/262).
 
-The client reached `BrowserReady` and the Chromium helper wrote its
-JavaScript cache. The two local WebSocket services then rejected the
-[WebUI connection](https://github.com/brianmayclone/anyos/issues/267).
-A separate [intermittent wait](https://github.com/brianmayclone/anyos/issues/270)
-can still occur before the second channel opens.
+The [startup wait](https://github.com/brianmayclone/anyos/issues/270)
+involved a PulseAudio worker whose pipe wakeup was lost. Returning
+[`ENOTSOCK`](https://github.com/brianmayclone/anyos/issues/285) for a
+socket call on a pipe allows libpulse to retry with `write`. The updated
+guest reached `BrowserReady`. Chromium then exhausted its 256 descriptors
+while creating shared memory files. [Growing the table on demand](https://github.com/brianmayclone/anyos/issues/286)
+allowed the helper to continue.
+
+Steam uses `lsof` to check the processes behind two loopback WebSockets.
+Its checks now see [live TCP endpoints](https://github.com/brianmayclone/anyos/issues/278)
+and the matching [socket links](https://github.com/brianmayclone/anyos/issues/279)
+of permitted processes. Both checks exited successfully. The original
+[WebUI](https://github.com/brianmayclone/anyos/issues/267) reported a
+connected transport and initialized localization. The original dconf
+library then mapped its two-byte state file on a
+[private tmpfs mount](https://github.com/brianmayclone/anyos/issues/289).
+The helper exited with status 0. A subsequent process raised a
+[descriptor error](https://github.com/brianmayclone/anyos/issues/292).
+The guest also reported missing [route notifications](https://github.com/brianmayclone/anyos/issues/293)
+and a [32-bit X visual](https://github.com/brianmayclone/anyos/issues/294)
+while requesting a 700 × 440 window. This test stopped before sign-in
+or game launch.
 
 The RandR test needs `libxrandr-dev` and `libx11-dev` on the build host.
 A fresh guest installs `libxrandr2`. The unprivileged Debian Xlib client
