@@ -6,7 +6,7 @@ use crate::task::{
     linux_identity::{DirectoryBind, MountNamespace, CAP_SYS_ADMIN},
     scheduler,
 };
-use alloc::{format, sync::Arc};
+use alloc::{borrow::Cow, format, sync::Arc};
 
 const MS_NOSUID: u64 = 2;
 const MS_NODEV: u64 = 4;
@@ -51,7 +51,7 @@ pub(super) fn translate(path: &str) -> Option<String> {
         let bind = table
             .iter()
             .find(|b| linux_path_under_rootfs(&b.target, path))?;
-        if bind.ram.is_some() {
+        if bind.ram.is_some() || pivoted(&table) {
             return None;
         }
         (bind.source.clone(), bind.target.len())
@@ -71,12 +71,20 @@ pub(super) fn busy(native: &str) -> bool {
     })
 }
 
-fn bind_path(ptr: u64) -> Result<String, i32> {
+fn mount_path(ptr: u64) -> Result<String, i32> {
     let raw = handlers::helpers::read_user_str_safe(ptr).ok_or(EFAULT)?;
     if raw.is_empty() {
         return Err(ENOENT);
     }
     let path = linux_absolute_path(raw);
+    if path.len() > 4096 || path.bytes().any(|b| b.is_ascii_control() || b == b'\\') {
+        return Err(EINVAL);
+    }
+    Ok(path)
+}
+
+fn bind_path(ptr: u64) -> Result<String, i32> {
+    let path = mount_path(ptr)?;
     let first = path.split('/').nth(1).ok_or(EINVAL)?;
     if path == "/"
         || ["dev", "proc", "sys"]
@@ -84,9 +92,6 @@ fn bind_path(ptr: u64) -> Result<String, i32> {
             .any(|s| first.eq_ignore_ascii_case(s))
     {
         return Err(EPERM);
-    }
-    if path.len() > 4096 || path.bytes().any(|b| b.is_ascii_control() || b == b'\\') {
-        return Err(EINVAL);
     }
     Ok(path)
 }
@@ -138,22 +143,219 @@ fn propagation(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> 
     Ok(())
 }
 
-/// Only resolve a private mount in its own LXE context. Native tasks
-/// looking up the very same rootfs path continue to see the disk.
-pub(crate) fn private_ram_mount(path: &str) -> Option<(Arc<tmpfs::Volume>, &str)> {
+fn pivoted(table: &[DirectoryBind]) -> bool {
+    table.iter().any(|b| b.target.as_ref() == "/")
+}
+
+fn covering<'a>(table: &'a [DirectoryBind], path: &str) -> Option<&'a DirectoryBind> {
+    table
+        .iter()
+        .filter(|b| b.target.as_ref() == "/" || linux_path_under_rootfs(&b.target, path))
+        .max_by_key(|b| b.target.len())
+}
+
+/// The source and target are canonical absolute paths, either of which
+/// can be the root. Preserve the separator exactly once when rebasing.
+fn rebase(path: &str, from: &str, to: &str) -> String {
+    let tail = &path[from.trim_end_matches('/').len()..];
+    if tail.is_empty() || tail == "/" {
+        String::from(to)
+    } else {
+        format!("{}{}", to.trim_end_matches('/'), tail)
+    }
+}
+
+/// Consult only the calling LXE namespace. Neither the system mount table
+/// nor a second LXE namespace can see these attachments.
+pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     if !scheduler::current_thread_abi().is_linux() {
         return None;
     }
     let ns = current()?;
     let root = current_linux_rootfs();
-    let local = path.strip_prefix(&root)?;
+    if !linux_path_under_rootfs(&root, path) {
+        return None;
+    }
+    let local = if root == path {
+        "/"
+    } else {
+        &path[root.len()..]
+    };
+    if local.split('/').any(|s| s == ".." || s == ".") {
+        return Some(tmpfs::Route::Hidden);
+    }
     let table = ns.bindings.lock();
-    let entry = table
+    let bind = covering(&table, local)?;
+    if let Some(ram) = &bind.ram {
+        return Some(tmpfs::Route::Ram(
+            ram.clone(),
+            rebase(local, &bind.target, &bind.source),
+        ));
+    }
+    if !pivoted(&table) {
+        return None;
+    }
+    let source = rebase(local, &bind.target, &bind.source);
+    // A missing procfs entry must never fall back to a covering disk path.
+    if linux_path_under_rootfs("/proc", &source) {
+        return Some(tmpfs::Route::Hidden);
+    }
+    Some(tmpfs::Route::Disk(rebase(&source, "/", &root)))
+}
+
+/// Native open files store their backing names. A saved directory handle
+/// must not accidentally refer to the new root or a replacement mount.
+pub(crate) fn private_disk_name(path: String) -> Option<String> {
+    if !scheduler::current_thread_abi().is_linux() {
+        return Some(path);
+    }
+    let Some(ns) = current() else {
+        return Some(path);
+    };
+    let root = current_linux_rootfs();
+    if !linux_path_under_rootfs(&root, &path) {
+        return Some(path);
+    }
+    let local = if path == root {
+        "/"
+    } else {
+        &path[root.len()..]
+    };
+    let table = ns.bindings.lock();
+    if !pivoted(&table) {
+        return if covering(&table, local).is_some_and(|b| b.ram.is_some()) {
+            None
+        } else {
+            Some(path)
+        };
+    }
+    for bind in table.iter().filter(|b| b.ram.is_none()) {
+        if bind.source.as_ref() == "/" || linux_path_under_rootfs(&bind.source, local) {
+            let alias = rebase(local, &bind.source, &bind.target);
+            if covering(&table, &alias).is_some_and(|b| core::ptr::eq(b, bind)) {
+                return Some(rebase(&alias, "/", &root));
+            }
+        }
+    }
+    None
+}
+
+/// Synthetic /proc and /dev nodes follow the visible mount, too. Do not
+/// make them reappear just because a tmpfs directory has the same name.
+pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
+    let Some(ns) = current() else {
+        return Cow::Borrowed(path);
+    };
+    let table = ns.bindings.lock();
+    if !pivoted(&table) {
+        return Cow::Borrowed(path);
+    }
+    if !path.starts_with('/') {
+        return Cow::Borrowed("");
+    }
+    let Some(bind) = covering(&table, path) else {
+        return Cow::Borrowed("");
+    };
+    if bind.ram.is_some() {
+        return Cow::Borrowed("");
+    }
+    Cow::Owned(rebase(path, &bind.target, &bind.source))
+}
+
+fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
+    let ns = writable()?;
+    let new = bind_path(new_root)?;
+    let old = bind_path(put_old)?;
+    if !linux_path_under_rootfs(&new, &old) || new == old {
+        return Err(EINVAL);
+    }
+    require_directory(&new)?;
+    require_directory(&old)?;
+    let cwd = linux_absolute_path(".");
+    let dest = rebase(&old, &new, "/");
+    let next_cwd = if cwd == "/" || linux_path_under_rootfs(&new, &cwd) {
+        if cwd == "/" {
+            String::from("/")
+        } else {
+            rebase(&cwd, &new, "/")
+        }
+    } else {
+        rebase(&cwd, "/", &dest)
+    };
+    if next_cwd.len() >= 512 {
+        return Err(36);
+    }
+    // VFS cwd is per task. Until all sharers can be rebased atomically,
+    // permit the switch only for the namespace's sole user plus our ref.
+    if Arc::strong_count(&ns) != 2 {
+        return Err(EBUSY);
+    }
+    let mut table = ns.bindings.lock();
+    if pivoted(&table) {
+        return Err(EOPNOTSUPP);
+    }
+    let entry = covering(&table, &new).ok_or(EINVAL)?;
+    if *entry.target != new
+        || entry.ram.is_none()
+        || !covering(&table, &old).is_some_and(|b| core::ptr::eq(b, entry))
+    {
+        return Err(EINVAL);
+    }
+    if table.len() == MAX_BINDS {
+        return Err(ENOMEM);
+    }
+    if table
         .iter()
-        .find(|b| linux_path_under_rootfs(&b.target, local))?;
-    let ram = entry.ram.clone()?;
-    let offset = entry.target.len() - entry.source.trim_end_matches('/').len();
-    Some((ram, &local[offset..]))
+        .any(|b| linux_path_under_rootfs(&old, &b.target) || b.ram.is_none())
+    {
+        return Err(EBUSY);
+    }
+    for mount in table.iter_mut() {
+        mount.target = Arc::from(if linux_path_under_rootfs(&new, &mount.target) {
+            rebase(&mount.target, &new, "/")
+        } else {
+            rebase(&mount.target, "/", &dest)
+        });
+    }
+    table.push(DirectoryBind {
+        source: Arc::from("/"),
+        target: Arc::from(dest),
+        ram: None,
+    });
+    drop(table);
+    scheduler::set_thread_cwd(scheduler::current_tid(), &next_cwd);
+    Ok(())
+}
+
+pub(super) fn pivot_root(new_root: u64, put_old: u64) -> u64 {
+    pivot(new_root, put_old).map_or_else(linux_err, |_| 0)
+}
+
+/// A proc bind references LXE's existing synthetic procfs. It does not
+/// publish native devices or create a global proc mount.
+fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> {
+    if source == "/" || target == "/" || pseudo(source) != "/proc" {
+        return Err(EPERM);
+    }
+    require_directory(target)?;
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS {
+        return Err(ENOMEM);
+    }
+    if !pivoted(&table)
+        || !covering(&table, target).is_some_and(|b| b.ram.is_some())
+        || table
+            .iter()
+            .any(|b| linux_path_under_rootfs(target, &b.target))
+    {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        source: Arc::from("/proc"),
+        target: Arc::from(target),
+        ram: None,
+    });
+    Ok(())
 }
 
 fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
@@ -253,18 +455,22 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         }
     }
     if flags & MS_BIND != 0 && flags & !(MS_BIND | MS_REC | MS_SILENT) == 0 {
+        let raw_source = mount_path(source)?;
+        if pseudo(&raw_source) == "/proc" && pivoted(&ns.bindings.lock()) {
+            return bind_proc(&ns, &raw_source, &mount_path(target)?);
+        }
         let source = bind_path(source)?;
         let target = bind_path(target)?;
         if source == target {
             let path = format!("{}{}", current_linux_rootfs(), source);
-            if let Some((ram, rel)) = private_ram_mount(&path) {
-                return mount_ram(&ns, target, ram, rel);
+            if let Some((ram, rel)) = tmpfs::volume(&path) {
+                return mount_ram(&ns, target, ram, &rel);
             }
         }
     }
     // No implicit widening: recursive mounts, remounts and
     // read-only requests require their own semantics.
-    if flags != MS_BIND {
+    if flags != MS_BIND || pivoted(&ns.bindings.lock()) {
         return Err(EOPNOTSUPP);
     }
     let source = bind_path(source)?;

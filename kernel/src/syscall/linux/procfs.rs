@@ -192,6 +192,10 @@ pub(super) fn linux_proc_file_id(path: &str) -> Option<u16> {
 }
 
 pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
+    visible_proc_node(&mounts::pseudo(path))
+}
+
+fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
     let path = trim_proc_path(path);
     if path.starts_with("/dev/fd/") {
         // Share numeric validation and the caller's own descriptor table.
@@ -240,6 +244,8 @@ pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
 // Most operations follow /proc/self to the process directory. Keep the
 // symlink itself visible to lstat and statx(AT_SYMLINK_NOFOLLOW).
 pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u32)> {
+    let visible = mounts::pseudo(path);
+    let path = visible.as_ref();
     if nofollow {
         if let Some((index, _)) = dev_fd_link(path) {
             return Some((LINUX_DEV_FD_LINK, index));
@@ -248,7 +254,7 @@ pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u
     if nofollow && path == "/proc/self" {
         return Some((LINUX_PROC_SELF_LINK, 0));
     }
-    linux_proc_node(path)
+    visible_proc_node(path)
 }
 
 fn self_link_target() -> String {
@@ -348,10 +354,12 @@ pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
 }
 
 pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
+    let visible = mounts::pseudo(path);
+    let path = visible.as_ref();
     if let Some((_, target)) = dev_fd_link(path) {
         return Some(Ok(String::from(target)));
     }
-    let (file, pid) = linux_proc_node(path)?;
+    let (file, pid) = visible_proc_node(path)?;
     if file == LINUX_PROC_SELF_DIR {
         return Some(Ok(self_link_target()));
     }
@@ -1184,40 +1192,56 @@ fn linux_proc_loadavg() -> String {
 fn private_mounts(info: bool) -> Option<String> {
     let ns = mounts::current()?;
     let entries = ns.bindings.lock().clone();
-    let (dev, _) = linux_stat_identity(&current_linux_rootfs());
     let mut out = String::new();
-    if info {
-        let _ = writeln!(out, "1 0 {}:{} / / rw,relatime - rootfs /dev/root rw", dev >> 8, dev & 0xff);
-        out.push_str("2 1 0:2 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw\n");
-    } else {
-        out.push_str("/dev/root / rootfs rw,relatime 0 0\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n");
+    let root = current_linux_rootfs();
+    let dev = if root.starts_with(LXE_ROOTFS) { 0x1cfu32 } else { 1 };
+    let show_proc = |out: &mut String, id: usize, parent: usize, target: &str| {
+        if info {
+            let _ = writeln!(out, "{} {} 0:2 / {} rw,nosuid,nodev,noexec,relatime - proc proc rw",
+                id, parent, target);
+        } else {
+            let _ = writeln!(out, "proc {} proc rw,nosuid,nodev,noexec,relatime 0 0", target);
+        }
+    };
+    if !entries.iter().any(|b| b.target.as_ref() == "/") {
+        if info {
+            let _ = writeln!(out, "1 0 {}:{} / / rw,relatime - rootfs /dev/root rw", dev >> 8, dev & 0xff);
+        } else {
+            out.push_str("/dev/root / rootfs rw,relatime 0 0\n");
+        }
+        show_proc(&mut out, 2, 1, "/proc");
     }
     for (i, bind) in entries.iter().enumerate() {
         let target = bind.target.replace(' ', "\\040");
+        let source = bind.source.replace(' ', "\\040");
+        let id = if target == "/" { 1 } else { i + 3 };
+        let parent = if id == 1 { 0 } else {
+            entries.iter().enumerate()
+                .filter(|(_, other)| other.target != bind.target && linux_path_under_rootfs(&other.target, &bind.target))
+                .max_by_key(|(_, other)| other.target.len()).map_or(1, |(j, _)| j + 3)
+        };
         if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
-            let source = bind.source.replace(' ', "\\040");
             let exec = if q.noexec { ",noexec" } else { "" };
             let options = format!("rw,nosuid,nodev{},relatime", exec);
             if info {
-                let parent = entries.iter().enumerate()
-                    .filter(|(_, other)| other.target != bind.target && linux_path_under_rootfs(&other.target, &bind.target))
-                    .max_by_key(|(_, other)| other.target.len()).map_or(1, |(j, _)| j + 3);
                 let _ = writeln!(out, "{} {} {}:{} {} {} {} - tmpfs tmpfs rw,size={}k,nr_inodes={}",
-                    i + 3, parent, q.dev >> 8, q.dev & 255, source, target, options, q.max_pages * 4, q.max_nodes);
+                    id, parent, q.dev >> 8, q.dev & 255, source, target, options, q.max_pages * 4, q.max_nodes);
             } else {
                 let _ = writeln!(out, "tmpfs {} tmpfs {},size={}k,nr_inodes={} 0 0", target, options, q.max_pages * 4, q.max_nodes);
             }
-            continue;
-        }
-        if info {
-            let source = bind.source.replace(' ', "\\040");
-            let _ = writeln!(
-                out, "{} 1 {}:{} {} {} rw,relatime - rootfs /dev/root rw",
-                i + 3, dev >> 8, dev & 0xff, source, target,
-            );
+        } else if source == "/proc" {
+            show_proc(&mut out, id, parent, &target);
         } else {
-            let _ = writeln!(out, "/dev/root {} rootfs rw,relatime 0 0", target);
+            if info {
+                let _ = writeln!(out, "{} {} {}:{} {} {} rw,relatime - rootfs /dev/root rw",
+                    id, parent, dev >> 8, dev & 0xff, source, target);
+            } else {
+                let _ = writeln!(out, "/dev/root {} rootfs rw,relatime 0 0", target);
+            }
+            if source == "/" {
+                show_proc(&mut out, 2, id, &format!("{target}/proc"));
+            }
         }
     }
     Some(out)

@@ -162,6 +162,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         200 => LINUX_SYS_GETGID,
         201 => LINUX_SYS_GETEUID,
         202 => LINUX_SYS_GETEGID,
+        217 => LINUX_SYS_PIVOT_ROOT,
         219 => LINUX_SYS_MADVISE,
         220 => LINUX_SYS_GETDENTS64,
         224 => LINUX_SYS_GETTID,

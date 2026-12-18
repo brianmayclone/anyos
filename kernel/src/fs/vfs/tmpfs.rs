@@ -700,11 +700,46 @@ pub(crate) fn get(fd: u32) -> Option<Arc<Handle>> {
         .clone()
 }
 
-pub(crate) fn volume(path: &str) -> Option<(Arc<Volume>, &str)> {
-    if NODES.load(Ordering::Acquire) == 0 {
-        return None;
+/// Keep the virtual path intact during LXE's component and symlink walk.
+/// Resolve to a backing path once, at VFS dispatch. After pivot_root the
+/// covered rootfs is accessible only through a surviving disk mount.
+pub(crate) enum Route {
+    Native,
+    Hidden,
+    Disk(String),
+    Ram(Arc<Volume>, String),
+}
+
+impl Route {
+    pub(super) fn backing<'a>(&'a self, path: &'a str) -> Result<&'a str, FsError> {
+        match self {
+            Self::Native => Ok(path),
+            Self::Disk(native) => Ok(native),
+            Self::Ram(..) | Self::Hidden => Err(FsError::NotFound),
+        }
     }
-    crate::syscall::linux::private_ram_mount(path)
+}
+
+pub(super) fn route(path: &str) -> Route {
+    if NODES.load(Ordering::Acquire) == 0 {
+        return Route::Native;
+    }
+    crate::syscall::linux::private_mount(path).unwrap_or(Route::Native)
+}
+
+pub(crate) fn volume(path: &str) -> Option<(Arc<Volume>, String)> {
+    if let Route::Ram(volume, relative) = route(path) {
+        Some((volume, relative))
+    } else {
+        None
+    }
+}
+
+pub(super) fn disk_name(path: String) -> Result<String, FsError> {
+    if NODES.load(Ordering::Acquire) == 0 {
+        return Ok(path);
+    }
+    crate::syscall::linux::private_disk_name(path).ok_or(FsError::NotFound)
 }
 
 pub(crate) fn different_volumes(a: &str, b: &str) -> bool {
@@ -717,5 +752,5 @@ pub(crate) fn different_volumes(a: &str, b: &str) -> bool {
 
 pub(crate) fn node(path: &str) -> Option<Arc<Node>> {
     let (volume, rel) = volume(path)?;
-    volume.node(rel).ok()
+    volume.node(&rel).ok()
 }

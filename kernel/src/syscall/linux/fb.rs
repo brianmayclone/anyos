@@ -36,7 +36,7 @@ pub(super) struct LinuxFbInfo {
 static LINUX_FB: Spinlock<Option<LinuxFbInfo>> = Spinlock::new(None);
 
 pub(super) fn linux_fb_is_path(path: &str) -> bool {
-    path == "/dev/fb0" || path == "/dev/fb/0"
+    matches!(super::mounts::pseudo(path).as_ref(), "/dev/fb0" | "/dev/fb/0")
 }
 
 pub(super) fn linux_fb_open(linux_flags: u64) -> u64 {

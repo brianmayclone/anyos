@@ -2485,9 +2485,11 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 pub(crate) fn open_with_mode(
     path: &str, flags: FileFlags, mode: Option<u16>,
 ) -> Result<FileDescriptor, FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.open(rel, path, flags, mode);
     }
+    let path = route.backing(path)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::open(&driver, path, rel, flags);
     }
@@ -4896,9 +4898,11 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
 
 /// Read directory entries at a given path.
 pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.readdir(rel);
     }
+    let path = route.backing(path)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_dir(&driver, rel);
     }
@@ -5190,9 +5194,11 @@ fn add_virtual_root_entries_snapshot(
 /// on storage. Keep an Arc to the selected volume while looking up the
 /// path, so other filesystem operations can still acquire the VFS mutex.
 pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.node(rel)?.read_all();
     }
+    let path = route.backing(path)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_all(&driver, rel);
     }
@@ -5347,9 +5353,11 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
 /// Delete a file, directory, or symlink at the given path.
 /// Symlinks are deleted without following (only the link is removed).
 pub fn delete(path: &str) -> Result<(), FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.delete(rel);
     }
+    let path = route.backing(path)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return driver.lock().delete(rel);
     }
@@ -5473,11 +5481,12 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
-    match (tmpfs::volume(old_path), tmpfs::volume(new_path)) {
-        (Some((a, old)), Some((b, new))) if Arc::ptr_eq(&a, &b) => return a.rename(old, new),
-        (None, None) => {}
-        _ => return Err(FsError::NotSupported),
-    }
+    let routes = (tmpfs::route(old_path), tmpfs::route(new_path));
+    let (old_path, new_path) = match &routes {
+        (tmpfs::Route::Ram(a, old), tmpfs::Route::Ram(b, new)) if Arc::ptr_eq(a, b) => return a.rename(old, new),
+        (tmpfs::Route::Ram(..), _) | (_, tmpfs::Route::Ram(..)) => return Err(FsError::NotSupported),
+        (a, b) => (a.backing(old_path)?, b.backing(new_path)?),
+    };
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
     }
@@ -5605,9 +5614,11 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
 }
 
 pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.mkdir(rel, mode);
     }
+    let path = route.backing(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -5763,9 +5774,11 @@ pub fn lstat(path: &str) -> Result<StatResult, FsError> {
 }
 
 fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return Ok(volume.node(rel)?.stat());
     }
+    let path = route.backing(path)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::stat(&driver, rel);
     }
@@ -6032,8 +6045,8 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
         if !tmpfs::node(&path).is_some_and(|node| Arc::ptr_eq(&node, &handle.node)) {
             return Err(FsError::NotFound);
         }
-    } else if tmpfs::volume(&path).is_some() {
-        return Err(FsError::NotFound);
+    } else {
+        return tmpfs::disk_name(path);
     }
     Ok(path)
 }
@@ -6190,11 +6203,13 @@ pub fn truncate(path: &str) -> Result<(), FsError> {
 
 /// Resize a file to `new_size` bytes where the backing filesystem supports it.
 pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         let node = volume.node(rel)?;
         node.check(2)?;
         return node.truncate(new_size);
     }
+    let path = route.backing(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -6335,8 +6350,7 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
         (file.path.clone(), file.fs_id)
     };
 
-    if tmpfs::volume(&path).is_some() { return Err(FsError::NotFound); }
-    truncate_to(&path, new_size)?;
+    truncate_to(&tmpfs::disk_name(path.clone())?, new_size)?;
     if matches!(fs_id, 3 | 6) {
         return Ok(()); // Already updated all matching descriptions.
     }
@@ -6944,9 +6958,11 @@ pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
 /// Create a symbolic link at `link_path` pointing to `target`.
 /// Only supported on exFAT filesystems.
 pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(link_path) {
+    let route = tmpfs::route(link_path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.symlink(rel, target);
     }
+    let link_path = route.backing(link_path)?;
     if esp::volume(link_path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -7157,9 +7173,11 @@ fn execute_detached_symlink(plan: &DetachedSymlink) -> Result<(), FsError> {
 /// Read the target of a symbolic link WITHOUT following it.
 /// Returns the target path string.
 pub fn readlink(path: &str) -> Result<String, FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.readlink(rel);
     }
+    let path = route.backing(path)?;
     if is_dev_path(path) {
         return Err(FsError::InvalidPath);
     }
@@ -7246,10 +7264,12 @@ pub fn readlink(path: &str) -> Result<String, FsError> {
 
 /// Get (uid, gid, mode) for a path. Returns defaults for non-exFAT filesystems.
 pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         let st = volume.node(rel)?.stat();
         return Ok((st.uid, st.gid, st.mode));
     }
+    let path = route.backing(path)?;
     // Virtual paths always have root/full-access
     if path == "/dev" || path.starts_with("/dev/") || path == "/mnt" || path.starts_with("/mnt/") {
         return Ok((0, 0, 0xFFF));
@@ -7302,8 +7322,7 @@ pub(crate) fn path_for_metadata(fd: FileDescriptor, directory: bool, exfat_only:
     }
     let path = file.path.clone();
     drop(vfs);
-    if tmpfs::volume(&path).is_some() { return Err(FsError::NotFound); }
-    Ok(path)
+    tmpfs::disk_name(path)
 }
 
 /// Update the directory entry itself. The caller has already resolved links
@@ -7313,9 +7332,11 @@ pub(crate) fn set_times(
     change: TimeUpdate,
     checked_permissions: (u16, u16, u16),
 ) -> Result<FileTimes, FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.node(rel)?.set_times(change, checked_permissions);
     }
+    let path = route.backing(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
@@ -7344,9 +7365,11 @@ pub(crate) fn set_times(
 
 /// Set the mode bits for a path.
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.node(rel)?.chmod(mode);
     }
+    let path = route.backing(path)?;
     set_stored_mode(path, mode)?;
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {
@@ -7412,10 +7435,12 @@ fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
 
 /// Set the owner (uid, gid) for a path.
 pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
-    if let Some((volume, rel)) = tmpfs::volume(path) {
+    let route = tmpfs::route(path);
+    if let tmpfs::Route::Ram(volume, rel) = &route {
         let st = volume.node(rel)?.stat();
         return if st.uid == uid && st.gid == gid { Ok(()) } else { Err(FsError::PermissionDenied) };
     }
+    let path = route.backing(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }

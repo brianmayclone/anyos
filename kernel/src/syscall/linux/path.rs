@@ -62,8 +62,8 @@ pub(super) fn linux_translate_path(path: &str) -> String {
 }
 
 pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
-    match abs {
-        "/dev/null" | "/dev/zero" | "/dev/console" => return String::from(abs),
+    match mounts::pseudo(abs).as_ref() {
+        dev @ ("/dev/null" | "/dev/zero" | "/dev/console") => return String::from(dev),
         "/dev/tty" => return String::from("/dev/console"),
         _ => {}
     }
@@ -439,6 +439,10 @@ pub(super) fn linux_fd_identity(global_id: u32) -> (u64, u64) {
 pub(super) fn linux_stat_identity(path: &str) -> (u64, u64) {
     if let Some(node) = crate::fs::vfs::tmpfs::node(path) {
         return node.identity();
+    }
+    if let Some(crate::fs::vfs::tmpfs::Route::Disk(backing)) = mounts::private_mount(path) {
+        let dev = if backing.starts_with(LXE_ROOTFS) { 0x1cf } else { 1 };
+        return (dev, linux_path_inode(&backing));
     }
     let dev = if path.starts_with(LXE_ROOTFS) {
         0x1cf

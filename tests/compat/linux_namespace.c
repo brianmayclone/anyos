@@ -172,6 +172,45 @@ static int tmpfs_child(const char *covered) {
     return 0;
 }
 
+static int pivot_child(const char *covered) {
+    CHECK(syscall(SYS_pivot_root, "/tmp", "/tmp/old") < 0 && errno == EPERM);
+    CHECK(!unshare(CLONE_NEWUSER | CLONE_NEWNS));
+    int disk = open("/tmp", O_DIRECTORY | O_RDONLY);
+    CHECK(disk >= 0);
+    CHECK(!mount("tmpfs", "/tmp", "tmpfs", MS_NODEV | MS_NOSUID, NULL));
+    CHECK(!chdir("/tmp") && !mkdir("newroot", 0755) && !mkdir("oldroot", 0755));
+    CHECK(!mount("newroot", "newroot", NULL, MS_BIND | MS_REC | MS_SILENT | 0xc0ed0000UL, NULL));
+    struct stat s;
+    CHECK(!stat(".", &s));
+    dev_t dev = s.st_dev;
+    CHECK(syscall(SYS_pivot_root, "/tmp", "/") < 0);
+    CHECK(syscall(SYS_pivot_root, "/tmp", "newroot") < 0 && errno == EINVAL);
+    CHECK(syscall(SYS_pivot_root, "/tmp", "oldroot") == 0);
+    char path[128];
+    CHECK(getcwd(path, sizeof(path)) && !strcmp(path, "/") && !chdir("/"));
+    CHECK(!stat("/", &s) && s.st_dev == dev && !stat("/newroot", &s) && s.st_dev == dev);
+    CHECK(stat(covered, &s) < 0 && stat("/proc/self", &s) < 0 && stat("/dev/null", &s) < 0);
+    snprintf(path, sizeof(path), "/oldroot%s", covered);
+    CHECK(!stat(path, &s) && s.st_dev != dev);
+    int fd = openat(disk, covered + 5, O_RDONLY);
+    CHECK(fd >= 0 && !close(fd));
+    CHECK(!stat("oldroot/proc/self", &s));
+    CHECK(!mkdir("proc", 0755));
+    CHECK(!mount("oldroot/proc", "proc", NULL, MS_SILENT | MS_BIND | MS_REC, NULL));
+    CHECK(!stat("/proc/self", &s));
+    CHECK(!mount("oldroot", "oldroot", NULL, MS_SILENT | MS_REC | MS_PRIVATE, NULL));
+    CHECK(!umount2("oldroot", MNT_DETACH));
+    CHECK(stat(path, &s) < 0 && openat(disk, covered + 5, O_RDONLY) < 0 && !close(disk));
+    CHECK(!stat("/proc/self", &s));
+    char info[2048] = {0};
+    fd = open("/proc/self/mountinfo", O_RDONLY);
+    CHECK(fd >= 0 && read(fd, info, sizeof(info)-1) > 0 && !close(fd));
+    CHECK(strstr(info, " / / rw,nosuid,nodev") && strstr(info, " / /proc rw,nosuid,nodev"));
+    CHECK(!strstr(info, "oldroot") && !strstr(info, " / / rw,relatime - rootfs"));
+    puts("PIVOT ROOT PASS");
+    return 0;
+}
+
 static int isolated_tmpfs(void) {
     char path[] = "/tmp/covered-XXXXXX";
     int fd = mkstemp(path);
@@ -182,6 +221,11 @@ static int isolated_tmpfs(void) {
     if (!child)
         _exit(tmpfs_child(path));
     int status;
+    CHECK(waitpid(child, &status, 0) == child && status == 0);
+    child = fork();
+    CHECK(child >= 0);
+    if (!child)
+        _exit(pivot_child(path));
     CHECK(waitpid(child, &status, 0) == child && status == 0);
     CHECK(!unlink(path));
     puts("PRIVATE TMPFS PASS");
