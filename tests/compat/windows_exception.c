@@ -63,7 +63,40 @@ static int inspect(Pointers *info) {
     return -1;
 }
 
+// Hand-encode the two forms of AMD64 v2 epilog metadata so the test
+// also runs with host assemblers that only generate version 1 records.
+#define V2_FRAME(name, codes) \
+    extern void name(void); \
+    __asm__(".text\n.globl " #name "\n" #name ":\n" \
+            "subq $40, %rsp\nnop\naddq $40, %rsp\nretq\n" #name "_end:\n" \
+            ".section .xdata,\"dr\"\n.p2align 2\n" #name "_info:\n" \
+            ".byte 2,4,3,0," codes ",4,0x42,0,0\n" \
+            ".section .pdata,\"dr\"\n.p2align 2\n.rva " #name "," #name "_end," #name "_info\n.text\n")
+V2_FRAME(v2_final, "5,0x16,0,6");
+V2_FRAME(v2_offset, "5,6,5,6");
+V2_FRAME(v2_bad, "5,6,11,6");
+#undef V2_FRAME
+
+static int walk_v2(U64 pc, int valid) {
+    Context ctx;
+    RtlCaptureContext(&ctx);
+    U64 stack[6] = {0, 0, 0, 0, 0, 12345};
+    U64 base = 0, frame = 0;
+    void *entry = RtlLookupFunctionEntry(pc, &base, NULL);
+    if (!entry || !base)
+        return 0;
+    ctx.rip = pc;
+    ctx.reg[4] = (U64)stack;
+    RtlVirtualUnwind(0, base, pc, entry, &ctx, NULL, &frame, NULL);
+    if (!valid)
+        return !frame && ctx.reg[4] == (U64)stack && ctx.rip == pc;
+    return frame == (U64)stack && ctx.reg[4] == (U64)(stack + 6) && ctx.rip == stack[5];
+}
+
 static __declspec(noinline) int walk(void) {
+    if (!walk_v2((U64)v2_final + 4, 1) || !walk_v2((U64)v2_offset + 4, 1) ||
+        !walk_v2((U64)v2_bad + 4, 0) || !walk_v2((U64)v2_final + 6, 0))
+        return 0;
     Context ctx;
     RtlCaptureContext(&ctx);
     U64 base = 0, frame = 0, old_sp = ctx.reg[4];

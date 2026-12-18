@@ -124,19 +124,44 @@ static int unwind(const Image *img, U64 pc, Function *f, Context *ctx, Landing *
             f->begin >= f->end || f->end > img->size || !f->unwind || (f->unwind & 3))
             return 0;
         Byte *head = span(img, f->unwind, 4);
-        if (!head || (head[0] & 7) != 1)
+        if (!head || ((head[0] & 7) != 1 && (head[0] & 7) != 2))
             return 0;
         unsigned flags = head[0] >> 3, n = head[2], fp = head[3] & 15;
         if (flags > 4 || !span(img, f->unwind, 4 + 2 * ((n + 1) & ~1u)))
             return 0;
         U64 offset = depth ? UINT32_MAX : rva - f->begin;
         Byte *codes = head + 4;
+        // Version 2 prefixes the prolog operations with UWOP_EPILOG slots.
+        // The first carries a common size and an optional final epilog.
+        // The rest are 12-bit distances back from EndAddress, or padding.
+        // Do not apply a full prolog reversal to a partially restored stack.
+        unsigned start = 0;
+        if ((head[0] & 7) == 2 && n && (codes[1] & 15) == 6) {
+            unsigned len = codes[0], last = codes[1] >> 4;
+            U32 size = f->end - f->begin;
+            if (!len || len > size || last > 1 || (last && !depth && offset >= size - len))
+                return 0;
+            unsigned found = last;
+            start = 1;
+            while (start < n && (codes[2 * start + 1] & 15) == 6) {
+                Byte *op = codes + 2 * start++;
+                unsigned distance = op[0] | ((op[1] >> 4) << 8);
+                if (!distance)
+                    break;
+                if (distance < len || distance > size ||
+                    (!depth && offset >= size - distance && offset < size - distance + len))
+                    return 0;
+                found = 1;
+            }
+            if (!found)
+                return 0;
+        }
         U64 frame = ctx->reg[4];
         if (fp && offset >= head[1])
             frame = ctx->reg[fp] - 16u * (head[3] >> 4);
         if (!in_stack(stack, frame, 8))
             return 0;
-        for (unsigned i = 0; i < n;) {
+        for (unsigned i = start; i < n;) {
             Byte *op = codes + 2 * i;
             unsigned code = op[1] & 15, info = op[1] >> 4;
             unsigned extra = code == 1 ? info + 1 : (code == 4 || code == 8) ? 1 :
