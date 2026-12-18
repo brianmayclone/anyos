@@ -153,6 +153,44 @@ static U automation(Dom *o, const W *name, int expected, W flags, Value *arg, Va
         o, id, iid, 0, flags, &args, result, NULL, NULL);
 }
 
+static int retained_error_test(Dom *doc) {
+    W dir[260], path[260];
+    static const char xml[] = "<r>\r\n  </wrong>\r\n";
+    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"XML", 0, path))
+        return 92;
+    uintptr_t f = CreateFileW(path, 0x40000000, 0, NULL, 3, 0, 0);
+    U done;
+    if (f == UINTPTR_MAX || !WriteFile(f, xml, sizeof(xml) - 1, &done, NULL) ||
+        done != sizeof(xml) - 1 || !CloseHandle(f))
+        return 93;
+    Dom *error, *clean;
+    if (!load_is(doc, path, 0) || child(doc, 60, &error) || !DeleteFileW(path) ||
+        !parse_is(doc, L"<new/>", 1) || child(doc, 60, &clean))
+        return 94;
+    Value v;
+    if (!string_is(clean, 8, L"") || !string_is(clean, 10, L"") ||
+        !string_is(error, 10, L"  </wrong>") ||
+        automation(error, L"srcText", 181, 2, NULL, &v) || v.type != 8 ||
+        !equal(v.s, L"  </wrong>") || VariantClear(&v))
+        return 95;
+    if (automation(error, L"url", 179, 2, NULL, &v) || v.type != 8 ||
+        SysStringLen(v.s) < 12 || !string_is(error, 8, v.s))
+        return 96;
+    for (U j = 0; j < 8; ++j)
+        if (v.s[j] != L"file:///"[j])
+            return 97;
+    U end = SysStringLen(v.s), n = 0;
+    while (path[n])
+        ++n;
+    while (n && path[n - 1] != '\\' && path[n - 1] != '/')
+        if (!end || v.s[--end] != path[--n])
+            return 98;
+    VariantClear(&v);
+    release(clean);
+    release(error);
+    return 0;
+}
+
 static int depth_test(Dom *o, U depth, int success) {
     W *s = SysAllocStringLen(NULL, depth * 7);
     if (!s)
@@ -518,9 +556,13 @@ static int exercise(Dom *o) {
     Dom *error;
     U code, line;
     if (child(o, 60, &error) || SLOT(error, 7, U *)(error, &code) || !code ||
-        SLOT(error, 11, U *)(error, &line) || line != 2)
+        SLOT(error, 11, U *)(error, &line) || line != 2 ||
+        !string_is(error, 8, L"") || !string_is(error, 10, L"</wrong>"))
         return 19;
     release(error);
+    int details = retained_error_test(o);
+    if (details)
+        return details;
     // Retained objects still own their original data after a failed reload.
     if (!string_is(root, 7, L"Setup") || child(list, 9, &entry) || !string_is(entry, 26, L"two <3!"))
         return 20;

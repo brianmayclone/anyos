@@ -343,14 +343,31 @@ static int legal(u32 c) {
 static int fail(Parser *s, const u16 *reason) {
     if (s->error->code)
         return 0;
-    *s->error = (XmlError){BAD_XML, 1, 1, s->p - s->tree->source, reason};
-    for (const u16 *p = s->tree->source; p < s->p; ++p) {
+    const u16 *start = s->tree->source;
+    *s->error = (XmlError){.code = BAD_XML, .line = 1, .column = 1,
+                           .offset = s->p - start, .reason = reason};
+    for (const u16 *p = start; p < s->p; ++p) {
         if (*p == '\n') {
+            start = p + 1;
             s->error->line++;
             s->error->column = 1;
         } else
             s->error->column++;
     }
+    // Snapshot the failing line before the parser frees its source. For
+    // large single-line documents, keep a window around the reported column.
+    if (s->p - start >= XML_ERROR_LINE_LIMIT) {
+        start = s->p - XML_ERROR_LINE_LIMIT / 2;
+        if ((*start & 0xfc00) == 0xdc00)
+            ++start;
+    }
+    u32 n = 0;
+    while (n < XML_ERROR_LINE_LIMIT && start[n] && start[n] != '\n') {
+        s->error->source[n] = start[n];
+        ++n;
+    }
+    if (n && (start[n - 1] & 0xfc00) == 0xd800)
+        s->error->source[n - 1] = 0;
     return 0;
 }
 static int skip_space(Parser *s) {
@@ -675,6 +692,8 @@ static XmlTree *read_tree(u16 *source, u32 length, int encoding, int preserve, X
             source[n++] = c;
             c = source[++i];
         } else if (!legal(c)) {
+            // Conversion may have stopped before the terminating NUL.
+            source[n] = 0;
             s.p = source + n;
             fail(&s, L"Illegal XML character");
             xml_release(tree);

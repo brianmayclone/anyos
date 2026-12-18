@@ -32,9 +32,11 @@ typedef struct {
     u16 *source, *decoded;
 } XmlTree;
 
+enum { XML_ERROR_LINE_LIMIT = 1024, XML_ERROR_PATH_LIMIT = 260 };
 typedef struct {
     u32 code, line, column, offset;
     const u16 *reason;
+    u16 source[XML_ERROR_LINE_LIMIT + 1], path[XML_ERROR_PATH_LIMIT];
 } XmlError;
 
 enum XmlOutput { XML_OUT_UTF8, XML_OUT_UTF16LE, XML_OUT_UTF16BE };

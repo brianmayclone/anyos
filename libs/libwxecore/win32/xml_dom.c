@@ -14,6 +14,7 @@ int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
 int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, void *);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 u32 __stdcall GetLastError(void);
+u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
 u32 __stdcall GetFileType(uintptr_t);
 int __stdcall CloseHandle(uintptr_t);
 
@@ -34,7 +35,7 @@ struct Object {
     Object *views, *next_view, **prev_view;
     int live_children;
     u32 next_child;
-    XmlError error;
+    XmlError *error;
     u32 ready, count, cursor;
     Bool preserve;
     u16 *namespaces;
@@ -156,10 +157,17 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
 }
 
 static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
-    Object *o = malloc(sizeof(*o) + capacity * sizeof(u32));
+    // Only documents and retained parse-error objects own diagnostics.
+    // Avoid allocating an error line for every XML node and collection.
+    int diagnostics = kind == XML_DOCUMENT || kind == ERROR_INFO;
+    Object *o = malloc(sizeof(*o) + (diagnostics ? sizeof(XmlError) : capacity * sizeof(u32)));
     if (!o)
         return NULL;
     *o = (Object){.refs = 1, .kind = kind, .index = index, .thread = GetCurrentThreadId()};
+    if (diagnostics) {
+        o->error = (XmlError *)(o + 1);
+        *o->error = (XmlError){0};
+    }
     switch (kind) {
     case XML_DOCUMENT: o->vt = document_vt; break;
     case XML_ELEMENT: o->vt = element_vt; break;
@@ -214,7 +222,7 @@ u32 wxe_xml_factory(const u8 *iid, void **out, int threaded) {
 static int sep(u16 c) { return c == '\\' || c == '/'; }
 static int local_path(const u16 *s) {
     u32 n = SysStringLen(s);
-    if (!n || n >= 260 || (SysStringByteLen(s) & 1) || (sep(s[0]) && sep(s[1])))
+    if (!n || n >= XML_ERROR_PATH_LIMIT || (SysStringByteLen(s) & 1) || (sep(s[0]) && sep(s[1])))
         return 0;
     for (u32 i = 0; i < n; ++i) {
         if (s[i] < 32)
@@ -227,10 +235,10 @@ static int local_path(const u16 *s) {
 }
 static XmlTree *read_local(Object *o, const u16 *path) {
     if (!local_path(path)) {
-        o->error = (XmlError){.code = 0x80070005, .reason = L"Expected a local file path"};
+        *o->error = (XmlError){.code = 0x80070005, .reason = L"Expected a local file path"};
         return NULL;
     }
-    o->error = (XmlError){.code = 0x80004005, .reason = L"Cannot read local XML file"};
+    *o->error = (XmlError){.code = 0x80004005, .reason = L"Cannot read local XML file"};
     uintptr_t file = CreateFileW(path, 0x80000000, 1, NULL, 3, 0, 0);
     if (file == UINTPTR_MAX)
         return NULL;
@@ -241,7 +249,7 @@ static XmlTree *read_local(Object *o, const u16 *path) {
         goto done;
     bytes = malloc((u32)size);
     if (!bytes) {
-        o->error.code = OOM;
+        o->error->code = OOM;
         goto done;
     }
     for (u32 pos = 0; pos < (u32)size;) {
@@ -250,7 +258,7 @@ static XmlTree *read_local(Object *o, const u16 *path) {
             goto done;
         pos += got;
     }
-    tree = xml_parse_file(bytes, (u32)size, o->preserve, &o->error);
+    tree = xml_parse_file(bytes, (u32)size, o->preserve, o->error);
 done:
     CloseHandle(file);
     free(bytes);
@@ -336,16 +344,22 @@ static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
     DOM_ACCESS(o);
     xml_release(o->tree);
     o->tree = NULL;
-    o->error = (XmlError){0};
+    *o->error = (XmlError){0};
     o->ready = 4;
     if (file)
         o->tree = read_local(o, s);
     else if (SysStringByteLen(s) & 1)
-        o->error = (XmlError){.code = INVALID, .reason = L"Odd XML string byte length"};
+        *o->error = (XmlError){.code = INVALID, .reason = L"Odd XML string byte length"};
     else
-        o->tree = xml_parse(s, SysStringLen(s), o->preserve, &o->error);
-    if (!o->tree)
-        return o->error.code == (u32)OOM ? (u32)OOM : 1;
+        o->tree = xml_parse(s, SysStringLen(s), o->preserve, o->error);
+    if (!o->tree) {
+        if (file && local_path(s)) {
+            u32 n = GetFullPathNameW(s, XML_ERROR_PATH_LIMIT, o->error->path, NULL);
+            if (!n || n >= XML_ERROR_PATH_LIMIT)
+                o->error->path[0] = 0;
+        }
+        return o->error->code == (u32)OOM ? (u32)OOM : 1;
+    }
     *ok = -1;
     return 0;
 }
@@ -378,11 +392,56 @@ static u32 __stdcall parse_error(Object *o, Object **out) {
     if (!snapshot)
         return OOM;
     snapshot->thread = o->thread;
-    snapshot->error = o->error;
+    *snapshot->error = *o->error;
     *out = snapshot;
     return 0;
 }
-static u32 __stdcall reason(Object *o, u16 **out) { return return_text(out, o->error.reason); }
+static u32 __stdcall source_text(Object *o, u16 **out) {
+    return return_text(out, o->error->source);
+}
+static int url_literal(u8 c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+           c == ':' || c == '/' || c == '-' || c == '_' || c == '.' || c == '~';
+}
+static u32 __stdcall error_url(Object *o, u16 **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    const u16 *path = o->error->path;
+    if (!path[0] || path[1] != ':' || !sep(path[2]))
+        return return_text(out, L"");
+    // Resolve against the working directory at load time. Escape path
+    // components only when requested, without retaining a file handle.
+    static const u16 prefix[] = L"file:///";
+    static const u16 hex[] = L"0123456789ABCDEF";
+    u8 bytes[3 * XML_ERROR_PATH_LIMIT];
+    int count = WideCharToMultiByte(65001, 0, path, -1, (char *)bytes, sizeof(bytes), NULL, NULL);
+    if (count < 2)
+        return io_error();
+    u32 units = 8;
+    for (int i = 0; i < count - 1; ++i) {
+        if (bytes[i] == '\\')
+            bytes[i] = '/';
+        units += url_literal(bytes[i]) ? 1 : 3;
+    }
+    u16 *p = *out = SysAllocStringLen(NULL, units);
+    if (!p)
+        return OOM;
+    for (u32 j = 0; j < 8; ++j)
+        *p++ = prefix[j];
+    for (int i = 0; i < count - 1; ++i) {
+        u8 c = bytes[i];
+        if (url_literal(c))
+            *p++ = c;
+        else {
+            *p++ = '%';
+            *p++ = hex[c >> 4];
+            *p++ = hex[c & 15];
+        }
+    }
+    return 0;
+}
+static u32 __stdcall reason(Object *o, u16 **out) { return return_text(out, o->error->reason); }
 #define GETTER(name, type, field)                              \
     static u32 __stdcall name(Object *o, type *out) {           \
         if (!out)                                               \
@@ -391,10 +450,10 @@ static u32 __stdcall reason(Object *o, u16 **out) { return return_text(out, o->e
         *out = (field);                                         \
         return 0;                                               \
     }
-GETTER(error_code, u32, o->error.code)
-GETTER(line, u32, o->error.line)
-GETTER(column, u32, o->error.column)
-GETTER(file_pos, u32, o->error.offset)
+GETTER(error_code, u32, o->error->code)
+GETTER(line, u32, o->error->line)
+GETTER(column, u32, o->error->column)
+GETTER(file_pos, u32, o->error->offset)
 GETTER(ready_state, u32, o->ready)
 GETTER(disabled, Bool, 0)
 GETTER(preserve, Bool, o->preserve)
@@ -1191,7 +1250,9 @@ static const Member members[] = {
     {"name", 118, ATTR, GET, 43, 0, VT_BSTR},
     {"value", 120, ATTR, GET, 44, 0, DYNAMIC},
     {"errorcode", 0, ERR, GET, 7, 0, VT_I4},
+    {"url", 179, ERR, GET, 8, 0, VT_BSTR},
     {"reason", 180, ERR, GET, 9, 0, VT_BSTR},
+    {"srctext", 181, ERR, GET, 10, 0, VT_BSTR},
     {"line", 182, ERR, GET, 11, 0, VT_I4},
     {"linepos", 183, ERR, GET, 12, 0, VT_I4},
     {"filepos", 184, ERR, GET, 13, 0, VT_I4},
@@ -1403,4 +1464,4 @@ static const void *const list_vt[] = {DISPATCH, item, length, next, reset, no1};
 static const void *const map_vt[] = {
     DISPATCH, attribute_node, no2, no2, item, length, no3, no3, next, reset, no1
 };
-static const void *const error_vt[] = {DISPATCH, error_code, no1, reason, no1, line, column, file_pos};
+static const void *const error_vt[] = {DISPATCH, error_code, error_url, reason, source_text, line, column, file_pos};
