@@ -103,6 +103,7 @@ pub mod log;
 mod mem;
 #[cfg(not(feature = "host"))]
 pub mod permissions;
+#[cfg(not(feature = "host"))]
 pub mod authorization;
 #[cfg(not(feature = "host"))]
 pub mod prelude;
