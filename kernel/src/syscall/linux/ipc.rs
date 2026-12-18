@@ -1,4 +1,6 @@
 use super::*;
+use alloc::sync::Arc;
+use crate::task::linux_identity::PidNamespace;
 #[cfg(target_arch = "x86_64")]
 use crate::ipc::shared_memory::sysv;
 use crate::{
@@ -61,14 +63,50 @@ struct SemWaiter {
     zero: bool,
 }
 
+// GETPID survives waitpid. Keep only the original PID namespace, never
+// the process, its address space or its file descriptors.
+#[derive(Clone, Default)]
+struct SemPid {
+    native: u32,
+    namespace: Option<Arc<PidNamespace>>,
+}
+
+impl SemPid {
+    fn current() -> Self {
+        Self {
+            native: scheduler::linux_process_id(),
+            namespace: scheduler::current_linux_identity().pids,
+        }
+    }
+
+    fn visible_to(&self, caller: &Self) -> u64 {
+        if let Some(ns) = &caller.namespace {
+            if !ns.contains(self.namespace.as_deref()) {
+                return 0;
+            }
+            if ns.init_tid() == self.native {
+                return 1;
+            }
+        }
+        self.native as u64
+    }
+}
+
+struct SemUndo {
+    pd: PhysAddr,
+    owner: SemPid,
+    delta: [i32; SEM_MAX],
+}
+
 struct SemSet {
     id: u32,
     key: u32,
-    uid: u32,
+    uid: u16,
     mode: u32,
     count: usize,
     values: [i32; SEM_MAX],
-    undo: Vec<(PhysAddr, [i32; SEM_MAX])>,
+    last: [SemPid; SEM_MAX],
+    undo: Vec<SemUndo>,
     waiters: Vec<SemWaiter>,
 }
 
@@ -92,7 +130,8 @@ static SETS: Spinlock<Vec<SemSet>> = Spinlock::new(Vec::new());
 static NEXT_SEM: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
 
 pub(super) fn linux_semget(key: u64, nsems: u64, flags: u64) -> u64 {
-    let (key, flags, uid) = (key as u32, flags as u32, current_linux_id(true));
+    // Namespace display IDs can collapse distinct unmapped users to 65534.
+    let (key, flags, uid) = (key as u32, flags as u32, scheduler::current_thread_uid());
     let mut sets = SETS.lock();
     if let Some(set) = sets
         .iter()
@@ -126,6 +165,7 @@ pub(super) fn linux_semget(key: u64, nsems: u64, flags: u64) -> u64 {
         mode: flags & 0o777,
         count: nsems as usize,
         values: [0; SEM_MAX],
+        last: core::array::from_fn(|_| SemPid::default()),
         undo: Vec::new(),
         waiters: Vec::new(),
     });
@@ -134,13 +174,13 @@ pub(super) fn linux_semget(key: u64, nsems: u64, flags: u64) -> u64 {
 
 // Apply the vector atomically, publishing both values and exit adjustments
 // only if every operation can succeed. None means wait and retry.
-fn try_ops(set: &mut SemSet, pd: PhysAddr, tid: u32, ops: &[u8]) -> Option<u64> {
+fn try_ops(set: &mut SemSet, pd: PhysAddr, tid: u32, pid: &SemPid, ops: &[u8]) -> Option<u64> {
     let mut values = set.values;
     let mut adjust = set
         .undo
         .iter()
-        .find(|(owner, _)| *owner == pd)
-        .map_or([0; SEM_MAX], |(_, v)| *v);
+        .find(|u| u.pd == pd)
+        .map_or([0; SEM_MAX], |u| u.delta);
     for op in ops.chunks_exact(6) {
         let n = u16::from_le_bytes([op[0], op[1]]) as usize;
         let delta = i16::from_le_bytes([op[2], op[3]]) as i32;
@@ -170,17 +210,23 @@ fn try_ops(set: &mut SemSet, pd: PhysAddr, tid: u32, ops: &[u8]) -> Option<u64> 
             return Some(linux_err(34));
         }
     }
-    if let Some(index) = set.undo.iter().position(|(owner, _)| *owner == pd) {
+    if let Some(index) = set.undo.iter().position(|u| u.pd == pd) {
         if adjust == [0; SEM_MAX] {
             set.undo.swap_remove(index);
         } else {
-            set.undo[index].1 = adjust;
+            set.undo[index].delta = adjust;
         }
     } else if adjust != [0; SEM_MAX] {
         if set.undo.len() >= 256 {
             return Some(linux_err(ENOMEM));
         }
-        set.undo.push((pd, adjust));
+        set.undo.push(SemUndo { pd, owner: pid.clone(), delta: adjust });
+    }
+    // Publish only after the entire vector commits, including successful
+    // wait-for-zero operations that did not change a value.
+    for op in ops.chunks_exact(6) {
+        let n = u16::from_le_bytes([op[0], op[1]]) as usize;
+        set.last[n] = pid.clone();
     }
     if set.values != values {
         set.values = values;
@@ -202,7 +248,8 @@ pub(super) fn linux_semop(id: u64, ptr: u64, count: u64, timeout: u64) -> u64 {
     let Some(pd) = scheduler::current_thread_page_directory() else {
         return linux_err(EINVAL);
     };
-    let uid = current_linux_id(true);
+    let uid = scheduler::current_thread_uid();
+    let pid = SemPid::current();
     let tid = scheduler::current_tid();
     let mut missing = EINVAL;
     let limit = match super::io::select_timespec_ticks(timeout) {
@@ -219,7 +266,7 @@ pub(super) fn linux_semop(id: u64, ptr: u64, count: u64, timeout: u64) -> u64 {
                 return linux_err(missing);
             };
             set.unqueue(tid);
-            if let Some(result) = try_ops(set, pd, tid, &ops) {
+            if let Some(result) = try_ops(set, pd, tid, &pid, &ops) {
                 return result;
             }
             let now = crate::arch::hal::timer_current_ticks();
@@ -247,7 +294,8 @@ pub(crate) fn cancel_semaphore_wait(tid: u32) {
 }
 
 pub(super) fn linux_semctl(id: u64, num: u64, cmd: u64, arg: u64) -> u64 {
-    let uid = current_linux_id(true);
+    let uid = scheduler::current_thread_uid();
+    let pid = SemPid::current();
     let mut sets = SETS.lock();
     let Some(index) = sets.iter().position(|s| s.id == id as u32 && s.uid == uid) else {
         return linux_err(EINVAL);
@@ -262,6 +310,7 @@ pub(super) fn linux_semctl(id: u64, num: u64, cmd: u64, arg: u64) -> u64 {
         return linux_err(EINVAL);
     }
     match cmd {
+        11 if set.mode & 0o400 != 0 => set.last[n].visible_to(&pid),
         12 if set.mode & 0o400 != 0 => set.values[n] as u64,
         14 | 15 if set.mode & 0o400 != 0 => set.waiters.iter()
             .filter(|w| w.index == n && w.zero == (cmd == 15))
@@ -271,13 +320,14 @@ pub(super) fn linux_semctl(id: u64, num: u64, cmd: u64, arg: u64) -> u64 {
                 return linux_err(34);
             }
             set.values[n] = arg as i32;
-            for (_, adjustments) in &mut set.undo {
-                adjustments[n] = 0;
+            set.last[n] = pid;
+            for undo in &mut set.undo {
+                undo.delta[n] = 0;
             }
             set.notify();
             0
         }
-        12 | 14 | 15 | 16 => linux_err(EACCES),
+        11 | 12 | 14 | 15 | 16 => linux_err(EACCES),
         _ => linux_err(EINVAL),
     }
 }
@@ -285,9 +335,9 @@ pub(super) fn linux_semctl(id: u64, num: u64, cmd: u64, arg: u64) -> u64 {
 // Unlike shmat mappings, SEM_UNDO adjustments survive execve.
 pub(crate) fn exec_semaphores(old_pd: PhysAddr, new_pd: PhysAddr) {
     for set in SETS.lock().iter_mut() {
-        for (pd, _) in set.undo.iter_mut() {
-            if *pd == old_pd {
-                *pd = new_pd;
+        for undo in set.undo.iter_mut() {
+            if undo.pd == old_pd {
+                undo.pd = new_pd;
             }
         }
     }
@@ -295,10 +345,13 @@ pub(crate) fn exec_semaphores(old_pd: PhysAddr, new_pd: PhysAddr) {
 
 pub(crate) fn undo_semaphores(pd: PhysAddr) {
     for set in SETS.lock().iter_mut() {
-        if let Some(i) = set.undo.iter().position(|(owner, _)| *owner == pd) {
-            let (_, adjust) = set.undo.swap_remove(i);
-            for (value, delta) in set.values.iter_mut().zip(adjust) {
-                *value = (*value + delta).clamp(0, 32767);
+        if let Some(i) = set.undo.iter().position(|u| u.pd == pd) {
+            let undo = set.undo.swap_remove(i);
+            for (n, delta) in undo.delta.into_iter().enumerate() {
+                if delta != 0 {
+                    set.values[n] = (set.values[n] + delta).clamp(0, 32767);
+                    set.last[n] = undo.owner.clone();
+                }
             }
             set.notify();
         }

@@ -265,7 +265,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         383 => LINUX_SYS_STATX,
         393 => LINUX_SYS_SEMGET,
         // Scalar commands only. IPC_STAT needs separate compat layouts.
-        394 if matches!(c & !0x100, 0 | 12 | 14..=16) => return linux_semctl(a, b, c & !0x100, d),
+        394 if matches!(c & !0x100, 0 | 11 | 12 | 14..=16) => return linux_semctl(a, b, c & !0x100, d),
         395 => LINUX_SYS_SHMGET,
         396 if b & !0x100 == 0 => return linux_shmctl(a, 0, 0),
         397 => LINUX_SYS_SHMAT,
@@ -434,7 +434,7 @@ fn ipc(call: u64, first: u64, second: u64, third: u64, ptr: u64, fifth: u64) -> 
     match call & 0xffff {
         1 => linux_semop(first, ptr, second, 0),
         2 => linux_semget(first, second, third),
-        3 if matches!(third & !0x100, 0 | 12 | 14..=16) => {
+        3 if matches!(third & !0x100, 0 | 11 | 12 | 14..=16) => {
             if !handlers::helpers::is_user_range_accessible(ptr, 4) {
                 return linux_err(EFAULT);
             }
