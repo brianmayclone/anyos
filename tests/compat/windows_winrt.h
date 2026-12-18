@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+// Resolve Win64 delay imports through the shipped API sets. A reference
+// header is caller-owned, including the two opaque words before its pointer.
+#pragma once
+IMPORT uintptr_t LoadLibraryA(const char *);
+IMPORT void *GetProcAddress(uintptr_t, const char *);
+
+static int test_winrt(void) {
+    typedef struct {
+        unsigned flags, length, opaque[2];
+        const Unit *buffer;
+    } Header;
+    _Static_assert(sizeof(Header) == 24 && offsetof(Header, buffer) == 16, "Win64 HSTRING_HEADER");
+    uintptr_t base = LoadLibraryA("api-ms-win-core-winrt-l1-1-0.dll");
+    uintptr_t strings = LoadLibraryA("api-ms-win-core-winrt-string-l1-1-0.dll");
+    uintptr_t combase = LoadLibraryA("combase.dll");
+    if (!base || !strings || !combase)
+        return 236;
+#define RESOLVE(lib, type, name, args) \
+    type (*name) args = GetProcAddress(lib, #name); \
+    if (!name) return 237
+    RESOLVE(strings, unsigned, WindowsCreateString, (const Unit *, unsigned, void **));
+    RESOLVE(strings, unsigned, WindowsCreateStringReference, (const Unit *, unsigned, Header *, void **));
+    RESOLVE(strings, unsigned, WindowsDuplicateString, (void *, void **));
+    RESOLVE(strings, unsigned, WindowsDeleteString, (void *));
+    RESOLVE(strings, unsigned, WindowsConcatString, (void *, void *, void **));
+    RESOLVE(strings, unsigned, WindowsCompareStringOrdinal, (void *, void *, int *));
+    RESOLVE(strings, unsigned, WindowsGetStringLen, (void *));
+    RESOLVE(strings, const Unit *, WindowsGetStringRawBuffer, (void *, unsigned *));
+    RESOLVE(combase, unsigned, WindowsStringHasEmbeddedNull, (void *, int *));
+    RESOLVE(combase, int, WindowsIsStringEmpty, (void *));
+    RESOLVE(base, unsigned, RoInitialize, (unsigned));
+    RESOLVE(base, void, RoUninitialize, (void));
+    RESOLVE(base, unsigned, RoActivateInstance, (void *, void **));
+    RESOLVE(base, unsigned, RoGetActivationFactory, (void *, const void *, void **));
+#undef RESOLVE
+
+    Unit text[4] = {'x', 0, 'y', 0};
+    Header header;
+    void *ref = &header, *owned, *copy, *full;
+    unsigned n = 7;
+    int embedded, order;
+    if (WindowsCreateString(NULL, 0, &ref) || ref || !WindowsIsStringEmpty(NULL) ||
+        *WindowsGetStringRawBuffer(NULL, &n) || n ||
+        WindowsCreateStringReference(text, 2, &header, &ref) != 0x80070057 ||
+        WindowsCreateStringReference(text, 3, &header, &ref) || ref != &header ||
+        header.flags != 1 || header.length != 3 || header.buffer != text ||
+        WindowsStringHasEmbeddedNull(ref, &embedded) || !embedded ||
+        WindowsDuplicateString(ref, &owned) || owned == ref || WindowsDeleteString(ref))
+        return 238;
+    text[0] = 'z';
+    if (WindowsDuplicateString(owned, &copy) || copy != owned || WindowsDeleteString(owned) ||
+        WindowsGetStringLen(copy) != 3 || WindowsConcatString(copy, copy, &full) ||
+        WindowsCompareStringOrdinal(full, copy, &order) || order != 1 || WindowsDeleteString(copy))
+        return 239;
+    const Unit *buf = WindowsGetStringRawBuffer(full, &n);
+    if (n != 6 || buf[0] != 'x' || buf[1] || buf[2] != 'y' || buf[3] != 'x' ||
+        buf[4] || buf[5] != 'y' || buf[6] || WindowsDeleteString(full))
+        return 240;
+
+    Header id = {1, 44, {17, 23}, L"Windows.Management.Deployment.PackageManager"};
+    static const uint8_t iid[16] = {0x35, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46};
+    void *factory, *manager;
+    if (RoActivateInstance(&id, &manager) != 0x800401f0 || manager || RoInitialize(1) ||
+        RoInitialize(0) != 0x80010106 || RoGetActivationFactory(&id, iid, &factory) || !factory ||
+        RoActivateInstance(&id, &manager) || !manager || WindowsDeleteString(&id) ||
+        id.opaque[0] != 17 || id.opaque[1] != 23)
+        return 241;
+    typedef unsigned (*Release)(void *);
+    if ((*(Release **)factory)[2](factory) || (*(Release **)manager)[2](manager))
+        return 242;
+    RoUninitialize();
+    return 0;
+}

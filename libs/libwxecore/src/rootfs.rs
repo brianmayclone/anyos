@@ -14,6 +14,10 @@ advapi32.dll
 shell32.dll
 shlwapi.dll
 ole32.dll
+combase.dll
+api-ms-win-core-winrt-l1-1-0.dll
+api-ms-win-core-winrt-string-l1-1-0.dll
+api-ms-win-appmodel-runtime-l1-1-0.dll
 user32.dll
 gdi32.dll
 win32u.dll
@@ -59,6 +63,46 @@ api-ms-win-core-namedpipe-l1-1-0.dll
 const DLL_ROUTES: &str = "\
 # WXE DLL route manifest v3
 # format: dll!export=route
+api-ms-win-core-winrt-l1-1-0.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
+api-ms-win-core-winrt-l1-1-0.dll!RoUninitialize=forward:wxegdi.dll!RoUninitialize
+api-ms-win-core-winrt-l1-1-0.dll!RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
+api-ms-win-core-winrt-l1-1-0.dll!RoActivateInstance=forward:wxegdi.dll!RoActivateInstance
+combase.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
+combase.dll!RoUninitialize=forward:wxegdi.dll!RoUninitialize
+combase.dll!RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
+combase.dll!RoActivateInstance=forward:wxegdi.dll!RoActivateInstance
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsCreateString=forward:wxegdi.dll!WindowsCreateString
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsCreateStringReference=forward:wxegdi.dll!WindowsCreateStringReference
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsDeleteString=forward:wxegdi.dll!WindowsDeleteString
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsDuplicateString=forward:wxegdi.dll!WindowsDuplicateString
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsConcatString=forward:wxegdi.dll!WindowsConcatString
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsGetStringLen=forward:wxegdi.dll!WindowsGetStringLen
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsGetStringRawBuffer=forward:wxegdi.dll!WindowsGetStringRawBuffer
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsIsStringEmpty=forward:wxegdi.dll!WindowsIsStringEmpty
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsStringHasEmbeddedNull=forward:wxegdi.dll!WindowsStringHasEmbeddedNull
+api-ms-win-core-winrt-string-l1-1-0.dll!WindowsCompareStringOrdinal=forward:wxegdi.dll!WindowsCompareStringOrdinal
+combase.dll!WindowsCreateString=forward:wxegdi.dll!WindowsCreateString
+combase.dll!WindowsCreateStringReference=forward:wxegdi.dll!WindowsCreateStringReference
+combase.dll!WindowsDeleteString=forward:wxegdi.dll!WindowsDeleteString
+combase.dll!WindowsDuplicateString=forward:wxegdi.dll!WindowsDuplicateString
+combase.dll!WindowsConcatString=forward:wxegdi.dll!WindowsConcatString
+combase.dll!WindowsGetStringLen=forward:wxegdi.dll!WindowsGetStringLen
+combase.dll!WindowsGetStringRawBuffer=forward:wxegdi.dll!WindowsGetStringRawBuffer
+combase.dll!WindowsIsStringEmpty=forward:wxegdi.dll!WindowsIsStringEmpty
+combase.dll!WindowsStringHasEmbeddedNull=forward:wxegdi.dll!WindowsStringHasEmbeddedNull
+combase.dll!WindowsCompareStringOrdinal=forward:wxegdi.dll!WindowsCompareStringOrdinal
+api-ms-win-appmodel-runtime-l1-1-0.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+api-ms-win-appmodel-runtime-l1-1-0.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
+api-ms-win-appmodel-runtime-l1-1-0.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
+api-ms-win-appmodel-runtime-l1-1-0.dll!GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId
+kernelbase.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+kernelbase.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
+kernelbase.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
+kernelbase.dll!GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId
+kernel32.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+kernel32.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
+kernel32.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
+kernel32.dll!GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId
 ole32.dll!CLSIDFromString=forward:wxegdi.dll!CLSIDFromString
 ole32.dll!CLSIDFromProgID=forward:wxegdi.dll!CLSIDFromProgID
 ole32.dll!CoInitializeSecurity=forward:wxegdi.dll!CoInitializeSecurity
@@ -1193,6 +1237,10 @@ const BASE_DLLS: &[&str] = &[
     "shell32.dll",
     "shlwapi.dll",
     "ole32.dll",
+    "combase.dll",
+    "api-ms-win-core-winrt-l1-1-0.dll",
+    "api-ms-win-core-winrt-string-l1-1-0.dll",
+    "api-ms-win-appmodel-runtime-l1-1-0.dll",
     "user32.dll",
     "gdi32.dll",
     "win32u.dll",

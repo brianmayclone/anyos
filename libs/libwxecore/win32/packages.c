@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Read-only AppModel inventory. Merely copying an executable into a
 // directory does not register it or give the running process an identity.
-#include "runtime.h"
-void *malloc(size_t);
-void free(void *);
+#include "winrt.h"
 extern u16 wxe_uppercase(u16);
 extern int wxe_user_subkeys(const u16 *, int (*)(void *, const u16 *, unsigned), void *);
 enum { INVALID = 87, SMALL = 122, NO_PACKAGE = 15700 };
@@ -145,7 +143,6 @@ int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u3
 // may report success until there is an actual MSIX deployment engine.
 u32 __stdcall WindowsCreateString(const u16 *, u32, void **);
 const u16 *__stdcall WindowsGetStringRawBuffer(const void *, u32 *);
-void *__stdcall CoTaskMemAlloc(u32);
 enum {
     POINTER = 0x80004003,
     BAD_ARG = 0x80070057,

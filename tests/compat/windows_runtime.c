@@ -43,6 +43,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_wcsftime.h"
 #include "windows_copyfile.h"
 #include "windows_ucrt_strings.h"
+#include "windows_winrt.h"
 IMPORT unsigned CoInitializeEx(void *, unsigned);
 IMPORT unsigned CoInitialize(void *);
 IMPORT unsigned CoGetApartmentType(int *, int *);
@@ -218,6 +219,9 @@ void test_runtime(void) {
         GetErrorInfo(0, &info) != 1 || info || SetErrorInfo(0, &error) || SetErrorInfo(0, 0) || refs != 1)
         ExitProcess(183);
     test_apartments();
+    int winrt_error = test_winrt();
+    if (winrt_error)
+        ExitProcess(winrt_error);
     test_dispatch();
     test_calendar();
     test_messages();

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Windows Runtime base ABI for PE32. The COM apartment and all string
+// Windows Runtime base ABI for PE32 and PE32+. The COM apartment and all string
 // ownership stay in the Windows process.
-#include "runtime.h"
+#include "winrt.h"
 
-void *malloc(size_t);
-void free(void *);
 u32 __stdcall CoInitializeEx(void *, u32);
 void __stdcall CoUninitialize(void);
 u32 __stdcall CoGetApartmentType(int *, int *);
@@ -27,7 +25,8 @@ typedef struct {
     u32 count;
     u16 text[];
 } Owned;
-_Static_assert(sizeof(String) == 20 && offsetof(String, data) == 16, "PE32 HSTRING_HEADER layout");
+_Static_assert(sizeof(String) == 16 + sizeof(void *) && offsetof(String, data) == 16,
+               "HSTRING_HEADER layout");
 
 static u32 length(const String *s) { return s ? s->length : 0; }
 static const u16 *data(const String *s) { return s ? s->data : L""; }
@@ -69,7 +68,7 @@ u32 WIN(WindowsCreateStringReference, 16)
     *out = NULL;
     if (!p)
         return n ? POINTER : 0;
-    if (n > (UINT32_MAX - U(p)) / 2 || p[n])
+    if (n > (UINTPTR_MAX - (uintptr_t)p) / sizeof(*p) || p[n])
         return INVALID;
     if (n) {
         *header = (String){BORROWED, n, {0, 0}, p};
@@ -104,7 +103,7 @@ u32 WIN(WindowsConcatString, 12) WindowsConcatString(String *a, String *b, Strin
     return join(data(a), length(a), data(b), length(b), out);
 }
 u32 WIN(WindowsGetStringLen, 4) WindowsGetStringLen(const String *s) { return length(s); }
-const u16 *WIN(WindowsGetStringRawBuffer, 8) WindowsGetStringRawBuffer(const String *s, u32 *n) {
+WIN(WindowsGetStringRawBuffer, 8) const u16 *WindowsGetStringRawBuffer(const String *s, u32 *n) {
     if (n)
         *n = length(s);
     return data(s);

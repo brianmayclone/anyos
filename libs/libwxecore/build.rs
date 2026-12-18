@@ -148,6 +148,8 @@ fn build_graphics() {
         "once",
         "typeinfo",
         "apartment",
+        "winrt",
+        "packages",
         "com",
         "secur32",
         "locale",
@@ -156,7 +158,7 @@ fn build_graphics() {
     ] {
         let file = match source {
             "completion" | "timer" | "timer_queue" | "messages" | "token" | "nls" | "find" | "calendar" | "version"
-            | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" => {
+            | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),
