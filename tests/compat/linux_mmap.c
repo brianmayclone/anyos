@@ -13,10 +13,75 @@
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/sysinfo.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); return 1; } } while (0)
+
+// Two unrelated opens of a large library should cost one copy of its
+// contents, plus page tables. The last, short page must never leak bytes.
+static int private_files(void) {
+    enum { full = 8 * 1024 * 1024, len = full + 3, page = 4096 };
+    char name[] = "/tmp/private-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0);
+    unsigned char buf[64 * 1024];
+    for (unsigned i = 0; i < full; i += sizeof(buf)) {
+        memset(buf, 1 + i / sizeof(buf), sizeof(buf));
+        CHECK(write(fd, buf, sizeof(buf)) == sizeof(buf));
+    }
+    CHECK(write(fd, "END", 3) == 3);
+    int ro = open(name, O_RDONLY);
+    CHECK(ro >= 0);
+    unsigned char *a = mmap(NULL, len, PROT_READ, MAP_PRIVATE, fd, 0);
+    CHECK(a != MAP_FAILED && a[0] == 1 && a[full - 1] == 128);
+    struct sysinfo before, after;
+    CHECK(sysinfo(&before) == 0);
+    unsigned char *b = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE, ro, 0);
+    CHECK(b != MAP_FAILED && b != a);
+    CHECK(sysinfo(&after) == 0);
+    long cost = ((long)before.freeram - (long)after.freeram) * before.mem_unit;
+    printf("private second map cost %ld KiB\n", cost / 1024);
+    CHECK(cost < full / 2);
+    CHECK(!memcmp(a, b, len) && b[full + 3] == 0);
+    b[page] = 'B';
+    CHECK(a[page] == 1 && b[page] == 'B');
+    CHECK(mprotect(a, page, PROT_NONE) == 0);
+    CHECK(mprotect(a, page, PROT_READ | PROT_WRITE) == 0);
+    a[0] = 'A';
+    CHECK(b[0] == 1 && a[0] == 'A');
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        unsigned char *offset = mmap(NULL, len - page, PROT_READ | PROT_WRITE,
+                                     MAP_PRIVATE, ro, page);
+        if (offset == MAP_FAILED || offset[0] != 1 || offset[page] != 1)
+            _exit(1);
+        b[page * 2] = 'C';
+        offset[0] = 'X';
+        _exit(b[page * 2] == 'C' && a[page * 2] == 1 && offset[page] == 1 &&
+              a[page] == 1 && b[page] == 'B' ? 0 : 1);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(b[page * 2] == 1);
+    CHECK(pwrite(fd, "NEW", 3, page * 2) == 3);
+    CHECK(mmap(a, len, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_FIXED, ro, 0) == a);
+    CHECK(a[0] == 1 && a[page] == 1 && !memcmp(a + page * 2, "NEW", 3));
+    CHECK(b[page * 2] == 1 && !memcmp(a + full, "END", 3));
+    CHECK(munmap(a, len) == 0);
+    // The exclusive-write fast path must remove the old immutable hint.
+    b[page * 3] = 'D';
+    a = mmap(NULL, len, PROT_READ, MAP_PRIVATE, ro, 0);
+    CHECK(a != MAP_FAILED && a[page * 3] == 1 && b[page * 3] == 'D');
+    CHECK(close(fd) == 0 && close(ro) == 0 && unlink(name) == 0);
+    CHECK(a[page * 2] == 'N' && b[page * 2] == 1);
+    CHECK(munmap(a, len) == 0 && munmap(b, len) == 0);
+    puts("PRIVATE FILE COW PASS");
+    return 0;
+}
 
 static int growing_file(void) {
     char name[] = "/tmp/pwrite-XXXXXX";
@@ -165,6 +230,7 @@ int main(int argc, char **argv) {
         if (!ret) _exit(1);
         CHECK(ret == -1 && errno == EINVAL);
     }
+    CHECK(private_files() == 0);
     CHECK(growing_file() == 0);
     CHECK(size_after_unlink() == 0);
     CHECK(oversized_unlink() == 0);

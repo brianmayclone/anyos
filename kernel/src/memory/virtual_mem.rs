@@ -708,7 +708,7 @@ pub(super) fn zero_private_page(virt: VirtAddr) -> bool {
         // Unlike a write fault, decommit is valid on a read-only or
         // PROT_NONE page. Do not copy the discarded data or grant writes.
         // Defer releasing our old reference until remote TLBs have flushed.
-        let flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY);
+        let flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW);
         let writable = pte & PTE_COW_READONLY == 0 && pte & PAGE_USER != 0;
         let flags = if writable { flags | PAGE_WRITABLE } else { flags & !PAGE_WRITABLE };
         physical::alloc_frame_with(physical::FrameAllocPolicy::Any).is_some_and(|new_frame| {
@@ -1400,6 +1400,10 @@ fn create_user_page_directory_inner(map_low_identity: bool) -> Option<PhysAddr> 
 /// Present, user-owned frame shared by fork. Bit 10 is also used for guard
 /// pages, but only on non-present entries.
 pub const PTE_COW: u64 = 1 << 10;
+/// A CoW reference whose immutable frame may be listed in the weak
+/// private-file index. Never transfer this bit onto a writable copy.
+const PTE_FILE_COW: u64 = 1 << 55;
+pub(crate) mod file_cow;
 /// A genuinely read-only user mapping (for example ELF text). Share and
 /// account it like writable data but never grant it write access on a fault.
 const PTE_COW_READONLY: u64 = 1 << 11;
@@ -1479,6 +1483,9 @@ fn detach_user_frame(pte: u64) -> Option<PhysAddr> {
         return None;
     }
     let phys = pte & ADDR_MASK;
+    if pte & PTE_FILE_COW != 0 {
+        return file_cow::release(phys).then_some(PhysAddr::new(phys));
+    }
     if pte & (PTE_COW | PTE_SHARED) != 0 && !cow_refcount_release(phys) {
         return None;
     }
@@ -1653,7 +1660,10 @@ pub fn try_reclaim_exclusive_cow(virt: VirtAddr) -> bool {
 /// Under PAGE_TABLE_LOCK, count one means only this PTE owns the frame.
 /// Fork cannot re-share it until the write permission and count agree.
 fn claim_exclusive_cow_locked(virt: VirtAddr, pte: u64) -> bool {
-    if !write_leaf_pte(virt, (pte | PAGE_WRITABLE) & !PTE_COW) {
+    if pte & PTE_FILE_COW != 0 {
+        file_cow::forget(pte & ADDR_MASK);
+    }
+    if !write_leaf_pte(virt, (pte | PAGE_WRITABLE) & !(PTE_COW | PTE_FILE_COW)) {
         return false;
     }
     cow_refcount_release(pte & ADDR_MASK)
@@ -1677,7 +1687,7 @@ fn handle_cow_fault_locked(virt: VirtAddr, defer: bool) -> Option<u64> {
     }
 
     let old_phys = pte & ADDR_MASK;
-    let flags = (pte & !(ADDR_MASK | PTE_COW)) | PAGE_WRITABLE;
+    let flags = (pte & !(ADDR_MASK | PTE_COW | PTE_FILE_COW)) | PAGE_WRITABLE;
     match cow_slot(old_phys)?.load(Ordering::Acquire) {
         0 => None,
         1 => claim_exclusive_cow_locked(virt, pte).then_some(0),
@@ -2141,7 +2151,7 @@ fn fork_page_table(
             // privately owned copy of private pages only. A copy of
             // an existing CoW mapping must not inherit its ownership bits.
             let frame = copy_private_frame(phys)?;
-            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY);
+            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW);
             if pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW {
                 flags |= PAGE_WRITABLE;
             }

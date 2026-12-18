@@ -38,6 +38,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "cow_fork_and_fault",
             run: test_cow_fork_and_fault,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "private_file_cow_lifetime",
+            run: crate::memory::virtual_mem::file_cow::test_index,
+        },
         TestCase {
             name: "heap_stats_nonzero",
             run: test_heap_stats_nonzero,

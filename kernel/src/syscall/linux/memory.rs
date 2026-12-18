@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(target_arch = "x86_64")]
+mod private_file;
+
 // File mappings already stream sequentially. Go above the small-read
 // readahead threshold to avoid speculative reads of the following window.
 const FILE_MAP_COPY_CHUNK: usize = 256 * 1024;
@@ -171,6 +174,24 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         return linux_err(EBADF);
     }
 
+    #[cfg(target_arch = "x86_64")]
+    let source = if private && !anonymous && len >= FILE_MAP_COPY_CHUNK as u64
+        && prot & 7 != 0 && offset & 4095 == 0
+    {
+        if offset.checked_add(len).is_none_or(|end| end > i64::MAX as u64) {
+            return linux_err(EINVAL);
+        }
+        match private_file::Source::open(fd) {
+            Ok(source) => source,
+            Err(errno) => return linux_err(errno),
+        }
+    } else {
+        None
+    };
+    #[cfg(target_arch = "x86_64")]
+    let stream = source.is_some();
+    #[cfg(not(target_arch = "x86_64"))]
+    let stream = false;
     let mapped = if fixed {
         if addr == 0 {
             crate::serial_verbose_println!(
@@ -183,7 +204,8 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             );
             return linux_err(EINVAL);
         }
-        match linux_map_fixed(addr, len, shared) {
+        let base = if stream { linux_reserve_fixed(addr, len) } else { linux_map_fixed(addr, len, shared) };
+        match base {
             Some(addr) => addr,
             None => {
                 crate::serial_verbose_println!(
@@ -203,7 +225,13 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         let large_anon = anonymous && len >= 16 * 1024 * 1024;
         // Demand faults currently allocate private pages. Resident shared
         // pages let fork inherit even those the parent hasn't touched yet.
-        if compat32() {
+        if stream && compat32() {
+            crate::task::scheduler::current_thread_page_directory()
+                .and_then(|pd| crate::memory::vma::alloc_region(pd, align_page_up(len)? as u32))
+                .map_or(u64::MAX, u64::from)
+        } else if stream {
+            handlers::sys_mmap_reserve_u64(len)
+        } else if compat32() {
             handlers::mmap_compat(len, shared)
         } else if shared {
             handlers::mmap_shared(len)
@@ -235,7 +263,14 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     }
 
     if !anonymous {
-        if let Err(errno) = linux_fill_mapping_from_fd(fd, mapped, len, offset) {
+        #[cfg(target_arch = "x86_64")]
+        let loaded = match source {
+            Some(file) => file.load(mapped, len, offset, prot),
+            None => linux_fill_mapping_from_fd(fd, mapped, len, offset),
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let loaded = linux_fill_mapping_from_fd(fd, mapped, len, offset);
+        if let Err(errno) = loaded {
             let _ = linux_munmap(mapped, len);
             crate::serial_verbose_println!(
                 "lxe linux mmap: fill failed mapped={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x} errno={}",
@@ -808,10 +843,7 @@ fn map_shm_object(
     base
 }
 
-fn linux_map_fixed(addr: u64, len: u64, shared: bool) -> Option<u64> {
-    use crate::memory::address::VirtAddr;
-    use crate::memory::{physical, virtual_mem};
-
+fn linux_reserve_fixed(addr: u64, len: u64) -> Option<u64> {
     const PAGE_SIZE: u64 = 4096;
     if addr & (PAGE_SIZE - 1) != 0 {
         return None;
@@ -819,15 +851,21 @@ fn linux_map_fixed(addr: u64, len: u64, shared: bool) -> Option<u64> {
     let aligned_size = len.checked_add(PAGE_SIZE - 1)? & !(PAGE_SIZE - 1);
     addr.checked_add(aligned_size)?;
     let _ = linux_munmap(addr, aligned_size);
+    let pd = crate::task::scheduler::current_thread_page_directory()?;
+    crate::memory::vma::alloc_fixed_region64(pd, addr, aligned_size).then_some(addr)
+}
+
+fn linux_map_fixed(addr: u64, len: u64, shared: bool) -> Option<u64> {
+    use crate::memory::address::VirtAddr;
+    use crate::memory::{physical, virtual_mem};
+
+    const PAGE_SIZE: u64 = 4096;
+    let addr = linux_reserve_fixed(addr, len)?;
+    let aligned_size = align_page_up(len)?;
     #[cfg(target_arch = "x86_64")]
     let extra_flags = if shared { virtual_mem::PTE_SHARED } else { 0 };
     #[cfg(not(target_arch = "x86_64"))]
     let extra_flags = 0;
-
-    let pd = crate::task::scheduler::current_thread_page_directory()?;
-    if !crate::memory::vma::alloc_fixed_region64(pd, addr, aligned_size) {
-        return None;
-    }
 
     let mut mapped_until = addr;
     while mapped_until < addr + aligned_size {

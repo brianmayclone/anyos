@@ -254,6 +254,13 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   and GID across exec, the x86-64 file descriptor ABI, discarding private
   anonymous memory after a protection change and rejection of unsupported
   namespace flags. Revisit the reservation test when PT_LOAD becomes lazy.
+* The private-file test opens an 8 MiB file with a three-byte tail twice.
+  It checks the second mapping's memory cost, changes on disk, private
+  writes, offsets, fork, `mprotect`, `MAP_FIXED` and unlink. On x86-64
+  both LXE ABIs can share unchanged full pages from large disk mappings
+  through the native copy-on-write path. A bounded index contains weak
+  references only. The loader still reads the file and verifies every
+  byte before sharing. Short pages have independent zero-filled tails.
 * The mapped-file checks exercise `pwrite` visibility after `mremap`
   and the lifetime of an unlinked shared memory object. For the optional
   [SQLite regression](linux_sqlite.c), install the static SQLite development
