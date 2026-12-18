@@ -31,6 +31,7 @@ def prepare(root, opt, glibc):
                                    ("linux_close_range.c", "close64", "close32"),
                                    ("linux_schedule.c", "sched64", "sched32"),
                                    ("linux_ptmx.c", "ptmx64", "ptmx32"),
+                                   ("linux_timerfd.c", "timer64", "timer32"),
                                    ("linux_devfd.c", "devfd64", "devfd32"),
                                    ("linux_fifo.c", "fifo64", "fifo32"),
                                    ("linux_packet.c", "packet64", "packet32"),
@@ -120,6 +121,10 @@ def main():
                 check(b"LXE_PTMX_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " Unix98 terminal endpoint probe failed")
             print("PASS i386 and x86-64 PTY lock, termios, forwarding and last close")
+            for program in ("timer32", "timer64"):
+                check(b"LXE_TIMERFD_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " timerfd, periodic counters or readiness probe failed")
+            print("PASS i386 and x86-64 timerfd, periodic counts, poll and edge-triggered epoll")
             for program, marker in (("ps64", b"LXE_PSELECT_AMD64_OK"),
                                     ("ps32", b"LXE_PSELECT_I386_OK")):
                 check(marker in guest.command("lxe run --user /opt/" + program),

@@ -220,7 +220,7 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
             if handlers::sys_fcntl(fd, cmd, arg as u32) == u32::MAX {
                 return linux_err(EBADF);
             }
-            event::signalfd::set_nonblock(fd, arg & 0x800 != 0);
+            event::set_nonblock(fd, arg & 0x800 != 0);
             0
         }
         F_GETLK => {
@@ -374,7 +374,7 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
             }
         }
         crate::fs::fd_table::FdKind::LinuxEvent { id } => {
-            if let Some(status) = event::signalfd::status(id) { return status; }
+            if let Some(status) = event::status(id) { return status; }
             O_RDWR
         }
         crate::fs::fd_table::FdKind::PipeRead { .. }
@@ -1626,7 +1626,7 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             };
             let nonblock = bytes.iter().any(|&v| v != 0);
             crate::task::scheduler::current_fd_set_nonblock(fd, nonblock);
-            event::signalfd::set_nonblock(fd, nonblock);
+            event::set_nonblock(fd, nonblock);
             0
         }
         FIONREAD => {

@@ -4,6 +4,7 @@
 use super::*;
 pub(super) mod inotify;
 pub(super) mod signalfd;
+pub(super) mod timerfd;
 use crate::{
     fs::fd_table::{FdKind, MAX_FDS},
     sync::spinlock::Spinlock,
@@ -31,6 +32,7 @@ struct Handle {
 enum Object {
     Inotify(inotify::Notify),
     Signal(signalfd::SignalFd),
+    Timer(timerfd::Timer),
     Counter {
         state: Spinlock<Counter>,
         semaphore: bool,
@@ -91,6 +93,7 @@ pub(super) fn name(id: u32) -> &'static str {
         Some(Object::Epoll(_)) => "anon_inode:[eventpoll]",
         Some(Object::Inotify(_)) => "anon_inode:inotify",
         Some(Object::Signal(_)) => "anon_inode:[signalfd]",
+        Some(Object::Timer(_)) => "anon_inode:[timerfd]",
         _ => "anon_inode:[eventfd]",
     }
 }
@@ -137,19 +140,55 @@ fn install(object: Arc<Object>, flags: u32) -> u64 {
             object,
         });
     }
-    let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxEvent { id }) else {
+    let entry = crate::fs::fd_table::FdEntry {
+        kind: FdKind::LinuxEvent { id },
+        flags: crate::fs::fd_table::FdFlags {
+            nonblock: flags & NONBLOCK != 0,
+            cloexec: flags & CLOEXEC != 0,
+        },
+    };
+    let Some(fd) = scheduler::current_fd_install(entry) else {
         event_decref(id);
         return linux_err(EMFILE);
     };
-    scheduler::current_fd_set_nonblock(fd, flags & NONBLOCK != 0);
-    scheduler::current_fd_set_cloexec(fd, flags & CLOEXEC != 0);
     fd as u64
+}
+
+impl Object {
+    // O_NONBLOCK belongs to the open file description, FD_CLOEXEC to the FD.
+    fn nonblock(&self) -> Option<&core::sync::atomic::AtomicBool> {
+        match self {
+            Object::Signal(signal) => Some(&signal.nonblock),
+            Object::Timer(timer) => Some(&timer.nonblock),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn status(id: u32) -> Option<u64> {
+    let obj = lookup(id)?;
+    let nonblock = obj.nonblock()?.load(Ordering::Acquire);
+    Some(2 | if nonblock { NONBLOCK as u64 } else { 0 })
+}
+
+pub(super) fn set_nonblock(fd: u32, enabled: bool) {
+    let Some(entry) = scheduler::current_fd_get(fd) else { return };
+    if let FdKind::LinuxEvent { id } = entry.kind {
+        if let Some(obj) = lookup(id) {
+            if let Some(flag) = obj.nonblock() {
+                flag.store(enabled, Ordering::Release);
+            }
+        }
+    }
 }
 
 pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: bool) -> u64 {
     let Some(obj) = lookup(id) else {
         return linux_err(EBADF);
     };
+    if let Object::Timer(timer) = obj.as_ref() {
+        return if write { linux_err(EINVAL) } else { timer.read(ptr, len) };
+    }
     if let Object::Signal(signal) = obj.as_ref() {
         return if write { linux_err(EINVAL) } else { signal.read(ptr, len) };
     }
@@ -209,6 +248,7 @@ pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: boo
 fn counter_ready(id: u32, events: i16) -> (i16, u64) {
     match lookup(id).as_deref() {
         Some(Object::Inotify(notify)) => notify.ready(events),
+        Some(Object::Timer(timer)) => timer.ready(events),
         Some(Object::Signal(signal)) => signal.ready(events),
         Some(Object::Counter { state, .. }) => {
             let counter = state.lock();

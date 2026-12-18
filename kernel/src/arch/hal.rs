@@ -196,6 +196,19 @@ pub fn timer_current_ticks() -> u32 {
 #[cfg(target_arch = "aarch64")]
 #[inline]
 pub fn timer_current_ticks() -> u32 {
+    timer_current_ticks64() as u32
+}
+
+/// Full-width time for long-lived absolute user deadlines.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub fn timer_current_ticks64() -> u64 {
+    crate::arch::x86::pit::get_ticks64()
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn timer_current_ticks64() -> u64 {
     let cnt: u64;
     unsafe {
         core::arch::asm!("mrs {}, cntpct_el0", out(reg) cnt, options(nomem, nostack));
@@ -210,9 +223,9 @@ pub fn timer_current_ticks() -> u32 {
     }
     let divisor = freq / 1000;
     if divisor == 0 {
-        return cnt as u32;
+        return cnt;
     }
-    (cnt / divisor) as u32
+    cnt / divisor
 }
 
 /// Get the timer tick frequency in Hz (~1000 on all platforms).

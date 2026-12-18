@@ -7,7 +7,7 @@ const RECORD: usize = 128;
 
 pub(super) struct SignalFd {
     mask: AtomicU32,
-    nonblock: AtomicBool,
+    pub(super) nonblock: AtomicBool,
 }
 
 pub(in crate::syscall::linux) fn configure(fd: i32, ptr: u64, len: u64, flags: u32) -> u64 {
@@ -34,21 +34,6 @@ pub(in crate::syscall::linux) fn configure(fd: i32, ptr: u64, len: u64, flags: u
     // Reconfiguration never changes O_NONBLOCK or FD_CLOEXEC.
     signal.mask.store(mask, Ordering::Release);
     fd as u64
-}
-
-pub(in crate::syscall::linux) fn status(id: u32) -> Option<u64> {
-    let obj = lookup(id)?;
-    let Object::Signal(signal) = obj.as_ref() else { return None };
-    Some(2 | if signal.nonblock.load(Ordering::Acquire) { NONBLOCK as u64 } else { 0 })
-}
-
-pub(in crate::syscall::linux) fn set_nonblock(fd: u32, enabled: bool) {
-    let Some(entry) = scheduler::current_fd_get(fd) else { return };
-    if let FdKind::LinuxEvent { id } = entry.kind {
-        if let Some(Object::Signal(signal)) = lookup(id).as_deref() {
-            signal.nonblock.store(enabled, Ordering::Release);
-        }
-    }
 }
 
 impl SignalFd {

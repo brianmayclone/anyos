@@ -200,15 +200,20 @@ pub fn tick() {
 /// After TSC calibration: computes from TSC (drift-free, no IRQ dependency).
 #[inline]
 pub fn get_ticks() -> u32 {
+    get_ticks64() as u32
+}
+
+/// Native monotonic ticks without the scheduler deadline's u32 wrap.
+#[inline]
+pub fn get_ticks64() -> u64 {
     let tsc_hz = TSC_HZ.load(Ordering::Acquire);
     if tsc_hz > 0 {
         let boot = TSC_BOOT.load(Ordering::Relaxed);
         let now = rdtsc();
         let delta = now.wrapping_sub(boot);
-        // delta * 1000 / tsc_hz — safe from overflow for ~213 days at 1 GHz
-        (delta / (tsc_hz / TICK_HZ as u64)) as u32
+        delta / (tsc_hz / TICK_HZ as u64)
     } else {
-        TICK_COUNT.load(Ordering::Relaxed)
+        TICK_COUNT.load(Ordering::Relaxed) as u64
     }
 }
 

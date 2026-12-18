@@ -64,6 +64,14 @@ and a full nonblocking queue, inheritance through fork and dup, and EOF.
 Mode selection at creation is supported. Changing packet mode on an
 existing pipe via `F_SETFL` remains outside this implementation.
 
+The [timerfd test](linux_timerfd.c) exercises both Linux ABIs, including
+the i386 time32 and time64 layouts. LXE uses the native monotonic and
+wall clocks for relative and absolute timers. Reads return a single
+64-bit expiration count, including missed periods. The probe checks
+one-shot and interval timers, disarming, `poll`, edge-triggered `epoll`,
+descriptor sharing across dup and fork, and invalid arguments.
+Wake alarms and cancellation on a realtime clock change remain unsupported.
+
 The [accept4 probe](linux_accept4.c) exercises both Linux ABIs and
 i386 `socketcall` on UNIX streams, with additional IPv4 and IPv6 TCP
 loopback connections. Both `poll` and edge-triggered `epoll` watch the
