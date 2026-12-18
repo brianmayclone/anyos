@@ -344,6 +344,11 @@ impl Tree {
         mode: u16,
         link: Option<&str>,
     ) -> Result<Arc<Node>, FsError> {
+        // A mount point resolves to the existing root of this volume.
+        // There is no final component to split off in that case.
+        if path == "/" {
+            return Err(FsError::AlreadyExists);
+        }
         let (parent, name) = self.parent(path)?;
         if self.find(parent.ino, name).is_some() {
             return Err(FsError::AlreadyExists);

@@ -119,6 +119,11 @@ static int tmpfs_child(const char *covered) {
     CHECK(!mount("newroot", "newroot", NULL, MS_BIND | MS_REC | MS_SILENT | 0xc0ed0000UL, NULL));
     CHECK(!mkdir("newroot/data", 0700));
     CHECK(!mount("tmpfs", "newroot/data", "tmpfs", MS_NOEXEC, "mode=0750,size=8k,nr_inodes=5"));
+    // Container builders walk existing parents with mkdirat, including
+    // the parent component that names the root of a nested tmpfs.
+    int parent = open("newroot", O_DIRECTORY);
+    CHECK(parent >= 0 && mkdirat(parent, "data", 0700) < 0 && errno == EEXIST);
+    CHECK(!close(parent) && mkdir("/tmp", 0700) < 0 && errno == EEXIST);
     struct stat s;
     struct statfs fs;
     CHECK(!stat("/tmp", &s) && (s.st_mode & 01777) == 01777);
