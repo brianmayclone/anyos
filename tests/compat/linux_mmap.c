@@ -20,6 +20,10 @@
 
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); return 1; } } while (0)
 
+static void guard_fault(int sig) {
+    _exit(sig == SIGSEGV ? 77 : 1);
+}
+
 // Two unrelated opens of a large library should cost one copy of its
 // contents, plus page tables. The last, short page must never leak bytes.
 static int private_files(void) {
@@ -303,6 +307,30 @@ int main(int argc, char **argv) {
     CHECK(madvise(p, 8192, MADV_DONTNEED) == 0);
     CHECK(p[0] == 0 && p[8192] == 31);
     CHECK(munmap(p, 16384) == 0);
+    // A fixed anonymous PROT_NONE replacement decommits the previous
+    // contents. Neither end of the V8-sized reservation should be resident.
+    const size_t arena = (size_t)4 << 30;
+    p = mmap(NULL, arena, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(p != MAP_FAILED);
+    CHECK(!mprotect(p, 4096, PROT_READ | PROT_WRITE));
+    p[0] = 77;
+    CHECK(mmap(p, arena, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == p);
+    CHECK(!mincore(p, 4096, &byte) && !(byte & 1));
+    CHECK(!mincore(p + arena - 4096, 4096, &byte) && !(byte & 1));
+    pid_t probe = fork();
+    CHECK(probe >= 0);
+    if (!probe) {
+        CHECK(signal(SIGSEGV, guard_fault) != SIG_ERR);
+        (void)*(volatile unsigned char *)p;
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(probe, &status, 0) == probe);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 77);
+    CHECK(!mprotect(p, 4096, PROT_READ | PROT_WRITE) && p[0] == 0);
+    p[0] = 46;
+    CHECK(p[0] == 46 && !munmap(p, arena));
+    puts("FIXED RESERVATION PASS");
     // Private namespaces require privileges in the owning user namespace.
     // Their positive cases are exercised by linux_namespace.c.
     CHECK(syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);

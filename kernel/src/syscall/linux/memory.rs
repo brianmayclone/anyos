@@ -207,6 +207,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     let stream = source.is_some();
     #[cfg(not(target_arch = "x86_64"))]
     let stream = false;
+    let no_access = (prot & (LINUX_PROT_READ | LINUX_PROT_WRITE | LINUX_PROT_EXEC)) == 0;
     let mapped = if fixed {
         if addr == 0 {
             crate::serial_verbose_println!(
@@ -219,7 +220,13 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             );
             return linux_err(EINVAL);
         }
-        let base = if stream { linux_reserve_fixed(addr, len) } else { linux_map_fixed(addr, len, shared) };
+        // Replacing a committed arena with PROT_NONE discards its pages.
+        // Electron uses this to reset multi-GiB virtual address reservations.
+        let base = if stream || (private && anonymous && no_access && !compat32()) {
+            linux_reserve_fixed(addr, len)
+        } else {
+            linux_map_fixed(addr, len, shared)
+        };
         match base {
             Some(addr) => addr,
             None => {
@@ -236,7 +243,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             }
         }
     } else {
-        let no_access = (prot & (LINUX_PROT_READ | LINUX_PROT_WRITE | LINUX_PROT_EXEC)) == 0;
         let large_anon = anonymous && len >= 16 * 1024 * 1024;
         // Demand faults currently allocate private pages. Resident shared
         // pages let fork inherit even those the parent hasn't touched yet.

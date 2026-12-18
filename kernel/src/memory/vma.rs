@@ -398,7 +398,7 @@ pub fn set_mmap_hint(pd: PhysAddr, hint: u32) {
 pub(super) fn with_live_mmap<T>(
     pd: PhysAddr,
     addr: u64,
-    f: impl FnOnce() -> Option<T>,
+    f: impl FnOnce(Option<u8>) -> Option<T>,
 ) -> Option<T> {
     let reg = VMA_REGISTRY.lock();
     let proc = reg.iter().find(|p| p.pd == pd)?;
@@ -411,7 +411,11 @@ pub(super) fn with_live_mmap<T>(
     if !proc.vmas.contains(addr) {
         return None;
     }
-    f()
+    // Linux reservations can span several mprotect regions. Read the
+    // current access mask under the same lock as the liveness check.
+    let regions = &proc.maps.regions;
+    let i = regions.partition_point(|m| m.end <= addr);
+    f(regions.get(i).filter(|m| m.start <= addr).map(|m| m.prot))
 }
 
 /// Return true if `addr` lies inside a live mmap VMA for `pd`.

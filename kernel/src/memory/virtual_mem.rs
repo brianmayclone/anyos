@@ -2503,8 +2503,17 @@ pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
     if let Some(restored) = super::pager::restore(pd, page.as_u64()) {
         return restored;
     }
-    let result = super::vma::with_live_mmap(pd, vaddr, || {
-        demand_zero_page(page, PAGE_WRITABLE | PAGE_USER)
+    let result = super::vma::with_live_mmap(pd, vaddr, |protection| {
+        // Untracked native mappings retain their previous permissions.
+        // Never turn a Linux PROT_NONE reservation into a writable page.
+        let prot = protection.unwrap_or(7);
+        if prot & 7 == 0 {
+            return None;
+        }
+        let mut flags = PAGE_USER;
+        if prot & 2 != 0 { flags |= PAGE_WRITABLE; }
+        if prot & 4 == 0 { flags |= page_nx_flag(); }
+        demand_zero_page(page, flags)
     });
     if result == Some(true) {
         crate::task::scheduler::adjust_current_user_pages(1);
