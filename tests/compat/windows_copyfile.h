@@ -26,11 +26,27 @@ static int file_ids(const uint16_t *src, const uint16_t *dst) {
     uintptr_t b = CreateFileW(src, 0x80000000u, 1, 0, 3, 0, 0);
     uintptr_t c = CreateFileW(dst, 0x80000000u, 1, 0, 3, 0, 0);
     uint64_t x[3] = {99}, y[3], z[3];
-    unsigned info[13];
-    int ok = query && legacy && !query(a,18,x,23) && GetLastError() == 24 && x[0] == 99 &&
+    int (*volume)(const uint16_t *, uint16_t *, unsigned, unsigned *, unsigned *,
+                  unsigned *, uint16_t *, unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetVolumeInformationW");
+    int ok = 0;
+    unsigned info[13], serial, repeated, limit, flags;
+    uint16_t label[12], format[7] = {'?',0,0,0,0,'?', '!'};
+    if (!volume || volume(L"Q:\\", NULL, 0, NULL, NULL, NULL, NULL, 0) ||
+        volume(L"C:\\", NULL, 0, NULL, NULL, NULL, format, 5) ||
+        GetLastError() != 234 || format[0] != '?' ||
+        !volume(L"C:\\", label, 12, &serial, &limit, &flags, format, 6) ||
+        !volume(L"\\\\?\\C:\\", NULL, 0, &repeated, NULL, NULL, NULL, 0) ||
+        serial != repeated || limit != 255 || (flags & 6) != 6 ||
+        format[0] != 'e' || format[1] != 'x' || format[2] != 'F' ||
+        format[3] != 'A' || format[4] != 'T' || format[5] || format[6] != '!')
+        goto failed;
+
+    ok = query && legacy && !query(a,18,x,23) && GetLastError() == 24 && x[0] == 99 &&
         query(a,18,x,24) && query(b,18,y,24) && query(c,18,z,24) &&
-        x[0] == y[0] && x[0] == z[0] && x[1] && x[1] == y[1] && x[1] != z[1] &&
+        serial == x[0] && x[0] == y[0] && x[0] == z[0] && x[1] && x[1] == y[1] && x[1] != z[1] &&
         !x[2] && !y[2] && !z[2] && legacy(a,info) && info[7] == x[0] && info[12] == x[1];
+failed:
     if (a != UINTPTR_MAX) CloseHandle(a);
     if (b != UINTPTR_MAX) CloseHandle(b);
     if (c != UINTPTR_MAX) CloseHandle(c);

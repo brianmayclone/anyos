@@ -26,6 +26,23 @@ pub(crate) enum Op {
     Unlock,
 }
 
+/// Use the same serial as open-file identity. Release the VFS lock before
+/// reading the optional volume label from the root directory.
+pub(crate) fn exfat_volume(root: &str, with_label: bool) -> Result<(u32, Vec<u16>), FsError> {
+    let driver = {
+        let vfs = vfs_lock();
+        let state = vfs.as_ref().ok_or(FsError::NotFound)?;
+        if root == "/" {
+            state.exfat_fs.clone()
+        } else {
+            state.mounted_exfat.iter().find(|(path, _)| path == root)
+                .map(|(_, driver)| Arc::clone(driver))
+        }.ok_or(FsError::NotFound)?
+    };
+    let label = if with_label { driver.lock_inner().volume_label()? } else { Vec::new() };
+    Ok((driver.volume_serial, label))
+}
+
 /// An allocated exFAT file has a first cluster unique on its live volume.
 /// Do not substitute a descriptor slot or a pathname for an unallocated file.
 pub(crate) fn exfat_identity(slot: FileDescriptor) -> Option<(u32, u32)> {

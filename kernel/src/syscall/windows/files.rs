@@ -811,6 +811,34 @@ pub(super) fn drive_type(dir: u64, wide: bool) -> u64 {
     }
 }
 
+/// Win64 GetVolumeInformationW. Lengths count UTF-16 units including the NUL.
+pub(super) fn volume_information(regs: &SyscallRegs, dir: u64, name: u64,
+    name_len: u32, serial: u64) -> Result<u64, u32> {
+    let max_component = stack_arg(regs, 5).ok_or(87u32)?;
+    let flags = stack_arg(regs, 6).ok_or(87u32)?;
+    let fs = stack_arg(regs, 7).ok_or(87u32)?;
+    let fs_len = stack_arg(regs, 8).ok_or(87u32)? as u32;
+    let (root, kind, _) = volume(dir, true)?;
+    if kind != "exfat" { return Err(50); }
+    let (id, label) = crate::fs::vfs::ofd::exfat_volume(&root, name != 0).map_err(file_error)?;
+    let format = "exFAT".encode_utf16().collect::<Vec<_>>();
+    if (name != 0 && name_len as usize <= label.len()) ||
+       (fs != 0 && fs_len as usize <= format.len()) {
+        return Err(234); // ERROR_MORE_DATA
+    }
+    for (ptr, text) in [(name, label), (fs, format)] {
+        if ptr == 0 { continue; }
+        let data: Vec<u8> = text.into_iter().chain(core::iter::once(0))
+            .flat_map(u16::to_le_bytes).collect();
+        if !helpers::copy_to_user_bytes(ptr, &data, data.len()) { return Err(998); }
+    }
+    // Case-preserved names and Unicode on disk. No hard links or NTFS ACLs.
+    for (ptr, value) in [(serial, id), (max_component, 255), (flags, 0x2 | 0x4)] {
+        if ptr != 0 && !write_user_u32(ptr, value) { return Err(998); }
+    }
+    Ok(1)
+}
+
 /// GetDiskFreeSpaceA/W report cluster counts, unlike GetDiskFreeSpaceExW.
 pub(super) fn disk_clusters(dir: u64, wide: bool, outputs: [u64; 4]) -> Result<u64, u32> {
     use crate::fs::vfs;
