@@ -37,6 +37,7 @@ mod fpu;
 mod lifecycle;
 mod perm;
 mod priority;
+pub(crate) mod resources;
 mod run_queue;
 #[cfg(feature = "kunit")]
 pub(crate) mod scheduling_tests;

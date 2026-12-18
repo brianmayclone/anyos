@@ -48,6 +48,12 @@ pub fn spawn_blocked(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
             Some(s) => s,
             None => return 0,
         };
+        let mut thread = thread;
+        if let Some(i) = sched.current_idx(get_cpu_id()) {
+            let parent = &sched.threads[i];
+            if !sched.admit_task(parent, true) { return 0; }
+            thread.task_group = parent.task_group.clone();
+        }
         let new_tid = sched.add_thread_blocked(thread);
         // Set parent_tid inside the same lock (avoids separate lock acquisition).
         let caller_tid = sched.per_cpu[get_cpu_id()].current_tid.unwrap_or(0);
@@ -418,6 +424,8 @@ pub fn create_linux_clone_thread(
                 t.page_directory == Some(pd) && !t.linux_retire_requested
                     && t.state != crate::task::thread::ThreadState::Terminated
             }) {
+                if !sched.admit_task(parent, true) { return 0; }
+                thread.task_group = parent.task_group.clone();
                 thread.parent_tid = parent.tid;
                 thread.batch = parent.batch;
                 thread.linux_job = parent.linux_job;

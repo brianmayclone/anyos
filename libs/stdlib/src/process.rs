@@ -751,3 +751,25 @@ impl Child {
         }
     }
 }
+
+/// Enter a new task group containing this thread and its future descendants.
+/// The limit includes the calling thread. Parent limits remain in force.
+/// A launcher should enter the group before creating workers or children.
+pub fn restrict_tasks(limit: u32) -> bool {
+    syscall2(SYS_TASK_LIMIT, 3, limit as u64) == 0
+}
+
+/// Task limit of the current native group, or u32::MAX if unrestricted.
+pub fn task_limit() -> u32 {
+    syscall2(SYS_TASK_LIMIT, 0, 0)
+}
+
+/// Live tasks in this native group and descendants, or zero if unrestricted.
+pub fn task_count() -> u32 {
+    syscall2(SYS_TASK_LIMIT, 1, 0)
+}
+
+/// Creation attempts refused by this group's limit.
+pub fn task_denials() -> u32 {
+    syscall2(SYS_TASK_LIMIT, 2, 0)
+}

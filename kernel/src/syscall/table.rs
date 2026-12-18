@@ -76,6 +76,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_RENAME, "rename"),
     (SYS_LSEEK64, "lseek64"),
     (SYS_FTRUNCATE, "ftruncate"),
+    (SYS_TASK_LIMIT, "task_limit"),
     (SYS_GET_CAPABILITIES, "get_capabilities"),
     (SYS_BOOT_READY, "boot_ready"),
     (SYS_DISPLAY_MODES, "display_modes"),

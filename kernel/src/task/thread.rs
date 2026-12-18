@@ -328,6 +328,7 @@ pub struct Thread {
     pub gid: u16,
     /// Linux real/saved/fs UID. The effective UID is stored in `uid` so native
     /// permission checks continue to use the active Linux credential.
+    pub(crate) task_group: Option<alloc::sync::Arc<crate::task::scheduler::resources::TaskGroup>>,
     pub linux_identity: crate::task::linux_identity::LinuxIdentity,
     pub(crate) linux_job: LinuxJob,
     pub linux_real_uid: u16,
@@ -569,6 +570,7 @@ impl Thread {
             system_image: 0,
             uid: 0,
             gid: 0,
+            task_group: None,
             linux_identity: crate::task::linux_identity::LinuxIdentity::initial(),
             linux_job: LinuxJob::default(),
             linux_real_uid: 0,

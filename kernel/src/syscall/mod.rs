@@ -382,6 +382,7 @@ pub(crate) fn dispatch_inner(
         SYS_RANDOM_STRONG => handlers::sys_random_impl(arg1, arg2 as u32, true),
 
         // Capabilities query
+        SYS_TASK_LIMIT => crate::task::scheduler::resources::native_task_limit(arg1 as u32, arg2 as u32),
         SYS_GET_CAPABILITIES => handlers::sys_get_capabilities(),
 
         // User identity & management
