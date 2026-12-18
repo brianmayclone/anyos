@@ -67,12 +67,16 @@ lxe gui --user /opt/resolve/bin/resolve
 
 **Quick Setup works.** The welcome assistant accepted the HD preset,
 media folder and keyboard layout. Resolve then loaded video plug-ins
-and initialized Fairlight. The standard VGA guest reported OpenGL 4.5
-through llvmpipe, but GPU detection found no matching device. The
-player and scopes failed to create DVIP contexts and the process
-aborted before the project manager appeared. Editing and rendering
-remain unverified. Follow
-[the compatibility issue](https://github.com/brianmayclone/anyos/issues/488)
+and initialized Fairlight. The standard VGA guest used llvmpipe and
+aborted before the project manager appeared.
+
+In a separate [shared GPU test](glx.md), Resolve initialized its requested
+OpenGL 4.5 context on AMD Raphael with VirGL and Mesa 25.0.7 from
+Bookworm backports. GPU detection still found no compute device. The
+player and scopes failed to create DVIP contexts and Resolve displayed
+**Unsupported GPU Processing Mode**. Editing and rendering remain
+blocked. See [OpenCL support](https://github.com/brianmayclone/anyos/issues/508)
+and [the compatibility issue](https://github.com/brianmayclone/anyos/issues/488)
 for the current result. The installer is available separately from
 [Blackmagic Design](https://www.blackmagicdesign.com/event/davinciresolvedownload).
 
