@@ -173,6 +173,13 @@ Er übergibt das COT-Paket erst nach der Reservierung, der Einrichtung aller
 Gerätezuordnungen und der Synchronisation des IOMMU-TLB. Falls der Besitzer
 das Ende der DMA-Zugriffe nicht bestätigen kann, bleiben die Seiten gesperrt.
 
+Die [AMD-Vi-Anbindung](../amdvi.md) reserviert 512 MiB im Geräteadressraum.
+Davon stehen 128 MiB für den GSP-Start und 384 MiB für den Grafikkanal bereit.
+Die GPU bleibt gesperrt, bis alle Bereiche eingerichtet sind. Gehört die
+HDMI-Audiofunktion zur selben Gruppe, bleibt ihr DMA bis zum Reset gesperrt.
+Die physische Aktivierung setzt eine bestätigte Übergabe des Controllers
+vor dem Start der übrigen Treiber voraus.
+
 Der [Kernelanschluss](../../kernel/src/drivers/gpu/nvidia_fb/runtime.rs)
 prüft die Mailbox, schreibt nach der Freigabe die
 [Version des Bootloaders](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/gsp.c)

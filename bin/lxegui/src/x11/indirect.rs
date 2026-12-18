@@ -327,9 +327,10 @@ impl Renderer {
                 } else if !self.device.readback(&mut s.pixels) {
                     return fail(11, xid);
                 }
-                // The X visual is opaque even for an RGBA back buffer.
-                for pixel in &mut s.pixels {
-                    *pixel |= 0xff00_0000;
+                if s.depth != 32 {
+                    for pixel in &mut s.pixels {
+                        *pixel |= 0xff00_0000;
+                    }
                 }
                 *dirty = true;
                 None

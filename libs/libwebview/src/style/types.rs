@@ -614,6 +614,7 @@ pub struct ComputedStyle {
     pub height: Option<i32>,
     pub max_width: Option<i32>,
     pub min_width: i32,
+    pub min_width_auto: bool,
     pub max_height: Option<i32>,
     pub min_height: i32,
     /// Flex column items distinguish the automatic minimum from an authored zero.

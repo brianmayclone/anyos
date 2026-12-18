@@ -238,6 +238,9 @@ fn poll_at_every_position_within_a_fused_sequence() {
     // The limit is polled every 1024 steps. A fused sequence crossing the
     // poll would incorrectly reach Return instead of aborting at step 1024.
     let cases: &[(&[_], &[_])] = &[
+        (&[LoadTrue], &[Dup, JumpIfFalse(1), Pop]),
+        (&[LoadFalse], &[Dup, JumpIfTrue(1), Pop]),
+        (&[LoadTrue], &[Dup, JumpIfTrue(0)]),
         (
             &[
                 NewObject,
@@ -383,5 +386,30 @@ fn prototype_reads_observe_edits_shadowing_and_getter_receivers() {
         output.join(',') + ':' + calls
     "#,
         "3/3,5/5,undefined/undefined,6/6,7/7:2",
+    );
+}
+
+#[test]
+fn quoted_selector_keys_are_public_properties() {
+    check(
+        r##"
+        const rules = { "#header": [42], "#content .section": 9 };
+        const { "#header": header } = rules;
+        rules["#content .section"]++;
+        header[0] + rules["#content .section"]
+        "##,
+        "52",
+    );
+    check(
+        r##"
+        class Card {
+            #title = 11;
+            read() { return this.#title; }
+        }
+        const card = new Card();
+        card["#title"] = 20;
+        card.read() + card["#title"]
+        "##,
+        "31",
     );
 }

@@ -219,19 +219,20 @@ vergleicht PCI-ID, Bus, Slot, Funktion, Revision, GOP-Besitz und
 IP-Discovery. Für die GC-Register nutzt sie drei zuvor geprüfte
 MMIO-Seiten in BAR5. Sie verlangt eine bereits authentifizierte,
 laufende MEC, einen aktiven Leistungszustand, konfigurierte SH-Register,
-VM0 und eine funktionierende Fehlerbehandlung per Interrupt. Der
-Gerätebesitzer muss die folgende Schnittstelle bereitstellen.
+VM0 und eine funktionierende Fehlerbehandlung per Interrupt. Die
+[gemeinsame AMD-Vi-Anbindung](../amdvi.md) trennt die frühe Übernahme
+des Controllers von der späteren Freigabe der GPU. Die Gerätefunktion
+bleibt beim Einlesen der Firmware gesperrt.
 
-| Operation | Verantwortung der Geräte-DMA-Domäne |
+| Schritt | Aufgabe |
 | --- | --- |
-| `claim(bytes, 47, 4096)` | Exklusive, zusammenhängende IOVA-Spanne unterhalb von 2⁴⁷ sichern. Die Domäne gehört ausschließlich der geprüften PCI-Funktion. |
-| `map(Run { phys, io, bytes, writable })` | Jeden RAM-Bereich mit den angegebenen Rechten und systemweit kohärenten Zugriffen abbilden. Die Seitengröße beträgt 4 KiB. |
-| `commit(mqd_iova)` | Alle Einträge installieren und den IOTLB-Flush abschließen. Für AMD zusätzlich die MQD-Seite in der privilegierten VM0 bereitstellen. |
-| `faulted()`, `quarantine()` | Hardwarefehler speichern, neue Aufträge sperren und bei unklarem DMA-Zustand alle Ressourcen behalten. |
-| `retire()` | Auch nach Teilfehlern DMA anhalten und alle Geräteabbildungen zurücknehmen. Erst bei bestätigtem Erfolg sind RAM, IOVA und der Slot wieder verfügbar. |
+| `Lease::take` | Vor dem Start anderer Treiber die PCIe-Gruppe und den bestätigten Gerätestillstand prüfen und die GPU sperren. |
+| `QueueOwner::claim` | Für die reservierte IOVA-Spanne VM0-Platz und Doorbell sichern. |
+| `Lease::map` | Die fünf RAM-Bereiche mit 4-KiB-Seiten abbilden und physische Aliase abweisen. |
+| `Lease::commit` | Übersetzung veröffentlichen, Invalidierung bestätigen und Bus-Mastering freigeben. |
+| `QueueOwner::activate` | Die MQD-Seite in der privilegierten VM0 einrichten. |
+| `QueueOwner::stop` und `Lease::retire` | DMA anhalten, den VMID zurücknehmen, Bus-Mastering sperren und die Geräteabbildungen zurücknehmen. Bei unklarem Status bleiben die Seiten bis zum Reset reserviert. |
 
-Das gleiche Verfahren zur Reservierung und Abbildung einzelner Bereiche
-benötigt der [NVIDIA-Startpfad](../../drivers/gpu/nvidia/stage/boot.rs).
 CPU-Zeiger, physische RAM-Adressen, IOVA und GPU-VA sind getrennte Größen.
 AMD reserviert zusätzlich einen 64-Bit-Doorbell-Eintrag, den GRBM-Selektor,
 VMID 8, Invalidierungs-Engine 16 und MEC 1, Pipe 1, Queue 0.
@@ -327,8 +328,9 @@ diese Generation nicht aus.
 
 ## Grenzen im laufenden System
 
-Die physische AMD-Inbetriebnahme ist offen. Der Kernel stellt bislang
-keine isolierte IOMMU-Domäne für diese PCI-Funktion bereit.
+Die physische AMD-Inbetriebnahme ist offen. Die AMD-Vi-Domäne ist im Treiber
+angebunden. Die Plattform muss vor dem Start der übrigen Treiber die
+Freigabe durch die Firmware und den Stillstand aller DMA-Geräte bestätigen.
 Es fehlen außerdem die Freigabe durch den Besitzer der Stromversorgung
 und Interrupts, die MEC-Inbetriebnahme nach RLC-Autoload, die SH-Konfiguration
 sowie die Bereitstellung von VM0 und Doorbell. Daher ruft die normale

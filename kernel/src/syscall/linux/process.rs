@@ -924,12 +924,11 @@ fn linux_send_signal(pid: i64, sig: u64, code: i32) -> u64 {
     } else {
         return if sig == 0 { 0 } else { linux_err(ESRCH) };
     };
-    if sig == 0 {
-        return if crate::task::scheduler::thread_exists(tid) {
-            0
-        } else {
-            linux_err(ESRCH)
-        };
+    match crate::task::scheduler::linux_signal_allowed(tid) {
+        None => return linux_err(ESRCH),
+        Some(false) => return linux_err(EPERM),
+        Some(true) if sig == 0 => return 0,
+        Some(true) => {}
     }
     let info = crate::ipc::signal::SignalInfo {
         code,
@@ -1667,13 +1666,30 @@ pub(super) fn linux_getgroups(size: i32, list_ptr: u64) -> u64 {
     if size < 0 {
         return linux_err(EINVAL);
     }
-    if crate::task::scheduler::current_linux_identity().groups_empty {
-        return 0;
+    let id = crate::task::scheduler::current_linux_identity();
+    let Some(groups) = id.groups.as_deref() else {
+        if size != 0 && !handlers::helpers::copy_to_user_bytes(list_ptr, &current_linux_id(false).to_ne_bytes(), 4) {
+            return linux_err(EFAULT);
+        }
+        return 1;
+    };
+    if size == 0 || groups.is_empty() {
+        return groups.len() as u64;
     }
-    if size != 0 && !handlers::helpers::copy_to_user_bytes(list_ptr, &current_linux_id(false).to_ne_bytes(), 4) {
+    if (size as usize) < groups.len() {
+        return linux_err(EINVAL);
+    }
+    let mut bytes = Vec::new();
+    if bytes.try_reserve_exact(groups.len() * 4).is_err() {
+        return linux_err(ENOMEM);
+    }
+    for &gid in groups {
+        bytes.extend_from_slice(&(id.display(false, gid) as u32).to_ne_bytes());
+    }
+    if !handlers::helpers::copy_to_user_bytes(list_ptr, &bytes, bytes.len()) {
         return linux_err(EFAULT);
     }
-    1
+    groups.len() as u64
 }
 
 fn may_set_ids(uid: bool) -> bool {
@@ -1683,7 +1699,7 @@ fn may_set_ids(uid: bool) -> bool {
     identity.scope.is_none() && current_linux_id(true) == 0 && identity.root_effective & bit != 0
 }
 
-pub(super) fn linux_setgroups(size: i32, _list_ptr: u64) -> u64 {
+pub(super) fn linux_setgroups(size: i32, list_ptr: u64) -> u64 {
     use crate::task::scheduler;
     let mut id = scheduler::current_linux_identity();
     if !may_set_ids(false) {
@@ -1692,12 +1708,25 @@ pub(super) fn linux_setgroups(size: i32, _list_ptr: u64) -> u64 {
     if !(0..=1024).contains(&size) {
         return linux_err(EINVAL);
     }
-    // LXE currently supports dropping every supplementary group. It has
-    // no native representation for adding arbitrary supplementary groups.
+    // Validate the full array before publishing anything. The initial
+    // namespace uses native 16-bit GIDs. Never truncate an unmappable ID.
+    let mut groups = Vec::new();
     if size != 0 {
-        return linux_err(EOPNOTSUPP);
+        let Some(bytes) = handlers::helpers::copy_user_bytes(list_ptr, size as usize * 4, 4096) else {
+            return linux_err(EFAULT);
+        };
+        if groups.try_reserve_exact(size as usize).is_err() {
+            return linux_err(ENOMEM);
+        }
+        for g in bytes.chunks_exact(4) {
+            let Ok(gid) = u16::try_from(u32::from_ne_bytes(g.try_into().unwrap())) else {
+                return linux_err(EINVAL);
+            };
+            groups.push(gid);
+        }
+        groups.sort_unstable();
     }
-    id.groups_empty = true;
+    id.groups = Some(groups.into());
     scheduler::set_linux_identity(scheduler::current_tid(), id);
     0
 }

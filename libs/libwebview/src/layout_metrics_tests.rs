@@ -683,3 +683,215 @@ fn class_and_id_case_are_preserved_in_leaf_and_ancestor_selectors() {
     );
     assert_eq!(rect(&view, "Item"), (10, 5, 120, 20));
 }
+
+#[test]
+fn authored_utilities_own_dimensions_and_breakpoints() {
+    for (width, expected) in [(390, 390), (980, 980), (1365, 1020)] {
+        let mut view = WebView::new_headless(width, 500);
+        view.set_html_no_js(
+            r#"<style>
+                body { margin: 0 }
+                .px-8 { padding: 0 8px }
+                @media (min-width: 1000px) {
+                    .lg\:max-w-lg { max-width: 1020px }
+                }
+            </style>
+            <body><div class="lg:max-w-lg" id="row"><div class="px-8">
+              <div id="inner" style="height:16px"></div>
+            </div></div></body>"#,
+        );
+        assert_eq!(rect(&view, "row").2, expected);
+        assert_eq!(rect(&view, "inner"), (8, 0, expected - 16, 16));
+    }
+}
+
+#[test]
+fn unrelated_sheet_keeps_missing_utility_hints_below_inline_style() {
+    let mut view = WebView::new_headless(800, 500);
+    view.set_html_no_js(
+        r#"<style>.unrelated { color: red }</style>
+        <body><div class="max-w-lg h-8" style="height:17px" id="row"></div></body>"#,
+    );
+    let (_, _, w, h) = rect(&view, "row");
+    assert_eq!((w, h), (512, 17));
+}
+
+#[test]
+fn nested_flex_items_keep_unbreakable_labels_unless_min_width_is_reset() {
+    let mut view = WebView::new_headless(800, 500);
+    view.set_html_no_js(
+        r#"<style>
+          nav { display:flex; width:130px }
+          a { display:flex }
+          span { white-space:nowrap }
+        </style>
+        <body>
+          <nav><a id="wide"><span>Long menu item</span></a><a id="next"><span>More information</span></a></nav>
+          <nav><a id="reset" style="min-width:0"><span>Long menu item</span></a><a style="min-width:0"><span>More information</span></a></nav>
+        </body>"#,
+    );
+    let (x, _, w, _) = rect(&view, "wide");
+    assert!(w > 80);
+    assert!(rect(&view, "next").0 >= x + w);
+    assert!(rect(&view, "reset").2 < w);
+}
+
+#[test]
+fn nested_row_counts_only_in_flow_flex_items_and_their_gaps() {
+    let mut view = WebView::new_headless(800, 500);
+    view.set_html_no_js(
+        r#"<style>
+          nav { display:flex; width:130px }
+          div { display:flex; column-gap:10px }
+          span { width:48px; height:12px }
+        </style>
+        <body><nav>
+          <div id="wide"><span></span><span style="display:none"></span><span></span>
+            <span style="position:absolute"></span><span style="position:fixed"></span>
+          </div><div id="next"><span></span><span></span></div>
+        </nav></body>"#,
+    );
+    let (x, _, w, _) = rect(&view, "wide");
+    assert_eq!(w, 106);
+    assert_eq!(rect(&view, "next").0, x + w);
+}
+
+#[test]
+fn detached_image_events_continue_script_without_a_timer() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only("<body><p id='result'>waiting</p></body>");
+    view.relayout();
+    view.execute_js(&[String::from(r#"
+        const probe = new Image();
+        probe.onerror = () => {
+            const photo = new Image();
+            photo.onload = () => { document.getElementById('result').textContent = 'ready' };
+            photo.src = 'photo.webp';
+        };
+        probe.src = 'data:image/avif;base64,AAAA';
+    "#)]);
+    view.image_finished("data:image/avif;base64,AAAA");
+    assert_eq!(view.next_js_task_delay_ms(), Some(0));
+    let mut job = view.take_js_execution_state().unwrap();
+    assert_eq!(job.run_timers_with_budget(1, 1), 1);
+    view.finish_js_execution_state(job);
+    let job = view.take_js_execution_state().unwrap();
+    view.add_image("photo.webp", vec![0xff445566; 4], 2, 2);
+    view.image_finished("photo.webp");
+    view.finish_js_execution_state(job);
+    assert_eq!(view.next_js_task_delay_ms(), Some(0));
+    view.run_timers_with_budget(1, 1);
+    assert!(view.dom().unwrap().text_content(0).contains("ready"));
+    assert!(!view.has_pending_js_work());
+}
+
+#[test]
+fn image_cache_notifies_each_element_once_and_skips_stale_targets() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only("<body><p id='result'>waiting</p></body>");
+    view.relayout();
+    view.add_image("cached", vec![0xff445566; 4], 2, 2);
+    view.execute_js(&[String::from(r#"
+        var calls = 0;
+        function record() { document.getElementById('result').textContent = '' + (++calls); }
+        var a = new Image(); var b = new Image(); var c = new Image();
+        a.onload = record;
+        a.addEventListener('load', function() { record() });
+        function obsolete() { calls += 100; record(); }
+        b.onload = obsolete;
+        b.addEventListener('load', obsolete);
+        c.onload = record;
+        a.src = 'cached'; b.src = 'cached'; c.src = 'cached';
+    "#)]);
+    assert!(view.has_decoded_image("cached"));
+    view.notify_cached_images();
+    assert!(view.has_pending_js_work());
+    view.execute_js(&[String::from(r#"
+        b.removeEventListener('load', obsolete);
+        b.onload = record;
+        c.src = 'new';
+    "#)]);
+    view.notify_cached_images();
+    view.run_timers_with_budget(1, 8);
+    assert_eq!(view.dom().unwrap().text_content(0), "3");
+    view.notify_cached_images();
+    assert!(!view.has_pending_js_work());
+    view.execute_js(&[String::from("c.src = 'cached'")]);
+    view.notify_cached_images();
+    assert!(view.has_pending_js_work());
+    view.navigate_clear();
+    assert!(!view.has_pending_js_work());
+}
+
+#[test]
+fn loaded_replaced_images_are_not_covered_by_generated_content() {
+    let mut view = WebView::new_headless(160, 90);
+    view.set_html_dom_only(r#"<style>
+        body { margin:0 }
+        div { position:relative; width:80px; height:40px }
+        img { display:block; color:#aa3300; background-color:#aa3300 }
+        img:not([src])::after { content:""; position:absolute; inset:0;
+          width:100%;height:100%;display:block;background-color:currentColor }
+        </style><body><div><img data-src="photo.webp" width="80" height="40"></div></body>"#);
+    view.relayout();
+    view.add_image("photo.webp", vec![0xff1277cc; 8], 4, 2);
+    view.relayout();
+    let mut pixels = vec![0; 160 * 90];
+    view.snapshot_viewport_pixels(&mut pixels, 160, 90, 0);
+    assert_eq!(pixels[20 * 160 + 40], 0xff1277cc);
+}
+
+#[test]
+fn window_load_uses_current_handler_once_and_counts_connected_images() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only("<body><img src='x'><p id='result'>waiting</p></body>");
+    view.relayout();
+    view.execute_js(&[String::from(r#"
+        window.calls = 0;
+        window.onload = function() { window.calls += 100; };
+        var detached = new Image();
+        detached.src = 'x';
+    "#)]);
+    view.execute_js(&[String::from(r#"
+        window.onload = function(e) {
+            window.calls++;
+            document.getElementById('result').textContent =
+                e.type + '/' + (this === window) + '/' + (e.target === document)
+                + '/' + document.images.length + '/' + window.calls;
+        };
+    "#)]);
+    view.add_image("x", vec![0xff445566; 4], 2, 2);
+    view.image_finished("x");
+    assert!(!view.has_pending_js_work());
+    view.js_runtime().queue_window_load();
+    assert_eq!(view.next_js_task_delay_ms(), Some(0));
+    let mut worker = view.take_js_execution_state().unwrap();
+    assert_eq!(worker.run_timers_with_budget(1, 1), 1);
+    view.finish_js_execution_state(worker);
+    view.js_runtime().queue_window_load();
+    assert!(!view.has_pending_js_work());
+    assert_eq!(view.dom().unwrap().text_content(0), "load/true/true/1/1");
+}
+
+#[test]
+fn fixed_layers_share_paint_and_hit_order_across_plain_wrappers() {
+    for (wrapper, top, color) in [
+        ("", "bar", 0xff00ff00),
+        ("position:relative;z-index:1", "photo", 0xff0000ff),
+        ("opacity:.9", "photo", 0xff0000ff),
+        ("visibility:hidden", "photo", 0xff0000ff),
+    ] {
+        let mut view = WebView::new_headless(160, 90);
+        view.set_html_no_js(&format!(
+            r#"<style>body{{margin:0}} #bar,#photo{{position:fixed;left:2px;top:2px;width:60px;height:40px}}
+              #bar{{z-index:3;background:lime}} #photo{{z-index:2;background:blue}}</style>
+            <body><section style="{wrapper}"><div><div id=bar></div></div></section>
+            <section><div id=photo></div></section></body>"#
+        ));
+        let mut pixels = vec![0; 160 * 90];
+        view.snapshot_viewport_pixels(&mut pixels, 160, 90, 0);
+        assert_eq!(pixels[10 * 160 + 10], color, "{wrapper}");
+        let id = view.hit_test_node_viewport(10, 10, 0).unwrap();
+        assert_eq!(view.dom().unwrap().attr(id, "id"), Some(top), "{wrapper}");
+    }
+}

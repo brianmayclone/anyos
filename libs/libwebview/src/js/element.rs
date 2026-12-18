@@ -5300,7 +5300,7 @@ fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, ref_child: &J
     splice_child(parent, &nodes, index, Some(&child), false);
     if let JsValue::Object(obj) = &child {
         if obj.borrow().properties.contains_key("__freshScript") {
-            prepare_inline_script(vm, parent, &child);
+            prepare_classic_script(vm, parent, &child);
         }
     }
 }
@@ -5308,7 +5308,7 @@ fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, ref_child: &J
 /// A connected classic inline script runs before appendChild/insertBefore
 /// returns. Its currentScript and exception scope are distinct from those
 /// of the script making the insertion.
-fn prepare_inline_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
+fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
     if !script.get_property("__freshScript").to_boolean() {
         return;
     }
@@ -5343,10 +5343,7 @@ fn prepare_inline_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         return;
     }
     let id = extract_node_id(script);
-    if !read_attribute(vm, id, "src").is_null()
-        || !script.get_property("__dom_prop_src").is_undefined()
-        || !read_attribute(vm, id, "nomodule").is_null()
-    {
+    if !read_attribute(vm, id, "nomodule").is_null() || script.get_property("noModule").to_boolean() {
         return;
     }
     let mut kind = script.get_property("__dom_prop_type");
@@ -5363,6 +5360,41 @@ fn prepare_inline_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         ) {
             return;
         }
+    }
+    let mut source = script.get_property("__dom_prop_src");
+    if source.is_undefined() {
+        source = read_attribute(vm, id, "src");
+    }
+    if let JsValue::String(url) = source {
+        // An external script is a separate task, never an inline fallback.
+        // Capture the source now. Moving the node must not execute it twice.
+        let requires_integrity = !read_attribute(vm, id, "integrity").is_null()
+            || script.get_property("integrity").to_boolean();
+        let credentials = script.get_property("crossOrigin").to_js_string()
+            .eq_ignore_ascii_case("use-credentials")
+            || read_attribute(vm, id, "crossorigin").to_js_string()
+                .eq_ignore_ascii_case("use-credentials");
+        script.delete_property("__freshScript");
+        if let Some(bridge) = get_bridge(vm) {
+            let id = bridge.next_timer_id;
+            bridge.next_timer_id += 1;
+            let args = if requires_integrity || credentials || url.trim().is_empty() {
+                Vec::new()
+            } else {
+                alloc::vec![JsValue::String(url)]
+            };
+            push_pending_timer(&mut bridge.timers, PendingTimer {
+                id,
+                callback: native_fn("__external_script", load_external_script),
+                this_arg: script.clone(),
+                args,
+                delay_ms: 0,
+                repeat: false,
+                elapsed_ms: 0,
+                is_raf: false,
+            });
+        }
+        return;
     }
     let mut text = String::new();
     for key in ["text", "textContent", "innerText", "innerHTML"] {
@@ -5384,14 +5416,59 @@ fn prepare_inline_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         return;
     }
     script.delete_property("__freshScript");
+    execute_classic_script(vm, script, &text);
+}
+
+fn execute_classic_script(vm: &mut Vm, script: &JsValue, text: &str) {
     let doc = vm.get_global("document");
     let previous = doc.get_property("currentScript");
     doc.set_property("currentScript".into(), script.clone());
-    let result = libjs::vm::builtins::run_inserted_script(vm, &text);
+    let result = libjs::vm::builtins::run_inserted_script(vm, text);
     doc.set_property("currentScript".into(), previous);
     if let Err(message) = result {
-        anyos_std::println!("[js] inserted inline script: {}", message);
+        anyos_std::println!("[js] inserted script: {}", message);
     }
+}
+
+fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let script = vm.current_this.clone();
+    let source = args.first().and_then(|url| {
+        // Use the full transport so the MIME type and CORS policy can be
+        // checked before any response is submitted to the script engine.
+        get_bridge(vm)?.http_get.as_ref()?.request?;
+        let headers = JsValue::new_object();
+        headers.set_property("Accept".into(), JsValue::String("text/javascript, application/javascript".into()));
+        let reply = super::http::http_request(vm, super::http::RequestOptions {
+            method: String::from("GET"),
+            url: url.to_js_string(),
+            headers: &headers,
+            body: Default::default(),
+            mode: "cors",
+            include_credentials: false,
+            allow_cache: false,
+        })?;
+        let response = reply.response;
+        let (_, value) = response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type"))?;
+        let mime = value.split(';').next()?.trim().to_ascii_lowercase();
+        if (200..300).contains(&response.status) && matches!(mime.as_str(),
+            "text/javascript" | "application/javascript" | "text/ecmascript" | "application/ecmascript")
+        {
+            Some(response.body)
+        } else {
+            None
+        }
+    });
+    let event = if let Some(source) = source {
+        execute_classic_script(vm, &script, &source);
+        "load"
+    } else {
+        "error"
+    };
+    let id = super::event_listener_node_key(extract_node_id(&script));
+    let evt = super::build_event_object(event, &super::EventData::None, script.clone(), false, false);
+    vm.current_this = script;
+    dispatch_synthetic_event(vm, id, event, Some(evt));
+    JsValue::Undefined
 }
 
 fn js_replace_children(vm: &mut Vm, parent: &JsValue, new_children: &[JsValue]) {
@@ -5616,4 +5693,52 @@ fn ctx_create_gradient(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         native_fn("addColorStop", ctx_noop),
     );
     grad
+}
+
+#[cfg(all(test, feature = "host"))]
+mod external_script_tests {
+    use crate::{html, js::{JsRuntime, ScriptRequest, ScriptResponse}};
+
+    #[test]
+    fn inserted_scripts_run_once_on_a_later_turn_with_response_checks() {
+        let mut dom = html::parse("<html><head></head><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        let url = "https://example.test/";
+        runtime.set_script_transport(url, |req: &ScriptRequest| {
+            assert_eq!(req.method, "GET");
+            assert!(!req.url.contains("integrity"));
+            let mime = if req.url.ends_with("bad.js") { "text/html" } else { "text/javascript; charset=utf-8" };
+            Some(ScriptResponse {
+                status: 200,
+                headers: vec![("content-type".into(), mime.into())],
+                body: "window.log += document.currentScript === active ? 'B' : 'unexpected'".into(),
+                ..Default::default()
+            })
+        });
+        runtime.execute_script_sources(&dom, url, &[String::from(r#"
+            window.log = "";
+            function attach(url, sri) {
+                const node = document.createElement('script');
+                node.src = url;
+                if (sri) node.integrity = 'required';
+                node.text = "window.log += 'inline'";
+                node.onload = () => window.log += 'C';
+                node.onerror = () => window.log += 'E';
+                document.head.appendChild(node);
+                document.head.appendChild(node);
+                return node;
+            }
+            var active = attach('/good.js', false);
+            attach('/bad.js', false);
+            attach('https://elsewhere.test/other.js', false);
+            attach('/integrity.js', true);
+            document.body.innerHTML = '<script src="/inert.js"></script>';
+            window.log += 'A';
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "A");
+        runtime.tick_with_budget(&dom, 1, 10);
+        assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "ABCEEE");
+        assert!(runtime.eval_with_dom("document.currentScript === null", &dom).to_boolean());
+    }
 }

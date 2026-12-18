@@ -1582,6 +1582,60 @@ fn try_catch() {
 }
 
 #[test]
+fn jumps_only_unwind_try_blocks_they_leave() {
+    assert_eq!(
+        eval_console(r#"
+            function run() {
+                let out = '';
+                outer: for (let i = 0; i < 3; i++) {
+                    try {
+                        switch (i) {
+                            case 0: continue;
+                            case 1: break;
+                            default: break outer;
+                        }
+                        out += 'a';
+                        for (let k = 0; k < 2; k++) {
+                            try { continue outer; } finally { out += 'b'; }
+                        }
+                    } finally { out += 'c'; }
+                }
+                return out;
+            }
+            console.log(run());
+        "#),
+        "cabcc"
+    );
+}
+
+#[test]
+fn abrupt_completion_keeps_outer_handlers() {
+    assert_eq!(
+        eval_console(r#"
+            function run() {
+                let out = '';
+                try {
+                    for (let i = 0; i < 2; i++) {
+                        try { throw 'x'; }
+                        catch (e) { out += e; continue; }
+                        finally { out += 'f'; }
+                    }
+                    try { throw 'z'; } finally { out += 'g'; }
+                } catch (e) { out += e; }
+                return out;
+            }
+            function override() {
+                while (true) {
+                    try { break; } finally { return 7; }
+                }
+            }
+            console.log(run(), override());
+        "#),
+        "xfxfgz 7"
+    );
+}
+
+#[test]
 fn try_finally() {
     assert_eq!(
         eval_console(

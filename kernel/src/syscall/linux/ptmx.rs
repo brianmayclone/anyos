@@ -63,7 +63,7 @@ fn permits(uid: u16, gid: u16, mode: u16, want: u16) -> bool {
     let me = scheduler::current_thread_uid();
     let shift = if me == uid {
         6
-    } else if scheduler::current_thread_gid() == gid {
+    } else if scheduler::current_thread_gid() == gid || crate::task::scheduler::linux_group_member(gid as u32).unwrap_or(false) {
         3
     } else {
         0

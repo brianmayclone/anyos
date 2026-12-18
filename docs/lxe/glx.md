@@ -55,10 +55,12 @@ back pixels. These results cover the GLX probes only.
 ### Direct Mesa rendering
 
 `--virgl` sets `GALLIUM_DRIVER=virpipe` for one launch. The [native
-endpoint](../../bin/lxegui/src/virpipe.rs) speaks Mesa vtest v0 on
+endpoint](../../bin/lxegui/src/virpipe.rs) negotiates Mesa vtest v2 or v0 on
 `/tmp/.virgl_test` in the guest. The LXE socket listener accepts descendants
 of the launcher, including the user helper after it drops privileges.
-The display reads the actual VirGL capset from virtio-gpu. It maps Linux
+The display requests VirGL2 from virtio-gpu and falls back to the original
+308-byte capset on older devices and kernels. It limits the response to
+supported commands and storage modes. It maps Linux
 resource handles to its context's resources, submits complete commands
 and releases the resources on disconnect. On the shared RTX 5090, Mesa
 reported `GLXGPU direct vendor=Mesa/X.org renderer=virgl`. A 448 × 256
@@ -67,7 +69,7 @@ after optimizing transfers. An integrated desktop retest took 771 ms.
 The timings measure guest swap calls and
 include IPC. They do not measure displayed frames per second.
 
-This experimental path supports one active Mesa client and a subset of
+This path supports up to eight concurrent Mesa streams and a subset of
 VirGL packets. Contiguous base-level transfers use DMA. Inline uploads
 handle partial regions, row padding, mip levels and individual slices.
 Readback is limited to level zero and the first slice. Unsupported
@@ -96,7 +98,53 @@ boots this image in a disposable, offline snapshot.
 
 ```sh
 python3 tests/graphics/shared_gpu.py --host-gpu nvidia --image build/lxe-glx/guest.img --glx --virpipe
+python3 tests/graphics/shared_gpu.py --host-gpu amd --image build/lxe-glx/guest.img --virpipe-compute
 ```
+
+The optional `--virpipe-compute` test also requests a direct core profile,
+checks the last pixel of a 16,384 × 1 framebuffer, dispatches four GLSL
+work groups and checks all 32 shader storage buffer values. The maximum
+2D axis is 16,384 when supported by the device. Each allocation still
+has a 16,777,216-texel budget across samples and layers.
+
+| Shared EGL renderer | Mesa | Core and compatibility | Vertex uniform blocks | ES |
+| --- | --- | --- | --- | --- |
+| GeForce RTX 5090 | 22.3.6 | 4.2 | 13 | 3.2 |
+| Radeon Raphael | 22.3.6 | 4.3 | 14 | 3.2 |
+| GeForce RTX 5090 | 25.0.7 | 4.2 | 13 | 3.2 |
+| Radeon Raphael | 25.0.7 | 4.5 | 14 | 3.2 |
+
+Both GPUs passed the compute and framebuffer checks without version overrides.
+OpenGL 4.3 requires 14 vertex uniform blocks. The vtest transport in Mesa
+22.3.6 lacks coherent persistent mappings required for OpenGL 4.4.
+A successful GL compute dispatch does not register an OpenCL device.
+
+### OpenGL 4.5 on shared AMD graphics
+
+Use the matching Debian Bookworm backports packages for Mesa 25.0.7
+(`libglx-mesa0`, `libgl1-mesa-dri`, `mesa-libgallium`, `libgbm1` and
+the corresponding libdrm dependencies). Rebuild the Linux GLX client
+above before running the stricter check.
+
+```sh
+python3 tests/graphics/shared_gpu.py --host-gpu amd --image build/lxe-glx/guest.img --virpipe-gl45
+```
+
+This requires creation of a 4.5 core context. It creates a 3 MiB buffer
+with direct state access, keeps its last page mapped and checks two
+CPU-to-shader-to-CPU round trips after `glFinish` without remapping.
+The last page lies beyond the kernel's 2 MiB staging area.
+
+The native endpoint shares fixed-size anonymous files via `SCM_RIGHTS`
+and Linux `MAP_SHARED`. It enables persistent storage only on a v2
+stream whose renderer reports buffer storage. At submission boundaries
+it uploads mapped data and publishes GPU changes before replying to
+client fences. This costs a DMA round trip per persistent buffer.
+It is a staged implementation with a 32 MiB persistent budget and
+128 MiB total shared storage per stream. The ordinary v0 transport
+remains available to older kernels. These results apply to VirGL with
+a shared render node. Bare-metal OpenGL and full conformance testing
+remain separate work.
 
 For manual operation, boot the prepared image with VirGL and run
 `lxe gui --indirect /opt/glxgpu` in the anyOS terminal. Press Space after
@@ -140,9 +188,16 @@ cat "$d/transform.log"
 
 ## Implementation and limits
 
-* [The server](../../bin/lxegui/src/x11/glx.rs) exposes a TrueColor
-  visual and one double-buffered configuration, tracks contexts and
-  drawable IDs per connection, and supports offscreen pbuffers.
+* [The server](../../bin/lxegui/src/x11/glx.rs) exposes two double-buffered
+  TrueColor framebuffer configurations. RGB24 is the default. ARGB32
+  preserves transparency for clients drawing their own window edges.
+  The server tracks context and drawable IDs per connection and supports
+  offscreen pbuffers for both formats. At map time, LXE honors explicit
+  Motif decoration flags and the EWMH splash type. Managed borderless
+  windows can take focus. Override-redirect popups do not take focus.
+  LXE fits oversized managed borderless ARGB windows and splash screens
+  to the work area, keeping the original X11 pixel buffer and mapping
+  pointer coordinates back to that buffer.
   The X11 root publishes the desktop geometry separately from
   [the usable work area](https://specifications.freedesktop.org/wm/latest/ar01s03.html).
 * [Indirect rendering](../../bin/lxegui/src/x11/indirect.rs) requires

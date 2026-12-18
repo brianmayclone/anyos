@@ -1517,6 +1517,10 @@ pub struct JsRuntime {
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
     pub event_listeners: Vec<EventListener>,
+    window_load_pending: bool,
+    window_load_fired: bool,
+    image_events: alloc::collections::VecDeque<usize>,
+    image_outcomes: BTreeMap<usize, (String, &'static str)>,
     http_get: Option<HttpTransport>,
     pub pending_http_requests: Vec<PendingHttpRequest>,
     pub pending_navigation_requests: Vec<PendingNavigationRequest>,
@@ -1657,6 +1661,10 @@ impl JsRuntime {
             live_frames: BTreeMap::new(),
             parsed_docs: BTreeMap::new(),
             event_listeners: Vec::new(),
+            window_load_pending: false,
+            window_load_fired: false,
+            image_events: Default::default(),
+            image_outcomes: BTreeMap::new(),
             http_get: None,
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
@@ -2101,7 +2109,9 @@ impl JsRuntime {
         self.element_wrappers = bridge.element_wrappers;
         self.live_frames = bridge.live_frames;
         self.parsed_docs = bridge.parsed_docs;
-        self.event_listeners = bridge.event_listeners;
+        // Scripts share one document. Keep handlers registered by earlier slots.
+        self.event_listeners.extend(bridge.event_listeners);
+        self.apply_remove_listeners(&bridge.remove_listeners);
         self.pending_http_requests = bridge.pending_http_requests;
         self.pending_navigation_requests = bridge.pending_navigation_requests;
         self.next_timer_id = bridge.next_timer_id;
@@ -2587,6 +2597,10 @@ impl JsRuntime {
         self.live_frames.clear();
         self.parsed_docs.clear();
         self.event_listeners.clear();
+        self.window_load_pending = false;
+        self.window_load_fired = false;
+        self.image_events.clear();
+        self.image_outcomes.clear();
         self.http_get = None;
         self.pending_http_requests.clear();
         self.pending_navigation_requests.clear();
@@ -2927,6 +2941,7 @@ impl JsRuntime {
                         );
                     }
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
+                        self.invalidate_image_outcome(real_id, name);
                         dom.set_attr(real_id, name, value);
                     } else if *node_id < 0 {
                         if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
@@ -2950,6 +2965,7 @@ impl JsRuntime {
                         );
                     }
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
+                        self.invalidate_image_outcome(real_id, name);
                         dom.remove_attr(real_id, name);
                     } else if *node_id < 0 {
                         if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
@@ -3465,8 +3481,65 @@ impl JsRuntime {
         core::cell::LazyCell::get(&self.engine).is_some_and(JsEngine::has_pending_microtasks)
     }
 
+    // A detached new Image() still receives completion events. Match direct
+    // handlers by the selected URL, not by whether the element has layout.
+    pub(super) fn notify_images(&mut self, dom: &Dom, outcome: impl Fn(&str) -> Option<bool>) {
+        for listener in &self.event_listeners {
+            let id = listener.node_id;
+            if id >= dom.nodes.len() || !matches!(listener.event.as_str(), "load" | "error") {
+                continue;
+            }
+            let Some(source) = dom.image_source(id) else { continue };
+            let Some(ok) = outcome(source.url) else { continue };
+            let event = if ok { "load" } else { "error" };
+            if listener.event == event
+                && !self.image_outcomes.get(&id).is_some_and(|(url, kind)| {
+                    url == source.url && *kind == event
+                })
+            {
+                self.image_outcomes.insert(id, (String::from(source.url), event));
+                if !self.image_events.contains(&id) {
+                    self.image_events.push_back(id);
+                }
+            }
+        }
+    }
+
+    fn invalidate_image_outcome(&mut self, id: usize, attr: &str) {
+        if attr.eq_ignore_ascii_case("src") || attr.eq_ignore_ascii_case("srcset") {
+            self.image_outcomes.remove(&id);
+        }
+    }
+
+    /// Called by the host after the document's script queue finishes.
+    /// The actual property handler must execute on the JS worker.
+    pub fn queue_window_load(&mut self) {
+        if !self.window_load_fired {
+            self.window_load_pending = true;
+        }
+    }
+
+    fn fire_window_load(&mut self, dom: &Dom) {
+        self.window_load_pending = false;
+        self.window_load_fired = true;
+        self.run_with_dom(dom, |engine| {
+            let vm = engine.vm();
+            let window = vm.get_global("window");
+            let handler = window.get_property("onload");
+            if matches!(handler, JsValue::Function(_)) {
+                let evt = build_event_object(
+                    "load", &EventData::None, vm.get_global("document"), false, false,
+                );
+                evt.set_property(String::from("currentTarget"), window.clone());
+                evt.set_property(String::from("eventPhase"), JsValue::Number(2.0));
+                call_event_listener(vm, &handler, &evt, &window);
+            }
+            JsValue::Undefined
+        });
+    }
+
     pub fn has_pending_js_work(&self) -> bool {
-        !self.timers.is_empty() || self.has_pending_microtasks()
+        self.window_load_pending || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
 
@@ -3594,13 +3667,27 @@ impl JsRuntime {
             }
         }
 
-        // Short-circuit only when neither macrotasks nor Promise jobs exist.
+        // Event handlers run on the JS worker, never in the network or UI
+        // callback. Ignore an obsolete completion after a source change.
+        let mut fired = 0usize;
+        while fired < max_callbacks {
+            let Some(id) = self.image_events.pop_front() else { break };
+            let Some((url, event)) = self.image_outcomes.get(&id) else { continue };
+            if id < dom.nodes.len() && dom.image_source(id).is_some_and(|s| s.url == url) {
+                let event = *event;
+                self.dispatch_event(dom, id, event, &EventData::None);
+                fired += 1;
+            }
+        }
+        if self.window_load_pending && fired < max_callbacks {
+            self.fire_window_load(dom);
+            fired += 1;
+        }
         if self.timers.is_empty() {
             self.run_microtask_checkpoint(dom);
-            return 0;
+            return fired;
         }
 
-        let mut fired = 0usize;
         let mut keep = Vec::new();
         let timers = core::mem::take(&mut self.timers);
 
@@ -3798,6 +3885,9 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
+        if self.window_load_pending || !self.image_events.is_empty() {
+            return Some(0);
+        }
         self.timers
             .iter()
             .map(|timer| timer.delay_ms.saturating_sub(timer.elapsed_ms))

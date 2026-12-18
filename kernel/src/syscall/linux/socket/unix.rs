@@ -116,12 +116,12 @@ impl SocketNode {
 
     fn permits(&self, uid: u32, gid: u32, access: u32) -> bool {
         let (_, owner, group, mode) = self.metadata();
-        if uid == 0 {
+        if crate::task::scheduler::linux_capable(crate::task::linux_identity::CAP_DAC_OVERRIDE) {
             return access & 1 == 0 || mode & 0o111 != 0;
         }
         let shift = if owner == uid {
             6
-        } else if group == gid {
+        } else if group == gid || crate::task::scheduler::linux_group_member(group).unwrap_or(false) {
             3
         } else {
             0
@@ -344,10 +344,15 @@ pub(in crate::syscall::linux) fn chmod(path: &str, mode: u32) -> Option<u64> {
 impl SocketNode {
     pub(in crate::syscall::linux) fn chmod(&self, mode: u32) -> u64 {
         let uid = handlers::sys_getuid();
-        if self.launcher.is_some() || (uid != 0 && uid != self.ownership.lock().0) {
+        use crate::task::{linux_identity::{CAP_FOWNER, CAP_FSETID}, scheduler};
+        let (owner, group) = *self.ownership.lock();
+        if self.launcher.is_some() || (uid != owner && !scheduler::linux_capable(CAP_FOWNER)) {
             return linux_err(EPERM);
         }
-        self.mode.store(mode & 0o777, Ordering::Release);
+        let keep_sgid = handlers::sys_getgid() == group
+            || scheduler::linux_group_member(group).unwrap_or(false)
+            || scheduler::linux_capable(CAP_FSETID);
+        self.mode.store(mode & if keep_sgid { 0o2777 } else { 0o777 }, Ordering::Release);
         0
     }
 }

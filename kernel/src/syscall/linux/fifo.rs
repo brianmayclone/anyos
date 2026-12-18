@@ -105,6 +105,92 @@ pub(super) fn chown(info: FifoInfo, uid: u32, gid: u32) -> u64 {
     0
 }
 
+/// FIFO names are held outside the backing VFS. Enumerate only direct
+/// children of this mounted directory, using the same key as open/stat.
+pub(super) fn children(path: &str) -> Vec<(String, u32)> {
+    let Some(key) = lookup(path) else { return Vec::new(); };
+    let parent = key.path.trim_end_matches('/');
+    NAMES.lock().iter().filter_map(|n| {
+        if !key.same_volume(n) { return None; }
+        let name = n.path.strip_prefix(parent)?.strip_prefix('/')?;
+        if name.is_empty() || name.contains('/') { return None; }
+        Some((String::from(name), n.info.ino))
+    }).collect()
+}
+
+/// Reserve conflicting names while the backing VFS does I/O. Never hold
+/// the FIFO lock during a disk operation. A create reserves its name
+/// before checking the parent, so a concurrent move cannot orphan it.
+pub(super) struct Change {
+    old: Key<'static>,
+    new: Option<Key<'static>>,
+}
+
+static CHANGES: Spinlock<Vec<Weak<Change>>> = Spinlock::new(Vec::new());
+
+impl Key<'_> {
+    fn owned(path: &str) -> Result<Key<'static>, i32> {
+        let key = Key::new(path).ok_or(ENOENT)?;
+        Ok(Key { path: Cow::Owned(key.path.into_owned()), volume: key.volume })
+    }
+
+    fn same_mount(&self, other: &Key<'_>) -> bool {
+        match (&self.volume, &other.volume) {
+            (Some(a), Some(b)) => Weak::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    fn overlaps(&self, other: &Key<'_>) -> bool {
+        self.same_mount(other) && (linux_path_under_rootfs(&self.path, &other.path)
+            || linux_path_under_rootfs(&other.path, &self.path))
+    }
+}
+
+impl Change {
+    fn touches(&self, key: &Key<'_>) -> bool {
+        self.old.overlaps(key) || self.new.as_ref().is_some_and(|new| new.overlaps(key))
+    }
+
+    fn reserve(old: Key<'static>, new: Option<Key<'static>>) -> Result<Arc<Self>, i32> {
+        let change = Arc::new(Self { old, new });
+        let mut table = CHANGES.lock();
+        table.retain(|c| c.strong_count() != 0);
+        if table.iter().filter_map(Weak::upgrade).any(|c| {
+            c.touches(&change.old) || change.new.as_ref().is_some_and(|p| c.touches(p))
+        }) {
+            return Err(EBUSY);
+        }
+        table.push(Arc::downgrade(&change));
+        Ok(change)
+    }
+
+    pub(super) fn commit(&self) {
+        let Some(new) = &self.new else { return; };
+        for name in NAMES.lock().iter_mut() {
+            if self.old.same_volume(name) && linux_path_under_rootfs(&self.old.path, &name.path) {
+                name.path.replace_range(..self.old.path.len(), &new.path);
+            }
+        }
+    }
+}
+
+pub(super) fn prepare_move(old: &str, new: &str) -> Result<Arc<Change>, i32> {
+    let old = Key::owned(old)?;
+    let new = Key::owned(new)?;
+    if !old.same_mount(&new) { return Err(18); } // EXDEV
+    let change = Change::reserve(old, Some(new))?;
+    let new = change.new.as_ref().unwrap();
+    // Only directories containing FIFOs move through the backing VFS.
+    // Never replace a live named pipe or another nonempty directory.
+    if NAMES.lock().iter().any(|n| change.old.matches(n)
+        || (new.same_volume(n) && linux_path_under_rootfs(&new.path, &n.path))) {
+        return Err(EBUSY);
+    }
+    Ok(change)
+}
+
 pub(super) fn busy(path: &str) -> bool {
     let Some(key) = lookup(path) else {
         return false;
@@ -119,12 +205,13 @@ fn allowed(info: &FifoInfo, uid: u32, gid: u32, required: u32) -> bool {
     let (owner, group) = *info.owner.lock();
     let shift = if uid == owner {
         6
-    } else if gid == group {
+    } else if gid == group || crate::task::scheduler::linux_group_member(group).unwrap_or(false) {
         3
     } else {
         0
     };
-    uid == 0 || (info.mode >> shift) & required == required
+    (info.mode >> shift) & required == required
+        || crate::task::scheduler::linux_capable(crate::task::linux_identity::CAP_DAC_OVERRIDE)
 }
 
 pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
@@ -182,7 +269,8 @@ fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
     if socket::unix::metadata(&path).is_some() {
         return Err(EEXIST);
     }
-    let key = Key::new(&path).ok_or(ENOENT)?;
+    let change = Change::reserve(Key::owned(&path)?, None)?;
+    let key = &change.old;
     let parent = vfs::stat(&linux_parent_path(&path)).map_err(fs_errno)?;
     if parent.file_type != crate::fs::file::FileType::Directory {
         return Err(ENOTDIR);
@@ -210,8 +298,8 @@ fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
         mode: (mode as u32 & 0o777) & !(mask as u32),
     };
     names.push(Name {
-        path: key.path.into_owned(),
-        volume: key.volume,
+        path: String::from(key.path.as_ref()),
+        volume: key.volume.clone(),
         info,
         pipe: 0,
     });
@@ -290,17 +378,26 @@ pub(super) fn unlink(path: &str, directory: bool) -> Option<u64> {
 }
 
 pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
-    open_checked(path, flags, None)
+    let key = lookup(path)?;
+    open_inner(Some(path), flags, |n| key.matches(n))
 }
 
-pub(super) fn open_checked(path: &str, flags: u64, expected_ino: Option<u32>) -> Option<u64> {
-    let key = lookup(path)?;
+/// An inherited O_PATH handle may still refer to a FIFO outside the
+/// caller's new mount tree. Do not resolve the old path or grant access
+/// to its parent. Require the exact live inode and its shared ownership
+/// record, then check current credentials like an ordinary FIFO open.
+pub(super) fn reopen(info: &FifoInfo, flags: u64) -> u64 {
+    open_inner(None, flags, |n| {
+        n.info.ino == info.ino && Arc::ptr_eq(&n.info.owner, &info.owner)
+            && n.volume.as_ref().is_none_or(|v| v.strong_count() != 0)
+    }).unwrap_or_else(|| linux_err(ENOENT))
+}
+
+fn open_inner(path: Option<&str>, flags: u64, matches: impl Fn(&Name) -> bool) -> Option<u64> {
     let uid = current_linux_id(true);
     let gid = current_linux_id(false);
     let mut names = NAMES.lock();
-    let name = names.iter_mut().find(|n| key.matches(n))?;
-    // Revalidate under the same lock that establishes the pipe endpoint.
-    if expected_ino.is_some_and(|ino| ino != name.info.ino) { return Some(linux_err(ENOENT)); }
+    let name = names.iter_mut().find(|n| matches(n))?;
     if flags & 0o300 == 0o300 {
         return Some(linux_err(EEXIST));
     } // O_CREAT|O_EXCL
@@ -352,6 +449,6 @@ pub(super) fn open_checked(path: &str, flags: u64, expected_ino: Option<u32>) ->
             return Some(linux_err(EINTR));
         }
     }
-    inotify::notify(path, inotify::OPEN);
+    if let Some(path) = path { inotify::notify(path, inotify::OPEN); }
     Some(fd as u64)
 }

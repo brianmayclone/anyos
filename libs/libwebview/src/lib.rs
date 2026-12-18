@@ -558,6 +558,7 @@ pub struct WebView {
     image_usage_cache_valid: bool,
     /// Pixels can finish decoding while the JS worker owns the document.
     pending_image_updates: Vec<String>,
+    detached_image_events: Vec<(String, bool)>,
     /// Viewport width used when `resolved_styles_cache` was built.
     resolved_styles_viewport_width: i32,
     /// Viewport height used when `resolved_styles_cache` was built.
@@ -676,6 +677,7 @@ impl WebView {
             image_usage_cache: BTreeMap::new(),
             image_usage_cache_valid: false,
             pending_image_updates: Vec::new(),
+            detached_image_events: Vec::new(),
             resolved_styles_viewport_width: 0,
             resolved_styles_viewport_height: 0,
             resolved_pseudo_styles: style::PseudoStyles::empty(0),
@@ -879,6 +881,7 @@ impl WebView {
         // Clear cached images.
         self.images.clear();
         self.pending_image_updates.clear();
+        self.detached_image_events.clear();
         // Clear DOM and layout tree.
         self.dom_val = None;
         self.layout_root = None;
@@ -948,6 +951,25 @@ impl WebView {
         let _ = self.add_image_and_get_layout_effect(src, pixels, w, h);
     }
 
+    /// Notify script listeners once the host has attempted to decode an image.
+    /// Keep completions received during worker execution until DOM reattachment.
+    pub fn image_finished(&mut self, src: &str) {
+        let ok = self.has_decoded_image(src);
+        if let Some(dom) = self.dom_val.as_ref() {
+            self.js_runtime.notify_images(dom, |url| (url == src).then_some(ok));
+        } else if self.layout_root.is_some() {
+            self.detached_image_events.push((String::from(src), ok));
+        }
+    }
+
+    /// A script can create another Image with an already decoded URL.
+    /// Check just the registered targets once after scanning the document.
+    pub fn notify_cached_images(&mut self) {
+        if let Some(dom) = self.dom_val.as_ref() {
+            self.js_runtime.notify_images(dom, |url| self.images.has_pixels_for(url).then_some(true));
+        }
+    }
+
     /// Add a decoded image and return whether its arrival can affect layout.
     pub fn add_image_and_get_layout_effect(
         &mut self,
@@ -956,7 +978,12 @@ impl WebView {
         w: u32,
         h: u32,
     ) -> bool {
-        self.images.add(String::from(src), pixels, w, h);
+        let Some(entry) = ImageEntry::prepare(String::from(src), pixels, w, h) else {
+            return false;
+        };
+        let renderer = &self.renderer;
+        let (width, height) = (self.viewport_width(), self.viewport_height());
+        self.images.add_for_view(entry, || renderer.visible_image_sources(width, height));
         if self.dom_val.is_none() && self.layout_root.is_some() {
             // The worker has the DOM, but the currently visible tiles and
             // geometry still belong to the UI. Repaint on the next scroll.
@@ -1349,6 +1376,9 @@ impl WebView {
         if !self.js_runtime.mutations.is_empty() {
             self.flush_pending_mutations(&mut state.dom);
             changed = true;
+        }
+        for (src, ok) in core::mem::take(&mut self.detached_image_events) {
+            self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }
         self.dom_val = Some(state.dom);
         if !self.pending_image_updates.is_empty() {
@@ -6894,6 +6924,25 @@ mod tests {
         assert!(!wv.node_is_submit_button(plain));
         assert!(!wv.node_is_submit_button(button));
         assert!(wv.node_is_submit_button(submit));
+    }
+
+    #[test]
+    fn search_input_respects_author_chrome() {
+        let mut view = WebView::new_headless(800, 600);
+        view.set_html_no_js(r#"<body>
+          <input type=search id=plain>
+          <input type=search id=custom style="-webkit-appearance:none;background:transparent">
+          <input type=search id=rounded style="display:block;border-radius:6px">
+          <input type=search id=solid style="background-color:#ffeedd">
+        </body>"#);
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let root = view.layout_root_ref().unwrap();
+        for id in ["plain", "custom", "rounded", "solid"] {
+            let bx = find_layout_box_by_node(root, find_node_by_id(dom, id)).unwrap();
+            assert!(matches!(bx.form_field, Some(FormFieldKind::TextInput)));
+            assert_eq!(bx.styled_search_input(), id != "plain", "{id}");
+        }
     }
 
     #[test]

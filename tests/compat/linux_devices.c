@@ -1,6 +1,7 @@
 // Device cgroup regression for an isolated root LXE launch.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <time.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -193,11 +194,126 @@ static int task_groups(void) {
     return 0;
 }
 
+#define ACCT "/sys/fs/cgroup/cpuacct"
+#define JOB ACCT "/job"
+#define UNIT JOB "/unit"
+
+static long long cpu_ns(const char *path) {
+    FILE *f = fopen(path, "r");
+    long long n = -1;
+    if (f) {
+        if (fscanf(f, "%lld", &n) != 1) n = -1;
+        fclose(f);
+    }
+    return n;
+}
+
+static int account_worker(void) {
+    CHECK(has("/proc/self/cgroup", "4:cpuacct:/job/unit\n"));
+    CHECK(has("/proc/self/cgroup", "1:devices:/\n"));
+    CHECK(put(UNIT "/cpuacct.usage", "1") < 0);
+    long long before = cpu_ns(UNIT "/cpuacct.usage");
+    CHECK(before >= 0);
+    // Burn CPU, not wall time. A sleeping member must not accrue the
+    // CPU time of an unrelated task outside this hierarchy.
+    volatile unsigned long v = 1;
+    for (unsigned i = 0; i < 256 && cpu_ns(UNIT "/cpuacct.usage") < before + 30000000; ++i)
+        for (unsigned j = 0; j < 1000000; ++j) v = v * 3 + j;
+    CHECK(cpu_ns(UNIT "/cpuacct.usage") >= before + 30000000);
+    return 0;
+}
+
+static int cpu_accounting(void) {
+    CHECK(has("/proc/cgroups", "cpuacct\t4\t1\t1"));
+    CHECK(has("/proc/self/mountinfo", " - cgroup cgroup rw,cpuacct"));
+    CHECK(!mkdir(JOB, 0755) && !mkdir(UNIT, 0755));
+    CHECK(cpu_ns(UNIT "/cpuacct.usage") == 0);
+    CHECK(access(UNIT "/pids.max", F_OK) < 0);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!put(UNIT "/cgroup.procs", "0"));
+        pid_t worker = fork();
+        CHECK(worker >= 0);
+        if (!worker) {
+            execl("/proc/self/exe", "devtest", "account-worker", NULL);
+            _exit(1);
+        }
+        int status;
+        CHECK(waitpid(worker, &status, 0) == worker && !status);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    long long usage = cpu_ns(UNIT "/cpuacct.usage");
+    CHECK(usage >= 30000000 && usage == cpu_ns(JOB "/cpuacct.usage"));
+    CHECK(usage <= cpu_ns(ACCT "/cpuacct.usage"));
+    CHECK(has(UNIT "/cpuacct.stat", "user ") && has(UNIT "/cpuacct.stat", "\nsystem "));
+    CHECK(!rmdir(UNIT) && usage == cpu_ns(JOB "/cpuacct.usage") && !rmdir(JOB));
+    puts("CPUACCT CONTROLLER PASS");
+    return 0;
+}
+
+#define CPU "/sys/fs/cgroup/cpu"
+#define PARENT CPU "/pool"
+#define LIMITED PARENT "/worker"
+
+static int cpu_bandwidth(void) {
+    CHECK(has("/proc/cgroups", "cpu\t5\t1\t1"));
+    CHECK(!mkdir(PARENT, 0755) && !mkdir(LIMITED, 0755));
+    CHECK(has(PARENT "/cpu.cfs_quota_us", "-1\n"));
+    CHECK(put(CPU "/cpu.cfs_quota_us", "1000") < 0);
+    CHECK(put(PARENT "/cpu.cfs_quota_us", "0") < 0 && errno == EINVAL);
+    CHECK(put(LIMITED "/cpu.cfs_period_us", "1000001") < 0 && errno == EINVAL);
+    CHECK(!put(PARENT "/cpu.cfs_period_us", "50000"));
+    CHECK(!put(PARENT "/cpu.cfs_quota_us", "5000"));
+    CHECK(has(PARENT "/cpu.cfs_period_us", "50000\n"));
+    CHECK(!mkdir(JOB, 0755) && !mkdir(UNIT, 0755));
+    int control = open(PARENT "/cpu.cfs_quota_us", O_WRONLY);
+    CHECK(control >= 0);
+    struct timespec start, end;
+    CHECK(!clock_gettime(CLOCK_MONOTONIC, &start));
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!put(UNIT "/cgroup.procs", "0"));
+        CHECK(!put(LIMITED "/cgroup.procs", "0"));
+        CHECK(has("/proc/self/cgroup", "5:cpu:/pool/worker\n"));
+        CHECK(write(control, "-1", 2) == -1 && errno == EPERM);
+        CHECK(put(CPU "/cgroup.procs", "0") < 0);
+        pid_t worker = fork();
+        CHECK(worker >= 0);
+        if (!worker) _exit(account_worker());
+        CHECK(!account_worker());
+        int status;
+        CHECK(waitpid(worker, &status, 0) == worker && !status);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(!clock_gettime(CLOCK_MONOTONIC, &end));
+    long long elapsed = (end.tv_sec - start.tv_sec) * 1000000000LL + end.tv_nsec - start.tv_nsec;
+    long long used = cpu_ns(UNIT "/cpuacct.usage");
+    // All workers share 5 ms every 50 ms. Allow two boundary periods
+    // and concurrent timer samples. The child itself has no local cap.
+    printf("CPU bandwidth elapsed_ns=%lld used_ns=%lld\n", elapsed, used);
+    CHECK(used >= 30000000 && used <= elapsed / 10 + 12000000);
+    CHECK(!has(PARENT "/cpu.stat", "nr_throttled 0\n"));
+    CHECK(has(LIMITED "/cpu.stat", "nr_throttled 0\n"));
+    CHECK(!close(control) && !put(PARENT "/cpu.cfs_quota_us", "-1"));
+    CHECK(!rmdir(LIMITED) && !rmdir(PARENT) && !rmdir(UNIT) && !rmdir(JOB));
+    puts("CPU BANDWIDTH PASS");
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "account-worker")) return account_worker();
     if (argc == 2 && !strcmp(argv[1], "after-exec")) return restricted();
     if (argc == 2 && !strcmp(argv[1], "task-child")) return task_child();
     CHECK(!devtree());
     CHECK(!task_groups());
+    CHECK(!cpu_accounting());
+    CHECK(!cpu_bandwidth());
     CHECK(!sysfs_cpu());
     CHECK(!service_groups());
     // A runtime can ask to keep both fields on inherited streams.

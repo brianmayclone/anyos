@@ -1538,6 +1538,32 @@ static int named_seqpacket(void) {
     return 0;
 }
 
+static int unix_shutdown(void) {
+    for (int i = 0; i < 2; ++i) {
+        int fds[2];
+        CHECK(!socketpair(AF_UNIX, (i ? SOCK_SEQPACKET : SOCK_STREAM) | SOCK_NONBLOCK, 0, fds));
+        int alias = dup(fds[0]);
+        CHECK(alias >= 0);
+        int ep = epoll_create1(0);
+        struct epoll_event event = { .events = EPOLLIN | EPOLLRDHUP | EPOLLET };
+        CHECK(ep >= 0 && !epoll_ctl(ep, EPOLL_CTL_ADD, fds[1], &event));
+        CHECK(write(alias, "a", 1) == 1 && epoll_wait(ep, &event, 1, 1000) == 1);
+        CHECK((event.events & EPOLLIN) && !(event.events & EPOLLRDHUP));
+        CHECK(!shutdown(alias, SHUT_WR) && !shutdown(fds[0], SHUT_WR));
+        CHECK(epoll_wait(ep, &event, 1, 1000) == 1 && (event.events & EPOLLRDHUP));
+        CHECK(!(event.events & EPOLLHUP));
+        char c;
+        CHECK(read(fds[1], &c, 1) == 1 && c == 'a' && !read(fds[1], &c, 1));
+        CHECK(send(fds[0], "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE);
+        CHECK(write(fds[1], "b", 1) == 1 && read(alias, &c, 1) == 1 && c == 'b');
+        CHECK(!shutdown(fds[0], SHUT_RD) && !read(alias, &c, 1));
+        CHECK(send(fds[1], "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE);
+        CHECK(!close(alias) && !close(fds[0]) && !close(fds[1]) && !close(ep));
+    }
+    puts("UNIX SHUTDOWN PASS");
+    return 0;
+}
+
 static int local_socket(void) {
     char home[] = "/tmp/ipctest-XXXXXX";
     CHECK(mkdtemp(home) != NULL);
@@ -1771,6 +1797,80 @@ static int inspect_sockets(int mode, int sock, int file, int held, ino_t ino) {
         if (!strcmp(entry->d_name, number)) ++found;
     }
     CHECK(found == 1 && !closedir(dir));
+    return 0;
+}
+
+static int proc_start_time(unsigned long long *start) {
+    char text[1024] = {};
+    int fd = open("/proc/self/stat", O_RDONLY);
+    CHECK(fd >= 0 && read(fd, text, sizeof text - 1) > 0 && !close(fd));
+    char *end = strrchr(text, ')');
+    CHECK(end);
+    char *save = NULL, *word = strtok_r(end + 1, " \n", &save);
+    unsigned long long bytes = 0, pages = 0;
+    for (int field = 3; field <= 52; ++field) {
+        CHECK(word);
+        if (field == 20) CHECK(atoi(word) >= 1);
+        if (field == 22) *start = strtoull(word, NULL, 10);
+        if (field == 23) bytes = strtoull(word, NULL, 10);
+        if (field == 24) pages = strtoull(word, NULL, 10);
+        word = strtok_r(NULL, " \n", &save);
+    }
+    CHECK(!word && *start && bytes >= pages * 4096 && pages);
+    return 0;
+}
+
+static int fifo_directory(void) {
+    char dir[] = "/tmp/fifo-dir-XXXXXX", old[96], moved[96], path[128];
+    CHECK(mkdtemp(dir));
+    snprintf(old, sizeof old, "%s/bundle", dir);
+    snprintf(moved, sizeof moved, "%s/.bundle", dir);
+    CHECK(!mkdir(old, 0700));
+    snprintf(path, sizeof path, "%s/log", old);
+    CHECK(!mkfifo(path, 0600));
+    int meta = open(path, O_PATH);
+    struct stat s;
+    CHECK(meta >= 0 && !fstat(meta, &s));
+    CHECK(!rename(old, moved));
+    CHECK(access(path, F_OK) == -1 && errno == ENOENT);
+    CHECK(rmdir(moved) == -1 && errno == ENOTEMPTY);
+    DIR *d = opendir(moved);
+    CHECK(d);
+    int seen = 0;
+    for (struct dirent *e; (e = readdir(d)); ) {
+        if (strcmp(e->d_name, "log")) continue;
+        CHECK(e->d_type == DT_FIFO && e->d_ino == s.st_ino);
+        ++seen;
+    }
+    CHECK(seen == 1);
+    int reader = openat(dirfd(d), "log", O_RDONLY | O_NONBLOCK);
+    snprintf(path, sizeof path, "/proc/self/fd/%d", meta);
+    int writer = open(path, O_WRONLY | O_NONBLOCK);
+    char c;
+    CHECK(reader >= 0 && writer >= 0 && write(writer, "x", 1) == 1 && read(reader, &c, 1) == 1 && c == 'x');
+    CHECK(!close(reader) && !close(writer) && !close(meta));
+    CHECK(!unlinkat(dirfd(d), "log", 0) && !closedir(d));
+    CHECK(!rmdir(moved) && !rmdir(dir));
+    puts("FIFO DIRECTORY PASS");
+    return 0;
+}
+
+static int proc_lifetime(void) {
+    unsigned long long before = 0, after = 0;
+    CHECK(!proc_start_time(&before));
+    void *p = mmap(NULL, 1048576, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(p != MAP_FAILED);
+    memset(p, 1, 1048576);
+    usleep(30000);
+    CHECK(!proc_start_time(&after) && before == after && !munmap(p, 1048576));
+    int pid = fork(), status;
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!proc_start_time(&after) && after > before);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    puts("PROC START TIME PASS");
     return 0;
 }
 
@@ -2099,9 +2199,9 @@ static void *worker_exit_group(void *arg) {
     _exit(pid > 0 && write(fds[1], &pid, sizeof pid) == sizeof pid ? 0 : 1);
 }
 
-static int worker_adoption(void) {
+static int worker_adoption(int subreaper) {
     int gate[2], ready[2], status;
-    CHECK(!prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0));
+    CHECK(!prctl(PR_SET_CHILD_SUBREAPER, subreaper, 0, 0, 0));
     CHECK(!pipe(gate) && !pipe(ready));
     pid_t pid = fork(), child;
     CHECK(pid >= 0);
@@ -2203,6 +2303,7 @@ static int shared_mounts(void) {
     CHECK(access(path, F_OK) < 0 && errno == ENOENT);
     CHECK(write(sync[0], &token, 1) == 1 && !close(sync[0]));
     CHECK(waitpid(slave, &status, 0) == slave && !status);
+    CHECK(umount2(child, MNT_DETACH) == -1 && errno == EINVAL);
     CHECK(!umount(dir) && !rmdir(child) && !rmdir(dir));
     puts("SHARED MOUNTS PASS");
     return 0;
@@ -2239,6 +2340,12 @@ static int proc_container(void) {
     CHECK(mkdtemp(dir));
     char shm[] = "/tmp/pid-shm-XXXXXX";
     CHECK(mkdtemp(shm));
+    char barrier[96];
+    snprintf(barrier, sizeof barrier, "%s.fifo", dir);
+    CHECK(!mkfifo(barrier, 0600));
+    int meta = open(barrier, O_PATH);
+    int reader = open(barrier, O_RDONLY | O_NONBLOCK);
+    CHECK(meta >= 0 && reader >= 0);
     int config = mkstemp(source);
     CHECK(config >= 0 && write(config, "cfg", 3) == 3 && !close(config));
     int status;
@@ -2373,6 +2480,12 @@ static int proc_container(void) {
         CHECK(open("proc/sys/net/ipv4/ip_forward", O_WRONLY) < 0 && errno == EROFS);
         CHECK(!syscall(SYS_pivot_root, ".", "old") && !chdir("/"));
         CHECK(!umount2("/old", MNT_DETACH) && !rmdir("/old"));
+        // The metadata descriptor is the only link to the original FIFO.
+        CHECK(!close(reader) && access(barrier, F_OK) == -1 && errno == ENOENT);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", meta);
+        int writer = open(link, O_WRONLY | O_CLOEXEC);
+        CHECK(writer >= 0 && write(writer, "x", 1) == 1 && !close(writer));
+        CHECK(openat(meta, "..", O_RDONLY | O_DIRECTORY) < 0 && !close(meta));
         int stat = openat(fd, "self/status", O_RDONLY);
         CHECK(stat >= 0 && !close(stat) && !close(fd));
         CHECK(!access("/proc/1/status", F_OK));
@@ -2439,6 +2552,10 @@ static int proc_container(void) {
         _exit(0);
     }
     CHECK(waitpid(pid, &status, 0) == pid && !status);
+    char token;
+    CHECK(read(reader, &token, 1) == 1 && token == 'x');
+    CHECK(!close(reader) && !close(meta) && !unlink(barrier));
+    puts("PIVOT FIFO PASS");
     // Top-level /proc remains protected. Clean up from the original namespace.
     char path[128];
     snprintf(path, sizeof path, "%s/proc", dir);
@@ -2715,6 +2832,9 @@ static int pipe_owners(void) {
     CHECK(!fchown(end, -1, 2021));
     CHECK(!stat(path, &s) && s.st_uid == 1030 && s.st_gid == 2021);
     CHECK(!unlink(path) && !mkfifo(path, 0600));
+    char pinned[64];
+    snprintf(pinned, sizeof pinned, "/proc/self/fd/%d", meta);
+    CHECK(open(pinned, O_WRONLY | O_NONBLOCK) == -1 && errno == ENOENT);
     CHECK(!fchown(end, 3030, -1));
     CHECK(!fstat(meta, &s) && s.st_uid == 3030 && s.st_gid == 2021);
     CHECK(!stat(path, &s) && s.st_uid == 0 && s.st_gid == 0);
@@ -2887,6 +3007,88 @@ static int capability_exec(void) {
     return 0;
 }
 
+static int container_capabilities(void) {
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid) {
+        int status;
+        CHECK(waitpid(pid, &status, 0) == pid && !status);
+        puts("CONTAINER CAPABILITIES PASS");
+        return 0;
+    }
+    struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+    struct __user_cap_data_struct cap[2] = {};
+    CHECK(!syscall(SYS_capget, &h, cap));
+    // Default container set. Dropping all other rights must be possible.
+    cap[0].effective = cap[0].permitted = 0xa80425fbU;
+    CHECK(!syscall(SYS_capset, &h, cap));
+
+    int ready[2], done[2];
+    CHECK(!pipe(ready) && !pipe(done));
+    pid_t other = fork();
+    CHECK(other >= 0);
+    char c;
+    if (!other) {
+        close(ready[0]);
+        close(done[1]);
+        CHECK(!setuid(1234));
+        CHECK(write(ready[1], "!", 1) == 1);
+        CHECK(read(done[0], &c, 1) == 1);
+        _exit(0);
+    }
+    close(ready[1]);
+    close(done[0]);
+    CHECK(read(ready[0], &c, 1) == 1 && !kill(other, 0));
+
+    struct sockaddr_un path = { .sun_family = AF_UNIX };
+    snprintf(path.sun_path, sizeof path.sun_path, "/tmp/testns-cap-%d", getpid());
+    int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(sock >= 0 && !bind(sock, (void *)&path, sizeof path));
+    CHECK(!chown(path.sun_path, 333, 444));
+    CHECK(!chmod(path.sun_path, 02640));
+    struct stat st;
+    CHECK(!stat(path.sun_path, &st) && (st.st_mode & S_ISGID));
+    CHECK(!access(path.sun_path, R_OK));
+
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(1019),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    int tcp = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(tcp >= 0 && !bind(tcp, (void *)&addr, sizeof addr) && !close(tcp));
+
+    int audit = socket(AF_NETLINK, SOCK_RAW, NETLINK_AUDIT);
+    CHECK(audit >= 0);
+    struct sockaddr_nl kernel = { .nl_family = AF_NETLINK };
+    struct { struct nlmsghdr h; char msg[4]; } record = {
+        .h = { .nlmsg_len = sizeof record, .nlmsg_type = AUDIT_USER,
+               .nlmsg_flags = NLM_F_REQUEST }, .msg = "abc"
+    };
+    CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == sizeof record);
+    record.h.nlmsg_type = AUDIT_SET;
+    CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == -1 && errno == EOPNOTSUPP);
+
+    cap[0].effective &= ~(1U << CAP_FSETID);
+    CHECK(!syscall(SYS_capset, &h, cap));
+    CHECK(!chmod(path.sun_path, 02640));
+    CHECK(!stat(path.sun_path, &st) && !(st.st_mode & S_ISGID));
+
+    cap[0].effective = cap[0].permitted = 0;
+    CHECK(!syscall(SYS_capset, &h, cap));
+    CHECK(kill(other, 0) == -1 && errno == EPERM);
+    CHECK(write(done[1], "!", 1) == 1);
+    int status;
+    CHECK(waitpid(other, &status, 0) == other && !status);
+    CHECK(chmod(path.sun_path, 0600) == -1 && errno == EPERM);
+    CHECK(access(path.sun_path, R_OK) == -1 && errno == EACCES);
+    CHECK(!close(sock));
+    tcp = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(tcp >= 0 && bind(tcp, (void *)&addr, sizeof addr) == -1 && errno == EACCES);
+    CHECK(socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) == -1 && errno == EPERM);
+    record.h.nlmsg_type = AUDIT_USER;
+    CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == -1 && errno == EPERM);
+    CHECK(chroot("/proc/self/fdinfo") == -1 && errno == EPERM);
+    _exit(0);
+}
+
 static int capability_bounds(void) {
     char text[16] = {};
     int fd = open("/proc/sys/kernel/cap_last_cap", O_RDONLY);
@@ -2895,15 +3097,15 @@ static int capability_bounds(void) {
     CHECK(open("/proc/sys/kernel/cap_last_cap", O_WRONLY) == -1 && errno == EACCES);
     CHECK(prctl(PR_CAPBSET_READ, CAP_SETFCAP + 1) == -1 && errno == EINVAL);
     CHECK(prctl(PR_CAPBSET_DROP, CAP_SETFCAP + 1) == -1 && errno == EINVAL);
-    CHECK(prctl(PR_CAPBSET_READ, CAP_NET_RAW) == 0);
+    CHECK(prctl(PR_CAPBSET_READ, CAP_SYS_TIME) == 0);
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (!pid) {
         struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
         struct __user_cap_data_struct cap[2] = {};
         CHECK(!syscall(SYS_capget, &h, cap) && !cap[1].permitted);
-        CHECK(!(cap[0].effective & (1U << CAP_NET_RAW)));
-        cap[0].permitted |= 1U << CAP_NET_RAW;
+        CHECK(!(cap[0].effective & (1U << CAP_SYS_TIME)));
+        cap[0].permitted |= 1U << CAP_SYS_TIME;
         CHECK(syscall(SYS_capset, &h, cap) == -1 && errno == EPERM);
         CHECK(!syscall(SYS_capget, &h, cap));
         CHECK(syscall(SYS_setxattr, "/", "security.capability", NULL, 0, 0) == -1 && errno == EOPNOTSUPP);
@@ -2927,10 +3129,98 @@ static int capability_bounds(void) {
     return 0;
 }
 
+static int groups_exec(void) {
+    gid_t out[3];
+    CHECK(getgroups(0, NULL) == 3);
+    CHECK(getgroups(2, out) == -1 && errno == EINVAL);
+    CHECK(getgroups(3, out) == 3);
+    CHECK(out[0] == 1234 && out[1] == 4321 && out[2] == 4321);
+    return 0;
+}
+
+static int supplementary_groups(void) {
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        gid_t groups[] = {4321, 1234, 4321}, invalid[] = {1111, 65536};
+        CHECK(!setgroups(3, groups) && !groups_exec());
+        CHECK(setgroups(2, invalid) == -1 && errno == EINVAL);
+        CHECK(syscall(SYS_setgroups, 2, NULL) == -1 && errno == EFAULT);
+        CHECK(!groups_exec());
+        pid_t exec_child = fork();
+        CHECK(exec_child >= 0);
+        if (!exec_child) {
+            execl("/proc/self/exe", "testns", "groups-exec", NULL);
+            _exit(1);
+        }
+        CHECK(waitpid(exec_child, &status, 0) == exec_child && !status);
+        char name[64];
+        snprintf(name, sizeof(name), "/tmp/group-%d", getpid());
+        umask(0);
+        CHECK(!mkfifo(name, 0640) && !chown(name, 0, 1234));
+        for (int clear = 0; clear <= 1; ++clear) {
+            pid_t reader = fork();
+            CHECK(reader >= 0);
+            if (!reader) {
+                if (clear) CHECK(!setgroups(0, NULL));
+                CHECK(!setgid(1000) && !setuid(1000));
+                CHECK(setgroups(3, groups) == -1 && errno == EPERM);
+                int fd = open(name, O_RDONLY | O_NONBLOCK);
+                if (clear) CHECK(fd == -1 && errno == EACCES);
+                else CHECK(fd >= 0 && !close(fd));
+                _exit(0);
+            }
+            CHECK(waitpid(reader, &status, 0) == reader && !status);
+        }
+        CHECK(!unlink(name) && !groups_exec());
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    puts("SUPPLEMENTARY GROUPS PASS");
+    return 0;
+}
+
 static int filter_exec(void) {
     CHECK(prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == 2);
     CHECK(syscall(SYS_getppid) == -1 && errno == EACCES);
     CHECK(syscall(SYS_getuid) == -1 && errno == EPERM);
+    return 0;
+}
+
+/* Like a runtime exporting a policy, use one blocking write across
+   PIPE_BUF. Truncation makes the forward jump out of bounds. */
+static int seccomp_pipe(void) {
+    enum { count = 640 };
+    struct sock_filter code[count], received[count];
+    for (int i = 0; i < count; ++i)
+        code[i] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+    code[0] = (struct sock_filter)BPF_STMT(BPF_JMP | BPF_JA, count - 5);
+    code[count-4] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0);
+    code[count-3] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getegid, 0, 1);
+    code[count-2] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES);
+    int fds[2], status;
+    CHECK(!pipe(fds));
+    pid_t writer = fork();
+    CHECK(writer >= 0);
+    if (!writer) {
+        close(fds[0]);
+        _exit(write(fds[1], code, sizeof code) == sizeof code ? 0 : 1);
+    }
+    CHECK(!close(fds[1]));
+    size_t off = 0;
+    while (off < sizeof received) {
+        ssize_t n = read(fds[0], (char *)received + off, sizeof received - off);
+        CHECK(n > 0);
+        off += n;
+    }
+    CHECK(!close(fds[0]) && waitpid(writer, &status, 0) == writer && !status);
+    CHECK(!memcmp(code, received, sizeof code));
+    struct sock_fprog prog = { 512, received };
+    CHECK(syscall(SYS_seccomp, 1, 0, &prog) < 0 && errno == EINVAL);
+    prog.len = count;
+    CHECK(!syscall(SYS_seccomp, 1, 0, &prog));
+    CHECK(syscall(SYS_getegid) == -1 && errno == EACCES);
     return 0;
 }
 
@@ -2955,6 +3245,7 @@ static int seccomp_filter(void) {
         struct sock_fprog prog = { sizeof code / sizeof code[0], code };
         CHECK(!prctl(PR_GET_SECCOMP, 0, 0, 0, 0));
         CHECK(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
+        CHECK(!seccomp_pipe());
         code[1].jt = 32;
         CHECK(syscall(SYS_seccomp, 1, 0, &prog) < 0 && errno == EINVAL);
         code[1].jt = 1;
@@ -2981,6 +3272,7 @@ static int seccomp_filter(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
+    if (argc == 2 && !strcmp(argv[1], "groups-exec")) return groups_exec();
     if (argc == 2 && !strcmp(argv[1], "filter-exec")) return filter_exec();
     if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
     if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
@@ -2999,7 +3291,9 @@ int main(int argc, char **argv) {
     CHECK(!pipe_owners());
     CHECK(!oom_scores());
     CHECK(!capability_keep());
+    CHECK(!container_capabilities());
     CHECK(!capability_bounds());
+    CHECK(!supplementary_groups());
     CHECK(!seccomp_filter());
     CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);
@@ -3007,10 +3301,13 @@ int main(int argc, char **argv) {
     CHECK(launch_tmpfs() == 0);
     CHECK(shared_mounts() == 0);
     CHECK(worker_ppid() == 0);
-    CHECK(worker_adoption() == 0);
+    CHECK(worker_adoption(0) == 0);
+    CHECK(worker_adoption(1) == 0);
     CHECK(disk_root() == 0);
     CHECK(nested_disk_root() == 0);
     CHECK(threaded_disk_root() == 0);
+    CHECK(!fifo_directory());
+    CHECK(!proc_lifetime());
     CHECK(!proc_container());
     CHECK(private_worker_mount() == 0);
     struct stat before, after;
@@ -3038,6 +3335,7 @@ int main(int argc, char **argv) {
     CHECK(observe_exit() == 0);
     CHECK(edge_notifications() == 0);
     CHECK(udp_route() == 0);
+    CHECK(unix_shutdown() == 0);
     CHECK(local_socket() == 0);
     CHECK(named_seqpacket() == 0);
     CHECK(credential_socket() == 0);

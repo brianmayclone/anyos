@@ -57,6 +57,8 @@ pub const GL_DEPTH_BUFFER_BIT: GLbitfield = 0x00000100;
 pub const GL_TRIANGLES: GLenum = 0x0004;
 pub const GL_TRIANGLE_STRIP: GLenum = 0x0005;
 pub const GL_TRIANGLE_FAN: GLenum = 0x0006;
+pub const GL_COPY_READ_BUFFER: GLenum = 0x8F36;
+pub const GL_COPY_WRITE_BUFFER: GLenum = 0x8F37;
 pub const GL_ARRAY_BUFFER: GLenum = 0x8892;
 pub const GL_ELEMENT_ARRAY_BUFFER: GLenum = 0x8893;
 pub const GL_STATIC_DRAW: GLenum = 0x88E4;
@@ -534,7 +536,7 @@ pub fn clear(mask: GLbitfield) {
 
 /// Generate buffer objects.
 pub fn gen_buffers(n: i32, ids: &mut [u32]) {
-    (lib().gen_buffers)(n, ids.as_mut_ptr());
+    (lib().gen_buffers)(n.min(ids.len().min(i32::MAX as usize) as i32), ids.as_mut_ptr());
 }
 
 /// Delete buffer objects.
@@ -1117,4 +1119,119 @@ pub fn physics_set_plane_d(id: u32, d: f32) {
 /// Get number of bodies in the world.
 pub fn physics_body_count() -> u32 {
     (lib().physics_body_count)()
+}
+
+/// Optional desktop buffer entry points. Load after init() to support older
+/// anyOS images that provide only the bound-buffer interface.
+pub struct NamedBuffers {
+    map: extern "C" fn(u32, isize, isize, GLbitfield) -> *mut u8,
+    unmap: extern "C" fn(u32) -> u8,
+    flush: extern "C" fn(u32, isize, isize),
+    create: extern "C" fn(i32, *mut u32),
+    is_buffer: extern "C" fn(u32) -> u8,
+    data: extern "C" fn(u32, isize, *const u8, GLenum),
+    storage: extern "C" fn(u32, isize, *const u8, GLbitfield),
+    sub_data: extern "C" fn(u32, isize, isize, *const u8),
+    read: extern "C" fn(u32, isize, isize, *mut u8),
+    copy: extern "C" fn(u32, u32, isize, isize, isize),
+    read_bound: extern "C" fn(GLenum, isize, isize, *mut u8),
+    copy_bound: extern "C" fn(GLenum, GLenum, isize, isize, isize),
+    map_all: extern "C" fn(u32, GLenum) -> *mut u8,
+    param64: extern "C" fn(u32, GLenum, *mut i64),
+    param: extern "C" fn(u32, GLenum, *mut i32),
+}
+
+pub const GL_MAP_READ_BIT: GLbitfield = 1;
+pub const GL_MAP_WRITE_BIT: GLbitfield = 2;
+pub const GL_MAP_FLUSH_EXPLICIT_BIT: GLbitfield = 0x10;
+pub const GL_MAP_PERSISTENT_BIT: GLbitfield = 0x40;
+pub const GL_MAP_COHERENT_BIT: GLbitfield = 0x80;
+pub const GL_BUFFER_MAP_LENGTH: GLenum = 0x9120;
+pub const GL_BUFFER_MAP_OFFSET: GLenum = 0x9121;
+pub const GL_READ_ONLY: GLenum = 0x88B8;
+pub const GL_WRITE_ONLY: GLenum = 0x88B9;
+pub const GL_READ_WRITE: GLenum = 0x88BA;
+pub const GL_BUFFER_ACCESS: GLenum = 0x88BB;
+pub const GL_BUFFER_MAPPED: GLenum = 0x88BC;
+pub const GL_DYNAMIC_STORAGE_BIT: GLbitfield = 0x0100;
+pub const GL_BUFFER_IMMUTABLE_STORAGE: GLenum = 0x821f;
+pub const GL_BUFFER_STORAGE_FLAGS: GLenum = 0x8220;
+pub const GL_BUFFER_SIZE: GLenum = 0x8764;
+
+impl NamedBuffers {
+    pub fn load() -> Option<Self> {
+        let handle = dl_open("/Libraries/libgl.so")?;
+        unsafe {
+            Some(Self {
+                map: core::mem::transmute(dl_sym(&handle, "glMapNamedBufferRange")?),
+                unmap: core::mem::transmute(dl_sym(&handle, "glUnmapNamedBuffer")?),
+                flush: core::mem::transmute(dl_sym(&handle, "glFlushMappedNamedBufferRange")?),
+                create: core::mem::transmute(dl_sym(&handle, "glCreateBuffers")?),
+                is_buffer: core::mem::transmute(dl_sym(&handle, "glIsBuffer")?),
+                data: core::mem::transmute(dl_sym(&handle, "glNamedBufferData")?),
+                storage: core::mem::transmute(dl_sym(&handle, "glNamedBufferStorage")?),
+                sub_data: core::mem::transmute(dl_sym(&handle, "glNamedBufferSubData")?),
+                read: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferSubData")?),
+                copy: core::mem::transmute(dl_sym(&handle, "glCopyNamedBufferSubData")?),
+                read_bound: core::mem::transmute(dl_sym(&handle, "glGetBufferSubData")?),
+                copy_bound: core::mem::transmute(dl_sym(&handle, "glCopyBufferSubData")?),
+                map_all: core::mem::transmute(dl_sym(&handle, "glMapNamedBuffer")?),
+                param64: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferParameteri64v")?),
+                param: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferParameteriv")?),
+            })
+        }
+    }
+
+    /// The pointer is null on error. Keep all access within the mapped range
+    /// and flags. Unmapping, replacing storage or deleting the object ends its lifetime.
+    pub fn map_range(&self, id: u32, offset: isize, length: isize, access: GLbitfield) -> *mut u8 {
+        (self.map)(id, offset, length, access)
+    }
+    pub fn unmap(&self, id: u32) -> bool {
+        (self.unmap)(id) != 0
+    }
+    pub fn flush(&self, id: u32, relative: isize, length: isize) {
+        (self.flush)(id, relative, length);
+    }
+    pub fn create(&self, ids: &mut [u32]) {
+        (self.create)(ids.len() as i32, ids.as_mut_ptr());
+    }
+    pub fn is_buffer(&self, id: u32) -> bool {
+        (self.is_buffer)(id) != 0
+    }
+    pub fn data(&self, id: u32, data: &[u8], usage: GLenum) {
+        (self.data)(id, data.len() as isize, data.as_ptr(), usage);
+    }
+    pub fn storage(&self, id: u32, data: &[u8], flags: GLbitfield) {
+        (self.storage)(id, data.len() as isize, data.as_ptr(), flags);
+    }
+    pub fn update(&self, id: u32, offset: isize, data: &[u8]) {
+        (self.sub_data)(id, offset, data.len() as isize, data.as_ptr());
+    }
+    pub fn read(&self, id: u32, offset: isize, dest: &mut [u8]) {
+        (self.read)(id, offset, dest.len() as isize, dest.as_mut_ptr());
+    }
+    pub fn copy(&self, from: u32, to: u32, src: isize, dst: isize, size: isize) {
+        (self.copy)(from, to, src, dst, size);
+    }
+    pub fn read_bound(&self, target: GLenum, offset: isize, dest: &mut [u8]) {
+        (self.read_bound)(target, offset, dest.len() as isize, dest.as_mut_ptr());
+    }
+    pub fn copy_bound(&self, from: GLenum, to: GLenum, src: isize, dst: isize, size: isize) {
+        (self.copy_bound)(from, to, src, dst, size);
+    }
+    /// Same lifetime as map_range. Access is GL_READ_ONLY, GL_WRITE_ONLY or GL_READ_WRITE.
+    pub fn map_all(&self, id: u32, access: GLenum) -> *mut u8 {
+        (self.map_all)(id, access)
+    }
+    pub fn parameter64(&self, id: u32, key: GLenum) -> i64 {
+        let mut value = 0;
+        (self.param64)(id, key, &mut value);
+        value
+    }
+    pub fn parameter(&self, id: u32, key: GLenum) -> i32 {
+        let mut value = 0;
+        (self.param)(id, key, &mut value);
+        value
+    }
 }

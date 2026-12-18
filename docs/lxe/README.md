@@ -56,10 +56,27 @@ vendor installer writes to `/opt/resolve`. Running `lxe apps` publishes
 **DaVinci Resolve** in Applications with its own icon. The installed
 executable matched the unpacked file by SHA-256 and survived a cold boot.
 
-**The editor does not yet open.** A user launch exits while initializing
-application support directories, even though its exit status is zero.
-The project manager and GPU processing remain unverified. Follow
-[the compatibility issue](https://github.com/brianmayclone/anyos/issues/488)
+On a root-owned installation, prepare these two directories once during
+setup. The first launch otherwise exits with status zero before showing
+a window. Keep the installation tree owned by the installer.
+
+```sh
+lxe run /bin/mkdir -p "/opt/resolve/Apple Immersive/Calibration" /opt/resolve/Immersive/Canon/STMap
+lxe gui --user /opt/resolve/bin/resolve
+```
+
+**Quick Setup works.** The welcome assistant accepted the HD preset,
+media folder and keyboard layout. Resolve then loaded video plug-ins
+and initialized Fairlight. The standard VGA guest used llvmpipe and
+aborted before the project manager appeared.
+
+In a separate [shared GPU test](glx.md), Resolve initialized its requested
+OpenGL 4.5 context on AMD Raphael with VirGL and Mesa 25.0.7 from
+Bookworm backports. GPU detection still found no compute device. The
+player and scopes failed to create DVIP contexts and Resolve displayed
+**Unsupported GPU Processing Mode**. Editing and rendering remain
+blocked. See [OpenCL support](https://github.com/brianmayclone/anyos/issues/508)
+and [the compatibility issue](https://github.com/brianmayclone/anyos/issues/488)
 for the current result. The installer is available separately from
 [Blackmagic Design](https://www.blackmagicdesign.com/event/davinciresolvedownload).
 
@@ -87,6 +104,7 @@ no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.m
   describes `/System/bin/lxe`, Linux base initialization, Debian package installation,
   configuration keys and the download/extract pipeline.
 - [Vulkan on LXE](vulkan.md)
+- [Offline GPU compute](grid.md)
   covers device discovery, Mesa software rendering, X11 presentation and
   the compute and readback test.
 - [Debugging](debugging.md)

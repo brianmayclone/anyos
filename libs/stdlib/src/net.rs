@@ -719,6 +719,21 @@ pub fn wifi_status() -> WifiStatus {
 pub struct LxeStream(u32);
 
 impl LxeStream {
+    /// Probe the anonymous buffer transport before negotiating it with a peer.
+    pub fn supports_buffers(&self) -> bool {
+        syscall4(SYS_LXE_UNIX, 4, self.0 as u64, 0, 0) == 0
+    }
+
+    /// Queue a zero byte with one SCM_RIGHTS descriptor. The caller owns the
+    /// returned fd. The extent is fixed and its contents are initially zero.
+    pub fn share_buffer(&self, len: usize) -> Result<u32, i32> {
+        if len == 0 { return Err(-22); }
+        match syscall4(SYS_LXE_UNIX, 4, self.0 as u64, 0, len as u64) as i32 {
+            n if n < 0 => Err(n),
+            fd => Ok(fd as u32),
+        }
+    }
+
     pub fn listen(path: &str) -> Result<Self, i32> {
         if !path.starts_with('/') || path.len() > 107 || path.as_bytes().contains(&0) {
             return Err(-22);

@@ -92,6 +92,17 @@ Spalte summiert die zehn gemessenen Runden einschließlich Vorbereitung.
 | 129 mit neuer Positionssuche und parallelen Gasttests | 1,45 ± 0,098 | 381,325 |
 | 130 mit schnellerer Suche in der Prototypkette und parallelen Builds | 1,26 ± 0,087 | 434,333 |
 | 131 mit korrigierten CSS-Drehungen, maximiertem Fenster und parallelen GPU-Tests | 1,24 ± 0,061 | 430,635 |
+| 133 mit korrigierter CSS-Kaskade und verschachtelten Flex-Zeilen, maximiertes Fenster | 1,89 ± 0,045 | 285,623 |
+
+Lauf 133 auf Stand `78e731a59` lief mit serieller Protokollierung ohne
+weitere Testgäste und ohne Bildschirmaufnahme. Die Prüfung bestätigte 200
+Frames und 580 vollständige Aktionspaare. Die höchsten Medianzeiten ohne
+Vorbereitung hatten TodoMVC-Preact-Complex-DOM (3.302 ms),
+React-Stockcharts-SVG (1.924,5 ms) und TodoMVC-jQuery (1.781,5 ms).
+Allein das Abhaken der Preact-Liste dauerte im Median 1.570 ms.
+Die Unterschiede in der Systemlast erlauben keine isolierte Aussage zur
+Wirkung der Layoutänderungen. Das [Zwischenziel von 5 bis 7 Punkten](https://github.com/brianmayclone/anyos/issues/517)
+bleibt offen.
 
 Lauf 131 endete mit 200 Frames und 580 vollständigen Aktionspaaren.
 Die Aufnahme `build/videos/speedometer-anyos-131.mp4` dauert 440,167 Sekunden.

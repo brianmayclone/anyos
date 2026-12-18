@@ -374,6 +374,49 @@ pub fn set_process_identity(tid: u32, uid: u16, gid: u16) {
     }
 }
 
+/// Effective LXE credentials only. A capability in a nested user
+/// namespace cannot authorize a native operation in the initial scope.
+pub(crate) fn linux_capable(bit: u64) -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return false; };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return false; };
+    let t = &sched.threads[idx];
+    let id = &t.linux_identity;
+    if !t.abi.is_linux() || id.scope.is_some() {
+        return false;
+    }
+    let mask = if t.uid == 0 { id.root_effective } else { id.effective };
+    mask & bit != 0
+}
+
+/// A Linux signal must match real/effective sender against real/saved
+/// target UID or carry CAP_KILL. Signal zero uses the same permission gate.
+pub(crate) fn linux_signal_allowed(tid: u32) -> Option<bool> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let task = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let peer = &sched.threads[sched.find_idx(tid)?];
+    if !peer.abi.is_linux() { return Some(false); }
+    let uid_match = [peer.linux_real_uid, peer.linux_saved_uid]
+        .iter().any(|uid| *uid == task.uid || *uid == task.linux_real_uid);
+    let id = &task.linux_identity;
+    let mask = if task.uid == 0 { id.root_effective } else { id.effective };
+    Some(uid_match || (id.scope.is_none() && mask & crate::task::linux_identity::CAP_KILL != 0))
+}
+
+/// An explicit setgroups replaces native account membership. Keep the
+/// shared scheduler path allocation-free and compare underlying IDs.
+pub(crate) fn linux_group_member(gid: u32) -> Option<bool> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let task = &sched.threads[sched.current_idx(get_cpu_id())?];
+    if !task.abi.is_linux() {
+        return None;
+    }
+    let groups = task.linux_identity.groups.as_deref()?;
+    Some(u16::try_from(gid).is_ok_and(|g| groups.binary_search(&g).is_ok()))
+}
+
 pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIdentity {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref().expect("LXE syscall outside scheduler");

@@ -419,7 +419,12 @@ pub fn apply_declaration(
             }
         }
         Property::MinWidth => {
-            if let CssValue::Inherit = decl.value {
+            style.min_width_auto = matches!(decl.value, CssValue::Auto)
+                || matches!(decl.value, CssValue::Inherit) && parent_style.is_none_or(|p| p.min_width_auto);
+            if style.min_width_auto {
+                style.min_width = 0;
+                style.min_width_calc = Option::None;
+            } else if let CssValue::Inherit = decl.value {
                 if let Some(parent) = parent_style {
                     style.min_width = parent.min_width;
                     style.min_width_calc = parent.min_width_calc;
@@ -2240,6 +2245,8 @@ pub fn apply_declaration(
                 style.grid_column_end = col_e;
             }
         }
+        // Inline SVG descendants are parsed separately at raster time.
+        Property::SvgFill | Property::SvgStroke => {}
         Property::CustomProperty(_) => {
             // Custom properties stored separately in resolve_styles; no-op here.
         }

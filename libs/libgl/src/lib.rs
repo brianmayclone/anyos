@@ -663,66 +663,8 @@ pub extern "C" fn glColorMask(red: GLboolean, green: GLboolean, blue: GLboolean,
 //  Buffer Objects
 // ══════════════════════════════════════════════════════════════════════════════
 
-/// Generate buffer names.
-#[no_mangle]
-pub extern "C" fn glGenBuffers(n: GLsizei, buffers: *mut GLuint) {
-    if n <= 0 || buffers.is_null() { return; }
-    let ids = unsafe { core::slice::from_raw_parts_mut(buffers, n as usize) };
-    ctx().buffers.gen(n, ids);
-}
-
-/// Delete buffer objects.
-#[no_mangle]
-pub extern "C" fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint) {
-    if n <= 0 || buffers.is_null() { return; }
-    let ids = unsafe { core::slice::from_raw_parts(buffers, n as usize) };
-    ctx().buffers.delete(n, ids);
-}
-
-/// Bind a buffer to a target.
-#[no_mangle]
-pub extern "C" fn glBindBuffer(target: GLenum, buffer: GLuint) {
-    let c = ctx();
-    match target {
-        GL_ARRAY_BUFFER => c.bound_array_buffer = buffer,
-        GL_ELEMENT_ARRAY_BUFFER => c.bound_element_buffer = buffer,
-        _ => c.set_error(GL_INVALID_ENUM),
-    }
-}
-
-/// Upload data to the currently bound buffer.
-#[no_mangle]
-pub extern "C" fn glBufferData(target: GLenum, size: GLsizeiptr, data: *const GLvoid, usage: GLenum) {
-    let c = ctx();
-    let id = match target {
-        GL_ARRAY_BUFFER => c.bound_array_buffer,
-        GL_ELEMENT_ARRAY_BUFFER => c.bound_element_buffer,
-        _ => { c.set_error(GL_INVALID_ENUM); return; }
-    };
-    if id == 0 { c.set_error(GL_INVALID_OPERATION); return; }
-
-    let bytes = if data.is_null() {
-        alloc::vec![0u8; size as usize]
-    } else {
-        let slice = unsafe { core::slice::from_raw_parts(data as *const u8, size as usize) };
-        slice.to_vec()
-    };
-    c.buffers.buffer_data(id, &bytes, usage);
-}
-
-/// Update a sub-region of a buffer.
-#[no_mangle]
-pub extern "C" fn glBufferSubData(target: GLenum, offset: GLintptr, size: GLsizeiptr, data: *const GLvoid) {
-    let c = ctx();
-    let id = match target {
-        GL_ARRAY_BUFFER => c.bound_array_buffer,
-        GL_ELEMENT_ARRAY_BUFFER => c.bound_element_buffer,
-        _ => { c.set_error(GL_INVALID_ENUM); return; }
-    };
-    if id == 0 || data.is_null() { return; }
-    let slice = unsafe { core::slice::from_raw_parts(data as *const u8, size as usize) };
-    c.buffers.buffer_sub_data(id, offset as usize, slice);
-}
+mod buffer_api;
+pub use buffer_api::*;
 
 // ══════════════════════════════════════════════════════════════════════════════
 //  Texture Objects

@@ -629,6 +629,37 @@ static PER_CPU_CONTENDED_BUSY: [AtomicU32; MAX_CPUS] = {
     [INIT; MAX_CPUS]
 };
 
+/// Subset of contended ticks that interrupted userspace. Keep the
+/// original mode until the owning CPU can acquire the scheduler lock.
+static CONTENDED_USER: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
+
+fn note_contended(cpu: usize, user: bool) {
+    if user {
+        CONTENDED_USER[cpu].fetch_add(1, Ordering::Relaxed);
+    }
+    PER_CPU_CONTENDED_BUSY[cpu].fetch_add(1, Ordering::Relaxed);
+}
+
+fn timer_from_user(cpu: usize) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    { TIMER_FROM_USER[cpu].load(Ordering::Relaxed) }
+    #[cfg(target_arch = "aarch64")]
+    { let _ = cpu; false } // User IRQs use schedule_tick_from_user_irq.
+}
+
+fn charge_missed(thread: &mut Thread, cpu: usize, missed: u32) {
+    let user = CONTENDED_USER[cpu].swap(0, Ordering::Relaxed).min(missed);
+    let system = missed - user;
+    thread.cpu_ticks = thread.cpu_ticks.wrapping_add(missed);
+    #[cfg(target_arch = "x86_64")]
+    { thread.kernel_ticks = thread.kernel_ticks.wrapping_add(system); }
+    if let Some(groups) = &thread.linux_identity.devices {
+        groups.cpu.group.throttled(missed);
+        if user != 0 { groups.cpuacct.group.account(true, user); }
+        if system != 0 { groups.cpuacct.group.account(false, system); }
+    }
+}
+
 /// True when this CPU is inside schedule_inner (either timer or voluntary path).
 /// Checked by the timer handler to prevent re-entrant schedule_tick() calls.
 /// Without this, a timer firing during the voluntary schedule's try_lock loop
@@ -1746,6 +1777,9 @@ impl Scheduler {
                         return None;
                     }
                 }
+                if thread.linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0)) {
+                    return None;
+                }
                 Some(Action::Run)
             })?;
             let tid = self.per_cpu[cpu].run_queue.take_candidate(priority, offset)?;
@@ -1776,7 +1810,17 @@ impl Scheduler {
                 self.threads[idx].context.save_complete = 1;
             }
             if self.threads[idx].state == ThreadState::Running {
-                running = Some(idx);
+                if self.threads[idx].linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0)) {
+                    // A throttled task must relinquish even a lone CPU.
+                    // Publish it unsaved until the normal switch completes.
+                    let t = &mut self.threads[idx];
+                    t.context.save_complete = 0;
+                    t.state.set(ThreadState::Ready);
+                    t.last_cpu = cpu;
+                    self.per_cpu[cpu].run_queue.enqueue(t.tid, t.priority);
+                } else {
+                    running = Some(idx);
+                }
             } else {
                 self.threads[idx].context.save_complete = 0;
             }
@@ -2324,7 +2368,7 @@ pub fn schedule_tick() -> bool {
             IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
             PER_CPU_IDLE[cpu_id].fetch_add(1, Ordering::Relaxed);
         } else {
-            PER_CPU_CONTENDED_BUSY[cpu_id].fetch_add(1, Ordering::Relaxed);
+            note_contended(cpu_id, timer_from_user(cpu_id));
         }
         return false;
     }
@@ -2377,7 +2421,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
             IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
             PER_CPU_IDLE[cpu_id].fetch_add(1, Ordering::Relaxed);
         } else {
-            PER_CPU_CONTENDED_BUSY[cpu_id].fetch_add(1, Ordering::Relaxed);
+            note_contended(cpu_id, true);
         }
         return;
     }
@@ -2394,7 +2438,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
                 IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
                 PER_CPU_IDLE[cpu_id].fetch_add(1, Ordering::Relaxed);
             } else {
-                PER_CPU_CONTENDED_BUSY[cpu_id].fetch_add(1, Ordering::Relaxed);
+                note_contended(cpu_id, true);
             }
             PER_CPU_IN_SCHEDULER[cpu_id].store(false, Ordering::Release);
             return;
@@ -2434,7 +2478,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
         let missed = PER_CPU_CONTENDED_BUSY[cpu_id].swap(0, Ordering::Relaxed);
         if missed > 0 && !outgoing_is_idle {
             if let Some(idx) = outgoing_idx {
-                sched.threads[idx].cpu_ticks += missed;
+                charge_missed(&mut sched.threads[idx], cpu_id, missed);
             }
         }
 
@@ -2444,6 +2488,10 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
         } else if let Some(idx) = outgoing_idx {
             if sched.threads[idx].state == ThreadState::Running {
                 sched.threads[idx].cpu_ticks += 1;
+                if let Some(groups) = &sched.threads[idx].linux_identity.devices {
+                    groups.cpu.group.throttled(1);
+                    groups.cpuacct.group.account(true, 1);
+                }
                 save_user_irq_context(&mut sched.threads[idx], frame_ptr);
                 sched.threads[idx].state.set(ThreadState::Ready);
                 sched.threads[idx].last_cpu = cpu_id;
@@ -2835,7 +2883,7 @@ fn schedule_inner(source: ScheduleSource) {
                         IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
                         PER_CPU_IDLE[cpu_id_early].fetch_add(1, Ordering::Relaxed);
                     } else {
-                        PER_CPU_CONTENDED_BUSY[cpu_id_early].fetch_add(1, Ordering::Relaxed);
+                        note_contended(cpu_id_early, timer_from_user(cpu_id_early));
                     }
                 }
                 PER_CPU_IN_SCHEDULER[cpu_id_early].store(false, Ordering::Release);
@@ -2901,7 +2949,7 @@ fn schedule_inner(source: ScheduleSource) {
         let missed = PER_CPU_CONTENDED_BUSY[cpu_id].swap(0, Ordering::Relaxed);
         if missed > 0 && !outgoing_is_idle {
             if let Some(idx) = outgoing_idx {
-                sched.threads[idx].cpu_ticks += missed;
+                charge_missed(&mut sched.threads[idx], cpu_id, missed);
             }
         }
 
@@ -2913,8 +2961,13 @@ fn schedule_inner(source: ScheduleSource) {
             } else if let Some(idx) = outgoing_idx {
                 if sched.threads[idx].state == ThreadState::Running {
                     sched.threads[idx].cpu_ticks += 1;
+                    let user = timer_from_user(cpu_id);
+                    if let Some(groups) = &sched.threads[idx].linux_identity.devices {
+                        groups.cpu.group.throttled(1);
+                        groups.cpuacct.group.account(user, 1);
+                    }
                     #[cfg(target_arch = "x86_64")]
-                    if !TIMER_FROM_USER[cpu_id].load(Ordering::Relaxed) {
+                    if !user {
                         sched.threads[idx].kernel_ticks += 1;
                     }
                 }

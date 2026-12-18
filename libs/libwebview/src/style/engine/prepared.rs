@@ -123,6 +123,8 @@ impl AttrRecalcFeatures {
 
 #[derive(Clone)]
 pub struct PreparedStylesheets {
+    has_utility_css: bool,
+    pub(crate) has_svg_paint: bool,
     rules: Vec<(Rule, usize)>,
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
@@ -194,7 +196,30 @@ impl PreparedStylesheets {
             }
         }
 
+        // Include inactive media rules: an authored responsive class must
+        // stay inactive outside its breakpoint. Unrelated CSS may arrive
+        // before the utility sheet, so its presence alone is insufficient.
+        let has_utility_css = stylesheets.iter().any(|sheet| {
+            sheet.rules.iter().chain(sheet.media_rules.iter().flat_map(|m| m.rules.iter()))
+                .any(|rule| rule.selectors.iter().filter_map(leaf_simple).any(|leaf| {
+                    leaf.classes.iter().any(|class| {
+                        let name = class.rsplit(':').next().unwrap_or(class);
+                        tailwind_display_utility(name).is_some()
+                            || tailwind_max_width_value(name).is_some()
+                            || name.starts_with("fb-col-")
+                            || name.split_once('-').is_some_and(|(key, value)| {
+                                matches!(key, "p" | "px" | "py" | "pt" | "pr" | "pb" | "pl"
+                                    | "m" | "mx" | "my" | "mt" | "mr" | "mb" | "ml" | "w" | "h" | "gap")
+                                    && tailwind_spacing_value(Some(value)).is_some()
+                            })
+                    })
+                }))
+        });
         Self {
+            has_utility_css,
+            has_svg_paint: rules.iter().any(|(rule, _)| {
+                rule.declarations.iter().any(|d| matches!(d.property, Property::SvgFill | Property::SvgStroke))
+            }),
             rules,
             rule_index,
             pseudo_index,
@@ -207,6 +232,49 @@ impl PreparedStylesheets {
     /// computed style of any element via a selector in the active sheets.
     pub fn attribute_can_affect_style(&self, name_lower: &str) -> bool {
         self.attr_features.selector_keys_on(name_lower)
+    }
+
+    /// Reuse the active media rules, selector index and cascade priorities.
+    /// HTML keeps SVG contents as raw markup instead of HTML layout nodes.
+    pub(crate) fn svg_paints(&self, dom: &Dom, start: usize) -> Vec<[Option<&CssValue>; 2]> {
+        let state = SelectorState::default();
+        let context = SelectorContext::new(dom, &state, &self.attr_features, false);
+        let mut candidates = Vec::new();
+        let mut paints = Vec::new();
+        for (id, node) in dom.nodes.iter().enumerate().skip(start) {
+            let mut winners = [None, None];
+            if let crate::dom::NodeType::Element { tag, attrs } = &node.node_type {
+                self.rule_index.candidates(*tag, attrs, &mut candidates);
+                for &index in &candidates {
+                    let item = self.rule_index.selectors[index];
+                    let (rule, order) = &self.rules[item.rule];
+                    if rule.container_query.is_some() {
+                        continue;
+                    }
+                    for d in rule.declarations.iter() {
+                        let winner = match d.property {
+                            Property::SvgFill => &mut winners[0],
+                            Property::SvgStroke => &mut winners[1],
+                            _ => continue,
+                        };
+                        let key = (
+                            d.important,
+                            cascade_layer_key(rule.layer_index, d.important, self.layer_count),
+                            item.specificity,
+                            *order,
+                        );
+                        if winner.as_ref().is_some_and(|(best, _)| key < *best)
+                            || !selector_matches(&rule.selectors[item.branch], dom, id, &context)
+                        {
+                            continue;
+                        }
+                        *winner = Some((key, &d.value));
+                    }
+                }
+            }
+            paints.push(winners.map(|item| item.map(|(_, value)| value)));
+        }
+        paints
     }
 
     fn as_rule_refs(&self) -> Vec<(&Rule, usize)> {

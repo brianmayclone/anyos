@@ -16,12 +16,14 @@ fn read_u32_be(data: &[u8], off: usize) -> u32 {
 const CT_GRAY: u8 = 0;
 const CT_RGB: u8 = 2;
 const CT_PALETTE: u8 = 3;
+const CT_GRAY_ALPHA: u8 = 4;
 const CT_RGBA: u8 = 6;
 
 /// Bytes per pixel for supported color types.
 fn bpp(color_type: u8) -> usize {
     match color_type {
         CT_GRAY => 1,
+        CT_GRAY_ALPHA => 2,
         CT_RGB => 3,
         CT_RGBA => 4,
         _ => 0,
@@ -30,7 +32,7 @@ fn bpp(color_type: u8) -> usize {
 
 fn raw_row_bytes(width: usize, bit_depth: u8, color_type: u8) -> Option<usize> {
     match color_type {
-        CT_GRAY | CT_RGB | CT_RGBA if bit_depth == 8 => Some(width.checked_mul(bpp(color_type))?),
+        CT_GRAY | CT_GRAY_ALPHA | CT_RGB | CT_RGBA if bit_depth == 8 => Some(width.checked_mul(bpp(color_type))?),
         CT_PALETTE if matches!(bit_depth, 1 | 2 | 4 | 8) => {
             Some((width.checked_mul(bit_depth as usize)? + 7) / 8)
         }
@@ -319,7 +321,8 @@ fn reconstruct_and_convert(
     match color_type {
         CT_RGB  => reconstruct_rgb(scanlines, width, height, out),
         CT_RGBA => reconstruct_rgba(scanlines, width, height, out),
-        CT_GRAY => reconstruct_gray(scanlines, width, height, out),
+        CT_GRAY => reconstruct_gray::<1>(scanlines, width, height, out),
+        CT_GRAY_ALPHA => reconstruct_gray::<2>(scanlines, width, height, out),
         _ => ERR_UNSUPPORTED,
     }
 }
@@ -441,36 +444,33 @@ fn reconstruct_rgba(scanlines: &[u8], width: usize, height: usize, out: &mut [u3
     ERR_OK
 }
 
-/// Grayscale reconstruction.
-fn reconstruct_gray(scanlines: &[u8], width: usize, height: usize, out: &mut [u32]) -> i32 {
-    let scanline_size = width + 1;
-
+/// Grayscale and grayscale-alpha use one and two bytes per pixel respectively.
+/// Reconstruct both channels independently, preserving the unassociated alpha.
+fn reconstruct_gray<const CHANNELS: usize>(
+    scanlines: &[u8], width: usize, height: usize, out: &mut [u32],
+) -> i32 {
+    let stride = width * CHANNELS + 1;
     for y in 0..height {
-        let src_off = y * scanline_size;
-        let filter = scanlines[src_off];
-        let row_data = &scanlines[src_off + 1..src_off + 1 + width];
-
-        let mut prev_g: u8 = 0;
-
+        let row = &scanlines[y * stride..(y + 1) * stride];
+        let mut left = [0u8; 2];
+        let mut upper_left = [0u8; 2];
         for x in 0..width {
-            let raw = row_data[x];
-            let above = if y > 0 { (out[(y - 1) * width + x] & 0xFF) as u8 } else { 0 };
-
-            let g = match filter {
-                0 => raw,
-                1 => raw.wrapping_add(prev_g),
-                2 => raw.wrapping_add(above),
-                3 => raw.wrapping_add(((prev_g as u16 + above as u16) / 2) as u8),
-                4 => {
-                    let al = if x > 0 && y > 0 { (out[(y - 1) * width + x - 1] & 0xFF) as u8 } else { 0 };
-                    raw.wrapping_add(paeth(prev_g, above, al))
-                }
-                _ => raw,
-            };
-
-            prev_g = g;
-            let g32 = g as u32;
-            out[y * width + x] = 0xFF000000 | (g32 << 16) | (g32 << 8) | g32;
+            let prev = if y > 0 { out[(y - 1) * width + x] } else { 0 };
+            let above = [prev as u8, (prev >> 24) as u8];
+            for i in 0..CHANNELS {
+                let prediction = match row[0] {
+                    0 => 0,
+                    1 => left[i],
+                    2 => above[i],
+                    3 => ((left[i] as u16 + above[i] as u16) / 2) as u8,
+                    4 => paeth(left[i], above[i], upper_left[i]),
+                    _ => return ERR_INVALID_DATA,
+                };
+                left[i] = row[1 + x * CHANNELS + i].wrapping_add(prediction);
+            }
+            upper_left = above;
+            let alpha = if CHANNELS == 2 { left[1] } else { 255 };
+            out[y * width + x] = ((alpha as u32) << 24) | (left[0] as u32 * 0x010101);
         }
     }
     ERR_OK

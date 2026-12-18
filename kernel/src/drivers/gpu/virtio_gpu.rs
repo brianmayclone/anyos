@@ -658,10 +658,14 @@ impl VirtioGpu {
     /// Send a control command and wait for response.
     /// Returns the response type code.
     fn send_ctrl_cmd(&mut self, cmd: &[u8]) -> u32 {
+        self.ctrl_reply(cmd).0
+    }
+
+    fn ctrl_reply(&mut self, cmd: &[u8]) -> (u32, u32) {
         let cmd_len = cmd.len();
         if cmd_len > 4096 {
             crate::serial_verbose_println!("  VirtIO GPU: command too large ({} bytes)", cmd_len);
-            return 0;
+            return (0, 0);
         }
         if cmd_len >= core::mem::size_of::<GpuCtrlHdr>() {
             let hdr = unsafe { &*(cmd.as_ptr() as *const GpuCtrlHdr) };
@@ -695,7 +699,7 @@ impl VirtioGpu {
                 let hdr = unsafe { &*(cmd.as_ptr() as *const GpuCtrlHdr) };
                 hdr.type_
             });
-            return 0;
+            return (0, 0);
         }
 
         // Read ISR status to deassert any pending level-triggered PCI interrupt
@@ -703,7 +707,7 @@ impl VirtioGpu {
 
         // Read response type
         let resp_type = unsafe { core::ptr::read_volatile(self.resp_buf_ptr() as *const u32) };
-        resp_type
+        (resp_type, result.unwrap_or(0))
     }
 
     /// Send a cursor command via the cursor queue.
@@ -1387,8 +1391,13 @@ impl VirtioGpu {
             ColorDma::Upload(src) => src.len(),
             ColorDma::Download(dst) => dst.len(),
         };
+        // A byte-addressed buffer is one long row. Stripe along X when
+        // that row exceeds DMA staging, including after fragmented boot.
+        let staging_bytes = self.staging_pages * 4096;
+        let linear = height == 1 && resource.texel == 1 && width as usize > staging_bytes;
+        let (cols, lines) = if linear { (1, width) } else { (width, height) };
         let Some((stride, rows)) = super::surface::stripe_layout_for(
-            width, height, resource.texel, len, self.staging_pages * 4096,
+            cols, lines, resource.texel, len, staging_bytes,
         ) else {
             return false;
         };
@@ -1397,8 +1406,13 @@ impl VirtioGpu {
             return false;
         }
         let mut ok = true;
-        for y in (0..height as usize).step_by(rows) {
-            let h = rows.min(height as usize - y);
+        for y in (0..lines as usize).step_by(rows) {
+            let h = rows.min(lines as usize - y);
+            let (left, top, w, count, pitch) = if linear {
+                (y as u32, 0, h as u32, 1, h as u32)
+            } else {
+                (0, y as u32, width, h as u32, stride as u32)
+            };
             let start = y * stride;
             let end = start + stride * h;
             let staging = self.cmd_3d_buf_ptr();
@@ -1408,13 +1422,13 @@ impl VirtioGpu {
                         core::ptr::copy_nonoverlapping(src[start..end].as_ptr(), staging, end - start);
                     }
                     self.cmd_transfer_to_host_3d(
-                        sid, 0, y as u32, 0, width, h as u32, 1, 0, 0, stride as u32, 0, ctx,
+                        sid, left, top, 0, w, count, 1, 0, 0, pitch, 0, ctx,
                     )
                 }
                 ColorDma::Download(dst) => {
                     unsafe { core::ptr::write_bytes(staging, 0, end - start); }
                     let received = self.cmd_transfer_from_host_3d(
-                        sid, 0, y as u32, 0, width, h as u32, 1, 0, 0, stride as u32, 0, ctx,
+                        sid, left, top, 0, w, count, 1, 0, 0, pitch, 0, ctx,
                     );
                     if received {
                         unsafe {
@@ -1505,6 +1519,28 @@ impl GpuDriver for VirtioGpu {
         }
         unsafe { core::ptr::copy_nonoverlapping(payload, out.as_mut_ptr(), out.len()); }
         out[0..4] == 1u32.to_le_bytes()
+    }
+
+    fn virgl_caps_v2(&mut self, out: &mut [u8; 2048]) -> usize {
+        if !self.virgl_capable {
+            return 0;
+        }
+        let mut request = [0u64; 4];
+        request[0] = VIRTIO_GPU_CMD_GET_CAPSET as u64;
+        request[3] = 2 | (2 << 32);
+        let payload = unsafe { self.resp_buf_ptr().add(24) };
+        unsafe { core::ptr::write_bytes(payload, 0, out.len()); }
+        let bytes = unsafe { core::slice::from_raw_parts(request.as_ptr().cast(), 32) };
+        let (ty, written) = self.ctrl_reply(bytes);
+        let size = (written as usize).saturating_sub(24);
+        let version = unsafe { payload.cast::<u32>().read_volatile() };
+        crate::serial_verbose_println!("  VirtIO GPU: VIRGL2 response={:#x} bytes={} version={}", ty, size, version);
+        if ty != VIRTIO_GPU_RESP_OK_CAPSET || !(396..=out.len()).contains(&size)
+            || size % 4 != 0 || version != 2 {
+            return 0;
+        }
+        unsafe { core::ptr::copy_nonoverlapping(payload, out.as_mut_ptr(), size); }
+        size
     }
 
     fn isolated_3d(&self) -> bool {

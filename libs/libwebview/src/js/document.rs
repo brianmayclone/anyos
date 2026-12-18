@@ -374,6 +374,10 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         String::from("head"),
         Property::accessor(Some(native_fn("get head", doc_get_head)), None),
     );
+    obj.properties.insert(
+        String::from("images"),
+        Property::accessor(Some(native_fn("get images", doc_get_images)), None),
+    );
     // cookie — readable; writes are intercepted by doc_property_hook
     obj.set(
         String::from("cookie"),
@@ -580,6 +584,10 @@ use query::Query;
 
 fn doc_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     Query::Id(&arg_string(args, 0)).document(vm, false)
+}
+
+fn doc_get_images(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    Query::Tag("img").document(vm, true)
 }
 
 fn doc_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {

@@ -174,6 +174,13 @@ static LINUX_SOCKETS: Spinlock<[LinuxSocketEntry; MAX_LINUX_SOCKETS]> =
 
 pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
     let sock_type = type_ & SOCK_TYPE_MASK;
+    // Permission precedes protocol selection. No raw IP or packet
+    // endpoints are provided by this stack, even with CAP_NET_RAW.
+    if ((matches!(domain, AF_INET | AF_INET6) && sock_type == 3) || domain == 17)
+        && !crate::task::scheduler::linux_capable(crate::task::linux_identity::CAP_NET_RAW)
+    {
+        return linux_err(EPERM);
+    }
     if (domain, sock_type, protocol) == (AF_INET, SOCK_DGRAM, 1) {
         let stack = crate::net::namespace::current();
         let Some(id) = stack.open_echo(current_linux_id(false)) else { return linux_err(EACCES); };
@@ -199,7 +206,7 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
             LinuxSocketKind::Inet6Datagram
         }
         (AF_INET6, _) => return linux_err(EPROTONOSUPPORT),
-        (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == 0 => LinuxSocketKind::Route,
+        (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == 0 || protocol == route::AUDIT as u64 => LinuxSocketKind::Route,
         #[cfg(target_arch = "x86_64")]
         (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == uevent::PROTOCOL as u64 && netns::current_id() == 0 => LinuxSocketKind::Route,
         (AF_UNIX, SOCK_STREAM) if protocol == 0 => LinuxSocketKind::UnixStream,
@@ -428,6 +435,11 @@ fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
     linux_err(EADDRINUSE)
 }
 
+fn may_bind_port(port: u16) -> bool {
+    !(1..1024).contains(&port)
+        || crate::task::scheduler::linux_capable(crate::task::linux_identity::CAP_NET_BIND_SERVICE)
+}
+
 pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
     let socket_id = match fd_socket_id(fd) {
         Ok(id) => id,
@@ -444,6 +456,9 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if !may_bind_port(port) {
+                return linux_err(EACCES);
+            }
             if entry.network != 0 && ip.0[0] != 127 && ip != Ipv4Addr::ZERO {
                 return linux_err(99); // EADDRNOTAVAIL
             }
@@ -454,6 +469,9 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if !may_bind_port(port) {
+                return linux_err(EACCES);
+            }
             if entry.network != 0 && !ip.is_unspecified() && ip != Ipv6Addr::LOOPBACK {
                 return linux_err(99); // EADDRNOTAVAIL
             }
@@ -464,6 +482,9 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if !may_bind_port(port) {
+                return linux_err(EACCES);
+            }
             if entry.network != 0 && ip.0[0] != 127 && ip != Ipv4Addr::ZERO {
                 return linux_err(99); // EADDRNOTAVAIL
             }
@@ -494,6 +515,9 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if !may_bind_port(port) {
+                return linux_err(EACCES);
+            }
             if entry.network != 0 && !ip.is_unspecified() && ip != Ipv6Addr::LOOPBACK {
                 return linux_err(99); // EADDRNOTAVAIL
             }
@@ -1014,6 +1038,11 @@ pub(super) fn linux_shutdown(fd: u32, how: u64) -> u64 {
     if how > 2 { return linux_err(EINVAL); }
     let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF) };
     match entry.state {
+        LinuxSocketState::UnixPair { rx, tx, .. } => {
+            if how != 1 { anon_pipe::shutdown_channel(rx); }
+            if how != 0 { anon_pipe::shutdown_channel(tx); }
+            0
+        }
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } if how != 0 => {
             if stream::shutdown(tcp_id, entry.stream_key) { 0 } else { linux_err(ENOTCONN) }
@@ -1659,7 +1688,10 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
             let (room, broken, reads) = anon_pipe::write_status(tx);
             let mut result = 0;
             if eof || available { result |= events & POLLIN; }
-            if eof { result |= POLLHUP; }
+            if eof {
+                result |= events & 0x2000; // POLLRDHUP
+                if broken { result |= POLLHUP; }
+            }
             if broken { result |= POLLERR; }
             if !broken && room {
                 result |= events & POLLOUT;
@@ -2414,6 +2446,10 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
             else { pair_read(rx, ptr, len, true) }
         }
         (3, LinuxSocketState::UnixPair { tx, packet: false, .. }) => pair_write(tx, false, ptr, len, true),
+        #[cfg(target_arch = "x86_64")]
+        (4, LinuxSocketState::UnixPair { tx, packet: false, .. }) if ptr == 0 => {
+            if len == 0 { 0 } else { rights::share_buffer(tx, len).unwrap_or_else(linux_err) }
+        }
         _ => linux_err(EINVAL),
     };
     result as u32

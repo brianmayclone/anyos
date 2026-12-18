@@ -2,7 +2,7 @@
 //! across fork and exec. Holding a group also pins all of its ancestors.
 use crate::{fs::vfs::tmpfs, sync::spinlock::Spinlock};
 use alloc::{string::String, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
@@ -103,17 +103,132 @@ pub(crate) enum Controller {
     Devices,
     Systemd,
     Pids,
+    Cpuacct,
+    Cpu,
+}
+
+/// Shared by every CPU scheduling this group. Time and consumption use
+/// ticks multiplied by one million, so quotas shorter than a timer tick
+/// accumulate debt rather than being rounded up on every period.
+struct Bandwidth {
+    quota_us: i64,
+    period_us: u32,
+    start: u64,
+    spent: u64,
+    periods: u64,
+    throttles: u64,
+    throttled_at: Option<u64>,
+    throttled: u64,
+}
+
+impl Bandwidth {
+    fn new() -> Self {
+        Self {
+            quota_us: -1, period_us: 100_000, start: 0, spent: 0,
+            periods: 0, throttles: 0, throttled_at: None, throttled: 0,
+        }
+    }
+
+    fn elapsed(&self, now: u64) -> u64 {
+        self.throttled_at.map_or(0, |since| now.saturating_sub(since))
+    }
+
+    fn advance(&mut self, now: u64, ticks: u32) -> bool {
+        if self.quota_us < 0 { return false; }
+        let hz = crate::arch::hal::timer_frequency_hz();
+        let quota = self.quota_us as u64 * hz;
+        let period = self.period_us as u64 * hz;
+        let count = now.saturating_sub(self.start) / period;
+        if count != 0 {
+            self.periods += count;
+            if self.throttled_at.is_some() {
+                let blocked = count.min(self.spent / quota);
+                self.throttled += self.elapsed(self.start + blocked * period);
+                self.throttles += blocked.saturating_sub(1);
+                self.throttled_at = None;
+            }
+            self.start += count * period;
+            self.spent = self.spent.saturating_sub(count.saturating_mul(quota));
+        }
+        self.spent = self.spent.saturating_add(ticks as u64 * 1_000_000);
+        if self.spent >= quota && self.throttled_at.is_none() {
+            self.throttled_at = Some(now);
+            self.throttles += 1;
+        }
+        self.throttled_at.is_some()
+    }
+}
+
+fn cpu_clock() -> u64 {
+    crate::arch::hal::timer_current_ticks64().saturating_mul(1_000_000)
 }
 
 pub(crate) struct Group {
+    limited: AtomicBool,
+    bandwidth: Spinlock<Bandwidth>,
     pub tasks: Arc<super::scheduler::resources::TaskGroup>,
     pub id: u32,
     pub path: String,
     parent: Option<Arc<Group>>,
     policy: Spinlock<Policy>,
+    user_ticks: AtomicU64,
+    system_ticks: AtomicU64,
 }
 
 impl Group {
+    /// Quota changes are serialized by the scheduler with task migration
+    /// and charging. Keep the CPU controller separate from cpuacct.
+    pub(super) fn set_bandwidth(&self, quota: bool, value: i64) {
+        let now = cpu_clock();
+        let mut b = self.bandwidth.lock();
+        b.advance(now, 0);
+        let elapsed = b.elapsed(now);
+        b.throttled += elapsed;
+        b.throttled_at = None;
+        if quota { b.quota_us = value; } else { b.period_us = value as u32; }
+        b.start = now;
+        b.spent = 0;
+        self.limited.store(b.quota_us >= 0, Ordering::Release);
+    }
+
+    pub fn cpu_limits(&self) -> (i64, u32, u64, u64, u64) {
+        let now = cpu_clock();
+        let mut b = self.bandwidth.lock();
+        b.advance(now, 0);
+        let blocked = b.throttled.saturating_add(b.elapsed(now));
+        let ns = blocked as u128 * 1000 / crate::arch::hal::timer_frequency_hz() as u128;
+        (b.quota_us, b.period_us, b.periods, b.throttles, ns as u64)
+    }
+
+    /// Check all ancestors even if one is throttled. Shared budgets
+    /// must charge every overlapping execution sample on other CPUs.
+    pub fn throttled(&self, ticks: u32) -> bool {
+        let mut blocked = false;
+        let mut group = self;
+        while let Some(parent) = group.parent.as_deref() {
+            if group.limited.load(Ordering::Acquire) {
+                blocked |= group.bandwidth.lock().advance(cpu_clock(), ticks);
+            }
+            group = parent;
+        }
+        blocked
+    }
+
+    /// Called only by the scheduler. No allocation or hierarchy lock
+    /// on the timer path. Membership pins the bounded ancestor chain.
+    pub fn account(&self, user: bool, ticks: u32) {
+        let mut next = Some(self);
+        while let Some(group) = next {
+            let count = if user { &group.user_ticks } else { &group.system_ticks };
+            count.fetch_add(ticks as u64, Ordering::Relaxed);
+            next = group.parent.as_deref();
+        }
+    }
+
+    pub fn cpu_ticks(&self) -> (u64, u64) {
+        (self.user_ticks.load(Ordering::Relaxed), self.system_ticks.load(Ordering::Relaxed))
+    }
+
     pub fn root(&self) -> bool {
         self.parent.is_none()
     }
@@ -159,6 +274,10 @@ fn next_id() -> Option<u32> {
 impl Member {
     pub fn new() -> Option<Self> {
         let group = Arc::new(Group {
+            limited: AtomicBool::new(false),
+            bandwidth: Spinlock::new(Bandwidth::new()),
+            user_ticks: AtomicU64::new(0),
+            system_ticks: AtomicU64::new(0),
             id: next_id()?,
             path: String::from("/"),
             tasks: super::scheduler::resources::TaskGroup::new(None, u32::MAX),
@@ -229,6 +348,10 @@ impl Member {
             .ok_or(Error::Missing)?
             .clone();
         groups.push(Arc::new(Group {
+            limited: AtomicBool::new(false),
+            bandwidth: Spinlock::new(Bandwidth::new()),
+            user_ticks: AtomicU64::new(0),
+            system_ticks: AtomicU64::new(0),
             id: next_id().ok_or(Error::Full)?,
             path: String::from(path),
             tasks: super::scheduler::resources::TaskGroup::new(Some(parent.tasks.clone()), u32::MAX),
@@ -291,6 +414,8 @@ pub(crate) struct Membership {
     pub devices: Member,
     pub service: Member,
     pub pids: Member,
+    pub cpuacct: Member,
+    pub cpu: Member,
 }
 
 impl Membership {
@@ -299,6 +424,8 @@ impl Membership {
             devices: Member::new()?,
             service: Member::new()?,
             pids: Member::new()?,
+            cpuacct: Member::new()?,
+            cpu: Member::new()?,
         })
     }
 
@@ -307,10 +434,17 @@ impl Membership {
             Controller::Devices => &self.devices,
             Controller::Systemd => &self.service,
             Controller::Pids => &self.pids,
+            Controller::Cpuacct => &self.cpuacct,
+            Controller::Cpu => &self.cpu,
         }
     }
 
+    pub fn owns(&self, member: &Member) -> bool {
+        self.devices.same_tree(member) || self.service.same_tree(member) ||
+            self.cpuacct.same_tree(member) || self.pids.same_tree(member) || self.cpu.same_tree(member)
+    }
+
     pub fn same_tree(&self, other: &Self) -> bool {
-        self.pids.same_tree(&other.pids) && self.devices.same_tree(&other.devices) && self.service.same_tree(&other.service)
+        self.cpu.same_tree(&other.cpu) && self.cpuacct.same_tree(&other.cpuacct) && self.pids.same_tree(&other.pids) && self.devices.same_tree(&other.devices) && self.service.same_tree(&other.service)
     }
 }

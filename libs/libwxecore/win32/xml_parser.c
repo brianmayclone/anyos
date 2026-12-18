@@ -90,39 +90,164 @@ XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep) {
     return copy;
 }
 
+// A growing document usually receives many small subtrees at the same
+// position. Reuse an exclusive buffer after checking every failure case.
+// Nodes preceding the insertion stay put. Only the parent's ancestors,
+// their sibling links, the former last child and the suffix change.
+static XmlTree *append_reserved(XmlTree *tree, u32 parent, u32 prefix,
+                                const XmlNode *src, u32 first, u32 add, u32 *hr) {
+    u32 depth = 0, ends[XML_DEPTH_LIMIT];
+    for (u32 j = parent; j; j = tree->nodes[j].parent)
+        ends[depth++] = src->end;
+    u32 units = tree->decoded_used;
+    for (u32 j = 0; j < add; ++j) {
+        const XmlNode *n = src + j;
+        units += n->name.len + n->value.len;
+        if (n->type == XML_ELEMENT) {
+            while (depth && first + j >= ends[depth - 1])
+                --depth;
+            if (depth == XML_DEPTH_LIMIT)
+                return NULL;
+            ends[depth++] = n->end;
+        }
+    }
+    if (units > tree->unit_capacity)
+        return NULL;
+
+    XmlNode *nodes = tree->nodes, *p = nodes + parent;
+    u32 at = p->end, chars = src->raw.len;
+    for (u32 j = nodes[0].raw.len + 1; j > prefix; --j)
+        tree->source[j - 1 + chars] = tree->source[j - 1];
+    u16 *raw = tree->source + prefix;
+    copy_slice(&raw, src->raw);
+    for (u32 j = tree->count; j > at; --j) {
+        XmlNode *n = nodes + j - 1 + add;
+        *n = nodes[j - 1];
+        n->raw.p += chars;
+        n->end += add;
+        if (n->parent >= at) n->parent += add;
+        if (n->first) n->first += add;
+        if (n->last) n->last += add;
+        if (n->next) n->next += add;
+        if (n->prev >= at) n->prev += add;
+    }
+    for (u32 j = parent;; j = nodes[j].parent) {
+        XmlNode *n = nodes + j;
+        n->end += add;
+        n->raw.len += chars;
+        if (n->last >= at) n->last += add;
+        if (n->next >= at) n->next += add;
+        if (!j)
+            break;
+    }
+    u16 *decoded = tree->decoded + tree->decoded_used;
+    for (u32 i = 0; i < add; ++i) {
+        XmlNode *n = nodes + at + i;
+        *n = src[i];
+        n->name = copy_slice(&decoded, n->name);
+        n->value = copy_slice(&decoded, n->value);
+        n->raw.p = tree->source + prefix + (n->raw.p - src->raw.p);
+        n->end = at + (n->end - first);
+        n->parent = i ? at + (n->parent - first) : parent;
+        n->prev = !i ? p->last : n->prev ? at + (n->prev - first) : 0;
+        n->next = i && n->next ? at + (n->next - first) : 0;
+        if (n->first) n->first = at + (n->first - first);
+        if (n->last) n->last = at + (n->last - first);
+    }
+    if (p->last)
+        nodes[p->last].next = at;
+    else
+        p->first = at;
+    p->last = at;
+    tree->count += add;
+    tree->decoded_used = units;
+    __atomic_add_fetch(&tree->refs, 1, __ATOMIC_RELAXED);
+    *hr = 0;
+    return tree;
+}
+
+static u32 reserve(u32 n, u32 limit) {
+    u32 extra = n / 3 + 32;
+    return extra < limit - n ? n + extra : limit;
+}
+
 // Replace one contiguous preorder range and its raw XML in a new snapshot.
 // Do not reparse: adjacent text nodes must retain separate identities, and
 // insignificant whitespace and the source encoding declaration must survive.
 // Rebuild links in preorder. Parents always precede their children.
-XmlTree *xml_splice(const XmlTree *tree, u32 at, const XmlTree *from, u32 first, u32 *hr) {
+XmlTree *xml_splice(XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from,
+                    u32 first, int exclusive, u32 *hr) {
     *hr = 0x80070057;
-    if (!tree || !at || at >= tree->count || (from && (!first || first >= from->count)))
+    // A new document has no snapshot until its first root is appended.
+    static XmlNode empty = {.type = XML_DOCUMENT, .end = 1, .raw = {L"", 0}};
+    static XmlTree blank = {.nodes = &empty, .count = 1};
+    if (!tree)
+        tree = &blank;
+    if (parent_index >= tree->count || at >= tree->count || (!at && !from) ||
+        (from && (!first || first >= from->count)))
         return NULL;
-    const XmlNode *old = tree->nodes + at, *src = from ? from->nodes + first : NULL;
-    u32 drop = old->end - at, add = src ? src->end - first : 0;
+    const XmlNode *parent_node = tree->nodes + parent_index;
+    const XmlNode *old = at ? tree->nodes + at : NULL, *src = from ? from->nodes + first : NULL;
+    u32 drop = old ? old->end - at : 0, add = src ? src->end - first : 0;
     XmlSlice original = tree->nodes[0].raw, incoming = src ? src->raw : (XmlSlice){0};
-    u32 prefix = old->raw.p - original.p;
-    u32 tail = original.len - prefix - old->raw.len;
-    u32 len = prefix + incoming.len + tail;
+    u32 prefix, suffix, expand = 0;
+    if (old) {
+        prefix = old->raw.p - original.p;
+        suffix = prefix + old->raw.len;
+    } else {
+        // Append immediately before the closing tag. Expand <name .../>
+        // in place, keeping attribute slices and surrounding markup intact.
+        at = parent_node->end;
+        prefix = suffix = (parent_node->raw.p - original.p) + parent_node->raw.len;
+        if (parent_index) {
+            if (prefix < 2)
+                return NULL;
+            if (original.p[prefix - 2] == '/') {
+                prefix -= 2;
+                expand = parent_node->name.len + 4; // > and </name>
+            } else {
+                while (prefix && original.p[--prefix] != '<') {}
+                if (original.p[prefix + 1] != '/')
+                    return NULL;
+                suffix = prefix;
+            }
+        }
+    }
+    u32 tail = original.len - suffix, len = prefix + expand + incoming.len + tail;
     u32 count = tree->count - drop + add;
     if (count > XML_NODE_LIMIT || len > XML_BYTE_LIMIT)
         return NULL;
+    if (!old && exclusive && parent_index && !expand && from != tree &&
+        count <= tree->node_capacity && len <= tree->unit_capacity)
+        return append_reserved(tree, parent_index, prefix, src, first, add, hr);
+    u32 nodes = old ? count : reserve(count, XML_NODE_LIMIT);
+    u32 units = old ? len : reserve(len, XML_BYTE_LIMIT);
     *hr = NO_MEMORY;
     XmlTree *out = malloc(sizeof *out);
     if (!out)
         return NULL;
     *out = (XmlTree){.refs = 1, .count = count,
-                     .nodes = malloc(count * sizeof(XmlNode)),
-                     .source = malloc((len + 1) * sizeof(u16)),
-                     .decoded = malloc((len + 1) * sizeof(u16))};
+                     .node_capacity = nodes, .unit_capacity = units,
+                     .nodes = malloc(nodes * sizeof(XmlNode)),
+                     .source = malloc((units + 1) * sizeof(u16)),
+                     .decoded = malloc((units + 1) * sizeof(u16))};
     if (!out->nodes || !out->source || !out->decoded) {
         xml_release(out);
         return NULL;
     }
     u16 *p = out->source, *decoded = out->decoded;
     copy_slice(&p, (XmlSlice){original.p, prefix});
+    if (expand)
+        *p++ = '>';
+    u32 inserted_start = p - out->source;
     copy_slice(&p, incoming);
-    copy_slice(&p, (XmlSlice){old->raw.p + old->raw.len, tail});
+    if (expand) {
+        *p++ = '<';
+        *p++ = '/';
+        copy_slice(&p, parent_node->name);
+        *p++ = '>';
+    }
+    copy_slice(&p, (XmlSlice){original.p + suffix, tail});
     *p = 0;
 
     u32 ends[XML_DEPTH_LIMIT], depth = 0;
@@ -138,19 +263,22 @@ XmlTree *xml_splice(const XmlTree *tree, u32 at, const XmlTree *from, u32 first,
         d->value = copy_slice(&decoded, n->value);
         d->prev = d->next = d->first = d->last = 0;
         if (inserted) {
-            d->raw.p = out->source + prefix + (n->raw.p - incoming.p);
-            d->parent = i == at ? old->parent : at + (n->parent - first);
+            d->raw.p = out->source + inserted_start + (n->raw.p - incoming.p);
+            d->parent = i == at ? parent_index : at + (n->parent - first);
             d->end = at + (n->end - first);
         } else {
             u32 offset = n->raw.p - original.p;
+            // The final sibling may also end at the insertion point.
+            // Only the parent and its ancestors grow in that case.
+            int ancestor = i <= parent_index && n->end > parent_index;
             if (i >= at)
-                offset = offset - old->raw.len + incoming.len;
-            else if (n->end > at)
-                d->raw.len = n->raw.len - old->raw.len + incoming.len;
+                offset = offset + len - original.len;
+            else if (ancestor)
+                d->raw.len = n->raw.len + len - original.len;
             d->raw.p = out->source + offset;
-            if (n->parent >= old->end)
+            if (n->parent >= at + drop)
                 d->parent = n->parent - drop + add;
-            if (n->end >= old->end)
+            if (ancestor || i >= at)
                 d->end = n->end - drop + add;
         }
         if (!i || d->type == XML_ATTRIBUTE)
@@ -175,6 +303,7 @@ XmlTree *xml_splice(const XmlTree *tree, u32 at, const XmlTree *from, u32 first,
             parent->first = i;
         parent->last = i;
     }
+    out->decoded_used = decoded - out->decoded;
     *hr = 0;
     return out;
 invalid:
@@ -214,14 +343,31 @@ static int legal(u32 c) {
 static int fail(Parser *s, const u16 *reason) {
     if (s->error->code)
         return 0;
-    *s->error = (XmlError){BAD_XML, 1, 1, s->p - s->tree->source, reason};
-    for (const u16 *p = s->tree->source; p < s->p; ++p) {
+    const u16 *start = s->tree->source;
+    *s->error = (XmlError){.code = BAD_XML, .line = 1, .column = 1,
+                           .offset = s->p - start, .reason = reason};
+    for (const u16 *p = start; p < s->p; ++p) {
         if (*p == '\n') {
+            start = p + 1;
             s->error->line++;
             s->error->column = 1;
         } else
             s->error->column++;
     }
+    // Snapshot the failing line before the parser frees its source. For
+    // large single-line documents, keep a window around the reported column.
+    if (s->p - start >= XML_ERROR_LINE_LIMIT) {
+        start = s->p - XML_ERROR_LINE_LIMIT / 2;
+        if ((*start & 0xfc00) == 0xdc00)
+            ++start;
+    }
+    u32 n = 0;
+    while (n < XML_ERROR_LINE_LIMIT && start[n] && start[n] != '\n') {
+        s->error->source[n] = start[n];
+        ++n;
+    }
+    if (n && (start[n - 1] & 0xfc00) == 0xd800)
+        s->error->source[n - 1] = 0;
     return 0;
 }
 static int skip_space(Parser *s) {
@@ -411,6 +557,10 @@ static int declaration(Parser *s) {
             if (!((s->encoding == STRING || s->encoding == UTF8) &&
                   declaration_value(s, "encoding", "utf-8", 1)) &&
                 !(s->encoding != UTF8 && declaration_value(s, "encoding", "utf-16", 1)) &&
+                // Windows "unicode" denotes little-endian UTF-16. Never
+                // use the alias to override a conflicting byte encoding.
+                !((s->encoding == STRING || s->encoding == UTF16LE) &&
+                  declaration_value(s, "encoding", "unicode", 1)) &&
                 !(s->encoding == UTF16LE && declaration_value(s, "encoding", "utf-16le", 1)) &&
                 !(s->encoding == UTF16BE && declaration_value(s, "encoding", "utf-16be", 1)))
                 return 0;
@@ -421,6 +571,22 @@ static int declaration(Parser *s) {
             skip_space(s);
     }
     return take(s, "?>");
+}
+
+// Read the current declaration, even if a DOM edit removed the original
+// processing instruction. MSXML writes UTF-8 by default.
+enum XmlOutput xml_output_encoding(const XmlTree *tree) {
+    Parser s = {.p = tree->source};
+    if (!take(&s, "<?xml") || !skip_space(&s) ||
+        !declaration_value(&s, "version", "1.0", 0) || !skip_space(&s))
+        return XML_OUT_UTF8;
+    if (declaration_value(&s, "encoding", "utf-16be", 1))
+        return XML_OUT_UTF16BE;
+    if (declaration_value(&s, "encoding", "utf-16", 1) ||
+        declaration_value(&s, "encoding", "utf-16le", 1) ||
+        declaration_value(&s, "encoding", "unicode", 1))
+        return XML_OUT_UTF16LE;
+    return XML_OUT_UTF8;
 }
 
 static int special(Parser *s, u32 type, const u16 *start) {
@@ -526,6 +692,8 @@ static XmlTree *read_tree(u16 *source, u32 length, int encoding, int preserve, X
             source[n++] = c;
             c = source[++i];
         } else if (!legal(c)) {
+            // Conversion may have stopped before the terminating NUL.
+            source[n] = 0;
             s.p = source + n;
             fail(&s, L"Illegal XML character");
             xml_release(tree);

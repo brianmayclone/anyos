@@ -49,6 +49,9 @@ IMPORT U __stdcall GetTempFileNameW(const W *, const W *, U, W *);
 IMPORT uintptr_t __stdcall CreateFileW(const W *, U, U, const U *, U, U, uintptr_t);
 IMPORT int __stdcall WriteFile(uintptr_t, const void *, U, U *, void *);
 IMPORT int __stdcall CloseHandle(uintptr_t);
+IMPORT uintptr_t __stdcall CreateThread(void *, uintptr_t, U (__stdcall *)(void *), void *, U, U *);
+IMPORT U __stdcall WaitForSingleObject(uintptr_t, U);
+IMPORT int __stdcall GetExitCodeThread(uintptr_t, U *);
 IMPORT int __stdcall DeleteFileW(const W *);
 IMPORT U __stdcall GetErrorInfo(U, void **);
 IMPORT __declspec(noreturn) void __stdcall ExitProcess(U);
@@ -130,24 +133,63 @@ static int manifest_size_test(Dom *doc) {
     int ok = file_test(doc, buf, bytes, L"");
     // A valid but excessively wide document must still hit the node limit.
     buf[2] = '>';
-    for (U i = 0; i < 65536; ++i)
+    for (U i = 0; i < 262144; ++i)
         for (U j = 0; j < 4; ++j)
             buf[3 + 4*i + j] = "<x/>"[j];
     for (U j = 0; j < 4; ++j)
-        buf[3 + 4*65536 + j] = "</r>"[j];
-    ok = ok && file_test(doc, buf, 7 + 4*65536, NULL);
+        buf[3 + 4*262144 + j] = "</r>"[j];
+    ok = ok && file_test(doc, buf, 7 + 4*262144, NULL);
     SysFreeString(storage);
     return ok;
 }
 static U automation(Dom *o, const W *name, int expected, W flags, Value *arg, Value *result) {
     const U iid[4] = {0};
     int id, put = -3;
-    Params args = {arg, flags == 4 ? &put : NULL, arg != NULL, flags == 4};
+    int property = flags == 4 || flags == 8;
+    Params args = {arg, property ? &put : NULL, arg != NULL, property};
     U hr = SLOT(o, 5, const U *, const W **, U, U, int *)(o, iid, &name, 1, 0, &id);
     if (hr || id != expected)
         return hr ? hr : UINT32_MAX;
     return SLOT(o, 6, int, const U *, U, W, Params *, Value *, void *, U *)(
         o, id, iid, 0, flags, &args, result, NULL, NULL);
+}
+
+static int retained_error_test(Dom *doc) {
+    W dir[260], path[260];
+    static const char xml[] = "<r>\r\n  </wrong>\r\n";
+    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"XML", 0, path))
+        return 92;
+    uintptr_t f = CreateFileW(path, 0x40000000, 0, NULL, 3, 0, 0);
+    U done;
+    if (f == UINTPTR_MAX || !WriteFile(f, xml, sizeof(xml) - 1, &done, NULL) ||
+        done != sizeof(xml) - 1 || !CloseHandle(f))
+        return 93;
+    Dom *error, *clean;
+    if (!load_is(doc, path, 0) || child(doc, 60, &error) || !DeleteFileW(path) ||
+        !parse_is(doc, L"<new/>", 1) || child(doc, 60, &clean))
+        return 94;
+    Value v;
+    if (!string_is(clean, 8, L"") || !string_is(clean, 10, L"") ||
+        !string_is(error, 10, L"  </wrong>") ||
+        automation(error, L"srcText", 181, 2, NULL, &v) || v.type != 8 ||
+        !equal(v.s, L"  </wrong>") || VariantClear(&v))
+        return 95;
+    if (automation(error, L"url", 179, 2, NULL, &v) || v.type != 8 ||
+        SysStringLen(v.s) < 12 || !string_is(error, 8, v.s))
+        return 96;
+    for (U j = 0; j < 8; ++j)
+        if (v.s[j] != L"file:///"[j])
+            return 97;
+    U end = SysStringLen(v.s), n = 0;
+    while (path[n])
+        ++n;
+    while (n && path[n - 1] != '\\' && path[n - 1] != '/')
+        if (!end || v.s[--end] != path[--n])
+            return 98;
+    VariantClear(&v);
+    release(clean);
+    release(error);
+    return 0;
 }
 
 static int depth_test(Dom *o, U depth, int success) {
@@ -215,6 +257,161 @@ static int clone_test(Dom *doc) {
     release(shallow);
     if (!string_is(result.object, 34, L"<Entry key='A&gt;B>C'/>") || VariantClear(&result))
         return 50;
+    return 0;
+}
+
+static U append(Dom *parent, Dom *node, Dom **out) {
+    return SLOT(parent, 21, Dom *, Dom **)(parent, node, out);
+}
+
+static int append_test(Dom *doc) {
+    Dom *root, *dest, *src, *list, *tmp, *blank, *copy;
+    U count;
+    if (!parse_is(doc, L"<r><a n='&amp;'><x/></a><b id='2'/><c/></r>", 1) ||
+        child(doc, 45, &root) || child(root, 13, &src) ||
+        lookup(doc, 37, L"/r/b", &dest) || child(dest, 12, &list))
+        return 60;
+    if (append(dest, root, &tmp) != 0x80070057 || tmp ||
+        append(dest, NULL, NULL) != 0x80070057 || append(dest, src, &tmp) || tmp != src ||
+        !string_is(doc, 34, L"<r><b id='2'><a n='&amp;'><x/></a></b><c/></r>"))
+        return 61;
+    release(tmp);
+    if (child(list, 9, &tmp) || !string_is(tmp, 7, L"a") || append(dest, src, NULL))
+        return 62;
+    release(tmp);
+    if (clone(src, -1, &copy))
+        return 63;
+    Value arg = {.type = 9, .object = copy}, result;
+    if (automation(dest, L"appendChild", 16, 1, &arg, &result) ||
+        result.type != 9 || result.object != copy || VariantClear(&result) ||
+        SLOT(list, 8, U *)(list, &count) || count != 2 || child(list, 9, &tmp) ||
+        !string_is(tmp, 7, L"a") ||
+        !string_is(dest, 34, L"<b id='2'><a n='&amp;'><x/></a><a n='&amp;'><x/></a></b>"))
+        return 64;
+    release(tmp);
+    if (clone(doc, 0, &blank) || append(blank, copy, NULL) ||
+        append(blank, src, &tmp) != 0x80070057 || tmp ||
+        !string_is(blank, 34, L"<a n='&amp;'><x/></a>") ||
+        !string_is(doc, 34, L"<r><b id='2'><a n='&amp;'><x/></a></b><c/></r>") ||
+        child(copy, 11, &tmp) || tmp != blank)
+        return 65;
+    release(tmp);
+    release(blank);
+    release(copy);
+    release(root);
+    release(list);
+    release(dest);
+    release(src);
+    return 0;
+}
+
+// Grow past 65,536 nodes with a retained sibling, a live collection,
+// a document clone, and a query snapshot. The growing parent is not last.
+static int append_many(Dom *doc) {
+    Dom *root, *dest, *src, *list, *tail, *prev, *copy, *query, *tmp;
+    if (!parse_is(doc, L"<r><a/><b><after/></b><t><i/><i/><i/><i/><i/><i/><i/><i/>"
+                       L"<v><w id='1'/><w/><w/><w/><w/><w/></v></t></r>", 1) ||
+        child(doc, 45, &root) || child(root, 13, &dest) || child(root, 14, &src) ||
+        child(dest, 12, &list) || child(src, 15, &tail))
+        return 66;
+    for (U i = 0; i < 4000; ++i) {
+        if (i == 32 && (clone(doc, -1, &copy) || lookup(doc, 36, L"/r/a", &query)))
+            return 67;
+        if (clone(src, -1, &tmp) || append(dest, tmp, NULL))
+            return 68;
+        release(tmp);
+    }
+    U count;
+    if (SLOT(list, 8, U *)(list, &count) || count != 4000 ||
+        child(tail, 15, &prev) || !string_is(prev, 7, L"a") ||
+        !string_is(tail, 34, L"<b><after/></b>") ||
+        SLOT(list, 7, U, Dom **)(list, 3999, &tmp))
+        return 69;
+    release(tmp);
+    release(prev);
+    if (lookup(copy, 36, L"/r/a/t", &tmp) ||
+        SLOT(tmp, 8, U *)(tmp, &count) || count != 32)
+        return 70;
+    release(tmp);
+    if (child(query, 9, &tmp) || child(tmp, 12, &prev) ||
+        SLOT(prev, 8, U *)(prev, &count) || count != 32)
+        return 71;
+    release(prev);
+    release(tmp);
+    release(query);
+    release(copy);
+    release(list);
+    release(tail);
+    release(src);
+    release(dest);
+    release(root);
+    return 0;
+}
+
+static U save(Dom *doc, Value dest) {
+    return SLOT(doc, 66, Value)(doc, dest);
+}
+
+static int save_test(Dom *doc) {
+    W dir[260], path[260];
+    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"XML", 0, path))
+        return 72;
+    Value dest = {.type = 8, .s = SysAllocString(path)}, result;
+    Dom *list;
+    U count;
+    // Persist the multi-chunk result from append_many, then overwrite the
+    // same file with shorter documents to check truncation and encoding.
+    if (save(doc, dest) || !load_is(doc, path, 1) ||
+        lookup(doc, 36, L"/r/a/t", &list) || SLOT(list, 8, U *)(list, &count) || count != 4000)
+        return 73;
+    release(list);
+    const W utf16[] = L"<?xml version='1.0' encoding='UTF-16'?><r>\x00fc&amp;&#x1f642;</r>";
+    if (!parse_is(doc, utf16, 1) || automation(doc, L"save", 64, 1, &dest, &result) ||
+        result.type || !load_is(doc, path, 1) || !string_is(doc, 34, utf16) ||
+        !string_is(doc, 26, L"\x00fc&\xd83d\xde42"))
+        return 74;
+    const W unicode[] = L"<?xml version='1.0' encoding='UniCode'?><r>\x00fc</r>";
+    if (!parse_is(doc, unicode, 1) || save(doc, dest) || !load_is(doc, path, 1) ||
+        !string_is(doc, 34, unicode))
+        return 90;
+    // The surrogate pair straddles the writer's first UTF-8 conversion.
+    W *wide = SysAllocStringLen(NULL, 32773);
+    if (!wide)
+        return 75;
+    for (U j = 0; j < 32773; ++j)
+        wide[j] = j < 3 ? L"<r>"[j] : j < 32767 ? 'a' : L"\xd83d\xde42</r>"[j-32767];
+    if (!parse_is(doc, wide, 1) || save(doc, dest) || !load_is(doc, path, 1) ||
+        !string_is(doc, 34, wide))
+        return 76;
+    SysFreeString(wide);
+    VariantClear(&dest);
+    dest = (Value){.type = 8, .s = SysAllocString(L"https://invalid.example/doc.xml")};
+    if (save(doc, dest) != 0x80070005 || save(doc, (Value){.type = 3}) != 0x80070057 ||
+        !DeleteFileW(path))
+        return 77;
+    VariantClear(&dest);
+    return 0;
+}
+
+static int import_test(Dom *doc) {
+    Dom *src, *node, *copy, *shallow, *tmp;
+    if (clone(doc, 0, &src) || !parse_is(src, L"<r><a n='1'><b/></a></r>", 1) ||
+        lookup(src, 37, L"/r/a", &node))
+        return 78;
+    if (SLOT(doc, 83, Dom *, Bool, Dom **)(doc, src, -1, &tmp) != 0x80070057 || tmp ||
+        SLOT(doc, 83, Dom *, Bool, Dom **)(doc, node, 0, &shallow) ||
+        SLOT(doc, 83, Dom *, Bool, Dom **)(doc, node, -1, &copy) ||
+        !string_is(shallow, 34, L"<a n='1'/>") || !string_is(copy, 34, L"<a n='1'><b/></a>") ||
+        child(copy, 11, &tmp) != 1 || tmp || child(copy, 23, &tmp) || tmp != doc)
+        return 79;
+    release(tmp);
+    if (!string_is(src, 34, L"<r><a n='1'><b/></a></r>") || append(doc, copy, NULL) ||
+        !string_is(doc, 34, L"<a n='1'><b/></a>"))
+        return 80;
+    release(src);
+    release(node);
+    release(copy);
+    release(shallow);
     return 0;
 }
 
@@ -360,9 +557,13 @@ static int exercise(Dom *o) {
     Dom *error;
     U code, line;
     if (child(o, 60, &error) || SLOT(error, 7, U *)(error, &code) || !code ||
-        SLOT(error, 11, U *)(error, &line) || line != 2)
+        SLOT(error, 11, U *)(error, &line) || line != 2 ||
+        !string_is(error, 8, L"") || !string_is(error, 10, L"</wrong>"))
         return 19;
     release(error);
+    int details = retained_error_test(o);
+    if (details)
+        return details;
     // Retained objects still own their original data after a failed reload.
     if (!string_is(root, 7, L"Setup") || child(list, 9, &entry) || !string_is(entry, 26, L"two <3!"))
         return 20;
@@ -391,6 +592,15 @@ static int exercise(Dom *o) {
     static const char utf8[] = "\xef\xbb\xbf<t>caf\xc3\xa9 &#x1f642;</t>";
     static const W utf16[] = L"\ufeff<t>Gr\u00fc\u00dfe</t>";
     static const unsigned char be[] = {254,255,0,'<',0,'x',0,'>',0,'1',0,'<',0,'/',0,'x',0,'>'};
+    static const W alias[] = L"\xfeff<?xml version='1.0' encoding='unicode'?><r>\x00fc</r>";
+    static const char mismatch[] = "<?xml version='1.0' encoding='unicode'?><r>utf8</r>";
+    unsigned char reversed[sizeof(alias) - 2];
+    for (U i = 0; i < sizeof(reversed); ++i)
+        reversed[i] = ((const unsigned char *)alias)[i ^ 1];
+    if (!file_test(o, alias, sizeof(alias) - 2, L"\x00fc") ||
+        !file_test(o, mismatch, sizeof(mismatch) - 1, NULL) ||
+        !file_test(o, reversed, sizeof(reversed), NULL))
+        return 91;
     if (!file_test(o, utf8, sizeof(utf8) - 1, L"caf\u00e9 \U0001f642") ||
         !file_test(o, utf16, sizeof(utf16) - 2, L"Gr\u00fc\u00dfe") ||
         !file_test(o, be, sizeof(be), L"1") || !file_test(o, "<t>\xc0\x80</t>", 9, NULL))
@@ -415,7 +625,248 @@ static int exercise(Dom *o) {
     release(entry);
     release(list);
     int cloned = clone_test(o);
-    return cloned ? cloned : replace_test(o);
+    int replaced = cloned ? cloned : replace_test(o);
+    int appended = replaced ? replaced : append_test(o);
+    int built = appended ? appended : append_many(o);
+    return built ? built : save_test(o);
+}
+
+typedef struct { Dom *ordinary, *doc, *root, *model; } Shared;
+
+static U add_children(Shared *shared) {
+    for (U i = 0; i < 80; ++i) {
+        Dom *copy;
+        if (clone(shared->model, -1, &copy) || append(shared->root, copy, NULL))
+            return 83;
+        release(copy);
+    }
+    return 0;
+}
+
+static U __stdcall xml_worker(void *arg) {
+    Shared *shared = arg;
+    Dom *tmp;
+    if (CoInitializeEx(NULL, 0) || child(shared->ordinary, 45, &tmp) != 0x8001010e ||
+        child(shared->doc, 45, &tmp) || !string_is(tmp, 7, L"root"))
+        return 84;
+    release(tmp);
+    U hr = add_children(shared);
+    CoUninitialize();
+    return hr;
+}
+
+static int threaded_test(Dom *ordinary) {
+    static const U doc3[4] = {0x2933bf96, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    U cls[4], tid, code, count;
+    Shared shared = {.ordinary = ordinary};
+    if (CLSIDFromProgID(L"Msxml2.FreeThreadedDOMDocument.6.0", cls) ||
+        cls[0] != 0x88d96a06 || CoCreateInstance(cls, NULL, 1, doc3, (void **)&shared.doc) ||
+        !parse_is(shared.doc, L"<root><i a='1'/></root>", 1) ||
+        child(shared.doc, 45, &shared.root) || child(shared.root, 13, &shared.model))
+        return 85;
+    Dom *list;
+    if (child(shared.root, 12, &list))
+        return 86;
+    uintptr_t h = CreateThread(NULL, 0, xml_worker, &shared, 0, &tid);
+    if (!h || add_children(&shared) || WaitForSingleObject(h, 10000) || !GetExitCodeThread(h, &code))
+        return 87;
+    CloseHandle(h);
+    if (code)
+        return code;
+    if (SLOT(list, 8, U *)(list, &count) || count != 161)
+        return 88;
+    release(list);
+    release(shared.model);
+    release(shared.root);
+    if (release(shared.doc))
+        return 89;
+    return 0;
+}
+
+static int validation_is(Dom *doc, U expected) {
+    Dom *error = NULL;
+    U code = 123;
+    U hr = child(doc, 79, &error);
+    if (!error)
+        return 0;
+    int match = hr == expected && !SLOT(error, 7, U *)(error, &code) && !!code == !!expected;
+    release(error);
+    return match;
+}
+
+static int schema_test(Dom *doc) {
+    static const U collection[4] = {0x373984c8, 0x449bb845, 0xac45e791, 0xde6a0383};
+    static const U collection2[4] = {0x50ea08b0, 0x4664dd1b, 0xf4c2509a, 0x9ad74b0f};
+    U cls[4], n = 0;
+    Dom *cache = NULL, *copy = NULL;
+    if (CLSIDFromProgID(L"Msxml2.XMLSchemaCache.6.0", cls) || cls[0] != 0x88d96a07 ||
+        CoCreateInstance(cls, NULL, 1, collection2, (void **)&cache) || !cache ||
+        SLOT(cache, 0, const U *, Dom **)(cache, collection, &copy) || copy != cache)
+        return 101;
+    release(copy);
+    if (CoCreateInstance(cls, NULL, 1, cls, (void **)&copy) || !copy || release(copy))
+        return 102;
+    W *uri = SysAllocString(L"urn:example");
+    Value src = {.type = 9, .object = doc};
+    Bool validate = 0;
+    if (SLOT(cache, 16, Bool *)(cache, &validate) || validate != -1 ||
+        SLOT(cache, 15, Bool)(cache, 0) || SLOT(cache, 16, Bool *)(cache, &validate) ||
+        validate || SLOT(cache, 15, Bool)(cache, -1))
+        return 103;
+    if (!parse_is(doc, L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' "
+                  L"targetNamespace='urn:example'><xs:element name='ok' type='xs:boolean'/>"
+                  L"</xs:schema>", 1) ||
+        SLOT(cache, 7, W *, Value)(cache, uri, src) || SLOT(cache, 14)(cache) ||
+        SLOT(cache, 10, U *)(cache, &n) || n != 1)
+        return 104;
+    W *name = NULL;
+    if (SLOT(cache, 11, U, W **)(cache, 0, &name) || !equal(name, L"urn:example"))
+        return 105;
+    SysFreeString(name);
+    if (!parse_is(doc, L"<schema/>", 1) || !SLOT(cache, 7, W *, Value)(cache, uri, src) ||
+        lookup(cache, 8, L"urn:example", &copy) || !copy)
+        return 106;
+    Dom *root = NULL;
+    if (child(copy, 45, &root) || !root || !string_is(root, 7, L"xs:schema"))
+        return 107;
+    release(root);
+    release(copy);
+    Value ref = {.type = 9, .object = cache}, current = {0};
+    if (SLOT(doc, 78, Value)(doc, ref) || SLOT(doc, 77, Value *)(doc, &current) ||
+        current.type != 9 || current.object != cache || VariantClear(&current))
+        return 108;
+    if (automation(doc, L"schemas", 201, 8, &ref, NULL) ||
+        automation(doc, L"schemas", 201, 2, NULL, &current) || current.type != 9 ||
+        current.object != cache || VariantClear(&current) ||
+        automation(cache, L"length", 6, 2, NULL, &current) || current.type != 3 ||
+        current.bits != 1 || VariantClear(&current))
+        return 114;
+    if (!parse_is(doc, L"<ok xmlns='urn:example'>true</ok>", 1) || !validation_is(doc, 0) ||
+        !parse_is(doc, L"<ok xmlns='urn:example'>invalid</ok>", 1) || !validation_is(doc, 1) ||
+        !parse_is(doc, L"<ok xmlns='urn:other'>true</ok>", 1) || !validation_is(doc, 1))
+        return 110;
+    if (SLOT(doc, 68, Bool)(doc, -1) || !parse_is(doc, L"<ok xmlns='urn:example'>0</ok>", 1) ||
+        !parse_is(doc, L"<ok xmlns='urn:example'>2</ok>", 0) || SLOT(doc, 68, Bool)(doc, 0))
+        return 111;
+    if (!parse_is(doc,
+                  L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' xmlns:t='urn:example' "
+                  L"targetNamespace='urn:example' elementFormDefault='qualified'>"
+                  L"<xs:simpleType name='Key'><xs:restriction base='xs:string'>"
+                  L"<xs:pattern value='[A-Z]{2}-[0-9]{3}'/></xs:restriction></xs:simpleType>"
+                  L"<xs:element name='bag'><xs:complexType><xs:all>"
+                  L"<xs:element name='flag' type='xs:boolean' minOccurs='0'/>"
+                  L"<xs:element name='title' type='xs:string'/></xs:all>"
+                  L"<xs:attribute name='key' type='t:Key' use='required'/>"
+                  L"</xs:complexType></xs:element></xs:schema>", 1) ||
+        SLOT(cache, 7, W *, Value)(cache, uri, src) || SLOT(cache, 10, U *)(cache, &n) || n != 1)
+        return 112;
+    if (!parse_is(doc, L"<bag xmlns='urn:example' key='AB-123'><title/><flag>1</flag></bag>", 1) ||
+        !validation_is(doc, 0) || !parse_is(doc, L"<bag xmlns='urn:example'><title/></bag>", 1) ||
+        !validation_is(doc, 1) || !parse_is(doc, L"<bag xmlns='urn:example' key='AB-123'/>", 1) ||
+        !validation_is(doc, 1) ||
+        !parse_is(doc, L"<bag xmlns='urn:example' key='AB-12x'><title/></bag>", 1) ||
+        !validation_is(doc, 1))
+        return 113;
+    if (automation(doc, L"validate", 202, 1, NULL, &current) != 1 ||
+        current.type != 9 || !current.object || VariantClear(&current))
+        return 115;
+    // A rejected replacement must leave the previous declaration intact.
+    if (!parse_is(doc, L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' "
+                  L"targetNamespace='urn:example'><xs:element name='bag' fixed='v'/>"
+                  L"</xs:schema>", 1) || SLOT(cache, 7, W *, Value)(cache, uri, src) != 0x80004001 ||
+        !parse_is(doc, L"<bag xmlns='urn:example' key='AB-123'><title/></bag>", 1) ||
+        !validation_is(doc, 0))
+        return 116;
+    if (!parse_is(doc, L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' "
+                  L"targetNamespace='urn:example'><xs:element name='bag' minOccurs='3' maxOccurs='1'/>"
+                  L"</xs:schema>", 1) || SLOT(cache, 7, W *, Value)(cache, uri, src) != 0x80070057)
+        return 117;
+    if (SLOT(doc, 78, Value)(doc, ((Value){.type = 1})) ||
+        SLOT(cache, 9, W *)(cache, uri) || lookup(cache, 8, L"urn:example", &copy) != 1 ||
+        copy || SLOT(cache, 10, U *)(cache, &n) || n || release(cache))
+        return 109;
+    SysFreeString(uri);
+    return 0;
+}
+
+static U parameter(Dom *proc, const W *name, const W *value) {
+    W *key = SysAllocString(name);
+    Value v = {.type = 8, .s = SysAllocString(value)};
+    U hr = SLOT(proc, 18, W *, Value, W *)(proc, key, v, NULL);
+    SysFreeString(key);
+    VariantClear(&v);
+    return hr;
+}
+
+static int transform_test(Dom *doc) {
+    static const U template_id[4] = {0x2933bf93, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    static const U processor_id[4] = {0x2933bf92, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    static const U dom_id[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    U cls[4];
+    Dom *sheet = NULL, *style = NULL, *proc = NULL, *other = NULL;
+    if (CLSIDFromProgID(L"Msxml2.XSLTemplate.6.0", cls) || cls[0] != 0x88d96a08 ||
+        CoCreateInstance(cls, NULL, 1, template_id, (void **)&sheet) ||
+        CLSIDFromProgID(L"Msxml2.FreeThreadedDOMDocument.6.0", cls) ||
+        CoCreateInstance(cls, NULL, 1, dom_id, (void **)&style))
+        return 121;
+    if (!parse_is(style,
+          L"<x:transform version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:output method='xml' omit-xml-declaration='yes'/><x:param name='uri'/>"
+          L"<x:template match='*'><x:element name='{local-name()}' namespace='{$uri}'>"
+          L"<x:apply-templates select='node() | @*'/></x:element></x:template>"
+          L"<x:template match='@*'><x:copy/></x:template></x:transform>", 1) ||
+        SLOT(sheet, 7, Dom *)(sheet, style) || child(sheet, 9, &proc) ||
+        SLOT(proc, 0, const U *, Dom **)(proc, processor_id, &other) || other != proc)
+        return 122;
+    release(other);
+    Bool done = 0;
+    Value input = {.type = 9, .object = doc}, output = {.type = 9, .object = style}, result = {0};
+    const W *expected = L"<r xmlns=\"urn:test\" key=\"a&amp;b\">a&lt;b</r>";
+    if (!parse_is(doc, L"<r key='a&amp;b'>a&lt;b</r>", 1) ||
+        SLOT(proc, 7, Value)(proc, input) || parameter(proc, L"uri", L"urn:test") ||
+        SLOT(proc, 15, Bool *)(proc, &done) || done != -1 ||
+        SLOT(proc, 14, Value *)(proc, &result) || result.type != 8 || !equal(result.s, expected) ||
+        VariantClear(&result))
+        return 123;
+    if (SLOT(proc, 13, Value)(proc, output) || SLOT(proc, 15, Bool *)(proc, &done) ||
+        done != -1 || !string_is(style, 34, expected) || SLOT(proc, 16)(proc) ||
+        child(proc, 9, &other) || other != sheet)
+        return 124;
+    release(other);
+    release(proc);
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:template match='/'><x:value-of select=\"document('external.xml')\"/>"
+          L"</x:template></x:stylesheet>", 1) || SLOT(sheet, 7, Dom *)(sheet, style) ||
+        child(sheet, 9, &proc) || SLOT(proc, 7, Value)(proc, input) ||
+        SLOT(proc, 13, Value)(proc, output) || SLOT(proc, 15, Bool *)(proc, &done) != 0x80004001 ||
+        done || child(style, 45, &other) || !string_is(other, 7, L"x:stylesheet"))
+        return 125;
+    release(other);
+    release(proc);
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:include href='external.xsl'/></x:stylesheet>", 1) ||
+        SLOT(sheet, 7, Dom *)(sheet, style) != 0x80004001)
+        return 127;
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:output omit-xml-declaration='yes'/><x:template match='/'>"
+          L"<x:call-template name='join'><x:with-param name='list' select=\"' a   b '\"/>"
+          L"</x:call-template></x:template><x:template name='join'><x:param name='list'/>"
+          L"<x:variable name='norm' select='normalize-space($list)'/>"
+          L"<x:if test=\"contains($norm, ' ')\"><x:element name='pair'>"
+          L"<x:value-of select=\"concat(substring-before($norm, ' '), ':', substring-after($norm, ' '))\"/>"
+          L"</x:element></x:if></x:template></x:stylesheet>", 1) ||
+        SLOT(sheet, 7, Dom *)(sheet, style) || child(sheet, 9, &proc) ||
+        SLOT(proc, 7, Value)(proc, input) || SLOT(proc, 15, Bool *)(proc, &done) || !done ||
+        SLOT(proc, 14, Value *)(proc, &result) || result.type != 8 ||
+        !equal(result.s, L"<pair>a:b</pair>") || VariantClear(&result))
+        return 128;
+    release(proc);
+    if (release(style) || release(sheet))
+        return 126;
+    return 0;
 }
 
 static int run(void) {
@@ -439,6 +890,10 @@ static int run(void) {
         CoCreateInstance(cls, NULL, 1, doc, &obj) || !obj)
         return 4;
     int result = exercise(obj);
+    if (!result)
+        result = schema_test(obj);
+    if (!result)
+        result = transform_test(obj);
     if (release(obj) && !result)
         result = 5;
     if (result)
@@ -464,6 +919,16 @@ static int run(void) {
     void *extended = NULL;
     if (SLOT(d, 0, const U *, void **)(d, doc2, &extended) || extended != document || !release(extended))
         return 36;
+    static const U doc3[4] = {0x2933bf96, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    if (SLOT(d, 0, const U *, void **)(d, doc3, &extended) || extended != document || !release(extended) ||
+        CoCreateInstance(dom60, NULL, 1, doc3, &extended) || !extended)
+        return 81;
+    int threaded = threaded_test(d);
+    if (threaded)
+        return threaded;
+    int imported = import_test(extended);
+    if (release(extended) || imported)
+        return imported ? imported : 82;
     W *key = SysAllocString(L"ProhibitDTD");
     Value flag = {.type = 11, .b = -1}, val = {0};
     if (!key || SLOT(d, 80, W *, Value)(d, key, flag) ||

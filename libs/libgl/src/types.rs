@@ -55,6 +55,8 @@ pub const GL_TRIANGLE_FAN: GLenum = 0x0006;
 
 // ── Buffer Targets ──────────────────────────────────────────────────────────
 
+pub const GL_COPY_READ_BUFFER: GLenum = 0x8F36;
+pub const GL_COPY_WRITE_BUFFER: GLenum = 0x8F37;
 pub const GL_ARRAY_BUFFER: GLenum = 0x8892;
 pub const GL_ELEMENT_ARRAY_BUFFER: GLenum = 0x8893;
 
@@ -179,3 +181,28 @@ pub const GL_SHADING_LANGUAGE_VERSION: GLenum = 0x8B8C;
 
 pub const GL_UNPACK_ALIGNMENT: GLenum = 0x0CF5;
 pub const GL_PACK_ALIGNMENT: GLenum = 0x0D05;
+
+// Desktop buffer storage and direct state access.
+pub const GL_DYNAMIC_STORAGE_BIT: GLbitfield = 0x0100;
+pub const GL_CLIENT_STORAGE_BIT: GLbitfield = 0x0200;
+pub const GL_MAP_READ_BIT: GLbitfield = 0x0001;
+pub const GL_MAP_WRITE_BIT: GLbitfield = 0x0002;
+pub const GL_MAP_PERSISTENT_BIT: GLbitfield = 0x0040;
+pub const GL_MAP_COHERENT_BIT: GLbitfield = 0x0080;
+pub const GL_BUFFER_IMMUTABLE_STORAGE: GLenum = 0x821F;
+pub const GL_BUFFER_STORAGE_FLAGS: GLenum = 0x8220;
+pub const GL_BUFFER_SIZE: GLenum = 0x8764;
+pub const GL_BUFFER_USAGE: GLenum = 0x8765;
+pub const GL_MAP_INVALIDATE_RANGE_BIT: GLbitfield = 0x04;
+pub const GL_MAP_INVALIDATE_BUFFER_BIT: GLbitfield = 0x08;
+pub const GL_MAP_FLUSH_EXPLICIT_BIT: GLbitfield = 0x10;
+pub const GL_MAP_UNSYNCHRONIZED_BIT: GLbitfield = 0x20;
+pub const GL_READ_ONLY: GLenum = 0x88B8;
+pub const GL_WRITE_ONLY: GLenum = 0x88B9;
+pub const GL_READ_WRITE: GLenum = 0x88BA;
+pub const GL_BUFFER_ACCESS: GLenum = 0x88BB;
+pub const GL_BUFFER_MAPPED: GLenum = 0x88BC;
+pub const GL_BUFFER_MAP_POINTER: GLenum = 0x88BD;
+pub const GL_BUFFER_ACCESS_FLAGS: GLenum = 0x911F;
+pub const GL_BUFFER_MAP_LENGTH: GLenum = 0x9120;
+pub const GL_BUFFER_MAP_OFFSET: GLenum = 0x9121;

@@ -189,12 +189,14 @@ pub(super) fn fifo_info(id: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
 /// as a reader, writer, or reference to a later object at the same name.
 pub(super) fn reopen_fifo(id: u32, flags: u64) -> Option<u64> {
     let info = fifo_info(id)?;
-    let path = match attached_path(id, false) {
-        Ok(path) if linux_path_under_rootfs(&current_linux_rootfs(), &path) => path,
-        Ok(_) => return Some(linux_err(EACCES)),
-        Err(errno) => return Some(linux_err(errno)),
-    };
-    Some(fifo::open_checked(&path, flags, Some(info.ino)).unwrap_or_else(|| linux_err(ENOENT)))
+    let result = fifo::reopen(&info, flags);
+    if result as i64 >= 0 && inotify::active() {
+        // A watch on a different file under the old path must not fire.
+        if let Ok(path) = attached_path(id, false) {
+            inotify::notify(&path, inotify::OPEN);
+        }
+    }
+    Some(result)
 }
 
 pub(super) fn ram(id: u32) -> Option<(Arc<tmpfs::Node>, bool)> {

@@ -410,6 +410,11 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// Variable-size VIRGL2, length in bytes. Zero means unavailable.
+    fn virgl_caps_v2(&mut self, _out: &mut [u8; 2048]) -> usize {
+        0
+    }
+
     fn release_3d_context(&mut self, _owner: u64) {}
 
     /// Get the 3D hardware version (0 if no 3D support).

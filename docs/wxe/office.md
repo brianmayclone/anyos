@@ -379,8 +379,11 @@ python3 tests/compat/windows_office.py \
 
 To reproduce the German deployment, replace `--retail-root ... --odt-payload`
 with `--odt-de-root /path/to/deployment` and supply both roots and the CRLs.
-For a longer deployment run, pass `--installer-timeout 620`. The default
-limit is 60 seconds per invocation, including any retail child wait.
+Full ODT deployments with `--odt-payload` or `--odt-de-root` get 1800
+seconds for the configure command. Other invocations get 60 seconds.
+Pass `--installer-timeout SECONDS` to override either default. The launcher
+and its observed Click-to-Run workers share the same deadline. A pending
+worker at timeout is inconclusive, even when the launcher returned zero.
 Place the files listed in the [German manifest](../../tests/compat/office_x64_de.sha256)
 under that directory with the indicated relative paths. The harness
 copies the verified version descriptor to the unversioned v64.cab alias
@@ -426,7 +429,7 @@ Optional lookups after an exception no longer obscure the last preceding
 lookup. The current result is 1.
 Only private staging and serial logs remain in the output directory.
 
-## Local XML documents in PE32
+## Local XML documents in PE32 and PE32+
 
 [XMLDOM #62](https://github.com/brianmayclone/anyos/issues/62) adds an
 in-process `Microsoft.XMLDOM` class to the i386 and x64 runtimes. Registered ProgIDs
@@ -440,15 +443,55 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   A client can request `IXMLDOMNode` and query the same document for
   `IXMLDOMDocument2`. Its early-bound property methods expose
   `ProhibitDTD=true` and `SelectionLanguage=XPath`. Attempts to enable DTDs
-  or switch query languages fail. Schema validation remains unsupported.
+  or switch query languages fail.
+- [Schema collections #523](https://github.com/brianmayclone/anyos/issues/523)
+  expose `Msxml2.XMLSchemaCache.6.0` and both `IXMLDOMSchemaCollection`
+  interfaces. Add a parsed document or local XSD file under its target
+  namespace. The cache keeps a snapshot across subsequent document loads.
+  Assign it to `document.schemas` for explicit `validate()` calls or enable
+  `validateOnParse` to check subsequent loads. A schema violation returns
+  `S_FALSE` with parse error details.
+  The validator covers a subset of XSD including local named types,
+  required attributes, sequences, unordered groups, boolean values and
+  string length, enumeration and pattern restrictions. Full regular
+  expressions, identity constraints, imported type resolution and schema
+  object introspection remain incomplete. The runtime never downloads
+  schemas or resolves external entities.
+- [XSL templates #534](https://github.com/brianmayclone/anyos/issues/534)
+  support early-bound `IXSLTemplate` and `IXSLProcessor` calls through
+  `Msxml2.XSLTemplate.6.0`. Assign a free-threaded stylesheet document,
+  create a processor, set a DOM input and pass string parameters.
+  Results are available as a BSTR or a separate DOM. A failed transform
+  leaves the destination document intact. The implementation covers
+  named and matching templates, conditional instructions, computed XML
+  names, selected namespace queries and string functions. It does not
+  provide general XPath or XSLT, external resource loading, scripting,
+  extension objects, or streams.
+- `Msxml2.FreeThreadedDOMDocument.6.0` supports concurrent in-process use.
+  The runtime serializes operations across free-threaded DOMs to protect
+  shared trees and cross-document moves. Ordinary documents still require
+  their creating thread. Moving nodes between threading models is unsupported.
+- [IXMLDOMDocument3 #512](https://github.com/brianmayclone/anyos/issues/512)
+  adds the early-bound `importNode` method. It copies a node into the target
+  document without inserting it or changing its original parent. A shallow
+  element copy keeps its attributes. Schema validation remains unsupported.
 - `load` accepts a local file path in a BSTR variant. Files may use
   UTF-8 or UTF-16 with a byte order mark. `loadXML` accepts a counted
-  UTF-16 BSTR. Each input is limited to 4 MiB. The parser allows up to
-  128 nested elements, 128 attributes per element and 65,536 total nodes.
+  UTF-16 BSTR. Each input is limited to 16 MiB. The parser allows up to
+  128 nested elements, 128 attributes per element and 262,144 total nodes.
+- [Parse error details #516](https://github.com/brianmayclone/anyos/issues/516)
+  preserve the source line and local file URL across later loads. String
+  input has no URL. Long lines are limited to a window of 1,024 UTF-16
+  units near the error. No source file needs to remain open.
+- [Local file saving #503](https://github.com/brianmayclone/anyos/issues/503)
+  supports the `save` method with a local BSTR path through both COM and
+  `IDispatch`. An XML encoding declaration selects UTF-8 or UTF-16. Without
+  a declaration, the writer uses UTF-8. Saving to an object or stream is
+  still unsupported.
 - The reader rejects URLs, UNC paths and DTDs. It decodes the five XML
   predefined entities and numeric character references. It never follows
-  processing instructions. Asynchronous loading, validation and external
-  resolution requests cannot be enabled.
+  processing instructions. Asynchronous loading and external resolution
+  requests cannot be enabled.
 - The DOM supports element, text, attribute and collection access, plus
   simple paths, leading descendant searches, wildcards, attribute tests
   and `text()`. Attribute predicates can compare the result of
@@ -458,12 +501,19 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   XSL transformations remain unsupported.
 - [Child replacement #490](https://github.com/brianmayclone/anyos/issues/490)
   supports the [MSXML replaceChild method](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms753687(v=vs.85))
-  and `removeChild` through the vtable and `IDispatch`. An inserted subtree
+  and `removeChild` through the vtable and `IDispatch`.
+  [Child insertion #494](https://github.com/brianmayclone/anyos/issues/494)
+  adds `appendChild` on both interfaces, including on an empty document
+  or a self-closing element with attributes. An inserted subtree
   moves from its old parent. The removed subtree remains available through
   outstanding references. Existing child lists and attribute maps follow
   changes, while XPath results keep their query snapshot. A failed operation
   leaves both documents unchanged. The new node must already exist, for
   example as a deep clone of another element.
+- [Large XML documents #496](https://github.com/brianmayclone/anyos/issues/496)
+  use reserved space when appending subtrees to an unshared document.
+  A deep document clone or an XPath result still referencing the old
+  snapshot forces a copy before the next change.
 - `SelectionNamespaces` maps XPath prefixes to namespace URIs for each
   document. For example, with `xmlns:p='urn:app'`, the path
   `/p:Package/p:Item` also matches elements in a default namespace of

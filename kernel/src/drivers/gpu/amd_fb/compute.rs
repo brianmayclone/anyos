@@ -7,6 +7,7 @@ use crate::{
         gpu::{
             video::{
                 dma::Pages,
+                handoff::Lease,
                 probe,
                 vcn::{bootstrap::gc::Ticket, discovery},
             },
@@ -39,26 +40,24 @@ pub(crate) struct Mapping {
 /// SH memory setup, interrupt routing and power acquisition. It owns this
 /// exact function, the VMID, invalidation engine and CP resources described
 /// in queue::Owner. It synchronizes with all other GRBM users. claim
-/// reserves a fresh 47-bit, page-aligned IOVA span and a 64-bit doorbell.
-/// map installs each coherent run with exactly the indicated rights.
-/// commit installs only the indicated MQD page into VM0, flushes the IOTLB
-/// and keeps the queue quiescent until explicit HQD activation. retire
-/// must handle partial acquisition. It may return true only after proven
-/// DMA shutdown, VMID and IOTLB retirement and removal of all mappings.
-/// The fault latch, quarantine and retire must never reenter the GPU mutex.
-pub(crate) unsafe trait Domain: Send + Sync + 'static {
+/// reserves VM0 space and the doorbell for the given physical DMA aperture.
+/// activate installs the MQD in VM0 after IOTLB invalidation and keeps the
+/// queue quiescent until HQD activation. stop handles partial acquisition,
+/// stops and drains DMA and retires the VMID. The fault latch, quarantine
+/// and stop must never reenter the GPU mutex.
+pub(crate) unsafe trait QueueOwner: Send + Sync + 'static {
     fn adapter(&self) -> Adapter;
     fn reset_generation(&self) -> u64;
-    fn claim(&mut self, bytes: usize, address_bits: u8, alignment: usize) -> Option<Mapping>;
-    fn map(&mut self, run: queue::Run) -> bool;
-    fn commit(&mut self, mqd_iova: u64) -> bool;
-    fn retire(&mut self) -> bool;
+    fn claim(&mut self, iova: u64, bytes: usize) -> Option<Mapping>;
+    fn activate(&mut self, mqd_iova: u64) -> bool;
+    fn stop(&mut self) -> bool;
     fn faulted(&self) -> bool;
     fn quarantine(&self);
 }
 
 struct Device {
-    domain: ManuallyDrop<Box<dyn Domain>>,
+    domain: Lease,
+    owner: ManuallyDrop<Box<dyn QueueOwner>>,
     resources: Resources,
     regs: [usize; 3],
     ticks_per_us: u64,
@@ -66,9 +65,9 @@ struct Device {
 }
 impl Drop for Device {
     fn drop(&mut self) {
-        if self.domain.retire() {
+        if self.owner.stop() && unsafe { self.domain.retire() } {
             // SAFETY: exactly one drop after the last DMA is retired.
-            unsafe { ManuallyDrop::drop(&mut self.domain) };
+            unsafe { ManuallyDrop::drop(&mut self.owner) };
             RESERVED.store(false, Ordering::Release);
         } else {
             // Keep the domain and the pages alive together through reset.
@@ -106,21 +105,25 @@ unsafe impl queue::Owner for Device {
         pit::rdtsc() / self.ticks_per_us
     }
     fn faulted(&self) -> bool {
-        self.domain.faulted()
+        self.domain.faulted() || self.owner.faulted()
     }
     fn quarantine(&self) {
-        self.domain.quarantine()
+        self.domain.quarantine();
+        self.owner.quarantine()
     }
 }
 
 /// Only the adapter owner may call this while the boot MMIO window is
 /// assigned to this function. Do not invoke from generic PCI enumeration.
-pub(crate) fn attach(
+/// # Safety
+/// The queue owner holds the stopped GPU and its isolation group exclusively.
+pub(crate) unsafe fn attach(
+    domain: Lease,
     gpu: &mut dyn GpuDriver,
     p: &PciDevice,
     ip_table: &[u8],
     ticket: Ticket,
-    mut domain: Box<dyn Domain>,
+    mut queue_owner: Box<dyn QueueOwner>,
 ) -> Result<(), Error> {
     let id = Adapter {
         pci_id: (p.vendor_id as u32) | ((p.device_id as u32) << 16),
@@ -130,7 +133,8 @@ pub(crate) fn attach(
     let owner = crate::drivers::framebuffer::info().and_then(|fb| fb.gop_owner);
     let ticks_per_us = pit::tsc_hz() / 1_000_000;
     if id.pci_id != 0x13c0_1002
-        || id != domain.adapter()
+        || !domain.matches(p, queue::BYTES as u64)
+        || id != queue_owner.adapter()
         || info.pci_id != id.pci_id
         || info.location != id.location
         || gpu.driver_type_name() != "amd"
@@ -140,8 +144,8 @@ pub(crate) fn attach(
         || p.class_code != 3
         || ticks_per_us == 0
         || discovery::granite_compute(ip_table).is_err()
-        || !ticket.current(id.location, domain.reset_generation())
-        || domain.faulted()
+        || !ticket.current(id.location, queue_owner.reset_generation())
+        || queue_owner.faulted()
     {
         return Err(Error::Device);
     }
@@ -158,14 +162,18 @@ pub(crate) fn attach(
     let regs = [page(0x8000)?, page(0xa000)?, page(0xc000)?];
     let mut ram = Pages::new(queue::BYTES / 4096, 47).ok_or(Error::Mapping)?;
     let cpu = ram.bytes_mut().as_mut_ptr() as usize;
+
     RESERVED
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map_err(|_| Error::Busy)?;
-    let Some(map) = domain.claim(queue::BYTES, 47, 4096) else {
-        if domain.retire() {
+    let Some(map) = queue_owner
+        .claim(domain.base(), queue::BYTES)
+        .filter(|m| m.iova == domain.base())
+    else {
+        if queue_owner.stop() {
             RESERVED.store(false, Ordering::Release);
         } else {
-            core::mem::forget(domain);
+            core::mem::forget(queue_owner);
         }
         return Err(Error::Mapping);
     };
@@ -179,7 +187,8 @@ pub(crate) fn attach(
         bell_dword: map.doorbell_dword,
     };
     let mut device = Device {
-        domain: ManuallyDrop::new(domain),
+        domain,
+        owner: ManuallyDrop::new(queue_owner),
         resources,
         regs,
         ticks_per_us,
@@ -187,12 +196,12 @@ pub(crate) fn attach(
     };
     device.resources.binding()?;
     for run in queue::runs(device.ram.addr(), map.iova)? {
-        if !device.domain.map(run) {
+        if !device.domain.map(run.phys, run.io, run.bytes, run.writable) {
             return Err(Error::Mapping);
         }
     }
     fence(Ordering::SeqCst);
-    if !device.domain.commit(map.iova + queue::MQD_OFFSET as u64) {
+    if !device.domain.commit() || !device.owner.activate(map.iova + queue::MQD_OFFSET as u64) {
         return Err(Error::Mapping);
     }
     let lease = queue::acquire(id, device)?;

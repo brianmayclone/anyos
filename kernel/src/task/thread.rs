@@ -260,6 +260,8 @@ pub struct Thread {
     pub stdin_pipe: u32,
     /// PTY slave backing fd 0/1/2 for interactive terminal sessions.
     pub pty_id: u32,
+    /// Monotonic boot ticks at creation, retained across exec.
+    pub created_ticks: u64,
     /// CPU ticks consumed by this thread (incremented each scheduler tick while running).
     pub cpu_ticks: u32,
     /// CPU samples taken in kernel mode, a subset of cpu_ticks.
@@ -539,6 +541,7 @@ impl Thread {
             stdout_pipe: 0,
             stdin_pipe: 0,
             pty_id: 0,
+            created_ticks: crate::arch::hal::timer_current_ticks64(),
             cpu_ticks: 0,
             #[cfg(target_arch = "x86_64")]
             kernel_ticks: 0,

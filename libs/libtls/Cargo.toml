@@ -8,6 +8,7 @@ default = []
 host = []
 
 [dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
 
 [dev-dependencies]
 rcgen = "0.13"

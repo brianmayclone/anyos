@@ -1448,6 +1448,14 @@ fn finish_blocking_scripts_for_tab(tab_index: usize) {
         pump_deferred_images_for_tab(tab_index);
         flush_deferred_resize_if_ready();
     }
+    if st.config.js_enabled
+        && !st.tabs[tab_index].pending_scripts.is_empty()
+        && !tab_has_pending_script_kind(tab_index, true)
+        && st.tabs[tab_index].load_state.ready_for_script_execution()
+    {
+        st.tabs[tab_index].webview.js_runtime().queue_window_load();
+        schedule_js_runtime_timer();
+    }
     schedule_script_pump_for_tab(tab_index);
 }
 
@@ -2937,6 +2945,7 @@ fn handle_image_done(
                 width,
                 height,
             );
+            st.tabs[tab_index].webview.image_finished(&image_src);
         }
         if alias_count > 0 {
             crate::surf_log!(
@@ -2947,6 +2956,7 @@ fn handle_image_done(
             );
         }
     } else {
+        st.tabs[tab_index].webview.image_finished(&src);
         crate::surf_log!(
             "[surf] image unavailable after worker decode: tab={} src={} bytes={}",
             tab_index,
@@ -2970,6 +2980,7 @@ fn handle_image_done(
         // independently of the blocking script queue.
         promote_viewport_deferred_images_for_tab(tab_index);
     }
+    schedule_js_runtime_timer();
     log_tab_load_state(tab_index, "after_image_done");
     needs_layout
 }

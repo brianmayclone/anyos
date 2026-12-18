@@ -295,3 +295,46 @@ pub(super) fn receive(
         actual
     } as u64)
 }
+
+
+/// Create a fixed-size anonymous object shared with an LXE peer. There is
+/// no caller-supplied descriptor or pathname. The sender and the queued
+/// SCM_RIGHTS each own one reference. Both are released on send failure.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn share_buffer(tx: u32, len: u64) -> Result<u64, i32> {
+    use crate::fs::{fd_table::FdFlags, vfs};
+    if !(1..=32 * 1024 * 1024).contains(&len) {
+        return Err(EINVAL);
+    }
+    let (pid, uid, gid) = scheduler::linux_socket_credentials(None).ok_or(EPERM)?;
+    let global_id = vfs::shm::create("lxe-buffer", true).map_err(|_| ENOMEM)?;
+    let entry = FdEntry {
+        kind: FdKind::File { global_id },
+        flags: FdFlags { cloexec: true, nonblock: false },
+    };
+    let rights = Box::new(Rights(alloc::vec![entry], Vec::new()));
+    vfs::ftruncate_to(global_id, len).map_err(|_| ENOMEM)?;
+    let (object, _) = vfs::shm::get(global_id).ok_or(EBADF)?;
+    // F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW. Writable MAP_SHARED
+    // remains available, but a peer cannot change the extent or add seals.
+    object.seals(Some(7)).map_err(|_| EINVAL)?;
+    if !vfs::try_incref(global_id) {
+        return Err(EBADF);
+    }
+    let Some(fd) = scheduler::current_fd_alloc_flags(entry.kind, entry.flags) else {
+        vfs::decref(global_id);
+        return Err(24);
+    };
+    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: Some(rights) };
+    let sent = anon_pipe::write_with_info(tx, &[0], true, true, info);
+    if sent == 1 {
+        return Ok(fd as u64);
+    }
+    handlers::sys_close(fd);
+    Err(match sent {
+        anon_pipe::RIGHTS_LIMIT => 109,
+        anon_pipe::INTERRUPTED => EINTR,
+        0 => EAGAIN,
+        _ => 32,
+    })
+}

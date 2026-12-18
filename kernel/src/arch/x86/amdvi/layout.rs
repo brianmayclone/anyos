@@ -14,7 +14,7 @@ pub const EVENT: usize = 513;
 pub const FENCE: usize = 514;
 const ROOT: usize = 515;
 const DIR: usize = 516;
-const LEAF: usize = 517;
+pub const LEAF: usize = 517;
 
 #[derive(Clone, Copy)]
 pub struct Layout {
@@ -62,7 +62,32 @@ impl Layout {
         }
         Ok(())
     }
+    /// Keep multifunction peers in the same isolation group blocked.
+    /// V=1 and TV=0 denies transactions. An invalid DTE could pass them through.
+    pub fn block_peers(self, mem: &mut [u64], mask: u8) -> Result<()> {
+        if self.id & 7 != 0 || mask & 1 != 0 {
+            return Err("invalid peer mask");
+        }
+        for f in 1..8 {
+            if mask & (1 << f) != 0 {
+                mem[(self.id as usize + f) * 4] = 1;
+            }
+        }
+        Ok(())
+    }
+    #[cfg(test)]
     pub fn map(
+        self,
+        mem: &mut [u64],
+        control: u64,
+        phys: u64,
+        iova: u64,
+        len: u64,
+        writable: bool,
+    ) -> Result<()> {
+        self.map_leaves(&mut mem[LEAF * 512..], control, phys, iova, len, writable)
+    }
+    pub fn map_leaves(
         self,
         mem: &mut [u64],
         control: u64,
@@ -82,7 +107,7 @@ impl Layout {
         {
             return Err("invalid DMA range");
         }
-        let first = LEAF * 512 + ((iova - BASE) / PAGE) as usize;
+        let first = ((iova - BASE) / PAGE) as usize;
         let entries = &mut mem[first..first + (len / PAGE) as usize];
         if entries.iter().any(|&v| v != 0) {
             return Err("IOVA already mapped");
@@ -94,8 +119,8 @@ impl Layout {
     }
 }
 
-// One batch on installation and one on retirement. Completion stores use a
-// distinct cookie, so the first completion cannot release the second waiter.
+// Handoff, activation and retirement each use a fresh command batch.
+// Distinct cookies prevent a stale completion from releasing a later waiter.
 pub fn commands(id: u16, completion: u64, cookie: u64) -> [u64; 6] {
     [
         (2 << 60) | id as u64,

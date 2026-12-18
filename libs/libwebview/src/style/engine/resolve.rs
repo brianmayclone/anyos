@@ -361,6 +361,16 @@ fn resolve_styles_prepared_impl(
             let (ancestors_cp, current_and_rest) = custom_props.split_at_mut(id);
             let node_cp = &mut current_and_rest[0];
 
+            // Utility names are only hints while author CSS is missing. Once
+            // available, the cascade owns breakpoints, sizing and visibility.
+            if !prepared.has_utility_css {
+                if let NodeType::Element { attrs, .. } = &node.node_type {
+                    apply_tailwind_display_fallback(&mut style, attrs, viewport_width);
+                    apply_tailwind_spacing_fallback(&mut style, attrs);
+                    apply_flexbox_grid_column_fallback(&mut style, attrs, viewport_width);
+                }
+            }
+
             set_flags |= apply_author_rules(
                 &mut style,
                 parent_style,
@@ -379,12 +389,6 @@ fn resolve_styles_prepared_impl(
                 &selector_context,
                 &active_containers,
             );
-
-            if let NodeType::Element { attrs, .. } = &node.node_type {
-                apply_tailwind_display_fallback(&mut style, attrs, viewport_width);
-                apply_tailwind_spacing_fallback(&mut style, attrs);
-                apply_flexbox_grid_column_fallback(&mut style, attrs, viewport_width);
-            }
 
             // Phase 3: Apply inline styles (highest specificity).
             // Uses a cache to avoid re-parsing style="..." on every relayout.
@@ -552,6 +556,12 @@ fn resolve_styles_prepared_impl(
             NodeType::Element { tag, attrs } => (*tag, attrs),
             _ => continue,
         };
+        // An image with a selected source is a replaced element. It has no
+        // generated child boxes, even when the source comes from picture
+        // or a lazy-loading attribute instead of an explicit src.
+        if tag == Tag::Img && dom.image_source(id).is_some() {
+            continue;
+        }
         pseudo_index.candidates(tag, attrs, &mut candidates);
         // Reset stylesheets often style every ::before and ::after. Only a
         // matching content declaration can generate a box in this renderer.

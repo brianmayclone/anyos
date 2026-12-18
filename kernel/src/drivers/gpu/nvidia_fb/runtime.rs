@@ -2,7 +2,6 @@
 //! probe has no exclusive PCI lease and therefore cannot call this path.
 use super::super::{channel, compute, native};
 use super::{boot_device, files, fsp, gsp, map_port, stage, Pages, PciDevice, Port};
-use crate::arch::x86::pit;
 use crate::drivers::gpu::video::{
     gsp_queue::{Area, Device, Endpoint, Owner},
     nvenc::{
@@ -14,6 +13,7 @@ use crate::drivers::gpu::video::{
         Error,
     },
 };
+use crate::{arch::x86::pit, drivers::gpu::video::handoff::Lease};
 use alloc::sync::Arc;
 use core::ptr::NonNull;
 use stage::{
@@ -30,13 +30,12 @@ use stage::{
 /// must not recursively use this device's RPC queue. The owner must
 /// reject virtual functions, split BARs and guest register layouts. The
 /// GPU must be a physical GB202 with the full host VF register aperture.
-/// claim reserves disjoint GSP and private graphics IOVA ranges together.
+/// claim validates the display and VRAM reservations. stop drains GSP
+/// and channel DMA, including failed boots. Hardware owns the DMA domain.
 pub(crate) unsafe trait Resources: Send + Sync + 'static {
     fn owns(&self, pci: &PciDevice, client: u32) -> bool;
     fn claim(&mut self, device: &BootDevice, vram: Span, aperture: Span, graphics: Span) -> bool;
-    fn map(&mut self, run: Run) -> bool;
-    fn commit(&mut self) -> bool;
-    fn retire(&mut self) -> bool;
+    fn stop(&mut self) -> bool;
     fn faulted(&self) -> bool;
     fn quarantine(&self);
     fn event(&self, op: u32, bytes: &[u8]) -> Result<(), Error>;
@@ -45,19 +44,30 @@ pub(crate) unsafe trait Resources: Send + Sync + 'static {
 struct Hardware<R> {
     port: Port,
     owner: R,
+    dma: Lease,
     pins: graphics::Buffers<Pages>,
+}
+
+impl<R: Resources> Hardware<R> {
+    fn faulted(&self) -> bool {
+        self.dma.faulted() || self.owner.faulted()
+    }
+    fn quarantine(&self) {
+        self.dma.quarantine();
+        self.owner.quarantine();
+    }
 }
 
 impl<R: Resources> fsp::Registers for Hardware<R> {
     fn read(&mut self, reg: usize) -> u32 {
-        if self.owner.faulted() {
+        if self.faulted() {
             u32::MAX
         } else {
             self.port.read(reg)
         }
     }
     fn write(&mut self, reg: usize, value: u32) {
-        if self.owner.faulted() {
+        if self.faulted() {
             return;
         }
         if reg == fsp::GSP_APP_VERSION {
@@ -78,18 +88,18 @@ unsafe impl<R: Resources> Domain for Hardware<R> {
         self.owner.claim(d, v, a, self.pins.extent)
     }
     fn map(&mut self, run: Run) -> bool {
-        self.owner.map(run)
+        unsafe { self.dma.map(run.phys, run.io, run.bytes, run.writable) }
     }
     fn commit(&mut self) -> bool {
         for &run in &self.pins.runs {
-            if !self.owner.map(run) {
+            if !unsafe { self.dma.map(run.phys, run.io, run.bytes, run.writable) } {
                 return false;
             }
         }
-        self.owner.commit()
+        !self.faulted() && unsafe { self.dma.commit() }
     }
     fn retire(&mut self) -> bool {
-        self.owner.retire()
+        self.owner.stop() && unsafe { self.dma.retire() }
     }
 }
 
@@ -109,7 +119,7 @@ unsafe impl<R: Resources> Owner for Arc<Active<R>> {
     }
     fn notify(&self) -> Result<(), Error> {
         let hw = self.0.domain();
-        if hw.owner.faulted() {
+        if hw.faulted() {
             return Err(Error::Device);
         }
         // Falcon SWGEN0 after Endpoint's store fence, BAR0 0x110c00.
@@ -122,7 +132,7 @@ unsafe impl<R: Resources> Owner for Arc<Active<R>> {
         self.0.domain().owner.event(op, bytes)
     }
     fn quarantine(&self) {
-        self.0.domain().owner.quarantine();
+        self.0.domain().quarantine();
     }
 }
 
@@ -131,15 +141,16 @@ pub(crate) type Client<R> = Graphics<Endpoint<Arc<Active<R>>>>;
 /// Admission requires an already reserved hClient, an isolated device
 /// domain, and the channel memory aperture. The hardware-reported TPC
 /// count is checked independently before any shader work is enabled.
-pub(crate) fn start_glass<R: Resources>(
+/// # Safety
+/// Caller holds the stopped GPU and its isolation group exclusively.
+pub(crate) unsafe fn start_glass<R: Resources>(
+    dma: Lease,
     gpu: &mut dyn crate::drivers::gpu::GpuDriver,
     pci: &PciDevice,
     owner: R,
-    aperture: Span,
     scanout: Span,
     occupied: &[Span],
     client: u32,
-    graphics_span: Span,
     tpc_capacity: u32,
 ) -> Result<(), Error> {
     let adapter = native::Adapter {
@@ -150,7 +161,7 @@ pub(crate) fn start_glass<R: Resources>(
     if gpu.driver_type_name() != "nvidia"
         || info.pci_id != adapter.pci_id
         || info.location != adapter.location
-        || info.flags & libgpu_abi::INFO_PCI == 0
+        || info.flags & (libgpu_abi::INFO_PCI | libgpu_abi::INFO_VIRTUAL) != libgpu_abi::INFO_PCI
         || info.caps & libgpu_abi::GPU_COMPUTE_GLASS != 0
     {
         return Err(Error::Unsupported);
@@ -165,6 +176,7 @@ pub(crate) fn start_glass<R: Resources>(
     if pci.vendor_id != 0x10de
         || pci.device_id != 0x2b85
         || pci.class_code != 3
+        || !dma.matches(pci, 512 << 20)
         || !owner.owns(pci, client)
         || owner.faulted()
         || matches!(client, 0..=13 | u32::MAX)
@@ -180,6 +192,15 @@ pub(crate) fn start_glass<R: Resources>(
     // plus the page containing GB202 NV_VIRTUAL_FUNCTION_DOORBELL.
     // The existing submission path writes the RM token at offset 0x90.
     let doorbell = super::page(pci, 0, 0xb80000 + 0x30000).ok_or(Error::Device)? as usize;
+
+    let aperture = Span {
+        start: dma.base(),
+        bytes: 128 << 20,
+    };
+    let graphics_span = Span {
+        start: dma.base() + aperture.bytes,
+        bytes: 384 << 20,
+    };
     let size = compute::glass::GLASS_WORKSPACE_SIZE;
     let pins = graphics::Buffers::<Pages>::new(graphics_span, size, tpc_capacity)
         .map_err(|_| Error::Invalid)?;
@@ -190,7 +211,12 @@ pub(crate) fn start_glass<R: Resources>(
     if aperture.start < pins.extent.start + pins.extent.bytes && pins.extent.start < end {
         return Err(Error::Invalid);
     }
-    let mut hw = Hardware { port, owner, pins };
+    let mut hw = Hardware {
+        port,
+        owner,
+        pins,
+        dma,
+    };
     fsp::wait_secure_boot(&mut hw).map_err(|_| Error::Device)?;
     if !matches!(
         fsp::state(&mut hw),
@@ -224,7 +250,7 @@ pub(crate) fn start_glass<R: Resources>(
         Ok(m) => m,
         Err(e) => {
             if ctx.client().is_none() {
-                active.0.domain().owner.quarantine();
+                active.0.domain().quarantine();
             }
             return Err(e);
         }
@@ -303,11 +329,11 @@ unsafe impl<R: Resources> channel::Owner for GraphicsOwner<R> {
         // NvNotification.status is written last. This dedicated error
         // notifier must remain empty for the full lifetime of the channel.
         let ptr = hw.pins.cpu[2] as *const u32;
-        hw.owner.faulted() || (0..4).any(|i| unsafe { ptr.add(i).read_volatile() != 0 })
+        hw.faulted() || (0..4).any(|i| unsafe { ptr.add(i).read_volatile() != 0 })
     }
     fn quarantine(&self) {
         self.ctx.quarantine();
-        self.active.0.domain().owner.quarantine();
+        self.active.0.domain().quarantine();
     }
 }
 impl<R: Resources> Drop for GraphicsOwner<R> {

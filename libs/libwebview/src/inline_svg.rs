@@ -1,6 +1,150 @@
 //! Inline SVG preparation shared by Surf and its host test tool.
 use crate::WebView;
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
+
+/// Add matched solid paints to the original XML without round-tripping path
+/// data, mixed-case attribute names or entity references through HTML.
+pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
+    use crate::dom::{Attr, Dom, NodeType, Tag};
+    use core::fmt::Write;
+    const LIMIT: usize = 256 * 1024;
+    let Some(css) = view.prepared_stylesheets.as_ref() else {
+        return svg;
+    };
+    if !css.has_svg_paint || svg.len() > LIMIT {
+        return svg;
+    }
+    let Some(source) = view.dom() else { return svg };
+    let Some(node) = source.nodes.get(root) else {
+        return svg;
+    };
+    // A small isolated selector tree, never exposed to layout or script.
+    let mut ancestors = Vec::new();
+    let mut parent = node.parent;
+    while let Some(id) = parent {
+        if ancestors.len() >= 64 {
+            return svg;
+        }
+        ancestors.push(id);
+        parent = source.nodes[id].parent;
+    }
+    let mut dom = Dom::new();
+    let mut budget = LIMIT;
+    for id in ancestors.into_iter().rev() {
+        if let NodeType::Element { tag, attrs } = &source.nodes[id].node_type {
+            for attr in attrs {
+                let Some(left) = budget.checked_sub(attr.name.len() + attr.value.len()) else {
+                    return svg;
+                };
+                budget = left;
+            }
+            let attrs = attrs
+                .iter()
+                .map(|a| Attr {
+                    name: a.name.clone(),
+                    value: a.value.clone(),
+                })
+                .collect();
+            parent = Some(dom.add_node(NodeType::Element { tag: *tag, attrs }, parent));
+        }
+    }
+    let start = dom.nodes.len();
+    let mut slots = Vec::new();
+    let mut pos = 0;
+    let mut depth = 0usize;
+    while let Some(offset) = svg[pos..].find('<') {
+        pos += offset + 1;
+        if svg[pos..].starts_with("!--") {
+            let Some(end) = svg[pos..].find("-->") else {
+                return svg;
+            };
+            pos += end + 3;
+            continue;
+        }
+        if svg[pos..].starts_with('/') {
+            let Some(end) = svg[pos..].find('>') else {
+                return svg;
+            };
+            if depth == 0 {
+                return svg;
+            }
+            parent = parent.and_then(|id| dom.nodes[id].parent);
+            pos += end + 1;
+            depth -= 1;
+            continue;
+        }
+        let begin = pos;
+        while svg
+            .as_bytes()
+            .get(pos)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
+        {
+            pos += 1;
+        }
+        if pos == begin || depth >= 64 || slots.len() >= 1024 {
+            return svg;
+        }
+        let name = svg[begin..pos].to_ascii_lowercase();
+        let slot = pos;
+        let (raw, closed) = crate::html::parse_attrs(svg.as_bytes(), &mut pos);
+        let mut attrs: Vec<_> = raw
+            .into_iter()
+            .map(|(name, value)| Attr { name, value })
+            .collect();
+        let tag = Tag::from_str(&name);
+        attrs.push(Attr {
+            name: String::from("\0"),
+            value: name,
+        });
+        let id = dom.add_node(NodeType::Element { tag, attrs }, parent);
+        slots.push(slot);
+        if !closed {
+            parent = Some(id);
+            depth += 1;
+        }
+    }
+    if depth != 0 {
+        return svg;
+    }
+    let mut out = String::new();
+    let mut prev = 0;
+    let mut remaining = LIMIT - svg.len();
+    for (i, paints) in css.svg_paints(&dom, start).into_iter().enumerate() {
+        use crate::css::CssValue;
+        let id = start + i;
+        if dom.attr(id, "style").is_some() {
+            continue;
+        }
+        for (attr, paint) in ["fill", "stroke"].into_iter().zip(paints) {
+            if dom.attr(id, attr).is_some() {
+                continue;
+            }
+            let color;
+            let value = match paint {
+                Some(CssValue::Color(rgb)) if rgb >> 24 == 255 => {
+                    color = alloc::format!("#{:06x}", rgb & 0x00ff_ffff);
+                    &color[..]
+                }
+                Some(CssValue::CurrentColor) => "currentColor",
+                Some(CssValue::None | CssValue::Color(0)) => "none",
+                _ => continue,
+            };
+            let Some(left) = remaining.checked_sub(attr.len() + value.len() + 4) else {
+                return svg;
+            };
+            remaining = left;
+            let slot = slots[i];
+            out.push_str(&svg[prev..slot]);
+            let _ = write!(out, " {attr}=\"{value}\"");
+            prev = slot;
+        }
+    }
+    if prev == 0 {
+        return svg;
+    }
+    out.push_str(&svg[prev..]);
+    out
+}
 
 /// Only explicit currentColor references take their color from the HTML
 /// context. Leave descendants without paint attributes untouched so the
@@ -91,9 +235,163 @@ fn substitute_css_vars(svg: String, replacement: &str) -> String {
     out
 }
 
+/// A document may place the target of an SVG use element in a sibling
+/// SVG root. Each rasterizer sees only a single root, so give it a local
+/// symbol for each referenced root before decoding. Build the index only
+/// if the document uses fragment references.
+pub struct LocalSvgRoots<'a> {
+    dom: &'a crate::dom::Dom,
+    roots: Option<alloc::collections::BTreeMap<&'a str, usize>>,
+}
+
+impl<'a> LocalSvgRoots<'a> {
+    pub fn new(dom: &'a crate::dom::Dom) -> Self {
+        Self { dom, roots: None }
+    }
+
+    pub fn prepare(&mut self, node: usize, mut inner: String) -> String {
+        use crate::dom::{NodeType, Tag};
+        if !inner.contains("<use") {
+            return inner;
+        }
+        let dom = self.dom;
+        let mut imported = alloc::collections::BTreeSet::new();
+        const LIMIT: usize = 256 * 1024;
+        let mut defs = String::new();
+        let mut pos = 0;
+        'uses: while let Some(at) = inner[pos..].find("<use") {
+            pos += at + 4;
+            if !inner.as_bytes().get(pos).is_some_and(u8::is_ascii_whitespace) {
+                continue;
+            }
+            // Reuse the attribute parser for quoted values and whitespace.
+            let (attrs, _) = crate::html::parse_attrs(inner.as_bytes(), &mut pos);
+            let Some(id) = attrs.iter()
+                .find(|(k, _)| k == "href" || k == "xlink:href")
+                .and_then(|(_, value)| value.strip_prefix('#'))
+                .filter(|s| !s.is_empty())
+            else { continue };
+            let roots = self.roots.get_or_insert_with(|| {
+                let mut roots = alloc::collections::BTreeMap::new();
+                for i in 0..dom.nodes.len() {
+                    if dom.tag(i) == Some(Tag::Svg) {
+                        if let Some(key) = dom.attr(i, "id") {
+                            roots.entry(key).or_insert(i);
+                        }
+                    }
+                }
+                roots
+            });
+            let Some(&target) = roots.get(id) else { continue };
+            if node == target || !imported.insert(target) {
+                continue;
+            }
+            // Only import the original raw SVG body. Do not follow a second
+            // reference or assemble recursive definitions.
+            let [child] = dom.get(target).children.as_slice() else { continue };
+            let NodeType::Text(body) = &dom.get(*child).node_type else { continue };
+            let start = defs.len();
+            let base = "<symbol></symbol>".len().saturating_add(body.len());
+            if base > LIMIT - start || body.contains("<use") {
+                continue;
+            }
+            let mut remaining = LIMIT - start - base;
+            defs.push_str("<symbol");
+            for key in ["id", "class", "fill", "stroke", "style", "viewBox"] {
+                if let Some(v) = dom.attr(target, key) {
+                    // Charge the space, name, equals sign and both quotes.
+                    let Some(rest) = remaining.checked_sub(key.len() + 4) else {
+                        defs.truncate(start);
+                        continue 'uses;
+                    };
+                    remaining = rest;
+                    defs.push(' ');
+                    defs.push_str(key);
+                    defs.push_str("=\"");
+                    for ch in v.chars() {
+                        let mut buf = [0; 4];
+                        let encoded = match ch {
+                            '"' => "&quot;",
+                            '&' => "&amp;",
+                            '<' => "&lt;",
+                            '>' => "&gt;",
+                            _ => ch.encode_utf8(&mut buf),
+                        };
+                        let Some(rest) = remaining.checked_sub(encoded.len()) else {
+                            defs.truncate(start);
+                            continue 'uses;
+                        };
+                        remaining = rest;
+                        defs.push_str(encoded);
+                    }
+                    defs.push('"');
+                }
+            }
+            defs.push('>');
+            defs.push_str(body);
+            defs.push_str("</symbol>");
+        }
+        if !defs.is_empty() {
+            inner.insert_str(0, &defs);
+        }
+        inner
+    }
+}
+
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_paths_match_document_css_without_overwriting_local_paints() {
+        let mut view = WebView::new_headless(400, 200);
+        let svg = r#"<svg class="icon" viewBox="0 0 24 24"><g class="row">
+            <path class="a"/><path class="b"/><path class="a" fill="none"/>
+            <path class="a" style="fill:red"/></g><path class="b"/></svg>"#;
+        view.set_html_no_js(&alloc::format!(
+            r#"<style>
+            main .icon .row > .a {{fill:#f26522}}
+            .a {{fill:blue}}
+            .icon .row > .b {{fill:#8dc63f}}
+            @media (min-width:800px) {{ main .icon .row > .b {{fill:red}} }}
+        </style><main>{svg}</main>"#
+        ));
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len())
+            .find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg))
+            .unwrap();
+        let expected = svg
+            .replacen(
+                "<path class=\"a\"/>",
+                "<path fill=\"#f26522\" class=\"a\"/>",
+                1,
+            )
+            .replacen(
+                "<path class=\"b\"/>",
+                "<path fill=\"#8dc63f\" class=\"b\"/>",
+                1,
+            );
+        assert_eq!(apply_svg_paints(&view, id, svg.into()), expected);
+        let big = alloc::format!("{svg}{}", " ".repeat(256 * 1024 - svg.len()));
+        assert_eq!(apply_svg_paints(&view, id, big.clone()), big);
+    }
+
+    #[test]
+    fn local_symbols_take_css_stroke_from_each_use_site() {
+        let mut view = WebView::new_headless(400, 200);
+        view.set_html_no_js(r##"<style>.line { stroke:currentColor }</style>
+            <svg id="source" class="line" fill="none"><path d="M1 1L4 4"/></svg>
+            <svg id="icon"><use href="#source"/></svg>"##);
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
+        let inner = LocalSvgRoots::new(dom).prepare(id, dom.text_content(dom.get(id).children[0]));
+        let xml = apply_svg_paints(&view, id, alloc::format!("<svg>{inner}</svg>"));
+        for color in [0x112233, 0xeeeeee] {
+            let result = apply_svg_inherited_color(xml.clone(), Some(color));
+            assert!(result.contains(&alloc::format!("<symbol stroke=\"#{color:06x}\"")));
+            assert!(result.contains("fill=\"none\""));
+        }
+    }
+
     #[test]
     fn leaves_group_paint_inheritance_intact() {
         let input =
@@ -117,5 +415,37 @@ mod tests {
             .find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg))
             .unwrap();
         assert_eq!(raster_target(&view, id), Some((160, 80)));
+    }
+    #[test]
+    fn imports_only_local_sibling_svg_roots_once() {
+        let dom = crate::html::parse(r##"<body>
+            <svg id="icon"><use href="#source"/></svg>
+            <svg id="source" fill="none" viewBox="0 0 12 12"><path fill="currentColor" d="M1 1L4 5"/></svg>
+            <svg id="recursive"><use href="#icon"/></svg>
+        </body>"##);
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
+        let mut index = LocalSvgRoots::new(&dom);
+        let uses = r##"<use href = "#source"/><use xlink:href='#source' x="40"/>"##;
+        let svg = index.prepare(id, uses.into());
+        assert_eq!(svg.matches("<symbol").count(), 1);
+        assert!(svg.starts_with(r#"<symbol id="source" fill="none" viewBox="0 0 12 12">"#));
+        assert!(svg.contains(r#"<path fill="currentColor""#));
+        assert!(svg.ends_with(uses));
+
+        let other = r##"<use href="#icon"/><use href="x.svg#source"/><use href="#none"/><use href="#recursive"/>"##;
+        assert_eq!(index.prepare(id, other.into()), other);
+    }
+
+    #[test]
+    fn escaped_attributes_count_towards_local_symbol_budget() {
+        let doc = alloc::format!(
+            r#"<svg id="large" style="{}"><path/></svg><svg id="small"><rect/></svg>"#,
+            "&amp;".repeat(53000)
+        );
+        let dom = crate::html::parse(&doc);
+        let mut index = LocalSvgRoots::new(&dom);
+        let uses = r##"<use href="#large"/><use href="#small"/>"##;
+        let result = index.prepare(0, uses.into());
+        assert_eq!(result, alloc::format!(r#"<symbol id="small"><rect/></symbol>{uses}"#));
     }
 }

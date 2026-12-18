@@ -8,8 +8,15 @@ use crate::types::*;
 use crate::rasterizer;
 use crate::drv_loader::{self, DrvAttrib, GpuDrv};
 
+fn mapped_inputs(ctx: &GlContext, indexed: bool) -> bool {
+    let busy = |id| ctx.buffers.get(id).is_some_and(|b| b.busy());
+    (indexed && busy(ctx.bound_element_buffer))
+        || ctx.attribs.iter().any(|a| a.enabled && busy(a.buffer_id))
+}
+
 /// Execute glDrawArrays.
 pub fn draw_arrays(ctx: &mut GlContext, mode: GLenum, first: GLint, count: GLsizei) {
+    if mapped_inputs(ctx, false) { return ctx.set_error(GL_INVALID_OPERATION); }
     if unsafe { crate::USE_HW_BACKEND } {
         draw_arrays_hw(ctx, mode, first, count);
     } else {
@@ -25,6 +32,7 @@ pub fn draw_elements(
     type_: GLenum,
     offset: usize,
 ) {
+    if mapped_inputs(ctx, true) { return ctx.set_error(GL_INVALID_OPERATION); }
     if unsafe { crate::USE_HW_BACKEND } {
         draw_elements_hw(ctx, mode, count, type_, offset);
     } else {

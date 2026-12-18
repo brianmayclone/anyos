@@ -21,6 +21,8 @@ def main():
     parser.add_argument("--mode", choices=KEYS, default="stage")
     parser.add_argument("--expect", choices=["complete", "missing", "damaged"], default="complete",
                         help="Expected firmware state in a RAM-only test")
+    parser.add_argument("--pci-handoff", choices=["armed", "absent", "off"],
+                        help="Check the optional GPU PCI inventory in a disposable Q35 guest")
     args = parser.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -36,6 +38,22 @@ def main():
               "GOP device path disagrees with the PCI scan")
         check(b"hardware-avc420=false" in result and b"hardware-avc420=true" not in result,
               "standard VGA must have no encoder")
+        if args.pci_handoff == "armed":
+            capture = re.search(rb"UEFI inventory Ok\(Status \{ functions: (\d+), flush_failed: 0, "
+                                rb"armed_before: (\d+), armed_after: (\d+)", data)
+            check(capture and all(int(n) > 0 for n in capture.groups()),
+                  "expected active firmware DMA and a complete PCI inventory")
+            check(b"[gpu-pci] firmware DMA handoff withheld" in data,
+                  "active DMA passed the handoff gate")
+            check(b"[gpu-pci] AMD-Vi read-only address bits Ok(" in data,
+                  "AMD-Vi controller was not validated")
+        elif args.pci_handoff == "absent":
+            check(b'UEFI inventory Err("no PCI handoff record")' in data
+                  and b"[gpu-pci] firmware DMA handoff withheld" in data
+                  and b"[gpu-pci] AMD-Vi read-only" not in data,
+                  "legacy boot must leave the controller untouched")
+        elif args.pci_handoff == "off":
+            check(b"[gpu-pci]" not in data, "unexpected PCI handoff request")
         if args.mode == "stage":
             expected = {"complete": b"00000006", "missing": b"00000400", "damaged": b"00000100"}[args.expect]
             for vendor in (b"amd", b"nvidia"):

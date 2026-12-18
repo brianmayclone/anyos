@@ -7,9 +7,14 @@
 extern void *malloc(size_t);
 extern void free(void *);
 u32 __stdcall GetCurrentThreadId(void);
+void __stdcall Sleep(u32);
 uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, uintptr_t);
 int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
 int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, void *);
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+u32 __stdcall GetLastError(void);
+u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
 u32 __stdcall GetFileType(uintptr_t);
 int __stdcall CloseHandle(uintptr_t);
 
@@ -17,11 +22,16 @@ enum {
     POINTER = 0x80004003u, INVALID = 0x80070057u, UNSUPPORTED = 0x80004001u,
     NO_INTERFACE = 0x80004002u, OOM = 0x8007000eu, WRONG_THREAD = 0x8001010eu,
     NO_MEMBER = 0x80020003u, BAD_TYPE = 0x80020005u,
-    LIST = 10, MAP = 11, ERROR_INFO = 12, FACTORY = 13
+    LIST = 10, MAP = 11, ERROR_INFO = 12, FACTORY = 13, SCHEMAS = 14, XSL_TEMPLATE = 15, XSL_PROCESSOR = 16
 };
 
 typedef int16_t Bool;
 typedef struct Object Object;
+typedef struct SchemaEntry {
+    struct SchemaEntry *next;
+    XmlSlice uri;
+    XmlTree *tree;
+} SchemaEntry;
 struct Object {
     const void *const *vt;
     u32 refs, kind, thread, index;
@@ -29,15 +39,50 @@ struct Object {
     Object *owner;
     Object *views, *next_view, **prev_view;
     int live_children;
-    XmlError error;
+    u32 next_child;
+    XmlError *error;
     u32 ready, count, cursor;
-    Bool preserve;
+    Bool preserve, validate;
+    union {
+        Object *schemas;
+        SchemaEntry *entries;
+        struct Processor *processor;
+    };
     u16 *namespaces;
     u32 items[];
 };
-static const void *const document_vt[82], *const element_vt[52], *const attribute_vt[46],
+static const void *const document_vt[84], *const element_vt[52], *const attribute_vt[46],
                   *const node_vt[43], *const list_vt[12], *const map_vt[17],
-                  *const error_vt[14], *const factory_vt[5];
+                  *const error_vt[14], *const factory_vt[5], *const schema_vt[19],
+                  *const xsl_template_vt[10], *const processor_vt[21];
+static void destroy_processor(struct Processor *p);
+
+// A zero thread ID identifies a free-threaded DOM and its views.
+// Cross-document operations transfer entire view lists. Serialize those
+// objects together so a source and destination cannot be locked in opposite
+// orders. Reentrant calls reuse the outer guard. Ordinary DOMs retain their
+// existing apartment checks and do not contend on this gate.
+static u32 shared_owner;
+static int lock_dom(const Object *o) {
+    if (o->thread || o->kind == FACTORY)
+        return 0;
+    u32 tid = GetCurrentThreadId();
+    for (;;) {
+        u32 expected = 0;
+        if (__atomic_compare_exchange_n(&shared_owner, &expected, tid, 0,
+                                         __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return 1;
+        if (expected == tid)
+            return 0;
+        Sleep(0);
+    }
+}
+static void unlock_dom(int *locked) {
+    if (*locked)
+        __atomic_store_n(&shared_owner, 0, __ATOMIC_RELEASE);
+}
+#define DOM_LOCK(o) int dom_guard __attribute__((cleanup(unlock_dom))) = lock_dom(o)
+#define DOM_ACCESS(o) DOM_LOCK(o); if ((o)->thread && (o)->thread != GetCurrentThreadId()) return WRONG_THREAD
 
 static u32 __stdcall add_ref(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
 // The owner is strongly held by its same-apartment node wrappers. The
@@ -58,8 +103,20 @@ static void detach_view(Object *o) {
 }
 
 static u32 __stdcall release(Object *o) {
+    DOM_LOCK(o);
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs && o->kind != FACTORY) {
+        if (o->kind == SCHEMAS) {
+            while (o->entries) {
+                SchemaEntry *entry = o->entries;
+                o->entries = entry->next;
+                xml_release(entry->tree);
+                free(entry);
+            }
+        } else if (o->kind == XSL_PROCESSOR)
+            destroy_processor(o->processor);
+        else if (o->schemas)
+            release(o->schemas);
         SysFreeString(o->namespaces);
         xml_release(o->tree);
         if (o->owner) {
@@ -95,16 +152,26 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
         ok |= guid(iid, dispatch);
         if (o->kind == ERROR_INFO)
             ok |= guid(iid, parse_error);
-        else {
+        else if (o->kind == SCHEMAS) {
+            static const u8 collection[16] = {0xc8,0x84,0x39,0x37,0x45,0xb8,0x9b,0x44,
+                                              0x91,0xe7,0x45,0xac,0x83,0x03,0x6a,0xde};
+            static const u8 collection2[16] = {0xb0,0x08,0xea,0x50,0x1b,0xdd,0x64,0x46,
+                                               0x9a,0x50,0xc2,0xf4,0x0f,0x4b,0xd7,0x9a};
+            ok |= guid(iid, collection) || guid(iid, collection2);
+        } else {
             msxml[0] = 0x80;
             if (o->kind <= XML_DOCUMENT)
                 ok |= guid(iid, msxml);
             switch (o->kind) {
             case XML_DOCUMENT:
+                msxml[0] = 0x96; // IXMLDOMDocument3
+                ok |= guid(iid, msxml);
                 msxml[0] = 0x95; // IXMLDOMDocument2
                 ok |= guid(iid, msxml);
                 msxml[0] = 0x81;
                 break;
+            case XSL_TEMPLATE: msxml[0] = 0x93; break;
+            case XSL_PROCESSOR: msxml[0] = 0x92; break;
             case LIST: msxml[0] = 0x82; break;
             case MAP: msxml[0] = 0x83; break;
             case XML_ATTRIBUTE: msxml[0] = 0x85; break;
@@ -121,11 +188,21 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
 }
 
 static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
-    Object *o = malloc(sizeof(*o) + capacity * sizeof(u32));
+    // Only documents and retained parse-error objects own diagnostics.
+    // Avoid allocating an error line for every XML node and collection.
+    int diagnostics = kind == XML_DOCUMENT || kind == ERROR_INFO;
+    Object *o = malloc(sizeof(*o) + (diagnostics ? sizeof(XmlError) : capacity * sizeof(u32)));
     if (!o)
         return NULL;
     *o = (Object){.refs = 1, .kind = kind, .index = index, .thread = GetCurrentThreadId()};
+    if (diagnostics) {
+        o->error = (XmlError *)(o + 1);
+        *o->error = (XmlError){0};
+    }
     switch (kind) {
+    case XSL_TEMPLATE: o->vt = xsl_template_vt; o->thread = 0; break;
+    case XSL_PROCESSOR: o->vt = processor_vt; break;
+    case SCHEMAS: o->vt = schema_vt; o->thread = 0; o->validate = -1; break;
     case XML_DOCUMENT: o->vt = document_vt; break;
     case XML_ELEMENT: o->vt = element_vt; break;
     case XML_ATTRIBUTE: o->vt = attribute_vt; break;
@@ -135,6 +212,7 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     default: o->vt = node_vt; break;
     }
     if (source) {
+        o->thread = source->thread;
         attach_view(o, source->owner ? source->owner : source);
         o->tree = source->tree;
         if (o->tree)
@@ -142,16 +220,37 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     }
     return o;
 }
+static Object xsl_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
+u32 wxe_xsl_factory(const u8 *iid, void **out) {
+    return query(&xsl_factory, iid, out);
+}
+static Object schema_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
+u32 wxe_xml_schema_factory(const u8 *iid, void **out) {
+    return query(&schema_factory, iid, out);
+}
+static Object shared_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
+
 static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **out) {
-    (void)factory;
     if (!out)
         return POINTER;
     *out = NULL;
     if (outer)
         return 0x80040110; // CLASS_E_NOAGGREGATION
-    Object *o = make(NULL, XML_DOCUMENT, 0, 0);
+    u32 kind = factory == &schema_factory ? SCHEMAS :
+               factory == &xsl_factory ? XSL_TEMPLATE : XML_DOCUMENT;
+    Object *o = make(NULL, kind, 0, 0);
     if (!o)
         return OOM;
+    if (factory == &shared_factory)
+        o->thread = 0;
+    // Some early-bound clients request the coclass GUID at activation.
+    // Keep QueryInterface restricted to the actual interface IDs.
+    static const u8 cache60[16] = {7,0x6a,0xd9,0x88,0x92,0xf1,0xd4,0x11,
+                                   0xa6,0x5f,0,0x40,0x96,0x32,0x51,0xe5};
+    if (o->kind == SCHEMAS && iid && guid(iid, cache60)) {
+        *out = o;
+        return 0;
+    }
     u32 hr = query(o, iid, out);
     release(o);
     return hr;
@@ -167,15 +266,15 @@ static u32 __stdcall lock_server(Object *factory, int lock) {
                                                   __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     return count ? 0 : INVALID;
 }
-u32 wxe_xml_factory(const u8 *iid, void **out) {
+u32 wxe_xml_factory(const u8 *iid, void **out, int threaded) {
     static Object factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
-    return query(&factory, iid, out);
+    return query(threaded ? &shared_factory : &factory, iid, out);
 }
 
 static int sep(u16 c) { return c == '\\' || c == '/'; }
 static int local_path(const u16 *s) {
     u32 n = SysStringLen(s);
-    if (!n || n >= 260 || (SysStringByteLen(s) & 1) || (sep(s[0]) && sep(s[1])))
+    if (!n || n >= XML_ERROR_PATH_LIMIT || (SysStringByteLen(s) & 1) || (sep(s[0]) && sep(s[1])))
         return 0;
     for (u32 i = 0; i < n; ++i) {
         if (s[i] < 32)
@@ -188,10 +287,10 @@ static int local_path(const u16 *s) {
 }
 static XmlTree *read_local(Object *o, const u16 *path) {
     if (!local_path(path)) {
-        o->error = (XmlError){.code = 0x80070005, .reason = L"Expected a local file path"};
+        *o->error = (XmlError){.code = 0x80070005, .reason = L"Expected a local file path"};
         return NULL;
     }
-    o->error = (XmlError){.code = 0x80004005, .reason = L"Cannot read local XML file"};
+    *o->error = (XmlError){.code = 0x80004005, .reason = L"Cannot read local XML file"};
     uintptr_t file = CreateFileW(path, 0x80000000, 1, NULL, 3, 0, 0);
     if (file == UINTPTR_MAX)
         return NULL;
@@ -202,7 +301,7 @@ static XmlTree *read_local(Object *o, const u16 *path) {
         goto done;
     bytes = malloc((u32)size);
     if (!bytes) {
-        o->error.code = OOM;
+        o->error->code = OOM;
         goto done;
     }
     for (u32 pos = 0; pos < (u32)size;) {
@@ -211,30 +310,119 @@ static XmlTree *read_local(Object *o, const u16 *path) {
             goto done;
         pos += got;
     }
-    tree = xml_parse_file(bytes, (u32)size, o->preserve, &o->error);
+    tree = xml_parse_file(bytes, (u32)size, o->preserve, o->error);
 done:
     CloseHandle(file);
     free(bytes);
     return tree;
 }
+static u32 io_error(void) {
+    u32 e = GetLastError();
+    return e ? 0x80070000 | (e & 0xffff) : 0x80004005;
+}
+
+static u32 write_all(uintptr_t file, const u8 *bytes, u32 count) {
+    while (count) {
+        u32 done;
+        if (!WriteFile(file, bytes, count, &done, NULL))
+            return io_error();
+        if (!done || done > count)
+            return 0x8007001d; // ERROR_WRITE_FAULT
+        bytes += done;
+        count -= done;
+    }
+    return 0;
+}
+
+static u32 __stdcall save(Object *o, Variant dest) {
+    DOM_ACCESS(o);
+    if (dest.type != VT_BSTR)
+        return dest.type == VT_UNKNOWN || dest.type == VT_DISPATCH ? UNSUPPORTED : INVALID;
+    if (!local_path(dest.string))
+        return 0x80070005;
+    if (!o->tree || !o->tree->root)
+        return 0x80004005;
+
+    // Stream the existing serialization. Avoid allocating a second copy of
+    // an entire multi-megabyte document in the application's address space.
+    enum { CHUNK = 32768 };
+    enum XmlOutput encoding = xml_output_encoding(o->tree);
+    XmlSlice xml = o->tree->nodes[0].raw;
+    u8 *buf = malloc(3 * CHUNK);
+    if (!buf)
+        return OOM;
+    uintptr_t file = CreateFileW(dest.string, 0x40000000, 0, NULL, 2, 0, 0);
+    u32 hr = 0;
+    if (file == UINTPTR_MAX) {
+        hr = io_error();
+        goto done;
+    }
+    if (GetFileType(file) != 1)
+        hr = 0x80070005;
+    if (!hr && encoding != XML_OUT_UTF8) {
+        u16 bom = encoding == XML_OUT_UTF16BE ? 0xfffe : 0xfeff;
+        hr = write_all(file, (const u8 *)&bom, sizeof(bom));
+    }
+    while (!hr && xml.len) {
+        u32 n = xml.len > CHUNK ? CHUNK : xml.len;
+        if (encoding == XML_OUT_UTF8) {
+            if (n < xml.len && (xml.p[n - 1] & 0xfc00) == 0xd800)
+                --n;
+            int bytes = WideCharToMultiByte(65001, 0, xml.p, n, (char *)buf, 3 * CHUNK, NULL, NULL);
+            hr = bytes > 0 ? write_all(file, buf, bytes) : io_error();
+        } else if (encoding == XML_OUT_UTF16BE) {
+            for (u32 j = 0; j < n; ++j) {
+                buf[2 * j] = xml.p[j] >> 8;
+                buf[2 * j + 1] = xml.p[j];
+            }
+            hr = write_all(file, buf, 2 * n);
+        } else {
+            hr = write_all(file, (const u8 *)xml.p, 2 * n);
+        }
+        xml.p += n;
+        xml.len -= n;
+    }
+    if (!CloseHandle(file) && !hr)
+        hr = io_error();
+done:
+    free(buf);
+    return hr;
+}
+
+static u32 xs_validate(Object *, XmlTree *);
 static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
     if (!ok)
         return POINTER;
     *ok = 0;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     xml_release(o->tree);
     o->tree = NULL;
-    o->error = (XmlError){0};
+    *o->error = (XmlError){0};
     o->ready = 4;
     if (file)
         o->tree = read_local(o, s);
     else if (SysStringByteLen(s) & 1)
-        o->error = (XmlError){.code = INVALID, .reason = L"Odd XML string byte length"};
+        *o->error = (XmlError){.code = INVALID, .reason = L"Odd XML string byte length"};
     else
-        o->tree = xml_parse(s, SysStringLen(s), o->preserve, &o->error);
-    if (!o->tree)
-        return o->error.code == (u32)OOM ? (u32)OOM : 1;
+        o->tree = xml_parse(s, SysStringLen(s), o->preserve, o->error);
+    if (!o->tree) {
+        if (file && local_path(s)) {
+            u32 n = GetFullPathNameW(s, XML_ERROR_PATH_LIMIT, o->error->path, NULL);
+            if (!n || n >= XML_ERROR_PATH_LIMIT)
+                o->error->path[0] = 0;
+        }
+        return o->error->code == (u32)OOM ? (u32)OOM : 1;
+    }
+    if (o->validate && o->schemas) {
+        u32 hr = xs_validate(o->schemas, o->tree);
+        if (hr) {
+            *o->error = (XmlError){.code = hr == 1 ? 0xc00ce014 : hr,
+                                   .reason = L"XML schema validation failed"};
+            xml_release(o->tree);
+            o->tree = NULL;
+            return hr;
+        }
+    }
     *ok = -1;
     return 0;
 }
@@ -262,31 +450,76 @@ static u32 __stdcall parse_error(Object *o, Object **out) {
     if (!out)
         return POINTER;
     *out = NULL;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     Object *snapshot = make(NULL, ERROR_INFO, 0, 0);
     if (!snapshot)
         return OOM;
-    snapshot->error = o->error;
+    snapshot->thread = o->thread;
+    *snapshot->error = *o->error;
     *out = snapshot;
     return 0;
 }
-static u32 __stdcall reason(Object *o, u16 **out) { return return_text(out, o->error.reason); }
+static u32 __stdcall source_text(Object *o, u16 **out) {
+    return return_text(out, o->error->source);
+}
+static int url_literal(u8 c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+           c == ':' || c == '/' || c == '-' || c == '_' || c == '.' || c == '~';
+}
+static u32 __stdcall error_url(Object *o, u16 **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    const u16 *path = o->error->path;
+    if (!path[0] || path[1] != ':' || !sep(path[2]))
+        return return_text(out, L"");
+    // Resolve against the working directory at load time. Escape path
+    // components only when requested, without retaining a file handle.
+    static const u16 prefix[] = L"file:///";
+    static const u16 hex[] = L"0123456789ABCDEF";
+    u8 bytes[3 * XML_ERROR_PATH_LIMIT];
+    int count = WideCharToMultiByte(65001, 0, path, -1, (char *)bytes, sizeof(bytes), NULL, NULL);
+    if (count < 2)
+        return io_error();
+    u32 units = 8;
+    for (int i = 0; i < count - 1; ++i) {
+        if (bytes[i] == '\\')
+            bytes[i] = '/';
+        units += url_literal(bytes[i]) ? 1 : 3;
+    }
+    u16 *p = *out = SysAllocStringLen(NULL, units);
+    if (!p)
+        return OOM;
+    for (u32 j = 0; j < 8; ++j)
+        *p++ = prefix[j];
+    for (int i = 0; i < count - 1; ++i) {
+        u8 c = bytes[i];
+        if (url_literal(c))
+            *p++ = c;
+        else {
+            *p++ = '%';
+            *p++ = hex[c >> 4];
+            *p++ = hex[c & 15];
+        }
+    }
+    return 0;
+}
+static u32 __stdcall reason(Object *o, u16 **out) { return return_text(out, o->error->reason); }
 #define GETTER(name, type, field)                              \
     static u32 __stdcall name(Object *o, type *out) {           \
         if (!out)                                               \
             return POINTER;                                     \
-        if (o->thread != GetCurrentThreadId())                   \
-            return WRONG_THREAD;                                \
+        DOM_ACCESS(o);                                           \
         *out = (field);                                         \
         return 0;                                               \
     }
-GETTER(error_code, u32, o->error.code)
-GETTER(line, u32, o->error.line)
-GETTER(column, u32, o->error.column)
-GETTER(file_pos, u32, o->error.offset)
+GETTER(error_code, u32, o->error->code)
+GETTER(line, u32, o->error->line)
+GETTER(column, u32, o->error->column)
+GETTER(file_pos, u32, o->error->offset)
 GETTER(ready_state, u32, o->ready)
 GETTER(disabled, Bool, 0)
+GETTER(get_validate, Bool, o->validate)
 GETTER(preserve, Bool, o->preserve)
 GETTER(node_type, u32, o->kind)
 GETTER(has_children, Bool, o->tree && o->tree->nodes[o->index].first ? -1 : 0)
@@ -298,8 +531,7 @@ static u32 __stdcall put_disabled(Object *o, Bool value) {
     return value ? UNSUPPORTED : 0;
 }
 static u32 __stdcall put_preserve(Object *o, Bool value) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     o->preserve = value ? -1 : 0;
     return 0;
 }
@@ -314,6 +546,7 @@ static u32 node(Object *o, u32 i, Object **out) {
     return *out ? 0 : OOM;
 }
 static u32 __stdcall owner(Object *o, Object **out) {
+    DOM_ACCESS(o);
     if (!out)
         return POINTER;
     *out = o->owner;
@@ -323,44 +556,63 @@ static u32 __stdcall owner(Object *o, Object **out) {
     return 0;
 }
 static u32 __stdcall parent(Object *o, Object **out) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (!o->owner || o->kind == XML_ATTRIBUTE)
         return node(o, 0, out);
     u32 index = o->tree->nodes[o->index].parent;
     return !index && o->owner->tree == o->tree ? owner(o, out) : node(o, index, out);
 }
 
+// A detached node has an owner for subsequent operations but no parent.
+// Importing copies the source, including its attributes, without unlinking it.
+static u32 detached_copy(Object *doc, Object *source, Bool deep, Object **out) {
+    Object *copy = make(NULL, source->kind, 1, 0);
+    if (!copy)
+        return OOM;
+    copy->tree = xml_clone_subtree(source->tree, source->index, deep);
+    if (!copy->tree) {
+        release(copy);
+        return OOM;
+    }
+    copy->thread = doc->thread;
+    attach_view(copy, doc);
+    *out = copy;
+    return 0;
+}
+
+static u32 __stdcall import_node(Object *doc, Object *source, Bool deep, Object **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    if (!source || (source->vt != element_vt && source->vt != node_vt && source->vt != attribute_vt))
+        return INVALID;
+    DOM_ACCESS(doc);
+    if (source->thread != doc->thread)
+        return WRONG_THREAD;
+    return detached_copy(doc, source, deep, out);
+}
+
 static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
     if (!out)
         return POINTER;
     *out = NULL;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
-    int document = o->kind == XML_DOCUMENT;
-    Object *copy = make(NULL, o->kind, document ? 0 : 1, 0);
+    DOM_ACCESS(o);
+    if (o->kind != XML_DOCUMENT)
+        return detached_copy(o->owner, o, deep, out);
+    Object *copy = make(NULL, XML_DOCUMENT, 0, 0);
     if (!copy)
         return OOM;
-    if (document) {
-        // Document trees are immutable. Loading a new document replaces
-        // only that object's reference and leaves the clone unaffected.
-        copy->preserve = o->preserve;
-        if (o->namespaces && !(copy->namespaces = SysAllocString(o->namespaces))) {
-            release(copy);
-            return OOM;
-        }
-        if (deep && o->tree) {
-            copy->ready = o->ready;
-            copy->tree = o->tree;
-            __atomic_add_fetch(&copy->tree->refs, 1, __ATOMIC_RELAXED);
-        }
-    } else {
-        copy->tree = xml_clone_subtree(o->tree, o->index, deep);
-        if (!copy->tree) {
-            release(copy);
-            return OOM;
-        }
-        attach_view(copy, o->owner);
+    // The shared tree becomes private on either document's next edit.
+    copy->thread = o->thread;
+    copy->preserve = o->preserve;
+    if (o->namespaces && !(copy->namespaces = SysAllocString(o->namespaces))) {
+        release(copy);
+        return OOM;
+    }
+    if (deep && o->tree) {
+        copy->ready = o->ready;
+        copy->tree = o->tree;
+        __atomic_add_fetch(&copy->tree->refs, 1, __ATOMIC_RELAXED);
     }
     *out = copy;
     return 0;
@@ -369,7 +621,7 @@ static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
 static Object *document(Object *o) { return o->owner ? o->owner : o; }
 
 static int child_type(Object *o) {
-    return o && (o->vt == element_vt || o->vt == node_vt) && o->tree && o->index;
+    return o && (o->vt == element_vt || o->vt == node_vt);
 }
 
 static void bind_node(Object *o, XmlTree *tree, u32 index) {
@@ -381,10 +633,14 @@ static void bind_node(Object *o, XmlTree *tree, u32 index) {
         for (u32 j = 0; j < o->count; ++j)
             o->items[j] = index + j + 1;
     } else if (o->live_children) {
-        // Replacement and removal never increase the parent's child count.
-        o->count = 0;
-        for (u32 j = tree->nodes[index].first; j; j = tree->nodes[j].next)
-            o->items[o->count++] = j;
+        // Live lists may grow. Traverse sibling links instead of storing
+        // indices in a fixed-size array reserved before an edit.
+        o->count = o->next_child = 0;
+        for (u32 j = tree->nodes[index].first; j; j = tree->nodes[j].next) {
+            if (o->count == o->cursor)
+                o->next_child = j;
+            ++o->count;
+        }
         if (o->cursor > o->count)
             o->cursor = o->count;
     }
@@ -395,9 +651,10 @@ static void bind_node(Object *o, XmlTree *tree, u32 index) {
 // XPath results keep their query snapshot. childNodes and attributes are live.
 static void splice_views(Object *doc, XmlTree *before, u32 at, XmlTree *after,
                          XmlTree *removed, u32 added) {
-    u32 end = before->nodes[at].end;
+    u32 end = removed ? before->nodes[at].end : at;
     for (Object *v = doc->views; v; v = v->next_view) {
-        if (v->tree != before || (v->kind == LIST && !v->live_children))
+        if (v->tree != before || (!before && !v->live_children) ||
+            (v->kind == LIST && !v->live_children))
             continue;
         u32 i = v->index;
         if (i >= at && i < end)
@@ -426,19 +683,35 @@ static void graft_views(Object *src, XmlTree *part, Object *dest, XmlTree *tree,
     release(src);
 }
 
-static u32 __stdcall replace_child(Object *o, Object *fresh, Object *old, Object **out) {
+// Only views rebound by splice_views may observe an in-place change.
+// Deep document clones and XPath snapshots retain the original tree.
+static int exclusive_snapshot(Object *doc, XmlTree *tree) {
+    if (!tree)
+        return 0;
+    u32 refs = doc->tree == tree;
+    for (Object *v = doc->views; v; v = v->next_view)
+        if (v->tree == tree && (v->kind != LIST || v->live_children))
+            ++refs;
+    return refs == __atomic_load_n(&tree->refs, __ATOMIC_RELAXED);
+}
+
+static u32 edit_child(Object *o, Object *fresh, Object *old, Object **out) {
+    DOM_ACCESS(o);
     if (out)
         *out = NULL;
     if ((o->kind != XML_ELEMENT && o->kind != XML_DOCUMENT) ||
-        !child_type(old) || (fresh && !child_type(fresh)))
+        (!fresh && !old) || (old && !child_type(old)) || (fresh && !child_type(fresh)))
         return INVALID;
-    if (o->thread != GetCurrentThreadId() || o->thread != old->thread ||
+    if ((old && o->thread != old->thread) ||
         (fresh && o->thread != fresh->thread))
         return WRONG_THREAD;
+    // Inspect mutable node locations only after the threading model check.
+    if ((old && (!old->tree || !old->index)) || (fresh && (!fresh->tree || !fresh->index)))
+        return INVALID;
     Object *dest = document(o), *src = fresh ? document(fresh) : NULL;
     XmlTree *base = o->tree, *input = fresh ? fresh->tree : NULL;
-    u32 at = old->index, first = fresh ? fresh->index : 0;
-    if (old->owner != dest || old->tree != base || base->nodes[at].parent != o->index)
+    u32 at = old ? old->index : 0, first = fresh ? fresh->index : 0, target = o->index;
+    if (old && (old->owner != dest || old->tree != base || base->nodes[at].parent != target))
         return INVALID;
     if (fresh && !o->index && fresh->kind != XML_ELEMENT &&
         fresh->kind != XML_PI && fresh->kind != XML_COMMENT)
@@ -446,7 +719,7 @@ static u32 __stdcall replace_child(Object *o, Object *fresh, Object *old, Object
     int same = input == base && src == dest;
     if (same && first <= o->index && o->index < input->nodes[first].end)
         return INVALID;
-    if (same && first == at)
+    if (same && (first == at || (!old && base->nodes[target].last == first)))
         goto success;
 
     XmlTree *source_after = NULL, *moving = NULL, *removed = NULL, *result = NULL;
@@ -454,7 +727,7 @@ static u32 __stdcall replace_child(Object *o, Object *fresh, Object *old, Object
     // A clone has a sentinel parent but no document child chain. All other
     // nodes must first be unlinked, even when moving between two documents.
     if (input && (input->nodes[first].parent || input->nodes[0].first)) {
-        source_after = xml_splice(input, first, NULL, 0, &hr);
+        source_after = xml_splice(input, input->nodes[first].parent, first, NULL, 0, 0, &hr);
         if (!source_after)
             goto done;
         moving = xml_clone_subtree(input, first, 1);
@@ -463,18 +736,26 @@ static u32 __stdcall replace_child(Object *o, Object *fresh, Object *old, Object
             goto done;
         }
         if (same) {
+            if (first < target)
+                target -= input->nodes[first].end - first;
             if (first < at)
                 at -= input->nodes[first].end - first;
             base = source_after;
         }
     }
-    result = xml_splice(base, at, input, first, &hr);
+    u32 insertion = base ? base->nodes[target].end : 1;
+    int exclusive = !old && !same && exclusive_snapshot(dest, base);
+    result = xml_splice(base, target, at, input, first, exclusive, &hr);
     if (!result)
         goto done;
-    removed = xml_clone_subtree(base, at, 1);
-    if (!removed) {
-        hr = OOM;
-        goto done;
+    if (old) {
+        removed = xml_clone_subtree(base, at, 1);
+        if (!removed) {
+            hr = OOM;
+            goto done;
+        }
+    } else {
+        at = insertion;
     }
     u32 added = input ? input->nodes[first].end - first : 0;
     if (source_after)
@@ -491,10 +772,23 @@ done:
         return hr;
 success:
     if (out) {
-        add_ref(old);
-        *out = old;
+        *out = old ? old : fresh;
+        add_ref(*out);
     }
     return 0;
+}
+
+static u32 __stdcall append_child(Object *o, Object *fresh, Object **out) {
+    return edit_child(o, fresh, NULL, out);
+}
+
+static u32 __stdcall replace_child(Object *o, Object *fresh, Object *old, Object **out) {
+    if (!old) {
+        if (out)
+            *out = NULL;
+        return INVALID;
+    }
+    return edit_child(o, fresh, old, out);
 }
 
 static u32 __stdcall remove_child(Object *o, Object *old, Object **out) {
@@ -503,8 +797,7 @@ static u32 __stdcall remove_child(Object *o, Object *old, Object **out) {
 
 #define RELATED(name, field)                                                       \
     static u32 __stdcall name(Object *o, Object **out) {                             \
-        if (o->thread != GetCurrentThreadId())                                       \
-            return WRONG_THREAD;                                                    \
+        DOM_ACCESS(o);                                                               \
         return node(o, o->tree ? o->tree->field : 0, out);                           \
     }
 RELATED(document_element, root)
@@ -515,6 +808,7 @@ RELATED(previous_sibling, nodes[o->index].prev)
 #undef RELATED
 
 static u32 __stdcall node_name(Object *o, u16 **out) {
+    DOM_ACCESS(o);
     switch (o->kind) {
     case XML_DOCUMENT: return return_text(out, L"#document");
     case XML_TEXT: return return_text(out, L"#text");
@@ -524,16 +818,14 @@ static u32 __stdcall node_name(Object *o, u16 **out) {
     }
 }
 static u32 __stdcall raw_xml(Object *o, u16 **out) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     return o->tree ? return_slice(out, o->tree->nodes[o->index].raw) : return_text(out, L"");
 }
 static u32 __stdcall text(Object *o, u16 **out) {
     if (!out)
         return POINTER;
     *out = NULL;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (!o->tree)
         return return_text(out, L"");
     const XmlNode *nodes = o->tree->nodes, *n = nodes + o->index;
@@ -569,8 +861,7 @@ static u32 as_variant(const XmlNode *n, Variant *out) {
     return hr;
 }
 static u32 __stdcall node_value(Object *o, Variant *out) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     return as_variant(o->tree ? o->tree->nodes + o->index : NULL, out);
 }
 // Early-bound clients also pass plain NUL-terminated UTF-16 names here.
@@ -590,51 +881,61 @@ static u32 named_attribute(const XmlNode *nodes, u32 element, const u16 *key) {
     return 0;
 }
 static u32 __stdcall get_attribute(Object *o, const u16 *key, Variant *out) {
+    DOM_ACCESS(o);
     const XmlNode *nodes = o->tree->nodes;
     u32 i = named_attribute(nodes, o->index, key);
     return as_variant(i ? nodes + i : NULL, out);
 }
 static u32 __stdcall attribute_node(Object *o, const u16 *key, Object **out) {
+    DOM_ACCESS(o);
     u32 i = named_attribute(o->tree->nodes, o->index, key);
     return node(o, i, out);
 }
 
 static u32 __stdcall item(Object *o, u32 i, Object **out) {
+    DOM_ACCESS(o);
+    if (o->live_children && i < o->count) {
+        u32 j = o->tree->nodes[o->index].first;
+        while (i--)
+            j = o->tree->nodes[j].next;
+        return node(o, j, out);
+    }
     return node(o, i < o->count ? o->items[i] : 0, out);
 }
 static u32 __stdcall next(Object *o, Object **out) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
-    u32 hr = item(o, o->cursor, out);
-    if (!hr)
+    DOM_ACCESS(o);
+    u32 hr = o->live_children ? node(o, o->next_child, out) : item(o, o->cursor, out);
+    if (!hr) {
         ++o->cursor;
+        if (o->live_children)
+            o->next_child = o->tree->nodes[o->next_child].next;
+    }
     return hr;
 }
 static u32 __stdcall reset(Object *o) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     o->cursor = 0;
+    if (o->live_children && o->tree)
+        o->next_child = o->tree->nodes[o->index].first;
     return 0;
 }
 static u32 __stdcall children(Object *o, Object **out) {
     if (!out)
         return POINTER;
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     const XmlNode *nodes = o->tree ? o->tree->nodes : NULL;
     u32 first = nodes ? nodes[o->index].first : 0;
-    u32 count = 0;
-    for (u32 i = first; i; i = nodes[i].next)
-        ++count;
-    Object *list = *out = make(o, LIST, o->index, count);
+    Object *list = *out = make(o, LIST, o->index, 0);
     if (!list)
         return OOM;
     list->live_children = 1;
+    list->next_child = first;
     for (u32 i = first; i; i = nodes[i].next)
-        list->items[list->count++] = i;
+        ++list->count;
     return 0;
 }
 static u32 __stdcall attributes(Object *o, Object **out) {
+    DOM_ACCESS(o);
     if (!out)
         return POINTER;
     *out = NULL;
@@ -745,10 +1046,7 @@ static int expand_name(XmlSlice *name, XmlSlice *uri, const u16 *bindings) {
     }
     return !prefix.len || declarations(bindings, prefix, uri);
 }
-static int expanded_equal(const XmlNode *nodes, u32 i, XmlSlice name, XmlSlice uri) {
-    XmlSlice local = nodes[i].name, prefix;
-    if (!split_name(&local, &prefix) || !xml_equal(local, name))
-        return 0;
+static int namespace_matches(const XmlNode *nodes, u32 i, XmlSlice prefix, XmlSlice uri) {
     if (xml_equal(prefix, (XmlSlice){L"xml",3}))
         return xml_equal(uri, (XmlSlice){L"http://www.w3.org/XML/1998/namespace",36});
     if (nodes[i].type == XML_ATTRIBUTE) {
@@ -768,6 +1066,12 @@ static int expanded_equal(const XmlNode *nodes, u32 i, XmlSlice name, XmlSlice u
         }
     }
     return !prefix.len && !uri.len;
+}
+static int expanded_equal(const XmlNode *nodes, u32 i, XmlSlice name, XmlSlice uri) {
+    XmlSlice local = nodes[i].name, prefix;
+    if (!split_name(&local, &prefix) || !xml_equal(local, name))
+        return 0;
+    return namespace_matches(nodes, i, prefix, uri);
 }
 static u32 path_char(XmlSlice *s) {
     u32 ch = *s->p++;
@@ -872,8 +1176,7 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
     return deep || i == root;
 }
 static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int tag_name, Step *steps) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     u32 units = SysStringLen(path);
     if (!units || units > 4096 || (SysStringByteLen(path) & 1))
         return INVALID;
@@ -949,9 +1252,24 @@ static u32 __stdcall tags(Object *o, const u16 *path, Object **out) {
     return select_path(o, path, out, 0, 1);
 }
 
+#include "xml_schema.h"
+
+static u32 __stdcall validate_node(Object *doc, Object *source, Object **error) {
+    if (!error)
+        return POINTER;
+    *error = NULL;
+    DOM_ACCESS(doc);
+    if (!source)
+        return INVALID;
+    if (source == doc || (source->vt == element_vt && source->owner == doc &&
+                          source->tree == doc->tree && source->index == doc->tree->root))
+        return validate_document(doc, error);
+    return UNSUPPORTED;
+}
+
 // The dual interfaces expose only the implemented operations to scripting
 // clients. Slot numbers below refer to the public MSXML vtables.
-enum { METHOD = 1, GET = 2, PUT = 4, NODES = (1 << (XML_DOCUMENT + 1)) - 1,
+enum { METHOD = 1, GET = 2, PUT = 4, PUTREF = 8, CACHE = 1 << SCHEMAS, NODES = (1 << (XML_DOCUMENT + 1)) - 1,
        DOC = 1 << XML_DOCUMENT, ELEM = 1 << XML_ELEMENT, ATTR = 1 << XML_ATTRIBUTE,
        ITEMS = (1 << LIST) | (1 << MAP), ERR = 1 << ERROR_INFO, DYNAMIC = 0xff };
 typedef struct {
@@ -973,6 +1291,7 @@ static const Member members[] = {
     {"attributes", 12, NODES, GET, 17, 0, VT_DISPATCH},
     {"replacechild", 14, NODES, METHOD, 19, VT_DISPATCH, VT_DISPATCH},
     {"removechild", 15, NODES, METHOD, 20, VT_DISPATCH, VT_DISPATCH},
+    {"appendchild", 16, NODES, METHOD, 21, VT_DISPATCH, VT_DISPATCH},
     {"haschildnodes", 17, NODES, METHOD, 22, 0, VT_BOOL},
     {"ownerdocument", 18, NODES, GET, 23, 0, VT_DISPATCH},
     {"clonenode", 19, NODES, METHOD, 24, VT_BOOL, VT_DISPATCH},
@@ -987,9 +1306,18 @@ static const Member members[] = {
     {"parseerror", 59, DOC, GET, 60, 0, VT_DISPATCH},
     {"async", 61, DOC, GET | PUT, 62, 0, VT_BOOL},
     {"loadxml", 63, DOC, METHOD, 65, VT_BSTR, VT_BOOL},
+    {"save", 64, DOC, METHOD, 66, VT_BSTR, VT_EMPTY},
     {"validateonparse", 65, DOC, GET | PUT, 67, 0, VT_BOOL},
     {"resolveexternals", 66, DOC, GET | PUT, 69, 0, VT_BOOL},
     {"preservewhitespace", 67, DOC, GET | PUT, 71, 0, VT_BOOL},
+    {"schemas", 201, DOC, GET | PUTREF, 77, 0, DYNAMIC},
+    {"validate", 202, DOC, METHOD, 79, 0, VT_DISPATCH},
+    {"add", 3, CACHE, METHOD, 7, DYNAMIC, VT_EMPTY},
+    {"get", 4, CACHE, METHOD, 8, VT_BSTR, VT_DISPATCH},
+    {"remove", 5, CACHE, METHOD, 9, VT_BSTR, VT_EMPTY},
+    {"length", 6, CACHE, GET, 10, 0, VT_I4},
+    {"namespaceuri", 7, CACHE, GET, 11, VT_I4, VT_BSTR},
+    {"addcollection", 8, CACHE, METHOD, 12, VT_DISPATCH, VT_EMPTY},
     {"item", 0, ITEMS, GET, 0, VT_I4, VT_DISPATCH},
     {"length", 74, ITEMS, GET, 0, 0, VT_I4},
     {"nextnode", 76, 1 << LIST, METHOD, 9, 0, VT_DISPATCH},
@@ -1004,7 +1332,9 @@ static const Member members[] = {
     {"name", 118, ATTR, GET, 43, 0, VT_BSTR},
     {"value", 120, ATTR, GET, 44, 0, DYNAMIC},
     {"errorcode", 0, ERR, GET, 7, 0, VT_I4},
+    {"url", 179, ERR, GET, 8, 0, VT_BSTR},
     {"reason", 180, ERR, GET, 9, 0, VT_BSTR},
+    {"srctext", 181, ERR, GET, 10, 0, VT_BSTR},
     {"line", 182, ERR, GET, 11, 0, VT_I4},
     {"linepos", 183, ERR, GET, 12, 0, VT_I4},
     {"filepos", 184, ERR, GET, 13, 0, VT_I4},
@@ -1027,8 +1357,7 @@ static int property_name(const u16 *s, const char *name) {
     return n == SysStringLen(s) && same_name(s, name);
 }
 static u32 __stdcall set_property(Object *o, const u16 *name, Variant v) {
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (property_name(name, "prohibitdtd")) {
         if (v.type != VT_BOOL)
             return BAD_TYPE;
@@ -1058,8 +1387,7 @@ static u32 __stdcall get_property(Object *o, const u16 *name, Variant *v) {
     if (!v)
         return POINTER;
     *v = (Variant){0};
-    if (o->thread != GetCurrentThreadId())
-        return WRONG_THREAD;
+    DOM_ACCESS(o);
     if (property_name(name, "prohibitdtd")) {
         v->type = VT_BOOL;
         v->boolean = -1;
@@ -1103,17 +1431,31 @@ typedef struct {
 
 static u32 invoke_member(Object *o, const Member *m, int put, Variant *arg, Variant *v) {
     const void *f = o->vt[m->slot];
+    if (m->mask == DOC && m->slot == 77)
+        return put ? put_schemas(o, *arg) : get_schemas(o, v);
+    if (m->mask == CACHE && m->slot == 7)
+        return arg[1].type == VT_BSTR ? schema_add(o, arg[1].string, arg[0]) : (u32)BAD_TYPE;
     if (put) {
         if (arg->type != VT_BOOL)
             return BAD_TYPE;
+        if (m->slot == 67)
+            return put_validate(o, arg->boolean);
         return m->slot == 71 ? put_preserve(o, arg->boolean) : put_disabled(o, arg->boolean);
     }
     if (m->in && m->in != arg->type)
         return BAD_TYPE;
     if (m->out != DYNAMIC)
         v->type = m->out;
+    if (m->mask == CACHE) {
+        if (m->slot == 9)
+            return schema_remove(o, arg->string);
+        if (m->slot == 11)
+            return schema_namespace(o, arg->number, &v->string);
+        if (m->slot == 12)
+            return schema_merge(o, arg->object);
+    }
     switch (m->out) {
-    case VT_EMPTY: return reset(o);
+    case VT_EMPTY: return m->slot == 66 ? save(o, *arg) : reset(o);
     case VT_I4: {
         u32 value = 0;
         u32 hr = m->mask == ITEMS ? length(o, &value) : ((u32(__stdcall *)(Object *, u32 *))f)(o, &value);
@@ -1132,7 +1474,8 @@ static u32 invoke_member(Object *o, const Member *m, int put, Variant *arg, Vari
             if (m->slot == 19 && arg[1].type != VT_DISPATCH && arg[1].type != VT_NULL)
                 return BAD_TYPE;
             Object *fresh = m->slot == 19 && arg[1].type == VT_DISPATCH ? arg[1].object : NULL;
-            hr = replace_child(o, fresh, arg[0].object, &result);
+            hr = m->slot == 21 ? append_child(o, arg[0].object, &result) :
+                                 replace_child(o, fresh, arg[0].object, &result);
         } else if (m->in == VT_I4)
             hr = item(o, arg->number, &result);
         else if (m->in == VT_BOOL)
@@ -1156,20 +1499,22 @@ static u32 __stdcall invoke(Object *o, int id, const u8 *iid, u32 lcid, u16 flag
         return INVALID;
     if (!guid(iid, (u8[16]){0}))
         return 0x80020001;
-    int put = flags == PUT;
+    int put = flags == PUT || flags == PUTREF;
     VariantInit(result);
     for (u32 i = 0; i < sizeof(members) / sizeof(*members); ++i) {
         const Member *m = members + i;
         if (m->id != id || !(m->mask & (1 << o->kind)) || !(m->flags & flags))
             continue;
-        if (params->count != (m->slot == 19 ? 2u : (u32)(put || m->in)))
+        int pair = m->slot == 19 || (m->mask == CACHE && m->slot == 7);
+        if (params->count != (pair ? 2u : (u32)(put || m->in)))
             return 0x8002000e; // DISP_E_BADPARAMCOUNT
         if (params->named_count != (u32)put || (put && (!params->named || *params->named != -3)))
             return 0x80020004; // DISP_E_PARAMNOTFOUND
         Variant v = {0};
         u32 hr = invoke_member(o, m, put, params->args, &v);
         if (hr == (u32)BAD_TYPE && arg_error)
-            *arg_error = m->slot == 19 && params->args[0].type == VT_DISPATCH;
+            *arg_error = pair && (m->slot == 19 ? params->args[0].type == VT_DISPATCH :
+                                                   params->args[1].type != VT_BSTR);
         if (result && !(hr >> 31))
             *result = v;
         else
@@ -1194,10 +1539,22 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
 #define DISPATCH UNKNOWN, type_info_count, no3, ids, invoke
 #define NODE DISPATCH, \
     /*  7 */ node_name, node_value, no4, node_type, parent, children, first_child, last_child, \
-    /* 15 */ previous_sibling, next_sibling, attributes, no6, replace_child, remove_child, no2, has_children, owner, \
+    /* 15 */ previous_sibling, next_sibling, attributes, no6, replace_child, remove_child, append_child, has_children, owner, \
     /* 24 */ clone_node, no1, text, no1, no1, no1, no1, no4, no1, no1, raw_xml, no2, \
     /* 36 */ select_many, select_one, no1, no1, no1, no1, no5
 
+#include "xml_transform.h"
+static const void *const xsl_template_vt[] = {
+    DISPATCH, set_stylesheet, get_stylesheet, create_processor
+};
+static const void *const processor_vt[] = {
+    DISPATCH, set_input, get_input, get_template, no2, no1, no1, set_output, get_output,
+    transform, processor_reset, ready_state, add_parameter, no2, get_stylesheet
+};
+static const void *const schema_vt[] = {
+    DISPATCH, schema_add, schema_get, schema_remove, length, schema_namespace,
+    schema_merge, no1, schema_check, put_validate, get_validate, no2, no2
+};
 static const void *const factory_vt[] = {UNKNOWN, create, lock_server};
 static const void *const node_vt[] = {NODE};
 static const void *const element_vt[] = {
@@ -1208,12 +1565,13 @@ static const void *const document_vt[] = {
     NODE,
     /* 43 */ no1, no1, document_element, no1, no2, no1, no2, no2, no2, no3, no2, no2,
     /* 55 */ tags, no7, no2, load, ready_state, parse_error, no1, disabled, put_disabled,
-    /* 64 */ no0, load_xml, no4, disabled, put_disabled, disabled, put_disabled,
+    /* 64 */ no0, load_xml, save, get_validate, put_validate, disabled, put_disabled,
     /* 71 */ preserve, put_preserve, no4, no4, no4,
-    /* 76 */ no1, no1, no4, no1, set_property, get_property
+    /* 76 */ no1, get_schemas, put_schemas, validate_document, set_property, get_property,
+    /* 82 */ validate_node, import_node
 };
 static const void *const list_vt[] = {DISPATCH, item, length, next, reset, no1};
 static const void *const map_vt[] = {
     DISPATCH, attribute_node, no2, no2, item, length, no3, no3, next, reset, no1
 };
-static const void *const error_vt[] = {DISPATCH, error_code, no1, reason, no1, line, column, file_pos};
+static const void *const error_vt[] = {DISPATCH, error_code, error_url, reason, source_text, line, column, file_pos};

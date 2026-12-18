@@ -498,8 +498,30 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         return namespace::write_map(file, pid, buf_ptr, len);
     }
     if let crate::fs::fd_table::FdKind::PipeWrite { pipe_id } | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } = entry.kind {
-        if len > crate::ipc::anon_pipe::PIPE_BUF_SIZE as u64 && crate::ipc::anon_pipe::packet_mode(pipe_id) {
-            return packet_pipe::transfer(pipe_id, &[(buf_ptr, len)], true, entry.flags.nonblock);
+        let limit = crate::ipc::anon_pipe::PIPE_BUF_SIZE as u64;
+        if len > limit {
+            if crate::ipc::anon_pipe::packet_mode(pipe_id) {
+                return packet_pipe::transfer(pipe_id, &[(buf_ptr, len)], true, entry.flags.nonblock);
+            }
+            // PIPE_BUF is an atomicity guarantee. A blocking stream write
+            // continues as readers drain the pipe. Keep the kernel copy
+            // bounded and preserve progress on interruption or peer close.
+            let mut done = 0;
+            while done < len {
+                let n = (len - done).min(limit);
+                let Some(ptr) = buf_ptr.checked_add(done) else {
+                    return if done == 0 { linux_err(EFAULT) } else { done };
+                };
+                let ret = socket::pair_write(pipe_id, false, ptr, n, entry.flags.nonblock);
+                if (ret as i64) < 0 {
+                    return if done == 0 { ret } else { done };
+                }
+                done += ret;
+                if ret < n || entry.flags.nonblock {
+                    break;
+                }
+            }
+            return done;
         }
         return socket::pair_write(pipe_id, false, buf_ptr, len, entry.flags.nonblock);
     }

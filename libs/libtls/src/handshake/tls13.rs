@@ -1,7 +1,7 @@
 //! TLS 1.3 handshake state machine (RFC 8446).
 //!
 //! Implements the full TLS 1.3 client handshake:
-//! 1. Send ClientHello (with X25519 key share)
+//! 1. Send ClientHello (with X25519 and secp256r1 key shares)
 //! 2. Receive ServerHello (get server's key share)
 //! 3. Derive handshake keys (HKDF)
 //! 4. Receive EncryptedExtensions, Certificate, CertificateVerify, Finished
@@ -32,6 +32,64 @@ pub struct Tls13Handshake {
     pub server_app_iv: Vec<u8>,
 }
 
+use p256::elliptic_curve::{sec1::ToSec1Point, zeroize::Zeroizing};
+
+/// Ephemeral keys for one connection. Both TLS 1.3 entry points use the
+/// same ClientHello construction and validate the selected group identically.
+pub(crate) struct ClientShares {
+    x25519: Zeroizing<[u8; 32]>,
+    p256: p256::SecretKey,
+}
+
+impl ClientShares {
+    pub(crate) fn new(random: crate::RandomFn) -> Result<Self, TlsError> {
+        let mut x25519 = Zeroizing::new([0; 32]);
+        let mut candidate = Zeroizing::new([0; 32]);
+        if random(&mut x25519[..]) != 32 {
+            return Err(TlsError::KeyExchangeFailed);
+        }
+        // Rejection sampling for a nonzero scalar in the P-256 group.
+        // Bound retries so a broken randomness provider cannot hang Surf.
+        for _ in 0..8 {
+            if random(&mut candidate[..]) != 32 {
+                break;
+            }
+            if let Ok(p256) = p256::SecretKey::from_slice(&candidate[..]) {
+                return Ok(Self { x25519, p256 });
+            }
+        }
+        Err(TlsError::KeyExchangeFailed)
+    }
+
+    pub(crate) fn client_hello(&self, random: &[u8; 32], host: &str) -> Vec<u8> {
+        let point = self.p256.public_key().to_sec1_point(false);
+        let point = point.as_bytes().try_into().expect("uncompressed P-256");
+        extensions::client_hello(
+            random,
+            host,
+            &x25519::x25519_base(&self.x25519),
+            Some(point),
+        )
+    }
+
+    pub(crate) fn agree(&self, group: u16, data: &[u8]) -> Result<[u8; 32], TlsError> {
+        if group == NamedGroup::X25519 as u16 {
+            let peer = data.try_into().map_err(|_| TlsError::KeyExchangeFailed)?;
+            let secret = x25519::x25519(&self.x25519, peer);
+            if secret.iter().fold(0u8, |acc, &b| acc | b) != 0 {
+                return Ok(secret);
+            }
+        } else if group == NamedGroup::Secp256r1 as u16 && data.len() == 65 && data[0] == 4 {
+            let peer =
+                p256::PublicKey::from_sec1_bytes(data).map_err(|_| TlsError::KeyExchangeFailed)?;
+            let secret =
+                p256::ecdh::diffie_hellman(self.p256.to_nonzero_scalar(), peer.as_affine());
+            return Ok((*secret.raw_secret_bytes()).into());
+        }
+        Err(TlsError::KeyExchangeFailed)
+    }
+}
+
 /// Perform the TLS 1.3 client handshake.
 pub fn do_handshake(
     fd: u32,
@@ -40,17 +98,16 @@ pub fn do_handshake(
     recv_fn: fn(u32, &mut [u8]) -> i32,
     random_fn: fn(&mut [u8]) -> u32,
 ) -> Result<Tls13Handshake, TlsError> {
-    // 1. Generate ephemeral X25519 key pair
-    let mut private_key = [0u8; 32];
-    random_fn(&mut private_key);
-    let public_key = x25519::x25519_base(&private_key);
+    let shares = ClientShares::new(random_fn)?;
 
     // 2. Generate client random
     let mut client_random = [0u8; 32];
-    random_fn(&mut client_random);
+    if random_fn(&mut client_random) != 32 {
+        return Err(TlsError::KeyExchangeFailed);
+    }
 
     // 3. Build and send ClientHello
-    let client_hello = extensions::build_client_hello(&client_random, host, &public_key);
+    let client_hello = shares.client_hello(&client_random, host);
 
     // Transcript hash starts with ClientHello
     let mut transcript = Vec::with_capacity(4096);
@@ -69,18 +126,7 @@ pub fn do_handshake(
     // Parse ServerHello
     let (cipher_suite, server_key_share) = parse_server_hello(&server_hello_raw)?;
 
-    // 5. Compute shared secret via X25519
-    let shared_secret = match server_key_share {
-        (group, ref key_data) if group == NamedGroup::X25519 as u16 => {
-            if key_data.len() != 32 {
-                return Err(TlsError::KeyExchangeFailed);
-            }
-            let mut peer_key = [0u8; 32];
-            peer_key.copy_from_slice(key_data);
-            x25519::x25519(&private_key, &peer_key)
-        }
-        _ => return Err(TlsError::KeyExchangeFailed),
-    };
+    let shared_secret = shares.agree(server_key_share.0, &server_key_share.1)?;
 
     // 6. Derive handshake keys using HKDF
     let hash_len = cipher_suite.hash_len();
@@ -641,4 +687,28 @@ pub fn encrypt_record(
     record.extend_from_slice(&inner);
     record.extend_from_slice(&tag);
     record
+}
+
+#[cfg(test)]
+mod key_share_tests {
+    use super::*;
+
+    #[test]
+    fn reject_invalid_peer_shares_and_failed_randomness() {
+        assert!(ClientShares::new(|_| 0).is_err());
+        assert!(ClientShares::new(|buf| buf.len() as u32).is_err());
+        let keys = ClientShares::new(|buf| {
+            buf.fill(1);
+            buf.len() as u32
+        })
+        .unwrap();
+        let p256 = NamedGroup::Secp256r1 as u16;
+        let mut invalid = [0; 65];
+        invalid[0] = 4;
+        assert!(keys.agree(p256, &invalid).is_err());
+        assert!(keys.agree(p256, &[2; 33]).is_err());
+        assert!(keys.agree(p256, &[0]).is_err());
+        assert!(keys.agree(NamedGroup::X25519 as u16, &[0; 32]).is_err());
+        assert!(keys.agree(0xffff, &[1; 32]).is_err());
+    }
 }

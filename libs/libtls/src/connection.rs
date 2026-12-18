@@ -42,17 +42,12 @@ pub struct TlsConnection {
 impl TlsConnection {
     /// Perform a TLS handshake over the given TCP socket.
     pub fn connect(fd: u32, host: &str) -> Result<Self, TlsError> {
-        // Generate ephemeral X25519 keypair
-        let mut private_key = [0u8; 32];
-        transport_random(&mut private_key);
-        let public_key = crate::crypto::x25519::x25519_base(&private_key);
-
-        // Generate client random
+        let shares = tls13::ClientShares::new(transport_random)?;
         let mut client_random = [0u8; 32];
-        transport_random(&mut client_random);
-
-        // Build ClientHello
-        let client_hello = extensions::build_client_hello(&client_random, host, &public_key);
+        if transport_random(&mut client_random) != 32 {
+            return Err(TlsError::KeyExchangeFailed);
+        }
+        let client_hello = shares.client_hello(&client_random, host);
 
         // Start transcript
         let mut transcript = Vec::with_capacity(4096);
@@ -74,15 +69,7 @@ impl TlsConnection {
         match version {
             NegotiatedVersion::Tls13 => {
                 // Continue TLS 1.3 handshake from the ServerHello we already received.
-                let hs = do_tls13_continuation(
-                    fd,
-                    &private_key,
-                    &public_key,
-                    &client_random,
-                    &client_hello,
-                    &server_hello,
-                    host,
-                )?;
+                let hs = do_tls13_continuation(fd, &shares, &client_hello, &server_hello, host)?;
 
                 Ok(Self {
                     fd,
@@ -442,9 +429,7 @@ fn recv_exact_raw(fd: u32, buf: &mut [u8]) -> Result<(), TlsError> {
 /// Continue TLS 1.3 handshake after we've already exchanged ClientHello/ServerHello.
 fn do_tls13_continuation(
     fd: u32,
-    private_key: &[u8; 32],
-    _public_key: &[u8; 32],
-    _client_random: &[u8; 32],
+    shares: &tls13::ClientShares,
     client_hello: &[u8],
     server_hello: &[u8],
     _host: &str,
@@ -452,13 +437,7 @@ fn do_tls13_continuation(
     // Parse ServerHello for cipher suite and key share
     let (cipher_suite, (group, server_key_data)) = parse_server_hello_full(server_hello)?;
 
-    // Compute shared secret
-    if group != crate::cipher_suite::NamedGroup::X25519 as u16 || server_key_data.len() != 32 {
-        return Err(TlsError::KeyExchangeFailed);
-    }
-    let mut peer_key = [0u8; 32];
-    peer_key.copy_from_slice(&server_key_data);
-    let shared_secret = crate::crypto::x25519::x25519(private_key, &peer_key);
+    let shared_secret = shares.agree(group, &server_key_data)?;
 
     // Build transcript from the messages we already have
     let mut transcript = Vec::with_capacity(4096);

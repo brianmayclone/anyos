@@ -128,3 +128,27 @@ EXPORTS
     gl_shadow_get_texture
     gl_shadow_get_map_size
     gl_init_software
+    glCreateBuffers
+    glIsBuffer
+    glNamedBufferData
+    glNamedBufferStorage
+    glBufferStorage
+    glNamedBufferSubData
+    glGetBufferSubData
+    glCopyBufferSubData
+    glGetBufferPointerv
+    glGetNamedBufferSubData
+    glCopyNamedBufferSubData
+    glGetNamedBufferParameteriv
+    glGetNamedBufferParameteri64v
+    glGetBufferParameteriv
+    glGetBufferParameteri64v
+    glMapBuffer
+    glMapNamedBuffer
+    glMapNamedBufferRange
+    glMapBufferRange
+    glFlushMappedNamedBufferRange
+    glFlushMappedBufferRange
+    glUnmapNamedBuffer
+    glUnmapBuffer
+    glGetNamedBufferPointerv

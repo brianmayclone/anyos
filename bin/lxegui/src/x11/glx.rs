@@ -4,7 +4,7 @@
 //! of legacy indirect GL commands in the anyOS graphics driver.
 use super::{
     drawable::Drawables,
-    protocol::{error, id, put16, put32, reply, RESOURCE_MASK},
+    protocol::{error, id, put16, put32, reply, ARGB_VISUAL, RESOURCE_MASK},
     VISUAL,
 };
 use alloc::{collections::BTreeMap, vec::Vec};
@@ -16,6 +16,7 @@ const BAD_CONTEXT: u8 = ERROR;
 const BAD_DRAWABLE: u8 = ERROR + 2;
 const BAD_FB: u8 = ERROR + 9;
 const CONFIG: u32 = 0x40;
+const ARGB_CONFIG: u32 = 0x41;
 const FB_ID: u32 = 0x8013;
 const VISUAL_ID: u32 = 0x800b;
 const SCREEN: u32 = 0x800c;
@@ -44,7 +45,7 @@ fn pairs(seq: u16, attrs: &[(u32, u32)]) -> Vec<u8> {
 
 fn configs(seq: u16, legacy: bool) -> Vec<u8> {
     // TrueColor BGRA8, double buffering, depth24/stencil8. X11 stores
-    // 24 meaningful color bits per pixel and ignores the alpha byte.
+    // RGB24 by default. A separate ARGB32 config preserves window alpha.
     if legacy {
         // Fixed core layout followed by the optional token/value pairs.
         let values = [
@@ -86,8 +87,18 @@ fn configs(seq: u16, legacy: bool) -> Vec<u8> {
             (0x8017, 4096),
             (0x8018, 4096 * 4096),
         ];
-        let mut out = pairs(seq, &attrs);
-        put32(&mut out, 8, 1);
+        let mut out = reply(seq, attrs.len() * 16);
+        for (i, (visual, config)) in [(VISUAL, CONFIG), (ARGB_VISUAL, ARGB_CONFIG)].into_iter().enumerate() {
+            let mut props = attrs;
+            props[0].1 = visual;
+            props[1].1 = config;
+            let start = 32 + i * attrs.len() * 8;
+            for (p, (key, value)) in out[start..].chunks_exact_mut(8).zip(props) {
+                put32(p, 0, key);
+                put32(p, 4, value);
+            }
+        }
+        put32(&mut out, 8, 2);
         put32(&mut out, 12, attrs.len() as u32);
         out
     }
@@ -95,7 +106,7 @@ fn configs(seq: u16, legacy: bool) -> Vec<u8> {
 
 #[derive(Default)]
 pub(super) struct Glx {
-    contexts: BTreeMap<u32, u32>,
+    contexts: BTreeMap<u32, (u32, u32)>,
     pub(super) indirect: Option<u32>,
     // GLXWindow -> X window or GLXPbuffer -> underlying offscreen pixmap.
     drawables: BTreeMap<u32, u32>,
@@ -190,10 +201,10 @@ impl Glx {
                 if self.contexts.len() >= MAX_RESOURCES {
                     return fail(11, xid);
                 }
-                if op == 3 && format != VISUAL {
+                if op == 3 && !matches!(format, VISUAL | ARGB_VISUAL) {
                     return fail(8, format);
                 }
-                if op != 3 && format != CONFIG {
+                if op != 3 && !matches!(format, CONFIG | ARGB_CONFIG) {
                     return fail(BAD_FB, format);
                 }
                 if op == 24 && id(b, 16) != RGBA_TYPE {
@@ -210,12 +221,16 @@ impl Glx {
                 } else if self.indirect == Some(share) {
                     return fail(8, share);
                 }
-                self.contexts.insert(xid, share);
+                let config = match format {
+                    ARGB_VISUAL | ARGB_CONFIG => ARGB_CONFIG,
+                    _ => CONFIG,
+                };
+                self.contexts.insert(xid, (share, config));
                 return None;
             }
             4 | 6 | 25 if b.len() == 8 => {
                 let xid = id(b, 4);
-                let Some(&share) = self.contexts.get(&xid) else {
+                let Some(&(share, config)) = self.contexts.get(&xid) else {
                     return fail(BAD_CONTEXT, xid);
                 };
                 if op == 4 {
@@ -234,9 +249,9 @@ impl Glx {
                         seq,
                         &[
                             (0x800a, share),
-                            (VISUAL_ID, VISUAL),
+                            (VISUAL_ID, if config == ARGB_CONFIG { ARGB_VISUAL } else { VISUAL }),
                             (SCREEN, 0),
-                            (FB_ID, CONFIG),
+                            (FB_ID, config),
                             (RENDER_TYPE, RGBA_TYPE),
                         ],
                     )
@@ -247,7 +262,8 @@ impl Glx {
                 if !alloc_id(xid) || !self.available(xid, tree) {
                     return fail(14, xid);
                 }
-                if id(b, 8) != CONFIG {
+                let config = id(b, 8);
+                if !matches!(config, CONFIG | ARGB_CONFIG) {
                     return fail(BAD_FB, id(b, 8));
                 }
                 if self.drawables.len() >= MAX_RESOURCES {
@@ -255,14 +271,20 @@ impl Glx {
                 }
                 let target = if op == 31 {
                     let win = id(b, 12);
-                    if !tree.get(win).is_ok_and(|s| s.parent != 0) {
+                    let Ok(surface) = tree.get(win) else {
                         return fail(3, win);
+                    };
+                    if surface.parent == 0 {
+                        return fail(3, win);
+                    }
+                    if (surface.depth == 32) != (config == ARGB_CONFIG) {
+                        return fail(8, win);
                     }
                     win
                 } else {
                     let mut req = [0; 16];
                     req[0] = 53;
-                    req[1] = 24;
+                    req[1] = if config == ARGB_CONFIG { 32 } else { 24 };
                     put32(&mut req, 4, xid);
                     for pair in b[20..].chunks_exact(8) {
                         let at = match id(pair, 0) {
@@ -310,7 +332,7 @@ impl Glx {
                 pairs(
                     seq,
                     &[
-                        (FB_ID, CONFIG),
+                        (FB_ID, if surface.depth == 32 { ARGB_CONFIG } else { CONFIG }),
                         (0x801d, surface.w as u32),
                         (0x801e, surface.h as u32),
                         (0x801f, 0),

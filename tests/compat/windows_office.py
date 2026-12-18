@@ -232,6 +232,23 @@ def stage(args, work):
     return disk, commands
 
 
+def click_to_run_workers(output):
+    for child in re.finditer(rb"wxe spawn: '[^'\r\n]*/OfficeClickToRun\.exe' -> T(\d+) \(pe32\+", output, re.I):
+        pattern = rb"lxe exit: tid=" + child[1] + rb" parent=\d+ code=(\d+)\b"
+        child_log = output[child.end():]
+        ended = re.search(pattern, child_log)
+        fault = re.search(rb"--- Thread Crash Report ---[^\n]*\n[^\n]*\bTID:\s*" + child[1] + rb"\b", child_log)
+        yield pattern, ended, fault
+
+
+def installer_timeout(target, payload, override):
+    if override is not None:
+        return override
+    if payload and target == "setup.exe /configure odt.xml":
+        return 1800
+    return 60
+
+
 def process_result(output, timed_out, timeout=60):
     """Keep failures in workers visible even if the primary thread returned zero."""
     started = re.search(rb"wxe run: process \d+ exited with (\d+)", output)
@@ -275,11 +292,7 @@ def process_result(output, timed_out, timeout=60):
     success = not timed_out and status == 0 and not failure
     # A launcher can exit cleanly while its real bootstrap fails. Match
     # only children observed in this run and require the complete TID.
-    for child in re.finditer(rb"wxe spawn: '[^'\r\n]*/OfficeClickToRun\.exe' -> T(\d+) \(pe32\+", output, re.I):
-        pattern = rb"lxe exit: tid=" + child[1] + rb" parent=\d+ code=(\d+)\b"
-        child_log = output[child.end():]
-        ended = re.search(pattern, child_log)
-        fault = re.search(rb"--- Thread Crash Report ---[^\n]*\n[^\n]*\bTID:\s*" + child[1] + rb"\b", child_log)
+    for _, ended, fault in click_to_run_workers(output):
         if fault and (not ended or fault.start() < ended.start()):
             result += "  OfficeClickToRun.exe main thread crashed"
             success = False
@@ -313,6 +326,18 @@ def diagnose(guest, target, timeout=60):
             child = retail_child(output)
             if child and not re.search(child[1], output):
                 output += guest.wait(child[1], max(0, deadline - time.monotonic()))
+        # A detached deployment may continue after the setup launcher exits.
+        # Recheck the entire run after each wait: workers can spawn more workers
+        # and finish out of order. Never reset the original time budget.
+        if target == "setup.exe /configure odt.xml":
+            while True:
+                workers = list(click_to_run_workers(output))
+                if any(fault for _, _, fault in workers):
+                    break
+                pending = next((pattern for pattern, ended, _ in workers if not ended), None)
+                if pending is None:
+                    break
+                output += guest.wait(pending + rb"\s", max(0, deadline - time.monotonic()))
     except TimeoutError:
         # A modal prompt or worker wait must not prevent testing the
         # remaining executables. Never send input to a possible EULA.
@@ -347,8 +372,8 @@ def diagnose(guest, target, timeout=60):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--installer-timeout", type=int, default=60,
-                        help="seconds per installer invocation (default 60)")
+    parser.add_argument("--installer-timeout", type=int,
+                        help="override seconds per invocation (1800 for full ODT deployment, 60 otherwise)")
     parser.add_argument("--odt", type=Path, help="Microsoft ODT 16.0.20527.20150")
     parser.add_argument("--odt-de-root", type=Path,
                         help="Root containing pinned Office/Data x64 de-DE 16.0.18025.20140 files")
@@ -380,7 +405,7 @@ def main():
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     args = parser.parse_args()
-    if args.installer_timeout < 1:
+    if args.installer_timeout is not None and args.installer_timeout < 1:
         parser.error("--installer-timeout must be positive")
     if not (args.odt or args.retail_root or args.msaa_probe or args.xml_probe):
         parser.error("provide --odt, --retail-root, --msaa-probe or --xml-probe")
@@ -418,7 +443,8 @@ def main():
             run_args.output = folder
             with boot(run_args, disk, online=False, fresh=True) as guest:
                 guest.command("wxe setup")
-                results.append(diagnose(guest, target, args.installer_timeout))
+                budget = installer_timeout(target, args.odt_payload or args.odt_de_root, args.installer_timeout)
+                results.append(diagnose(guest, target, budget))
     print("Installer diagnostics only. Word and Excel were not verified.")
     return 0 if all(results) else 1
 

@@ -4,10 +4,32 @@ import io
 import unittest
 from unittest.mock import Mock
 
-from windows_office import RETAIL_LAUNCH, diagnose, process_result
+from windows_office import RETAIL_LAUNCH, diagnose, installer_timeout, process_result
 
 
 class InstallerResult(unittest.TestCase):
+    def test_deployment_budget(self):
+        target = "setup.exe /configure odt.xml"
+        self.assertEqual(installer_timeout(target, True, None), 1800)
+        self.assertEqual(installer_timeout(target, False, None), 60)
+        self.assertEqual(installer_timeout("odt.exe", True, None), 60)
+        self.assertEqual(installer_timeout(target, True, 900), 900)
+
+    def test_detached_workers_share_deadline(self):
+        guest = Mock(offset=0, done=b"code=0 ")
+        for code in (0, 7):
+            guest.wait.reset_mock()
+            guest.wait.side_effect = [
+                b"wxe spawn: '/Office/OfficeClickToRun.exe' -> T63 (pe32+, 20 pages)\n"
+                b"wxe run: process 42 exited with 0\n",
+                b"wxe spawn: '/Office/OfficeClickToRun.exe' -> T79 (pe32+, 20 pages)\n"
+                b"lxe exit: tid=63 parent=42 code=0 ",
+                f"lxe exit: tid=79 parent=63 code={code} ".encode()]
+            with unittest.mock.patch("windows_office.time.monotonic", side_effect=[10, 15, 21]), \
+                    unittest.mock.patch("windows_office.time.sleep"), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(diagnose(guest, "setup.exe /configure odt.xml", 90), code == 0)
+            self.assertEqual([call.args[1] for call in guest.wait.call_args_list], [90, 85, 79])
+
     def test_custom_timeout_keeps_setup_pending(self):
         result, ok = process_result(b"", True, 620)
         self.assertFalse(ok)

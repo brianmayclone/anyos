@@ -1,4 +1,17 @@
 impl Renderer {
+    pub(crate) fn visible_image_sources(
+        &self, width: u32, height: u32,
+    ) -> alloc::collections::BTreeSet<&str> {
+        let top = self.last_scroll_y;
+        let bottom = top.saturating_add(height as i32);
+        self.display_list.cmds.iter().filter_map(|cmd| {
+            let DrawKind::Image { src, .. } = &cmd.kind else { return None };
+            (cmd.y < bottom && cmd.y.saturating_add(cmd.h) > top
+                && cmd.x < width as i32 && cmd.x.saturating_add(cmd.w) > 0)
+                .then_some(src.as_str())
+        }).collect()
+    }
+
     fn default_accent_color(&self) -> u32 { 0xFF0A84FF }
 
     fn effective_accent_color(&self, bx: &LayoutBox) -> u32 {

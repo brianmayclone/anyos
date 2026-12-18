@@ -3,7 +3,7 @@
 The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics engine with a built-in GLSL ES 1.00 shader compiler, software rasterizer, and hardware-accelerated GPU backends via loadable `.drv` drivers. When a compatible GPU is detected (VMware SVGA II or VirtIO GPU with virgl), libgl loads the appropriate userspace driver for hardware-accelerated 3D. Otherwise, it falls back to the built-in software rasterizer, producing an ARGB framebuffer that can be displayed on any anyOS surface (e.g. anyui Canvas).
 
 **Format:** ELF64 shared object (.so), loaded via `dl_open("/Libraries/libgl.so")`
-**Exports:** 128
+**Exports:** 144
 **Client crate:** `libgl_client` (uses `dynlink::dl_open` / `dl_sym`)
 **API level:** OpenGL ES 2.0 (Phase 1 subset)
 **Shader execution:** JIT-compiled x86_64 SSE (primary) with IR interpreter fallback
@@ -35,7 +35,7 @@ The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics en
   - [anyOS Extensions (5)](#anyos-extensions-5)
   - [Fullscreen & Cursor (5)](#fullscreen--cursor-5)
   - [State Management (17)](#state-management-17)
-  - [Buffer Objects (5)](#buffer-objects-5)
+  - [Buffer Objects (21)](#buffer-objects-21)
   - [Texture Objects (8)](#texture-objects-8)
   - [Shader Objects (6)](#shader-objects-6)
   - [Program Objects (7)](#program-objects-7)
@@ -465,6 +465,43 @@ pub fn buffer_data_f32(target: GLenum, data: &[f32], usage: GLenum);
 pub fn buffer_data_u16(target: GLenum, data: &[u16], usage: GLenum);
 ```
 
+After initialization, `NamedBuffers::load()` returns an optional table of
+desktop buffer operations. Older library versions can still use the bound
+API. Named updates leave vertex and index bindings unchanged.
+
+```rust
+if let Some(api) = gl::NamedBuffers::load() {
+    let mut ids = [0; 2];
+    api.create(&mut ids);
+    api.storage(ids[0], &[1, 2, 3, 4], 0);
+    api.storage(ids[1], &[0; 4], gl::GL_DYNAMIC_STORAGE_BIT);
+    api.copy(ids[0], ids[1], 0, 0, 4);
+    api.update(ids[1], 1, &[9]);
+    let mut output = [0; 4];
+    api.read(ids[1], 0, &mut output);
+    assert_eq!(output, [1, 9, 3, 4]);
+    gl::delete_buffers(&ids);
+}
+```
+
+These functions use CPU-backed storage. Mutations invalidate the cached
+GPU vertex or index buffer for upload on the next eligible draw.
+`map_range` exposes bytes at a 64-byte-aligned base plus the requested
+offset. Flush offsets are relative to that range. For whole-buffer access,
+pass `GL_READ_ONLY`, `GL_WRITE_ONLY` or `GL_READ_WRITE` to `map_all`.
+Use `parameter64` for the byte size, mapping offset and length.
+Unmap before drawing
+unless the range is persistent. A live writable mapping uses transient
+uploads so subsequent draws see current bytes. This path does not share
+a coherent allocation with a physical GPU. This subset does not change
+the reported GL version. [Native guest probe](../tests/graphics/named_buffers.rs)
+uses the software context and the installed shared library. With a built
+sysroot, run the probe in a temporary anyOS image with
+
+```sh
+python3 tests/graphics/named_buffers.py --output build/gl-buffer-check
+```
+
 ### Texture Objects
 
 ```rust
@@ -709,15 +746,39 @@ The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_
 | `glPixelStorei` | `(GLenum pname, GLint param)` | Set pixel storage mode (UNPACK/PACK_ALIGNMENT) |
 | `glColorMask` | `(GLboolean r, GLboolean g, GLboolean b, GLboolean a)` | Set color write mask |
 
-### Buffer Objects (5)
+### Buffer Objects (21)
 
 | Export | Signature | Description |
 |--------|-----------|-------------|
 | `glGenBuffers` | `(GLsizei n, GLuint *buffers)` | Generate buffer names |
 | `glDeleteBuffers` | `(GLsizei n, const GLuint *buffers)` | Delete buffers |
-| `glBindBuffer` | `(GLenum target, GLuint buffer)` | Bind buffer to ARRAY_BUFFER or ELEMENT_ARRAY_BUFFER |
+| `glBindBuffer` | `(GLenum target, GLuint buffer)` | Bind a vertex, index, copy-read or copy-write buffer |
+| `glCopyBufferSubData` | `(GLenum read, GLenum write, GLintptr src, GLintptr dst, GLsizeiptr size)` | Copy between buffer targets |
+| `glGetBufferSubData` | `(GLenum target, GLintptr offset, GLsizeiptr size, void *data)` | Read a bound range |
+| `glGetBufferPointerv` | `(GLenum target, GLenum pname, void **out)` | Query the mapped address of a bound buffer |
 | `glBufferData` | `(GLenum target, GLsizeiptr size, const void *data, GLenum usage)` | Upload buffer data |
 | `glBufferSubData` | `(GLenum target, GLintptr offset, GLsizeiptr size, const void *data)` | Update buffer sub-region |
+| `glCreateBuffers` | `(GLsizei n, GLuint *ids)` | Create initialized objects |
+| `glIsBuffer` | `(GLuint id) -> GLboolean` | Check whether a name has an object |
+| `glBufferStorage` | `(GLenum target, GLsizeiptr size, const void *data, GLbitfield flags)` | Allocate immutable storage |
+| `glNamedBufferStorage` | `(GLuint id, GLsizeiptr size, const void *data, GLbitfield flags)` | Allocate immutable storage by name |
+| `glNamedBufferData` | `(GLuint id, GLsizeiptr size, const void *data, GLenum usage)` | Replace mutable storage |
+| `glNamedBufferSubData` | `(GLuint id, GLintptr offset, GLsizeiptr size, const void *data)` | Update a writable range |
+| `glGetNamedBufferSubData` | `(GLuint id, GLintptr offset, GLsizeiptr size, void *data)` | Read a range |
+| `glCopyNamedBufferSubData` | `(GLuint from, GLuint to, GLintptr src, GLintptr dst, GLsizeiptr size)` | Copy non-overlapping ranges |
+| `glMapBuffer` | `(GLenum target, GLenum access) -> void *` | Map the whole bound buffer |
+| `glMapNamedBuffer` | `(GLuint id, GLenum access) -> void *` | Map the whole buffer by name |
+| `glGetBufferParameteriv` | `(GLenum target, GLenum pname, GLint *out)` | Query bound buffer state |
+| `glGetBufferParameteri64v` | `(GLenum target, GLenum pname, GLint64 *out)` | Query bound buffer state with 64-bit results |
+| `glGetNamedBufferParameteri64v` | `(GLuint id, GLenum pname, GLint64 *out)` | Query named buffer state with 64-bit results |
+| `glGetNamedBufferParameteriv` | `(GLuint id, GLenum pname, GLint *out)` | Query size, usage, immutable state or storage flags |
+| `glMapBufferRange` | `(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) -> void *` | Map bound storage |
+| `glMapNamedBufferRange` | `(GLuint id, GLintptr offset, GLsizeiptr length, GLbitfield access) -> void *` | Map storage by name |
+| `glFlushMappedBufferRange` | `(GLenum target, GLintptr offset, GLsizeiptr length)` | Flush a mapped range |
+| `glFlushMappedNamedBufferRange` | `(GLuint id, GLintptr offset, GLsizeiptr length)` | Flush by name |
+| `glUnmapBuffer` | `(GLenum target) -> GLboolean` | Release a bound mapping |
+| `glUnmapNamedBuffer` | `(GLuint id) -> GLboolean` | Release a mapping by name |
+| `glGetNamedBufferPointerv` | `(GLuint id, GLenum pname, void **out)` | Query the active mapped pointer |
 
 ### Texture Objects (8)
 
