@@ -15,6 +15,10 @@ API U *MapViewOfFile(U, U, U, U, U);
 API int UnmapViewOfFile(const void *);
 API int FlushViewOfFile(const void *, U);
 API __declspec(noreturn) void ExitProcess(U);
+API U CreateEventW(U *, int, int, const W *);
+API U CreateMutexExW(U *, const W *, U, U);
+API int SetEvent(U);
+API int ReleaseMutex(U);
 API const W *GetCommandLineW(void);
 API U GetModuleFileNameW(U, W *, U);
 API int GetHandleInformation(U, U *);
@@ -31,20 +35,33 @@ static void check_inheritance(void) {
         for (arg += 2; *arg >= '0' && *arg <= '9'; ++arg)
             h = h * 10 + *arg - '0';
         U *view = MapViewOfFile(h, 2, 0, 0, 0);
-        if (!view) ExitProcess(42);
+        if (!view) {
+            if (GetHandleInformation(h + 1, &flags))
+                ExitProcess(45);
+            ExitProcess(42);
+        }
         if (!GetHandleInformation(h, &flags) || flags != 1 || !CloseHandle(h) ||
             MapViewOfFile(h - 1, 4, 0, 0, 0) || *view != 99)
             ExitProcess(43);
+        if (!SetEvent(view[1]) || WaitForSingleObject(view[2], 0) != 258 ||
+            !CloseHandle(view[1]) || !CloseHandle(view[2]))
+            ExitProcess(46);
         *view = 101;
         ExitProcess(UnmapViewOfFile(view) ? 0 : 44);
     }
     U sa[] = {12, 0, 1}, flags;
     U first = CreateFileMappingW(UINT32_MAX, 0, 4, 0, 8, 0);
-    U h = CreateFileMappingW(UINT32_MAX, sa, 4, 0, 8, 0);
+    U h = CreateFileMappingW(UINT32_MAX, sa, 4, 0, 12, 0);
     volatile U *view = MapViewOfFile(h, 2, 0, 0, 0);
     if (!first || h != first + 1 || !view || !GetHandleInformation(h, &flags) || flags != 1)
         ExitProcess(10);
+    U event = CreateEventW(sa, 0, 0, 0);
+    U mutex = CreateMutexExW(sa, 0, 1, 0x1f0001);
+    if (!event || !mutex || !SetHandleInformation(event, 1, 0) ||
+        !SetHandleInformation(mutex, 1, 0)) ExitProcess(20);
     *view = 99;
+    view[1] = event;
+    view[2] = mutex;
     W path[260], line[] = L"section.exe #0000000000";
     if (!GetModuleFileNameW(0, path, 260)) ExitProcess(11);
     for (U i = 0, value = h; i < 10; ++i, value /= 10)
@@ -52,6 +69,8 @@ static void check_inheritance(void) {
     static U startup[17] = {68}, child[4];
     for (U i = 0; i < 3; ++i) {
         U status;
+        if (i == 2 && (!SetHandleInformation(event, 1, 1) ||
+                       !SetHandleInformation(mutex, 1, 1))) ExitProcess(21);
         if (i && !SetHandleInformation(h, 1, i == 2)) ExitProcess(12);
         if (!CreateProcessW(path, line, 0, 0, i != 0, 0, 0, 0, startup, child))
             ExitProcess(13 + i);
@@ -60,6 +79,9 @@ static void check_inheritance(void) {
             status != (i == 2 ? 0u : 42u))
             ExitProcess(16 + i);
     }
+    if (WaitForSingleObject(event, 0) || WaitForSingleObject(event, 0) != 258 ||
+        !ReleaseMutex(mutex) || !CloseHandle(mutex) || !CloseHandle(event))
+        ExitProcess(22);
     if (*view != 101 || !UnmapViewOfFile((const void *)view) ||
         !CloseHandle(first) || !CloseHandle(h))
         ExitProcess(19);

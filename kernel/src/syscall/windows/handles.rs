@@ -39,7 +39,7 @@ const FAILED: u64 = u32::MAX as u64;
 #[derive(Clone)]
 pub(super) enum Object {
     #[cfg(target_arch = "x86_64")]
-    Section(Arc<super::sections::Section>, bool),
+    Section(Arc<super::sections::Section>),
     #[cfg(target_arch = "x86_64")]
     ProcessSnapshot(Arc<super::toolhelp::Snapshot>),
     Thread {
@@ -65,9 +65,16 @@ pub(super) enum Object {
     },
 }
 
+#[derive(Clone)]
+struct Slot {
+    object: Object,
+    // None means inheritance is unavailable for this kind of handle.
+    inherit: Option<bool>,
+}
+
 #[derive(Default)]
 pub(super) struct Handles {
-    slots: Vec<Option<Object>>,
+    slots: Vec<Option<Slot>>,
     waiters: Vec<Waiter>,
     // Win32 TlsAlloc indices are independent of the loader's static PE TLS.
     tls: Vec<Option<Vec<(u32, u64)>>>,
@@ -93,22 +100,25 @@ fn with_handles<T>(f: impl FnOnce(&mut Handles) -> Option<T>) -> Option<T> {
 }
 
 pub(super) fn open(obj: Object) -> u64 {
+    open_slot(obj, None)
+}
+
+pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
     let tag = base();
-    with_handles(|h| insert(&mut h.slots, obj, MAX_SLOTS)).map_or(0, |i| tag + i as u64)
+    let slot = Slot { object, inherit };
+    with_handles(|h| insert(&mut h.slots, slot, MAX_SLOTS)).map_or(0, |i| tag + i as u64)
 }
 
 // PE32 Get/SetHandleInformation use the descriptor service. This service
 // reports close-on-exec, the inverse of the Windows HANDLE_FLAG_INHERIT.
 #[cfg(target_arch = "x86_64")]
-pub(super) fn section_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
+pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
     let index = handle.checked_sub(base())?;
     if index >= MAX_SLOTS as u64 {
         return None;
     }
     with_handles(|h| {
-        let Object::Section(_, inherit) = h.slots.get_mut(index as usize)?.as_mut()? else {
-            return None;
-        };
+        let inherit = h.slots.get_mut(index as usize)?.as_mut()?.inherit.as_mut()?;
         if op == 1 {
             Some(!*inherit as u64)
         } else {
@@ -119,9 +129,9 @@ pub(super) fn section_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
 }
 
 // A fresh PE32 process has an empty object table. Preserve handle values
-// (including gaps), while sharing section frames but never mapped views.
+// (including gaps), sharing synchronization state and frames but no views.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn inherit_sections(child: u64) -> Result<(), &'static str> {
+pub(crate) fn inherit_handles(child: u64) -> Result<(), &'static str> {
     if base() != BASE32 {
         return Ok(());
     }
@@ -130,26 +140,26 @@ pub(crate) fn inherit_sections(child: u64) -> Result<(), &'static str> {
     let mut processes = WXE_PROCESSES.lock();
     let source = processes.iter().find(|p| p.pd == parent)
         .filter(|p| p.identity.is_some_and(|(_, user)| user == uid))
-        .ok_or("wxe: no parent section table")?;
-    let eligible = |slot: &Option<Object>| matches!(slot, Some(Object::Section(_, true)));
+        .ok_or("wxe: no parent handle table")?;
+    let eligible = |slot: &Option<Slot>| slot.as_ref().is_some_and(|s| s.inherit == Some(true));
     let Some(last) = source.handles.slots.iter().rposition(eligible) else {
         return Ok(());
     };
     let mut slots = Vec::new();
-    slots.try_reserve_exact(last + 1).map_err(|_| "wxe: section handle allocation")?;
+    slots.try_reserve_exact(last + 1).map_err(|_| "wxe: handle allocation")?;
     for slot in &source.handles.slots[..=last] {
         slots.push(if eligible(slot) { slot.clone() } else { None });
     }
     let target = processes.iter_mut().find(|p| p.pd == child)
         .filter(|p| p.identity.is_none() && p.handles.slots.is_empty())
-        .ok_or("wxe: invalid child section table")?;
+        .ok_or("wxe: invalid child handle table")?;
     target.handles.slots = slots;
     Ok(())
 }
 
 pub(super) fn lookup(handle: u64) -> Option<Object> {
     let idx = handle.checked_sub(base())? as usize;
-    with_handles(|h| h.slots.get(idx)?.clone())
+    with_handles(|h| Some(h.slots.get(idx)?.as_ref()?.object.clone()))
 }
 
 pub(super) fn close(handle: u64) -> bool {
@@ -257,14 +267,15 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             *access = desired;
         }
     }
+    let mut inheritance = None;
     #[cfg(target_arch = "x86_64")]
-    if let Object::Section(_, inherit) = &mut copy {
+    if let Object::Section(_) = &copy {
         // No rights reduction support yet. Never silently retain more
         // access than requested on a duplicated handle.
         if flags & !1 != 2 {
             return fail(50);
         }
-        *inherit = stack_arg(regs, 6).is_some_and(|v| v != 0);
+        inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v != 0));
     }
     let restricted = match &mut copy {
         Object::Thread { access, .. } => Some((access, Kind::Thread)),
@@ -290,7 +301,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             *access = desired;
         }
     }
-    let handle = open(copy);
+    let handle = open_slot(copy, inheritance);
     if handle == 0 || !write_user_u64(out, handle) {
         close(handle);
         return 0;
@@ -406,6 +417,7 @@ pub(super) fn sync_object(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64
     let opening = matches!(nr, OPEN_MUTEX | OPEN_MUTEX_W | OPEN_EVENT | OPEN_EVENT_W |
         OPEN_SEMAPHORE | OPEN_SEMAPHORE_W);
     let mut descriptor = 0;
+    let mut inherit = false;
     let (ptr, flags, desired) = if opening {
         if a2 as u32 != 0 {
             return fail(50); // Inheritance is not implemented.
@@ -415,8 +427,8 @@ pub(super) fn sync_object(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64
         }
         (a3, 0, a1 as u32)
     } else {
-        descriptor = match security::descriptor_pointer(a1) {
-            Ok(ptr) => ptr,
+        (descriptor, inherit) = match security::attributes(a1) {
+            Ok(attrs) => attrs,
             Err(error) => return fail(error),
         };
         match nr {
@@ -433,6 +445,10 @@ pub(super) fn sync_object(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64
             _ => (a2, a3 as u32, a4 as u32),
         }
     };
+    let transferable = ptr == 0 && base() == BASE32 && matches!(kind, Kind::Mutex | Kind::Event);
+    if inherit && !transferable {
+        return fail(50);
+    }
     let Some(access) = kind.access(desired) else {
         return fail(87);
     };
@@ -476,7 +492,7 @@ pub(super) fn sync_object(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64
         if let Err(error) = policy {
             return fail(error);
         }
-        let handle = open(create().0);
+        let handle = open_slot(create().0, transferable.then_some(inherit));
         return if handle == 0 { fail(8) } else { handle };
     }
     let Some(mut name) = read_wxe_string(ptr, wide) else {

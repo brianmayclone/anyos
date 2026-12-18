@@ -87,9 +87,9 @@ impl Kind {
 
 /// Validate the ABI of SECURITY_ATTRIBUTES separately from its descriptor.
 /// An existing named object keeps its original descriptor.
-pub(super) fn descriptor_pointer(attrs: u64) -> Result<u64, u32> {
+pub(super) fn attributes(attrs: u64) -> Result<(u64, bool), u32> {
     if attrs == 0 {
-        return Ok(0);
+        return Ok((0, false));
     }
     let narrow = crate::task::scheduler::current_thread_abi()
         == crate::task::abi::AbiPersonality::WindowsI386;
@@ -99,14 +99,12 @@ pub(super) fn descriptor_pointer(attrs: u64) -> Result<u64, u32> {
     }
     let ptr = attrs.checked_add(slot).ok_or(87u32)?;
     let inherit = ptr.checked_add(slot).and_then(read_user_u32).ok_or(87u32)?;
-    if inherit != 0 {
-        return Err(NOT_SUPPORTED);
-    }
-    if narrow {
-        read_user_u32(ptr).map(u64::from).ok_or(87)
+    let descriptor = if narrow {
+        read_user_u32(ptr).map(u64::from)
     } else {
-        read_user_u64(ptr).ok_or(87)
-    }
+        read_user_u64(ptr)
+    }.ok_or(87u32)?;
+    Ok((descriptor, inherit != 0))
 }
 
 enum Trustee {
