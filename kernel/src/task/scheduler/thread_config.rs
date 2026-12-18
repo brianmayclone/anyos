@@ -364,7 +364,10 @@ pub fn current_thread_pd_shared() -> bool {
 }
 
 /// Linux getpid identifies the thread group. gettid still identifies the caller.
-pub fn linux_process_id() -> u32 {
+pub use self::process_leader_tid as linux_process_id;
+
+/// The task that owns the current address space, including for nested workers.
+pub fn process_leader_tid() -> u32 {
     let guard = SCHEDULER.lock();
     let Some(sched) = guard.as_ref() else { return 0 };
     let Some(idx) = sched.current_idx(get_cpu_id()) else { return 0 };

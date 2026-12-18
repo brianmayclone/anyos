@@ -859,6 +859,7 @@ API int DuplicateToken(u32, u32, u32 *);
 API u32 CreateEventExW(void *, const uint16_t *, u32, u32);
 API int SetEvent(u32);
 API int ResetEvent(u32);
+#include "windows_timer_queue.h"
 API u32 WaitForMultipleObjects(u32, u32 *, int, u32);
 API u32 CreateMutexExW(void *, const uint16_t *, u32, u32);
 API u32 CreateMutexW(void *, int, const uint16_t *);
@@ -876,6 +877,7 @@ __declspec(dllimport) int __cdecl strncat_s(char *, u32, const char *, u32);
 API u32 CreateThread(void *, u32, u32(__stdcall *)(void *), void *, u32, u32 *);
 API u32 ResumeThread(u32);
 API int GetExitCodeThread(u32, u32 *);
+#include "windows_nested_worker.h"
 API u32 FlsAlloc(void(__stdcall *)(void *));
 API void *FlsGetValue(u32);
 API int FlsSetValue(u32, void *);
@@ -1779,6 +1781,10 @@ int mainCRTStartup(void) {
         return 190;
     if (!crt_math_test())
         return 191;
+    if (!test_nested_worker())
+        return 199;
+    if (!test_timer_queue())
+        return 198;
     if (!crt_integer_test())
         return 192;
     if (!test_shlwapi())

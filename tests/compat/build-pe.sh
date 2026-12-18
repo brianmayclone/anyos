@@ -129,6 +129,8 @@ EXPORTS
  GetQueuedCompletionStatus
  CreateWaitableTimerA
  CreateWaitableTimerW
+ CreateTimerQueueTimer
+ DeleteTimerQueueTimer
  SetWaitableTimer
  SetWaitableTimerEx
  CancelWaitableTimer

@@ -11,6 +11,7 @@ typedef uintptr_t DispatchHandle;
 #define DISPATCH_TOKEN ((DispatchHandle)0x5a000000)
 #define DISPATCH_PORT  ((DispatchHandle)0x53000000)
 #define DISPATCH_TIMER ((DispatchHandle)0x54000000)
+#define DISPATCH_QUEUE_TIMER ((DispatchHandle)0x55000000)
 #define DISPATCH_IMPORT
 #define dispatch_close CloseHandle
 #define dispatch_wait WaitForSingleObject
@@ -25,6 +26,7 @@ typedef uint16_t u16;
 #define DISPATCH_TOKEN ((DispatchHandle)0x5a00000000)
 #define DISPATCH_PORT  ((DispatchHandle)0x5300000000)
 #define DISPATCH_TIMER ((DispatchHandle)0x5400000000)
+#define DISPATCH_QUEUE_TIMER ((DispatchHandle)0x5500000000)
 #define dispatch_close WxeCloseHandle
 #define dispatch_wait WxeWaitForSingleObject
 DISPATCH_IMPORT void SetLastError(u32);

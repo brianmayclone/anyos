@@ -30,8 +30,10 @@ IMPORT int ResetEvent(uintptr_t);
 IMPORT int SetEvent(uintptr_t);
 IMPORT unsigned WaitForSingleObject(uintptr_t, unsigned);
 IMPORT int CloseHandle(uintptr_t);
+#include "windows_timer_queue.h"
 IMPORT uintptr_t CreateThread(void *, size_t, unsigned (*)(void *), void *, unsigned, unsigned *);
 IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
+#include "windows_nested_worker.h"
 IMPORT unsigned CoInitializeEx(void *, unsigned);
 IMPORT unsigned CoInitialize(void *);
 IMPORT unsigned CoGetApartmentType(int *, int *);
@@ -163,6 +165,8 @@ static void test_apartments(void) {
 }
 
 void test_runtime(void) {
+    if (!test_nested_worker()) ExitProcess(199);
+    if (!test_timer_queue()) ExitProcess(198);
     static const TestTable table = {factory_query, factory_add, factory_release, factory_create};
     Factory error = {&table};
     void *info = &error;

@@ -267,6 +267,10 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
         storage.release();
         return None;
     }
+    // Windows threads belong to the process. A worker can start another
+    // worker and exit immediately, leaving it running until process exit.
+    // Establish ownership while the new thread is still blocked.
+    scheduler::set_thread_parent_tid(tid, scheduler::process_leader_tid());
     let wrote_tid = if compat {
         scheduler::set_thread_linux_fs_base(tid, start);
         write_user_u32(start + 0x24, tid)

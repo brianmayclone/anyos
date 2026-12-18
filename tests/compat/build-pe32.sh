@@ -97,6 +97,8 @@ EXPORTS
  FlsGetValue@4
  FlsSetValue@8
  CreateWaitableTimerW@12
+ CreateTimerQueueTimer@28
+ DeleteTimerQueueTimer@12
  SetWaitableTimerEx@28
  CancelWaitableTimer@4
  SetEvent@4
