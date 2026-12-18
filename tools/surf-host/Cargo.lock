@@ -90,6 +90,7 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libwifi",
 ]
 
 [[package]]
@@ -1495,6 +1496,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libgpu_abi"
+version = "0.1.0"
+
+[[package]]
 name = "libheap"
 version = "0.1.0"
 
@@ -1573,6 +1578,9 @@ dependencies = [
 [[package]]
 name = "libsyscall"
 version = "0.1.0"
+dependencies = [
+ "libgpu_abi",
+]
 
 [[package]]
 name = "libwebview"
@@ -1586,6 +1594,10 @@ dependencies = [
  "libjs",
  "libstd",
 ]
+
+[[package]]
+name = "libwifi"
+version = "0.1.0"
 
 [[package]]
 name = "linux-raw-sys"

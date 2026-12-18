@@ -27,11 +27,13 @@ const GRID_CELL_W: u32 = 90;
 const GRID_CELL_H: u32 = 80;
 
 const MAX_LOCATIONS: usize = 16;
+const MIGRATION_MARKER: &str = "#migrated-management";
 
 // Default sidebar locations (used if no user configuration exists yet)
-const DEFAULT_LOCATIONS: [(&str, &str); 6] = [
+const DEFAULT_LOCATIONS: [(&str, &str); 7] = [
     ("Root", "/"),
     ("Applications", "/Applications"),
+    ("Management", "/Applications/Management"),
     ("Programs", "/System/bin"),
     ("System", "/System"),
     ("Libraries", "/Libraries"),
@@ -39,8 +41,10 @@ const DEFAULT_LOCATIONS: [(&str, &str); 6] = [
 ];
 
 const FINDER_LOCATIONS_DEFAULT: &str = "\
+#migrated-management\n\
 Root=/\n\
 Applications=/Applications\n\
+Management=/Applications/Management\n\
 Programs=/System/bin\n\
 System=/System\n\
 Libraries=/Libraries\n\
@@ -103,6 +107,9 @@ fn load_locations() -> Vec<Location> {
         .read_string("config/sidebar_locations_blob")
         .unwrap_or_else(|| String::from(FINDER_LOCATIONS_DEFAULT));
 
+    // One-time migration: add "Management" to configs saved before it was a default.
+    let migrate = !raw.contains(MIGRATION_MARKER);
+
     for line in raw.split('\n') {
         if locations.len() >= MAX_LOCATIONS {
             break;
@@ -133,6 +140,18 @@ fn load_locations() -> Vec<Location> {
         }
     }
 
+    if migrate {
+        let path = "/Applications/Management";
+        if locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path) {
+            let at = locations
+                .iter()
+                .position(|loc| loc.path == "/Applications")
+                .map_or(locations.len(), |i| i + 1);
+            locations.insert(at, Location { name: String::from("Management"), path: String::from(path) });
+        }
+        save_locations(&locations);
+    }
+
     if let Some(path) = volumes::desktop_path() {
         if locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path) {
             locations.insert(0, Location { name: String::from(i18n::t("Desktop")), path });
@@ -143,7 +162,8 @@ fn load_locations() -> Vec<Location> {
 
 fn save_locations(locations: &[Location]) {
     let _ = finder_schema().register();
-    let mut content = String::new();
+    let mut content = String::from(MIGRATION_MARKER);
+    content.push('\n');
     for loc in locations.iter().take(MAX_LOCATIONS) {
         content.push_str(&loc.name);
         content.push('=');
@@ -2321,6 +2341,50 @@ fn show_properties(idx: usize) {
 // View mode switching
 // ============================================================================
 
+// ============================================================================
+// Type-ahead selection
+// ============================================================================
+
+const TYPEAHEAD_TIMEOUT_MS: u32 = 1000;
+static mut TYPEAHEAD_BUF: String = String::new();
+static mut TYPEAHEAD_LAST: u32 = 0;
+
+fn typeahead_active() -> bool {
+    unsafe {
+        !TYPEAHEAD_BUF.is_empty()
+            && anyos_std::sys::uptime_ms().wrapping_sub(TYPEAHEAD_LAST) < TYPEAHEAD_TIMEOUT_MS
+    }
+}
+
+/// Append `ch` to the type-ahead buffer (reset after a pause) and select the
+/// first entry whose name starts with the buffer (case-insensitive).
+fn typeahead_key(ch: char) {
+    let now = anyos_std::sys::uptime_ms();
+    let buf = unsafe { &mut *core::ptr::addr_of_mut!(TYPEAHEAD_BUF) };
+    if now.wrapping_sub(unsafe { TYPEAHEAD_LAST }) >= TYPEAHEAD_TIMEOUT_MS {
+        buf.clear();
+    }
+    unsafe { TYPEAHEAD_LAST = now };
+    for lc in ch.to_lowercase() {
+        buf.push(lc);
+    }
+
+    let s = app();
+    let found = s.entries.iter().position(|e| {
+        let mut name = e.name_str().chars().flat_map(|c| c.to_lowercase());
+        buf.chars().all(|b| name.next() == Some(b))
+    });
+    if let Some(idx) = found {
+        if s.view_mode == VIEW_ICONS {
+            select_icon_item_with_mods(idx, 0);
+        } else {
+            // set_selected_row scrolls the row into view by itself.
+            s.grid.set_selected_row(idx as u32);
+        }
+        update_selection_status(idx);
+    }
+}
+
 fn set_view_mode(mode: u32) {
     let s = app();
     if s.view_mode == mode {
@@ -3154,6 +3218,16 @@ fn main() {
         if ke.keycode == ui::KEY_F5 {
             refresh_current();
             return;
+        }
+
+        // Type-ahead: typing a name prefix jumps to the matching entry
+        if !ke.ctrl() && !ke.alt() && !app().rename_active {
+            if let Some(ch) = char::from_u32(ke.char_code) {
+                if !ch.is_control() && ch != ' ' || (ch == ' ' && typeahead_active()) {
+                    typeahead_key(ch);
+                    return;
+                }
+            }
         }
 
         // Arrow key navigation in icon view
