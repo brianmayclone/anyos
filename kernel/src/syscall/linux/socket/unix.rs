@@ -3,7 +3,8 @@
 //! same bounded duplex transport as unnamed socketpairs.
 use super::*;
 use crate::task::scheduler;
-use alloc::collections::VecDeque;
+use alloc::{borrow::Cow, collections::VecDeque};
+use core::sync::atomic::AtomicBool;
 
 /// Peer credentials are fixed at listen/connect/socketpair time. Only
 /// the receiving process decides how IDs map into its own namespace.
@@ -36,9 +37,39 @@ impl Peer {
     }
 }
 
+/// Abstract names begin with NUL. Filesystem names are absolute and
+/// keyed by the backing volume, so a private tmpfs does not inherit
+/// sockets on the directory that it covers.
+#[derive(PartialEq, Eq)]
+struct Address<'a> {
+    path: Cow<'a, [u8]>,
+    device: u32,
+}
+
+impl<'a> Address<'a> {
+    fn filesystem(path: &'a str) -> Option<Self> {
+        use crate::fs::vfs::tmpfs::Route;
+        let (path, device) = match mounts::private_mount(path) {
+            Some(Route::Hidden) => return None,
+            Some(Route::Ram(ram, local)) => (Cow::Owned(local.into_bytes()), ram.quota.dev),
+            Some(Route::Disk { backing, .. }) => (Cow::Owned(backing.into_bytes()), 0),
+            _ => (Cow::Borrowed(path.as_bytes()), 0),
+        };
+        Some(Self { path, device })
+    }
+
+    fn lookup(path: &'a str) -> Option<Self> {
+        if !ACTIVE.load(Ordering::Acquire) {
+            return None;
+        }
+        Self::filesystem(path)
+    }
+}
+
 struct Binding {
     token: u32,
-    address: Option<Vec<u8>>,
+    address: Option<Address<'static>>,
+    mode: u32,
     owner: u32,
     // Native endpoints are private to the launching task and its children.
     launcher: Option<u32>,
@@ -48,10 +79,27 @@ struct Binding {
     pending: VecDeque<u32>,
 }
 
+impl Binding {
+    fn permits(&self, uid: u32, gid: u32, access: u32) -> bool {
+        if uid == 0 {
+            return access & 1 == 0 || self.mode & 0o111 != 0;
+        }
+        let shift = if self.owner == uid {
+            6
+        } else if self.group == gid {
+            3
+        } else {
+            0
+        };
+        (self.mode >> shift) & access == access
+    }
+}
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
 static BINDINGS: Spinlock<Vec<Binding>> = Spinlock::new(Vec::new());
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
-fn address(p: u64, n: u64, bind: bool) -> Result<Vec<u8>, i32> {
+fn address(p: u64, n: u64, bind: bool) -> Result<Address<'static>, i32> {
     if !(3..=110).contains(&n) {
         return Err(EINVAL);
     }
@@ -61,16 +109,28 @@ fn address(p: u64, n: u64, bind: bool) -> Result<Vec<u8>, i32> {
     }
     let name = &bytes[2..];
     if name[0] == 0 {
-        return Ok(name.to_vec());
+        return Ok(Address {
+            path: Cow::Owned(name.to_vec()),
+            device: 0,
+        });
     }
     let path = core::str::from_utf8(name.split(|b| *b == 0).next().unwrap()).map_err(|_| EINVAL)?;
     let translated = linux_translate_path(path);
     let absolute = linux_resolve_translated_path(&translated, !bind, true)?;
-    if bind && mounts::readonly(&absolute) { return Err(30); }
-    if bind && crate::fs::vfs::lstat(&absolute).is_ok() {
+    if bind && mounts::readonly(&absolute) {
+        return Err(30);
+    }
+    if bind && (crate::fs::vfs::lstat(&absolute).is_ok() || fifo::metadata(&absolute).is_some()) {
         return Err(98);
     }
-    Ok(absolute.into_bytes())
+    let key = Address::filesystem(&absolute).ok_or(ENOENT)?;
+    if bind {
+        linux_resolve_cache_invalidate_path(&absolute);
+    }
+    Ok(Address {
+        path: Cow::Owned(key.path.into_owned()),
+        device: key.device,
+    })
 }
 
 fn install(id: u32, state: LinuxSocketState) -> bool {
@@ -95,6 +155,11 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
     let token = NEXT.fetch_add(1, Ordering::Relaxed);
     let owner = handlers::sys_getuid();
     let group = handlers::sys_getgid();
+    let mode = if launcher.is_some() || address.path[0] == 0 {
+        0o600
+    } else {
+        0o777 & !(scheduler::current_linux_identity().umask() as u32)
+    };
     let mut bindings = BINDINGS.lock();
     if bindings
         .iter()
@@ -112,17 +177,21 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
         token,
         address: Some(address),
         owner,
+        mode,
         launcher,
         group,
         listener: None,
         backlog: 0,
         pending: VecDeque::new(),
     });
+    ACTIVE.store(true, Ordering::Release);
     0
 }
 
 pub(super) fn listen(token: u32, backlog: u64) -> u64 {
-    let Some(listener) = Peer::current() else { return linux_err(ESRCH) };
+    let Some(listener) = Peer::current() else {
+        return linux_err(ESRCH);
+    };
     let mut bindings = BINDINGS.lock();
     let Some(b) = bindings.iter_mut().find(|b| b.token == token) else {
         return linux_err(EBADF);
@@ -145,7 +214,9 @@ pub(super) fn release(token: u32) {
         let Some(i) = bindings.iter().position(|b| b.token == token) else {
             return;
         };
-        bindings.swap_remove(i)
+        let removed = bindings.swap_remove(i);
+        ACTIVE.store(!bindings.is_empty(), Ordering::Release);
+        removed
     };
     for peer in binding.pending {
         socket_decref(peer);
@@ -153,24 +224,59 @@ pub(super) fn release(token: u32) {
 }
 
 pub(in crate::syscall::linux) fn unlink(path: &str) -> Option<u64> {
+    let key = Address::lookup(path)?;
     let uid = handlers::sys_getuid();
     let mut bindings = BINDINGS.lock();
     let b = bindings
         .iter_mut()
-        .find(|b| b.address.as_deref() == Some(path.as_bytes()))?;
+        .find(|b| b.address.as_ref() == Some(&key))?;
     if uid != 0 && uid != b.owner {
         return Some(linux_err(EACCES));
     }
     b.address = None;
+    drop(bindings);
+    linux_resolve_cache_invalidate_path(path);
     Some(0)
 }
 
-pub(in crate::syscall::linux) fn metadata(path: &str) -> Option<(u32, u32, u32)> {
+pub(in crate::syscall::linux) fn chmod(path: &str, mode: u32) -> Option<u64> {
+    let key = Address::lookup(path)?;
+    let uid = handlers::sys_getuid();
+    let readonly = mounts::readonly(path);
+    let mut bindings = BINDINGS.lock();
+    let socket = bindings
+        .iter_mut()
+        .find(|b| b.address.as_ref() == Some(&key))?;
+    if readonly {
+        return Some(linux_err(30));
+    }
+    if socket.launcher.is_some() || (uid != 0 && uid != socket.owner) {
+        return Some(linux_err(EPERM));
+    }
+    socket.mode = mode & 0o777;
+    Some(0)
+}
+
+pub(in crate::syscall::linux) fn access(path: &str, mode: u32) -> Option<u64> {
+    let key = Address::lookup(path)?;
+    let uid = handlers::sys_getuid();
+    let gid = handlers::sys_getgid();
+    let bindings = BINDINGS.lock();
+    let socket = bindings.iter().find(|b| b.address.as_ref() == Some(&key))?;
+    Some(if socket.permits(uid, gid, mode) {
+        0
+    } else {
+        linux_err(EACCES)
+    })
+}
+
+pub(in crate::syscall::linux) fn metadata(path: &str) -> Option<(u32, u32, u32, u32)> {
+    let key = Address::lookup(path)?;
     BINDINGS
         .lock()
         .iter()
-        .find(|b| b.address.as_deref() == Some(path.as_bytes()))
-        .map(|b| (b.token, b.owner, b.group))
+        .find(|b| b.address.as_ref() == Some(&key))
+        .map(|b| (b.token, b.owner, b.group, b.mode))
 }
 
 pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
@@ -179,19 +285,20 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         Err(e) => return linux_err(e),
     };
     let uid = handlers::sys_getuid();
+    let gid = handlers::sys_getgid();
     let (token, launcher, listener) = {
         let bindings = BINDINGS.lock();
         let Some(b) = bindings
             .iter()
             .find(|b| b.address.as_ref() == Some(&address))
         else {
-            return linux_err(if address[0] == 0 {
+            return linux_err(if address.path[0] == 0 {
                 ECONNREFUSED
             } else {
                 ENOENT
             });
         };
-        if b.launcher.is_none() && uid != 0 && b.owner != uid {
+        if b.launcher.is_none() && !b.permits(uid, gid, 2) {
             return linux_err(EACCES);
         }
         let Some(listener) = b.listener else {
@@ -208,12 +315,18 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         // Never acquire scheduler locks under BINDINGS.
         let mut parent = scheduler::current_parent_tid();
         for _ in 0..32 {
-            if parent == root || parent == 0 { break; }
+            if parent == root || parent == 0 {
+                break;
+            }
             parent = scheduler::get_thread_parent_tid(parent);
         }
-        if parent != root { return linux_err(EACCES); }
+        if parent != root {
+            return linux_err(EACCES);
+        }
     }
-    let Some(client) = Peer::current() else { return linux_err(ESRCH) };
+    let Some(client) = Peer::current() else {
+        return linux_err(ESRCH);
+    };
     let Some(peer) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
         return linux_err(ENOMEM);
     };

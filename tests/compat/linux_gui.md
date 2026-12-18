@@ -57,6 +57,11 @@ the full address length and that `SO_PEERCRED` identifies the original
 peer across fork and exit. An offline Debian Bookworm guest also ran
 `dbus-run-session` and `dbus-launch --exit-with-session` as UID 1000.
 In both sessions `dbus-send` received replies to `ListNames` and `GetId`.
+The daemons could set mode 0777 on their named UNIX sockets. The
+[namespace probe](linux_namespace.c) checks the initial umask, mode
+changes through symlinks, write permission at connect time, and denial
+of mode changes by a second UID. Native launcher endpoints retain
+their separate ancestry check.
 
 The [memfd probe](linux_memfd.c) creates anonymous RAM files through
 both Linux ABIs. It tests zero filling, independent names, offsets,

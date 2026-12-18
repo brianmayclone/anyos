@@ -771,6 +771,49 @@ static int observe_exit(void) {
     return 0;
 }
 
+static int socket_owner(void) {
+    char home[] = "/tmp/ipc-owner-XXXXXX";
+    CHECK(mkdtemp(home) != NULL && chmod(home, 0755) == 0);
+    int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    struct sockaddr_un a = {.sun_family=AF_UNIX};
+    snprintf(a.sun_path, sizeof(a.sun_path), "%s/notify", home);
+    mode_t mask = umask(0077);
+    CHECK(listener >= 0 && bind(listener, (struct sockaddr *)&a, sizeof(a)) == 0);
+    umask(mask);
+    CHECK(listen(listener, 4) == 0);
+    for (int allowed = 0; allowed < 2; ++allowed) {
+        if (allowed)
+            CHECK(chmod(a.sun_path, 0777) == 0);
+        pid_t child = fork();
+        CHECK(child >= 0);
+        if (!child) {
+            CHECK(close(listener) == 0 && setgroups(0, NULL) == 0);
+            CHECK(setgid(1000) == 0 && setuid(1000) == 0);
+            CHECK(chmod(a.sun_path, 0777) == -1 && errno == EPERM);
+            int client = socket(AF_UNIX, SOCK_STREAM, 0);
+            CHECK(client >= 0);
+            int rc = connect(client, (struct sockaddr *)&a, sizeof(a));
+            CHECK(allowed ? rc == 0 : rc == -1 && errno == EACCES);
+            _exit(0);
+        }
+        int status;
+        CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        int peer = accept(listener, NULL, NULL);
+        if (allowed) {
+            struct ucred who;
+            socklen_t len = sizeof(who);
+            CHECK(peer >= 0 && getsockopt(peer, SOL_SOCKET, SO_PEERCRED, &who, &len) == 0);
+            CHECK(who.uid == 1000 && who.gid == 1000 && who.pid == child);
+            CHECK(close(peer) == 0);
+        } else {
+            CHECK(peer < 0 && errno == EAGAIN);
+        }
+    }
+    CHECK(unlink(a.sun_path) == 0 && close(listener) == 0 && rmdir(home) == 0);
+    puts("UNIX SOCKET OWNER PASS");
+    return 0;
+}
+
 static int local_socket(void) {
     char home[] = "/tmp/ipctest-XXXXXX";
     CHECK(mkdtemp(home) != NULL);
@@ -781,9 +824,27 @@ static int local_socket(void) {
     struct sockaddr_un address = {.sun_family=AF_UNIX};
     snprintf(address.sun_path, sizeof(address.sun_path), "%s/notify", home);
     CHECK(listener >= 0 && client >= 0);
+    mode_t mask = umask(0077);
     CHECK(bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0);
+    umask(mask);
     CHECK(stat(address.sun_path, &s) == 0 && S_ISSOCK(s.st_mode));
+    CHECK((s.st_mode & 0777) == 0700 && s.st_uid == getuid() && s.st_gid == getgid());
+    CHECK(access(address.sun_path, W_OK) == 0);
+    CHECK(open(address.sun_path, O_CREAT | O_EXCL, 0666) == -1 && errno == EEXIST);
+    CHECK(open(address.sun_path, O_RDONLY) == -1 && errno == ENXIO);
+    CHECK(chmod(address.sun_path, 0400) == 0);
+    struct statx sx;
+    CHECK(statx(AT_FDCWD, address.sun_path, 0, STATX_BASIC_STATS, &sx) == 0);
+    CHECK(S_ISSOCK(sx.stx_mode) && (sx.stx_mode & 0777) == 0400 && s.st_ino == sx.stx_ino);
+    CHECK(access(address.sun_path, W_OK) == -1 && errno == EACCES);
     CHECK(listen(listener, 4) == 0);
+    CHECK(connect(client, (struct sockaddr *)&address, sizeof(address)) == -1 && errno == EACCES);
+    char alias[108];
+    snprintf(alias, sizeof(alias), "%s/alias", home);
+    CHECK(symlink("notify", alias) == 0);
+    CHECK(fchmodat(AT_FDCWD, alias, 0777, 0) == 0);
+    CHECK(stat(address.sun_path, &s) == 0 && (s.st_mode & 0777) == 0777);
+    CHECK(unlink(alias) == 0);
     CHECK(accept(listener, NULL, NULL) == -1 && errno == EAGAIN);
     CHECK(connect(client, (struct sockaddr *)&address, sizeof(address)) == 0);
     struct pollfd ready = {listener, POLLIN, 0};
@@ -942,6 +1003,7 @@ static int udp_route(void) {
 
 int main(void) {
     struct stat before, after;
+    CHECK(socket_owner() == 0);
     CHECK(setgroups(0, NULL) == 0 && setgid(1000) == 0 && setuid(1000) == 0);
     CHECK(getgroups(0, NULL) == 0 && setgroups(0, NULL) == -1 && errno == EPERM);
     CHECK(stat("/proc/self/ns/user", &before) == 0);

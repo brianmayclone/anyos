@@ -245,6 +245,9 @@ fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u
         return linux_err(EEXIST);
     }
 
+    if socket::unix::metadata(&resolved_path).is_some() {
+        return linux_err(if excl && file_flags.create { EEXIST } else { 6 }); // ENXIO
+    }
     if let Some(result) = fifo::open(&resolved_path, linux_flags) {
         return result;
     }
@@ -426,14 +429,14 @@ pub(super) fn linux_log_library_open(
 }
 
 pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -> u64 {
-    if let Some((ino, uid, gid)) = socket::unix::metadata(path) {
-        write_linux_stat(stat_ptr, 0, ino as u64, 5, 0, uid, gid, 0o600, 0);
-        return 0;
-    }
     let path = match linux_resolve_translated_path(path, !nofollow, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if let Some((ino, uid, gid, mode)) = socket::unix::metadata(&path) {
+        write_linux_stat(stat_ptr, 0, ino as u64, 5, 0, uid, gid, mode, 0);
+        return 0;
+    }
     if let Some(info) = fifo::metadata(&path) {
         fifo::stat(info, stat_ptr, false);
         return 0;
@@ -660,14 +663,14 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool) -> u64 {
-    if let Some((ino, uid, gid)) = socket::unix::metadata(path) {
-        write_linux_statx(statx_ptr, 0, ino as u64, 5, 0, uid, gid, 0o600, 0);
-        return 0;
-    }
     let path = match linux_resolve_translated_path(path, !nofollow, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if let Some((ino, uid, gid, mode)) = socket::unix::metadata(&path) {
+        write_linux_statx(statx_ptr, 0, ino as u64, 5, 0, uid, gid, mode, 0);
+        return 0;
+    }
     if let Some(info) = fifo::metadata(&path) {
         fifo::stat(info, statx_ptr, true);
         return 0;
@@ -1102,7 +1105,7 @@ fn linux_symlink_translated(target_ptr: u64, link_path: &str) -> u64 {
         Some(_) => return linux_err(ENOENT),
         None => return linux_err(EFAULT),
     };
-    if fifo::metadata(link_path).is_some() {
+    if fifo::metadata(link_path).is_some() || socket::unix::metadata(link_path).is_some() {
         return linux_err(EEXIST);
     }
     match crate::fs::vfs::create_symlink(link_path, target) {
@@ -1137,7 +1140,7 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    if fifo::metadata(&resolved).is_some() {
+    if fifo::metadata(&resolved).is_some() || socket::unix::metadata(&resolved).is_some() {
         return linux_err(EEXIST);
     }
     match crate::fs::vfs::mkdir_with_mode(&resolved, Some(creation_mode(mode, true))) {
@@ -1400,6 +1403,9 @@ fn linux_change_mode(path: &str, mode: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if let Some(result) = socket::unix::chmod(&path, mode as u32) {
+        return result;
+    }
     let st = match crate::fs::vfs::stat(&path) {
         Ok(st) => st,
         Err(e) => return linux_fs_err(e),
@@ -1550,6 +1556,9 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
 }
 
 fn linux_access_translated(path: &str, mode: u64, follow_last: bool) -> u64 {
+    if let Some(result) = socket::unix::access(path, mode as u32) {
+        return result;
+    }
     if let Some(result) = fifo::access(path, mode) {
         return result;
     }
