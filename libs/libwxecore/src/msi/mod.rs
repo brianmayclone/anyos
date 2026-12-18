@@ -2,6 +2,14 @@
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use compound::{long, word, Streams};
 mod compound;
+mod sequence;
+pub use sequence::Preview;
+
+pub fn preview(input: &[u8], show: impl FnOnce(Preview<'_>)) -> Option<()> {
+    let db = compound::decode(input)?;
+    show(sequence::preview(&db)?);
+    Some(())
+}
 #[allow(dead_code)]
 #[path = "../../../libzip/src/inflate.rs"]
 mod inflate;
@@ -186,17 +194,12 @@ fn plan(db: &Streams) -> Option<Package> {
     {
         return None;
     }
-    let seq = db.get("!InstallExecuteSequence")?;
     let mut install = false;
-    if seq.len() % 6 != 0 {
-        return None;
-    }
-    for r in 0..seq.len() / 6 {
-        if word(seq, seq.len() / 3 + 2 * r)? != 0 || word(seq, seq.len() * 2 / 3 + 2 * r)? <= 0x8000
-        {
+    for step in sequence::steps(db, &pool)? {
+        if !step.condition.is_empty() || step.order <= 0 {
             return None;
         }
-        match text(seq, 2 * r)? {
+        match step.name {
             "InstallFiles" => install = true,
             "CostInitialize" | "FileCost" | "CostFinalize" | "ValidateProductID"
             | "InstallValidate" | "InstallInitialize" | "ProcessComponents"

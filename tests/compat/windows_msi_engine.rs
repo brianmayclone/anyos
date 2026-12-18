@@ -62,3 +62,14 @@ fn wix_payload() {
         assert!(msi::parse(&corrupt).is_none());
     }
 }
+
+#[test]
+fn preview_database() {
+    let data = std::fs::read(std::env::var("WXE_TEST_MSI").unwrap()).unwrap();
+    msi::preview(&data, |p| {
+        assert!(p.actions > 0);
+        assert_eq!(p.custom_actions, 0);
+        assert_eq!(p.components, [("Example", Some(true))]);
+    })
+    .unwrap();
+}

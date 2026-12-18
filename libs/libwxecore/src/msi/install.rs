@@ -7,6 +7,30 @@ use libanyui_client as ui;
 use super::transaction::*;
 static ACTION: AtomicU8 = AtomicU8::new(0);
 
+pub fn inspect(path: &str) -> Result<(), &'static str> {
+    let input = read(path, super::compound::MAX_INPUT)
+        .ok_or("Cannot read MSI or package exceeds 16 MiB.")?;
+    super::preview(&input, |p| {
+        println!("MSI preview only. No actions run. VersionNT=603, VersionNT64=603.");
+        println!(
+            "{} execute sequence rows, {} custom action definitions",
+            p.actions, p.custom_actions
+        );
+        for (name, condition) in p.components {
+            println!(
+                "Component {} condition: {}",
+                name,
+                match condition {
+                    Some(true) => "true",
+                    Some(false) => "false",
+                    None => "undetermined",
+                }
+            );
+        }
+    })
+    .ok_or("Cannot inspect the installation sequence in this MSI.")
+}
+
 pub fn run(drive: &str, path: &str, remove: bool, desktop: bool) -> Result<(), &'static str> {
     let input = read(path, 6 * 1024 * 1024).ok_or(UNSUPPORTED)?;
     let Package {
