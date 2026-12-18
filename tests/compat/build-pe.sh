@@ -190,7 +190,8 @@ printf 'LIBRARY USER32.dll\nEXPORTS\n GetWindowThreadProcessId\n RegisterClassEx
 printf 'LIBRARY api-ms-win-crt-runtime-l1-1-0.dll\nEXPORTS\n strerror\n strerror_s\n _clearfp\n _statusfp\n' > "$tmp/util_runtime.def"
 printf 'LIBRARY api-ms-win-crt-utility-l1-1-0.dll\nEXPORTS\n qsort\n' > "$tmp/util_utility.def"
 printf 'LIBRARY api-ms-win-crt-time-l1-1-0.dll\nEXPORTS\n _time64\n _gmtime64_s\n _localtime64_s\n' > "$tmp/util_time.def"
-for dll in util_runtime util_time util_utility ucrt string user32 convert vcrt stdio shell32 ole32 advapi32 secur32 normaliz version winhttp wininet rt; do
+printf 'LIBRARY api-ms-win-crt-locale-l1-1-0.dll\nEXPORTS\n _lock_locales\n _unlock_locales\n setlocale\n' > "$tmp/locale.def"
+for dll in locale util_runtime util_time util_utility ucrt string user32 convert vcrt stdio shell32 ole32 advapi32 secur32 normaliz version winhttp wininet rt; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/hello.c" -o "$tmp/hello.obj"
@@ -200,7 +201,7 @@ clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(
 llvm-rc /fo "$tmp/version.res" "$(dirname "$0")/windows_version.rc"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$out" "$tmp/version.res" "$tmp/hello.obj" \
     "$tmp/runtime.obj" "$tmp/winsock.obj" "$tmp/msi.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
-    "$tmp/util_runtime.lib" "$tmp/util_time.lib" "$tmp/util_utility.lib" \
+    "$tmp/locale.lib" "$tmp/util_runtime.lib" "$tmp/util_time.lib" "$tmp/util_utility.lib" \
     "$tmp/convert.lib" "$tmp/vcrt.lib" "$tmp/stdio.lib" "$tmp/shell32.lib" "$tmp/ole32.lib" "$tmp/advapi32.lib" "$tmp/secur32.lib" "$tmp/normaliz.lib" "$tmp/version.lib" "$tmp/winhttp.lib" "$tmp/wininet.lib" "$tmp/rt.lib"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/dialog.c" -o "$tmp/dialog.obj"
 lld-link /entry:mainCRTStartup /subsystem:windows /nodefaultlib /out:"$(dirname "$out")/dialog.exe" "$tmp/dialog.obj" "$tmp/kernel32.lib" "$tmp/user32.lib"

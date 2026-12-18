@@ -9,7 +9,15 @@
 #define localeconv test_localeconv
 #else
 #define EXPORT __declspec(dllexport)
+__declspec(dllimport) void EnterCriticalSection(void *);
+__declspec(dllimport) void LeaveCriticalSection(void *);
 #endif
+// Win64 RTL_CRITICAL_SECTION in its initialized, unowned state. MSVCP
+// can call setlocale again while its outer lock is held by this thread.
+static uint64_t locale_guard[5] = {0, UINT32_MAX};
+EXPORT void _lock_locales(void) { EnterCriticalSection(locale_guard); }
+EXPORT void _unlock_locales(void) { LeaveCriticalSection(locale_guard); }
+
 typedef uint16_t Unit;
 static unsigned categories;
 enum { COLLATE = 1, CTYPE, MONETARY, NUMERIC, TIME };
@@ -31,7 +39,7 @@ static int matches(const Unit *s, const char *name) {
     return !*s && !*name;
 }
 
-EXPORT const Unit *_wsetlocale(unsigned category, const Unit *name) {
+static const Unit *select_locale(unsigned category, const Unit *name) {
     if (category > TIME) return NULL;
     if (name) {
         unsigned mask = category ? 1u << category : 0x3e;
@@ -46,6 +54,13 @@ EXPORT const Unit *_wsetlocale(unsigned category, const Unit *name) {
         }
     }
     return enabled(category ? category : CTYPE) ? utf8_name : c_name;
+}
+
+EXPORT const Unit *_wsetlocale(unsigned category, const Unit *name) {
+    _lock_locales();
+    const Unit *result = select_locale(category, name);
+    _unlock_locales();
+    return result;
 }
 
 EXPORT const char *setlocale(unsigned category, const char *name) {
@@ -64,8 +79,10 @@ EXPORT const char *setlocale(unsigned category, const char *name) {
 }
 
 EXPORT const Unit **___lc_locale_name_func(void) {
+    _lock_locales();
     for (unsigned i = COLLATE; i <= TIME; ++i)
         __atomic_store_n(&names[i], enabled(i) ? english : NULL, __ATOMIC_RELEASE);
+    _unlock_locales();
     return names;
 }
 EXPORT unsigned ___lc_codepage_func(void) { return enabled(CTYPE) ? 65001 : 0; }
@@ -120,5 +137,6 @@ EXPORT const struct conventions *localeconv(void) {
         {C_NUM, US_MONEY, dot, empty, WUS_MONEY},
         {US_NUM, US_MONEY, dot, comma, WUS_MONEY},
     };
-    return data + enabled(NUMERIC) + 2 * enabled(MONETARY);
+    unsigned snapshot = __atomic_load_n(&categories, __ATOMIC_ACQUIRE);
+    return data + ((snapshot >> NUMERIC) & 1) + 2 * ((snapshot >> MONETARY) & 1);
 }

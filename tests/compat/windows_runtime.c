@@ -80,6 +80,36 @@ IMPORT void __std_type_info_destroy_list(void *);
 
 #include "windows_dispatch.h"
 
+IMPORT void _lock_locales(void);
+IMPORT void _unlock_locales(void);
+IMPORT const char *setlocale(unsigned, const char *);
+
+static unsigned change_locale(void *ready) {
+    if (!SetEvent((uintptr_t)ready))
+        return 1;
+    return !setlocale(0, ".utf8");
+}
+
+static void test_locale_lock(void) {
+    unsigned id, code;
+    uintptr_t ready = CreateEventExW(NULL, NULL, 0, 0x100002);
+    _lock_locales();
+    _lock_locales();
+    if (!ready || !setlocale(0, "C") || setlocale(6, ".utf8"))
+        ExitProcess(235);
+    uintptr_t thread = CreateThread(NULL, 0, change_locale, (void *)ready, 0, &id);
+    if (!thread || WaitForSingleObject(ready, 5000))
+        ExitProcess(236);
+    _unlock_locales();
+    if (WaitForSingleObject(thread, 25) != 258 || setlocale(0, NULL)[0] != 'C')
+        ExitProcess(237);
+    _unlock_locales();
+    if (WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) || code ||
+        setlocale(0, NULL)[0] != 'e' || !setlocale(0, "C") ||
+        !CloseHandle(thread) || !CloseHandle(ready))
+        ExitProcess(238);
+}
+
 static int test_mutex_access(void) {
     const unsigned sync = 0x100000, all = 0x1f0001;
     const Unit *name = L"Local\\WxeRuntimeMutex";
@@ -236,6 +266,7 @@ void test_runtime(void) {
     if (sddl_error)
         ExitProcess(sddl_error);
     test_dispatch();
+    test_locale_lock();
     test_calendar();
     test_messages();
     test_process();

@@ -76,7 +76,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
+            "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
         ("user32", "GetDC GetClientRect RegisterWindowMessageW WxeWindowOwner WxeTryMessage WxePostQuit"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
@@ -209,7 +209,7 @@ fn build_graphics() {
             &format!("/out:{source}.dll"),
             &obj,
         ]);
-        if source == "secur32" {
+        if matches!(source, "secur32" | "locale") {
             dll.arg("kernel32.lib");
         }
         if matches!(source, "ws2_32" | "msi") {

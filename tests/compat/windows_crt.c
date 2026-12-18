@@ -15,6 +15,17 @@ WIN64 char *test_strcpy(char *, const char *);
 WIN64 char *test_strncpy(char *, const char *, size_t);
 WIN64 char *test_strcat(char *, const char *);
 WIN64 float test_ceilf(float);
+// This host probe uses one thread. Validate balanced entry and exit here.
+// Contention and real Win64 critical sections run in windows_runtime.c.
+static unsigned locale_depth;
+static void EnterCriticalSection(void *section) {
+    assert(section);
+    ++locale_depth;
+}
+static void LeaveCriticalSection(void *section) {
+    assert(section && locale_depth);
+    --locale_depth;
+}
 #define WXE_HOST_TEST
 #include "../../libs/libwxecore/locale.c"
 WIN64 void test_D2D1MakeRotateMatrix(float, uint64_t, float *);
@@ -54,6 +65,7 @@ int main(void) {
     const uint16_t *classes = __pctype_func();
     assert(!classes[-1] && classes['a'] == 0x182 && classes['Z'] == 0x101);
     assert((classes['0'] & 4) && (classes[' '] & 8) && !classes[255]);
+    _lock_locales();
     assert(!___lc_locale_name_func()[5]);
     assert(test_setlocale(0, "C")[0] == 'C' && !test_setlocale(6, ""));
     assert(test_wcscmp(_wsetlocale(0, NULL), u"C") == 0);
@@ -65,6 +77,8 @@ int main(void) {
     assert(_wsetlocale(4, u"C") && !test_localeconv()->thousands[0]);
     assert(test_localeconv()->currency[0] == '$' && ___lc_collate_cp_func() == 65001);
     assert(test_setlocale(0, "C") && ___mb_cur_max_func() == 1 && !___lc_locale_name_func()[2]);
+    _unlock_locales();
+    assert(!locale_depth);
     float m[6];
     test_D2D1MakeRotateMatrix(90, 0x4040000040000000ULL, m); // center (2, 3)
     assert(m[0] > -1e-5f && m[0] < 1e-5f && m[1] == 1 && m[2] == -1);
