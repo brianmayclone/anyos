@@ -850,6 +850,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // its full title budget, including when the client uses high DPI.
     let surface = unsafe { &*(address as *const Surface) };
     surface.control_base.store(control_base, Ordering::Relaxed);
+    surface.window_style.store(regs.r9 as u32, Ordering::Relaxed);
     surface
         .coordinate_scale
         .store(s.metrics((0, 0)).scale, Ordering::Release);

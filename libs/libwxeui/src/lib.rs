@@ -224,6 +224,8 @@ pub struct Surface {
     /// Only a tray host routes events to several HWNDs on a single queue.
     targets: [AtomicU32; CAPACITY as usize],
     pub palette: SystemColors,
+    /// Original CreateWindowEx style, sampled only when creating the native host.
+    pub window_style: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 
