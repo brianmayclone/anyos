@@ -39,6 +39,30 @@ fn main() {
     assert_eq!(gl::get_error(), 0x501);
     api.storage(name[0], &[0], 0x80);
     assert_eq!(gl::get_error(), 0x501);
+    let access = gl::GL_MAP_WRITE_BIT | gl::GL_MAP_FLUSH_EXPLICIT_BIT;
+    let ptr = api.map_range(name[0], 2, 4, access);
+    assert!(!ptr.is_null() && (ptr as usize - 2) % 64 == 0);
+    assert_eq!(api.parameter(name[0], gl::GL_BUFFER_MAPPED), 1);
+    unsafe { ptr.write(42); }
+    api.flush(name[0], 0, 1);
+    assert_eq!(gl::get_error(), 0);
+    api.flush(name[0], 3, 2);
+    assert_eq!(gl::get_error(), 0x501);
+    api.copy(name[0], a, 0, 0, 1);
+    assert_eq!(gl::get_error(), 0x502);
+    assert!(api.unmap(name[0]));
+    api.read(name[0], 0, &mut bytes);
+    assert_eq!(bytes, [1, 1, 42, 1]);
+    let persistent = gl::GL_MAP_WRITE_BIT | gl::GL_MAP_PERSISTENT_BIT | gl::GL_MAP_COHERENT_BIT;
+    api.storage(name[0], &[0; 8], persistent);
+    let ptr = api.map_range(name[0], 0, 8, persistent);
+    assert!(!ptr.is_null());
+    unsafe { ptr.write(7); }
+    api.copy(name[0], b, 0, 0, 1);
+    api.read(b, 0, &mut bytes);
+    assert_eq!(bytes[0], 7);
+    assert!(api.unmap(name[0]));
+    assert_eq!(gl::get_error(), 0);
     gl::delete_buffers(&ids);
     assert!(!api.is_buffer(a));
     gl::delete_buffers(&name);

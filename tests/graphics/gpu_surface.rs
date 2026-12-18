@@ -76,7 +76,7 @@ fn releases_gpu_objects_on_valid_writes_and_destruction_once() {
     assert!(store.buffer_sub_data(a, 2, &[7, 8]).is_err());
     assert_eq!(store.get(a).unwrap().gpu_res_id, 13);
     assert!(store.buffer_sub_data(a, 1, &[5]).is_ok());
-    assert_eq!(store.get(a).unwrap().data, [1, 5, 3]);
+    assert_eq!(store.get(a).unwrap().data[..], [1, 5, 3]);
     assert_eq!(store.get(a).unwrap().gpu_res_id, 0);
     store.get_mut(a).unwrap().gpu_res_id = 14;
     store.allocate(a, 1, Some(&[1]), types::GL_STATIC_DRAW, None).unwrap();
@@ -138,4 +138,30 @@ fn float_textures_have_exact_byte_strides() {
         assert!(surface::stripe_layout_for(512,127,texel,n-1,512*texel*4).is_none());
         assert!(surface::stripe_layout_for(512,127,texel,n,512*texel-1).is_none());
     }
+}
+
+#[test]
+fn persistent_writers_never_reuse_stale_gpu_storage() {
+    use types::*;
+    extern "C" fn upload(_: *const u8, _: u32, _: u32) -> u32 {
+        panic!("live write mapping must use the transient path");
+    }
+    let mut store = buffer::BufferStore::new();
+    let mut ids = [0];
+    store.generate(&mut ids, true).unwrap();
+    let id = ids[0];
+    let write = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT;
+    store.allocate(id, 32, None, GL_STATIC_DRAW, Some(write)).unwrap();
+    let buf = store.get_mut(id).unwrap();
+    assert_eq!(buf.map(0, 0, write), Err(GL_INVALID_OPERATION));
+    assert_eq!(buf.map(usize::MAX, 1, write), Err(GL_INVALID_VALUE));
+    assert_eq!(buf.map(0, 16, GL_MAP_READ_BIT), Err(GL_INVALID_OPERATION));
+    assert_eq!(buf.map(0, 16, write | GL_MAP_COHERENT_BIT), Err(GL_INVALID_OPERATION));
+    let p = buf.map(7, 25, write | GL_MAP_FLUSH_EXPLICIT_BIT).unwrap();
+    assert_eq!((p as usize - 7) % 64, 0);
+    assert_eq!(buf.resident(false, 4, upload), 0);
+    assert_eq!(buf.map(0, 16, write), Err(GL_INVALID_OPERATION));
+    assert!(buf.flush(24, 1).is_ok());
+    assert_eq!(buf.flush(25, 1), Err(GL_INVALID_VALUE));
+    assert!(!buf.busy());
 }

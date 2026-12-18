@@ -3,7 +3,7 @@
 The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics engine with a built-in GLSL ES 1.00 shader compiler, software rasterizer, and hardware-accelerated GPU backends via loadable `.drv` drivers. When a compatible GPU is detected (VMware SVGA II or VirtIO GPU with virgl), libgl loads the appropriate userspace driver for hardware-accelerated 3D. Otherwise, it falls back to the built-in software rasterizer, producing an ARGB framebuffer that can be displayed on any anyOS surface (e.g. anyui Canvas).
 
 **Format:** ELF64 shared object (.so), loaded via `dl_open("/Libraries/libgl.so")`
-**Exports:** 137
+**Exports:** 144
 **Client crate:** `libgl_client` (uses `dynlink::dl_open` / `dl_sym`)
 **API level:** OpenGL ES 2.0 (Phase 1 subset)
 **Shader execution:** JIT-compiled x86_64 SSE (primary) with IR interpreter fallback
@@ -35,7 +35,7 @@ The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics en
   - [anyOS Extensions (5)](#anyos-extensions-5)
   - [Fullscreen & Cursor (5)](#fullscreen--cursor-5)
   - [State Management (17)](#state-management-17)
-  - [Buffer Objects (14)](#buffer-objects-14)
+  - [Buffer Objects (21)](#buffer-objects-21)
   - [Texture Objects (8)](#texture-objects-8)
   - [Shader Objects (6)](#shader-objects-6)
   - [Program Objects (7)](#program-objects-7)
@@ -485,8 +485,12 @@ if let Some(api) = gl::NamedBuffers::load() {
 ```
 
 These functions use CPU-backed storage. Mutations invalidate the cached
-GPU vertex or index buffer for upload on the next eligible draw. Mapping
-and coherent GPU sharing remain unavailable. This subset does not change
+GPU vertex or index buffer for upload on the next eligible draw.
+`map_range` exposes bytes at a 64-byte-aligned base plus the requested
+offset. Flush offsets are relative to that range. Unmap before drawing
+unless the range is persistent. A live writable mapping uses transient
+uploads so subsequent draws see current bytes. This path does not share
+a coherent allocation with a physical GPU. This subset does not change
 the reported GL version. [Native guest probe](../tests/graphics/named_buffers.rs)
 uses the software context and the installed shared library.
 
@@ -734,7 +738,7 @@ The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_
 | `glPixelStorei` | `(GLenum pname, GLint param)` | Set pixel storage mode (UNPACK/PACK_ALIGNMENT) |
 | `glColorMask` | `(GLboolean r, GLboolean g, GLboolean b, GLboolean a)` | Set color write mask |
 
-### Buffer Objects (14)
+### Buffer Objects (21)
 
 | Export | Signature | Description |
 |--------|-----------|-------------|
@@ -752,6 +756,13 @@ The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_
 | `glGetNamedBufferSubData` | `(GLuint id, GLintptr offset, GLsizeiptr size, void *data)` | Read a range |
 | `glCopyNamedBufferSubData` | `(GLuint from, GLuint to, GLintptr src, GLintptr dst, GLsizeiptr size)` | Copy non-overlapping ranges |
 | `glGetNamedBufferParameteriv` | `(GLuint id, GLenum pname, GLint *out)` | Query size, usage, immutable state or storage flags |
+| `glMapBufferRange` | `(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) -> void *` | Map bound storage |
+| `glMapNamedBufferRange` | `(GLuint id, GLintptr offset, GLsizeiptr length, GLbitfield access) -> void *` | Map storage by name |
+| `glFlushMappedBufferRange` | `(GLenum target, GLintptr offset, GLsizeiptr length)` | Flush a mapped range |
+| `glFlushMappedNamedBufferRange` | `(GLuint id, GLintptr offset, GLsizeiptr length)` | Flush by name |
+| `glUnmapBuffer` | `(GLenum target) -> GLboolean` | Release a bound mapping |
+| `glUnmapNamedBuffer` | `(GLuint id) -> GLboolean` | Release a mapping by name |
+| `glGetNamedBufferPointerv` | `(GLuint id, GLenum pname, void **out)` | Query the active mapped pointer |
 
 ### Texture Objects (8)
 

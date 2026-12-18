@@ -1122,6 +1122,9 @@ pub fn physics_body_count() -> u32 {
 /// Optional desktop buffer entry points. Load after init() to support older
 /// anyOS images that provide only the bound-buffer interface.
 pub struct NamedBuffers {
+    map: extern "C" fn(u32, isize, isize, GLbitfield) -> *mut u8,
+    unmap: extern "C" fn(u32) -> u8,
+    flush: extern "C" fn(u32, isize, isize),
     create: extern "C" fn(i32, *mut u32),
     is_buffer: extern "C" fn(u32) -> u8,
     data: extern "C" fn(u32, isize, *const u8, GLenum),
@@ -1132,6 +1135,12 @@ pub struct NamedBuffers {
     param: extern "C" fn(u32, GLenum, *mut i32),
 }
 
+pub const GL_MAP_READ_BIT: GLbitfield = 1;
+pub const GL_MAP_WRITE_BIT: GLbitfield = 2;
+pub const GL_MAP_FLUSH_EXPLICIT_BIT: GLbitfield = 0x10;
+pub const GL_MAP_PERSISTENT_BIT: GLbitfield = 0x40;
+pub const GL_MAP_COHERENT_BIT: GLbitfield = 0x80;
+pub const GL_BUFFER_MAPPED: GLenum = 0x88BC;
 pub const GL_DYNAMIC_STORAGE_BIT: GLbitfield = 0x0100;
 pub const GL_BUFFER_IMMUTABLE_STORAGE: GLenum = 0x821f;
 pub const GL_BUFFER_STORAGE_FLAGS: GLenum = 0x8220;
@@ -1142,6 +1151,9 @@ impl NamedBuffers {
         let handle = dl_open("/Libraries/libgl.so")?;
         unsafe {
             Some(Self {
+                map: core::mem::transmute(dl_sym(&handle, "glMapNamedBufferRange")?),
+                unmap: core::mem::transmute(dl_sym(&handle, "glUnmapNamedBuffer")?),
+                flush: core::mem::transmute(dl_sym(&handle, "glFlushMappedNamedBufferRange")?),
                 create: core::mem::transmute(dl_sym(&handle, "glCreateBuffers")?),
                 is_buffer: core::mem::transmute(dl_sym(&handle, "glIsBuffer")?),
                 data: core::mem::transmute(dl_sym(&handle, "glNamedBufferData")?),
@@ -1154,6 +1166,17 @@ impl NamedBuffers {
         }
     }
 
+    /// The pointer is null on error. Keep all access within the mapped range
+    /// and flags. Unmapping, replacing storage or deleting the object ends its lifetime.
+    pub fn map_range(&self, id: u32, offset: isize, length: isize, access: GLbitfield) -> *mut u8 {
+        (self.map)(id, offset, length, access)
+    }
+    pub fn unmap(&self, id: u32) -> bool {
+        (self.unmap)(id) != 0
+    }
+    pub fn flush(&self, id: u32, relative: isize, length: isize) {
+        (self.flush)(id, relative, length);
+    }
     pub fn create(&self, ids: &mut [u32]) {
         (self.create)(ids.len() as i32, ids.as_mut_ptr());
     }

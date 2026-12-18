@@ -6,9 +6,117 @@
 use crate::types::*;
 use alloc::vec::Vec;
 
+/// GL_MIN_MAP_BUFFER_ALIGNMENT applies to the base address before the
+/// requested byte offset. Keep the allocation stable for the storage lifetime.
+#[derive(Default)]
+pub struct Bytes {
+    allocation: Vec<u8>,
+    start: usize,
+}
+
+impl Bytes {
+    fn new(size: usize, source: Option<&[u8]>) -> Result<Self, GLenum> {
+        if size == 0 {
+            return Ok(Self::default());
+        }
+        let capacity = size.checked_add(63).ok_or(GL_OUT_OF_MEMORY)?;
+        let mut allocation = Vec::new();
+        allocation
+            .try_reserve_exact(capacity)
+            .map_err(|_| GL_OUT_OF_MEMORY)?;
+        let start = (allocation.as_ptr() as usize).wrapping_neg() & 63;
+        allocation.resize(start, 0);
+        match source {
+            Some(data) => allocation.extend_from_slice(data),
+            None => allocation.resize(start + size, 0),
+        }
+        Ok(Self { allocation, start })
+    }
+}
+impl core::ops::Deref for Bytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.allocation[self.start..]
+    }
+}
+impl core::ops::DerefMut for Bytes {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.allocation[self.start..]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Mapping {
+    pub offset: usize,
+    pub length: usize,
+    pub access: GLbitfield,
+}
+
+impl GlBuffer {
+    pub fn busy(&self) -> bool {
+        self.mapping
+            .is_some_and(|m| m.access & GL_MAP_PERSISTENT_BIT == 0)
+    }
+
+    pub fn map(
+        &mut self,
+        offset: usize,
+        length: usize,
+        access: GLbitfield,
+    ) -> Result<*mut u8, GLenum> {
+        let read = access & GL_MAP_READ_BIT != 0;
+        let write = access & GL_MAP_WRITE_BIT != 0;
+        let invalidate =
+            GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
+        let permissions =
+            GL_MAP_READ_BIT | GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+        if access & !(permissions | invalidate | GL_MAP_FLUSH_EXPLICIT_BIT) != 0
+            || offset
+                .checked_add(length)
+                .is_none_or(|end| end > self.data.len())
+        {
+            return Err(GL_INVALID_VALUE);
+        }
+        let allowed = self.storage.unwrap_or(GL_MAP_READ_BIT | GL_MAP_WRITE_BIT);
+        if length == 0
+            || self.mapping.is_some()
+            || (!read && !write)
+            || read && access & invalidate != 0
+            || !write && access & GL_MAP_FLUSH_EXPLICIT_BIT != 0
+            || access & permissions & !allowed != 0
+        {
+            return Err(GL_INVALID_OPERATION);
+        }
+        if write {
+            self.invalidate_gpu_copy();
+        }
+        self.mapping = Some(Mapping {
+            offset,
+            length,
+            access,
+        });
+        Ok(self.data.as_mut_ptr().wrapping_add(offset))
+    }
+
+    pub fn flush(&mut self, offset: usize, length: usize) -> Result<(), GLenum> {
+        let m = self.mapping.ok_or(GL_INVALID_OPERATION)?;
+        if m.access & GL_MAP_FLUSH_EXPLICIT_BIT == 0 {
+            return Err(GL_INVALID_OPERATION);
+        }
+        if offset.checked_add(length).is_none_or(|end| end > m.length) {
+            return Err(GL_INVALID_VALUE);
+        }
+        // CPU storage is shared directly. No driver resource may survive
+        // a write mapping. The next draw uploads the current contents.
+        self.invalidate_gpu_copy();
+        Ok(())
+    }
+}
+
 /// A GL buffer object holding raw byte data.
 pub struct GlBuffer {
-    pub data: Vec<u8>,
+    pub data: Bytes,
+    pub mapping: Option<Mapping>,
     pub usage: GLenum,
     pub storage: Option<GLbitfield>,
     /// GPU-side virgl resource ID for persistent VBO (0 = not uploaded).
@@ -24,7 +132,10 @@ impl GlBuffer {
         stride: u32,
         upload: extern "C" fn(*const u8, u32, u32) -> u32,
     ) -> u32 {
-        if self.usage != GL_STATIC_DRAW
+        if self
+            .mapping
+            .is_some_and(|m| m.access & GL_MAP_WRITE_BIT != 0)
+            || self.usage != GL_STATIC_DRAW
             || self.data.is_empty()
             || self.data.len() > u32::MAX as usize
         {
@@ -88,7 +199,8 @@ impl BufferStore {
             *id = self.next_id;
             self.next_id += 1;
             self.slots.push(Some(GlBuffer {
-                data: Vec::new(),
+                data: Bytes::default(),
+                mapping: None,
                 usage: GL_STATIC_DRAW,
                 storage: None,
                 gpu_res_id: 0,
@@ -155,14 +267,8 @@ impl BufferStore {
             return Err(GL_INVALID_VALUE);
         }
         // Keep the old contents and resident VBO intact on allocation failure.
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(size)
-            .map_err(|_| GL_OUT_OF_MEMORY)?;
-        match source {
-            Some(data) => bytes.extend_from_slice(data),
-            None => bytes.resize(size, 0),
-        }
+        let bytes = Bytes::new(size, source)?;
+        buf.mapping = None;
         buf.invalidate_gpu_copy();
         buf.data = bytes;
         buf.usage = usage;
@@ -172,9 +278,10 @@ impl BufferStore {
 
     pub fn buffer_sub_data(&mut self, id: u32, offset: usize, data: &[u8]) -> Result<(), GLenum> {
         let buf = self.get_mut(id).ok_or(GL_INVALID_OPERATION)?;
-        if buf
-            .storage
-            .is_some_and(|flags| flags & GL_DYNAMIC_STORAGE_BIT == 0)
+        if buf.busy()
+            || buf
+                .storage
+                .is_some_and(|flags| flags & GL_DYNAMIC_STORAGE_BIT == 0)
         {
             return Err(GL_INVALID_OPERATION);
         }
@@ -198,6 +305,9 @@ impl BufferStore {
     ) -> Result<(), GLenum> {
         let input = self.get(read).ok_or(GL_INVALID_OPERATION)?;
         let output = self.get(write).ok_or(GL_INVALID_OPERATION)?;
+        if input.busy() || output.busy() {
+            return Err(GL_INVALID_OPERATION);
+        }
         let end = src.checked_add(len).ok_or(GL_INVALID_VALUE)?;
         let limit = dst.checked_add(len).ok_or(GL_INVALID_VALUE)?;
         if end > input.data.len()

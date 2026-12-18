@@ -206,6 +206,9 @@ pub extern "C" fn glGetNamedBufferSubData(
     let Some(buffer) = c.buffers.get(id) else {
         return c.set_error(GL_INVALID_OPERATION);
     };
+    if buffer.busy() {
+        return c.set_error(GL_INVALID_OPERATION);
+    }
     if offset < 0
         || size < 0
         || offset as usize + size as usize > buffer.data.len()
@@ -251,6 +254,10 @@ pub extern "C" fn glGetNamedBufferParameteriv(id: GLuint, pname: GLenum, out: *m
         return c.set_error(GL_INVALID_OPERATION);
     };
     let value = match pname {
+        GL_BUFFER_MAPPED => buffer.mapping.is_some() as GLint,
+        GL_BUFFER_MAP_LENGTH => buffer.mapping.map_or(0, |m| m.length as GLint),
+        GL_BUFFER_MAP_OFFSET => buffer.mapping.map_or(0, |m| m.offset as GLint),
+        GL_BUFFER_ACCESS_FLAGS => buffer.mapping.map_or(0, |m| m.access as GLint),
         GL_BUFFER_SIZE => buffer.data.len().min(i32::MAX as usize) as GLint,
         GL_BUFFER_USAGE => buffer.usage as GLint,
         GL_BUFFER_IMMUTABLE_STORAGE => buffer.storage.is_some() as GLint,
@@ -263,6 +270,107 @@ pub extern "C" fn glGetNamedBufferParameteriv(id: GLuint, pname: GLenum, out: *m
     if !out.is_null() {
         unsafe {
             *out = value;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glMapNamedBufferRange(
+    id: GLuint,
+    offset: GLintptr,
+    length: GLsizeiptr,
+    access: GLbitfield,
+) -> *mut GLvoid {
+    let c = ctx();
+    let result = if offset < 0 || length < 0 {
+        Err(GL_INVALID_VALUE)
+    } else {
+        c.buffers
+            .get_mut(id)
+            .ok_or(GL_INVALID_OPERATION)
+            .and_then(|b| b.map(offset as usize, length as usize, access))
+    };
+    match result {
+        Ok(p) => p.cast(),
+        Err(e) => {
+            c.set_error(e);
+            core::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glMapBufferRange(
+    target: GLenum,
+    offset: GLintptr,
+    length: GLsizeiptr,
+    access: GLbitfield,
+) -> *mut GLvoid {
+    bound(target).map_or(core::ptr::null_mut(), |id| {
+        glMapNamedBufferRange(id, offset, length, access)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn glFlushMappedNamedBufferRange(id: GLuint, offset: GLintptr, length: GLsizeiptr) {
+    let c = ctx();
+    if offset < 0 || length < 0 {
+        return c.set_error(GL_INVALID_VALUE);
+    }
+    if let Err(e) = c
+        .buffers
+        .get_mut(id)
+        .ok_or(GL_INVALID_OPERATION)
+        .and_then(|b| b.flush(offset as usize, length as usize))
+    {
+        c.set_error(e);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glFlushMappedBufferRange(target: GLenum, offset: GLintptr, length: GLsizeiptr) {
+    if let Some(id) = bound(target) {
+        glFlushMappedNamedBufferRange(id, offset, length);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glUnmapNamedBuffer(id: GLuint) -> GLboolean {
+    let c = ctx();
+    if c.buffers
+        .get_mut(id)
+        .and_then(|b| b.mapping.take())
+        .is_none()
+    {
+        c.set_error(GL_INVALID_OPERATION);
+        return GL_FALSE;
+    }
+    GL_TRUE
+}
+
+#[no_mangle]
+pub extern "C" fn glUnmapBuffer(target: GLenum) -> GLboolean {
+    match bound(target) {
+        Some(id) => glUnmapNamedBuffer(id),
+        None => GL_FALSE,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glGetNamedBufferPointerv(id: GLuint, pname: GLenum, out: *mut *mut GLvoid) {
+    let c = ctx();
+    if pname != GL_BUFFER_MAP_POINTER {
+        return c.set_error(GL_INVALID_ENUM);
+    }
+    let Some(b) = c.buffers.get_mut(id) else {
+        return c.set_error(GL_INVALID_OPERATION);
+    };
+    if !out.is_null() {
+        let p = b.mapping.map_or(core::ptr::null_mut(), |m| {
+            b.data.as_mut_ptr().wrapping_add(m.offset).cast()
+        });
+        unsafe {
+            out.write(p);
         }
     }
 }
