@@ -42,6 +42,9 @@ impl Portrait {
         for y in 0..size {
             let t = (y - pad).clamp(0, diameter as i32 - 1) as u32 * 255 / (diameter - 1);
             let fill = blend_rgb(top, bottom, t);
+            // The blurred wallpaper is already available through this layer.
+            // Tint the fallback glass without reducing portrait photo opacity.
+            let tint = if photo.is_some() { 255 } else { 190 + t / 8 };
             for x in 0..size {
                 let idx = (y * size + x) as usize;
                 let coverage = circle(x, y, size, pad);
@@ -56,7 +59,7 @@ impl Portrait {
                     // Thin internal edge light, strongest at the top.
                     let edge = coverage - circle(x, y, size, pad + scaled(1) as i32);
                     rgb = blend_rgb(rgb, 0xFFFFFFFF, (70 - t / 5) * edge / 64);
-                    pixels[idx] = (rgb & 0xFFFFFF) | (((coverage * 255 + 32) / 64) << 24);
+                    pixels[idx] = (rgb & 0xFFFFFF) | (((coverage * tint + 32) / 64) << 24);
                 }
                 let outer = circle(x, y, size, pad - scaled(5) as i32);
                 if outer != 0 {

@@ -6,6 +6,16 @@
 
 use crate::font_bitmap;
 
+#[path = "../../librender/src/color.rs"]
+mod argb;
+#[path = "../../librender/src/coverage.rs"]
+mod coverage;
+
+#[inline]
+fn over(src: u32, dst: u32) -> u32 {
+    argb::Color::from_u32(src).blend_over(argb::Color::from_u32(dst)).to_u32()
+}
+
 /// SHM window surface — pixel buffer + dimensions + clip rect.
 #[derive(Clone, Copy)]
 pub struct Surface {
@@ -958,15 +968,8 @@ pub fn blit_argb(s: &Surface, x: i32, y: i32, w: u32, h: u32, src: &[u32]) {
                 }
             } else {
                 let dst_px = unsafe { *s.pixels.add(dst_idx) };
-                let inv = 255 - alpha;
-                let r = ((src_px >> 16) & 0xFF) * alpha + ((dst_px >> 16) & 0xFF) * inv;
-                let g = ((src_px >> 8) & 0xFF) * alpha + ((dst_px >> 8) & 0xFF) * inv;
-                let b = (src_px & 0xFF) * alpha + (dst_px & 0xFF) * inv;
-                let da = (dst_px >> 24) & 0xFF;
-                let out_a = alpha + da * inv / 255;
                 unsafe {
-                    *s.pixels.add(dst_idx) =
-                        (out_a << 24) | ((r / 255) << 16) | ((g / 255) << 8) | (b / 255);
+                    *s.pixels.add(dst_idx) = over(src_px, dst_px);
                 }
             }
         }
@@ -986,6 +989,29 @@ pub fn blit_argb_scaled(
 ) {
     if dst_w == 0 || dst_h == 0 || src_w == 0 || src_h == 0 || src.is_empty() {
         return;
+    }
+    // At fractional DPI the rounded edge span can be one pixel larger
+    // or smaller than the rounded backing size. On a padded native image
+    // absorb that difference in the transparent margin. Stretching a row
+    // through the artwork would distort the mask and glyphs on movement.
+    if src_w.abs_diff(dst_w) <= 1
+        && src_h.abs_diff(dst_h) <= 1
+        && src_w > 2
+        && src_h > 2
+        && src.len() as u64 == src_w as u64 * src_h as u64
+    {
+        let w = src_w as usize;
+        if src[..w]
+            .iter()
+            .chain(&src[src.len() - w..])
+            .all(|p| p >> 24 == 0)
+            && src
+                .chunks_exact(w)
+                .all(|row| (row[0] | row[w - 1]) >> 24 == 0)
+        {
+            blit_argb(s, x, y, src_w, src_h, src);
+            return;
+        }
     }
     let sw = s.width as i32;
     let sh = s.height as i32;
@@ -1037,15 +1063,8 @@ pub fn blit_argb_scaled(
                 }
             } else {
                 let dst_px = unsafe { *s.pixels.add(dst_idx) };
-                let inv = 255 - alpha;
-                let r = ((src_px >> 16) & 0xFF) * alpha + ((dst_px >> 16) & 0xFF) * inv;
-                let g = ((src_px >> 8) & 0xFF) * alpha + ((dst_px >> 8) & 0xFF) * inv;
-                let b = (src_px & 0xFF) * alpha + (dst_px & 0xFF) * inv;
-                let da = (dst_px >> 24) & 0xFF;
-                let out_a = alpha + da * inv / 255;
                 unsafe {
-                    *s.pixels.add(dst_idx) =
-                        (out_a << 24) | ((r / 255) << 16) | ((g / 255) << 8) | (b / 255);
+                    *s.pixels.add(dst_idx) = over(src_px, dst_px);
                 }
             }
         }
@@ -1363,6 +1382,81 @@ fn blur_region_rounded(
                     }
                 }
             }
+        }
+    }
+}
+
+/// Canvas coordinates denote pixel centres. Keep the inclusive 2r+1 box
+/// and replacement semantics (including transparent erasers). Only the
+/// boundary samples need a weighted mix of old and new straight ARGB.
+pub(crate) fn canvas_circle(
+    pixels: &mut [u32],
+    stride: u32,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    color: u32,
+    fill: bool,
+) {
+    if stride == 0 || !(0..=1_000_000).contains(&radius) {
+        return;
+    }
+    let h = (pixels.len() / stride as usize) as i32;
+    let d = 2 * radius + 1;
+    let left = cx.saturating_sub(radius);
+    let top = cy.saturating_sub(radius);
+    if left >= stride as i32 || left.saturating_add(d) <= 0 {
+        return;
+    }
+    for y in top.max(0)..top.saturating_add(d).min(h) {
+        let row = &mut pixels[y as usize * stride as usize..][..stride as usize];
+        let dy = y - top;
+        let dist = (dy - radius).abs() as i64;
+        let extent = |rad: i64, v: i64| ((rad * rad - v * v).max(0).isqrt() / 2) as i32;
+        let edge = radius.min(1 + extent(d as i64, (2 * dist - 1).max(0)));
+        let solid = extent(d as i64 - if fill { 0 } else { 2 }, 2 * dist + 1);
+        let x0 = (radius - edge).max(-left);
+        let x1 = (radius + edge + 1).min((stride as i32).saturating_sub(left));
+        let mid0 = radius - solid + 1;
+        let mid1 = radius + solid;
+        let mut x = x0;
+        while x < x1 {
+            if x >= mid0 && x < mid1 {
+                let end = mid1.min(x1);
+                if fill {
+                    row[(left + x) as usize..(left + end) as usize].fill(color);
+                }
+                x = end;
+                continue;
+            }
+            let outer = if radius == 0 {
+                64
+            } else {
+                coverage::disc_samples(x, dy, d)
+            };
+            let inner = if fill || x == 0 || dy == 0 || x == d - 1 || dy == d - 1 {
+                0
+            } else {
+                coverage::disc_samples(x - 1, dy - 1, d - 2)
+            };
+            let dst = &mut row[(left + x) as usize];
+            let cov = outer - inner;
+            if cov == 64 {
+                *dst = color;
+            } else if cov != 0 {
+                let a = cov * (color >> 24);
+                let b = (64 - cov) * (*dst >> 24);
+                let sum = a + b;
+                if sum != 0 {
+                    let mix = |shift: u32| {
+                        ((((color >> shift) & 255) * a + ((*dst >> shift) & 255) * b + sum / 2)
+                            / sum)
+                            << shift
+                    };
+                    *dst = ((sum + 32) / 64) << 24 | mix(16) | mix(8) | mix(0);
+                }
+            }
+            x += 1;
         }
     }
 }

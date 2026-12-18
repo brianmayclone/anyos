@@ -238,55 +238,18 @@ impl Canvas {
     }
 
     pub fn draw_circle(&mut self, cx: i32, cy: i32, radius: i32, color: u32) {
-        // Midpoint circle algorithm
-        let mut x = 0i32;
-        let mut y = radius;
-        let mut d = 1 - radius;
-
-        while x <= y {
-            self.set_pixel(cx + x, cy + y, color);
-            self.set_pixel(cx - x, cy + y, color);
-            self.set_pixel(cx + x, cy - y, color);
-            self.set_pixel(cx - x, cy - y, color);
-            self.set_pixel(cx + y, cy + x, color);
-            self.set_pixel(cx - y, cy + x, color);
-            self.set_pixel(cx + y, cy - x, color);
-            self.set_pixel(cx - y, cy - x, color);
-
-            if d < 0 {
-                d += 2 * x + 3;
-            } else {
-                d += 2 * (x - y) + 5;
-                y -= 1;
-            }
-            x += 1;
-        }
+        let stride = self.stride();
+        crate::draw::canvas_circle(&mut self.pixels, stride, cx, cy, radius, color, false);
     }
 
     pub fn fill_circle(&mut self, cx: i32, cy: i32, radius: i32, color: u32) {
-        let mut x = 0i32;
-        let mut y = radius;
-        let mut d = 1 - radius;
-
-        while x <= y {
-            // Draw horizontal lines for each octant pair
-            self.draw_hline(cx - x, cx + x, cy + y, color);
-            self.draw_hline(cx - x, cx + x, cy - y, color);
-            self.draw_hline(cx - y, cx + y, cy + x, color);
-            self.draw_hline(cx - y, cx + y, cy - x, color);
-
-            if d < 0 {
-                d += 2 * x + 3;
-            } else {
-                d += 2 * (x - y) + 5;
-                y -= 1;
-            }
-            x += 1;
-        }
+        let stride = self.stride();
+        crate::draw::canvas_circle(&mut self.pixels, stride, cx, cy, radius, color, true);
     }
 
     /// Draw an ellipse outline using midpoint ellipse algorithm.
     pub fn draw_ellipse(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, color: u32) {
+        if rx == ry && rx > 0 { return self.draw_circle(cx, cy, rx, color); }
         if rx <= 0 || ry <= 0 {
             return;
         }
@@ -337,6 +300,7 @@ impl Canvas {
 
     /// Draw a filled ellipse using horizontal scanlines.
     pub fn fill_ellipse(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, color: u32) {
+        if rx == ry && rx > 0 { return self.fill_circle(cx, cy, rx, color); }
         if rx <= 0 || ry <= 0 {
             return;
         }

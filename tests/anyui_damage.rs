@@ -85,3 +85,87 @@ fn translucent_rounded_border_obeys_damage() {
         );
     });
 }
+
+#[test]
+fn login_ring_preserves_straight_alpha_on_blurred_overlay() {
+    for dst in [0x00000000, 0x50090b19, 0xff29374b] {
+        for a in 0..=255 {
+            let src = (a << 24) | 0xffffff;
+            let expected = color::Color::from_u32(src)
+                .blend_over(color::Color::from_u32(dst))
+                .to_u32();
+            let mut out = [dst; 3];
+            let surface = Surface::new(out.as_mut_ptr(), 3, 1);
+            draw::blit_argb(&surface, 0, 0, 1, 1, &[src]);
+            draw::blit_argb_scaled(&surface, 1, 0, 2, 1, 1, 1, &[src]);
+            assert_eq!(out, [expected; 3]);
+        }
+    }
+}
+
+#[path = "../libs/librender/src/coverage.rs"]
+mod circle_coverage;
+
+#[test]
+fn canvas_circles_match_full_coverage_even_when_clipped() {
+    for r in [0, 1, 2, 4, 9, 15, 42, 63] {
+        let d = r * 2 + 1;
+        for fill in [false, true] {
+            for (cx, cy) in [(65, 65), (0, 95), (126, -3)] {
+                let mut pixels = vec![0u32; 132 * 132];
+                draw::canvas_circle(&mut pixels, 132, cx, cy, r, 0xffffffff, fill);
+                for y in 0..132 {
+                    for x in 0..132 {
+                        let samples = |side: i32| {
+                            let (u, v) = (x - cx + side, y - cy + side);
+                            if u < 0 || v < 0 || u > side * 2 || v > side * 2 {
+                                0
+                            } else {
+                                circle_coverage::disc_samples(u, v, side * 2 + 1)
+                            }
+                        };
+                        let cov = if d == 1 {
+                            u32::from((x, y) == (cx, cy)) * 64
+                        } else {
+                            samples(r) - if fill { 0 } else { samples(r - 1) }
+                        };
+                        let expected = if cov == 0 {
+                            0
+                        } else {
+                            ((cov * 255 + 32) / 64) << 24 | 0xffffff
+                        };
+                        assert_eq!(
+                            pixels[(132 * y + x) as usize],
+                            expected,
+                            "r={r} x={x} y={y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn padded_native_portrait_keeps_coverage_across_fractional_positions() {
+    for percent in [125, 150, 175, 225] {
+        let n = dpi::scale_size(109, percent);
+        let mut src = vec![0; (n * n) as usize];
+        draw::canvas_circle(
+            &mut src,
+            n,
+            (n / 2) as i32,
+            (n / 2) as i32,
+            (n / 2 - 3) as i32,
+            0xffffffff,
+            false,
+        );
+        for pos in 0..4 {
+            let (_, w) = dpi::span(pos, 109, percent);
+            let mut out = vec![0; (n * n) as usize];
+            let surface = Surface::new(out.as_mut_ptr(), n, n);
+            draw::blit_argb_scaled(&surface, 0, 0, w, w, n, n, &src);
+            assert_eq!(out, src, "scale={percent}, pos={pos}");
+        }
+    }
+}

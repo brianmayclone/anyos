@@ -21,7 +21,6 @@ pub struct GlyphBitmap {
 
 const FP_SHIFT: i32 = 8;
 const FP_ONE: i32 = 1 << FP_SHIFT;
-const FP_HALF: i32 = FP_ONE / 2;
 
 #[inline(always)]
 fn fp_mul(a: i32, b: i32) -> i32 { ((a as i64 * b as i64) >> FP_SHIFT) as i32 }
@@ -145,8 +144,10 @@ fn subdivide_bezier(
     let dx = p1x - mx;
     let dy = p1y - my;
     let dist_sq = dx as i64 * dx as i64 + dy as i64 * dy as i64;
-    let quarter = (FP_HALF / 2) as i64;
-    let threshold = quarter * quarter;
+    // A quadratic departs from its chord by half the control point's
+    // midpoint deviation. Limit that error to 1/32 pixel on cache fill.
+    let deviation = (FP_ONE / 16) as i64;
+    let threshold = deviation * deviation;
     if dist_sq <= threshold || depth >= 8 {
         add_edge(edges, p0x, p0y, p2x, p2y);
         return;
@@ -245,6 +246,23 @@ fn accumulate(row: &mut [i32], left: i32, right: i32, height: i32, winding: i32)
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_curved_stroke_preserves_analytic_ink_area() {
+        // A 12px quadratic arch with a 6px control point encloses
+        // integral 12 * 12 * t * (1 - t) dt = 24 square pixels.
+        let arch = GlyphOutline {
+            num_contours: 1, x_min: 0, y_min: 0, x_max: 12, y_max: 6,
+            contour_ends: vec![2],
+            points: [(0, 0, true), (6, 6, false), (12, 0, true)]
+                .map(|(x, y, on_curve)| GlyphPoint { x, y, on_curve }).to_vec(),
+        };
+        for scale in [1, 3] {
+            let bitmap = rasterize_impl(&arch, 12, 12, scale).unwrap();
+            let ink = bitmap.coverage.iter().map(|&v| v as u32).sum::<u32>();
+            assert!(ink.abs_diff(24 * 255 * scale) < 48 * scale, "ink {ink} scale {scale}");
+        }
+    }
 
     #[test]
     fn shallow_edge_integrates_all_columns_with_mirrored_winding() {
