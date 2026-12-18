@@ -279,6 +279,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:mkdir" => raw_syscall_stub(0x0297),
         "win32:file:temp-path" => raw_syscall_stub(0x0298),
         "win32:file:temp-file" => raw_syscall_stub(0x0299),
+        "win32:file:rmdir" => raw_syscall_stub(0x02b4),
         "win32:file:delete-w" => raw_syscall_stub(0x029a),
         "win32:file:replace-w" => raw_syscall_stub(0x029b),
         "win32:local-free" => {

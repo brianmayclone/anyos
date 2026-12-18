@@ -45,6 +45,8 @@ EXPORTS
  FindNextFileW@8
  FindClose@4
  DeleteFileW@4
+ CreateDirectoryW@8
+ RemoveDirectoryW@4
  MoveFileExW@12
  CreateFileW@28
  GetFileSizeEx@8

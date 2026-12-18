@@ -572,6 +572,37 @@ fn existing_file(ptr: u64) -> Result<String, u32> {
     Ok(path)
 }
 
+/// RemoveDirectoryW only operates on empty directories on the WXE drive.
+/// The backing filesystem enforces emptiness during deletion, including
+/// when another thread has created an entry after the type check.
+pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
+    use crate::fs::{file::FileType, vfs::{self, FsError}};
+    let name = read_wxe_string(ptr, true).ok_or(87u32)?;
+    if name.is_empty() {
+        return Err(3);
+    }
+    let path = edit_path(&name, false)?;
+    let mut buf = [0u8; 512];
+    let len = crate::task::scheduler::current_thread_cwd(&mut buf);
+    if path.as_bytes().eq_ignore_ascii_case(&buf[..len]) {
+        return Err(16); // ERROR_CURRENT_DIRECTORY
+    }
+    let removal_error = |e| match e {
+        FsError::NotFound => 3,
+        FsError::NotADirectory => 267,
+        _ => file_error(e),
+    };
+    let stat = vfs::stat(&path).map_err(removal_error)?;
+    if stat.is_symlink {
+        return Err(5);
+    }
+    if stat.file_type != FileType::Directory {
+        return Err(267);
+    }
+    vfs::delete(&path).map_err(removal_error)?;
+    Ok(1)
+}
+
 pub(super) fn delete_file(ptr: u64) -> Result<u64, u32> {
     let path = existing_file(ptr)?;
     crate::fs::vfs::delete(&path).map_err(file_error)?;

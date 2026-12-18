@@ -12,6 +12,8 @@ COPY_API int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
 COPY_API int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
 COPY_API int DeleteFileW(const uint16_t *);
 #endif
+COPY_API int CreateDirectoryW(const uint16_t *, const void *);
+COPY_API int RemoveDirectoryW(const uint16_t *);
 #undef COPY_API
 
 static int copy_contents(const uint16_t *path, unsigned bytes) {
@@ -36,7 +38,21 @@ done:
     return CloseHandle(h) && ok;
 }
 
+static int test_remove_directory(void) {
+    uint16_t base[260], dir[260], file[260];
+    if (!GetTempPathW(260, base) || !GetTempFileNameW(base, L"DIR", 0, dir))
+        return 0;
+    if (RemoveDirectoryW(dir) || GetLastError() != 267 || !DeleteFileW(dir) ||
+        !CreateDirectoryW(dir, 0) || !GetTempFileNameW(dir, L"SUB", 0, file))
+        return 0;
+    return !RemoveDirectoryW(dir) && GetLastError() == 145 && copy_contents(file, 0) &&
+           DeleteFileW(file) && RemoveDirectoryW(dir) &&
+           !RemoveDirectoryW(dir) && GetLastError() == 3;
+}
+
 static int test_copy_file(void) {
+    if (!test_remove_directory())
+        return 210;
     uint16_t dir[260], src[260], dst[260];
     if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"SRC", 0, src))
         return 211;

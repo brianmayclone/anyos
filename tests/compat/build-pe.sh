@@ -27,6 +27,8 @@ EXPORTS
  CreateFileA
  CreateFileW
  DeleteFileW
+ CreateDirectoryW
+ RemoveDirectoryW
  CreateFileMappingA
  MapViewOfFile
  UnmapViewOfFile

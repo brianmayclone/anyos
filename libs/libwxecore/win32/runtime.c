@@ -1310,6 +1310,7 @@ int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) 
     return wxe_call(0x2a8, U(from), U(to), flags, 0);
 }
 int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) { return MoveFileExW(from, to, 2); }
+int WIN(RemoveDirectoryW, 4) RemoveDirectoryW(const u16 *name) { return wxe_call(0x2b4, U(name), 0, 0, 0); }
 int WIN(DeleteFileW, 4) DeleteFileW(const u16 *name) { return wxe_call(0x29a, U(name), 0, 0, 0); }
 int WIN(CreateDirectoryW, 8) CreateDirectoryW(const u16 *path, const u32 *attrs) {
     if (attrs && (attrs[0] < 12 || attrs[1])) {
