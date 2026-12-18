@@ -299,6 +299,7 @@ EXPORTS
  _gmtime64_s
  wcsftime
  strtod
+ wcstod
  strtol
  strtoll
  strtoull

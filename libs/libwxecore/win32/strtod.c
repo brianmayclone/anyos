@@ -100,50 +100,63 @@ static uint64_t convert(Integer *n, int digits, int hex, int64_t power, int stic
     return value == INFINITY_BITS ? range_error(value) : value;
 }
 
-static int digit(unsigned char c) {
+static int digit(unsigned c) {
     if (c >= '0' && c <= '9')
         return c - '0';
     c |= 32;
     return c >= 'a' && c <= 'f' ? c - 'a' + 10 : 16;
 }
 
-static int prefix(const char *text, const char *lower) {
+// Keep positions in source units. A UTF-16 code unit must never be
+// truncated to its low byte when testing for an ASCII exponent or digit.
+typedef struct {
+    const unsigned char *narrow;
+    const u16 *wide;
+} NumberText;
+
+static unsigned at(NumberText text, size_t index) {
+    return text.wide ? text.wide[index] : text.narrow[index];
+}
+
+static int prefix(NumberText text, size_t pos, const char *lower) {
     while (*lower)
-        if ((*text++ | 32) != *lower++)
+        if ((at(text, pos++) | 32) != (unsigned char)*lower++)
             return 0;
     return 1;
 }
 
-CRT double strtod(const char *text, char **end) {
-    if (end)
-        *end = (char *)text;
-    if (!text) {
+static double parse_number(NumberText text, size_t *used) {
+    *used = 0;
+    if (!text.narrow && !text.wide) {
         *_errno() = 22;
         return 0;
     }
-    const char *p = text;
-    while (*p == ' ' || (*p >= '\t' && *p <= '\r'))
+    size_t p = 0;
+    while (at(text, p) == ' ' || (at(text, p) >= '\t' && at(text, p) <= '\r'))
         ++p;
-    int minus = *p == '-';
-    if (minus || *p == '+')
+    int minus = at(text, p) == '-';
+    if (minus || at(text, p) == '+')
         ++p;
     union { uint64_t bits; double number; } out;
-    if (prefix(p, "inf")) {
-        p += prefix(p + 3, "inity") ? 8 : 3;
+    if (prefix(text, p, "inf")) {
+        p += prefix(text, p + 3, "inity") ? 8 : 3;
         out.bits = INFINITY_BITS;
-    } else if (prefix(p, "nan")) {
+    } else if (prefix(text, p, "nan")) {
         p += 3;
-        if (*p == '(') {
-            const char *q = p + 1;
-            while ((*q >= '0' && *q <= '9') || ((*q | 32) >= 'a' && (*q | 32) <= 'z') || *q == '_')
-                ++q;
-            if (*q == ')')
+        if (at(text, p) == '(') {
+            size_t q = p + 1;
+            for (;; ++q) {
+                unsigned c = at(text, q);
+                if (digit(c) >= 10 && ((c | 32) < 'a' || (c | 32) > 'z') && c != '_')
+                    break;
+            }
+            if (at(text, q) == ')')
                 p = q + 1;
         }
         out.bits = UINT64_C(0x7ff8000000000000);
     } else {
-        int hex = *p == '0' && (p[1] | 32) == 'x' &&
-                  (digit(p[2]) < 16 || (p[2] == '.' && digit(p[3]) < 16));
+        int hex = at(text, p) == '0' && (at(text, p + 1) | 32) == 'x' &&
+                  (digit(at(text, p + 2)) < 16 || (at(text, p + 2) == '.' && digit(at(text, p + 3)) < 16));
         int radix = hex ? 16 : 10, step = hex ? 4 : 1;
         if (hex)
             p += 2;
@@ -151,11 +164,11 @@ CRT double strtod(const char *text, char **end) {
         int point = 0, any = 0, digits = 0, sticky = 0;
         int64_t power = 0;
         for (;; ++p) {
-            if (*p == '.' && !point) {
+            if (at(text, p) == '.' && !point) {
                 point = 1;
                 continue;
             }
-            int v = digit(*p);
+            int v = digit(at(text, p));
             if (v >= radix)
                 break;
             any = 1;
@@ -171,27 +184,42 @@ CRT double strtod(const char *text, char **end) {
         }
         if (!any)
             return 0;
-        if ((*p | 32) == (hex ? 'p' : 'e')) {
-            const char *q = p + 1;
-            int negative = *q == '-';
-            if (negative || *q == '+')
+        if ((at(text, p) | 32) == (unsigned)(hex ? 'p' : 'e')) {
+            size_t q = p + 1;
+            int negative = at(text, q) == '-';
+            if (negative || at(text, q) == '+')
                 ++q;
-            if (digit(*q) < 10) {
+            if (digit(at(text, q)) < 10) {
                 int64_t e = 0;
                 do {
                     if (e < (INT64_C(1) << 35))
-                        e = e * 10 + (*q - '0');
+                        e = e * 10 + (at(text, q) - '0');
                     ++q;
-                } while (digit(*q) < 10);
+                } while (digit(at(text, q)) < 10);
                 power += negative ? -e : e;
                 p = q;
             }
         }
         out.bits = convert(&n, digits, hex, power, sticky);
     }
-    if (end)
-        *end = (char *)p;
+    *used = p;
     if (minus)
         out.bits |= UINT64_C(1) << 63;
     return out.number;
+}
+
+CRT double strtod(const char *text, char **end) {
+    size_t used;
+    double result = parse_number((NumberText){.narrow = (const unsigned char *)text}, &used);
+    if (end)
+        *end = text ? (char *)text + used : NULL;
+    return result;
+}
+
+CRT double wcstod(const u16 *text, u16 **end) {
+    size_t used;
+    double result = parse_number((NumberText){.wide = text}, &used);
+    if (end)
+        *end = text ? (u16 *)text + used : NULL;
+    return result;
 }

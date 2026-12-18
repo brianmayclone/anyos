@@ -991,6 +991,7 @@ CRT int *_errno(void);
 CRT int _localtime64_s(int *, const int64_t *);
 CRT int _gmtime64_s(int *, const int64_t *);
 CRT double strtod(const char *, char **);
+CRT double wcstod(const uint16_t *, uint16_t **);
 CRT int rand_s(u32 *);
 CRT long strtol(const char *, char **, int);
 CRT int64_t strtoll(const char *, char **, int);
@@ -1080,6 +1081,21 @@ static int crt_convert_test(void) {
         strtod("1.00000000000000011102230246251565404236316680908203125", 0) != 1 || *_errno())
         return 0;
     union { double x; uint64_t bits; } value;
+    uint16_t *wide_end;
+    const uint16_t *bad = L"  +.\u0134", *wide = L"\t-12.5e+2\u0133";
+    if (wcstod(bad, &wide_end) != 0 || wide_end != bad ||
+        wcstod(wide, &wide_end) != -1250 || wide_end != wide + 9 ||
+        wcstod(L"0x1.8P-1!", &wide_end) != 0.75 || *wide_end != '!' ||
+        wcstod(L"7E-", &wide_end) != 7 || *wide_end != 'E' ||
+        wcstod(L"1.00000000000000011102230246251565404236316680908203125", 0) != 1 || *_errno())
+        return 0;
+    value.x = wcstod(L"-infinity", &wide_end);
+    if (*wide_end || value.bits != 0xfff0000000000000ULL || *_errno())
+        return 0;
+    value.x = wcstod(L"1e99999", 0);
+    if (value.bits != 0x7ff0000000000000ULL || *_errno() != 34)
+        return 0;
+    *_errno() = 0;
     value.x = strtod("-0", 0);
     if (value.bits != 0x8000000000000000ULL)
         return 0;
