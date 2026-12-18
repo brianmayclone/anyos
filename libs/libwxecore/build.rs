@@ -172,6 +172,7 @@ fn build_graphics() {
         "children",
         "http",
         "httpapi",
+        "property",
         "stream",
         "adapter",
         "urls",

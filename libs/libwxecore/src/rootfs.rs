@@ -59,6 +59,9 @@ msi.dll
 normaliz.dll
 rpcrt4.dll
 version.dll
+propsys.dll
+cryptui.dll
+wevtapi.dll
 httpapi.dll
 winhttp.dll
 iphlpapi.dll
@@ -857,6 +860,13 @@ wininet.dll!InternetReadFile=forward:wxegdi.dll!InternetReadFile
 wininet.dll!HttpQueryInfoA=forward:wxegdi.dll!HttpQueryInfoA
 wininet.dll!InternetCrackUrlA=forward:wxegdi.dll!InternetCrackUrlA
 wininet.dll!InternetCrackUrlW=forward:wxegdi.dll!InternetCrackUrlW
+propsys.dll!VariantToString=forward:wxegdi.dll!VariantToString
+cryptui.dll!CryptUIDlgSelectCertificateFromStore=forward:wxegdi.dll!CryptUIDlgSelectCertificateFromStore
+wevtapi.dll!EvtQuery=forward:wxegdi.dll!EvtQuery
+wevtapi.dll!EvtClose=forward:wxegdi.dll!EvtClose
+wevtapi.dll!EvtCreateRenderContext=forward:wxegdi.dll!EvtCreateRenderContext
+wevtapi.dll!EvtNext=forward:wxegdi.dll!EvtNext
+wevtapi.dll!EvtRender=forward:wxegdi.dll!EvtRender
 httpapi.dll!HttpInitialize=forward:wxegdi.dll!HttpInitialize
 httpapi.dll!HttpTerminate=forward:wxegdi.dll!HttpTerminate
 httpapi.dll!HttpCreateServerSession=forward:wxegdi.dll!HttpCreateServerSession
@@ -1843,6 +1853,9 @@ const BASE_DLLS: &[&str] = &[
     "normaliz.dll",
     "rpcrt4.dll",
     "version.dll",
+    "propsys.dll",
+    "cryptui.dll",
+    "wevtapi.dll",
     "httpapi.dll",
     "winhttp.dll",
     "iphlpapi.dll",

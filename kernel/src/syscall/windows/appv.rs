@@ -153,6 +153,7 @@ fn discover(app: &str, image: &str) -> Option<Vec<String>> {
                     dir.replace('\\', "/")
                 )
             })
+            .chain(core::iter::once(format!("{base}/root/vfs/System")))
             .collect(),
     )
 }
