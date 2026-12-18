@@ -1518,7 +1518,29 @@ pub(super) fn linux_chown(path_ptr: u64, uid: u32, gid: u32) -> u64 {
 }
 
 pub(super) fn linux_fchown(fd: u32, uid: u32, gid: u32) -> u64 {
-    let path = match linux_fd_path(fd) {
+    use crate::fs::fd_table::FdKind;
+    let Some(entry) = crate::task::scheduler::current_fd_get(fd) else {
+        return linux_err(EBADF);
+    };
+    // -1 leaves a field unchanged. For streams and device handles there
+    // are no set-ID execution bits to clear and no backing disk pathname
+    // to update. Validate the open description, even for this no-op.
+    let preserve = uid == u32::MAX && gid == u32::MAX;
+    let global_id = match entry.kind {
+        FdKind::File { global_id } => global_id,
+        FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } | FdKind::PipeReadWrite { .. }
+        | FdKind::LinuxSocket { .. } | FdKind::Tty | FdKind::PtySlave { .. }
+        | FdKind::UnixPty { .. } => return if preserve { 0 } else { linux_err(EOPNOTSUPP) },
+        _ => return linux_err(EBADF),
+    };
+    match crate::fs::vfs::fstat(global_id) {
+        Ok((crate::fs::file::FileType::Device, ..)) => {
+            return if preserve { 0 } else { linux_err(EPERM) };
+        }
+        Ok(_) => {}
+        Err(e) => return linux_fs_err(e),
+    }
+    let path = match crate::fs::vfs::get_fd_path(global_id).map_err(fs_errno) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };

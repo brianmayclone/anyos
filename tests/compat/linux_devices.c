@@ -53,6 +53,23 @@ static int restricted(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "after-exec")) return restricted();
+    // A runtime can ask to keep both fields on inherited streams.
+    int device = open("/dev/null", O_RDONLY);
+    struct stat before, after;
+    CHECK(device >= 0 && !fstat(device, &before) && S_ISCHR(before.st_mode));
+    int copy = dup(device);
+    CHECK(copy >= 0 && !fchown(copy, -1, -1));
+    CHECK(fchown(copy, 123, 123) == -1 && errno == EPERM);
+    CHECK(!fstat(device, &after) && before.st_uid == after.st_uid && before.st_gid == after.st_gid);
+    CHECK(!close(copy) && !close(device));
+    CHECK(fchown(copy, -1, -1) == -1 && errno == EBADF);
+    int meta = open("/dev/null", O_PATH);
+    CHECK(meta >= 0 && fchown(meta, -1, -1) == -1 && errno == EBADF && !close(meta));
+    int channel[2];
+    CHECK(!pipe(channel));
+    CHECK(!fchown(channel[0], -1, -1) && !fchown(channel[1], -1, -1));
+    CHECK(fchown(channel[0], 123, 123) == -1 && errno == EOPNOTSUPP);
+    CHECK(!close(channel[0]) && !close(channel[1]));
     struct statfs fs;
     CHECK(!statfs("/sys/fs/cgroup", &fs) && fs.f_type == 0x01021994);
     CHECK(!statfs(ROOT, &fs) && fs.f_type == 0x27e0eb);
