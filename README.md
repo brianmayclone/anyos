@@ -149,9 +149,15 @@ complete. The updated runtime passes its sandbox checks with
 container and launches the original 64-bit Steam executable. The SDL
 updater opens, verifies its files and closes. LXE exposes the current
 display through [RandR](https://github.com/brianmayclone/anyos/issues/204).
-Sign-in and gameplay remain unverified.
+The Steam client now displays its splash screen and launches Chromium
+helper processes. Sign-in and gameplay remain unverified.
 
-[![Valve's updater downloading Steam packages in an LXE window](assets/screenshots/anyos-steam-lxe.png)](tests/compat/linux_gui.md#linux-i386-compatibility-mode)
+| Steam installation verification · LXE | Steam client startup · LXE |
+|:---:|:---:|
+| [![Steam verifying the installed files in anyOS](assets/screenshots/anyos-steam-verification.png)](assets/screenshots/anyos-steam-verification.png) | [![SteamRT3 splash screen on the anyOS desktop](assets/screenshots/anyos-steam-rt3.png)](assets/screenshots/anyos-steam-rt3.png) |
+
+[Earlier updater screenshot](assets/screenshots/anyos-steam-lxe.png) ·
+[Guest tests and rendering limits](tests/compat/linux_gui.md#linux-i386-compatibility-mode)
 
 [Local Snap inspection](docs/lxe/cli.md#inspect-a-local-snap) lists files
 and reads package metadata without installing the application.
@@ -182,9 +188,9 @@ build reports its version. [Windows desktop support is in progress](https://gith
 in progress. The original [32-bit setup](docs/wxe/pe32.md) verifies
 the signed bootstrap and version cabinet, extracts the setup files and
 starts the 64-bit Click-to-Run process. That process runs its own C++
-exception handlers and starts workers. In an offline anyOS guest with
-the original x64 data streams, setup still waits in the preparation
-window. [Installation, Word and Excel](https://github.com/brianmayclone/anyos/issues/38)
+exception handlers, writes diagnostic files and creates its local RPC
+endpoint. In a separate anyOS test, a real PE32 process sent Unicode
+arguments to a Win64 server and received the computed results. [Installation, Word and Excel](https://github.com/brianmayclone/anyos/issues/38)
 remain unverified.
 
 | GIMP 2.10.34 · LXE | Vulkan cube · LXE |

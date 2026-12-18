@@ -178,8 +178,21 @@ Interactive terminal forwarding still needs `/dev/ptmx`.
 An unprivileged `pv-adverb` probe inside anyOS propagated exit statuses 0
 and 42. The full launcher reached Valve's 64-bit `steamrt64/steam` inside
 SteamRT3. Its SDL updater opened a window, verified the client and closed
-before GTK initialization. Sign-in, game rendering, sound and input remain
-unverified.
+before GTK initialization. With [robust futex support](https://github.com/brianmayclone/anyos/issues/230)
+and [GLX vendor selection](https://github.com/brianmayclone/anyos/issues/235),
+the updated client displayed the [Steam splash screen](../../assets/screenshots/anyos-steam-rt3.png).
+The web helper started Chromium children including its GPU process.
+The standard VGA test used Mesa llvmpipe for rendering. GPU acceleration,
+sign-in, game rendering, sound and controller input remain unverified.
+
+Before [private file page sharing](https://github.com/brianmayclone/anyos/issues/240),
+the 2560 MiB guest failed to map large Mesa and Chromium libraries.
+A 5120 MiB guest passed those mappings. A separate 1 GiB guest measured
+8212 KiB of extra memory for a second private mapping of an 8 MiB + 3 byte
+file before the change and 20 KiB afterward. This measures the test mapping
+alone. The full client's working set also includes modified pages and heaps.
+The same 2560 MiB configuration subsequently launched several Chromium
+processes. The next failure involves [controller pipe creation](https://github.com/brianmayclone/anyos/issues/241).
 
 The RandR test needs `libxrandr-dev` and `libx11-dev` on the build host.
 A fresh guest installs `libxrandr2`. The unprivileged Debian Xlib client

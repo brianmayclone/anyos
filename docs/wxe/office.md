@@ -16,7 +16,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | With the local x64 data set, read the XML through MSXML 6, opened a preparation window and started the signed 64-bit Click-to-Run executable. The launcher was waiting at 60 seconds |
-| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. Its child verified the signed bootstrap and version cabinet, read the product metadata and launched Click-to-Run. Setup was still preparing after 150 seconds |
+| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. Its child verified the signed bootstrap and version cabinet, read the product metadata and launched Click-to-Run. A diagnostic run returned 17000 and exposed a missing RPC endpoint. The newer worker creates the endpoint and reaches authentication setup |
 | `InspectorOfficeGadget.exe` from `i320.cab` | i386 managed PE | A separate launch stopped at `mscoree.dll!_CorExeMain` with code 127 |
 | Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
@@ -78,9 +78,39 @@ allows the loaded runtime to run its own language handlers. The original
 worker now uses [extended mutexes #203](https://github.com/brianmayclone/anyos/issues/203)
 and [WinRT strings #205](https://github.com/brianmayclone/anyos/issues/205).
 [Shared CRT conversions #206](https://github.com/brianmayclone/anyos/issues/206)
-fixed the null end-pointer fault after a missing `wcstol` call. The launcher
-still waits for the main process. Installing the service, completing
-deployment, activation and interactive use of Word and Excel remain open.
+fixed the null end-pointer fault after a missing `wcstol` call. The
+original worker now parses its [security descriptor](https://github.com/brianmayclone/anyos/issues/215)
+and creates named mutexes and events under native access checks.
+The [locale lock](https://github.com/brianmayclone/anyos/issues/221) and
+[heap size queries](https://github.com/brianmayclone/anyos/issues/233)
+now resolve in the Win64 runtime.
+
+The first useful on-disk worker log showed error 126 while loading RPCRT4.
+The process began shutdown before it attempted to record a volatile
+registry value. With the new [local RPC implementation](https://github.com/brianmayclone/anyos/issues/237),
+the worker registers the endpoint, starts its local server and enters
+installation mode. The next failure in the original x64 installer was
+[MSXML 6 activation](https://github.com/brianmayclone/anyos/issues/243)
+during scenario loading. The worker returned 17001.
+Installing the service, completing deployment, activation and interactive
+use of Word and Excel remain open.
+
+### Local RPC checks
+
+The ncalrpc transport uses kernel mailboxes scoped by the caller's anyOS
+identity. A guest test starts a PE32 child that binds to a Win64 server
+and exchanges UTF-16 strings, an output integer and a return value.
+A truncated request fails before the manager runs. The test also checks
+denied endpoints, unsupported authentication and shutdown.
+
+The [NDR32 interpreter](https://github.com/brianmayclone/anyos/issues/238)
+supports explicit primitive bindings and a subset of Oi2 procedure
+descriptors. The server uses its own compiled procedure and type tables.
+A host-side check exercised synthetic arguments for 64 procedures from
+each of the x64 client and server modules, with address and undefined
+behavior sanitizers. This checks marshalling. The actual Office operations
+still need separate end-to-end verification. NDR64, network RPC and
+domain authentication are outside this implementation.
 
 The full offline suite also ran the optional
 signed-file query against the original deployment tool and returned 0.
@@ -271,8 +301,11 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
 - [Application completion queues and waitable timers #55](https://github.com/brianmayclone/anyos/issues/55)
   share code with PE32. The guest tests FIFO delivery, full-width keys,
   worker wakeups, manual and automatic reset, periodic timers, cancellation
-  and synchronized list operations. Overlapped file transfers, concurrency
-  throttling, named timers and APC callbacks remain unsupported.
+  and synchronized list operations. [Positioned Win64 disk I/O](https://github.com/brianmayclone/anyos/issues/228)
+  completes inline, publishes the byte count and status, then signals
+  the event. Deferred disk operations, file association with a completion
+  port, concurrency throttling, named timers and APC callbacks remain
+  unsupported.
 - The guest exercises message-only windows, cross-thread posting, filtered
   peeks, callbacks and timeouts. Wait-any supports native handles and
   pending messages. [Win64 alertable waits #223](https://github.com/brianmayclone/anyos/issues/223)
@@ -293,6 +326,11 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   status. Both ABIs check [WinHTTP #66](https://github.com/brianmayclone/anyos/issues/66)
   using the local guest HTTP server and a missing path. The probe verifies
   the 404 response, headers and body without external network access.
+- [Volatile registry keys](https://github.com/brianmayclone/anyos/issues/234)
+  use bounded in-memory storage. A PE32 parent exchanged values with a
+  Win64 child. After rebooting the same disk the persistent reply remained
+  and the volatile subtree was absent. Both ABIs also exercise value,
+  key and tree deletion including mixed persistent and temporary children.
 - Both runtimes share [file-backed registry keys and typed values #57](https://github.com/brianmayclone/anyos/issues/57).
   `RegQueryInfoKeyW` counts subkeys and values and reports maximum lengths
   in UTF-16 units and value data in bytes. `RegEnumKeyExW` and
