@@ -58,7 +58,7 @@ impl TextField {
     }
 
     pub(crate) fn set_cursor_pos(&mut self, pos: usize) {
-        let pos = pos.min(self.text_base.text.len());
+        let pos = floor_boundary(&self.text_base.text, pos);
         self.cursor_pos = pos;
         self.sel_anchor = pos;
         self.ensure_cursor_visible();
@@ -70,9 +70,8 @@ impl TextField {
     }
 
     pub(crate) fn set_selection(&mut self, start: usize, end: usize) {
-        let len = self.text_base.text.len();
-        self.sel_anchor = start.min(len);
-        self.cursor_pos = end.min(len);
+        self.sel_anchor = floor_boundary(&self.text_base.text, start);
+        self.cursor_pos = floor_boundary(&self.text_base.text, end);
         self.ensure_cursor_visible();
         self.text_base.base.mark_dirty();
     }
@@ -183,7 +182,7 @@ impl TextField {
         let fs = self.text_base.text_style.font_size;
         let display = self.display_text();
         let text_local_x = local_x - self.text_area_left() + self.scroll_x;
-        crate::draw::text_hit_test(&display, text_local_x, fs)
+        floor_boundary(&self.text_base.text, crate::draw::text_hit_test(&display, text_local_x, fs))
     }
 
     /// Find the start of the previous word boundary.
@@ -224,8 +223,24 @@ impl TextField {
     }
 }
 
+fn floor_boundary(bytes: &[u8], pos: usize) -> usize {
+    let mut i = pos.min(bytes.len());
+    while i > 0 && i < bytes.len() && bytes[i] & 0xc0 == 0x80 {
+        i -= 1;
+    }
+    i
+}
+
+fn next_boundary(bytes: &[u8], pos: usize) -> usize {
+    let mut i = pos.saturating_add(1).min(bytes.len());
+    while i < bytes.len() && bytes[i] & 0xc0 == 0x80 {
+        i += 1;
+    }
+    i
+}
+
 fn is_word_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+    b >= 0x80 || b.is_ascii_alphanumeric() || b == b'_'
 }
 
 impl Control for TextField {
@@ -514,7 +529,7 @@ impl Control for TextField {
                     } else {
                         filtered.len()
                     };
-                    let to_insert = filtered.len().min(avail);
+                    let to_insert = floor_boundary(&filtered, avail);
                     if to_insert > 0 {
                         for (i, &b) in filtered[..to_insert].iter().enumerate() {
                             self.text_base.text.insert(pos + i, b);
@@ -530,22 +545,20 @@ impl Control for TextField {
         }
 
         // Printable character input.
-        if char_code >= 0x20 && char_code < 0x7F && !ctrl {
-            if self.read_only {
-                return EventResponse::CONSUMED;
-            }
-            // Enforce max_length.
-            if self.max_length > 0
-                && !self.has_selection()
-                && self.text_base.text.len() >= self.max_length
+        if let Some(ch) = char::from_u32(char_code).filter(|ch| !ctrl && !ch.is_control()) {
+            let (start, end) = self.selection_range();
+            if self.read_only || (self.max_length > 0
+                && self.text_base.text.len().saturating_sub(end - start) + ch.len_utf8() > self.max_length)
             {
                 return EventResponse::CONSUMED;
             }
-            let ch = char_code as u8;
             self.delete_selection();
             let pos = self.cursor_pos.min(self.text_base.text.len());
-            self.text_base.text.insert(pos, ch);
-            self.cursor_pos = pos + 1;
+            let mut utf8 = [0; 4];
+            for (i, &byte) in ch.encode_utf8(&mut utf8).as_bytes().iter().enumerate() {
+                self.text_base.text.insert(pos + i, byte);
+            }
+            self.cursor_pos = pos + ch.len_utf8();
             self.sel_anchor = self.cursor_pos;
             self.ensure_cursor_visible();
             return EventResponse::CHANGED;
@@ -561,8 +574,9 @@ impl Control for TextField {
                 return EventResponse::CHANGED;
             }
             if self.cursor_pos > 0 && !self.text_base.text.is_empty() {
-                self.cursor_pos -= 1;
-                self.text_base.text.remove(self.cursor_pos);
+                let start = floor_boundary(&self.text_base.text, self.cursor_pos - 1);
+                self.text_base.text.drain(start..self.cursor_pos);
+                self.cursor_pos = start;
                 self.sel_anchor = self.cursor_pos;
                 self.ensure_cursor_visible();
                 return EventResponse::CHANGED;
@@ -580,7 +594,8 @@ impl Control for TextField {
                 return EventResponse::CHANGED;
             }
             if self.cursor_pos < self.text_base.text.len() {
-                self.text_base.text.remove(self.cursor_pos);
+                let end = next_boundary(&self.text_base.text, self.cursor_pos);
+                self.text_base.text.drain(self.cursor_pos..end);
                 self.sel_anchor = self.cursor_pos;
                 self.ensure_cursor_visible();
                 return EventResponse::CHANGED;
@@ -597,7 +612,7 @@ impl Control for TextField {
                 let (start, _) = self.selection_range();
                 self.cursor_pos = start;
             } else if self.cursor_pos > 0 {
-                self.cursor_pos -= 1;
+                self.cursor_pos = floor_boundary(&self.text_base.text, self.cursor_pos - 1);
             }
             if !shift {
                 self.sel_anchor = self.cursor_pos;
@@ -615,7 +630,7 @@ impl Control for TextField {
                 let (_, end) = self.selection_range();
                 self.cursor_pos = end;
             } else if self.cursor_pos < self.text_base.text.len() {
-                self.cursor_pos += 1;
+                self.cursor_pos = next_boundary(&self.text_base.text, self.cursor_pos);
             }
             if !shift {
                 self.sel_anchor = self.cursor_pos;
