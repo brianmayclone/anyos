@@ -150,7 +150,7 @@ The CRT descriptor bridge includes `_open_osfhandle`,
 
 ## Direct3D 11
 
-WXE provides an offscreen subset of the Win64 Direct3D 11 API.
+WXE provides a subset of the Win64 Direct3D 11 API.
 `D3D11CreateDevice` supports explicit hardware and WARP requests.
 The hardware path requires a successful compute submission and checked
 readback through the active anyOS GPU driver. The software renderer
@@ -159,8 +159,14 @@ fills textures on the CPU. The WARP selector uses anyOS code.
 The immediate context supports BGRA8 textures, render target views,
 clears, copies, staging readback and Direct2D surface access. The current
 device selects the 9_1 API profile only. **Feature-level coverage is
-incomplete.** There is no shader pipeline, general draw support, swap
-chain presentation or D3D10.1 device.
+incomplete.** There is no shader pipeline, general draw support or
+D3D10.1 device.
+
+A device exposes its DXGI adapter and parent factory. Windowed discard
+swap chains support back buffer access, resizing and immediate presentation
+to an anyOS window through GDI. Presentation uses a CPU copy and does
+not synchronize to vertical blank. The guest test checks the window
+pixels and frame count before and after a test-only present and a resize.
 
 The [guest test](../../tests/compat/windows_gpu.py) checks every output
 pixel. Standard VGA exercises the software path. Separate AMD and NVIDIA

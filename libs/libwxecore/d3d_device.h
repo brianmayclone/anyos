@@ -6,6 +6,7 @@
 typedef struct {
     Object base;
     Object immediate;
+    Object dxgi;
     unsigned flags;
     int gpu;
     unsigned error;
@@ -46,13 +47,18 @@ static Hr ctx_query(Object *ctx, const Guid *iid, void **out) {
     *out = ctx;
     return 0;
 }
+static Hr device_query(Object *dev, const Guid *iid, void **out);
+#include "d3d_adapter.h"
+
 static Hr device_query(Object *dev, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return POINTER;
-    if (!matches(iid,&unknown) && !matches(iid,&d3d_device_id)) return NO_INTERFACE;
+    if (matches(iid, &unknown) || matches(iid, &d3d_device_id)) *out = dev;
+    else if (matches(iid, &dx_device_id) || matches(iid, &object))
+        *out = &((D3DDevice *)dev)->dxgi;
+    else return NO_INTERFACE;
     retain(dev);
-    *out = dev;
     return 0;
 }
 static void ctx_device(Object *ctx, Object **out) {
@@ -126,7 +132,9 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         driver > 5 || (adapter && driver != 0) || (!adapter && driver == 0) ||
         ((driver == 4) != (module != 0)))
         return 0x80070057;
-    if (adapter || (driver != 1 && driver != 5)) return UNSUPPORTED;
+    if (adapter == &dx_backends[0].adapter) driver = 5;
+    else if (adapter == &dx_backends[1].adapter) driver = 1;
+    else if (adapter || (driver != 1 && driver != 5)) return UNSUPPORTED;
     if (flags & 2) return 0x887a002d; // SDK component missing
     if (flags & ~0xa9u) return UNSUPPORTED;
     int compatible = !levels;
@@ -138,6 +146,7 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         if (!d) return NO_MEMORY;
         d->base = (Object){d3d_device_methods, 1};
         d->immediate = (Object){d3d_context_methods, 0};
+        d->dxgi.methods = dx_device_methods;
         d->flags = flags;
         d->gpu = driver == 1;
         if (context) {

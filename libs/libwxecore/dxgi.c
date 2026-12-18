@@ -87,10 +87,7 @@ static Hr software(Object *f, uintptr_t module, void **out) {
     *out = NULL;
     return UNSUPPORTED;
 }
-static Hr swapchain(Object *f, void *device, void *desc, void **out) {
-    (void)device; (void)desc;
-    return software(f, 0, out);
-}
+static Hr swapchain(Object *, void *, void *, void **);
 static int current(Object *f) {
     (void)f;
     return 1; // No hotplug-capable adapter provider in WXE yet.
@@ -191,3 +188,4 @@ __declspec(dllexport) Hr WxeCreateSoftwareSurface(const SurfaceDesc *desc, void 
 }
 
 #include "d3d_device.h"
+#include "d3d_swap.h"

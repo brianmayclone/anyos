@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+// Read the destination through GDI, independently of the D3D texture.
+int test_swap(unsigned driver) {
+    typedef struct {
+        unsigned w,h,n,d,format,scan,scale,samples,quality,usage,count;
+        uintptr_t window;
+        unsigned windowed,effect,flags;
+    } Desc;
+    static const uintptr_t wc[10] = {80,(uintptr_t)window_proc,0,0,0,0,0,0,(uintptr_t)L"WXE64Swap",0};
+    uint16_t atom = RegisterClassExW(wc);
+    uintptr_t hwnd = CreateWindowExW(0,atom,L"Direct3D 11",0x90000000,0,0,256,160,0,0,0,NULL);
+    if (!atom || !hwnd) return 141;
+    uintptr_t (*dc)(uintptr_t) = GetProcAddress(LoadLibraryA("user32.dll"),"GetDC");
+    unsigned (*pixel)(uintptr_t,int,int) = GetProcAddress(LoadLibraryA("gdi32.dll"),"GetPixel");
+    unsigned (*create)(void *,unsigned,uintptr_t,unsigned,const unsigned *,unsigned,unsigned,
+                       Desc *,D2Object **,D2Object **,unsigned *,D2Object **) =
+        GetProcAddress(LoadLibraryA("d3d11.dll"),"D3D11CreateDeviceAndSwapChain");
+    Desc desc;
+    for (unsigned i=0; i<sizeof(desc); ++i) ((volatile unsigned char *)&desc)[i]=0;
+    desc.w=129; desc.h=81; desc.format=87; desc.samples=1; desc.usage=0x20;
+    desc.count=1; desc.window=hwnd; desc.windowed=1;
+    D2Object *s=NULL,*d=NULL,*c=NULL,*tex=NULL,*view=NULL;
+    if (!create || !dc || !pixel || create(NULL,driver,0,0x20,NULL,0,7,&desc,&s,&d,NULL,&c) ||
+        !s || !d || !c) return 142;
+    static const unsigned tex_id[] = {0x6f15aaf2,0x4e89d208,0x9548b49a,0x9c4fd335};
+    if (D2_FN(s,9,unsigned,unsigned,const void *,D2Object **)(s,0,tex_id,&tex) ||
+        !tex || D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&view) || !view)
+        return 143;
+    const float color[] = {1,0,0,1};
+    D2_FN(c,50,void,D2Object *,const float *)(c,view,color);
+    if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,1)) return 144;
+    unsigned frames = 99;
+    if (D2_FN(s,17,unsigned,unsigned *)(s,&frames) || frames) return 145;
+    if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0)) return 146;
+    if (D2_FN(s,17,unsigned,unsigned *)(s,&frames) || frames!=1 ||
+        pixel(dc(hwnd),4,4)!=255 || pixel(dc(hwnd),173,93)!=255) return 147;
+    D2_DROP(tex);
+    unsigned (*resize)(D2Object *,unsigned,unsigned,unsigned,unsigned,unsigned) =
+        D2_FN(s,13,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
+    if (resize(s,0,64,32,0,0)!=0x887a0001) return 148;
+    D2_DROP(view);
+    if (resize(s,0,64,32,0,0) || D2_FN(s,12,unsigned,Desc *)(s,&desc) ||
+        desc.w!=64 || desc.h!=32) return 149;
+    // The replacement buffer must still target the original device and DC.
+    // TEST leaves the previously displayed red frame and frame count intact.
+    static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
+    D2Object *owner = NULL;
+    if (D2_FN(s,7,unsigned,const void *,D2Object **)(s,device_id,&owner) || owner != d)
+        return 151;
+    D2_DROP(owner);
+    if (D2_FN(s,9,unsigned,unsigned,const void *,D2Object **)(s,0,tex_id,&tex) ||
+        !tex || D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&view) || !view)
+        return 152;
+    const float blue[] = {0,0,1,1};
+    D2_FN(c,50,void,D2Object *,const float *)(c,view,blue);
+    if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,1) ||
+        D2_FN(s,17,unsigned,unsigned *)(s,&frames) || frames != 1 ||
+        pixel(dc(hwnd),173,93) != 255) return 153;
+    if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
+        D2_FN(s,17,unsigned,unsigned *)(s,&frames) || frames != 2 ||
+        pixel(dc(hwnd),4,4) != 0xff0000 || pixel(dc(hwnd),173,93) != 0xff0000)
+        return 154;
+    D2_DROP(view);
+    D2_DROP(tex);
+    D2_DROP(c); D2_DROP(d); D2_DROP(s);
+    return DestroyWindow(hwnd) ? 38 : 150;
+}

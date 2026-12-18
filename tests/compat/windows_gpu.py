@@ -47,6 +47,10 @@ def verify(args, disk, gpu):
         check(b"wxe svc 0x015f" in out, "no WXE fill requests observed")
         check((b"WXE: GPU_FILL readback complete" in out) == bool(gpu),
               "unexpected kernel GPU fill result")
+        mode = "swapgpu" if gpu else "swap"
+        presented = guest.command("wxe run /system/bin/hello.exe " + mode, 120)
+        check(re.search(rb"wxe run: process \d+ exited with 38", presented),
+              "Win64 swap chain window readback or resize failed")
         print("PASS Win64 surface pixels and padding", "compute" if gpu else "software fallback")
 
 

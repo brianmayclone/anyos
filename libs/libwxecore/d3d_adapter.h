@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: MIT
+// DXGI identities for the two WXE offscreen rendering backends. These are
+// logical adapters. The GPU submission ABI exposes no PCI or WDDM counters.
+#pragma once
+
+static const Guid dx_device_id = {0x54ec77fa,0x1377,0x44e6,{0x8c,0x32,0x88,0xfd,0x5f,0x44,0xc8,0x4c}};
+static const Guid dx_adapter_id = {0x2411e7e1,0x12ac,0x4ccf,{0xbd,0x14,0x97,0x98,0xe8,0x53,0x4d,0xc0}};
+static const Guid dx_adapter1_id = {0x29038f61,0x3839,0x4626,{0x91,0xfd,0x08,0x68,0x79,0x01,0x1a,0x05}};
+
+typedef struct {
+    uint16_t name[128];
+    unsigned vendor, device, subsystem, revision;
+    size_t video, system, shared;
+    uint64_t luid;
+} AdapterDesc;
+typedef struct { AdapterDesc desc; unsigned flags; } AdapterDesc1;
+_Static_assert(sizeof(AdapterDesc) == 304 && sizeof(AdapterDesc1) == 312 &&
+               offsetof(AdapterDesc1, flags) == 304, "DXGI Win64 adapter layout");
+
+// An application can outlive its device with either the factory or adapter
+// retained. Keep their immutable topology in the DLL, with independent COM
+// identities and counts. No retained device and no circular parent ownership.
+typedef struct {
+    Object adapter, factory;
+    int gpu;
+} DxBackend;
+static const void *const dx_adapter_methods[11];
+static const void *const dx_factory_methods[14];
+static DxBackend dx_backends[] = {
+    {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 0},
+    {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 1},
+};
+static unsigned dx_backend_release(Object *o) {
+    return __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+}
+static Hr dx_adapter_query(Object *o, const Guid *iid, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid) return POINTER;
+    if (!matches(iid, &unknown) && !matches(iid, &object) &&
+        !matches(iid, &dx_adapter_id) && !matches(iid, &dx_adapter1_id)) return NO_INTERFACE;
+    retain(o);
+    *out = o;
+    return 0;
+}
+static Hr dx_adapter_parent(DxBackend *backend, const Guid *iid, void **out) {
+    return query(&backend->factory, iid, out);
+}
+static Hr dx_adapter_desc(DxBackend *backend, AdapterDesc *out) {
+    if (!out) return INVALID_CALL;
+    *out = (AdapterDesc){0};
+    const char *name = backend->gpu ? "anyOS WXE GPU compute" : "anyOS WXE software renderer";
+    for (unsigned i = 0; name[i]; ++i) out->name[i] = (uint16_t)name[i];
+    // Stable identifiers for the logical WXE adapters, independent of the
+    // process address space. Do not copy the host's physical adapter IDs.
+    out->luid = 0x5758450000000001ull + backend->gpu;
+    return 0;
+}
+static Hr dx_adapter_desc1(DxBackend *backend, AdapterDesc1 *out) {
+    if (!out) return INVALID_CALL;
+    out->flags = backend->gpu ? 0 : 2; // DXGI_ADAPTER_FLAG_SOFTWARE
+    return dx_adapter_desc(backend, &out->desc);
+}
+static Hr dx_driver_support(Object *o, const Guid *id, uint64_t *version) {
+    (void)o; (void)id;
+    if (version) *version = 0;
+    return UNSUPPORTED; // CheckInterfaceSupport concerns D3D10.x drivers.
+}
+static Hr dx_factory_enum(Object *f, unsigned index, void **out) {
+    if (!out) return INVALID_CALL;
+    *out = NULL;
+    if (index) return NOT_FOUND;
+    DxBackend *backend = (DxBackend *)((char *)f - offsetof(DxBackend, factory));
+    return dx_adapter_query(&backend->adapter, &dx_adapter_id, out);
+}
+static const void *const dx_adapter_methods[] = {
+    dx_adapter_query, retain, dx_backend_release, private_data, private_interface,
+    read_data, dx_adapter_parent, enumerate, dx_adapter_desc, dx_driver_support, dx_adapter_desc1
+};
+static const void *const dx_factory_methods[] = {
+    query, retain, dx_backend_release, private_data, private_interface, read_data, parent,
+    dx_factory_enum, associate, association, swapchain, software, dx_factory_enum, current
+};
+
+// IDXGIDevice is a tear-off of ID3D11Device. Both sides return the original
+// ID3D11Device pointer for IUnknown and share its one lifetime.
+static D3DDevice *dx_owner(Object *dx) {
+    return (D3DDevice *)((char *)dx - offsetof(D3DDevice, dxgi));
+}
+static Hr dx_device_query(Object *dx, const Guid *iid, void **out) {
+    return device_query(&dx_owner(dx)->base, iid, out);
+}
+static unsigned dx_device_retain(Object *dx) { return retain(&dx_owner(dx)->base); }
+static unsigned dx_device_release(Object *dx) { return release(&dx_owner(dx)->base); }
+static Hr dx_device_parent(Object *dx, const Guid *iid, void **out) {
+    return dx_adapter_query(&dx_backends[dx_owner(dx)->gpu].adapter, iid, out);
+}
+static Hr dx_get_adapter(Object *dx, void **out) {
+    if (!out) return INVALID_CALL;
+    return dx_device_parent(dx, &dx_adapter_id, out);
+}
+static Hr dx_create_surface(Object *o, const SurfaceDesc *d, unsigned count,
+                            unsigned usage, const void *shared, void **out) {
+    (void)o; (void)usage; (void)shared;
+    if (!out || !count || !d) return INVALID_CALL;
+    *out = NULL;
+    return UNSUPPORTED;
+}
+static Hr dx_residency(Object *o, void *const *resources, unsigned *out, unsigned count) {
+    (void)o; (void)resources; (void)out; (void)count;
+    return UNSUPPORTED;
+}
+static Hr dx_set_priority(Object *dx, int priority) {
+    (void)dx; (void)priority;
+    return UNSUPPORTED;
+}
+static Hr dx_get_priority(Object *dx, int *out) {
+    (void)dx;
+    if (!out) return INVALID_CALL;
+    *out = 0;
+    return UNSUPPORTED;
+}
+static const void *const dx_device_methods[] = {
+    dx_device_query, dx_device_retain, dx_device_release, private_data, private_interface,
+    read_data, dx_device_parent, dx_get_adapter, dx_create_surface, dx_residency,
+    dx_set_priority, dx_get_priority
+};

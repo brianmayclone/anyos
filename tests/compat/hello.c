@@ -69,6 +69,7 @@ int run_service_probe(void);
 int test_notify_click(void);
 int test_visible_window_data(void);
 int test_d2d(int);
+int test_swap(unsigned);
 int test_link_window(int);
 int test_raw_window(void);
 void mainCRTStartup(void) {
@@ -79,6 +80,8 @@ void mainCRTStartup(void) {
     ExitProcess(run_service_probe());
   if (mode && CompareStringOrdinal(mode, -1, L"tray", -1, 0) == 2)
     ExitProcess(test_notify_click() ? 77 : 78);
+  if (mode && CompareStringOrdinal(mode, -1, L"swap", -1, 0) == 2) ExitProcess(test_swap(5));
+  if (mode && CompareStringOrdinal(mode, -1, L"swapgpu", -1, 0) == 2) ExitProcess(test_swap(1));
   if (mode && CompareStringOrdinal(mode, -1, L"wdata", -1, 0) == 2)
     ExitProcess(test_visible_window_data() ? 75 : 76);
   if (mode && CompareStringOrdinal(mode, -1, L"d2d", -1, 0) == 2)

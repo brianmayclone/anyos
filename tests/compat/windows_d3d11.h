@@ -4,6 +4,73 @@ IMPORT uintptr_t GetStdHandle(unsigned);
 IMPORT int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
 typedef unsigned (*D3Create)(void *, unsigned, uintptr_t, unsigned, const unsigned *,
                              unsigned, unsigned, void **, unsigned *, void **);
+// Exercise DXGI through the public Win64 vtables. No WXE types or headers.
+static int test_d3d_adapter(D3Create create, unsigned driver, D2Object *d, D2Object *tex) {
+    static const unsigned unknown[] = {0,0,0xc0,0x46000000};
+    static const unsigned device[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
+    static const unsigned dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};
+    static const unsigned surface[] = {0xcafcb56c,0x48896ac3,0x239e47bf,0xec60d2bb};
+    static const unsigned adapter[] = {0x2411e7e1,0x4ccf12ac,0x989714bd,0xc04d53e8};
+    static const unsigned adapter1[] = {0x29038f61,0x46263839,0x6808fd91,0x051a0179};
+    static const unsigned factory[] = {0x7b7166ec,0x44ae21c7,0xaec91ab2,0x69e31a32};
+    static const unsigned factory1[] = {0x770aae78,0x4dbaf26f,0x3c2529a8,0x87b3d183};
+    struct Desc {
+        uint16_t name[128];
+        unsigned vendor, device, subsystem, revision;
+        uint64_t video, system, shared, luid;
+        unsigned flags, pad;
+    } one, base;
+    _Static_assert(sizeof(struct Desc) == 312, "DXGI_ADAPTER_DESC1");
+    D2Object *dx, *a, *f, *s, *tmp, *second;
+    if (D2_QUERY(d, dxgi, &dx) || !dx || D2_QUERY(dx, unknown, &tmp) || tmp != d) return 0;
+    D2_DROP(tmp);
+    if (D2_QUERY(dx, device, &tmp) || tmp != d) return 0;
+    D2_DROP(tmp);
+    if (D2_QUERY(tex, surface, &s) || !s ||
+        D2_FN(s,7,unsigned,const void *,D2Object **)(s,dxgi,&tmp) || tmp != dx) return 0;
+    D2_DROP(tmp);
+    D2_DROP(s);
+    if (D2_FN(dx,7,unsigned,D2Object **)(dx,&a) || !a ||
+        D2_FN(dx,6,unsigned,const void *,D2Object **)(dx,adapter,&tmp) || tmp != a) return 0;
+    D2_DROP(tmp);
+    D2_DROP(dx);
+    if (D2_QUERY(a, adapter1, &tmp) || tmp != a) return 0;
+    D2_DROP(tmp);
+    if (D2_QUERY(a, unknown, &tmp) || tmp != a) return 0;
+    D2_DROP(tmp);
+    base.flags = 0x12345678;
+    if (D2_FN(a,8,unsigned,void *)(a,&base) || base.flags != 0x12345678 ||
+        D2_FN(a,10,unsigned,void *)(a,&one) || one.flags != (driver == 5 ? 2u : 0u) ||
+        !one.luid || !one.name[0] || one.name[127] || one.vendor || one.device ||
+        one.subsystem || one.revision || one.video || one.system || one.shared) return 0;
+    for (unsigned i = 0; i < 304; ++i)
+        if (((unsigned char *)&one)[i] != ((unsigned char *)&base)[i]) return 0;
+    uint64_t version = 1;
+    if (D2_FN(a,9,unsigned,const void *,uint64_t *)(a,device,&version) != 0x887a0004 ||
+        version || D2_FN(a,7,unsigned,unsigned,D2Object **)(a,0,&tmp) != 0x887a0002 || tmp)
+        return 0;
+    if (D2_FN(a,6,unsigned,const void *,D2Object **)(a,factory1,&f) || !f ||
+        D2_FN(a,6,unsigned,const void *,D2Object **)(a,factory,&tmp) || tmp != f) return 0;
+    D2_DROP(tmp);
+    D2_DROP(a);
+    if (D2_FN(f,12,unsigned,unsigned,D2Object **)(f,0,&a) || !a ||
+        D2_FN(f,7,unsigned,unsigned,D2Object **)(f,0,&tmp) || tmp != a) return 0;
+    D2_DROP(tmp);
+    D2_DROP(f);
+    // Retain only the DXGI interface to a second device. Its adapter and
+    // canonical IUnknown must survive release of the original D3D reference.
+    if (create(a,0,0,0,NULL,0,7,(void **)&second,NULL,NULL) ||
+        D2_QUERY(second,dxgi,&dx)) return 0;
+    D2_DROP(second);
+    if (D2_QUERY(dx,unknown,&tmp) || tmp != second) return 0;
+    D2_DROP(tmp);
+    if (D2_FN(dx,7,unsigned,D2Object **)(dx,&tmp) || tmp != a) return 0;
+    D2_DROP(tmp);
+    if (D2_DROP(dx)) return 0;
+    D2_DROP(a);
+    return 1;
+}
+
 static int test_d3d_device(D3Create create, unsigned driver) {
     static const unsigned levels[] = {0xb000, 0xa000, 0x9100};
     static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
@@ -28,9 +95,10 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     if (make(d,desc,NULL,&tex) || !tex ||
         D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&rtv) || !rtv)
         return 0;
+    if (!test_d3d_adapter(create, driver, d, tex)) return 0;
     desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
     if (make(d,desc,NULL,&read) || !read) return 0;
-    const float color[] = {1,0,1,1};
+    const float color[] = {1,0,0,1};
     D2_FN(c,50,void,D2Object *,const float *)(c,rtv,color);
     if (D2_FN(d,39,unsigned)(d)) return 0;
     D2_FN(c,47,void,D2Object *,D2Object *)(c,read,tex);
@@ -39,7 +107,7 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     for (unsigned y = 0; y < desc[1]; ++y) {
         const unsigned *row = (const unsigned *)((const char *)view.data + view.pitch*y);
         for (unsigned x = 0; x < desc[0]; ++x)
-            if (row[x] != 0xffff00ff) return 0;
+            if (row[x] != 0xffff0000) return 0;
     }
     D2_FN(c,15,void,D2Object *,unsigned)(c,read,0);
     D2_DROP(read); D2_DROP(rtv); D2_DROP(tex); D2_DROP(d);

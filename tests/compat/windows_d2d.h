@@ -12,6 +12,7 @@ typedef struct { unsigned width, height; } D2Size;
 #define D2_END(o, a, b) D2_FN(o, 49, unsigned, uint64_t *, uint64_t *)(o, a, b)
 
 #include "windows_d3d11.h"
+#include "windows_swap.h"
 
 static int test_dxgi(void) {
     static const unsigned factory[] = {0x7b7166ec,0x44ae21c7,0xaec91ab2,0x69e31a32};

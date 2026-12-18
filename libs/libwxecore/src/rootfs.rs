@@ -299,6 +299,7 @@ msvcrt.dll!memchr=crt:leaf
 msvcrt.dll!memset=ucrt:memset
 # Direct2D software targets use the native WXE GDI surfaces.
 d2d1.dll!D2D1CreateFactory=forward:wxegdi.dll!D2D1CreateFactory
+d3d11.dll!D3D11CreateDeviceAndSwapChain=forward:wxegdi.dll!D3D11CreateDeviceAndSwapChain
 d3d11.dll!D3D11CreateDevice=forward:wxegdi.dll!D3D11CreateDevice
 d3d10_1.dll!D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1
 dxgi.dll!CreateDXGIFactory1=forward:wxegdi.dll!CreateDXGIFactory1
