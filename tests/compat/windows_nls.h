@@ -29,7 +29,24 @@ static int count_locale(Unit *name, unsigned flags, intptr_t param) {
     return *count < 3;
 }
 
+// Run in a disposable WXE profile. Never overwrite an existing preference.
+static void test_ui_preference(void) {
+    TestKey user = (TestKey)(int32_t)0x80000001u, desktop;
+    unsigned count = 0, size = 6;
+    Unit language[6];
+    if (RegCreateKeyExW(user, L"Control Panel\\Desktop", 0, NULL, 0, 3, NULL, &desktop, NULL) ||
+        RegGetValueW(desktop, NULL, L"PreferredUILanguages", 0, NULL, NULL, NULL) != 2 ||
+        RegSetValueExW(desktop, L"PreferredUILanguages", 0, 7, L"de-DE\0", 14))
+        ExitProcess(231);
+    int ok = GetUserPreferredUILanguages(4, &count, language, &size) && count == 1 && size == 6 &&
+        language[0] == '0' && language[1] == '4' && language[2] == '0' &&
+        language[3] == '7' && !language[4] && !language[5];
+    if (RegDeleteValueW(desktop, L"PreferredUILanguages") || RegCloseKey(desktop) || !ok)
+        ExitProcess(232);
+}
+
 static void test_locale(void) {
+    test_ui_preference();
     Unit units[40], decoded[40];
     unsigned count = 0, size = 0, number;
     if (GetUserGeoID(99) != -1 || GetLastError() != 87 || !IsValidLocale(0x407, 1) ||

@@ -102,13 +102,13 @@ mismatch:
     return 0;
 }
 
-// WXE's system locale is en-US. Input layouts are selected independently
-// by the anyOS keyboard service.
+// Keep system defaults independent of the current user's format and UI.
+static u16 user_language(int ui);
 u16 WIN(GetSystemDefaultLangID, 0) GetSystemDefaultLangID(void) { return 0x409; }
-u16 WIN(GetUserDefaultLangID, 0) GetUserDefaultLangID(void) { return 0x409; }
+u16 WIN(GetUserDefaultLangID, 0) GetUserDefaultLangID(void) { return user_language(0); }
 u16 WIN(GetSystemDefaultUILanguage, 0) GetSystemDefaultUILanguage(void) { return 0x409; }
-u16 WIN(GetUserDefaultUILanguage, 0) GetUserDefaultUILanguage(void) { return 0x409; }
-u32 WIN(GetUserDefaultLCID, 0) GetUserDefaultLCID(void) { return 0x409; }
+u16 WIN(GetUserDefaultUILanguage, 0) GetUserDefaultUILanguage(void) { return user_language(1); }
+u32 WIN(GetUserDefaultLCID, 0) GetUserDefaultLCID(void) { return user_language(0); }
 u32 WIN(GetSystemDefaultLCID, 0) GetSystemDefaultLCID(void) { return 0x409; }
 
 static const struct {
@@ -141,7 +141,7 @@ int WIN(LCIDToLocaleName, 16) LCIDToLocaleName(u32 id, u16 *out, int cap, u32 fl
         return 0;
     }
     if (id == 0x400 || id == 0x800 || id == 0)
-        id = 0x409;
+        id = id == 0x800 ? 0x409 : user_language(0);
     for (unsigned i = 0; i < sizeof locales / sizeof locales[0]; i++) {
         if (id == locales[i].id)
             return locale_copy(locales[i].name, id == 0x7f ? 0 : 5, out, cap);
@@ -157,7 +157,7 @@ u32 WIN(LocaleNameToLCID, 8) LocaleNameToLCID(const u16 *name, u32 flags) {
         return 0;
     }
     if (!name)
-        return 0x409;
+        return user_language(0);
     for (unsigned i = 0; i < sizeof locales / sizeof locales[0]; i++) {
         const u16 *a = locales[i].name;
         int n = 0;
@@ -177,8 +177,39 @@ int WIN(GetSystemDefaultLocaleName, 8) GetSystemDefaultLocaleName(u16 *out, int 
 int WIN(GetUserDefaultLocaleName, 8) GetUserDefaultLocaleName(u16 *out, int n) {
     return LCIDToLocaleName(0x400, out, n, 0);
 }
-u32 WIN(GetThreadLocale, 0) GetThreadLocale(void) { return 0x409; }
-static int preferred(u32 flags, u32 *count, u16 *out, u32 *size) {
+u32 WIN(GetThreadLocale, 0) GetThreadLocale(void) { return user_language(0); }
+long __stdcall RegGetValueW(uintptr_t, const u16 *, const u16 *, u32, u32 *, void *, u32 *);
+#ifdef _M_IX86
+u32 __stdcall GetLastError(void);
+#else
+__declspec(dllimport) u32 GetLastError(void);
+#endif
+static u16 user_language(int ui) {
+    u32 error = GetLastError();
+    u16 name[128];
+    u32 bytes = sizeof(name);
+    // Select the first supported UI preference in the user's multi-string.
+    long status = RegGetValueW(0x80000001u,
+        ui ? L"Control Panel\\Desktop" : L"Control Panel\\International",
+        ui ? L"PreferredUILanguages" : L"LocaleName", ui ? 32 : 2, NULL, name, &bytes);
+    u16 id = 0;
+    if (!status && bytes && bytes <= sizeof(name) && !(bytes & 1)) {
+        name[bytes / 2 - 1] = 0;
+        for (u32 i = 0; i < bytes / 2 && name[i]; ++i) {
+            u32 candidate = LocaleNameToLCID(name + i, 0);
+            if (candidate && candidate != 0x7f) {
+                id = (u16)candidate;
+                break;
+            }
+            while (name[i])
+                ++i;
+        }
+    }
+    SetLastError(error);
+    return id ? id : 0x409;
+}
+
+static int preferred(u16 id, u32 flags, u32 *count, u16 *out, u32 *size) {
     if (!count || !size || (!out && *size)) {
         SetLastError(87);
         return 0;
@@ -187,7 +218,16 @@ static int preferred(u32 flags, u32 *count, u16 *out, u32 *size) {
         SetLastError(1004);
         return 0;
     }
-    const u16 *s = flags == 4 ? L"0409\0" : L"en-US\0";
+    u16 s[7];
+    if (flags == 4) {
+        for (unsigned i = 0; i < 4; ++i)
+            s[i] = L"0123456789ABCDEF"[(id >> (12 - 4 * i)) & 15];
+        s[4] = s[5] = 0;
+    } else {
+        if (!LCIDToLocaleName(id, s, 6, 0))
+            return 0;
+        s[6] = 0;
+    }
     u32 need = flags == 4 ? 6 : 7, cap = *size;
     *count = 1;
     *size = need;
@@ -203,16 +243,15 @@ static int preferred(u32 flags, u32 *count, u16 *out, u32 *size) {
 }
 int WIN(GetSystemPreferredUILanguages, 16)
     GetSystemPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
-    return preferred(flags, count, out, size);
+    return preferred(0x409, flags, count, out, size);
 }
 int WIN(GetUserPreferredUILanguages, 16)
     GetUserPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
-    return preferred(flags, count, out, size);
+    return preferred(user_language(1), flags, count, out, size);
 }
 
 int WIN(IsValidLocaleName, 4) IsValidLocaleName(const u16 *name) { return LocaleNameToLCID(name, 0) != 0; }
 
-long __stdcall RegGetValueW(uintptr_t, const u16 *, const u16 *, u32, u32 *, void *, u32 *);
 int WIN(GetUserGeoID, 4) GetUserGeoID(u32 kind) {
     // Language, keyboard and geographic preference are independent. In
     // particular, en-US as the UI default says nothing about the user.
@@ -306,7 +345,7 @@ static int locale_info(u32 id, u32 type, u16 *out, int cap) {
     if (type & 0x1fff0000)
         goto invalid;
     if (id == 0 || id == 0x400 || id == 0x800)
-        id = 0x409;
+        id = id == 0x800 ? 0x409 : user_language(0);
     int n = LCIDToLocaleName(id, name, 6, 0x08000000);
     if (!n)
         return 0;
