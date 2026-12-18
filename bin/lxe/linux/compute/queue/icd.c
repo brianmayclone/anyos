@@ -15,6 +15,9 @@
 #include <string.h>
 
 static const cl_icd_dispatch ops;
+// Row pitches in pixels. Even one-byte channels start on a fundamental
+// alignment boundary in a buffer-backed image.
+enum { IMAGE_PITCH_PIXELS = _Alignof(max_align_t) };
 enum kind { CONTEXT, QUEUE, MEMORY, KERNEL, EVENT, PROGRAM };
 struct header {
     const cl_icd_dispatch *dispatch;
@@ -37,6 +40,11 @@ struct _cl_mem {
     cl_GLuint gl_name;
     cl_mem next;
     int owned;
+    // A view retains its backing buffer. No shadow copy or separate GPU
+    // allocation is introduced by an image handle.
+    cl_mem backing;
+    cl_image_format format;
+    size_t width, height, pitch, pixel;
     // calloc provides fundamental alignment. Keep the payload aligned
     // independently of the size and ordering of the ICD metadata.
     _Alignas(max_align_t) unsigned char data[];
@@ -82,12 +90,18 @@ static void init(struct header *h, enum kind k) {
     }
 LIFETIME(cl_context, CONTEXT, CL_INVALID_CONTEXT, pthread_mutex_destroy(&x->lock))
 LIFETIME(cl_command_queue, QUEUE, CL_INVALID_COMMAND_QUEUE, release_cl_context(x->ctx))
+static cl_int release_cl_mem(cl_mem);
 #ifdef GRID_GLX
 static void forget_gl(cl_mem m);
-LIFETIME(cl_mem, MEMORY, CL_INVALID_MEM_OBJECT, forget_gl(x); release_cl_context(x->ctx))
-#else
-LIFETIME(cl_mem, MEMORY, CL_INVALID_MEM_OBJECT, release_cl_context(x->ctx))
 #endif
+static void free_memory(cl_mem m) {
+#ifdef GRID_GLX
+    forget_gl(m);
+#endif
+    if (m->backing) release_cl_mem(m->backing);
+    release_cl_context(m->ctx);
+}
+LIFETIME(cl_mem, MEMORY, CL_INVALID_MEM_OBJECT, free_memory(x))
 LIFETIME(cl_program, PROGRAM, CL_INVALID_PROGRAM, release_cl_context(x->ctx))
 LIFETIME(cl_kernel, KERNEL, CL_INVALID_KERNEL, release_cl_program(x->owner))
 LIFETIME(cl_event, EVENT, CL_INVALID_EVENT, release_cl_command_queue(x->queue))
@@ -159,7 +173,7 @@ static cl_event make_event(cl_command_queue q, cl_command_type type) {
 static cl_int transfer(cl_command_queue q, cl_mem m, cl_bool block, size_t offset, size_t n,
                        void *dst, const void *src, cl_uint count, const cl_event *wait, cl_event *out) {
     if (!valid(q, QUEUE)) return CL_INVALID_COMMAND_QUEUE;
-    if (!valid(m, MEMORY)) return CL_INVALID_MEM_OBJECT;
+    if (!valid(m, MEMORY) || m->backing) return CL_INVALID_MEM_OBJECT;
     if (m->ctx != q->ctx) return CL_INVALID_CONTEXT;
     if ((!dst && !src) || block > 1 || !n || offset > m->size || n > m->size - offset)
         return CL_INVALID_VALUE;
@@ -196,7 +210,7 @@ static cl_int set_arg(cl_kernel k, cl_uint index, size_t size, const void *ptr) 
     if (!ptr) return CL_INVALID_ARG_VALUE;
     cl_mem m;
     memcpy(&m, ptr, size);
-    if (!valid(m, MEMORY) || m->ctx != k->ctx) return CL_INVALID_MEM_OBJECT;
+    if (!valid(m, MEMORY) || m->backing || m->ctx != k->ctx) return CL_INVALID_MEM_OBJECT;
     // As with clSetKernelArg, callers keep the memory object alive until enqueue.
     pthread_mutex_lock(&k->ctx->lock);
     k->buffer = m;
@@ -289,6 +303,7 @@ static cl_int event_info(cl_event e, cl_event_info key, size_t n, void *p, size_
 
 #include "discovery.inc"
 #include "program.inc"
+#include "image.inc"
 
 static const cl_icd_dispatch ops = {
 #ifdef GRID_GLX
@@ -306,6 +321,8 @@ static const cl_icd_dispatch ops = {
     .clCreateCommandQueueWithProperties = queue_props,
     .clGetCommandQueueInfo = queue_info, .clGetMemObjectInfo = mem_info,
     .clGetSupportedImageFormats = formats,
+    .clCreateImage = image_create, .clGetImageInfo = image_info,
+    .clEnqueueReadImage = image_read, .clEnqueueWriteImage = image_write,
     .clCreateProgramWithIL = from_il, .clCreateProgramWithBinary = from_binary,
     .clCreateProgramWithSource = from_source, .clBuildProgram = build,
     .clGetProgramInfo = program_info, .clGetProgramBuildInfo = build_info,

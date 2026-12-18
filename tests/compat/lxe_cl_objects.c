@@ -71,12 +71,70 @@ static void check_narrow(const unsigned char *il, size_t bytes, unsigned stride)
 }
 #endif
 
+static void images(void) {
+    cl_context c = lxe_grid_context();
+    cl_command_queue q = lxe_grid_queue(c);
+    cl_uint alignment = 0, count = 0;
+    cl_bool supported = CL_TRUE;
+    assert(!device_info(&device, CL_DEVICE_IMAGE_SUPPORT, sizeof(supported), &supported, NULL));
+    assert(!supported);
+    assert(!device_info(&device, CL_DEVICE_IMAGE_PITCH_ALIGNMENT, sizeof(alignment), &alignment, NULL));
+    assert(alignment == IMAGE_PITCH_PIXELS);
+    assert(!formats(c, 0, CL_MEM_OBJECT_IMAGE2D, 0, NULL, &count) && count == 6);
+    cl_image_format fmt = {CL_RGBA, CL_UNORM_INT8};
+    cl_image_desc desc = {.image_type = CL_MEM_OBJECT_IMAGE2D, .image_width = 7,
+                          .image_height = 3, .image_row_pitch = 4 * IMAGE_PITCH_PIXELS};
+    cl_int rc;
+    size_t size = desc.image_height * desc.image_row_pitch;
+    cl_mem b = create(c, 0, size, NULL, &rc);
+    assert(!rc && b);
+    desc.buffer = b;
+    cl_mem m = ops.clCreateImage(c, 0, &fmt, &desc, NULL, &rc);
+    assert(m && !rc);
+    size_t pitch;
+    assert(!ops.clGetImageInfo(m, CL_IMAGE_ROW_PITCH, sizeof(pitch), &pitch, NULL));
+    assert(pitch == desc.image_row_pitch);
+    desc.image_height = SIZE_MAX;
+    assert(!image_create(c, 0, &fmt, &desc, NULL, &rc) && rc == CL_INVALID_IMAGE_SIZE);
+    desc.image_height = 3;
+    desc.image_row_pitch--;
+    assert(!image_create(c, 0, &fmt, &desc, NULL, &rc) && rc == CL_INVALID_IMAGE_DESCRIPTOR);
+    desc.image_row_pitch++;
+    desc.buffer = m;
+    assert(!image_create(c, 0, &fmt, &desc, NULL, &rc) && rc == CL_INVALID_MEM_OBJECT);
+    const size_t origin[] = {5, 1, 0}, region[] = {2, 2, 1}, outside[] = {SIZE_MAX, 0, 0};
+    unsigned char src[20], dst[20] = {0};
+    memset(src, 42, sizeof(src));
+    assert(read_buffer(q, m, 1, 0, 4, dst, 0, NULL, NULL) == CL_INVALID_MEM_OBJECT);
+    assert(image_read(q, b, 1, origin, region, 0, 0, dst, 0, NULL, NULL) == CL_INVALID_MEM_OBJECT);
+    assert(image_read(q, m, 1, outside, region, 0, 0, dst, 0, NULL, NULL) == CL_INVALID_VALUE);
+    assert(image_read(q, m, 1, origin, region, SIZE_MAX, 0, dst, 0, NULL, NULL) == CL_INVALID_VALUE);
+    assert(image_write(q, m, 1, origin, region, 7, 0, src, 0, NULL, NULL) == CL_INVALID_VALUE);
+    assert(image_write(q, m, 1, origin, region, 0, 0, src, 1, NULL, NULL) == CL_INVALID_EVENT_WAIT_LIST);
+    cl_event event;
+    assert(!ops.clEnqueueWriteImage(q, m, 0, origin, region, 12, 0, src, 0, NULL, &event));
+    assert(event->type == CL_COMMAND_WRITE_IMAGE);
+    for (size_t i = 0; i < size; ++i) {
+        size_t x = i % pitch;
+        assert(b->data[i] == (i >= pitch && x >= 20 && x < 28 ? 42 : 0));
+    }
+    assert(!write_buffer(q, b, 1, pitch + 20, 1, "X", 0, NULL, NULL));
+    assert(!release_cl_mem(b));
+    assert(!ops.clEnqueueReadImage(q, m, 1, origin, region, 12, 0, dst, 1, &event, NULL));
+    assert(dst[0] == 'X' && dst[1] == 42 && dst[8] == 0 && dst[11] == 0 && dst[19] == 42);
+    assert(!release_cl_event(event));
+    assert(!release_cl_mem(m));
+    assert(!release_cl_command_queue(q));
+    assert(!release_cl_context(c));
+}
+
 int main(void) {
 #ifdef TEST_GRID_IL
     check_narrow(uchar_il, sizeof(uchar_il), 1);
     check_narrow(ushort_il, sizeof(ushort_il), 2);
 #endif
     properties();
+    images();
     cl_context a = lxe_grid_context(), b = lxe_grid_context();
     assert(a && b);
     cl_command_queue q = lxe_grid_queue(a), other = lxe_grid_queue(b);

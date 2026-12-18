@@ -196,6 +196,26 @@ static void run(cl_platform_id platform, cl_device_id device) {
         CHECK(clReleaseEvent(events[i]));
     }
     verify(out);
+#ifdef TEST_GRID_IL
+    // Exercise both transfer directions through an alias of the actual
+    // Grid buffer. Verify the untouched guard through the buffer API.
+    cl_image_format format = {CL_R, CL_UNSIGNED_INT32};
+    cl_image_desc desc = {.image_type = CL_MEM_OBJECT_IMAGE2D, .image_width = 64,
+                          .image_height = 64, .buffer = buffer};
+    cl_mem view = clCreateImage(context, CL_MEM_READ_WRITE, &format, &desc, NULL, &status);
+    CHECK(status);
+    const size_t start[] = {0, 0, 0}, region[] = {64, 64, 1};
+    memset(out, 0, sizeof(out));
+    CHECK(clEnqueueWriteImage(queue, view, CL_FALSE, start, region, 0, 0, in, 0, NULL, &events[0]));
+    CHECK(clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &global, &local, 1, events, &events[1]));
+    CHECK(clEnqueueReadImage(queue, view, CL_TRUE, start, region, 0, 0, out, 1, &events[1], &events[2]));
+    CHECK(clEnqueueReadBuffer(queue, buffer, CL_TRUE, N * sizeof(*out), sizeof(*out),
+                              &out[N], 1, &events[2], NULL));
+    verify(out);
+    for (unsigned i = 0; i < 3; ++i) CHECK(clReleaseEvent(events[i]));
+    CHECK(clReleaseMemObject(view));
+    puts("LXE_CL_IMAGE_VIEW_OK width=64 height=64 guard=ok");
+#endif
     CHECK(clReleaseMemObject(buffer));
     CHECK(clReleaseKernel(kernel));
     CHECK(clReleaseProgram(program));

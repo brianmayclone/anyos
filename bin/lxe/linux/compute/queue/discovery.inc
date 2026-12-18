@@ -100,6 +100,7 @@ static cl_int device_info(cl_device_id id, cl_device_info key, size_t n, void *p
     case CL_DEVICE_MAX_WORK_ITEM_SIZES: case CL_DEVICE_MAX_WORK_GROUP_SIZE: RESULT(size_t, 256);
     case CL_DEVICE_MAX_MEM_ALLOC_SIZE: RESULT(cl_ulong, 16u << 20);
     case CL_DEVICE_MEM_BASE_ADDR_ALIGN: RESULT(cl_uint, _Alignof(max_align_t) * CHAR_BIT);
+    case CL_DEVICE_IMAGE_PITCH_ALIGNMENT: RESULT(cl_uint, IMAGE_PITCH_PIXELS);
     case CL_DEVICE_ADDRESS_BITS: RESULT(cl_uint, 32);
     case CL_DEVICE_QUEUE_PROPERTIES: RESULT(cl_command_queue_properties, 0);
     case CL_DEVICE_EXECUTION_CAPABILITIES: RESULT(cl_device_exec_capabilities, CL_EXEC_KERNEL);
@@ -228,17 +229,11 @@ static cl_int mem_info(cl_mem m, cl_mem_info key, size_t n, void *p, size_t *act
     case CL_MEM_CONTEXT: RESULT(cl_context, m->ctx);
     case CL_MEM_SIZE: RESULT(size_t, m->size);
     case CL_MEM_FLAGS: RESULT(cl_mem_flags, m->flags);
-    case CL_MEM_TYPE: RESULT(cl_mem_object_type, CL_MEM_OBJECT_BUFFER);
+    case CL_MEM_TYPE: RESULT(cl_mem_object_type, m->backing ? CL_MEM_OBJECT_IMAGE2D : CL_MEM_OBJECT_BUFFER);
+    case CL_MEM_ASSOCIATED_MEMOBJECT: RESULT(cl_mem, m->backing);
+    case CL_MEM_OFFSET: RESULT(size_t, 0);
     case CL_MEM_HOST_PTR: RESULT(void *, NULL);
     case CL_MEM_REFERENCE_COUNT: RESULT(cl_uint, atomic_load(&m->h.refs));
     default: return CL_INVALID_VALUE;
     }
-}
-static cl_int formats(cl_context ctx, cl_mem_flags flags, cl_mem_object_type type, cl_uint n,
-                      cl_image_format *out, cl_uint *count) {
-    (void)flags; (void)type;
-    if (!valid(ctx, CONTEXT)) return CL_INVALID_CONTEXT;
-    if (out && !n) return CL_INVALID_VALUE;
-    if (count) *count = 0;
-    return CL_SUCCESS;
 }
