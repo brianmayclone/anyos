@@ -29,6 +29,7 @@ struct Child {
     incomplete: bool,
     visible: bool,
     enabled: bool,
+    tab_stop: bool,
     read_only: bool,
     progress: (i32, i32, i32),
 }
@@ -176,6 +177,29 @@ impl Controls {
             self.icon = Some(next);
             return Some(1);
         }
+        if op == GET_FOCUS && target == self.parent {
+            return Some(self.focus);
+        }
+        if op == NEXT_DLG_TAB {
+            let count = self.children.len();
+            if count == 0 {
+                return None;
+            }
+            let back = b != 0;
+            let mut index = if a == 0 || a == target {
+                if back { 0 } else { count - 1 }
+            } else {
+                self.children.iter().position(|ch| ch.hwnd == a && ch.parent == target)?
+            };
+            for _ in 0..count {
+                index = (index + if back { count - 1 } else { 1 }) % count;
+                let ch = &self.children[index];
+                if ch.parent == target && ch.visible && ch.enabled && ch.tab_stop {
+                    return Some(ch.hwnd);
+                }
+            }
+            return Some(a);
+        }
         if op == GET_DLG_ITEM {
             return self
                 .children
@@ -184,7 +208,7 @@ impl Controls {
                 .map(|ch| ch.hwnd);
         }
         if op == CREATE_CONTROL && self.children.len() < CONTROL_LIMIT as usize {
-            let kind = a & 0xffff;
+            let kind = a & 0xff;
             let parent_view = if target == self.parent {
                 None
             } else {
@@ -267,6 +291,14 @@ impl Controls {
             if let Some(links) = &mut links {
                 links.render(ctrl, hwnd, surface);
             }
+            let visible = a & CHILD_HIDDEN == 0;
+            let enabled = a & CHILD_DISABLED == 0;
+            if !visible {
+                ctrl.set_visible(false);
+            }
+            if !enabled {
+                ctrl.set_enabled(false);
+            }
             self.children.push(Child {
                 links,
                 parent: target,
@@ -280,8 +312,9 @@ impl Controls {
                 edit,
                 modified,
                 incomplete: false,
-                visible: true,
-                enabled: true,
+                visible,
+                enabled,
+                tab_stop: a & CHILD_TABSTOP != 0,
                 read_only,
                 progress: (0, 100, 0),
             });

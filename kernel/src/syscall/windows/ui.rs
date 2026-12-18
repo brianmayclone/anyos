@@ -288,8 +288,18 @@ fn control(surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
     } else {
         read_wxe_string(regs.r8, wide)?
     };
+    let mut flags = class | ((regs.r9 as u32 & 0xffff) << 16);
+    if regs.r9 & 0x0001_0000 != 0 {
+        flags |= CHILD_TABSTOP;
+    }
+    if regs.r9 & 0x0800_0000 != 0 {
+        flags |= CHILD_DISABLED;
+    }
+    if regs.r9 & 0x1000_0000 == 0 {
+        flags |= CHILD_HIDDEN;
+    }
     let args = [
-        class | ((regs.r9 as u32 & 0xffff) << 16),
+        flags,
         stack_arg(regs, 10)? as u32,
         stack_arg(regs, 5)? as u32,
         stack_arg(regs, 6)? as u32,
@@ -464,6 +474,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             send(nr, &[], "")
         }
         SHOW | GET_DLG_ITEM | ENABLE_WINDOW | FONT_SIZE => send(nr, &[a as u32], ""),
+        NEXT_DLG_TAB => send(nr, &[a.try_into().ok()?, b as u32], ""),
         SET_POS | MOVE_WINDOW if target == s.shm => {
             let (x, y, w, h, flags) = if nr == SET_POS {
                 (b, c, stack_arg(regs, 5)?, stack_arg(regs, 6)?, stack_arg(regs, 7)? as u32)
@@ -1261,6 +1272,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
         }
         GET_WINDOW if arg == s.shm as u64 => s.procedure,
+        GET_FOCUS => request(surface, s.shm, GET_FOCUS, &[], "").unwrap_or(0) as u64,
+        IS_ENABLED if arg == s.shm as u64 => (s.creation[6] & 0x0800_0000 == 0) as u64,
         SHOW | IS_VISIBLE if arg == s.shm as u64 => 1,
         // GetDC(NULL) shares the calling UI thread’s display context.
         GET_DC if arg == 0 || arg == s.shm as u64 => s.shm as u64,

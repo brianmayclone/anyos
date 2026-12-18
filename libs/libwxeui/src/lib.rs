@@ -77,7 +77,9 @@ pub const DRAW_TEXT: u32 = 0x0152;
 /// A separate command queue for native status icons, including HWND_MESSAGE.
 pub const NOTIFY_ICON: u32 = 0x0153;
 pub const PRIMARY_INSETS: u32 = 0x0154;
-pub const LAST_SERVICE: u32 = PRIMARY_INSETS;
+pub const NEXT_DLG_TAB: u32 = 0x0155;
+pub const GET_FOCUS: u32 = 0x0156;
+pub const LAST_SERVICE: u32 = GET_FOCUS;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;
@@ -94,6 +96,11 @@ pub const WM_RBUTTONUP: u32 = 0x205;
 pub const WM_COMMAND: u32 = 0x111;
 pub const WM_SIZE: u32 = 5;
 pub const CREATE_CONTROL: u32 = 1;
+// CREATE_CONTROL packs the class, common flags and class-specific style
+// bits in the first command word. The other five words hold ID and bounds.
+pub const CHILD_TABSTOP: u32 = 1 << 8;
+pub const CHILD_DISABLED: u32 = 1 << 9;
+pub const CHILD_HIDDEN: u32 = 1 << 10;
 pub const CONTROL_KIND: u32 = 2;
 pub const REBAR_CONFIG: u32 = 3;
 pub const REBAR_INSERT: u32 = 4;

@@ -8,6 +8,8 @@ static uintptr_t (*call_previous)(DataProc, uintptr_t, unsigned, uintptr_t, uint
 static int (*valid_window)(uintptr_t);
 static const uintptr_t field_value = 0x1234567887654321ull;
 static unsigned data_events;
+static unsigned dialog_dispatches, dialog_commands;
+static uintptr_t dialog_source;
 static DataProc previous_proc;
 static uintptr_t subclass_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) {
     if (msg == 1 && read_field(h, -21) == field_value)
@@ -19,6 +21,14 @@ static uintptr_t subclass_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t
     return call_previous(previous_proc, h, msg, w, l);
 }
 static uintptr_t data_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) {
+    if (msg == 0x403 && w == field_value)
+        ++dialog_dispatches;
+    if (msg == 0x400) // DM_GETDEFID
+        return 0x534b000bu;
+    if (msg == 0x111 && (w == 11 || w == 2)) {
+        dialog_commands = (dialog_commands << 8) | w;
+        dialog_source = l;
+    }
     if (msg == 0x81) {
         if (!l || !valid_window(h) || read_field(h, -21) || read_field(h, 1) ||
             write_field(h, -21, field_value) || write_field(h, 1, field_value) ||
@@ -36,6 +46,55 @@ static uintptr_t data_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) 
         data_events |= 8;
     return 0;
 }
+
+static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
+    int (*wide)(uintptr_t, const ProbeMessage *) = GetProcAddress(user, "IsDialogMessageW");
+    int (*ansi)(uintptr_t, const ProbeMessage *) = GetProcAddress(user, "IsDialogMessageA");
+    uintptr_t (*next)(uintptr_t, uintptr_t, int) = GetProcAddress(user, "GetNextDlgTabItem");
+    uintptr_t (*focus)(void) = GetProcAddress(user, "GetFocus");
+    int (*enable)(uintptr_t, int) = GetProcAddress(user, "EnableWindow");
+    if (!wide || !ansi || !next || !focus || !enable)
+        return 0;
+    dialog_dispatches = dialog_commands = 0;
+    ProbeMessage msg;
+    msg.h = h;
+    msg.message = 0x12;
+    msg.w = msg.l = msg.time = msg.x = msg.y = msg.reserved = 0;
+    if (wide(h, NULL) || wide(h, &msg))
+        return 0;
+    msg.message = 0x403;
+    msg.w = field_value;
+    if (wide(0, &msg) || !wide(h, &msg) || dialog_dispatches != 1 ||
+        !ansi(h, &msg) || dialog_dispatches != 2)
+        return 0;
+    msg.h = 0x7fffffffu;
+    if (wide(h, &msg) || dialog_dispatches != 2)
+        return 0;
+    if (!visible)
+        return 1;
+    uintptr_t ok = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"OK", 0x50010000,
+                                    5, 5, 70, 25, h, 11, 0, NULL);
+    uintptr_t skip = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"Skip", 0x58010000,
+                                      80, 5, 70, 25, h, 12, 0, NULL);
+    uintptr_t cancel = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"Cancel", 0x50010000,
+                                        155, 5, 70, 25, h, 2, 0, NULL);
+    if (!ok || !skip || !cancel || next(h, 0, 0) != ok || next(h, 0, 1) != cancel ||
+        next(h, ok, 0) != cancel || next(h, cancel, 0) != ok)
+        return 0;
+    msg.h = ok;
+    msg.message = 0x100;
+    msg.w = 9;
+    if (!wide(h, &msg) || focus() != cancel)
+        return 0;
+    msg.h = h;
+    msg.w = 13;
+    if (enable(ok, 0) || !ansi(h, &msg) || dialog_commands ||
+        !enable(ok, 1) || !wide(h, &msg) || dialog_commands != 11 || dialog_source != ok)
+        return 0;
+    msg.w = 27;
+    return wide(h, &msg) && dialog_commands == 0xb02 && dialog_source == cancel;
+}
+
 static int test_window_data(int visible) {
     uintptr_t user = LoadLibraryA("user32.dll");
     read_field = GetProcAddress(user, "GetWindowLongPtrW");
@@ -61,7 +120,7 @@ static int test_window_data(int visible) {
             read_field(h, 1) != field_value || write_field(h, 2, 0) || GetLastError() != 1413 ||
             write32(h, 5, 0x23456789) != 0x12345678 || read32(h, 5) != 0x23456789 ||
             read_field(h, 1) != 0x2345678987654321ull ||
-            !PostMessageW(h, 0x402, field_value, 1))
+            !test_dialog_messages(user, h, visible) || !PostMessageW(h, 0x402, field_value, 1))
             return 0;
         ProbeMessage msg;
         if (!PeekMessageW(&msg, h, 0x402, 0x402, 1) || DispatchMessageW(&msg) != field_value ||

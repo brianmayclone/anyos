@@ -121,6 +121,7 @@ static u32 raw_owner(uintptr_t h) { return WxeWindowOwner(h); }
 #include "raw_input.h"
 #ifdef _M_X64
 #include "window64.h"
+#include "dialog64.h"
 #endif
 
 #ifdef _M_IX86
