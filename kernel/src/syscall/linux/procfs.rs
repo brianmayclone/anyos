@@ -1863,6 +1863,15 @@ fn private_mounts(info: bool) -> Option<String> {
             }
         } else if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
+            if q.sysfs {
+                if info {
+                    let _ = writeln!(out, "{} {} {}:{} / {} ro,nosuid,nodev,noexec{} - sysfs sysfs ro",
+                        id, parent, q.dev >> 8, q.dev & 255, target, shared);
+                } else {
+                    let _ = writeln!(out, "sysfs {} sysfs ro,nosuid,nodev,noexec 0 0", target);
+                }
+                continue;
+            }
             if ram.quota.devtmpfs {
                 if info {
                     let _ = writeln!(out, "{} {} {}:{} / {} rw,nosuid,noexec{} - devtmpfs devtmpfs rw,size={}k,nr_inodes={}",

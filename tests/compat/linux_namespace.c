@@ -1753,6 +1753,13 @@ static int ping_groups(void) {
     unsigned char req[] = {8, 0, 0, 0, 0, 1, 0, 7, 'L', 'X', 'E'}, reply[64];
     CHECK(sendto(echo, req, sizeof req, 0, (struct sockaddr *)&dst, sizeof dst) == sizeof req);
     CHECK(read(other, reply, sizeof reply) == -1 && errno == EAGAIN);
+    int own = open("/proc/self/ns/net", O_RDONLY);
+    CHECK(own >= 0 && !unshare(CLONE_NEWNET));
+    CHECK(socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP) < 0 && errno == EACCES);
+    CHECK(write_file(ping_range, "0 0") == 3);
+    int isolated = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, IPPROTO_ICMP);
+    CHECK(isolated >= 0 && read(isolated, reply, sizeof reply) == -1 && errno == EAGAIN);
+    CHECK(!close(isolated) && !setns(own, CLONE_NEWNET) && !close(own));
     CHECK(recv(echo, reply, sizeof reply, MSG_PEEK) == sizeof req);
     CHECK(read(echo, reply, sizeof reply) == sizeof req);
     CHECK(!reply[0] && !reply[1] && (reply[4] || reply[5] > 1));
@@ -2071,6 +2078,57 @@ static int launch_tmpfs(void) {
     CHECK(access(path, F_OK) == -1 && errno == ENOENT);
     CHECK(!rmdir(dir));
     puts("LAUNCH TMPFS PASS");
+    return 0;
+}
+
+static int proc_container(void) {
+    char dir[] = "/tmp/pid-proc-XXXXXX";
+    CHECK(mkdtemp(dir));
+    int status;
+    long pid = syscall(SYS_clone, CLONE_NEWNS | CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0);
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(getpid() == 1 && !mount(NULL, "/", NULL, MS_PRIVATE | MS_REC, NULL));
+        CHECK(!mount(dir, dir, NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!chdir(dir) && !mkdir("proc", 0700) && !mkdir("old", 0700));
+        int hidden = open("proc/secret", O_CREAT | O_WRONLY, 0600);
+        CHECK(hidden >= 0 && !close(hidden));
+        int target = open("proc", O_PATH | O_DIRECTORY);
+        CHECK(target >= 0);
+        char link[64];
+        snprintf(link, sizeof link, "/proc/self/fd/%d", target);
+        CHECK(mount("proc", link, "proc", 0, NULL) < 0 && errno == EOPNOTSUPP);
+        CHECK(!mount("proc", link, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL));
+        CHECK(!close(target));
+        CHECK(!mkdir("sys", 0700));
+        CHECK(!mount("sysfs", "sys", "sysfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL));
+        CHECK(!access("sys/devices/system/cpu/online", R_OK));
+        CHECK(access("proc/secret", F_OK) == -1 && errno == ENOENT);
+        int fd = open("proc", O_RDONLY | O_DIRECTORY);
+        CHECK(fd >= 0 && !faccessat(fd, "1/status", F_OK, 0));
+        CHECK(!syscall(SYS_pivot_root, ".", "old") && !chdir("/"));
+        CHECK(!umount2("/old", MNT_DETACH) && !rmdir("/old"));
+        int stat = openat(fd, "self/status", O_RDONLY);
+        CHECK(stat >= 0 && !close(stat) && !close(fd));
+        CHECK(!access("/proc/1/status", F_OK));
+        struct statfs fs;
+        CHECK(!statfs("/sys", &fs) && fs.f_type == 0x62656572 && (fs.f_flags & 15) == 15);
+        CHECK(!access("/sys/devices/system/cpu/online", R_OK));
+        CHECK(open("/sys/devices/system/cpu/online", O_WRONLY) < 0 && errno == EROFS);
+        CHECK(!umount2("/sys", MNT_DETACH));
+        CHECK(!umount2("/proc", MNT_DETACH));
+        CHECK(access("/proc/1/status", F_OK) == -1 && errno == ENOENT);
+        CHECK(!unlink("/proc/secret"));
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    // Top-level /proc remains protected. Clean up from the original namespace.
+    char path[128];
+    snprintf(path, sizeof path, "%s/proc", dir);
+    CHECK(!rmdir(path));
+    snprintf(path, sizeof path, "%s/sys", dir);
+    CHECK(!rmdir(path) && !rmdir(dir));
+    puts("PRIVATE PROC MOUNT PASS");
     return 0;
 }
 
@@ -2411,6 +2469,7 @@ int main(int argc, char **argv) {
     CHECK(worker_ppid() == 0);
     CHECK(disk_root() == 0);
     CHECK(nested_disk_root() == 0);
+    CHECK(!proc_container());
     CHECK(private_worker_mount() == 0);
     struct stat before, after;
     CHECK(socket_owner() == 0);

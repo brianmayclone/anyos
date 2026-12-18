@@ -54,8 +54,8 @@ pub(super) fn proc_alias(mount: u32, path: String) -> Option<String> {
         return (mount == 0).then_some(path);
     };
     let table = ns.bindings.lock();
-    if !pivoted(&table) {
-        return (mount == 0 && covering(&table, &path).is_none()).then_some(path);
+    if !pivoted(&table) && mount == 0 {
+        return covering(&table, &path).is_none().then_some(path);
     }
     let bind = table
         .iter()
@@ -323,7 +323,7 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     {
         return Some(tmpfs::Route::Hidden);
     }
-    if matches!(bind.entry, Some(BindEntry::Network { .. })) {
+    if matches!(bind.entry, Some(BindEntry::Network { .. } | BindEntry::Proc { .. })) {
         return Some(tmpfs::Route::Hidden);
     }
     if let Some(BindEntry::Socket(node)) = &bind.entry {
@@ -387,7 +387,7 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
     };
     let table = ns.bindings.lock();
     if !pivoted(&table) {
-        return if covering(&table, local).is_some_and(|b| b.ram.is_some()) {
+        return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. }))) {
             None
         } else {
             Some(path)
@@ -416,10 +416,22 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
 /// Synthetic /proc and /dev nodes follow the visible mount, too. Do not
 /// make them reappear just because a tmpfs directory has the same name.
 pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
-    let Some(ns) = current() else {
+    if !MountNamespace::active() { return Cow::Borrowed(path); }
+    let identity = scheduler::current_linux_identity();
+    let Some(ns) = identity.mounts.filter(|ns| ns.enabled()) else {
         return Cow::Borrowed(path);
     };
+    let pids = identity.pids;
     let table = ns.bindings.lock();
+    if let Some(bind) = covering(&table, path) {
+        if let Some(BindEntry::Proc { owner, .. }) = &bind.entry {
+            // Do not display another PID namespace through a shared mount tree.
+            if path.contains('\0') || !pids.as_ref().is_some_and(|p| Arc::ptr_eq(p, owner)) {
+                return Cow::Borrowed("");
+            }
+            return Cow::Owned(rebase(path, &bind.target, "/proc"));
+        }
+    }
     if !pivoted(&table) {
         return Cow::Borrowed(path);
     }
@@ -556,7 +568,9 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     if table
         .iter()
         .any(|b| linux_path_under_rootfs(&old, &b.target)
-            || (b.ram.is_none() && !core::ptr::eq(b, entry) && !(disk_root && disk_ancestor(b, &new))))
+            || (b.ram.is_none() && !core::ptr::eq(b, entry)
+                && !(disk_root && disk_ancestor(b, &new))
+                && !(matches!(b.entry, Some(BindEntry::Proc { .. })) && linux_path_under_rootfs(&new, &b.target))))
     {
         return Err(EBUSY);
     }
@@ -598,6 +612,49 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
 
 pub(super) fn pivot_root(new_root: u64, put_old: u64) -> u64 {
     pivot(new_root, put_old).map_or_else(linux_err, |_| 0)
+}
+
+/// Attach the caller's PID view or the immutable system hardware tree
+/// under a pinned disk root. Never propagate the view into a peer.
+fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs: bool) -> Result<(), i32> {
+    let required = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+    let allowed = required | MS_SILENT | MS_RELATIME | if sysfs { MS_RDONLY } else { 0 };
+    if flags & required != required || flags & !allowed != 0
+        || (data != 0 && !handlers::helpers::read_user_str_safe(data).ok_or(EFAULT)?.is_empty()) {
+        return Err(EOPNOTSUPP);
+    }
+    let identity = scheduler::current_linux_identity();
+    let owner = identity.pids.ok_or(EPERM)?;
+    if identity.scope.is_some() { return Err(EPERM); }
+    let target = bind_path(target)?;
+    let path = canonical(&target)?;
+    let pin = crate::fs::vfs::file_bind::pin(path).map_err(fs_errno)?;
+    require_directory(&target)?;
+    let (source, ram, entry) = if sysfs {
+        let volume = tmpfs::sysfs::volume().map_err(fs_errno)?;
+        ("/", Some(volume.bind_view()), BindEntry::CoveredDirectory { _pin: pin })
+    } else {
+        ("/proc", None, BindEntry::Proc { owner, _pin: pin })
+    };
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if pivoted(&table) || table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
+        || !covering(&table, &target).is_some_and(|b| disk_ancestor(b, &target) && b.master == 0)
+    {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from(source),
+        target: Arc::from(target),
+        flags: required | if sysfs { MS_RDONLY } else { 0 },
+        ram,
+        entry: Some(entry),
+    });
+    Ok(())
 }
 
 /// A proc bind references LXE's existing synthetic procfs. It does not
@@ -978,6 +1035,9 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     }
     if flags & MS_BIND == 0 && fs != 0 {
         let name = handlers::helpers::read_user_str_safe(fs).ok_or(EFAULT)?;
+        if matches!(name, "proc" | "sysfs") {
+            return mount_virtual(&ns, target, flags, data, name == "sysfs");
+        }
         if name == "devtmpfs" {
             // Device endpoints remain controlled by the original LXE
             // launch. Never grant a new user namespace device authority.
@@ -1122,7 +1182,17 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
         return linux_err(EINVAL);
     }
     let cwd = linux_absolute_path(".");
-    let path = if handlers::helpers::read_user_str_safe(target) == Some("/dev")
+    let path = if handlers::helpers::read_user_str_safe(target) == Some("/proc")
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/proc"
+            && matches!(b.entry, Some(BindEntry::Proc { .. })))
+    {
+        String::from("/proc")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/sys")
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/sys"
+            && b.ram.as_ref().is_some_and(|ram| ram.quota.sysfs))
+    {
+        String::from("/sys")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/dev")
         && scheduler::current_linux_identity().scope.is_none()
         && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev"
             && b.ram.as_ref().is_some_and(|ram| ram.quota.devtmpfs))
