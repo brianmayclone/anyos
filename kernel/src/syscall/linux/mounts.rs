@@ -1625,6 +1625,12 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
             .any(|b| b.target.as_ref() == STACK)
     {
         String::from(STACK)
+    } else if flags == MNT_DETACH && (cwd == STACK || cwd == "/")
+        && handlers::helpers::read_user_str_safe(target) == Some(".")
+        && pivoted(&ns.bindings.lock()) {
+        // A runtime may drain several stacked mounts. The detached
+        // directory is no longer a mount point, and / must stay installed.
+        return linux_err(EINVAL);
     } else {
         match bind_path(target) {
             Ok(path) => path,

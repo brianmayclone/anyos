@@ -2463,7 +2463,9 @@ static int threaded_disk_root(void) {
         CHECK(!syscall(SYS_pivot_root, ".", "."));
         CHECK(!fchdir(old));
         CHECK(!mount(NULL, ".", NULL, MS_SLAVE | MS_REC, NULL));
-        CHECK(!umount2(".", MNT_DETACH) && !chdir("/"));
+        CHECK(!umount2(".", MNT_DETACH));
+        CHECK(umount2(".", MNT_DETACH) < 0 && errno == EINVAL);
+        CHECK(!chdir("/"));
         CHECK(fchdir(old) < 0 && !close(old) && access("/tmp", F_OK) < 0);
         CHECK(write(fds[1], "x", 1) == 1);
         void *result;
