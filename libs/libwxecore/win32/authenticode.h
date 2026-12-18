@@ -11,6 +11,7 @@ enum {
     AUTH_BAD_TIMESTAMP = 0x80096005u,
     AUTH_UNTRUSTED_ROOT = 0x800b0109u,
     AUTH_BAD_CHAIN = 0x800b010au,
+    AUTH_REVOKED = 0x800b010cu,
     AUTH_OFFLINE = 0x80092013u,
     AUTH_NOT_READABLE = 0x8007001eu,
     AUTH_NO_MEMORY = 0x8007000eu,
@@ -23,7 +24,16 @@ typedef struct {
     uint32_t date, clock; // UTC YYYYMMDD and hhmmss
 } AuthTime;
 typedef struct {
+    Bytes encoded, tbs, signature, issuer, subject, serial, extensions, key_id, authority_id;
+    Bytes algorithm, public_key;
+    AuthTime start, end;
+} AuthCertificate;
+typedef struct {
     Bytes root;
     AuthTime now;
+    Bytes root_crl, signing_crl, timestamp_crl;
+    // Called only on success, before the input buffers are released.
+    int (*record)(void *, const AuthCertificate *const [3], const Signer *, AuthTime);
+    void *context;
 } AuthStore;
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store);

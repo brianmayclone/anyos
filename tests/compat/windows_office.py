@@ -28,6 +28,11 @@ HASHES = {
     "i640": "0299bac30e3d9e959339e8e847842cdd073f4a7eccecc2d9599844601655c490",
 }
 RETAIL_LAUNCH = "setup.exe /autorun"
+TRUST_CRLS = {
+    "MicRooCerAut_2010-06-23.crl": "root.crl",
+    "MicCodSigPCA_2010-07-06.crl": "codesign.crl",
+    "Microsoft Time-Stamp PCA 2010(1).crl": "timestamp.crl",
+}
 RETAIL_FILES = {
     "Setup.exe": "dvd",
     "Office/Setup32.exe": "setup32",
@@ -53,6 +58,18 @@ def verify(path, kind):
             digest.update(chunk)
     check(digest.hexdigest() == HASHES[kind],
           f"unexpected {kind} SHA-256, see docs/wxe/office.md")
+
+
+def trust_crls(directory):
+    # Expiring revocation data cannot be hash-pinned. The verifier checks
+    # the current signed list for each CA against the pinned root.
+    for source, target in TRUST_CRLS.items():
+        path = directory / source
+        check(path.is_file(), f"missing {source}")
+        with path.open("rb") as stream:
+            data = stream.read(1024 * 1024 + 1)
+        check(0 < len(data) <= 1024 * 1024, f"invalid {source} size")
+        yield target, data
 
 
 def stage_retail(source, profile, *, cabinets_only=False):
@@ -121,6 +138,9 @@ def stage(args, work):
                 root_cert = folder / "msroot2010.crt"
                 shutil.copyfile(args.trust_root, root_cert)
                 verify(root_cert, "msroot2010")
+                if getattr(args, "trust_crls", None):
+                    for target, data in trust_crls(args.trust_crls):
+                        (folder / target).write_bytes(data)
             if getattr(args, "odt_local", False):
                 stage_retail(args.retail_root, office, cabinets_only=True)
                 verify(office / "setup.exe", "setup.exe")
@@ -253,6 +273,8 @@ def main():
                         help="Check PE32 COM, registry, file versions and embedded signature metadata first")
     parser.add_argument("--trust-root", type=Path,
                         help="Provision pinned Microsoft Root CA 2010 DER in the private retail guest")
+    parser.add_argument("--trust-crls", type=Path,
+                        help="Directory with current signed DER lists: " + ", ".join(TRUST_CRLS))
     parser.add_argument("--msaa-probe", action="store_true",
                         help="Check PE32 MSAA annotation and window identity, optionally without Office media")
     parser.add_argument("--xml-probe", action="store_true",
@@ -268,6 +290,8 @@ def main():
         parser.error("--cabinet-probe requires --retail-root")
     if args.trust_root and not args.retail_root:
         parser.error("--trust-root requires --retail-root")
+    if args.trust_crls and not args.trust_root:
+        parser.error("--trust-crls requires --trust-root")
     if args.odt_local and not (args.odt and args.retail_root):
         parser.error("--odt-local requires --odt and --retail-root")
     if args.inspector_probe and not args.retail_root:

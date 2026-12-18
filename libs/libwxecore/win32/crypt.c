@@ -2,8 +2,7 @@
 // Query binary PKCS#7 SignedData and PE attribute certificates in WXE.
 // No trust, chain validation, signature verification or authorization is
 // implied by a successful query. These APIs only return decoded metadata.
-#include "runtime.h"
-#include "signed_data.h"
+#include "wintrust.h"
 
 extern void *malloc(size_t);
 extern void free(void *);
@@ -353,7 +352,7 @@ static void put_attributes(Buffer *b, Attributes *out, Bytes fields) {
     }
 }
 
-static void put_signer(Buffer *b, Signer *s) {
+static void put_signer(Buffer *b, const Signer *s) {
     SignerInfo *out = reserve(b, sizeof *out);
     if (out)
         out->version = s->version;
@@ -364,6 +363,81 @@ static void put_signer(Buffer *b, Signer *s) {
     put_blob(b, out ? &out->hash : NULL, s->hash, 0);
     put_attributes(b, out ? &out->authenticated : NULL, s->attributes);
     put_attributes(b, out ? &out->unauthenticated : NULL, s->unauthenticated);
+}
+
+typedef struct {
+    char *id;
+    u32 critical;
+    Blob value;
+} Extension;
+typedef struct {
+    u32 version;
+    Blob serial;
+    Algorithm signature;
+    Blob issuer;
+    WxeFileTime start, end;
+    Blob subject;
+    Algorithm key;
+    Blob bits;
+    u32 unused, issuer_id[3], subject_id[3];
+    u32 count;
+    Extension *extensions;
+} CertInfo;
+_Static_assert(sizeof(CertInfo) == 112, "CERT_INFO32");
+
+// Marshal only the v3 certificates already checked by the signature
+// verifier. Put every referenced buffer inside the provider allocation.
+static int put_certificate(Buffer *b, WxeCertContext *context, const AuthCertificate *cert) {
+    Bytes key = cert->public_key, alg, bits;
+    if (!algorithm(&key, &alg) || !der(&key, 3, &bits, NULL) || key.n || bits.n < 2 || *bits.p)
+        return 0;
+    u8 *der_bytes = reserve(b, cert->encoded.n);
+    CertInfo *info = reserve(b, sizeof *info);
+    if (info) {
+        memcpy(der_bytes, cert->encoded.p, cert->encoded.n);
+        *context = (WxeCertContext){1, der_bytes, cert->encoded.n, info, NULL};
+        info->version = 2;
+        if (!wxe_auth_time(cert->start, &info->start) || !wxe_auth_time(cert->end, &info->end))
+            return 0;
+    }
+    put_blob(b, info ? &info->serial : NULL, cert->serial, 1);
+    put_algorithm(b, info ? &info->signature : NULL, cert->algorithm);
+    put_blob(b, info ? &info->issuer : NULL, cert->issuer, 0);
+    put_blob(b, info ? &info->subject : NULL, cert->subject, 0);
+    put_algorithm(b, info ? &info->key : NULL, alg);
+    put_blob(b, info ? &info->bits : NULL, (Bytes){bits.p + 1, bits.n - 1}, 0);
+    Bytes extensions = cert->extensions;
+    u32 count = count_fields(extensions);
+    Extension *list = reserve(b, count * sizeof *list);
+    if (info) {
+        info->count = count;
+        info->extensions = list;
+    }
+    for (u32 i = 0; i < count; i++) {
+        Bytes ext, id, value;
+        if (!der(&extensions, 0x30, &ext, NULL) || !oid(&ext, &id))
+            return 0;
+        int critical = ext.n && *ext.p == 1;
+        if ((critical && !der(&ext, 1, NULL, NULL)) || !der(&ext, 4, &value, NULL) || ext.n)
+            return 0;
+        char *name = put_oid(b, id);
+        if (list) {
+            list[i].id = name;
+            list[i].critical = critical;
+        }
+        put_blob(b, list ? &list[i].value : NULL, value, 0);
+    }
+    return !extensions.n;
+}
+
+u32 wxe_auth_records(const AuthCertificate *const chain[3], const Signer *signer,
+                     WxeCertContext *contexts, u8 *buffer) {
+    Buffer out = {buffer, 0};
+    put_signer(&out, signer);
+    for (u32 i = 0; i < 3; i++)
+        if (!put_certificate(&out, contexts ? contexts + i : NULL, chain[i]))
+            return 0;
+    return out.used;
 }
 
 static u32 parameter(const SignedData *info, u32 param, u32 index, Buffer *out) {

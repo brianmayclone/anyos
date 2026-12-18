@@ -274,16 +274,14 @@ static int before(AuthTime a, AuthTime b) {
     return a.date < b.date || (a.date == b.date && a.clock < b.clock);
 }
 
-typedef struct {
-    Bytes encoded, tbs, signature, issuer, subject, serial, extensions;
-    AuthTime start, end;
-} Certificate;
+typedef AuthCertificate Certificate;
 
 // Narrow X.509 v3 profile for code signing. No alternative names as
 // issuer IDs, cross-certificates, policy mapping or path construction.
 static int certificate(Bytes bytes, Certificate *cert) {
     Bytes outer, tbs, alg, id, bits, wrapper, version, inner_alg, validity, extensions;
     cert->encoded = bytes;
+    cert->key_id = cert->authority_id = (Bytes){0};
     if (!der(&bytes, 0x30, &outer, NULL) || bytes.n || !der(&outer, 0x30, &tbs, &cert->tbs) ||
         !der(&outer, 0x30, &alg, NULL) || !algorithm_id(alg, &id) || !IS_OID(id, rsa256_oid) ||
         !der(&outer, 3, &bits, NULL) || outer.n || bits.n < 2 || bits.p[0] ||
@@ -292,11 +290,13 @@ static int certificate(Bytes bytes, Certificate *cert) {
         cert->serial.p[0] & 128 || !der(&tbs, 0x30, &inner_alg, NULL) || !equal(alg, inner_alg) ||
         !der(&tbs, 0x30, NULL, &cert->issuer) || !der(&tbs, 0x30, &validity, NULL) ||
         !certificate_time(&validity, &cert->start) || !certificate_time(&validity, &cert->end) ||
-        validity.n || !der(&tbs, 0x30, NULL, &cert->subject) || !der(&tbs, 0x30, NULL, NULL) ||
+        validity.n || !der(&tbs, 0x30, NULL, &cert->subject) ||
+        !der(&tbs, 0x30, &cert->public_key, NULL) ||
         !der(&tbs, 0xa3, &extensions, NULL) || tbs.n ||
         !der(&extensions, 0x30, &cert->extensions, NULL) || extensions.n)
         return 0;
     cert->signature = (Bytes){bits.p + 1, bits.n - 1};
+    cert->algorithm = alg;
     return 1;
 }
 
@@ -322,7 +322,13 @@ static int extended_usage(Bytes data, int timestamp, int authority, int critical
     return found == 1 && (!timestamp || authority || critical);
 }
 
-static int usage(const Certificate *cert, int timestamp, int authority) {
+static int authority_key(Bytes value, Bytes *key) {
+    Bytes fields;
+    return !key->n && der(&value, 0x30, &fields, NULL) && !value.n &&
+           der(&fields, 0x80, key, NULL) && key->n == 20 && !fields.n;
+}
+
+static int usage(Certificate *cert, int timestamp, int authority) {
     Bytes extensions = cert->extensions;
     int basic = 0, key = 0, extended = 0;
     while (extensions.n) {
@@ -335,7 +341,14 @@ static int usage(const Certificate *cert, int timestamp, int authority) {
         if (!der(&ext, 4, &value, NULL) || ext.n)
             return 0;
         unsigned kind = id.n == 3 && id.p[0] == 85 && id.p[1] == 29 ? id.p[2] : 0;
-        if (kind == 19) { // Basic constraints
+        if (kind == 14) {
+            if (cert->key_id.n || !der(&value, 4, &cert->key_id, NULL) ||
+                cert->key_id.n != 20 || value.n)
+                return 0;
+        } else if (kind == 35) {
+            if (!authority_key(value, &cert->authority_id))
+                return 0;
+        } else if (kind == 19) { // Basic constraints
             if (basic++ || !critical || !der(&value, 0x30, &body, NULL) || value.n)
                 return 0;
             if (authority && (!der(&body, 1, &flag, NULL) || flag.n != 1 || *flag.p != 255))
@@ -353,12 +366,10 @@ static int usage(const Certificate *cert, int timestamp, int authority) {
         } else if (critical || kind == 30 || kind == 33 || kind == 36 || kind == 54)
             return 0; // Unsupported mandatory extensions/constraints
     }
-    return basic && (authority ? key : extended);
+    return basic && (authority ? key && cert->key_id.n : extended);
 }
 
-static int certificate_signature(const Certificate *child, const Certificate *parent) {
-    if (!equal(child->issuer, parent->subject))
-        return 0;
+static int verify_authority(const Certificate *parent, Bytes tbs, Bytes signature) {
     br_x509_decoder_context dec;
     br_x509_decoder_init(&dec, NULL, NULL);
     br_x509_decoder_push(&dec, parent->encoded.p, parent->encoded.n);
@@ -367,17 +378,101 @@ static int certificate_signature(const Certificate *child, const Certificate *pa
         key->key.rsa.nlen < 256)
         return 0;
     uint8_t expected[32], actual[32];
-    hash(child->tbs, expected);
-    return br_rsa_i31_pkcs1_vrfy(child->signature.p, child->signature.n, BR_HASH_OID_SHA256,
+    hash(tbs, expected);
+    return br_rsa_i31_pkcs1_vrfy(signature.p, signature.n, BR_HASH_OID_SHA256,
                                  32, &key->key.rsa, actual) && !memcmp(expected, actual, 32);
 }
 
-static int verify_chain(const Message *msg, const Certificate *root, AuthTime at, int timestamp) {
-    Certificate issuer, signer;
-    return certificate(msg->leaf, &signer) && certificate(msg->issuer, &issuer) &&
-           valid_at(&signer, at) && valid_at(&issuer, at) && usage(&signer, timestamp, 0) &&
-           usage(&issuer, timestamp, 1) && certificate_signature(&issuer, root) &&
-           certificate_signature(&signer, &issuer);
+static int certificate_signature(const Certificate *child, const Certificate *parent) {
+    return equal(child->issuer, parent->subject) &&
+           (child == parent || equal(child->authority_id, parent->key_id)) &&
+           verify_authority(parent, child->tbs, child->signature);
+}
+
+typedef struct {
+    Certificate signer, issuer;
+} Chain;
+
+static int verify_chain(Chain *chain, const Message *msg, const Certificate *root,
+                        AuthTime at, int timestamp) {
+    Certificate *issuer = &chain->issuer, *signer = &chain->signer;
+    return certificate(msg->leaf, signer) && certificate(msg->issuer, issuer) &&
+           valid_at(signer, at) && valid_at(issuer, at) && usage(signer, timestamp, 0) &&
+           usage(issuer, timestamp, 1) && certificate_signature(issuer, root) &&
+           certificate_signature(signer, issuer);
+}
+
+// Only complete, directly issued CRLs are supported. Refuse delta,
+// partitioned, indirect, or otherwise constrained revocation lists.
+static int crl_extensions(Bytes *tbs, Bytes key_id) {
+    static const uint8_t ca_version[] = {43, 6, 1, 4, 1, 130, 55, 21, 1};
+    static const uint8_t next_publish[] = {43, 6, 1, 4, 1, 130, 55, 21, 4};
+    Bytes wrapper, extensions, authority = {0};
+    int number = 0, version = 0, publish = 0;
+    if (!der(tbs, 0xa0, &wrapper, NULL) || tbs->n ||
+        !der(&wrapper, 0x30, &extensions, NULL) || wrapper.n)
+        return 0;
+    while (extensions.n) {
+        Bytes ext, id, value, integer;
+        // All supported extensions are non-critical.
+        if (!der(&extensions, 0x30, &ext, NULL) || !oid(&ext, &id) ||
+            !der(&ext, 4, &value, NULL) || ext.n)
+            return 0;
+        if (id.n == 3 && id.p[0] == 85 && id.p[1] == 29 && id.p[2] == 35) {
+            if (!authority_key(value, &authority))
+                return 0;
+        } else if (id.n == 3 && id.p[0] == 85 && id.p[1] == 29 && id.p[2] == 20) {
+            if (number++ || !serial_number(&value, &integer) || value.n ||
+                integer.n > 20 || (integer.p[0] & 128))
+                return 0;
+        } else if (IS_OID(id, ca_version)) {
+            if (version++)
+                return 0;
+        } else if (IS_OID(id, next_publish)) {
+            if (publish++)
+                return 0;
+        } else
+            return 0;
+    }
+    return number && authority.n && equal(authority, key_id);
+}
+
+static uint32_t revocation(Bytes bytes, AuthTime now, const Certificate *ca,
+                           const Certificate *first, const Certificate *second) {
+    Bytes outer, tbs, encoded, alg, id, bits, version, inner_alg, issuer;
+    AuthTime issued, next;
+    if (!der(&bytes, 0x30, &outer, NULL) || bytes.n || !der(&outer, 0x30, &tbs, &encoded) ||
+        !der(&outer, 0x30, &alg, NULL) || !algorithm_id(alg, &id) || !IS_OID(id, rsa256_oid) ||
+        !der(&outer, 3, &bits, NULL) || outer.n || bits.n < 2 || bits.p[0] ||
+        !der(&tbs, 2, &version, NULL) || version.n != 1 || version.p[0] != 1 ||
+        !der(&tbs, 0x30, &inner_alg, NULL) || !equal(alg, inner_alg) ||
+        !der(&tbs, 0x30, NULL, &issuer) || !equal(issuer, ca->subject) ||
+        !certificate_time(&tbs, &issued) || !valid_at(ca, issued) || before(now, issued) ||
+        !verify_authority(ca, encoded, (Bytes){bits.p + 1, bits.n - 1}))
+        return AUTH_OFFLINE;
+    if (tbs.n && (tbs.p[0] == 0x17 || tbs.p[0] == 0x18)) {
+        if (!certificate_time(&tbs, &next) || !before(now, next))
+            return AUTH_OFFLINE;
+    } else if (!before(ca->end, now))
+        // Microsoft uses omitted nextUpdate for the CA's final CRL.
+        // Restrict this case to an authority that has already expired.
+        return AUTH_OFFLINE;
+    Bytes list = {0};
+    if (tbs.n && *tbs.p == 0x30 && (!der(&tbs, 0x30, &list, NULL) || !list.n))
+        return AUTH_OFFLINE;
+    if (!crl_extensions(&tbs, ca->key_id))
+        return AUTH_OFFLINE;
+    while (list.n) {
+        Bytes entry, serial;
+        AuthTime when;
+        // Per-entry extensions and indirect issuers are unsupported.
+        if (!der(&list, 0x30, &entry, NULL) || !serial_number(&entry, &serial) ||
+            (serial.p[0] & 128) || !certificate_time(&entry, &when) || entry.n)
+            return AUTH_OFFLINE;
+        if (equal(serial, first->serial) || (second && equal(serial, second->serial)))
+            return AUTH_REVOKED;
+    }
+    return 0;
 }
 
 static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store, int pe) {
@@ -407,14 +502,24 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     hash(store->root, fingerprint);
     Certificate root;
     if (memcmp(fingerprint, root_hash, sizeof fingerprint) || !certificate(store->root, &root) ||
-        !valid_at(&root, store->now) || !valid_at(&root, at) || !certificate_signature(&root, &root))
+        !valid_at(&root, store->now) || !valid_at(&root, at) || !usage(&root, 0, 1) ||
+        !certificate_signature(&root, &root))
         return AUTH_UNTRUSTED_ROOT;
-    if (before(store->now, at) || !verify_chain(&tsa, &root, at, 1))
+    Chain signing, timestamp;
+    if (before(store->now, at) || !verify_chain(&timestamp, &tsa, &root, at, 1))
         return AUTH_BAD_TIMESTAMP;
-    if (!verify_chain(&msg, &root, at, 0))
+    if (!verify_chain(&signing, &msg, &root, at, 0))
         return AUTH_BAD_CHAIN;
-    // Neither a valid timestamp nor a valid chain establishes nonrevocation.
-    return AUTH_OFFLINE;
+    uint32_t status = revocation(store->root_crl, store->now, &root,
+                                 &signing.issuer, &timestamp.issuer);
+    if (!status)
+        status = revocation(store->signing_crl, store->now, &signing.issuer, &signing.signer, NULL);
+    if (!status)
+        status = revocation(store->timestamp_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL);
+    const Certificate *chain[] = {&signing.signer, &signing.issuer, &root};
+    if (!status && store->record && !store->record(store->context, chain, &msg.signer, at))
+        return AUTH_NO_MEMORY;
+    return status;
 }
 
 enum { BUFFER = 65536, MAX_SIGNATURE = 1024 * 1024 };

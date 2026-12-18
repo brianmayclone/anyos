@@ -1,5 +1,4 @@
-// Freestanding PE32 Signature metadata checks for authorized offline media.
-// This fixture queries original images on disk. It makes no trust decision.
+// Freestanding PE32 signature and trust checks for authorized offline media.
 #include <stdint.h>
 #include <stddef.h>
 #include "windows_com.h"
@@ -45,6 +44,9 @@ API U CryptMsgOpenToDecode(U, U, U, U, void *, void *);
 API int CryptMsgUpdate(U, const Byte *, U, int);
 API int CryptDecodeObject(U, const char *, const Byte *, U, U, void *, U *);
 API U WinVerifyTrust(U, const void *, void *);
+API U *WTHelperProvDataFromStateData(U);
+API U *WTHelperGetProvSignerFromChain(const U *, U, int, U);
+API int CertVerifyCertificateChainPolicy(U, const U *, const U *, U *);
 API U CertNameToStrW(U, const Blob *, U, W *, U);
 API U CoInitializeEx(void *, U);
 API U CoGetApartmentType(int *, int *);
@@ -135,15 +137,69 @@ static int check_nested(Attributes attrs, const W *expected) {
     return HeapFree(heap, 0, out) ? 0 : 149;
 }
 
+static int verified_provider(U *provider, U *data, U *params, U *result) {
+    if (!provider || provider[0] != 136 || provider[1] != (U)data || provider[16] != 1 ||
+        WTHelperGetProvSignerFromChain(provider, 1, 0, 0) ||
+        WTHelperGetProvSignerFromChain(provider, 0, 1, 0))
+        return 0;
+    U *signer = WTHelperGetProvSignerFromChain(provider, 0, 0, 0);
+    if (!signer || (U)signer != provider[17] || signer[0] != 44 || signer[3] != 3 ||
+        !signer[4] || !signer[6] || signer[7] || !signer[10])
+        return 0;
+    U *chain = (U *)signer[10];
+    if (chain[0] != 56 || chain[1] || chain[3] != 1 || !chain[4])
+        return 0;
+    U *simple = *(U **)chain[4];
+    if (!simple || simple[3] != 3 || !simple[4])
+        return 0;
+    for (U i = 0; i < 3; i++) {
+        U *cert = (U *)signer[4] + i * 15;
+        U *element = ((U **)simple[4])[i];
+        if (cert[0] != 60 || !cert[1] || cert[3] != (i == 2) ||
+            !element || (U)element != cert[14] || element[1] != cert[1])
+            return 0;
+        U *context = (U *)cert[1];
+        U *info = (U *)context[3];
+        if (!context[1] || *(Byte *)context[1] != 0x30 || !context[2] ||
+            !info || info[0] != 2 || !info[1] || !info[6] || !info[12] || !info[26])
+            return 0;
+    }
+    if (!CertVerifyCertificateChainPolicy(7, chain, params, result) ||
+        result[1] || result[2] != UINT32_MAX || result[3] != UINT32_MAX)
+        return 0;
+    // The application root policy requires a different Microsoft root.
+    params[1] = 0x20000;
+    if (!CertVerifyCertificateChainPolicy(7, chain, params, result) ||
+        result[1] != 0x800b0109 || result[2] || result[3] != 2)
+        return 0;
+    params[1] = 0;
+    chain[1] = 1;
+    if (CertVerifyCertificateChainPolicy(7, chain, params, result))
+        return 0;
+    chain[1] = 0;
+    return !CertVerifyCertificateChainPolicy(7, simple, params, result) &&
+           CertVerifyCertificateChainPolicy(7, chain, params, result) && !result[1];
+}
+
 static int trust_status(const W *path, U expected) {
     const U policy[4] = {0x00aac56b, 0x11d0cd44, 0xc000c28c, 0xee95c24f};
     U file[4] = {16, (U)path, 0, 0};
     U data[13] = {52, 0, 0, 2, 0, 1, (U)file, 1, 0, 0, 0x40, 0, 0};
-    if (WinVerifyTrust(0, NULL, data) != 0x800b0002 || WinVerifyTrust(0, policy, data) != expected ||
-        data[8])
+    if (WinVerifyTrust(0, NULL, data) != 0x800b0002 || WinVerifyTrust(0, policy, data) != expected)
         return 0;
+    U handle = data[8];
+    U *provider = WTHelperProvDataFromStateData(handle);
+    U params[3] = {12, 0, 0}, result[5] = {20, 1, 0, 0, 0};
+    if (expected ? (handle || provider) : !verified_provider(provider, data, params, result))
+        return 0;
+    U *chain = provider ? (U *)((U *)provider[17])[10] : NULL;
     data[7] = 2;
-    return !WinVerifyTrust(UINT32_MAX, policy, data);
+    if (WinVerifyTrust(UINT32_MAX, policy, data) || data[8] || WTHelperProvDataFromStateData(handle) ||
+        WTHelperGetProvSignerFromChain(provider, 0, 0, 0) ||
+        CertVerifyCertificateChainPolicy(7, chain, params, result))
+        return 0;
+    data[8] = handle;
+    return !handle || WinVerifyTrust(0, policy, data) == 0x80070006;
 }
 
 static int check_signed(const W *path, const W *expected) {
@@ -335,6 +391,8 @@ int mainCRTStartup(void) {
         // chains are valid but current revocation evidence is unavailable.
         U expected = GetFileAttributesW(L"C:/Windows/WXETrust/msroot2010.crt") == UINT32_MAX
                          ? 0x800b0109 : 0x80092013;
+        if (GetFileAttributesW(L"C:/Windows/WXETrust/timestamp.crl") != UINT32_MAX)
+            expected = 0;
         if (!trust_status(L"C:/Users/Default/odt/checkcrypt.exe", 0x800b0100))
             return 163;
         if (!trust_status(L"C:/Users/Default/Office/Setup32.exe", expected) ||
