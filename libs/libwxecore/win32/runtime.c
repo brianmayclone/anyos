@@ -534,7 +534,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if ((search & 0x800) &&
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
          equals(name, "ole32.dll") || equals(name, "oleaut32.dll") || equals(name, "oleacc.dll") ||
-         equals(name, "setupapi.dll") ||
+         equals(name, "setupapi.dll") || equals(name, "netapi32.dll") ||
          equals(name, "msi.dll") || equals(name, "cabinet.dll") || equals(name, "wintrust.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
@@ -972,16 +972,10 @@ u32 WIN(ExpandEnvironmentStringsW, 12) ExpandEnvironmentStringsW(const u16 *src,
 }
 
 u32 WIN(GetFileAttributesW, 4) GetFileAttributesW(const u16 *name) {
-    u32 attrs = wxe_call(0x108, U(name), 0, 0, 0);
-    if (attrs == UINT32_MAX)
-        SetLastError(2);
-    return attrs;
+    return wxe_call(0x108, U(name), 0, 0, 0);
 }
 u32 WIN(GetFileAttributesA, 4) GetFileAttributesA(const char *name) {
-    u32 attrs = wxe_call(0x107, U(name), 0, 0, 0);
-    if (attrs == UINT32_MAX)
-        SetLastError(2);
-    return attrs;
+    return wxe_call(0x107, U(name), 0, 0, 0);
 }
 CRT int _access(const char *path, int mode) {
     if (!path || (mode & ~6)) {

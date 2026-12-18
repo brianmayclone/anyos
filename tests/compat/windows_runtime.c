@@ -61,6 +61,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_ime.h"
 #include "windows_sddl.h"
 #include "windows_format_message.h"
+#include "windows_attribute_errors.h"
 #include "windows_named_events.h"
 #include "windows_heap_size.h"
 #include "windows_rpc.h"
@@ -307,6 +308,8 @@ void test_runtime(void) {
     test_children();
     test_tokens();
     test_locale();
+    if (!test_attribute_errors())
+        ExitProcess(583);
     if (!test_format_message(GetModuleHandleA(NULL)))
         ExitProcess(581);
     if (!test_win64_volumes())

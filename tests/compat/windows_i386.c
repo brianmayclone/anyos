@@ -423,6 +423,7 @@ API int DeleteObject(u32);
 API u32 FormatMessageA(u32, const void *, u32, u32, void *, u32, const u32 *);
 API u32 FormatMessageW(u32, const void *, u32, u32, void *, u32, const u32 *);
 #include "windows_format_message.h"
+#include "windows_attribute_errors.h"
 API u32 GetStockObject(u32);
 API u32 CreatePen(int, int, u32);
 API int Rectangle(u32, int, int, int, int);
@@ -1903,6 +1904,8 @@ int mainCRTStartup(void) {
         return 73;
     if (!cabinet_test())
         return 70;
+    if (!test_attribute_errors())
+        return 583;
     if (!resource_objects())
         return 97;
     int stream_error = test_memory_stream();

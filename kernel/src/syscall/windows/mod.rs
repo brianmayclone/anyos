@@ -442,7 +442,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         0x0290 => return files::file_type(a1).unwrap_or(0),
         0x0291 => return files::handle_info(a1, a2).unwrap_or(0),
-        0x0292 => return files::attributes_ex(a1, a2 as u32, a3).unwrap_or(0),
+        0x0292 => return files::attributes_ex(a1, a2 as u32, a3).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         0x0293 => return crt::path_name(a1, a2 as u32, a3, a4, false).unwrap_or(0),
         0x0294 => return crt::path_name(a1, a3 as u32, a2, 0, true).unwrap_or(0),
         WXE_PRIV_GET_FILE_ATTRIBUTES_A => return wxe_get_file_attributes(a1, false),
@@ -1111,26 +1114,10 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
 }
 
 fn wxe_get_file_attributes(name_ptr: u64, wide: bool) -> u64 {
-    let Some(name) = read_wxe_string(name_ptr, wide) else {
-        return INVALID_FILE_ATTRIBUTES;
-    };
-    let Some(native) = dos_path_to_native(&name) else {
-        return INVALID_FILE_ATTRIBUTES;
-    };
-    match crate::fs::vfs::stat(&native) {
-        Ok(st) => {
-            let mut attrs = if st.file_type == crate::fs::file::FileType::Directory {
-                FILE_ATTRIBUTE_DIRECTORY
-            } else {
-                FILE_ATTRIBUTE_NORMAL
-            };
-            if files::read_only(st.mode) {
-                attrs |= FILE_ATTRIBUTE_READONLY;
-            }
-            attrs as u64
-        }
-        Err(_) => INVALID_FILE_ATTRIBUTES,
-    }
+    files::file_attributes(name_ptr, wide).unwrap_or_else(|error| {
+        write_user_u32(last_error_address(), error);
+        INVALID_FILE_ATTRIBUTES
+    })
 }
 
 fn nt_create_file(

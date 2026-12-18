@@ -136,19 +136,63 @@ pub(super) fn file_type(handle: u64) -> Option<u64> {
     })
 }
 
-pub(super) fn attributes_ex(ptr: u64, level: u32, out: u64) -> Option<u64> {
-    if level != 0 {
-        return None;
+// Distinguish an absent leaf from a missing parent directory. In
+// particular, filesystem::exists checks GetLastError after a failed
+// attribute query before opening its directory iterator.
+fn directory_error(error: crate::fs::vfs::FsError) -> u32 {
+    use crate::fs::vfs::FsError;
+    match error {
+        FsError::NotFound | FsError::NotADirectory => 3,
+        _ => file_error(error),
     }
-    let path = dos_path_to_native(&read_wxe_string(ptr, true)?)?;
-    let stat = crate::fs::vfs::stat(&path).ok()?;
-    let data = attributes(&stat);
-    Some(helpers::copy_to_user_bytes(out, &data, data.len()) as u64)
 }
 
-// WIN32_FILE_ATTRIBUTE_DATA is also the prefix of WIN32_FIND_DATAW.
-fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
-    let mut data = [0; 36];
+fn query_path(ptr: u64, wide: bool) -> Result<String, u32> {
+    let name = read_wxe_string(ptr, wide).ok_or(87u32)?;
+    if name.is_empty() {
+        return Err(123);
+    }
+    if name.starts_with(r"\\") && !name.starts_with(r"\\?\") && !name.starts_with(r"\\.\") {
+        return Err(3);
+    }
+    dos_path_to_native(&name).ok_or(3)
+}
+
+fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
+    use crate::fs::vfs::{self, FsError};
+    match vfs::stat(path) {
+        Ok(st) => Ok(st),
+        Err(FsError::NotFound) => {
+            let (parent, _) = path.rsplit_once('/').ok_or(3u32)?;
+            let dir = if parent.is_empty() { "/" } else { parent };
+            match vfs::stat(dir) {
+                Ok(st) if st.file_type == crate::fs::file::FileType::Directory => Err(2),
+                Ok(_) => Err(3),
+                Err(err) => Err(directory_error(err)),
+            }
+        }
+        Err(err) => Err(directory_error(err)),
+    }
+}
+
+pub(super) fn file_attributes(ptr: u64, wide: bool) -> Result<u64, u32> {
+    let stat = query_stat(&query_path(ptr, wide)?)?;
+    Ok(attribute_flags(&stat) as u64)
+}
+
+pub(super) fn attributes_ex(ptr: u64, level: u32, out: u64) -> Result<u64, u32> {
+    if level != 0 || out == 0 {
+        return Err(87);
+    }
+    let stat = query_stat(&query_path(ptr, true)?)?;
+    let data = attributes(&stat);
+    if !helpers::copy_to_user_bytes(out, &data, data.len()) {
+        return Err(87);
+    }
+    Ok(1)
+}
+
+fn attribute_flags(stat: &crate::fs::vfs::StatResult) -> u32 {
     let mut attrs = if stat.file_type == crate::fs::file::FileType::Directory {
         FILE_ATTRIBUTE_DIRECTORY
     } else {
@@ -157,7 +201,13 @@ fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
     if read_only(stat.mode) {
         attrs |= FILE_ATTRIBUTE_READONLY;
     }
-    data[0..4].copy_from_slice(&attrs.to_le_bytes());
+    attrs
+}
+
+// WIN32_FILE_ATTRIBUTE_DATA is also the prefix of WIN32_FIND_DATAW.
+fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
+    let mut data = [0u8; 36];
+    data[0..4].copy_from_slice(&attribute_flags(stat).to_le_bytes());
     if stat.times.mtime != 0 {
         let ticks = (stat.times.mtime as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ;
         data[20..28].copy_from_slice(&ticks.to_le_bytes());
@@ -190,7 +240,7 @@ pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
 fn search_entries(path: &str) -> Result<CrtSearch, u32> {
     let (dir, pattern) = path.rsplit_once('/').ok_or(123u32)?;
     let dir = if dir.is_empty() { "/" } else { dir };
-    let (uid, gid, mode) = crate::fs::vfs::get_permissions(dir).map_err(file_error)?;
+    let (uid, gid, mode) = crate::fs::vfs::get_permissions(dir).map_err(directory_error)?;
     if !crate::fs::permissions::check_permission(
         uid,
         gid,
@@ -199,7 +249,7 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
     ) {
         return Err(5);
     }
-    let mut entries = crate::fs::vfs::read_dir(dir).map_err(file_error)?;
+    let mut entries = crate::fs::vfs::read_dir(dir).map_err(directory_error)?;
     entries.retain(|entry| matches_name(pattern, &entry.name));
     if entries.len() > 4096 {
         return Err(8);
@@ -238,13 +288,13 @@ fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
 
 pub(super) fn find_first(ptr: u64, out: u64) -> Result<u64, u32> {
     let pd = current_process_pd().ok_or(6u32)?;
-    let native = dos_path_to_native(&read_wxe_string(ptr, true).ok_or(87u32)?).ok_or(123u32)?;
+    let native = query_path(ptr, true)?;
     let search = if native.contains(['*', '?']) {
         let mut search = search_entries(&native)?;
         write_find_entry(&search.next().ok_or(2u32)?, out).ok_or(87u32)?;
         search
     } else {
-        let stat = crate::fs::vfs::stat(&native).map_err(file_error)?;
+        let stat = query_stat(&native)?;
         let title = native.rsplit('/').next().ok_or(123u32)?;
         write_find_data(&attributes(&stat), title, out).ok_or(87u32)?;
         Vec::new().into_iter()
