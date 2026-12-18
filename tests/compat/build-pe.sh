@@ -153,6 +153,9 @@ EXPORTS
  TlsGetValue
  TlsFree
  ExitProcess
+ GetTempPathW
+ GetTempFileNameW
+ CopyFileW
 DEF
 llvm-dlltool -m i386:x86-64 -d "$tmp/kernel32.def" -l "$tmp/kernel32.lib"
 printf 'LIBRARY ucrtbase.dll\nEXPORTS\n wcsftime\n _get_wide_winmain_command_line\n _get_narrow_winmain_command_line\n _wtol\n _errno\n _get_initial_wide_environment\n' > "$tmp/ucrt.def"

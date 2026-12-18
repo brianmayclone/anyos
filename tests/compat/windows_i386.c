@@ -1515,6 +1515,8 @@ static int list_test(void) {
            QueryDepthSList(&head) == 2 && InterlockedPopEntrySList(&head) == &b &&
            InterlockedFlushSList(&head) == &a && !QueryDepthSList(&head) && !InterlockedPopEntrySList(&head);
 }
+#include "windows_copyfile.h"
+
 static int file_test(void) {
     uint16_t dir[260], a[260], b[260];
     uint16_t *parts[2] = {0, b};
@@ -1861,6 +1863,9 @@ int mainCRTStartup(void) {
         return 69;
     if (!format_test())
         return 57;
+    int copy_error = test_copy_file();
+    if (copy_error)
+        return copy_error;
     int file_error = file_test();
     if (file_error)
         return file_error;

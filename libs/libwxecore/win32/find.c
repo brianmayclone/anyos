@@ -38,3 +38,126 @@ uintptr_t WIN(FindFirstFileExW, 24)
     // advisory hint on file systems without a separate directory filter.
     return FindFirstFileW(name, data);
 }
+
+DISPATCH_IMPORT uintptr_t __stdcall GetProcessHeap(void);
+DISPATCH_IMPORT void *__stdcall HeapAlloc(uintptr_t, u32, size_t);
+DISPATCH_IMPORT int __stdcall HeapFree(uintptr_t, u32, void *);
+DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
+DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
+DISPATCH_IMPORT int __stdcall DeleteFileW(const u16 *);
+DISPATCH_IMPORT int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
+DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
+DISPATCH_IMPORT u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
+DISPATCH_IMPORT u32 __stdcall GetTempFileNameW(const u16 *, const u16 *, u32, u16 *);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+extern u16 wxe_uppercase(u16);
+
+enum { PATH_CAP = 4096, BLOCK = 65536 };
+typedef struct {
+    u16 src[PATH_CAP], dst[PATH_CAP], temporary[260];
+    unsigned char data[BLOCK];
+} CopyBuffer;
+
+static u32 copy_error(void) {
+    u32 error = GetLastError();
+    return error ? error : 5;
+}
+
+static u32 copy_bytes(uintptr_t in, uintptr_t out, unsigned char *data) {
+    int64_t remaining;
+    if (!GetFileSizeEx(in, &remaining) || remaining < 0)
+        return 30; // ERROR_READ_FAULT
+    while (remaining) {
+        u32 n = remaining > BLOCK ? BLOCK : (u32)remaining, got;
+        if (!ReadFile(in, data, n, &got, NULL) || !got || got > n)
+            return 30;
+        for (u32 i = 0; i < got;) {
+            u32 written;
+            if (!WriteFile(out, data + i, got - i, &written, NULL) || !written || written > got - i)
+                return 29; // ERROR_WRITE_FAULT
+            i += written;
+        }
+        remaining -= got;
+    }
+    return 0;
+}
+
+// Keep the destination intact on failure. Stage beside it so the same WXE
+// rename and replacement checks apply even when another caller creates
+// the target between the initial attribute query and the final rename.
+static u32 copy_regular(const u16 *from, const u16 *to, int exclusive, CopyBuffer *buf) {
+    u16 *part = NULL;
+    u32 a = GetFullPathNameW(from, PATH_CAP, buf->src, NULL);
+    u32 b = GetFullPathNameW(to, PATH_CAP, buf->dst, &part);
+    if (a >= PATH_CAP || b >= PATH_CAP)
+        return 206;
+    if (!a || !b || !part)
+        return 123;
+    u32 attrs = GetFileAttributesW(from);
+    if (attrs == UINT32_MAX)
+        return 2;
+    if (attrs & 0x10)
+        return 5;
+    attrs = GetFileAttributesW(to);
+    if (attrs != UINT32_MAX && exclusive)
+        return 80;
+    if (attrs != UINT32_MAX && (attrs & 0x13)) // read-only, hidden or directory
+        return 5;
+    if (a == b) {
+        u32 i = 0;
+        while (i < a && wxe_uppercase(buf->src[i]) == wxe_uppercase(buf->dst[i]))
+            i++;
+        if (i == a)
+            return 32; // ERROR_SHARING_VIOLATION
+    }
+    uintptr_t in = CreateFileW(from, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (in == UINTPTR_MAX)
+        return copy_error();
+    // Do not let the temporary name generator pick the destination itself.
+    const u16 *prefix = wxe_uppercase(*part) == 'C' ? L"TMP" : L"CPY";
+    *part = 0;
+    u32 error = 0;
+    if (!GetTempFileNameW(buf->dst, prefix, 0, buf->temporary)) {
+        error = copy_error();
+        CloseHandle(in);
+        return error;
+    }
+    uintptr_t out = CreateFileW(buf->temporary, 0x40000000u, 0, NULL, 3, 0, 0);
+    if (out == UINTPTR_MAX)
+        error = copy_error();
+    else {
+        error = copy_bytes(in, out, buf->data);
+        if (!CloseHandle(out) && !error)
+            error = 29;
+    }
+    CloseHandle(in);
+    if (!error && !MoveFileExW(buf->temporary, to, exclusive ? 0 : 1)) {
+        error = copy_error();
+        if (error == 183)
+            error = 80;
+    }
+    if (error)
+        DeleteFileW(buf->temporary);
+    return error;
+}
+
+int WIN(CopyFileW, 12) CopyFileW(const u16 *from, const u16 *to, int exclusive) {
+    if (!from || !*from || !to || !*to) {
+        SetLastError(87);
+        return 0;
+    }
+    uintptr_t heap = GetProcessHeap();
+    CopyBuffer *buf = HeapAlloc(heap, 0, sizeof *buf);
+    if (!buf) {
+        SetLastError(8);
+        return 0;
+    }
+    u32 error = copy_regular(from, to, exclusive, buf);
+    HeapFree(heap, 0, buf);
+    if (error)
+        SetLastError(error);
+    return !error;
+}
