@@ -121,6 +121,7 @@ pub fn try_mount_root_typed(
     })
     .ok()?;
     match CoreFsDriver::mount_writable(adapter) {
+        Ok(driver) if driver.has_hard_links() => None,
         Ok(driver) => Some(driver),
         Err(e) => {
             crate::serial_println!("[corefs] root mount failed: {:?}", e);

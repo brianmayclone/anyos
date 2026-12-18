@@ -268,12 +268,49 @@ pub struct CoreFsDriver {
     inner: Mutex<Inner>,
 }
 
+// Extra directory names live in the inode's journaled attribute block.
+// Only the canonical name owns a block record. Never duplicate extents.
+const LINK_NAME: &str = "anyos.link.v1";
+
+fn names(inode: &Inode) -> impl Iterator<Item = &str> {
+    core::iter::once(inode.path.as_str()).chain(inode.metadata.attributes.iter()
+        .filter(|(k, _)| k == LINK_NAME).map(|(_, v)| v.as_str()))
+}
+
+fn check_names(state: &PersistedState) -> Result<(), FsError> {
+    let mut paths = BTreeSet::new();
+    let mut dirs = BTreeSet::new();
+    for i in &state.active_inodes {
+        paths.insert(i.path.as_str());
+        if i.kind == InodeKind::Directory { dirs.insert(i.path.as_str()); }
+    }
+    for i in &state.active_inodes {
+        for path in names(i).skip(1) {
+            if i.kind != InodeKind::File || !path.starts_with('/')
+                || path[1..].split('/').any(|p| matches!(p, "" | "." | "..") || p.contains('\0'))
+                || !dirs.contains(parent_of(path)) || !paths.insert(path)
+            {
+                return Err(FsError::IoError);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_capacity(inode: &Inode) -> Result<(), FsError> {
+    let size = corefs_core::bincode_compat::serialize(inode).map_err(|_| FsError::IoError)?.len();
+    if size > corefs_core::storage::ondisk::attr_block::ATTR_BLOCK_CAPACITY {
+        return Err(FsError::NoSpace);
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct InodeIndexes {
     path_to_id: BTreeMap<String, InodeId>,
     vfs_to_id: BTreeMap<u32, InodeId>,
     id_to_pos: BTreeMap<u64, usize>,
-    children_by_parent: BTreeMap<u64, Vec<InodeId>>,
+    children_by_parent: BTreeMap<u64, Vec<(InodeId, String)>>,
 }
 
 impl InodeIndexes {
@@ -290,12 +327,14 @@ impl InodeIndexes {
             if inode.path == "/" {
                 continue;
             }
-            if let Some(parent_id) = indexes.path_to_id.get(parent_of(&inode.path)) {
-                indexes
-                    .children_by_parent
-                    .entry(parent_id.0)
-                    .or_default()
-                    .push(inode.id);
+            for path in names(inode) {
+                if let Some(parent_id) = indexes.path_to_id.get(parent_of(path)).copied() {
+                    if path != inode.path {
+                        indexes.path_to_id.insert(path.to_string(), inode.id);
+                    }
+                    indexes.children_by_parent.entry(parent_id.0).or_default()
+                        .push((inode.id, path.rsplit('/').next().unwrap().to_string()));
+                }
             }
         }
         indexes
@@ -303,6 +342,7 @@ impl InodeIndexes {
 }
 
 struct Inner {
+    serial: u32,
     device: BlockDeviceAdapter,
     state: PersistedState,
     /// Device-backed block store — actual file bytes are written to / read
@@ -328,6 +368,7 @@ struct Inner {
 
 impl Inner {
     fn new(
+        serial: u32,
         device: BlockDeviceAdapter,
         state: PersistedState,
         blocks: BlockStore,
@@ -339,6 +380,7 @@ impl Inner {
     ) -> Self {
         let indexes = InodeIndexes::rebuild(&state);
         Self {
+            serial,
             device,
             state,
             blocks,
@@ -422,6 +464,25 @@ impl Inner {
             .and_then(|id| self.inode_by_id(id))
     }
 
+    // Promote a surviving name when removing the canonical entry.
+    // Return false only for the last name, which owns data reclamation.
+    fn drop_name(&mut self, id: InodeId, target: &str) -> Result<bool, FsError> {
+        let inode = self.inode_mut_by_id(id).ok_or(FsError::NotFound)?;
+        let canonical = inode.path == target;
+        let attrs = &mut inode.metadata.attributes;
+        let Some(pos) = attrs.iter().position(|(key, value)| {
+            key == LINK_NAME && (canonical || value == target)
+        }) else {
+            return if canonical { Ok(false) } else { Err(FsError::IoError) };
+        };
+        let (_, remaining) = attrs.swap_remove(pos);
+        if canonical { inode.path = remaining; }
+        inode.touch_changed_at(Timestamp::EPOCH);
+        self.rebuild_indexes();
+        self.mark_dirty(id);
+        Ok(true)
+    }
+
     fn register_last_inode(&mut self, parent_id: Option<InodeId>) {
         let Some(pos) = self.state.active_inodes.len().checked_sub(1) else {
             return;
@@ -437,7 +498,7 @@ impl Inner {
                 .children_by_parent
                 .entry(parent_id.0)
                 .or_default()
-                .push(inode.id);
+                .push((inode.id, inode.path.rsplit('/').next().unwrap().to_string()));
         }
     }
 }
@@ -468,8 +529,9 @@ impl CoreFsDriver {
         // Frisch formatierte Volumes haben keinen Root-Inode. In-Memory
         // synthesieren, damit lookup("/") / readdir funktionieren.
         ensure_root_directory(&mut state);
+        check_names(&state)?;
         let next_id = compute_next_id(&state);
-        let (first_data_block, holes) = allocation_map(&device, &state)?;
+        let (first_data_block, holes, serial) = allocation_map(&device, &state)?;
         let blocks = BlockStore::from_records_with_allocator_and_start(
             state.block_records.clone(),
             BLOCK_SIZE as usize,
@@ -480,6 +542,7 @@ impl CoreFsDriver {
         let total_blocks = device.capacity() / BLOCK_SIZE;
         Ok(Self {
             inner: Mutex::new(Inner::new(
+                serial,
                 device,
                 state,
                 blocks,
@@ -580,8 +643,9 @@ impl CoreFsDriver {
         let root_added = ensure_root_directory(&mut state);
         needs_persist |= root_added;
 
+        check_names(&state)?;
         let next_id = compute_next_id(&state);
-        let (first_data_block, holes) = allocation_map(&device, &state)?;
+        let (first_data_block, holes, serial) = allocation_map(&device, &state)?;
         let blocks = BlockStore::from_records_with_allocator_and_start(
             state.block_records.clone(),
             BLOCK_SIZE as usize,
@@ -592,6 +656,7 @@ impl CoreFsDriver {
         let total_blocks = device.capacity() / BLOCK_SIZE;
         let this = Self {
             inner: Mutex::new(Inner::new(
+                serial,
                 device,
                 state,
                 blocks,
@@ -728,7 +793,7 @@ impl CoreFsDriver {
         // Metadata and payload allocation share one bitmap. The journal
         // may have taken blocks at the previous data cursor or in freed
         // holes. Rebase before admitting another payload allocation.
-        let (first, holes) = allocation_map(&inner.device, &inner.state)?;
+        let (first, holes, _) = allocation_map(&inner.device, &inner.state)?;
         inner.blocks = BlockStore::from_records_with_allocator_and_start(
             core::mem::take(&mut inner.state.block_records),
             BLOCK_SIZE as usize,
@@ -783,6 +848,57 @@ impl CoreFsDriver {
             i.size = target as usize;
             i.touch_modified_at(Timestamp::EPOCH);
         }
+        inner.mark_dirty(id);
+        Ok(())
+    }
+
+    pub(crate) fn has_hard_links(&self) -> bool {
+        self.inner.lock().state.active_inodes.iter().any(|i| names(i).nth(1).is_some())
+    }
+
+    pub(crate) fn file_details(&self, inode: u32) -> Option<(u32, u64, u64, u32, bool)> {
+        let inner = self.inner.lock();
+        let id = inner.inode_id_for_vfs(inode)?;
+        let entry = inner.inode_by_id(id)?;
+        let count = names(entry).count() as u32;
+        let size = entry.size as u64;
+        let allocated = inner.blocks.record(id).map(|r| r.total_blocks() * BLOCK_SIZE).unwrap_or(0);
+        Some((inner.serial, size, allocated, count, entry.kind == InodeKind::Directory))
+    }
+
+    pub(crate) fn hard_link(&self, source: &str, target: &str) -> Result<(), FsError> {
+        if !target.starts_with('/') || target[1..].split('/').any(|s| {
+            matches!(s, "" | "." | "..") || s.contains('\0')
+        }) { return Err(FsError::InvalidPath); }
+        let (parent, name) = split_parent_name(target)?;
+        let mut inner = self.inner.lock();
+        if inner.read_only { return Err(FsError::ReadOnly); }
+        if inner.inode_by_path(target).is_some() { return Err(FsError::AlreadyExists); }
+        let dir = inner.inode_by_path(parent).ok_or(FsError::NotFound)?;
+        if dir.kind != InodeKind::Directory { return Err(FsError::NotADirectory); }
+        let parent_id = dir.id;
+        let md = &dir.metadata;
+        if !crate::fs::permissions::check_permission(md.uid as u16, md.gid as u16, md.mode as u16,
+            crate::fs::permissions::PERM_CREATE) {
+            return Err(FsError::PermissionDenied);
+        }
+        let inode = inner.inode_by_path(source).ok_or(FsError::NotFound)?;
+        if inode.kind != InodeKind::File { return Err(FsError::NotSupported); }
+        let uid = crate::task::scheduler::current_thread_uid() as u32;
+        if uid != 0 && (uid != inode.metadata.uid ||
+            !crate::fs::permissions::check_permission(inode.metadata.uid as u16,
+                inode.metadata.gid as u16, inode.metadata.mode as u16,
+                crate::fs::permissions::PERM_READ | crate::fs::permissions::PERM_MODIFY)) {
+            return Err(FsError::PermissionDenied);
+        }
+        let id = inode.id;
+        let mut updated = inode.clone();
+        updated.metadata.attributes.push((LINK_NAME.to_string(), target.to_string()));
+        updated.touch_changed_at(Timestamp::EPOCH);
+        check_capacity(&updated)?;
+        *inner.inode_mut_by_id(id).ok_or(FsError::NotFound)? = updated;
+        inner.indexes.path_to_id.insert(target.to_string(), id);
+        inner.indexes.children_by_parent.entry(parent_id.0).or_default().push((id, name.to_string()));
         inner.mark_dirty(id);
         Ok(())
     }
@@ -866,9 +982,30 @@ impl CoreFsDriver {
             }
         };
 
+        if target_remove_id == inner.inode_id_by_path(&old_path) {
+            return Ok(());
+        }
+        let prefix = alloc::format!("{old_path}/");
+        if new_path.starts_with(&prefix) { return Err(FsError::InvalidPath); }
+        // Check all metadata size limits before replacing the destination.
+        let mut changes = Vec::new();
+        for inode in &inner.state.active_inodes {
+            if !names(inode).any(|p| p == old_path || p.starts_with(&prefix)) { continue; }
+            let mut updated = inode.clone();
+            for path in core::iter::once(&mut updated.path).chain(updated.metadata.attributes.iter_mut()
+                .filter(|(k, _)| k == LINK_NAME).map(|(_, v)| v)) {
+                if *path == old_path || path.starts_with(&prefix) {
+                    path.replace_range(..old_path.len(), &new_path);
+                }
+            }
+            updated.touch_changed_at(Timestamp::EPOCH);
+            check_capacity(&updated)?;
+            changes.push(updated);
+        }
         // Remove overwrite target, if any.
         if let Some(target_id) = target_remove_id {
-            if let Some(idx) = inner.indexes.id_to_pos.get(&target_id.0).copied() {
+            if !inner.drop_name(target_id, &new_path)? {
+                let idx = inner.indexes.id_to_pos[&target_id.0];
                 let removed = inner.state.active_inodes.remove(idx);
                 inner.state.block_records.retain(|r| r.inode != removed.id);
                 let removed_id = removed.id;
@@ -880,25 +1017,11 @@ impl CoreFsDriver {
             }
         }
 
-        // Rewrite matching paths (the source itself + any descendants when
-        // it's a directory).
-        let mut old_prefix = old_path.clone();
-        old_prefix.push('/');
-        let mut changed_ids: Vec<InodeId> = Vec::new();
-        for i in inner.state.active_inodes.iter_mut() {
-            if i.path == old_path {
-                i.path = new_path.clone();
-                i.touch_changed_at(Timestamp::EPOCH);
-                changed_ids.push(i.id);
-            } else if i.path.starts_with(&old_prefix) {
-                let suffix = &i.path[old_prefix.len()..];
-                let mut rebuilt = new_path.clone();
-                rebuilt.push('/');
-                rebuilt.push_str(suffix);
-                i.path = rebuilt;
-                i.touch_changed_at(Timestamp::EPOCH);
-                changed_ids.push(i.id);
-            }
+        let mut changed_ids = Vec::new();
+        for inode in changes {
+            changed_ids.push(inode.id);
+            let pos = inner.indexes.id_to_pos[&inode.id.0];
+            inner.state.active_inodes[pos] = inode;
         }
         inner.rebuild_indexes();
         for id in changed_ids {
@@ -1092,7 +1215,7 @@ fn free_ranges(bitmap: &[u8], start: u64, end: u64, hints: &[FreeExtentRecord])
 fn allocation_map(
     device: &BlockDeviceAdapter,
     state: &PersistedState,
-) -> Result<(u64, Vec<FreeExtentRecord>), FsError> {
+) -> Result<(u64, Vec<FreeExtentRecord>, u32), FsError> {
     let sb = read_sb_with_fallbacks(device).map_err(|e| {
         crate::serial_println!("[corefs] read_sb_with_fallbacks failed: {:?}", e);
         corefs_to_fs_error(&e)
@@ -1141,7 +1264,8 @@ fn allocation_map(
         let end = start.saturating_add(rec.total_blocks().max(1));
         start < hole.device_block + hole.allocated_blocks && hole.device_block < end
     }));
-    Ok((result, holes))
+    let serial = u32::from_le_bytes(sb.uuid[..4].try_into().unwrap());
+    Ok((result, holes, serial))
 }
 
 // ---------------------------------------------------------------------------
@@ -1324,11 +1448,10 @@ impl Filesystem for CoreFsDriver {
         );
         let mut entries: Vec<DirEntry> = Vec::new();
         if let Some(children) = inner.indexes.children_by_parent.get(&parent_id.0) {
-            for child_id in children {
+            for (child_id, rest) in children {
                 let Some(i) = inner.inode_by_id(*child_id) else {
                     continue;
                 };
-                let rest = i.path.rsplit('/').next().unwrap_or(i.path.as_str());
                 if rest.is_empty() {
                     continue;
                 }
@@ -1430,6 +1553,10 @@ impl Filesystem for CoreFsDriver {
         let target = join_path(&parent_path, name);
 
         let target_id = inner.inode_id_by_path(&target).ok_or(FsError::NotFound)?;
+        if inner.drop_name(target_id, &target)? { return Ok(()); }
+        if inner.indexes.children_by_parent.get(&target_id.0).is_some_and(|c| !c.is_empty()) {
+            return Err(FsError::DirectoryNotEmpty);
+        }
         let pos = inner
             .indexes
             .id_to_pos
@@ -1958,6 +2085,7 @@ mod tests {
         assert!(matches!(err, FsError::PermissionDenied));
         let err = driver.write(1, 0, b"nope").unwrap_err();
         assert!(matches!(err, FsError::PermissionDenied));
+        assert!(matches!(driver.hard_link("/source", "/new"), Err(FsError::ReadOnly)));
         // flush() is a no-op on read-only mounts.
         driver.flush().unwrap();
     }
@@ -2323,6 +2451,47 @@ mod tests {
         let device = core::mem::replace(&mut driver.inner.lock().device, build_native_adapter(4096));
         drop(driver);
         CoreFsDriver::mount_writable(device).unwrap()
+    }
+
+    #[test]
+    fn hard_links_share_identity_content_and_lifetime_after_remount() {
+        let d = CoreFsDriver::mount_writable(build_native_adapter(4096)).unwrap();
+        let root = d.lookup("/").unwrap().0;
+        let dir = d.create(root, "dir", FileType::Directory).unwrap();
+        let id = d.create(root, "a", FileType::Regular).unwrap();
+        d.write(id, 0, b"before").unwrap();
+        d.hard_link("/a", "/dir/b").unwrap();
+        d.hard_link("/dir/b", "/c").unwrap();
+        assert!(matches!(d.hard_link("/a", "/dir/b"), Err(FsError::AlreadyExists)));
+        assert!(d.hard_link("/dir", "/other").is_err());
+        assert!(d.hard_link("/a", "/missing/name").is_err());
+        assert!(d.delete(root, "dir").is_err());
+        let d = remount(d);
+        assert_eq!(d.lookup("/dir/b").unwrap().0, id);
+        let (serial, size, allocated, count, _) = d.file_details(id).unwrap();
+        assert_eq!(serial, u32::from_le_bytes(*b"ANYO"));
+        assert_eq!((size, allocated, count), (6, 4096, 3));
+        assert_eq!(d.readdir(dir).unwrap()[0].name, "b");
+        d.write(d.lookup("/dir/b").unwrap().0, 0, b"after!").unwrap();
+        d.rename("/dir", "/moved").unwrap();
+        d.rename("/moved/b", "/moved/d").unwrap();
+        d.rename("/c", "/a").unwrap();
+        assert_eq!(d.lookup("/c").unwrap().0, id);
+        d.delete(root, "a").unwrap();
+        let d = remount(d);
+        assert!(d.lookup("/a").is_err());
+        assert_eq!(d.lookup("/moved/d").unwrap().0, id);
+        let mut buf = [0; 6];
+        assert_eq!(d.read(d.lookup("/c").unwrap().0, 0, &mut buf).unwrap(), 6);
+        assert_eq!(&buf, b"after!");
+        let other = d.create(root, "other", FileType::Regular).unwrap();
+        d.rename("/other", "/moved/d").unwrap();
+        assert_eq!(d.lookup("/moved/d").unwrap().0, other);
+        assert_eq!(d.lookup("/c").unwrap().0, id);
+        d.delete(root, "c").unwrap();
+        let d = remount(d);
+        assert!(d.lookup("/c").is_err());
+        assert!(d.read(id, 0, &mut buf).is_err());
     }
 
     #[test]

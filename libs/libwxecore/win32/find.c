@@ -198,12 +198,6 @@ int WIN(CopyFileExW, 24) CopyFileExW(const u16 *from, const u16 *to, CopyProgres
     return copy_with_options(from, to, flags & 1, (CopyOptions){callback, context, cancel});
 }
 
-// The WXE exFAT drive cannot give two names to the same file. Let the
-// caller choose whether an independent copy is an acceptable fallback.
-int WIN(CreateHardLinkW, 12) CreateHardLinkW(const u16 *to, const u16 *from, void *reserved) {
-    SetLastError(!to || !from || !*to || !*from || reserved ? 87 : 50);
-    return 0;
-}
 #endif
 
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesA(const char *);

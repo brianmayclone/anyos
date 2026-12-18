@@ -251,7 +251,13 @@ pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
     data[32..36].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
     data[36..40].copy_from_slice(&(size as u32).to_le_bytes());
     data[40..44].copy_from_slice(&1u32.to_le_bytes());
-    if let Some((volume, index)) = crate::fs::vfs::ofd::exfat_identity(id) {
+    if let Some((volume, index, size, _, links, _)) = crate::fs::vfs::ofd::corefs_details(id) {
+        data[28..32].copy_from_slice(&volume.to_le_bytes());
+        data[32..36].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
+        data[36..40].copy_from_slice(&(size as u32).to_le_bytes());
+        data[40..44].copy_from_slice(&links.to_le_bytes());
+        data[48..52].copy_from_slice(&index.to_le_bytes());
+    } else if let Some((volume, index)) = crate::fs::vfs::ofd::exfat_identity(id) {
         data[28..32].copy_from_slice(&volume.to_le_bytes());
         data[48..52].copy_from_slice(&index.to_le_bytes());
     }
@@ -269,12 +275,18 @@ pub(super) fn handle_info_ex(handle: u64, class: u32, out: u64, bytes: u32) -> R
     if class == 1 { // FileStandardInfo
         if bytes < 24 { return Err(24); }
         let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
-        let (size, allocated, directory, retired) =
-            crate::fs::vfs::ofd::exfat_sizes(id).ok_or(50u32)?;
+        let (size, allocated, directory, retired, links) =
+            if let Some((size, allocated, directory, retired)) = crate::fs::vfs::ofd::exfat_sizes(id) {
+                (size, allocated, directory, retired, u32::from(!retired))
+            } else {
+                let (_, _, size, allocated, links, directory) =
+                    crate::fs::vfs::ofd::corefs_details(id).ok_or(50u32)?;
+                (size, allocated, directory, false, links)
+            };
         let mut data = [0u8; 24];
         data[..8].copy_from_slice(&allocated.to_le_bytes());
         data[8..16].copy_from_slice(&size.to_le_bytes());
-        data[16..20].copy_from_slice(&u32::from(!retired).to_le_bytes());
+        data[16..20].copy_from_slice(&links.to_le_bytes());
         data[20] = retired as u8;
         data[21] = directory as u8;
         if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
@@ -283,7 +295,9 @@ pub(super) fn handle_info_ex(handle: u64, class: u32, out: u64, bytes: u32) -> R
     if class != 18 { return Err(87); } // FileIdInfo
     if bytes < 24 { return Err(24); } // ERROR_BAD_LENGTH
     let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
-    let (volume, index) = crate::fs::vfs::ofd::exfat_identity(id).ok_or(50u32)?;
+    let (volume, index) = crate::fs::vfs::ofd::exfat_identity(id)
+        .or_else(|| crate::fs::vfs::ofd::corefs_details(id).map(|d| (d.0, d.1)))
+        .ok_or(50u32)?;
     let mut data = [0u8; 24];
     data[..4].copy_from_slice(&volume.to_le_bytes());
     data[8..12].copy_from_slice(&index.to_le_bytes());
@@ -619,6 +633,25 @@ fn edit_path(name: &str, create: bool) -> Result<String, u32> {
         return Err(5);
     }
     Ok(native)
+}
+
+pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
+    use crate::fs::vfs::{ofd, FsError};
+    if reserved != 0 { return Err(87); }
+    let name = |ptr| -> Result<String, u32> {
+        let path = read_wxe_string(ptr, true).filter(|s| !s.is_empty()).ok_or(87u32)?;
+        let native = dos_path_to_native(&path).ok_or(123u32)?;
+        if !native.starts_with("/System/var/wxe/drive_c/") { return Err(5); }
+        Ok(native)
+    };
+    let source = name(from)?;
+    let target = name(to)?;
+    ofd::hard_link(&source, &target).map_err(|e| match e {
+        FsError::NotSupported => 50,
+        FsError::InvalidPath => 123,
+        _ => file_error(e),
+    })?;
+    Ok(1)
 }
 
 pub(super) fn create_directory(ptr: u64) -> Result<u64, u32> {

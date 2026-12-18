@@ -2369,6 +2369,9 @@ pub fn mount_corefs(
     )
     .map_err(|e| crate::fs::corefs::corefs_to_fs_error(&e))?;
     let driver = crate::fs::corefs::CoreFsDriver::mount_writable(adapter)?;
+    if driver.has_hard_links() && !ofd::link_mount(path) {
+        return Err(FsError::PermissionDenied);
+    }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     if path == "/" {
@@ -2396,7 +2399,7 @@ pub fn mount_corefs(
         device_id,
     });
     crate::serial_verbose_println!(
-        "  Mounted CoreFS (read-only) at '{}' (disk={}, lba={}, sectors={})",
+        "  Mounted CoreFS at '{}' (disk={}, lba={}, sectors={})",
         path,
         disk_id,
         partition_lba,

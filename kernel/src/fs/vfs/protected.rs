@@ -29,7 +29,7 @@ pub(crate) fn system_image(path: &str) -> u32 {
     }
 }
 
-fn scope(path: &str) -> Option<u32> {
+pub(super) fn scope(path: &str) -> Option<u32> {
     if path.split('/').any(|p| p == "..") {
         return classify(&super::path::normalize_path(path));
     }

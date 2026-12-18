@@ -283,7 +283,7 @@ pub fn cleanup_process(pd: u64) {
 // Synchronous serial output for every file probe can dominate deployment.
 fn trace_service(nr: u32) -> bool {
     use core::sync::atomic::{AtomicU32, Ordering};
-    static COUNTS: [AtomicU32; 34] = [const { AtomicU32::new(0) }; 34];
+    static COUNTS: [AtomicU32; 35] = [const { AtomicU32::new(0) }; 35];
     let index = match nr {
         WXE_PRIV_MULTIBYTE_TO_WIDE => 0,
         WXE_PRIV_WIDE_TO_MULTIBYTE => 1,
@@ -321,6 +321,7 @@ fn trace_service(nr: u32) -> bool {
         WXE_PRIV_GET_PROC_ADDRESS => 31,
         0x029a => 32, // DeleteFileW
         0x02b4 => 33, // RemoveDirectoryW
+        0x02d3 => 34, // CreateHardLinkW
         _ => return true,
     };
     let count = COUNTS[index].fetch_add(1, Ordering::Relaxed);
@@ -490,9 +491,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 0x8000_4003 // E_POINTER
             };
         }
-        0x0297..=0x029b | 0x02a8..=0x02a9 | 0x02b4 | 0x02d0..=0x02d1 => {
+        0x0297..=0x029b | 0x02a8..=0x02a9 | 0x02b4 | 0x02d0..=0x02d1 | 0x02d3 => {
             let result = match nr {
                 0x0297 => files::create_directory(a1),
+                0x02d3 => files::hard_link(a1, a2, a3),
                 0x0298 => files::temp_path(a1 as u32, a2),
                 0x0299 => files::temp_file(a1, a2, a3 as u32, a4),
                 0x029a => files::delete_file(a1),
