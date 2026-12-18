@@ -65,6 +65,11 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 /// Objects retained across unlink and reuse for namespace-local mounts.
 #[derive(Clone)]
 pub(crate) enum BindEntry {
+    Cgroup {
+        group: Arc<super::device_groups::Group>,
+        service: bool,
+        covered: Arc<crate::fs::vfs::tmpfs::Node>,
+    },
     Proc {
         owner: Arc<PidNamespace>,
         _pin: Arc<crate::fs::vfs::file_bind::Pin>,

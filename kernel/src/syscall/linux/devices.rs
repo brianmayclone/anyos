@@ -164,6 +164,14 @@ fn local(path: &str) -> Option<(bool, &str)> {
     ))
 }
 
+/// Only the caller's own launch and membership can supply a private
+/// controller root. The mount pin prevents removal and path reuse.
+pub(super) fn pin(path: &str) -> Option<(alloc::sync::Arc<crate::task::device_groups::Group>, bool)> {
+    let (service, relative) = local(path)?;
+    let member = hierarchy(service)?;
+    (relative == member.group.path).then_some((member.group, service))
+}
+
 pub(super) fn lookup(path: &str) -> Option<(u16, u32)> {
     let (service, path) = local(path)?;
     let m = hierarchy(service)?;
@@ -232,6 +240,7 @@ pub(super) fn change_dir(native: &str, create: bool) -> Option<u64> {
     let name = linux_strip_rootfs(native);
     let visible = mounts::pseudo(&name);
     let (service, rel) = local(&visible)?;
+    if visible != name || mounts::readonly(native) { return Some(linux_err(30)); }
     if !admin() {
         return Some(linux_err(EPERM));
     }
@@ -264,7 +273,14 @@ pub(super) fn access(file: u16, mask: u64) -> u64 {
     }
 }
 
-pub(super) fn open(file: u16, id: u32, flags: u64) -> u64 {
+pub(super) fn open(abs: &str, file: u16, id: u32, flags: u64) -> u64 {
+    let mount = mounts::proc_mount_id(abs);
+    if path(file, id).and_then(|path| mounts::proc_alias(mount, path)).as_deref() != Some(abs) {
+        return linux_err(ENOENT);
+    }
+    if mount != 0 && flags & opath::O_PATH == 0 && flags & (3 | 0o1000) != 0 {
+        return linux_err(30); // EROFS
+    }
     if flags & 0o200000 != 0 && file != DIR {
         return linux_err(ENOTDIR);
     }
@@ -288,7 +304,7 @@ pub(super) fn open(file: u16, id: u32, flags: u64) -> u64 {
     let kind = FdKind::LinuxProc {
         file,
         pid: id,
-        mount: 0,
+        mount,
         position: 0,
     };
     let bits = FdFlags {

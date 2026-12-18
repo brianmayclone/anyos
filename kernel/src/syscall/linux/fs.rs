@@ -152,7 +152,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
         return 0;
     }
     if let Some((file, _)) = linux_proc_node(&abs) {
-        return proc_access(file, mode);
+        return proc_access(&abs, file, mode);
     }
     let path = linux_translate_path(&abs);
     if let Some(ret) = ptmx::access(&path, mode) { return ret; }
@@ -203,7 +203,7 @@ pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> 
 fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u64) -> u64 {
     if path.contains(devices::MOUNT) {
         if let Some((file, id)) = devices::lookup(&mounts::pseudo(&linux_strip_rootfs(path))) {
-            return devices::open(file, id, linux_flags);
+            return devices::open(&linux_strip_rootfs(path), file, id, linux_flags);
         }
     }
     const LINUX_O_DIRECTORY: u64 = 0o200000;
@@ -1625,12 +1625,12 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
         let abs = lookup_path!(&raw_path);
         if let Some((file, _)) = linux_proc_node(&abs) {
-            return proc_access(file, mode);
+            return proc_access(&abs, file, mode);
         }
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         return match result {
             Ok(abs) => linux_proc_node(&abs)
-                .map_or_else(|| linux_err(ENOENT), |(file, _)| proc_access(file, mode)),
+                .map_or_else(|| linux_err(ENOENT), |(file, _)| proc_access(&abs, file, mode)),
             Err(errno) => linux_err(errno),
         };
     }

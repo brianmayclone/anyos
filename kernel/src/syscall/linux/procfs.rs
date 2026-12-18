@@ -152,7 +152,7 @@ struct ProcDirEntry {
 }
 
 pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: u64) -> u64 {
-    if devices::mounted(file) { return devices::open(file, pid, linux_flags); }
+    if devices::mounted(file) { return devices::open(abs, file, pid, linux_flags); }
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
@@ -684,7 +684,10 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 
 /// Keep access probes consistent with procfs open and stat. In particular
 /// /proc/sys is a non-writable directory, including for namespace root.
-pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
+pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
+    if devices::mounted(file) && mode & 2 != 0 && mounts::proc_mount_id(path) != 0 {
+        return linux_err(30); // EROFS
+    }
     if file == OOM_ADJ { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
     if file == PING_RANGE {
         return if mode & 1 == 0 && (mode & 2 == 0 || can_set_ping()) { 0 } else { linux_err(EACCES) };
@@ -1859,7 +1862,15 @@ fn private_mounts(info: bool) -> Option<String> {
                 .filter(|(_, other)| other.target != bind.target && linux_path_under_rootfs(&other.target, &bind.target))
                 .max_by_key(|(_, other)| other.target.len()).map_or(1, |(j, _)| j + 3)
         };
-        if let Some(crate::task::linux_identity::BindEntry::Network { handle, .. }) = &bind.entry {
+        if let Some(crate::task::linux_identity::BindEntry::Cgroup { group, service, .. }) = &bind.entry {
+            let name = if *service { "name=systemd" } else { "devices" };
+            if info {
+                let _ = writeln!(out, "{} {} 0:{} {} {} ro,nosuid,nodev,noexec - cgroup cgroup ro,{}",
+                    id, parent, if *service { 61 } else { 60 }, group.path, target, name);
+            } else {
+                let _ = writeln!(out, "cgroup {} cgroup ro,nosuid,nodev,noexec,{} 0 0", target, name);
+            }
+        } else if let Some(crate::task::linux_identity::BindEntry::Network { handle, .. }) = &bind.entry {
             if info {
                 let _ = writeln!(out, "{} {} 0:4 net:[{}] {} rw,nosuid,nodev,noexec{} - nsfs nsfs rw",
                     id, parent, proc_inode(LINUX_PROC_NS_NET, handle.id), target, shared);
