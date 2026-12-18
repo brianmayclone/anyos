@@ -76,6 +76,8 @@ pub struct OpenFile {
     /// An unlink or replacing rename retired this path. Metadata operations
     /// on the old descriptor must never target a newly created namesake.
     pub(crate) path_retired: bool,
+    /// The LXE mount used for this open, if the path is a disk alias.
+    pub(crate) mount_pin: Option<alloc::sync::Arc<()>>,
     pub(crate) tmpfs: Option<alloc::sync::Arc<crate::fs::vfs::tmpfs::Handle>>,
     pub fs_id: u32,          // Which filesystem this belongs to
     pub inode: u32,          // Filesystem-specific identifier (start cluster for FAT)

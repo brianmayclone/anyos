@@ -43,7 +43,7 @@ impl<'a> Key<'a> {
         let (path, volume) = match mounts::private_mount(path) {
             Some(Route::Hidden) => return None,
             Some(Route::Ram(ram, local)) => (Cow::Owned(local), Some(Arc::downgrade(&ram))),
-            Some(Route::Disk(disk)) => (Cow::Owned(disk), None),
+            Some(Route::Disk { backing: disk, .. }) => (Cow::Owned(disk), None),
             _ => (Cow::Borrowed(path), None),
         };
         Some(Self { path, volume })
@@ -140,6 +140,7 @@ fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
     }
     let raw = linux_translate_at_path(dirfd, ptr)?;
     let path = linux_resolve_translated_path(&raw, false, true)?;
+    if mounts::readonly(&path) { return Err(30); }
     match vfs::lstat(&path) {
         Ok(_) => return Err(EEXIST),
         Err(vfs::FsError::NotFound) => (),

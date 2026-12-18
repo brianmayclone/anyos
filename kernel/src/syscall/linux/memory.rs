@@ -138,6 +138,9 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     } else {
         None
     };
+    if prot & LINUX_PROT_WRITE != 0 && matches!(shared_file_path, Some((_, _, false))) {
+        return linux_err(EACCES);
+    }
     if shared && !anonymous && (prot & LINUX_PROT_WRITE) != 0 && shared_file_path.is_none() {
         crate::serial_verbose_println!(
             "lxe linux mmap: reject shared-write without file path addr={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x}",
@@ -242,8 +245,13 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             );
             return linux_err(errno);
         }
-        if let Some(path) = shared_file_path {
-            if !super::shared_mmap::register_shared_file_mapping(mapped, len, path, offset) {
+        if let Some((path, cookie, writable)) = shared_file_path {
+            let restricted = (!writable).then_some(prot);
+            if !restrict_readonly_mapping(mapped, len, restricted) {
+                let _ = linux_munmap(mapped, len);
+                return linux_err(EACCES);
+            }
+            if !super::shared_mmap::register_shared_file_mapping(mapped, len, (path, cookie), offset, restricted) {
                 let _ = linux_munmap(mapped, len);
                 return linux_err(ENOMEM);
             }
@@ -470,6 +478,10 @@ pub(super) fn linux_mremap(
             }
             super::shared_mmap::note_initial_fill_complete(target + old_aligned, tail as u64);
         }
+        if !restrict_readonly_mapping(target, new_aligned, mapping.readonly_prot()) {
+            let _ = linux_munmap(target, new_aligned);
+            return linux_err(EACCES);
+        }
         // Copying dirties the target. Preserve only actual source dirtiness
         // to avoid writing back read-only pages or extending past EOF.
         use crate::memory::{address::VirtAddr, virtual_mem};
@@ -548,6 +560,15 @@ fn linux_mremap_shrink_in_place(
         return old_addr;
     }
     linux_err(EINVAL)
+}
+
+fn restrict_readonly_mapping(addr: u64, len: u64, prot: Option<u64>) -> bool {
+    let Some(prot) = prot else { return true; };
+    let Some(end) = align_page_up(len).and_then(|n| addr.checked_add(n)) else { return false; };
+    #[cfg(target_arch = "x86_64")]
+    return crate::memory::virtual_mem::restrict_shared_user_pages(addr, end, prot);
+    #[cfg(not(target_arch = "x86_64"))]
+    false
 }
 
 pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {

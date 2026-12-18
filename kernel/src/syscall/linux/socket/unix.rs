@@ -34,6 +34,7 @@ fn address(p: u64, n: u64, bind: bool) -> Result<Vec<u8>, i32> {
     let path = core::str::from_utf8(name.split(|b| *b == 0).next().unwrap()).map_err(|_| EINVAL)?;
     let translated = linux_translate_path(path);
     let absolute = linux_resolve_translated_path(&translated, !bind, true)?;
+    if bind && mounts::readonly(&absolute) { return Err(30); }
     if bind && crate::fs::vfs::lstat(&absolute).is_ok() {
         return Err(98);
     }

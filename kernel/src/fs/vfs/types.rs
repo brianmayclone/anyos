@@ -247,6 +247,8 @@ pub enum FsError {
     NotFound,
     /// Insufficient permissions for the operation.
     PermissionDenied,
+    /// The selected mount rejects changes to its backing storage.
+    ReadOnly,
     /// A file or directory with that name already exists.
     AlreadyExists,
     /// Expected a directory but found a file.

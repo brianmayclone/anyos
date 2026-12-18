@@ -135,11 +135,12 @@ int main(int argc, char **argv) {
     CHECK(madvise(p, 8192, MADV_DONTNEED) == 0);
     CHECK(p[0] == 0 && p[8192] == 31);
     CHECK(munmap(p, 16384) == 0);
-    // Unsupported namespaces must fail before creating an unisolated child.
-    // CLONE_NEWUSER and the PID namespace have separate positive tests.
+    // Both namespaces require privileges in the owning user namespace.
+    // Their positive cases are exercised by linux_namespace.c.
     CHECK(syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
-    int flags[] = {CLONE_NEWNS, CLONE_NEWNET,
-                   CLONE_NEWIPC, CLONE_NEWUTS, CLONE_NEWCGROUP};
+    CHECK(syscall(SYS_clone, CLONE_NEWNS | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
+    // Unsupported namespaces must fail before creating an unisolated child.
+    int flags[] = {CLONE_NEWNET, CLONE_NEWIPC, CLONE_NEWUTS, CLONE_NEWCGROUP};
     for (unsigned i = 0; i < sizeof(flags) / sizeof(*flags); ++i) {
         long ret = syscall(SYS_clone, flags[i] | SIGCHLD, 0, 0, 0, 0);
         if (!ret) _exit(1);

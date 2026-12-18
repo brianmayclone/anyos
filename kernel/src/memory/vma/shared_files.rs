@@ -6,7 +6,11 @@ use alloc::{string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// One reference per original mapping. Fork and split share the path.
-struct Backing(String, u64);
+struct Backing {
+    path: String,
+    cookie: u64,
+    readonly_prot: Option<u64>,
+}
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
 impl Drop for Backing {
@@ -25,11 +29,15 @@ pub(crate) struct Mapping {
 
 impl Mapping {
     pub fn cookie(&self) -> u64 {
-        self.backing.1
+        self.backing.cookie
+    }
+
+    pub fn readonly_prot(&self) -> Option<u64> {
+        self.backing.readonly_prot
     }
 
     pub fn path(&self) -> &str {
-        &self.backing.0
+        &self.backing.path
     }
 }
 
@@ -37,9 +45,10 @@ pub(crate) fn any() -> bool {
     ACTIVE.load(Ordering::Acquire) != 0
 }
 
-pub(crate) fn register(pd: PhysAddr, addr: u64, len: u64, path: (String, u64), file_offset: u64) -> bool {
+pub(crate) fn register(pd: PhysAddr, addr: u64, len: u64, path: (String, u64), file_offset: u64,
+                       readonly_prot: Option<u64>) -> bool {
     ACTIVE.fetch_add(1, Ordering::Release);
-    let backing = Arc::new(Backing(path.0, path.1));
+    let backing = Arc::new(Backing { path: path.0, cookie: path.1, readonly_prot });
     let mut reg = VMA_REGISTRY.lock();
     let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else {
         return false;
@@ -63,7 +72,7 @@ pub(crate) fn register(pd: PhysAddr, addr: u64, len: u64, path: (String, u64), f
 pub(crate) fn mirror_write(pd: PhysAddr, cookie: u64, offset: u64, data: &[u8]) {
     let reg = VMA_REGISTRY.lock();
     let Some(proc) = reg.iter().find(|p| p.pd == pd) else { return };
-    for m in proc.files.iter().filter(|m| m.backing.1 == cookie) {
+    for m in proc.files.iter().filter(|m| m.backing.cookie == cookie) {
         let mut start = offset.max(m.file_offset);
         let end = offset.saturating_add(data.len() as u64).min(m.file_offset.saturating_add(m.len));
         while start < end {

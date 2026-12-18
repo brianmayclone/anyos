@@ -142,8 +142,10 @@ mounts](https://github.com/brianmayclone/anyos/issues/146), [root switches
 and recursive binds](https://github.com/brianmayclone/anyos/issues/164)
 and [named pipes](https://github.com/brianmayclone/anyos/issues/85) in anyOS.
 The [launcher](https://github.com/brianmayclone/anyos/issues/171) keeps
-the console updater alive before its first X11 connection. The updated
-runtime requests [additional directory binds](https://github.com/brianmayclone/anyos/issues/175).
+the console updater alive before its first X11 connection. Both updates
+complete. The updated runtime passes its sandbox checks with
+[read-only directory binds](https://github.com/brianmayclone/anyos/issues/175).
+The SteamRT3 client verifies its files and reaches container startup.
 Sign-in and gameplay remain unverified.
 
 [![Valve's updater downloading Steam packages in an LXE window](assets/screenshots/anyos-steam-lxe.png)](tests/compat/linux_gui.md#linux-i386-compatibility-mode)

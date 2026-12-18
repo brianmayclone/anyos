@@ -462,6 +462,7 @@ impl Volume {
             size: st.size,
             times: st.times,
             mode: st.mode,
+            mount_pin: None,
             path_retired: false,
             fs_id: 10,
             inode: node.ino,
@@ -707,15 +708,26 @@ pub(crate) fn get(fd: u32) -> Option<Arc<Handle>> {
 pub(crate) enum Route {
     Native,
     Hidden,
-    Disk(String),
+    Disk {
+        backing: String,
+        readonly: bool,
+        pin: Arc<()>,
+    },
     Ram(Arc<Volume>, String),
 }
 
 impl Route {
+    pub(super) fn writable<'a>(&'a self, path: &'a str) -> Result<&'a str, FsError> {
+        if matches!(self, Self::Disk { readonly: true, .. }) {
+            return Err(FsError::ReadOnly);
+        }
+        self.backing(path)
+    }
+
     pub(super) fn backing<'a>(&'a self, path: &'a str) -> Result<&'a str, FsError> {
         match self {
             Self::Native => Ok(path),
-            Self::Disk(native) => Ok(native),
+            Self::Disk { backing, .. } => Ok(backing),
             Self::Ram(..) | Self::Hidden => Err(FsError::NotFound),
         }
     }
@@ -742,11 +754,11 @@ pub(crate) fn volume(path: &str) -> Option<(Arc<Volume>, String)> {
     }
 }
 
-pub(super) fn disk_name(path: String) -> Result<String, FsError> {
-    if !crate::task::linux_identity::MountNamespace::active() {
+pub(super) fn disk_name(path: String, pin: Option<Arc<()>>) -> Result<String, FsError> {
+    if pin.is_none() && !crate::task::linux_identity::MountNamespace::active() {
         return Ok(path);
     }
-    crate::syscall::linux::private_disk_name(path).ok_or(FsError::NotFound)
+    crate::syscall::linux::private_disk_name(path, pin).ok_or(FsError::NotFound)
 }
 
 pub(crate) fn different_volumes(a: &str, b: &str) -> bool {

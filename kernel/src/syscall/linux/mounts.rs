@@ -8,6 +8,7 @@ use crate::task::{
 };
 use alloc::{borrow::Cow, format, sync::Arc};
 
+pub(super) const MS_RDONLY: u64 = 1;
 pub(super) const MS_NOSUID: u64 = 2;
 pub(super) const MS_NODEV: u64 = 4;
 const MS_NOEXEC: u64 = 8;
@@ -67,8 +68,11 @@ pub(super) fn busy(native: &str) -> bool {
     let Some(ns) = current() else { return false };
     let path = linux_strip_rootfs(native);
     let table = ns.bindings.lock();
+    let backing = covering(&table, &path)
+        .filter(|b| b.ram.is_none())
+        .map(|b| rebase(&path, &b.target, &b.source));
     table.iter().any(|b| {
-        (b.ram.is_none() && linux_path_under_rootfs(&path, &b.source))
+        (b.ram.is_none() && linux_path_under_rootfs(backing.as_deref().unwrap_or(&path), &b.source))
             || linux_path_under_rootfs(&path, &b.target)
     })
 }
@@ -90,6 +94,14 @@ fn mount_path(ptr: u64) -> Result<String, i32> {
         let native = match scheduler::current_fd_get(fd).ok_or(EBADF)?.kind {
             crate::fs::fd_table::FdKind::LinuxPath { id } => opath::directory(id)?,
             crate::fs::fd_table::FdKind::File { .. } => linux_fd_path(fd)?,
+            // A procfs O_PATH descriptor belongs to LXE's synthetic
+            // proc mount. It has no backing directory in the native VFS.
+            crate::fs::fd_table::FdKind::LinuxProc {
+                file: LINUX_PROC_ROOT_DIR,
+                ..
+            } => {
+                return Ok(String::from("/proc"));
+            }
             _ => return Err(ENOTDIR),
         };
         if !linux_path_under_rootfs(&current_linux_rootfs(), &native) {
@@ -269,20 +281,22 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     if linux_path_under_rootfs("/proc", &source) || blocked_device(bind.flags, &source) {
         return Some(tmpfs::Route::Hidden);
     }
-    if source == local {
-        return None;
-    }
-    Some(tmpfs::Route::Disk(rebase(&source, "/", &root)))
+    let readonly = bind.flags & MS_RDONLY != 0;
+    Some(tmpfs::Route::Disk {
+        pin: bind.pin.clone(),
+        backing: rebase(&source, "/", &root),
+        readonly,
+    })
 }
 
 /// Native open files store their backing names. A saved directory handle
 /// must not accidentally refer to the new root or a replacement mount.
-pub(crate) fn private_disk_name(path: String) -> Option<String> {
+pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<String> {
     if !scheduler::current_thread_abi().is_linux() {
-        return Some(path);
+        return pin.is_none().then_some(path);
     }
     let Some(ns) = current() else {
-        return Some(path);
+        return pin.is_none().then_some(path);
     };
     let root = current_linux_rootfs();
     if !linux_path_under_rootfs(&root, &path) {
@@ -305,6 +319,11 @@ pub(crate) fn private_disk_name(path: String) -> Option<String> {
         .iter()
         .filter(|b| b.ram.is_none() && !b.target.starts_with(STACK))
     {
+        // An openat or fchmod on a read-only alias must never retarget
+        // the original, writable attachment of the same directory.
+        if pin.as_ref().is_some_and(|p| !Arc::ptr_eq(p, &bind.pin)) {
+            continue;
+        }
         if bind.source.as_ref() == "/" || linux_path_under_rootfs(&bind.source, local) {
             let alias = rebase(local, &bind.source, &bind.target);
             if covering(&table, &alias).is_some_and(|b| core::ptr::eq(b, bind)) {
@@ -353,9 +372,9 @@ pub(super) fn disk_flags(native: &str) -> u32 {
 /// The second pivot can stack the previous root on the new one. Keep
 /// the temporary mount tree alive for open directory descriptions without
 /// introducing a user-visible name below the newly installed root.
-fn stack_root(ns: &Arc<MountNamespace>, new: &str) -> Result<(), i32> {
+fn stack_root(ns: &MountNamespace, new: &str) -> Result<(), i32> {
     require_directory(new)?;
-    if Arc::strong_count(ns) != 2 {
+    if !scheduler::linux_mount_exclusive(ns.id) {
         return Err(EBUSY);
     }
     let cwd = linux_absolute_path(".");
@@ -421,8 +440,8 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         return Err(36);
     }
     // VFS cwd is per task. Until all sharers can be rebased atomically,
-    // permit the switch only for the namespace's sole user plus our ref.
-    if Arc::strong_count(&ns) != 2 {
+    // permit the switch only for the namespace's sole live user.
+    if !scheduler::linux_mount_exclusive(ns.id) {
         return Err(EBUSY);
     }
     let mut table = ns.bindings.lock();
@@ -453,6 +472,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         });
     }
     table.push(DirectoryBind {
+        pin: Arc::new(()),
         source: Arc::from("/"),
         target: Arc::from(dest),
         flags: 0,
@@ -487,6 +507,7 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        pin: Arc::new(()),
         source: Arc::from("/proc"),
         target: Arc::from(target),
         flags: 0,
@@ -567,6 +588,7 @@ fn mount_ram(
     table.insert(
         0,
         DirectoryBind {
+            pin: Arc::new(()),
             source: Arc::from(source),
             target: Arc::from(target),
             flags: MS_NOSUID | MS_NODEV,
@@ -576,11 +598,15 @@ fn mount_ram(
     Ok(())
 }
 
-/// Copy a complete, already visible rootfs subtree. The old attachment
-/// remains live beneath the new mount until detach, just as a tmpfs self
-/// bind made before pivot_root would. Never introduce a native source
-/// path that the caller could not already reach in this mount namespace.
-fn bind_root_tree(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> {
+/// Copy an already visible directory and, for MS_REC, its descendants.
+/// The mount source stays relative to the original LXE rootfs. Resolving
+/// both sides first rules out mounting a replacement through a symlink.
+fn bind_subtree(
+    ns: &MountNamespace,
+    source: &str,
+    target: &str,
+    recursive: bool,
+) -> Result<(), i32> {
     if overlap(source, target) {
         return Err(EINVAL);
     }
@@ -588,42 +614,78 @@ fn bind_root_tree(ns: &MountNamespace, source: &str, target: &str) -> Result<(),
     require_directory(target)?;
     let mut table = ns.bindings.lock();
     let root = covering(&table, source).ok_or(EINVAL)?;
-    if root.ram.is_some() || root.target.as_ref() != source || root.source.as_ref() != "/" {
+    if root.ram.is_some() {
         return Err(EOPNOTSUPP);
     }
-    if !covering(&table, target).is_some_and(|b| b.ram.is_some())
-        || table
-            .iter()
-            .any(|b| b.target.as_ref() != target && linux_path_under_rootfs(target, &b.target))
+    let backing = rebase(source, &root.target, &root.source);
+    // procfs needs a distinct synthetic attachment. A non-recursive
+    // bind of / would have to omit it, which LXE cannot represent yet.
+    if (!recursive && backing == "/") || linux_path_under_rootfs("/proc", &backing) {
+        return Err(EOPNOTSUPP);
+    }
+    let dest = covering(&table, target).ok_or(EINVAL)?;
+    if table
+        .iter()
+        .any(|b| b.target.as_ref() != target && linux_path_under_rootfs(target, &b.target))
     {
         return Err(EBUSY);
     }
-    let mut copies = Vec::new();
-    for b in table
-        .iter()
-        .filter(|b| linux_path_under_rootfs(source, &b.target))
-    {
-        if table.len() + copies.len() >= MAX_BINDS {
-            return Err(ENOMEM);
+    let inherited = if dest.ram.is_none() { dest.flags } else { 0 };
+    if table.len() == MAX_BINDS {
+        return Err(ENOMEM);
+    }
+    let mut copies = alloc::vec![DirectoryBind {
+        pin: Arc::new(()),
+        target: Arc::from(target),
+        source: Arc::from(backing),
+        flags: root.flags | inherited,
+        ram: None,
+    }];
+    if recursive {
+        for b in table
+            .iter()
+            .filter(|b| b.target.as_ref() != source && linux_path_under_rootfs(source, &b.target))
+        {
+            if table.len() + copies.len() >= MAX_BINDS {
+                return Err(ENOMEM);
+            }
+            let name = rebase(&b.target, source, target);
+            if name.len() > 4096 {
+                return Err(36);
+            }
+            copies.push(DirectoryBind {
+                pin: Arc::new(()),
+                target: Arc::from(name),
+                ..b.clone()
+            });
         }
-        let name = rebase(&b.target, source, target);
-        if name.len() > 4096 {
-            return Err(36);
-        }
-        copies.push(DirectoryBind {
-            target: Arc::from(name),
-            ..b.clone()
-        });
     }
     table.extend(copies);
     Ok(())
 }
 
-/// LXE never grants setuid transitions on disk binds. Nodev additionally
-/// removes access to synthetic devices. Only allow tightening, never
-/// pretend that read-only or noexec restrictions have been applied.
+pub(super) fn readonly(path: &str) -> bool {
+    disk_flags(path) & MS_RDONLY as u32 != 0
+}
+
+pub(super) fn crosses_mount(a: &str, b: &str) -> bool {
+    let Some(ns) = current() else { return false };
+    let a = linux_strip_rootfs(a);
+    let b = linux_strip_rootfs(b);
+    let table = ns.bindings.lock();
+    match (covering(&table, &a), covering(&table, &b)) {
+        (Some(a), Some(b)) => !core::ptr::eq(a, b),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+/// Only allow tightening a disk mount. Read-only applies to the selected
+/// mount, leaving separate writable bindings of the same volume intact.
 fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
-    if flags & !(MS_BIND | MS_REMOUNT | MS_SILENT | MS_NOSUID | MS_NODEV | MS_RELATIME) != 0 {
+    if flags & !(MS_BIND | MS_REMOUNT | MS_SILENT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_RELATIME)
+        != 0
+    {
         return Err(EOPNOTSUPP);
     }
     let target = bind_path(target)?;
@@ -635,10 +697,10 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
         .iter_mut()
         .rfind(|b| *b.target == target)
         .ok_or(EINVAL)?;
-    if entry.ram.is_some() || entry.source.as_ref() != "/" {
+    if entry.ram.is_some() || entry.source.as_ref() == "/proc" {
         return Err(EOPNOTSUPP);
     }
-    let next = flags & (MS_NOSUID | MS_NODEV);
+    let next = flags & (MS_RDONLY | MS_NOSUID | MS_NODEV);
     if entry.flags & !next != 0 {
         return Err(EPERM);
     }
@@ -672,8 +734,8 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         }
         let source = bind_path(source)?;
         let target = bind_path(target)?;
-        if source != target && flags & MS_REC != 0 && pivoted(&ns.bindings.lock()) {
-            return bind_root_tree(&ns, &source, &target);
+        if source != target && pivoted(&ns.bindings.lock()) {
+            return bind_subtree(&ns, &source, &target, flags & MS_REC != 0);
         }
         if source == target {
             let path = format!("{}{}", current_linux_rootfs(), source);
@@ -704,6 +766,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        pin: Arc::new(()),
         source: Arc::from(source),
         target: Arc::from(target),
         flags: 0,

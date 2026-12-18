@@ -1279,6 +1279,7 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if result.flags.append { result.size } else { 0 };
     let file = OpenFile {
+        mount_pin: None,
         path_retired: false,
         mode: result.mode,
         times: result.times,
@@ -2491,7 +2492,23 @@ pub(crate) fn open_with_mode(
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.open(rel, path, flags, mode);
     }
-    let path = route.backing(path)?;
+    let path = if flags.create || flags.write || flags.truncate {
+        route.writable(path)?
+    } else {
+        route.backing(path)?
+    };
+    let slot = open_backing(path, flags, mode)?;
+    if let tmpfs::Route::Disk { pin, .. } = route {
+        // The global slot is still private until the caller publishes it.
+        let mut vfs = vfs_lock();
+        let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        let file = state.open_files[slot as usize].as_mut().ok_or(FsError::BadFd)?;
+        file.mount_pin = Some(pin);
+    }
+    Ok(slot)
+}
+
+fn open_backing(path: &str, flags: FileFlags, mode: Option<u16>) -> Result<FileDescriptor, FsError> {
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::open(&driver, path, rel, flags);
     }
@@ -2522,6 +2539,7 @@ pub(crate) fn open_with_mode(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
 
         let file = OpenFile {
+            mount_pin: None,
             path_retired: false,
             mode: 0,
             times: FileTimes::default(),
@@ -2563,6 +2581,7 @@ pub(crate) fn open_with_mode(
                     let size = size as u64;
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
+                        mount_pin: None,
                         path_retired: false,
                         mode: 0,
                         times: FileTimes::default(),
@@ -2605,6 +2624,7 @@ pub(crate) fn open_with_mode(
                     };
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
+                        mount_pin: None,
                         path_retired: false,
                         mode: 0,
                         times: FileTimes::default(),
@@ -2688,6 +2708,7 @@ pub(crate) fn open_with_mode(
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
+                    mount_pin: None,
                     path_retired: false,
                     mode: 0,
                     times,
@@ -2757,6 +2778,7 @@ pub(crate) fn open_with_mode(
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
+                    mount_pin: None,
                     path_retired: false,
                     mode: 0,
                     times: FileTimes::default(),
@@ -2820,6 +2842,7 @@ pub(crate) fn open_with_mode(
                 };
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let file = OpenFile {
+                    mount_pin: None,
                     path_retired: false,
                     mode: 0,
                     times: FileTimes::default(),
@@ -2900,6 +2923,7 @@ pub(crate) fn open_with_mode(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            mount_pin: None,
             path_retired: false,
             mode: 0,
             times,
@@ -2973,6 +2997,7 @@ pub(crate) fn open_with_mode(
         let position = if flags.append { size } else { 0 };
 
         let file = OpenFile {
+            mount_pin: None,
             path_retired: false,
             mode: 0,
             times: FileTimes::default(),
@@ -3015,6 +3040,7 @@ pub(crate) fn open_with_mode(
         };
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
+            mount_pin: None,
             path_retired: false,
             mode: 0,
             times: FileTimes::default(),
@@ -3077,6 +3103,7 @@ pub(crate) fn open_with_mode(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            mount_pin: None,
             path_retired: false,
             mode: 0,
             times: FileTimes::default(),
@@ -3133,6 +3160,7 @@ pub(crate) fn open_with_mode(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            mount_pin: None,
             path_retired: false,
             mode: 0,
             times: FileTimes::default(),
@@ -3172,6 +3200,7 @@ pub(crate) fn open_with_mode(
         let size = size as u64;
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
+            mount_pin: None,
             path_retired: false,
             mode: 0,
             times: FileTimes::default(),
@@ -5371,7 +5400,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.delete(rel);
     }
-    let path = route.backing(path)?;
+    let path = route.writable(path)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return driver.lock().delete(rel);
     }
@@ -5499,7 +5528,7 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     let (old_path, new_path) = match &routes {
         (tmpfs::Route::Ram(a, old), tmpfs::Route::Ram(b, new)) if Arc::ptr_eq(a, b) => return a.rename(old, new),
         (tmpfs::Route::Ram(..), _) | (_, tmpfs::Route::Ram(..)) => return Err(FsError::NotSupported),
-        (a, b) => (a.backing(old_path)?, b.backing(new_path)?),
+        (a, b) => (a.writable(old_path)?, b.writable(new_path)?),
     };
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
@@ -5632,7 +5661,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.mkdir(rel, mode);
     }
-    let path = route.backing(path)?;
+    let path = route.writable(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -6054,13 +6083,14 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
         .ok_or(FsError::BadFd)?;
     let path = file.path.clone();
     let tmp = file.tmpfs.clone();
+    let pin = file.mount_pin.clone();
     drop(vfs);
     if let Some(handle) = tmp {
         if !tmpfs::node(&path).is_some_and(|node| Arc::ptr_eq(&node, &handle.node)) {
             return crate::syscall::linux::stacked_name(&path, &handle.node).ok_or(FsError::NotFound);
         }
     } else {
-        return tmpfs::disk_name(path);
+        return tmpfs::disk_name(path, pin);
     }
     Ok(path)
 }
@@ -6069,14 +6099,14 @@ static NEXT_COOKIE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU6
 
 /// Identify the open file description, not its reusable slot or path.
 /// The cookie is shared by dup and fork and retired with the description.
-pub(crate) fn file_mapping_source(slot: FileDescriptor) -> Option<(alloc::string::String, u64)> {
+pub(crate) fn file_mapping_source(slot: FileDescriptor) -> Option<(alloc::string::String, u64, bool)> {
     let mut vfs = vfs_lock();
     let file = vfs.as_mut()?.open_files.get_mut(slot as usize)?.as_mut()?;
     if file.refcount == 0 { return None; }
     if file.lock_cookie == 0 {
         file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     }
-    Some((file.path.clone(), file.lock_cookie))
+    Some((file.path.clone(), file.lock_cookie, file.flags.write))
 }
 
 /// Temporarily retain the same description when extending an existing
@@ -6223,7 +6253,7 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
         node.check(2)?;
         return node.truncate(new_size);
     }
-    let path = route.backing(path)?;
+    let path = route.writable(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -6346,7 +6376,7 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
         if !flags.write { return Err(FsError::PermissionDenied); }
         return shm::set_initial_size(slot_id, &obj, new_size);
     }
-    let (path, fs_id) = {
+    let (path, fs_id, pin) = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
         let file = state
@@ -6361,10 +6391,10 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
             return Err(FsError::BadFd);
         }
         if file.path_retired { return Err(FsError::NotFound); }
-        (file.path.clone(), file.fs_id)
+        (file.path.clone(), file.fs_id, file.mount_pin.clone())
     };
 
-    truncate_to(&tmpfs::disk_name(path.clone())?, new_size)?;
+    truncate_to(&tmpfs::disk_name(path.clone(), pin)?, new_size)?;
     if matches!(fs_id, 3 | 6) {
         return Ok(()); // Already updated all matching descriptions.
     }
@@ -6976,7 +7006,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.symlink(rel, target);
     }
-    let link_path = route.backing(link_path)?;
+    let link_path = route.writable(link_path)?;
     if esp::volume(link_path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -7335,8 +7365,9 @@ pub(crate) fn path_for_metadata(fd: FileDescriptor, directory: bool, exfat_only:
         return Err(FsError::NotSupported);
     }
     let path = file.path.clone();
+    let pin = file.mount_pin.clone();
     drop(vfs);
-    tmpfs::disk_name(path)
+    tmpfs::disk_name(path, pin)
 }
 
 /// Update the directory entry itself. The caller has already resolved links
@@ -7350,7 +7381,7 @@ pub(crate) fn set_times(
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.node(rel)?.set_times(change, checked_permissions);
     }
-    let path = route.backing(path)?;
+    let path = route.writable(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
@@ -7383,7 +7414,7 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.node(rel)?.chmod(mode);
     }
-    let path = route.backing(path)?;
+    let path = route.writable(path)?;
     set_stored_mode(path, mode)?;
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {
@@ -7454,7 +7485,7 @@ pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
         let st = volume.node(rel)?.stat();
         return if st.uid == uid && st.gid == gid { Ok(()) } else { Err(FsError::PermissionDenied) };
     }
-    let path = route.backing(path)?;
+    let path = route.writable(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -7826,6 +7857,7 @@ fn fuse_open_entry(
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if flags.append { attr.size } else { 0 };
     let file = OpenFile {
+        mount_pin: None,
         path_retired: false,
         mode: crate::fs::permissions::posix::encode(
             attr.mode as u16,

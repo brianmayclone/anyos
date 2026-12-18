@@ -84,9 +84,11 @@ unmodified launcher reported that client requirements were satisfied.
 The [GUI launcher #171](https://github.com/brianmayclone/anyos/issues/171)
 keeps the display available while the child runs console updates. The
 official updater finished after about 158 seconds and restarted with
-the downloaded runtime. Its newer checker requests additional sandbox
-mounts. It currently exits 71 at the
-[`/etc` directory bind #175](https://github.com/brianmayclone/anyos/issues/175).
+the downloaded runtime. Its newer checker also exits 0 after
+[directory subtree binds #175](https://github.com/brianmayclone/anyos/issues/175)
+added separate read-only attachments for `/etc`, `/usr` and installed
+library directories. Both sandbox checks reported success. Bubblewrap
+uses its own fallback for the optional `mount_setattr` syscall.
 
 - [Private tmpfs #146](https://github.com/brianmayclone/anyos/issues/146)
   stores data in bounded anyOS memory. The namespace test verifies
@@ -96,8 +98,8 @@ mounts. It currently exits 71 at the
   and a second pivot #164](https://github.com/brianmayclone/anyos/issues/164)
   preserve the visible submounts, procfs and open directory handles. Both
   switches require a private namespace with a single task. Disk bind
-  remounts can tighten `nosuid` and `nodev`. General read-only and
-  `noexec` disk remounts remain unsupported.
+  remounts can tighten `ro`, `nosuid` and `nodev`. They cannot relax an
+  established restriction. Disk `noexec` remounts remain unsupported.
 - The launcher uses [descriptor links #159](https://github.com/brianmayclone/anyos/issues/159)
   for Bash process substitution and [parent symlinks #162](https://github.com/brianmayclone/anyos/issues/162)
   to create its log directory. The [named pipe #85](https://github.com/brianmayclone/anyos/issues/85)
@@ -198,7 +200,9 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   and inode quotas, mode and mount flags, lazy detach with open files,
   and isolation across a mount namespace copy. Two root switches exercise
   recursive binds through directory descriptors, remount restrictions,
-  procfs visibility and the lifetime of the old root.
+  procfs visibility and the lifetime of the old root. Tests also check
+  that read-only directory binds reject changes through symlinks, prevent
+  writable shared mappings and keep the original writable mount separate.
   Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.

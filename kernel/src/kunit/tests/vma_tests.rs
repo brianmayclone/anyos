@@ -298,7 +298,7 @@ fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
     vma::init_process(parent, 0x7000_0000);
     let start = vma::alloc_region64(parent, 3 * page).unwrap();
     ctx.expect_true(
-        shared_files::register(parent, start, 3 * page, "/tmp/sample".into(), 5 * page),
+        shared_files::register(parent, start, 3 * page, ("/tmp/sample".into(), 1), 5 * page, Some(1)),
         "file metadata registered",
     );
     vma::clone_for_fork(parent, child);
@@ -320,7 +320,8 @@ fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
     {
         let right = shared_files::snapshot(child, start + 2 * page, start + 3 * page);
         ctx.expect_true(
-            right.len() == 1 && right[0].file_offset == 7 * page && right[0].path() == "/tmp/sample",
+            right.len() == 1 && right[0].file_offset == 7 * page && right[0].path() == "/tmp/sample"
+                && right[0].readonly_prot() == Some(1),
             "fork retains the original right-hand file offset after parent retirement",
         );
     }

@@ -420,6 +420,7 @@ pub(super) fn fs_errno(e: crate::fs::vfs::FsError) -> i32 {
     match e {
         FsError::NotFound => 2,
         FsError::PermissionDenied => 13,
+        FsError::ReadOnly => 30, // EROFS
         FsError::AlreadyExists => 17,
         FsError::NotADirectory => 20,
         FsError::IsADirectory => 21,
@@ -447,7 +448,7 @@ pub(super) fn linux_stat_identity(path: &str) -> (u64, u64) {
     if let Some(node) = crate::fs::vfs::tmpfs::node(path) {
         return node.identity();
     }
-    if let Some(crate::fs::vfs::tmpfs::Route::Disk(backing)) = mounts::private_mount(path) {
+    if let Some(crate::fs::vfs::tmpfs::Route::Disk { backing, .. }) = mounts::private_mount(path) {
         let dev = if backing.starts_with(LXE_ROOTFS) { 0x1cf } else { 1 };
         return (dev, linux_path_inode(&backing));
     }

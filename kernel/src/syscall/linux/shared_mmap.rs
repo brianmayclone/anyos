@@ -38,8 +38,9 @@ fn page_align_up(v: u64) -> u64 {
 }
 
 /// Register a MAP_SHARED file mapping for the current address space.
-pub(super) fn register_shared_file_mapping(addr: u64, len: u64, path: (String, u64), file_offset: u64) -> bool {
-    current_pd().is_some_and(|pd| shared_files::register(pd, addr, page_align_up(len), path, file_offset))
+pub(super) fn register_shared_file_mapping(addr: u64, len: u64, path: (String, u64), file_offset: u64,
+                                          readonly_prot: Option<u64>) -> bool {
+    current_pd().is_some_and(|pd| shared_files::register(pd, addr, page_align_up(len), path, file_offset, readonly_prot))
 }
 
 /// Clear the dirty bits the initial file fill produced. The mapping address
@@ -117,6 +118,7 @@ fn writeback_entry(
     range_end: u64,
     durable: bool,
 ) -> Result<(), i32> {
+    if entry.readonly_prot().is_some() { return Ok(()); }
     let map_end = entry.addr.saturating_add(entry.len);
     let start = entry.addr.max(range_start);
     let end = map_end.min(range_end);

@@ -838,30 +838,17 @@ pub(super) fn linux_copy_readlink_target(target: &str, buf_ptr: u64, buf_size: u
 }
 
 pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
-    let old_path = match linux_translate_user_path(old_ptr) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
-    };
-    let new_path = match linux_translate_user_path(new_ptr) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
-    };
-    if tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
-    if mounts::busy(&old_path) || mounts::busy(&new_path) || fifo::busy(&old_path) || fifo::busy(&new_path) {
-        return linux_err(EBUSY);
+    linux_renameat_impl(LINUX_AT_FDCWD, old_ptr, LINUX_AT_FDCWD, new_ptr, 0)
+}
+
+/// Follow ancestors in the Linux namespace before selecting a mount for
+/// a directory-entry operation. Never follow the final entry itself.
+fn namespace_entry(path: String) -> Result<String, i32> {
+    if mounts::current().is_some() {
+        linux_resolve_translated_path(&path, false, true)
+    } else {
+        Ok(path)
     }
-    let ret = match crate::fs::vfs::rename(&old_path, &new_path) {
-        Ok(()) => {
-            linux_resolve_cache_invalidate_path(&old_path);
-            linux_resolve_cache_invalidate_path(&new_path);
-            opath::moved(&old_path, Some(&new_path));
-            inotify::rename(&old_path, &new_path);
-            0
-        }
-        Err(e) => linux_fs_err(e),
-    };
-    trace::trace_path_op("rename", &old_path, Some(&new_path), ret);
-    ret
 }
 
 pub(super) fn linux_renameat(old_dirfd: i32, old_ptr: u64, new_dirfd: i32, new_ptr: u64) -> u64 {
@@ -897,15 +884,15 @@ fn linux_renameat_impl(
 ) -> u64 {
     const RENAME_NOREPLACE: u64 = 1;
 
-    let old_path = match linux_translate_at_path(old_dirfd, old_ptr) {
+    let old_path = match linux_translate_at_path(old_dirfd, old_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    let new_path = match linux_translate_at_path(new_dirfd, new_ptr) {
+    let new_path = match linux_translate_at_path(new_dirfd, new_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    if tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
+    if mounts::crosses_mount(&old_path, &new_path) || tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
     if mounts::busy(&old_path) || mounts::busy(&new_path) || fifo::busy(&old_path) || fifo::busy(&new_path) {
         return linux_err(EBUSY);
     }
@@ -971,7 +958,7 @@ fn linux_link_translated(old_path: &str, new_path: &str, nofollow: bool) -> u64 
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    if tmpfs::different_volumes(&old_resolved, &new_resolved) { return linux_err(18); }
+    if mounts::crosses_mount(&old_resolved, &new_resolved) || tmpfs::different_volumes(&old_resolved, &new_resolved) { return linux_err(18); }
     // A copy would break inode identity and charge the mount twice.
     if tmpfs::volume(&old_resolved).is_some() { return linux_err(EOPNOTSUPP); }
     if crate::fs::vfs::stat(&new_resolved).is_ok() || crate::fs::vfs::lstat(&new_resolved).is_ok() {
@@ -1076,7 +1063,7 @@ fn linux_copy_regular_file(old_path: &str, new_path: &str, mode: u16, uid: u16, 
 }
 
 pub(super) fn linux_symlink(target_ptr: u64, link_path_ptr: u64) -> u64 {
-    let link_path = match linux_translate_user_path(link_path_ptr) {
+    let link_path = match linux_translate_user_path(link_path_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1084,7 +1071,7 @@ pub(super) fn linux_symlink(target_ptr: u64, link_path_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_symlinkat(target_ptr: u64, dirfd: i32, link_path_ptr: u64) -> u64 {
-    let link_path = match linux_translate_at_path(dirfd, link_path_ptr) {
+    let link_path = match linux_translate_at_path(dirfd, link_path_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1148,7 +1135,7 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
 }
 
 pub(super) fn linux_unlink_path(path_ptr: u64) -> u64 {
-    let path = match linux_translate_user_path(path_ptr) {
+    let path = match linux_translate_user_path(path_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1156,7 +1143,7 @@ pub(super) fn linux_unlink_path(path_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_rmdir_path(path_ptr: u64) -> u64 {
-    let path = match linux_translate_user_path(path_ptr) {
+    let path = match linux_translate_user_path(path_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1167,7 +1154,7 @@ pub(super) fn linux_unlinkat(dirfd: i32, path_ptr: u64, flags: u64) -> u64 {
     if (flags & !LINUX_AT_REMOVEDIR) != 0 {
         return linux_err(EINVAL);
     }
-    let path = match linux_translate_at_path(dirfd, path_ptr) {
+    let path = match linux_translate_at_path(dirfd, path_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1175,6 +1162,7 @@ pub(super) fn linux_unlinkat(dirfd: i32, path_ptr: u64, flags: u64) -> u64 {
 }
 
 pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
+    if mounts::readonly(path) { return linux_err(30); }
     if mounts::busy(path) {
         return linux_err(EBUSY);
     }
@@ -1448,7 +1436,7 @@ pub(super) fn linux_fchmodat(dirfd: i32, path_ptr: u64, mode: u64, _flags: u64) 
 }
 
 pub(super) fn linux_chown(path_ptr: u64, uid: u32, gid: u32) -> u64 {
-    let path = match linux_translate_user_path(path_ptr) {
+    let path = match linux_translate_user_path(path_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1464,7 +1452,7 @@ pub(super) fn linux_fchown(fd: u32, uid: u32, gid: u32) -> u64 {
 }
 
 pub(super) fn linux_fchownat(dirfd: i32, path_ptr: u64, uid: u32, gid: u32) -> u64 {
-    let path = match linux_translate_at_path(dirfd, path_ptr) {
+    let path = match linux_translate_at_path(dirfd, path_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1552,6 +1540,7 @@ fn linux_access_translated(path: &str, mode: u64, follow_last: bool) -> u64 {
         crate::fs::vfs::lstat(path)
     };
     match ret {
+        Ok(_) if mode & 2 != 0 && mounts::readonly(path) => linux_err(30),
         Ok(st) if mode & 1 != 0 && st.file_type == crate::fs::file::FileType::Regular
             && tmpfs::volume(path).is_some_and(|(ram, _)| ram.quota.noexec) => linux_err(EACCES),
         Ok(st) => linux_check_access(&st, mode),

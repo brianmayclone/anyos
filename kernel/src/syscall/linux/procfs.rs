@@ -1235,7 +1235,7 @@ fn private_mounts(info: bool) -> Option<String> {
         } else if source == "/proc" {
             show_proc(&mut out, id, parent, &target);
         } else {
-            let mut opts = String::from("rw");
+            let mut opts = String::from(if bind.flags & mounts::MS_RDONLY != 0 { "ro" } else { "rw" });
             if bind.flags & mounts::MS_NOSUID != 0 { opts.push_str(",nosuid"); }
             if bind.flags & mounts::MS_NODEV != 0 { opts.push_str(",nodev"); }
             opts.push_str(",relatime");

@@ -33,6 +33,7 @@ pub(crate) fn fs_err(e: crate::fs::vfs::FsError) -> u32 {
     let errno: i32 = match e {
         FsError::NotFound => 2,           // ENOENT
         FsError::PermissionDenied => 13,  // EACCES
+        FsError::ReadOnly => 30, // EROFS
         FsError::AlreadyExists => 17,     // EEXIST
         FsError::NotADirectory => 20,     // ENOTDIR
         FsError::IsADirectory => 21,      // EISDIR

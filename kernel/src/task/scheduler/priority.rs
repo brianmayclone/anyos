@@ -311,6 +311,19 @@ pub(crate) fn set_linux_identity(tid: u32, state: crate::task::linux_identity::L
     }
 }
 
+/// A pending reap or a temporary identity snapshot can retain a namespace
+/// reference without having a working directory that needs rebasing.
+pub(crate) fn linux_mount_exclusive(id: u32) -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return false };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return false };
+    sched.threads[me].linux_identity.mounts.as_ref().is_some_and(|ns| ns.id == id)
+        && !sched.threads.iter().enumerate().any(|(idx, thread)| {
+            idx != me && thread.state != crate::task::thread::ThreadState::Terminated
+                && thread.linux_identity.mounts.as_ref().is_some_and(|ns| ns.id == id)
+        })
+}
+
 pub(crate) fn linux_task_ids(tid: u32) -> alloc::vec::Vec<u32> {
     let guard = SCHEDULER.lock();
     let Some(sched) = guard.as_ref() else { return alloc::vec::Vec::new() };

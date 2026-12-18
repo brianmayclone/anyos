@@ -1735,7 +1735,17 @@ pub(crate) fn user_page_writable(addr: u64) -> bool {
 
 /// Protect existing user pages. Skip holes in large lazy reservations by
 /// page-table level. Release the mutation lock between leaf tables.
-pub(crate) fn protect_user_pages(mut addr: u64, end: u64, prot: u64) -> bool {
+pub(crate) fn protect_user_pages(addr: u64, end: u64, prot: u64) -> bool {
+    apply_user_protection(addr, end, prot, false)
+}
+
+/// Freeze the write permission of a shared mapping opened read-only.
+/// The PTE restriction is inherited across fork and checked by mprotect.
+pub(crate) fn restrict_shared_user_pages(addr: u64, end: u64, prot: u64) -> bool {
+    prot & 2 == 0 && apply_user_protection(addr, end, prot, true)
+}
+
+fn apply_user_protection(mut addr: u64, end: u64, prot: u64, restrict_shared: bool) -> bool {
     if addr & 4095 != 0 || addr >= end || end > 1 << 47 { return false; }
     let nx = page_nx_flag();
     let mut changed = false;
@@ -1774,7 +1784,11 @@ pub(crate) fn protect_user_pages(mut addr: u64, end: u64, prot: u64) -> bool {
                         } else if prot & 2 != 0 {
                             flags |= PAGE_WRITABLE;
                         }
-                        let mask = PAGE_USER | PAGE_WRITABLE | PAGE_NX | PTE_COW_READONLY | PTE_USER_NONE;
+                        let mut mask = PAGE_USER | PAGE_WRITABLE | PAGE_NX | PTE_COW_READONLY | PTE_USER_NONE;
+                        if restrict_shared {
+                            flags |= PTE_SHARED_READONLY;
+                            mask |= PTE_SHARED_READONLY;
+                        }
                         if old & mask != flags {
                             // Preserve hardware updates to the dirty and accessed bits.
                             let _ = pte.fetch_update(Ordering::AcqRel, Ordering::Acquire,

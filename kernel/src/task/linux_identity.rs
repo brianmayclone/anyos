@@ -56,6 +56,8 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 /// root, never native VFS mount points. Normal fork shares the table.
 #[derive(Clone)]
 pub(crate) struct DirectoryBind {
+    /// Stable across pivots and namespace copies, distinct for every bind.
+    pub pin: Arc<()>,
     pub source: Arc<str>,
     pub target: Arc<str>,
     pub flags: u64,

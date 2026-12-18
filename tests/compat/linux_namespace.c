@@ -204,7 +204,7 @@ static int recursive_bind_child(const char *covered) {
     snprintf(path, sizeof(path), "/newroot%s", covered);
     CHECK(!stat(path, &s) && !stat("/newroot/proc/self", &s));
     unsigned long flags = MS_BIND | MS_REMOUNT | MS_SILENT | MS_NOSUID | MS_NODEV | MS_RELATIME;
-    CHECK(mount("none", "newroot", NULL, flags | MS_RDONLY, NULL) < 0);
+    CHECK(mount("none", "newroot", NULL, flags | MS_NOEXEC, NULL) < 0);
     CHECK(!mount("none", "newroot", NULL, flags, NULL));
     CHECK(mount("none", "newroot", NULL, flags & ~MS_NODEV, NULL) < 0);
     struct statfs fs;
@@ -220,6 +220,85 @@ static int recursive_bind_child(const char *covered) {
     CHECK(!umount2("newroot", MNT_DETACH));
     CHECK(stat(path, &s) < 0 && !statfs("newroot", &fs) && fs.f_type == 0x01021994);
     puts("RECURSIVE BIND PASS");
+    return 0;
+}
+
+static int readonly_bind_child(const char *covered) {
+    CHECK(!unshare(CLONE_NEWNS));
+    CHECK(!mkdir("newroot/etc", 0755) && !mkdir("newroot/proc", 0755));
+    CHECK(!symlink("etc", "newroot/through"));
+    int source = open("oldroot/tmp", O_PATH | O_DIRECTORY);
+    int target = open("newroot/etc", O_PATH | O_DIRECTORY);
+    CHECK(source >= 0 && target >= 0);
+    char src[64], dst[64], path[128], through[128];
+    snprintf(src, sizeof(src), "/proc/self/fd/%d", source);
+    snprintf(dst, sizeof(dst), "/proc/self/fd/%d", target);
+    CHECK(!mount(src, dst, NULL, MS_SILENT | MS_BIND | MS_REC, NULL));
+    CHECK(!close(source) && !close(target));
+    unsigned long flags = MS_BIND | MS_REMOUNT | MS_SILENT | MS_NOSUID | MS_NODEV | MS_RELATIME;
+    CHECK(!mount("none", "newroot/etc", NULL, flags | MS_RDONLY, NULL));
+    CHECK(mount("none", "newroot/etc", NULL, flags, NULL) < 0 && errno == EPERM);
+    source = open("oldroot/proc", O_PATH | O_DIRECTORY);
+    target = open("newroot/proc", O_PATH | O_DIRECTORY);
+    CHECK(source >= 0 && target >= 0);
+    snprintf(src, sizeof(src), "/proc/self/fd/%d", source);
+    snprintf(dst, sizeof(dst), "/proc/self/fd/%d", target);
+    CHECK(!mount(src, dst, NULL, MS_BIND | MS_REC | MS_SILENT, NULL));
+    CHECK(!close(source) && !close(target));
+    snprintf(path, sizeof(path), "/newroot/etc/%s", covered + 5);
+    snprintf(through, sizeof(through), "/newroot/through/%s", covered + 5);
+    struct statfs fs;
+    CHECK(!statfs(path, &fs) && (fs.f_flags & 7) == 7);
+    CHECK(access(path, W_OK) < 0 && errno == EROFS);
+    CHECK(open(path, O_WRONLY) < 0 && errno == EROFS);
+    CHECK(open(through, O_RDWR) < 0 && errno == EROFS);
+    CHECK(unlink(through) < 0 && errno == EROFS);
+    CHECK(rename(path, "/newroot/etc/renamed") < 0 && errno == EROFS);
+    CHECK(chmod(path, 0777) < 0 && errno == EROFS);
+    CHECK(chown(through, -1, -1) < 0 && errno == EROFS);
+    CHECK(truncate(path, 0) < 0 && errno == EROFS);
+    CHECK(mkdir("newroot/etc/d", 0700) < 0 && errno == EROFS);
+    CHECK(mkfifo("newroot/etc/p", 0600) < 0 && errno == EROFS);
+    CHECK(symlink("p", "newroot/through/l") < 0 && errno == EROFS);
+    int dir = open("/newroot/etc", O_RDONLY | O_DIRECTORY);
+    CHECK(dir >= 0 && openat(dir, covered + 5, O_WRONLY) < 0 && errno == EROFS);
+    int fd = open(path, O_RDONLY);
+    CHECK(fd >= 0 && fchmod(fd, 0777) < 0 && errno == EROFS);
+    CHECK(fd >= 0 && mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED &&
+          errno == EACCES);
+    void *view = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
+    CHECK(view != MAP_FAILED && mprotect(view, 4096, PROT_READ | PROT_WRITE) < 0 && errno == EACCES);
+    view = mremap(view, 4096, 8192, MREMAP_MAYMOVE);
+    CHECK(view != MAP_FAILED && mprotect(view, 8192, PROT_WRITE) < 0 && errno == EACCES);
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        if (syscall(SYS_pivot_root, "/newroot", "/newroot") != -1 || errno != EBUSY)
+            _exit(1);
+        _exit(mprotect(view, 4096, PROT_WRITE) < 0 && errno == EACCES ? 0 : 1);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(!munmap(view, 8192) && !close(fd));
+    snprintf(src, sizeof(src), "/oldroot%s", covered);
+    fd = open(src, O_WRONLY);
+    CHECK(fd >= 0 && write(fd, "Z", 1) == 1 && !close(fd));
+    CHECK(!umount2("oldroot", MNT_DETACH));
+    int old = open("/", O_DIRECTORY | O_RDONLY);
+    CHECK(old >= 0 && !chdir("newroot") && !syscall(SYS_pivot_root, ".", "."));
+    CHECK(!fchdir(old) && !umount2(".", MNT_DETACH) && !close(old) && !chdir("/"));
+    snprintf(path, sizeof(path), "/etc/%s", covered + 5);
+    CHECK(openat(dir, covered + 5, O_WRONLY) < 0 && errno == EROFS && !close(dir));
+    fd = open(path, O_RDONLY);
+    char value = 0;
+    CHECK(fd >= 0 && read(fd, &value, 1) == 1 && value == 'Z' && !close(fd));
+    CHECK(open(path, O_WRONLY) < 0 && errno == EROFS);
+    CHECK(!statfs("/", &fs) && fs.f_type == 0x01021994);
+    fd = open("/proc/self/mountinfo", O_RDONLY);
+    char info[2048] = {0};
+    CHECK(fd >= 0 && read(fd, info, sizeof(info)-1) > 0 && !close(fd));
+    CHECK(strstr(info, " /tmp /etc ro,nosuid,nodev"));
+    puts("READONLY SUBTREE PASS");
     return 0;
 }
 
@@ -256,6 +335,10 @@ static int pivot_child(const char *covered) {
     CHECK(pid >= 0);
     if (!pid) _exit(recursive_bind_child(covered));
     int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(readonly_bind_child(covered));
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     CHECK(!mount("oldroot", "oldroot", NULL, MS_SILENT | MS_REC | MS_PRIVATE, NULL));
     CHECK(!umount2("oldroot", MNT_DETACH));
