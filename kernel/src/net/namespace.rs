@@ -22,6 +22,7 @@ pub struct NetworkNamespace {
     id: u32,
     /// Never forward transit traffic until enabled by a network administrator.
     forward_ipv4: AtomicBool,
+    loopback_up: AtomicBool,
     pub(crate) tcp: Spinlock<Option<Vec<Option<tcp::tcb::Tcb>>>>,
     pub(super) udp: Spinlock<Option<BTreeMap<u16, udp::PortConfig>>>,
     pub(super) ping: Spinlock<Vec<super::icmp::PingReply>>,
@@ -48,6 +49,16 @@ impl core::fmt::Debug for NetworkNamespace {
 }
 
 impl NetworkNamespace {
+    pub fn loopback_up(&self) -> bool {
+        self.loopback_up.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_loopback_up(&self, up: bool) -> bool {
+        if self.id == 0 { return false; }
+        self.loopback_up.store(up, Ordering::Release);
+        true
+    }
+
     pub fn ipv4_forwarding(&self) -> bool {
         self.forward_ipv4.load(Ordering::Acquire)
     }
@@ -64,6 +75,7 @@ impl NetworkNamespace {
         Self {
             id,
             forward_ipv4: AtomicBool::new(false),
+            loopback_up: AtomicBool::new(true),
             tcp: Spinlock::new(None),
             udp: Spinlock::new(None),
             ping: Spinlock::new(Vec::new()),

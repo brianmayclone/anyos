@@ -1738,6 +1738,35 @@ static int network_mount(void) {
     return 0;
 }
 
+static int loopback_flags(int admin) {
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    struct ifreq req = { .ifr_name = "lo" };
+    CHECK(fd >= 0 && !ioctl(fd, SIOCGIFFLAGS, &req));
+    CHECK(req.ifr_flags == (IFF_UP | IFF_RUNNING | IFF_LOOPBACK));
+    req.ifr_flags = 0;
+    if (!admin) {
+        CHECK(ioctl(fd, SIOCSIFFLAGS, &req) == -1 && errno == EPERM);
+    } else {
+        struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(29717),
+                                    .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+        CHECK(!bind(fd, (struct sockaddr *)&addr, sizeof(addr)));
+        CHECK(!ioctl(fd, SIOCSIFFLAGS, &req));
+        CHECK(!ioctl(fd, SIOCGIFFLAGS, &req) && req.ifr_flags == IFF_LOOPBACK);
+        CHECK(sendto(fd, "X", 1, 0, (struct sockaddr *)&addr, sizeof(addr)) == -1 && errno == ENETUNREACH);
+        req.ifr_flags = IFF_UP;
+        CHECK(!ioctl(fd, SIOCSIFFLAGS, &req));
+        CHECK(sendto(fd, "Y", 1, 0, (struct sockaddr *)&addr, sizeof(addr)) == 1);
+        char c;
+        CHECK(read(fd, &c, 1) == 1 && c == 'Y');
+        req.ifr_flags = 0;
+        CHECK(!ioctl(fd, SIOCSIFFLAGS, &req)); // Restore through RTM_NEWLINK.
+    }
+    strcpy(req.ifr_name, "missing");
+    CHECK(ioctl(fd, SIOCGIFFLAGS, &req) < 0 && errno == ENODEV);
+    CHECK(!close(fd));
+    return 0;
+}
+
 static int network_loopback(void) {
     int route = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
     CHECK(route >= 0);
@@ -1776,6 +1805,7 @@ static int check_forwarding(int active, int admin) {
 }
 
 static int network_stacks(void) {
+    CHECK(!loopback_flags(0));
     CHECK(!check_forwarding(0, 1));
     int sysctl = open("/proc/sys/net/ipv4/ip_forward", O_CREAT | O_WRONLY | O_TRUNC, 0644);
     CHECK(sysctl >= 0);
@@ -1804,6 +1834,7 @@ static int network_stacks(void) {
     CHECK(setns(-1, CLONE_NEWNET) == -1 && errno == EBADF);
     for (int i = 0; i < 2; i++) {
         CHECK(!unshare(CLONE_NEWNET));
+        CHECK(!loopback_flags(1));
         CHECK(!network_loopback());
         CHECK(!check_forwarding(0, 0));
         CHECK(write(sysctl, "0", 1) == -1 && errno == EPERM);
@@ -1860,6 +1891,7 @@ static int network_stacks(void) {
         CHECK(!setns(handles[0], CLONE_NEWNET));
         CHECK(!stat("/proc/self/ns/net", &observed) && observed.st_ino == identity[0].st_ino);
         CHECK(!setuid(1000));
+        CHECK(!loopback_flags(0));
         CHECK(unshare(CLONE_NEWNET) < 0 && errno == EPERM);
         CHECK(setns(initial, CLONE_NEWNET) < 0 && errno == EPERM);
         _exit(0);
