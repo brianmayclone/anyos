@@ -362,11 +362,6 @@ int WIN(GetExitCodeThread, 8) GetExitCodeThread(u32 h, u32 *out) {
 
 typedef void(__cdecl *Init)(void);
 typedef int(__cdecl *Check)(void);
-typedef struct {
-    Init *begin, *end, *limit;
-} ExitTable;
-static ExitTable process_exit;
-static Callback tls_exit;
 static int app_type, file_mode, new_mode, commit_mode;
 #define crt_errno (*(int *)PTR(teb() + 0x810))
 CRT int *_errno(void) { return &crt_errno; }
@@ -412,52 +407,6 @@ CRT int _initterm_e(Check *start, Check *end) {
         }
     return 0;
 }
-CRT int _initialize_onexit_table(ExitTable *t) {
-    if (!t)
-        return -1;
-    t->begin = t->end = t->limit = NULL;
-    return 0;
-}
-CRT int _register_onexit_function(ExitTable *t, Init function) {
-    if (!t || !function)
-        return -1;
-    if (t->end == t->limit) {
-        u32 n = t->begin ? (u32)(t->end - t->begin) : 0;
-        if (n > 65536)
-            return -1;
-        Init *items = realloc(t->begin, (n + 16) * sizeof(Init));
-        if (!items)
-            return -1;
-        t->begin = items;
-        t->end = items + n;
-        t->limit = t->end + 16;
-    }
-    *t->end++ = function;
-    return 0;
-}
-CRT int _execute_onexit_table(ExitTable *t) {
-    if (!t)
-        return -1;
-    while (t->begin != t->end)
-        (*--t->end)();
-    free(t->begin);
-    return _initialize_onexit_table(t);
-}
-CRT int _crt_atexit(Init fn) { return _register_onexit_function(&process_exit, fn); }
-CRT void _register_thread_local_exe_atexit_callback(Callback cb) { tls_exit = cb; }
-CRT void _cexit(void) {
-    if (tls_exit) {
-        Callback cb = tls_exit;
-        tls_exit = NULL;
-        cb(NULL, 0, NULL);
-    }
-    _execute_onexit_table(&process_exit);
-}
-CRT __declspec(noreturn) void exit(int code) {
-    _cexit();
-    ExitProcess(code);
-}
-CRT __declspec(noreturn) void _exit(int code) { ExitProcess(code); }
 CRT __declspec(noreturn) void abort(void) {
     print("WXE32: abort\n");
     ExitProcess(3);
@@ -516,6 +465,8 @@ void WIN(DeleteCriticalSection, 4) DeleteCriticalSection(CS *c) {
     c->debug = c->sem = c->spin = 0;
     c->lock = 0;
 }
+#include "../crt_exit.h"
+
 u32 WIN(VirtualQuery, 12) VirtualQuery(const void *p, u32 *out, u32 bytes) {
     u32 wide[12];
     if (!out || bytes < 28) {

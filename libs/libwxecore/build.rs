@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-changed=keyboard.h");
     println!("cargo:rerun-if-changed=dos_path.h");
+    println!("cargo:rerun-if-changed=crt_exit.h");
     println!("cargo:rerun-if-changed=gdi_raster.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-changed=identity.h");
@@ -154,6 +155,7 @@ fn build_graphics() {
         "slist",
         "gdi",
         "profile",
+        "crt_exit",
         "strings",
         "services",
         "registry",

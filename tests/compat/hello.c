@@ -50,8 +50,24 @@ void test_msi(void);
 #include "windows_crack_url.h"
 #include "windows_stream.h"
 
+IMPORT int _crt_atexit(void (*)(void));
+IMPORT __declspec(noreturn) void exit(int);
+IMPORT __declspec(noreturn) void _exit(int);
+
+static void at_child_exit(void) { ExitProcess(88); }
+
 void mainCRTStartup(void) {
   const Unit *mode = _get_wide_winmain_command_line();
+  if (mode && CompareStringOrdinal(mode, -1, L"crt", -1, 0) == 2) {
+    if (_crt_atexit(at_child_exit))
+      ExitProcess(1);
+    exit(2);
+  }
+  if (mode && CompareStringOrdinal(mode, -1, L"fast", -1, 0) == 2) {
+    if (_crt_atexit(at_child_exit))
+      ExitProcess(1);
+    _exit(89);
+  }
   if (!test_crack_url())
     ExitProcess(193);
   if (mode && CompareStringOrdinal(mode, -1, L"http", -1, 0) == 2)

@@ -99,3 +99,19 @@ static int launch_ndr_child(void) {
            GetExitCodeProcess(child.process, &status) && status == 80 &&
            CloseHandle(child.process) && CloseHandle(child.thread);
 }
+
+// Observe shutdown behavior from another address space.
+static int test_exit_children(void) {
+    static Unit normal[] = L"\"/system/bin/hello.exe\" crt";
+    static Unit immediate[] = L"\"/system/bin/hello.exe\" fast";
+    static uintptr_t startup[13] = {sizeof startup};
+    for (unsigned i = 0; i < 2; ++i) {
+        ChildInfo child;
+        unsigned status;
+        if (!CreateProcessW(NULL, i ? immediate : normal, NULL, NULL, 0, 0, NULL, NULL, startup, &child) ||
+            WaitForSingleObject(child.process, 10000) || !GetExitCodeProcess(child.process, &status) ||
+            status != 88 + i || !CloseHandle(child.process) || !CloseHandle(child.thread))
+            return 0;
+    }
+    return 1;
+}

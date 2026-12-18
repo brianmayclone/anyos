@@ -151,6 +151,7 @@ static int test_mutex_access(void) {
 #include "windows_resources64.h"
 #include "windows_version.h"
 #include "windows_children.h"
+#include "windows_crt_exit.h"
 #include "windows_nls.h"
 
 static int equal(const char *a, const char *b) {
@@ -295,6 +296,8 @@ void test_runtime(void) {
     if (format_error)
         ExitProcess(format_error);
     test_pipes();
+    if (!test_exit_tables() || !test_exit_children())
+        ExitProcess(252);
     test_children();
     test_tokens();
     test_locale();

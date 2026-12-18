@@ -309,6 +309,13 @@ llvm-dlltool -m i386 -k -d "$work/http.def" -l "$work/http.lib"
 cat > "$work/ucrtbase.def" <<'DEF'
 LIBRARY ucrtbase.dll
 EXPORTS
+ _initialize_onexit_table
+ _register_onexit_function
+ _execute_onexit_table
+ _crt_atexit
+ atexit
+ _cexit
+ _register_thread_local_exe_atexit_callback
  strerror
  strerror_s
  qsort
