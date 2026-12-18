@@ -1774,6 +1774,45 @@ static int inspect_sockets(int mode, int sock, int file, int held, ino_t ino) {
     return 0;
 }
 
+static int proc_start_time(unsigned long long *start) {
+    char text[1024] = {};
+    int fd = open("/proc/self/stat", O_RDONLY);
+    CHECK(fd >= 0 && read(fd, text, sizeof text - 1) > 0 && !close(fd));
+    char *end = strrchr(text, ')');
+    CHECK(end);
+    char *save = NULL, *word = strtok_r(end + 1, " \n", &save);
+    unsigned long long bytes = 0, pages = 0;
+    for (int field = 3; field <= 52; ++field) {
+        CHECK(word);
+        if (field == 20) CHECK(atoi(word) >= 1);
+        if (field == 22) *start = strtoull(word, NULL, 10);
+        if (field == 23) bytes = strtoull(word, NULL, 10);
+        if (field == 24) pages = strtoull(word, NULL, 10);
+        word = strtok_r(NULL, " \n", &save);
+    }
+    CHECK(!word && *start && bytes >= pages * 4096 && pages);
+    return 0;
+}
+
+static int proc_lifetime(void) {
+    unsigned long long before = 0, after = 0;
+    CHECK(!proc_start_time(&before));
+    void *p = mmap(NULL, 1048576, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(p != MAP_FAILED);
+    memset(p, 1, 1048576);
+    usleep(30000);
+    CHECK(!proc_start_time(&after) && before == after && !munmap(p, 1048576));
+    int pid = fork(), status;
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!proc_start_time(&after) && after > before);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    puts("PROC START TIME PASS");
+    return 0;
+}
+
 static int proc_sockets(int mode) {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     int file = open("/proc/self/stat", O_RDONLY);
@@ -3205,6 +3244,7 @@ int main(int argc, char **argv) {
     CHECK(disk_root() == 0);
     CHECK(nested_disk_root() == 0);
     CHECK(threaded_disk_root() == 0);
+    CHECK(!proc_lifetime());
     CHECK(!proc_container());
     CHECK(private_worker_mount() == 0);
     struct stat before, after;

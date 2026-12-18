@@ -1622,11 +1622,15 @@ fn linux_proc_pid_stat(pid: u32) -> String {
     };
     let name = sanitize_comm(&thread.name);
     let state = proc_state_char(thread.state);
-    let utime = thread.cpu_ticks as u64;
+    // Linux reports both CPU time and field 22 (starttime) in USER_HZ.
+    // Runtimes compare (pid, starttime) to detect recycled process IDs.
+    let hz = crate::arch::hal::timer_frequency_hz().max(1);
+    let utime = thread.cpu_ticks as u64 * 100 / hz;
+    let starttime = thread.created_ticks.saturating_mul(100) / hz;
     let rss = thread.user_pages as u64;
     let vsize = rss.saturating_mul(4096);
     format!(
-        "{} ({}) {} {} {} {} 0 -1 0 0 0 0 0 {} 0 0 20 0 1 0 0 {} {} 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+        "{} ({}) {} {} {} {} 0 -1 0 0 0 0 0 {} 0 0 0 20 0 1 0 {} {} {} 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
         thread.tid,
         name,
         state,
@@ -1634,6 +1638,7 @@ fn linux_proc_pid_stat(pid: u32) -> String {
         thread.tid,
         thread.tid,
         utime,
+        starttime,
         vsize,
         rss
     )
