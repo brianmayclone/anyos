@@ -80,7 +80,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom GetComputerNameW GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeRandomStrong WxeMemoryStats WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
+            "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeRandomStrong WxeMemoryStats WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
         ("user32", "GetSysColor WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled SendMessageW TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets GetDpiForSystem GetSystemMetrics GetDC GetClientRect RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeWindowIcon WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
@@ -146,6 +146,9 @@ fn build_graphics() {
         "crypt",
         "authenticode",
         "wintrust",
+        "rstrtmgr",
+        "msdelta",
+        "bcrypt",
         "nls",
         "find",
         "cabinet",
@@ -193,7 +196,7 @@ fn build_graphics() {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
-            | "crypt" | "authenticode" | "wintrust"
+            | "crypt" | "authenticode" | "wintrust" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "memory_status" | "heap_size" | "rpc" | "ndr"
             | "xml_parser" | "xml_dom" | "automation" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
@@ -208,7 +211,7 @@ fn build_graphics() {
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-sized-deallocation"][..],
                 "exception" => &["-funwind-tables"],
-                "wintrust" | "authenticode" => &[
+                "wintrust" | "authenticode" | "bcrypt" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
                 _ => &[],

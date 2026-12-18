@@ -329,6 +329,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:rpc" => priv_syscall_stub(0x02c1),
         "win32:service" => priv_syscall_stub(0x02c2),
         "win32:global-atom" => priv_syscall_stub(0x02c3),
+        "win32:restart-list" => priv_syscall_stub(0x02c4),
         // CRT heap: malloc(size)/free(ptr)/realloc(ptr,size)/calloc(n,size).
         "crt:leaf" | "rtl:version" => crt_leaf(name),
         "crt:wgetmainargs" => getmainargs(true),

@@ -156,3 +156,79 @@ pub(super) fn close(fd: u32) -> u32 {
     let _reservation = Reservation::closing(fd);
     crate::syscall::handlers::sys_close(fd)
 }
+
+/// Resolve a Restart Manager file set against this user's live WXE opens.
+/// The session and its resources belong to the PE runtime. Copy user data
+/// before locking WXE_PROCESSES and release it before returning any result.
+pub(super) fn restart_list(count: u64, paths: u64, out: u64, sizes: u64) -> Result<(), u32> {
+    const STRIDE: u64 = 260 * 2;
+    const INFO_BYTES: usize = 668; // RM_PROCESS_INFO for both Windows ABIs
+    if count > 1024 || (count != 0 && paths == 0) {
+        return Err(160); // ERROR_BAD_ARGUMENTS
+    }
+    let capacity = read_user_u32(sizes).ok_or(160u32)? as usize;
+    let mut resources = Vec::new();
+    resources.try_reserve_exact(count as usize).map_err(|_| 14u32)?;
+    for index in 0..count {
+        let ptr = paths.checked_add(index * STRIDE).ok_or(160u32)?;
+        let name = read_user_utf16_z(ptr, 260).ok_or(160u32)?;
+        if !matches!(name.as_bytes(), [b'C' | b'c', b':', b'/' | b'\\', ..]) {
+            return Err(160);
+        }
+        let mut path = dos_path_to_native(&name).ok_or(160u32)?;
+        if crate::fs::vfs::stat(&path).is_ok_and(|s| s.file_type == crate::fs::file::FileType::Directory) {
+            return Err(5); // RmGetList cannot list holders of a directory.
+        }
+        path.make_ascii_lowercase();
+        resources.push(path);
+    }
+    resources.sort_unstable();
+    resources.dedup();
+    let matches = |path: &str| {
+        resources.binary_search_by(|name| {
+            name.bytes().cmp(path.bytes().map(|b| b.to_ascii_lowercase()))
+        }).is_ok()
+    };
+    let uid = crate::syscall::handlers::sys_getuid() as u16;
+    let mut owners = Vec::new();
+    let maximum = WXE_PROCESSES.lock().len();
+    owners.try_reserve_exact(maximum).map_err(|_| 14u32)?;
+    {
+        let table = WXE_PROCESSES.lock();
+        for process in table.iter() {
+            let Some((pid, owner)) = process.identity else { continue };
+            if !process.open_files.iter().flatten().any(|f| f.fd.is_some() && matches(&f.path)) {
+                continue;
+            }
+            if uid != owner {
+                return Err(5);
+            }
+            if owners.len() == maximum {
+                return Err(1237); // ERROR_RETRY, process table grew during the snapshot
+            }
+            let mut info = [0u8; INFO_BYTES];
+            info[..4].copy_from_slice(&pid.to_le_bytes());
+            info[4..12].copy_from_slice(&process.created_filetime.to_le_bytes());
+            let name = process.image_path.rsplit(['/', '\\']).next().unwrap_or_default();
+            for (dst, unit) in info[12..522].chunks_exact_mut(2).zip(name.encode_utf16()) {
+                dst.copy_from_slice(&unit.to_le_bytes());
+            }
+            info[656..660].copy_from_slice(&1u32.to_le_bytes()); // RmStatusRunning
+            owners.push(info);
+        }
+    }
+    let needed = owners.len();
+    if !write_user_u32(sizes, needed as u32) {
+        return Err(160);
+    }
+    if needed > capacity || (needed != 0 && out == 0) {
+        return Err(234); // ERROR_MORE_DATA
+    }
+    for (index, record) in owners.iter().enumerate() {
+        let ptr = out.checked_add((index * INFO_BYTES) as u64).ok_or(160u32)?;
+        if !crate::syscall::handlers::helpers::copy_to_user_bytes(ptr, record, INFO_BYTES) {
+            return Err(160);
+        }
+    }
+    Ok(())
+}

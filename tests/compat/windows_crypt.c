@@ -360,6 +360,9 @@ static int check_versions(int odt, int retail) {
 
 #include "windows_catalog_attrs.h"
 #include "windows_catalog_admin.h"
+#include "windows_bcrypt.h"
+#include "windows_msdelta.h"
+#include "windows_rstrtmgr.h"
 
 static int run(void) {
     int retail = GetFileAttributesW(L"C:/Users/Default/Office/Setup32.exe") != UINT32_MAX;
@@ -398,6 +401,12 @@ static int run(void) {
     int code = test_catalog_attrs();
     if (!code)
         code = test_catalog_admin();
+    if (!code)
+        code = test_bcrypt();
+    if (!code)
+        code = test_msdelta();
+    if (!code)
+        code = test_restart_manager();
     if (!code)
         code = test_opus();
     if (!code && odt)

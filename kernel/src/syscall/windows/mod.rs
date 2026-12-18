@@ -184,6 +184,7 @@ struct WxeProcessModule {
 
 struct WxeProcessState {
     identity: Option<(u32, u16)>,
+    created_filetime: u64,
     pd: u64,
     peb_base: u64,
     teb_base: u64,
@@ -228,10 +229,12 @@ pub fn register_process(init: WxeProcessInit) {
         });
     }
 
+    let created_filetime = filetime_now();
     let mut table = WXE_PROCESSES.lock();
     table.retain(|proc| proc.pd != init.pd);
     table.push(WxeProcessState {
         identity: None,
+        created_filetime,
         pd: init.pd,
         peb_base: init.peb_base,
         teb_base: init.teb_base,
@@ -446,6 +449,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         // Debugger output is independent of the application's standard
         // streams. A redirected pipe may contain a private child protocol.
         0x02c3 => return atoms::dispatch(a1, a2, a3, a4),
+        0x02c4 => {
+            if !super::syscall_capability_allowed(super::SYS_STAT) {
+                return 5; // ERROR_ACCESS_DENIED
+            }
+            return sharing::restart_list(a1, a2, a3, a4).err().unwrap_or(0) as u64;
+        }
         0x02c1 => return rpc::dispatch(a1 as u32, a2, a3, a4).err().unwrap_or(0) as u64,
         0x02c2 if a1 == 1 => return security::service_mask(a2, a3, a4).err().unwrap_or(0) as u64,
         #[cfg(target_arch = "x86_64")]
@@ -746,11 +755,14 @@ fn nt_delay_execution(_alertable: u64, delay_interval_ptr: u64) -> u32 {
     }
 }
 
-fn nt_query_system_time(system_time_ptr: u64) -> u32 {
-    let filetime = crate::time::wall_clock_unix_ms()
+fn filetime_now() -> u64 {
+    crate::time::wall_clock_unix_ms()
         .saturating_add(UNIX_TO_WINDOWS_EPOCH_SECS * 1000)
-        .saturating_mul(WINDOWS_TICK_HZ / 1000);
-    if write_user_u64(system_time_ptr, filetime) {
+        .saturating_mul(WINDOWS_TICK_HZ / 1000)
+}
+
+fn nt_query_system_time(system_time_ptr: u64) -> u32 {
+    if write_user_u64(system_time_ptr, filetime_now()) {
         STATUS_SUCCESS
     } else {
         STATUS_ACCESS_VIOLATION

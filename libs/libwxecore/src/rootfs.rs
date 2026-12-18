@@ -18,6 +18,9 @@ ole32.dll
 oleaut32.dll
 oleacc.dll
 netapi32.dll
+bcrypt.dll
+msdelta.dll
+rstrtmgr.dll
 crypt32.dll
 wintrust.dll
 combase.dll
@@ -1112,6 +1115,7 @@ kernelbase.dll!SizeofResource=forward:wxegdi.dll!SizeofResource
 kernelbase.dll!LockResource=forward:wxegdi.dll!LockResource
 kernel32.dll!WxeKeyboardLayout=win32:keyboard:layout
 kernel32.dll!WxeCurrentPrincipal=win32:security:principal
+kernel32.dll!WxeRestartList=win32:restart-list
 kernel32.dll!WxeRandomStrong=win32:security:random
 kernel32.dll!WxeMemoryStats=win32:system:memory
 kernel32.dll!GlobalMemoryStatusEx=forward:kernelbase.dll!GlobalMemoryStatusEx
@@ -1121,6 +1125,21 @@ advapi32.dll!SystemFunction036=forward:wxegdi.dll!SystemFunction036
 kernel32.dll!WxeLocalUserName=win32:security:local-user
 kernel32.dll!WxeLocalHostName=win32:security:local-host
 kernel32.dll!GetComputerNameW=forward:secur32.dll!GetComputerNameW
+bcrypt.dll!BCryptOpenAlgorithmProvider=forward:wxegdi.dll!BCryptOpenAlgorithmProvider
+bcrypt.dll!BCryptCloseAlgorithmProvider=forward:wxegdi.dll!BCryptCloseAlgorithmProvider
+bcrypt.dll!BCryptCreateHash=forward:wxegdi.dll!BCryptCreateHash
+bcrypt.dll!BCryptHashData=forward:wxegdi.dll!BCryptHashData
+bcrypt.dll!BCryptFinishHash=forward:wxegdi.dll!BCryptFinishHash
+bcrypt.dll!BCryptDestroyHash=forward:wxegdi.dll!BCryptDestroyHash
+bcrypt.dll!BCryptGetProperty=forward:wxegdi.dll!BCryptGetProperty
+bcrypt.dll!BCryptGenRandom=forward:wxegdi.dll!BCryptGenRandom
+msdelta.dll!ApplyDeltaB=forward:wxegdi.dll!ApplyDeltaB
+msdelta.dll!CreateDeltaB=forward:wxegdi.dll!CreateDeltaB
+msdelta.dll!DeltaFree=forward:wxegdi.dll!DeltaFree
+rstrtmgr.dll!RmStartSession=forward:wxegdi.dll!RmStartSession
+rstrtmgr.dll!RmRegisterResources=forward:wxegdi.dll!RmRegisterResources
+rstrtmgr.dll!RmGetList=forward:wxegdi.dll!RmGetList
+rstrtmgr.dll!RmEndSession=forward:wxegdi.dll!RmEndSession
 crypt32.dll!CryptQueryObject=forward:wxegdi.dll!CryptQueryObject
 crypt32.dll!CertCloseStore=forward:wxegdi.dll!CertCloseStore
 crypt32.dll!CryptMsgClose=forward:wxegdi.dll!CryptMsgClose
@@ -1613,6 +1632,9 @@ const BASE_DLLS: &[&str] = &[
     "wininet.dll",
     "oleacc.dll",
     "netapi32.dll",
+    "bcrypt.dll",
+    "msdelta.dll",
+    "rstrtmgr.dll",
     "crypt32.dll",
     "wintrust.dll",
 ];
