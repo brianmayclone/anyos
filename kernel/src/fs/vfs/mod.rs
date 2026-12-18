@@ -6043,7 +6043,7 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
     drop(vfs);
     if let Some(handle) = tmp {
         if !tmpfs::node(&path).is_some_and(|node| Arc::ptr_eq(&node, &handle.node)) {
-            return Err(FsError::NotFound);
+            return crate::syscall::linux::stacked_name(&path, &handle.node).ok_or(FsError::NotFound);
         }
     } else {
         return tmpfs::disk_name(path);

@@ -172,11 +172,63 @@ static int tmpfs_child(const char *covered) {
     return 0;
 }
 
+static int stacked_pivot_child(const char *covered) {
+    CHECK(!unshare(CLONE_NEWNS));
+    int oldroot = open("/", O_DIRECTORY | O_RDONLY);
+    int oldpath = open("/", O_DIRECTORY | O_PATH);
+    CHECK(oldroot >= 0 && oldpath >= 0 && !mkdir("stage-only", 0700));
+    CHECK(!chdir("/newroot") && !syscall(SYS_pivot_root, ".", "."));
+    struct stat s;
+    CHECK(!stat(covered, &s) && stat("/stage-only", &s) < 0);
+    CHECK(!fchdir(oldpath) && !fchdir(oldroot));
+    CHECK(!stat("stage-only", &s) && stat("/stage-only", &s) < 0);
+    CHECK(!umount2(".", MNT_DETACH) && !chdir("/"));
+    CHECK(!stat(covered, &s) && !stat("/proc/self", &s));
+    CHECK(open("/dev/null", O_RDONLY) < 0 && fchdir(oldroot) < 0 && !close(oldroot));
+    CHECK(fchdir(oldpath) < 0 && !close(oldpath));
+    puts("STACKED PIVOT PASS");
+    return 0;
+}
+
+static int recursive_bind_child(const char *covered) {
+    CHECK(!unshare(CLONE_NEWNS));
+    int source = open("oldroot", O_PATH | O_DIRECTORY);
+    int target = open("newroot", O_PATH | O_DIRECTORY);
+    CHECK(source >= 0 && target >= 0);
+    char src[64], dst[64], path[128];
+    snprintf(src, sizeof(src), "/proc/self/fd/%d", source);
+    snprintf(dst, sizeof(dst), "/proc/self/fd/%d", target);
+    CHECK(!mount(src, dst, NULL, MS_SILENT | MS_BIND | MS_REC, NULL));
+    CHECK(!close(source) && !close(target));
+    struct stat s;
+    snprintf(path, sizeof(path), "/newroot%s", covered);
+    CHECK(!stat(path, &s) && !stat("/newroot/proc/self", &s));
+    unsigned long flags = MS_BIND | MS_REMOUNT | MS_SILENT | MS_NOSUID | MS_NODEV | MS_RELATIME;
+    CHECK(mount("none", "newroot", NULL, flags | MS_RDONLY, NULL) < 0);
+    CHECK(!mount("none", "newroot", NULL, flags, NULL));
+    CHECK(mount("none", "newroot", NULL, flags & ~MS_NODEV, NULL) < 0);
+    struct statfs fs;
+    CHECK(!statfs("newroot", &fs) && (fs.f_flags & 6) == 6);
+    CHECK(open("/newroot/dev/null", O_RDONLY) < 0);
+    CHECK(!umount2("oldroot", MNT_DETACH));
+    CHECK(!stat(path, &s) && !stat("/newroot/proc/self", &s));
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(stacked_pivot_child(covered));
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(!umount2("newroot", MNT_DETACH));
+    CHECK(stat(path, &s) < 0 && !statfs("newroot", &fs) && fs.f_type == 0x01021994);
+    puts("RECURSIVE BIND PASS");
+    return 0;
+}
+
 static int pivot_child(const char *covered) {
     CHECK(syscall(SYS_pivot_root, "/tmp", "/tmp/old") < 0 && errno == EPERM);
     CHECK(!unshare(CLONE_NEWUSER | CLONE_NEWNS));
     int disk = open("/tmp", O_DIRECTORY | O_RDONLY);
-    CHECK(disk >= 0);
+    int proc = open("/proc", O_PATH);
+    CHECK(disk >= 0 && proc >= 0);
     CHECK(!mount("tmpfs", "/tmp", "tmpfs", MS_NODEV | MS_NOSUID, NULL));
     CHECK(!chdir("/tmp") && !mkdir("newroot", 0755) && !mkdir("oldroot", 0755));
     CHECK(!mount("newroot", "newroot", NULL, MS_BIND | MS_REC | MS_SILENT | 0xc0ed0000UL, NULL));
@@ -195,9 +247,16 @@ static int pivot_child(const char *covered) {
     int fd = openat(disk, covered + 5, O_RDONLY);
     CHECK(fd >= 0 && !close(fd));
     CHECK(!stat("oldroot/proc/self", &s));
+    int mounted = openat(proc, "self/mountinfo", O_CLOEXEC | O_RDONLY);
+    CHECK(mounted >= 0 && !close(mounted) && !close(proc));
     CHECK(!mkdir("proc", 0755));
     CHECK(!mount("oldroot/proc", "proc", NULL, MS_SILENT | MS_BIND | MS_REC, NULL));
     CHECK(!stat("/proc/self", &s));
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(recursive_bind_child(covered));
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     CHECK(!mount("oldroot", "oldroot", NULL, MS_SILENT | MS_REC | MS_PRIVATE, NULL));
     CHECK(!umount2("oldroot", MNT_DETACH));
     CHECK(stat(path, &s) < 0 && openat(disk, covered + 5, O_RDONLY) < 0 && !close(disk));

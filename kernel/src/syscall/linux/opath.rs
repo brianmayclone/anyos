@@ -127,7 +127,9 @@ pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
     let file = f.file.clone();
     drop(files);
     match &file.ram {
-        Some(pin) if !tmpfs::node(&path).is_some_and(|node| Arc::ptr_eq(pin, &node)) => Err(ENOENT),
+        Some(pin) if !tmpfs::node(&path).is_some_and(|node| Arc::ptr_eq(pin, &node)) => {
+            mounts::stacked_name(&path, pin).ok_or(ENOENT)
+        }
         None if tmpfs::volume(&path).is_some() => Err(ENOENT),
         _ => Ok(path),
     }

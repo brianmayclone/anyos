@@ -38,6 +38,16 @@ pub(super) fn linux_openat(dirfd: i32, path_ptr: u64, linux_flags: u64, mode: u6
     }
     if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         return match result {
+            Ok(abs) if linux_path_under_rootfs("/proc", &abs)
+                && !raw_path.split('/').any(|part| part == "..") => {
+                // A procfs directory description still refers to its own
+                // mount when pivot_root hides /proc in the active tree.
+                match procfs::visible_proc_node(&abs) {
+                    Some((file, pid)) => linux_open_proc_fd_entry(&abs, file, pid, linux_flags)
+                        .unwrap_or_else(|| linux_open_proc_file(&abs, file, pid, linux_flags)),
+                    None => linux_err(ENOENT),
+                }
+            }
             Ok(abs) => linux_open_linux_path(&abs, linux_flags, mode),
             Err(errno) => linux_err(errno),
         };
@@ -677,6 +687,9 @@ pub(super) fn linux_getcwd(buf_ptr: u64, buf_size: u64) -> u64 {
     if buf_ptr == 0 || buf_size == 0 || buf_size > u32::MAX as u64 {
         return linux_err(EFAULT);
     }
+    if mounts::current().is_some() && linux_absolute_path(".").starts_with(mounts::STACK) {
+        return linux_err(ENOENT);
+    }
     let ret = handlers::sys_getcwd(buf_ptr, buf_size as u32);
     if ret == u32::MAX {
         linux_err(EINVAL)
@@ -700,17 +713,17 @@ pub(super) fn linux_chdir(path_ptr: u64) -> u64 {
         Err(errno) => return linux_err(errno),
     };
     match crate::fs::vfs::read_dir(&resolved) {
-        Ok(_) => {
-            let cwd = linux_strip_rootfs(&resolved);
-            crate::task::scheduler::set_thread_cwd(crate::task::scheduler::current_tid(), &cwd);
-            0
-        }
+        Ok(_) => mounts::set_cwd(&linux_strip_rootfs(&resolved)),
         Err(e) => linux_fs_err(e),
     }
 }
 
 pub(super) fn linux_fchdir(fd: u32) -> u64 {
-    let path = match linux_fd_path(fd) {
+    let name = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
+        Some(crate::fs::fd_table::FdKind::LinuxPath { id }) => opath::directory(id),
+        _ => linux_fd_path(fd),
+    };
+    let path = match name {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -719,14 +732,7 @@ pub(super) fn linux_fchdir(fd: u32) -> u64 {
         Err(errno) => return linux_err(errno),
     };
     match crate::fs::vfs::read_dir(&resolved) {
-        Ok(_) => {
-            let linux_path = linux_strip_rootfs(&resolved);
-            crate::task::scheduler::set_thread_cwd(
-                crate::task::scheduler::current_tid(),
-                &linux_path,
-            );
-            0
-        }
+        Ok(_) => mounts::set_cwd(&linux_strip_rootfs(&resolved)),
         Err(e) => linux_fs_err(e),
     }
 }
@@ -1793,7 +1799,7 @@ fn virtual_statfs(file: u16, ptr: u64) -> u64 {
 
 fn ram_statfs(ptr: u64, quota: &tmpfs::Quota) -> u64 {
     write_statfs_info(ptr, 0x0102_1994, quota.dev, (quota.max_pages * tmpfs::PAGE) as u64,
-        (quota.free_pages() * tmpfs::PAGE) as u64, Some(quota))
+        (quota.free_pages() * tmpfs::PAGE) as u64, Some(quota), 0)
 }
 
 fn linux_statfs_translated(path: &str, buf_ptr: u64) -> u64 {
@@ -1822,7 +1828,7 @@ fn linux_statfs_translated(path: &str, buf_ptr: u64) -> u64 {
         "fuse" => 0x6573_5546,
         _ => 0, // No matching Linux magic, e.g. native CoreFS.
     };
-    write_statfs(buf_ptr, magic, device, stats.total_bytes, stats.free_bytes)
+    write_statfs_info(buf_ptr, magic, device, stats.total_bytes, stats.free_bytes, None, mounts::disk_flags(path))
 }
 
 pub(super) const I386_STATFS64_SIZE: u64 = 84;
@@ -1830,10 +1836,10 @@ pub(super) const I386_STATFS64_SIZE: u64 = 84;
 // i386 statfs64 uses 32-bit words surrounding five unpadded u64 counts.
 // fsid is eight bytes on both ABIs. The VFS has no inode counts to report.
 fn write_statfs(ptr: u64, magic: u32, device: u32, total: u64, free: u64) -> u64 {
-    write_statfs_info(ptr, magic, device, total, free, None)
+    write_statfs_info(ptr, magic, device, total, free, None, 0)
 }
 
-fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, ram: Option<&tmpfs::Quota>) -> u64 {
+fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, ram: Option<&tmpfs::Quota>, mount_flags: u32) -> u64 {
     const BLOCK: u64 = 4096;
     let compat = compat32();
     let size = if compat { I386_STATFS64_SIZE } else { 120 };
@@ -1854,7 +1860,7 @@ fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, r
         write_u32(ptr, fsid, device);
         write_u32(ptr, fsid + 8, 255);
         write_u32(ptr, fsid + 8 + width, BLOCK as u32);
-        let mut flags = 0x20; // ST_VALID
+        let mut flags = 0x20 | mount_flags; // ST_VALID
         if let Some(quota) = ram {
             write_u64(ptr, counts + 24, quota.max_nodes as u64);
             write_u64(ptr, counts + 32, quota.free_nodes() as u64);

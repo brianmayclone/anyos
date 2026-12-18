@@ -195,7 +195,7 @@ pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
     visible_proc_node(&mounts::pseudo(path))
 }
 
-fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
+pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
     let path = trim_proc_path(path);
     if path.starts_with("/dev/fd/") {
         // Share numeric validation and the caller's own descriptor table.
@@ -1212,6 +1212,8 @@ fn private_mounts(info: bool) -> Option<String> {
         show_proc(&mut out, 2, 1, "/proc");
     }
     for (i, bind) in entries.iter().enumerate() {
+        if bind.target.starts_with(mounts::STACK)
+            || entries[i + 1..].iter().any(|b| b.target == bind.target) { continue; }
         let target = bind.target.replace(' ', "\\040");
         let source = bind.source.replace(' ', "\\040");
         let id = if target == "/" { 1 } else { i + 3 };
@@ -1233,14 +1235,18 @@ fn private_mounts(info: bool) -> Option<String> {
         } else if source == "/proc" {
             show_proc(&mut out, id, parent, &target);
         } else {
+            let mut opts = String::from("rw");
+            if bind.flags & mounts::MS_NOSUID != 0 { opts.push_str(",nosuid"); }
+            if bind.flags & mounts::MS_NODEV != 0 { opts.push_str(",nodev"); }
+            opts.push_str(",relatime");
             if info {
-                let _ = writeln!(out, "{} {} {}:{} {} {} rw,relatime - rootfs /dev/root rw",
-                    id, parent, dev >> 8, dev & 0xff, source, target);
+                let _ = writeln!(out, "{} {} {}:{} {} {} {} - rootfs /dev/root rw",
+                    id, parent, dev >> 8, dev & 0xff, source, target, opts);
             } else {
-                let _ = writeln!(out, "/dev/root {} rootfs rw,relatime 0 0", target);
+                let _ = writeln!(out, "/dev/root {} rootfs {} 0 0", target, opts);
             }
             if source == "/" {
-                show_proc(&mut out, 2, id, &format!("{target}/proc"));
+                show_proc(&mut out, i + 128, id, &format!("{}/proc", target.trim_end_matches('/')));
             }
         }
     }
@@ -1452,7 +1458,7 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         crate::fs::fd_table::FdKind::LinuxEvent { id } => Some(String::from(event::name(id))),
         crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } => Some(String::from("/dev/fb0")),
         crate::fs::fd_table::FdKind::None => None,
-    }
+    }.filter(|path| !path.contains('\0'))
 }
 
 fn same_address_space(pid: u32) -> bool {

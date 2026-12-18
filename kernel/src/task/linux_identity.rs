@@ -58,6 +58,7 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 pub(crate) struct DirectoryBind {
     pub source: Arc<str>,
     pub target: Arc<str>,
+    pub flags: u64,
     pub ram: Option<Arc<crate::fs::vfs::tmpfs::Volume>>,
 }
 

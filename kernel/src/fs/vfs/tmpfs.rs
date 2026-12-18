@@ -721,10 +721,16 @@ impl Route {
 }
 
 pub(super) fn route(path: &str) -> Route {
-    if NODES.load(Ordering::Acquire) == 0 {
-        return Route::Native;
+    if crate::task::linux_identity::MountNamespace::active() {
+        if let Some(route) = crate::syscall::linux::private_mount(path) {
+            return route;
+        }
     }
-    crate::syscall::linux::private_mount(path).unwrap_or(Route::Native)
+    if path.contains('\0') {
+        Route::Hidden
+    } else {
+        Route::Native
+    }
 }
 
 pub(crate) fn volume(path: &str) -> Option<(Arc<Volume>, String)> {
@@ -736,7 +742,7 @@ pub(crate) fn volume(path: &str) -> Option<(Arc<Volume>, String)> {
 }
 
 pub(super) fn disk_name(path: String) -> Result<String, FsError> {
-    if NODES.load(Ordering::Acquire) == 0 {
+    if !crate::task::linux_identity::MountNamespace::active() {
         return Ok(path);
     }
     crate::syscall::linux::private_disk_name(path).ok_or(FsError::NotFound)

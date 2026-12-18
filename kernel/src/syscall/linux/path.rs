@@ -84,7 +84,10 @@ pub(super) fn linux_absolute_path(path: &str) -> String {
         let mut cwd_buf = [0u8; 512];
         let cwd_len = crate::task::scheduler::current_thread_cwd(&mut cwd_buf);
         let cwd = core::str::from_utf8(&cwd_buf[..cwd_len]).unwrap_or("/");
-        if cwd == "/" || cwd.is_empty() {
+        if let Some(tail) = cwd.strip_prefix(mounts::UNREACHABLE) {
+            let path = crate::fs::path::normalize(&alloc::format!("{tail}/{path}"));
+            alloc::format!("{}{}", mounts::STACK, path.trim_end_matches('/'))
+        } else if cwd == "/" || cwd.is_empty() {
             crate::fs::path::normalize(&alloc::format!("/{}", path))
         } else {
             crate::fs::path::normalize(&alloc::format!("{}/{}", cwd, path))
@@ -286,6 +289,7 @@ pub(super) fn linux_resolve_translated_path_inner(
         match crate::fs::vfs::lstat(&candidate) {
             Ok(st) if st.is_symlink && (!is_last || follow_last) => {
                 let target = crate::fs::vfs::readlink(&candidate).map_err(fs_errno)?;
+                if target.contains('\0') { return Err(EINVAL); }
                 let parent = linux_parent_path(&candidate);
                 let next = if mounts::current().is_some() {
                     let local = linux_strip_rootfs(&parent);

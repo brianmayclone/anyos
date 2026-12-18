@@ -18,7 +18,7 @@ pub(crate) mod i386;
 mod ipc;
 mod memory;
 mod mounts;
-pub(crate) use mounts::{private_mount, private_disk_name};
+pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod path;
 mod opath;
