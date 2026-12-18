@@ -309,6 +309,19 @@ void test_runtime(void) {
         || result_code != 0x1234 || !CloseHandle(worker) || !profile_type(&flags_out) ||
         !release(userenv))
         ExitProcess(597);
+    static const struct { const char *contract, *host, *symbol; } contracts[] = {
+        {"api-ms-win-core-fibers-l1-1-1.dll", "kernel32.dll", "FlsAlloc"},
+        {"api-ms-win-core-localization-l1-2-1.dll", "kernel32.dll", "GetLocaleInfoEx"},
+        {"api-ms-win-core-localization-obsolete-l1-2-0.dll", "kernel32.dll", "GetThreadLocale"},
+        {"api-ms-win-appmodel-runtime-l1-1-2.dll", "kernel32.dll", "GetCurrentPackageFullName"},
+        {"api-ms-win-security-systemfunctions-l1-1-0.dll", "advapi32.dll", "SystemFunction036"},
+    };
+    for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
+        uintptr_t api = LoadLibraryA(contracts[i].contract);
+        void *target = GetProcAddress(GetModuleHandleA(contracts[i].host), contracts[i].symbol);
+        if (!api || !target || GetProcAddress(api, contracts[i].symbol) != target || !release(api))
+            ExitProcess(600 + i);
+    }
     if (!test_nested_worker()) ExitProcess(199);
     if (!test_wcsftime()) ExitProcess(200);
     if (!test_timer_queue()) ExitProcess(198);

@@ -24,6 +24,11 @@ rstrtmgr.dll
 wtsapi32.dll
 crypt32.dll
 wintrust.dll
+api-ms-win-core-fibers-l1-1-1.dll
+api-ms-win-core-localization-l1-2-1.dll
+api-ms-win-core-localization-obsolete-l1-2-0.dll
+api-ms-win-appmodel-runtime-l1-1-2.dll
+api-ms-win-security-systemfunctions-l1-1-0.dll
 userenv.dll
 api-ms-win-core-path-l1-1-0.dll
 combase.dll
@@ -79,6 +84,33 @@ api-ms-win-core-namedpipe-l1-1-0.dll
 const DLL_ROUTES: &str = "\
 # WXE DLL route manifest v3
 # format: dll!export=route
+api-ms-win-core-fibers-l1-1-1.dll!FlsAlloc=forward:kernelbase.dll!FlsAlloc
+api-ms-win-core-fibers-l1-1-1.dll!FlsFree=forward:kernelbase.dll!FlsFree
+api-ms-win-core-fibers-l1-1-1.dll!FlsGetValue=forward:kernelbase.dll!FlsGetValue
+api-ms-win-core-fibers-l1-1-1.dll!FlsSetValue=forward:kernelbase.dll!FlsSetValue
+api-ms-win-core-localization-l1-2-1.dll!GetLocaleInfoEx=forward:wxegdi.dll!GetLocaleInfoEx
+api-ms-win-core-localization-l1-2-1.dll!GetLocaleInfoW=forward:wxegdi.dll!GetLocaleInfoW
+api-ms-win-core-localization-l1-2-1.dll!LCMapStringEx=forward:wxegdi.dll!LCMapStringEx
+api-ms-win-core-localization-l1-2-1.dll!CompareStringEx=forward:wxegdi.dll!CompareStringEx
+api-ms-win-core-localization-l1-2-1.dll!EnumSystemLocalesEx=forward:wxegdi.dll!EnumSystemLocalesEx
+api-ms-win-core-localization-l1-2-1.dll!GetUserDefaultLocaleName=forward:wxegdi.dll!GetUserDefaultLocaleName
+api-ms-win-core-localization-l1-2-1.dll!GetSystemDefaultLocaleName=forward:wxegdi.dll!GetSystemDefaultLocaleName
+api-ms-win-core-localization-l1-2-1.dll!IsValidLocaleName=forward:wxegdi.dll!IsValidLocaleName
+api-ms-win-core-localization-l1-2-1.dll!ResolveLocaleName=forward:wxegdi.dll!ResolveLocaleName
+api-ms-win-core-localization-l1-2-1.dll!LCIDToLocaleName=forward:wxegdi.dll!LCIDToLocaleName
+api-ms-win-core-localization-l1-2-1.dll!LocaleNameToLCID=forward:wxegdi.dll!LocaleNameToLCID
+api-ms-win-core-localization-obsolete-l1-2-0.dll!GetUserDefaultLCID=forward:wxegdi.dll!GetUserDefaultLCID
+api-ms-win-core-localization-obsolete-l1-2-0.dll!GetSystemDefaultLCID=forward:wxegdi.dll!GetSystemDefaultLCID
+api-ms-win-core-localization-obsolete-l1-2-0.dll!GetThreadLocale=forward:wxegdi.dll!GetThreadLocale
+api-ms-win-core-localization-obsolete-l1-2-0.dll!IsValidLocale=forward:wxegdi.dll!IsValidLocale
+api-ms-win-core-localization-obsolete-l1-2-0.dll!EnumSystemLocalesW=forward:wxegdi.dll!EnumSystemLocalesW
+api-ms-win-core-localization-obsolete-l1-2-0.dll!LCMapStringW=forward:wxegdi.dll!LCMapStringW
+api-ms-win-core-localization-obsolete-l1-2-0.dll!GetLocaleInfoW=forward:wxegdi.dll!GetLocaleInfoW
+api-ms-win-appmodel-runtime-l1-1-2.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+api-ms-win-appmodel-runtime-l1-1-2.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
+api-ms-win-appmodel-runtime-l1-1-2.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
+api-ms-win-appmodel-runtime-l1-1-2.dll!GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId
+api-ms-win-security-systemfunctions-l1-1-0.dll!SystemFunction036=forward:wxegdi.dll!SystemFunction036
 userenv.dll!GetProfileType=forward:wxegdi.dll!GetProfileType
 userenv.dll!GetUserProfileDirectoryW=forward:wxegdi.dll!GetUserProfileDirectoryW
 api-ms-win-core-path-l1-1-0.dll!PathCchCanonicalize=forward:wxegdi.dll!PathCchCanonicalize
@@ -1782,6 +1814,11 @@ const BASE_DLLS: &[&str] = &[
     "crypt32.dll",
     "wintrust.dll",
     "api-ms-win-core-path-l1-1-0.dll",
+    "api-ms-win-core-fibers-l1-1-1.dll",
+    "api-ms-win-core-localization-l1-2-1.dll",
+    "api-ms-win-core-localization-obsolete-l1-2-0.dll",
+    "api-ms-win-appmodel-runtime-l1-1-2.dll",
+    "api-ms-win-security-systemfunctions-l1-1-0.dll",
     "userenv.dll",
 ];
 
