@@ -1373,6 +1373,18 @@ fn linux_proc_loadavg() -> String {
     )
 }
 
+fn show_initial_shm(out: &mut String, id: usize, info: bool) {
+    let Some(ram) = mounts::initial_shm() else { return };
+    let q = &ram.quota;
+    if info {
+        let _ = writeln!(out, "{} 1 {}:{} / /dev/shm rw,nosuid,nodev,relatime - tmpfs tmpfs rw,size={}k,nr_inodes={}",
+            id, q.dev >> 8, q.dev & 255, q.max_pages * 4, q.max_nodes);
+    } else {
+        let _ = writeln!(out, "tmpfs /dev/shm tmpfs rw,nosuid,nodev,relatime,size={}k,nr_inodes={} 0 0",
+            q.max_pages * 4, q.max_nodes);
+    }
+}
+
 fn private_mounts(info: bool) -> Option<String> {
     let ns = mounts::current()?;
     let entries = ns.bindings.lock().clone();
@@ -1394,6 +1406,7 @@ fn private_mounts(info: bool) -> Option<String> {
             out.push_str("/dev/root / rootfs rw,relatime 0 0\n");
         }
         show_proc(&mut out, 2, 1, "/proc");
+        show_initial_shm(&mut out, 3 + 2 * mounts::MAX_BINDS, info);
     }
     for (i, bind) in entries.iter().enumerate() {
         if bind.target.starts_with(mounts::STACK)
@@ -1468,6 +1481,7 @@ fn linux_proc_mounts() -> String {
         }
     }
     out.push_str("proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n");
+    show_initial_shm(&mut out, 0, false);
     out
 }
 
@@ -1505,6 +1519,7 @@ fn linux_proc_mountinfo() -> String {
         "{} 1 0:2 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw",
         id
     );
+    show_initial_shm(&mut out, id as usize + 1, true);
     out
 }
 

@@ -8,6 +8,7 @@ use crate::task::{
 };
 use alloc::{borrow::Cow, format, sync::Arc};
 
+mod dev_shm;
 mod files;
 
 pub(super) const MS_RDONLY: u64 = 1;
@@ -163,6 +164,14 @@ fn descriptor_target(fd: u32) -> Result<String, i32> {
 
 fn bind_path(ptr: u64) -> Result<String, i32> {
     let path = mount_path(ptr)?;
+    // The shared memory mount is regular RAM storage. Device nodes and
+    // the surrounding /dev directory stay protected.
+    #[cfg(target_arch = "x86_64")]
+    if path == dev_shm::PATH
+        && tmpfs::volume(&format!("{}{}", current_linux_rootfs(), path)).is_some()
+    {
+        return Ok(path);
+    }
     let first = path.split('/').nth(1).ok_or(EINVAL)?;
     if path == "/"
         || ["dev", "proc", "sys"]
@@ -295,10 +304,9 @@ fn blocked_device(flags: u64, source: &str) -> bool {
 /// Consult only the calling LXE namespace. Neither the system mount table
 /// nor a second LXE namespace can see these attachments.
 pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
-    if !MountNamespace::active() || !scheduler::current_thread_abi().is_linux() {
+    if !scheduler::current_thread_abi().is_linux() {
         return None;
     }
-    let ns = current()?;
     let root = current_linux_rootfs();
     if !linux_path_under_rootfs(&root, path) {
         return None;
@@ -311,8 +319,14 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     if local.split('/').any(|s| s == ".." || s == ".") {
         return Some(tmpfs::Route::Hidden);
     }
+    let Some(ns) = current() else {
+        return dev_shm::route(&root, local);
+    };
     let table = ns.bindings.lock();
-    let bind = covering(&table, local)?;
+    let Some(bind) = covering(&table, local) else {
+        drop(table);
+        return dev_shm::route(&root, local);
+    };
     if local.contains('\0') && (bind.ram.is_none() || !linux_path_under_rootfs(STACK, &bind.target))
     {
         return Some(tmpfs::Route::Hidden);
@@ -514,6 +528,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     if !scheduler::linux_mount_exclusive(ns.id) {
         return Err(EBUSY);
     }
+    let shm = dev_shm::initial(&current_linux_rootfs())?;
     let mut table = ns.bindings.lock();
     if pivoted(&table) {
         return Err(EOPNOTSUPP);
@@ -525,7 +540,8 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     {
         return Err(EINVAL);
     }
-    if table.len() == MAX_BINDS {
+    let inherited = shm.filter(|_| covering(&table, dev_shm::PATH).is_none());
+    if table.len() + 1 + usize::from(inherited.is_some()) > MAX_BINDS {
         return Err(ENOMEM);
     }
     if table
@@ -533,6 +549,17 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         .any(|b| linux_path_under_rootfs(&old, &b.target) || b.ram.is_none())
     {
         return Err(EBUSY);
+    }
+    if let Some(volume) = inherited {
+        table.push(DirectoryBind {
+            pin: Arc::new(()),
+            mount_id: next_mount_id()?,
+            target: Arc::from(dev_shm::PATH),
+            source: Arc::from("/"),
+            flags: MS_NOSUID | MS_NODEV,
+            ram: Some(volume.bind_view()),
+            entry: None,
+        });
     }
     for mount in table.iter_mut() {
         mount.target = Arc::from(if linux_path_under_rootfs(&new, &mount.target) {
@@ -755,6 +782,9 @@ fn bind_subtree(
     }
     let ram = match (&root.ram, ram_file) {
         (Some(root), Some((source, leaf))) if Arc::ptr_eq(root, &source) => Some(leaf),
+        (Some(volume), None) if source == root.target.as_ref() && !volume.file_only() => {
+            Some(volume.bind_view())
+        }
         (Some(_), None) => return Err(EOPNOTSUPP),
         (None, None) => None,
         _ => return Err(EBUSY),
@@ -762,7 +792,7 @@ fn bind_subtree(
     let backing = rebase(source, &root.target, &root.source);
     // procfs needs a distinct synthetic attachment. A non-recursive
     // bind of / would have to omit it, which LXE cannot represent yet.
-    if (!recursive && backing == "/") || linux_path_under_rootfs("/proc", &backing) {
+    if ram.is_none() && ((!recursive && backing == "/") || linux_path_under_rootfs("/proc", &backing)) {
         return Err(EOPNOTSUPP);
     }
     let dest = covering(&table, target).ok_or(EINVAL)?;
@@ -780,7 +810,7 @@ fn bind_subtree(
     if table.len() == MAX_BINDS {
         return Err(ENOMEM);
     }
-    let leaf = entry.is_some() || ram.is_some();
+    let leaf = entry.is_some() || ram.as_ref().is_some_and(|v| v.file_only());
     let mut copy = DirectoryBind {
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
@@ -814,6 +844,15 @@ fn bind_subtree(
     }
     table.extend(copies);
     Ok(())
+}
+
+/// Only the unpivoted initial root has an implicit shared-memory mount.
+/// After pivot it is represented in the regular mount table.
+pub(super) fn initial_shm() -> Option<Arc<tmpfs::Volume>> {
+    if let Some(ns) = current() {
+        if covering(&ns.bindings.lock(), dev_shm::PATH).is_some() { return None; }
+    }
+    dev_shm::initial(&current_linux_rootfs()).ok().flatten()
 }
 
 pub(super) fn readonly(path: &str) -> bool {
@@ -903,7 +942,8 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         if source != target && pivoted(&ns.bindings.lock()) {
             return bind_subtree(&ns, &source, &target, flags & MS_REC != 0);
         }
-        if source == target {
+        if source == target || source == dev_shm::PATH {
+            if source != target && overlap(&source, &target) { return Err(EINVAL); }
             let path = format!("{}{}", current_linux_rootfs(), source);
             if let Some((ram, rel)) = tmpfs::volume(&path) {
                 return mount_ram(&ns, target, ram.bind_view(), &rel);

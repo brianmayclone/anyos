@@ -105,10 +105,25 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
             if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
                 if let Some(file) = crate::fs::vfs::tmpfs::get(global_id) {
-                    // The shared mapping write-back path reopens by name.
-                    // Never let it target the disk beneath a detached mount.
+                    // Fail closed on explicit noexec mounts. mprotect can
+                    // preserve a read-only ceiling but does not yet retain
+                    // per-file execute restrictions after an initial RW map.
+                    // The initial /dev/shm is rw,nosuid,nodev.
                     if file.node.quota.noexec { return linux_err(EACCES); }
-                    if shared { return linux_err(EOPNOTSUPP); }
+                    if shared {
+                        // A named memory object owns the same frames across
+                        // distinct opens and after unlink. Never fall through
+                        // to disk write-back beneath a private mount.
+                        #[cfg(target_arch = "x86_64")]
+                        if let Some(result) = file.shared_pages(offset, len, prot & LINUX_PROT_WRITE != 0) {
+                            let (pages, writable) = match result {
+                                Ok(value) => value,
+                                Err(e) => return linux_err(fs_errno(e)),
+                            };
+                            return map_shm_object(&pages, addr, len, fixed, prot, 0, writable);
+                        }
+                        return linux_err(EOPNOTSUPP);
+                    }
                 }
             }
             if let crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } = entry.kind {

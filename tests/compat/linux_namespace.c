@@ -178,6 +178,12 @@ static int tmpfs_child(const char *covered) {
     CHECK(access("newroot/data/file", X_OK) < 0 && errno == EACCES);
     CHECK(ftruncate(file, 8193) < 0 && errno == ENOSPC);
     CHECK(!ftruncate(file, 2) && !ftruncate(file, 8192));
+    // LXE rejects mappings from noexec tmpfs until it can enforce the
+    // execute restriction on later mprotect calls too.
+    CHECK(mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE, file, 0) == MAP_FAILED &&
+          errno == EACCES);
+    CHECK(mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0) == MAP_FAILED &&
+          errno == EACCES);
     char buf[4096] = {0};
     CHECK(pread(file, buf, 4, 0) == 4 && !memcmp(buf, "ab\0\0", 4));
     CHECK(!fstatfs(file, &fs) && fs.f_bfree == 0 && fs.f_ffree == 3);
@@ -279,6 +285,34 @@ static int nested_tmpfs_child(void) {
     return 0;
 }
 
+static int shm_alias_child(void) {
+    CHECK(!unshare(CLONE_NEWNS));
+    struct statfs fs;
+    CHECK(!statfs("/oldroot/dev/shm", &fs) && fs.f_type == 0x01021994 && (fs.f_flags & 6) == 6);
+    CHECK(!mkdir("/newroot/shm-alias", 0700));
+    CHECK(!mount("/oldroot/dev/shm", "/newroot/shm-alias", NULL, MS_BIND | MS_REC, NULL));
+    char name[] = "/oldroot/dev/shm/test-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0 && write(fd, "A", 1) == 1 && !close(fd));
+    char alias[96];
+    snprintf(alias, sizeof(alias), "/newroot/shm-alias/%s", strrchr(name, '/') + 1);
+    struct stat a, b;
+    CHECK(!stat(name, &a) && !stat(alias, &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino);
+    CHECK(!mount("none", "/newroot/shm-alias", NULL,
+                 MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL));
+    CHECK(!statfs(alias, &fs) && (fs.f_flags & 7) == 7);
+    CHECK(open(alias, O_WRONLY) < 0 && errno == EROFS);
+    fd = open(name, O_WRONLY);
+    CHECK(fd >= 0 && write(fd, "B", 1) == 1 && !close(fd));
+    fd = open(alias, O_RDONLY);
+    char data;
+    CHECK(fd >= 0 && read(fd, &data, 1) == 1 && data == 'B' && !close(fd));
+    CHECK(!umount2("/newroot/shm-alias", MNT_DETACH));
+    CHECK(stat(alias, &a) < 0 && errno == ENOENT && !unlink(name));
+    puts("SHM MOUNT ALIAS PASS");
+    return 0;
+}
+
 static int recursive_bind_child(const char *covered) {
     CHECK(!unshare(CLONE_NEWNS));
     int source = open("oldroot", O_PATH | O_DIRECTORY);
@@ -301,6 +335,7 @@ static int recursive_bind_child(const char *covered) {
     CHECK(open("/newroot/dev/null", O_RDONLY) < 0);
     CHECK(!umount2("oldroot", MNT_DETACH));
     CHECK(!stat(path, &s) && !stat("/newroot/proc/self", &s));
+    CHECK(!statfs("/newroot/dev/shm", &fs) && fs.f_type == 0x01021994);
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (!pid) _exit(stacked_pivot_child(covered));
@@ -747,6 +782,10 @@ static int pivot_child(const char *covered) {
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     pid = fork();
     CHECK(pid >= 0);
+    if (!pid) _exit(shm_alias_child());
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    pid = fork();
+    CHECK(pid >= 0);
     if (!pid) _exit(recursive_bind_child(covered));
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     pid = fork();
@@ -790,8 +829,35 @@ static int pivot_child(const char *covered) {
     return 0;
 }
 
+static int isolated_shm(void) {
+    char name[] = "/dev/shm/shared-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0 && !close(fd));
+    struct stat orig, now;
+    CHECK(!stat(name, &orig));
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWUSER | CLONE_NEWNS));
+        CHECK(!mount("tmpfs", "/dev/shm", "tmpfs", MS_NODEV | MS_NOSUID, "mode=01777"));
+        CHECK(stat(name, &now) < 0 && errno == ENOENT);
+        fd = open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+        CHECK(fd >= 0 && !fstat(fd, &now) && now.st_dev != orig.st_dev && !close(fd));
+        CHECK(!umount2("/dev/shm", MNT_DETACH));
+        CHECK(!stat(name, &now) && now.st_dev == orig.st_dev && now.st_ino == orig.st_ino);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(!stat(name, &now) && now.st_dev == orig.st_dev && now.st_ino == orig.st_ino);
+    CHECK(!unlink(name));
+    puts("PRIVATE SHM OVERLAY PASS");
+    return 0;
+}
+
 static int isolated_tmpfs(void) {
     CHECK(!proc_descriptor_modes());
+    CHECK(!isolated_shm());
     char path[] = "/tmp/covered-XXXXXX";
     int fd = mkstemp(path);
     CHECK(fd >= 0 && !close(fd));

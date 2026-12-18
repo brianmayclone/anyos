@@ -41,6 +41,7 @@ pub(crate) struct Quota {
     pub max_pages: usize,
     pub max_nodes: usize,
     pub noexec: bool,
+    shared_memory: bool,
     open: AtomicUsize,
     pages: AtomicUsize,
     nodes: AtomicUsize,
@@ -67,8 +68,54 @@ impl Quota {
     }
 }
 
+enum Storage {
+    Bytes(Vec<Vec<u8>>),
+    #[cfg(target_arch = "x86_64")]
+    Shared(shm::Object),
+}
+
+impl Storage {
+    fn new(_shared_memory: bool) -> Self {
+        #[cfg(target_arch = "x86_64")]
+        if _shared_memory {
+            return Self::Shared(shm::Object::empty());
+        }
+        Self::Bytes(Vec::new())
+    }
+
+    fn resize(&mut self, len: usize) -> Result<(), FsError> {
+        let pages = match self {
+            Self::Bytes(pages) => pages,
+            #[cfg(target_arch = "x86_64")]
+            Self::Shared(object) => return object.resize(len as u64),
+        };
+        let old = pages.len();
+        let wanted = len.div_ceil(PAGE);
+        if wanted > old {
+            pages.try_reserve_exact(wanted - old).map_err(|_| FsError::NoSpace)?;
+            for _ in old..wanted {
+                let mut page = Vec::new();
+                if page.try_reserve_exact(PAGE).is_err() {
+                    pages.truncate(old);
+                    pages.shrink_to_fit();
+                    return Err(FsError::NoSpace);
+                }
+                page.resize(PAGE, 0);
+                pages.push(page);
+            }
+        } else {
+            pages.truncate(wanted);
+            pages.shrink_to_fit();
+            if len % PAGE != 0 {
+                pages[len / PAGE][len % PAGE..].fill(0);
+            }
+        }
+        Ok(())
+    }
+}
+
 struct Data {
-    pages: Vec<Vec<u8>>,
+    storage: Storage,
     len: usize,
     mode: u16,
     times: FileTimes,
@@ -89,7 +136,7 @@ impl Data {
             return Err(FsError::NoSpace);
         }
         let len = len as usize;
-        let old = self.pages.len();
+        let old = self.len.div_ceil(PAGE);
         let wanted = len.div_ceil(PAGE);
         if wanted > old {
             let add = wanted - old;
@@ -98,28 +145,13 @@ impl Data {
                 quota.pages.fetch_sub(add, Ordering::Release);
                 return Err(e);
             }
-            if self.pages.try_reserve_exact(add).is_err() {
-                quota.release(add);
-                return Err(FsError::NoSpace);
-            }
-            for _ in old..wanted {
-                let mut page = Vec::new();
-                if page.try_reserve_exact(PAGE).is_err() {
-                    self.pages.truncate(old);
-                    self.pages.shrink_to_fit();
-                    quota.release(add);
-                    return Err(FsError::NoSpace);
-                }
-                page.resize(PAGE, 0);
-                self.pages.push(page);
-            }
-        } else if len < self.len {
-            self.pages.truncate(wanted);
-            self.pages.shrink_to_fit();
+        }
+        if let Err(e) = self.storage.resize(len) {
+            quota.release(wanted.saturating_sub(old));
+            return Err(e);
+        }
+        if wanted < old {
             quota.release(old - wanted);
-            if len % PAGE != 0 {
-                self.pages[len / PAGE][len % PAGE..].fill(0);
-            }
         }
         self.len = len;
         self.modified();
@@ -133,17 +165,25 @@ impl Data {
         };
     }
 
-    fn read(&self, start: u64, buf: &mut [u8]) -> usize {
+    fn read(&self, start: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        let pages = match &self.storage {
+            Storage::Bytes(pages) => pages,
+            #[cfg(target_arch = "x86_64")]
+            Storage::Shared(object) => {
+                // SAFETY: the slice owns the writable buffer throughout the copy.
+                return unsafe { object.transfer(start, buf.as_mut_ptr(), buf.len(), false) };
+            }
+        };
         let n = buf.len().min(self.len.saturating_sub(start as usize));
         let mut done = 0;
         while done < n {
             let pos = start as usize + done;
             let len = (n - done).min(PAGE - pos % PAGE);
             buf[done..done + len]
-                .copy_from_slice(&self.pages[pos / PAGE][pos % PAGE..pos % PAGE + len]);
+                .copy_from_slice(&pages[pos / PAGE][pos % PAGE..pos % PAGE + len]);
             done += len;
         }
-        n
+        Ok(n)
     }
 }
 
@@ -159,7 +199,7 @@ pub(crate) struct Node {
 
 impl Drop for Node {
     fn drop(&mut self) {
-        self.quota.release(self.data.lock().pages.len());
+        self.quota.release(self.data.lock().len.div_ceil(PAGE));
         self.quota.nodes.fetch_sub(1, Ordering::Release);
         NODES.fetch_sub(1, Ordering::Release);
     }
@@ -182,11 +222,11 @@ impl Node {
             quota: quota.clone(),
             ino,
             kind,
-            uid: scheduler::current_thread_uid(),
-            gid: scheduler::current_thread_gid(),
+            uid: if quota.shared_memory && ino == 1 { 0 } else { scheduler::current_thread_uid() },
+            gid: if quota.shared_memory && ino == 1 { 0 } else { scheduler::current_thread_gid() },
             link: link.map(String::from),
             data: Mutex::new(Data {
-                pages: Vec::new(),
+                storage: Storage::new(quota.shared_memory && kind == FileType::Regular),
                 len: 0,
                 mode,
                 times: now(),
@@ -288,7 +328,7 @@ impl Node {
             .try_reserve_exact(data.len)
             .map_err(|_| FsError::NoSpace)?;
         bytes.resize(data.len, 0);
-        data.read(0, &mut bytes);
+        data.read(0, &mut bytes)?;
         Ok(bytes)
     }
 }
@@ -387,6 +427,19 @@ pub(crate) struct Volume {
 
 impl Volume {
     pub fn new(mode: u16, bytes: usize, nodes: usize, noexec: bool) -> Result<Arc<Self>, FsError> {
+        Self::allocate(mode, bytes, nodes, noexec, false)
+    }
+
+    /// The shared-memory filesystem is owned by root even when the first
+    /// process to access it is unprivileged. Its sticky bit protects peers.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn dev_shm() -> Result<Arc<Self>, FsError> {
+        Self::allocate(encode_mode(0o1777, true), MAX_BYTES, MAX_NODES, false, true)
+    }
+
+    fn allocate(mode: u16, bytes: usize, nodes: usize, noexec: bool, shared_memory: bool)
+        -> Result<Arc<Self>, FsError>
+    {
         if !(1..=MAX_BYTES).contains(&bytes) || !(1..=MAX_NODES).contains(&nodes) {
             return Err(FsError::InvalidPath);
         }
@@ -400,6 +453,7 @@ impl Volume {
             max_pages: bytes.div_ceil(PAGE),
             max_nodes: nodes,
             noexec,
+            shared_memory,
             open: AtomicUsize::new(0),
             pages: AtomicUsize::new(0),
             nodes: AtomicUsize::new(0),
@@ -707,6 +761,19 @@ pub(crate) struct Handle {
 }
 
 impl Handle {
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn shared_pages(&self, offset: u64, len: u64, write: bool)
+        -> Option<Result<(shm::Object, bool), FsError>>
+    {
+        let data = self.node.data.lock();
+        let Storage::Shared(object) = &data.storage else { return None };
+        let writable = self.flags.write && !self.node.readonly();
+        if !self.flags.read || (write && !writable) {
+            return Some(Err(FsError::PermissionDenied));
+        }
+        Some(object.pin(offset, len).map(|pinned| (pinned, writable)))
+    }
+
     pub(super) fn read(&self, offset: Option<u64>, buf: &mut [u8]) -> Result<usize, FsError> {
         if !self.flags.read {
             return Err(FsError::BadFd);
@@ -715,7 +782,7 @@ impl Handle {
             return Err(FsError::IsADirectory);
         }
         let mut pos = self.position.lock();
-        let n = self.node.data.lock().read(offset.unwrap_or(*pos), buf);
+        let n = self.node.data.lock().read(offset.unwrap_or(*pos), buf)?;
         if offset.is_none() {
             *pos += n as u64;
         }
@@ -740,17 +807,27 @@ impl Handle {
         if end > data.len {
             data.resize(&self.node.quota, end as u64)?;
         }
-        let mut done = 0;
-        while done < buf.len() {
-            let index = start + done;
-            let len = (buf.len() - done).min(PAGE - index % PAGE);
-            data.pages[index / PAGE][index % PAGE..index % PAGE + len]
-                .copy_from_slice(&buf[done..done + len]);
-            done += len;
+        match &mut data.storage {
+            Storage::Bytes(pages) => {
+                let mut done = 0;
+                while done < buf.len() {
+                    let index = start + done;
+                    let len = (buf.len() - done).min(PAGE - index % PAGE);
+                    pages[index / PAGE][index % PAGE..index % PAGE + len]
+                        .copy_from_slice(&buf[done..done + len]);
+                    done += len;
+                }
+            }
+            #[cfg(target_arch = "x86_64")]
+            Storage::Shared(object) => {
+                // SAFETY: writes only read the source slice. The inode lock
+                // pins the destination frames throughout the copy.
+                unsafe { object.transfer(start as u64, buf.as_ptr().cast_mut(), buf.len(), true)?; }
+            }
         }
         data.modified();
         *pos = end as u64;
-        Ok(done)
+        Ok(buf.len())
     }
 
     pub(super) fn seek(&self, delta: i64, whence: u32) -> Result<u64, FsError> {
@@ -833,7 +910,7 @@ pub(super) fn route(path: &str) -> Route {
     if let Some(route) = crate::syscall::windows::registry::route(path) {
         return route;
     }
-    if crate::task::linux_identity::MountNamespace::active() {
+    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") {
         if let Some(route) = crate::syscall::linux::private_mount(path) {
             return route;
         }

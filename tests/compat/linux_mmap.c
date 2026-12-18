@@ -101,6 +101,51 @@ static int growing_file(void) {
     return 0;
 }
 
+// An IPC peer can open by name after the producer closes its descriptor.
+// Neither peer calls msync. A new generation must remain independent.
+static int named_shm(void) {
+    char name[] = "/dev/shm/named-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0 && ftruncate(fd, 8193) == 0);
+    volatile unsigned char *p = mmap(NULL, 8193, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(p != MAP_FAILED && close(fd) == 0);
+    p[4103] = 77;
+    p[8192] = 13;
+    int pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        // Discard the inherited VMA before opening an independent description.
+        if (munmap((void *)p, 8193)) _exit(10);
+        int peer = open(name, O_RDWR);
+        if (peer < 0) _exit(11);
+        volatile unsigned char *q = mmap(NULL, 4097, PROT_READ | PROT_WRITE, MAP_SHARED, peer, 4096);
+        if (q == MAP_FAILED || q[7] != 77 || q[4096] != 13) _exit(12);
+        q[7] = 91;
+        if (pwrite(peer, "Z", 1, 8192) != 1 || q[4096] != 'Z') _exit(13);
+        if (close(peer) || munmap((void *)q, 4097)) _exit(14);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(p[4103] == 91 && p[8192] == 'Z');
+    int reader = open(name, O_RDONLY);
+    CHECK(reader >= 0);
+    volatile unsigned char *r = mmap(NULL, 4097, PROT_READ, MAP_SHARED, reader, 4096);
+    CHECK(r != MAP_FAILED && r[7] == 91);
+    CHECK(mprotect((void *)r, 4097, PROT_READ | PROT_WRITE) == -1 && errno == EACCES);
+    CHECK(unlink(name) == 0);
+    int replacement = open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+    CHECK(replacement >= 0 && ftruncate(replacement, 8193) == 0);
+    p[4103] = 51;
+    unsigned char byte;
+    CHECK(r[7] == 51 && pread(reader, &byte, 1, 4103) == 1 && byte == 51);
+    CHECK(pread(replacement, &byte, 1, 4103) == 1 && byte == 0);
+    CHECK(close(replacement) == 0 && unlink(name) == 0 && close(reader) == 0);
+    CHECK(munmap((void *)r, 4097) == 0 && munmap((void *)p, 8193) == 0);
+    puts("NAMED SHM PASS");
+    return 0;
+}
+
 static int size_after_unlink(void) {
     char name[] = "/dev/shm/ipc-XXXXXX";
     int fd = mkstemp(name);
@@ -230,6 +275,7 @@ int main(int argc, char **argv) {
         if (!ret) _exit(1);
         CHECK(ret == -1 && errno == EINVAL);
     }
+    CHECK(named_shm() == 0);
     CHECK(private_files() == 0);
     CHECK(growing_file() == 0);
     CHECK(size_after_unlink() == 0);

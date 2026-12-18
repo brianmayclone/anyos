@@ -24,6 +24,101 @@ impl Drop for Object {
 }
 
 impl Object {
+    pub(super) fn empty() -> Self {
+        LIVE.fetch_add(1, Ordering::Release);
+        Self { frames: Vec::new(), size: 0 }
+    }
+
+    /// Keep a stable slice of a named file alive while MAP_FIXED removes
+    /// any previous mappings. No inode lock may span that operation.
+    pub(super) fn pin(&self, offset: u64, len: u64) -> Result<Self, FsError> {
+        if offset % PAGE as u64 != 0 || len == 0
+            || offset.saturating_add(len) > (self.frames.len() * PAGE) as u64
+        {
+            return Err(FsError::InvalidPath);
+        }
+        let start = offset as usize / PAGE;
+        let count = (len as usize).div_ceil(PAGE);
+        let mut object = Self::empty();
+        object.frames.try_reserve_exact(count).map_err(|_| FsError::NoSpace)?;
+        for &frame in &self.frames[start..start + count] {
+            if !virtual_mem::retain_shared_frame(frame) {
+                return Err(FsError::NoSpace);
+            }
+            object.frames.push(frame);
+        }
+        object.size = self.size.saturating_sub(offset).min(len);
+        Ok(object)
+    }
+
+    /// The caller holds the inode lock and applies its seal or quota policy.
+    pub(super) fn resize(&mut self, size: u64) -> Result<(), FsError> {
+        let old = self.size;
+        if size > MAX_SHM_BYTES { return Err(FsError::NoSpace); }
+        let count = (size as usize).div_ceil(PAGE);
+        let frames = &mut self.frames;
+        if size < old {
+            // No reverse map yet. Refuse to detach a mapped page rather
+            // than letting a stale writable mapping survive truncation.
+            if frames[size as usize / PAGE..].iter().copied().any(virtual_mem::shared_frame_mapped) {
+                return Err(FsError::Busy);
+            }
+            for frame in frames.drain(count..) {
+                virtual_mem::release_shared_frame(frame);
+            }
+            let tail = size as usize % PAGE;
+            if tail != 0 {
+                let ptr = physmap::phys_to_virt(frames[count-1]).ok_or(FsError::IoError)?;
+                unsafe { core::ptr::write_bytes(ptr.add(tail), 0, PAGE - tail); }
+            }
+        } else if count > frames.len() {
+            let previous = frames.len();
+            let extra = count - previous;
+            // Keep at least 16 MiB for page tables and process exit.
+            if physical::free_frame_count() < extra + 4096 { return Err(FsError::NoSpace); }
+            frames.try_reserve(extra).map_err(|_| FsError::NoSpace)?;
+            for _ in 0..extra {
+                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any);
+                let Some(ptr) = frame.and_then(physmap::phys_to_virt) else {
+                    if let Some(frame) = frame { physical::free_frame(frame); }
+                    for frame in frames.drain(previous..) { virtual_mem::release_shared_frame(frame); }
+                    return Err(FsError::NoSpace);
+                };
+                unsafe { core::ptr::write_bytes(ptr, 0, PAGE); }
+                frames.push(frame.unwrap());
+            }
+        }
+        self.size = size;
+        Ok(())
+    }
+
+    /// The object pins the frames. The caller must supply a valid buffer
+    /// for len bytes, readable for a write and writable for a read.
+    pub(super) unsafe fn transfer(&self, start: u64, ptr: *mut u8, len: usize, write: bool)
+        -> Result<usize, FsError>
+    {
+        let n = len.min(self.size.saturating_sub(start) as usize);
+        let mut done = 0;
+        while done < n {
+            let pos = start as usize + done;
+            let off = pos % PAGE;
+            let count = (n - done).min(PAGE - off);
+            let Some(frame) = physmap::phys_to_virt(self.frames[pos / PAGE]) else {
+                return Err(FsError::IoError);
+            };
+            // The object lock pins the frame and the caller supplies len bytes.
+            unsafe {
+                if write {
+                    core::ptr::copy(ptr.add(done), frame.add(off), count);
+                } else {
+                    core::ptr::copy(frame.add(off), ptr.add(done), count);
+                }
+            }
+            done += count;
+        }
+        Ok(done)
+    }
+
     /// Snapshot a pinned, readable file into zero-tailed shared frames.
     /// Used for unlinked LXE files and read-only WXE file sections.
     pub(crate) fn load(slot: u32, size: u64) -> Result<Self, FsError> {
@@ -196,41 +291,7 @@ impl Contents {
         if (size > old && self.seals & SEAL_GROW != 0) || (size < old && self.seals & SEAL_SHRINK != 0) {
             return Err(FsError::Sealed);
         }
-        if size > MAX_SHM_BYTES { return Err(FsError::NoSpace); }
-        let count = (size as usize).div_ceil(PAGE);
-        let frames = &mut self.object.frames;
-        if size < old {
-            // No reverse map yet. Refuse to detach a mapped page rather
-            // than letting a stale writable mapping survive truncation.
-            if frames[size as usize / PAGE..].iter().copied().any(virtual_mem::shared_frame_mapped) {
-                return Err(FsError::Busy);
-            }
-            for frame in frames.drain(count..) {
-                virtual_mem::release_shared_frame(frame);
-            }
-            let tail = size as usize % PAGE;
-            if tail != 0 {
-                let ptr = physmap::phys_to_virt(frames[count-1]).ok_or(FsError::IoError)?;
-                unsafe { core::ptr::write_bytes(ptr.add(tail), 0, PAGE - tail); }
-            }
-        } else if count > frames.len() {
-            let previous = frames.len();
-            let extra = count - previous;
-            // Keep at least 16 MiB for page tables and process exit.
-            if physical::free_frame_count() < extra + 4096 { return Err(FsError::NoSpace); }
-            frames.try_reserve(extra).map_err(|_| FsError::NoSpace)?;
-            for _ in 0..extra {
-                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any);
-                let Some(ptr) = frame.and_then(physmap::phys_to_virt) else {
-                    if let Some(frame) = frame { physical::free_frame(frame); }
-                    for frame in frames.drain(previous..) { virtual_mem::release_shared_frame(frame); }
-                    return Err(FsError::NoSpace);
-                };
-                unsafe { core::ptr::write_bytes(ptr, 0, PAGE); }
-                frames.push(frame.unwrap());
-            }
-        }
-        self.object.size = size;
+        self.object.resize(size)?;
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         for f in state.open_files.iter_mut().flatten() {
@@ -241,8 +302,7 @@ impl Contents {
 }
 
 pub(crate) fn create(name: &str, allow_sealing: bool) -> Result<u32, FsError> {
-    LIVE.fetch_add(1, Ordering::Release);
-    let file = Anonymous::new(Object { frames: Vec::new(), size: 0 }, Label::Memfd(String::from(name)), allow_sealing);
+    let file = Anonymous::new(Object::empty(), Label::Memfd(String::from(name)), allow_sealing);
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
@@ -313,25 +373,10 @@ pub(super) fn io(id: u32, offset: Option<u64>, ptr: *mut u8, len: usize, write: 
             if let Err(e) = data.resize(&file, end) { return Some(Err(e)); }
         }
     }
-    let n = len.min(data.object.size.saturating_sub(start) as usize);
-    let mut done = 0;
-    while done < n {
-        let pos = start as usize + done;
-        let off = pos % PAGE;
-        let count = (n - done).min(PAGE - off);
-        let Some(frame) = physmap::phys_to_virt(data.object.frames[pos / PAGE]) else {
-            return Some(Err(FsError::IoError));
-        };
-        // The object lock pins the frame and the caller supplies len bytes.
-        unsafe {
-            if write {
-                core::ptr::copy(ptr.add(done), frame.add(off), count);
-            } else {
-                core::ptr::copy(frame.add(off), ptr.add(done), count);
-            }
-        }
-        done += count;
-    }
+    let done = match unsafe { data.object.transfer(start, ptr, len, write) } {
+        Ok(done) => done,
+        Err(e) => return Some(Err(e)),
+    };
     if offset.is_none() && done != 0 {
         let mut vfs = vfs_lock();
         if let Some(f) = vfs.as_mut().and_then(|v| v.open_files.get_mut(id as usize)).and_then(Option::as_mut)
