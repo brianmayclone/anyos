@@ -67,6 +67,24 @@ set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}")
 # Build the opt-in Linux ICD with the host's Linux libc and Vulkan headers.
 # Keep its manifest outside the loader's default scan directories.
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  # Restricted offline IL dispatch requires only the Linux C runtime.
+  set(LXE_GRID_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux")
+  set(LXE_GRID_ELF "${LXE_USER_DIR}/lxe-grid")
+  add_custom_command(
+    OUTPUT "${LXE_GRID_ELF}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}"
+    COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -Wl,-s
+      "${LXE_GRID_SRC}/compute/main.c" "${LXE_GRID_SRC}/compute/opencl.c"
+      "${LXE_GRID_SRC}/vulkan/compute.c" -o "${LXE_GRID_ELF}"
+    DEPENDS "${LXE_GRID_SRC}/compute/main.c" "${LXE_GRID_SRC}/compute/opencl.c"
+      "${LXE_GRID_SRC}/compute/opencl.h" "${LXE_GRID_SRC}/compute/grid_emit.h"
+      "${LXE_GRID_SRC}/vulkan/compute.c" "${LXE_GRID_SRC}/vulkan/compute.h"
+    COMMENT "Building LXE offline Grid compute launcher"
+    VERBATIM
+  )
+  add_custom_target(lxe-grid DEPENDS "${LXE_GRID_ELF}")
+  list(APPEND C_TOOLCHAIN_DEPS "${LXE_GRID_ELF}")
+
   # ALSA applications discover a plug PCM routed to the anyOS audio driver.
   find_path(LXE_ALSA_INCLUDE_DIR NAMES alsa/pcm_external.h)
   find_library(LXE_ASOUND_LIBRARY NAMES asound PATH_SUFFIXES x86_64-linux-gnu)
@@ -104,6 +122,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
         "${LXE_ICD_SRC}/icd.c" "${LXE_ICD_SRC}/compute.c" -o "${LXE_ICD_DIR}/libanyos_vk.so"
       COMMAND ${CMAKE_COMMAND} -E copy "${LXE_ICD_SRC}/anyos.json" "${LXE_ICD_DIR}/anyos.json"
       DEPENDS "${LXE_ICD_SRC}/icd.c" "${LXE_ICD_SRC}/compute.c" "${LXE_ICD_SRC}/compute.h"
+        "${LXE_ICD_SRC}/../compute/grid_emit.h"
         "${LXE_ICD_SRC}/anyos.json" "${LXE_VULKAN_INCLUDE_DIR}/vulkan/vk_icd.h"
         "${LXE_VULKAN_INCLUDE_DIR}/vulkan/vulkan_core.h"
       COMMENT "Building experimental LXE Vulkan compute ICD"

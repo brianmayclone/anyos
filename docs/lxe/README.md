@@ -104,6 +104,7 @@ no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.m
   describes `/System/bin/lxe`, Linux base initialization, Debian package installation,
   configuration keys and the download/extract pipeline.
 - [Vulkan on LXE](vulkan.md)
+- [Offline GPU compute](grid.md)
   covers device discovery, Mesa software rendering, X11 presentation and
   the compute and readback test.
 - [Debugging](debugging.md)
