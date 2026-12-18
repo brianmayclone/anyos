@@ -323,3 +323,19 @@ mod grounded {
         assert_eq!(action("Nicht senden", "Send all mail", &[]), None);
     }
 }
+
+#[test]
+fn summary_commands_do_not_split_or_execute_model_text() {
+    for q in [
+        "Zeige mir meine neuesten und wichtigsten Mails als Zusammenfassung.",
+        "Zeige mir meine neuesten und wichigsten Mails als Zusammenfassung.",
+    ] {
+        assert!(candidate(q));
+        assert_eq!(clauses(q).len(), 1);
+        assert_eq!(
+            action(q, "Show me my recent emails as a summary", &[]),
+            Some(Action::Summary)
+        );
+        assert_eq!(action(q, "Open Terminal", &["Terminal"]), None);
+    }
+}

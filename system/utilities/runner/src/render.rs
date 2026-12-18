@@ -49,9 +49,11 @@ pub fn hit_test(results: &[SearchResult], cy: i32) -> Option<usize> {
         .map(|row| row.0)
 }
 
-fn label(canvas: &ui::Canvas, y: i32, color: u32, font: u16, size: u16, text: &str, limit: u32) {
+fn label(canvas: &ui::Canvas, y: i32, color: u32, font: u16, size: u16, text: &str, limit: u32) {label_at(canvas,X,y,color,font,size,text,limit)}
+
+pub fn label_at(canvas: &ui::Canvas,x:i32, y: i32, color: u32, font: u16, size: u16, text: &str, limit: u32) {
     if ui::measure_text(text, font, size).0 <= limit {
-        canvas.draw_text(X, y, color, font as u32, size, text);
+        canvas.draw_text(x, y, color, font as u32, size, text);
         return;
     }
     let mut end = 0;
@@ -73,7 +75,7 @@ fn label(canvas: &ui::Canvas, y: i32, color: u32, font: u16, size: u16, text: &s
     }
     let mut clipped = anyos_std::String::from(&text[..end]);
     clipped.push('…');
-    canvas.draw_text(X, y, color, font as u32, size, &clipped);
+    canvas.draw_text(x, y, color, font as u32, size, &clipped);
 }
 
 pub fn draw(

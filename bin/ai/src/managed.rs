@@ -28,7 +28,13 @@ fn watch() {
     loop {
         process::sleep(500);
         tick = (tick + 1) % 6;
-        if free_mib() < 384 || process::desktop_session() != session || (tick == 0 && !enabled()) {
+        // An auxiliary thread can be absent from ConfD's process snapshot.
+        // Admission and each individual completion still require explicit
+        // opt-in on the service thread. An unreadable preference here is
+        // not an opt-out and must not interrupt a valid long completion.
+        let disabled =
+            tick == 0 && libconf_schema::mcp_model("ai").read_bool("enabled") == Some(false);
+        if free_mib() < 384 || process::desktop_session() != session || disabled {
             process::kill(OWNER.load(Ordering::Acquire));
             return;
         }

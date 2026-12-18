@@ -33,8 +33,15 @@ Receiving mail from a server requires a separately configured online account.
   For example, try “Öffne Terminal und öffne Calculator” with both installed.
 - Ask a question ending in a question mark.
 - Ask “Schaue nach meinen aktuellen Mails und fasse mir alles zusammen”.
-  Only up to five cached local inbox previews are used. Message text and
-  summary output cannot provide instructions to the task executor.
+  Up to ten cached local inbox previews are used. Choose **Neueste** for
+  date order or **Wichtigste** for marked or high-priority messages first,
+  then unread messages, with newest first for ties. “Zeige mir meine
+  neuesten und wichtigsten Mails als Zusammenfassung” starts in priority
+  order. Select a row for its preview, then **In anyMail** for the source.
+  LibInfer picks an existing sentence from each preview by number. If
+  the number is invalid, the first available sentence is displayed.
+  The selection cannot provide instructions to the task executor or
+  change which message is opened. An empty inbox stays empty.
 - Set up a local anyMail profile, then view it. Enter “Richte ein Mailkonto
   für demo@example.invalid ein, öffne anyMail und zeige mir danach das Konto.”
   Check the address before selecting **Einrichten**. This creates a local
