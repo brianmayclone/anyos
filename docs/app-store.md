@@ -94,8 +94,9 @@ A separate Podman run with `--network none` creates
 The runtime mounts private [proc and sysfs views](https://github.com/brianmayclone/anyos/issues/429),
 [devpts](https://github.com/brianmayclone/anyos/issues/430) and
 [POSIX message queues](https://github.com/brianmayclone/anyos/issues/434). After [binding the hosts file](https://github.com/brianmayclone/anyos/issues/441)
-and [shared memory](https://github.com/brianmayclone/anyos/issues/448), crun exits with 126
-while [mounting cgroups](https://github.com/brianmayclone/anyos/issues/454).
+and [shared memory](https://github.com/brianmayclone/anyos/issues/448), crun mounts
+[read-only views of both controllers](https://github.com/brianmayclone/anyos/issues/454).
+Podman exits with 126 when crun tries to [create the null device](https://github.com/brianmayclone/anyos/issues/453).
 
 In a disposable diagnostic run past the version check, Docker enabled
 [IPv4 forwarding](https://github.com/brianmayclone/anyos/issues/402) and
