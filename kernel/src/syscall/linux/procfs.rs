@@ -1276,7 +1276,9 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
                 return None;
             }
             let fd = fd_tail.parse::<u32>().ok()?;
-            if crate::task::scheduler::linux_proc_fd_visible(pid, Some(fd)) {
+            if crate::task::scheduler::linux_proc_fd_visible(pid, Some(fd))
+                || child_stdio_link(pid, fd).is_some()
+            {
                 pack_proc_fd(pid, fd).map(|packed| (LINUX_PROC_PID_FD_ENTRY, packed))
             } else {
                 None
@@ -2152,9 +2154,27 @@ fn proc_socket_inode(packed: u32) -> Option<u64> {
         && socket::inode(id) == Some(ino)).then_some(ino)
 }
 
+/// Keep foreign filenames private. A closed stdin in an OCI runtime is
+/// normally the native null device. Revalidate after dropping the VFS lock.
+fn child_stdio_link(pid: u32, fd: u32) -> Option<String> {
+    use crate::fs::fd_table::FdKind;
+    use crate::task::scheduler::linux_child_stdio;
+    let kind = linux_child_stdio(pid, fd)?;
+    match kind {
+        FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id }
+        | FdKind::PipeReadWrite { pipe_id } => Some(format!("pipe:[{}]", pipe_id)),
+        FdKind::File { global_id } if crate::fs::vfs::get_fd_path(global_id).ok()?.as_str() == "/dev/null"
+            && linux_child_stdio(pid, fd)? == kind => Some(String::from("/dev/null")),
+        _ => None,
+    }
+}
+
 fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
     let (pid, fd) = unpack_proc_fd(packed);
     if !crate::task::scheduler::linux_owns_fds(pid) {
+        if let Some(link) = child_stdio_link(pid, fd) {
+            return Some(link);
+        }
         return proc_socket_inode(packed).map(|ino| format!("socket:[{}]", ino));
     }
     let entry = crate::task::scheduler::thread_fd_get(pid, fd)?;

@@ -101,10 +101,9 @@ pub fn current_fd_get(fd: u32) -> Option<FdEntry> {
     with_current_fd_table(|t| t.get(fd).copied()).flatten()
 }
 
-/// Read-only socket metadata has a narrower scope than the PID list.
 /// Compare native IDs and namespace objects, never values rendered as the
 /// overflow UID. A fork copies its root seal but keeps the mount namespace.
-fn linux_socket_view(caller: &Thread, target: &Thread) -> bool {
+fn linux_metadata_view(caller: &Thread, target: &Thread) -> bool {
     if !caller.abi.is_linux() || !target.abi.is_linux()
         || target.state == ThreadState::Terminated || target.page_directory.is_none()
     {
@@ -120,9 +119,35 @@ fn linux_socket_view(caller: &Thread, target: &Thread) -> bool {
         && [target.gid, target.linux_real_gid, target.linux_saved_gid, target.linux_fs_gid]
             == [caller.linux_fs_gid; 4]
         && a.scope.as_deref().map(core::ptr::from_ref) == b.scope.as_deref().map(core::ptr::from_ref)
-        && a.pids.as_deref().map(core::ptr::from_ref) == b.pids.as_deref().map(core::ptr::from_ref)
-        && a.mounts.as_deref().map(core::ptr::from_ref) == b.mounts.as_deref().map(core::ptr::from_ref)
         && a.sealed() == b.sealed() && caller.linux_rootfs == target.linux_rootfs
+}
+
+fn linux_socket_view(caller: &Thread, target: &Thread) -> bool {
+    let (a, b) = (&caller.linux_identity, &target.linux_identity);
+    linux_metadata_view(caller, target) && (caller.page_directory == target.page_directory
+        || (a.pids.as_deref().map(core::ptr::from_ref) == b.pids.as_deref().map(core::ptr::from_ref)
+            && a.mounts.as_deref().map(core::ptr::from_ref) == b.mounts.as_deref().map(core::ptr::from_ref)))
+}
+
+/// A supervisor may inspect a direct child's standard streams even
+/// after CLONE_NEWPID and CLONE_NEWNS. Never return an open description.
+pub(crate) fn linux_child_stdio(tid: u32, fd: u32) -> Option<FdKind> {
+    if fd > 2 { return None; }
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let caller = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let target = &sched.threads[sched.find_idx(tid)?];
+    let parent = &sched.threads[sched.find_idx(target.parent_tid)?];
+    let (a, b) = (&caller.linux_identity, &target.linux_identity);
+    if parent.page_directory != caller.page_directory || caller.page_directory.is_none()
+        || caller.page_directory == target.page_directory || !linux_metadata_view(caller, target)
+        || a.sealed() || (target.uid == 0 && b.root_permitted & !a.root_effective != 0)
+        || a.pids.as_ref().is_some_and(|p| !p.contains(b.pids.as_deref()))
+    {
+        return None;
+    }
+    let table = target.fd_table.lock();
+    Some(table.get(fd)?.kind)
 }
 
 /// Validate credentials and namespace membership again on every access.

@@ -2440,6 +2440,46 @@ static int oom_scores(void) {
     return 0;
 }
 
+/* Only the supervisor can inspect a child's anonymous standard streams.
+   A link never grants a duplicate or exposes additional inherited FDs. */
+static int child_streams(void) {
+    int ready[2], gate[2], status;
+    char path[64], link[128], byte;
+    CHECK(!pipe(ready) && !pipe(gate));
+    pid_t pid = syscall(SYS_clone, CLONE_NEWPID | CLONE_NEWNS | SIGCHLD, 0, 0, 0, 0);
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!close(ready[0]) && !close(gate[1]));
+        CHECK(!dup2(gate[0], 0));
+        int nullfd = open("/dev/null", O_RDWR);
+        int file = open("/proc/self/exe", O_RDONLY);
+        CHECK(nullfd >= 0 && file >= 0 && dup2(nullfd, 1) == 1 && dup2(file, 2) == 2);
+        CHECK(write(ready[1], "r", 1) == 1 && read(0, &byte, 1) == 1);
+        CHECK(!prctl(PR_SET_DUMPABLE, 0, 0, 0, 0));
+        CHECK(write(ready[1], "r", 1) == 1 && read(0, &byte, 1) == 1);
+        _exit(0);
+    }
+    CHECK(!close(ready[1]) && !close(gate[0]));
+    CHECK(read(ready[0], &byte, 1) == 1);
+    snprintf(path, sizeof path, "/proc/%d/fd/%d", pid, gate[0]);
+    CHECK(readlink(path, link, sizeof link) < 0);
+    snprintf(path, sizeof path, "/proc/%d/fd/2", pid);
+    CHECK(readlink(path, link, sizeof link) < 0 && errno == ENOENT);
+    snprintf(path, sizeof path, "/proc/%d/fd/1", pid);
+    CHECK(readlink(path, link, sizeof link) == 9 && !memcmp(link, "/dev/null", 9));
+    CHECK(open(path, O_WRONLY) < 0 && errno == EACCES);
+    snprintf(path, sizeof path, "/proc/%d/fd/0", pid);
+    CHECK(readlink(path, link, sizeof link) > 6 && !memcmp(link, "pipe:[", 6));
+    CHECK(open(path, O_RDONLY | O_NONBLOCK) < 0 && errno == EACCES);
+    CHECK(write(gate[1], "x", 1) == 1 && read(ready[0], &byte, 1) == 1);
+    CHECK(readlink(path, link, sizeof link) < 0 && errno == ENOENT);
+    CHECK(write(gate[1], "x", 1) == 1);
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(!close(ready[0]) && !close(gate[1]));
+    puts("CHILD STREAMS PASS");
+    return 0;
+}
+
 static int deferred_pids(void) {
     int status;
     int channel[2];
@@ -2530,6 +2570,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
     if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
     CHECK(!deferred_pids());
+    CHECK(!child_streams());
     CHECK(!pipe_owners());
     CHECK(!oom_scores());
     CHECK(!capability_bounds());
