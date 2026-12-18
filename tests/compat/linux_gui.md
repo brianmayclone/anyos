@@ -231,6 +231,10 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   procfs visibility and the lifetime of the old root. Tests also check
   that read-only directory binds reject changes through symlinks, prevent
   writable shared mappings and keep the original writable mount separate.
+  The named socket test binds two `O_PATH` descriptors and replaces the
+  original socket name. Across the second root switch the mounted name
+  must still connect to the first listener. Closing the listener leaves
+  the metadata visible and new connections must fail with `ECONNREFUSED`.
   Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.

@@ -3,7 +3,7 @@
 use super::*;
 use crate::fs::vfs::tmpfs;
 use crate::task::{
-    linux_identity::{DirectoryBind, MountNamespace, CAP_SYS_ADMIN},
+    linux_identity::{BindEntry, DirectoryBind, MountNamespace, CAP_SYS_ADMIN},
     scheduler,
 };
 use alloc::{borrow::Cow, format, sync::Arc};
@@ -72,7 +72,9 @@ pub(super) fn busy(native: &str) -> bool {
         .filter(|b| b.ram.is_none())
         .map(|b| rebase(&path, &b.target, &b.source));
     table.iter().any(|b| {
-        (b.ram.is_none() && linux_path_under_rootfs(backing.as_deref().unwrap_or(&path), &b.source))
+        (b.ram.is_none()
+            && !matches!(b.entry, Some(BindEntry::Socket(_)))
+            && linux_path_under_rootfs(backing.as_deref().unwrap_or(&path), &b.source))
             || linux_path_under_rootfs(&path, &b.target)
     })
 }
@@ -101,7 +103,7 @@ fn mount_path(ptr: u64) -> Result<String, i32> {
 
 fn descriptor_target(fd: u32) -> Result<String, i32> {
     let native = match scheduler::current_fd_get(fd).ok_or(EBADF)?.kind {
-        crate::fs::fd_table::FdKind::LinuxPath { id } => opath::directory(id)?,
+        crate::fs::fd_table::FdKind::LinuxPath { id } => opath::attached_path(id, false)?,
         crate::fs::fd_table::FdKind::File { .. } => linux_fd_path(fd)?,
         // A procfs O_PATH descriptor belongs to LXE's synthetic
         // proc mount. It has no backing directory in the native VFS.
@@ -132,7 +134,7 @@ fn bind_path(ptr: u64) -> Result<String, i32> {
     Ok(path)
 }
 
-fn require_directory(path: &str) -> Result<(), i32> {
+fn canonical(path: &str) -> Result<String, i32> {
     let root = current_linux_rootfs();
     let physical = format!("{}{}", root, path);
     let resolved = linux_resolve_translated_path(&physical, true, false)?;
@@ -141,7 +143,11 @@ fn require_directory(path: &str) -> Result<(), i32> {
     if resolved != physical || !linux_path_under_rootfs(&root, &resolved) {
         return Err(EOPNOTSUPP);
     }
-    let st = crate::fs::vfs::lstat(&resolved).map_err(fs_errno)?;
+    Ok(resolved)
+}
+
+fn require_directory(path: &str) -> Result<(), i32> {
+    let st = crate::fs::vfs::lstat(&canonical(path)?).map_err(fs_errno)?;
     if st.file_type != crate::fs::file::FileType::Directory || st.is_symlink {
         return Err(ENOTDIR);
     }
@@ -271,6 +277,13 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     {
         return Some(tmpfs::Route::Hidden);
     }
+    if let Some(BindEntry::Socket(node)) = &bind.entry {
+        return Some(if local == bind.target.as_ref() {
+            tmpfs::Route::Socket(node.clone())
+        } else {
+            tmpfs::Route::Hidden
+        });
+    }
     if let Some(ram) = &bind.ram {
         return Some(tmpfs::Route::Ram(
             ram.clone(),
@@ -319,10 +332,11 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
             Some(path)
         };
     }
-    for bind in table
-        .iter()
-        .filter(|b| b.ram.is_none() && !b.target.starts_with(STACK))
-    {
+    for bind in table.iter().filter(|b| {
+        b.ram.is_none()
+            && !matches!(b.entry, Some(BindEntry::Socket(_)))
+            && !b.target.starts_with(STACK)
+    }) {
         // An openat or fchmod on a read-only alias must never retarget
         // the original, writable attachment of the same directory.
         if pin.as_ref().is_some_and(|p| !Arc::ptr_eq(p, &bind.pin)) {
@@ -354,7 +368,7 @@ pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
     let Some(bind) = covering(&table, path) else {
         return Cow::Borrowed("");
     };
-    if bind.ram.is_some() || path.contains('\0') {
+    if bind.entry.is_some() || bind.ram.is_some() || path.contains('\0') {
         return Cow::Borrowed("");
     }
     let source = rebase(path, &bind.target, &bind.source);
@@ -481,6 +495,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         target: Arc::from(dest),
         flags: 0,
         ram: None,
+        entry: None,
     });
     drop(table);
     scheduler::set_thread_cwd(scheduler::current_tid(), &next_cwd);
@@ -516,6 +531,7 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
         target: Arc::from(target),
         flags: 0,
         ram: None,
+        entry: None,
     });
     Ok(())
 }
@@ -597,12 +613,13 @@ fn mount_ram(
             target: Arc::from(target),
             flags: MS_NOSUID | MS_NODEV,
             ram: Some(volume),
+            entry: None,
         },
     );
     Ok(())
 }
 
-/// Copy an already visible directory and, for MS_REC, its descendants.
+/// Copy a visible socket or a directory with its MS_REC descendants.
 /// The mount source stays relative to the original LXE rootfs. Resolving
 /// both sides first rules out mounting a replacement through a symlink.
 fn bind_subtree(
@@ -614,8 +631,26 @@ fn bind_subtree(
     if overlap(source, target) {
         return Err(EINVAL);
     }
-    require_directory(source)?;
-    require_directory(target)?;
+    use crate::fs::file::FileType;
+    let src = canonical(source)?;
+    let node = socket::unix::node(&src);
+    let dst = crate::fs::vfs::lstat(&canonical(target)?).map_err(fs_errno)?;
+    if dst.is_symlink {
+        return Err(EOPNOTSUPP);
+    }
+    if node.is_some() {
+        if dst.file_type != FileType::Regular {
+            return Err(ENOTDIR);
+        }
+    } else {
+        let st = crate::fs::vfs::lstat(&src).map_err(fs_errno)?;
+        if st.file_type != dst.file_type {
+            return Err(ENOTDIR);
+        }
+        if st.file_type != FileType::Directory {
+            return Err(EOPNOTSUPP);
+        }
+    }
     let mut table = ns.bindings.lock();
     let root = covering(&table, source).ok_or(EINVAL)?;
     if root.ram.is_some() {
@@ -638,14 +673,16 @@ fn bind_subtree(
     if table.len() == MAX_BINDS {
         return Err(ENOMEM);
     }
+    let leaf = node.is_some();
     let mut copies = alloc::vec![DirectoryBind {
         pin: Arc::new(()),
         target: Arc::from(target),
         source: Arc::from(backing),
         flags: root.flags | inherited,
         ram: None,
+        entry: node.map(BindEntry::Socket),
     }];
-    if recursive {
+    if recursive && !leaf {
         for b in table
             .iter()
             .filter(|b| b.target.as_ref() != source && linux_path_under_rootfs(source, &b.target))
@@ -775,6 +812,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         target: Arc::from(target),
         flags: 0,
         ram: None,
+        entry: None,
     });
     Ok(())
 }

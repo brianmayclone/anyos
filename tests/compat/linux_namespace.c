@@ -339,6 +339,63 @@ static int readonly_bind_child(const char *covered) {
     return 0;
 }
 
+static int socket_bind_child(void) {
+    CHECK(!unshare(CLONE_NEWNS));
+    char home[] = "/oldroot/tmp/bind-ipc-XXXXXX";
+    CHECK(mkdtemp(home));
+    struct sockaddr_un a = {.sun_family=AF_UNIX};
+    snprintf(a.sun_path, sizeof(a.sun_path), "%s/bus", home);
+    int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    CHECK(listener >= 0 && !bind(listener, (struct sockaddr *)&a, sizeof(a)));
+    CHECK(!listen(listener, 3));
+    char resolved[4096], src[64], dst[64];
+    CHECK(readlink(a.sun_path, resolved, sizeof(resolved)) < 0 && errno == EINVAL);
+    CHECK(realpath(a.sun_path, resolved) && !strcmp(resolved, a.sun_path));
+    CHECK(open(a.sun_path, O_DIRECTORY | O_PATH) < 0 && errno == ENOTDIR);
+    int source = open(a.sun_path, O_PATH | O_CLOEXEC);
+    struct stat s;
+    CHECK(source >= 0 && !fstat(source, &s) && S_ISSOCK(s.st_mode));
+    ino_t ino = s.st_ino;
+    const char *path = "/newroot/bus";
+    CHECK(!close(open(path, O_CREAT | O_EXCL | O_RDWR, 0600)));
+    int target = open(path, O_PATH | O_CLOEXEC);
+    CHECK(target >= 0);
+    snprintf(src, sizeof(src), "/proc/self/fd/%d", source);
+    snprintf(dst, sizeof(dst), "/proc/self/fd/%d", target);
+    CHECK(mount(src, "/newroot", NULL, MS_BIND, NULL) < 0 && errno == ENOTDIR);
+    CHECK(!mount(src, dst, NULL, MS_SILENT | MS_BIND | MS_REC, NULL));
+    CHECK(!close(target));
+    CHECK(!stat(path, &s) && S_ISSOCK(s.st_mode) && s.st_ino == ino);
+    CHECK(!chmod(path, 0600) && !fstat(source, &s) && (s.st_mode & 0777) == 0600);
+    CHECK(!mount("none", path, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL));
+    CHECK(chmod(path, 0777) < 0 && errno == EROFS);
+    CHECK(!unlink(a.sun_path));
+    int other = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    CHECK(other >= 0 && !bind(other, (struct sockaddr *)&a, sizeof(a)));
+    CHECK(!listen(other, 2));
+    CHECK(!stat(a.sun_path, &s) && s.st_ino != ino);
+    CHECK(!fstat(source, &s) && s.st_ino == ino);
+    CHECK(mount(src, path, NULL, MS_BIND, NULL) < 0 && errno == ENOENT);
+    CHECK(!unlink(a.sun_path) && !rmdir(home));
+    CHECK(!close(source) && !umount2("/oldroot", MNT_DETACH));
+    CHECK(!chdir("/newroot") && !syscall(SYS_pivot_root, ".", "."));
+    strcpy(a.sun_path, "/bus");
+    int client = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(client >= 0 && !connect(client, (struct sockaddr *)&a, sizeof(a)));
+    CHECK(accept(other, NULL, NULL) < 0 && errno == EAGAIN);
+    int peer = accept(listener, NULL, NULL);
+    CHECK(peer >= 0 && !close(other) && !close(listener));
+    CHECK(write(client, "bus", 3) == 3 && read(peer, resolved, 3) == 3 && !memcmp(resolved, "bus", 3));
+    CHECK(!close(peer) && !close(client));
+    CHECK(!stat("/bus", &s) && S_ISSOCK(s.st_mode) && s.st_ino == ino);
+    client = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(client >= 0 && connect(client, (struct sockaddr *)&a, sizeof(a)) < 0 && errno == ECONNREFUSED);
+    CHECK(!close(client) && !umount2("/bus", MNT_DETACH));
+    CHECK(!stat("/bus", &s) && S_ISREG(s.st_mode));
+    puts("SOCKET BIND PASS");
+    return 0;
+}
+
 static int pivot_child(const char *covered) {
     CHECK(syscall(SYS_pivot_root, "/tmp", "/tmp/old") < 0 && errno == EPERM);
     CHECK(!unshare(CLONE_NEWUSER | CLONE_NEWNS));
@@ -376,6 +433,10 @@ static int pivot_child(const char *covered) {
     pid = fork();
     CHECK(pid >= 0);
     if (!pid) _exit(readonly_bind_child(covered));
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(socket_bind_child());
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     CHECK(!mount("oldroot", "oldroot", NULL, MS_SILENT | MS_REC | MS_PRIVATE, NULL));
     CHECK(!umount2("oldroot", MNT_DETACH));

@@ -708,6 +708,7 @@ pub(crate) fn get(fd: u32) -> Option<Arc<Handle>> {
 pub(crate) enum Route {
     Native,
     Hidden,
+    Socket(Arc<crate::syscall::linux::SocketNode>),
     Disk {
         backing: String,
         readonly: bool,
@@ -728,7 +729,7 @@ impl Route {
         match self {
             Self::Native => Ok(path),
             Self::Disk { backing, .. } => Ok(backing),
-            Self::Ram(..) | Self::Hidden => Err(FsError::NotFound),
+            Self::Ram(..) | Self::Socket(_) | Self::Hidden => Err(FsError::NotFound),
         }
     }
 }

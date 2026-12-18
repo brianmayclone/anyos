@@ -19,10 +19,21 @@ struct Entry {
     times: crate::fs::timestamps::FileTimes,
 }
 
+enum PathStat {
+    Vfs(crate::fs::vfs::StatResult),
+    Socket(Arc<SocketNode>),
+}
+
+impl PathStat {
+    fn is_dir(&self) -> bool {
+        matches!(self, Self::Vfs(st) if !st.is_symlink && st.file_type == crate::fs::file::FileType::Directory)
+    }
+}
+
 struct PathFile {
     ram: Option<tmpfs::Pin>,
     flags: u64,
-    stat: crate::fs::vfs::StatResult,
+    stat: PathStat,
     target: Option<String>,
     identity: (u64, u64),
 }
@@ -56,13 +67,18 @@ pub(crate) fn path_decref(id: u32) {
 
 pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
     let path = linux_resolve_translated_path(path, flags & O_NOFOLLOW == 0, false)?;
-    let stat = crate::fs::vfs::lstat(&path).map_err(fs_errno)?;
-    if flags & O_DIRECTORY != 0
-        && (stat.is_symlink || stat.file_type != crate::fs::file::FileType::Directory)
-    {
+    let (stat, times) = match socket::unix::node(&path) {
+        Some(node) => (PathStat::Socket(node), Default::default()),
+        None => {
+            let st = crate::fs::vfs::lstat(&path).map_err(fs_errno)?;
+            let times = st.times;
+            (PathStat::Vfs(st), times)
+        }
+    };
+    if flags & O_DIRECTORY != 0 && !stat.is_dir() {
         return Err(ENOTDIR);
     }
-    let target = if stat.is_symlink {
+    let target = if matches!(&stat, PathStat::Vfs(st) if st.is_symlink) {
         let target = crate::fs::vfs::readlink(&path).map_err(fs_errno)?;
         Some(linux_strip_rootfs(&target))
     } else {
@@ -86,7 +102,7 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
             refs: 1,
             path,
             linked: true,
-            times: file.stat.times,
+            times,
             file,
         });
     }
@@ -118,14 +134,18 @@ pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
     if !f.linked {
         return Err(ENOENT);
     }
-    if directory
-        && (f.file.stat.is_symlink || f.file.stat.file_type != crate::fs::file::FileType::Directory)
-    {
+    if directory && !f.file.stat.is_dir() {
         return Err(ENOTDIR);
     }
     let path = f.path.clone();
     let file = f.file.clone();
     drop(files);
+    if let PathStat::Socket(node) = &file.stat {
+        return socket::unix::node(&path)
+            .filter(|visible| Arc::ptr_eq(visible, node))
+            .map(|_| path)
+            .ok_or(ENOENT);
+    }
     match &file.ram {
         Some(pin) if !tmpfs::node(&path).is_some_and(|node| Arc::ptr_eq(pin, &node)) => {
             mounts::stacked_name(&path, pin).ok_or(ENOENT)
@@ -205,7 +225,20 @@ pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
     let (dev, ino) = file.identity;
     let live = file.ram.as_ref().map(|pin| pin.stat());
     let times = live.as_ref().map_or(times, |st| st.times);
-    let st = live.as_ref().unwrap_or(&file.stat);
+    let stat = match &file.stat {
+        PathStat::Vfs(stat) => stat,
+        PathStat::Socket(node) => {
+            let (ino, uid, gid, mode) = node.metadata();
+            let write = if extended {
+                write_linux_statx
+            } else {
+                write_linux_stat
+            };
+            write(ptr, 0, ino as u64, 5, 0, uid, gid, mode, times);
+            return 0;
+        }
+    };
+    let st = live.as_ref().unwrap_or(stat);
     let ty = if st.is_symlink {
         3
     } else {

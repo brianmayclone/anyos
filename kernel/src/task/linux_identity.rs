@@ -52,7 +52,13 @@ impl Drop for FsRoot {
 }
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
-/// Private LXE directory bindings. Both paths are relative to the Linux
+/// A leaf mount must retain its original object across unlink and reuse.
+#[derive(Clone)]
+pub(crate) enum BindEntry {
+    Socket(Arc<crate::syscall::linux::SocketNode>),
+}
+
+/// Private LXE bindings. Both paths are relative to the Linux
 /// root, never native VFS mount points. Normal fork shares the table.
 #[derive(Clone)]
 pub(crate) struct DirectoryBind {
@@ -62,6 +68,7 @@ pub(crate) struct DirectoryBind {
     pub target: Arc<str>,
     pub flags: u64,
     pub ram: Option<Arc<crate::fs::vfs::tmpfs::Volume>>,
+    pub entry: Option<BindEntry>,
 }
 
 static PRIVATE_MOUNTS: AtomicU32 = AtomicU32::new(0);

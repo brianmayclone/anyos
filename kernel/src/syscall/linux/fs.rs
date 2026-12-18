@@ -792,10 +792,7 @@ pub(super) fn linux_readlink(path_ptr: u64, buf_ptr: u64, buf_size: u64) -> u64 
         };
     }
     let path = linux_translate_absolute_path(&abs);
-    match crate::fs::vfs::readlink(&path) {
-        Ok(target) => linux_copy_readlink_target(&linux_strip_rootfs(&target), buf_ptr, buf_size),
-        Err(e) => linux_fs_err(e),
-    }
+    linux_readlink_translated(&path, buf_ptr, buf_size)
 }
 
 pub(super) fn linux_readlinkat(dirfd: i32, path_ptr: u64, buf_ptr: u64, buf_size: u64) -> u64 {
@@ -842,6 +839,9 @@ pub(super) fn linux_readlinkat(dirfd: i32, path_ptr: u64, buf_ptr: u64, buf_size
 pub(super) fn linux_readlink_translated(path: &str, buf_ptr: u64, buf_size: u64) -> u64 {
     if buf_ptr == 0 || buf_size == 0 {
         return linux_err(EFAULT);
+    }
+    if socket::unix::metadata(path).is_some() || fifo::metadata(path).is_some() {
+        return linux_err(EINVAL);
     }
     match crate::fs::vfs::readlink(path) {
         Ok(target) => linux_copy_readlink_target(&linux_strip_rootfs(&target), buf_ptr, buf_size),

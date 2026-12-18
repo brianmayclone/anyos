@@ -28,6 +28,7 @@ mod process;
 mod procfs;
 mod shared_mmap;
 mod socket;
+pub(crate) use socket::unix::SocketNode;
 mod trace;
 
 use abi::*;
