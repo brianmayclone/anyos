@@ -23,36 +23,7 @@ int WIN(GetVersionExA, 4) GetVersionExA(u32 *out) { return version(out, 0); }
 u32 WIN(RtlGetVersion, 4) RtlGetVersion(u32 *out) { return version(out, 1) ? 0 : 0xc000000d; }
 u32 WIN(GetACP, 0) GetACP(void) { return 65001; }
 u32 WIN(GetOEMCP, 0) GetOEMCP(void) { return GetACP(); }
-int WIN(IsValidCodePage, 4) IsValidCodePage(u32 cp) { return cp == 65001 || cp == 1252; }
-static u32 code_page(u32 cp) { return (cp == 0 || cp == 1 || cp == 3) ? GetACP() : cp; }
-int WIN(GetCPInfo, 8) GetCPInfo(u32 cp, u32 *out) {
-    cp = code_page(cp);
-    if (!out || !IsValidCodePage(cp)) {
-        SetLastError(87);
-        return 0;
-    }
-    out[0] = cp == 65001 ? 4 : 1;
-    out[1] = '?';
-    out[2] = out[3] = out[4] = 0;
-    return 1;
-}
-int WIN(GetCPInfoExW, 12) GetCPInfoExW(u32 cp, u32 flags, u32 *out) {
-    if (flags) {
-        SetLastError(87);
-        return 0;
-    }
-    if (!GetCPInfo(cp, out))
-        return 0;
-    cp = code_page(cp);
-    ((u16 *)out)[9] = '?';
-    out[5] = cp;
-    const char *name = cp == 65001 ? "65001 (UTF-8)" : "1252 (ANSI - Latin I)";
-    u16 *dst = (u16 *)(out + 6);
-    do {
-        *dst++ = *name;
-    } while (*name++);
-    return 1;
-}
+#include "codepage_info.h"
 
 // The MSVCRT C locale represents unspecified monetary attributes with
 // CHAR_MAX. /J clients request the unsigned-char variant during startup.

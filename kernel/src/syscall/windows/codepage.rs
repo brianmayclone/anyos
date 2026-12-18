@@ -12,7 +12,7 @@ pub(super) fn decode(cp: u32, bytes: &[u8], strict: bool) -> Option<String> {
     match cp {
         UTF8 if strict => Some(String::from(core::str::from_utf8(bytes).ok()?)),
         UTF8 => Some(String::from_utf8_lossy(bytes).into_owned()),
-        0 | 3 | 1252 => Some(
+        0 | 1 | 3 | 1252 => Some(
             bytes
                 .iter()
                 .map(|&b| match b {
@@ -39,7 +39,7 @@ pub(super) fn encode(
     if cp == UTF8 {
         return Some((text.into_bytes(), false));
     }
-    if !matches!(cp, 0 | 3 | 1252) {
+    if !matches!(cp, 0 | 1 | 3 | 1252) {
         return None;
     }
     let mut replaced = false;

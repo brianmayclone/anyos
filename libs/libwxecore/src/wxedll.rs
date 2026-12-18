@@ -411,7 +411,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:dir:get-w" => priv_syscall_stub(0x0225),
         "win32:dir:set-w" => priv_syscall_stub(0x0226),
         "win32:osf-handle" => priv_syscall_stub(0x0240),
-        "win32:acp" => return_u32(65001),
+        "win32:acp" => return_u32(1252),
         "stub:one" => return_u32(1),
         "stub:zero" => return_u32(0),
         "wxe-ui:class:register-a" => raw_syscall_stub(libwxeui::REGISTER),

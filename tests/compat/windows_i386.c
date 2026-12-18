@@ -1373,6 +1373,11 @@ static int window_test(void) {
         return 0;
     u32 (__stdcall *ancestor)(u32, u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "GetAncestor");
     u32 popup = CreateWindowExW(0, atom, L"owned", 0x80000000u, 0, 0, 0, 0, h, 0, loaded, 0);
+    int (__stdcall *cp_info)(u32, u32, u32 *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetCPInfoExW");
+    u32 info32[136];
+    if (!cp_info || !cp_info(0, 0, info32) || info32[0] != 4 || info32[5] != 65001 ||
+        !cp_info(1252, 0, info32) || info32[0] != 1 || info32[5] != 1252)
+        return 0;
     if (!test_properties(h, popup)) return 0;
     int (__stdcall *touch)(u32, u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "RegisterTouchHitTestingWindow");
     if (!touch || !touch(popup, 1) || !touch(popup, 2) || !touch(popup, 0) || touch(h, 3) || GetLastError() != 87)

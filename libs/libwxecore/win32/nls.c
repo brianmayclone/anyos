@@ -12,6 +12,7 @@ typedef uint32_t u32;
 #define WIN(name, bytes) __declspec(dllexport)
 #define CRT __declspec(dllexport)
 __declspec(dllimport) void SetLastError(u32);
+#include "codepage_info.h"
 #endif
 extern int __stdcall GetVersionExW(u32 *);
 

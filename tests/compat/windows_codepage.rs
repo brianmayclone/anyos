@@ -56,3 +56,11 @@ fn command_line_quotes_and_backslashes() {
     assert_eq!(args::split("Äpfel\t📄"), ["Äpfel", "📄"]);
     assert!(args::split(" \t ").is_empty());
 }
+
+#[test]
+fn win64_implicit_pages_share_the_reported_ansi_mapping() {
+    for page in [0, 1, 3] {
+        assert_eq!(codepage::decode(page, &[0x80], true).unwrap(), "€");
+        assert_eq!(codepage::encode(page, &[0x20ac], true, b'?').unwrap(), (vec![0x80], false));
+    }
+}

@@ -344,6 +344,20 @@ void test_runtime(void) {
     test_dispatch();
     test_file_stream();
     test_locale_lock();
+    uintptr_t cp_module = GetModuleHandleA("kernel32.dll");
+    unsigned (*acp)(void) = GetProcAddress(cp_module, "GetACP");
+    int (*cp_info)(unsigned, unsigned, unsigned *) = GetProcAddress(cp_module, "GetCPInfoExW");
+    int (*basic_info)(unsigned, unsigned *) = GetProcAddress(cp_module, "GetCPInfo");
+    unsigned cp_data[137];
+    cp_data[136] = 123;
+    if (!acp || !cp_info || !basic_info || acp() != 1252 ||
+        !cp_info(0, 0, cp_data) || cp_data[0] != 1 || cp_data[5] != acp() ||
+        !cp_info(65001, 0, cp_data) || cp_data[0] != 4 || cp_data[5] != 65001 ||
+        cp_data[6] != 0x00350036 || cp_data[136] != 123 ||
+        !basic_info(1252, cp_data) || cp_data[0] != 1 || cp_data[5] != 65001 ||
+        cp_info(42, 0, cp_data) || GetLastError() != 87 ||
+        cp_info(1252, 1, cp_data) || GetLastError() != 87 || cp_info(0, 0, NULL))
+        ExitProcess(253);
     test_calendar();
     test_messages();
     int d2d_status = test_d2d(0);
