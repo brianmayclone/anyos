@@ -177,6 +177,7 @@ impl<'a> Tree<'a> {
                 ControlKind::Button
                 | ControlKind::PlainButton
                 | ControlKind::IconButton
+                | ControlKind::Label // e.g. Contacts pills with explicit click handlers
                 | ControlKind::LinkLabel
                     if c.get_event_callback(EVENT_CLICK).is_some() =>
                 {

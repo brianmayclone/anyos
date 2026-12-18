@@ -151,3 +151,19 @@ without pending permission prompts. In the disposable snapshot the host
 accepts normal permission prompts after checking the expected app ID.
 Screenshot has a legacy compositor
 window and currently exposes process counters only.
+
+### Contacts and anyMail integration test
+
+Build `tests/ai/pimtest` separately with the x86-64 anyOS user target and
+`-Zbuild-std=core,alloc`. Convert `pimtest.elf` with `anyelf bin` and place
+it in `/System/bin/pimtest` **only in a disposable test image**. Run
+`python3 tests/ai/live_pim.py --image <test-image>` against a fresh profile.
+The host boots an offline snapshot and checks the expected app identity
+before accepting each first-run permission dialog.
+
+The client activates the Contacts app's built-in sample action through
+`ui_invoke`, searches the sample address and reads the resulting contact by
+ID. It creates a local-only mailbox, verifies its visible folder tree,
+seeds three synthetic messages and checks ordering, read and flagged
+states. The host waits for anyMail to confirm opening the original cached
+message independently of the provider's launch acknowledgment.

@@ -70,6 +70,7 @@ extern "C" fn callback(id: u32, event: u32, _: u64) {
 fn kind_name(kind: ControlKind) -> &'static str {
     match kind {
         ControlKind::Button => "Button",
+        ControlKind::Label => "Label",
         ControlKind::TextField => "TextField",
         ControlKind::Toggle => "Toggle",
         _ => unreachable!(),
@@ -245,4 +246,19 @@ fn cross_user_and_authorization_dialogs_are_excluded() {
         row[8..8 + name.len()].copy_from_slice(name.as_bytes());
         assert!(!eligible(&row, 513));
     }
+}
+
+use crate::chrome;
+#[path = "../../libs/libanyui/src/controls/label.rs"]
+mod label;
+
+#[test]
+fn labels_require_an_explicit_click_handler() {
+    let c = label::Label::new(text(6, 1, "Samples"));
+    state().controls.push(Box::new(c));
+    let cmd = "invoke\t81\t6\tLabel\tSamples\tclick\t";
+    assert_eq!(request(cmd), "ERR\tblocked\n");
+    state().controls[5].set_event_callback(control::EVENT_CLICK, callback, 0);
+    assert_eq!(data(cmd)["id"].as_u64(), Some(6));
+    assert_eq!(EVENTS.take(), [(6, control::EVENT_CLICK)]);
 }

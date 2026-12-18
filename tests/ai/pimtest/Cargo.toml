@@ -1,0 +1,12 @@
+[package]
+name = "pimtest"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+anyos_std = { path = "../../../libs/stdlib" }
+libconf_schema = { path = "../../../libs/libconf_schema" }
+libmcp = { path = "../../../libs/libmcp" }
+libdb_client = { path = "../../../libs/libdb_client" }
+[workspace]
