@@ -419,13 +419,29 @@ static u32 find_attr(const XmlNode *nodes, u32 element, XmlSlice key) {
             return element + i;
     return 0;
 }
+// Early-bound clients also pass plain NUL-terminated UTF-16 names here.
+// XML names cannot contain NUL. Compare against the parsed name without
+// reading a BSTR length prefix from memory preceding the caller's string.
+static u32 named_attribute(const XmlNode *nodes, u32 element, const u16 *key) {
+    if (!key || !*key)
+        return 0;
+    for (u32 i = 1; i <= nodes[element].attributes; ++i) {
+        XmlSlice name = nodes[element + i].name;
+        u32 n = 0;
+        while (n < name.len && name.p[n] == key[n])
+            ++n;
+        if (n == name.len && !key[n])
+            return element + i;
+    }
+    return 0;
+}
 static u32 __stdcall get_attribute(Object *o, const u16 *key, Variant *out) {
     const XmlNode *nodes = o->tree->nodes;
-    u32 i = find_attr(nodes, o->index, (XmlSlice){key, SysStringLen(key)});
+    u32 i = named_attribute(nodes, o->index, key);
     return as_variant(i ? nodes + i : NULL, out);
 }
 static u32 __stdcall attribute_node(Object *o, const u16 *key, Object **out) {
-    u32 i = find_attr(o->tree->nodes, o->index, (XmlSlice){key, SysStringLen(key)});
+    u32 i = named_attribute(o->tree->nodes, o->index, key);
     return node(o, i, out);
 }
 

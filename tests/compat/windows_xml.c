@@ -208,6 +208,19 @@ static int exercise(Dom *o) {
         VariantClear(&val) || val.type || SLOT(entry, 45, W *, Value)(entry, key, val) != 0x80004001)
         return 15;
     SysFreeString(key);
+    // Early-bound lookup with a plain UTF-16 pointer. Zero padding makes
+    // the old blind read of the preceding BSTR length reproducible.
+    static const W plain[] = {0, 0, 'n', 'a', 'm', 'e', 0};
+    if (SLOT(entry, 44, const W *, Value *)(entry, plain + 2, &val) ||
+        val.type != 8 || !equal(val.s, L"A&B") || VariantClear(&val) ||
+        SLOT(entry, 47, const W *, Dom **)(entry, plain + 2, &attr) ||
+        !string_is(attr, 26, L"A&B"))
+        return 51;
+    release(attr);
+    if (SLOT(entry, 44, const W *, Value *)(entry, L"nam", &val) != 1 || val.type != 1 ||
+        SLOT(entry, 47, const W *, Dom **)(entry, L"namex", &attr) != 1 || attr ||
+        SLOT(entry, 47, const W *, Dom **)(entry, L"NAME", &attr) != 1 || attr)
+        return 52;
     release(entry);
     if (lookup(o, 37, L"/Setup/Item[@name='second']/Label", &entry) ||
         !string_is(entry, 26, L"two <3!") || lookup(entry, 37, L"missing", &attr) != 1 || attr)
