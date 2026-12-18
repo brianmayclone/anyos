@@ -2015,6 +2015,47 @@ static int launch_tmpfs(void) {
     return 0;
 }
 
+static int nested_disk_root(void) {
+    char dir[] = "/tmp/pivot-parent-XXXXXX", layer[128], path[192], outside[128];
+    CHECK(mkdtemp(dir));
+    snprintf(layer, sizeof layer, "%s/layer", dir);
+    snprintf(outside, sizeof outside, "%s/outside", dir);
+    CHECK(!mkdir(layer, 0700) && !mkdir(outside, 0700));
+    CHECK(!mount(dir, dir, NULL, MS_BIND, NULL));
+    CHECK(!mount(NULL, dir, NULL, MS_SHARED, NULL));
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        int prior = open(dir, O_RDONLY | O_DIRECTORY);
+        CHECK(prior >= 0 && !unshare(CLONE_NEWNS));
+        CHECK(mount(layer, layer, NULL, MS_BIND | MS_REC, NULL) < 0 && errno == EBUSY);
+        CHECK(!mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL));
+        CHECK(!mount(layer, layer, NULL, MS_BIND | MS_REC, NULL));
+        snprintf(path, sizeof path, "%s/old", layer);
+        CHECK(!mkdir(path, 0700));
+        CHECK(!syscall(SYS_pivot_root, layer, path));
+        CHECK(!chdir("/"));
+        CHECK(!mount(NULL, "/old", NULL, MS_PRIVATE | MS_REC, NULL));
+        CHECK(!umount2("/old", MNT_DETACH) && !rmdir("/old"));
+        CHECK(access("/tmp", F_OK) < 0 && errno == ENOENT);
+        CHECK(access("/../outside", F_OK) < 0 && errno == ENOENT);
+        CHECK(openat(prior, "outside", O_RDONLY | O_DIRECTORY) < 0 && !close(prior));
+        int fd = open("/payload", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        CHECK(fd >= 0 && write(fd, "Y", 1) == 1 && !close(fd));
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    snprintf(path, sizeof path, "%s/payload", layer);
+    int fd = open(path, O_RDONLY);
+    char c;
+    CHECK(fd >= 0 && read(fd, &c, 1) == 1 && c == 'Y' && !close(fd));
+    CHECK(!access(outside, F_OK) && !umount(dir));
+    CHECK(!unlink(path) && !rmdir(layer) && !rmdir(outside) && !rmdir(dir));
+    puts("NESTED DISK ROOT PASS");
+    return 0;
+}
+
 static int disk_root(void) {
     char dir[] = "/tmp/pivot-disk-XXXXXX", path[128];
     CHECK(mkdtemp(dir));
@@ -2167,6 +2208,7 @@ int main(int argc, char **argv) {
     CHECK(shared_mounts() == 0);
     CHECK(worker_ppid() == 0);
     CHECK(disk_root() == 0);
+    CHECK(nested_disk_root() == 0);
     CHECK(private_worker_mount() == 0);
     struct stat before, after;
     CHECK(socket_owner() == 0);

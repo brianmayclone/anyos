@@ -486,6 +486,15 @@ fn stack_root(ns: &MountNamespace, new: &str) -> Result<(), i32> {
     Ok(())
 }
 
+/// A strict ancestor pinned at its original disk name may move into
+/// put_old. A shared, read-only or aliased ancestor must not be bypassed.
+fn disk_ancestor(bind: &DirectoryBind, child: &str) -> bool {
+    bind.shared == 0 && bind.flags == 0 && bind.ram.is_none()
+        && bind.source == bind.target && bind.target.as_ref() != child
+        && matches!(bind.entry, Some(BindEntry::CoveredDirectory { .. }))
+        && linux_path_under_rootfs(&bind.target, child)
+}
+
 fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     let ns = writable()?;
     let new = bind_path(new_root)?;
@@ -519,7 +528,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     }
     let shm = dev_shm::initial(&current_linux_rootfs())?;
     let mut table = ns.bindings.lock();
-    if pivoted(&table) || table.iter().any(|b| b.shared != 0 || b.master != 0) {
+    if pivoted(&table) || table.iter().any(|b| b.shared != 0 || (b.master != 0 && !disk_ancestor(b, &new))) {
         return Err(EOPNOTSUPP);
     }
     let entry = covering(&table, &new).ok_or(EINVAL)?;
@@ -541,7 +550,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     if table
         .iter()
         .any(|b| linux_path_under_rootfs(&old, &b.target)
-            || (b.ram.is_none() && !core::ptr::eq(b, entry)))
+            || (b.ram.is_none() && !core::ptr::eq(b, entry) && !(disk_root && disk_ancestor(b, &new))))
     {
         return Err(EBUSY);
     }
@@ -1010,7 +1019,8 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                     return Err(ENOMEM);
                 }
                 if pivoted(&table) || table.iter().any(|b| {
-                    overlap(&target, &b.target) || overlap(&target, &b.source)
+                    !disk_ancestor(b, &target)
+                        && (overlap(&target, &b.target) || overlap(&target, &b.source))
                 }) {
                     return Err(EBUSY);
                 }

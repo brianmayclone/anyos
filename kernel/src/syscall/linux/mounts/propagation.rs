@@ -87,13 +87,13 @@ fn update<T>(
     ns: &MountNamespace,
     target: &str,
     parent: u32,
-    prepare: impl Fn(&[DirectoryBind], bool) -> Result<T, i32>,
+    prepare: impl Fn(&[DirectoryBind], bool, &str) -> Result<T, i32>,
     mut commit: impl FnMut(&mut Vec<DirectoryBind>, T),
 ) -> Result<(), i32> {
     // A formerly shared subtree can now be private in this table.
     if parent == 0 {
         let mut table = ns.bindings.lock();
-        let item = prepare(&table, false)?;
+        let item = prepare(&table, false, target)?;
         commit(&mut table, item);
         return Ok(());
     }
@@ -107,14 +107,20 @@ fn update<T>(
     let mut found = false;
     for peer in &peers {
         let table = peer.bindings.lock();
-        let receiver = table.iter()
+        // A slave can move with the old root during pivot_root. Match the
+        // original source, then deliver only below the rebased attachment.
+        let rebased = table.iter().find(|b| {
+            b.master == parent && linux_path_under_rootfs(&b.source, target)
+        }).map(|b| rebase(target, &b.source, &b.target));
+        let target = rebased.as_deref().unwrap_or(target);
+        let receiver = rebased.is_some() && table.iter()
             .filter(|b| b.target.as_ref() != target && linux_path_under_rootfs(&b.target, target))
             .max_by_key(|b| b.target.len()).is_some_and(|b| b.master == parent);
         // A concurrent MS_SLAVE must not allow an operation started
         // before conversion to travel back to its former peers.
         if receiver && peer.id == ns.id { return Err(EBUSY); }
         if receiver || shared_parent(&table, target) == Some(parent) {
-            let item = match prepare(&table, receiver) {
+            let item = match prepare(&table, receiver, target) {
                 Ok(item) => item,
                 // A local cover or detach must never let a receiver
                 // suppress an operation in the originating namespace.
@@ -136,7 +142,7 @@ fn update<T>(
 
 fn pinned_directory(b: &DirectoryBind) -> bool {
     b.ram.is_none()
-        && b.source == b.target
+        && (b.source == b.target || b.master != 0)
         && matches!(b.entry, Some(BindEntry::CoveredDirectory { .. }))
 }
 
@@ -163,7 +169,7 @@ pub(super) fn mount_tmpfs(
             ns,
             target,
             parent,
-            |table, receiver| {
+            |table, receiver, target| {
                 if table.len() == MAX_BINDS {
                     return Err(ENOMEM);
                 }
@@ -214,7 +220,7 @@ pub(super) fn mount_network(ns: &MountNamespace, target: &str, id: u32) -> Resul
         ns,
         target,
         parent,
-        |table, receiver| {
+        |table, receiver, target| {
             if table.len() == MAX_BINDS {
                 return Err(ENOMEM);
             }
@@ -268,7 +274,7 @@ pub(super) fn unmount(
         ns,
         path,
         parent,
-        |table, receiver| {
+        |table, receiver, path| {
             let pos = table
                 .iter()
                 .rposition(|b| b.target.as_ref() == path)
