@@ -181,6 +181,14 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:process:exit" => exit_process_stub(),
         "win32:pseudo:process" => return_i64(-1),
         "win32:pseudo:thread" => return_i64(-2),
+        "win32:process:open" => priv_syscall_stub(0x02dc),
+        "win32:process:id" => {
+            // GetProcessId has one argument. Select PID mode regardless of
+            // the caller's volatile RDX value.
+            let mut code = vec![0x31, 0xd2]; // xor edx, edx
+            code.extend(priv_syscall_stub(0x02dd));
+            code
+        }
         "win32:id:process" => read_teb_dword(0x40),
         "win32:id:thread" => read_teb_dword(0x48),
         "win32:last-error:get" => read_teb_dword(0x68),

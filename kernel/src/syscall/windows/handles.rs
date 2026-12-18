@@ -222,6 +222,9 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
 }
 
 pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
+    if handle == NT_CURRENT_PROCESS && mode == 0 {
+        return current_identity().map_or_else(|| fail(6), |(pid, _)| u64::from(pid));
+    }
     let Some(Object::Process { access, pid, status }) = lookup(handle) else { return fail(6) };
     if access & LIMITED_QUERY == 0 {
         return fail(5);

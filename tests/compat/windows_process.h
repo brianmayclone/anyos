@@ -74,6 +74,23 @@ static void test_process(void) {
         ProcessIdToSessionId(pid, NULL) || GetLastError() != 87)
         ExitProcess(210);
     uintptr_t self = GetCurrentProcess(), allowed, active, info[6];
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    uintptr_t (*open_process)(unsigned, int, unsigned) = GetProcAddress(module, "OpenProcess");
+    unsigned (*process_id)(uintptr_t) = GetProcAddress(module, "GetProcessId");
+    if (!open_process || !process_id || process_id(self) != pid ||
+        open_process(0x400, 0, 0) || GetLastError() != 87 ||
+        open_process(0x400, 0, pid + 1) || GetLastError() != 5 ||
+        open_process(0x410, 0, pid) || GetLastError() != 5 ||
+        open_process(0x400, 1, pid) || GetLastError() != 50)
+        ExitProcess(211);
+    uintptr_t handle = open_process(0x1000, 0, pid);
+    if (!handle || process_id(handle) != pid || !CloseHandle(handle) ||
+        process_id(handle) || GetLastError() != 6)
+        ExitProcess(212);
+    handle = open_process(0x100000, 0, pid);
+    if (!handle || process_id(handle) || GetLastError() != 5 ||
+        WaitForSingleObject(handle, 0) != 258 || !CloseHandle(handle))
+        ExitProcess(213);
     Unit path[260], wide[260];
     char ansi[260];
     unsigned size = 260;
