@@ -86,8 +86,7 @@ impl<'a> Address<'a> {
 pub(crate) struct SocketNode {
     token: u32,
     mode: AtomicU32,
-    owner: u32,
-    group: u32,
+    ownership: Spinlock<(u32, u32)>,
     // Native endpoints are private to the launching task and its children.
     launcher: Option<u32>,
 }
@@ -105,22 +104,23 @@ struct Binding {
 
 impl SocketNode {
     pub(in crate::syscall::linux) fn metadata(&self) -> (u32, u32, u32, u32) {
+        let (owner, group) = *self.ownership.lock();
         (
             self.token,
-            self.owner,
-            self.group,
+            owner,
+            group,
             self.mode.load(Ordering::Acquire),
         )
     }
 
     fn permits(&self, uid: u32, gid: u32, access: u32) -> bool {
-        let mode = self.mode.load(Ordering::Acquire);
+        let (_, owner, group, mode) = self.metadata();
         if uid == 0 {
             return access & 1 == 0 || mode & 0o111 != 0;
         }
-        let shift = if self.owner == uid {
+        let shift = if owner == uid {
             6
-        } else if self.group == gid {
+        } else if group == gid {
             3
         } else {
             0
@@ -231,10 +231,9 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
         name,
         node: Arc::new(SocketNode {
             token,
-            owner,
+            ownership: Spinlock::new((owner, group)),
             mode: AtomicU32::new(mode),
             launcher,
-            group,
         }),
         address: Some(address),
         listener: None,
@@ -285,12 +284,36 @@ pub(in crate::syscall::linux) fn unlink(path: &str) -> Option<u64> {
     let uid = handlers::sys_getuid();
     let mut bindings = BINDINGS.lock();
     let b = bindings.iter_mut().find(|b| key.matches(b))?;
-    if uid != 0 && uid != b.node.owner {
+    if uid != 0 && uid != b.node.ownership.lock().0 {
         return Some(linux_err(EACCES));
     }
     b.address = None;
     drop(bindings);
     linux_resolve_cache_invalidate_path(path);
+    Some(0)
+}
+
+/// Filesystem UNIX addresses have no backing disk inode. Update the shared
+/// socket node so bind aliases and pinned descriptors observe one owner.
+pub(in crate::syscall::linux) fn chown(path: &str, uid: u32, gid: u32) -> Option<u64> {
+    let socket = node(path)?;
+    if mounts::readonly(path) {
+        return Some(linux_err(30));
+    }
+    let caller = handlers::sys_getuid();
+    let group = handlers::sys_getgid();
+    let mut ids = socket.ownership.lock();
+    let owner = if uid == u32::MAX { ids.0 } else { uid };
+    let target = if gid == u32::MAX { ids.1 } else { gid };
+    if owner > u16::MAX as u32 || target > u16::MAX as u32 {
+        return Some(linux_err(EINVAL));
+    }
+    if socket.launcher.is_some()
+        || (caller != 0 && (caller != ids.0 || owner != caller || (target != ids.1 && target != group)))
+    {
+        return Some(linux_err(EPERM));
+    }
+    *ids = (owner, target);
     Some(0)
 }
 
@@ -305,7 +328,7 @@ pub(in crate::syscall::linux) fn chmod(path: &str, mode: u32) -> Option<u64> {
 impl SocketNode {
     pub(in crate::syscall::linux) fn chmod(&self, mode: u32) -> u64 {
         let uid = handlers::sys_getuid();
-        if self.launcher.is_some() || (uid != 0 && uid != self.owner) {
+        if self.launcher.is_some() || (uid != 0 && uid != self.ownership.lock().0) {
             return linux_err(EPERM);
         }
         self.mode.store(mode & 0o777, Ordering::Release);

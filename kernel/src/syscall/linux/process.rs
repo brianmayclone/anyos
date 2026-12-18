@@ -378,7 +378,7 @@ pub(super) fn linux_clone(
                 }
             } else { crate::task::scheduler::current_linux_identity().forked() };
             if new_pid && !id.nest_pids() { return linux_err(EPERM); }
-            if new_mounts && !id.copy_mounts() { return linux_err(EPERM); }
+            if new_mounts && !id.copy_mounts(current_linux_id(true)) { return linux_err(EPERM); }
             Some(id)
         } else { None };
         handlers::sys_fork_scoped(&child_regs, child_tidptr, clear_child_tidptr, identity, None)

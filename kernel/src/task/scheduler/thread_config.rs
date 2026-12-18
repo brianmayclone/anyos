@@ -416,6 +416,17 @@ pub fn process_leader_tid() -> u32 {
     leader_tid(sched, idx)
 }
 
+/// getppid reports the parent *process* even if a worker forked the
+/// child. Keep parent_tid itself intact for per-task death signals.
+pub(crate) fn linux_parent_process_id() -> u32 {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return 0 };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return 0 };
+    let Some(leader) = sched.find_idx(leader_tid(sched, me)) else { return 0 };
+    let Some(parent) = sched.find_idx(sched.threads[leader].parent_tid) else { return 0 };
+    leader_tid(sched, parent)
+}
+
 fn leader_tid(sched: &super::Scheduler, idx: usize) -> u32 {
     let me = &sched.threads[idx];
     if me.pd_shared && me.page_directory.is_some() {

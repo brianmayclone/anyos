@@ -81,7 +81,7 @@ static PRIVATE_MOUNTS: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) struct MountNamespace {
     pub id: u32,
-    pub owner: u32,
+    pub owner: Option<u32>,
     pub bindings: crate::sync::spinlock::Spinlock<alloc::vec::Vec<DirectoryBind>>,
 }
 
@@ -287,9 +287,18 @@ impl LinuxIdentity {
         true
     }
 
-    pub fn copy_mounts(&mut self) -> bool {
-        let Some(owner) = self.scope.as_ref().map(|ns| ns.id) else { return false };
-        if self.effective & CAP_SYS_ADMIN == 0 || self.sealed() {
+    /// Only authorizes changes to an LXE-private table. Native mounts and
+    /// the initial filesystem view are outside this permission.
+    pub fn may_admin_mounts(&self, euid: u32) -> bool {
+        !self.sealed() && match self.scope {
+            None => euid == 0,
+            Some(_) => self.effective & CAP_SYS_ADMIN != 0,
+        }
+    }
+
+    pub fn copy_mounts(&mut self, euid: u32) -> bool {
+        let owner = self.scope.as_ref().map(|ns| ns.id);
+        if !self.may_admin_mounts(euid) {
             return false;
         }
         let Ok(id) = NEXT_ID.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)) else {

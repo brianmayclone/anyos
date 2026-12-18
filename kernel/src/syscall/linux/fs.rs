@@ -1517,6 +1517,9 @@ pub(super) fn linux_fchownat(dirfd: i32, path_ptr: u64, uid: u32, gid: u32) -> u
 }
 
 pub(super) fn linux_chown_translated(path: &str, uid: u32, gid: u32) -> u64 {
+    if let Some(result) = socket::unix::chown(path, uid, gid) {
+        return result;
+    }
     let (current_uid, current_gid, _) = crate::fs::vfs::get_permissions(path).unwrap_or((0, 0, 0));
     let uid = if uid == u32::MAX {
         current_uid

@@ -33,6 +33,9 @@ pub(crate) fn ensure_rootfs_layout(config: &LxeConfig) {
     // implementation currently backs these with the rootfs filesystem.
     ensure_dir(&alloc::format!("{}/dev", rootfs));
     ensure_dir(&alloc::format!("{}/dev/shm", rootfs));
+    // OCI tools use statfs on the conventional mount point to discover
+    // cgroup v2. An unmounted directory correctly reports its backing FS.
+    ensure_dir_recursive(&alloc::format!("{}/sys/fs/cgroup", rootfs));
     ensure_dir(&alloc::format!("{}/lib", rootfs));
     ensure_dir(&alloc::format!("{}/lib64", rootfs));
     ensure_dir(&alloc::format!("{}/usr", rootfs));

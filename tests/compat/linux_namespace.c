@@ -782,8 +782,13 @@ static int socket_bind_child(void) {
     CHECK(!close(target));
     CHECK(!stat(path, &s) && S_ISSOCK(s.st_mode) && s.st_ino == ino);
     CHECK(!chmod(path, 0600) && !fstat(source, &s) && (s.st_mode & 0777) == 0600);
+    CHECK(!chown(path, -1, -1));
+    CHECK(!fstat(source, &s) && s.st_ino == ino);
+    CHECK(chown(path, 65536, -1) < 0 && errno == EINVAL);
+    CHECK(chown(path, 0, -1) < 0 && errno == EPERM);
     CHECK(!mount("none", path, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL));
     CHECK(chmod(path, 0777) < 0 && errno == EROFS);
+    CHECK(chown(path, -1, -1) < 0 && errno == EROFS);
     CHECK(!unlink(a.sun_path));
     int other = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
     CHECK(other >= 0 && !bind(other, (struct sockaddr *)&a, sizeof(a)));
@@ -1650,7 +1655,88 @@ static int proc_socket_scopes(void) {
     return 0;
 }
 
+static void *worker_fork(void *arg) {
+    pid_t parent = getpid();
+    if (getppid() != *(pid_t *)arg)
+        return (void *)1;
+    pid_t child = fork();
+    if (!child)
+        _exit(getppid() == parent ? 0 : 1);
+    int status;
+    if (child < 0 || waitpid(child, &status, 0) != child || status)
+        return (void *)1;
+    return NULL;
+}
+
+static int worker_ppid(void) {
+    pid_t parent = getppid();
+    pthread_t thread;
+    void *result;
+    CHECK(!pthread_create(&thread, NULL, worker_fork, &parent));
+    CHECK(!pthread_join(thread, &result) && !result);
+    puts("PARENT PROCESS ID PASS");
+    return 0;
+}
+
+static int disk_root(void) {
+    char dir[] = "/tmp/pivot-disk-XXXXXX", path[128];
+    CHECK(mkdtemp(dir));
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWNS));
+        CHECK(!mount(NULL, "/", NULL, MS_PRIVATE | MS_REC, NULL));
+        CHECK(!mount(dir, dir, NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!chdir(dir) && !mkdir("old", 0700));
+        CHECK(!syscall(SYS_pivot_root, ".", "old"));
+        CHECK(!chdir("/") && !umount2("/old", MNT_DETACH));
+        CHECK(!rmdir("/old"));
+        CHECK(access("/tmp", F_OK) == -1 && errno == ENOENT);
+        int fd = open("/layer", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        CHECK(fd >= 0 && write(fd, "X", 1) == 1 && !close(fd));
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    snprintf(path, sizeof(path), "%s/layer", dir);
+    int fd = open(path, O_RDONLY);
+    char c;
+    CHECK(fd >= 0 && read(fd, &c, 1) == 1 && c == 'X' && !close(fd));
+    CHECK(!unlink(path) && !rmdir(dir));
+    puts("DISK ROOT PASS");
+    return 0;
+}
+
+static void *private_mount_worker(void *arg) {
+    if (unshare(CLONE_NEWUSER) != -1 || errno != EINVAL ||
+        unshare(CLONE_FS | CLONE_NEWNS) ||
+        mount("tmpfs", arg, "tmpfs", MS_NODEV | MS_NOSUID, "size=4096") ||
+        chdir(arg) || mkdir("private", 0700) || access("private", F_OK))
+        return (void *)1;
+    umask(0077);
+    return NULL;
+}
+
+static int private_worker_mount(void) {
+    char dir[] = "/tmp/mount-worker-XXXXXX", hidden[96];
+    pthread_t thread;
+    void *result;
+    CHECK(mkdtemp(dir));
+    snprintf(hidden, sizeof(hidden), "%s/private", dir);
+    mode_t old = umask(0022);
+    CHECK(!pthread_create(&thread, NULL, private_mount_worker, dir));
+    CHECK(!pthread_join(thread, &result) && !result);
+    CHECK(umask(old) == 0022);
+    CHECK(access(hidden, F_OK) == -1 && errno == ENOENT);
+    CHECK(!rmdir(dir));
+    puts("PRIVATE WORKER MOUNT PASS");
+    return 0;
+}
+
 int main(void) {
+    CHECK(worker_ppid() == 0);
+    CHECK(disk_root() == 0);
+    CHECK(private_worker_mount() == 0);
     struct stat before, after;
     CHECK(socket_owner() == 0);
     CHECK(!proc_sockets(DROP_UID));

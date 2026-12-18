@@ -29,7 +29,13 @@ pub(super) fn unshare(flags: u64) -> u64 {
     if flags == 0 {
         return 0;
     }
-    if flags & !(CLONE_NEWUSER | CLONE_NEWNS) != 0 || scheduler::has_live_pd_siblings() {
+    // A worker can unshare its filesystem without changing the user
+    // namespace of its peers. Cwd is per task and forked() detaches
+    // the shared umask and root state before installing a copied table.
+    const CLONE_FS: u64 = 0x200;
+    if flags & !(CLONE_NEWUSER | CLONE_NEWNS | CLONE_FS) != 0
+        || (flags & CLONE_NEWUSER != 0 && scheduler::has_live_pd_siblings())
+    {
         return linux_err(EINVAL);
     }
     let mut identity = if flags & CLONE_NEWUSER != 0 {
@@ -40,7 +46,7 @@ pub(super) fn unshare(flags: u64) -> u64 {
     } else {
         scheduler::current_linux_identity().forked()
     };
-    if flags & CLONE_NEWNS != 0 && !identity.copy_mounts() {
+    if flags & CLONE_NEWNS != 0 && !identity.copy_mounts(current_linux_id(true)) {
         return linux_err(EPERM);
     }
     scheduler::set_linux_identity(scheduler::current_tid(), identity);

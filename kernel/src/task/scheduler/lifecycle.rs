@@ -396,6 +396,19 @@ pub fn exit_current(mut code: u32) {
     let tid = super::accessors::pinned_current_tid();
     if tid == 0 { return; }
     cleanup_thread_resources(tid);
+    // Drop this task's mount pins before a waiter can observe its exit.
+    // The final namespace drop can free tmpfs pages, so run it outside
+    // the scheduler lock. Live sharers retain their own references.
+    if crate::task::linux_identity::MountNamespace::active() {
+        let mounts = {
+            let mut guard = SCHEDULER.lock();
+            guard.as_mut().and_then(|sched| {
+                let idx = sched.find_idx(tid)?;
+                sched.threads[idx].linux_identity.mounts.take()
+            })
+        };
+        drop(mounts);
+    }
     let parent_tid;
     let waiter;
     let abi_tag: u32;

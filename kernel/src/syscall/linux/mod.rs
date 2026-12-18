@@ -623,7 +623,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_GETEUID => current_linux_id(true) as u64,
         LINUX_SYS_GETEGID => current_linux_id(false) as u64,
         LINUX_SYS_SETPGID => linux_setpgid(linux_i32_arg(a1), linux_i32_arg(a2)),
-        LINUX_SYS_GETPPID => crate::task::scheduler::linux_pid_visible(handlers::sys_getppid()) as u64,
+        LINUX_SYS_GETPPID => crate::task::scheduler::linux_pid_visible(crate::task::scheduler::linux_parent_process_id()) as u64,
         LINUX_SYS_GETPGRP => linux_getpgid(0),
         LINUX_SYS_SETSID => linux_setsid(),
         LINUX_SYS_SETREUID => linux_setre_id(linux_u32_arg(a1), linux_u32_arg(a2), true),

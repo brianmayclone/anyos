@@ -3,7 +3,7 @@
 use super::*;
 use crate::fs::vfs::tmpfs;
 use crate::task::{
-    linux_identity::{BindEntry, DirectoryBind, MountNamespace, CAP_SYS_ADMIN},
+    linux_identity::{BindEntry, DirectoryBind, MountNamespace},
     scheduler,
 };
 use alloc::{borrow::Cow, format, sync::Arc};
@@ -77,13 +77,13 @@ pub(super) fn current() -> Option<Arc<MountNamespace>> {
 
 fn writable() -> Result<Arc<MountNamespace>, i32> {
     let id = scheduler::current_linux_identity();
-    if id.sealed() || id.effective & CAP_SYS_ADMIN == 0 {
+    if !id.may_admin_mounts(current_linux_id(true)) {
         return Err(EPERM);
     }
     let ns = id.mounts.ok_or(EPERM)?;
     // Creating a nested user namespace cannot grant permission to modify
     // the parent's mount namespace.
-    if id.scope.as_ref().map(|user| user.id) != Some(ns.owner) {
+    if id.scope.as_ref().map(|user| user.id) != ns.owner {
         return Err(EPERM);
     }
     Ok(ns)
@@ -534,8 +534,13 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         return Err(EOPNOTSUPP);
     }
     let entry = covering(&table, &new).ok_or(EINVAL)?;
+    // A disk pivot requires an individually pinned self-bind. Do not
+    // rebase legacy unpinned aliases or overlapping disk trees.
+    let disk_root = entry.ram.is_none()
+        && *entry.source == new
+        && matches!(entry.entry, Some(BindEntry::CoveredDirectory { .. }));
     if *entry.target != new
-        || entry.ram.is_none()
+        || (entry.ram.is_none() && !disk_root)
         || !covering(&table, &old).is_some_and(|b| core::ptr::eq(b, entry))
     {
         return Err(EINVAL);
@@ -546,7 +551,8 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     }
     if table
         .iter()
-        .any(|b| linux_path_under_rootfs(&old, &b.target) || b.ram.is_none())
+        .any(|b| linux_path_under_rootfs(&old, &b.target)
+            || (b.ram.is_none() && !core::ptr::eq(b, entry)))
     {
         return Err(EBUSY);
     }
@@ -947,6 +953,32 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
             let path = format!("{}{}", current_linux_rootfs(), source);
             if let Some((ram, rel)) = tmpfs::volume(&path) {
                 return mount_ram(&ns, target, ram.bind_view(), &rel);
+            }
+            if source == target && !pivoted(&ns.bindings.lock()) {
+                // A disk-backed self-bind makes a directory a mount point
+                // for pivot_root. Reserve it before validation, including
+                // against changes from peers outside this mount namespace.
+                let pin = crate::fs::vfs::file_bind::pin(path).map_err(fs_errno)?;
+                require_directory(&target)?;
+                let mut table = ns.bindings.lock();
+                if table.len() == MAX_BINDS {
+                    return Err(ENOMEM);
+                }
+                if pivoted(&table) || table.iter().any(|b| {
+                    overlap(&target, &b.target) || overlap(&target, &b.source)
+                }) {
+                    return Err(EBUSY);
+                }
+                table.push(DirectoryBind {
+                    pin: Arc::new(()),
+                    mount_id: next_mount_id()?,
+                    source: Arc::from(source),
+                    target: Arc::from(target),
+                    flags: 0,
+                    ram: None,
+                    entry: Some(BindEntry::CoveredDirectory { _pin: pin }),
+                });
+                return Ok(());
             }
         }
     }
