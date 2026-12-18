@@ -419,26 +419,6 @@ pub fn create_linux_clone_thread(
     tid
 }
 
-fn incref_non_file_handles(table: &FdTable) {
-    for entry in table.iter_open() {
-        match entry.kind {
-            FdKind::File { .. } => {} // already pinned by snapshot_file_refs
-            FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
-            FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
-            FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::incref_duplex(pipe_id),
-            FdKind::UnixPty { end } => { end.incref(); }
-            FdKind::LinuxPath { id } => crate::syscall::linux::path_incref(id),
-            FdKind::LinuxEvent { id } => crate::syscall::linux::event_incref(id),
-            FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_incref(socket_id),
-            FdKind::Tty
-            | FdKind::PtySlave { .. }
-            | FdKind::LinuxProc { .. }
-            | FdKind::LinuxFramebuffer { .. }
-            | FdKind::None => {}
-        }
-    }
-}
-
 /// A snapshot for a new process. Standard streams may alias each other
 /// or another inherited descriptor. Every destination owns one reference.
 /// If loading fails before the blocked child is published, Drop releases it.
@@ -450,19 +430,45 @@ impl InheritedFiles {
         alloc::sync::Arc::new(crate::sync::spinlock::Spinlock::new(*files))
     }
 
+    /// Never acquire pipe, socket, event or PTY locks under the FD-table
+    /// spinlock. Try the references after copying and verify that no close
+    /// could have recycled one of their IDs. On conflict Drop releases only
+    /// the references we actually acquired, including the VFS pins.
+    fn snapshot(copy: impl Fn(&FdTable) -> Option<FdTable>) -> Option<Self> {
+        // Bound retries for callers sharing a table under continuous churn.
+        for _ in 0..32 {
+            let mut epoch = 0;
+            let mut files = crate::fs::vfs::snapshot_file_refs(|| {
+                super::with_current_fd_table(|source| {
+                    epoch = source.non_file_epoch;
+                    copy(source)
+                })?
+            })?;
+            let mut retained = true;
+            for entry in &mut files.entries {
+                if !matches!(entry.kind, FdKind::File { .. } | FdKind::None)
+                    && !super::try_retain_fd_kind(entry.kind)
+                {
+                    entry.kind = FdKind::None;
+                    retained = false;
+                }
+            }
+            let candidate = Self(Some(alloc::boxed::Box::new(files)));
+            if super::with_current_fd_table(|source| source.non_file_epoch == epoch)? {
+                return retained.then_some(candidate);
+            }
+        }
+        None
+    }
+
     pub(super) fn fork() -> Option<Self> {
-        let files = crate::fs::vfs::snapshot_file_refs(|| {
-            super::with_current_fd_table(|source| source.clone())
-        })?;
-        incref_non_file_handles(&files);
-        Some(Self(Some(alloc::boxed::Box::new(files))))
+        Self::snapshot(|source| Some(source.clone()))
     }
 
     /// Map only the two explicitly supplied anonymous pipe ends for a
     /// native request worker. No unrelated inheritable files cross over.
     pub(crate) fn pipe_pair(input: u32, output: u32) -> Option<Self> {
-        let mut files = alloc::boxed::Box::new(FdTable::new());
-        super::with_current_fd_table(|source| {
+        Self::snapshot(|source| {
             let reader = *source.get(input)?;
             let writer = *source.get(output)?;
             let FdKind::PipeRead { pipe_id: a } = reader.kind else { return None };
@@ -470,38 +476,33 @@ impl InheritedFiles {
             if a == b || reader.flags.nonblock || writer.flags.nonblock {
                 return None;
             }
+            let mut files = FdTable::new();
             files.entries[0] = reader;
             files.entries[1] = writer;
-            Some(())
-        })??;
-        incref_non_file_handles(&files);
-        Some(Self(Some(files)))
+            Some(files)
+        })
     }
 
     pub(crate) fn capture(streams: [u32; 3]) -> Option<Self> {
-        let files = crate::fs::vfs::snapshot_file_refs(|| {
-            super::with_current_fd_table(|source| {
-                let mut files = FdTable::new();
-                for (dst, src) in streams.into_iter().enumerate() {
-                    let entry = *source.get(src)?;
-                    if entry.flags.cloexec {
-                        return None;
-                    }
-                    files.entries[dst] = entry;
-                }
-                if !files.ensure_slot(source.entries.len().saturating_sub(1)) {
+        Self::snapshot(|source| {
+            let mut files = FdTable::new();
+            for (dst, src) in streams.into_iter().enumerate() {
+                let entry = *source.get(src)?;
+                if entry.flags.cloexec {
                     return None;
                 }
-                for (dst, src) in files.entries.iter_mut().zip(&source.entries).skip(3) {
-                    if !src.flags.cloexec {
-                        *dst = *src;
-                    }
+                files.entries[dst] = entry;
+            }
+            if !files.ensure_slot(source.entries.len().saturating_sub(1)) {
+                return None;
+            }
+            for (dst, src) in files.entries.iter_mut().zip(&source.entries).skip(3) {
+                if !src.flags.cloexec {
+                    *dst = *src;
                 }
-                Some(files)
-            })?
-        })?;
-        incref_non_file_handles(&files);
-        Some(Self(Some(alloc::boxed::Box::new(files))))
+            }
+            Some(files)
+        })
     }
 
     /// The new blocked thread initially has only its terminal slots.

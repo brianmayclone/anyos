@@ -86,12 +86,16 @@ impl FdEntry {
 #[derive(Clone)]
 pub struct FdTable {
     pub entries: Vec<FdEntry>,
+    /// Detect descriptors dropped while a child acquires non-VFS handles.
+    /// A reused socket number alone cannot establish identity.
+    pub(crate) non_file_epoch: u64,
 }
 
 impl FdTable {
     pub fn new() -> Self {
         Self {
             entries: alloc::vec![FdEntry::EMPTY; INITIAL_FDS],
+            non_file_epoch: 0,
         }
     }
 
@@ -137,6 +141,9 @@ impl FdTable {
         if !self.ensure_slot(fd as usize) {
             return false;
         }
+        if !matches!(self.entries[fd as usize].kind, FdKind::None | FdKind::File { .. }) {
+            self.non_file_epoch = self.non_file_epoch.wrapping_add(1);
+        }
         self.entries[fd as usize].kind = kind;
         self.entries[fd as usize].flags = FdFlags::default();
         true
@@ -151,6 +158,9 @@ impl FdTable {
         let old = self.entries[fd as usize].kind;
         if matches!(old, FdKind::None) {
             return None;
+        }
+        if !matches!(old, FdKind::File { .. }) {
+            self.non_file_epoch = self.non_file_epoch.wrapping_add(1);
         }
         self.entries[fd as usize] = FdEntry::EMPTY;
         Some(old)
@@ -216,6 +226,9 @@ impl FdTable {
         let mut closed = Vec::new();
         for entry in &mut self.entries {
             if entry.flags.cloexec && !matches!(entry.kind, FdKind::None) {
+                if !matches!(entry.kind, FdKind::File { .. }) {
+                    self.non_file_epoch = self.non_file_epoch.wrapping_add(1);
+                }
                 closed.push(entry.kind);
                 *entry = FdEntry::EMPTY;
             }
@@ -225,6 +238,7 @@ impl FdTable {
 
     /// Detach the backing storage without allocating on the exit path.
     pub fn close_all(&mut self) -> Vec<FdEntry> {
+        self.non_file_epoch = self.non_file_epoch.wrapping_add(1);
         core::mem::take(&mut self.entries)
     }
 
