@@ -5,7 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 out=$1
 mkdir -p "$out"
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetCurrentProcessId@0 GetModuleHandleA@4 GetProcAddress@8 ExitProcess@4 >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetCurrentProcessId@0 DisableThreadLibraryCalls@4 CreateThread@24 WaitForSingleObject@8 CloseHandle@4 \
+    GetModuleHandleA@4 GetProcAddress@8 ExitProcess@4 >"$work/kernel32.def"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
 for module in leaf middle sibling; do
     clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \

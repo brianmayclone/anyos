@@ -4,6 +4,10 @@
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
 API U GetCurrentProcessId(void);
+API int DisableThreadLibraryCalls(U);
+API U CreateThread(void *, U, U (__stdcall *)(void *), void *, U, U *);
+API U WaitForSingleObject(U, U);
+API int CloseHandle(U);
 API U GetModuleHandleA(const char *);
 API void *GetProcAddress(U, const char *);
 API __declspec(noreturn) void ExitProcess(U);
@@ -39,19 +43,29 @@ int __stdcall DllMain(void *base, U reason, void *reserved) {
 U __stdcall ReadPid(void) { return pid; }
 #elif defined(MIDDLE)
 API U ReadPid(void);
-static U result;
+static volatile U result;
 int __stdcall DllMain(void *base, U reason, void *reserved) {
     (void)reserved;
     if (reason == 1) {
         if (ReadPid() != GetCurrentProcessId())
             return 0;
         result = (U)base;
+    } else if (reason == 2 || reason == 3) {
+        ++result;
     }
     return 1;
 }
 U __stdcall Query(void) { return result; }
 #else
 API U Query(void);
+static U __stdcall worker(void *arg) {
+    (void)arg;
+    return 0;
+}
+static int run_worker(void) {
+    U thread = CreateThread(0, 0, worker, 0, 0, 0);
+    return thread && !WaitForSingleObject(thread, 3000) && CloseHandle(thread);
+}
 void mainCRTStartup(void) {
     U middle = GetModuleHandleA("Middle.dll"), leaf = GetModuleHandleA("leaf.dll");
     if (!middle || !leaf || middle == leaf || Query() != middle)
@@ -59,6 +73,13 @@ void mainCRTStartup(void) {
     U (__stdcall *fn)(void) = GetProcAddress(leaf, (const char *)7);
     if (!fn || fn() != GetCurrentProcessId())
         ExitProcess(2);
+    if (!run_worker() || Query() != middle + 2)
+        ExitProcess(3);
+    if (DisableThreadLibraryCalls(leaf) || DisableThreadLibraryCalls(0) ||
+        !DisableThreadLibraryCalls(middle))
+        ExitProcess(4);
+    if (!run_worker() || Query() != middle + 2)
+        ExitProcess(5);
     ExitProcess(0);
 }
 #endif

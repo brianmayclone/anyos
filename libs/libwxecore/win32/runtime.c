@@ -107,11 +107,13 @@ static void print(const char *s) {
 typedef int (__stdcall *DllEntry)(void *, u32, void *);
 typedef struct { void *base; Callback tls; DllEntry entry; } DllRecord;
 _Static_assert(sizeof(DllRecord) == 12, "PE32 DLL initialization record");
+enum { MAX_DLL_RECORDS = (0xa000 - 0x9200) / sizeof(DllRecord) };
+static u8 no_thread_calls[MAX_DLL_RECORDS];
 static u32 attached;
 static DllRecord *records(void) { return PTR(process_block() + 0x9200); }
 static u32 record_count(void) {
     u32 count = 0;
-    while (count < (0xa000 - 0x9200) / sizeof(DllRecord) && records()[count].base)
+    while (count < MAX_DLL_RECORDS && records()[count].base)
         ++count;
     return count;
 }
@@ -121,13 +123,28 @@ static int application_module(u32 base) {
             return 1;
     return 0;
 }
+int WIN(DisableThreadLibraryCalls, 4) DisableThreadLibraryCalls(u32 base) {
+    // The kernel validates module ownership and rejects static TLS. PE32
+    // executes its callbacks from the process block, including on workers.
+    if (!wxe_call(0x028d, base, 0, 0, 0)) {
+        SetLastError(87);
+        return 0;
+    }
+    for (u32 i = 0, n = record_count(); i < n; ++i)
+        if (U(records()[i].base) == base)
+            __atomic_store_n(&no_thread_calls[i], 1, __ATOMIC_RELEASE);
+    return 1;
+}
 static int dll_notify(u32 reason) {
     int attach = reason == 1 || reason == 2;
     u32 n = reason == 1 ? record_count() : attached;
     if (!reason)
         attached = 0;
     for (u32 i = 0; i < n; ++i) {
-        DllRecord *dll = &records()[attach ? i : n - 1 - i];
+        u32 index = attach ? i : n - 1 - i;
+        if (reason >= 2 && __atomic_load_n(&no_thread_calls[index], __ATOMIC_ACQUIRE))
+            continue;
+        DllRecord *dll = &records()[index];
         if (dll->tls)
             dll->tls(dll->base, reason, NULL);
         if (dll->entry && !dll->entry(dll->base, reason, NULL) && reason == 1)
