@@ -35,7 +35,8 @@ def main():
         (opt.parent / "mnt").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(args.sample, opt / "hello.snap")
         shutil.copyfile(args.sample, root / "hello.snap")
-        tests = [("linux_squashfs.c", "probe"), ("linux_loopdev.c", "loop")]
+        tests = [("linux_squashfs.c", "probe"), ("linux_loopdev.c", "loop"),
+                 ("linux_fdinfo.c", "fdinfo")]
         if args.core:
             shutil.copyfile(args.core, opt / "core.snap")
             tests.append(("linux_snap_base.c", "base"))
@@ -48,6 +49,7 @@ def main():
         with boot(args, disk, online=False, fresh=True) as guest:
             if args.core:
                 check(b"BASE_OK" in guest.command("lxe run /opt/base"), "base image failed")
+            check(b"FDINFO_OK" in guest.command("lxe run /opt/fdinfo"), "mount ID discovery failed")
             check(b"SNAP_OK" in guest.command("lxe run /opt/probe"), "private mount failed")
             check(b"LOOP_OK" in guest.command("lxe run /opt/loop"), "loop device failure")
             guest.command("mount -t squashfs /hello.snap /mnt/snap")

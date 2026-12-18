@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 
 const PROCFS_DEV: u64 = 0x1cf;
 const LINUX_PROC_AUXV: u16 = 129;
+mod fdinfo;
+
 const LINUX_PROC_SELF_LINK: u16 = 130;
 const LINUX_PROC_SYS_KERNEL_DIR: u16 = 131;
 const LINUX_PROC_OVERFLOWUID: u16 = 132;
@@ -614,6 +616,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_MAPS => Some(format!("/proc/{}/maps", pid)),
         LINUX_PROC_AUXV => Some(format!("/proc/{}/auxv", pid)),
         LINUX_PROC_PID_NS => Some(format!("/proc/{}/ns", pid)),
+        fdinfo::DIR if crate::task::scheduler::linux_owns_fds(pid) => Some(String::from("/proc/self/fdinfo")),
         LINUX_PROC_PID_FD_DIR => {
             if pid == crate::task::scheduler::current_tid() {
                 Some(String::from("/proc/self/fd"))
@@ -652,6 +655,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
             | LINUX_PROC_PID_DIR
             | LINUX_PROC_TASK
             | LINUX_PROC_PID_NS
+            | fdinfo::DIR
             | LINUX_PROC_PID_FD_DIR
             | SYS_NET_DIR | SYS_IPV4_DIR
             | LINUX_PROC_SYS_DIR
@@ -777,6 +781,7 @@ fuseblk\n"
             line.push('\n');
             line.into_bytes()
         }
+        fdinfo::ENTRY => fdinfo::content(pid).unwrap_or_default().into_bytes(),
         LINUX_PROC_MOUNTS => linux_proc_mounts().into_bytes(),
         LINUX_PROC_MOUNTINFO => linux_proc_mountinfo().into_bytes(),
         LINUX_PROC_PARTITIONS => linux_proc_partitions().into_bytes(),
@@ -1120,6 +1125,13 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
             };
             Some((file, id))
         }
+        "fdinfo" if crate::task::scheduler::linux_owns_fds(pid) => Some((fdinfo::DIR, pid)),
+        _ if tail.starts_with("fdinfo/") => {
+            let digits = &tail[7..];
+            if !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+            let packed = pack_proc_fd(pid, digits.parse().ok()?)?;
+            fdinfo::content(packed).map(|_| (fdinfo::ENTRY, packed))
+        }
         "fd" if crate::task::scheduler::linux_proc_fd_visible(pid, None) => Some((LINUX_PROC_PID_FD_DIR, pid)),
         _ if tail.starts_with("task/") => {
             let (local, rest) = split_pid(&tail[5..])?;
@@ -1352,6 +1364,9 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                     DT_REG,
                 );
             }
+            if crate::task::scheduler::linux_owns_fds(target_pid) {
+                push_dirent(&mut entries, "fdinfo", proc_inode(fdinfo::DIR, target_pid), DT_DIR);
+            }
             if crate::task::scheduler::linux_proc_fd_visible(target_pid, None) {
                 push_dirent(
                     &mut entries,
@@ -1379,6 +1394,14 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                     proc_inode(LINUX_PROC_LOGINUID, 0),
                     DT_REG,
                 );
+            }
+        }
+        fdinfo::DIR if crate::task::scheduler::linux_owns_fds(pid) => {
+            for fd in crate::task::scheduler::linux_proc_fd_numbers(pid) {
+                let Some(packed) = pack_proc_fd(pid, fd) else { continue };
+                if fdinfo::content(packed).is_some() {
+                    push_dirent(&mut entries, &format!("{}", fd), proc_inode(fdinfo::ENTRY, packed), DT_REG);
+                }
             }
         }
         LINUX_PROC_PID_FD_DIR => {
