@@ -336,7 +336,28 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap();
         install_test_transport();
 
-        let (server_cfg, cert_der) = make_server_config();
+        let (server_cfg, _) = make_server_config();
+        assert_tls_roundtrip(server_cfg);
+    }
+
+    #[test]
+    fn tls13_roundtrip_with_secp256r1_only() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        install_test_transport();
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::SECP256R1];
+        let cert = generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
+        let config = ServerConfig::builder_with_provider(std::sync::Arc::new(provider))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key)
+            .unwrap();
+        assert_tls_roundtrip(config);
+    }
+
+    fn assert_tls_roundtrip(server_cfg: ServerConfig) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
 

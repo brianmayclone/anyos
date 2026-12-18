@@ -16,6 +16,10 @@ const EXT_KEY_SHARE: u16 = 51;
 ///
 /// Includes: SNI, supported_versions, supported_groups, signature_algorithms, key_share.
 pub fn build_client_hello_extensions(host: &str, x25519_public: &[u8; 32]) -> Vec<u8> {
+    build_extensions(host, x25519_public, None)
+}
+
+fn build_extensions(host: &str, x25519_public: &[u8; 32], p256: Option<&[u8; 65]>) -> Vec<u8> {
     let mut extensions = Vec::new();
 
     // SNI (Server Name Indication)
@@ -30,8 +34,7 @@ pub fn build_client_hello_extensions(host: &str, x25519_public: &[u8; 32]) -> Ve
     // Supported Versions (we support TLS 1.3 and 1.2)
     append_supported_versions(&mut extensions);
 
-    // Key Share (X25519 public key)
-    append_key_share(&mut extensions, x25519_public);
+    append_key_share(&mut extensions, x25519_public, p256);
 
     extensions
 }
@@ -86,16 +89,20 @@ fn append_supported_versions(buf: &mut Vec<u8>) {
     push_u16(buf, 0x0303); // TLS 1.2
 }
 
-/// key_share: X25519 public key.
-fn append_key_share(buf: &mut Vec<u8>, x25519_public: &[u8; 32]) {
-    let entry_len = 2 + 2 + 32; // group(2) + key_len(2) + key(32)
-
+/// RFC 8446 section 4.2.8. Supply shares in supported_groups order.
+fn append_key_share(buf: &mut Vec<u8>, x25519_public: &[u8; 32], p256: Option<&[u8; 65]>) {
+    let shares_len = 4 + 32 + if p256.is_some() { 4 + 65 } else { 0 };
     push_u16(buf, EXT_KEY_SHARE);
-    push_u16(buf, (2 + entry_len) as u16); // extension data length
-    push_u16(buf, entry_len as u16); // client_shares length
+    push_u16(buf, 2 + shares_len);
+    push_u16(buf, shares_len);
     push_u16(buf, NamedGroup::X25519 as u16);
-    push_u16(buf, 32); // key_exchange length
+    push_u16(buf, 32);
     buf.extend_from_slice(x25519_public);
+    if let Some(point) = p256 {
+        push_u16(buf, NamedGroup::Secp256r1 as u16);
+        push_u16(buf, 65);
+        buf.extend_from_slice(point);
+    }
 }
 
 // -- ServerHello extension parsing --
@@ -159,6 +166,15 @@ fn push_u16(buf: &mut Vec<u8>, val: u16) {
 
 /// Build a full ClientHello message (handshake type 0x01 + body).
 pub fn build_client_hello(random: &[u8; 32], host: &str, x25519_public: &[u8; 32]) -> Vec<u8> {
+    client_hello(random, host, x25519_public, None)
+}
+
+pub(super) fn client_hello(
+    random: &[u8; 32],
+    host: &str,
+    x25519_public: &[u8; 32],
+    p256: Option<&[u8; 65]>,
+) -> Vec<u8> {
     let mut body = Vec::with_capacity(512);
 
     // Client Version: TLS 1.2 (0x0303) for compatibility (real version in extensions)
@@ -188,7 +204,7 @@ pub fn build_client_hello(random: &[u8; 32], host: &str, x25519_public: &[u8; 32
     body.push(0); // null compression
 
     // Extensions
-    let extensions = build_client_hello_extensions(host, x25519_public);
+    let extensions = build_extensions(host, x25519_public, p256);
     push_u16(&mut body, extensions.len() as u16);
     body.extend_from_slice(&extensions);
 
