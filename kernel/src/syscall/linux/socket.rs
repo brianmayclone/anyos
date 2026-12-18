@@ -575,10 +575,7 @@ pub(super) fn linux_accept4(fd: u32, addr_ptr: u64, addrlen_ptr: u64, flags: u64
                 return linux_err(ENOMEM);
             }
         };
-        let mut addr = [0u8; 28];
-        addr[..2].copy_from_slice(&(AF_INET6 as u16).to_ne_bytes());
-        addr[2..4].copy_from_slice(&remote_port.to_be_bytes());
-        addr[8..24].copy_from_slice(&remote_ip.0);
+        let addr = sockaddr_in6(remote_ip, remote_port);
         return publish_accepted(accepted_id, flags, addr_ptr, addrlen_ptr, &addr);
     }
 
@@ -593,10 +590,7 @@ pub(super) fn linux_accept4(fd: u32, addr_ptr: u64, addrlen_ptr: u64, flags: u64
             return linux_err(ENOMEM);
         }
     };
-    let mut addr = [0u8; 16];
-    addr[..2].copy_from_slice(&(AF_INET as u16).to_ne_bytes());
-    addr[2..4].copy_from_slice(&remote_port.to_be_bytes());
-    addr[4..8].copy_from_slice(&remote_ip.0);
+    let addr = sockaddr_in(remote_ip, remote_port);
     publish_accepted(accepted_id, flags, addr_ptr, addrlen_ptr, &addr)
 }
 
@@ -933,25 +927,34 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
     if entry.kind == LinuxSocketKind::UnixStream {
         return unix::socket_name(entry.state, false, addr_ptr, addrlen_ptr);
     }
+    // The TCP control block holds the actual local address and port for
+    // both active opens and accepted sockets, including loopback endpoints.
+    let local = match entry.state {
+        LinuxSocketState::TcpConnected { tcp_id, remote_ip, remote_port }
+        | LinuxSocketState::TcpConnecting { tcp_id, remote_ip, remote_port } =>
+            crate::net::tcp::local_endpoint(tcp_id, IpAddr::V4(Ipv4Addr(remote_ip)), remote_port),
+        LinuxSocketState::TcpConnectedV6 { tcp_id, remote_ip, remote_port }
+        | LinuxSocketState::TcpConnectingV6 { tcp_id, remote_ip, remote_port } =>
+            crate::net::tcp::local_endpoint(tcp_id, IpAddr::V6(Ipv6Addr(remote_ip)), remote_port),
+        LinuxSocketState::TcpBound { local_port, address }
+        | LinuxSocketState::TcpListener { local_port, address, .. } => Some((address, local_port)),
+        LinuxSocketState::New if entry.kind == LinuxSocketKind::InetStream =>
+            Some((IpAddr::V4(Ipv4Addr::ZERO), 0)),
+        LinuxSocketState::New if entry.kind == LinuxSocketKind::Inet6Stream =>
+            Some((IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)),
+        _ => None,
+    };
+    if let Some((address, port)) = local {
+        return match address {
+            IpAddr::V4(ip) => write_sockaddr_in(addr_ptr, addrlen_ptr, ip, port),
+            IpAddr::V6(ip) => write_sockaddr_in6(addr_ptr, addrlen_ptr, ip, port),
+        };
+    }
     let port = match entry.state {
         LinuxSocketState::Route(r) => return route::write_addr(addr_ptr, addrlen_ptr, r.port, r.groups),
-        LinuxSocketState::TcpBound {
-            local_port,
-            address,
-        }
-        | LinuxSocketState::TcpListener {
-            local_port,
-            address,
-            ..
-        } => {
-            return match address {
-                IpAddr::V4(ip) => write_sockaddr_in(addr_ptr, addrlen_ptr, ip, local_port),
-                IpAddr::V6(ip) => write_sockaddr_in6(addr_ptr, addrlen_ptr, ip, local_port),
-            }
-        }
-        LinuxSocketState::Udp { local_port, .. } | LinuxSocketState::UdpV6 { local_port, .. } => {
-            local_port
-        }
+        LinuxSocketState::Udp { local_port, .. } | LinuxSocketState::UdpV6 { local_port, .. } => local_port,
+        _ if matches!(entry.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) =>
+            return linux_err(ENOTCONN),
         _ => 0,
     };
     if entry.kind == LinuxSocketKind::Inet6Stream || entry.kind == LinuxSocketKind::Inet6Datagram {
@@ -2015,33 +2018,16 @@ fn read_sockaddr_in(addr_ptr: u64, addr_len: u64) -> Result<(Ipv4Addr, u16), i32
     Ok((ip, port))
 }
 
+fn sockaddr_in(ip: Ipv4Addr, port: u16) -> [u8; 16] {
+    let mut addr = [0; 16];
+    addr[..2].copy_from_slice(&(AF_INET as u16).to_ne_bytes());
+    addr[2..4].copy_from_slice(&port.to_be_bytes());
+    addr[4..8].copy_from_slice(&ip.0);
+    addr
+}
+
 fn write_sockaddr_in(addr_ptr: u64, addrlen_ptr: u64, ip: Ipv4Addr, port: u16) -> u64 {
-    if addr_ptr == 0 || addrlen_ptr == 0 {
-        return 0;
-    }
-    if !handlers::helpers::is_user_range_accessible(addrlen_ptr, 4) {
-        return linux_err(EFAULT);
-    }
-    let len = unsafe { *((addrlen_ptr) as *const u32) };
-    if len < 16 {
-        unsafe {
-            write_u32(addrlen_ptr, 0, 16);
-        }
-        return linux_err(EINVAL);
-    }
-    if !handlers::helpers::is_user_range_accessible(addr_ptr, 16) {
-        return linux_err(EFAULT);
-    }
-    unsafe {
-        write_u16(addr_ptr, 0, AF_INET as u16);
-        let port_be = port.to_be_bytes();
-        *((addr_ptr + 2) as *mut u8) = port_be[0];
-        *((addr_ptr + 3) as *mut u8) = port_be[1];
-        core::ptr::copy_nonoverlapping(ip.0.as_ptr(), (addr_ptr + 4) as *mut u8, 4);
-        core::ptr::write_bytes((addr_ptr + 8) as *mut u8, 0, 8);
-        write_u32(addrlen_ptr, 0, 16);
-    }
-    0
+    copy_sockaddr(addr_ptr, addrlen_ptr, &sockaddr_in(ip, port)).map_or_else(linux_err, |_| 0)
 }
 
 fn read_sockaddr_in6(addr_ptr: u64, addr_len: u64) -> Result<(Ipv6Addr, u16), i32> {
@@ -2067,34 +2053,16 @@ fn read_sockaddr_in6(addr_ptr: u64, addr_len: u64) -> Result<(Ipv6Addr, u16), i3
     Ok((Ipv6Addr(ip), port))
 }
 
+fn sockaddr_in6(ip: Ipv6Addr, port: u16) -> [u8; 28] {
+    let mut addr = [0; 28];
+    addr[..2].copy_from_slice(&(AF_INET6 as u16).to_ne_bytes());
+    addr[2..4].copy_from_slice(&port.to_be_bytes());
+    addr[8..24].copy_from_slice(&ip.0);
+    addr
+}
+
 fn write_sockaddr_in6(addr_ptr: u64, addrlen_ptr: u64, ip: Ipv6Addr, port: u16) -> u64 {
-    if addr_ptr == 0 || addrlen_ptr == 0 {
-        return 0;
-    }
-    if !handlers::helpers::is_user_range_accessible(addrlen_ptr, 4) {
-        return linux_err(EFAULT);
-    }
-    let len = unsafe { *((addrlen_ptr) as *const u32) };
-    if len < 28 {
-        unsafe {
-            write_u32(addrlen_ptr, 0, 28);
-        }
-        return linux_err(EINVAL);
-    }
-    if !handlers::helpers::is_user_range_accessible(addr_ptr, 28) {
-        return linux_err(EFAULT);
-    }
-    unsafe {
-        write_u16(addr_ptr, 0, AF_INET6 as u16);
-        let port_be = port.to_be_bytes();
-        *((addr_ptr + 2) as *mut u8) = port_be[0];
-        *((addr_ptr + 3) as *mut u8) = port_be[1];
-        write_u32(addr_ptr, 4, 0);
-        core::ptr::copy_nonoverlapping(ip.0.as_ptr(), (addr_ptr + 8) as *mut u8, 16);
-        write_u32(addr_ptr, 24, 0);
-        write_u32(addrlen_ptr, 0, 28);
-    }
-    0
+    copy_sockaddr(addr_ptr, addrlen_ptr, &sockaddr_in6(ip, port)).map_or_else(linux_err, |_| 0)
 }
 
 fn ipv4_mapped_v6(ip: Ipv4Addr) -> Ipv6Addr {

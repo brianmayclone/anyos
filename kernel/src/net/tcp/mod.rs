@@ -183,6 +183,27 @@ pub fn connect_status(socket_id: u32) -> ConnectStatus {
     connect::connect_status(socket_id)
 }
 
+/// Return the endpoint chosen for this active or accepted connection.
+/// A stale description must not read an unrelated, reused table slot.
+pub(crate) fn local_endpoint(
+    socket_id: u32,
+    peer: crate::net::types::IpAddr,
+    port: u16,
+) -> Option<(crate::net::types::IpAddr, u16)> {
+    use crate::net::types::IpAddr;
+    let table = TCP_CONNECTIONS.lock();
+    let tcb = table.as_ref()?.get(socket_id as usize)?.as_ref()?;
+    if port != tcb.remote_port {
+        return None;
+    }
+    let ip = match peer {
+        IpAddr::V4(addr) if !tcb.is_ipv6 && addr == tcb.remote_ip => IpAddr::V4(tcb.local_ip),
+        IpAddr::V6(addr) if tcb.is_ipv6 && addr == tcb.remote_ip6 => IpAddr::V6(tcb.local_ip6),
+        _ => return None,
+    };
+    Some((ip, tcb.local_port))
+}
+
 /// Active open: connect to a remote host (IPv6).
 pub fn connect_v6(
     remote_ip: crate::net::types::Ipv6Addr,

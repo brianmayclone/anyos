@@ -86,6 +86,25 @@ static int path_names(void) {
     return 1;
 }
 
+static int tcp_name(int fd, int peer, const unsigned char *expected, unsigned n) {
+    int (*query)(int, void *, unsigned *) = peer ? getpeername : getsockname;
+    unsigned char result[32] = {0, 0, 0, 0, 42};
+    unsigned size = 4;
+    if (query(fd, result, &size) || size != n || result[4] != 42)
+        return 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (result[i] != expected[i])
+            return 0;
+    size = sizeof result;
+    result[n] = 42;
+    if (query(fd, result, &size) || size != n || result[n] != 42)
+        return 0;
+    for (unsigned i = 0; i < n; ++i)
+        if (result[i] != expected[i])
+            return 0;
+    return 1;
+}
+
 static int tcp_loopback(unsigned family) {
     unsigned char addr[28] = {family}, peer[28] = {0};
     unsigned size = family == 2 ? 16 : 28;
@@ -99,7 +118,8 @@ static int tcp_loopback(unsigned family) {
     int ep = epoll_create1(cloexec);
     struct epoll_event interest = {0x80000001u, 42}, event; // EPOLLET | EPOLLIN
     struct pollfd readable = {server, 1, 0};
-    if (server < 0 || client < 0 || bind(server, addr, size) ||
+    unsigned char unbound[28] = {family};
+    if (server < 0 || client < 0 || !tcp_name(client, 0, unbound, size) || bind(server, addr, size) ||
         getsockname(server, addr, &size) || listen(server, 1) || ep < 0 ||
         epoll_ctl(ep, 1, server, &interest) || poll(&readable, 1, 0) != 0 ||
         epoll_wait(ep, &event, 1, 0) != 0 || connect(client, addr, size) ||
@@ -111,6 +131,9 @@ static int tcp_loopback(unsigned family) {
     int fd = syscall(accept_nr, server, peer, &count, cloexec | nonblock);
     if (fd < 0 || count != size || peer[0] != family || !(peer[2] | peer[3]) ||
         fcntl(fd, getfd) != 1 || !(fcntl(fd, getfl) & nonblock))
+        return 0;
+    if (!tcp_name(fd, 0, addr, size) || !tcp_name(client, 0, peer, size) ||
+        !tcp_name(fd, 1, peer, size) || !tcp_name(client, 1, addr, size))
         return 0;
     close(fd);
     close(client);
