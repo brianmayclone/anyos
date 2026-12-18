@@ -257,3 +257,69 @@ u32 WIN(EventWriteTransfer, 28) EventWriteTransfer(Handle h, const Event *event,
 u32 WIN(EventWrite, 20) EventWrite(Handle h, const Event *event, u32 count, const Data *data) {
     return EventWriteTransfer(h, event, NULL, NULL, count, data);
 }
+
+// Classic event log sources are local to a process. Keep caller strings out
+// of diagnostics. The ETW listener is not a persistent Windows Event Log.
+static struct {
+    uintptr_t handle;
+    u16 name[256];
+} sources[32];
+static uintptr_t next_source;
+
+uintptr_t WIN(RegisterEventSourceW, 8) RegisterEventSourceW(const u16 *server, const u16 *name) {
+    if (server && *server) {
+        SetLastError(50);
+        return 0;
+    }
+    unsigned n = 0;
+    while (name && n < 256 && name[n])
+        n++;
+    if (!n || n == 256) {
+        SetLastError(87);
+        return 0;
+    }
+    enter();
+    for (unsigned i = 0; i < 32; ++i) {
+        if (sources[i].handle)
+            continue;
+        uintptr_t h = (++next_source << 8) | 0x80 | i;
+        sources[i].handle = h;
+        for (unsigned j = 0; j <= n; ++j)
+            sources[i].name[j] = name[j];
+        leave();
+        return h;
+    }
+    leave();
+    SetLastError(8);
+    return 0;
+}
+
+int WIN(DeregisterEventSource, 4) DeregisterEventSource(uintptr_t h) {
+    unsigned i = h & 31;
+    enter();
+    int valid = h && sources[i].handle == h;
+    if (valid) {
+        sources[i].handle = 0;
+        for (unsigned j = 0; j < 256; ++j)
+            sources[i].name[j] = 0;
+    }
+    leave();
+    if (!valid)
+        SetLastError(6);
+    return valid;
+}
+
+int WIN(ReportEventW, 36) ReportEventW(uintptr_t h, u16 type, u16 category, u32 id,
+        const void *sid, u16 count, u32 size, const u16 *const *strings, const void *data) {
+    (void)type; (void)category; (void)id; (void)sid;
+    enter();
+    int valid = h && sources[h & 31].handle == h;
+    leave();
+    if (!valid)
+        SetLastError(6);
+    else if ((count && !strings) || (size && !data))
+        SetLastError(87);
+    else
+        SetLastError(1717); // RPC_S_UNKNOWN_IF: no local Event Log endpoint.
+    return 0;
+}

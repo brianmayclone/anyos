@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS SetEnvironmentVariableW@8 ExitProcess@4 >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegisterTraceGuidsA@32 RegisterTraceGuidsW@32 UnregisterTraceGuids@8 \
-    EventRegister@16 EventUnregister@8 EventSetInformation@20 EventEnabled@12 EventWrite@20 EventWriteTransfer@28 >"$work/advapi32.def"
+    RegisterEventSourceW@8 DeregisterEventSource@4 ReportEventW@36 EventRegister@16 EventUnregister@8 EventSetInformation@20 EventEnabled@12 EventWrite@20 EventWriteTransfer@28 >"$work/advapi32.def"
 for module in kernel32 advapi32; do
     llvm-dlltool -m i386 -k -d "$work/$module.def" -l "$work/$module.lib"
 done

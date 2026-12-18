@@ -234,6 +234,9 @@ llvm-dlltool -m i386 -k -d "$work/gdiplus.def" -l "$work/gdiplus.lib"
 cat > "$work/events.def" <<'DEF'
 LIBRARY ADVAPI32.dll
 EXPORTS
+ RegisterEventSourceW@8
+ DeregisterEventSource@4
+ ReportEventW@36
  EventRegister@16
  EventUnregister@8
  EventSetInformation@20
