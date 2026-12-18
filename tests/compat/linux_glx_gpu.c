@@ -2,6 +2,7 @@
 // Build on Linux: cc -O2 linux_glx_gpu.c -lGL -lX11 -o glxgpu
 // Install as /opt/glxgpu in the LXE rootfs with libgl1 and libglx-mesa0.
 #define _POSIX_C_SOURCE 200809L
+#define GL_GLEXT_PROTOTYPES 1
 #include <GL/glx.h>
 #include <X11/keysym.h>
 #include <stdio.h>
@@ -115,7 +116,70 @@ static void transformed(Display *dpy, Window window) {
     puts("GLXGPU transformed triangle and quad PASS");
 }
 
-static void check_es_profile(Display *dpy, Window window, GLXContext old) {
+static void check_compute(Display *dpy, Window window, GLXContext old,
+                          PFNGLXCREATECONTEXTATTRIBSARBPROC create, GLXFBConfig config) {
+    int attrs[] = { GLX_CONTEXT_MAJOR_VERSION_ARB, 4, GLX_CONTEXT_MINOR_VERSION_ARB, 2,
+                    GLX_CONTEXT_PROFILE_MASK_ARB, GLX_CONTEXT_CORE_PROFILE_BIT_ARB, None };
+    GLXContext core = create(dpy, config, NULL, True, attrs);
+    require(core && glXMakeCurrent(dpy, window, core) && glXIsDirect(dpy, core), "GLX core context");
+    printf("GLXGPU core profile %s\n", glGetString(GL_VERSION));
+    GLint blocks;
+    glGetIntegerv(GL_MAX_VERTEX_UNIFORM_BLOCKS, &blocks);
+    printf("GLXGPU vertex uniform blocks=%d\n", blocks);
+    // GL 4.1 requires 16384 pixels per axis. Exercise the last pixel
+    // without exhausting the LXE per-resource allocation budget.
+    GLuint fbo, texture;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 16384, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, "16K FBO");
+    glClearColor(0.25f, 0.5f, 0.75f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    pixel(16383, 0, 64, 128, 191);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &texture);
+    const char *src = "#version 420\n"
+        "#extension GL_ARB_compute_shader : require\n"
+        "#extension GL_ARB_shader_storage_buffer_object : require\n"
+        "layout(local_size_x=8) in;"
+        "layout(std430,binding=0) buffer Result { uint data[]; };"
+        "void main(){uint i=gl_GlobalInvocationID.x; data[i]=i*i+17u;}";
+    GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
+    glShaderSource(shader, 1, &src, NULL);
+    glCompileShader(shader);
+    GLint ok = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    require(ok, "compute shader compilation");
+    GLuint program = glCreateProgram();
+    glAttachShader(program, shader);
+    glLinkProgram(program);
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    require(ok, "compute shader link");
+    glUseProgram(program);
+    GLuint buffer, data[32] = {0};
+    glGenBuffers(1, &buffer);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(data), NULL, GL_DYNAMIC_READ);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffer);
+    glDispatchCompute(4, 1, 1);
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(data), data);
+    require(glGetError() == GL_NO_ERROR, "compute dispatch and readback");
+    for (unsigned i = 0; i < 32; ++i)
+        require(data[i] == i * i + 17, "unexpected shader storage buffer value");
+    glDeleteBuffers(1, &buffer);
+    glDeleteProgram(program);
+    glDeleteShader(shader);
+    require(glXMakeCurrent(dpy, window, old), "restore GLX after compute");
+    glXDestroyContext(dpy, core);
+    puts("GLXGPU compute PASS");
+}
+
+static void check_profiles(Display *dpy, Window window, GLXContext old, int compute) {
     PFNGLXCREATECONTEXTATTRIBSARBPROC create = (PFNGLXCREATECONTEXTATTRIBSARBPROC)
         glXGetProcAddress((const GLubyte *)"glXCreateContextAttribsARB");
     require(create != NULL, "GLX_ARB_create_context");
@@ -124,6 +188,7 @@ static void check_es_profile(Display *dpy, Window window, GLXContext old) {
                           GLX_RENDER_TYPE, GLX_RGBA_BIT, None };
     GLXFBConfig *configs = glXChooseFBConfig(dpy, DefaultScreen(dpy), config_args, &n);
     require(configs && n > 0, "GLX ES FBConfig");
+    if (compute) check_compute(dpy, window, old, create, configs[0]);
     int attribs[] = { GLX_CONTEXT_MAJOR_VERSION_ARB, 2, GLX_CONTEXT_MINOR_VERSION_ARB, 0,
                       GLX_CONTEXT_PROFILE_MASK_ARB, GLX_CONTEXT_ES_PROFILE_BIT_EXT, None };
     GLXContext es = create(dpy, configs[0], NULL, True, attribs);
@@ -143,10 +208,12 @@ static void check_es_profile(Display *dpy, Window window, GLXContext old) {
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     int cpu = argc == 2 && !strcmp(argv[1], "--cpu");
-    require(argc == 1 || cpu, "expected --cpu or no arguments");
+    int compute = argc == 2 && !strcmp(argv[1], "--compute");
+    require(argc == 1 || cpu || compute, "expected --compute, --cpu or no arguments");
     const char *indirect = getenv("LIBGL_ALWAYS_INDIRECT");
     const char *driver = getenv("GALLIUM_DRIVER");
     int direct = driver && !strcmp(driver, "virpipe");
+    require(!compute || direct, "compute test requires --virgl");
     require((direct && !cpu) || (indirect && !strcmp(indirect, "1")),
             "launch via lxe gui --indirect or --virgl");
     Display *dpy = XOpenDisplay(NULL);
@@ -210,7 +277,7 @@ int main(int argc, char **argv) {
     require(front && (XGetPixel(front, 0, 0) & 0xffffff) == 0x993618,
             "final X11 front buffer");
     XDestroyImage(front);
-    if (direct) check_es_profile(dpy, window, context);
+    if (direct) check_profiles(dpy, window, context, compute);
     require(glXMakeCurrent(dpy, None, NULL), "release context");
     glXDestroyContext(dpy, context);
     if (cpu) {

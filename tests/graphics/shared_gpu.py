@@ -196,7 +196,7 @@ def glx_window(image, background):
     return x, y
 
 
-def glx(guest, ram, direct=False, *, cpu=False):
+def glx(guest, ram, direct=False, *, cpu=False, compute=False):
     """Run the Mesa client staged at /opt/glxgpu in the LXE rootfs."""
     if cpu:
         from PIL import Image
@@ -215,7 +215,7 @@ def glx(guest, ram, direct=False, *, cpu=False):
     start = guest.offset
     prefix = "virpipe" if direct else "glx-cpu" if cpu else "glx"
     command = "lxe gui --virgl /opt/glxgpu" if direct else "lxe gui --indirect /opt/glxgpu"
-    guest.enter(command + (" --cpu" if cpu else ""))
+    guest.enter(command + (" --cpu" if cpu else " --compute" if compute else ""))
     done = guest.done.replace(b"code=0 ", rb"code=\d+ ")
     failure = rb"GLXGPU_ERROR|EXCEPTION:|Thread Crash Report|KERNEL PANIC|" + done
     for i, background in enumerate(((18, 46, 87), (153, 54, 24))):
@@ -254,6 +254,11 @@ def glx(guest, ram, direct=False, *, cpu=False):
           "missing GLX transform check, restage /opt/glxgpu from tests/compat/linux_glx_gpu.c")
     if direct:
         check(b"GLXGPU ES profile PASS" in log, "GLX ES profile readback missing")
+    if compute:
+        core = re.search(rb"GLXGPU core profile [^\r\n]+", log)
+        check(core and b"GLXGPU compute PASS" in log, "GLX compute readback missing")
+        print(core[0].decode(errors="replace"))
+        print("PASS GLSL compute, 4 work groups, 32 verified SSBO values")
     if cpu:
         check(b"GLXGPU software context recreation PASS" in log,
               "software context recreation or viewport check missing")
@@ -334,9 +339,13 @@ def main():
                         help="test indirect Linux GLX with tests/compat/linux_glx_gpu.c installed as /opt/glxgpu")
     parser.add_argument("--virpipe", action="store_true",
                         help="test direct Mesa VirGL via lxe gui --virgl with /opt/glxgpu")
+    parser.add_argument("--virpipe-compute", action="store_true",
+                        help="also request direct GL 4.2 core with compute extensions and verify GPU output through an SSBO")
     parser.add_argument("--forger", action="store_true", help="test and record Forger with ffmpeg")
     parser.add_argument("--capture-fps", type=int, choices=(30, 60), default=30)
     args = parser.parse_args()
+    if args.virpipe_compute:
+        args.virpipe = True
     before = resolve(args.host_gpu, adapters())
     pci, vendor, chip, driver, node = before
     work = Path(tempfile.mkdtemp(prefix="shared-gpu-", dir=ROOT / "build"))
@@ -375,7 +384,7 @@ def main():
                         glx(guest, backing)
                 if args.virpipe:
                     with ram.open("rb") as backing:
-                        glx(guest, backing, direct=True)
+                        glx(guest, backing, direct=True, compute=args.virpipe_compute)
                 if args.inference:
                     inference(guest, args.inference)
                 if args.qwen or args.qwen_coder:

@@ -12,6 +12,57 @@ pub const SUBMIT: u32 = 6;
 pub const WAIT: u32 = 7;
 pub const INIT: u32 = 8;
 
+pub struct Caps {
+    pub legacy: [u32; 77],
+    pub extended: alloc::vec::Vec<u8>,
+}
+
+impl Caps {
+    pub fn new(mut legacy: [u32; 77], data: &mut [u32]) -> Self {
+        // Restrict both replies to the resources supported by this endpoint.
+        legacy[67] = legacy[67].min(256);
+        legacy[71] = legacy[71].min(8);
+        let mut extended = alloc::vec::Vec::new();
+        // vtest v0 requests both capsets. If v2 is absent the v1 response
+        // alone completes negotiation. Send only the known virgl_caps_v2 ABI.
+        if (99..=512).contains(&data.len()) && data[0] == 2 {
+            let count = data.len().min(344);
+            let caps = &mut data[..count];
+            caps[67] = caps[67].min(256);
+            caps[71] = caps[71].min(8);
+            // v0 has no persistent coherent mappings or transfer commands.
+            // The Linux client cannot enable logging on the renderer.
+            const HOST_LOG: u32 = 1 << 14;
+            const TRANSFERS: u32 = (1 << 17) | (1 << 26);
+            const BUFFER_STORAGE: u32 = 1 << 31;
+            caps[98] &= !(HOST_LOG | TRANSFERS | BUFFER_STORAGE);
+            for (index, limit) in [(121, 16384), (122, 256), (123, 4096)] {
+                if let Some(value) = caps.get_mut(index) {
+                    *value = (*value).min(limit);
+                }
+            }
+            if let Some(bits) = caps.get_mut(172) {
+                // Blend equation, video memory, string markers, SSO, shadow LOD.
+                *bits &= 1 | (1 << 2) | (1 << 4) | (1 << 9) | (1 << 10);
+            }
+            if let Some(last) = caps.get_mut(189) {
+                *last &= 0x00ff_ffff;
+            }
+            if count > 214 {
+                // No video codec commands. Preserve max_uniform_block_size.
+                caps[214..count.min(343)].fill(0);
+            }
+            // The vtest response header carries payload bytes plus one.
+            extended.extend_from_slice(&(count as u32 * 4 + 1).to_le_bytes());
+            extended.extend_from_slice(&2u32.to_le_bytes());
+            for w in caps {
+                extended.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        Self { legacy, extended }
+    }
+}
+
 pub fn word(b: &[u8]) -> u32 {
     u32::from_le_bytes(b[..4].try_into().unwrap())
 }
@@ -93,6 +144,26 @@ pub fn relocate(mut words: &mut [u32], lookup: impl Fn(u32) -> Option<u32>) -> R
                 remap(6)?;
             }
             27 => remap(5)?,
+            // Shader buffer, image and atomic bindings end each entry with
+            // a resource handle. Shader and query object IDs stay local.
+            34 | 35 | 40 => {
+                let (prefix, stride) = match op {
+                    34 => (2, 3),
+                    35 => (2, 5),
+                    _ => (1, 3),
+                };
+                if count < prefix || (count - prefix) % stride != 0 {
+                    return Err("invalid VirGL binding list");
+                }
+                for i in (prefix + stride..=count).step_by(stride) {
+                    remap(i)?;
+                }
+            }
+            37 if count == 8 => remap(7)?, // indirect grid
+            42 if count == 6 => remap(2)?, // query result buffer
+            47 if count == 12 => remap(1)?, // clear texture
+            51 if count >= 2 && (packet[1] as usize).div_ceil(4) == count - 1 => (),
+            52 if count == 6 => (),
             0 | 2..=5 | 7 | 10 | 12..=15 | 18..=26 | 28..=33 | 36 | 38 | 39 | 46 => (),
             _ => return Err("unsupported VirGL command"),
         }

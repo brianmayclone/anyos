@@ -1601,9 +1601,19 @@ pub fn sys_revoke_framebuffer(target_tid: u32) -> u32 {
 
 /// SYS_GPU_3D_QUERY (513): Query 3D GPU capabilities.
 /// query_type: 0 = has_3d, 1 = hw_version, 2 = isolated per-process contexts,
-/// 3 = copy the VIRGL capset to a 308-byte destination.
+/// 3 = VIRGL (308 bytes), 4 = VIRGL2 (up to 2048 bytes, returns actual size).
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
+    if query_type == 4 {
+        let mut caps = [0u8; 2048];
+        if len != caps.len() as u64 || !is_user_range_accessible(dst, len) {
+            return 0;
+        }
+        let bytes = crate::drivers::gpu::with_gpu(|g| g.virgl_caps_v2(&mut caps)).unwrap_or(0);
+        return if bytes > 0 && bytes <= caps.len() && copy_to_user_bytes(dst, &caps[..bytes], bytes) {
+            bytes as u32
+        } else { 0 };
+    }
     // Query 3 copies capset 1 into an exactly sized caller buffer. No user
     // memory access while holding the GPU lock.
     if query_type == 3 {

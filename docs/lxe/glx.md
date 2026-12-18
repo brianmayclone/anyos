@@ -58,7 +58,9 @@ back pixels. These results cover the GLX probes only.
 endpoint](../../bin/lxegui/src/virpipe.rs) speaks Mesa vtest v0 on
 `/tmp/.virgl_test` in the guest. The LXE socket listener accepts descendants
 of the launcher, including the user helper after it drops privileges.
-The display reads the actual VirGL capset from virtio-gpu. It maps Linux
+The display requests VirGL2 from virtio-gpu and falls back to the original
+308-byte capset on older devices and kernels. It limits the response to
+supported commands and storage modes. It maps Linux
 resource handles to its context's resources, submits complete commands
 and releases the resources on disconnect. On the shared RTX 5090, Mesa
 reported `GLXGPU direct vendor=Mesa/X.org renderer=virgl`. A 448 × 256
@@ -67,7 +69,7 @@ after optimizing transfers. An integrated desktop retest took 771 ms.
 The timings measure guest swap calls and
 include IPC. They do not measure displayed frames per second.
 
-This experimental path supports one active Mesa client and a subset of
+This path supports up to eight concurrent Mesa streams and a subset of
 VirGL packets. Contiguous base-level transfers use DMA. Inline uploads
 handle partial regions, row padding, mip levels and individual slices.
 Readback is limited to level zero and the first slice. Unsupported
@@ -96,7 +98,24 @@ boots this image in a disposable, offline snapshot.
 
 ```sh
 python3 tests/graphics/shared_gpu.py --host-gpu nvidia --image build/lxe-glx/guest.img --glx --virpipe
+python3 tests/graphics/shared_gpu.py --host-gpu amd --image build/lxe-glx/guest.img --virpipe-compute
 ```
+
+The optional `--virpipe-compute` test also requests a direct core profile,
+checks the last pixel of a 16,384 × 1 framebuffer, dispatches four GLSL
+work groups and checks all 32 shader storage buffer values. The maximum
+2D axis is 16,384 when supported by the device. Each allocation still
+has a 16,777,216-texel budget across samples and layers.
+
+| Shared EGL renderer | Mesa | Core and compatibility | Vertex uniform blocks | ES |
+| --- | --- | --- | --- | --- |
+| GeForce RTX 5090 | 22.3.6 | 4.2 | 13 | 3.2 |
+| Radeon Raphael | 22.3.6 | 4.3 | 14 | 3.2 |
+
+Both passed the compute and framebuffer checks without version overrides.
+OpenGL 4.3 requires 14 vertex uniform blocks. The vtest transport in Mesa
+22.3.6 lacks coherent persistent mappings required for OpenGL 4.4.
+A successful GL compute dispatch does not register an OpenCL device.
 
 For manual operation, boot the prepared image with VirGL and run
 `lxe gui --indirect /opt/glxgpu` in the anyOS terminal. Press Space after

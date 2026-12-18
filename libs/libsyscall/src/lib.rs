@@ -837,6 +837,13 @@ pub fn gpu_3d_virgl_caps() -> Option<[u32; 77]> {
     (syscall3(SYS_GPU_3D_QUERY, 3, caps.as_mut_ptr() as u64, size) == size).then_some(caps)
 }
 
+/// Return the number of initialized VIRGL2 words. Older kernels return zero.
+pub fn gpu_3d_virgl_caps2(caps: &mut [u32; 512]) -> usize {
+    let size = core::mem::size_of_val(caps) as u64;
+    let n = syscall3(SYS_GPU_3D_QUERY, 4, caps.as_mut_ptr() as u64, size);
+    if n > size || n % 4 != 0 { 0 } else { (n / 4) as usize }
+}
+
 /// Submit raw SVGA3D command words to the GPU. Returns 0 on success.
 pub fn gpu_3d_submit(words: &[u32]) -> u32 {
     if words.is_empty() {

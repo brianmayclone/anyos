@@ -161,23 +161,13 @@ impl VirtioGpu {
     /// Capset 2 starts with the 77 dwords of v1. Check advertised limits
     /// and then require a real round trip. A 3D feature bit is insufficient.
     pub(super) fn probe_grid(&mut self) -> bool {
-        if !self.virgl_capable {
+        let mut reply = [0; 2048];
+        if self.virgl_caps_v2(&mut reply) < 121 * 4 {
             return false;
         }
-        let mut request = [0u64; 4];
-        request[0] = VIRTIO_GPU_CMD_GET_CAPSET as u64;
-        request[3] = 2 | (2 << 32);
         let mut caps = [0u32; 121];
-        let payload = unsafe { self.resp_buf_ptr().add(24) };
-        unsafe {
-            core::ptr::write_bytes(payload, 0, core::mem::size_of_val(&caps));
-        }
-        let bytes = unsafe { core::slice::from_raw_parts(request.as_ptr().cast(), 32) };
-        if self.send_ctrl_cmd(bytes) != VIRTIO_GPU_RESP_OK_CAPSET {
-            return false;
-        }
-        unsafe {
-            core::ptr::copy_nonoverlapping(payload.cast::<u32>(), caps.as_mut_ptr(), caps.len());
+        for (word, bytes) in caps.iter_mut().zip(reply.chunks_exact(4)) {
+            *word = u32::from_le_bytes(bytes.try_into().unwrap());
         }
         if caps[0] != 2
             || caps[98] & (1 << 7) == 0

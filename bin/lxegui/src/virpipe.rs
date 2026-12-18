@@ -30,7 +30,7 @@ impl Drop for Resource {
 
 pub struct Server {
     listener: LxeStream,
-    caps: [u32; 77],
+    caps: Caps,
     clients: Vec<Client>,
 }
 
@@ -60,16 +60,17 @@ fn append(out: &mut Vec<u8>, values: &[u32]) {
 
 impl Server {
     pub fn new() -> Result<Self> {
-        let mut caps = gpu::gpu_3d_virgl_caps().ok_or("VirGL capset 1 unavailable")?;
+        let caps = gpu::gpu_3d_virgl_caps().ok_or("VirGL capset 1 unavailable")?;
         if !gpu::gpu_3d_isolated() {
             return Err("VirGL requires an isolated context");
         }
-        caps[67] = caps[67].min(256);
-        caps[71] = caps[71].min(8);
+        let mut extended = [0; 512];
+        let n = gpu::gpu_3d_virgl_caps2(&mut extended);
+        let caps = Caps::new(caps, &mut extended[..n]);
         let listener =
             LxeStream::listen("/tmp/.virgl_test").map_err(|_| "Mesa socket unavailable")?;
         if TRACE {
-            anyos_std::println!("virpipe listening GLSL {}", caps[66]);
+            anyos_std::println!("virpipe listening GLSL {} caps2={} bytes", caps.legacy[66], caps.extended.len().saturating_sub(8));
         }
         Ok(Self {
             listener,
@@ -127,7 +128,7 @@ impl Client {
         }
     }
 
-    fn poll(&mut self, scratch: &mut [u8], caps: &[u32; 77]) -> Result<bool> {
+    fn poll(&mut self, scratch: &mut [u8], caps: &Caps) -> Result<bool> {
         let mut busy = false;
         for _ in 0..64 {
             let client = &self.client;
@@ -199,7 +200,7 @@ impl Client {
         op: u32,
         mut words: Vec<u32>,
         data: &[u8],
-        caps: &[u32; 77],
+        caps: &Caps,
     ) -> Result<()> {
         if !self.initialized && op != INIT {
             return Err("expected Mesa handshake");
@@ -209,10 +210,11 @@ impl Client {
         }
         match op {
             INIT if !self.initialized => self.initialized = true,
-            9 | 10 => (), // v0 clients also send the corresponding legacy query.
+            10 => (), // v0 clients also send the corresponding legacy query.
+            9 => self.output.extend_from_slice(&caps.extended),
             1 => {
                 append(&mut self.output, &[309, 1]);
-                append(&mut self.output, caps);
+                append(&mut self.output, &caps.legacy);
             }
             WAIT => {
                 if words[0] != 0 {

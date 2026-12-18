@@ -211,3 +211,62 @@ fn invalid_vtest_context_batches_leave_the_live_set_intact() {
     assert!(scope_contexts(&mut [65565, 65], 1, &mut ids).is_err());
     assert_eq!(ids.len(), 64);
 }
+
+#[test]
+fn legacy_reply_only_for_missing_or_invalid_capset2() {
+    for mut words in [vec![], vec![2; 98], vec![1; 344], vec![2; 513]] {
+        let reply = Caps::new([900; 77], &mut words);
+        assert!(reply.extended.is_empty());
+        assert_eq!(reply.legacy[67], 256);
+        assert_eq!(reply.legacy[71], 8);
+    }
+    let request = bytes(&[0, 9, 0, 1]);
+    assert_eq!(frame(&request), Ok(Some((9, 8))));
+    assert_eq!(frame(&request[8..]), Ok(Some((1, 8))));
+}
+
+#[test]
+fn capset2_clamps_transport_limits_without_upgrading_features() {
+    let mut words = [u32::MAX; 352];
+    words[0] = 2;
+    words[66] = 410;
+    words[71] = 4;
+    words[98] = (1 << 14) | (1 << 17) | (1 << 26) | (1 << 31) | (1 << 7);
+    words[122] = 64;
+    let reply = Caps::new([0; 77], &mut words);
+    assert_eq!(reply.extended.len(), 8 + 1376);
+    assert_eq!(&reply.extended[..8], &bytes(&[1377, 2]));
+    let data: Vec<_> = reply.extended[8..].chunks_exact(4).map(word).collect();
+    assert_eq!(data[66], 410);
+    assert_eq!(data[67], 256);
+    assert_eq!(data[71], 4);
+    assert_eq!(data[98], 1 << 7);
+    assert_eq!(&data[121..124], &[16384, 64, 4096]);
+    assert_eq!(data[172] & (2 | 8 | 128 | 256), 0);
+    assert_eq!(data[214], 0);
+    assert_eq!(data[343], u32::MAX);
+}
+
+#[test]
+fn capset2_resource_handles_are_local_to_each_stream() {
+    for (op, count, ids) in [
+        (34, 8, &[5, 8][..]),
+        (35, 12, &[7, 12]),
+        (37, 8, &[7]),
+        (40, 7, &[4, 7]),
+        (42, 6, &[2]),
+        (47, 12, &[1]),
+    ] {
+        let mut packet = vec![3; count + 1];
+        packet[0] = (count as u32) << 16 | op;
+        let mut foreign = packet.clone();
+        assert!(relocate(&mut foreign, |_| None).is_err());
+        relocate(&mut packet, |id| Some(id + 10)).unwrap();
+        for (i, &v) in packet.iter().enumerate().skip(1) {
+            assert_eq!(v, if ids.contains(&i) { 13 } else { 3 });
+        }
+        packet[0] -= 1 << 16;
+        packet.pop();
+        assert!(relocate(&mut packet, Some).is_err());
+    }
+}
