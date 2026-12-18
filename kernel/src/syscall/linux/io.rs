@@ -94,6 +94,34 @@ pub(super) fn linux_close(fd: u64) -> u64 {
     linux_ret
 }
 
+pub(super) fn linux_close_range(first: u32, last: u32, flags: u32) -> u64 {
+    use crate::{fs::fd_table::MAX_FDS, task::scheduler};
+    const UNSHARE: u32 = 1 << 1;
+    const CLOEXEC: u32 = 1 << 2;
+    if first > last || flags & !(UNSHARE | CLOEXEC) != 0 {
+        return linux_err(EINVAL);
+    }
+    // Never close descriptors in a peer's table on an unshare request.
+    // A private table already has the desired ownership.
+    if flags & UNSHARE != 0 && !scheduler::current_fd_table_is_private() {
+        return linux_err(EOPNOTSUPP);
+    }
+    let last = last.min(MAX_FDS as u32 - 1);
+    if first > last {
+        return 0;
+    }
+    if flags & CLOEXEC != 0 {
+        scheduler::current_fd_mark_cloexec(first as usize, last as usize);
+    } else {
+        // Use the ordinary close path for reference counts and notifications.
+        // Linux ignores holes and individual close errors in this operation.
+        for fd in first..=last {
+            let _ = linux_close(fd as u64);
+        }
+    }
+    0
+}
+
 pub(super) fn linux_dup(fd: u64) -> u64 {
     if fd > i32::MAX as u64 {
         return linux_err(EBADF);

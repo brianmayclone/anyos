@@ -82,6 +82,25 @@ pub fn current_fd_set_cloexec(fd: u32, cloexec: bool) {
     with_current_fd_table(|t| t.set_cloexec(fd, cloexec));
 }
 
+/// Mark a range in one critical section. An exec must see the whole change.
+pub(crate) fn current_fd_mark_cloexec(first: usize, last: usize) {
+    with_current_fd_table(|table| {
+        for entry in &mut table.entries[first..=last] {
+            if entry.kind != FdKind::None {
+                entry.flags.cloexec = true;
+            }
+        }
+    });
+}
+
+/// A CLONE_FILES peer can hold this table even in a different address space.
+pub(crate) fn current_fd_table_is_private() -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return false };
+    let Some(i) = sched.current_idx(get_cpu_id()) else { return false };
+    alloc::sync::Arc::strong_count(&sched.threads[i].fd_table) == 1
+}
+
 /// Set or clear O_NONBLOCK on an FD in the current thread's FD table.
 pub fn current_fd_set_nonblock(fd: u32, nonblock: bool) {
     with_current_fd_table(|t| t.set_nonblock(fd, nonblock));

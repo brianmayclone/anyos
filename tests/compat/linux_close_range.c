@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+// Check close_range across holes and a real exec on both Linux x86 ABIs.
+extern int puts(const char *);
+extern int strcmp(const char *, const char *);
+extern long syscall(long, ...);
+extern int *__errno_location(void);
+extern int close(int);
+extern int dup2(int, int);
+extern int fcntl(int, int, ...);
+extern int execve(const char *, char *const *, char *const *);
+extern int pthread_create(unsigned long *, const void *, void *(*)(void *), void *);
+extern int pthread_join(unsigned long, void **);
+extern void exit(int) __attribute__((noreturn));
+
+enum { close_range_nr = 436, unshare = 2, cloexec = 4, getfd = 1,
+       ebadf = 9, einval = 22, eopnotsupp = 95 };
+
+static int closed(int fd) {
+    return fcntl(fd, getfd) == -1 && *__errno_location() == ebadf;
+}
+
+static void *peer(void *token) {
+    // When the kernel cannot detach a shared table it must reject the
+    // request before changing any descriptors in the caller or its peers.
+    if (!syscall(close_range_nr, 60u, 60u, unshare))
+        return closed(60) ? token : 0;
+    return *__errno_location() == eopnotsupp && !fcntl(60, getfd) ? token : 0;
+}
+
+static int check(char *arg) {
+    if (!strcmp(arg, "after-exec")) {
+        if (fcntl(60, getfd) || !closed(61) || !closed(64) || !closed(255) || close(60))
+            return 1;
+        puts("LXE_CLOSE_RANGE_OK");
+        return 0;
+    }
+    for (int i = 60; i <= 64; ++i)
+        if (dup2(1, i) != i)
+            return 2;
+    if (dup2(1, 255) != 255 || close(63))
+        return 3;
+    if (!syscall(close_range_nr, 62u, 60u, 0) || *__errno_location() != einval ||
+        !syscall(close_range_nr, 60u, 64u, 1) || *__errno_location() != einval ||
+        fcntl(60, getfd) || fcntl(62, getfd))
+        return 4;
+    if (syscall(close_range_nr, 62u, 63u, unshare) || !closed(62) || !closed(63) ||
+        fcntl(61, getfd) || fcntl(64, getfd) || syscall(close_range_nr, ~0u, ~0u, 0))
+        return 5;
+    unsigned long thread;
+    void *result;
+    if (pthread_create(&thread, 0, peer, &thread) || pthread_join(thread, &result) ||
+        result != &thread || fcntl(60, getfd))
+        return 6;
+    if (syscall(close_range_nr, 61u, ~0u, cloexec) || fcntl(60, getfd) ||
+        fcntl(61, getfd) != 1 || fcntl(64, getfd) != 1 || fcntl(255, getfd) != 1)
+        return 7;
+    char *args[] = { "after-exec", 0 }, *env[] = { 0 };
+    execve("/proc/self/exe", args, env);
+    return 8;
+}
+
+#ifdef __i386__
+__asm__(".global _start\n_start:\n pushl 4(%esp)\n call start_close_range\n");
+__attribute__((force_align_arg_pointer)) void start_close_range(char *arg) { exit(check(arg)); }
+#else
+int main(int argc, char **argv) { return argc ? check(argv[0]) : 9; }
+#endif

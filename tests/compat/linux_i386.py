@@ -27,6 +27,7 @@ def prepare(root, opt, glibc):
     shutil.copyfile(glibc / "libc.so.6", multiarch / "libc.so.6")
     for source, native, compat in (("linux_i386.c", "space64", "pie32"),
                                    ("linux_auxv.c", "aux64", "aux32"),
+                                   ("linux_close_range.c", "close64", "close32"),
                                    ("linux_devfd.c", "devfd64", "devfd32"),
                                    ("linux_fifo.c", "fifo64", "fifo32"),
                                    ("linux_modes.c", "modes64", "modes32"),
@@ -61,6 +62,10 @@ def main():
                 check(b"LXE_DEVFD_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " /dev/fd pipe and standard stream aliases failed")
             print("PASS numbered pipe and standard stream aliases on i386 and x86-64")
+            for program in ("close32", "close64"):
+                check(b"LXE_CLOSE_RANGE_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " close_range or CLOEXEC across exec failed")
+            print("PASS close_range, shared table safety and CLOEXEC across exec on both ABIs")
             for program in ("fifo32", "fifo64"):
                 check(b"LXE_FIFO_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " named FIFO creation, readiness, unlink or rendezvous failed")
