@@ -8,6 +8,75 @@
 __declspec(dllimport) int __stdcall ConvertStringSecurityDescriptorToSecurityDescriptorW(
     const uint16_t *, unsigned, void **, unsigned *);
 __declspec(dllimport) void *__stdcall LocalFree(void *);
+__declspec(dllimport) uintptr_t __stdcall CreateMutexW(void *, int, const uint16_t *);
+
+typedef struct {
+    uint32_t length;
+    void *descriptor;
+    int inherit;
+} TestSecurityAttributes;
+
+static int test_mutex_acl(void) {
+    static const uint16_t name[] = L"WxeRestrictedMutex";
+    TestSecurityAttributes sa;
+    sa.length = sizeof sa;
+    sa.inherit = 0;
+    const unsigned sync = 0x100000, full = 0x1f0001;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(D;;0x1;;;WD)(A;OI;GX;;;WD)", 1, &sa.descriptor, NULL))
+        return 252;
+    uintptr_t creator = CreateMutexW(&sa, 1, name);
+    if (!creator || !ReleaseMutex(creator))
+        return 252;
+    // The kernel must retain its own ACL after the source changes or is
+    // freed. Passing a new descriptor cannot replace one on an open name.
+    ((uint32_t *)sa.descriptor)[4] = 0;
+    if (CreateMutexW(&sa, 0, name) || GetLastError() != 5 || LocalFree(sa.descriptor) ||
+        OpenMutexW(1, 0, name) || GetLastError() != 5 ||
+        OpenMutexW(full, 0, name) || GetLastError() != 5)
+        return 252;
+    uintptr_t other = OpenMutexW(0x20000000, 0, name); // GENERIC_EXECUTE
+    uintptr_t again = CreateMutexExW(NULL, name, 0, sync);
+    if (!other || !again || GetLastError() != 183 || !CloseHandle(creator) ||
+        WaitForSingleObject(other, 0) || !ReleaseMutex(other) ||
+        !CloseHandle(again) || !CloseHandle(other) ||
+        OpenMutexW(sync, 0, name) || GetLastError() != 2)
+        return 253;
+
+    static const struct {
+        const uint16_t *text;
+        int allowed;
+    } cases[] = {
+        {L"D:", 0}, {L"D:NO_ACCESS_CONTROL", 1},
+        {L"D:(D;;GX;;;WD)(A;;GA;;;WD)", 0}, {L"D:(A;;GX;;;WD)(D;;GA;;;WD)", 1},
+        {L"D:(A;IO;GA;;;WD)", 0}, {L"D:(A;;GA;;;S-1-22-1-4294967295)", 0},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(cases[i].text, 1, &sa.descriptor, NULL))
+            return 254;
+        creator = CreateMutexExW(&sa, name, 0, full);
+        if (!creator || LocalFree(sa.descriptor))
+            return 254;
+        other = OpenMutexW(sync, 0, name);
+        if (!!other != cases[i].allowed || (other ? !CloseHandle(other) : GetLastError() != 5) ||
+            !CloseHandle(creator))
+            return 254;
+    }
+
+    static uint32_t malformed[] = {0x80040001, 0, 0, 0, 20, 0x00080002, 1};
+    malformed[4] = 20;
+    sa.descriptor = malformed;
+    if (CreateMutexW(&sa, 0, name) || GetLastError() != 1336)
+        return 255;
+    malformed[4] = 3;
+    if (CreateMutexW(&sa, 0, name) || GetLastError() != 1338)
+        return 255;
+    sa.descriptor = NULL;
+    sa.inherit = 1;
+    if (CreateMutexW(&sa, 0, name) || GetLastError() != 50)
+        return 255;
+    return 0;
+}
 
 static int test_sddl(void) {
     void *result;
@@ -23,7 +92,15 @@ static int test_sddl(void) {
         d[9] != 0x101 || d[10] != 0x05000000 || d[11] != 19 || d[12] != 0x00180100 ||
         d[14] != 0x201 || d[16] != 32 || d[17] != 544 || d[21] != 0x16000000 ||
         d[22] != 1 || d[23] || d[25] != 0x80000000 || d[29] != 546 || d[34] != 11 ||
-        d[36] != 0x100000 || d[41] != 0x100000 || d[45] != 546 || LocalFree(result))
+        d[36] != 0x100000 || d[41] != 0x100000 || d[45] != 546)
+        return 248;
+    TestSecurityAttributes attrs;
+    attrs.length = sizeof attrs;
+    attrs.descriptor = result;
+    attrs.inherit = 0;
+    uintptr_t mutex = CreateMutexW(&attrs, 0, L"WxeSddlMutex");
+    if (!mutex || LocalFree(result) || WaitForSingleObject(mutex, 0) ||
+        !ReleaseMutex(mutex) || !CloseHandle(mutex))
         return 248;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
             L"O:SYG:BAD:PAI(D;;GW;;;S-1-5-7)S:(ML;OICI;NW;;;LW)", 1, &result, &n) ||
@@ -61,5 +138,5 @@ static int test_sddl(void) {
             result || n || GetLastError() != invalid[i].error)
             return 251;
     }
-    return 0;
+    return test_mutex_acl();
 }

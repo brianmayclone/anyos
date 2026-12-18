@@ -68,9 +68,7 @@ u32 WIN(CreateEventA, 16) CreateEventA(const u32 *attrs, int manual, int initial
 int WIN(SetEvent, 4) SetEvent(u32 h) { return wxe_call(0x271, h, 0, 0, 0) ? 1 : fail(6); }
 int WIN(ResetEvent, 4) ResetEvent(u32 h) { return wxe_call(0x272, h, 0, 0, 0) ? 1 : fail(6); }
 static u32 mutex(const u32 *attrs, const void *name, u32 flags, u32 access, int wide) {
-    if (!local_access(attrs))
-        return fail(50);
-    return wxe_call(wide ? 0x2b6 : 0x2b5, 0, U(name), flags, access);
+    return wxe_call(wide ? 0x2b6 : 0x2b5, U(attrs), U(name), flags, access);
 }
 u32 WIN(CreateMutexExW, 16) CreateMutexExW(const u32 *attrs, const u16 *name, u32 flags, u32 access) {
     return mutex(attrs, name, flags, access, 1);

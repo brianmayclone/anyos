@@ -23,6 +23,7 @@ mod threads;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, ThreadModule, NORMAL_PRIORITY};
 mod resources;
+mod security;
 mod sharing;
 mod ui;
 

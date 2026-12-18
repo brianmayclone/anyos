@@ -1,5 +1,6 @@
 //! Process-local handles used during Win32 runtime initialization.
 use super::*;
+use super::security::{MutexPolicy, MUTEX_ALL_ACCESS, SYNCHRONIZE};
 use alloc::sync::{Arc, Weak};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -182,11 +183,9 @@ struct NamedMutex {
     uid: u16,
     name: String,
     state: Weak<AtomicU64>,
+    policy: MutexPolicy,
 }
 static MUTEXES: Spinlock<Vec<NamedMutex>> = Spinlock::new(Vec::new());
-
-const MUTEX_ALL_ACCESS: u32 = 0x001f_0001;
-const SYNCHRONIZE: u32 = 0x0010_0000;
 
 fn fail(error: u32) -> u64 {
     write_user_u32(last_error_address(), error);
@@ -194,6 +193,7 @@ fn fail(error: u32) -> u64 {
 }
 
 fn mutex_access(access: u32) -> Option<u32> {
+    let access = security::mutex_mask(access);
     (access & !MUTEX_ALL_ACCESS == 0).then_some(access)
 }
 
@@ -202,6 +202,7 @@ fn mutex_access(access: u32) -> Option<u32> {
 pub(super) fn mutex(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let wide = matches!(nr, CREATE_MUTEX_W | CREATE_MUTEX_EX_W | OPEN_MUTEX_W);
     let opening = matches!(nr, OPEN_MUTEX | OPEN_MUTEX_W);
+    let mut descriptor = 0;
     let (ptr, initial, desired) = if opening {
         if a2 as u32 != 0 {
             return fail(50); // Inheritance is not implemented.
@@ -211,18 +212,10 @@ pub(super) fn mutex(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
         }
         (a3, false, a1 as u32)
     } else {
-        // PE32 validates its 12-byte SECURITY_ATTRIBUTES before dispatch.
-        // Win64 accepts only the default descriptor and no inheritance.
-        if a1 != 0 {
-            if read_user_u32(a1) != Some(24) {
-                return fail(87);
-            }
-            if a1.checked_add(8).and_then(read_user_u64) != Some(0)
-                || a1.checked_add(16).and_then(read_user_u32) != Some(0)
-            {
-                return fail(50);
-            }
-        }
+        descriptor = match security::descriptor_pointer(a1) {
+            Ok(ptr) => ptr,
+            Err(error) => return fail(error),
+        };
         if matches!(nr, CREATE_MUTEX_EX | CREATE_MUTEX_EX_W) {
             if a3 as u32 & !1 != 0 {
                 return fail(87);
@@ -240,7 +233,13 @@ pub(super) fn mutex(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     } else {
         (u64::from(crate::task::scheduler::current_tid()) << 32) | 1
     };
+    // Keep user-memory access outside the name table lock. A descriptor
+    // error only matters for new objects, never for a reopened mutex.
+    let policy = MutexPolicy::capture(descriptor);
     if ptr == 0 {
+        if let Err(error) = policy {
+            return fail(error);
+        }
         let handle = open(Object::Mutex {
             state: Arc::new(AtomicU64::new(state)),
             access,
@@ -265,24 +264,37 @@ pub(super) fn mutex(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
         name.drain(..6);
     }
     let uid = crate::task::scheduler::current_thread_uid();
+    let gid = crate::task::scheduler::current_thread_gid();
     let mut names = MUTEXES.lock();
     names.retain(|entry| entry.state.strong_count() != 0);
     let existing = names
         .iter()
         .find(|m| m.uid == uid && m.name == name)
-        .and_then(|m| m.state.upgrade());
-    let (mutex, error) = if let Some(existing) = existing {
+        .and_then(|m| Some((m.state.upgrade()?, &m.policy)));
+    let (mutex, error) = if let Some((existing, policy)) = existing {
+        if !policy.permits(uid, gid, access) {
+            drop(names);
+            return fail(5);
+        }
         (existing, if opening { 0 } else { 183 }) // ERROR_ALREADY_EXISTS
     } else {
         if opening || names.len() >= 4096 {
             drop(names);
             return fail(if opening { 2 } else { 8 });
         }
+        let policy = match policy {
+            Ok(policy) => policy,
+            Err(error) => {
+                drop(names);
+                return fail(error);
+            }
+        };
         let mutex = Arc::new(AtomicU64::new(state));
         names.push(NamedMutex {
             uid,
             name,
             state: Arc::downgrade(&mutex),
+            policy,
         });
         (mutex, 0)
     };
