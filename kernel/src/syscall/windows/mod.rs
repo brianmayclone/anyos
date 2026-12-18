@@ -1218,17 +1218,21 @@ fn plugin_failure(base: u64) -> u64 {
 }
 
 fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
-    if module_base == 0 || proc_name_or_ordinal == 0 {
+    if module_base == 0 {
+        write_user_u32(last_error_address(), 6); // ERROR_INVALID_HANDLE
         return 0;
     }
-    if proc_name_or_ordinal <= 0xFFFF {
-        resolve_user_export_by_ordinal(module_base, proc_name_or_ordinal as u16, 0).unwrap_or(0)
+    let address = if proc_name_or_ordinal <= 0xFFFF {
+        resolve_user_export_by_ordinal(module_base, proc_name_or_ordinal as u16, 0)
     } else {
-        let Some(name) = read_user_cstr_owned(proc_name_or_ordinal, 512) else {
-            return 0;
-        };
-        resolve_user_export_by_name(module_base, &name, 0).unwrap_or(0)
-    }
+        read_user_cstr_owned(proc_name_or_ordinal, 512)
+            .and_then(|name| resolve_user_export_by_name(module_base, &name, 0))
+    };
+    address.unwrap_or_else(|| {
+        // Delay loaders report this thread error if an optional import is absent.
+        write_user_u32(last_error_address(), 127); // ERROR_PROC_NOT_FOUND
+        0
+    })
 }
 
 fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide: bool) -> u64 {

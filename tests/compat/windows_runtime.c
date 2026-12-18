@@ -11,6 +11,7 @@ IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
+IMPORT void SetLastError(unsigned);
 IMPORT unsigned GetErrorInfo(unsigned, void **);
 IMPORT unsigned SetErrorInfo(unsigned, void *);
 IMPORT int SetEnvironmentVariableW(const Unit *, const Unit *);
@@ -268,6 +269,15 @@ static void test_apartments(void) {
 void test_runtime(void) {
     if (!test_threadpool()) ExitProcess(585);
     uintptr_t userenv = LoadLibraryA("userenv.dll");
+    SetLastError(3);
+    if (GetProcAddress(userenv, "MissingProfileExport") || GetLastError() != 127)
+        ExitProcess(588);
+    SetLastError(3);
+    if (GetProcAddress(userenv, (const char *)65535) || GetLastError() != 127)
+        ExitProcess(589);
+    SetLastError(3);
+    if (!GetProcAddress(userenv, "GetProfileType") || GetLastError() != 3)
+        ExitProcess(590);
     int (*profile_type)(unsigned *) = GetProcAddress(userenv, "GetProfileType");
     unsigned flags_out = ~0u;
     if (!userenv || !profile_type || profile_type(NULL) || GetLastError() != 87 ||
