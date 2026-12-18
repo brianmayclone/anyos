@@ -246,6 +246,7 @@ pub struct LinuxIdentity {
     pub effective: u64,
     pub permitted: u64,
     pub no_new_privs: bool,
+    pub filters: Option<Arc<crate::syscall::linux::seccomp::Filters>>,
     pub dumpable: bool,
     pub groups_empty: bool,
 }
@@ -270,6 +271,7 @@ impl LinuxIdentity {
             effective: 0,
             permitted: 0,
             no_new_privs: false,
+            filters: None,
             dumpable: true,
             groups_empty: false,
         }
@@ -350,6 +352,7 @@ impl LinuxIdentity {
             effective: LOCAL_CAPS & self.bounding,
             permitted: LOCAL_CAPS & self.bounding,
             no_new_privs: self.no_new_privs,
+            filters: self.filters.clone(),
             dumpable: self.dumpable,
             groups_empty: self.groups_empty,
         })

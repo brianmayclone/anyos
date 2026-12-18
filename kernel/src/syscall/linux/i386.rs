@@ -15,11 +15,13 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     // Linux I/O and waits, like their SYSCALL counterparts, can sleep.
     unsafe { core::arch::asm!("sti", options(nostack)) };
     scheduler::stop_retired_user_thread();
-    frame.rax = match frame.rax as u32 {
+    let args = [frame.rbx, frame.rcx, frame.rdx, frame.rsi, frame.rdi, frame.rbp]
+        .map(|r| r as u32 as u64);
+    frame.rax = seccomp::check(frame.rax as u32, frame.rip, args, true).unwrap_or_else(|| match frame.rax as u32 {
         119 => handlers::linux_sigreturn32(frame, false),
         173 => handlers::linux_sigreturn32(frame, true),
         _ => dispatch32(frame),
-    } as u32 as u64;
+    }) as u32 as u64;
     handlers::deliver_pending_signal_linux32(frame);
     crate::memory::virtual_mem::finish_cow_writes();
     scheduler::stop_retired_user_thread();
@@ -256,6 +258,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         345 => LINUX_SYS_SENDMMSG,
         352 => LINUX_SYS_SCHED_GETATTR,
         353 => LINUX_SYS_RENAMEAT2,
+        354 => LINUX_SYS_SECCOMP,
         355 => LINUX_SYS_GETRANDOM,
         356 => LINUX_SYS_MEMFD_CREATE,
         358 => LINUX_SYS_EXECVEAT,
@@ -340,7 +343,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         _ => {}
     }
     [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9] = args;
-    dispatch(&mut regs)
+    dispatch_checked(&mut regs)
 }
 
 // waitpid and wait4 share the same child selection and reaping rules.

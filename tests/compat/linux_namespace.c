@@ -6,6 +6,9 @@
 #include <grp.h>
 #include <linux/capability.h>
 #include <linux/futex.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <linux/audit.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
 #include <mqueue.h>
@@ -2855,8 +2858,61 @@ static int capability_bounds(void) {
     return 0;
 }
 
+static int filter_exec(void) {
+    CHECK(prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == 2);
+    CHECK(syscall(SYS_getppid) == -1 && errno == EACCES);
+    CHECK(syscall(SYS_getuid) == -1 && errno == EPERM);
+    return 0;
+}
+
+static int seccomp_filter(void) {
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        struct sock_filter code[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 4),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getppid, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_close, 0, 3),
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 16),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 777, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        struct sock_fprog prog = { sizeof code / sizeof code[0], code };
+        CHECK(!prctl(PR_GET_SECCOMP, 0, 0, 0, 0));
+        CHECK(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
+        code[1].jt = 32;
+        CHECK(syscall(SYS_seccomp, 1, 0, &prog) < 0 && errno == EINVAL);
+        code[1].jt = 1;
+        CHECK(!syscall(SYS_seccomp, 1, 0, &prog));
+        code[4].k = SYS_getuid;
+        code[5].k = SECCOMP_RET_ERRNO | EPERM;
+        CHECK(!prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog));
+        CHECK(!filter_exec());
+        pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            execl("/proc/self/exe", "testns", "filter-exec", NULL);
+            _exit(1);
+        }
+        CHECK(waitpid(pid, &status, 0) == pid && !status);
+        syscall(SYS_close, 777);
+        _exit(1);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS);
+    CHECK(!prctl(PR_GET_SECCOMP, 0, 0, 0, 0));
+    puts("SECCOMP FILTER PASS");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
+    if (argc == 2 && !strcmp(argv[1], "filter-exec")) return filter_exec();
     if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
     if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
     CHECK(!deferred_pids());
@@ -2874,6 +2930,7 @@ int main(int argc, char **argv) {
     CHECK(!pipe_owners());
     CHECK(!oom_scores());
     CHECK(!capability_bounds());
+    CHECK(!seccomp_filter());
     CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);
     CHECK(network_mount() == 0);

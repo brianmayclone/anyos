@@ -185,9 +185,12 @@ pub(crate) enum LinuxChildStatus {
     Exited { pid: u32, uid: u32, code: u32 },
 }
 
+pub(crate) const LINUX_SECCOMP_EXIT: u32 = 0x5343_001f;
+
 /// kill_thread records a sentinel outside the eight-bit exit() range.
 /// Once a child has exited this cannot mean "still running".
 pub(crate) fn linux_exit_info(code: u32) -> (u32, u32) {
+    if code == LINUX_SECCOMP_EXIT { return (2, 31); } // CLD_KILLED, SIGSYS
     if code == u32::MAX - 1 {
         (2, crate::ipc::signal::SIGKILL) // CLD_KILLED
     } else {
