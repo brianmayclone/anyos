@@ -247,31 +247,86 @@ pub extern "C" fn glCopyNamedBufferSubData(
     }
 }
 
-#[no_mangle]
-pub extern "C" fn glGetNamedBufferParameteriv(id: GLuint, pname: GLenum, out: *mut GLint) {
-    let c = ctx();
-    let Some(buffer) = c.buffers.get(id) else {
-        return c.set_error(GL_INVALID_OPERATION);
-    };
+fn parameter(id: GLuint, pname: GLenum) -> Result<i64, GLenum> {
+    let buffer = ctx().buffers.get(id).ok_or(GL_INVALID_OPERATION)?;
     let value = match pname {
-        GL_BUFFER_MAPPED => buffer.mapping.is_some() as GLint,
-        GL_BUFFER_MAP_LENGTH => buffer.mapping.map_or(0, |m| m.length as GLint),
-        GL_BUFFER_MAP_OFFSET => buffer.mapping.map_or(0, |m| m.offset as GLint),
-        GL_BUFFER_ACCESS_FLAGS => buffer.mapping.map_or(0, |m| m.access as GLint),
-        GL_BUFFER_SIZE => buffer.data.len().min(i32::MAX as usize) as GLint,
-        GL_BUFFER_USAGE => buffer.usage as GLint,
-        GL_BUFFER_IMMUTABLE_STORAGE => buffer.storage.is_some() as GLint,
+        GL_BUFFER_ACCESS => {
+            match buffer.mapping.map_or(0, |m| m.access) & (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT) {
+                GL_MAP_READ_BIT => GL_READ_ONLY as i64,
+                GL_MAP_WRITE_BIT => GL_WRITE_ONLY as i64,
+                _ => GL_READ_WRITE as i64,
+            }
+        }
+        GL_BUFFER_MAPPED => buffer.mapping.is_some() as i64,
+        GL_BUFFER_MAP_LENGTH => buffer.mapping.map_or(0, |m| m.length as i64),
+        GL_BUFFER_MAP_OFFSET => buffer.mapping.map_or(0, |m| m.offset as i64),
+        GL_BUFFER_ACCESS_FLAGS => buffer.mapping.map_or(0, |m| m.access as i64),
+        GL_BUFFER_SIZE => buffer.data.len() as i64,
+        GL_BUFFER_USAGE => buffer.usage as i64,
+        GL_BUFFER_IMMUTABLE_STORAGE => buffer.storage.is_some() as i64,
         GL_BUFFER_STORAGE_FLAGS => buffer
             .storage
             .unwrap_or(GL_MAP_READ_BIT | GL_MAP_WRITE_BIT | GL_DYNAMIC_STORAGE_BIT)
-            as GLint,
-        _ => return c.set_error(GL_INVALID_ENUM),
+            as i64,
+        _ => return Err(GL_INVALID_ENUM),
     };
-    if !out.is_null() {
-        unsafe {
-            *out = value;
-        }
+    Ok(value)
+}
+
+#[no_mangle]
+pub extern "C" fn glGetNamedBufferParameteriv(id: GLuint, pname: GLenum, out: *mut GLint) {
+    match parameter(id, pname) {
+        Ok(value) if !out.is_null() => unsafe { out.write(value.min(i32::MAX as i64) as GLint) },
+        Ok(_) => (),
+        Err(e) => ctx().set_error(e),
     }
+}
+
+#[no_mangle]
+pub extern "C" fn glGetNamedBufferParameteri64v(id: GLuint, pname: GLenum, out: *mut i64) {
+    match parameter(id, pname) {
+        Ok(value) if !out.is_null() => unsafe { out.write(value) },
+        Ok(_) => (),
+        Err(e) => ctx().set_error(e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glGetBufferParameteriv(target: GLenum, pname: GLenum, out: *mut GLint) {
+    if let Some(id) = bound(target) {
+        glGetNamedBufferParameteriv(id, pname, out);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glGetBufferParameteri64v(target: GLenum, pname: GLenum, out: *mut i64) {
+    if let Some(id) = bound(target) {
+        glGetNamedBufferParameteri64v(id, pname, out);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn glMapNamedBuffer(id: GLuint, access: GLenum) -> *mut GLvoid {
+    let flags = match access {
+        GL_READ_ONLY => GL_MAP_READ_BIT,
+        GL_WRITE_ONLY => GL_MAP_WRITE_BIT,
+        GL_READ_WRITE => GL_MAP_READ_BIT | GL_MAP_WRITE_BIT,
+        _ => {
+            ctx().set_error(GL_INVALID_ENUM);
+            return core::ptr::null_mut();
+        }
+    };
+    let Some(buffer) = ctx().buffers.get(id) else {
+        ctx().set_error(GL_INVALID_OPERATION);
+        return core::ptr::null_mut();
+    };
+    let size = buffer.data.len() as GLsizeiptr;
+    glMapNamedBufferRange(id, 0, size, flags)
+}
+
+#[no_mangle]
+pub extern "C" fn glMapBuffer(target: GLenum, access: GLenum) -> *mut GLvoid {
+    bound(target).map_or(core::ptr::null_mut(), |id| glMapNamedBuffer(id, access))
 }
 
 #[no_mangle]

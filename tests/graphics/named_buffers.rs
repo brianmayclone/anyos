@@ -43,6 +43,9 @@ fn main() {
     let ptr = api.map_range(name[0], 2, 4, access);
     assert!(!ptr.is_null() && (ptr as usize - 2) % 64 == 0);
     assert_eq!(api.parameter(name[0], gl::GL_BUFFER_MAPPED), 1);
+    assert_eq!(api.parameter64(name[0], gl::GL_BUFFER_MAP_OFFSET), 2);
+    assert_eq!(api.parameter64(name[0], gl::GL_BUFFER_MAP_LENGTH), 4);
+    assert_eq!(api.parameter64(name[0], gl::GL_BUFFER_ACCESS), gl::GL_WRITE_ONLY as i64);
     unsafe { ptr.write(42); }
     api.flush(name[0], 0, 1);
     assert_eq!(gl::get_error(), 0);
@@ -53,6 +56,26 @@ fn main() {
     assert!(api.unmap(name[0]));
     api.read(name[0], 0, &mut bytes);
     assert_eq!(bytes, [1, 1, 42, 1]);
+    assert_eq!(api.parameter64(name[0], gl::GL_BUFFER_MAP_LENGTH), 0);
+    assert!(api.map_all(a, gl::GL_WRITE_ONLY).is_null());
+    assert_eq!(gl::get_error(), 0x502);
+    assert!(api.map_all(name[0], gl::GL_MAP_READ_BIT).is_null());
+    assert_eq!(gl::get_error(), 0x500);
+    let whole = api.map_all(name[0], gl::GL_READ_WRITE);
+    assert!(!whole.is_null());
+    assert_eq!(api.parameter64(name[0], gl::GL_BUFFER_MAP_LENGTH), 8);
+    assert_eq!(api.parameter64(name[0], gl::GL_BUFFER_MAP_OFFSET), 0);
+    assert_eq!(api.parameter64(name[0], gl::GL_BUFFER_SIZE), 8);
+    unsafe {
+        assert_eq!(whole.add(2).read(), 42);
+        whole.add(7).write(66);
+    }
+    assert!(api.unmap(name[0]));
+    let read = api.map_all(name[0], gl::GL_READ_ONLY);
+    assert!(!read.is_null());
+    assert_eq!(unsafe { read.add(7).read() }, 66);
+    assert_eq!(api.parameter(name[0], gl::GL_BUFFER_ACCESS), gl::GL_READ_ONLY as i32);
+    assert!(api.unmap(name[0]));
     let persistent = gl::GL_MAP_WRITE_BIT | gl::GL_MAP_PERSISTENT_BIT | gl::GL_MAP_COHERENT_BIT;
     api.storage(name[0], &[0; 8], persistent);
     let ptr = api.map_range(name[0], 0, 8, persistent);

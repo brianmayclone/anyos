@@ -1132,6 +1132,8 @@ pub struct NamedBuffers {
     sub_data: extern "C" fn(u32, isize, isize, *const u8),
     read: extern "C" fn(u32, isize, isize, *mut u8),
     copy: extern "C" fn(u32, u32, isize, isize, isize),
+    map_all: extern "C" fn(u32, GLenum) -> *mut u8,
+    param64: extern "C" fn(u32, GLenum, *mut i64),
     param: extern "C" fn(u32, GLenum, *mut i32),
 }
 
@@ -1140,6 +1142,12 @@ pub const GL_MAP_WRITE_BIT: GLbitfield = 2;
 pub const GL_MAP_FLUSH_EXPLICIT_BIT: GLbitfield = 0x10;
 pub const GL_MAP_PERSISTENT_BIT: GLbitfield = 0x40;
 pub const GL_MAP_COHERENT_BIT: GLbitfield = 0x80;
+pub const GL_BUFFER_MAP_LENGTH: GLenum = 0x9120;
+pub const GL_BUFFER_MAP_OFFSET: GLenum = 0x9121;
+pub const GL_READ_ONLY: GLenum = 0x88B8;
+pub const GL_WRITE_ONLY: GLenum = 0x88B9;
+pub const GL_READ_WRITE: GLenum = 0x88BA;
+pub const GL_BUFFER_ACCESS: GLenum = 0x88BB;
 pub const GL_BUFFER_MAPPED: GLenum = 0x88BC;
 pub const GL_DYNAMIC_STORAGE_BIT: GLbitfield = 0x0100;
 pub const GL_BUFFER_IMMUTABLE_STORAGE: GLenum = 0x821f;
@@ -1161,6 +1169,8 @@ impl NamedBuffers {
                 sub_data: core::mem::transmute(dl_sym(&handle, "glNamedBufferSubData")?),
                 read: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferSubData")?),
                 copy: core::mem::transmute(dl_sym(&handle, "glCopyNamedBufferSubData")?),
+                map_all: core::mem::transmute(dl_sym(&handle, "glMapNamedBuffer")?),
+                param64: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferParameteri64v")?),
                 param: core::mem::transmute(dl_sym(&handle, "glGetNamedBufferParameteriv")?),
             })
         }
@@ -1197,6 +1207,15 @@ impl NamedBuffers {
     }
     pub fn copy(&self, from: u32, to: u32, src: isize, dst: isize, size: isize) {
         (self.copy)(from, to, src, dst, size);
+    }
+    /// Same lifetime as map_range. Access is GL_READ_ONLY, GL_WRITE_ONLY or GL_READ_WRITE.
+    pub fn map_all(&self, id: u32, access: GLenum) -> *mut u8 {
+        (self.map_all)(id, access)
+    }
+    pub fn parameter64(&self, id: u32, key: GLenum) -> i64 {
+        let mut value = 0;
+        (self.param64)(id, key, &mut value);
+        value
     }
     pub fn parameter(&self, id: u32, key: GLenum) -> i32 {
         let mut value = 0;

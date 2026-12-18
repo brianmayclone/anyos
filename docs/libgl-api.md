@@ -487,12 +487,20 @@ if let Some(api) = gl::NamedBuffers::load() {
 These functions use CPU-backed storage. Mutations invalidate the cached
 GPU vertex or index buffer for upload on the next eligible draw.
 `map_range` exposes bytes at a 64-byte-aligned base plus the requested
-offset. Flush offsets are relative to that range. Unmap before drawing
+offset. Flush offsets are relative to that range. For whole-buffer access,
+pass `GL_READ_ONLY`, `GL_WRITE_ONLY` or `GL_READ_WRITE` to `map_all`.
+Use `parameter64` for the byte size, mapping offset and length.
+Unmap before drawing
 unless the range is persistent. A live writable mapping uses transient
 uploads so subsequent draws see current bytes. This path does not share
 a coherent allocation with a physical GPU. This subset does not change
 the reported GL version. [Native guest probe](../tests/graphics/named_buffers.rs)
-uses the software context and the installed shared library.
+uses the software context and the installed shared library. With a built
+sysroot, run the probe in a temporary anyOS image with
+
+```sh
+python3 tests/graphics/named_buffers.py --output build/gl-buffer-check
+```
 
 ### Texture Objects
 
@@ -755,6 +763,11 @@ The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_
 | `glNamedBufferSubData` | `(GLuint id, GLintptr offset, GLsizeiptr size, const void *data)` | Update a writable range |
 | `glGetNamedBufferSubData` | `(GLuint id, GLintptr offset, GLsizeiptr size, void *data)` | Read a range |
 | `glCopyNamedBufferSubData` | `(GLuint from, GLuint to, GLintptr src, GLintptr dst, GLsizeiptr size)` | Copy non-overlapping ranges |
+| `glMapBuffer` | `(GLenum target, GLenum access) -> void *` | Map the whole bound buffer |
+| `glMapNamedBuffer` | `(GLuint id, GLenum access) -> void *` | Map the whole buffer by name |
+| `glGetBufferParameteriv` | `(GLenum target, GLenum pname, GLint *out)` | Query bound buffer state |
+| `glGetBufferParameteri64v` | `(GLenum target, GLenum pname, GLint64 *out)` | Query bound buffer state with 64-bit results |
+| `glGetNamedBufferParameteri64v` | `(GLuint id, GLenum pname, GLint64 *out)` | Query named buffer state with 64-bit results |
 | `glGetNamedBufferParameteriv` | `(GLuint id, GLenum pname, GLint *out)` | Query size, usage, immutable state or storage flags |
 | `glMapBufferRange` | `(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) -> void *` | Map bound storage |
 | `glMapNamedBufferRange` | `(GLuint id, GLintptr offset, GLsizeiptr length, GLbitfield access) -> void *` | Map storage by name |

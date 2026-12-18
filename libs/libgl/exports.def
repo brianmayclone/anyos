@@ -137,6 +137,11 @@ EXPORTS
     glGetNamedBufferSubData
     glCopyNamedBufferSubData
     glGetNamedBufferParameteriv
+    glGetNamedBufferParameteri64v
+    glGetBufferParameteriv
+    glGetBufferParameteri64v
+    glMapBuffer
+    glMapNamedBuffer
     glMapNamedBufferRange
     glMapBufferRange
     glFlushMappedNamedBufferRange
