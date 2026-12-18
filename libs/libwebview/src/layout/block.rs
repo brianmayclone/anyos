@@ -1717,7 +1717,7 @@ pub(super) fn build_pseudo_element_box(
             ib.image_src = Some(url.clone());
             // Estimate dimensions from cache; default to icon size if not found
             let sz = images
-                .get_ref(url.as_str())
+                .peek(url.as_str())
                 .map(|e| (e.width.min(65535) as i32, e.height.min(65535) as i32))
                 .unwrap_or((16, 16));
             ib.width = sz.0.min(available_w);

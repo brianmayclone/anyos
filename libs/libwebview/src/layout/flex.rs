@@ -304,7 +304,7 @@ pub(super) fn measure_max_content(
     // Image → use image dimensions or CSS width.
     if dom.tag(node_id) == Some(Tag::Img) || dom.has_tag_name(node_id, "a-img") {
         if let Some(src) = dom.image_source(node_id) {
-            if let Some(info) = images.get_ref(src.url) {
+            if let Some(info) = images.peek(src.url) {
                 let w = dom
                     .attr(node_id, "width")
                     .and_then(super::parse_attr_int)

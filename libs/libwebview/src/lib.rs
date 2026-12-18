@@ -970,7 +970,12 @@ impl WebView {
         w: u32,
         h: u32,
     ) -> bool {
-        self.images.add(String::from(src), pixels, w, h);
+        let Some(entry) = ImageEntry::prepare(String::from(src), pixels, w, h) else {
+            return false;
+        };
+        let renderer = &self.renderer;
+        let (width, height) = (self.viewport_width(), self.viewport_height());
+        self.images.add_for_view(entry, || renderer.visible_image_sources(width, height));
         if self.dom_val.is_none() && self.layout_root.is_some() {
             // The worker has the DOM, but the currently visible tiles and
             // geometry still belong to the UI. Repaint on the next scroll.

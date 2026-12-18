@@ -889,7 +889,7 @@ pub(super) fn svg_intrinsic_dimensions(
 ) -> (i32, i32) {
     let key = svg_inline_key(node_id);
     let natural = images
-        .get_ref(&key)
+        .peek(&key)
         .map(|e| (e.width.min(65535) as i32, e.height.min(65535) as i32));
     let viewbox = dom
         .attr(node_id, "viewBox")
@@ -927,7 +927,7 @@ pub(super) fn image_dimensions(
     images: &ImageCache,
 ) -> (i32, i32) {
     let natural = dom.image_source(node_id).and_then(|src| {
-        let image = images.get_ref(src.url)?;
+        let image = images.peek(src.url)?;
         Some((src.css_px(image.width), src.css_px(image.height)))
     });
     let attr_w = dom.attr(node_id, "width").and_then(parse_attr_int);

@@ -1,3 +1,4 @@
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
@@ -131,8 +132,14 @@ impl ImageCache {
         None
     }
 
+    /// A dimension or readiness query is not a request to paint. Scanning
+    /// the entire DOM must neither change LRU order nor queue network work.
+    pub(crate) fn peek(&self, src: &str) -> Option<&ImageEntry> {
+        self.entries.iter().find(|e| e.src == src)
+    }
+
     pub fn has_pixels_for(&self, src: &str) -> bool {
-        self.get_ref(src).is_some_and(|e| e.has_pixels())
+        self.peek(src).is_some_and(|e| e.has_pixels())
     }
 
     /// Add a decoded image.  Evicts LRU entries if the cache exceeds the byte cap.
@@ -143,6 +150,14 @@ impl ImageCache {
     }
 
     pub(crate) fn add_prepared(&mut self, entry: ImageEntry) {
+        self.add_for_view(entry, BTreeSet::new);
+    }
+
+    pub(crate) fn add_for_view<'a>(
+        &mut self,
+        entry: ImageEntry,
+        visible: impl FnOnce() -> BTreeSet<&'a str>,
+    ) {
         entry.generation.set(self.bump_generation());
         self.total_bytes += entry.byte_size();
         if let Some(previous) = self.entries.iter_mut().find(|old| old.src == entry.src) {
@@ -151,7 +166,9 @@ impl ImageCache {
         } else {
             self.entries.push(entry);
         }
-        self.evict_to_budget();
+        if self.total_bytes > IMAGE_CACHE_MAX_BYTES {
+            self.trim_to(IMAGE_CACHE_TRIM_TARGET_BYTES, IMAGE_CACHE_MAX_BYTES, &visible());
+        }
     }
 
     /// Drop an obsolete synthetic image when a DOM subtree is replaced.
@@ -168,37 +185,27 @@ impl ImageCache {
         self.evicted_misses.borrow_mut().clear();
     }
 
-    fn evict_to_budget(&mut self) {
-        let target = if self.total_bytes > IMAGE_CACHE_MAX_BYTES {
-            IMAGE_CACHE_TRIM_TARGET_BYTES
-        } else {
-            IMAGE_CACHE_MAX_BYTES
-        };
-        while self.total_bytes > target {
-            let evict_idx = self
-                .entries
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| !e.pixels.is_empty())
-                .filter(|(_, e)| !is_iframe_snapshot_src(&e.src))
-                .filter(|(_, e)| e.byte_size() > IMAGE_CACHE_SMALL_IMAGE_PROTECT_BYTES)
-                .min_by_key(|(_, e)| e.generation.get())
-                .map(|(i, _)| i)
-                .or_else(|| {
-                    self.entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| !e.pixels.is_empty())
-                        .filter(|(_, e)| !is_iframe_snapshot_src(&e.src))
-                        .min_by_key(|(_, e)| e.generation.get())
-                        .map(|(i, _)| i)
-                });
-
-            let Some(min_idx) = evict_idx else { break };
-
-            let entry = &mut self.entries[min_idx];
+    fn trim_to(&mut self, target: usize, limit: usize, visible: &BTreeSet<&str>) {
+        // Rank once per trim. Background loads can be newer than the photo
+        // on screen, even when it has not moved for several seconds.
+        let mut candidates: Vec<_> = self.entries.iter().enumerate()
+            .filter(|(_, e)| e.has_pixels() && !is_iframe_snapshot_src(&e.src))
+            .map(|(i, e)| (
+                visible.contains(e.src.as_str()),
+                e.byte_size() <= IMAGE_CACHE_SMALL_IMAGE_PROTECT_BYTES,
+                e.generation.get(),
+                i,
+            ))
+            .collect();
+        candidates.sort_unstable();
+        for (on_screen, _, _, i) in candidates {
+            if self.total_bytes <= target || (on_screen && self.total_bytes <= limit) {
+                break;
+            }
+            let entry = &mut self.entries[i];
             self.total_bytes -= entry.byte_size();
-            entry.pixels.clear();
+            // clear() would retain the entire allocation for an empty image.
+            entry.pixels = Vec::new();
         }
     }
 }
@@ -206,6 +213,24 @@ impl ImageCache {
 #[cfg(test)]
 mod prepared_image_tests {
     use super::*;
+
+    #[test]
+    fn background_decode_does_not_displace_visible_photo_or_queue_layout_misses() {
+        let mut cache = ImageCache::new();
+        cache.add("visible".into(), alloc::vec![1; 8], 4, 2);
+        cache.add("later".into(), alloc::vec![2; 4], 2, 2);
+        cache.trim_to(24, 32, &BTreeSet::from(["visible"]));
+        assert_eq!(cache.total_bytes, 32);
+        assert!(cache.has_pixels_for("visible"));
+        assert!(!cache.has_pixels_for("later"));
+        let metadata = cache.peek("later").unwrap();
+        assert_eq!((metadata.width, metadata.height, metadata.pixels.capacity()), (2, 2, 0));
+        assert!(cache.take_evicted_misses().is_empty());
+        cache.get_ref("later");
+        assert_eq!(cache.take_evicted_misses(), ["later"]);
+        cache.trim_to(8, 16, &BTreeSet::from(["visible"]));
+        assert_eq!(cache.total_bytes, 0);
+    }
 
     #[test]
     fn prepared_replacement_keeps_alpha_lru_and_memory_accounting() {
