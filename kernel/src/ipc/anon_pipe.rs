@@ -307,12 +307,23 @@ pub(crate) fn fifo_info(id: u32) -> Option<FifoInfo> {
     }
 }
 
-pub fn incref_duplex(pipe_id: u32) {
+/// Retain live ends only. A concurrent last close must not be undone by a
+/// late duplication. Duplex references are all-or-nothing under one lock.
+pub(crate) fn try_retain(pipe_id: u32, read: bool, write: bool) -> bool {
     let mut guard = PIPES.lock();
-    if let Some(pipe) = find_pipe(&mut guard, pipe_id) {
-        pipe.read_refs += 1;
-        pipe.write_refs += 1;
+    let Some(pipe) = find_pipe(&mut guard, pipe_id) else { return false; };
+    if (read && matches!(pipe.read_refs, 0 | u32::MAX))
+        || (write && matches!(pipe.write_refs, 0 | u32::MAX))
+    {
+        return false;
     }
+    pipe.read_refs += u32::from(read);
+    pipe.write_refs += u32::from(write);
+    true
+}
+
+pub fn incref_duplex(pipe_id: u32) {
+    try_retain(pipe_id, true, true);
 }
 
 pub fn decref_duplex(pipe_id: u32) {
@@ -322,18 +333,12 @@ pub fn decref_duplex(pipe_id: u32) {
 
 /// Increment the read-end reference count (for fork/dup).
 pub fn incref_read(pipe_id: u32) {
-    let mut guard = PIPES.lock();
-    if let Some(pipe) = find_pipe(&mut guard, pipe_id) {
-        pipe.read_refs += 1;
-    }
+    try_retain(pipe_id, true, false);
 }
 
 /// Increment the write-end reference count (for fork/dup).
 pub fn incref_write(pipe_id: u32) {
-    let mut guard = PIPES.lock();
-    if let Some(pipe) = find_pipe(&mut guard, pipe_id) {
-        pipe.write_refs += 1;
-    }
+    try_retain(pipe_id, false, true);
 }
 
 /// Decrement the read-end reference count.

@@ -1494,13 +1494,18 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
 }
 
 pub(crate) fn socket_incref(socket_id: u32) {
-    let Some(idx) = socket_index(socket_id) else {
-        return;
-    };
+    try_socket_incref(socket_id);
+}
+
+pub(crate) fn try_socket_incref(socket_id: u32) -> bool {
+    let Some(idx) = socket_index(socket_id) else { return false; };
     let mut table = LINUX_SOCKETS.lock();
-    if table[idx].in_use {
-        table[idx].refs = table[idx].refs.saturating_add(1);
+    let entry = &mut table[idx];
+    if !entry.in_use || entry.refs == u16::MAX {
+        return false;
     }
+    entry.refs += 1;
+    true
 }
 
 pub(crate) fn socket_decref(socket_id: u32) {

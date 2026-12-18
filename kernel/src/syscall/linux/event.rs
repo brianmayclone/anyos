@@ -71,9 +71,15 @@ fn lookup(id: u32) -> Option<Arc<Object>> {
 }
 
 pub(crate) fn event_incref(id: u32) {
-    if let Some(h) = HANDLES.lock().iter_mut().find(|h| h.id == id) {
-        h.refs += 1;
-    }
+    try_event_incref(id);
+}
+
+pub(crate) fn try_event_incref(id: u32) -> bool {
+    let mut table = HANDLES.lock();
+    let Some(handle) = table.iter_mut().find(|h| h.id == id) else { return false; };
+    let Some(next) = handle.refs.checked_add(1) else { return false; };
+    handle.refs = next;
+    true
 }
 
 pub(crate) fn event_decref(id: u32) {

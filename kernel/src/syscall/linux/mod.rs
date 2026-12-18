@@ -23,7 +23,7 @@ pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod path;
 mod opath;
-pub(crate) use opath::{path_incref, path_decref};
+pub(crate) use opath::{path_incref, path_decref, try_path_incref};
 mod process;
 mod procfs;
 mod ptmx;
@@ -49,10 +49,10 @@ use process::*;
 use procfs::*;
 use socket::*;
 
-pub(crate) use event::{event_decref, event_incref};
+pub(crate) use event::{event_decref, event_incref, try_event_incref};
 pub(crate) use process::{cancel_futex_wait, futex_wake_addr};
 pub(crate) use shared_mmap::writeback_on_exit as shared_mmap_writeback_on_exit;
-pub(crate) use socket::{native_unix, socket_decref, socket_incref, Rights};
+pub(crate) use socket::{native_unix, socket_decref, socket_incref, try_socket_incref, Rights};
 
 pub(crate) fn set_trace_enabled(enabled: bool) {
     trace::set_enabled(enabled);

@@ -51,9 +51,15 @@ fn get(id: u32) -> Option<Arc<PathFile>> {
 }
 
 pub(crate) fn path_incref(id: u32) {
-    if let Some(f) = FILES.lock().iter_mut().find(|f| f.id == id) {
-        f.refs += 1;
-    }
+    try_path_incref(id);
+}
+
+pub(crate) fn try_path_incref(id: u32) -> bool {
+    let mut table = FILES.lock();
+    let Some(handle) = table.iter_mut().find(|h| h.id == id) else { return false; };
+    let Some(next) = handle.refs.checked_add(1) else { return false; };
+    handle.refs = next;
+    true
 }
 
 pub(crate) fn path_decref(id: u32) {

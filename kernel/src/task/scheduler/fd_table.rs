@@ -13,6 +13,26 @@ use crate::fs::fd_table::{FdEntry, FdKind, FdTable};
 use crate::task::thread::{Thread, ThreadState};
 use alloc::vec::Vec;
 
+/// Pin a descriptor before publishing a copy. Do not hold the scheduler or
+/// descriptor-table spinlock here. After a successful pin the caller must
+/// revalidate the source and release the pin on failure.
+pub(crate) fn try_retain_fd_kind(kind: FdKind) -> bool {
+    use crate::{ipc::anon_pipe, syscall::linux};
+    match kind {
+        FdKind::File { global_id } => crate::fs::vfs::try_incref(global_id),
+        FdKind::PipeRead { pipe_id } => anon_pipe::try_retain(pipe_id, true, false),
+        FdKind::PipeWrite { pipe_id } => anon_pipe::try_retain(pipe_id, false, true),
+        FdKind::PipeReadWrite { pipe_id } => anon_pipe::try_retain(pipe_id, true, true),
+        FdKind::UnixPty { end } => end.incref(),
+        FdKind::LinuxPath { id } => linux::try_path_incref(id),
+        FdKind::LinuxEvent { id } => linux::try_event_incref(id),
+        FdKind::LinuxSocket { socket_id } => linux::try_socket_incref(socket_id),
+        FdKind::Tty | FdKind::PtySlave { .. } | FdKind::LinuxProc { .. }
+        | FdKind::LinuxFramebuffer { .. } => true,
+        FdKind::None => false,
+    }
+}
+
 /// Allocate an FD in the current thread's FD table.
 pub fn current_fd_alloc(kind: FdKind) -> Option<u32> {
     with_current_fd_table(|t| t.alloc(kind)).flatten()

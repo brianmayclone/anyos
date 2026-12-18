@@ -174,7 +174,7 @@ fn enter_idle_recovery(
     }
 }
 
-pub(super) fn release_fd_kind(kind: &crate::fs::fd_table::FdKind) {
+pub(crate) fn release_fd_kind(kind: &crate::fs::fd_table::FdKind) {
     use crate::fs::fd_table::FdKind;
     match kind {
         FdKind::File { global_id } => crate::fs::vfs::decref(*global_id),
