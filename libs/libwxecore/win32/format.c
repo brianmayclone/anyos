@@ -1,16 +1,44 @@
 // SPDX-License-Identifier: MIT
-// UCRT buffer formatting for the i386 ABI. Each vararg is a DWORD or a
-// pair of consecutive DWORDs, including unaligned 64-bit integers.
+// PE32 passes DWORDs (including unaligned pairs for 64-bit arguments).
+// PE32+ uses one pointer-sized slot per argument, even for an int.
+#ifdef _M_IX86
 #include "runtime.h"
 extern int *_errno(void);
 extern void *malloc(size_t);
 extern void free(void *);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+#else
+#include <stddef.h>
+#include <stdint.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+#define CRT __declspec(dllexport)
+#define IMPORT __declspec(dllimport)
+IMPORT int *_errno(void);
+IMPORT uintptr_t GetProcessHeap(void);
+IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
+IMPORT int HeapFree(uintptr_t, u32, void *);
+IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+static void *malloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n); }
+static void free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
+#endif
+
+typedef uintptr_t Arg;
+static uint64_t next64(const Arg **args) {
+    uint64_t value = *(*args)++;
+#ifdef _M_IX86
+    value |= (uint64_t)*(*args)++ << 32;
+#endif
+    return value;
+}
 
 typedef struct {
     void *dest;
-    u32 size, used;
+    size_t size;
+    u32 used;
     int wide;
 } Buffer;
 static unsigned unit(const void *src, int wide, u32 i) {
@@ -37,10 +65,16 @@ static void pad(Buffer *b, unsigned ch, int n) {
         put(b, j, ch);
 }
 static u32 quotient(uint64_t *n, u32 radix) {
+#ifdef _M_IX86
     u32 hi = (u32)(*n >> 32), q, r;
     __asm__ volatile("divl %4" : "=a"(q), "=d"(r) : "a"((u32)*n), "d"(hi % radix), "rm"(radix) : "cc");
     *n = ((uint64_t)(hi / radix) << 32) | q;
     return r;
+#else
+    u32 r = *n % radix;
+    *n /= radix;
+    return r;
+#endif
 }
 
 // Integer input uses the same unit reader and 64/32 divide as formatting.
@@ -121,9 +155,10 @@ CRT long atol(const char *s) { return strtol(s, NULL, 10); }
 CRT int64_t atoll(const char *s) { return strtoll(s, NULL, 10); }
 CRT int64_t _atoi64(const char *s) { return strtoll(s, NULL, 10); }
 CRT int _wtoi(const u16 *s) { return wcstol(s, NULL, 10); }
+CRT long _wtol(const u16 *s) { return wcstol(s, NULL, 10); }
 CRT int64_t _wtoi64(const u16 *s) { return wcstoll(s, NULL, 10); }
 
-static int number(const void *fmt, int wide, u32 *at, const u32 **args) {
+static int number(const void *fmt, int wide, u32 *at, const Arg **args) {
     int val = 0;
     if (unit(fmt, wide, *at) == '*') {
         ++*at;
@@ -273,7 +308,7 @@ static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width,
     return 1;
 }
 
-static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
+static int render(Buffer *b, const void *fmt, const Arg *args, u32 options) {
     u32 pos = 0;
     int wide = b->wide;
 #define CUR unit(fmt, wide, pos)
@@ -289,6 +324,8 @@ static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
             put(b, b->used++, '%');
             continue;
         }
+        if (!args)
+            return 0;
         int left = 0, zero = 0, plus = 0, space = 0, alt = 0;
         for (;;) {
             if (CUR == '-')
@@ -343,16 +380,19 @@ static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
                 pos += 2;
             } else if (CUR == '3' && unit(fmt, wide, pos + 1) == '2')
                 pos += 2;
+            else
+                bytes = sizeof(void *);
         } else if (CUR == 'j') {
             pos++;
             bytes = 8;
-        } else if (CUR == 'z' || CUR == 't')
+        } else if (CUR == 'z' || CUR == 't') {
+            bytes = sizeof(void *);
             pos++;
+        }
         ch = CUR;
         pos++;
         if (ch == 'f' || ch == 'F') {
-            uint64_t raw = args[0] | ((uint64_t)args[1] << 32);
-            args += 2;
+            uint64_t raw = next64(&args);
             if (!fixed(b, raw, options, precision, width, left, zero, plus, space, alt, ch == 'F'))
                 return 0;
             continue;
@@ -361,7 +401,7 @@ static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
             int one = ch == 'c' || ch == 'C';
             if (text < 0)
                 text = (wide && (options & 4)) ^ (ch == 'S' || ch == 'C');
-            const void *value = one ? (const void *)args : PTR(*args);
+            const void *value = one ? (const void *)args : (const void *)*args;
             args++;
             if (!string(b, value, text, one, precision, width, left))
                 return 0;
@@ -370,10 +410,10 @@ static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
         int sign = ch == 'i' || ch == 'd';
         if (!sign && ch != 'u' && ch != 'o' && ch != 'x' && ch != 'X' && ch != 'p')
             return 0;
-        uint64_t n = *args++;
-        if (bytes == 8)
-            n |= (uint64_t)*args++ << 32;
-        else if (bytes == 1)
+        if (ch == 'p')
+            bytes = sizeof(void *);
+        uint64_t n = bytes == 8 ? next64(&args) : (u32)*args++;
+        if (bytes == 1)
             n = (u8)n;
         else if (bytes == 2)
             n = (u16)n;
@@ -391,7 +431,7 @@ static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
         char digits[24], prefix[2];
         int len = 0, count = 0;
         if (ch == 'p')
-            precision = 8;
+            precision = 2 * sizeof(void *);
         if (sign && (negative || plus || space))
             prefix[count++] = negative ? '-' : plus ? '+' : ' ';
         if (alt && radix == 16 && n) {
@@ -424,10 +464,10 @@ static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
     return b->used < INT32_MAX;
 }
 
-static int format(uint64_t options, void *dst, u32 cap, u32 limit, const void *fmt, const u32 *args, int wide,
+static int format(uint64_t options, void *dst, size_t cap, size_t limit, const void *fmt, const Arg *args, int wide,
                   int secure) {
     Buffer b = {dst, cap, 0, wide};
-    if (!fmt || (!dst && cap) || (secure && !cap) || (wide && cap > INT32_MAX)) {
+    if (!fmt || (!dst && cap) || (secure && !cap) || (wide && cap > SIZE_MAX / 2)) {
         *_errno() = 22;
         return -1;
     }
@@ -443,7 +483,7 @@ static int format(uint64_t options, void *dst, u32 cap, u32 limit, const void *f
         return b.used;
     }
     if (secure) {
-        if (limit == UINT32_MAX || limit < cap)
+        if (limit == SIZE_MAX || limit < cap)
             put(&b, b.size - 1, 0);
         else {
             put(&b, 0, 0);
@@ -458,33 +498,33 @@ static int format(uint64_t options, void *dst, u32 cap, u32 limit, const void *f
     return -1;
 }
 
-#define FORMAT(name, type, wide)                                                                             \
-    CRT int __stdio_common_v##name(uint64_t opts, type *dst, u32 cap, const type *fmt, void *locale,         \
-                                   const u32 *args) {                                                        \
-        (void)locale;                                                                                        \
-        return format(opts, dst, cap, 0, fmt, args, wide, 0);                                                \
-    }                                                                                                        \
-    CRT int __stdio_common_v##name##_s(uint64_t opts, type *dst, u32 cap, const type *fmt, void *locale,     \
-                                       const u32 *args) {                                                    \
-        (void)locale;                                                                                        \
-        return format(opts, dst, cap, cap, fmt, args, wide, 1);                                              \
+#define FORMAT(name, type, wide)                                                                            \
+    CRT int __stdio_common_v##name(uint64_t opts, type *dst, size_t cap, const type *fmt, void *locale,     \
+                                   const Arg *args) {                                                       \
+        (void)locale;                                                                                       \
+        return format(opts, dst, cap, 0, fmt, args, wide, 0);                                               \
+    }                                                                                                       \
+    CRT int __stdio_common_v##name##_s(uint64_t opts, type *dst, size_t cap, const type *fmt, void *locale, \
+                                       const Arg *args) {                                                   \
+        (void)locale;                                                                                       \
+        return format(opts, dst, cap, cap, fmt, args, wide, 1);                                             \
     }
 FORMAT(sprintf, char, 0)
 FORMAT(swprintf, u16, 1)
-CRT int __stdio_common_vsnprintf_s(uint64_t opts, char *dst, u32 cap, u32 limit, const char *fmt,
-                                   void *locale, const u32 *args) {
+CRT int __stdio_common_vsnprintf_s(uint64_t opts, char *dst, size_t cap, size_t limit, const char *fmt,
+                                   void *locale, const Arg *args) {
     (void)locale;
     return format(opts, dst, cap, limit, fmt, args, 0, 1);
 }
-CRT int __stdio_common_vsnwprintf_s(uint64_t opts, u16 *dst, u32 cap, u32 limit, const u16 *fmt, void *locale,
-                                    const u32 *args) {
+CRT int __stdio_common_vsnwprintf_s(uint64_t opts, u16 *dst, size_t cap, size_t limit, const u16 *fmt, void *locale,
+                                    const Arg *args) {
     (void)locale;
     return format(opts, dst, cap, limit, fmt, args, 1, 1);
 }
 
 // Secure CRT integer conversions use a sign only for signed decimal.
 // In other bases the bit width is that of the source type.
-static int int_string(uint64_t value, int negative, void *out, u32 cap, int radix, int wide) {
+static int int_string(uint64_t value, int negative, void *out, size_t cap, int radix, int wide) {
     if (!out || !cap)
         return *_errno() = 22;
     Buffer b = {out, cap, 0, wide};
@@ -505,24 +545,29 @@ static int int_string(uint64_t value, int negative, void *out, u32 cap, int radi
     put(&b, n, 0);
     return 0;
 }
-CRT int _itow_s(int n, u16 *out, u32 cap, int base) {
+CRT int _itow_s(int n, u16 *out, size_t cap, int base) {
     int neg = n < 0 && base == 10;
     return int_string(neg ? 0u - (u32)n : (u32)n, neg, out, cap, base, 1);
 }
-CRT int _ltow_s(int n, u16 *out, u32 cap, int base) { return _itow_s(n, out, cap, base); }
-CRT int _ultow_s(u32 n, u16 *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 1); }
-CRT int _i64tow_s(int64_t n, u16 *out, u32 cap, int base) {
+CRT int _ltow_s(int n, u16 *out, size_t cap, int base) { return _itow_s(n, out, cap, base); }
+CRT int _ultow_s(u32 n, u16 *out, size_t cap, int base) { return int_string(n, 0, out, cap, base, 1); }
+CRT int _i64tow_s(int64_t n, u16 *out, size_t cap, int base) {
     int neg = n < 0 && base == 10;
     return int_string(neg ? 0 - (uint64_t)n : (uint64_t)n, neg, out, cap, base, 1);
 }
-CRT int _ui64tow_s(uint64_t n, u16 *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 1); }
-CRT int _itoa_s(int n, char *out, u32 cap, int base) {
+CRT int _ui64tow_s(uint64_t n, u16 *out, size_t cap, int base) { return int_string(n, 0, out, cap, base, 1); }
+CRT int _itoa_s(int n, char *out, size_t cap, int base) {
     int neg = n < 0 && base == 10;
     return int_string(neg ? 0u - (u32)n : (u32)n, neg, out, cap, base, 0);
 }
-CRT int _ultoa_s(u32 n, char *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 0); }
-CRT int _ui64toa_s(uint64_t n, char *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 0); }
+CRT int _ultoa_s(u32 n, char *out, size_t cap, int base) { return int_string(n, 0, out, cap, base, 0); }
+CRT int _i64toa_s(int64_t n, char *out, size_t cap, int base) {
+    int neg = n < 0 && base == 10;
+    return int_string(neg ? 0 - (uint64_t)n : (uint64_t)n, neg, out, cap, base, 0);
+}
+CRT int _ui64toa_s(uint64_t n, char *out, size_t cap, int base) { return int_string(n, 0, out, cap, base, 0); }
 
+#ifdef _M_IX86
 // FormatMessage works in UTF-16 code units. The PE32 va_list starts with
 // a pointer to the first argument. An argument array points there directly.
 enum {
@@ -784,16 +829,18 @@ u32 WIN(FormatMessageA, 28)
     return bytes - 1;
 }
 
-// PE32 scanf arguments are pointers, plus unsigned capacities following
+#endif
+
+// scanf arguments are pointers, plus unsigned capacities following
 // character destinations for the secure CRT. Input need not end in a NUL.
-static int scan_space(unsigned char c) { return c == ' ' || (c >= 9 && c <= 13); }
-static int scan_set(const char *begin, const char *end, unsigned char c) {
-    int invert = *begin == '^';
+static int scan_space(unsigned c) { return c == ' ' || (c >= 9 && c <= 13); }
+static int scan_set(const void *fmt, int wide, u32 begin, u32 end, unsigned c) {
+    int invert = unit(fmt, wide, begin) == '^';
     begin += invert;
     while (begin < end) {
-        unsigned char lo = *begin++, hi = lo;
-        if (end - begin >= 2 && *begin == '-') {
-            hi = begin[1];
+        unsigned lo = unit(fmt, wide, begin++), hi = lo;
+        if (end - begin >= 2 && unit(fmt, wide, begin) == '-') {
+            hi = unit(fmt, wide, begin + 1);
             begin += 2;
         }
         if ((lo <= c && c <= hi) || (hi <= c && c <= lo))
@@ -808,82 +855,96 @@ static void scan_store(void *ptr, uint64_t value, int bytes) {
         value >>= 8;
     }
 }
-CRT int __stdio_common_vsscanf(uint64_t options, const char *src, size_t count,
-                               const char *fmt, void *locale, const u32 *args) {
+static int scan(uint64_t options, const void *src, size_t count, const void *fmt,
+                void *locale, const Arg *args, int wide) {
     int assignments = 0, matched = 0;
-    u32 pos = 0;
+    u32 pos = 0, at = 0;
     if (!src || !fmt || locale || (options & ~UINT64_C(7)))
         goto invalid;
-    while (*fmt) {
-        char c = *fmt++;
+    if (count > UINT32_MAX)
+        count = UINT32_MAX;
+#define FMT unit(fmt, wide, at)
+#define INPUT unit(src, wide, pos)
+    while (FMT) {
+        unsigned c = FMT;
+        ++at;
         if (scan_space(c)) {
-            while (pos < count && scan_space(src[pos]))
+            while (pos < count && scan_space(INPUT))
                 ++pos;
             continue;
         }
-        if (c != '%' || *fmt == '%') {
+        if (c != '%' || FMT == '%') {
             if (c == '%')
-                ++fmt;
-            if (pos == count || !src[pos])
+                ++at;
+            if (pos == count || !INPUT)
                 goto eof;
-            if (src[pos] != c)
+            if (INPUT != c)
                 break;
             ++pos;
             continue;
         }
-        int skip = *fmt == '*';
-        fmt += skip;
+        int skip = FMT == '*';
+        at += skip;
         u32 width = 0;
-        int limited = *fmt >= '0' && *fmt <= '9';
-        while (*fmt >= '0' && *fmt <= '9') {
-            unsigned digit = *fmt++ - '0';
+        int limited = FMT >= '0' && FMT <= '9';
+        while (FMT >= '0' && FMT <= '9') {
+            unsigned digit = FMT - '0';
+            ++at;
             if (width > (INT32_MAX - digit) / 10)
                 goto invalid;
             width = width * 10 + digit;
         }
         if (limited && !width)
             goto invalid;
-        int bytes = 4, wide = 0;
-        if (*fmt == 'h') {
-            ++fmt;
-            bytes = *fmt == 'h' ? 1 : 2;
-            fmt += bytes == 1;
-        } else if (*fmt == 'l') {
-            ++fmt;
-            wide = 1;
-            if (*fmt == 'l') {
-                ++fmt;
+        int bytes = 4, text = -1;
+        if (FMT == 'h') {
+            ++at;
+            text = 0;
+            bytes = FMT == 'h' ? 1 : 2;
+            at += bytes == 1;
+        } else if (FMT == 'l' || FMT == 'w') {
+            ++at;
+            text = 1;
+            if (FMT == 'l') {
+                ++at;
                 bytes = 8;
             }
-        } else if (*fmt == 'I') {
-            ++fmt;
-            if (fmt[0] == '6' && fmt[1] == '4') {
+        } else if (FMT == 'I') {
+            ++at;
+            if (FMT == '6' && unit(fmt, wide, at + 1) == '4') {
                 bytes = 8;
-                fmt += 2;
-            } else if (fmt[0] == '3' && fmt[1] == '2')
-                fmt += 2;
-        } else if (*fmt == 'z' || *fmt == 't' || *fmt == 'j') {
-            if (*fmt++ == 'j')
-                bytes = 8;
+                at += 2;
+            } else if (FMT == '3' && unit(fmt, wide, at + 1) == '2')
+                at += 2;
+            else
+                bytes = sizeof(void *);
+        } else if (FMT == 'z' || FMT == 't' || FMT == 'j') {
+            bytes = FMT == 'j' ? 8 : sizeof(void *);
+            ++at;
         }
-        c = *fmt++;
+        c = FMT;
+        ++at;
         if (!c)
             goto invalid;
-        const char *set = NULL, *end = NULL;
+        if (text < 0)
+            text = (wide && (options & 2)) ^ (c == 'C' || c == 'S');
+        if (c == 'C' || c == 'S')
+            c += 'a' - 'A';
+        u32 set = 0, end = 0;
         if (c == '[') {
-            set = fmt;
-            fmt += *fmt == '^';
-            fmt += *fmt == ']';
-            while (*fmt && *fmt != ']')
-                ++fmt;
-            if (!*fmt)
+            set = at;
+            at += FMT == '^';
+            at += FMT == ']';
+            while (FMT && FMT != ']')
+                ++at;
+            if (!FMT)
                 goto invalid;
-            end = fmt++;
+            end = at++;
         }
         if (c != 'c' && c != '[' && c != 'n')
-            while (pos < count && scan_space(src[pos]))
+            while (pos < count && scan_space(INPUT))
                 ++pos;
-        if (c != 'n' && (pos == count || !src[pos]))
+        if (c != 'n' && (pos == count || !INPUT))
             goto eof;
         u32 available = count - pos;
         if (limited && width < available)
@@ -892,23 +953,21 @@ CRT int __stdio_common_vsscanf(uint64_t options, const char *src, size_t count,
         if (!skip) {
             if (!args || !*args)
                 goto invalid;
-            dst = PTR(*args++);
+            dst = (void *)*args++;
         }
         if (c == 'n') {
             if (dst)
                 scan_store(dst, pos, bytes);
             continue;
         }
+        const u8 *start = (const u8 *)src + ((size_t)pos << wide);
         u32 n = 0;
         if (c == 's' || c == 'c' || c == '[') {
-            if (wide)
-                goto invalid;
             if (c == 'c' && !limited)
                 width = 1;
-            while (n < available && src[pos + n]) {
-                u8 ch = src[pos + n];
-                if ((c == 's' && scan_space(ch)) || (set && !scan_set(set, end, ch)) ||
-                    (c == 'c' && n == width))
+            while (n < available && (c != 'c' || n < width)) {
+                unsigned ch = unit(start, wide, n);
+                if (!ch || (c == 's' && scan_space(ch)) || (set && !scan_set(fmt, wide, set, end, ch)))
                     break;
                 ++n;
             }
@@ -917,17 +976,25 @@ CRT int __stdio_common_vsscanf(uint64_t options, const char *src, size_t count,
             if (!n)
                 break;
             if (dst) {
-                u32 cap = options & 1 ? *args++ : UINT32_MAX;
-                if (!cap || n > cap || (n == cap && c != 'c')) {
-                    if (cap && c != 'c')
-                        *(char *)dst = 0;
+                if (n > INT32_MAX)
+                    goto invalid;
+                u32 cap = options & 1 ? (u32)*args++ : UINT32_MAX;
+                int units = text == wide ? (int)n : convert(text, start, n, NULL, 0);
+                if (units <= 0)
+                    goto invalid;
+                Buffer b = {dst, cap, 0, text};
+                if ((u32)units > cap || ((u32)units == cap && c != 'c')) {
+                    if (c != 'c')
+                        put(&b, 0, 0);
                     *_errno() = 34;
                     break;
                 }
-                for (u32 j = 0; j < n; ++j)
-                    ((char *)dst)[j] = src[pos + j];
+                if (text == wide)
+                    __builtin_memcpy(dst, start, (size_t)n << wide);
+                else if (convert(text, start, n, dst, units) != units)
+                    goto invalid;
                 if (c != 'c')
-                    ((char *)dst)[n] = 0;
+                    put(&b, units, 0);
             }
         } else {
             int base;
@@ -935,10 +1002,11 @@ CRT int __stdio_common_vsscanf(uint64_t options, const char *src, size_t count,
             case 'i': base = 0; break;
             case 'u': case 'd': base = 10; break;
             case 'o': base = 8; break;
-            case 'x': case 'X': case 'p': base = 16; break;
+            case 'p': bytes = sizeof(void *); base = 16; break;
+            case 'x': case 'X': base = 16; break;
             default: goto invalid;
             }
-            uint64_t value = parse_integer(src + pos, &n, base, 0, bytes == 8 ? 64 : 32,
+            uint64_t value = parse_integer(start, &n, base, wide, bytes == 8 ? 64 : 32,
                                            c == 'd' || c == 'i', available);
             if (!n)
                 break;
@@ -949,10 +1017,20 @@ CRT int __stdio_common_vsscanf(uint64_t options, const char *src, size_t count,
         matched = 1;
         assignments += !skip;
     }
+#undef FMT
+#undef INPUT
     return assignments;
 eof:
     return matched ? assignments : -1;
 invalid:
     *_errno() = 22;
     return matched ? assignments : -1;
+}
+CRT int __stdio_common_vsscanf(uint64_t options, const char *src, size_t count,
+                               const char *fmt, void *locale, const Arg *args) {
+    return scan(options, src, count, fmt, locale, args, 0);
+}
+CRT int __stdio_common_vswscanf(uint64_t options, const u16 *src, size_t count,
+                                const u16 *fmt, void *locale, const Arg *args) {
+    return scan(options, src, count, fmt, locale, args, 1);
 }

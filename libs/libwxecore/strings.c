@@ -146,28 +146,6 @@ EXPORT size_t strnlen(const char *s, size_t max) {
     return i;
 }
 
-#ifndef _M_IX86
-EXPORT int _ui64toa_s(uint64_t value, char *out, size_t cap, int radix) {
-    if (!out || !cap)
-        return *_errno() = 22;
-    out[0] = 0;
-    if (radix < 2 || radix > 36)
-        return *_errno() = 22;
-    char tmp[64];
-    size_t n = 0;
-    do {
-        tmp[n++] = "0123456789abcdefghijklmnopqrstuvwxyz"[value % radix];
-        value /= radix;
-    } while (value);
-    if (n >= cap)
-        return *_errno() = 34;
-    for (size_t i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
-    out[n] = 0;
-    return 0;
-}
-
-#endif
-
 // Count elements, including when a caller supplies a byte rather than
 // a wide string. Preserve the final slot for the required NUL.
 static int copy_bounded(void *out, size_t cap, const void *src, size_t count, int wide) {
@@ -231,30 +209,6 @@ EXPORT int strncat_s(char *out, size_t cap, const char *src, size_t count) {
 }
 EXPORT int wcsncat_s(Unit *out, size_t cap, const Unit *src, size_t count) {
     return append_bounded(out, cap, src, count, 1);
-}
-
-// Both long and int are 32-bit on Win64. Accumulate unsigned so INT_MIN
-// and overlong decimal inputs don't overflow a signed intermediate.
-EXPORT int _wtol(const Unit *s) {
-    if (!s) {
-        *_errno() = 22;
-        return 0;
-    }
-    while (*s == ' ' || (*s >= '\t' && *s <= '\r')) s++;
-    int negative = *s == '-';
-    if (negative || *s == '+') s++;
-    unsigned limit = (unsigned)INT32_MAX + negative;
-    unsigned value = 0;
-    while (*s >= '0' && *s <= '9') {
-        unsigned digit = *s++ - '0';
-        if (value > (limit - digit) / 10) {
-            *_errno() = 34;
-            return negative ? INT32_MIN : INT32_MAX;
-        }
-        value = value * 10 + digit;
-    }
-    if (value > INT32_MAX) return INT32_MIN;
-    return negative ? -(int)value : (int)value;
 }
 
 // WinMain receives the original argument text after the executable name.
