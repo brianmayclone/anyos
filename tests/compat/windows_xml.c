@@ -30,6 +30,9 @@ typedef struct {
 IMPORT U __stdcall CLSIDFromProgID(const W *, void *);
 IMPORT U __stdcall CoInitializeEx(void *, U);
 IMPORT void __stdcall CoUninitialize(void);
+IMPORT U __stdcall CoEnableCallCancellation(void *);
+IMPORT U __stdcall CoDisableCallCancellation(void *);
+IMPORT U __stdcall CoCancelCall(U, U);
 IMPORT U __stdcall CoGetClassObject(const void *, U, void *, const void *, void **);
 IMPORT U __stdcall CoCreateInstance(const void *, void *, U, const void *, void **);
 IMPORT W *__stdcall SysAllocString(const W *);
@@ -281,6 +284,14 @@ int mainCRTStartup(void) {
     result = exercise(document);
     if (release(document) && !result)
         result = 35;
+    if (CoDisableCallCancellation(NULL) != 0x80010140 || CoEnableCallCancellation((void *)1) != 0x80070057 ||
+        CoEnableCallCancellation(NULL) || CoEnableCallCancellation(NULL) ||
+        CoDisableCallCancellation(NULL) || CoCancelCall(0, 0) != 0x80004002)
+        return 40;
+    CoUninitialize();
+    if (CoInitializeEx(NULL, 2) || CoDisableCallCancellation(NULL) != 0x80010140 ||
+        CoCancelCall(0, 0) != 0x80010140)
+        return 41;
     CoUninitialize();
     return result;
 }

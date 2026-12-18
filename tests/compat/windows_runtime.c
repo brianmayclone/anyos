@@ -36,6 +36,9 @@ IMPORT unsigned CoInitializeEx(void *, unsigned);
 IMPORT unsigned CoInitialize(void *);
 IMPORT unsigned CoGetApartmentType(int *, int *);
 IMPORT void CoUninitialize(void);
+IMPORT unsigned CoEnableCallCancellation(void *);
+IMPORT unsigned CoDisableCallCancellation(void *);
+IMPORT unsigned CoCancelCall(unsigned, unsigned);
 IMPORT unsigned GetTickCount(void);
 IMPORT uintptr_t GetKeyboardLayout(unsigned);
 IMPORT int GetKeyboardLayoutList(int, uintptr_t *);
@@ -120,7 +123,10 @@ static unsigned apartment_worker(void *arg) {
         CoCreateInstance(test_class, NULL, 1, test_iid, &object) != 0x8001010e || object ||
         CoRevokeClassObject(active_class) != 0x8001010e)
         return 2;
-    // Let the thread's FLS destructor release the main STA claim.
+    if (CoCancelCall(0, 0) != 0x80010140 || CoDisableCallCancellation(NULL) != 0x80010140 ||
+        CoEnableCallCancellation(NULL) || CoCancelCall(0, 0) != 0x80004002)
+        return 3;
+    // Let the thread's FLS destructors release both the main STA and cancellation state.
     return 0;
 }
 
@@ -135,6 +141,9 @@ static void test_apartments(void) {
         ExitProcess(83);
     int com = test_com();
     if (com) ExitProcess(com);
+    if (CoEnableCallCancellation(NULL) || CoEnableCallCancellation(NULL) ||
+        CoDisableCallCancellation((void *)1) != 0x80070057 || CoDisableCallCancellation(NULL))
+        ExitProcess(194);
     CoUninitialize();
     unsigned id, code;
     uintptr_t thread = CreateThread(NULL, 0, apartment_worker, NULL, 0, &id);
@@ -142,10 +151,14 @@ static void test_apartments(void) {
         code || !CloseHandle(thread) || CoGetApartmentType(&type, &qualifier) ||
         type != 1 || qualifier)
         ExitProcess(84);
+    if (CoCancelCall(id, 0) != 0x80010140 || CoCancelCall(0, 0) != 0x80004002)
+        ExitProcess(195);
     CoUninitialize();
     if (refs != 1 || CoGetApartmentType(&type, &qualifier) != 0x800401f0 || CoInitialize(NULL) ||
         CoGetApartmentType(&type, &qualifier) || type != 3 || qualifier)
         ExitProcess(85);
+    if (CoDisableCallCancellation(NULL) != 0x80010140)
+        ExitProcess(196);
     CoUninitialize();
 }
 

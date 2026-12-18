@@ -16,6 +16,7 @@ IMPORT uint32_t API FlsAlloc(void (API *)(void *));
 IMPORT int API FlsFree(uint32_t);
 IMPORT void *API FlsGetValue(uint32_t);
 IMPORT int API FlsSetValue(uint32_t, void *);
+IMPORT uint32_t API GetCurrentThreadId(void);
 
 enum { STA = 0, MTA = 1, MAIN_STA = 3, REF = 4 };
 static uint32_t slot = UINT32_MAX;
@@ -50,6 +51,88 @@ static uint32_t reserve_slot(uint32_t *target, void (API *destructor)(void *)) {
         return candidate;
     FlsFree(candidate);
     return index;
+}
+
+// Only the owning thread changes its nesting depth. Other threads may
+// inspect the ID to distinguish disabled cancellation from an idle caller.
+typedef struct {
+    uint32_t thread;
+    unsigned depth;
+} CallState;
+static CallState callers[256];
+static uint32_t cancel_slot = UINT32_MAX;
+static const uint32_t disabled = 0x80010140; // CO_E_CANCEL_DISABLED
+
+static void API drop_caller(void *value) {
+    CallState *state = value;
+    if (state) {
+        state->depth = 0;
+        __atomic_store_n(&state->thread, 0, __ATOMIC_RELEASE);
+    }
+}
+static void reset_caller(void) {
+    uint32_t index = __atomic_load_n(&cancel_slot, __ATOMIC_ACQUIRE);
+    if (index != UINT32_MAX) {
+        CallState *state = FlsGetValue(index);
+        if (state && FlsSetValue(index, NULL))
+            drop_caller(state);
+    }
+}
+
+uint32_t WIN(CoEnableCallCancellation, 4) CoEnableCallCancellation(void *reserved) {
+    if (reserved)
+        return 0x80070057;
+    uint32_t index = reserve_slot(&cancel_slot, drop_caller);
+    if (index == UINT32_MAX)
+        return 0x8007000e;
+    CallState *state = FlsGetValue(index);
+    if (state) {
+        if (state->depth == UINT32_MAX)
+            return 0x8007000e;
+        ++state->depth;
+        return 0;
+    }
+    uint32_t tid = GetCurrentThreadId();
+    for (unsigned i = 0; i < sizeof callers / sizeof callers[0]; ++i) {
+        uint32_t empty = 0;
+        if (!__atomic_compare_exchange_n(&callers[i].thread, &empty, tid, 0, __ATOMIC_ACQ_REL,
+                                         __ATOMIC_RELAXED))
+            continue;
+        callers[i].depth = 1;
+        if (FlsSetValue(index, &callers[i]))
+            return 0;
+        drop_caller(&callers[i]);
+        break;
+    }
+    return 0x8007000e;
+}
+
+uint32_t WIN(CoDisableCallCancellation, 4) CoDisableCallCancellation(void *reserved) {
+    if (reserved)
+        return 0x80070057;
+    uint32_t index = __atomic_load_n(&cancel_slot, __ATOMIC_ACQUIRE);
+    CallState *state = index == UINT32_MAX ? NULL : FlsGetValue(index);
+    if (!state)
+        return disabled;
+    if (state->depth > 1)
+        --state->depth;
+    else if (FlsSetValue(index, NULL))
+        drop_caller(state);
+    else
+        return 0x8007000e;
+    return 0;
+}
+
+uint32_t WIN(CoCancelCall, 8) CoCancelCall(uint32_t tid, uint32_t timeout) {
+    // In-process COM dispatch has no outbound RPC cancellation object.
+    // A timeout applies only after a cancel object accepts a request.
+    (void)timeout;
+    if (!tid)
+        tid = GetCurrentThreadId();
+    for (unsigned i = 0; i < sizeof callers / sizeof callers[0]; ++i)
+        if (__atomic_load_n(&callers[i].thread, __ATOMIC_ACQUIRE) == tid)
+            return 0x80004002; // E_NOINTERFACE
+    return disabled;
 }
 
 // Only the IUnknown prefix of a caller-supplied IErrorInfo is needed.
@@ -141,6 +224,7 @@ void WIN(CoUninitialize, 0) CoUninitialize(void) {
     if (state >= 2 * REF) {
         FlsSetValue(index, (void *)(state - REF));
     } else if (FlsSetValue(index, NULL)) {
+        reset_caller();
         release((void *)state);
     }
 }
