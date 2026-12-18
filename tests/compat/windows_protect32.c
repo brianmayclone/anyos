@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+// Verify PE32 image protections through the public Win32 ABI.
+#include <stdint.h>
+typedef uint32_t U;
+#define API __declspec(dllimport) __stdcall
+API int VirtualProtect(void *, U, U, U *);
+API U VirtualQuery(void *, U *, U);
+API U GetLastError(void);
+API __declspec(noreturn) void ExitProcess(U);
+
+__declspec(align(4096)) static unsigned char page[4096] = {1};
+void mainCRTStartup(void) {
+    U old = 0, info[7];
+    if (!VirtualProtect(page + 1, 7, 2, &old) || old != 4 ||
+        VirtualQuery(page, info, sizeof info) != 28 || info[5] != 2)
+        ExitProcess(1);
+    if (!VirtualProtect(page, sizeof page, 4, &old) || old != 2 ||
+        VirtualQuery(page, info, sizeof info) != 28 || info[5] != 4)
+        ExitProcess(2);
+    if (VirtualProtect(page, 0, 4, &old) || GetLastError() != 87 ||
+        VirtualProtect(page, 1, 4, 0) || GetLastError() != 87 ||
+        VirtualProtect((void *)0xfffffff0u, 32, 4, &old) || GetLastError() != 87 ||
+        VirtualProtect(0, 1, 4, &old) || GetLastError() != 487)
+        ExitProcess(3);
+    ExitProcess(0);
+}

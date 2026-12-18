@@ -470,6 +470,29 @@ void WIN(DeleteCriticalSection, 4) DeleteCriticalSection(CS *c) {
 }
 #include "../crt_exit.h"
 
+// The native memory service expects pointer-sized in/out arguments even
+// when the caller uses the i386 gate. The previous protection is a DWORD.
+int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protection, u32 *previous) {
+    if (!size || !previous || size - 1 > UINT32_MAX - U(address)) {
+        SetLastError(87);
+        return 0;
+    }
+    // WXE currently enforces protection changes only on registered images.
+    // Reject unsupported mappings instead of reporting a simulated success.
+    u32 region[12];
+    if (!wxe_call(0x228, U(address), U(region), sizeof region, 0)) {
+        SetLastError(487);
+        return 0;
+    }
+    uint64_t base = U(address), length = size;
+    u32 status = wxe_call8(11, 0, U(&base), U(&length), protection, U(previous), 0, 0, 0);
+    if (!status)
+        return 1;
+    SetLastError(status == 0xc0000022 ? 5 : status == 0xc000000d ? 87 :
+                 status == 0xc0000005 ? 998 : 487);
+    return 0;
+}
+
 u32 WIN(VirtualQuery, 12) VirtualQuery(const void *p, u32 *out, u32 bytes) {
     u32 wide[12];
     if (!out || bytes < 28) {
