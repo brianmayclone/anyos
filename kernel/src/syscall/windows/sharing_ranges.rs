@@ -142,6 +142,9 @@ fn request(regs: &SyscallRegs, nr: u32) -> Result<(), u32> {
             unlock,
         ) {
             Err(33) if flags & 1 == 0 && !state.overlapped => {
+                if crate::task::scheduler::user_retirement_requested() {
+                    return Err(995); // ERROR_OPERATION_ABORTED
+                }
                 crate::syscall::handlers::sys_sleep(2)
             }
             result => {

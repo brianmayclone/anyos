@@ -301,7 +301,10 @@ fn wait_dialog(s: WindowState, surface: &Surface) -> Option<u32> {
         if id != DIALOG_PENDING {
             return Some(id);
         }
-        if surface.closed.load(Ordering::Acquire) != 0 || !scheduler::thread_exists(s.host) {
+        if surface.closed.load(Ordering::Acquire) != 0
+            || !scheduler::thread_exists(s.host)
+            || scheduler::user_retirement_requested()
+        {
             return None;
         }
         crate::syscall::handlers::sys_sleep(10);
@@ -1140,6 +1143,9 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
         desktop(pd, |d| d.input_idle = true);
         if !blocking {
             return 2; // No native event available.
+        }
+        if scheduler::user_retirement_requested() {
+            return 0;
         }
         crate::syscall::handlers::sys_sleep(5);
     };

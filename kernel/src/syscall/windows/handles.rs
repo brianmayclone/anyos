@@ -722,6 +722,9 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         if ms != u32::MAX && sys_uptime_ms().wrapping_sub(start) >= ms {
             return TIMEOUT;
         }
+        if crate::task::scheduler::user_retirement_requested() {
+            return FAILED;
+        }
         sys_sleep(1);
     }
 }
@@ -931,6 +934,7 @@ pub(super) fn condition(op: u32, address: u64, timeout: u32) -> u64 {
     };
     let start = sys_uptime_ms();
     while !ready.load(Ordering::Acquire)
+        && !crate::task::scheduler::user_retirement_requested()
         && (timeout == u32::MAX || sys_uptime_ms().wrapping_sub(start) < timeout)
     {
         sys_sleep(1);

@@ -788,6 +788,9 @@ fn system_info(out: u64) -> u64 {
 
 fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
     if process_handle == 0 || process_handle == NT_CURRENT_PROCESS {
+        // ExitProcess can be issued by any worker. Keep the leader waitable
+        // and publish the winning status to both native and WXE waiters.
+        crate::task::scheduler::exit_process_group(exit_status as u32);
         handles::record_exit(exit_status as u32);
         crate::syscall::handlers::sys_exit(exit_status as u32);
         STATUS_SUCCESS

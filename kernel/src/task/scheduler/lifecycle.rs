@@ -229,7 +229,12 @@ pub fn retire_exec_pd(pd: PhysAddr) {
 
 /// Linux exit_group may be called by a worker. Publish its status under
 /// the thread-group leader's PID so wait4 and SIGCHLD observe the process.
-pub fn exit_linux_group(code: u32) {
+pub use exit_process_group as exit_linux_group;
+
+/// Retire all peers in this address space, including the leader when a
+/// Windows or Linux worker initiated process exit. Only the winner returns
+/// to publish the process status. Peers unwind at a safe user boundary.
+pub fn exit_process_group(code: u32) {
     let (tid, pd, _) = super::current_exit_info();
     if let Some(pd) = pd {
         if !terminate_linux_siblings(tid, pd, Some(code)) {
@@ -287,7 +292,7 @@ impl super::Scheduler {
             return None;
         }
         let mut running = 0u64;
-        let mut wake = if group_code.is_some() {
+        let mut wake = if group_code.is_some() && caller.abi.is_linux() {
             self.adopt_linux_worker_children(pd)
         } else {
             0

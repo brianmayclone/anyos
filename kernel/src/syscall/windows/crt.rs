@@ -201,6 +201,9 @@ pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, rea
     loop {
         let n = crate::syscall::handlers::read_fd_kernel(fd, &mut one, true);
         if n == 0 {
+            if crate::task::scheduler::user_retirement_requested() {
+                return 0;
+            }
             crate::syscall::handlers::sys_sleep(5);
             continue;
         }

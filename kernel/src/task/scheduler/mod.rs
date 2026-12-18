@@ -162,27 +162,34 @@ static RETIRE_USER_CPUS: AtomicU64 = AtomicU64::new(0);
 #[cfg(target_arch = "x86_64")]
 #[inline]
 pub(crate) fn stop_retired_user_thread() {
-    let mask = RETIRE_USER_CPUS.load(Ordering::Acquire);
-    if mask == 0 || mask & (1 << crate::arch::hal::cpu_id()) == 0 {
-        return;
-    }
-    // This is a safe boundary, outside any syscall or page-fault locks.
-    // Recheck the actual thread under the lock in case we migrated.
-    let requested = {
-        let guard = SCHEDULER.lock();
-        let cpu = crate::arch::hal::cpu_id();
-        guard.as_ref().is_some_and(|s| s.current_idx(cpu)
-            .is_some_and(|i| s.threads[i].linux_retire_requested))
-    };
-    if requested {
-        // All callers are at a user boundary, including the end of an IRQ
-        // after EOI. The last descriptor close may need completion IRQs.
+    // All callers are at a safe user boundary, outside any syscall locks.
+    if user_retirement_requested() {
+        // After IRQ EOI the last descriptor close may need completion IRQs.
         crate::arch::hal::enable_interrupts();
         crate::syscall::linux::release_robust_list();
         exit_current(0);
         loop {
             schedule();
         }
+    }
+}
+
+/// Blocking syscalls must unwind their own resources before retirement.
+#[inline]
+pub(crate) fn user_retirement_requested() -> bool {
+    #[cfg(not(target_arch = "x86_64"))]
+    return false;
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mask = RETIRE_USER_CPUS.load(Ordering::Acquire);
+        if mask == 0 || mask & (1 << crate::arch::hal::cpu_id()) == 0 {
+            return false;
+        }
+        // Recheck the actual thread under the lock in case we migrated.
+        let guard = SCHEDULER.lock();
+        let cpu = crate::arch::hal::cpu_id();
+        guard.as_ref().is_some_and(|s| s.current_idx(cpu)
+            .is_some_and(|i| s.threads[i].linux_retire_requested))
     }
 }
 
