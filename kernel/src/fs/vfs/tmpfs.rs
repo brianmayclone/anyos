@@ -24,7 +24,7 @@ pub(crate) const MAX_NODES: usize = 2048;
 const GLOBAL_PAGES: usize = (64 << 20) / PAGE;
 const GLOBAL_NODES: usize = 8192;
 static PAGES: AtomicUsize = AtomicUsize::new(0);
-// POSIX shared memory uses physical frames, not heap-backed tmpfs pages.
+// POSIX shared memory has a separate pool from private tmpfs mounts.
 // Bound each LXE root to 1/8 of RAM and all roots together to 1/4. The
 // ceilings below limit kernel metadata even on very large machines.
 const SHM_MAX_PAGES: usize = (256 << 20) / PAGE;
@@ -88,9 +88,9 @@ enum Storage {
 }
 
 impl Storage {
-    fn new(_shared_memory: bool) -> Self {
+    fn new(_mappable: bool) -> Self {
         #[cfg(target_arch = "x86_64")]
-        if _shared_memory {
+        if _mappable {
             return Self::Shared(shm::Object::empty());
         }
         Self::Bytes(Vec::new())
@@ -240,7 +240,10 @@ impl Node {
             gid: if quota.shared_memory && ino == 1 { 0 } else { scheduler::current_thread_gid() },
             link: link.map(String::from),
             data: Mutex::new(Data {
-                storage: Storage::new(quota.shared_memory && kind == FileType::Regular),
+                // Every mappable regular file owns its physical frames from
+                // the first write. MAP_SHARED aliases never need a second
+                // copy, and private mounts retain their own quota pool.
+                storage: Storage::new(kind == FileType::Regular && !quota.noexec),
                 len: 0,
                 mode,
                 times: now(),

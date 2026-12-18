@@ -125,12 +125,49 @@ struct ProcessVmas {
     vmas: Ranges,
     maps: linux_maps::Maps,
     files: Vec<shared_files::Mapping>,
+    #[cfg(target_arch = "x86_64")]
+    tmpfs: Vec<TmpfsMapping>,
     /// Hint for next allocation search (replaces the old mmap_next bump pointer).
     mmap_hint: u64,
     /// Hint for native 64-bit high mmap allocations.
     mmap64_hint: u64,
     #[cfg(target_arch = "x86_64")]
     swap: SwapMap,
+}
+
+/// A PTE pins its frame, but the file's quota and mount writer also need
+/// to survive close, unlink, fork, and partial unmaps. Keep a single file
+/// reference for all remaining fragments of the original shared map.
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone)]
+struct TmpfsMapping {
+    ranges: Ranges,
+    _file: alloc::sync::Arc<crate::fs::vfs::tmpfs::Handle>,
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn pin_tmpfs(
+    pd: PhysAddr, start: u64, end: u64, file: alloc::sync::Arc<crate::fs::vfs::tmpfs::Handle>,
+) -> bool {
+    let mut ranges = Ranges::default();
+    if !ranges.insert(start, end) { return false; }
+    let mut reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return false };
+    if !proc.vmas.next(start).is_some_and(|(lo, hi)| lo <= start && end <= hi)
+        || proc.tmpfs.try_reserve(1).is_err()
+    {
+        return false;
+    }
+    proc.tmpfs.push(TmpfsMapping { ranges, _file: file });
+    true
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn overlaps_tmpfs(pd: PhysAddr, start: u64, end: u64) -> bool {
+    let reg = VMA_REGISTRY.lock();
+    reg.iter().find(|p| p.pd == pd).is_some_and(|p| p.tmpfs.iter().any(|m| {
+        m.ranges.next(start).is_some_and(|(lo, _)| lo < end)
+    }))
 }
 
 /// Global registry of per-process VMA tables.
@@ -158,6 +195,8 @@ pub fn init_process(pd: PhysAddr, mmap_hint: u64) {
         vmas: Ranges::default(),
         maps: linux_maps::Maps::default(),
         files: Vec::new(),
+        #[cfg(target_arch = "x86_64")]
+        tmpfs: Vec::new(),
         mmap_hint: mmap_hint.max(MMAP_BASE),
         mmap64_hint: MMAP64_BASE,
         #[cfg(target_arch = "x86_64")]
@@ -248,6 +287,9 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
     if size == 0 {
         return;
     }
+    // Drop the last file reference only after releasing VMA_REGISTRY.
+    #[cfg(target_arch = "x86_64")]
+    let mut retired = Vec::new();
     let mut reg = VMA_REGISTRY.lock();
     let proc = match reg.iter_mut().find(|p| p.pd == pd) {
         Some(p) => p,
@@ -260,6 +302,14 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
     proc.vmas.remove(addr, free_end);
     proc.maps.remove(addr, free_end);
     shared_files::remove(&mut proc.files, addr, free_end);
+    #[cfg(target_arch = "x86_64")]
+    for i in (0..proc.tmpfs.len()).rev() {
+        let ranges = &mut proc.tmpfs[i].ranges;
+        ranges.remove(addr, free_end);
+        if ranges.0.is_empty() {
+            retired.push(proc.tmpfs.swap_remove(i));
+        }
+    }
     #[cfg(target_arch = "x86_64")]
     proc.swap.discard(addr, free_end);
 }
@@ -285,6 +335,8 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
             .map(|p| p.maps.clone())
             .unwrap_or_default(),
         files,
+        #[cfg(target_arch = "x86_64")]
+        tmpfs: reg.iter().find(|p| p.pd == src_pd).map(|p| p.tmpfs.clone()).unwrap_or_default(),
         mmap_hint: hint,
         mmap64_hint: hint64,
         #[cfg(target_arch = "x86_64")]

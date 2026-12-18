@@ -149,6 +149,57 @@ static int proc_descriptor_modes(void) {
     return 0;
 }
 
+static int tmpfs_maps(void) {
+    const char *path = "/newroot/mapped";
+    const char *name = "/newroot/mapped/user";
+    CHECK(!mkdir(path, 0700));
+    CHECK(!mount("tmpfs", path, "tmpfs", MS_NOSUID | MS_NODEV, "size=12k"));
+    // dconf creates a two-byte state file and shares its first byte.
+    int file = open(name, O_CREAT | O_RDWR, 0600);
+    CHECK(file >= 0 && pwrite(file, "x", 1, 1) == 1);
+    volatile unsigned char *flag = mmap(NULL, 1, PROT_READ, MAP_SHARED, file, 0);
+    CHECK(flag != MAP_FAILED && !*flag && pwrite(file, "y", 1, 0) == 1 && *flag == 'y');
+    int other = open(name, O_RDWR);
+    CHECK(other >= 0 && !ftruncate(file, 12288));
+    volatile unsigned char *rw = mmap(NULL, 12288, PROT_READ | PROT_WRITE, MAP_SHARED, other, 0);
+    CHECK(rw != MAP_FAILED && rw[0] == 'y' && rw[1] == 'x');
+    rw[0] = 42;
+    rw[8192] = 25;
+    char ch;
+    CHECK(*flag == 42 && pread(file, &ch, 1, 8192) == 1 && ch == 25);
+    int reader = open(name, O_RDONLY);
+    CHECK(reader >= 0);
+    volatile unsigned char *ro = mmap(NULL, 1, PROT_READ, MAP_SHARED, reader, 8192);
+    CHECK(ro != MAP_FAILED && *ro == 25);
+    CHECK(mprotect((void *)ro, 1, PROT_READ | PROT_WRITE) < 0 && errno == EACCES);
+    CHECK(ftruncate(file, 0) < 0 && errno == EBUSY);
+    CHECK(!unlink(name) && !close(file) && !close(other) && !close(reader));
+    CHECK(!munmap((void *)ro, 1) && !munmap((void *)flag, 1));
+    CHECK(!munmap((void *)(rw + 4096), 4096));
+    CHECK(!munmap((void *)rw, 4096));
+    struct statfs fs;
+    struct mount_attr attr = {.attr_set = MOUNT_ATTR_RDONLY};
+    CHECK(!statfs(path, &fs) && !fs.f_bfree);
+    CHECK(syscall(SYS_mount_setattr, AT_FDCWD, path, 0, &attr, sizeof attr) < 0 && errno == EBUSY);
+    int gate[2], status;
+    CHECK(!pipe(gate));
+    int child = fork();
+    CHECK(child >= 0);
+    if (!child) {
+        close(gate[1]);
+        _exit(read(gate[0], &ch, 1) != 1 || rw[8192] != 25 || munmap((void *)(rw + 8192), 4096));
+    }
+    CHECK(!close(gate[0]) && !munmap((void *)(rw + 8192), 4096));
+    CHECK(!statfs(path, &fs) && !fs.f_bfree);
+    CHECK(write(gate[1], "x", 1) == 1 && !close(gate[1]));
+    CHECK(waitpid(child, &status, 0) == child && !status);
+    CHECK(!statfs(path, &fs) && fs.f_bfree == 3);
+    CHECK(!syscall(SYS_mount_setattr, AT_FDCWD, path, 0, &attr, sizeof attr));
+    CHECK(!umount(path) && !rmdir(path));
+    puts("TMPFS SHARED MAPS PASS");
+    return 0;
+}
+
 static int tmpfs_child(const char *covered) {
     CHECK(unshare(CLONE_NEWUSER | CLONE_NEWNS) == 0);
     CHECK(mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL) == 0);
@@ -559,6 +610,7 @@ static int readonly_bind_child(const char *covered) {
 
 static int readonly_tmpfs_child(void) {
     CHECK(!unshare(CLONE_NEWNS));
+    CHECK(!tmpfs_maps());
     const char *path = "/newroot/cache";
     CHECK(!mkdir(path, 0700) && !mount("tmpfs", path, "tmpfs", 0, NULL));
     int parent = open(path, O_PATH | O_DIRECTORY);

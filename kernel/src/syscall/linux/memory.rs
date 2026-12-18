@@ -120,7 +120,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
                                 Ok(value) => value,
                                 Err(e) => return linux_err(fs_errno(e)),
                             };
-                            return map_shm_object(&pages, addr, len, fixed, prot, 0, writable);
+                            return map_shm_object(&pages, addr, len, fixed, prot, 0, writable, Some(file));
                         }
                         return linux_err(EOPNOTSUPP);
                     }
@@ -144,7 +144,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
                 if prot & LINUX_PROT_WRITE != 0 && !data.may_write() {
                     return linux_err(EPERM);
                 }
-                return map_shm_object(&data.object, addr, len, fixed, prot, offset, mode.write && data.may_write());
+                return map_shm_object(&data.object, addr, len, fixed, prot, offset, mode.write && data.may_write(), None);
             }
         }
     }
@@ -437,6 +437,15 @@ pub(super) fn linux_mremap(
             new_size
         );
         return linux_err(ENOMEM);
+    }
+
+    // Moving a shared tmpfs mapping by copying its bytes to anonymous
+    // pages would silently break coherence. In-place shrink is safe above.
+    #[cfg(target_arch = "x86_64")]
+    if crate::task::scheduler::current_thread_page_directory().is_some_and(|pd| {
+        crate::memory::vma::overlaps_tmpfs(pd, old_addr, old_addr + old_aligned)
+    }) {
+        return linux_err(EOPNOTSUPP);
     }
 
     // An expanded shared file mapping must get *file* contents in its
@@ -817,6 +826,7 @@ fn map_shm_object(
     prot: u64,
     offset: u64,
     may_write: bool,
+    tmpfs: Option<alloc::sync::Arc<crate::fs::vfs::tmpfs::Handle>>,
 ) -> u64 {
     use crate::memory::{address::VirtAddr, virtual_mem, vma};
     let Some(size) = align_page_up(len) else { return linux_err(EINVAL) };
@@ -851,6 +861,12 @@ fn map_shm_object(
         let pinned = virtual_mem::retain_shared_frame(frame);
         if !pinned || !virtual_mem::map_page(VirtAddr::new(base + off), frame, flags) {
             if pinned { virtual_mem::release_shared_frame(frame); }
+            let _ = linux_munmap(base, size);
+            return linux_err(ENOMEM);
+        }
+    }
+    if let Some(file) = tmpfs {
+        if !vma::pin_tmpfs(pd, base, base + size, file) {
             let _ = linux_munmap(base, size);
             return linux_err(ENOMEM);
         }
