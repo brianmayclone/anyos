@@ -31,7 +31,8 @@ enum {
     NO_INTERFACE = 1717, NO_ENDPOINT = 1719, BUSY = 1723, FAILED = 1726, BAD_SYNTAX = 1730,
     BAD_AUTH = 1747, UNSUPPORTED = 1764, BAD_STUB_DATA = 1783,
     RESERVE = 1, LISTEN = 2, PROBE = 3, SEND = 4, RECEIVE = 5, REPLY = 6, CANCEL = 7,
-    WINNT = 10, PRIVACY = 6, MAX_NAME = 128, MAX_BINDINGS = 64, MAX_INTERFACES = 32
+    NEGOTIATE = 9, WINNT = 10, PRIVACY = 6,
+    MAX_NAME = 128, MAX_BINDINGS = 64, MAX_INTERFACES = 32
 };
 typedef struct {
     WxeRpcSyntax iid;
@@ -197,7 +198,9 @@ u32 WIN(RpcBindingSetAuthInfoW, 24)
     // name-based authentication would require a separate security provider.
     if ((principal && *principal) || identity || authz)
         return UNSUPPORTED;
-    if (service == UINT32_MAX)
+    // ncalrpc has only the local transport provider. Negotiate can
+    // select it for the signed-in user, never a named domain principal.
+    if (service == UINT32_MAX || service == NEGOTIATE)
         service = WINNT;
     if (service && service != WINNT)
         return BAD_AUTH;
@@ -503,12 +506,12 @@ u32 WIN(RpcServerUseProtseqEpW, 16)
 }
 u32 WIN(RpcServerRegisterAuthInfoW, 16)
     RpcServerRegisterAuthInfoW(const u16 *principal, u32 service, void *key_fn, void *key_arg) {
-    if (service != WINNT)
+    if (service != WINNT && service != NEGOTIATE)
         return BAD_AUTH;
     if ((principal && *principal) || key_fn || key_arg)
         return UNSUPPORTED;
     enter();
-    auth = 1;
+    auth = WINNT;
     leave();
     return 0;
 }

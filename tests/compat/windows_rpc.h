@@ -108,7 +108,9 @@ static int test_rpc(void) {
         LocalFree(descriptor) ||
         RpcBindingFromStringBindingW(L"ncalrpc:[WXE_rpc_system]", &higher))
         return 2375;
-    if (RpcServerRegisterAuthInfoW(NULL, 10, NULL, NULL) ||
+    if (!RpcServerRegisterAuthInfoW(L"unverified", 9, NULL, NULL) ||
+        RpcServerRegisterAuthInfoW(NULL, 10, NULL, NULL) ||
+        RpcServerRegisterAuthInfoW(L"", 9, NULL, NULL) ||
         RpcServerRegisterIf2(&rpc_spec, NULL, NULL, 8 | 32, 1, 16, rpc_check) ||
         RpcMgmtIsServerListening(0) != 1715 || RpcServerListen(1, 1, 1) ||
         RpcMgmtIsServerListening(rpc_binding) || RpcMgmtIsServerListening(0))
@@ -118,7 +120,8 @@ static int test_rpc(void) {
         RpcBindingFree(&denied) || !rpc_exchange(rpc_binding, 0, 5))
         return 2377;
     if (!RpcBindingSetAuthInfoW(rpc_binding, NULL, 6, 10, uuid, 0) ||
-        RpcBindingSetAuthInfoW(rpc_binding, NULL, 6, 10, NULL, 0) ||
+        !RpcBindingSetAuthInfoW(rpc_binding, L"unverified", 6, 9, NULL, 0) ||
+        RpcBindingSetAuthInfoW(rpc_binding, L"", 6, 9, NULL, 0) ||
         !rpc_exchange(rpc_binding, 2, 1745) || !rpc_exchange(rpc_binding, 0, 0))
         return 2378;
     int ndr = test_ndr();
