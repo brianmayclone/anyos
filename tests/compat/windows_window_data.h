@@ -47,6 +47,31 @@ static uintptr_t data_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) 
     return 0;
 }
 
+static int test_window_text(uintptr_t user, uintptr_t h) {
+    uintptr_t gdi = LoadLibraryA("gdi32.dll");
+    uintptr_t (*get_dc)(uintptr_t) = GetProcAddress(user, "GetDC");
+    int (*release_dc)(uintptr_t, uintptr_t) = GetProcAddress(user, "ReleaseDC");
+    int (*draw)(uintptr_t, const void *, int, int *, unsigned) = GetProcAddress(user, "DrawTextW");
+    uintptr_t (*font)(int, int, int, int, int, unsigned, unsigned, unsigned, unsigned,
+                      unsigned, unsigned, unsigned, unsigned, const void *) = GetProcAddress(gdi, "CreateFontW");
+    uintptr_t (*select)(uintptr_t, uintptr_t) = GetProcAddress(gdi, "SelectObject");
+    int (*destroy)(uintptr_t) = GetProcAddress(gdi, "DeleteObject");
+    int (*metrics)(uintptr_t, int *) = GetProcAddress(gdi, "GetTextMetricsW");
+    if (!get_dc || !release_dc || !draw || !font || !select || !destroy || !metrics)
+        return 0;
+    uintptr_t dc = get_dc(h);
+    uintptr_t face = font(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, L"Segoe UI");
+    uintptr_t old = select(dc, face);
+    int tm[15], box[4] = {0, 0, 180, 60};
+    int line = draw(dc, L"Hall", -1, box, 0x420);
+    int ok = dc && face && old && metrics(dc, tm) && tm[0] == 16 &&
+             line > 0 && box[2] > 0 && box[3] == line &&
+             draw(dc, L"Hall Hall", -1, box, 0x410) >= 2 * line;
+    int area[4] = {0, 0, 180, 60};
+    ok = ok && draw(dc, L"Grüße\r\nText", -1, area, 0x10) > 0;
+    return select(dc, old) == face && destroy(face) && release_dc(h, dc) && ok;
+}
+
 static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
     int (*wide)(uintptr_t, const ProbeMessage *) = GetProcAddress(user, "IsDialogMessageW");
     int (*ansi)(uintptr_t, const ProbeMessage *) = GetProcAddress(user, "IsDialogMessageA");
@@ -72,6 +97,8 @@ static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
         return 0;
     if (!visible)
         return 1;
+    if (!test_window_text(user, h))
+        return 0;
     unsigned (*color)(int) = GetProcAddress(user, "GetSysColor");
     if (!color || color(5) == color(8) || color(8) != color(18) || color(-1))
         return 0;

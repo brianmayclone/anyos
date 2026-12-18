@@ -58,7 +58,8 @@ typedef struct {
   unsigned kind, refs;
   Handle id;
   Color color;
-  int style, width;
+  int style, width, height, weight;
+  uint8_t italic, underline, strikeout, charset;
   Image image;
 } Object;
 typedef struct {
@@ -800,8 +801,74 @@ static int textout(Handle id, int x, int y, const void *s, int wide, int count,
   changed(d);
   return 16;
 }
+typedef struct {
+  int height, ascent, descent, internal, external, average, maximum, weight, overhang, aspect_x, aspect_y;
+  uint16_t first, last, fallback, space;
+  uint8_t italic, underlined, struck, family, charset, pad[3];
+} TextMetrics;
+_Static_assert(sizeof(TextMetrics) == 60, "TEXTMETRICW");
+EXPORT Handle CreateFontW(int height, int width, int escapement, int orientation, int weight,
+                          unsigned italic, unsigned underline, unsigned strike, unsigned charset,
+                          unsigned output, unsigned clip, unsigned quality, unsigned pitch,
+                          const uint16_t *face) {
+  (void)output; (void)clip; (void)quality; (void)pitch; (void)face;
+  if (height < -256 || height > 256 || width < 0 || width > 256 || escapement || orientation)
+    return 0;
+  Object *o = make(FONT);
+  if (!o)
+    return 0;
+  o->height = height < 0 ? -height : height;
+  o->width = width;
+  o->weight = weight;
+  o->italic = italic;
+  o->underline = underline;
+  o->strikeout = strike;
+  o->charset = charset;
+  return o->id;
+}
+EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
+  Context *d = context(id);
+  if (!d || !m)
+    return 0;
+  Object *o = d->selected[FONT];
+  int h = o->height ? o->height : 16;
+  int w = o->height && o->width ? o->width : (h + 1) / 2;
+  int descent = (h * 3 + 8) / 16;
+  *m = (TextMetrics){.height = h, .ascent = h - descent, .descent = descent,
+                     .average = w, .maximum = w, .weight = o->weight ? o->weight : 400,
+                     .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = '~', .fallback = '?',
+                     .space = ' ', .italic = o->italic, .underlined = o->underline,
+                     .struck = o->strikeout, .family = 0x30, .charset = o->charset};
+  return 1;
+}
+#ifndef WXE_HOST_TEST
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+IMPORT void SetLastError(unsigned);
+IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
+IMPORT void *malloc(size_t);
+IMPORT void free(void *);
+#define request_text WxeDrawTextMask
+#include "gdi_text.h"
+#undef request_text
+#endif
 EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
                      unsigned flags) {
+#ifndef WXE_HOST_TEST
+  Handle surface = GetDC(0);
+  Context *d = context(id);
+  TextMetrics m;
+  if (surface && surface != UINT32_MAX && d && GetTextMetricsW(id, &m)) {
+    int width = 0, height = 0, pitch = 0;
+    Color *bits = (flags & 0x400) ? NULL : wxe_dc_pixels(id, &width, &height, &pitch);
+    int result = draw_wide(surface, s, n, r, flags, m.height, bits, width, height, pitch,
+                           d->text, d->background, d->bk_mode == 2);
+    if (bits && result)
+      changed(d);
+    return result;
+  }
+#endif
   return r ? textout(id, 0, 0, s, 1, n, r, flags) : 0;
 }
 EXPORT int DrawTextA(Handle id, const char *s, int n, Rect *r, unsigned flags) {

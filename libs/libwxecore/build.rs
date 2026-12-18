@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=system_parameters.h");
     println!("cargo:rerun-if-changed=crt_exit.h");
     println!("cargo:rerun-if-changed=gdi_raster.h");
+    println!("cargo:rerun-if-changed=gdi_text.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-changed=identity.h");
     println!("cargo:rerun-if-env-changed=NASM");
@@ -84,7 +85,7 @@ fn build_graphics() {
         ("user32", "GetSysColor WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled SendMessageW TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets GetDpiForSystem GetSystemMetrics GetDC GetClientRect RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeWindowIcon WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc"),
-        ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
+        ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),
         ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free"),
     ] {
         let def = format!("{dll}.def");

@@ -434,6 +434,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:profile:set-dpi-aware" => raw_syscall_stub(libwxeui::SET_DPI_AWARE),
         "anyui:profile:set-dpi-context" => raw_syscall_stub(libwxeui::SET_DPI_CONTEXT),
         "anyui:profile:is-dpi-aware" => raw_syscall_stub(libwxeui::IS_DPI_AWARE),
+        "anyui:window:text-mask" => raw_syscall_stub(libwxeui::DRAW_TEXT),
         "anyui:profile:display-caps" => raw_syscall_stub(libwxeui::DISPLAY_CAPS),
         "anyui:window:show" => raw_syscall_stub(libwxeui::SHOW),
         "anyui:window:destroy" => destroy_window_stub(),

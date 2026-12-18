@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+// DRAW_TEXT returns one byte per pixel, in bands no larger than the UI
+// transport. The host never sees a PE pixel pointer or the selected DC.
+typedef struct {
+    u32 flags, size, width, height, top, rows;
+    uintptr_t mask;
+    u32 measured, extent, bottom;
+} TextRequest;
+_Static_assert(offsetof(TextRequest, measured) == 24 + sizeof(uintptr_t), "WXE draw text request");
+
+static u32 blend_text(u32 dst, u32 src, u32 coverage) {
+    if (coverage == 1)
+        return dst;
+    if (coverage == 255)
+        return src;
+    u32 color = 0xff000000;
+    for (unsigned shift = 0; shift <= 16; shift += 8) {
+        u32 value = ((src >> shift) & 255) * coverage + ((dst >> shift) & 255) * (255 - coverage);
+        color |= ((value + 127) / 255) << shift;
+    }
+    return color;
+}
+
+static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags, int size,
+                     u32 *pixels, int width, int height, int pitch, u32 fg, u32 bg, int opaque) {
+    if (!s || !r || n < -1 || n > 4096 || !limited(r->left) || !limited(r->right) ||
+        !limited(r->top) || !limited(r->bottom)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (n == -1) {
+        for (n = 0; n <= 4096 && s[n]; ++n) {}
+        if (n > 4096) {
+            SetLastError(87);
+            return 0;
+        }
+    }
+    int w = max_i(0, r->right - r->left), h = max_i(0, r->bottom - r->top);
+    if (!n || w > 8192 || h > 8192)
+        return 0;
+    TextRequest req = {.flags = flags, .size = size, .width = w, .height = h};
+    if (flags & 0x400) {
+        if (!request_text(surface, s, n, &req))
+            return 0;
+        r->right = r->left + req.measured;
+        r->bottom = r->top + req.extent;
+        return req.extent;
+    }
+    if (!w || !h || !pixels)
+        return 0;
+    int rows = min_i(65536 / w, h);
+    u8 *mask = malloc(rows * w);
+    if (!mask) {
+        SetLastError(8);
+        return 0;
+    }
+    req.mask = (uintptr_t)mask;
+    int left = max_i(-r->left, 0), right = min_i(w, width - r->left);
+    for (int top = 0; top < h; top += rows) {
+        req.top = top;
+        req.rows = min_i(rows, h - top);
+        if (!request_text(surface, s, n, &req)) {
+            free(mask);
+            return 0;
+        }
+        for (int y = 0; y < (int)req.rows; ++y) {
+            int py = r->top + top + y;
+            if (py < 0 || py >= height)
+                continue;
+            for (int x = left; x < right; ++x) {
+                unsigned a = mask[y * w + x];
+                if (a) {
+                    u32 *out = pixels + (py * pitch + r->left + x);
+                    *out = blend_text(opaque ? bg : *out, fg, a);
+                }
+            }
+        }
+        if (top + rows >= (int)req.bottom)
+            break;
+    }
+    free(mask);
+    return req.bottom;
+}

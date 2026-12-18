@@ -14,11 +14,17 @@ pub(super) fn run(surface: &Surface, window: u32, regs: &SyscallRegs) -> Option<
     let text: String = char::decode_utf16(units)
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
-    let packet = helpers::copy_user_bytes(regs.r9, 28, 28)?;
+    let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    let header = if narrow { 28 } else { 32 };
+    let packet = helpers::copy_user_bytes(regs.r9, header, 32)?;
     let field = |i: usize| u32::from_le_bytes(packet[4 * i..4 * i + 4].try_into().unwrap());
     let args: [u32; 6] = core::array::from_fn(field);
     let [flags, size, w, h, top, rows] = args;
-    let dst = field(6) as u64;
+    let dst = if narrow {
+        field(6) as u64
+    } else {
+        u64::from_le_bytes(packet[24..32].try_into().ok()?)
+    };
     let n = w.checked_mul(rows)? as usize;
     if !(1..=256).contains(&size)
         || w > 8192
@@ -50,5 +56,5 @@ pub(super) fn run(surface: &Surface, window: u32, regs: &SyscallRegs) -> Option<
         bottom.to_le_bytes(),
     ]
     .concat();
-    helpers::copy_to_user_bytes(regs.r9.checked_add(28)?, &out, 12).then_some(1)
+    helpers::copy_to_user_bytes(regs.r9.checked_add(header as u64)?, &out, 12).then_some(1)
 }
