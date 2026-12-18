@@ -1,6 +1,7 @@
 //! LXE-local credential scope. The native UID, GID and capabilities remain
 //! authoritative outside this scope. Only single-ID self mappings are allowed.
-use alloc::sync::Arc;
+use alloc::{sync::{Arc, Weak}, vec::Vec};
+use crate::sync::spinlock::Spinlock;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 const MAPPED_UID: u32 = 1;
@@ -70,6 +71,8 @@ pub(crate) struct DirectoryBind {
     pub pin: Arc<()>,
     /// Stable identifier for descriptors whose mount moves with pivot_root.
     pub mount_id: u32,
+    /// Nonzero for shared mounts, stable when a namespace is copied.
+    pub shared: u32,
     pub source: Arc<str>,
     pub target: Arc<str>,
     pub flags: u64,
@@ -82,6 +85,10 @@ static PRIVATE_MOUNTS: AtomicU32 = AtomicU32::new(0);
 pub(crate) struct MountNamespace {
     pub id: u32,
     pub owner: Option<u32>,
+    enabled: AtomicBool,
+    /// Weak references allow a dead peer to drop its mounts immediately.
+    /// Always lock the family before locking any member's binding table.
+    pub family: Arc<Spinlock<Vec<Weak<MountNamespace>>>>,
     pub bindings: crate::sync::spinlock::Spinlock<alloc::vec::Vec<DirectoryBind>>,
 }
 
@@ -92,6 +99,16 @@ impl core::fmt::Debug for MountNamespace {
 }
 
 impl MountNamespace {
+    pub fn enable(&self) {
+        if !self.enabled.swap(true, Ordering::AcqRel) {
+            PRIVATE_MOUNTS.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+
     pub fn active() -> bool {
         PRIVATE_MOUNTS.load(Ordering::Acquire) != 0
     }
@@ -99,7 +116,9 @@ impl MountNamespace {
 
 impl Drop for MountNamespace {
     fn drop(&mut self) {
-        PRIVATE_MOUNTS.fetch_sub(1, Ordering::AcqRel);
+        if self.enabled() {
+            PRIVATE_MOUNTS.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -204,8 +223,22 @@ impl LinuxIdentity {
         }
     }
 
-    pub fn init_umask(&mut self) {
+    pub fn init_fs(&mut self) {
         self.umask.get_or_insert_with(|| Arc::new(AtomicU16::new(0o022)));
+        // A fresh LXE launch owns a private table, shared with threads
+        // and fork descendants. Keep ordinary programs on the fast path
+        // until a mount operation actually needs the table.
+        if self.mounts.is_none() && self.scope.is_none() {
+            if let Ok(id) = NEXT_ID.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)) {
+                self.mounts = Some(Arc::new(MountNamespace {
+                    id,
+                    owner: None,
+                    enabled: AtomicBool::new(false),
+                    family: Arc::new(Spinlock::new(Vec::new())),
+                    bindings: crate::sync::spinlock::Spinlock::new(alloc::vec::Vec::new()),
+                }));
+            }
+        }
     }
 
     pub fn umask(&self) -> u16 {
@@ -304,13 +337,29 @@ impl LinuxIdentity {
         let Ok(id) = NEXT_ID.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)) else {
             return false;
         };
+        let family = self.mounts.as_ref().map(|ns| ns.family.clone())
+            .unwrap_or_else(|| Arc::new(Spinlock::new(Vec::new())));
+        let mut members = family.lock();
         let bindings = self.mounts.as_ref().map(|ns| ns.bindings.lock().clone()).unwrap_or_default();
+        let shared = bindings.iter().any(|entry| entry.shared != 0);
+        // Crossing user scopes needs a one-way slave relationship. Never
+        // allow a less privileged child to mount back into its parent.
+        if shared && self.mounts.as_ref().is_some_and(|ns| ns.owner != owner) {
+            return false;
+        }
         PRIVATE_MOUNTS.fetch_add(1, Ordering::AcqRel);
-        self.mounts = Some(Arc::new(MountNamespace {
+        let copy = Arc::new(MountNamespace {
             id,
             owner,
-            bindings: crate::sync::spinlock::Spinlock::new(bindings),
-        }));
+            enabled: AtomicBool::new(true),
+            family: family.clone(),
+            bindings: Spinlock::new(bindings),
+        });
+        if shared {
+            members.retain(|p| p.strong_count() != 0);
+            members.push(Arc::downgrade(&copy));
+        }
+        self.mounts = Some(copy);
         true
     }
 

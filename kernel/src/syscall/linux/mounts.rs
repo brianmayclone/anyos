@@ -10,6 +10,7 @@ use alloc::{borrow::Cow, format, sync::Arc};
 
 mod dev_shm;
 mod files;
+mod propagation;
 
 pub(super) const MS_RDONLY: u64 = 1;
 pub(super) const MS_NOSUID: u64 = 2;
@@ -72,7 +73,7 @@ pub(super) fn current() -> Option<Arc<MountNamespace>> {
     if !MountNamespace::active() {
         return None;
     }
-    scheduler::current_linux_identity().mounts
+    scheduler::current_linux_identity().mounts.filter(|ns| ns.enabled())
 }
 
 fn writable() -> Result<Arc<MountNamespace>, i32> {
@@ -86,6 +87,7 @@ fn writable() -> Result<Arc<MountNamespace>, i32> {
     if id.scope.as_ref().map(|user| user.id) != ns.owner {
         return Err(EPERM);
     }
+    ns.enable();
     Ok(ns)
 }
 
@@ -205,33 +207,6 @@ fn require_directory(path: &str) -> Result<(), i32> {
 
 fn overlap(a: &str, b: &str) -> bool {
     linux_path_under_rootfs(a, b) || linux_path_under_rootfs(b, a)
-}
-
-fn propagation(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
-    let mode = flags & PROPAGATION;
-    if mode.count_ones() != 1 || flags & !(PROPAGATION | MS_REC | MS_SILENT) != 0 {
-        return Err(EINVAL);
-    }
-    if !matches!(mode, MS_PRIVATE | MS_SLAVE) {
-        return Err(EOPNOTSUPP);
-    }
-    let raw = handlers::helpers::read_user_str_safe(target).ok_or(EFAULT)?;
-    if raw.is_empty() {
-        return Err(ENOENT);
-    }
-    let path = linux_absolute_path(raw);
-    let mounted = path == "/"
-        || path == "/proc"
-        || ns.bindings.lock().iter().any(|entry| *entry.target == path);
-    if !mounted {
-        require_directory(&path)?;
-        return Err(EINVAL);
-    }
-    // mount(2): MS_SLAVE only demotes shared mounts. LXE's isolated tree
-    // has no peers or master for the root, procfs or any child bind.
-    // Every descendant is already private, including for MS_REC. Keep
-    // this invariant explicit until shared groups are implemented.
-    Ok(())
 }
 
 /// A stacked, disconnected root has no absolute pathname. Reserve a
@@ -530,7 +505,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     }
     let shm = dev_shm::initial(&current_linux_rootfs())?;
     let mut table = ns.bindings.lock();
-    if pivoted(&table) {
+    if pivoted(&table) || table.iter().any(|b| b.shared != 0) {
         return Err(EOPNOTSUPP);
     }
     let entry = covering(&table, &new).ok_or(EINVAL)?;
@@ -560,6 +535,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         table.push(DirectoryBind {
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
+            shared: 0,
             target: Arc::from(dev_shm::PATH),
             source: Arc::from("/"),
             flags: MS_NOSUID | MS_NODEV,
@@ -577,6 +553,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     table.push(DirectoryBind {
         pin: Arc::new(()),
         mount_id: 0,
+        shared: 0,
         source: Arc::from("/"),
         target: Arc::from(dest),
         flags: 0,
@@ -614,6 +591,7 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
     table.push(DirectoryBind {
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
+        shared: 0,
         source: Arc::from("/proc"),
         target: Arc::from(target),
         flags: 0,
@@ -633,7 +611,7 @@ fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
         ""
     };
     let mut mode = 0o1777;
-    let mut size = tmpfs::MAX_BYTES;
+    let mut size = 32 << 20;
     let mut nodes = tmpfs::MAX_NODES;
     for option in text.split(',').filter(|s| !s.is_empty()) {
         let (key, value) = option.split_once('=').ok_or(EINVAL)?;
@@ -682,6 +660,9 @@ fn mount_ram(
     source: &str,
 ) -> Result<(), i32> {
     let path = canonical(&target)?;
+    if let Some(result) = propagation::mount_tmpfs(ns, &target, &path, &volume, source) {
+        return result;
+    }
     // A private disk alias is resolved at VFS dispatch after pivot_root.
     // Pin the covered directory before validation, including for mutations
     // through the original tree or an unrelated namespace.
@@ -721,6 +702,7 @@ fn mount_ram(
         DirectoryBind {
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
+            shared: 0,
             source: Arc::from(source),
             target: Arc::from(target),
             flags: MS_NOSUID | MS_NODEV | if volume.readonly { MS_RDONLY } else { 0 },
@@ -820,6 +802,7 @@ fn bind_subtree(
     let mut copy = DirectoryBind {
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
+        shared: 0,
         target: Arc::from(target),
         source: Arc::from(backing),
         flags: root.flags | inherited,
@@ -843,6 +826,7 @@ fn bind_subtree(
             copies.push(DirectoryBind {
                 pin: Arc::new(()),
                 mount_id: next_mount_id()?,
+                shared: 0,
                 target: Arc::from(name),
                 ..b.clone()
             });
@@ -927,7 +911,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     };
     let ns = writable()?;
     if flags & PROPAGATION != 0 {
-        return propagation(&ns, target, flags);
+        return propagation::change(&ns, target, flags);
     }
     if flags & (MS_BIND | MS_REMOUNT) == MS_BIND | MS_REMOUNT {
         return remount(&ns, target, flags);
@@ -972,6 +956,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                 table.push(DirectoryBind {
                     pin: Arc::new(()),
                     mount_id: next_mount_id()?,
+                    shared: 0,
                     source: Arc::from(source),
                     target: Arc::from(target),
                     flags: 0,
@@ -1006,6 +991,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     table.push(DirectoryBind {
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
+        shared: 0,
         source: Arc::from(source),
         target: Arc::from(target),
         flags: 0,
@@ -1043,7 +1029,15 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
             Err(errno) => return linux_err(errno),
         }
     };
+    if let Some(result) = propagation::unmount(&ns, &path, &cwd, flags) {
+        return result.map_or_else(linux_err, |_| 0);
+    }
     let mut table = ns.bindings.lock();
+    // A concurrent MS_SHARED must not turn a local umount into an
+    // unpropagated operation. Let the caller retry against the new tree.
+    if propagation::shared_parent(&table, &path).is_some() {
+        return linux_err(EBUSY);
+    }
     let Some(pos) = table.iter().rposition(|b| *b.target == path) else {
         return linux_err(EINVAL);
     };

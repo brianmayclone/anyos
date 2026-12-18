@@ -19,7 +19,9 @@ pub(crate) fn encode_mode(bits: u16, directory: bool) -> u16 {
 }
 
 pub(crate) const PAGE: usize = 4096;
-pub(crate) const MAX_BYTES: usize = 32 << 20;
+// OCI tools request 64 MiB for /dev/shm. Quota is charged lazily and
+// cannot exceed the existing shared pool across private tmpfs mounts.
+pub(crate) const MAX_BYTES: usize = 64 << 20;
 pub(crate) const MAX_NODES: usize = 2048;
 const GLOBAL_PAGES: usize = (64 << 20) / PAGE;
 const GLOBAL_NODES: usize = 8192;

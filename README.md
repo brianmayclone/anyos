@@ -149,7 +149,7 @@ specific operations for each app.
 | [Linux Experience Extension](docs/lxe/README.md) | LXE runs selected Linux x86-64 and i386 programs. Both the Store and LXE Manager recovered from an incomplete Debian package list and installed the base environment. |
 | [LibreOffice](docs/lxe/cli.md#libreoffice) | Writer saved and reopened an ODT document. Calc calculated a formula and saved an ODS spreadsheet. |
 | [Chrome and Firefox](tests/compat/linux_gui.md) | Both browsers ran interactive local pages. Chrome also rendered WebGL 2 with VirGL. Linux sandbox support is incomplete. |
-| [Podman](docs/app-store.md#container-tools) | Podman pulled and unpacked the official `hello-world` image. It remained available after reboot. Startup fails while setting up the network namespace and shared memory. |
+| [Podman](docs/app-store.md#container-tools) | Podman pulled and unpacked the official `hello-world` image. It remained available after reboot. Startup stops when Podman tries to open the network namespace for its worker thread. |
 | [Docker Engine](docs/app-store.md#container-tools) | Docker starts `containerd`, then stops because it requires Linux ABI 3.10 or newer. Local pulls and runs fail. |
 | [Snap](docs/lxe/cli.md#inspect-a-local-snap) | Inspect a local archive and list its files. Installing and running Snap apps remains unsupported. |
 | [Windows Experience Extension](docs/wxe/README.md) | WXE runs selected 64-bit Windows programs and a limited set of 32-bit apps. [Microsoft Office](docs/wxe/office.md) setup extracts files but installation remains incomplete. |

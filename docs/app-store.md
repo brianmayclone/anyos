@@ -75,7 +75,7 @@ has successfully run a local container yet.
 
 | Tool | Official `docker.io/library/hello-world:latest` pull | Separate start with `--pull never` |
 |---|---|---|
-| Podman 4.3.1 | Downloaded, unpacked and saved with the VFS storage driver. The image was still listed after reboot. | Exited with 126 during [network namespace and shared memory setup](https://github.com/brianmayclone/anyos/issues/364). |
+| Podman 4.3.1 | Downloaded, unpacked and saved with the VFS storage driver. The image was still listed after reboot. | Shared memory mounts now work. Startup exits with 127 because the [network namespace handle](https://github.com/brianmayclone/anyos/issues/366) is missing under `/proc`. |
 | Docker Engine 20.10.24 | Exited with 1. The daemon connected to `containerd` but rejected [LXE's reported Linux ABI 3.2](https://github.com/brianmayclone/anyos/issues/361). Docker requires at least 3.10. | Exited with 125 because the daemon was unavailable. |
 
 To repeat the Podman check in an LXE installation with an empty image store,

@@ -1678,6 +1678,74 @@ static int worker_ppid(void) {
     return 0;
 }
 
+static int shared_mounts(void) {
+    char dir[] = "/tmp/peer-XXXXXX", child[128], path[144];
+    CHECK(mkdtemp(dir));
+    snprintf(child, sizeof(child), "%s/child", dir);
+    snprintf(path, sizeof(path), "%s/visible", child);
+    CHECK(!mkdir(child, 0700));
+    CHECK(mount(NULL, dir, NULL, MS_SHARED | MS_REC, NULL) < 0 && errno == EINVAL);
+    CHECK(!mount(dir, dir, NULL, MS_BIND | MS_REC, NULL));
+    CHECK(!mount(NULL, dir, NULL, MS_SHARED | MS_REC, NULL));
+    int fd = open("/proc/self/mountinfo", O_RDONLY);
+    char info[4096] = {};
+    CHECK(fd >= 0 && read(fd, info, sizeof(info)-1) > 0 && !close(fd));
+    CHECK(strstr(info, " shared:"));
+    int status;
+    for (int step = 0; step < 3; step++) {
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            CHECK(!unshare(CLONE_NEWNS));
+            if (!step) {
+                CHECK(!mount("tmpfs", child, "tmpfs", MS_NODEV | MS_NOSUID, "size=4096"));
+                CHECK(!mkdir(path, 0700));
+            } else {
+                if (step == 1) CHECK(!mount(NULL, dir, NULL, MS_PRIVATE | MS_REC, NULL));
+                CHECK(!umount2(child, MNT_DETACH));
+                CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+                if (step == 1) {
+                    CHECK(!mount("tmpfs", child, "tmpfs", MS_NODEV, "size=4096"));
+                    CHECK(!access(child, F_OK) && access(path, F_OK) < 0 && errno == ENOENT);
+                }
+            }
+            _exit(0);
+        }
+        CHECK(waitpid(pid, &status, 0) == pid && !status);
+        if (step < 2) CHECK(!access(path, F_OK));
+    }
+    CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+    CHECK(!umount(dir) && !rmdir(child) && !rmdir(dir));
+    puts("SHARED MOUNTS PASS");
+    return 0;
+}
+
+static int launch_tmpfs(void) {
+    char dir[] = "/tmp/launch-shm-XXXXXX", path[128];
+    CHECK(mkdtemp(dir));
+    snprintf(path, sizeof(path), "%s/visible", dir);
+    struct stat before, after;
+    CHECK(!stat("/proc/self/ns/mnt", &before));
+    CHECK(!mount("shm", dir, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC,
+                 "mode=1777,size=67108864"));
+    CHECK(!stat("/proc/self/ns/mnt", &after) && before.st_ino == after.st_ino);
+    int pid = fork(), status;
+    CHECK(pid >= 0);
+    if (!pid) {
+        struct statfs fs;
+        CHECK(!statfs(dir, &fs) && fs.f_type == 0x01021994);
+        CHECK(fs.f_blocks * fs.f_bsize == 64 * 1024 * 1024);
+        CHECK(!mkdir(path, 0700));
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(!access(path, F_OK) && !umount2(dir, MNT_DETACH));
+    CHECK(access(path, F_OK) == -1 && errno == ENOENT);
+    CHECK(!rmdir(dir));
+    puts("LAUNCH TMPFS PASS");
+    return 0;
+}
+
 static int disk_root(void) {
     char dir[] = "/tmp/pivot-disk-XXXXXX", path[128];
     CHECK(mkdtemp(dir));
@@ -1734,6 +1802,8 @@ static int private_worker_mount(void) {
 }
 
 int main(void) {
+    CHECK(launch_tmpfs() == 0);
+    CHECK(shared_mounts() == 0);
     CHECK(worker_ppid() == 0);
     CHECK(disk_root() == 0);
     CHECK(private_worker_mount() == 0);

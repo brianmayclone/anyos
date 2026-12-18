@@ -31,6 +31,7 @@ test "$pull" = 0 && test "$run" = 0
 
 def main():
     cli = parser()
+    cli.description = __doc__
     cli.add_argument("--hello-world", action="store_true",
                      help="also test both local runtimes with the official Docker Hub image")
     args = cli.parse_args()

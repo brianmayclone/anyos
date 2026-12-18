@@ -70,7 +70,7 @@ pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
         let thread = &mut sched.threads[idx];
         thread.abi = abi;
         if abi.is_linux() {
-            thread.linux_identity.init_umask();
+            thread.linux_identity.init_fs();
         }
         if abi.is_linux()
             && thread.priority > crate::task::abi::LINUX_MAX_USER_PRIORITY

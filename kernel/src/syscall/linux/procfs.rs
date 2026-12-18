@@ -930,7 +930,7 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "task" => Some((LINUX_PROC_TASK, pid)),
         "ns" => Some((LINUX_PROC_PID_NS, pid)),
         "ns/mnt" if pid == crate::task::scheduler::current_tid() => {
-            Some((LINUX_PROC_NS_MNT, mounts::current().map_or(0, |ns| ns.id)))
+            Some((LINUX_PROC_NS_MNT, crate::task::scheduler::current_linux_identity().mounts.map_or(0, |ns| ns.id)))
         }
         "ns/pid" if pid == crate::task::scheduler::current_tid() => {
             let id = crate::task::scheduler::current_linux_identity();
@@ -1096,7 +1096,7 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
             }
         }
         LINUX_PROC_PID_NS if pid == crate::task::scheduler::current_tid() => {
-            let mnt = mounts::current().map_or(0, |ns| ns.id);
+            let mnt = crate::task::scheduler::current_linux_identity().mounts.map_or(0, |ns| ns.id);
             push_dirent(&mut entries, "mnt", proc_inode(LINUX_PROC_NS_MNT, mnt), DT_LNK);
             let id = crate::task::scheduler::current_linux_identity().scope.as_ref().map_or(0, |s| s.id);
             push_dirent(&mut entries, "user", proc_inode(LINUX_PROC_NS_USER, id), DT_LNK);
@@ -1485,6 +1485,11 @@ fn private_mounts(info: bool) -> Option<String> {
             || entries[i + 1..].iter().any(|b| b.target == bind.target) { continue; }
         let target = bind.target.replace(' ', "\\040");
         let source = bind.source.replace(' ', "\\040");
+        let shared = if info && bind.shared != 0 {
+            format!(" shared:{}", bind.shared)
+        } else {
+            String::new()
+        };
         let id = if target == "/" { 1 } else { i + 3 };
         let parent = if id == 1 { 0 } else {
             entries.iter().enumerate()
@@ -1497,8 +1502,8 @@ fn private_mounts(info: bool) -> Option<String> {
             let access = if ram.readonly { "ro" } else { "rw" };
             let options = format!("{},nosuid,nodev{},relatime", access, exec);
             if info {
-                let _ = writeln!(out, "{} {} {}:{} {} {} {} - tmpfs tmpfs rw,size={}k,nr_inodes={}",
-                    id, parent, q.dev >> 8, q.dev & 255, source, target, options, q.max_pages * 4, q.max_nodes);
+                let _ = writeln!(out, "{} {} {}:{} {} {} {}{} - tmpfs tmpfs rw,size={}k,nr_inodes={}",
+                    id, parent, q.dev >> 8, q.dev & 255, source, target, options, shared, q.max_pages * 4, q.max_nodes);
             } else {
                 let _ = writeln!(out, "tmpfs {} tmpfs {},size={}k,nr_inodes={} 0 0", target, options, q.max_pages * 4, q.max_nodes);
             }
@@ -1510,8 +1515,8 @@ fn private_mounts(info: bool) -> Option<String> {
             if bind.flags & mounts::MS_NODEV != 0 { opts.push_str(",nodev"); }
             opts.push_str(",relatime");
             if info {
-                let _ = writeln!(out, "{} {} {}:{} {} {} {} - rootfs /dev/root rw",
-                    id, parent, dev >> 8, dev & 0xff, source, target, opts);
+                let _ = writeln!(out, "{} {} {}:{} {} {} {}{} - rootfs /dev/root rw",
+                    id, parent, dev >> 8, dev & 0xff, source, target, opts, shared);
             } else {
                 let _ = writeln!(out, "/dev/root {} rootfs {} 0 0", target, opts);
             }
