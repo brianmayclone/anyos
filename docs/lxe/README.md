@@ -49,6 +49,20 @@ for [Audacity](cli.md#audacity), [Blender](cli.md#blender),
 [Java 25 and LWJGL](java.md), [Minecraft Launcher](minecraft.md) and
 [ChatGPT and Claude](vendor-desktops.md).
 
+### DaVinci Resolve Free
+
+Version 21.2.2 for Linux installs in a Debian Bookworm LXE guest. The
+vendor installer writes to `/opt/resolve`. Running `lxe apps` publishes
+**DaVinci Resolve** in Applications with its own icon. The installed
+executable matched the unpacked file by SHA-256 and survived a cold boot.
+
+**The editor does not yet open.** A user launch exits while initializing
+application support directories, even though its exit status is zero.
+The project manager and GPU processing remain unverified. Follow
+[the compatibility issue](https://github.com/brianmayclone/anyos/issues/488)
+for the current result. The installer is available separately from
+[Blackmagic Design](https://www.blackmagicdesign.com/event/davinciresolvedownload).
+
 ### Desktop scaling
 
 `lxe gui` exposes the primary display in physical X11 pixels. Setup dimensions
