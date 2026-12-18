@@ -2,6 +2,8 @@
 // Resolve by name like a Win64 delay-load import. All IMAGE resources live
 // above 4 GiB, including the PNG data and group directory.
 #pragma once
+IMPORT void Sleep(unsigned);
+#include "windows_notify.h"
 static uintptr_t icon_class_proc(uintptr_t h, unsigned message, uintptr_t w, uintptr_t l) {
     (void)h;
     (void)w;
@@ -9,7 +11,7 @@ static uintptr_t icon_class_proc(uintptr_t h, unsigned message, uintptr_t w, uin
     return message == 0x81;
 }
 
-static int test_icon_classes(uintptr_t user, uintptr_t module, uintptr_t icon, uintptr_t cursor) {
+static int test_icon_classes(uintptr_t user, uintptr_t module, uintptr_t icon, uintptr_t cursor, int click) {
     static const char *names[] = {"RegisterClassA", "RegisterClassW", "RegisterClassExA", "RegisterClassExW"};
     uintptr_t (*create)(unsigned, uintptr_t, const uint16_t *, unsigned, int, int, int, int,
                         uintptr_t, uintptr_t, uintptr_t, void *) = GetProcAddress(user, "CreateWindowExW");
@@ -36,7 +38,8 @@ static int test_icon_classes(uintptr_t user, uintptr_t module, uintptr_t icon, u
             return 0;
         // A message-only window has full class data but no artwork surface.
         uintptr_t h = create(0, atom, L"test", 0, 0, 0, 0, 0, UINTPTR_MAX - 2, 0, module, NULL);
-        if (!h || read_field(h, -4) != wc[1] || !destroy(h) || !remove_class(L"IconProbe", module))
+        if (!h || read_field(h, -4) != wc[1] ||
+            (!i && !tray_lifecycle(h, icon, click)) || !destroy(h) || !remove_class(L"IconProbe", module))
             return 0;
         if (i & 2) {
             wc[0] = 72;
@@ -81,7 +84,13 @@ static int test_icons64(void) {
     if (!arrow || get_cursor() != arrow || cursor(0, (const uint16_t *)0x100007f00ull) ||
         GetLastError() != 1814 || set_cursor(dib) || GetLastError() != 1403 || get_cursor() != arrow)
         return 5;
-    if (!test_icon_classes(user, module, png, arrow))
+    if (!test_icon_classes(user, module, png, arrow, 0))
         return 6;
     return 0;
+}
+
+int test_notify_click(void) {
+    uintptr_t module = GetModuleHandleA(NULL), user = LoadLibraryA("user32.dll");
+    uintptr_t (*icon)(uintptr_t, const uint16_t *) = GetProcAddress(user, "LoadIconW");
+    return icon && test_icon_classes(user, module, icon(module, (const uint16_t *)101), 0, 1);
 }

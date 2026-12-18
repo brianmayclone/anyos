@@ -132,6 +132,9 @@ pub struct LibcompositorExports {
     pub exit_fullscreen: extern "C" fn(channel_id: u32, window_id: u32),
 
     pub set_menubar_visible: extern "C" fn(channel_id: u32, visible: u32),
+
+    // Appended in v1, entry 30. Check num_exports before use.
+    pub try_add_status_icon: Option<extern "C" fn(u32, u32, *const u32) -> u32>,
 }
 
 /// Get a reference to the libcompositor export table.

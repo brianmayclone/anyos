@@ -11,6 +11,7 @@ mod draw_text;
 mod filename;
 mod file_dialog;
 mod formats;
+mod tray;
 
 #[derive(Default, Copy, Clone)]
 pub(super) struct WindowState {
@@ -40,6 +41,7 @@ pub(super) struct WindowState {
 #[derive(Default)]
 pub(super) struct Desktop {
     windows: Vec<WindowState>,
+    trays: Vec<WindowState>,
     dpi_policy: Option<u32>,
     manifest_checked: bool,
     next_control: u32,
@@ -50,13 +52,14 @@ fn desktop<R>(pd: u64, f: impl FnOnce(&mut Desktop) -> R) -> Option<R> {
     Some(f(&mut table.iter_mut().find(|p| p.pd == pd)?.ui))
 }
 
-fn snapshot(pd: u64) -> Option<WindowState> {
+fn snapshot(pd: u64) -> Option<(WindowState, Option<WindowState>)> {
     let owner = scheduler::current_tid();
     desktop(pd, |d| {
-        d.windows.iter().find(|w| w.owner == owner).copied().unwrap_or(WindowState {
+        let window = d.windows.iter().find(|w| w.owner == owner).copied().unwrap_or(WindowState {
             dpi_policy: d.dpi_policy,
             ..WindowState::default()
-        })
+        });
+        (window, d.trays.iter().find(|w| w.owner == owner).copied())
     })
 }
 
@@ -94,6 +97,7 @@ fn detach(pd: u64, owner: u32) -> Option<WindowState> {
 pub(super) fn finish_thread() {
     let Some(pd) = current_process_pd() else { return };
     let tid = scheduler::current_tid();
+    tray::finish(pd, tid);
     if let Some(s) = detach(pd, tid) {
         release_surface(s);
     }
@@ -204,7 +208,7 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
 /// The request acknowledges creation only. A user can take arbitrarily
 /// long to respond. Keep the process table unlocked throughout both waits.
 pub(super) fn dialog(owner: u64, flags: u32, caption: &str, text: &str) -> Option<u64> {
-    let s = snapshot(current_process_pd()?)?;
+    let (s, _) = snapshot(current_process_pd()?)?;
     if s.host == 0
         || s.owner != scheduler::current_tid()
         || owner != s.shm as u64
@@ -940,9 +944,13 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
         }
         crate::syscall::handlers::sys_sleep(5);
     };
+    copy_message(ptr, s.shm, message, w, l)
+}
+
+fn copy_message(ptr: u64, window: u32, message: u32, w: u32, l: u32) -> u64 {
     let mut msg = [0u8; 48];
     if message != 0x12 {
-        msg[..4].copy_from_slice(&s.shm.to_le_bytes());
+        msg[..4].copy_from_slice(&window.to_le_bytes());
     }
     msg[8..12].copy_from_slice(&message.to_le_bytes());
     msg[16..20].copy_from_slice(&w.to_le_bytes());
@@ -1017,28 +1025,43 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
     None
 }
 
+fn window_owner(pd: u64, handle: u64) -> u32 {
+    if handle < HELPER_BASE {
+        return desktop(pd, |d| d.windows.iter()
+            .find(|w| w.shm as u64 == handle && !w.close_sent && w.quit.is_none())
+            .map_or(0, |w| w.owner)).unwrap_or(0);
+    }
+    // Helper HWNDs are local to the current address space.
+    let index = (handle - HELPER_BASE) as usize;
+    let table = WXE_PROCESSES.lock();
+    table.iter().find(|p| p.pd == pd)
+        .and_then(|p| p.helper_windows.get(index))
+        .and_then(|window| *window)
+        .map_or(0, |window| window.owner)
+}
+
 pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
-    let Some(mut s) = snapshot(pd) else { return 0 };
+    let Some((mut s, tray)) = snapshot(pd) else { return 0 };
     if matches!(nr, REGISTER_CLIPBOARD_FORMAT_W | CLIPBOARD_FORMAT_NAME_W) {
         return formats::dispatch(nr, regs);
     }
     if nr == WINDOW_OWNER {
-        let handle = regs.r10;
-        if handle < HELPER_BASE {
-            return desktop(pd, |d| d.windows.iter()
-                .find(|w| w.shm as u64 == handle && !w.close_sent && w.quit.is_none())
-                .map_or(0, |w| w.owner as u64)).unwrap_or(0);
+        return window_owner(pd, regs.r10) as u64;
+    }
+    if nr == NOTIFY_ICON {
+        return tray::notify(pd, tray, regs) as u64;
+    }
+    if let Some(tray) = tray {
+        if nr == TRY_MESSAGE {
+            if let Some(result) = tray::poll(pd, tray, regs.r10) {
+                return result;
+            }
+        } else if nr == DESTROY && window_owner(pd, regs.r10) == tray.owner {
+            tray::remove_window(pd, tray, regs.r10 as u32);
         }
-        // Helper HWNDs are local to the current address space.
-        let Some(index) = handle.checked_sub(HELPER_BASE) else { return 0 };
-        let table = WXE_PROCESSES.lock();
-        return table.iter().find(|p| p.pd == pd)
-            .and_then(|p| p.helper_windows.get(index as usize))
-            .and_then(|window| *window)
-            .map_or(0, |window| window.owner as u64);
     }
     if nr == TRY_MESSAGE {
         // A dead host delivers WM_CLOSE once. The process queue owns

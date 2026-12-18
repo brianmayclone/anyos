@@ -951,6 +951,15 @@ impl Desktop {
         for id in window_ids {
             self.destroy_window(id);
         }
+        // A windowless owner can exit without sending REMOVE_STATUS_ICON.
+        // Reclaim its slots as part of normal exit and crash recovery.
+        let before = self.menu_bar.status_icons.len();
+        self.menu_bar.status_icons.retain(|icon| icon.owner_tid != tid);
+        if self.menu_bar.status_icons.len() != before {
+            self.menu_bar.recompute_status_positions(self.screen_width);
+            self.draw_menubar();
+            self.compositor.add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
+        }
         self.app_subs.retain(|(t, _)| *t != tid);
     }
 

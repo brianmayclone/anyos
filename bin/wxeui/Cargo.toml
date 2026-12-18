@@ -7,4 +7,5 @@ edition = "2021"
 libfont_client = { path = "../../libs/libfont_client" }
 anyos_std = { path = "../../libs/stdlib" }
 libanyui_client = { path = "../../libs/libanyui_client" }
+libcompositor_client = { path = "../../libs/libcompositor_client" }
 libwxeui = { path = "../../libs/libwxeui" }

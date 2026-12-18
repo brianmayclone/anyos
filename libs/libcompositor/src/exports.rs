@@ -42,7 +42,7 @@ const RESP_CLIPBOARD_DATA: u32 = 0x2010;
 const RESP_FULLSCREEN_ENTERED: u32 = 0x2020;
 const RESP_FULLSCREEN_EXITED: u32 = 0x2021;
 
-const NUM_EXPORTS: u32 = 29;
+const NUM_EXPORTS: u32 = 30;
 const PENDING_EVENT_CAP: usize = 64;
 
 static mut PENDING_EVENTS: [[u32; 5]; PENDING_EVENT_CAP] = [[0; 5]; PENDING_EVENT_CAP];
@@ -320,6 +320,9 @@ pub struct LibcompositorExports {
 
     /// Show or hide the global menubar.
     pub set_menubar_visible: extern "C" fn(channel_id: u32, visible: u32),
+
+    /// Return the compositor's acknowledgement, including tray-capacity errors.
+    pub try_add_status_icon: extern "C" fn(channel_id: u32, icon_id: u32, pixels: *const u32) -> u32,
 }
 
 #[link_section = ".exports"]
@@ -359,6 +362,7 @@ pub static LIBCOMPOSITOR_EXPORTS: LibcompositorExports = LibcompositorExports {
     request_fullscreen: export_request_fullscreen,
     exit_fullscreen: export_exit_fullscreen,
     set_menubar_visible: export_set_menubar_visible,
+    try_add_status_icon: export_try_add_status_icon,
 };
 
 // ── Export Implementations ───────────────────────────────────────────────────
@@ -654,19 +658,23 @@ extern "C" fn export_set_menu(
 }
 
 extern "C" fn export_add_status_icon(channel_id: u32, icon_id: u32, pixels: *const u32) {
+    export_try_add_status_icon(channel_id, icon_id, pixels);
+}
+
+extern "C" fn export_try_add_status_icon(channel_id: u32, icon_id: u32, pixels: *const u32) -> u32 {
     if pixels.is_null() {
-        return;
+        return 0;
     }
 
     // Create temp SHM for 16x16 ARGB (256 pixels = 1024 bytes)
     let shm_id = syscall::shm_create(1024);
     if shm_id == 0 {
-        return;
+        return 0;
     }
     let shm_addr = syscall::shm_map(shm_id);
     if shm_addr == 0 {
         syscall::shm_destroy(shm_id);
-        return;
+        return 0;
     }
 
     // Copy pixel data into SHM
@@ -683,9 +691,11 @@ extern "C" fn export_add_status_icon(channel_id: u32, icon_id: u32, pixels: *con
     let cmd: [u32; 5] = [CMD_ADD_STATUS_ICON, tid, icon_id, shm_id, 1];
     syscall::evt_chan_emit(channel_id, &cmd);
     let mut response = [0; 5];
+    let mut accepted = 0;
     'wait: for _ in 0..400 {
         while poll_response(sub_id, &mut response) {
             if response[..4] == [RESP_STATUS_ICON, tid, icon_id, shm_id] {
+                accepted = response[4];
                 break 'wait;
             }
         }
@@ -693,6 +703,7 @@ extern "C" fn export_add_status_icon(channel_id: u32, icon_id: u32, pixels: *con
     }
     syscall::shm_unmap(shm_id);
     syscall::shm_destroy(shm_id);
+    accepted
 }
 
 extern "C" fn export_remove_status_icon(channel_id: u32, icon_id: u32) {

@@ -380,6 +380,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:class:register-a" => raw_syscall_stub(libwxeui::REGISTER),
         "wxe-ui:class:register-w" => raw_syscall_stub(libwxeui::REGISTER_W),
         "wxe-ui:class:atom" => raw_syscall_stub(libwxeui::WINDOW_CLASS_ATOM),
+        "wxe-ui:tray:notify" => raw_syscall_stub(libwxeui::NOTIFY_ICON),
         "wxe-ui:window:icon" => raw_syscall_stub(libwxeui::WINDOW_ICON),
         "wxe-ui:class:unregister-a" => raw_syscall_stub(libwxeui::UNREGISTER_A),
         "wxe-ui:class:unregister-w" => raw_syscall_stub(libwxeui::UNREGISTER_W),

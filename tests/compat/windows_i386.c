@@ -1340,6 +1340,7 @@ static int name_test(void) {
            IdnToUnicode(2, a, -1, b, 520) == 15 && text_equal(b, L"bücher.example") &&
            !IdnToAscii(2, L"a..b", -1, a, 520) && GetLastError() == 123;
 }
+#include "windows_notify.h"
 #include "windows_ui_threads.h"
 #include "windows_syslink.h"
 
@@ -1356,6 +1357,8 @@ static int window_test(void) {
     if (!atom || RegisterClassExW(wc) || GetLastError() != 1410)
         return 0;
     u32 h = CreateWindowExW(0x80, atom, L"worker", 0, 0, 0, 0, 0, ~2u, 0, loaded, 199);
+    if (!h || !tray_lifecycle(h, LoadIconW(loaded, L"APPICON"), 0))
+        return 0;
     u32 peer = CreateWindowExW(0, wc[10], L"peer", 0, 0, 0, 0, 0, ~2u, 0, loaded, 0);
     u32 delivery[7] = {peer, 0x401}, quit[7] = {h, 0x12};
     if (IsDialogMessageW(h, 0) || IsDialogMessageW(h, quit) || IsDialogMessageW(h, delivery) ||

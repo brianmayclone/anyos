@@ -74,7 +74,11 @@ pub const BRING_TO_TOP: u32 = 0x0151;
 /// args: format, font size, rect width/height, first scanline, row count.
 /// Reply: measured width, height, bottom offset and a bounded coverage mask.
 pub const DRAW_TEXT: u32 = 0x0152;
-pub const LAST_SERVICE: u32 = DRAW_TEXT;
+/// A separate command queue for native status icons, including HWND_MESSAGE.
+pub const NOTIFY_ICON: u32 = 0x0153;
+pub const LAST_SERVICE: u32 = NOTIFY_ICON;
+pub const TRAY_PACKET_BYTES: usize = 1960;
+pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
@@ -199,6 +203,8 @@ pub struct Surface {
     pub coordinate_scale: AtomicU32,
     /// Per-process range allocated by the Windows UI service.
     pub control_base: AtomicU32,
+    /// Only a tray host routes events to several HWNDs on a single queue.
+    targets: [AtomicU32; CAPACITY as usize],
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 
@@ -219,6 +225,10 @@ pub fn surface_size(w: u32, h: u32) -> Option<usize> {
 
 impl Surface {
     pub fn push(&self, message: u32, wparam: u32, lparam: u32) {
+        self.push_to(0, message, wparam, lparam);
+    }
+
+    pub fn push_to(&self, target: u32, message: u32, wparam: u32, lparam: u32) {
         let p = self.write.load(Ordering::Relaxed);
         let count = p.wrapping_sub(self.read.load(Ordering::Acquire));
         // Reserve room for button-up events during a drag.
@@ -226,18 +236,24 @@ impl Surface {
             return;
         }
         let e = &self.queue[(p % CAPACITY) as usize];
+        self.targets[(p % CAPACITY) as usize].store(target, Ordering::Relaxed);
         e.message.store(message, Ordering::Relaxed);
         e.wparam.store(wparam, Ordering::Relaxed);
         e.lparam.store(lparam, Ordering::Relaxed);
         self.write.store(p.wrapping_add(1), Ordering::Release);
     }
     pub fn pop(&self) -> Option<(u32, u32, u32)> {
+        self.pop_target().map(|(_, msg, w, l)| (msg, w, l))
+    }
+
+    pub fn pop_target(&self) -> Option<(u32, u32, u32, u32)> {
         let p = self.read.load(Ordering::Relaxed);
         if p == self.write.load(Ordering::Acquire) {
             return None;
         }
         let e = &self.queue[(p % CAPACITY) as usize];
         let result = (
+            self.targets[(p % CAPACITY) as usize].load(Ordering::Relaxed),
             e.message.load(Ordering::Relaxed),
             e.wparam.load(Ordering::Relaxed),
             e.lparam.load(Ordering::Relaxed),

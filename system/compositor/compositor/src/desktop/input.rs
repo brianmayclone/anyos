@@ -1882,7 +1882,10 @@ impl Desktop {
         if self.tray_ipc_events.len() < 256 {
             self.tray_ipc_events.push((
                 target_sub,
-                [crate::ipc_protocol::EVT_STATUS_ICON_CLICK, 0, icon_id, 0, 0],
+                [
+                    crate::ipc_protocol::EVT_STATUS_ICON_CLICK, 0, icon_id,
+                    self.mouse_x as u32, self.mouse_y as u32,
+                ],
             ));
         }
     }

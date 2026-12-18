@@ -3471,6 +3471,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libcompositor_client",
  "libfont_client",
  "libwxeui",
 ]

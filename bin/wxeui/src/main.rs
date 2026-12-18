@@ -9,6 +9,7 @@ mod draw_text;
 mod dock_icon;
 mod controls;
 mod syslink;
+mod tray;
 mod window;
 use anyos_std::process;
 use anyui::Widget;
@@ -22,6 +23,9 @@ static RESULT: AtomicU32 = AtomicU32::new(0);
 fn main() {
     let mut buf = [0; 256];
     let raw = process::args(&mut buf);
+    if let Some(tray) = raw.strip_prefix("tray ") {
+        return tray::run(tray);
+    }
     if let Some(window) = raw.strip_prefix("window ") {
         return window::run(window);
     }

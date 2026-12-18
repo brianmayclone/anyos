@@ -517,6 +517,14 @@ impl TrayClient {
         (raw::exports().add_status_icon)(self.channel_id, icon_id, pixels.as_ptr());
     }
 
+    /// Register or update a tray icon, requiring a positive acknowledgement.
+    /// Older libraries cannot confirm the transfer.
+    pub fn try_set_icon(&self, icon_id: u32, pixels: &[u32; 256]) -> bool {
+        let api = raw::exports();
+        api.num_exports >= 30 && api.try_add_status_icon
+            .is_some_and(|set| set(self.channel_id, icon_id, pixels.as_ptr()) != 0)
+    }
+
     /// Remove a tray icon.
     pub fn remove_icon(&self, icon_id: u32) {
         (raw::exports().remove_status_icon)(self.channel_id, icon_id);

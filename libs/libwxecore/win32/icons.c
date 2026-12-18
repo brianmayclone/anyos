@@ -363,3 +363,5 @@ uintptr_t WIN(SetCursor, 4) SetCursor(uintptr_t handle) {
         return 0;
     return __atomic_exchange_n(&cursor, handle, __ATOMIC_RELAXED);
 }
+
+#include "notify.h"
