@@ -34,6 +34,7 @@ IMPORT int ShowWindow(Handle, int);
 IMPORT Handle GetDC(Handle);
 IMPORT int GetMessageA(Message *, Handle, unsigned, unsigned);
 IMPORT Word DispatchMessageA(const Message *);
+IMPORT Word DefWindowProcA(Handle, unsigned, Word, Word);
 IMPORT void PostQuitMessage(int);
 IMPORT unsigned SetDIBitsToDevice(Handle, int, int, unsigned, unsigned, int,
                                   int, unsigned, unsigned, const void *,
@@ -80,7 +81,7 @@ static Word window(Handle hwnd, unsigned msg, Word w, Word l) {
     pointer((short)l, (short)(l >> 16), 0);
     break;
   default:
-    return 0;
+    return DefWindowProcA(hwnd, msg, w, l);
   }
   render();
   if (SetDIBitsToDevice(GetDC(hwnd), 0, 0, W, H, 0, 0, 0, H, frame, &info, 0) !=
