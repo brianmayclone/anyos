@@ -795,6 +795,25 @@ pub(super) fn drive_type(dir: u64, wide: bool) -> u64 {
     }
 }
 
+/// GetDiskFreeSpaceA/W report cluster counts, unlike GetDiskFreeSpaceExW.
+pub(super) fn disk_clusters(dir: u64, wide: bool, outputs: [u64; 4]) -> Result<u64, u32> {
+    use crate::fs::vfs;
+    let (root, _, _) = volume(dir, wide)?;
+    let (sector, cluster) = vfs::allocation_geometry(&root).ok_or(50u32)?;
+    if sector == 0 || cluster == 0 || cluster % sector != 0 {
+        return Err(13);
+    }
+    let st = vfs::statfs(&root).ok_or(21u32)?;
+    let count = |bytes: u64| (bytes / cluster as u64).min(u32::MAX as u64) as u32;
+    let values = [cluster / sector, sector, count(st.free_bytes), count(st.total_bytes)];
+    for (ptr, val) in outputs.into_iter().zip(values) {
+        if ptr != 0 && !write_user_u32(ptr, val) {
+            return Err(87);
+        }
+    }
+    Ok(1)
+}
+
 /// anyOS has no per-user disk quota.
 pub(super) fn disk_space(dir: u64, available: u64, total: u64, free: u64) -> Result<u64, u32> {
     let mount = volume(dir, true)?;

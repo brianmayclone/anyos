@@ -42,6 +42,8 @@ EXPORTS
  SizeofResource@8
  LoadResource@8
  LockResource@4
+ GetDiskFreeSpaceA@20
+ GetDiskFreeSpaceW@20
  GetDiskFreeSpaceExW@16
  GetDriveTypeW@4
  GetDriveTypeA@4

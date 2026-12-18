@@ -41,6 +41,15 @@ static int test_win64_volumes(void) {
     unsigned (*GetDriveTypeA)(const char *) = GetProcAddress(module, "GetDriveTypeA");
     int (*space)(const uint16_t *, uint64_t *, uint64_t *, uint64_t *) =
         GetProcAddress(module, "GetDiskFreeSpaceExW");
+    int (*geometry)(const uint16_t *, unsigned *, unsigned *, unsigned *, unsigned *) =
+        GetProcAddress(module, "GetDiskFreeSpaceW");
+    int (*ansi)(const char *, unsigned *, unsigned *, unsigned *, unsigned *) =
+        GetProcAddress(module, "GetDiskFreeSpaceA");
+    unsigned sectors, bytes, remaining, capacity;
+    if (!geometry || !ansi || !geometry(L"C:\\", &sectors, &bytes, &remaining, &capacity) ||
+        !sectors || !bytes || remaining > capacity || !ansi(NULL, NULL, NULL, NULL, &capacity) ||
+        geometry(L"Q:\\", NULL, NULL, NULL, &capacity))
+        return 0;
     if (!GetDriveTypeA || !GetDriveTypeW || !space)
         return 0;
     if (GetDriveTypeW(L"C:\\") != 3 || GetDriveTypeA("c:\\") != 3 ||
@@ -49,6 +58,7 @@ static int test_win64_volumes(void) {
         return 0;
     uint64_t available, total, free_bytes;
     return space(NULL, &available, &total, &free_bytes) && total && available <= free_bytes &&
-           free_bytes <= total && !space(L"Q:\\", NULL, &total, NULL);
+           free_bytes <= total && (uint64_t)capacity * sectors * bytes == total &&
+           !space(L"Q:\\", NULL, &total, NULL);
 }
 #endif

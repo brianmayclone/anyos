@@ -1226,6 +1226,14 @@ u32 WIN(CreateFileW, 28)
 int WIN(GetFileSizeEx, 8) GetFileSizeEx(u32 h, int64_t *size) { return wxe_call(0x109, h, U(size), 0, 0); }
 u32 WIN(GetDriveTypeW, 4) GetDriveTypeW(const u16 *root) { return wxe_call(0x2b1, U(root), 1, 0, 0); }
 u32 WIN(GetDriveTypeA, 4) GetDriveTypeA(const char *root) { return wxe_call(0x2b1, U(root), 0, 0, 0); }
+int WIN(GetDiskFreeSpaceA, 20)
+    GetDiskFreeSpaceA(const char *dir, u32 *sectors, u32 *bytes, u32 *free_count, u32 *total) {
+    return wxe_call8(0x02d0, U(dir), U(sectors), U(bytes), U(free_count), U(total), 0, 0, 0);
+}
+int WIN(GetDiskFreeSpaceW, 20)
+    GetDiskFreeSpaceW(const u16 *dir, u32 *sectors, u32 *bytes, u32 *free_count, u32 *total) {
+    return wxe_call8(0x02d1, U(dir), U(sectors), U(bytes), U(free_count), U(total), 0, 0, 0);
+}
 int WIN(GetDiskFreeSpaceExW, 16)
     GetDiskFreeSpaceExW(const u16 *dir, uint64_t *available, uint64_t *total, uint64_t *free_bytes) {
     return wxe_call(0x2a9, U(dir), U(available), U(total), U(free_bytes));

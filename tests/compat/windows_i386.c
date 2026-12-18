@@ -16,6 +16,8 @@ API u32 GetLastError(void);
 #include "windows_once.h"
 API u32 GetStdHandle(int);
 API int WriteFile(u32, const void *, u32, u32 *, void *);
+API int GetDiskFreeSpaceA(const char *, uint32_t *, uint32_t *, uint32_t *, uint32_t *);
+API int GetDiskFreeSpaceW(const uint16_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *);
 API int GetDiskFreeSpaceExW(const uint16_t *, uint64_t *, uint64_t *, uint64_t *);
 API u32 GetDriveTypeW(const uint16_t *);
 API u32 GetDriveTypeA(const char *);
@@ -1580,6 +1582,11 @@ static int file_test(void) {
         return 186;
     if (!GetTempPathW(260, dir) || !GetDiskFreeSpaceExW(dir, &avail, &total, &free_bytes) || !total ||
         free_bytes > total || avail > free_bytes)
+        return 52;
+    uint32_t sectors, sector_size, clusters, capacity;
+    if (!GetDiskFreeSpaceW(L"C:\\", &sectors, &sector_size, &clusters, &capacity) ||
+        !sectors || !sector_size || clusters > capacity || (uint64_t)capacity * sectors * sector_size != total ||
+        !GetDiskFreeSpaceA(NULL, &sectors, NULL, NULL, NULL) || GetDiskFreeSpaceW(L"Q:\\", NULL, NULL, NULL, &capacity))
         return 52;
     if (!GetTempFileNameW(dir, L"WXE", 0, a) || !GetTempFileNameW(dir, L"WXE", 0, b))
         return 53;

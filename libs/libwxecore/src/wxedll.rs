@@ -250,6 +250,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
             out.extend_from_slice(&priv_syscall_stub(0x02b1));
             out
         }
+        "win32:file:disk-clusters-a" => priv_syscall_stub(0x02d0),
+        "win32:file:disk-clusters-w" => priv_syscall_stub(0x02d1),
         "win32:file:disk-space-w" => priv_syscall_stub(0x02a9),
         "win32:file:full-path-w" => priv_syscall_stub(0x0293),
         "win32:file:long-path-w" => priv_syscall_stub(0x0294),

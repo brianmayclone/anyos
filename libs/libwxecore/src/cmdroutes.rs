@@ -369,6 +369,8 @@ const CMD_IMPORTS: &[(&str, &[&str])] = &[
         "SetConsoleCtrlHandler",
     ]),
     ("api-ms-win-core-file-l1-1-0.dll", &[
+        "GetDiskFreeSpaceA",
+        "GetDiskFreeSpaceW",
         "GetDiskFreeSpaceExW",
         "FindFirstFileExW",
         "GetFullPathNameW",

@@ -3944,6 +3944,10 @@ impl ExFatFsDriver {
         }
     }
 
+    pub(crate) fn cluster_bytes(&self) -> u32 {
+        self.stats_cluster_size as u32
+    }
+
     /// Lock-free (total_bytes, free_bytes) snapshot.
     ///
     /// `statfs()` must never wait on the inner FS lock: writers hold it

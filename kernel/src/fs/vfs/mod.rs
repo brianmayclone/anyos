@@ -7627,6 +7627,32 @@ pub fn root_is_iso9660() -> bool {
     }
 }
 
+/// Logical sector and allocation unit sizes in bytes for a mounted volume.
+pub fn allocation_geometry(path: &str) -> Option<(u32, u32)> {
+    let vfs = vfs_lock();
+    let state = vfs.as_ref()?;
+    let mp = state.mount_points.iter().find(|mp| mp.path == path)?;
+    match mp.fs_type {
+        FsType::ExFat => {
+            let driver = if path == "/" {
+                state.exfat_fs.as_ref()?
+            } else {
+                &state.mounted_exfat.iter().find(|(mnt, _)| mnt == path)?.1
+            };
+            // The exFAT mount code accepts only 512-byte logical sectors.
+            Some((512, driver.cluster_bytes()))
+        }
+        FsType::Fat => {
+            let fat = state.fat_fs.as_ref()?.lock_inner();
+            let sector = fat.bytes_per_sector as u32;
+            Some((sector, sector * fat.sectors_per_cluster as u32))
+        }
+        FsType::Iso9660 => Some((2048, 2048)),
+        FsType::CoreFs => Some((512, corefs_core::storage::ondisk::layout::BLOCK_SIZE as u32)),
+        _ => None,
+    }
+}
+
 /// Get filesystem statistics for a mount point path.
 /// Returns `None` if the path is not a valid mount point or no stats available.
 ///
