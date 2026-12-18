@@ -129,6 +129,14 @@ static void run(cl_platform_id platform, cl_device_id device) {
     cl_context context = clCreateContext(props, 1, &device, NULL, NULL, &status);
     CHECK(status);
 #ifdef TEST_GRID_IL
+    // A client may release the platform-owned device after context
+    // creation. Exercise both ICD entries before using it again below.
+    CHECK(clRetainDevice(device));
+    CHECK(clReleaseDevice(device));
+    CHECK(clReleaseDevice(device));
+    cl_uint refs = 0;
+    CHECK(clGetDeviceInfo(device, CL_DEVICE_REFERENCE_COUNT, sizeof(refs), &refs, NULL));
+    if (refs != 1) exit(1);
     cl_context_properties copy[sizeof(props)/sizeof(props[0])];
     size_t bytes = 0;
     CHECK(clGetContextInfo(context, CL_CONTEXT_PROPERTIES, sizeof(copy), copy, &bytes));

@@ -15,6 +15,15 @@ static void properties(void) {
     size_t bytes = 0;
     cl_context ctx = context(props, 1, &id, NULL, NULL, &rc);
     assert(ctx && !rc);
+    struct _cl_device_id foreign = { &ops };
+    assert(ops.clRetainDevice(NULL) == CL_INVALID_DEVICE);
+    assert(ops.clReleaseDevice(&foreign) == CL_INVALID_DEVICE);
+    assert(ops.clRetainDevice(id) == CL_SUCCESS);
+    assert(ops.clReleaseDevice(id) == CL_SUCCESS);
+    assert(ops.clReleaseDevice(id) == CL_SUCCESS);
+    cl_uint refs = 0;
+    assert(ops.clGetDeviceInfo(id, CL_DEVICE_REFERENCE_COUNT, sizeof(refs), &refs, NULL)
+           == CL_SUCCESS && refs == 1);
     assert(context_info(ctx, CL_CONTEXT_PROPERTIES, 0, NULL, &bytes) == CL_SUCCESS);
     assert(bytes == sizeof(props));
     assert(context_info(ctx, CL_CONTEXT_PROPERTIES, bytes - 1, copy, NULL) == CL_INVALID_VALUE);

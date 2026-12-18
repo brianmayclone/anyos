@@ -293,6 +293,7 @@ static const cl_icd_dispatch ops = {
     .clGetGLContextInfoKHR = gl_context_info,
 #endif
     .clGetPlatformIDs = clIcdGetPlatformIDsKHR, .clGetPlatformInfo = clGetPlatformInfo,
+    .clRetainDevice = root_device_ref, .clReleaseDevice = root_device_ref,
     .clGetDeviceIDs = devices, .clGetDeviceInfo = device_info,
     .clGetExtensionFunctionAddress = clGetExtensionFunctionAddress,
     .clGetExtensionFunctionAddressForPlatform = extension,

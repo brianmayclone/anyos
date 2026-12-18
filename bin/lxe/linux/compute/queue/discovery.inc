@@ -70,6 +70,13 @@ static cl_int devices(cl_platform_id id, cl_device_type type, cl_uint n, cl_devi
     return CL_SUCCESS;
 }
 
+// Only the platform-owned root device is exposed. Root handles remain
+// valid for the platform lifetime and always report a reference count of one.
+// Subdevices would require independent reference counts and destruction.
+static cl_int root_device_ref(cl_device_id id) {
+    return id == &device ? CL_SUCCESS : CL_INVALID_DEVICE;
+}
+
 static cl_int device_info(cl_device_id id, cl_device_info key, size_t n, void *p, size_t *actual) {
     if (id != &device) return CL_INVALID_DEVICE;
     switch (key) {
