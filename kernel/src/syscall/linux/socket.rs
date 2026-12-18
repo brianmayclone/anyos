@@ -30,6 +30,9 @@ const SOCK_CLOEXEC: u64 = 0x80000;
 
 const IPPROTO_TCP: u64 = 6;
 const TCP_NODELAY: u64 = 1;
+const TCP_KEEPIDLE: u64 = 4;
+const TCP_KEEPINTVL: u64 = 5;
+const TCP_KEEPCNT: u64 = 6;
 const TCP_USER_TIMEOUT: u64 = 18;
 const SO_KEEPALIVE: u64 = 9;
 const ENOPROTOOPT: i32 = 92;
@@ -150,7 +153,7 @@ impl LinuxSocketEntry {
         refs: 0,
         passcred: false,
         stream_key: 0,
-        tcp_options: stream::Options { no_delay: false, keepalive: false, user_timeout_ms: 0 },
+        tcp_options: stream::Options::DEFAULT,
         errors: ipv4_errors::Queue::EMPTY,
         kind: LinuxSocketKind::Empty,
         protocol: 0,
@@ -1135,7 +1138,11 @@ fn option_socket(fd: u32) -> Result<u32, i32> {
 }
 
 fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u64, i32> {
-    if !matches!((level, opt), (IPPROTO_TCP, TCP_NODELAY | TCP_USER_TIMEOUT) | (SOL_SOCKET, SO_KEEPALIVE)) {
+    if !matches!(
+        (level, opt),
+        (IPPROTO_TCP, TCP_NODELAY | TCP_KEEPIDLE | TCP_KEEPINTVL | TCP_KEEPCNT | TCP_USER_TIMEOUT)
+            | (SOL_SOCKET, SO_KEEPALIVE)
+    ) {
         return Err(ENOPROTOOPT);
     }
     if (len as i32) < 4 { return Err(EINVAL); }
@@ -1150,6 +1157,12 @@ fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u
     let mut options = socket.tcp_options;
     match (level, opt) {
         (IPPROTO_TCP, TCP_NODELAY) => options.no_delay = value != 0,
+        (IPPROTO_TCP, TCP_KEEPIDLE) if (1..=32767).contains(&value) =>
+            options.keep_idle_secs = value as u16,
+        (IPPROTO_TCP, TCP_KEEPINTVL) if (1..=32767).contains(&value) =>
+            options.keep_interval_secs = value as u16,
+        (IPPROTO_TCP, TCP_KEEPCNT) if (1..=127).contains(&value) =>
+            options.keep_count = value as u8,
         (IPPROTO_TCP, TCP_USER_TIMEOUT) if value >= 0 => options.user_timeout_ms = value as u32,
         (SOL_SOCKET, SO_KEEPALIVE) => options.keepalive = value != 0,
         _ => return Err(EINVAL),
@@ -1248,6 +1261,9 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
         }
         match (level, optname) {
             (IPPROTO_TCP, TCP_NODELAY) => socket.tcp_options.no_delay as u32,
+            (IPPROTO_TCP, TCP_KEEPIDLE) => socket.tcp_options.keep_idle_secs as u32,
+            (IPPROTO_TCP, TCP_KEEPINTVL) => socket.tcp_options.keep_interval_secs as u32,
+            (IPPROTO_TCP, TCP_KEEPCNT) => socket.tcp_options.keep_count as u32,
             (IPPROTO_TCP, TCP_USER_TIMEOUT) => socket.tcp_options.user_timeout_ms,
             (SOL_SOCKET, SO_KEEPALIVE) => socket.tcp_options.keepalive as u32,
             _ => return linux_err(ENOPROTOOPT),

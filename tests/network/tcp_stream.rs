@@ -347,6 +347,34 @@ fn keepalive_interval_activity_and_expiry() {
 }
 
 #[test]
+fn configured_keepalive_controls_real_probe_schedule() {
+    let _g = setup(4096);
+    let options = stream::Options {
+        keep_idle_secs: 3,
+        keep_interval_secs: 2,
+        keep_count: 2,
+        ..Default::default()
+    };
+    assert!(stream::configure(0, 42, options));
+    tick(5000);
+    assert!(sent().is_empty());
+    assert!(stream::configure(0, 42, stream::Options { keepalive: true, ..options }));
+    tick(7999);
+    assert!(sent().is_empty());
+    tick(8000);
+    assert_eq!(WIRE.lock().unwrap()[0], (false, u32::MAX, ACK, vec![]));
+    tick(9999);
+    assert_eq!(sent().len(), 1);
+    tick(10000);
+    assert_eq!(sent().len(), 2);
+    tick(11999);
+    assert!(!stream::timed_out(0, 42, false));
+    tick(12000);
+    assert!(stream::timed_out(0, 42, false));
+    assert_eq!(WIRE.lock().unwrap().last().unwrap().2, RST | ACK);
+}
+
+#[test]
 fn timeout_counts_outstanding_progress_not_idle_time_or_duplicate_acks() {
     let _g = setup(0);
     let options = stream::Options {

@@ -44,10 +44,18 @@ static int probe(int family) {
     CHECK(udp >= 0);
     CHECK(OPTION(SET,udp,&value,4)==-92);
     CHECK(set(udp,6,18,1)==-92);
+    CHECK(set(udp,6,4,30)==-92);
     CHECK(OPTION(GET,udp,&value,&size)==-92);
     CHECK(RUN(CLOSE,udp,0,0,0)==0);
     long client=RUN(SOCKET,family,1,6,0);
     CHECK(client>=0 && query(client,0));
+    CHECK(get(client,6,4)==7200 && get(client,6,5)==75 && get(client,6,6)==9);
+    for (int opt=4;opt<=6;opt++) {
+        int max=opt==6?127:32767;
+        CHECK(set(client,6,opt,max)==0 && get(client,6,opt)==max);
+        CHECK(set(client,6,opt,max+1)==-22 && set(client,6,opt,0)==-22);
+        CHECK(set(client,6,opt,-1)==-22 && get(client,6,opt)==max);
+    }
     CHECK(get(client,1,9)==0 && get(client,6,18)==0);
     CHECK(set(client,6,18,-1)==-22);
     CHECK(call(SET,client,1,9,1,4)==-14);
@@ -65,6 +73,7 @@ static int probe(int family) {
     CHECK(OPTION(GET,client,0,&size)==0 && size==0);
     long alias=RUN(DUP,client,0,0,0);
     CHECK(alias >= 0);
+    CHECK(set(alias,6,4,30)==0 && set(alias,6,5,12)==0 && set(alias,6,6,3)==0);
     CHECK(get(alias,6,18)==1500 && get(alias,1,9)==1);
     value=9;
     CHECK(OPTION(SET,alias,&value,4)==0 && query(client,1));
@@ -92,11 +101,15 @@ static int probe(int family) {
     value=1;
     CHECK(OPTION(SET,server,&value,4)==0);
     CHECK(set(server,1,9,1)==0 && set(server,6,18,3750)==0);
+    CHECK(set(server,6,4,11)==0 && set(server,6,5,4)==0 && set(server,6,6,2)==0);
     CHECK(RUN(LISTEN,server,3,0,0)==0);
     CHECK(RUN(NAME,server,address,&len,0)==0);
     CHECK(RUN(CONNECT,client,address,len,0)==0 && query(client,1));
     long peer=RUN(ACCEPT,server,0,0,0);
     CHECK(peer>=0 && query(peer,1));
+    CHECK(get(client,6,4)==30 && get(client,6,5)==12 && get(client,6,6)==3);
+    CHECK(get(peer,6,4)==11 && get(peer,6,5)==4 && get(peer,6,6)==2);
+    CHECK(set(peer,6,4,2)==0 && get(peer,6,4)==2 && get(server,6,4)==11);
     CHECK(get(peer,1,9)==1 && get(peer,6,18)==3750);
     CHECK(get(client,6,18)==1500 && get(client,1,9)==1);
     CHECK(set(peer,1,9,0)==0 && set(peer,6,18,0)==0);

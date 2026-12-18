@@ -8,11 +8,31 @@ use super::{
 };
 use crate::arch::hal::timer_current_ticks;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct Options {
     pub no_delay: bool,
     pub keepalive: bool,
+    pub keep_idle_secs: u16,
+    pub keep_interval_secs: u16,
+    pub keep_count: u8,
     pub user_timeout_ms: u32,
+}
+
+impl Options {
+    pub(crate) const DEFAULT: Self = Self {
+        no_delay: false,
+        keepalive: false,
+        keep_idle_secs: 7200,
+        keep_interval_secs: 75,
+        keep_count: 9,
+        user_timeout_ms: 0,
+    };
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
 #[derive(Default)]
@@ -297,10 +317,6 @@ pub(super) fn peer_activity(t: &mut Tcb, now: u32) {
     t.stream.probes = 0;
 }
 
-const KEEP_IDLE_MS: u64 = 7_200_000;
-const KEEP_INTERVAL_MS: u64 = 75_000;
-const KEEP_COUNT: u32 = 9;
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Maintenance {
     None,
@@ -332,19 +348,22 @@ pub(super) fn maintenance(t: &Tcb, now: u32, hz: u64) -> Maintenance {
         return Maintenance::None;
     }
     let idle = elapsed_ms(now, t.stream.last_input, hz);
+    let options = t.stream.options;
     if t.stream.probes == 0 {
-        return if idle >= KEEP_IDLE_MS {
+        return if idle >= u64::from(options.keep_idle_secs) * 1000 {
             Maintenance::Probe
         } else {
             Maintenance::None
         };
     }
-    if elapsed_ms(now, t.stream.last_probe, hz) < KEEP_INTERVAL_MS {
+    if elapsed_ms(now, t.stream.last_probe, hz) < u64::from(options.keep_interval_secs) * 1000 {
         return Maintenance::None;
     }
     // USER_TIMEOUT overrides the normal keepalive retry limit, but does
     // not start keepalive early on an otherwise healthy idle connection.
-    if (deadline != 0 && idle >= deadline) || (deadline == 0 && t.stream.probes >= KEEP_COUNT) {
+    if (deadline != 0 && idle >= deadline)
+        || (deadline == 0 && t.stream.probes >= u32::from(options.keep_count))
+    {
         Maintenance::Expire
     } else {
         Maintenance::Probe
