@@ -9,6 +9,13 @@ extern void *mmap(void *, unsigned long, int, int, int, long);
 extern void _exit(int) __attribute__((noreturn));
 extern int printf(const char *, ...), puts(const char *), usleep(unsigned);
 extern void exit(int) __attribute__((noreturn));
+extern int pthread_create(unsigned long *, const void *, void *(*)(void *), void *);
+extern int pthread_join(unsigned long, void **);
+extern int pipe2(int *, int);
+extern long send(int, const void *, unsigned long, int);
+extern long read(int, void *, unsigned long), write(int, const void *, unsigned long);
+struct pollfd { int fd; short events, revents; };
+extern int poll(struct pollfd *, unsigned long, int);
 
 enum { realtime = 0, monotonic = 1, bitset = 9, wall = 256, private = 128,
        timeout = 110, mismatch = 11 };
@@ -102,6 +109,58 @@ static int teardown(int clock_nr, int futex_nr, int memfd_nr) {
     return 0;
 }
 
+// A worker cannot signal its caller until the thread polling a wakeup
+// pipe exits. Keep both waits bounded so a missing pipe wake fails fast.
+struct chain {
+    int fd[2], futex_nr;
+    _Atomic int polling, done;
+};
+
+static void *poller(void *arg) {
+    struct chain *c = arg;
+    struct pollfd p = { c->fd[0], 1, 0 };
+    char ch;
+    c->polling = 1;
+    if (poll(&p, 1, 1000) != 1 || !(p.revents & 1)) return 0;
+    return read(p.fd, &ch, 1) == 1 && ch == 'w' ? c : 0;
+}
+
+static void *worker(void *arg) {
+    struct chain *c = arg;
+    unsigned long tid;
+    void *result = 0;
+    if (!pthread_create(&tid, 0, poller, c)) {
+        for (int i = 0; i < 500 && !c->polling; ++i) usleep(1000);
+        usleep(20000);
+        // MSG_NOSIGNAL, then the write fallback only on ENOTSOCK.
+        if (send(c->fd[1], "w", 1, 0x4000) == -1 && ERRNO == 88)
+            write(c->fd[1], "w", 1);
+        if (pthread_join(tid, &result)) result = 0;
+    }
+    c->done = 1;
+    syscall(c->futex_nr, &c->done, 1 | private, 1, 0, 0, 0);
+    return result;
+}
+
+static int wake_chain(int clock_nr, int futex_nr) {
+    struct chain c = { .futex_nr = futex_nr };
+    CHECK(!pipe2(c.fd, 0x800));
+    long long deadline[2] = {0};
+    CHECK(!syscall(clock_nr, monotonic, deadline));
+    deadline[0] += 3;
+    unsigned long tid;
+    CHECK(!pthread_create(&tid, 0, worker, &c));
+    while (!c.done) {
+        long n = syscall(futex_nr, &c.done, bitset | private, 0, deadline, 0, ~0u);
+        CHECK(!n || (n == -1 && ERRNO == mismatch));
+    }
+    void *result;
+    CHECK(!pthread_join(tid, &result) && result == &c);
+    CHECK(!close(c.fd[0]) && !close(c.fd[1]));
+    puts("FUTEX POLL JOIN PASS");
+    return 0;
+}
+
 static int probe(int clock_nr, int futex_nr, int wide) {
     CHECK(!wait_for(clock_nr, futex_nr, wide, realtime, 20));
     CHECK(!wait_for(clock_nr, futex_nr, wide, realtime, 0));
@@ -111,7 +170,7 @@ static int probe(int clock_nr, int futex_nr, int wide) {
 
 #ifdef __i386__
 __attribute__((force_align_arg_pointer)) void _start(void) {
-    if (probe(265, 240, 0) || probe(403, 422, 1) || teardown(403, 422, 356)) exit(1);
+    if (probe(265, 240, 0) || probe(403, 422, 1) || teardown(403, 422, 356) || wake_chain(403, 422)) exit(1);
     puts("LXE_FUTEX_TIME_OK");
     exit(0);
 }
@@ -119,6 +178,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
 int main(void) {
     CHECK(!probe(228, 202, 1));
     CHECK(!teardown(228, 202, 319));
+    CHECK(!wake_chain(228, 202));
     puts("LXE_FUTEX_TIME_OK");
     return 0;
 }
