@@ -15,8 +15,8 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Component | PE architecture | Result |
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
-| Extracted ODT `setup.exe /configure odt.xml` | i386 | Loaded the configuration through MSXML 6. Delay-loading [SHLWAPI #154](https://github.com/brianmayclone/anyos/issues/154) raised `0xc06d007e` |
-| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. The independent child exited with 3 |
+| Extracted ODT `setup.exe /configure odt.xml` | i386 | Read the XML through MSXML 6 and opened a preparation window. The offline run returned 3 |
+| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. Its child read the product metadata and copied the version cabinet. It then needed [WinTrust #173](https://github.com/brianmayclone/anyos/issues/173) |
 | `InspectorOfficeGadget.exe` from `i320.cab` | i386 managed PE | A separate launch stopped at `mscoree.dll!_CorExeMain` with code 127 |
 | Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
@@ -53,7 +53,12 @@ The runner staged the extracted setup using cabextract. A trace of
 `/configure` confirmed a successful local XML load and queries for
 `IXMLDOMElement`. Further runs passed [CRT conversions #148](https://github.com/brianmayclone/anyos/issues/148),
 [the SSE2 power helper #152](https://github.com/brianmayclone/anyos/issues/152)
-and [strtoll #153](https://github.com/brianmayclone/anyos/issues/153).
+[strtoll #153](https://github.com/brianmayclone/anyos/issues/153),
+[SHLWAPI #154](https://github.com/brianmayclone/anyos/issues/154),
+[thread cancellation scopes #160](https://github.com/brianmayclone/anyos/issues/160)
+and [timer callbacks #161](https://github.com/brianmayclone/anyos/issues/161).
+The deployment tool progressed past the separate missing imports for
+`wcsftime`, `__stdio_common_vsscanf` and `FormatMessageA`.
 This does not establish that all deployment settings
 were applied. A failed dynamic lookup can be optional.
 The [URLMON subset](https://github.com/brianmayclone/anyos/issues/82)
@@ -73,7 +78,11 @@ activation, Word or Excel. The client also calls unresolved resource,
 formatting and CRT functions before the throw. The original cause of that
 exception remains undetermined. The full offline suite also ran the optional
 signed-file query against the original deployment tool and returned 0.
-This tests reading a signature, without establishing publisher trust.
+[The metadata decoder #167](https://github.com/brianmayclone/anyos/issues/167)
+reads the product description from the nested Authenticode message.
+Both PE formats can now [copy file contents #170](https://github.com/brianmayclone/anyos/issues/170)
+through WXE handles. File timestamps and extended attributes are still
+missing. Parsing signed metadata alone cannot establish publisher trust.
 
 The Win64 runtime now provides [read-only MSI queries](installer.md),
 Winsock startup and address resolution, COM apartment lifetime and

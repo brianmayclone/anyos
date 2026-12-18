@@ -136,9 +136,11 @@ message and its OK button. In an online guest, the updater fetched
 Valve’s HTTPS manifest, downloaded all 504,927 KB, extracted 13,352
 files and installed the update. The second update also completed. The
 client started `steamsysinfo`, `steamwebhelper.sh` and the Steam runtime
-checks. The runtime now passes the [mount namespace](https://github.com/brianmayclone/anyos/issues/140)
-and [signal descriptor](https://github.com/brianmayclone/anyos/issues/143)
-steps. Bubblewrap stops when it tries to [mount tmpfs](https://github.com/brianmayclone/anyos/issues/146).
+checks. Valve’s unmodified `steam-runtime-check-requirements` and a
+Bubblewrap root-bind test now both return 0. LXE handles [private tmpfs
+mounts](https://github.com/brianmayclone/anyos/issues/146), [root switches
+and recursive binds](https://github.com/brianmayclone/anyos/issues/164)
+and [named pipes](https://github.com/brianmayclone/anyos/issues/85) in anyOS.
 Sign-in and gameplay remain unverified.
 
 [![Valve's updater downloading Steam packages in an LXE window](assets/screenshots/anyos-steam-lxe.png)](tests/compat/linux_gui.md#linux-i386-compatibility-mode)
@@ -169,10 +171,11 @@ Impress also opened. On [WXE](docs/wxe/cli.md#libreoffice), the Windows x64
 build reports its version. [Windows desktop support is in progress](https://github.com/brianmayclone/anyos/issues/7).
 
 [Microsoft Office installation on WXE](docs/wxe/office.md) is blocked.
-The deployment and retail installers start Windows worker threads through
-[WXE on x86-64](docs/wxe/pe32.md). The retail bootstrap opened its first
-352 × 216 window. The retail disc launcher now starts `Setup32.exe`
-through WXE. The launcher returned 0 and its child exited with 3.
+The Deployment Tool opens its preparation window under
+[WXE on x86-64](docs/wxe/pe32.md). The retail launcher starts `Setup32.exe`,
+which reads its embedded product configuration, opens the version cabinet
+and copies it into the Click-to-Run staging directory. The next step is
+[verifying the signed cabinet](https://github.com/brianmayclone/anyos/issues/173).
 The original 64-bit integration helper launches
 the Click-to-Run client as a separate process. The client
 exits with a C++ exception. Guest tests cover HTTP over loopback, pipes,

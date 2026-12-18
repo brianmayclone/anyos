@@ -78,9 +78,27 @@ After [executable path resolution #136](https://github.com/brianmayclone/anyos/i
 the unprivileged launcher and the original `steam-runtime-check-requirements`
 both reached Bubblewrap. The latest guest passed user and mount namespace
 creation, the `MS_SLAVE` request and [signalfd #143](https://github.com/brianmayclone/anyos/issues/143).
-Both paths stopped at [mounting tmpfs #146](https://github.com/brianmayclone/anyos/issues/146)
-with `EOPNOTSUPP`. The standalone checker returned 71. The launcher
-also reported a missing `/dev/fd/62` and an unavailable runtime logger.
+The original requirements checker and an independent
+`srt-bwrap --bind / / /bin/true` test now both exit 0. The unmodified
+launcher also reports that client requirements are satisfied.
+
+- [Private tmpfs #146](https://github.com/brianmayclone/anyos/issues/146)
+  stores data in bounded anyOS memory. The namespace test verifies
+  quotas, mode bits, open file lifetimes and lazy unmounts.
+- [The initial pivot #157](https://github.com/brianmayclone/anyos/issues/157)
+  moves the original root under the temporary tree. [Recursive binds
+  and a second pivot #164](https://github.com/brianmayclone/anyos/issues/164)
+  preserve the visible submounts, procfs and open directory handles. Both
+  switches require a private namespace with a single task. Disk bind
+  remounts can tighten `nosuid` and `nodev`. General read-only and
+  `noexec` disk remounts remain unsupported.
+- The launcher uses [descriptor links #159](https://github.com/brianmayclone/anyos/issues/159)
+  for Bash process substitution and [parent symlinks #162](https://github.com/brianmayclone/anyos/issues/162)
+  to create its log directory. The [named pipe #85](https://github.com/brianmayclone/anyos/issues/85)
+  now connects the logger to native pipe endpoints. FIFO names are
+  transient and support stat and unlink. Directory enumeration and
+  renaming a FIFO are still missing.
+
 Sign-in, game rendering, sound and input remain unverified.
 Reading a local Steam Snap is a separate
 [package inspection test](../../docs/lxe/cli.md#inspect-a-local-snap).
