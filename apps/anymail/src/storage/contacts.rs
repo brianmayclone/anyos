@@ -62,10 +62,26 @@ impl AddressBook {
 
     /// Reload from `contactsd` if it changed (e.g. edited in the Contacts app).
     pub fn refresh(&mut self) {
+        let Ok(mut c) = libcontacts::Contacts::connect() else { return };
         if !self.backend {
+            // contactsd was not running when anyMail started. Attach now
+            // and move the local list over so nothing is lost.
+            if let Err(e) = c.version() {
+                crate::applog::warn("", &alloc::format!("contacts: refresh VER failed {:?}", e));
+                return;
+            }
+            let mut ok = true;
+            for old in &self.contacts {
+                ok &= Self::push_to_system(&mut c, old).is_some();
+            }
+            if ok {
+                let _ = schema().write_string("config/contacts_json", MIGRATED);
+            }
+            self.backend = true;
+            self.version = c.version().unwrap_or(0);
+            self.fill_from(&mut c);
             return;
         }
-        let Ok(mut c) = libcontacts::Contacts::connect() else { return };
         match c.version() {
             Ok(v) if v != self.version => {
                 self.version = v;
@@ -149,8 +165,16 @@ impl AddressBook {
             };
         }
         // Prefer the system address book; move the old list over exactly once.
-        if let Ok(mut c) = libcontacts::Contacts::connect() {
-            if c.version().is_ok() {
+        let conn = libcontacts::Contacts::connect();
+        if let Err(e) = &conn {
+            crate::applog::warn("", &alloc::format!("contacts: load connect failed {:?}", e));
+        }
+        if let Ok(mut c) = conn {
+            let ver = c.version();
+            if let Err(e) = &ver {
+                crate::applog::warn("", &alloc::format!("contacts: load VER failed {:?}", e));
+            }
+            if ver.is_ok() {
                 let mut ok = true;
                 for old in &legacy.contacts {
                     ok &= Self::push_to_system(&mut c, old).is_some();
@@ -158,6 +182,7 @@ impl AddressBook {
                 if ok && !migrated {
                     let _ = schema().write_string("config/contacts_json", MIGRATED);
                 }
+                crate::applog::info("", "contacts: attached to contactsd");
                 let mut book = Self::new();
                 book.backend = true;
                 book.version = c.version().unwrap_or(0);
@@ -316,6 +341,9 @@ impl AddressBook {
 
     /// Auto-learn contacts from sent mail headers.
     pub fn learn_from_addresses(&mut self, addresses: &[crate::mail::rfc2822::EmailAddress]) {
+        if !addresses.is_empty() && !self.backend {
+            crate::applog::warn("", "contacts: learning locally (no contactsd backend)");
+        }
         for addr in addresses {
             if !addr.address.is_empty() {
                 let exists = self.contacts.iter().any(|c| c.email.eq_ignore_ascii_case(&addr.address));
@@ -325,8 +353,9 @@ impl AddressBook {
                     if self.backend {
                         // One-off connection: this runs on the sync worker thread.
                         if let Ok(mut c) = libcontacts::Contacts::connect() {
-                            if let Some(id) = Self::push_to_system(&mut c, &entry) {
-                                entry.id = id;
+                            match Self::push_to_system(&mut c, &entry) {
+                                Some(id) => entry.id = id,
+                                None => crate::applog::warn("", &alloc::format!("contacts: learn PUT failed for {}", entry.email)),
                             }
                         }
                     }

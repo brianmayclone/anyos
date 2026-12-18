@@ -451,6 +451,9 @@ fn sync_imap_async(
                         if let Some(body_data) = body {
                             let mut s = summary;
                             if !account.headers_only {
+                                if s.size == 0 {
+                                    s.size = body_data.len() as u64;
+                                }
                                 let msg_path =
                                     maildir::message_path(base_dir, &account.id, folder_name, uid);
                                 maildir::save_message(&msg_path, &body_data);

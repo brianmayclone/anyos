@@ -132,4 +132,6 @@ pub enum ComposeMode {
     ReplyAll,
     Forward,
     Draft,
+    /// Copy a received/sent message into a new, freely editable one.
+    EditAsNew,
 }

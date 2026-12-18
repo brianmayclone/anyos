@@ -123,8 +123,122 @@ pub fn parse_date(input: &str) -> String {
     push_padded(&mut result, day, 2);
     result.push(' ');
     result.push_str(time);
+    // Keep the zone of the sender (`+0100`); the wall-clock part stays first
+    // so prefix comparisons and sorting keep working.
+    if let Some(zone) = parts.get(4).and_then(|z| normalize_zone(z)) {
+        result.push(' ');
+        result.push_str(&zone);
+    }
 
     result
+}
+
+/// `+0100`, `-0530`, `GMT`, `UT`, `Z` and the US zone names as `[+-]hhmm`.
+fn normalize_zone(z: &str) -> Option<String> {
+    let b = z.as_bytes();
+    if b.len() == 5 && (b[0] == b'+' || b[0] == b'-') && b[1..].iter().all(|c| c.is_ascii_digit()) {
+        return Some(String::from(z));
+    }
+    let off = match z {
+        "GMT" | "UT" | "UTC" | "Z" => "+0000",
+        "EST" => "-0500",
+        "EDT" => "-0400",
+        "CST" => "-0600",
+        "CDT" => "-0500",
+        "MST" => "-0700",
+        "MDT" => "-0600",
+        "PST" => "-0800",
+        "PDT" => "-0700",
+        _ => return None,
+    };
+    Some(String::from(off))
+}
+
+/// Zone of a stored date (`2026-01-03 11:00:00 +0100`) as `+01:00`.
+pub fn date_zone(date_str: &str) -> Option<String> {
+    let z = date_str.get(19..)?.trim();
+    let b = z.as_bytes();
+    if b.len() == 5 && (b[0] == b'+' || b[0] == b'-') {
+        let mut s = String::new();
+        s.push(b[0] as char);
+        s.push_str(&z[1..3]);
+        s.push(':');
+        s.push_str(&z[3..5]);
+        Some(s)
+    } else {
+        None
+    }
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Sort key of a stored date: the moment in UTC as `YYYY-MM-DD HH:MM:SS`.
+/// The stored string (sender's wall clock + zone) is what gets displayed;
+/// ordering must use this key so mails from different zones sort correctly.
+pub fn sort_key(date_str: &str) -> String {
+    let b = date_str.as_bytes();
+    if b.len() < 16 || b[4] != b'-' {
+        return String::from(date_str);
+    }
+    let num = |a: usize, e: usize| date_str.get(a..e).and_then(|x| x.parse::<i64>().ok());
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi)) = (num(0, 4), num(5, 7), num(8, 10), num(11, 13), num(14, 16)) else {
+        return String::from(date_str);
+    };
+    let sec = if b.len() >= 19 { num(17, 19).unwrap_or(0) } else { 0 };
+    let zone = if b.len() >= 25 { date_str.get(20..25).unwrap_or("") } else { "" };
+    let zb = zone.as_bytes();
+    let mut off = 0i64; // minutes east of UTC
+    if zb.len() == 5 && (zb[0] == b'+' || zb[0] == b'-') {
+        let zh = zone[1..3].parse::<i64>().unwrap_or(0);
+        let zm = zone[3..5].parse::<i64>().unwrap_or(0);
+        off = (zh * 60 + zm) * if zb[0] == b'-' { -1 } else { 1 };
+    }
+    let total = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec - off * 60;
+    let days = total.div_euclid(86400);
+    let rem = total.rem_euclid(86400);
+    let (cy, cm, cd) = civil_from_days(days);
+    alloc::format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", cy, cm, cd, rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Long form for the message header: `03.01.2026 11:00:00 +01:00`.
+pub fn format_date_full(date_str: &str) -> String {
+    if date_str.len() >= 19 && date_str.as_bytes()[4] == b'-' {
+        let mut s = String::new();
+        s.push_str(&date_str[8..10]);
+        s.push('.');
+        s.push_str(&date_str[5..7]);
+        s.push('.');
+        s.push_str(&date_str[0..4]);
+        s.push(' ');
+        s.push_str(&date_str[11..19]);
+        if let Some(z) = date_zone(date_str) {
+            s.push(' ');
+            s.push_str(&z);
+        }
+        return s;
+    }
+    String::from(date_str)
 }
 
 /// Format a date string for display (shorter form).
@@ -139,6 +253,10 @@ pub fn format_date_short(date_str: &str) -> String {
         s.push_str(&date_str[0..4]); // YYYY
         s.push(' ');
         s.push_str(&date_str[11..16]); // HH:MM
+        if let Some(z) = date_zone(date_str) {
+            s.push(' ');
+            s.push_str(&z);
+        }
         return s;
     }
     String::from(date_str)

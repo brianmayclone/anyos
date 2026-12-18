@@ -24,6 +24,8 @@ struct HtmlView {
     id: usize,
     /// Height of the header label above the body inside `panel`.
     header_h: u32,
+    /// Height of the attachment strip below the body.
+    footer_h: u32,
     webview: WebView,
     panel: anyui::View,
     banner: anyui::Button,
@@ -48,6 +50,8 @@ struct HtmlView {
     dark: bool,
     /// Theme the current message was rendered for.
     light_theme: bool,
+    /// User-selected message zoom in percent.
+    zoom: u16,
 }
 
 /// All web views (main preview, tabs, message windows). Slots of closed
@@ -89,6 +93,7 @@ pub(crate) fn init(panel: &anyui::View, header_h: u32) -> usize {
     views().push(Some(alloc::boxed::Box::new(HtmlView {
             id,
             header_h,
+            footer_h: 0,
             webview,
             panel: panel.clone(),
             banner,
@@ -105,6 +110,7 @@ pub(crate) fn init(panel: &anyui::View, header_h: u32) -> usize {
             saved_status: String::new(),
             dark: false,
             light_theme: anyui::theme::is_light(),
+            zoom: 100,
     })));
     unsafe {
         if !TIMER_STARTED {
@@ -113,6 +119,26 @@ pub(crate) fn init(panel: &anyui::View, header_h: u32) -> usize {
         }
     }
     id
+}
+
+/// The header above the body changed height.
+pub(crate) fn set_header_height(id: usize, h: u32) {
+    if let Some(v) = view(id) {
+        v.header_h = h;
+        if v.loaded {
+            sync_size(v, true);
+        }
+    }
+}
+
+/// The attachment strip below the body changed height.
+pub(crate) fn set_footer_height(id: usize, h: u32) {
+    if let Some(v) = view(id) {
+        v.footer_h = h;
+        if v.loaded {
+            sync_size(v, true);
+        }
+    }
 }
 
 /// Drop the web view `id` (its tab or window is going away).
@@ -152,6 +178,10 @@ fn render_current(v: &mut HtmlView, fresh_with: Option<&[Attachment]>) {
     v.webview.clear_stylesheets();
     if v.dark {
         v.webview.add_stylesheet(DARK_CSS);
+    }
+    if v.zoom != 100 {
+        let css = format!("body {{ font-size: {}% !important; }}", v.zoom);
+        v.webview.add_stylesheet(&css);
     }
     v.webview.set_url("");
     v.webview.set_html_no_js(&v.html);
@@ -195,6 +225,19 @@ pub(crate) fn is_active(id: usize) -> bool {
     view(id).map_or(false, |v| v.loaded)
 }
 
+/// Change the text zoom of one HTML message and re-render it.
+pub(crate) fn set_zoom(id: usize, percent: u16) {
+    let Some(v) = view(id) else { return };
+    let percent = percent.clamp(50, 200);
+    if v.zoom == percent { return; }
+    v.zoom = percent;
+    if v.loaded { render_current(v, None); }
+}
+
+pub(crate) fn zoom(id: usize) -> u16 {
+    view(id).map_or(100, |v| v.zoom)
+}
+
 fn sync_size(v: &mut HtmlView, force: bool) {
     let (w, h) = v.panel.get_size();
     let rows = if v.remote_urls.is_empty() {
@@ -205,7 +248,7 @@ fn sync_size(v: &mut HtmlView, force: bool) {
         1
     };
     let banner = rows * BANNER_HEIGHT;
-    let h = h.saturating_sub(v.header_h + banner);
+    let h = h.saturating_sub(v.header_h + v.footer_h + banner);
     if w == 0 || h == 0 || (!force && (w, h) == v.last_size) {
         return;
     }

@@ -11,7 +11,9 @@
 mod account_prefs;
 mod autodiscover;
 mod applog;
+mod columns;
 mod compose_win;
+mod folder_mgmt;
 mod html_view;
 mod image_loader;
 mod link;
@@ -59,7 +61,6 @@ anyos_std::entry!(main);
 // Constants
 // ═══════════════════════════════════════════════════════════════════════════
 
-const NUM_GRID_COLS: usize = 6;
 
 anyos_std::global_app_state!(AppState);
 
@@ -868,13 +869,11 @@ fn main() {
     btn_reply_all.set_size(34, 34);
     btn_reply_all.set_system_icon("corner-up-left", anyui::IconType::Outline, colors.text, 24);
     btn_reply_all.set_tooltip(t("Reply All"));
-    btn_reply_all.set_visible(false);
 
     let btn_forward = toolbar.add_icon_button("");
     btn_forward.set_size(34, 34);
     btn_forward.set_system_icon("mail-forward", anyui::IconType::Outline, colors.text, 24);
     btn_forward.set_tooltip(t("Forward"));
-    btn_forward.set_visible(false);
 
     toolbar.add_separator();
 
@@ -888,7 +887,6 @@ fn main() {
     btn_junk.set_size(34, 34);
     btn_junk.set_system_icon("mail-x", anyui::IconType::Outline, colors.text, 24);
     btn_junk.set_tooltip(t("Junk"));
-    btn_junk.set_visible(false);
 
     let btn_delete = toolbar.add_icon_button("");
     btn_delete.set_size(34, 34);
@@ -917,7 +915,6 @@ fn main() {
     btn_contacts.set_size(34, 34);
     btn_contacts.set_system_icon("address-book", anyui::IconType::Outline, colors.text, 24);
     btn_contacts.set_tooltip(t("Contacts"));
-    btn_contacts.set_visible(false);
 
     win.add(&toolbar);
 
@@ -1056,18 +1053,12 @@ fn main() {
     content_split.set_split_ratio(40);
 
     // Message grid (top of right)
-    let msg_grid = ui::list::build(colors.editor_bg, colors.text, t);
+    columns::load(&base_dir);
+    let msg_grid = columns::build_grid(colors.editor_bg, colors.text);
     content_split.add(&msg_grid);
 
     // Preview pane (bottom of right)
-    let (preview_panel, preview_header, preview_body) = ui::preview::build(
-        colors.card_bg,
-        colors.editor_bg,
-        colors.text_secondary,
-        colors.text,
-    );
-
-    html_view::init(&preview_panel, 74);
+    let (preview_panel, preview_pane) = ui::msgpane::build();
     content_split.add(&preview_panel);
 
     // Right side: tab bar (only visible while message tabs are open) and the
@@ -1086,8 +1077,13 @@ fn main() {
     win.add(&main_split);
 
     // ── Context menu for message grid ──────────────────────────────────
+    // Index = position in this list (separators count); see `on_context_action`.
     let ctx_items = format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|-|{}|{}|{}|{}|{}|{}|{}|{}|{}|-|{}|{}|{}|{}|{}",
+        t("Reply"),
+        t("Reply All"),
+        t("Forward"),
+        t("Edit as New"),
         t("Mark as Read"),
         t("Mark as Unread"),
         t("Toggle Star"),
@@ -1099,7 +1095,9 @@ fn main() {
         t("Create Filter from Message..."),
         t("Open in New Tab"),
         t("Open in New Window"),
-        t("View Source")
+        t("View Source"),
+        t("Export Message..."),
+        t("Columns...")
     );
     let ctx_menu = anyui::ContextMenu::new(&ctx_items);
     msg_grid.set_context_menu(&ctx_menu);
@@ -1127,8 +1125,7 @@ fn main() {
             category_summary: category_summary.clone(),
             folder_tree: folder_tree.clone(),
             msg_grid: msg_grid.clone(),
-            preview_header: preview_header.clone(),
-            preview_body: preview_body.clone(),
+            preview_pane,
             status_label: status_label.clone(),
             btn_new: btn_new.clone(),
             btn_reply: btn_reply.clone(),
@@ -1176,12 +1173,15 @@ fn main() {
         .item(10, "Compose", 0)
         .item(11, "Reply", 0)
         .item(12, "Forward", 0)
+        .item(19, "Edit as New", 0)
         .separator()
         .item(13, "Delete", 0)
         .separator()
         .item(14, "Open in New Tab", 0)
         .item(15, "Open in New Window", 0)
         .item(16, "View Source", 0)
+        .item(18, "Export Message...", 0)
+        .item(19, "Save Attachment...", 0)
         .item(17, "Close Tab", 0)
         .end_menu()
         .menu("View")
@@ -1189,6 +1189,12 @@ fn main() {
         .item(41, "Layout: Folders | List | Preview", 0)
         .item(42, "Layout: List above Preview (no folders)", 0)
         .item(43, "Layout: Folders | List (no preview)", 0)
+        .separator()
+        .item(44, "Columns...", 0)
+        .separator()
+        .item(45, "Zoom In", 0)
+        .item(46, "Zoom Out", 0)
+        .item(47, "Actual Size", 0)
         .end_menu()
         .menu("Tools")
         .item(20, "Account Settings", 0)
@@ -1221,7 +1227,14 @@ fn main() {
         17 => {
             msgview::close_active_tab();
         }
+        18 => export_selected_message(),
+        19 => open_compose(ComposeMode::EditAsNew),
+        19 => save_selected_attachment(),
         40..=43 => layout::apply(layout::Layout::from_index(e.item_id - 40), true),
+        44 => open_column_chooser(),
+        45 => zoom_preview(10),
+        46 => zoom_preview(-10),
+        47 => zoom_preview(0),
         20 => open_account_setup(false),
         30 => settings::open(settings::Page::Accounts),
         28 => open_account_add(),
@@ -1339,6 +1352,10 @@ fn main() {
         3 => open_compose(ComposeMode::New),
         5 => open_account_add(),
         6 => confirm_remove_account(),
+        8 => folder_mgmt::new_folder_dialog(),
+        9 => folder_mgmt::delete_current(),
+        10 => folder_mgmt::move_current(-1),
+        11 => folder_mgmt::move_current(1),
         _ => {}
     });
 
@@ -1358,6 +1375,35 @@ fn main() {
                 }
             }
         }
+    });
+
+    // Drag a row onto a folder. The payload contains the account and UID so
+    // a stale visual selection cannot move the wrong message.
+    msg_grid.set_draggable(true);
+    msg_grid.on_drag_start(|_| {
+        let a = app();
+        let Some(idx) = a.selected_msg_idx else { return };
+        let Some(msg) = a.messages.get(idx) else { return };
+        let mut payload = Vec::with_capacity(8);
+        payload.extend_from_slice(&(a.current_account as u32).to_le_bytes());
+        payload.extend_from_slice(&msg.uid.to_le_bytes());
+        anyui::drag_set_payload(anyui::DND_FORMAT_CUSTOM, &payload, anyui::DND_EFFECT_MOVE);
+    });
+    folder_tree.set_drop_target(true);
+    folder_tree.set_drop_formats(anyui::dnd_format_mask(anyui::DND_FORMAT_CUSTOM));
+    folder_tree.on_drag_enter(|_| { anyui::drag_accept(anyui::DND_EFFECT_MOVE); });
+    folder_tree.on_drop(|_| {
+        let (payload, format) = anyui::drag_get_payload();
+        if format != anyui::DND_FORMAT_CUSTOM || payload.len() != 8 { return; }
+        let account = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
+        let uid = u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
+        let node = app().folder_tree.hovered();
+        let target = app().folders.iter().find(|f| f.node_id == node).map(|f| (f.account_idx, f.folder_name.clone()));
+        let Some((target_account, folder)) = target else { return };
+        if target_account != account || account != app().current_account { return; }
+        let Some(idx) = app().messages.iter().position(|m| m.uid == uid) else { return };
+        app().selected_msg_idx = Some(idx);
+        move_selected_message_to(&folder, 0, anyos_std::i18n::t("Message moved"));
     });
 
     ctx_menu.on_item_click(|e| {
@@ -1385,10 +1431,36 @@ fn main() {
                 msgview::cycle_tab(if e.shift() { -1 } else { 1 });
             } else if c == b'u' as u32 || c == b'U' as u32 {
                 open_selected(OpenKind::Source);
+            } else if c == b'+' as u32 || c == b'=' as u32 {
+                zoom_preview(10);
+            } else if c == b'-' as u32 {
+                zoom_preview(-10);
+            } else if c == b'0' as u32 {
+                zoom_preview(0);
             }
         } else {
             let k = e.keycode;
-            if k == anyui::KEY_DELETE {
+            let c = e.char_code;
+            if c == b'j' as u32 || c == b'J' as u32 || k == anyui::KEY_DOWN {
+                select_relative_message(1);
+            } else if c == b'k' as u32 || c == b'K' as u32 || k == anyui::KEY_UP {
+                select_relative_message(-1);
+            } else if c == b'r' as u32 || c == b'R' as u32 {
+                open_compose(ComposeMode::Reply);
+            } else if c == b'a' as u32 || c == b'A' as u32 {
+                on_archive();
+            } else if c == b's' as u32 || c == b'S' as u32 {
+                if let Some(idx) = app().selected_msg_idx {
+                    let set = idx < app().messages.len() && !app().messages[idx].is_flagged();
+                    mark_message_flag(idx, FLAG_FLAGGED, set);
+                }
+            } else if c == b'u' as u32 || c == b'U' as u32 {
+                if let Some(idx) = app().selected_msg_idx {
+                    mark_message_flag(idx, FLAG_SEEN, false);
+                }
+            } else if k == anyui::KEY_ENTER {
+                open_selected(OpenKind::Tab);
+            } else if k == anyui::KEY_DELETE {
                 on_delete();
             } else if k == anyui::KEY_F5 {
                 on_get_mail();
@@ -1408,6 +1480,7 @@ fn main() {
     });
     app().sync_poll_timer_id = sync_poll_timer;
     anyui::set_timer(500, oauth_tick);
+    anyui::set_timer(1000, || columns::tick(&app().base_dir));
     anyui::set_timer(40, search::tick);
 
     // ── Start periodic mail check timer ──────────────────────────────
@@ -1466,8 +1539,8 @@ fn populate_folder_tree() {
         // Ensure local dirs
         maildir::ensure_dirs(&a.base_dir, &account.id);
 
-        // Default folders
-        let default_folders = ["INBOX", "Sent", "Drafts", "Archive", "Trash", "Spam"];
+        // Standard folders, folders the user created and folders the server
+        // reported, in the order the user arranged them.
         let special_uses = [
             SpecialUse::Inbox,
             SpecialUse::Sent,
@@ -1476,30 +1549,31 @@ fn populate_folder_tree() {
             SpecialUse::Trash,
             SpecialUse::Spam,
         ];
+        let mut entries: Vec<(String, SpecialUse)> = Vec::new();
+        for (i, name) in folder_mgmt::BUILTIN.iter().enumerate() {
+            entries.push((String::from(*name), special_uses[i]));
+        }
+        for name in storage::local::folders(&a.base_dir, &account.id) {
+            if !entries.iter().any(|(n, _)| *n == name) {
+                entries.push((name, SpecialUse::None));
+            }
+        }
+        for (name, su) in folder_mgmt::extra_of(&account.id) {
+            if !entries.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                entries.push((name, su));
+            }
+        }
+        folder_mgmt::apply_order(&a.base_dir, &account.id, &mut entries);
 
-        for (i, folder_name) in default_folders.iter().enumerate() {
-            let node_id = a.folder_tree.add_child(root, folder_name);
-            ui::style::tree_icon(&a.folder_tree, node_id, ui::style::folder_glyph(folder_name), tc().accent);
+        for (name, su) in entries {
+            let node_id = a.folder_tree.add_child(root, &name);
+            ui::style::tree_icon(&a.folder_tree, node_id, ui::style::folder_glyph(&name), tc().accent);
             a.folders.push(FolderInfo {
                 account_idx: acct_idx,
-                folder_name: String::from(*folder_name),
-                special_use: special_uses[i],
+                folder_name: name,
+                special_use: su,
                 node_id,
             });
-        }
-
-        // Folders the user created in a storage-only account.
-        {
-            for name in storage::local::folders(&a.base_dir, &account.id) {
-                let node_id = a.folder_tree.add_child(root, &name);
-                ui::style::tree_icon(&a.folder_tree, node_id, "folder", tc().accent);
-                a.folders.push(FolderInfo {
-                    account_idx: acct_idx,
-                    folder_name: name,
-                    special_use: SpecialUse::None,
-                    node_id,
-                });
-            }
         }
     }
 }
@@ -1537,10 +1611,7 @@ fn load_folder_messages() {
     a.current_full_msg = None;
 
     // Clear preview
-    a.preview_header.set_text("");
-    html_view::hide(0);
-    a.preview_body.set_visible(true);
-    a.preview_body.set_text("");
+    ui::msgpane::clear(a.preview_pane);
 
     update_category_summary();
     apply_filters();
@@ -1706,44 +1777,37 @@ fn refresh_grid() {
     }
 
     // Build cell data and colors
-    let mut text_colors = vec![colors.text_secondary; count * NUM_GRID_COLS];
-    let mut bg_colors = vec![0u32; count * NUM_GRID_COLS];
+    let cols: Vec<columns::Col> = columns::logical().to_vec();
+    let ncols = cols.len().max(1);
+    let mut text_colors = vec![colors.text_secondary; count * ncols];
+    let bg_colors = vec![0u32; count * ncols];
 
     for (row, msg) in a.messages.iter().enumerate() {
-        // Flags column
-        let flags_str = {
-            let mut s = String::new();
-            if msg.is_flagged() {
-                s.push('*');
-            }
-            if !msg.is_seen() {
-                s.push('!');
-            }
-            if msg.has_attachment() {
-                s.push('@');
-            }
-            s
-        };
-        a.msg_grid.set_cell(row as u32, 0, &flags_str);
-
-        // From
-        a.msg_grid.set_cell(row as u32, 1, msg.from.display_short());
-
-        // Subject
-        let subject = threaded_subject(msg, &a.all_messages);
-        a.msg_grid.set_cell(row as u32, 2, &subject);
-
-        // Category
         let category = message_category(msg);
-        a.msg_grid.set_cell(row as u32, 3, &category);
-
-        // Date
-        let date_short = crate::mail::rfc2822::format_date_short(&msg.date);
-        a.msg_grid.set_cell(row as u32, 4, &date_short);
-
-        // Size
-        let size_str = crate::mail::rfc2822::format_size(msg.size);
-        a.msg_grid.set_cell(row as u32, 5, &size_str);
+        for (ci, col) in cols.iter().enumerate() {
+            let text = match col {
+                columns::Col::Flags => {
+                    let mut s = String::new();
+                    if msg.is_flagged() {
+                        s.push('*');
+                    }
+                    if !msg.is_seen() {
+                        s.push('!');
+                    }
+                    if msg.has_attachment() {
+                        s.push('@');
+                    }
+                    s
+                }
+                columns::Col::From => String::from(msg.from.display_short()),
+                columns::Col::To => format_to_list(&msg.to),
+                columns::Col::Subject => threaded_subject(msg, &a.all_messages),
+                columns::Col::Category => category.clone(),
+                columns::Col::Date => crate::mail::rfc2822::format_date_short(&msg.date),
+                columns::Col::Size => crate::mail::rfc2822::format_size(msg.size),
+            };
+            a.msg_grid.set_cell(row as u32, ci as u32, &text);
+        }
 
         // Determine text color based on message state
         let row_color = if msg.is_deleted() {
@@ -1759,10 +1823,12 @@ fn refresh_grid() {
         };
 
         let row_color = rules::tags::color_of(&msg.message_id).unwrap_or(row_color);
-        for col in 0..NUM_GRID_COLS {
-            text_colors[row * NUM_GRID_COLS + col] = row_color;
+        for ci in 0..cols.len() {
+            text_colors[row * ncols + ci] = row_color;
         }
-        text_colors[row * NUM_GRID_COLS + 3] = category_color(&category);
+        if let Some(ci) = columns::index_of(columns::Col::Category) {
+            text_colors[row * ncols + ci] = category_color(&category);
+        }
     }
 
     a.msg_grid.set_cell_colors(&text_colors);
@@ -1778,34 +1844,16 @@ fn on_message_selected(row: u32) {
     let idx = row as usize;
     if idx >= a.messages.len() {
         a.selected_msg_idx = None;
-        a.preview_header.set_text("");
-        html_view::hide(0);
-        a.preview_body.set_visible(true);
-        a.preview_body.set_text("");
+        ui::msgpane::clear(a.preview_pane);
         return;
     }
 
     a.selected_msg_idx = Some(idx);
     let msg = &a.messages[idx];
 
-    // Show preview header
-    let t = anyos_std::i18n::t;
-    let header = format!(
-        "{}: {}\n{}: {}\n{}: {}\n{}: {}\n{}: {}",
-        t("From"),
-        msg.from.to_header_string(),
-        t("To"),
-        format_to_list(&msg.to),
-        t("Subject"),
-        msg.subject,
-        t("Category"),
-        message_category(msg),
-        t("Date"),
-        crate::mail::rfc2822::format_date_short(&msg.date)
-    );
-    a.preview_header.set_text(&header);
-
-    // Try to load full message for body preview
+    // Load the full message for the preview pane.
+    let pane = a.preview_pane;
+    let mut shown = false;
     if a.current_account < a.config.accounts.len() {
         let account = &a.config.accounts[a.current_account];
         let msg_path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
@@ -1813,41 +1861,54 @@ fn on_message_selected(row: u32) {
             .or_else(|| fetch_body_on_demand(account, &a.current_folder, msg.uid))
         {
             let full = crate::mail::mime::parse_message(&raw);
-            // HTML bodies are rendered with libwebview; plain text uses the editor.
-            if !full.html_body.is_empty() {
-                a.preview_body.set_visible(false);
-                html_view::show(0, &full.html_body, &full.attachments, &full.summary.from.address);
-            } else {
-                html_view::hide(0);
-                a.preview_body.set_visible(true);
-                if !full.text_body.is_empty() {
-                    a.preview_body.set_text(&full.text_body);
-                } else {
-                    a.preview_body
-                        .set_text(anyos_std::i18n::t("(No message body)"));
+            ui::msgpane::show(pane, &full);
+            // Stored sizes of older syncs may be 0: use the real one.
+            if a.messages[idx].size != raw.len() as u64 && !raw.is_empty() {
+                a.messages[idx].size = raw.len() as u64;
+                if let Some(ci) = columns::index_of(columns::Col::Size) {
+                    let txt = crate::mail::rfc2822::format_size(raw.len() as u64);
+                    a.msg_grid.set_cell(idx as u32, ci as u32, &txt);
                 }
             }
-
-            // Show attachment count
-            if !full.attachments.is_empty() {
-                let att_info = format!("{} {}", full.attachments.len(), t("attachment(s)"));
-                let current_header = format!("{}\n{}: {}", header, t("Attachments"), att_info);
-                a.preview_header.set_text(&current_header);
-            }
-
             a.current_full_msg = Some(full);
-        } else {
-            html_view::hide(0);
-            a.preview_body.set_visible(true);
-            a.preview_body.set_text(&msg.preview);
-            a.current_full_msg = None;
+            shown = true;
         }
     }
+    if !shown {
+        let msg = &a.messages[idx];
+        ui::msgpane::show_preview_text(pane, &msg.from, &msg.subject, &msg.date, &msg.to, &msg.preview);
+        a.current_full_msg = None;
+    }
+    let msg = &a.messages[idx];
 
     // Mark as read if not already
     if !msg.is_seen() {
         mark_message_seen(idx);
     }
+}
+
+/// Move the list selection by one message (J/K and arrow-key navigation).
+fn select_relative_message(delta: i32) {
+    let a = app();
+    if a.messages.is_empty() {
+        return;
+    }
+    let current = a.selected_msg_idx.unwrap_or(if delta < 0 { a.messages.len() } else { 0 });
+    let next = if delta < 0 {
+        current.saturating_sub(1)
+    } else {
+        current.saturating_add(1).min(a.messages.len() - 1)
+    };
+    a.msg_grid.set_selected_row(next as u32);
+    on_message_selected(next as u32);
+}
+
+fn zoom_preview(delta: i16) {
+    let current = html_view::zoom(0) as i16;
+    let next = if delta == 0 { 100 } else { (current + delta).clamp(50, 200) } as u16;
+    html_view::set_zoom(0, next);
+    ui::msgpane::set_font_size(app().preview_pane, (13u32 * next as u32 / 100).clamp(8, 26));
+    set_status(&format!("{}: {}%", anyos_std::i18n::t("Message zoom"), next));
 }
 
 fn mark_message_seen(idx: usize) {
@@ -1947,10 +2008,7 @@ fn move_selected_message_to(target_folder: &str, extra_flags: u32, status_text: 
     save_current_index();
     a.selected_msg_idx = None;
     a.current_full_msg = None;
-    a.preview_header.set_text("");
-    html_view::hide(0);
-    a.preview_body.set_visible(true);
-    a.preview_body.set_text("");
+    ui::msgpane::clear(a.preview_pane);
     apply_filters();
     if let Some(err) = remote_result {
         set_status(&format!("{} ({})", status_text, err));
@@ -1984,10 +2042,7 @@ fn on_delete() {
                 update_category_summary();
                 a.selected_msg_idx = None;
                 a.current_full_msg = None;
-                a.preview_header.set_text("");
-                html_view::hide(0);
-                a.preview_body.set_visible(true);
-                a.preview_body.set_text("");
+                ui::msgpane::clear(a.preview_pane);
                 apply_filters();
                 set_status(anyos_std::i18n::t("Message deleted"));
             } else {
@@ -2051,35 +2106,133 @@ fn on_archive() {
 
 fn on_context_action(index: u32) {
     match index {
-        0 => {
+        0 => open_compose(ComposeMode::Reply),
+        1 => open_compose(ComposeMode::ReplyAll),
+        2 => open_compose(ComposeMode::Forward),
+        3 => open_compose(ComposeMode::EditAsNew),
+        5 => {
             // Mark as Read
             if let Some(idx) = app().selected_msg_idx {
                 mark_message_flag(idx, FLAG_SEEN, true);
             }
         }
-        1 => {
+        6 => {
             // Mark as Unread
             if let Some(idx) = app().selected_msg_idx {
                 mark_message_flag(idx, FLAG_SEEN, false);
             }
         }
-        2 => {
+        7 => {
             // Toggle Star
             if let Some(idx) = app().selected_msg_idx {
                 let flagged = idx < app().messages.len() && app().messages[idx].is_flagged();
                 mark_message_flag(idx, FLAG_FLAGGED, !flagged);
             }
         }
-        3 => on_mark_junk(),
-        4 => on_delete(),  // Move to Trash
-        5 => on_archive(), // Move to Archive
-        7 => on_delete(),  // Delete Permanently
-        8 => create_filter_from_selected(),
-        9 => open_selected(OpenKind::Tab),
-        10 => open_selected(OpenKind::Window),
-        11 => open_selected(OpenKind::Source),
+        8 => on_mark_junk(),
+        9 => on_delete(),  // Move to Trash
+        10 => on_archive(), // Move to Archive
+        12 => on_delete(),  // Delete Permanently
+        13 => create_filter_from_selected(),
+        15 => open_selected(OpenKind::Tab),
+        16 => open_selected(OpenKind::Window),
+        17 => open_selected(OpenKind::Source),
+        18 => export_selected_message(),
+        19 => open_column_chooser(),
         _ => {}
     }
+}
+
+fn open_column_chooser() {
+    columns::open_chooser(|| {
+        columns::rebuild(&app().msg_grid);
+        refresh_grid();
+    });
+}
+
+/// Save the selected message as an `.eml` file.
+fn export_selected_message() {
+    let a = app();
+    let Some(idx) = a.selected_msg_idx else { return };
+    let Some(msg) = a.messages.get(idx) else { return };
+    let Some(account) = a.config.accounts.get(a.current_account) else { return };
+    let path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
+    let raw = maildir::load_message(&path).or_else(|| fetch_body_on_demand(account, &a.current_folder, msg.uid));
+    let Some(raw) = raw else {
+        set_status(anyos_std::i18n::t("Message body is not available."));
+        return;
+    };
+    let name = export_file_name(&msg.subject);
+    if let Some(dest) = anyui::FileDialog::save_file(&name) {
+        match anyos_std::fs::write_bytes(&dest, &raw) {
+            Ok(_) => set_status(&format!("{} {}", anyos_std::i18n::t("Message exported to"), dest)),
+            Err(_) => set_status(anyos_std::i18n::t("Export failed.")),
+        }
+    }
+}
+
+fn save_selected_attachment() {
+    let Some(full) = app().current_full_msg.as_ref() else { return };
+    save_attachment_dialog(&full.attachments);
+}
+
+/// Pick one MIME attachment and save its decoded bytes.
+pub(crate) fn save_attachment_dialog(attachments: &[Attachment]) {
+    if attachments.is_empty() {
+        set_status(anyos_std::i18n::t("This message has no attachments."));
+        return;
+    }
+    if attachments.len() == 1 {
+        save_attachment(&attachments[0]);
+        return;
+    }
+
+    let win = anyui::Window::new(anyos_std::i18n::t("Save Attachment"), -1, -1, 520, 300);
+    let mut items = String::new();
+    for (i, attachment) in attachments.iter().enumerate() {
+        if i != 0 { items.push('|'); }
+        items.push_str(&attachment.filename.replace('|', "_"));
+        items.push_str("  (");
+        items.push_str(&crate::mail::rfc2822::format_size(attachment.size));
+        items.push(')');
+    }
+    let list = anyui::ListBox::new(&items);
+    list.set_position(12, 12);
+    list.set_size(496, 220);
+    win.add(&list);
+    let save = anyui::Button::new(anyos_std::i18n::t("Save..."));
+    save.set_position(398, 244);
+    save.set_size(110, 32);
+    win.add(&save);
+    let data = alloc::rc::Rc::new(attachments.to_vec());
+    save.on_click(move |_| {
+        if let Some(attachment) = data.get(list.selected_index() as usize) {
+            save_attachment(attachment);
+        }
+    });
+}
+
+fn save_attachment(attachment: &Attachment) {
+    let name = if attachment.filename.trim().is_empty() { "attachment" } else { &attachment.filename };
+    if let Some(path) = anyui::FileDialog::save_file(name) {
+        match anyos_std::fs::write_bytes(&path, &attachment.data) {
+            Ok(_) => set_status(&format!("{} {}", anyos_std::i18n::t("Attachment saved to"), path)),
+            Err(_) => set_status(anyos_std::i18n::t("Saving attachment failed.")),
+        }
+    }
+}
+
+/// `<subject>.eml` with characters that are unsafe in file names replaced.
+pub(crate) fn export_file_name(subject: &str) -> String {
+    let mut n: String = subject
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .take(60)
+        .collect();
+    let n2 = String::from(n.trim());
+    n = if n2.is_empty() { String::from("message") } else { n2 };
+    n.push_str(".eml");
+    n
 }
 
 fn mark_message_flag(idx: usize, flag: u32, set: bool) {
@@ -2250,6 +2403,21 @@ fn on_get_mail() {
         mark_checked(&acc.id.clone());
     }
     start_sync(None);
+}
+
+/// Re-check the account for new mail right after a message was sent (replies
+/// and delivery notices often arrive within seconds). Skipped while a sync runs.
+pub(crate) fn sync_after_send(account_idx: usize) {
+    let a = app();
+    if account_idx >= a.config.accounts.len() {
+        return;
+    }
+    let ss = sync_worker::sync_state();
+    if ss.worker_active.load(core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    mark_checked(&a.config.accounts[account_idx].id.clone());
+    start_sync(Some(account_idx));
 }
 
 /// Start the sync worker for one account (`Some`) or all accounts (`None`).
@@ -2581,21 +2749,11 @@ fn update_folder_tree(acct_idx: usize, imap_folders: &[ImapFolder]) {
         }
     }
 
-    // Remove old folders for this account
-    a.folders.retain(|f| f.account_idx != acct_idx);
-
-    // Find the root node for this account
-    // The root nodes are at indices 0, N+1, 2N+2, etc. in the tree
-    // For simplicity, we rebuild the whole tree
-    populate_folder_tree();
-
-    // Add IMAP-discovered folders that aren't in the default set
-    let default_names = ["INBOX", "Sent", "Drafts", "Archive", "Trash", "Spam"];
+    // Folders reported by the server that are not standard folders or mapped
+    // to one (those show up under the standard entries).
+    let mut extras: Vec<(String, SpecialUse)> = Vec::new();
     for imap_folder in imap_folders {
-        let name_upper = to_upper(&imap_folder.name);
-        let is_default = default_names.iter().any(|d| to_upper(d) == name_upper);
-        // Server folders assigned to Sent, Trash, ... show up under the
-        // standard entries instead of as extra folders.
+        let is_default = folder_mgmt::BUILTIN.iter().any(|d| d.eq_ignore_ascii_case(&imap_folder.name));
         let is_assigned = a
             .config
             .accounts
@@ -2603,19 +2761,14 @@ fn update_folder_tree(acct_idx: usize, imap_folders: &[ImapFolder]) {
             .map(|acc| acc.local_folder(&imap_folder.name) != imap_folder.name)
             .unwrap_or(false);
         if !is_default && !is_assigned {
-            // Add as custom folder under the account root
-            // Find account root node (first root = index 0, etc.)
-            let root_idx = acct_idx as u32; // simplified
-            let node_id = a.folder_tree.add_child(root_idx, &imap_folder.name);
-            ui::style::tree_icon(&a.folder_tree, node_id, "folder", tc().accent);
-            a.folders.push(FolderInfo {
-                account_idx: acct_idx,
-                folder_name: imap_folder.name.clone(),
-                special_use: imap_folder.special_use,
-                node_id,
-            });
+            extras.push((imap_folder.name.clone(), imap_folder.special_use));
         }
     }
+    if let Some(acc) = a.config.accounts.get(acct_idx) {
+        folder_mgmt::set_extra(&acc.id.clone(), extras);
+    }
+
+    populate_folder_tree();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2750,8 +2903,7 @@ fn remove_account(idx: usize) {
     msgview::close_all_tabs();
     search::cancel();
     if a.config.accounts.is_empty() {
-        a.preview_header.set_text("");
-        a.preview_body.set_text("");
+        ui::msgpane::clear(a.preview_pane);
         set_status("Start by adding a mail account.");
         open_account_setup(true);
     } else {

@@ -169,7 +169,7 @@ pub fn load_index(path: &str) -> Vec<MessageSummary> {
         }
     }
 
-    messages.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.uid.cmp(&a.uid)));
+    messages.sort_by_cached_key(|m| (core::cmp::Reverse(crate::mail::rfc2822::sort_key(&m.date)), core::cmp::Reverse(m.uid)));
     messages
 }
 
@@ -501,7 +501,7 @@ pub fn search_messages(
         }
     }
 
-    messages.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.uid.cmp(&a.uid)));
+    messages.sort_by_cached_key(|m| (core::cmp::Reverse(crate::mail::rfc2822::sort_key(&m.date)), core::cmp::Reverse(m.uid)));
     messages
 }
 

@@ -61,7 +61,7 @@ pub(crate) fn start(candidates: Vec<MessageSummary>, query: &str) {
     }
     // Newest messages first: the queue is consumed from the back.
     let mut queue = candidates;
-    queue.sort_by(|x, y| x.date.cmp(&y.date).then_with(|| x.uid.cmp(&y.uid)));
+    queue.sort_by_cached_key(|m| (crate::mail::rfc2822::sort_key(&m.date), m.uid));
     if queue.len() > MAX_SCAN {
         let cut = queue.len() - MAX_SCAN;
         queue.drain(..cut);

@@ -14,12 +14,10 @@ use alloc::vec::Vec;
 use libanyui_client as anyui;
 use libanyui_client::Widget;
 
-use crate::html_view;
 use crate::mail::message::{ComposeMode, FullMessage};
 use crate::ui::style;
 
 /// Height of the header label inside a message view (see `ui::preview`).
-const HEADER_H: u32 = 96;
 /// Source view shows at most this many bytes.
 const SOURCE_LIMIT: usize = 2 * 1024 * 1024;
 const MAX_TAB_TITLE: usize = 26;
@@ -120,20 +118,8 @@ pub(crate) fn header_text(full: &FullMessage) -> String {
     h
 }
 
-fn fill(html_id: usize, header: &anyui::Label, body: &anyui::TextEditor, full: &FullMessage) {
-    header.set_text(&header_text(full));
-    if !full.html_body.is_empty() {
-        body.set_visible(false);
-        html_view::show(html_id, &full.html_body, &full.attachments, &full.summary.from.address);
-    } else {
-        html_view::hide(html_id);
-        body.set_visible(true);
-        if !full.text_body.is_empty() {
-            body.set_text(&full.text_body);
-        } else {
-            body.set_text(anyos_std::i18n::t("(No message body)"));
-        }
-    }
+fn fill(pane: usize, full: &FullMessage) {
+    crate::ui::msgpane::show(pane, full);
 }
 
 // ── Shared content (tab page / window) ──────────────────────────────────────
@@ -141,8 +127,6 @@ fn fill(html_id: usize, header: &anyui::Label, body: &anyui::TextEditor, full: &
 struct Content {
     root: anyui::View,
     html_id: usize,
-    header: anyui::Label,
-    body: anyui::TextEditor,
 }
 
 /// Action row (reply, forward, source...) plus header and body of one message.
@@ -179,28 +163,25 @@ fn build_content(key: u32, in_tab: bool, width: u32) -> Content {
                     open_window(copy);
                 }
             }
+            (None, 3) => {
+                if let Some(e) = entry(key) {
+                    crate::save_attachment_dialog(&e.full.attachments);
+                }
+            }
             _ => {}
         });
         x += w as i32 + 8;
     };
-    add(t("Reply"), 84, Some(ComposeMode::Reply), 0);
-    add(t("Reply All"), 100, Some(ComposeMode::ReplyAll), 0);
-    add(t("Forward"), 90, Some(ComposeMode::Forward), 0);
     add(t("View Source"), 110, None, 1);
+    add(t("Save Attachment"), 130, None, 3);
     if in_tab {
         add(t("Open in Window"), 130, None, 2);
     }
 
-    let (panel, header, body) = crate::ui::preview::build(
-        colors.card_bg,
-        colors.editor_bg,
-        colors.text_secondary,
-        colors.text,
-    );
+    let (panel, html_id) = crate::ui::msgpane::build();
     panel.set_dock(anyui::DOCK_FILL);
     root.add(&panel);
-    let html_id = html_view::init(&panel, HEADER_H);
-    Content { root, html_id, header, body }
+    Content { root, html_id }
 }
 
 fn next_key() -> u32 {
@@ -236,7 +217,7 @@ pub(crate) fn open_tab(full: FullMessage) {
     content.root.set_dock(anyui::DOCK_FILL);
     content.root.set_visible(false);
     h.right.add(&content.root);
-    fill(content.html_id, &content.header, &content.body, &full);
+    fill(content.html_id, &full);
     let title = clip_title(&full.summary.subject);
     entries().push(Box::new(Entry {
         key,
@@ -341,7 +322,7 @@ pub(crate) fn open_window(full: FullMessage) {
     let content = build_content(key, false, 900);
     content.root.set_dock(anyui::DOCK_FILL);
     win.add(&content.root);
-    fill(content.html_id, &content.header, &content.body, &full);
+    fill(content.html_id, &full);
     entries().push(Box::new(Entry {
         key,
         full,
@@ -376,7 +357,7 @@ fn close_key(key: u32) {
 fn destroy_entry(key: u32) {
     let Some(pos) = entries().iter().position(|e| e.key == key) else { return };
     let e = entries().remove(pos);
-    html_view::destroy(e.html_id);
+    crate::ui::msgpane::destroy(e.html_id);
     if let Some(page) = e.page {
         page.remove();
     }

@@ -183,7 +183,12 @@ fn add_attachment(ui: &Ui, state: &Shared) {
         Some(p) => p,
         None => return,
     };
-    let data = match anyos_std::fs::read_to_vec(&path) {
+    add_attachment_path(ui, state, &path);
+}
+
+/// Add one filesystem path, shared by the picker and drag-and-drop.
+fn add_attachment_path(ui: &Ui, state: &Shared, path: &str) {
+    let data = match anyos_std::fs::read_to_vec(path) {
         Ok(d) => d,
         Err(_) => {
             anyui::MessageBox::show(
@@ -568,6 +573,7 @@ fn send(ui: &Ui, state: &Shared) {
     set_status(&status);
     reload_if_showing(account_idx, "Sent");
     ui.win.destroy();
+    crate::sync_after_send(account_idx);
 }
 
 /// Connect to the SMTP server and hand over the message.
@@ -628,6 +634,7 @@ struct Work {
 /// Address book picker: filter the contacts, select one and add it to `field`.
 fn address_book_dialog(owner: &anyui::Window, field: anyui::AutoCompleteTextField, title: &str) {
     let colors = tc();
+    app().address_book.refresh();
     let contacts: Vec<(String, String)> = app()
         .address_book
         .contacts
@@ -1092,8 +1099,10 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 .cloned()
                 .collect();
         }
-        ComposeMode::Draft => {
-            let full = match a.current_full_msg.as_ref() {
+        ComposeMode::Draft | ComposeMode::EditAsNew => {
+            // Edit as New works on the message of a tab/window when given,
+            // otherwise on the selected one.
+            let full = match if mode == ComposeMode::EditAsNew { src.or(a.current_full_msg.as_ref()) } else { a.current_full_msg.as_ref() } {
                 Some(f) => f,
                 None => return,
             };
@@ -1124,13 +1133,14 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 })
                 .collect();
             // Re-saving replaces this draft instead of adding a copy.
-            if a.current_folder == "Drafts" {
+            if mode == ComposeMode::Draft && a.current_folder == "Drafts" {
                 draft_uid = Some(full.summary.uid);
             }
         }
     }
 
-    if mode != ComposeMode::Draft && bcc_str.is_empty() {
+    let draft_like = matches!(mode, ComposeMode::Draft | ComposeMode::EditAsNew);
+    if !draft_like && bcc_str.is_empty() {
         bcc_str = account.auto_bcc.clone();
     }
 
@@ -1194,7 +1204,8 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     from_list.set_selected_index(from_sel as u32);
     header.add(&from_list);
 
-    let suggestions = crate::build_contact_suggestions(&a.address_book);
+    app().address_book.refresh();
+    let suggestions = crate::build_contact_suggestions(&app().address_book);
     let mk_addr = |label: &str, y: i32, text: &str| {
         // The caption doubles as the address book button.
         let pill = style::Pill::new(&header, 8, y + 1, 64, 24, &format!("{}...", label), style::Kind::Secondary);
@@ -1274,7 +1285,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         editor.set_plain_text(&body_plain);
     }
     let sig_set = SigSet::parse(&account.signature, t("Signature"));
-    let sig_choice = if mode == ComposeMode::Draft {
+    let sig_choice = if draft_like {
         // A draft keeps the signature text it was saved with.
         if editor.has_signature() { sig_set.default_choice().max(1).min(sig_set.items.len()) } else { 0 }
     } else {
@@ -1298,7 +1309,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         attach_panel,
         attach_title,
     };
-    if mode != ComposeMode::Draft {
+    if !draft_like {
         apply_signature(&ui, &account, sig_choice);
     }
     if reply_below {
@@ -1325,6 +1336,22 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         sig_choice,
     }));
     refresh_attachments(&ui, &state.borrow());
+
+    // Files can be dropped anywhere in the compose window.  The files
+    // payload is NUL-separated and may contain more than one path.
+    win.set_drop_target(true);
+    win.set_drop_formats(anyui::dnd_format_mask(anyui::DND_FORMAT_FILES));
+    win.on_drag_enter(|_| {
+        anyui::drag_accept(anyui::DND_EFFECT_COPY);
+    });
+    {
+        let state = state.clone();
+        win.on_drop(move |_| {
+            for path in anyui::drag_get_files() {
+                add_attachment_path(&ui, &state, &path);
+            }
+        });
+    }
 
     // ── Callbacks ────────────────────────────────────────────────────
     for (pill, field, title) in [

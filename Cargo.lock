@@ -179,6 +179,7 @@ dependencies = [
  "libkeyring",
  "libtls",
  "libwebview",
+ "libzip_client",
 ]
 
 [[package]]
@@ -542,6 +543,16 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+]
+
+[[package]]
+name = "calendar"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libhttp_client",
 ]
 
 [[package]]

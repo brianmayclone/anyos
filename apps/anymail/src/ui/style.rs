@@ -126,6 +126,11 @@ impl Pill {
         self.label.on_click(f);
     }
 
+    /// Control ids of the shape and the caption (to remove them again).
+    pub(crate) fn ids(&self) -> [u32; 2] {
+        [self.shape.id(), self.label.id()]
+    }
+
     pub(crate) fn set_enabled(&self, enabled: bool) {
         self.label.set_text_color(if enabled { 0xffffffff } else { anyui::theme::colors().text_disabled });
         self.label.set_enabled(enabled);

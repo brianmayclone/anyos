@@ -221,7 +221,7 @@ impl ImapClient {
     /// Fetch message headers for a range (e.g., "1:*" or "1:50").
     pub fn fetch_headers(&mut self, range: &str) -> Result<Vec<MessageSummary>, ImapError> {
         let cmd = alloc::format!(
-            "UID FETCH {} (UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE)])",
+            "UID FETCH {} (UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE)])",
             range
         );
         let (untagged, _) = self.command_full(&cmd)?;
@@ -242,6 +242,11 @@ impl ImapClient {
                 // Extract FLAGS
                 if let Some(flags_str) = extract_flags(line) {
                     msg.flags = parse_flags(&flags_str);
+                }
+
+                // Extract the real message size
+                if let Some(sz) = extract_fetch_field(line, "RFC822.SIZE") {
+                    msg.size = sz.trim().parse().unwrap_or(0);
                 }
 
                 // Read literal header data (may span multiple untagged lines)

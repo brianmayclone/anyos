@@ -26,7 +26,7 @@ pub(crate) enum Layout {
 impl Layout {
     pub(crate) const ALL: [Layout; 4] = [Layout::Classic, Layout::Wide, Layout::TwoPane, Layout::ListOnly];
 
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Layout::Classic => "classic",
             Layout::Wide => "wide",
@@ -103,7 +103,28 @@ pub(crate) fn init(
             current: layout,
         });
     }
+    // Remember splitter positions the user dragged to (saved by columns::tick).
+    main_split.on_split_changed(|e| remember(Some(e.value), None));
+    content_split.on_split_changed(|e| remember(None, Some(e.value)));
     apply(layout, false);
+}
+
+/// Store a dragged splitter ratio for the current layout.
+fn remember(main: Option<u32>, content: Option<u32>) {
+    let Some(p) = panes() else { return };
+    let key = p.current.key();
+    let (m0, c0) = crate::columns::split_for(key).unwrap_or_else(|| default_split(p.current));
+    crate::columns::set_split(key, main.unwrap_or(m0).min(100), content.unwrap_or(c0).min(100));
+}
+
+fn default_split(layout: Layout) -> (u32, u32) {
+    let main = if layout == Layout::TwoPane { 0 } else { 20 };
+    let content = match layout {
+        Layout::Wide => 45,
+        Layout::ListOnly => 100,
+        _ => 40,
+    };
+    (main, content)
 }
 
 /// Switch to `layout`; `persist` stores the choice.
@@ -113,7 +134,8 @@ pub(crate) fn apply(layout: Layout, persist: bool) {
 
     let sidebar = layout != Layout::TwoPane;
     p.sidebar.set_visible(sidebar);
-    p.main_split.set_split_ratio(if sidebar { 20 } else { 0 });
+    let (main_ratio, content_ratio) = crate::columns::split_for(layout.key()).unwrap_or_else(|| default_split(layout));
+    p.main_split.set_split_ratio(if sidebar { main_ratio.clamp(5, 60) } else { 0 });
     p.main_split.set_resizable(sidebar);
 
     let preview = layout != Layout::ListOnly;
@@ -121,10 +143,10 @@ pub(crate) fn apply(layout: Layout, persist: bool) {
     p.content_split.set_resizable(preview);
     if layout == Layout::Wide {
         p.content_split.set_orientation(anyui::ORIENTATION_HORIZONTAL);
-        p.content_split.set_split_ratio(45);
+        p.content_split.set_split_ratio(content_ratio.clamp(10, 90));
     } else {
         p.content_split.set_orientation(anyui::ORIENTATION_VERTICAL);
-        p.content_split.set_split_ratio(if preview { 40 } else { 100 });
+        p.content_split.set_split_ratio(if preview { content_ratio.clamp(10, 90) } else { 100 });
     }
 
     if persist {

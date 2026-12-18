@@ -61,8 +61,8 @@ pub(crate) struct AppState {
     pub(crate) category_summary: anyui::Label,
     pub(crate) folder_tree: anyui::TreeView,
     pub(crate) msg_grid: anyui::DataGrid,
-    pub(crate) preview_header: anyui::Label,
-    pub(crate) preview_body: anyui::TextEditor,
+    /// Id of the preview pane (`ui::msgpane`).
+    pub(crate) preview_pane: usize,
     pub(crate) status_label: anyui::Label,
     pub(crate) btn_new: anyui::IconButton,
     pub(crate) btn_reply: anyui::IconButton,

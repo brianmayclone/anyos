@@ -69,3 +69,21 @@ pub fn new_account(name: &str) -> Account {
     acc.incoming_port = 0;
     acc
 }
+
+/// Removes a user-created folder from the list; `true` if it existed.
+pub fn remove_folder(base: &str, account_id: &str, name: &str) -> bool {
+    let mut existing = folders(base, account_id);
+    let before = existing.len();
+    existing.retain(|f| f != name);
+    if existing.len() == before {
+        return false;
+    }
+    let mut root = load_all(base);
+    let mut arr = Value::new_array();
+    for f in &existing {
+        arr.push(f.as_str().into());
+    }
+    root.set(account_id, arr);
+    let _ = anyos_std::fs::write_bytes(&path(base), root.to_json_string().as_bytes());
+    true
+}
