@@ -26,7 +26,7 @@ enum Token {
 
 /// Decode a single HTML entity starting after the `&`.
 /// Returns (decoded char(s), bytes consumed including the `;`).
-fn decode_entity(s: &[u8]) -> (char, usize) {
+fn decode_entity(s: &[u8], attribute: bool) -> (char, usize) {
     // Numeric: &#NNN; or &#xHH;
     if s.first() == Some(&b'#') {
         let (radix, start) = if s.get(1) == Some(&b'x') || s.get(1) == Some(&b'X') {
@@ -311,19 +311,30 @@ fn decode_entity(s: &[u8]) -> (char, usize) {
         (b"cross", '\u{2717}'),
         (b"star", '\u{2605}'),
     ];
+    // Prefer a complete reference over prefixes such as &not in &notin;.
+    // In attributes a bare name before "=" or an ASCII alphanumeric is
+    // literal text. Query parameters like "&or=w" must survive unchanged.
+    let mut legacy = ('&', 0);
     for &(name, ch) in NAMED {
-        if s.len() >= name.len() && &s[..name.len()] == name {
-            let consumed = if s.get(name.len()) == Some(&b';') {
-                name.len() + 1
-            } else {
-                name.len()
-            };
-            return (ch, consumed);
+        if !s.starts_with(name) {
+            continue;
+        }
+        let next = s.get(name.len());
+        if next == Some(&b';') {
+            return (ch, name.len() + 1);
+        }
+        if attribute && next.is_some_and(|c| *c == b'=' || c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        // Only the legacy Latin-1 and XML names (except apos) in this
+        // table can be used without a trailing semicolon.
+        if name.len() > legacy.1 && matches!(ch, '&' | '<' | '>' | '"' | '\u{a0}'..='\u{ff}') {
+            legacy = (ch, name.len());
         }
     }
 
     // Unknown entity — emit `&` literally and consume nothing
-    ('&', 0)
+    legacy
 }
 
 /// Collect text with entity decoding from `bytes` starting at `pos`.
@@ -333,7 +344,7 @@ fn collect_text(bytes: &[u8], pos: &mut usize) -> String {
     while *pos < bytes.len() && bytes[*pos] != b'<' {
         if bytes[*pos] == b'&' {
             *pos += 1; // skip '&'
-            let (ch, consumed) = decode_entity(&bytes[*pos..]);
+            let (ch, consumed) = decode_entity(&bytes[*pos..], false);
             out.push(ch);
             *pos += consumed;
         } else {
@@ -500,7 +511,7 @@ fn read_attr_value(bytes: &[u8], pos: &mut usize) -> String {
         while *pos < bytes.len() && bytes[*pos] != quote {
             if bytes[*pos] == b'&' {
                 *pos += 1;
-                let (ch, consumed) = decode_entity(&bytes[*pos..]);
+                let (ch, consumed) = decode_entity(&bytes[*pos..], true);
                 val.push(ch);
                 *pos += consumed;
             } else {
@@ -534,7 +545,7 @@ fn read_attr_value(bytes: &[u8], pos: &mut usize) -> String {
         {
             if bytes[*pos] == b'&' {
                 *pos += 1;
-                let (ch, consumed) = decode_entity(&bytes[*pos..]);
+                let (ch, consumed) = decode_entity(&bytes[*pos..], true);
                 val.push(ch);
                 *pos += consumed;
             } else {
@@ -1341,4 +1352,19 @@ fn parse_fragment_inner(html: &str, mut comments: Option<&mut alloc::collections
     }
 
     dom
+}
+
+#[cfg(test)]
+mod entity_tests {
+    #[test]
+    fn attribute_query_parameters_remain_literal() {
+        for (attr, expected) in [
+            (r#""a.css?x=3&or=w&copy=1&amp;size=6""#, "a.css?x=3&or=w&copy=1&size=6"),
+            ("'x?b=1&ampersand&note=a&or;'", "x?b=1&ampersand&note=a∨"),
+            ("x?foo=1&or=w&lang=en", "x?foo=1&or=w&lang=en"),
+            ("'&copy &amp; &#38; &#x26;'", "© & & &"),
+        ] {
+            assert_eq!(super::read_attr_value(attr.as_bytes(), &mut 0), expected);
+        }
+    }
 }
