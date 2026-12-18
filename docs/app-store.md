@@ -93,8 +93,9 @@ A separate Podman run with `--network none` creates
 [UTS and IPC namespaces](https://github.com/brianmayclone/anyos/issues/393).
 The runtime mounts private [proc and sysfs views](https://github.com/brianmayclone/anyos/issues/429),
 [devpts](https://github.com/brianmayclone/anyos/issues/430) and
-[POSIX message queues](https://github.com/brianmayclone/anyos/issues/434). It exits with 126
-while [binding the generated hosts file](https://github.com/brianmayclone/anyos/issues/441).
+[POSIX message queues](https://github.com/brianmayclone/anyos/issues/434). After [binding the hosts file](https://github.com/brianmayclone/anyos/issues/441)
+and [shared memory](https://github.com/brianmayclone/anyos/issues/448), crun exits with 126
+while [mounting cgroups](https://github.com/brianmayclone/anyos/issues/454).
 
 In a disposable diagnostic run past the version check, Docker enabled
 [IPv4 forwarding](https://github.com/brianmayclone/anyos/issues/402) and
@@ -104,7 +105,8 @@ and [PID handoff](https://github.com/brianmayclone/anyos/issues/425). After [ide
 runc mounted devpts and [tmpfs below sysfs](https://github.com/brianmayclone/anyos/issues/435).
 The [read-only cgroup bind](https://github.com/brianmayclone/anyos/issues/436) succeeded.
 Docker mounted POSIX message queues and [private shared memory](https://github.com/brianmayclone/anyos/issues/444).
-It exited with 125 while [binding the generated resolver configuration](https://github.com/brianmayclone/anyos/issues/441).
+After [binding the generated configuration files](https://github.com/brianmayclone/anyos/issues/441),
+Docker exited with 125 when runc tried to [create the null device](https://github.com/brianmayclone/anyos/issues/453).
 Neither run reached the greeting.
 
 The [guest test](../tests/compat/linux_containers.py) installs both packages in a
