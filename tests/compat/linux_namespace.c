@@ -2239,6 +2239,12 @@ static int proc_container(void) {
     CHECK(mkdtemp(dir));
     char shm[] = "/tmp/pid-shm-XXXXXX";
     CHECK(mkdtemp(shm));
+    char barrier[96];
+    snprintf(barrier, sizeof barrier, "%s.fifo", dir);
+    CHECK(!mkfifo(barrier, 0600));
+    int meta = open(barrier, O_PATH);
+    int reader = open(barrier, O_RDONLY | O_NONBLOCK);
+    CHECK(meta >= 0 && reader >= 0);
     int config = mkstemp(source);
     CHECK(config >= 0 && write(config, "cfg", 3) == 3 && !close(config));
     int status;
@@ -2373,6 +2379,12 @@ static int proc_container(void) {
         CHECK(open("proc/sys/net/ipv4/ip_forward", O_WRONLY) < 0 && errno == EROFS);
         CHECK(!syscall(SYS_pivot_root, ".", "old") && !chdir("/"));
         CHECK(!umount2("/old", MNT_DETACH) && !rmdir("/old"));
+        // The metadata descriptor is the only link to the original FIFO.
+        CHECK(!close(reader) && access(barrier, F_OK) == -1 && errno == ENOENT);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", meta);
+        int writer = open(link, O_WRONLY | O_CLOEXEC);
+        CHECK(writer >= 0 && write(writer, "x", 1) == 1 && !close(writer));
+        CHECK(openat(meta, "..", O_RDONLY | O_DIRECTORY) < 0 && !close(meta));
         int stat = openat(fd, "self/status", O_RDONLY);
         CHECK(stat >= 0 && !close(stat) && !close(fd));
         CHECK(!access("/proc/1/status", F_OK));
@@ -2439,6 +2451,10 @@ static int proc_container(void) {
         _exit(0);
     }
     CHECK(waitpid(pid, &status, 0) == pid && !status);
+    char token;
+    CHECK(read(reader, &token, 1) == 1 && token == 'x');
+    CHECK(!close(reader) && !close(meta) && !unlink(barrier));
+    puts("PIVOT FIFO PASS");
     // Top-level /proc remains protected. Clean up from the original namespace.
     char path[128];
     snprintf(path, sizeof path, "%s/proc", dir);
@@ -2715,6 +2731,9 @@ static int pipe_owners(void) {
     CHECK(!fchown(end, -1, 2021));
     CHECK(!stat(path, &s) && s.st_uid == 1030 && s.st_gid == 2021);
     CHECK(!unlink(path) && !mkfifo(path, 0600));
+    char pinned[64];
+    snprintf(pinned, sizeof pinned, "/proc/self/fd/%d", meta);
+    CHECK(open(pinned, O_WRONLY | O_NONBLOCK) == -1 && errno == ENOENT);
     CHECK(!fchown(end, 3030, -1));
     CHECK(!fstat(meta, &s) && s.st_uid == 3030 && s.st_gid == 2021);
     CHECK(!stat(path, &s) && s.st_uid == 0 && s.st_gid == 0);

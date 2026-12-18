@@ -291,17 +291,26 @@ pub(super) fn unlink(path: &str, directory: bool) -> Option<u64> {
 }
 
 pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
-    open_checked(path, flags, None)
+    let key = lookup(path)?;
+    open_inner(Some(path), flags, |n| key.matches(n))
 }
 
-pub(super) fn open_checked(path: &str, flags: u64, expected_ino: Option<u32>) -> Option<u64> {
-    let key = lookup(path)?;
+/// An inherited O_PATH handle may still refer to a FIFO outside the
+/// caller's new mount tree. Do not resolve the old path or grant access
+/// to its parent. Require the exact live inode and its shared ownership
+/// record, then check current credentials like an ordinary FIFO open.
+pub(super) fn reopen(info: &FifoInfo, flags: u64) -> u64 {
+    open_inner(None, flags, |n| {
+        n.info.ino == info.ino && Arc::ptr_eq(&n.info.owner, &info.owner)
+            && n.volume.as_ref().is_none_or(|v| v.strong_count() != 0)
+    }).unwrap_or_else(|| linux_err(ENOENT))
+}
+
+fn open_inner(path: Option<&str>, flags: u64, matches: impl Fn(&Name) -> bool) -> Option<u64> {
     let uid = current_linux_id(true);
     let gid = current_linux_id(false);
     let mut names = NAMES.lock();
-    let name = names.iter_mut().find(|n| key.matches(n))?;
-    // Revalidate under the same lock that establishes the pipe endpoint.
-    if expected_ino.is_some_and(|ino| ino != name.info.ino) { return Some(linux_err(ENOENT)); }
+    let name = names.iter_mut().find(|n| matches(n))?;
     if flags & 0o300 == 0o300 {
         return Some(linux_err(EEXIST));
     } // O_CREAT|O_EXCL
@@ -353,6 +362,6 @@ pub(super) fn open_checked(path: &str, flags: u64, expected_ino: Option<u32>) ->
             return Some(linux_err(EINTR));
         }
     }
-    inotify::notify(path, inotify::OPEN);
+    if let Some(path) = path { inotify::notify(path, inotify::OPEN); }
     Some(fd as u64)
 }
