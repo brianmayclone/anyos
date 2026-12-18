@@ -283,7 +283,7 @@ pub fn cleanup_process(pd: u64) {
 // Synchronous serial output for every file probe can dominate deployment.
 fn trace_service(nr: u32) -> bool {
     use core::sync::atomic::{AtomicU32, Ordering};
-    static COUNTS: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+    static COUNTS: [AtomicU32; 34] = [const { AtomicU32::new(0) }; 34];
     let index = match nr {
         WXE_PRIV_MULTIBYTE_TO_WIDE => 0,
         WXE_PRIV_WIDE_TO_MULTIBYTE => 1,
@@ -319,6 +319,8 @@ fn trace_service(nr: u32) -> bool {
         0x0299 => 29, // GetTempFileNameW
         0x02a8 => 30, // MoveFileExW
         WXE_PRIV_GET_PROC_ADDRESS => 31,
+        0x029a => 32, // DeleteFileW
+        0x02b4 => 33, // RemoveDirectoryW
         _ => return true,
     };
     let count = COUNTS[index].fetch_add(1, Ordering::Relaxed);
