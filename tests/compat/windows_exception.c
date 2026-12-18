@@ -93,6 +93,7 @@ static int match(Pointers *p, U32 code) {
 
 extern void throw_integer(void);
 extern int check_catch(void);
+extern int check_rtti(void);
 
 // Use a real local language handler rather than an import thunk. The
 // handler asks the dispatcher to clean up both this frame and a nested
@@ -212,7 +213,8 @@ static int run(void) {
         if (stage != 5 || *__current_exception())
             return 94;
     }
-    return check_catch();
+    int rtti = check_rtti();
+    return rtti ? rtti : check_catch();
 }
 
 void mainCRTStartup(void) { ExitProcess(run()); }

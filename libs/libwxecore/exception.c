@@ -170,6 +170,8 @@ typedef struct {
     int catching, stop_state, can_rethrow;
     void *catch_dest;
     U32 catch_size;
+    void *catch_ref;
+    void (*destroy)(void *);
 } Frame;
 struct Dispatch {
     U64 control_pc, image_base;
@@ -188,7 +190,9 @@ struct Dispatch {
     U64 callback_sp;
 };
 
+static int executable(const Image *img, U64 pc);
 #include "cxxframe.h"
+#include "rtti64.h"
 
 typedef int (*Routine)(Record *, U64, Context *, Dispatch *);
 typedef struct {
@@ -410,6 +414,8 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         Frame *f = &frames[i];
         f->catching = 0;
         f->catch_dest = NULL;
+        f->catch_ref = NULL;
+        f->destroy = NULL;
         duplicate(&f->saved, &cursor, sizeof(cursor));
         if (!image_at(cursor.rip, &f->image))
             return 0;

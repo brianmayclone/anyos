@@ -107,6 +107,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=exception64.asm");
     println!("cargo:rerun-if-changed=unwind64.h");
     println!("cargo:rerun-if-changed=cxxframe.h");
+    println!("cargo:rerun-if-changed=rtti64.h");
     let gate = dir.join("exception64.obj");
     let status = Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
         .args(["-f", "win64", "exception64.asm", "-o"])
@@ -122,6 +123,7 @@ fn build_graphics() {
     ]);
     for source in [
         "exception",
+        "rtti_throw",
         "dispatcher",
         "process",
         "completion",
@@ -170,6 +172,7 @@ fn build_graphics() {
         "msi",
     ] {
         let file = match source {
+            "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "calendar" | "version"
             | "resource" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "math" | "strtod" | "random" | "heap_size" | "rpc" | "ndr"
@@ -181,6 +184,13 @@ fn build_graphics() {
         let obj = format!("{source}.obj");
         println!("cargo:rerun-if-changed={file}");
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+            .args(match source {
+                // A failed reference cast unwinds through both the C++
+                // throw site and the C implementation of __RTDynamicCast.
+                "rtti_throw" => &["-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-sized-deallocation"][..],
+                "exception" => &["-funwind-tables"],
+                _ => &[],
+            })
             .args([
                 "--target=x86_64-pc-windows-msvc",
                 "-ffreestanding",

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// MSVC x64 FH3 uses image-relative references. Restrict catches to simple
-// values with no copy constructor, adjustment, or destruction requirement.
+// MSVC x64 FH3 uses image-relative references. Catch trivial values by
+// copy and stack-resident objects by reference at a fixed displacement.
 // An unsupported language frame must never look like an accepted catch.
 #pragma once
 
@@ -34,30 +34,56 @@ static int match_object(Record *record, Frame *f, const CatchBlock *block) {
         !image_at(record->params[2], &thrown) || record->params[3] != (U64)thrown.base)
         return -1;
     const ThrowInfo *info = span(&thrown, record->params[2] - record->params[3], sizeof(*info));
-    if (!info || info->destroy || info->forward || !info->types)
+    if (!info || info->forward || !info->types)
         return -1;
     const U32 *types = span(&thrown, info->types, 8);
-    if (!types || types[0] != 1)
+    if (!types || !types[0] || types[0] > 4096 ||
+        !span(&thrown, info->types, (types[0] + 1) * sizeof(*types)))
         return -1;
-    const Catchable *object = span(&thrown, types[1], sizeof(*object));
-    if (!object || object->flags != 1 || object->copy || object->offset ||
-        object->vbptr != -1 || !object->size || object->size > 16 ||
-        !in_stack(user_stack(), record->params[1], object->size))
+    const Catchable *root = span(&thrown, types[1], sizeof(*root));
+    if (!root || !root->size || root->offset || root->vbptr != -1 ||
+        !in_stack(user_stack(), record->params[1], root->size))
         return -1;
-    if (!block->type)
+    void *destroy = info->destroy ? span(&thrown, info->destroy, 1) : NULL;
+    if (info->destroy && (!destroy || !executable(&thrown, (U64)destroy)))
+        return -1;
+    if (!block->type) {
+        f->destroy = destroy;
         return block->dest ? -1 : 1;
-    if (!same_type(&f->image, block->type, &thrown, object->type))
-        return 0;
-    if (block->flags & ~3u)
-        return -1;
-    if (block->dest) {
-        U64 dest = f->land.frame + (int64_t)block->dest;
-        if (block->dest < 0 || !in_stack(user_stack(), dest, object->size))
-            return -1;
-        f->catch_dest = (void *)dest;
-        f->catch_size = object->size;
     }
-    return 1;
+    for (U32 i = 1; i <= types[0]; ++i) {
+        const Catchable *object = span(&thrown, types[i], sizeof(*object));
+        if (!object || !object->type)
+            return -1;
+        if (!same_type(&f->image, block->type, &thrown, object->type))
+            continue;
+        int reference = block->flags & 8;
+        if ((block->flags & ~11u) || object->offset < 0 || object->vbptr != -1 ||
+            !object->size || object->size > root->size ||
+            (U32)object->offset > root->size - object->size)
+            return -1;
+        if (!reference && (object->flags != 1 || object->copy || object->offset ||
+                           object->size > 16 || destroy))
+            return -1;
+        if (reference) {
+            if (object->flags & ~3u)
+                return -1;
+            if ((info->flags & 3u) & ~block->flags)
+                return 0;
+            f->catch_ref = (void *)(record->params[1] + (U32)object->offset);
+        }
+        if (block->dest) {
+            U64 dest = f->land.frame + (int64_t)block->dest;
+            U32 bytes = reference ? sizeof(void *) : object->size;
+            if (block->dest < 0 || !in_stack(user_stack(), dest, bytes))
+                return -1;
+            f->catch_dest = (void *)dest;
+            f->catch_size = bytes;
+        }
+        f->destroy = destroy;
+        return 1;
+    }
+    return 0;
 }
 
 static int handle_cpp(Record *record, Dispatch *d) {
@@ -166,8 +192,10 @@ static void resume_search(Context *ctx) {
 }
 
 static __declspec(noinline) U64 run_catch(ThreadState *thread, Frame *f, Record *record, U64 target) {
-    if (f->catch_dest)
-        duplicate(f->catch_dest, (const void *)record->params[1], f->catch_size);
+    if (f->catch_dest) {
+        const void *value = f->catch_ref ? (const void *)&f->catch_ref : (const void *)record->params[1];
+        duplicate(f->catch_dest, value, f->catch_size);
+    }
     CatchTransfer transfer;
     CatchTransfer *previous = thread->rethrow;
     transfer.frame = f;
@@ -177,8 +205,10 @@ static __declspec(noinline) U64 run_catch(ThreadState *thread, Frame *f, Record 
     --thread->processing;
     RtlCaptureContext(&transfer.resume);
     U64 resume = transfer.requested ? 0 : ((U64 (*)(void *, U64))target)(NULL, f->land.frame);
-    ++thread->processing;
     thread->rethrow = previous;
+    if (!transfer.requested && f->destroy)
+        f->destroy((void *)record->params[1]);
+    ++thread->processing;
     if (transfer.requested)
         return 0;
     if (!span(&f->image, resume - (U64)f->image.base, 1))
