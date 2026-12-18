@@ -911,6 +911,43 @@ static int variant_test(Dom *doc) {
     return 0;
 }
 
+static int context_test(Dom *doc) {
+    Dom *root = NULL, *same = NULL, *list = NULL;
+    U count;
+    if (!parse_is(doc, L"<r><a/></r>", 1) || child(doc, 45, &root) ||
+        lookup(doc, 37, L"/", &same) || same != doc)
+        return 151;
+    release(same);
+    if (lookup(root, 37, L".", &same) || same != root)
+        return 152;
+    release(same);
+    if (lookup(root, 36, L"/", &list) || SLOT(list, 8, U *)(list, &count) || count != 1 ||
+        child(list, 9, &same) || same != doc)
+        return 153;
+    release(same);
+    if (child(list, 9, &same) != 1 || same || SLOT(list, 10)(list) ||
+        child(list, 9, &same) || same != doc)
+        return 154;
+    release(same);
+    release(list);
+    if (lookup(root, 36, L".", &list) || !parse_is(doc, L"<new/>", 1) ||
+        SLOT(list, 7, U, Dom **)(list, 0, &same) || same != root)
+        return 155;
+    release(same);
+    release(list);
+    if (lookup(root, 37, L"/", &same) || same == doc ||
+        !string_is(same, 34, L"<r><a/></r>"))
+        return 156;
+    release(same);
+    release(root);
+    if (lookup(doc, 37, L"//", &same) != 0x80070057 || same ||
+        lookup(doc, 37, L"./", &same) != 0x80070057 || same ||
+        lookup(doc, 37, L"*", &same) || !string_is(same, 7, L"new"))
+        return 157;
+    release(same);
+    return 0;
+}
+
 static int run(void) {
     static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
     static const U factory[4] = {1, 0, 0xc0, 0x46000000};
@@ -938,6 +975,8 @@ static int run(void) {
         result = transform_test(obj);
     if (!result)
         result = variant_test(obj);
+    if (!result)
+        result = context_test(obj);
     if (release(obj) && !result)
         result = 5;
     if (result)

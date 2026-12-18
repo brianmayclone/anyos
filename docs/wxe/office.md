@@ -504,9 +504,13 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   simple paths, leading descendant searches, wildcards, attribute tests
   and `text()`. Attribute predicates can compare the result of
   `translate(@name, 'ABC', 'abc')` with a literal. Unsupported XPath
-  syntax fails. Parse errors clear the
-  current document while retained nodes keep their original data.
-  XSL transformations remain unsupported.
+  syntax fails. Parse errors clear the current document while retained
+  nodes keep their original data.
+- [XPath context selection #547](https://github.com/brianmayclone/anyos/issues/547)
+  returns the document for `/` and the current node for `.`.
+  Both single-node queries and one-item lists retain the original COM
+  object. Absolute paths from retained nodes see their original tree
+  after the document is reloaded.
 - [Child replacement #490](https://github.com/brianmayclone/anyos/issues/490)
   supports the [MSXML replaceChild method](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms753687(v=vs.85))
   and `removeChild` through the vtable and `IDispatch`.

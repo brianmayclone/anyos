@@ -45,6 +45,7 @@ struct Object {
     Bool preserve, validate;
     union {
         Object *schemas;
+        Object *singleton;
         SchemaEntry *entries;
         struct Processor *processor;
     };
@@ -115,7 +116,9 @@ static u32 __stdcall release(Object *o) {
             }
         } else if (o->kind == XSL_PROCESSOR)
             destroy_processor(o->processor);
-        else if (o->schemas)
+        else if (o->kind == LIST && o->singleton)
+            release(o->singleton);
+        else if (o->kind == XML_DOCUMENT && o->schemas)
             release(o->schemas);
         SysFreeString(o->namespaces);
         xml_release(o->tree);
@@ -894,6 +897,15 @@ static u32 __stdcall attribute_node(Object *o, const u16 *key, Object **out) {
 
 static u32 __stdcall item(Object *o, u32 i, Object **out) {
     DOM_ACCESS(o);
+    if (o->kind == LIST && o->singleton) {
+        if (!out)
+            return POINTER;
+        *out = i ? NULL : o->singleton;
+        if (i)
+            return 1;
+        add_ref(*out);
+        return 0;
+    }
     if (o->live_children && i < o->count) {
         u32 j = o->tree->nodes[o->index].first;
         while (i--)
@@ -1175,11 +1187,44 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
     }
     return deep || i == root;
 }
+// The document occupies index zero, which ordinary node lists also use
+// as their end marker. Retain the actual context for a singleton selection
+// instead of synthesizing a wrapper or losing its COM identity.
+static u32 context_selection(Object *o, int absolute, int single, Object **out) {
+    Object *selected = absolute ? document(o) : o;
+    if (absolute && selected->tree != o->tree) {
+        // A retained node still belongs to the old snapshot after reload.
+        selected = make(NULL, XML_DOCUMENT, 0, 0);
+        if (!selected)
+            return OOM;
+        selected->thread = o->thread;
+        selected->ready = 4;
+        bind_node(selected, o->tree, 0);
+    } else
+        add_ref(selected);
+    if (single) {
+        *out = selected;
+        return 0;
+    }
+    Object *list = make(NULL, LIST, 0, 0);
+    if (!list) {
+        release(selected);
+        return OOM;
+    }
+    list->thread = o->thread;
+    list->singleton = selected;
+    list->count = 1;
+    *out = list;
+    return 0;
+}
+
 static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int tag_name, Step *steps) {
     DOM_ACCESS(o);
     u32 units = SysStringLen(path);
     if (!units || units > 4096 || (SysStringByteLen(path) & 1))
         return INVALID;
+    if (!tag_name && units == 1 && (*path == '/' || *path == '.'))
+        return context_selection(o, *path == '/', single, out);
     const u16 *s = path;
     int deep = tag_name;
     u32 root = o->index;
