@@ -139,6 +139,7 @@ fn link(
                 | "advapi32.dll"
                 | "ole32.dll"
                 | "oleaut32.dll"
+                | "oleacc.dll"
                 | "combase.dll"
                 | "crypt32.dll"
                 | "cabinet.dll"

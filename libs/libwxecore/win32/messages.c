@@ -23,13 +23,17 @@ typedef struct {
 static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
 #ifdef _M_IX86
+#include "accprop.h"
 extern void *calloc(size_t, size_t);
 extern void free(void *);
 typedef struct {
     u32 h, tid, root, user, dialog_user, dialog_result;
     WindowInfo info;
     u8 *extra;
+    u32 generation;
+    Annotation *annotations;
 } Owner;
+static u32 generation;
 static Owner owners[WINDOWS];
 static u32 me(void) { return DWORD(teb() + 0x24); }
 #else
@@ -90,6 +94,19 @@ static Owner *find_window(u32 h) {
     return NULL;
 }
 
+Annotation **wxe_acc_lock(u32 hwnd, u32 *serial) {
+    enter();
+    Owner *o = find_window(hwnd);
+    if (!o || (*serial && *serial != o->generation)) {
+        leave();
+        return NULL;
+    }
+    *serial = o->generation;
+    return &o->annotations;
+}
+
+void wxe_acc_unlock(void) { leave(); }
+
 // Native controls receive their input from the owning anyUI window.
 // Snapshot HWNDs before asking the UI host about visibility or focus.
 int wxe_dialog_target(u32 dialog, u32 target) {
@@ -134,7 +151,10 @@ int bind_window(u32 h, WindowInfo info) {
     Owner *parent = info.style & 0x40000000 ? find_window(info.parent) : NULL;
     for (unsigned i = 0; i < WINDOWS; i++)
         if (!owners[i].h) {
-            owners[i] = (Owner){.h = h, .tid = me(), .root = parent ? parent->root : h,
+            if (!++generation)
+                ++generation;
+            owners[i] = (Owner){.generation = generation, .h = h, .tid = me(),
+                                .root = parent ? parent->root : h,
                                 .info = info, .extra = extra};
             leave();
             return 1;
@@ -254,6 +274,7 @@ static void discard(u32 tid, uintptr_t h) {
 }
 #ifdef _M_IX86
 static void release_owner(Owner *owner) {
+    wxe_acc_destroy(owner->annotations);
     wxe_release_window_dc(owner->h);
     if (owner->extra)
         free(owner->extra);
