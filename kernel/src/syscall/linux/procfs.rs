@@ -17,6 +17,24 @@ const LINUX_PROC_PID_ROOT_TARGET: u16 = 137;
 const LINUX_PROC_NET: u16 = 138;
 const LINUX_PROC_NET_TCP: u16 = 139;
 const LINUX_PROC_NET_TCP6: u16 = 140;
+const LINUX_PROC_RANDOM_DIR: u16 = 141;
+const LINUX_PROC_BOOT_ID: u16 = 142;
+
+/// All Linux processes observe the same UUID for the lifetime of this kernel.
+fn boot_id() -> [u8; 16] {
+    use crate::sync::spinlock::Spinlock;
+    static ID: Spinlock<Option<[u8; 16]>> = Spinlock::new(None);
+    if let Some(value) = *ID.lock() {
+        return value;
+    }
+    // Entropy collection can involve a device. Race only on publication.
+    let mut value = [0; 16];
+    crate::random::fill_random(&mut value);
+    value[6] = (value[6] & 0x0f) | 0x40;
+    value[8] = (value[8] & 0x3f) | 0x80;
+    *ID.lock().get_or_insert(value)
+}
+
 // These conventional /dev links target synthetic procfs nodes. An on-disk
 // symlink would instead be resolved in the backing filesystem by the VFS.
 const DEV_FD_LINKS: [(&str, &str); 4] = [
@@ -361,6 +379,8 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "version" => Some((LINUX_PROC_VERSION, 0)),
         "sys" => Some((LINUX_PROC_SYS_DIR, 0)),
         "sys/kernel" => Some((LINUX_PROC_SYS_KERNEL_DIR, 0)),
+        "sys/kernel/random" => Some((LINUX_PROC_RANDOM_DIR, 0)),
+        "sys/kernel/random/boot_id" => Some((LINUX_PROC_BOOT_ID, 0)),
         "sys/kernel/overflowuid" => Some((LINUX_PROC_OVERFLOWUID, 0)),
         "sys/kernel/overflowgid" => Some((LINUX_PROC_OVERFLOWGID, 0)),
         "sys/fs/inotify/max_user_watches" => Some((LINUX_PROC_WATCHES, 0)),
@@ -478,6 +498,8 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         }
         LINUX_PROC_SYS_DIR => Some(String::from("/proc/sys")),
         LINUX_PROC_SYS_KERNEL_DIR => Some(String::from("/proc/sys/kernel")),
+        LINUX_PROC_RANDOM_DIR => Some(String::from("/proc/sys/kernel/random")),
+        LINUX_PROC_BOOT_ID => Some(String::from("/proc/sys/kernel/random/boot_id")),
         LINUX_PROC_SYS_CRYPTO_DIR => Some(String::from("/proc/sys/crypto")),
         LINUX_PROC_PID_FD_ENTRY => {
             let (target_pid, fd) = unpack_proc_fd(pid);
@@ -504,6 +526,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
             | LINUX_PROC_PID_FD_DIR
             | LINUX_PROC_SYS_DIR
             | LINUX_PROC_SYS_KERNEL_DIR
+            | LINUX_PROC_RANDOM_DIR
             | LINUX_PROC_SYS_CRYPTO_DIR
     )
 }
@@ -602,6 +625,17 @@ fuseblk\n"
             .to_vec(),
         LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS => namespace::map_content(file, pid),
         LINUX_PROC_WATCHES => format!("{}\n", inotify::MAX_WATCHES).into_bytes(),
+        LINUX_PROC_BOOT_ID => {
+            let mut line = String::with_capacity(37);
+            for (index, byte) in boot_id().iter().enumerate() {
+                if matches!(index, 4 | 6 | 8 | 10) {
+                    line.push('-');
+                }
+                let _ = write!(line, "{:02x}", byte);
+            }
+            line.push('\n');
+            line.into_bytes()
+        }
         LINUX_PROC_MOUNTS => linux_proc_mounts().into_bytes(),
         LINUX_PROC_MOUNTINFO => linux_proc_mountinfo().into_bytes(),
         LINUX_PROC_PARTITIONS => linux_proc_partitions().into_bytes(),
@@ -1041,8 +1075,12 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
             );
         }
         LINUX_PROC_SYS_KERNEL_DIR => {
+            push_dirent(&mut entries, "random", proc_inode(LINUX_PROC_RANDOM_DIR, 0), DT_DIR);
             push_dirent(&mut entries, "overflowuid", proc_inode(LINUX_PROC_OVERFLOWUID, 0), DT_REG);
             push_dirent(&mut entries, "overflowgid", proc_inode(LINUX_PROC_OVERFLOWGID, 0), DT_REG);
+        }
+        LINUX_PROC_RANDOM_DIR => {
+            push_dirent(&mut entries, "boot_id", proc_inode(LINUX_PROC_BOOT_ID, 0), DT_REG);
         }
         LINUX_PROC_SYS_CRYPTO_DIR => {
             push_dirent(

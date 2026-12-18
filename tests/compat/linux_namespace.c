@@ -32,13 +32,33 @@
 } } while (0)
 static unsigned char stack[65536] __attribute__((aligned(16)));
 
+static int read_boot_id(char id[38]) {
+    int dir = open("/proc/sys/kernel/random", O_RDONLY | O_DIRECTORY);
+    CHECK(dir >= 0);
+    int fd = openat(dir, "boot_id", O_RDONLY);
+    CHECK(fd >= 0);
+    CHECK(read(fd, id, 11) == 11 && read(fd, id + 11, 27) == 26);
+    CHECK(read(fd, id + 37, 1) == 0);
+    CHECK(!close(fd) && !close(dir));
+    id[37] = 0;
+    for (int i = 0; i < 36; ++i) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) CHECK(id[i] == '-');
+        else CHECK(id[i] && strchr("0123456789abcdef", id[i]));
+    }
+    CHECK(id[14] == '4' && strchr("89ab", id[19]) && id[36] == '\n');
+    return 0;
+}
+
 struct binding {
+    char boot_id[38];
     ino_t initial;
     char source[80], target[80], alias[80], original[96], bound[96], link[96];
 };
 
 static int mount_child(void *arg) {
     struct binding *b = arg;
+    char current[38];
+    CHECK(!read_boot_id(current) && !strcmp(current, b->boot_id));
     struct stat s;
     CHECK(stat("/proc/self/ns/mnt", &s) == 0 && s.st_ino != b->initial);
     ino_t first = s.st_ino;
@@ -947,6 +967,7 @@ static int isolated_tmpfs(void) {
 static int isolated_mounts(void) {
     struct stat s;
     struct binding b;
+    CHECK(!read_boot_id(b.boot_id));
     CHECK(stat("/proc/self/ns/mnt", &s) == 0);
     b.initial = s.st_ino;
     CHECK(unshare(CLONE_NEWNS) == -1 && errno == EPERM);
