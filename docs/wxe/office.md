@@ -11,7 +11,7 @@ into the Office application directory in an isolated anyOS guest.
 | Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
 | Offline registry | The [registry worker](https://github.com/brianmayclone/anyos/issues/369) merged and staged the registry |
 | File publication | [RepoMan](https://github.com/brianmayclone/anyos/issues/388) completed publication using the copy fallback on exFAT |
-| Configuration | At 66%, the [App-V Integration Manager](https://github.com/brianmayclone/anyos/issues/450) returned `0x80004005` |
+| Configuration | At 66%, [App-V registration](https://github.com/brianmayclone/anyos/issues/450) reached [RPC interface registration](https://github.com/brianmayclone/anyos/issues/466) |
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in
@@ -39,6 +39,18 @@ background and the Microsoft logo without an extra anyOS title bar.
 The Win64 service uses the same native font masks and line wrapping as
 Win32. The installer requests 11-pixel Segoe UI text at 100% scaling.
 WXE uses a substitute font when Segoe UI is unavailable.
+
+The [installer notification](https://github.com/brianmayclone/anyos/issues/451)
+now displays its three lines of German text. WXE dispatches synchronous
+messages on the window’s owning thread and honors `DT_NOCLIP` when the
+initial text rectangle has zero height. The auxiliary window stays hidden
+when the installer closes it during error handling.
+
+During configuration, App-V uses a [Win64 thread pool](https://github.com/brianmayclone/anyos/issues/455)
+to run work on anyOS threads. The integration worker reaches AppVCatalog,
+which queries the [local profile](https://github.com/brianmayclone/anyos/issues/462)
+through USERENV. The Win64 compatibility test checks profile type, token
+access and the UTF-16 directory buffer size.
 
 The x64 service can unwind nested C++ exceptions, inspect dynamic types,
 extract signed cabinets and verify version 2 catalogs. In the 17928.20148
