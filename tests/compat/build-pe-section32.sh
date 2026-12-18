@@ -4,6 +4,8 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS CreateFileW@28 DeleteFileW@4 CloseHandle@4 GetLastError@0 \
+    GetCommandLineW@0 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 \
+    GetHandleInformation@8 SetHandleInformation@12 GetModuleFileNameW@12 \
     WriteFile@20 ReadFile@20 SetFilePointer@16 CreateFileMappingW@24 MapViewOfFile@20 \
     UnmapViewOfFile@4 FlushViewOfFile@8 ExitProcess@4 >"$work/kernel32.def"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"

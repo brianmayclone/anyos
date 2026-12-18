@@ -15,7 +15,58 @@ API U *MapViewOfFile(U, U, U, U, U);
 API int UnmapViewOfFile(const void *);
 API int FlushViewOfFile(const void *, U);
 API __declspec(noreturn) void ExitProcess(U);
+API const W *GetCommandLineW(void);
+API U GetModuleFileNameW(U, W *, U);
+API int GetHandleInformation(U, U *);
+API int SetHandleInformation(U, U, U);
+API int CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *, U *, U *);
+API U WaitForSingleObject(U, U);
+API int GetExitCodeProcess(U, U *);
+
+static void check_inheritance(void) {
+    // The child receives the published handle number as decimal text.
+    for (const W *arg = GetCommandLineW(); *arg; ++arg) {
+        if (*arg != ' ' || arg[1] != '#') continue;
+        U h = 0, flags;
+        for (arg += 2; *arg >= '0' && *arg <= '9'; ++arg)
+            h = h * 10 + *arg - '0';
+        U *view = MapViewOfFile(h, 2, 0, 0, 0);
+        if (!view) ExitProcess(42);
+        if (!GetHandleInformation(h, &flags) || flags != 1 || !CloseHandle(h) ||
+            MapViewOfFile(h - 1, 4, 0, 0, 0) || *view != 99)
+            ExitProcess(43);
+        *view = 101;
+        ExitProcess(UnmapViewOfFile(view) ? 0 : 44);
+    }
+    U sa[] = {12, 0, 1}, flags;
+    U first = CreateFileMappingW(UINT32_MAX, 0, 4, 0, 8, 0);
+    U h = CreateFileMappingW(UINT32_MAX, sa, 4, 0, 8, 0);
+    volatile U *view = MapViewOfFile(h, 2, 0, 0, 0);
+    if (!first || h != first + 1 || !view || !GetHandleInformation(h, &flags) || flags != 1)
+        ExitProcess(10);
+    *view = 99;
+    W path[260], line[] = L"section.exe #0000000000";
+    if (!GetModuleFileNameW(0, path, 260)) ExitProcess(11);
+    for (U i = 0, value = h; i < 10; ++i, value /= 10)
+        line[sizeof(line) / sizeof(W) - 2 - i] = '0' + value % 10;
+    static U startup[17] = {68}, child[4];
+    for (U i = 0; i < 3; ++i) {
+        U status;
+        if (i && !SetHandleInformation(h, 1, i == 2)) ExitProcess(12);
+        if (!CreateProcessW(path, line, 0, 0, i != 0, 0, 0, 0, startup, child))
+            ExitProcess(13 + i);
+        if (!CloseHandle(child[1]) || WaitForSingleObject(child[0], 5000) ||
+            !GetExitCodeProcess(child[0], &status) || !CloseHandle(child[0]) ||
+            status != (i == 2 ? 0u : 42u))
+            ExitProcess(16 + i);
+    }
+    if (*view != 101 || !UnmapViewOfFile((const void *)view) ||
+        !CloseHandle(first) || !CloseHandle(h))
+        ExitProcess(19);
+}
+
 void mainCRTStartup(void) {
+    check_inheritance();
     const W *name = L"wxe-section-probe.bin";
     U h = CreateFileW(name, 0xc0000000, 3, 0, 1, 0, 0), n, data[] = {42, 55};
     if (h == UINT32_MAX || !WriteFile(h, data, sizeof data, &n, 0) || n != 8)

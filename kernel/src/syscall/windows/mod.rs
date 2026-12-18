@@ -16,6 +16,8 @@ mod codepage;
 mod crt;
 mod files;
 mod handles;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use handles::inherit_sections;
 mod net;
 mod overlapped;
 #[cfg(target_arch = "x86_64")]
@@ -418,6 +420,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return super::handlers::sys_pipe2(a1, a2 as u32 & 0x10) as u64;
         }
         0x02a4 if matches!(a2, 1 | 2) && super::syscall_capability_allowed(super::SYS_FCNTL) => {
+            #[cfg(target_arch = "x86_64")]
+            if let Some(value) = handles::section_flags(a1, a2, a3) {
+                return value;
+            }
             return super::handlers::sys_fcntl(a1 as u32, a2 as u32, a3 as u32) as u64;
         }
         WXE_PRIV_GET_MODULE_HANDLE_EX_A | WXE_PRIV_GET_MODULE_HANDLE_EX_W => {

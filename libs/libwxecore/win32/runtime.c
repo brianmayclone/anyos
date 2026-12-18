@@ -1395,11 +1395,7 @@ u32 WIN(CreateFileA, 28)
 }
 u32 WIN(CreateFileMappingW, 24)
 CreateFileMappingW(u32 h, const u32 *attrs, u32 protect, u32 high, u32 low, const u16 *name) {
-    if (attrs && (attrs[0] < 12 || attrs[1] || attrs[2])) {
-        SetLastError(50);
-        return 0;
-    }
-    return wxe_call8(0x26d, h, 0, protect, high, low, U(name), 0, 0);
+    return wxe_call8(0x26d, h, U(attrs), protect, high, low, U(name), 0, 0);
 }
 void *WIN(MapViewOfFile, 20)
 MapViewOfFile(u32 h, u32 access, u32 high, u32 low, u32 bytes) {

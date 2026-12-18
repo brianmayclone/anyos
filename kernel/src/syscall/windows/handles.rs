@@ -39,7 +39,7 @@ const FAILED: u64 = u32::MAX as u64;
 #[derive(Clone)]
 pub(super) enum Object {
     #[cfg(target_arch = "x86_64")]
-    Section(Arc<super::sections::Section>),
+    Section(Arc<super::sections::Section>, bool),
     #[cfg(target_arch = "x86_64")]
     ProcessSnapshot(Arc<super::toolhelp::Snapshot>),
     Thread {
@@ -95,6 +95,56 @@ fn with_handles<T>(f: impl FnOnce(&mut Handles) -> Option<T>) -> Option<T> {
 pub(super) fn open(obj: Object) -> u64 {
     let tag = base();
     with_handles(|h| insert(&mut h.slots, obj, MAX_SLOTS)).map_or(0, |i| tag + i as u64)
+}
+
+// PE32 Get/SetHandleInformation use the descriptor service. This service
+// reports close-on-exec, the inverse of the Windows HANDLE_FLAG_INHERIT.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn section_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
+    let index = handle.checked_sub(base())?;
+    if index >= MAX_SLOTS as u64 {
+        return None;
+    }
+    with_handles(|h| {
+        let Object::Section(_, inherit) = h.slots.get_mut(index as usize)?.as_mut()? else {
+            return None;
+        };
+        if op == 1 {
+            Some(!*inherit as u64)
+        } else {
+            *inherit = flags & 1 == 0;
+            Some(0)
+        }
+    })
+}
+
+// A fresh PE32 process has an empty object table. Preserve handle values
+// (including gaps), while sharing section frames but never mapped views.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn inherit_sections(child: u64) -> Result<(), &'static str> {
+    if base() != BASE32 {
+        return Ok(());
+    }
+    let parent = current_process_pd().ok_or("wxe: no parent address space")?;
+    let uid = crate::task::scheduler::current_thread_uid();
+    let mut processes = WXE_PROCESSES.lock();
+    let source = processes.iter().find(|p| p.pd == parent)
+        .filter(|p| p.identity.is_some_and(|(_, user)| user == uid))
+        .ok_or("wxe: no parent section table")?;
+    let eligible = |slot: &Option<Object>| matches!(slot, Some(Object::Section(_, true)));
+    let Some(last) = source.handles.slots.iter().rposition(eligible) else {
+        return Ok(());
+    };
+    let mut slots = Vec::new();
+    slots.try_reserve_exact(last + 1).map_err(|_| "wxe: section handle allocation")?;
+    for slot in &source.handles.slots[..=last] {
+        slots.push(if eligible(slot) { slot.clone() } else { None });
+    }
+    let target = processes.iter_mut().find(|p| p.pd == child)
+        .filter(|p| p.identity.is_none() && p.handles.slots.is_empty())
+        .ok_or("wxe: invalid child section table")?;
+    target.handles.slots = slots;
+    Ok(())
 }
 
 pub(super) fn lookup(handle: u64) -> Option<Object> {
@@ -206,6 +256,15 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             }
             *access = desired;
         }
+    }
+    #[cfg(target_arch = "x86_64")]
+    if let Object::Section(_, inherit) = &mut copy {
+        // No rights reduction support yet. Never silently retain more
+        // access than requested on a duplicated handle.
+        if flags & !1 != 2 {
+            return fail(50);
+        }
+        *inherit = stack_arg(regs, 6).is_some_and(|v| v != 0);
     }
     let restricted = match &mut copy {
         Object::Thread { access, .. } => Some((access, Kind::Thread)),
@@ -534,7 +593,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return FAILED;
     };
     #[cfg(target_arch = "x86_64")]
-    if matches!(object, Object::Section(_) | Object::ProcessSnapshot(_)) {
+    if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_)) {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }

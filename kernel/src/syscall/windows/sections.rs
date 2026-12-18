@@ -49,6 +49,20 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
     if !matches!(protection, 2 | 4) || stack_arg(regs, 6) != Some(0) {
         return Err(87);
     }
+    let inherit = if regs.rdx == 0 {
+        false
+    } else {
+        if scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386 {
+            return Err(50);
+        }
+        let attrs = regs.rdx;
+        if read_user_u32(attrs).ok_or(998u32)? < 12
+            || read_user_u32(attrs.checked_add(4).ok_or(998u32)?).ok_or(998u32)? != 0
+        {
+            return Err(50);
+        }
+        read_user_u32(attrs.checked_add(8).ok_or(998u32)?).ok_or(998u32)? != 0
+    };
     let limit = pair(regs.r9, stack_arg(regs, 5).ok_or(87u32)?);
     let invalid_handle =
         if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
@@ -71,7 +85,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
         writable,
     });
     // Keep a reference outside the process table lock in case insertion fails.
-    let handle = handles::open(handles::Object::Section(section.clone()));
+    let handle = handles::open(handles::Object::Section(section.clone(), inherit));
     if handle == 0 {
         return Err(4);
     }
@@ -132,7 +146,7 @@ pub(super) fn overlaps(base: u64, size: u64) -> bool {
 }
 
 pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
-    let handles::Object::Section(section) = handles::lookup(regs.r10)? else {
+    let handles::Object::Section(section, _) = handles::lookup(regs.r10)? else {
         return None;
     };
     let offset = pair(regs.r8, regs.r9);
