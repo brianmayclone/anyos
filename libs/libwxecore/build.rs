@@ -18,6 +18,8 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_text.h");
     println!("cargo:rerun-if-changed=gdi_draw_ex.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
+    println!("cargo:rerun-if-changed=known_folder_data.h");
+    println!("cargo:rerun-if-changed=known_folder_com.h");
     println!("cargo:rerun-if-changed=identity.h");
     println!("cargo:rerun-if-env-changed=NASM");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("msvcrt.bin");

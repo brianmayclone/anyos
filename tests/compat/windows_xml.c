@@ -1004,6 +1004,86 @@ static int context_test(Dom *doc) {
     return 0;
 }
 
+IMPORT void __stdcall CoTaskMemFree(void *);
+
+typedef struct { U a, b, c, d; } FolderId;
+static int same_id(FolderId a, FolderId b) {
+    return a.a == b.a && a.b == b.b && a.c == b.c && a.d == b.d;
+}
+
+// GetPath returns a task-allocated LPWSTR, not an Automation BSTR.
+static int folder_is(Dom *folder, FolderId expected, const W *path) {
+    FolderId id = {0};
+    U category = 0, caps = 0;
+    W *s = NULL;
+    if (SLOT(folder, 3, FolderId *)(folder, &id) || !same_id(id, expected) ||
+        SLOT(folder, 4, U *)(folder, &category) || category != 2 /* KF_CATEGORY_FIXED */ ||
+        SLOT(folder, 10, U *)(folder, &caps) || (caps & 1) ||
+        SLOT(folder, 6, U, W **)(folder, 0x4000 /* KF_FLAG_DONT_VERIFY */, &s) || !s)
+        return 0;
+    U i = 0;
+    while (path[i] && path[i] == s[i])
+        ++i;
+    int match = path[i] == s[i];
+    CoTaskMemFree(s);
+    return match;
+}
+
+static int known_folders(void) {
+    static const FolderId manager = {0x4df0c730, 0x4ae3df9d, 0x6baa5391, 0x5a79e982};
+    static const FolderId iid = {0x8be2d872, 0x4d4786aa, 0xcc3276b7, 0x18700ca4};
+    static const FolderId fonts = {0xfd228cb7, 0x4ae3ae11, 0xf3164c86, 0xfeb80a91};
+    static const FolderId programs = {0x6d809377, 0x444b6af0, 0x77a35789, 0x0e20023f};
+    static const FolderId common64 = {0x6365d5a7, 0x45e50f0d, 0xa50df687, 0x7d4f6a6b};
+    static const FolderId common86 = {0xde974d24, 0x4d3ed9c6, 0x45f491bf, 0x17b92051};
+    static const FolderId unknown = {0};
+    Dom *m = NULL, *folder = NULL;
+    if (CoCreateInstance(&manager, NULL, 1, &iid, (void **)&m) || !m)
+        return 161;
+    FolderId id = {0}, *ids = NULL;
+    U csidl = 0, count = 0;
+    if (SLOT(m, 3, U, FolderId *)(m, 20 /* CSIDL_FONTS */, &id) || !same_id(id, fonts) ||
+        SLOT(m, 4, const FolderId *, U *)(m, &fonts, &csidl) || csidl != 20)
+        return 162;
+    if (SLOT(m, 5, FolderId **, U *)(m, &ids, &count) || !ids || !count)
+        return 163;
+    U seen_fonts = 0, seen_programs = 0;
+    for (U i = 0; i < count; ++i) {
+        seen_fonts += same_id(ids[i], fonts);
+        seen_programs += same_id(ids[i], programs);
+    }
+    CoTaskMemFree(ids);
+    if (seen_fonts != 1 || seen_programs != 1)
+        return 164;
+    if (SLOT(m, 6, const FolderId *, Dom **)(m, &fonts, &folder) || !folder ||
+        !folder_is(folder, fonts, L"C:\\Windows\\Fonts"))
+        return 165;
+    release(folder);
+    folder = NULL;
+    if (SLOT(m, 7, const W *, Dom **)(m, L"ProgramFilesX64", &folder) || !folder ||
+        !folder_is(folder, programs, L"C:\\Program Files"))
+        return 166;
+    release(folder);
+    folder = NULL;
+    if (SLOT(m, 7, const W *, Dom **)(m, L"ProgramFilesCommonX64", &folder) || !folder ||
+        !folder_is(folder, common64, L"C:\\Program Files\\Common Files"))
+        return 169;
+    release(folder);
+    folder = NULL;
+    if (SLOT(m, 7, const W *, Dom **)(m, L"ProgramFilesCommonX86", &folder) || !folder ||
+        !folder_is(folder, common86, L"C:\\Program Files (x86)\\Common Files"))
+        return 170;
+    release(folder);
+    folder = (Dom *)1;
+    if (SLOT(m, 6, const FolderId *, Dom **)(m, &unknown, &folder) != 0x80070057 || folder)
+        return 167;
+    folder = (Dom *)1;
+    if (SLOT(m, 7, const W *, Dom **)(m, L"MissingKnownFolder", &folder) != 0x80070057 || folder)
+        return 168;
+    release(m);
+    return 0;
+}
+
 static int run(void) {
     static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
     static const U factory[4] = {1, 0, 0xc0, 0x46000000};
@@ -1017,6 +1097,9 @@ static int run(void) {
     void *info = (void *)1;
     if (GetErrorInfo(0, &info) != 1 || info)
         return 42;
+    int folders = known_folders();
+    if (folders)
+        return folders;
     if (CoGetClassObject(cls, 1, NULL, factory, &obj) || !obj)
         return 3;
     release(obj);
@@ -1131,7 +1214,6 @@ static int run(void) {
 IMPORT U __stdcall CoGetMalloc(U, Dom **);
 IMPORT void *__stdcall CoTaskMemAlloc(size_t);
 IMPORT void *__stdcall CoTaskMemRealloc(void *, size_t);
-IMPORT void __stdcall CoTaskMemFree(void *);
 
 static int task_allocator(void) {
     Dom *m = NULL, *same = NULL;

@@ -1841,6 +1841,7 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
                     && st[0] == 0
                     && st[1] >= 512
             })
+        && path_exists(&join(&config.drive_c, "Windows/Fonts"))
         && path_exists(&join(&config.drive_c, "Program Files/Common Files"))
         && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
@@ -1861,6 +1862,7 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
     }
     for dir in [
         join(&config.drive_c, "Windows"),
+        join(&config.drive_c, "Windows/Fonts"),
         join(&config.drive_c, "Windows/System32"),
         join(&config.drive_c, "Windows/SysWOW64"),
         join(&config.drive_c, "Windows/Installer"),

@@ -152,6 +152,8 @@ static int equal_id(const Guid *a, const Guid *b) {
     return 1;
 }
 
+#include "known_folder_com.h"
+
 // Each STA has a separate thread. All MTA threads share apartment zero.
 static uint32_t caller(uint32_t *apt, uint32_t *owner) {
     int type, qualifier;
@@ -299,6 +301,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_xml_schema_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &xsl_template60))
         return wxe_xsl_factory(iid->bytes, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &kf_class))
+        return kf_make(kf_factory_vt, NULL, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
     if (!match)
