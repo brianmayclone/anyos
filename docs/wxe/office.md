@@ -19,7 +19,33 @@ document editor has opened yet.
 | Configuration | Setup resolved [Shell32 ordinal 165](https://github.com/brianmayclone/anyos/issues/585) and wrote two XML files in the Click-to-Run catalog. The run with [DOS attributes](https://github.com/brianmayclone/anyos/issues/593) and [file timestamps](https://github.com/brianmayclone/anyos/issues/598) passed the previous `ConfigurePackage` failure. |
 | Package publication | [XPath predicate support](https://github.com/brianmayclone/anyos/issues/606) cleared the XML error in `PublishPackage`. With [USERENV profile expansion](https://github.com/brianmayclone/anyos/issues/609) available, Click-to-Run selected `AppVRegistered` and advanced beyond 66%. |
 | Apply configuration | WXE created all four [symbolic links](https://github.com/brianmayclone/anyos/issues/619) in the guest. The deployment passed the earlier error 30088-45. |
-| Licensing integration | At **67%**, the [software protection client](https://github.com/brianmayclone/anyos/issues/629) loads, but the migration request is unavailable. The legacy fallback also fails. Setup reports 30015-16 (2) and rolls back. |
+| Licensing integration | At **67%**, the [software protection client](https://github.com/brianmayclone/anyos/issues/629) loads, but the migration API lookup fails. The legacy fallback also fails. Setup reports 30015-16 (2) and rolls back. |
+
+### Why setup stops at 67%
+
+During `INTEGRATE_INSTALL`, the licensing step runs after application
+files, registry data and virtualization links have been published. The
+[WXE licensing client](https://github.com/brianmayclone/anyos/issues/629)
+reports absent Windows policy values and checks the guest service database.
+The probes confirm that `SLOpen` returns the missing-service error when
+`sppsvc` is absent. WXE has no Software Protection Platform (SPP) service
+or licensing RPC transport.
+
+In the recorded run, Office loads `slc.dll` and `sppc.dll` and looks up
+[`SLDepositMigrationBlob`](https://learn.microsoft.com/en-us/windows/win32/api/slpublic/nf-slpublic-sldepositmigrationblob).
+That lookup fails. No license migration takes place. The fallback attempts
+to load `osppc.dll`, which is absent, and the integrator exits with
+`0xc06d007e`. The trace establishes the failed lookup, not that migration
+would be required on a clean installation.
+
+The tested deployment catalog contains `SPPRedist.msi` but no
+`sppc.dll`, `slc.dll` or `sppsvc.exe`. The MSI includes a **legacy**
+Office client and service. At `VersionNT >= 602` the package selects Windows
+SPP, excluding those legacy components. The
+[Office Deployment Tool settings](https://learn.microsoft.com/en-us/deployoffice/office-deployment-tool-configuration-options)
+describe activation options. They provide no documented way to omit
+licensing integration for this Windows package. Offline media do not
+supply the missing Windows service.
 
 ### Testing Word and Excel separately
 
