@@ -293,3 +293,39 @@ im [experimentellen anyOS-Treiber](../../docs/lxe/vulkan.md) und die
 normale Vulkan-Auswahl samt X11-Fenster. Der zweite Lauf erwartet bei
 expliziter Treiberwahl einen Fehler auf Standard-VGA. Beide Läufe
 vergleichen einzelne Rechenergebnisse. Sie liefern keine Benchmarkpunkte.
+
+## OpenCL in LXE
+
+`linux_opencl.c` prüft den OpenCL-Loader im unprivilegierten Linux-Profil.
+Zum Bauen unter Linux x86-64 werden OpenCL-Header und der ICD-Loader
+benötigt, unter Debian etwa `ocl-icd-opencl-dev`. Gegen eine zum Gast
+passende glibc bauen und die ausführbare Datei im Linux-Stammverzeichnis
+des Testabbilds unter `/opt/clprobe` ablegen.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror tests/compat/linux_opencl.c -lOpenCL -o clprobe
+```
+
+Im Gast muss `libOpenCL.so.1` installiert sein. Für den GPU-Test benötigt
+der Loader außerdem eine ICD für den aktiven Grafiktreiber. Der erste
+Aufruf prüft alle gemeldeten GPU-Geräte. Der zweite verlangt zusätzlich
+einen erfolgreichen [Grid-v1-Lauf](../graphics/compute.md) über die
+native anyOS-Schnittstelle.
+
+```sh
+lxe run --user /opt/clprobe
+lxe run --user /opt/clprobe --grid
+```
+
+| Ausgabe | Bedeutung |
+|---|---|
+| `LXE_CL_NO_PLATFORM` | Der Loader findet keine OpenCL-Plattform. Status 3. |
+| `LXE_CL_NO_GPU` | Es gibt Plattformen, aber kein OpenCL-GPU-Gerät. Status 4. |
+| `LXE_GRID_OK` | Der optionale native Integer-Test war erfolgreich. Der OpenCL-Test folgt separat. |
+| `LXE_CL_OK` | Alle gefundenen GPUs haben den OpenCL-C-Kernel kompiliert und ausgeführt. Status 0. |
+
+Der Test verknüpft Schreiben, NDRange und Lesen über drei Ereignisse.
+Er vergleicht alle 4.096 Ergebnisse mit einer CPU-Referenz und prüft
+ein unverändertes Kontrollwort hinter dem Ausgabebereich. `images=1`
+gibt die Selbstauskunft des Treibers wieder. Bildoperationen und die
+Geräteerkennung durch Anwendungen müssen separat geprüft werden.

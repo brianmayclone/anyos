@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT
+// Compare an integer grid against OpenCL C via the real Linux ICD loader.
+// The optional native dispatch is a separate prerequisite, never a fallback.
+#define _DEFAULT_SOURCE
+#define CL_TARGET_OPENCL_VERSION 120
+#include <CL/cl.h>
+#include <CL/cl_ext.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define CHECK(call) do { \
+    cl_int result = (call); \
+    if (result != CL_SUCCESS) { \
+        fprintf(stderr, "LXE_CL_ERROR %s = %d\n", #call, result); \
+        exit(1); \
+    } \
+} while (0)
+
+enum { LOCAL = 64, N = 4096, BYTES = (N + 1) * sizeof(cl_uint) };
+static const char *source =
+    "__kernel void transform(__global uint *p) {"
+    "    uint i = get_global_id(0);"
+    "    p[i] = (p[i] * 17u + i) ^ 0x81008001u;"
+    "}";
+
+static cl_uint input(cl_uint i) {
+    return 0x80000007u + i * 0x1234567u;
+}
+
+static void verify(const cl_uint *data) {
+    for (cl_uint i = 0; i <= N; ++i) {
+        cl_uint expected = input(i);
+        if (i < N) expected = (expected * 17u + i) ^ 0x81008001u;
+        if (data[i] != expected) {
+            fprintf(stderr, "word %u expected %08x got %08x\n", i, expected, data[i]);
+            exit(1);
+        }
+    }
+}
+
+static void native_grid(void) {
+    enum { LXE_GPU = 0x41594750, GRID = 16 };
+    // Grid v1: r0 = global index, r1 = input. See libs/libgpu_abi/src/grid.rs.
+    const uint32_t program[] = {
+        0x31444741, LOCAL, 6,
+        0, 17,                       // r2
+        3 | (1 << 8) | (2 << 16), 0, // r3 = r1 * r2
+        1 | (3 << 8), 0,             // r4 = r3 + r0
+        0, 0x81008001u,              // r5
+        4 | (4 << 8) | (5 << 16), 0  // r6 = r4 ^ r5
+    };
+    cl_uint data[N + 1];
+    for (cl_uint i = 0; i <= N; ++i) data[i] = input(i);
+    if (syscall(LXE_GPU, 0L) != GRID ||
+        syscall(LXE_GPU, (long)GRID, program, (long)(sizeof(program) / sizeof(*program)),
+                data, ((uint64_t)(N / LOCAL) << 32) | BYTES) != 0) {
+        fprintf(stderr, "LXE_GRID_UNAVAILABLE_OR_FAILED\n");
+        exit(1);
+    }
+    verify(data);
+    puts("LXE_GRID_OK words=4096 guard=ok");
+}
+
+static void run(cl_platform_id platform, cl_device_id device) {
+    char name[512];
+    cl_device_type type;
+    cl_bool images;
+    CHECK(clGetDeviceInfo(device, CL_DEVICE_NAME, sizeof(name), name, NULL));
+    CHECK(clGetDeviceInfo(device, CL_DEVICE_TYPE, sizeof(type), &type, NULL));
+    CHECK(clGetDeviceInfo(device, CL_DEVICE_IMAGE_SUPPORT, sizeof(images), &images, NULL));
+    printf("LXE_CL_DEVICE type=%llu images=%u name=%s\n", (unsigned long long)type, images, name);
+    if (!(type & CL_DEVICE_TYPE_GPU) || (type & CL_DEVICE_TYPE_CPU)) exit(1);
+
+    cl_int status;
+    const cl_context_properties props[] = { CL_CONTEXT_PLATFORM, (cl_context_properties)platform, 0 };
+    cl_context context = clCreateContext(props, 1, &device, NULL, NULL, &status);
+    CHECK(status);
+    cl_command_queue queue = clCreateCommandQueue(context, device, 0, &status);
+    CHECK(status);
+    cl_program program = clCreateProgramWithSource(context, 1, &source, NULL, &status);
+    CHECK(status);
+    status = clBuildProgram(program, 1, &device, NULL, NULL, NULL);
+    if (status != CL_SUCCESS) {
+        size_t bytes = 0;
+        clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, 0, NULL, &bytes);
+        char *log = bytes && bytes <= 65536 ? calloc(bytes, 1) : NULL;
+        if (log && !clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, bytes, log, NULL))
+            fprintf(stderr, "%.*s\n", (int)bytes, log);
+        free(log);
+        CHECK(status);
+    }
+    cl_kernel kernel = clCreateKernel(program, "transform", &status);
+    CHECK(status);
+    cl_mem buffer = clCreateBuffer(context, CL_MEM_READ_WRITE, BYTES, NULL, &status);
+    CHECK(status);
+    CHECK(clSetKernelArg(kernel, 0, sizeof(buffer), &buffer));
+    const size_t global = N, local = LOCAL;
+    cl_uint in[N + 1], out[N + 1] = {0};
+    for (cl_uint i = 0; i <= N; ++i) in[i] = input(i);
+    cl_event events[3];
+    CHECK(clEnqueueWriteBuffer(queue, buffer, CL_FALSE, 0, BYTES, in, 0, NULL, &events[0]));
+    CHECK(clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &global, &local, 1, events, &events[1]));
+    CHECK(clEnqueueReadBuffer(queue, buffer, CL_FALSE, 0, BYTES, out, 1, &events[1], &events[2]));
+    CHECK(clWaitForEvents(1, &events[2]));
+    for (int i = 0; i < 3; ++i) {
+        cl_int state;
+        CHECK(clGetEventInfo(events[i], CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof(state), &state, NULL));
+        if (state != CL_COMPLETE) exit(1);
+        CHECK(clReleaseEvent(events[i]));
+    }
+    verify(out);
+    CHECK(clReleaseMemObject(buffer));
+    CHECK(clReleaseKernel(kernel));
+    CHECK(clReleaseProgram(program));
+    CHECK(clReleaseCommandQueue(queue));
+    CHECK(clReleaseContext(context));
+}
+
+int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc == 2 && !strcmp(argv[1], "--grid")) native_grid();
+    else if (argc != 1) return 2;
+    cl_uint count = 0, tested = 0;
+    cl_int status = clGetPlatformIDs(0, NULL, &count);
+    if (status == CL_PLATFORM_NOT_FOUND_KHR || (!status && !count)) {
+        puts("LXE_CL_NO_PLATFORM");
+        return 3;
+    }
+    CHECK(status);
+    cl_platform_id *platforms = calloc(count, sizeof(*platforms));
+    if (!platforms) return 1;
+    CHECK(clGetPlatformIDs(count, platforms, NULL));
+    for (cl_uint i = 0; i < count; ++i) {
+        char name[512];
+        CHECK(clGetPlatformInfo(platforms[i], CL_PLATFORM_NAME, sizeof(name), name, NULL));
+        printf("LXE_CL_PLATFORM name=%s\n", name);
+        cl_uint n = 0;
+        status = clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, 0, NULL, &n);
+        if (status == CL_DEVICE_NOT_FOUND) continue;
+        CHECK(status);
+        if (!n) continue;
+        cl_device_id *devices = calloc(n, sizeof(*devices));
+        if (!devices) return 1;
+        CHECK(clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, n, devices, NULL));
+        for (cl_uint j = 0; j < n; ++j) {
+            run(platforms[i], devices[j]);
+            ++tested;
+        }
+        free(devices);
+    }
+    free(platforms);
+    if (!tested) {
+        puts("LXE_CL_NO_GPU");
+        return 4;
+    }
+    printf("LXE_CL_OK gpu=%u words=%u guard=ok\n", tested, N);
+    return 0;
+}
