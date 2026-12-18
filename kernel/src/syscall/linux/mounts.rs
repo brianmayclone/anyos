@@ -1137,6 +1137,14 @@ fn set_flags(entry: &mut DirectoryBind, flags: u64) {
 /// Only allow tightening a mount. Read-only applies to the selected
 /// mount, leaving separate writable bindings of the same volume intact.
 fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
+    if flags & !(MS_REC | MS_SILENT) == (MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
+        let path = mount_path(target)?;
+        let table = ns.bindings.lock();
+        return table.iter().any(|b| {
+            b.target.as_ref() == path && b.flags == (MS_NOSUID | MS_NODEV | MS_NOEXEC)
+                && b.ram.as_ref().is_some_and(|v| !v.readonly && v.quota.noexec)
+        }).then_some(()).ok_or(EOPNOTSUPP);
+    }
     if flags & !(MS_REC | MS_SILENT) == (MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
         // OCI runtimes repeat the restrictions via the original covered
         // directory FD. Only accept that exact node or its visible mount.
@@ -1184,6 +1192,47 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
     Ok(())
 }
 
+/// A private memory tree may already contain data created by the runtime.
+/// Pin the same volume before the pivot, preserving its quota and flags.
+fn bind_ram(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> {
+    if scheduler::current_linux_identity().scope.is_some() || overlap(source, target) {
+        return Err(EPERM);
+    }
+    let native = canonical(source)?;
+    let (volume, rel) = tmpfs::volume(&native).ok_or(EINVAL)?;
+    if rel != "/" || volume.file_only() || volume.readonly || !volume.quota.noexec || volume.quota.devtmpfs {
+        return Err(EOPNOTSUPP);
+    }
+    require_directory(target)?;
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    let Some(src) = covering(&table, source) else { return Err(EINVAL); };
+    if pivoted(&table) || src.target.as_ref() != source || src.shared != 0 || src.master != 0
+        || !src.ram.as_ref().is_some_and(|ram| Arc::ptr_eq(ram, &volume))
+        || !covering(&table, target).is_some_and(|dest| {
+            dest.shared == 0 && dest.master == 0
+                && dest.ram.as_ref().is_some_and(|ram| !ram.readonly && !ram.file_only())
+        })
+        || table.iter().any(|b| linux_path_under_rootfs(target, &b.target)
+            || (source != b.target.as_ref() && linux_path_under_rootfs(source, &b.target)))
+    {
+        return Err(EBUSY);
+    }
+    let flags = src.flags | MS_NOEXEC | MS_NODEV | MS_NOSUID;
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from("/"),
+        target: Arc::from(target),
+        flags,
+        ram: Some(volume.bind_view()),
+        entry: None,
+    });
+    Ok(())
+}
+
 /// Bind an existing controller subtree as a read-only synthetic mount,
 /// retaining its object identity across a subsequent pivot_root.
 fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Result<(), i32> {
@@ -1224,6 +1273,9 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         flags
     };
     let ns = writable()?;
+    if flags & !MS_SILENT == (MS_BIND | MS_REC | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
+        return bind_ram(&ns, &bind_path(source)?, &bind_path(target)?);
+    }
     if flags & !(MS_REC | MS_SILENT) == (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
         let path = mount_path(source)?;
         if linux_path_under_rootfs(devices::MOUNT, &path) {
@@ -1317,6 +1369,9 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
             return bind_subtree(&ns, &source, &target, flags & MS_REC != 0);
         }
         if source != target && source != dev_shm::PATH && flags & MS_REC != 0 {
+            if tmpfs::volume(&format!("{}{}", current_linux_rootfs(), source)).is_some() {
+                return bind_ram(&ns, &source, &target);
+            }
             return files::bind_before_pivot(&ns, &source, &target);
         }
         if source == target || source == dev_shm::PATH {

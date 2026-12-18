@@ -2223,6 +2223,8 @@ static int launch_tmpfs(void) {
 static int proc_container(void) {
     char dir[] = "/tmp/pid-proc-XXXXXX", source[] = "/tmp/config-XXXXXX";
     CHECK(mkdtemp(dir));
+    char shm[] = "/tmp/pid-shm-XXXXXX";
+    CHECK(mkdtemp(shm));
     int config = mkstemp(source);
     CHECK(config >= 0 && write(config, "cfg", 3) == 3 && !close(config));
     int status;
@@ -2266,6 +2268,24 @@ static int proc_container(void) {
         CHECK(!mkdir("dev", 0755));
         CHECK(!mount("tmpfs", "dev", "tmpfs", MS_NOEXEC | MS_NOSUID, "size=1m,mode=755"));
         CHECK(!mkdir("dev/shm", 01777) && !mkdir("dev/shm/covered", 0700));
+        CHECK(!mount("shm", shm, "tmpfs", flags, "mode=1777,size=8k"));
+        char origin[128];
+        snprintf(origin, sizeof origin, "%s/before", shm);
+        CHECK(!mkdir(origin, 0700) && !mkdir("dev/alias", 0700));
+        CHECK(!mount("tmpfs", origin, "tmpfs", flags, "size=4k"));
+        CHECK(mount(shm, "dev/alias", NULL, flags | MS_BIND | MS_REC, NULL) < 0 && errno == EBUSY);
+        CHECK(!umount(origin));
+        CHECK(!mount(shm, "dev/alias", NULL, flags | MS_BIND | MS_REC, NULL));
+        int retained = open("dev/alias/message", O_CREAT | O_RDWR, 0600);
+        CHECK(retained >= 0 && write(retained, "x", 1) == 1);
+        CHECK(!umount2("dev/alias", MNT_DETACH) && access("dev/alias/message", F_OK) < 0);
+        char byte;
+        CHECK(pread(retained, &byte, 1, 0) == 1 && byte == 'x' && !close(retained));
+        CHECK(!mount(shm, "dev/alias", NULL, flags | MS_BIND | MS_REC, NULL));
+        CHECK(!mount(NULL, "dev/alias", NULL, flags | MS_REMOUNT | MS_BIND, NULL));
+        CHECK(!access("dev/alias/before", F_OK) && !mkdir("dev/alias/after", 0700));
+        snprintf(origin, sizeof origin, "%s/after", shm);
+        CHECK(!access(origin, F_OK));
         target = open("dev/shm", O_PATH | O_DIRECTORY);
         CHECK(target >= 0);
         snprintf(link, sizeof link, "/proc/self/fd/%d", target);
@@ -2319,6 +2339,9 @@ static int proc_container(void) {
         CHECK(!access("/dev/shm/private", F_OK) && !umount("/dev/shm"));
         CHECK(!access("/dev/shm/covered", F_OK) && access("/dev/shm/private", F_OK) < 0);
         puts("NESTED SHM PASS");
+        CHECK(!statfs("/dev/alias", &fs) && fs.f_blocks * fs.f_bsize == 8192);
+        CHECK(!access("/dev/alias/before", F_OK) && !access("/dev/alias/after", F_OK));
+        puts("PRIVATE SHM BIND PASS");
         int data = open("/config", O_RDONLY);
         char value[3];
         CHECK(data >= 0 && read(data, value, 3) == 3 && !memcmp(value, "cfg", 3) && !close(data));
@@ -2344,7 +2367,7 @@ static int proc_container(void) {
     CHECK(!rmdir(path));
     snprintf(path, sizeof path, "%s/sys", dir);
     CHECK(!rmdir(path) && !rmdir(dir));
-    CHECK(!unlink(source));
+    CHECK(!unlink(source) && !rmdir(shm));
     puts("PRIVATE PROC MOUNT PASS");
     return 0;
 }
