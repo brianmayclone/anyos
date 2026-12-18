@@ -75,7 +75,7 @@ fn remap_only_resource_fields_in_complete_packets() {
         1 << 16 | 8 << 8 | 3,
         1, // destroy surface object
     ];
-    relocate(&mut batch, |id| Some(id + 100)).unwrap();
+    relocate(&mut batch, LEGACY_WORDS, |id| Some(id + 100)).unwrap();
     assert_eq!(&batch[1..6], &[1, 101, 1, 0, 0]);
     assert_eq!(&batch[7..13], &[8, 1, 101, 8, 0, 102]);
     assert_eq!(batch[14], 0);
@@ -92,7 +92,7 @@ fn missing_and_truncated_handles_are_rejected() {
         vec![0xffff],
         vec![2 << 16 | 27, 0, 0],
     ] {
-        assert!(relocate(&mut packet, |_| None).is_err());
+        assert!(relocate(&mut packet, LEGACY_WORDS, |_| None).is_err());
     }
 }
 
@@ -262,14 +262,14 @@ fn capset2_resource_handles_are_local_to_each_stream() {
         let mut packet = vec![3; count + 1];
         packet[0] = (count as u32) << 16 | op;
         let mut foreign = packet.clone();
-        assert!(relocate(&mut foreign, |_| None).is_err());
-        relocate(&mut packet, |id| Some(id + 10)).unwrap();
+        assert!(relocate(&mut foreign, LEGACY_WORDS, |_| None).is_err());
+        relocate(&mut packet, LEGACY_WORDS, |id| Some(id + 10)).unwrap();
         for (i, &v) in packet.iter().enumerate().skip(1) {
             assert_eq!(v, if ids.contains(&i) { 13 } else { 3 });
         }
         packet[0] -= 1 << 16;
         packet.pop();
-        assert!(relocate(&mut packet, Some).is_err());
+        assert!(relocate(&mut packet, LEGACY_WORDS, Some).is_err());
     }
 }
 
@@ -336,7 +336,7 @@ fn blob_is_one_scoped_linear_allocation() {
         packet[i] = bad;
         assert!(Blob::parse(&packet).is_err());
     }
-    assert!(relocate(&mut words.clone(), Some).is_err());
+    assert!(relocate(&mut words.clone(), LEGACY_WORDS, Some).is_err());
 }
 
 #[test]
@@ -352,11 +352,11 @@ fn large_submit_uses_whole_packets_and_preserves_order() {
     assert_eq!(frame(&stream[..stream.len() - 1]), Ok(None));
     assert_eq!(frame(&stream), Ok(Some((SUBMIT, stream.len()))));
     assert!(frame(&bytes(&[65537, SUBMIT])).is_err());
-    relocate(&mut batch, Some).unwrap();
+    relocate(&mut batch, LEGACY_WORDS, Some).unwrap();
     scope_contexts(&mut batch, 3, &mut Default::default()).unwrap();
     let mut sizes = Vec::new();
     let mut result = Vec::new();
-    submit_batch(&batch, |words| {
+    submit_batch(&batch, LEGACY_WORDS, |words| {
         sizes.push(words.len());
         result.extend_from_slice(words);
         true
@@ -365,7 +365,7 @@ fn large_submit_uses_whole_packets_and_preserves_order() {
     assert_eq!(sizes, [16375, 16376, 16376, 16376, 33]);
     assert_eq!(result, batch);
     let mut calls = 0;
-    assert!(submit_batch(&batch, |_| {
+    assert!(submit_batch(&batch, LEGACY_WORDS, |_| {
         calls += 1;
         calls != 2
     })
@@ -377,9 +377,42 @@ fn large_submit_uses_whole_packets_and_preserves_order() {
 fn impossible_packet_after_full_chunk_never_reaches_gpu() {
     let mut batch = vec![0; 16384];
     batch.push(1 << 16);
-    assert!(submit_batch(&batch, |_| panic!()).is_err());
+    assert!(submit_batch(&batch, LEGACY_WORDS, |_| panic!()).is_err());
     batch[16384] = 16376 << 16;
     batch.resize(32761, 0);
-    assert_eq!(relocate(&mut batch, Some), Err("oversized VirGL packet"));
-    assert!(submit_batch(&batch, |_| panic!()).is_err());
+    assert_eq!(
+        relocate(&mut batch, LEGACY_WORDS, Some),
+        Err("oversized VirGL packet")
+    );
+    assert!(submit_batch(&batch, LEGACY_WORDS, |_| panic!()).is_err());
+}
+
+#[test]
+fn large_create_object_packet_needs_the_negotiated_dma_payload() {
+    assert_eq!(submit_limit(0), 16_376);
+    assert_eq!(submit_limit(u32::MAX), 65_536);
+    assert_eq!(submit_limit(16_376), 16_376);
+    let mut batch = vec![1 << 16 | 29, 1, 1 << 16 | 28, 1];
+    batch.resize(13811, 0);
+    batch.push(19620 << 16 | 4 << 8 | 1);
+    batch.resize(34680, 0);
+    assert!(relocate(&mut batch.clone(), submit_limit(0), Some).is_err());
+    let limit = submit_limit(65536);
+    relocate(&mut batch, limit, Some).unwrap();
+    scope_contexts(&mut batch, 1, &mut Default::default()).unwrap();
+    let mut calls = 0;
+    submit_batch(&batch, limit, |stream| {
+        calls += 1;
+        assert_eq!(stream, &batch);
+        true
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    let mut sizes = Vec::new();
+    submit_batch(&batch, submit_limit(19621), |chunk| {
+        sizes.push(chunk.len());
+        true
+    })
+    .unwrap();
+    assert_eq!(sizes, [13811, 19621, 1248]);
 }

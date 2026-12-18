@@ -1299,10 +1299,8 @@ impl VirtioGpu {
             return false;
         }
 
-        // Max payload = 64 KiB buffer minus header
         let hdr_size = core::mem::size_of::<Submit3d>();
-        let max_data = 64 * 1024 - hdr_size;
-        if data.len() > max_data {
+        if data.len() > self.virgl_submit_words() as usize * 4 {
             return false;
         }
 
@@ -1493,15 +1491,18 @@ impl GpuDriver for VirtioGpu {
     }
 
     fn compute_fragment(&mut self, words: &[u32]) -> bool {
-        // VirGL is a sequence of one-word headers and N payload words.
-        // Backend commands run in the same private context as the textures.
-        let mut packets = words;
-        while let Some(&header) = packets.first() {
-            let count = 1 + (header >> 16) as usize;
-            let Some(rest) = packets.get(count..) else { return false; };
-            packets = rest;
+        self.submit_3d_commands(words)
+    }
+
+    fn virgl_submit_words(&self) -> u32 {
+        if !self.virgl_capable || self.cmd_3d_buf == 0 {
+            return 0;
         }
-        !words.is_empty() && self.submit_3d_commands(words)
+        // Surface DMA and synchronous submissions share this allocation.
+        // On fragmented systems it may be as small as 16 pages.
+        let bytes = self.staging_pages * 4096;
+        let payload = bytes.saturating_sub(core::mem::size_of::<Submit3d>());
+        (payload / 4).min(65_536) as u32
     }
 
     fn virgl_caps_v1(&mut self, out: &mut [u8; 308]) -> bool {
@@ -1574,8 +1575,17 @@ impl GpuDriver for VirtioGpu {
     }
 
     fn submit_3d_commands(&mut self, words: &[u32]) -> bool {
-        if !self.virgl_capable {
+        if words.is_empty() || words.len() > self.virgl_submit_words() as usize {
             return false;
+        }
+
+        // VirGL is a sequence of one-word headers and N payload words.
+        // Backend commands run in the same private context as the textures.
+        let mut packets = words;
+        while let Some(&header) = packets.first() {
+            let count = 1 + (header >> 16) as usize;
+            let Some(rest) = packets.get(count..) else { return false; };
+            packets = rest;
         }
 
         let Some(ctx) = self.ensure_context(Self::current_owner()) else {

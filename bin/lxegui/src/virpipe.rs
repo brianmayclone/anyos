@@ -85,7 +85,8 @@ impl Server {
                 extended[139]
             );
         }
-        let caps = Caps::new(caps, &mut extended[..n]);
+        let mut caps = Caps::new(caps, &mut extended[..n]);
+        caps.submit_words = submit_limit(gpu::gpu_3d_virgl_submit_words());
         let listener =
             LxeStream::listen("/tmp/.virgl_test").map_err(|_| "Mesa socket unavailable")?;
         if TRACE {
@@ -370,7 +371,7 @@ impl Client {
                 self.publish = Some(handle);
             }
             SUBMIT => {
-                relocate(&mut words, |handle| {
+                relocate(&mut words, caps.submit_words, |handle| {
                     self.resources.get(&handle).map(|r| r.id)
                 })?;
                 scope_contexts(&mut words, self.slot, &mut self.contexts)?;
@@ -381,7 +382,7 @@ impl Client {
                 {
                     res.upload_mapping()?;
                 }
-                submit_batch(&words, |chunk| gpu::gpu_3d_submit(chunk) == 0)?;
+                submit_batch(&words, caps.submit_words, |chunk| gpu::gpu_3d_submit(chunk) == 0)?;
                 for res in self.resources.values().filter(|r| !r.persistent.is_empty()) {
                     res.publish_mapping()?;
                 }

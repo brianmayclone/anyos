@@ -844,7 +844,12 @@ pub fn gpu_3d_virgl_caps2(caps: &mut [u32; 512]) -> usize {
     if n > size || n % 4 != 0 { 0 } else { (n / 4) as usize }
 }
 
-/// Submit raw SVGA3D command words to the GPU. Returns 0 on success.
+/// Maximum VirGL payload in words, or zero on older kernels.
+pub fn gpu_3d_virgl_submit_words() -> u32 {
+    syscall1(SYS_GPU_3D_QUERY, 5) as u32
+}
+
+/// Submit raw 3D command words to the GPU. Returns 0 on success.
 pub fn gpu_3d_submit(words: &[u32]) -> u32 {
     if words.is_empty() {
         return 0;

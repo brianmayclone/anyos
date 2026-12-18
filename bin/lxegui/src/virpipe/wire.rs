@@ -10,8 +10,15 @@ pub const GET: u32 = 4;
 pub const PUT: u32 = 5;
 pub const SUBMIT: u32 = 6;
 const MAX_BATCH_WORDS: usize = 65_536;
-// The 64 KiB VirtIO command buffer also carries a 32-byte Submit3d header.
-const MAX_SUBMIT_WORDS: usize = (64 * 1024 - 32) / 4;
+// Older kernels expose no limit query and reserve a 32-byte Submit3d header.
+pub const LEGACY_WORDS: usize = (64 * 1024 - 32) / 4;
+
+pub fn submit_limit(reported: u32) -> usize {
+    match reported as usize {
+        0 => LEGACY_WORDS,
+        n => n.min(MAX_BATCH_WORDS),
+    }
+}
 pub const WAIT: u32 = 7;
 pub const INIT: u32 = 8;
 pub const PING: u32 = 10;
@@ -24,6 +31,7 @@ pub const CREATE_BLOB: u32 = 18;
 pub struct Caps {
     pub legacy: [u32; 77],
     pub storage: bool,
+    pub submit_words: usize,
     pub extended: alloc::vec::Vec<u8>,
 }
 
@@ -78,6 +86,7 @@ impl Caps {
             legacy,
             extended,
             storage,
+            submit_words: LEGACY_WORDS,
         }
     }
 
@@ -143,11 +152,15 @@ pub fn frame(input: &[u8]) -> Result<Option<(u32, usize)>> {
 /// Split a fully relocated and scoped Mesa command buffer at packet
 /// boundaries. Preflight every packet before sending any of the batch.
 /// The caller keeps exclusive use of its VirGL context between submits.
-pub fn submit_batch(words: &[u32], mut submit: impl FnMut(&[u32]) -> bool) -> Result<()> {
+pub fn submit_batch(
+    words: &[u32],
+    limit: usize,
+    mut submit: impl FnMut(&[u32]) -> bool,
+) -> Result<()> {
     if words.is_empty() || words.len() > MAX_BATCH_WORDS {
         return Err("invalid VirGL batch");
     }
-    if words.len() <= MAX_SUBMIT_WORDS {
+    if words.len() <= limit {
         return submit(words).then_some(()).ok_or("VirGL submit failed");
     }
     let mut ends = alloc::vec::Vec::new();
@@ -155,10 +168,10 @@ pub fn submit_batch(words: &[u32], mut submit: impl FnMut(&[u32]) -> bool) -> Re
     let mut cursor = 0;
     while cursor < words.len() {
         let size = (words[cursor] >> 16) as usize + 1;
-        if size > MAX_SUBMIT_WORDS || cursor + size > words.len() {
+        if size > limit || cursor + size > words.len() {
             return Err("invalid VirGL packet size");
         }
-        if cursor + size - start > MAX_SUBMIT_WORDS {
+        if cursor + size - start > limit {
             ends.push(cursor);
             start = cursor;
         }
@@ -176,7 +189,11 @@ pub fn submit_batch(words: &[u32], mut submit: impl FnMut(&[u32]) -> bool) -> Re
 
 /// Remap only resource IDs. Object IDs are already local to the VirGL
 /// context. Unknown packets must never reach the native queue.
-pub fn relocate(mut words: &mut [u32], lookup: impl Fn(u32) -> Option<u32>) -> Result<()> {
+pub fn relocate(
+    mut words: &mut [u32],
+    limit: usize,
+    lookup: impl Fn(u32) -> Option<u32>,
+) -> Result<()> {
     while !words.is_empty() {
         let header = words[0];
         let op = header & 255;
@@ -186,7 +203,7 @@ pub fn relocate(mut words: &mut [u32], lookup: impl Fn(u32) -> Option<u32>) -> R
             return Err("short VirGL packet");
         }
         // Reject indivisible packets before committing subcontext changes.
-        if count >= MAX_SUBMIT_WORDS {
+        if count >= limit {
             return Err("oversized VirGL packet");
         }
         let (packet, rest) = words.split_at_mut(count + 1);

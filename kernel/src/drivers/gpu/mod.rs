@@ -405,6 +405,10 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// Maximum complete VirGL command stream, excluding the transport header.
+    /// Zero means no support for extended VirGL submissions.
+    fn virgl_submit_words(&self) -> u32 { 0 }
+
     /// The fixed-size VIRGL capset 1, version 1 (77 little-endian words).
     fn virgl_caps_v1(&mut self, _out: &mut [u8; 308]) -> bool {
         false

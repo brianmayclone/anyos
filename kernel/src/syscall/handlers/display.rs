@@ -1601,7 +1601,8 @@ pub fn sys_revoke_framebuffer(target_tid: u32) -> u32 {
 
 /// SYS_GPU_3D_QUERY (513): Query 3D GPU capabilities.
 /// query_type: 0 = has_3d, 1 = hw_version, 2 = isolated per-process contexts,
-/// 3 = VIRGL (308 bytes), 4 = VIRGL2 (up to 2048 bytes, returns actual size).
+/// 3 = VIRGL (308 bytes), 4 = VIRGL2 (up to 2048 bytes, returns actual size),
+/// 5 = maximum VirGL submit payload in u32 words (zero if unavailable).
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     if query_type == 4 {
@@ -1632,6 +1633,7 @@ pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
         0 => g.has_3d() as u32,
         1 => g.hw_version_3d(),
         2 => g.isolated_3d() as u32,
+        5 => g.virgl_submit_words(),
         _ => 0,
     })
     .unwrap_or(0)
@@ -1749,8 +1751,15 @@ pub fn sys_gpu_compute(op: u32, _: u64, _: u64, _: u64, _: u64) -> u32 {
 fn submit_stream(buf_ptr: u64, word_count: u32, compute: bool) -> u32 {
     // A clipped stream can end halfway through a draw. Require complete
     // submissions and leave splitting to the producer at packet boundaries.
-    if buf_ptr == 0 || !(1..=16_384).contains(&word_count) {
+    if buf_ptr == 0 || !(1..=65_536).contains(&word_count) {
         return u32::MAX;
+    }
+    // Only VirGL may exceed the original 64 KiB ABI limit. Keep the
+    // compute path and other backends bounded before allocating a snapshot.
+    if word_count > 16_384 {
+        if compute || word_count > crate::drivers::gpu::with_gpu(|g| g.virgl_submit_words()).unwrap_or(0) {
+            return u32::MAX;
+        }
     }
     let count = word_count as usize;
     let bytes = count * core::mem::size_of::<u32>();
