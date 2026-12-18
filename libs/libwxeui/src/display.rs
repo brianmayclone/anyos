@@ -41,6 +41,7 @@ impl DisplayMetrics {
             32 | 33 => 4,                   // sizing frame
             45 | 46 => 2,                   // 3D edge
             49 | 50 => 16,                  // small icons
+            71 | 72 => 13,                 // checkmark inside a 19px menu row
             51..=53 => 17,                  // small caption and tool-window buttons
             _ => return 0,
         };

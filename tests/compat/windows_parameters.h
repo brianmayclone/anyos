@@ -9,6 +9,10 @@ static int test_window_rect(uintptr_t module) {
     Metric metric = GetProcAddress(module, "GetSystemMetrics");
     if (!adjust || !adjust_ex || !metric || adjust(0, 0, 0) || GetLastError() != 87)
         return 0;
+    unsigned (__stdcall *dimensions)(void) = GetProcAddress(module, "GetMenuCheckMarkDimensions");
+    if (!dimensions || metric(71) <= 0 || metric(72) <= 0 ||
+        dimensions() != ((unsigned)metric(71) | (unsigned)metric(72) << 16))
+        return 0;
     // A popup tool window without a caption keeps its exact client area.
     int32_t popup[] = {-40, 20, 200, 80};
     if (!adjust_ex(popup, 0x80000000u, 0, 0x80) || popup[0] != -40 || popup[1] != 20 ||

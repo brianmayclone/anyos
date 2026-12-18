@@ -15,6 +15,10 @@ static uint32_t WxePrimaryInsets(void) { return wxe_call(0x154, 0, 0, 0, 0); }
 IMPORT uint32_t WxePrimaryInsets(void);
 #endif
 
+uint32_t PARAMETERS(GetMenuCheckMarkDimensions, 0) GetMenuCheckMarkDimensions(void) {
+    return (uint32_t)GetSystemMetrics(71) | (uint32_t)GetSystemMetrics(72) << 16;
+}
+
 // The compositor publishes logical insets, even for an aware process.
 // Apply the scale of this caller, including its virtual 96 DPI desktop.
 static int desktop_rect(uint32_t *rect, int tray) {
