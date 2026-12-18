@@ -18,6 +18,7 @@ mod session;
 
 #[derive(Default, Copy, Clone)]
 pub(super) struct WindowState {
+    control_base: u32,
     class_atom: u64,
     procedure: u64,
     creation: [u64; 10],
@@ -51,6 +52,7 @@ pub(super) struct Desktop {
     last_input: bool,
     foreground_grant: bool,
     windows: Vec<WindowState>,
+    children: Vec<ChildClass>,
     trays: Vec<WindowState>,
     colors: Option<(u32, [u32; SYSTEM_COLOR_COUNT])>,
     dpi_policy: Option<u32>,
@@ -141,6 +143,7 @@ fn release_surface(s: WindowState) {
 fn detach(pd: u64, owner: u32) -> Option<WindowState> {
     desktop(pd, |d| {
         let index = d.windows.iter().position(|w| w.owner == owner)?;
+        d.children.retain(|c| c.owner != owner);
         Some(d.windows.swap_remove(index))
     })?
 }
@@ -219,6 +222,7 @@ fn class_info(pd: u64, key: u64, wide: bool, unregister: Option<u64>) -> Result<
             return Err(1411); // ERROR_CLASS_DOES_NOT_EXIST for this module
         }
         if process.ui.windows.iter().any(|w| w.class_atom == atom && !w.close_sent && w.quit.is_none())
+            || process.ui.children.iter().any(|c| c.atom == atom)
             || process.helper_windows.iter().flatten().any(|h| h.class_atom == atom)
         {
             return Err(1412); // ERROR_CLASS_HAS_WINDOWS
@@ -316,12 +320,44 @@ fn indirect_message(arg: u64) -> Option<u64> {
     Some(show_message_box(field(8), &text, &caption, field(40) as u32))
 }
 
-fn control(surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
+fn creation_data(regs: &SyscallRegs, width: u32, height: u32) -> Option<[u64; 10]> {
+    // CREATESTRUCTA/W has identical layout, with cy, cx, y, x in that order.
+    let pair = |lo: u64, hi: u64| (lo as u32 as u64) | (hi << 32);
+    Some([
+        stack_arg(regs, 12)?,
+        stack_arg(regs, 11)?,
+        stack_arg(regs, 10)?,
+        stack_arg(regs, 9)?,
+        pair(height as u64, width as u64),
+        pair(stack_arg(regs, 6)?, stack_arg(regs, 5)?),
+        regs.r9 as u32 as u64,
+        regs.r8,
+        regs.rdx,
+        regs.r10 as u32 as u64,
+    ])
+}
+
+// Only registered children have a guest procedure. Their geometry and
+// visibility are owned by the same native host as the built-in controls.
+#[derive(Clone, Copy)]
+struct ChildClass {
+    hwnd: u32,
+    owner: u32,
+    atom: u64,
+    procedure: u64,
+    creation: [u64; 10],
+}
+
+fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
     let parent = u32::try_from(stack_arg(regs, 9)?).ok()?;
     if parent == 0 || regs.r9 & 0x40000000 == 0 {
         return None;
     }
-    let name = read_wxe_string(regs.rdx, wide)?.to_ascii_lowercase();
+    let name = if regs.rdx <= 0xffff {
+        String::new()
+    } else {
+        read_wxe_string(regs.rdx, wide)?.to_ascii_lowercase()
+    };
     let class = match name.as_str() {
         "edit" => EDIT,
         "richedit20a" | "richedit20w" | "richedit50w" => RICHEDIT,
@@ -332,6 +368,7 @@ fn control(surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
         "msctls_statusbar32" => STATUS,
         "msctls_progress32" => PROGRESS,
         "syslink" => SYSLINK,
+        _ if parent == s.shm => CUSTOM_CHILD,
         _ => return None,
     };
     let text = if regs.r8 == 0 {
@@ -357,7 +394,34 @@ fn control(surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
         stack_arg(regs, 7)? as u32,
         stack_arg(regs, 8)? as u32,
     ];
-    Some(request(surface, parent, CREATE_CONTROL, &args, &text)? as u64)
+    if class != CUSTOM_CHILD {
+        return Some(request(surface, parent, CREATE_CONTROL, &args, &text)? as u64);
+    }
+    let (atom, procedure) = class_info(pd, regs.rdx, wide, None).ok()?;
+    let creation = creation_data(regs, args[4], args[5])?;
+    let hwnd = request(surface, parent, CREATE_CONTROL, &args, &text)?;
+    if hwnd.wrapping_sub(s.control_base) >= CONTROL_LIMIT {
+        return None;
+    }
+    // A native command may sleep. Recheck the class under the table lock
+    // before pinning it, and never accept a duplicate or foreign HWND.
+    let installed = {
+        let mut table = WXE_PROCESSES.lock();
+        let process = table.iter_mut().find(|p| p.pd == pd)?;
+        if process.classes.get((atom - 0xc000) as usize).is_some_and(|c| c.procedure == procedure)
+            && !process.ui.children.iter().any(|c| c.hwnd == hwnd)
+        {
+            process.ui.children.push(ChildClass { hwnd, owner: s.owner, atom, procedure, creation });
+            true
+        } else {
+            false
+        }
+    };
+    if !installed {
+        request(surface, hwnd, DESTROY, &[], "");
+        return None;
+    }
+    Some(hwnd as u64)
 }
 
 fn read_control_text(ptr: u64, wide: bool) -> Option<String> {
@@ -859,20 +923,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
             height = height.min(h.saturating_sub(144 * display.scale / 100).max(1));
         }
     }
-    // CREATESTRUCTA/W has identical layout, with cy, cx, y, x in that order.
-    let pair = |lo: u64, hi: u64| (lo as u32 as u64) | (hi << 32);
-    let creation = [
-        stack_arg(regs, 12)?,
-        stack_arg(regs, 11)?,
-        stack_arg(regs, 10)?,
-        stack_arg(regs, 9)?,
-        pair(height as u64, width as u64),
-        pair(stack_arg(regs, 6)?, stack_arg(regs, 5)?),
-        regs.r9 as u32 as u64,
-        regs.r8,
-        regs.rdx,
-        regs.r10 as u32 as u64,
-    ];
+    let creation = creation_data(regs, width, height)?;
     // HWND_MESSAGE crosses the PE32 gate as a zero-extended DWORD.
     let message_only = creation[3] == (-3i64) as u64
         || (creation[3] == (-3i32) as u32 as u64
@@ -935,7 +986,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         return None;
     };
     let mut window = WindowState {
-        class_atom, procedure, creation, host, owner, shm: region,
+        control_base, class_atom, procedure, creation, host, owner, shm: region,
         address, width, height, capacity: size, ..WindowState::default()
     };
     let installed = desktop(pd, |d| {
@@ -1118,9 +1169,13 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
 
 fn window_owner(pd: u64, handle: u64) -> u32 {
     if handle < HELPER_BASE {
-        return desktop(pd, |d| d.windows.iter()
-            .find(|w| w.shm as u64 == handle && !w.close_sent && w.quit.is_none())
-            .map_or(0, |w| w.owner)).unwrap_or(0);
+        return desktop(pd, |d| {
+            d.windows.iter()
+                .find(|w| w.shm as u64 == handle && !w.close_sent && w.quit.is_none())
+                .map(|w| w.owner)
+                .or_else(|| d.children.iter().find(|c| c.hwnd as u64 == handle).map(|c| c.owner))
+                .unwrap_or(0)
+        }).unwrap_or(0);
     }
     // Helper HWNDs are local to the current address space.
     let index = (handle - HELPER_BASE) as usize;
@@ -1352,6 +1407,28 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return 0;
     }
     let surface = unsafe { &*(s.address as *const Surface) };
+    if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE | WINDOW_CLASS_ATOM) {
+        let handle = if nr == PROCEDURE { read_user_u64(arg).unwrap_or(0) } else { arg };
+        if handle.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64 {
+            let child = desktop(pd, |d| d.children.iter().find(|c| {
+                c.owner == s.owner && c.hwnd as u64 == handle
+            }).copied()).flatten();
+            if let Some(child) = child {
+                match nr {
+                    WINDOW_CLASS_ATOM => return if regs.rdx == 1 { child.atom } else { 0 },
+                    CREATE_PROC if !copy_creation(child.creation, regs.rdx) => return 0,
+                    DESTROY => {
+                        if request(surface, child.hwnd, DESTROY, &[], "") != Some(1) {
+                            return 0;
+                        }
+                        desktop(pd, |d| d.children.retain(|c| c.hwnd != child.hwnd));
+                    }
+                    _ => {}
+                }
+                return child.procedure;
+            }
+        }
+    }
     match nr {
         WINDOW_CURSOR if arg <= 1 => {
             request(surface, s.shm, nr, &[arg as u32], "").unwrap_or(0) as u64
@@ -1392,7 +1469,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         STREAM_IN | STREAM_OUT => stream(surface, nr, regs).unwrap_or(u64::MAX),
         EDIT_LOAD_FAILED => request(surface, arg as u32, nr, &[], "").unwrap_or(0) as u64,
-        CREATE_A | CREATE_W => control(surface, regs, nr == CREATE_W).filter(|h| *h != 0)
+        CREATE_A | CREATE_W => control(pd, s, surface, regs, nr == CREATE_W).filter(|h| *h != 0)
             .unwrap_or_else(|| {
                 write_user_u32(last_error_address(), 1407);
                 0
@@ -1477,6 +1554,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             s.procedure
         }
         QUIT => {
+            desktop(pd, |d| d.children.retain(|c| c.owner != s.owner));
             state(pd, |w| {
                 w.quit = Some(arg as u32);
                 w.address = 0;

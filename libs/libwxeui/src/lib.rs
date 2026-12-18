@@ -128,6 +128,7 @@ pub const COMBO: u32 = 6;
 pub const RICHEDIT: u32 = 7;
 pub const PROGRESS: u32 = 8;
 pub const SYSLINK: u32 = 9;
+pub const CUSTOM_CHILD: u32 = 10;
 pub const WM_NOTIFY: u32 = 0x4e;
 pub const LM_GETIDEALHEIGHT: u32 = 0x701;
 pub const LM_SETITEM: u32 = 0x702;

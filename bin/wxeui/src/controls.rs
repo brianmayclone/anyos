@@ -278,7 +278,7 @@ impl Controls {
             let modified = Rc::new(Cell::new(false));
             let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;
             let ctrl = match kind {
-                REBAR | SYSLINK => **ui::View::new(),
+                REBAR | SYSLINK | CUSTOM_CHILD => **ui::View::new(),
                 COMBO => {
                     let list = ui::ComboBox::new();
                     list.set_editable(true);

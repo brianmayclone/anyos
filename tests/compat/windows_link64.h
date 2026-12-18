@@ -25,6 +25,22 @@ static uintptr_t link64_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l
     return msg == 0x81;
 }
 
+static unsigned child_events;
+static uintptr_t child_proc64(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) {
+    if (msg == 0x81 || msg == 1) {
+        const uintptr_t *create = (const uintptr_t *)l;
+        if (!create || create[0] != (uintptr_t)&child_events || create[2] != link64_id ||
+            !create[3] || create[4] != ((uintptr_t)85 << 32 | 36))
+            return msg == 1 ? (uintptr_t)-1 : 0;
+        child_events = child_events * 10 + (msg == 0x81 ? 1 : 2);
+    }
+    if (msg == 2 || msg == 0x82)
+        child_events = child_events * 10 + (msg == 2 ? 3 : 4);
+    if (msg == 0x8123)
+        return w ^ l;
+    return msg == 0x81;
+}
+
 int test_link_window(int click) {
     uintptr_t user = LoadLibraryA("user32.dll");
     uintptr_t (*field)(uintptr_t, int) = GetProcAddress(user, "GetWindowLongPtrW");
@@ -35,6 +51,20 @@ int test_link_window(int click) {
     uintptr_t h = CreateWindowExW(0, atom, L"Link test", 0x90000000, 0, 0, 360, 140, 0, 0, 0, NULL);
     if (!atom || !h || !send || !field || !valid)
         return 91;
+    static const uintptr_t nested[10] = {80, (uintptr_t)child_proc64, 0, 0, 0, 0, 0, 0, (uintptr_t)L"Child64", 0};
+    uint16_t nested_atom = RegisterClassExW(nested);
+    uintptr_t custom = CreateWindowExW(0, nested_atom, NULL, 0x42000000, 0, 0, 85, 36, h,
+                                       link64_id, 0, &child_events);
+    if (!nested_atom || !custom || child_events != 12 || !valid(custom) ||
+        field(custom, -8) != h || field(custom, -12) != link64_id ||
+        send(custom, 0x8123, 5, link64_id) != (5 ^ link64_id) ||
+        !DestroyWindow(custom) || valid(custom) || child_events != 1234)
+        return 98;
+    child_events = 0;
+    custom = CreateWindowExW(0, (uintptr_t)L"child64", L"", 0x42000000, 0, 0, 85, 36, h,
+                             link64_id, 0, &child_events);
+    if (!custom || child_events != 12)
+        return 99;
     uintptr_t child = CreateWindowExW(0, (uintptr_t)L"SysLink",
         L"Open <a id=\"A\" href=\"#local\">test link</a> or <A ID='B'>second</A>.",
         0x50010001, 20, 32, 308, 72, h, link64_id, 0, NULL);
@@ -74,5 +104,7 @@ int test_link_window(int click) {
                             12, 12, 60, 25, h, 99, 0, NULL);
     if (!child || field(child, -12) != 99 || !DestroyWindow(h) || valid(child))
         return 97;
+    if (valid(custom) || child_events != 1234)
+        return 99;
     return 90;
 }

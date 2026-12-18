@@ -45,6 +45,11 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
     if (!h || !(style & 0x40000000))
         return h;
     enter();
+    // Registered classes were already bound before WM_NCCREATE.
+    if (binding(h)) {
+        leave();
+        return h;
+    }
     Window64 *b = binding(0);
     if (b) {
         if (!++next_serial)

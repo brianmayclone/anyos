@@ -8,7 +8,7 @@ extern void wxe_bind_icon(uintptr_t, uintptr_t);
 extern void *malloc(size_t);
 extern void free(void *);
 typedef struct {
-    uintptr_t h, proc, instance, parent, id, user;
+    uintptr_t h, proc, instance, parent, id, user, child_of;
     u32 style, extended, tid, serial, size;
     unsigned char *extra;
     Annotation *annotations;
@@ -148,6 +148,7 @@ static u32 create_binding(uintptr_t h, const uintptr_t *create) {
     u32 serial = next_serial;
     *b = (Window64){.h = h, .proc = proc, .instance = create[1], .parent = create[3],
                     .id = style & 0x40000000 ? create[2] : 0, .style = style,
+                    .child_of = style & 0x40000000 ? create[3] : 0,
                     .extended = (u32)create[9], .tid = me(), .serial = serial,
                     .size = size, .extra = extra};
     leave();
@@ -183,6 +184,20 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     if (cancelled || (m == 2 && !WxeWindowOwner(h))) {
         if (cancelled && accepted)
             call_bound(h, serial, 2, 0, 0);
+        // The native host removes all its widgets with the root. Deliver
+        // destruction to registered children before the parent's NCDESTROY.
+        // Do not hold the queue lock across application callbacks.
+        for (unsigned i = 0; i < WINDOWS; ++i) {
+            enter();
+            Window64 *child = &bindings[i];
+            uintptr_t hwnd = child->proc && child->tid == me() && child->child_of == h
+                             ? child->h : 0;
+            leave();
+            if (hwnd && !WxeWindowOwner(hwnd)) {
+                wxe_class_proc(hwnd, 2, 0, 0);
+                wxe_gdi_destroy(hwnd);
+            }
+        }
         call_bound(h, serial, 0x82, 0, 0);
         enter();
         b = binding(h);
