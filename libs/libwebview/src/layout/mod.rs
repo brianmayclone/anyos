@@ -371,11 +371,36 @@ pub struct Edges {
 // ---------------------------------------------------------------------------
 
 impl LayoutBox {
+    fn isolates_fixed_layers(&self) -> bool {
+        self.creates_stacking_context
+            || self.is_fixed
+            || self.is_sticky
+            || self.opacity != 255
+            || self.transform_rotate != 0
+            || !matches!(self.mask_image, crate::style::BackgroundImageVal::None)
+            || !matches!(self.clip_path, crate::style::ClipPathVal::None)
+    }
+
+    /// Fixed boxes use viewport coordinates, so a plain wrapper must not
+    /// trap their z-index. Keep them inside real stacking contexts.
+    fn collect_fixed_layers<'a>(&'a self, list: &mut Vec<&'a LayoutBox>) {
+        if !self.subtree_has_viewport_positioned || self.visibility_hidden || self.isolates_fixed_layers() {
+            return;
+        }
+        for child in &self.children {
+            if child.is_fixed {
+                list.push(child);
+            } else {
+                child.collect_fixed_layers(list);
+            }
+        }
+    }
+
     /// Share the renderer’s stacking order with hit testing. The layout tree
     /// stays in document order, which the inline and flex layout passes need.
     pub(crate) fn paint_children(&self) -> impl DoubleEndedIterator<Item = &LayoutBox> {
         fn phase(b: &LayoutBox) -> (u8, i32) {
-            if b.creates_stacking_context && !b.z_index_auto {
+            if (b.creates_stacking_context || b.is_fixed) && !b.z_index_auto && b.z_index != 0 {
                 (if b.z_index < 0 { 0 } else { 3 }, b.z_index)
             } else if b.is_positioned || b.is_out_of_flow || b.is_fixed {
                 (2, 0)
@@ -384,18 +409,47 @@ impl LayoutBox {
             }
         }
         let children = &self.children;
-        // Already-sorted lists (including text runs) need no allocation.
-        let order = if children.len() > 1
-            && children.iter().any(|b| b.creates_stacking_context)
-            && children.windows(2).any(|p| phase(&p[0]) > phase(&p[1]))
-        {
-            let mut ids: Vec<_> = (0..children.len()).collect();
-            ids.sort_unstable_by_key(|&i| (phase(&children[i]), i));
-            Some(ids)
+        let viewport = self.subtree_has_viewport_positioned;
+        let context = viewport && self.isolates_fixed_layers();
+        // Keep ordinary text runs and already ordered subtrees allocation-free.
+        let gather = context && children.iter().any(|b| {
+            b.subtree_has_viewport_positioned && !b.isolates_fixed_layers()
+        });
+        let omit = viewport && !context && children.iter().any(|b| b.is_fixed);
+        let reorder = children.len() > 1
+            && children.iter().any(|b| b.creates_stacking_context || b.is_fixed)
+            && children.windows(2).any(|p| phase(&p[0]) > phase(&p[1]));
+        let order = if gather || omit || reorder {
+            let mut list = Vec::with_capacity(children.len());
+            for child in children {
+                if omit && child.is_fixed {
+                    continue;
+                }
+                list.push(child);
+                if gather {
+                    child.collect_fixed_layers(&mut list);
+                }
+            }
+            list.sort_by_key(|b| phase(b));
+            Some(list)
         } else {
             None
         };
-        (0..children.len()).map(move |i| &children[order.as_ref().map_or(i, |ids| ids[i])])
+        (0..order.as_ref().map_or(children.len(), Vec::len))
+            .map(move |i| order.as_ref().map_or_else(|| &children[i], |list| list[i]))
+    }
+
+    /// Native search chrome always uses the system theme and adds icons.
+    /// A page styling its own search surface needs a plain editable field.
+    pub(crate) fn styled_search_input(&self) -> bool {
+        self.form_is_search
+            && (self.appearance_none
+                || self.bg_color != 0
+                || self.border_radius > 0
+                || self.border_top_left_radius > 0
+                || self.border_top_right_radius > 0
+                || self.border_bottom_left_radius > 0
+                || self.border_bottom_right_radius > 0)
     }
 
     pub(super) fn new(node_id: Option<NodeId>, box_type: BoxType) -> Self {
@@ -1662,6 +1716,8 @@ pub fn layout_with_budget(
         viewport_height,
     );
 
+    // The document owns fixed layers outside any nested stacking context.
+    root.creates_stacking_context = true;
     // Post-pass: compute subtree_bottom for tile rasterizer culling.
     compute_subtree_bottom(&mut root);
 

@@ -6837,6 +6837,25 @@ mod tests {
     }
 
     #[test]
+    fn search_input_respects_author_chrome() {
+        let mut view = WebView::new_headless(800, 600);
+        view.set_html_no_js(r#"<body>
+          <input type=search id=plain>
+          <input type=search id=custom style="-webkit-appearance:none;background:transparent">
+          <input type=search id=rounded style="display:block;border-radius:6px">
+          <input type=search id=solid style="background-color:#ffeedd">
+        </body>"#);
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let root = view.layout_root_ref().unwrap();
+        for id in ["plain", "custom", "rounded", "solid"] {
+            let bx = find_layout_box_by_node(root, find_node_by_id(dom, id)).unwrap();
+            assert!(matches!(bx.form_field, Some(FormFieldKind::TextInput)));
+            assert_eq!(bx.styled_search_input(), id != "plain", "{id}");
+        }
+    }
+
+    #[test]
     fn search_textarea_is_single_line_submit_control() {
         let mut wv = WebView::new(800, 600);
         wv.set_url("https://www.google.de/");

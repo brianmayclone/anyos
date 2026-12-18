@@ -872,3 +872,26 @@ fn window_load_uses_current_handler_once_and_counts_connected_images() {
     assert!(!view.has_pending_js_work());
     assert_eq!(view.dom().unwrap().text_content(0), "load/true/true/1/1");
 }
+
+#[test]
+fn fixed_layers_share_paint_and_hit_order_across_plain_wrappers() {
+    for (wrapper, top, color) in [
+        ("", "bar", 0xff00ff00),
+        ("position:relative;z-index:1", "photo", 0xff0000ff),
+        ("opacity:.9", "photo", 0xff0000ff),
+        ("visibility:hidden", "photo", 0xff0000ff),
+    ] {
+        let mut view = WebView::new_headless(160, 90);
+        view.set_html_no_js(&format!(
+            r#"<style>body{{margin:0}} #bar,#photo{{position:fixed;left:2px;top:2px;width:60px;height:40px}}
+              #bar{{z-index:3;background:lime}} #photo{{z-index:2;background:blue}}</style>
+            <body><section style="{wrapper}"><div><div id=bar></div></div></section>
+            <section><div id=photo></div></section></body>"#
+        ));
+        let mut pixels = vec![0; 160 * 90];
+        view.snapshot_viewport_pixels(&mut pixels, 160, 90, 0);
+        assert_eq!(pixels[10 * 160 + 10], color, "{wrapper}");
+        let id = view.hit_test_node_viewport(10, 10, 0).unwrap();
+        assert_eq!(view.dom().unwrap().attr(id, "id"), Some(top), "{wrapper}");
+    }
+}
