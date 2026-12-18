@@ -1114,22 +1114,6 @@ u32 WIN(GetFileAttributesW, 4) GetFileAttributesW(const u16 *name) {
 u32 WIN(GetFileAttributesA, 4) GetFileAttributesA(const char *name) {
     return wxe_call(0x107, U(name), 0, 0, 0);
 }
-CRT int _access(const char *path, int mode) {
-    if (!path || (mode & ~6)) {
-        crt_errno = 22;
-        return -1;
-    }
-    u32 attrs = GetFileAttributesA(path);
-    if (attrs == UINT32_MAX) {
-        crt_errno = 2;
-        return -1;
-    }
-    if ((mode & 2) && (attrs & 1) && !(attrs & 16)) {
-        crt_errno = 13;
-        return -1;
-    }
-    return 0;
-}
 u32 WIN(GetEnvironmentVariableW, 12) GetEnvironmentVariableW(const u16 *name, u16 *dst, u32 count) {
     return wxe_call(0x221, U(name), U(dst), count, 0);
 }

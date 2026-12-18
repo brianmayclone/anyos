@@ -11,6 +11,8 @@ typedef uint16_t Unit;
 Unit *__stdcall GetCommandLineW(void);
 unsigned char *__stdcall GetCommandLineA(void);
 int *_errno(void);
+unsigned __stdcall GetFileAttributesA(const char *);
+unsigned __stdcall GetFileAttributesW(const Unit *);
 void *__stdcall CoTaskMemAlloc(uint32_t);
 #define API(name, n) WIN(name, n)
 #else
@@ -19,9 +21,31 @@ IMPORT void SetLastError(unsigned);
 IMPORT Unit *GetCommandLineW(void);
 IMPORT unsigned char *GetCommandLineA(void);
 IMPORT int *_errno(void);
+IMPORT unsigned GetFileAttributesA(const char *);
+IMPORT unsigned GetFileAttributesW(const Unit *);
 IMPORT uintptr_t GetProcessHeap(void);
 IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
 #endif
+
+// CRT write checks use the DOS read-only flag only for regular files.
+static int check_access(const void *path, int mode, int wide) {
+    if (!path || (mode & ~6)) {
+        *_errno() = 22;
+        return -1;
+    }
+    unsigned attrs = wide ? GetFileAttributesW(path) : GetFileAttributesA(path);
+    if (attrs == UINT32_MAX) {
+        *_errno() = 2;
+        return -1;
+    }
+    if ((mode & 2) && (attrs & 1) && !(attrs & 16)) {
+        *_errno() = 13;
+        return -1;
+    }
+    return 0;
+}
+EXPORT int _access(const char *path, int mode) { return check_access(path, mode, 0); }
+EXPORT int _waccess(const Unit *path, int mode) { return check_access(path, mode, 1); }
 
 Unit wxe_uppercase(Unit c) {
     if (c < 128)
