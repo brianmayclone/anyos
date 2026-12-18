@@ -528,7 +528,7 @@ MakeSelfRelativeSD(WxeDescriptor *d, u32 *out, u32 *size) {
 
 // Absolute descriptors have native pointers. A self-relative descriptor
 // stores four 32-bit offsets even in Win64, and can share a SID.
-static u32 descriptor_length(const WxeDescriptor *d) {
+static u32 descriptor_size(const WxeDescriptor *d, u32 limit) {
     if (!d || d->revision != 1) return 0;
     int relative = !!(d->control & 0x8000);
     u32 length = relative ? 20 : sizeof(*d);
@@ -539,7 +539,7 @@ static u32 descriptor_length(const WxeDescriptor *d) {
         if (relative) {
             offset = ((const u32 *)d)[1+i];
             if (!offset) continue;
-            if (offset < 20 || (offset & 3) || offset > UINT32_MAX-65536u) return 0;
+            if (offset < 20 || (offset & 3) || offset > limit - 8) return 0;
             field = (const u8 *)d + offset;
         } else {
             field = i == 0 ? d->owner : i == 1 ? d->group :
@@ -552,13 +552,30 @@ static u32 descriptor_length(const WxeDescriptor *d) {
             n = GetLengthSid(field);
         } else {
             WxeAcl *acl = (WxeAcl *)field;
-            if ((acl->bytes & 3) || !acl_position(acl, acl->count)) return 0;
+            if (acl->bytes > limit - offset || (acl->bytes & 3) || !acl_position(acl, acl->count)) return 0;
             n = acl->bytes;
         }
+        if (n > limit - offset) return 0;
         if (offset + n > length) length = offset + n;
     }
     return length;
 }
+static u32 descriptor_length(const WxeDescriptor *d) {
+    return descriptor_size(d, UINT32_MAX);
+}
+
+// The offline registry reader passes a slice of the hive. Bound every
+// offset and ACL walk by that slice before following any relative pointer.
+u8 WIN(RtlValidRelativeSecurityDescriptor, 12)
+RtlValidRelativeSecurityDescriptor(const u32 *data, u32 bytes, u32 required) {
+    if (!data || bytes < 20 || !(data[0] & 0x80000000u) || (required & ~15u)) return 0;
+    if ((required & 1) && !data[1]) return 0;
+    if ((required & 2) && !data[2]) return 0;
+    if ((required & 4) && !(data[0] & 0x40000)) return 0;
+    if ((required & 8) && !(data[0] & 0x100000)) return 0;
+    return descriptor_size((const WxeDescriptor *)data, bytes) != 0;
+}
+
 u32 WIN(GetSecurityDescriptorLength, 4) GetSecurityDescriptorLength(const WxeDescriptor *d) {
     return descriptor_length(d);
 }

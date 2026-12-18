@@ -183,6 +183,7 @@ ntdll.dll!ZwQueryInformationFile=nt:0x0010
 ntdll.dll!RtlGetCurrentPeb=rtl:peb
 ntdll.dll!RtlGetVersion=rtl:version
 ntdll.dll!RtlInitUnicodeString=rtl:unicode:init
+ntdll.dll!RtlValidRelativeSecurityDescriptor=forward:wxegdi.dll!RtlValidRelativeSecurityDescriptor
 ntdll.dll!RtlUpcaseUnicodeChar=forward:wxegdi.dll!RtlUpcaseUnicodeChar
 ntdll.dll!RtlDosPathNameToNtPathName_U=rtl:path:dos-to-nt
 ntdll.dll!RtlInitializeSRWLock=forward:kernelbase.dll!InitializeSRWLock

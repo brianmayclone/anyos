@@ -347,6 +347,12 @@ void mainCRTStartup(void) {
       sd_length(child) != sizeof packed || child[0] != 0x84040001 ||
       child[13] != 0x141200 || child[14] != 123 || packed[14] != 0x80000000u ||
       !destroy(&child) || child) ExitProcess(108);
+  unsigned char (*validate)(const DWORD *,DWORD,DWORD) =
+      GetProcAddress(ntlib, "RtlValidRelativeSecurityDescriptor");
+  if (!validate || !validate(packed,sizeof packed,7) || validate(packed,sizeof packed,8) ||
+      validate(packed,sizeof packed-1,0) || validate(packed,19,0)) ExitProcess(110);
+  packed[1] = 0xfffffffc;
+  if (validate(packed,sizeof packed,1)) ExitProcess(111);
   packed[1] = 3;
   if (sd_valid(packed) || sd_length(packed)) ExitProcess(106);
 
