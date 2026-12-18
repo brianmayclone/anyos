@@ -1006,6 +1006,24 @@ static int context_test(Dom *doc) {
     if (lookup(root, 37, L".", &same) || same != root)
         return 152;
     release(same);
+    // Re-enumeration must preserve COM identity while the first
+    // reference remains alive, including across nested enumerations.
+    Dom *first, *copy, *other;
+    if (child(root, 13, &first) || child(root, 12, &list) ||
+        SLOT(list, 7, U, Dom **)(list, 0, &same) || same != first)
+        return 197;
+    release(same);
+    release(list);
+    if (lookup(doc, 37, L"/r/a", &same) || same != first ||
+        child(same, 11, &other) || other != root)
+        return 198;
+    release(same);
+    release(other);
+    if (clone(doc, -1, &copy) || lookup(copy, 37, L"/r/a", &other) || other == first)
+        return 199;
+    release(other);
+    release(copy);
+    release(first);
     if (lookup(root, 36, L"/", &list) || SLOT(list, 8, U *)(list, &count) || count != 1 ||
         child(list, 9, &same) || same != doc)
         return 153;

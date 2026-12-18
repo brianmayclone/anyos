@@ -45,6 +45,7 @@ struct Object {
     Bool preserve, validate, xsl_pattern;
     union {
         Object *schemas;
+        Object *next_node;
         Object *singleton;
         SchemaEntry *entries;
         struct Processor *processor;
@@ -86,6 +87,31 @@ static void unlock_dom(int *locked) {
 #define DOM_ACCESS(o) DOM_LOCK(o); if ((o)->thread && (o)->thread != GetCurrentThreadId()) return WRONG_THREAD
 
 static u32 __stdcall add_ref(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
+// Only the document owns the bucket heads. Chains are weak and share no
+// state between clones, even when their immutable XML trees are shared.
+// Index collisions (including views of an older snapshot after reload)
+// are resolved using both tree and index.
+enum { NODE_BUCKETS = 256 };
+static Object **node_bucket(Object *doc, u32 index) {
+    return (Object **)(doc + 1) + index % NODE_BUCKETS;
+}
+static void link_node(Object *o) {
+    if (o->kind >= XML_DOCUMENT)
+        return;
+    Object **head = node_bucket(o->owner, o->index);
+    o->next_node = *head;
+    *head = o;
+}
+static void unlink_node(Object *o) {
+    if (o->kind >= XML_DOCUMENT)
+        return;
+    Object **link = node_bucket(o->owner, o->index);
+    while (*link && *link != o)
+        link = &(*link)->next_node;
+    if (*link)
+        *link = o->next_node;
+}
+
 // The owner is strongly held by its same-apartment node wrappers. The
 // reverse links are weak so the document never retains a deleted node.
 static void attach_view(Object *o, Object *doc) {
@@ -96,8 +122,10 @@ static void attach_view(Object *o, Object *doc) {
     if (doc->views)
         doc->views->prev_view = &o->next_view;
     doc->views = o;
+    link_node(o);
 }
 static void detach_view(Object *o) {
+    unlink_node(o);
     *o->prev_view = o->next_view;
     if (o->next_view)
         o->next_view->prev_view = o->prev_view;
@@ -194,12 +222,17 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     // Only documents and retained parse-error objects own diagnostics.
     // Avoid allocating an error line for every XML node and collection.
     int diagnostics = kind == XML_DOCUMENT || kind == ERROR_INFO;
-    Object *o = malloc(sizeof(*o) + (diagnostics ? sizeof(XmlError) : capacity * sizeof(u32)));
+    size_t slots = kind == XML_DOCUMENT ? NODE_BUCKETS : 0;
+    Object *o = malloc(sizeof(*o) + (diagnostics ? sizeof(XmlError) + slots * sizeof(Object *)
+                                                   : capacity * sizeof(u32)));
     if (!o)
         return NULL;
     *o = (Object){.refs = 1, .kind = kind, .index = index, .thread = GetCurrentThreadId()};
     if (diagnostics) {
-        o->error = (XmlError *)(o + 1);
+        Object **buckets = (Object **)(o + 1);
+        for (size_t i = 0; i < slots; ++i)
+            buckets[i] = NULL;
+        o->error = (XmlError *)(buckets + slots);
         *o->error = (XmlError){0};
     }
     switch (kind) {
@@ -549,6 +582,14 @@ static u32 node(Object *o, u32 i, Object **out) {
     *out = NULL;
     if (!i)
         return 1;
+    Object *doc = o->owner ? o->owner : o;
+    for (Object *view = *node_bucket(doc, i); view; view = view->next_node) {
+        if (view->tree == o->tree && view->index == i) {
+            add_ref(view);
+            *out = view;
+            return 0;
+        }
+    }
     *out = make(o, o->tree->nodes[i].type, i, 0);
     return *out ? 0 : OOM;
 }
@@ -635,8 +676,10 @@ static int child_type(Object *o) {
 static void bind_node(Object *o, XmlTree *tree, u32 index) {
     __atomic_add_fetch(&tree->refs, 1, __ATOMIC_RELAXED);
     xml_release(o->tree);
+    unlink_node(o);
     o->tree = tree;
     o->index = index;
+    link_node(o);
     if (o->kind == MAP) {
         for (u32 j = 0; j < o->count; ++j)
             o->items[j] = index + j + 1;
