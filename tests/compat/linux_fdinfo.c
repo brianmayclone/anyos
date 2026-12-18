@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -43,7 +45,14 @@ int main(void) {
     CHECK(fd >= 0 && !metadata(fd, "/", 0));
     int proc = open("/proc", O_PATH | O_DIRECTORY | O_CLOEXEC);
     CHECK(proc >= 0 && !metadata(proc, "/proc", 0));
-    CHECK(!mount("tmpfs", "/mnt", "tmpfs", 0, "size=1m"));
+    const unsigned long flags = MS_NOSUID | MS_NODEV | MS_STRICTATIME;
+    CHECK(mount("tmpfs", "/mnt", "tmpfs", flags, "size=101%") < 0);
+    CHECK(mount("tmpfs", "/mnt", "tmpfs", flags, "size=0%") < 0);
+    CHECK(mount("tmpfs", "/mnt", "tmpfs", flags, "nr_inodes=18446744073709551615k") < 0);
+    CHECK(!mount("tmpfs", "/mnt", "tmpfs", flags, "mode=755,size=20%,nr_inodes=800k"));
+    struct statfs fs;
+    CHECK(!statfs("/mnt", &fs) && fs.f_blocks > 0 && fs.f_blocks <= 16384);
+    CHECK(fs.f_files == 2048);
     int dir = open("/mnt", O_PATH | O_DIRECTORY | O_CLOEXEC);
     CHECK(dir >= 0 && !metadata(dir, "/mnt", 0));
     int child = fork();
@@ -58,6 +67,12 @@ int main(void) {
     CHECK(!close(fd) && !close(proc) && !close(dir));
     int file = open("/mnt/file", O_RDWR | O_CREAT, 0600);
     CHECK(file >= 0 && write(file, "abc", 3) == 3 && !metadata(file, "/mnt", 3));
+    const struct timespec old[2] = {{100, 0}, {200, 0}};
+    struct stat st;
+    char byte;
+    CHECK(!utimensat(AT_FDCWD, "/mnt/file", old, 0) && !fstat(file, &st) && st.st_atime == 100);
+    CHECK(pread(file, &byte, 1, 0) == 1 && byte == 'a');
+    CHECK(!fstat(file, &st) && st.st_atime > 100 && st.st_mtime == 200);
     CHECK(!close(file) && !umount("/mnt"));
     dprintf(1, "FDINFO_OK\n");
     return 0;

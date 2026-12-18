@@ -45,7 +45,7 @@ fn charge(counter: &AtomicUsize, add: usize, limit: usize) -> Result<(), FsError
 }
 
 enum Backing {
-    Private,
+    Private { strict_atime: bool },
     SharedMemory,
     SquashFs,
 }
@@ -55,6 +55,7 @@ pub(crate) struct Quota {
     pub max_pages: usize,
     pub max_nodes: usize,
     pub noexec: bool,
+    pub strict_atime: bool,
     pub squashfs: bool,
     shared_memory: bool,
     open: AtomicUsize,
@@ -486,7 +487,13 @@ pub(crate) struct Volume {
 
 impl Volume {
     pub fn new(mode: u16, bytes: usize, nodes: usize, noexec: bool) -> Result<Arc<Self>, FsError> {
-        Self::allocate(mode, bytes, nodes, noexec, Backing::Private)
+        Self::private(mode, bytes, nodes, noexec, false)
+    }
+
+    pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool)
+        -> Result<Arc<Self>, FsError>
+    {
+        Self::allocate(mode, bytes, nodes, noexec, Backing::Private { strict_atime })
     }
 
     /// A v1 hierarchy mounts controller filesystems on an actual tmpfs.
@@ -514,7 +521,7 @@ impl Volume {
         let squashfs = matches!(backing, Backing::SquashFs);
         let noexec = noexec || squashfs;
         let (max, max_nodes) = match backing {
-            Backing::Private => (MAX_BYTES, MAX_NODES),
+            Backing::Private { .. } => (MAX_BYTES, MAX_NODES),
             Backing::SharedMemory => (SHM_MAX_PAGES * PAGE, MAX_NODES),
             Backing::SquashFs => (squashfs::MAX_VOLUME, squashfs::MAX_ENTRIES),
         };
@@ -531,6 +538,7 @@ impl Volume {
             max_pages: bytes.div_ceil(PAGE),
             max_nodes: nodes,
             noexec,
+            strict_atime: matches!(backing, Backing::Private { strict_atime: true }),
             shared_memory,
             squashfs,
             open: AtomicUsize::new(0),
@@ -723,6 +731,9 @@ impl Volume {
             return Err(FsError::NotADirectory);
         }
         parent.check(4)?;
+        if self.quota.strict_atime && !self.readonly {
+            parent.data.lock().times.atime = now().atime;
+        }
         let mut out = Vec::new();
         for entry in tree.entries.iter().filter(|e| e.parent == parent.ino) {
             let st = entry.node.stat();
@@ -862,7 +873,11 @@ impl Handle {
             return Err(FsError::IsADirectory);
         }
         let mut pos = self.position.lock();
-        let n = self.node.data.lock().read(offset.unwrap_or(*pos), buf)?;
+        let mut data = self.node.data.lock();
+        let n = data.read(offset.unwrap_or(*pos), buf)?;
+        if self.node.quota.strict_atime && !self.node.readonly() && !buf.is_empty() {
+            data.times.atime = now().atime;
+        }
         if offset.is_none() {
             *pos += n as u64;
         }

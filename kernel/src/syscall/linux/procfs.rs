@@ -1778,7 +1778,8 @@ fn private_mounts(info: bool) -> Option<String> {
             }
             let exec = if q.noexec { ",noexec" } else { "" };
             let access = if ram.readonly { "ro" } else { "rw" };
-            let options = format!("{},nosuid,nodev{},relatime", access, exec);
+            let atime = if q.strict_atime { "strictatime" } else { "relatime" };
+            let options = format!("{},nosuid,nodev{},{}", access, exec, atime);
             if info {
                 let _ = writeln!(out, "{} {} {}:{} {} {} {}{} - tmpfs tmpfs rw,size={}k,nr_inodes={}",
                     id, parent, q.dev >> 8, q.dev & 255, source, target, options, shared, q.max_pages * 4, q.max_nodes);

@@ -627,8 +627,20 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
     Ok(())
 }
 
+fn quantity(value: &str) -> Result<usize, i32> {
+    let (amount, scale) = match value.as_bytes().last() {
+        Some(b'k' | b'K') => (&value[..value.len() - 1], 1024),
+        Some(b'm' | b'M') => (&value[..value.len() - 1], 1024 * 1024),
+        _ => (value, 1),
+    };
+    if !amount.bytes().all(|c| c.is_ascii_digit()) { return Err(EINVAL); }
+    amount.parse::<usize>().ok().and_then(|n| n.checked_mul(scale))
+        .filter(|&n| n > 0).ok_or(EINVAL)
+}
+
 fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
-    if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT) != 0 {
+    const MS_STRICTATIME: u64 = 1 << 24;
+    if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_STRICTATIME) != 0 {
         return Err(EOPNOTSUPP);
     }
     let text = if data != 0 {
@@ -648,19 +660,17 @@ fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
                     return Err(EINVAL);
                 }
             }
-            "size" => {
-                let (amount, scale) = match value.as_bytes().last() {
-                    Some(b'k' | b'K') => (&value[..value.len() - 1], 1024),
-                    Some(b'm' | b'M') => (&value[..value.len() - 1], 1024 * 1024),
-                    _ => (value, 1),
-                };
-                size = amount
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|n| n.checked_mul(scale))
-                    .ok_or(EINVAL)?;
+            // Linux tools express quotas relative to machine RAM. Retain the
+            // private pool ceiling and expose the effective limits in statfs.
+            "size" if value.ends_with('%') => {
+                let percent = quantity(&value[..value.len() - 1])?;
+                if percent > 100 { return Err(EINVAL); }
+                let pages = crate::memory::physical::total_frames()
+                    .checked_mul(percent).ok_or(EINVAL)? / 100;
+                size = pages.min(tmpfs::MAX_BYTES / tmpfs::PAGE) * tmpfs::PAGE;
             }
-            "nr_inodes" => nodes = value.parse().map_err(|_| EINVAL)?,
+            "size" => size = quantity(value)?,
+            "nr_inodes" => nodes = quantity(value)?.min(tmpfs::MAX_NODES),
             "uid" | "gid" => {
                 let id = value.parse::<u16>().map_err(|_| EINVAL)?;
                 if id != scheduler::current_thread_linux_ids(key == "uid").1 {
@@ -670,11 +680,12 @@ fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
             _ => return Err(EINVAL),
         }
     }
-    tmpfs::Volume::new(
+    tmpfs::Volume::private(
         tmpfs::encode_mode(mode, true),
         size,
         nodes,
         flags & MS_NOEXEC != 0,
+        flags & MS_STRICTATIME != 0,
     )
     .map_err(fs_errno)
 }
