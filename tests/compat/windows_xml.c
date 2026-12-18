@@ -388,4 +388,47 @@ static int run(void) {
     return result;
 }
 
-void mainCRTStartup(void) { ExitProcess(run()); }
+IMPORT U __stdcall CoGetMalloc(U, Dom **);
+IMPORT void *__stdcall CoTaskMemAlloc(size_t);
+IMPORT void *__stdcall CoTaskMemRealloc(void *, size_t);
+IMPORT void __stdcall CoTaskMemFree(void *);
+
+static int task_allocator(void) {
+    Dom *m = NULL, *same = NULL;
+    U iid[4] = {2, 0, 0xc0, 0x46000000};
+    if (CoGetMalloc(1, NULL) != 0x80070057 || CoGetMalloc(2, &m) != 0x80070057 || m ||
+        CoGetMalloc(1, &m) || !m || SLOT(m, 0, U *, Dom **)(m, iid, &same) || same != m)
+        return 0;
+    release(same);
+    iid[0] = 9;
+    if (SLOT(m, 0, U *, Dom **)(m, iid, &same) != 0x80004002 || same)
+        return 0;
+    void *(__stdcall *allocate)(Dom *, size_t) = m->vt[3];
+    void *(__stdcall *resize)(Dom *, void *, size_t) = m->vt[4];
+    void (__stdcall *dispose)(Dom *, void *) = m->vt[5];
+    size_t (__stdcall *size)(Dom *, void *) = m->vt[6];
+    int (__stdcall *owns)(Dom *, void *) = m->vt[7];
+    U *p = allocate(m, 4);
+    if (!p || size(m, p) < 4 || owns(m, p) != 1 || owns(m, NULL) != -1 || size(m, NULL) != SIZE_MAX)
+        return 0;
+    *p = 123;
+    p = CoTaskMemRealloc(p, 100);
+    if (!p || *p != 123 || size(m, p) < 100)
+        return 0;
+    dispose(m, p);
+    p = CoTaskMemAlloc(8);
+    if (!p || owns(m, p) != 1)
+        return 0;
+    *p = 456;
+    p = resize(m, p, 200);
+    if (!p || *p != 456)
+        return 0;
+    CoTaskMemFree(p);
+    p = resize(m, NULL, 0);
+    if (!p || resize(m, p, 0))
+        return 0;
+    release(m);
+    return 1;
+}
+
+void mainCRTStartup(void) { ExitProcess(task_allocator() ? run() : 60); }

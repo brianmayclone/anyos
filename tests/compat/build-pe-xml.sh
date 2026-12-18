@@ -19,7 +19,7 @@ make_imports() {
 build_xml() {
     local out=$1 target=$2 machine=$3 arch=$4
     make_imports kernel32 GetTempPathW@8 GetTempFileNameW@16 CreateFileW@28 WriteFile@20 CloseHandle@4 DeleteFileW@4 ExitProcess@4
-    make_imports ole32 CLSIDFromProgID@8 CoInitializeEx@8 CoUninitialize@0 CoGetClassObject@20 CoCreateInstance@20 \
+    make_imports ole32 CoGetMalloc@8 CoTaskMemAlloc@4 CoTaskMemRealloc@8 CoTaskMemFree@4 CLSIDFromProgID@8 CoInitializeEx@8 CoUninitialize@0 CoGetClassObject@20 CoCreateInstance@20 \
         CoEnableCallCancellation@4 CoDisableCallCancellation@4 CoCancelCall@8
     if [[ $machine == x86 ]]; then
         make_imports oleaut32 SysAllocString@4 SysAllocStringLen@8 SysStringLen@4 SysStringByteLen@4 SysFreeString@4 \
