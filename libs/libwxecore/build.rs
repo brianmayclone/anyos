@@ -172,6 +172,7 @@ fn build_graphics() {
         "slist",
         "gdi",
         "d2d",
+        "dxgi",
         "profile",
         "crt_exit",
         "strings",

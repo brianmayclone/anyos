@@ -11,7 +11,32 @@ typedef struct { unsigned width, height; } D2Size;
 #define D2_BEGIN(o) D2_FN(o, 48, void)(o)
 #define D2_END(o, a, b) D2_FN(o, 49, unsigned, uint64_t *, uint64_t *)(o, a, b)
 
+static int test_dxgi(void) {
+    static const unsigned factory[] = {0x7b7166ec,0x44ae21c7,0xaec91ab2,0x69e31a32};
+    static const unsigned factory1[] = {0x770aae78,0x4dbaf26f,0x3c2529a8,0x87b3d183};
+    static const unsigned unknown[] = {0,0,0xc0,0x46000000};
+    static const unsigned invalid[] = {0x770aae78,0x4dbaf26f,0x3c2529a8,0};
+    uintptr_t dll = LoadLibraryA("dxgi.dll");
+    unsigned (*make)(const void *, D2Object **) = GetProcAddress(dll, "CreateDXGIFactory1");
+    D2Object *f = (void *)1, *copy;
+    if (!dll || !make || make(invalid, &f) != 0x80004002 || f ||
+        make(factory1, &f) || !f || D2_QUERY(f, factory, &copy) || copy != f ||
+        D2_DROP(copy) != 1 || D2_QUERY(f, unknown, &copy) || copy != f || D2_DROP(copy) != 1)
+        return 0;
+    for (unsigned slot = 7; slot <= 12; slot += 5) {
+        copy = (void *)1;
+        if (D2_FN(f, slot, unsigned, unsigned, D2Object **)(f, 0, &copy) != 0x887a0002 || copy)
+            return 0;
+    }
+    copy = (void *)1;
+    return D2_FN(f, 13, int)(f) &&
+           D2_FN(f, 11, unsigned, uintptr_t, D2Object **)(f, 0, &copy) == 0x887a0004 && !copy &&
+           !D2_DROP(f);
+}
+
 int test_d2d(int visible) {
+    if (!test_dxgi())
+        return 100;
     static const unsigned factory[] = {0x06152247,0x465a6f50,0x8b114592,0x07603bfd};
     static const unsigned factory1[] = {0xbb12d362,0x4b9adaee,0xba141daa,0x1ffa1c40};
     static const unsigned multi[] = {0x31e6e7bc,0x4d46e0ff,0xa8a0648c,0xd3151cc4};
