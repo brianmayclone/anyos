@@ -106,12 +106,33 @@ pub(super) fn close(handle: u64) -> bool {
 }
 
 pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u64) -> u64 {
+    // The PE32 gate zero-extends its 32-bit pseudo-handles.
+    let pseudo = |h: u64| match h {
+        0xffff_ffff | 0xffff_fffe if base() == BASE32 => h as i32 as i64 as u64,
+        _ => h,
+    };
+    let (src, obj, dst) = (pseudo(src), pseudo(obj), pseudo(dst));
     if src != NT_CURRENT_PROCESS || dst != NT_CURRENT_PROCESS {
         return 0;
     }
     let Some(flags) = stack_arg(regs, 7) else {
         return 0;
     };
+    if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::io(*fd).is_some()) {
+        // This path supports only same-access, noninheritable file handles.
+        if flags != 2 || stack_arg(regs, 6) != Some(0) {
+            return fail(50);
+        }
+        let copy = match sharing::duplicate_file(fd) {
+            Ok(copy) => copy,
+            Err(error) => return fail(error),
+        };
+        if !write_user_u64(out, copy as u64) {
+            sharing::close(copy);
+            return fail(998);
+        }
+        return 1;
+    }
     let mut copy = match obj {
         NT_CURRENT_THREAD => Object::Thread {
             tid: crate::task::scheduler::current_tid(),

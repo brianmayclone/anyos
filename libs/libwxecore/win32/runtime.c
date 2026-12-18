@@ -1321,6 +1321,38 @@ u32 WIN(GetFileSize, 8) GetFileSize(u32 h, u32 *hi) { return wxe_call(0x260, h, 
 u32 WIN(SetFilePointer, 16) SetFilePointer(u32 h, int offset, int *hi, u32 method) {
     return wxe_call(0x267, h, offset, U(hi), method);
 }
+int WIN(SetFilePointerEx, 20) SetFilePointerEx(u32 h, int64_t distance, int64_t *out, u32 method) {
+    // The PE32 gate passes 32-bit arguments. The legacy seek service
+    // combines both halves and updates the file position under one lock.
+    int high = (int)((uint64_t)distance >> 32);
+    u32 saved = GetLastError();
+    SetLastError(0);
+    u32 low = SetFilePointer(h, (int)distance, &high, method);
+    if (low == UINT32_MAX && GetLastError())
+        return 0;
+    SetLastError(saved);
+    if (out)
+        *out = (int64_t)(((uint64_t)(u32)high << 32) | low);
+    return 1;
+}
+
+int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target, u32 *out,
+                                              u32 access, int inherit, u32 flags) {
+    if (!out || (flags & ~3u)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (source != UINT32_MAX || target != UINT32_MAX) {
+        SetLastError(6);
+        return 0;
+    }
+    // Native WXE writes a 64-bit handle. PE32 exposes only a DWORD.
+    uint64_t value = 0;
+    if (!wxe_call8(0x273, source, object, target, U(&value), access, inherit, flags, 0))
+        return 0;
+    *out = (u32)value;
+    return 1;
+}
 
 u32 WIN(CoCreateGuid, 4) CoCreateGuid(void *guid) { return wxe_call(0x29d, U(guid), 0, 0, 0); }
 void *WIN(CoTaskMemAlloc, 4) CoTaskMemAlloc(u32 n) { return malloc(n ? n : 1); }

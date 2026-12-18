@@ -25,7 +25,7 @@ pub(super) fn io(fd: u32) -> Option<Arc<FileIo>> {
         .open_files
         .iter()
         .flatten()
-        .find(|f| f.fd == Some(fd))?;
+        .find(|f| f.fd == Some(fd) || f.aliases.contains(&fd))?;
     file.io.clone()
 }
 
@@ -40,6 +40,7 @@ pub(super) struct Open {
     access: u32,
     share: u32,
     fd: Option<u32>,
+    aliases: Vec<u32>,
     io: Option<Arc<FileIo>>,
     ranges: Vec<ranges::Range>,
     range_count: Arc<AtomicUsize>,
@@ -90,6 +91,7 @@ impl Reservation {
             access,
             share,
             fd: None,
+            aliases: Vec::new(),
             io: None,
             ranges: Vec::new(),
             range_count: Arc::new(AtomicUsize::new(0)),
@@ -151,10 +153,18 @@ impl Reservation {
         let pd = current_process_pd()?;
         let mut table = WXE_PROCESSES.lock();
         let files = &mut table.iter_mut().find(|p| p.pd == pd)?.open_files;
-        let slot = files
-            .iter()
-            .position(|f| f.as_ref().is_some_and(|f| f.fd == Some(fd)))?;
-        files[slot].as_mut()?.fd = None;
+        let slot = files.iter().position(|f| {
+            f.as_ref().is_some_and(|f| f.fd == Some(fd) || f.aliases.contains(&fd))
+        })?;
+        let file = files[slot].as_mut()?;
+        if let Some(i) = file.aliases.iter().position(|&n| n == fd) {
+            file.aliases.swap_remove(i);
+            return None;
+        }
+        file.fd = file.aliases.pop();
+        if file.fd.is_some() {
+            return None;
+        }
         Some(Self { pd, slot })
     }
 }
@@ -173,6 +183,36 @@ impl Drop for Reservation {
             *slot = None;
         }
     }
+}
+
+/// Duplicate only a registered local file, retaining both the native open
+/// description and WXE's I/O serialization. Never acquire a new share grant.
+pub(super) fn duplicate_file(fd: u32) -> Result<u32, u32> {
+    use crate::task::scheduler::{current_fd_duplicate, DupTarget};
+
+    let state = io(fd).ok_or(6u32)?;
+    let _guard = state.position.lock();
+    let pd = current_process_pd().ok_or(6u32)?;
+    if !io(fd).is_some_and(|s| Arc::ptr_eq(&s, &state)) {
+        return Err(6);
+    }
+    let copy = current_fd_duplicate(fd, DupTarget::AtLeast(3), true).map_err(|_| 4u32)?;
+    {
+        let mut table = WXE_PROCESSES.lock();
+        // Keep one share reservation and one set of byte-range locks
+        // until the last handle to the description closes.
+        if let Some(entry) = table.iter_mut().find(|p| p.pd == pd)
+            .and_then(|p| p.open_files.iter_mut().flatten()
+                .find(|f| f.io.as_ref().is_some_and(|s| Arc::ptr_eq(s, &state))))
+        {
+            if entry.aliases.try_reserve(1).is_ok() {
+                entry.aliases.push(copy);
+                return Ok(copy);
+            }
+        }
+    }
+    crate::syscall::handlers::sys_close(copy);
+    Err(6)
 }
 
 pub(super) fn close(fd: u32) -> u32 {
