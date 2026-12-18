@@ -49,6 +49,15 @@ and check `sendmsg`, `recvmsg`, descriptor passing, credentials and partial
 local MTU error and check `pselect6` descriptor limits and signal masks.
 The i386 test covers both time32 and time64.
 
+The [accept4 probe](linux_accept4.c) exercises both Linux ABIs and
+i386 `socketcall` on UNIX streams, with additional IPv4 and IPv6 TCP
+loopback connections. It checks that `SOCK_CLOEXEC` and `SOCK_NONBLOCK`
+apply to the accepted descriptor, that a short address buffer returns
+the full address length and that `SO_PEERCRED` identifies the original
+peer across fork and exit. An offline Debian Bookworm guest also ran
+`dbus-run-session` and `dbus-launch --exit-with-session` as UID 1000.
+In both sessions `dbus-send` received replies to `ListNames` and `GetId`.
+
 The same run executes `/opt/modes32` and `/opt/modes64`. Both check
 `open` with `O_CREAT`, `creat`, `chmod`, `fchmod`, `fchmodat`, `statx`,
 rename and the effect of `umask` across pthread creation and fork.

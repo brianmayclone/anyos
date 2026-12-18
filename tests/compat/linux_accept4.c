@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT
+// Both Linux ABIs use a 12-byte ucred, 32-bit socklen_t and int flags.
+extern int socket(int, int, int);
+extern int socketpair(int, int, int, int *);
+extern int bind(int, const void *, unsigned);
+extern int listen(int, int);
+extern int connect(int, const void *, unsigned);
+extern int getsockname(int, void *, unsigned *);
+extern int close(int);
+extern int fcntl(int, int, ...);
+extern int getsockopt(int, int, int, void *, unsigned *);
+extern int getpid(void);
+extern unsigned geteuid(void), getegid(void);
+extern int fork(void);
+extern int waitpid(int, int *, int);
+extern int *__errno_location(void);
+extern long syscall(long, ...);
+extern long read(int, void *, unsigned long), write(int, const void *, unsigned long);
+extern void _exit(int) __attribute__((noreturn));
+extern void exit(int) __attribute__((noreturn));
+extern int puts(const char *);
+
+enum { unix_domain = 1, stream = 1, cloexec = 0x80000, nonblock = 0x800,
+       getfd = 1, getfl = 3, peercred = 17 };
+#ifdef __i386__
+enum { accept_nr = 364 };
+#else
+enum { accept_nr = 288 };
+#endif
+
+static int credentials(int fd, int pid) {
+    struct { int pid; unsigned uid, gid, guard; } c = {0, 0, 0, 42};
+    unsigned size = sizeof(c);
+    if (getsockopt(fd, 1, peercred, &c, &size) || size != 12 || c.pid != pid ||
+        c.uid != geteuid() || c.gid != getegid() || c.guard != 42)
+        return 0;
+    c.pid = -1;
+    c.uid = 42;
+    size = 4;
+    return !getsockopt(fd, 1, peercred, &c, &size) && size == 4 && c.pid == pid && c.uid == 42;
+}
+
+static int tcp_loopback(unsigned family) {
+    unsigned char addr[28] = {family}, peer[28] = {0};
+    unsigned size = family == 2 ? 16 : 28;
+    if (family == 2) {
+        addr[4] = 127;
+        addr[7] = 1;
+    } else {
+        addr[23] = 1;
+    }
+    int server = socket(family, stream, 0), client = socket(family, stream, 0);
+    if (server < 0 || client < 0 || bind(server, addr, size) ||
+        getsockname(server, addr, &size) || listen(server, 1) ||
+        connect(client, addr, size))
+        return 0;
+    unsigned count = sizeof peer;
+    int fd = syscall(accept_nr, server, peer, &count, cloexec | nonblock);
+    if (fd < 0 || count != size || peer[0] != family || !(peer[2] | peer[3]) ||
+        fcntl(fd, getfd) != 1 || !(fcntl(fd, getfl) & nonblock))
+        return 0;
+    close(fd);
+    close(client);
+    close(server);
+    return 1;
+}
+
+static int check(void) {
+    int pair[2], pid = getpid();
+    if (socketpair(unix_domain, stream, 0, pair) || !credentials(pair[0], pid) ||
+        !credentials(pair[1], pid))
+        return 1;
+    // Use an abstract address to avoid external files or a stale endpoint.
+    unsigned char address[] = {1, 0, 0, 'l', 'x', 'e', 0, 0, 0, 0};
+    for (int i = 0; i < 4; ++i) address[6+i] = (unsigned)pid >> (8*i);
+    int server = socket(unix_domain, stream | nonblock, 0);
+    if (server < 0 || bind(server, address, sizeof(address)) || listen(server, 4))
+        return 2;
+    if (syscall(accept_nr, server, 0, 0, cloexec) != -1 || *__errno_location() != 11)
+        return 3;
+    int child = fork(), status;
+    char byte;
+    if (!child) {
+        close(server);
+        close(pair[0]);
+        int client = socket(unix_domain, stream, 0);
+        if (client < 0 || connect(client, address, sizeof(address)) ||
+            !credentials(client, pid) || !credentials(pair[1], pid))
+            _exit(4);
+        if (write(pair[1], "x", 1) != 1 || read(client, &byte, 1) != 1 || byte != 'y')
+            _exit(5);
+        _exit(0);
+    }
+    close(pair[1]);
+    if (child < 0 || read(pair[0], &byte, 1) != 1) return 6;
+    if (syscall(accept_nr, server, 0, 0, 1) != -1 || *__errno_location() != 22)
+        return 7;
+    unsigned char out[2] = {0, 42};
+    unsigned size = 1;
+    int peer = syscall(accept_nr, server, out, &size, cloexec | nonblock);
+    if (peer < 0 || size != 2 || out[0] != unix_domain || out[1] != 42 ||
+        fcntl(peer, getfd) != 1 || !(fcntl(peer, getfl) & nonblock) ||
+        read(peer, &byte, 1) != -1 || *__errno_location() != 11)
+        return 8;
+    if (!credentials(peer, child) || write(peer, "y", 1) != 1 ||
+        waitpid(child, &status, 0) != child || status || !credentials(peer, child))
+        return 9;
+    close(peer);
+    close(pair[0]);
+    int client = socket(unix_domain, stream, 0);
+    if (client < 0 || connect(client, address, sizeof(address))) return 10;
+#ifdef __i386__
+    unsigned args[] = {server, 0, 0, cloexec};
+    peer = syscall(102, 18, args); // socketcall(SYS_ACCEPT4)
+#else
+    peer = syscall(accept_nr, server, 0, 0, cloexec);
+#endif
+    if (peer < 0 || fcntl(peer, getfd) != 1 || (fcntl(peer, getfl) & nonblock))
+        return 11;
+    close(peer);
+    close(client);
+    close(server);
+    if (!tcp_loopback(2)) return 12;
+    if (!tcp_loopback(10)) return 13;
+    puts("LXE_ACCEPT4_OK");
+    return 0;
+}
+
+#ifdef __i386__
+__attribute__((force_align_arg_pointer)) void _start(void) { exit(check()); }
+#else
+int main(void) { return check(); }
+#endif

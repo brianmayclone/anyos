@@ -26,6 +26,7 @@ def prepare(root, opt, glibc):
     shutil.copyfile(glibc / "ld-linux.so.2", lib / "ld-linux.so.2")
     shutil.copyfile(glibc / "libc.so.6", multiarch / "libc.so.6")
     for source, native, compat in (("linux_i386.c", "space64", "pie32"),
+                                   ("linux_accept4.c", "accept64", "accept32"),
                                    ("linux_auxv.c", "aux64", "aux32"),
                                    ("linux_close_range.c", "close64", "close32"),
                                    ("linux_devfd.c", "devfd64", "devfd32"),
@@ -59,6 +60,10 @@ def main():
                   program + " ppoll readiness, timeout or mask probe failed")
         print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
         if args.glibc:
+            for program in ("accept32", "accept64"):
+                check(b"LXE_ACCEPT4_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " accept4 flags or peer credentials failed")
+            print("PASS accept4, truncated addresses and SO_PEERCRED on i386 and x86-64")
             for program in ("devfd32", "devfd64"):
                 check(b"LXE_DEVFD_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " /dev/fd pipe and standard stream aliases failed")

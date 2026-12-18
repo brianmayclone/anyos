@@ -41,6 +41,7 @@ const SO_ERROR: u64 = 4;
 const SO_SNDBUF: u64 = 7;
 const SO_RCVBUF: u64 = 8;
 const SO_PASSCRED: u64 = 16;
+const SO_PEERCRED: u64 = 17;
 const SO_RCVTIMEO: u64 = 20;
 const SO_SNDTIMEO: u64 = 21;
 // Keep TCP receive scratch space out of the kernel heap. Linux guests and apt
@@ -81,7 +82,7 @@ enum LinuxSocketKind {
 enum LinuxSocketState {
     Route(route::Route),
     UnixBound { token: u32 },
-    UnixPair { rx: u32, tx: u32, packet: bool },
+    UnixPair { rx: u32, tx: u32, packet: bool, peer: unix::Peer },
     Empty,
     New,
     TcpBound {
@@ -190,20 +191,22 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
         None => return linux_err(ENOMEM),
     };
 
-    let fd = match crate::task::scheduler::current_fd_alloc(FdKind::LinuxSocket { socket_id }) {
-        Some(fd) => fd,
+    publish_socket(socket_id, type_)
+}
+
+fn publish_socket(socket_id: u32, flags: u64) -> u64 {
+    let descriptor_flags = crate::fs::fd_table::FdFlags {
+        cloexec: flags & SOCK_CLOEXEC != 0,
+        nonblock: flags & SOCK_NONBLOCK != 0,
+    };
+    let kind = FdKind::LinuxSocket { socket_id };
+    match crate::task::scheduler::current_fd_alloc_flags(kind, descriptor_flags) {
+        Some(fd) => fd as u64,
         None => {
             socket_decref(socket_id);
-            return linux_err(ENOMEM);
+            linux_err(24) // EMFILE
         }
-    };
-    if (type_ & SOCK_CLOEXEC) != 0 {
-        crate::task::scheduler::current_fd_set_cloexec(fd, true);
     }
-    if (type_ & SOCK_NONBLOCK) != 0 {
-        crate::task::scheduler::current_fd_set_nonblock(fd, true);
-    }
-    fd as u64
 }
 
 pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
@@ -509,7 +512,37 @@ pub(super) fn linux_listen(fd: u32, backlog: u64) -> u64 {
     }
 }
 
-pub(super) fn linux_accept(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64 {
+/// Copy the truncated address but always return its full length. The
+/// accepted description stays private until both output writes succeed.
+fn publish_accepted(socket_id: u32, flags: u64, ptr: u64, lenp: u64, address: &[u8]) -> u64 {
+    if ptr != 0 {
+        let copy = || -> Result<(), i32> {
+            if !handlers::helpers::is_user_range_writable(lenp, 4) {
+                return Err(EFAULT);
+            }
+            let len = unsafe { core::ptr::read_unaligned(lenp as *const i32) };
+            if len < 0 { return Err(EINVAL); }
+            let count = address.len().min(len as usize);
+            if count > 0 && !handlers::helpers::copy_to_user_bytes(ptr, &address[..count], count) {
+                return Err(EFAULT);
+            }
+            if !handlers::helpers::copy_to_user_bytes(lenp, &(address.len() as u32).to_ne_bytes(), 4) {
+                return Err(EFAULT);
+            }
+            Ok(())
+        };
+        if let Err(errno) = copy() {
+            socket_decref(socket_id);
+            return linux_err(errno);
+        }
+    }
+    publish_socket(socket_id, flags)
+}
+
+pub(super) fn linux_accept4(fd: u32, addr_ptr: u64, addrlen_ptr: u64, flags: u64) -> u64 {
+    if flags & !(SOCK_NONBLOCK | SOCK_CLOEXEC) != 0 {
+        return linux_err(EINVAL);
+    }
     let socket_id = match fd_socket_id(fd) {
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
@@ -519,7 +552,7 @@ pub(super) fn linux_accept(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     let listener_id = match entry.state {
-        LinuxSocketState::UnixBound { token } => return unix::accept(fd, token, addr_ptr, addrlen_ptr),
+        LinuxSocketState::UnixBound { token } => return unix::accept(fd, token, addr_ptr, addrlen_ptr, flags),
         LinuxSocketState::TcpListener { listener_id, .. } => listener_id,
         _ => return linux_err(EINVAL),
     };
@@ -541,17 +574,11 @@ pub(super) fn linux_accept(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64 {
                 return linux_err(ENOMEM);
             }
         };
-        let accepted_fd = match crate::task::scheduler::current_fd_alloc(FdKind::LinuxSocket {
-            socket_id: accepted_id,
-        }) {
-            Some(fd) => fd,
-            None => {
-                socket_decref(accepted_id);
-                return linux_err(ENOMEM);
-            }
-        };
-        let _ = write_sockaddr_in6(addr_ptr, addrlen_ptr, remote_ip, remote_port);
-        return accepted_fd as u64;
+        let mut addr = [0u8; 28];
+        addr[..2].copy_from_slice(&(AF_INET6 as u16).to_ne_bytes());
+        addr[2..4].copy_from_slice(&remote_port.to_be_bytes());
+        addr[8..24].copy_from_slice(&remote_ip.0);
+        return publish_accepted(accepted_id, flags, addr_ptr, addrlen_ptr, &addr);
     }
 
     let (tcp_id, remote_ip, remote_port) = crate::net::tcp::accept(listener_id, timeout_ticks);
@@ -565,17 +592,11 @@ pub(super) fn linux_accept(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64 {
             return linux_err(ENOMEM);
         }
     };
-    let accepted_fd = match crate::task::scheduler::current_fd_alloc(FdKind::LinuxSocket {
-        socket_id: accepted_id,
-    }) {
-        Some(fd) => fd,
-        None => {
-            socket_decref(accepted_id);
-            return linux_err(ENOMEM);
-        }
-    };
-    let _ = write_sockaddr_in(addr_ptr, addrlen_ptr, remote_ip, remote_port);
-    accepted_fd as u64
+    let mut addr = [0u8; 16];
+    addr[..2].copy_from_slice(&(AF_INET as u16).to_ne_bytes());
+    addr[2..4].copy_from_slice(&remote_port.to_be_bytes());
+    addr[4..8].copy_from_slice(&remote_ip.0);
+    publish_accepted(accepted_id, flags, addr_ptr, addrlen_ptr, &addr)
 }
 
 fn udp4_destination(id: u32, name: u64, namelen: u64) -> Result<(Ipv4Addr, u16), i32> {
@@ -997,6 +1018,7 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
     if !handlers::helpers::is_user_range_accessible(sv, 8) {
         return linux_err(EFAULT);
     }
+    let Some(peer) = unix::Peer::current() else { return linux_err(ESRCH) };
     let Some(a) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
         return linux_err(ENOMEM);
     };
@@ -1018,8 +1040,8 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
         socket_decref(b);
         return linux_err(ENOMEM);
     }
-    socket_set_state(a, LinuxSocketState::UnixPair { rx, tx, packet });
-    socket_set_state(b, LinuxSocketState::UnixPair { rx: tx, tx: rx, packet });
+    socket_set_state(a, LinuxSocketState::UnixPair { rx, tx, packet, peer });
+    socket_set_state(b, LinuxSocketState::UnixPair { rx: tx, tx: rx, packet, peer });
     let mut fds = [0; 2];
     for (i, id) in [a, b].into_iter().enumerate() {
         let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxSocket { socket_id: id }) else {
@@ -1195,6 +1217,13 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let len = unsafe { core::ptr::read_unaligned(optlen as *const i32) };
     if len < 0 {
         return linux_err(EINVAL);
+    }
+    if level == SOL_SOCKET && optname == SO_PEERCRED {
+        let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF) };
+        let LinuxSocketState::UnixPair { peer, .. } = entry.state else {
+            return linux_err(ENOTCONN);
+        };
+        return peer.copy_out(optval, optlen, len as usize);
     }
     let len = len.min(4) as u32;
     if len > 0 && !handlers::helpers::is_user_range_writable(optval, len as u64) {
@@ -2188,11 +2217,7 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF) as u32; };
     let result = match (op, entry.state) {
         (1, LinuxSocketState::UnixBound { token }) if fd_nonblock(fd) => {
-            let client = unix::accept(fd, token, 0, 0);
-            if client as i64 >= 0 {
-                crate::task::scheduler::current_fd_set_cloexec(client as u32, true);
-            }
-            client
+            unix::accept(fd, token, 0, 0, SOCK_CLOEXEC | SOCK_NONBLOCK)
         }
         (2, LinuxSocketState::UnixPair { rx, packet: false, .. }) => {
             // Avoid allocating a scratch page on every idle poll.

@@ -5,6 +5,37 @@ use super::*;
 use crate::task::scheduler;
 use alloc::collections::VecDeque;
 
+/// Peer credentials are fixed at listen/connect/socketpair time. Only
+/// the receiving process decides how IDs map into its own namespace.
+#[derive(Clone, Copy)]
+pub(super) struct Peer {
+    pid: u32,
+    uid: u16,
+    gid: u16,
+}
+
+impl Peer {
+    pub(super) fn current() -> Option<Self> {
+        let (pid, uid, gid) = scheduler::linux_socket_credentials(None)?;
+        Some(Self { pid, uid, gid })
+    }
+
+    pub(super) fn copy_out(self, ptr: u64, lenp: u64, len: usize) -> u64 {
+        let ns = scheduler::current_linux_identity();
+        let mut bytes = [0u8; 12];
+        bytes[..4].copy_from_slice(&scheduler::linux_pid_visible(self.pid).to_ne_bytes());
+        bytes[4..8].copy_from_slice(&(ns.display(true, self.uid) as u32).to_ne_bytes());
+        bytes[8..].copy_from_slice(&(ns.display(false, self.gid) as u32).to_ne_bytes());
+        let count = len.min(bytes.len());
+        if (count != 0 && !handlers::helpers::copy_to_user_bytes(ptr, &bytes[..count], 12))
+            || !handlers::helpers::copy_to_user_bytes(lenp, &(count as u32).to_ne_bytes(), 4)
+        {
+            return linux_err(EFAULT);
+        }
+        0
+    }
+}
+
 struct Binding {
     token: u32,
     address: Option<Vec<u8>>,
@@ -12,6 +43,7 @@ struct Binding {
     // Native endpoints are private to the launching task and its children.
     launcher: Option<u32>,
     group: u32,
+    listener: Option<Peer>,
     backlog: usize,
     pending: VecDeque<u32>,
 }
@@ -82,6 +114,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
         owner,
         launcher,
         group,
+        listener: None,
         backlog: 0,
         pending: VecDeque::new(),
     });
@@ -89,10 +122,12 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
 }
 
 pub(super) fn listen(token: u32, backlog: u64) -> u64 {
+    let Some(listener) = Peer::current() else { return linux_err(ESRCH) };
     let mut bindings = BINDINGS.lock();
     let Some(b) = bindings.iter_mut().find(|b| b.token == token) else {
         return linux_err(EBADF);
     };
+    b.listener = Some(listener);
     b.backlog = backlog.clamp(1, 64) as usize;
     0
 }
@@ -144,7 +179,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         Err(e) => return linux_err(e),
     };
     let uid = handlers::sys_getuid();
-    let (token, launcher) = {
+    let (token, launcher, listener) = {
         let bindings = BINDINGS.lock();
         let Some(b) = bindings
             .iter()
@@ -159,13 +194,13 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         if b.launcher.is_none() && uid != 0 && b.owner != uid {
             return linux_err(EACCES);
         }
-        if b.backlog == 0 {
+        let Some(listener) = b.listener else {
             return linux_err(ECONNREFUSED);
-        }
+        };
         if b.pending.len() >= b.backlog {
             return linux_err(EAGAIN);
         }
-        (b.token, b.launcher)
+        (b.token, b.launcher, listener)
     };
     if let Some(root) = launcher {
         // The Linux user launcher drops its UID before exec. Check its
@@ -178,6 +213,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         }
         if parent != root { return linux_err(EACCES); }
     }
+    let Some(client) = Peer::current() else { return linux_err(ESRCH) };
     let Some(peer) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
         return linux_err(ENOMEM);
     };
@@ -198,6 +234,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         return linux_err(ENOMEM);
     }
     let local_state = LinuxSocketState::UnixPair {
+        peer: listener,
         rx,
         tx,
         packet: false,
@@ -205,6 +242,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     socket_set_state(
         peer,
         LinuxSocketState::UnixPair {
+            peer: client,
             rx: tx,
             tx: rx,
             packet: false,
@@ -238,25 +276,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     0
 }
 
-pub(super) fn accept(fd: u32, token: u32, ptr: u64, lenp: u64) -> u64 {
-    if ptr != 0 {
-        if !handlers::helpers::is_user_range_accessible(lenp, 4) {
-            return linux_err(EFAULT);
-        }
-        let size = unsafe { core::ptr::read_unaligned(lenp as *const u32) }.min(2) as usize;
-        if size > 0
-            && !handlers::helpers::copy_to_user_bytes(
-                ptr,
-                &(AF_UNIX as u16).to_ne_bytes()[..size],
-                2,
-            )
-        {
-            return linux_err(EFAULT);
-        }
-        unsafe {
-            write_u32(lenp, 0, 2);
-        }
-    }
+pub(super) fn accept(fd: u32, token: u32, ptr: u64, lenp: u64, flags: u64) -> u64 {
     let socket_id = loop {
         {
             let mut bindings = BINDINGS.lock();
@@ -278,9 +298,5 @@ pub(super) fn accept(fd: u32, token: u32, ptr: u64, lenp: u64) -> u64 {
         }
         handlers::sys_sleep(2);
     };
-    let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxSocket { socket_id }) else {
-        socket_decref(socket_id);
-        return linux_err(24);
-    };
-    fd as u64
+    publish_accepted(socket_id, flags, ptr, lenp, &(AF_UNIX as u16).to_ne_bytes())
 }

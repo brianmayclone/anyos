@@ -140,6 +140,7 @@ const LINUX_SYS_SENDFILE: u64 = 40;
 const LINUX_SYS_SOCKET: u64 = 41;
 const LINUX_SYS_CONNECT: u64 = 42;
 const LINUX_SYS_ACCEPT: u64 = 43;
+const LINUX_SYS_ACCEPT4: u64 = 288;
 const LINUX_SYS_SENDTO: u64 = 44;
 const LINUX_SYS_RECVFROM: u64 = 45;
 const LINUX_SYS_SENDMSG: u64 = 46;
@@ -525,7 +526,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SENDFILE => linux_sendfile(a1 as u32, a2 as u32, a3, a4),
         LINUX_SYS_SOCKET => linux_socket(a1, a2, a3),
         LINUX_SYS_CONNECT => linux_connect(a1 as u32, a2, a3),
-        LINUX_SYS_ACCEPT => linux_accept(a1 as u32, a2, a3),
+        LINUX_SYS_ACCEPT => linux_accept4(a1 as u32, a2, a3, 0),
+        LINUX_SYS_ACCEPT4 => linux_accept4(a1 as u32, a2, a3, linux_u32_arg(a4) as u64),
         LINUX_SYS_SENDTO => linux_sendto(a1 as u32, a2, a3, a4, a5, a6),
         LINUX_SYS_RECVFROM => linux_recvfrom(a1 as u32, a2, a3, a4, a5, a6),
         LINUX_SYS_SENDMSG => linux_sendmsg(a1 as u32, a2, a3),
@@ -800,6 +802,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_SOCKET => "socket",
         LINUX_SYS_CONNECT => "connect",
         LINUX_SYS_ACCEPT => "accept",
+        LINUX_SYS_ACCEPT4 => "accept4",
         LINUX_SYS_SENDTO => "sendto",
         LINUX_SYS_RECVFROM => "recvfrom",
         LINUX_SYS_SENDMSG => "sendmsg",

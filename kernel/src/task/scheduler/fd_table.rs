@@ -17,6 +17,16 @@ pub fn current_fd_alloc(kind: FdKind) -> Option<u32> {
     with_current_fd_table(|t| t.alloc(kind)).flatten()
 }
 
+/// Publish descriptor and flags together. A concurrent fork or exec must
+/// never observe a newly accepted socket before its close-on-exec bit.
+pub(crate) fn current_fd_alloc_flags(kind: FdKind, flags: crate::fs::fd_table::FdFlags) -> Option<u32> {
+    with_current_fd_table(|table| {
+        let fd = table.alloc(kind)?;
+        table.entries[fd as usize].flags = flags;
+        Some(fd)
+    }).flatten()
+}
+
 /// Close an FD in the current thread's FD table.
 /// Returns the old FdKind for cleanup (decref, etc.), or None if invalid.
 pub fn current_fd_close(fd: u32) -> Option<FdKind> {
