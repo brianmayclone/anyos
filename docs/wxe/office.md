@@ -2,7 +2,9 @@
 
 The German Microsoft 365 installer copies Word, Excel and PowerPoint
 into the Office application directory in an isolated anyOS guest.
-**Registration remains incomplete.** Application launch is unverified.
+**Setup rolls back at 67% during licensing integration.** Word and Excel
+have reached application initialization in separate launch tests. No
+document editor has opened yet.
 
 | German x64 deployment · 16.0.18025.20140 | Result |
 | --- | --- |
@@ -16,7 +18,21 @@ into the Office application directory in an isolated anyOS guest.
 | Shell folders | Setup activated [KnownFolderManager](https://github.com/brianmayclone/anyos/issues/566) and enumerated 24 folders. PE32 and PE32+ probes verified folder definitions and retrieval by canonical name. |
 | Configuration | Setup resolved [Shell32 ordinal 165](https://github.com/brianmayclone/anyos/issues/585) and wrote two XML files in the Click-to-Run catalog. The run with [DOS attributes](https://github.com/brianmayclone/anyos/issues/593) and [file timestamps](https://github.com/brianmayclone/anyos/issues/598) passed the previous `ConfigurePackage` failure. |
 | Package publication | [XPath predicate support](https://github.com/brianmayclone/anyos/issues/606) cleared the XML error in `PublishPackage`. With [USERENV profile expansion](https://github.com/brianmayclone/anyos/issues/609) available, Click-to-Run selected `AppVRegistered` and advanced beyond 66%. |
-| Apply configuration | At **67%**, setup failed to create the [symbolic link](https://github.com/brianmayclone/anyos/issues/619) for `AppvIsvSubsystems32.dll`, displayed error `30088-45` and began rolling back. |
+| Apply configuration | WXE created all four [symbolic links](https://github.com/brianmayclone/anyos/issues/619) in the guest. The deployment passed the earlier error 30088-45. |
+| Licensing integration | At **67%**, the [software protection client](https://github.com/brianmayclone/anyos/issues/629) loads, but the migration request is unavailable. The legacy fallback also fails. Setup reports 30015-16 (2) and rolls back. |
+
+### Testing Word and Excel separately
+
+The launch tests use a copy of the published files captured before rollback.
+The [package loader](https://github.com/brianmayclone/anyos/issues/621)
+finds the shared Office modules. Both programs now continue past the
+[partial memory commit](https://github.com/brianmayclone/anyos/issues/632)
+and [image protection](https://github.com/brianmayclone/anyos/issues/638)
+failures. They reach [registry initialization](https://github.com/brianmayclone/anyos/issues/652).
+These tests do not establish that the package is installed or activated.
+
+### Deployment inventory
+
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in

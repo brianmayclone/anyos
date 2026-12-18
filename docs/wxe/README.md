@@ -38,8 +38,9 @@ The [desktop runner](../../tests/compat/windows_apps.md) describes the
 separate test inputs for Wine Notepad, Wine WordPad and a calculator.
 The [Microsoft Office installer diagnostic](office.md) covers the PE32
 bootstrapper and separate x64 Click-to-Run components. The German x64 deployment
-completed staging and reached 66% during package configuration.
-Installation and application launch remain unverified.
+completed staging and package configuration. Setup reaches **67%** and
+rolls back during licensing integration. Word and Excel start loading from
+a preserved copy of the published files. Neither has opened an editor.
 
 ## Windows Installer packages
 
