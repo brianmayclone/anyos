@@ -10,7 +10,7 @@ Launching the applications remains unverified.
 | Extraction | All 11,073 files present in staging match the expected sizes and SHA-256 digests |
 | Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
 | Installation | The service reported 48% before an [offline registry worker](https://github.com/brianmayclone/anyos/issues/369) faulted |
-| Progress window | The [graphics client](https://github.com/brianmayclone/anyos/issues/359) needs a Direct3D device |
+| Progress window | The [graphics client](https://github.com/brianmayclone/anyos/issues/359) reports a FlexUI initialization error |
 
 The deployment database records 11,086 file tasks in state 2. The 13
 absent entries are empty `Placeholder.txt` files. All their parent
@@ -81,10 +81,10 @@ or that Word and Excel can launch.
 
 The separate progress client gets past Direct2D factory creation. Window
 and device-context targets use software rendering. The native guest probes
-verify solid colors, clipping and transforms. The client can now query DXGI
-and request D3D11 and D3D10.1 devices. WXE reports no compatible device.
-The client also requests WARP, which needs a software Direct3D backend.
-DirectWrite remains unsupported.
+verify solid colors, clipping and transforms. The [Win64 D3D11 subset](dlls.md#direct3d-11)
+supports offscreen targets through the kernel GPU driver and a software
+renderer. The client now reports error 30018 during FlexUI data source
+initialization. A functional Office progress window is still unverified.
 
 ## Earlier English retail tests
 

@@ -42,6 +42,8 @@ def verify(args, disk, gpu):
                   "expected a display without compute support")
         out = guest.command("wxe run /system/bin/hello.exe", 120)
         check(re.search(rb"wxe run: process \d+ exited with 37", out), "Win64 pixel check failed")
+        check(b"D3D_CPU_OK" in out and (b"D3D_GPU_OK" in out) == bool(gpu),
+              "D3D11 texture readback or driver selection failed")
         check(b"wxe svc 0x015f" in out, "no WXE fill requests observed")
         check((b"WXE: GPU_FILL readback complete" in out) == bool(gpu),
               "unexpected kernel GPU fill result")

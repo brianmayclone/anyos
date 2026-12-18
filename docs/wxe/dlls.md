@@ -148,6 +148,25 @@ copy-on-write views remain unsupported.
 The CRT descriptor bridge includes `_open_osfhandle`,
 `_get_osfhandle`, `_fstat64` and `_close` for the regular files GLib opens.
 
+## Direct3D 11
+
+WXE provides an offscreen subset of the Win64 Direct3D 11 API.
+`D3D11CreateDevice` supports explicit hardware and WARP requests.
+The hardware path requires a successful compute submission and checked
+readback through the active anyOS GPU driver. The software renderer
+fills textures on the CPU. The WARP selector uses anyOS code.
+
+The immediate context supports BGRA8 textures, render target views,
+clears, copies, staging readback and Direct2D surface access. The current
+device selects the 9_1 API profile only. **Feature-level coverage is
+incomplete.** There is no shader pipeline, general draw support, swap
+chain presentation or D3D10.1 device.
+
+The [guest test](../../tests/compat/windows_gpu.py) checks every output
+pixel. Standard VGA exercises the software path. Separate AMD and NVIDIA
+host GPU runs via VirGL verified 2048 × 2048 hardware clears in four
+submissions each. Physical boot remains unverified.
+
 ## Win64 CryptoAPI hashing
 
 `advapi32.dll` supports verification-only RSA_AES provider contexts with

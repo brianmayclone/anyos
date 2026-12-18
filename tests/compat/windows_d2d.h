@@ -11,6 +11,8 @@ typedef struct { unsigned width, height; } D2Size;
 #define D2_BEGIN(o) D2_FN(o, 48, void)(o)
 #define D2_END(o, a, b) D2_FN(o, 49, unsigned, uint64_t *, uint64_t *)(o, a, b)
 
+#include "windows_d3d11.h"
+
 static int test_dxgi(void) {
     static const unsigned factory[] = {0x7b7166ec,0x44ae21c7,0xaec91ab2,0x69e31a32};
     static const unsigned factory1[] = {0x770aae78,0x4dbaf26f,0x3c2529a8,0x87b3d183};
@@ -22,9 +24,9 @@ static int test_dxgi(void) {
     void *device = (void *)1, *context = (void *)1;
     unsigned level = 1;
     if (!d3d || !create || create(NULL, 1, 0, 0, NULL, 0, 7, NULL, NULL, NULL) != 0x80070057 ||
-        create(NULL, 1, 0, 0, NULL, 0, 7, &device, &level, &context) != 0x887a0004 ||
+        create(NULL, 5, 0, 0, (const unsigned[]){0xb000}, 1, 7, &device, &level, &context) != 0x887a0004 ||
         device || context || level ||
-        create(NULL, 5, 0, 0, NULL, 0, 7, NULL, &level, NULL) != 0x887a0004 ||
+        !test_d3d_device(create, 5) || !test_d3d_device(create, 1) ||
         create(NULL, 1, 0, 0, NULL, 0, 0, NULL, &level, NULL) != 0x80070057)
         return 0;
     uintptr_t d3d10 = LoadLibraryA("d3d10_1.dll");

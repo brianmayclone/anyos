@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Win64 DXGI discovery. The WXE software Direct2D renderer is not a D3D
-// device. Until a device provider is registered the adapter list is empty.
+// Win64 DXGI discovery and offscreen Direct3D resources. Explicit adapter
+// enumeration and presentation require additional DXGI interfaces.
 #include <stdint.h>
 #include <stddef.h>
 #include "dxgi_surface.h"
@@ -112,34 +112,6 @@ __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
     return hr;
 }
 
-// Device discovery for applications that choose a software UI when D3D is
-// unavailable. A software Direct2D render target cannot back a D3D context.
-static Hr probe_device(void *adapter, int hardware) {
-    // WXE currently has no external, WARP, reference or software D3D device.
-    if (adapter || !hardware) return UNSUPPORTED;
-    Object *f = NULL;
-    Hr status = CreateDXGIFactory1(&factory1, (void **)&f);
-    if (status) return status;
-    void *candidate = NULL;
-    status = enumerate(f, 0, &candidate);
-    release(f);
-    return status && status != (Hr)NOT_FOUND ? status : UNSUPPORTED;
-}
-
-__declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintptr_t module,
-    unsigned flags, const unsigned *levels, unsigned count, unsigned sdk,
-    void **device, unsigned *selected, void **context) {
-    (void)flags;
-    if (device) *device = NULL;
-    if (context) *context = NULL;
-    if (selected) *selected = 0;
-    if (sdk != 7 || (!device && !selected && !context) || (!levels != !count) ||
-        driver > 5 || (adapter && driver != 0) || (!adapter && driver == 0) ||
-        ((driver == 4) != (module != 0)))
-        return 0x80070057;
-    return probe_device(adapter, driver == 1);
-}
-
 // D3D10.1 has its own driver enumeration. Unlike D3D11, HARDWARE is 0,
 // SOFTWARE is 3 and the caller requests a single feature level.
 __declspec(dllexport) Hr D3D10CreateDevice1(void *adapter, unsigned driver, uintptr_t module,
@@ -152,15 +124,13 @@ __declspec(dllexport) Hr D3D10CreateDevice1(void *adapter, unsigned driver, uint
         return 0x80070057;
     switch (level) {
     case 0x9100: case 0x9200: case 0x9300: case 0xa000: case 0xa100:
-        return probe_device(adapter, driver == HARDWARE);
+        return UNSUPPORTED;
     default:
         return 0x80070057;
     }
 }
 
-// A CPU texture owned by wxegdi. It has no parent D3D device. The private
-// allocator is also used to test the public Direct2D surface-target path
-// without advertising a driver or exposing a partial ID3D11Device.
+// CPU-accessible backing store, also available to standalone D2D targets.
 typedef struct {
     Object base;
     SurfaceDesc desc;
@@ -219,3 +189,5 @@ __declspec(dllexport) Hr WxeCreateSoftwareSurface(const SurfaceDesc *desc, void 
     *out = s;
     return 0;
 }
+
+#include "d3d_device.h"

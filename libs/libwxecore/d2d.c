@@ -7,6 +7,8 @@
 
 typedef uintptr_t Handle;
 typedef uint32_t Hr;
+int wxe_d3d_backend(Surface *);
+Hr wxe_d3d_draw(Surface *, MappedRect *);
 typedef uint32_t Pixel;
 typedef struct { int32_t l, t, r, b; } Rect;
 typedef struct { float x, y; } Point;
@@ -79,6 +81,7 @@ typedef struct {
     Object base;
     Handle hwnd, dest, dc, bitmap;
     Surface *surface;
+    int d3d_backend;
     Pixel *pixels;
     int pitch;
     Size size;
@@ -124,10 +127,14 @@ static unsigned retain(Object *o) {
 // An IDXGISurface can also be supplied by another PE library. Access it
 // only through the documented Win64 methods, including its byte pitch.
 #define SURFACE_FN(s, slot, ...) ((Hr (*)(Surface *, ##__VA_ARGS__))(s)->methods[slot])
+static Hr end_mapping(Target *t) {
+    if (t->d3d_backend) return wxe_d3d_draw(t->surface, NULL);
+    return SURFACE_FN(t->surface, 10)(t->surface);
+}
 static Hr unmap_surface(Target *t) {
     if (!t->pixels) return 0;
     t->pixels = NULL;
-    return SURFACE_FN(t->surface, 10)(t->surface);
+    return end_mapping(t);
 }
 static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
@@ -283,10 +290,13 @@ static Hr create_surface(Factory *f, Surface *s, const Properties *p, Target **o
     if (!desc.width || !desc.height || desc.width > MAX_EDGE || desc.height > MAX_EDGE)
         return BAD_ARG;
 
+    int backend = wxe_d3d_backend(s);
+    if (backend < 0) return UNSUPPORTED;
     Target *t = create(f, surface_methods, sizeof *t);
     if (!t) return NO_MEMORY;
     SURFACE_FN(s, 1)(s);
     t->surface = s;
+    t->d3d_backend = backend;
     t->size = (Size){desc.width, desc.height};
     t->format = (Format){BGRA8, p->format.alpha ? p->format.alpha : PREMULTIPLIED};
     t->clip[0] = (Rect){0, 0, (int)desc.width, (int)desc.height};
@@ -329,12 +339,13 @@ static void begin(Target *t) {
     t->drawing = 1;
     if (t->surface) {
         MappedRect rect;
-        Hr hr = SURFACE_FN(t->surface, 9, MappedRect *, unsigned)(
-            t->surface, &rect, MAP_READ | MAP_WRITE);
+        Hr hr = t->d3d_backend ? wxe_d3d_draw(t->surface, &rect) :
+            SURFACE_FN(t->surface, 9, MappedRect *, unsigned)(
+                t->surface, &rect, MAP_READ | MAP_WRITE);
         if (hr) { fail(t, hr); return; }
         if (!rect.bits || ((uintptr_t)rect.bits & 3) || rect.pitch < (int)t->size.w * 4 ||
             (rect.pitch & 3) || (uint64_t)rect.pitch * t->size.h > INT32_MAX) {
-            SURFACE_FN(t->surface, 10)(t->surface);
+            end_mapping(t);
             fail(t, BAD_FORMAT);
             return;
         }
@@ -528,7 +539,7 @@ static Pixel over(Pixel src, Pixel dst, int ignore_alpha) {
 // partial failure overwrite the entire rectangle with the same pixels.
 static void solid_fill(Target *t, Rect r, Pixel p) {
     if (r.l >= r.r || r.t >= r.b) return;
-    if ((r.r - r.l) * (r.b - r.t) >= 16384 &&
+    if (t->d3d_backend != 1 && (r.r - r.l) * (r.b - r.t) >= 16384 &&
         (uint64_t)t->pitch * t->size.h <= 4 * 1024 * 1024 &&
         WxeGpuFill(t->pixels, (unsigned)t->pitch * 4, t->size.h, &r, p) == 1)
         return;
