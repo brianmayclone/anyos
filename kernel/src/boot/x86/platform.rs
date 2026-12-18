@@ -110,6 +110,12 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     drivers::boot_console::tick_spinner();
     drivers::pci::scan_all();
     drivers::pci::print_devices();
+    #[cfg(feature = "amdvi-guest-test")]
+    if let Some(Ok(scope)) = acpi.and_then(|a| a.ivrs.as_ref()) {
+        // Test images use a disposable virtual PCI EDU device on Q35.
+        let result = unsafe { arch::x86::amdvi::edu::run(boot_info, scope) };
+        serial_println!("[amd-vi] guest test {:?}", result);
+    }
     drivers::boot_console::tick_spinner();
 
     let pci_list = drivers::pci::devices();
