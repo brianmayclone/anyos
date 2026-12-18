@@ -22,10 +22,27 @@ extern int *__errno_location(void);
 extern void exit(int) __attribute__((noreturn));
 
 #ifdef __i386__
-enum { statx_nr = 383, getdents64_nr = 220 };
+enum { statx_nr = 383, getdents64_nr = 220, getrlimit_nr = 191, prlimit64_nr = 340 };
 #else
-enum { statx_nr = 332, getdents64_nr = 217 };
+enum { statx_nr = 332, getdents64_nr = 217, getrlimit_nr = 97, prlimit64_nr = 302 };
 #endif
+
+static int nofile_limit(void) {
+    unsigned long native[2] = {0};
+    unsigned long long wide[2] = {0};
+    // i386 ugetrlimit uses two 32-bit words. prlimit64 uses 64-bit words
+    // on either ABI, including when invoked directly by the guest libc.
+    if (syscall(getrlimit_nr, 7, native) || syscall(prlimit64_nr, 0, 7, 0, wide) ||
+        native[0] != wide[0] || native[1] != wide[1] ||
+        native[0] <= 64 || native[0] > native[1] || native[0] > 0x7fffffff)
+        return 18;
+    int limit = (int)native[0];
+    if (dup2(0, limit - 1) != limit - 1 || close(limit - 1))
+        return 19;
+    if (dup2(0, limit) >= 0 || *__errno_location() != 9) // EBADF
+        return 20;
+    return 0;
+}
 
 static int alias(const char *path, const char *target) {
     char link[64] = {0};
@@ -117,7 +134,10 @@ static int check(void) {
     if (read(input, &c, 1) != 1 || c != 'a' || read(direct, &c, 1) != 1 || c != 'b' ||
         read(input, &c, 1) != 0 || close(input) || close(direct))
         return 8;
-    int rc = directory_suffix(0);
+    int rc = nofile_limit();
+    if (rc)
+        return rc;
+    rc = directory_suffix(0);
     return rc ? rc : directory_suffix(0x200000); // O_PATH
 }
 

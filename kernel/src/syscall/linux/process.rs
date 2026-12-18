@@ -1820,7 +1820,10 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
 pub(super) fn resource_limits(resource: u64) -> (u64, u64) {
     match resource {
         3 => (8 * 1024 * 1024, 8 * 1024 * 1024), // RLIMIT_STACK
-        7 => (64, 64),                           // RLIMIT_NOFILE
+        7 => { // RLIMIT_NOFILE is one greater than the highest assignable fd.
+            let capacity = crate::fs::fd_table::MAX_FDS as u64;
+            (capacity, capacity)
+        }
         _ => (u64::MAX, u64::MAX),
     }
 }
