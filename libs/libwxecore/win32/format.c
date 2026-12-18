@@ -177,6 +177,102 @@ static int string(Buffer *b, const void *src, int wide, int one, int precision, 
     return 1;
 }
 
+// Fixed-point formatting without x87/SSE state or a host CRT. A binary64
+// value is an integer times 2^e. For negative e, multiply by 5^(-e) and
+// shift the decimal point. Even the smallest subnormal needs at most
+// 53 binary digits times 5^1074, under 770 decimal digits before rounding.
+static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width, int left,
+                 int zero, int plus, int space, int alt, int upper) {
+    unsigned exponent = (raw >> 52) & 2047;
+    uint64_t significand = raw & ((UINT64_C(1) << 52) - 1);
+    char sign = raw >> 63 ? '-' : plus ? '+' : space ? ' ' : 0;
+    if (exponent == 2047) {
+        const char *name = significand ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
+        int padding = width - 3 - !!sign;
+        if (!left) pad(b, ' ', padding);
+        if (sign) put(b, b->used++, sign);
+        for (int i = 0; i < 3; ++i)
+            put(b, b->used++, name[i]);
+        if (left) pad(b, ' ', padding);
+        return b->used < INT32_MAX;
+    }
+    int power = exponent ? (int)exponent - 1075 : -1074;
+    if (exponent)
+        significand |= UINT64_C(1) << 52;
+    if (!significand)
+        power = 0;
+    while (power < 0 && !(significand & 1)) {
+        ++power;
+        significand >>= 1;
+    }
+    u8 digits[780];
+    int count = 0, places = power < 0 ? -power : 0;
+    do {
+        digits[count++] = quotient(&significand, 10);
+    } while (significand);
+    unsigned factor = power < 0 ? 5 : 2;
+    for (int i = power < 0 ? -power : power; i > 0; --i) {
+        unsigned carry = 0;
+        for (int j = 0; j < count; ++j) {
+            unsigned product = digits[j] * factor + carry;
+            digits[j] = product % 10;
+            carry = product / 10;
+        }
+        if (carry)
+            digits[count++] = carry;
+    }
+    if (precision < 0)
+        precision = 6;
+    int cut = places - precision;
+    if (cut > 0 && cut <= count) {
+        int next = digits[cut - 1];
+        // STANDARD_ROUNDING selects ties-to-even. Older UCRT callers
+        // round a halfway value away from zero.
+        int up = next >= 5;
+        if (next == 5 && (options & 0x20)) {
+            up = cut < count && (digits[cut] & 1);
+            for (int j = 0; j < cut - 1 && !up; ++j)
+                up = digits[j] != 0;
+        }
+        if (up) {
+            int j = cut;
+            while (j < count && digits[j] == 9)
+                digits[j++] = 0;
+            if (j == count)
+                digits[count++] = 1;
+            else
+                ++digits[j];
+        }
+    }
+    int point = precision || alt;
+    int whole = count > places ? count - places : 1;
+    if (precision >= INT32_MAX - whole - point - !!sign)
+        return 0;
+    int length = whole + point + !!sign + precision;
+    int padding = width > length ? width - length : 0;
+    if (b->used >= (u32)(INT32_MAX - length - padding))
+        return 0;
+    if (!left && !zero)
+        pad(b, ' ', padding);
+    if (sign)
+        put(b, b->used++, sign);
+    if (!left && zero)
+        pad(b, '0', padding);
+    for (int j = places + whole - 1; j >= places; --j)
+        put(b, b->used++, '0' + (j < count ? digits[j] : 0));
+    if (point)
+        put(b, b->used++, '.');
+    for (int j = 0; j < precision && j < places; ++j) {
+        int index = places - j - 1;
+        put(b, b->used++, '0' + (index < count ? digits[index] : 0));
+    }
+    if (precision > places)
+        pad(b, '0', precision - places);
+    if (left)
+        pad(b, ' ', padding);
+    return 1;
+}
+
 static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
     u32 pos = 0;
     int wide = b->wide;
@@ -254,6 +350,13 @@ static int render(Buffer *b, const void *fmt, const u32 *args, u32 options) {
             pos++;
         ch = CUR;
         pos++;
+        if (ch == 'f' || ch == 'F') {
+            uint64_t raw = args[0] | ((uint64_t)args[1] << 32);
+            args += 2;
+            if (!fixed(b, raw, options, precision, width, left, zero, plus, space, alt, ch == 'F'))
+                return 0;
+            continue;
+        }
         if (ch == 's' || ch == 'S' || ch == 'c' || ch == 'C') {
             int one = ch == 'c' || ch == 'C';
             if (text < 0)

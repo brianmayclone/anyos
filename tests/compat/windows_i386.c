@@ -32,6 +32,30 @@ API u32 CreateFileW(const uint16_t *, u32, u32, void *, u32, u32, u32);
 API int GetFileSizeEx(u32, uint64_t *);
 __declspec(dllimport) int __stdio_common_vsscanf(uint64_t, const char *, u32, const char *, void *,
                                                const u32 *);
+__declspec(dllimport) int __stdio_common_vswprintf(uint64_t, uint16_t *, u32, const uint16_t *, void *,
+                                                  const u32 *);
+__declspec(dllimport) int __stdio_common_vsprintf(uint64_t, char *, u32, const char *, void *, const u32 *);
+static int test_fixed(void) {
+    // i386 passes doubles in two consecutive argument words.
+    const u32 words[] = {0, 0x40040000, 0, 0x80000000, 0, 0x4023f000, 1, 0, ~0u, 0x7fefffff};
+    uint16_t text[16];
+    char small[12];
+    if (__stdio_common_vswprintf(2, 0, 0, L"%f", 0, words) != 8 ||
+        __stdio_common_vswprintf(2, text, 16, L"%f", 0, words) != 8 ||
+        text[0] != '2' || text[1] != '.' || text[2] != '5' || text[7] != '0' || text[8])
+        return 0;
+    if (__stdio_common_vsprintf(0x20, small, 12, "%.0f", 0, words) != 1 || small[0] != '2' ||
+        __stdio_common_vsprintf(0, small, 12, "%.0f", 0, words) != 1 || small[0] != '3' ||
+        __stdio_common_vsprintf(0, small, 12, "%+07.2f", 0, words + 2) != 7 ||
+        small[0] != '-' || small[1] != '0' || small[4] != '.' || small[6] != '0' || small[7])
+        return 0;
+    return __stdio_common_vsprintf(0, small, 12, "%#.0f", 0, words + 4) == 3 &&
+           small[0] == '1' && small[1] == '0' && small[2] == '.' && !small[3] &&
+           __stdio_common_vsprintf(2, 0, 0, "%.1074f", 0, words + 6) == 1076 &&
+           __stdio_common_vsprintf(2, 0, 0, "%.0f", 0, words + 8) == 309 &&
+           __stdio_common_vsprintf(2, small, 4, "%f", 0, words) == 8 && !small[3];
+}
+
 static int test_scan(void) {
     u32 a = 0, b = 0, end = 0;
     int64_t number = 0;
@@ -1824,6 +1848,8 @@ int mainCRTStartup(void) {
         return 191;
     if (!test_nested_worker())
         return 199;
+    if (!test_fixed())
+        return 202;
     if (!test_scan())
         return 201;
     if (!test_wcsftime())

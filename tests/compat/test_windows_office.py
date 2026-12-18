@@ -33,6 +33,14 @@ class InstallerResult(unittest.TestCase):
         self.assertIn("IsDialogMessageW", result)
         self.assertNotIn("unrelated", result)
 
+    def test_aborted_worker_fails_even_with_clean_launcher_exit(self):
+        result, ok = process_result(
+            b"WXE32: abort\r\nWXE32: unresolved module optional.dll\n"
+            b"wxe run: process 2 exited with 0\n", False)
+        self.assertFalse(ok)
+        self.assertIn("CRT abort", result)
+        self.assertNotIn("optional", result)
+
     def test_optional_probes_allow_success(self):
         self.assertEqual(process_result(b"WXE32: unresolved module optional.dll\n"
                                         b"wxe run: process 2 exited with 0\n", False),

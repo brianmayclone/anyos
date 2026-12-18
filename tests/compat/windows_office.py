@@ -164,13 +164,17 @@ def process_result(output, timed_out):
     missing = re.search(rb"WXE32: missing ([a-zA-Z0-9._!<>@-]{1,512})", output)
     exception = re.search(rb"WXE32: unhandled exception (0x[0-9a-fA-F]{8})", output)
     crash = re.search(rb"--- Thread Crash Report ---", output)
-    failure = missing or exception or crash
+    aborted = re.search(rb"WXE32: abort(?:\r?\n|$)", output)
+    failure = min((m for m in (missing, exception, crash, aborted) if m),
+                  key=lambda m: m.start(), default=None)
     if missing:
         result += f"  missing {missing[1].decode('ascii')}"
     if exception:
         result += f"  unhandled {exception[1].decode('ascii')}"
     if crash:
         result += "  guest thread crashed"
+    if aborted:
+        result += "  CRT abort"
     if (timed_out or status or failure) and not missing:
         # Optional probes can continue on another thread after an exception.
         # Only report the preceding lookup, without attributing causality.
