@@ -26,6 +26,7 @@ const LINUX_PROC_PID_EXE_TARGET: u16 = 144;
 const SYS_NET_DIR: u16 = 145;
 const SYS_IPV4_DIR: u16 = 146;
 pub(super) const IP_FORWARD: u16 = 147;
+const FIFO_TARGET: u16 = 163;
 
 fn can_route() -> bool {
     netns::current_id() == 0 && netns::authorized()
@@ -283,6 +284,9 @@ pub(super) fn linux_open_proc_fd_entry(
     // A data open through an O_PATH handle needs a real, independent
     // description. Duplicating the handle breaks both read and readdir.
     if let FdKind::LinuxPath { id } = entry.kind {
+        if linux_flags & opath::O_PATH == 0 {
+            if let Some(result) = opath::reopen_fifo(id, linux_flags) { return Some(result); }
+        }
         if linux_flags & (opath::O_PATH | 3) == 0 {
             let native = match opath::attached_path(id, linux_flags & 0o200000 != 0) {
                 Ok(native) => native,
@@ -568,6 +572,9 @@ pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u
     match visible_proc_node(path) {
         Some((LINUX_PROC_PID_EXE, pid)) if !nofollow => Some((LINUX_PROC_PID_EXE_TARGET, pid)),
         Some((LINUX_PROC_PID_ROOT_LINK, pid)) if !nofollow => Some((LINUX_PROC_PID_ROOT_TARGET, pid)),
+        Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && proc_fifo_info(packed).is_some() => {
+            Some((FIFO_TARGET, packed))
+        }
         Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && proc_socket_inode(packed).is_some() => {
             Some((LINUX_PROC_PID_SOCKET_TARGET, packed))
         }
@@ -880,6 +887,11 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
     if devices::mounted(file) { return devices::stat(file, pid, stat_ptr, false); }
     if loopdev::is_device(file) { return loopdev::stat(file, stat_ptr, false); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    if file == FIFO_TARGET {
+        let Some(info) = proc_fifo_info(pid) else { return linux_err(ENOENT); };
+        fifo::stat(info, stat_ptr, false);
+        return 0;
+    }
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(stat_ptr, ino, false));
     }
@@ -947,6 +959,11 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
     if devices::mounted(file) { return devices::stat(file, pid, statx_ptr, true); }
     if loopdev::is_device(file) { return loopdev::stat(file, statx_ptr, true); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    if file == FIFO_TARGET {
+        let Some(info) = proc_fifo_info(pid) else { return linux_err(ENOENT); };
+        fifo::stat(info, statx_ptr, true);
+        return 0;
+    }
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(statx_ptr, ino, true));
     }
@@ -2022,6 +2039,20 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
 }
 
 const LINUX_PROC_PID_SOCKET_TARGET: u16 = 141;
+
+fn proc_fifo_info(packed: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
+    use crate::{fs::fd_table::FdKind, ipc::anon_pipe, task::scheduler};
+    let (pid, fd) = unpack_proc_fd(packed);
+    if !scheduler::linux_owns_fds(pid) { return None; }
+    let kind = scheduler::thread_fd_get(pid, fd)?.kind;
+    let info = match kind {
+        FdKind::LinuxPath { id } => opath::fifo_info(id)?,
+        FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id }
+        | FdKind::PipeReadWrite { pipe_id } => anon_pipe::fifo_info(pipe_id)?,
+        _ => return None,
+    };
+    (scheduler::thread_fd_get(pid, fd)?.kind == kind).then_some(info)
+}
 
 /// Never hold the socket lock across a scheduler lookup. A concurrent
 /// close can recycle both the FD and the socket slot. Check the unique

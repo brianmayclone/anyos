@@ -94,9 +94,10 @@ A separate Podman run with `--network none` creates
 The runtime then stops at [capability discovery](https://github.com/brianmayclone/anyos/issues/404).
 In a disposable diagnostic run past the version check, Docker enabled
 [IPv4 forwarding](https://github.com/brianmayclone/anyos/issues/402) and
-started the local API. It downloaded the layer and checked its checksum,
-but [switching to the layer root](https://github.com/brianmayclone/anyos/issues/408)
-failed during registration. The image was unavailable for a local run.
+started the local API. Docker downloaded and [registered the image](https://github.com/brianmayclone/anyos/issues/408)
+with exit code 0. A separate local run passed the [FIFO identity checks](https://github.com/brianmayclone/anyos/issues/411)
+and exited with 127 when the runtime shim tried to read
+[oom_score_adj](https://github.com/brianmayclone/anyos/issues/414).
 Neither run reached the greeting.
 
 The [guest test](../tests/compat/linux_containers.py) installs both packages in a

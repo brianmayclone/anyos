@@ -233,11 +233,17 @@ pub(super) fn unlink(path: &str, directory: bool) -> Option<u64> {
 }
 
 pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
+    open_checked(path, flags, None)
+}
+
+pub(super) fn open_checked(path: &str, flags: u64, expected_ino: Option<u32>) -> Option<u64> {
     let key = lookup(path)?;
     let uid = current_linux_id(true);
     let gid = current_linux_id(false);
     let mut names = NAMES.lock();
     let name = names.iter_mut().find(|n| key.matches(n))?;
+    // Revalidate under the same lock that establishes the pipe endpoint.
+    if expected_ino.is_some_and(|ino| ino != name.info.ino) { return Some(linux_err(ENOENT)); }
     if flags & 0o300 == 0o300 {
         return Some(linux_err(EEXIST));
     } // O_CREAT|O_EXCL

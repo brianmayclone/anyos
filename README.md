@@ -150,7 +150,7 @@ specific operations for each app.
 | [LibreOffice](docs/lxe/cli.md#libreoffice) | Writer saved and reopened an ODT document. Calc calculated a formula and saved an ODS spreadsheet. |
 | [Chrome and Firefox](tests/compat/linux_gui.md) | Both browsers ran interactive local pages. Chrome also rendered WebGL 2 with VirGL. Linux sandbox support is incomplete. |
 | [Podman](docs/app-store.md#container-tools) | Podman pulled and unpacked the official `hello-world` image. It remained available after reboot. Podman creates a private loopback network. Startup stops when the [CNI plugin requests a bridge](https://github.com/brianmayclone/anyos/issues/372). |
-| [Docker Engine](docs/app-store.md#container-tools) | Docker starts `containerd`, then stops because it requires Linux ABI 3.10 or newer. Local pulls and runs fail. |
+| [Docker Engine](docs/app-store.md#container-tools) | Stock Docker requires Linux ABI 3.10 or newer. A diagnostic guest pulled and registered the image. Local startup stopped at [oom_score_adj](https://github.com/brianmayclone/anyos/issues/414). |
 | [Snap](docs/lxe/cli.md#inspect-a-local-snap) | Inspect a local archive and list its files. Installing and running Snap apps remains unsupported. |
 | [Windows Experience Extension](docs/wxe/README.md) | WXE runs selected 64-bit Windows programs and a limited set of 32-bit apps. [Microsoft Office](docs/wxe/office.md) setup extracts files but installation remains incomplete. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/81) and [Minecraft Launcher](docs/lxe/minecraft.md) | Steam reaches its loading screen. Minecraft Launcher reaches sign-in. Gameplay remains unverified. |
