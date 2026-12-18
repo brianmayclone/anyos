@@ -31,6 +31,7 @@ def prepare(root, opt, glibc):
                                    ("linux_close_range.c", "close64", "close32"),
                                    ("linux_devfd.c", "devfd64", "devfd32"),
                                    ("linux_fifo.c", "fifo64", "fifo32"),
+                                   ("linux_memfd.c", "mem64", "mem32"),
                                    ("linux_modes.c", "modes64", "modes32"),
                                    ("linux_ofd.c", "ofd64", "ofd32"),
                                    ("linux_pdeathsig.c", "death64", "death32"),
@@ -76,6 +77,10 @@ def main():
                 check(b"LXE_FIFO_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " named FIFO creation, readiness, unlink or rendezvous failed")
             print("PASS named FIFO nonblocking I/O, poll, unlink and independent opens on both ABIs")
+            for program in ("mem32", "mem64"):
+                check(b"LXE_MEMFD_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " anonymous files, mapping lifetime or seal enforcement failed")
+            print("PASS memfd_create, sealed writes and mmap lifetime on i386 and x86-64")
             for program in ("ofd32", "ofd64"):
                 check(b"LXE_OFD_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " OFD byte-range locking or fd lifetime failed")

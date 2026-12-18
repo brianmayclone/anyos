@@ -1191,7 +1191,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
     if remove_dir && fifo::busy(path) {
         return linux_err(39); // ENOTEMPTY
     }
-    match crate::fs::vfs::lstat(path) {
+    let regular = match crate::fs::vfs::lstat(path) {
         Ok(st) => {
             let is_dir = st.file_type == crate::fs::file::FileType::Directory && !st.is_symlink;
             if remove_dir {
@@ -1205,15 +1205,16 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
                 trace::trace_path_op("unlink", path, None, ret);
                 return ret;
             }
+            !st.is_symlink && st.file_type == crate::fs::file::FileType::Regular
         }
         Err(e) => {
             let ret = linux_fs_err(e);
             trace::trace_path_op(if remove_dir { "rmdir" } else { "unlink" }, path, None, ret);
             return ret;
         }
-    }
+    };
     #[cfg(target_arch = "x86_64")]
-    let deletion = if !remove_dir && linux_strip_rootfs(path).starts_with("/dev/shm/") {
+    let deletion = if regular {
         crate::fs::vfs::shm::unlink(path)
     } else {
         crate::fs::vfs::delete(path)
@@ -1814,6 +1815,12 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
         Some(FdKind::File { global_id }) => {
             if let Some(file) = tmpfs::get(global_id) {
                 return ram_statfs(buf_ptr, &file.node.quota);
+            }
+            #[cfg(target_arch = "x86_64")]
+            if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
+                use crate::fs::vfs::shm::{DEVICE, MAX_SHM_BYTES};
+                let free = MAX_SHM_BYTES.saturating_sub(file.data.lock().object.size);
+                return write_statfs(buf_ptr, 0x0102_1994, DEVICE, MAX_SHM_BYTES, free);
             }
             crate::fs::vfs::get_fd_path(global_id).map_err(fs_errno)
         }

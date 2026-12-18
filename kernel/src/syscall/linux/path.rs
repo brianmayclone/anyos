@@ -421,6 +421,8 @@ pub(super) fn fs_errno(e: crate::fs::vfs::FsError) -> i32 {
         FsError::NotFound => 2,
         FsError::PermissionDenied => 13,
         FsError::ReadOnly => 30, // EROFS
+        FsError::Sealed => EPERM,
+        FsError::Busy => EBUSY,
         FsError::AlreadyExists => 17,
         FsError::NotADirectory => 20,
         FsError::IsADirectory => 21,
@@ -435,6 +437,10 @@ pub(super) fn fs_errno(e: crate::fs::vfs::FsError) -> i32 {
 }
 
 pub(super) fn linux_fd_identity(global_id: u32) -> (u64, u64) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
+        return (crate::fs::vfs::shm::DEVICE as u64, file.ino);
+    }
     if let Some(file) = crate::fs::vfs::tmpfs::get(global_id) {
         return file.node.identity();
     }

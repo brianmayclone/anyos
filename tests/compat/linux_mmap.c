@@ -57,6 +57,25 @@ static int size_after_unlink(void) {
     return 0;
 }
 
+static int oversized_unlink(void) {
+    // LXE cannot detach a file larger than its anonymous backing limit.
+    // Failure must preserve the original name, descriptor, size and data.
+    const off_t size = (128LL << 20) + 1;
+    char name[] = "/tmp/unlink-limit-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0 && ftruncate(fd, size) == 0);
+    CHECK(pwrite(fd, "Z", 1, size - 1) == 1);
+    CHECK(unlink(name) == -1 && errno == ENOSPC);
+    int reader = open(name, O_RDONLY);
+    char c = 0;
+    CHECK(reader >= 0 && lseek(reader, 0, SEEK_END) == size);
+    CHECK(pread(reader, &c, 1, size - 1) == 1 && c == 'Z');
+    c = 0;
+    CHECK(pread(fd, &c, 1, size - 1) == 1 && c == 'Z');
+    CHECK(close(reader) == 0 && close(fd) == 0 && unlink(name) == 0);
+    return 0;
+}
+
 static int unlinked_shm(void) {
     char name[] = "/dev/shm/shared-XXXXXX";
     int fd = mkstemp(name);
@@ -148,6 +167,7 @@ int main(int argc, char **argv) {
     }
     CHECK(growing_file() == 0);
     CHECK(size_after_unlink() == 0);
+    CHECK(oversized_unlink() == 0);
     CHECK(unlinked_shm() == 0);
     puts("LXE_MMAP_OK");
     return 0;

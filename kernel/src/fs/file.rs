@@ -93,7 +93,7 @@ pub struct OpenFile {
     /// OFD byte-range locks follow the open description through dup and fork.
     pub(crate) ofd_locks: Vec<crate::fs::vfs::ofd::Lock>,
     #[cfg(target_arch = "x86_64")]
-    pub(crate) shm: Option<alloc::sync::Arc<crate::fs::vfs::shm::Object>>,
+    pub(crate) shm: Option<alloc::sync::Arc<crate::fs::vfs::shm::Anonymous>>,
     /// FAT chain seek cache: (byte_offset, cluster) — avoids re-walking
     /// the FAT chain from the start on sequential reads. Updated on every read.
     pub seek_cache_offset: u64,

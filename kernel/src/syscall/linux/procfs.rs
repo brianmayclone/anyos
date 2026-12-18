@@ -1503,10 +1503,22 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
     if !crate::task::scheduler::linux_owns_fds(pid) { return None; }
     let entry = crate::task::scheduler::thread_fd_get(pid, fd)?;
     match entry.kind {
-        crate::fs::fd_table::FdKind::File { global_id } => crate::fs::vfs::get_fd_path(global_id)
-            .ok()
-            .map(|path| linux_strip_rootfs(&path))
-            .or_else(|| Some(format!("anon_inode:[file{}]", global_id))),
+        crate::fs::fd_table::FdKind::File { global_id } => {
+            #[cfg(target_arch = "x86_64")]
+            if let Some((object, _)) = crate::fs::vfs::shm::get(global_id) {
+                use crate::fs::vfs::shm::Label;
+                match &object.name {
+                    Label::Memfd(name) => return Some(format!("/memfd:{} (deleted)", name)),
+                    Label::Unlinked(path) if linux_path_under_rootfs(&current_linux_rootfs(), path) => {
+                        return Some(format!("{} (deleted)", linux_strip_rootfs(path)));
+                    }
+                    Label::Unlinked(_) => {}
+                }
+            }
+            crate::fs::vfs::get_fd_path(global_id).ok()
+                .map(|path| linux_strip_rootfs(&path))
+                .or_else(|| Some(format!("anon_inode:[file{}]", global_id)))
+        }
         crate::fs::fd_table::FdKind::PipeRead { pipe_id }
         | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id }
         | crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => Some(format!("pipe:[{}]", pipe_id)),

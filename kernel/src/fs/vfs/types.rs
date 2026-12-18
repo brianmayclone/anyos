@@ -249,6 +249,10 @@ pub enum FsError {
     PermissionDenied,
     /// The selected mount rejects changes to its backing storage.
     ReadOnly,
+    /// An irreversible file seal prohibits the requested operation.
+    Sealed,
+    /// The operation cannot proceed while a resource is in use.
+    Busy,
     /// A file or directory with that name already exists.
     AlreadyExists,
     /// Expected a directory but found a file.

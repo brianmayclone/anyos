@@ -7,6 +7,8 @@ extern long syscall(long, ...);
 extern int open(const char *, int, ...);
 extern int close(int);
 extern long read(int, void *, __SIZE_TYPE__);
+extern long write(int, const void *, __SIZE_TYPE__);
+extern int ftruncate(int, long);
 extern long pread64(int, void *, __SIZE_TYPE__, long long);
 extern long pwrite64(int, const void *, __SIZE_TYPE__, long long);
 extern int fsync(int);
@@ -105,6 +107,34 @@ static int check_positioned_io(int fd) {
     return 0;
 }
 
+static int check_unlinked(const char *path) {
+    // A temporary file can lose its name before it receives a size.
+    // Independently opened descriptors retain the same file across reuse.
+    int fd = open(path, 0xc2, 0600);
+    int reader = open(path, 0);
+    if (fd < 0 || reader < 0 || unlink(path) || !access(path, 0))
+        return 30;
+    int replacement = open(path, 0xc2, 0600);
+    if (replacement < 0 || write(replacement, "new", 3) != 3 ||
+        ftruncate(fd, 8192) || pwrite64(fd, "XY", 2, 4095) != 2 || fsync(fd))
+        return 31;
+    char data[5] = {0};
+    unsigned long long metadata[32] = {0};
+    if (syscall(statx_nr, reader, "", 0x1000, 0x7ff, metadata) || metadata[5] != 8192 ||
+        close(fd) || pread64(reader, data, 4, 4094) != 4 ||
+        data[0] || data[1] != 'X' || data[2] != 'Y' || data[3] || close(reader))
+        return 32;
+    if (pread64(replacement, data, 4, 0) != 3 || strcmp(data, "new") ||
+        unlink(path) || pread64(replacement, data, 4, 0) != 3 || strcmp(data, "new") ||
+        close(replacement))
+        return 33;
+    int writer = open(path, 0xc1, 0600);
+    if (writer < 0 || unlink(path) || ftruncate(writer, 4) || write(writer, "x", 1) != 1 ||
+        close(writer))
+        return 34;
+    return 0;
+}
+
 static int check_mkdir_links(int dir, const char *name, const char *path, const char *link) {
     char actual[80], alias[80];
     snprintf(actual, sizeof actual, "%s/sub", path);
@@ -171,6 +201,9 @@ static int check(void) {
     int links = check_mkdir_links(dir, name, path, dst);
     if (links)
         return links;
+    int unlinked = check_unlinked(path);
+    if (unlinked)
+        return unlinked;
     int pid = fork(), status;
     if (pid == 0)
         _exit(umask(0777) == 0027 ? 0 : 1);

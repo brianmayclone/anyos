@@ -301,6 +301,7 @@ const LINUX_SYS_SENDMMSG: u64 = 307;
 const LINUX_SYS_GETCPU: u64 = 309;
 const LINUX_SYS_RENAMEAT2: u64 = 316;
 const LINUX_SYS_GETRANDOM: u64 = 318;
+const LINUX_SYS_MEMFD_CREATE: u64 = 319;
 const LINUX_SYS_COPY_FILE_RANGE: u64 = 326;
 const LINUX_SYS_STATX: u64 = 332;
 const LINUX_SYS_RSEQ: u64 = 334;
@@ -713,6 +714,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             linux_renameat2(linux_i32_arg(a1), a2, linux_i32_arg(a3), a4, a5)
         }
         LINUX_SYS_GETRANDOM => linux_getrandom(a1, a2),
+        LINUX_SYS_MEMFD_CREATE => linux_memfd_create(a1, linux_u32_arg(a2)),
         LINUX_SYS_COPY_FILE_RANGE => linux_copy_file_range(a1 as u32, a2, a3 as u32, a4, a5, a6),
         LINUX_SYS_STATX => linux_statx(linux_i32_arg(a1), a2, a3, a4, a5),
         LINUX_SYS_RSEQ => linux_err(ENOSYS),
@@ -863,6 +865,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_DUP3 => "dup3",
         LINUX_SYS_PIPE2 => "pipe2",
         LINUX_SYS_GETRANDOM => "getrandom",
+        LINUX_SYS_MEMFD_CREATE => "memfd_create",
         LINUX_SYS_STATX => "statx",
         LINUX_SYS_UNSHARE => "unshare",
         LINUX_SYS_CHROOT => "chroot",

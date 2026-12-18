@@ -67,6 +67,14 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                                     return total as u32;
                                 }
                             }
+                            Err(e @ crate::fs::vfs::FsError::Sealed) => {
+                                // An application can deliberately probe a memfd seal.
+                                // Report the access decision separately from storage failures.
+                                crate::serial_verbose_println!(
+                                    "[vfs-sealed] global={} denied write len={}", global_id, chunk_len
+                                );
+                                return if total > 0 { total as u32 } else { fs_err(e) };
+                            }
                             Err(e) => {
                                 crate::serial_verbose_println!(
                                     "[vfs-writeerr] global={} wanted={} total={}/{} err={:?}",

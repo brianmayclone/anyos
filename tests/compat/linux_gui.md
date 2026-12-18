@@ -58,6 +58,16 @@ peer across fork and exit. An offline Debian Bookworm guest also ran
 `dbus-run-session` and `dbus-launch --exit-with-session` as UID 1000.
 In both sessions `dbus-send` received replies to `ListNames` and `GetId`.
 
+The [memfd probe](linux_memfd.c) creates anonymous RAM files through
+both Linux ABIs. It tests zero filling, independent names, offsets,
+sharing across fork and dup, the lifetime of a mapping after close,
+and `F_ADD_SEALS` with `F_GET_SEALS`. The current limit is 128 MiB per
+object. LXE rejects shrinking mapped pages and requires all shared
+mappings to be released before adding `F_SEAL_WRITE`. The
+`F_SEAL_FUTURE_WRITE` seal preserves existing writable mappings while
+preventing new ones. Huge pages and execution-specific seals remain
+unsupported.
+
 The same run executes `/opt/modes32` and `/opt/modes64`. Both check
 `open` with `O_CREAT`, `creat`, `chmod`, `fchmod`, `fchmodat`, `statx`,
 rename and the effect of `umask` across pthread creation and fork.

@@ -118,11 +118,15 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         if let Some(crate::fs::fd_table::FdKind::File { global_id }) =
             crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind)
         {
-            if let Some((object, mode)) = crate::fs::vfs::shm::get(global_id) {
+            if let Some((file, mode)) = crate::fs::vfs::shm::get(global_id) {
                 if !mode.read || (prot & LINUX_PROT_WRITE != 0 && !mode.write) {
                     return linux_err(EACCES);
                 }
-                return map_shm_object(&object, addr, len, fixed, prot, offset, mode.write);
+                let data = file.data.lock();
+                if prot & LINUX_PROT_WRITE != 0 && !data.may_write() {
+                    return linux_err(EPERM);
+                }
+                return map_shm_object(&data.object, addr, len, fixed, prot, offset, mode.write && data.may_write());
             }
         }
     }

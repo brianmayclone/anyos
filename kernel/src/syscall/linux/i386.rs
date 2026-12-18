@@ -115,7 +115,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         }
         // F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL and F_DUPFD_CLOEXEC.
         // Reject both forms of struct flock until translated explicitly.
-        55 | 221 if matches!(b, 0..=4 | 1030) => LINUX_SYS_FCNTL,
+        55 | 221 if matches!(b, 0..=4 | 1030 | 1033 | 1034) => LINUX_SYS_FCNTL,
         221 if matches!(b, 36..=38) => LINUX_SYS_FCNTL,
         57 => LINUX_SYS_SETPGID,
         60 => LINUX_SYS_UMASK,
@@ -230,6 +230,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         345 => LINUX_SYS_SENDMMSG,
         353 => LINUX_SYS_RENAMEAT2,
         355 => LINUX_SYS_GETRANDOM,
+        356 => LINUX_SYS_MEMFD_CREATE,
         359 => LINUX_SYS_SOCKET,
         360 => LINUX_SYS_SOCKETPAIR,
         361 => LINUX_SYS_BIND,

@@ -6081,6 +6081,11 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
         .get(slot_id as usize)
         .and_then(|e| e.as_ref())
         .ok_or(FsError::BadFd)?;
+    // A replacement may already occupy the old name. Never use that
+    // pathname to reopen or mutate the object behind a detached descriptor.
+    if file.path_retired {
+        return Err(FsError::NotFound);
+    }
     let path = file.path.clone();
     let tmp = file.tmpfs.clone();
     let pin = file.mount_pin.clone();
@@ -6374,7 +6379,7 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
     #[cfg(target_arch = "x86_64")]
     if let Some((obj, flags)) = shm::get(slot_id) {
         if !flags.write { return Err(FsError::PermissionDenied); }
-        return shm::set_initial_size(slot_id, &obj, new_size);
+        return obj.truncate(new_size);
     }
     let (path, fs_id, pin) = {
         let vfs = vfs_lock();

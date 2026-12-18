@@ -1461,6 +1461,11 @@ pub(crate) fn retain_shared_frame(frame: PhysAddr) -> bool {
     cow_refcount_inc_for_fork(frame.as_u64())
 }
 
+/// Caller holds the backing object's mutation lock, excluding new maps.
+pub(crate) fn shared_frame_mapped(frame: PhysAddr) -> bool {
+    cow_slot(frame.as_u64()).is_some_and(|count| count.load(Ordering::Acquire) > 1)
+}
+
 pub(crate) fn release_shared_frame(frame: PhysAddr) {
     if cow_refcount_release(frame.as_u64()) {
         physical::free_frame(frame);

@@ -1,4 +1,4 @@
-//! Lifetime of LXE /dev/shm files after unlink. The open file
+//! Lifetime of open LXE files after unlink. The open file
 //! descriptions own one reference to the shared frames. Each VMA owns
 //! separate page references, including after fork and the last close.
 use super::*;
@@ -6,7 +6,7 @@ use crate::memory::{address::PhysAddr, physical, physmap, virtual_mem};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 const PAGE: usize = 4096;
-const MAX_SHM_BYTES: u64 = 128 << 20;
+pub(crate) const MAX_SHM_BYTES: u64 = 128 << 20;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) struct Object {
@@ -69,20 +69,31 @@ impl Object {
 /// Record the exact descriptions *before* removing the name. A later
 /// recreation of the path must not attach to an older object's pages.
 pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
+    let route = tmpfs::route(path);
+    if matches!(route, tmpfs::Route::Ram(..)) {
+        // A tmpfs file description already pins its own node.
+        return delete(path);
+    }
+    let backing = route.writable(path)?;
     let (source, cookies) = {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         let mut cookies = Vec::new();
         let mut source = None;
         for f in state.open_files.iter_mut().flatten() {
-            if f.path != path || f.shm.is_some() || f.refcount == 0 || f.file_type != FileType::Regular {
+            if f.path != backing || f.path_retired || f.shm.is_some() || f.tmpfs.is_some()
+                || f.refcount == 0 || f.file_type != FileType::Regular
+                || !matches!(f.fs_id, 3 | 6 | 8)
+            {
                 continue;
             }
             if f.lock_cookie == 0 {
                 f.lock_cookie = NEXT_COOKIE.fetch_add(1, Ordering::Relaxed);
             }
             cookies.push(f.lock_cookie);
-            if f.flags.read && source.is_none_or(|(_, size)| f.size > size) {
+            // The snapshot is internal to the VFS. A write-only opener
+            // retains its access mode and can size a fresh, empty object.
+            if source.is_none_or(|(_, size)| f.size > size) {
                 source = Some((f.fd, f.size));
             }
         }
@@ -94,14 +105,15 @@ pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
     };
     let Some((id, size)) = source else { return delete(path); };
     let result = (|| {
-        let object = Arc::new(Object::load(id, size)?);
+        let object = Anonymous::new(Object::load(id, size)?, Label::Unlinked(String::from(path)), false);
         delete(path)?;
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         for f in state.open_files.iter_mut().flatten() {
-            if !cookies.contains(&f.lock_cookie) { continue; }
+            if f.path != backing || !cookies.contains(&f.lock_cookie) { continue; }
             f.shm = Some(object.clone());
             f.fs_id = u32::MAX;
+            f.path_retired = true;
             f.entry_dirty = false;
             f.append_buffer.clear();
             f.size = size;
@@ -112,90 +124,205 @@ pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
     result
 }
 
-/// Size a previously empty, unlinked object. No pages can be mapped yet.
-/// Publish all frames together, including to independently opened readers.
-/// Names can be reused after unlink, so only compare object identities.
-pub(super) fn set_initial_size(slot: u32, old: &Arc<Object>, size: u64) -> Result<(), FsError> {
-    if size == old.size {
-        return Ok(());
-    }
-    if old.size != 0 {
-        return Err(FsError::NotSupported);
-    }
-    if size > MAX_SHM_BYTES {
-        return Err(FsError::NoSpace);
-    }
-    let count = (size as usize).div_ceil(PAGE);
-    let mut frames = Vec::new();
-    frames
-        .try_reserve_exact(count)
-        .map_err(|_| FsError::NoSpace)?;
-    LIVE.fetch_add(1, Ordering::Release);
-    let mut object = Object { frames, size };
-    for _ in 0..count {
-        let frame = physical::alloc_frame().ok_or(FsError::NoSpace)?;
-        object.frames.push(frame);
-        let ptr = physmap::phys_to_virt(frame).ok_or(FsError::IoError)?;
-        // The frame is private until all descriptors switch below.
-        unsafe {
-            core::ptr::write_bytes(ptr, 0, PAGE);
-        }
-    }
-    let object = Arc::new(object);
-    let mut vfs = vfs_lock();
-    let state = vfs.as_mut().ok_or(FsError::IoError)?;
-    let matches = |f: &OpenFile| f.shm.as_ref().is_some_and(|o| Arc::ptr_eq(o, old));
-    let current = state
-        .open_files
-        .get(slot as usize)
-        .and_then(Option::as_ref)
-        .ok_or(FsError::BadFd)?;
-    if !matches(current) || !current.flags.write {
-        return Err(FsError::BadFd);
-    }
-    for f in state.open_files.iter_mut().flatten() {
-        if matches(f) {
-            f.shm = Some(object.clone());
-            f.size = size;
-        }
-    }
-    Ok(())
+pub(crate) const DEVICE: u32 = 0x7f01;
+const SEAL_SEAL: u32 = 1;
+const SEAL_SHRINK: u32 = 2;
+const SEAL_GROW: u32 = 4;
+const SEAL_WRITE: u32 = 8;
+const SEAL_FUTURE_WRITE: u32 = 16;
+
+/// These are display labels for procfs only. They are never resolved by the VFS.
+pub(crate) enum Label {
+    Memfd(String),
+    Unlinked(String),
 }
 
-pub(crate) fn get(id: u32) -> Option<(Arc<Object>, FileFlags)> {
+/// File descriptions share the same size, frame array and seals even
+/// when opened independently before unlink. The object lock serializes
+/// frame publication, mmap, sealing and writes. Never wait for it in VFS.
+pub(crate) struct Anonymous {
+    pub ino: u64,
+    pub name: Label,
+    pub data: Mutex<Contents>,
+}
+
+pub(crate) struct Contents {
+    pub object: Object,
+    seals: u32,
+}
+
+impl Anonymous {
+    fn new(object: Object, name: Label, allow_sealing: bool) -> Arc<Self> {
+        Arc::new(Self {
+            ino: NEXT_COOKIE.fetch_add(1, Ordering::Relaxed),
+            name,
+            data: Mutex::new(Contents {
+                object,
+                seals: if allow_sealing { 0 } else { SEAL_SEAL },
+            }),
+        })
+    }
+
+    pub(super) fn truncate(&self, size: u64) -> Result<(), FsError> {
+        self.data.lock().resize(self, size)
+    }
+
+    pub(crate) fn seals(&self, add: Option<u32>) -> Result<u32, FsError> {
+        if !matches!(self.name, Label::Memfd(_)) { return Err(FsError::InvalidPath); }
+        let mut data = self.data.lock();
+        let Some(bits) = add else { return Ok(data.seals) };
+        if bits & !(SEAL_SEAL | SEAL_SHRINK | SEAL_GROW | SEAL_WRITE | SEAL_FUTURE_WRITE) != 0 {
+            return Err(FsError::InvalidPath);
+        }
+        if data.seals & SEAL_SEAL != 0 { return Err(FsError::Sealed); }
+        if bits & SEAL_WRITE != 0 && data.seals & SEAL_WRITE == 0
+            && data.object.frames.iter().copied().any(virtual_mem::shared_frame_mapped)
+        {
+            return Err(FsError::Busy);
+        }
+        data.seals |= bits;
+        Ok(0)
+    }
+}
+
+impl Contents {
+    pub(crate) fn may_write(&self) -> bool {
+        self.seals & (SEAL_WRITE | SEAL_FUTURE_WRITE) == 0
+    }
+
+    fn resize(&mut self, file: &Anonymous, size: u64) -> Result<(), FsError> {
+        let old = self.object.size;
+        if old == size { return Ok(()); }
+        if (size > old && self.seals & SEAL_GROW != 0) || (size < old && self.seals & SEAL_SHRINK != 0) {
+            return Err(FsError::Sealed);
+        }
+        if size > MAX_SHM_BYTES { return Err(FsError::NoSpace); }
+        let count = (size as usize).div_ceil(PAGE);
+        let frames = &mut self.object.frames;
+        if size < old {
+            // No reverse map yet. Refuse to detach a mapped page rather
+            // than letting a stale writable mapping survive truncation.
+            if frames[size as usize / PAGE..].iter().copied().any(virtual_mem::shared_frame_mapped) {
+                return Err(FsError::Busy);
+            }
+            for frame in frames.drain(count..) {
+                virtual_mem::release_shared_frame(frame);
+            }
+            let tail = size as usize % PAGE;
+            if tail != 0 {
+                let ptr = physmap::phys_to_virt(frames[count-1]).ok_or(FsError::IoError)?;
+                unsafe { core::ptr::write_bytes(ptr.add(tail), 0, PAGE - tail); }
+            }
+        } else if count > frames.len() {
+            let previous = frames.len();
+            let extra = count - previous;
+            // Keep at least 16 MiB for page tables and process exit.
+            if physical::free_frame_count() < extra + 4096 { return Err(FsError::NoSpace); }
+            frames.try_reserve(extra).map_err(|_| FsError::NoSpace)?;
+            for _ in 0..extra {
+                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any);
+                let Some(ptr) = frame.and_then(physmap::phys_to_virt) else {
+                    if let Some(frame) = frame { physical::free_frame(frame); }
+                    for frame in frames.drain(previous..) { virtual_mem::release_shared_frame(frame); }
+                    return Err(FsError::NoSpace);
+                };
+                unsafe { core::ptr::write_bytes(ptr, 0, PAGE); }
+                frames.push(frame.unwrap());
+            }
+        }
+        self.object.size = size;
+        let mut vfs = vfs_lock();
+        let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        for f in state.open_files.iter_mut().flatten() {
+            if f.shm.as_deref().is_some_and(|o| core::ptr::eq(o, file)) { f.size = size; }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn create(name: &str, allow_sealing: bool) -> Result<u32, FsError> {
+    LIVE.fetch_add(1, Ordering::Release);
+    let file = Anonymous::new(Object { frames: Vec::new(), size: 0 }, Label::Memfd(String::from(name)), allow_sealing);
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
+    state.open_files[fd as usize] = Some(OpenFile {
+        fd,
+        path: String::new(),
+        file_type: FileType::Regular,
+        flags: FileFlags::READ_WRITE,
+        position: 0,
+        size: 0,
+        times: FileTimes::default(),
+        mode: tmpfs::encode_mode(0o777, false),
+        mount_pin: None,
+        path_retired: true,
+        fs_id: u32::MAX,
+        inode: file.ino as u32,
+        parent_cluster: 0,
+        refcount: 1,
+        advisory_lock: None,
+        lock_cookie: file.ino,
+        ofd_locks: Vec::new(),
+        tmpfs: None,
+        shm: Some(file),
+        seek_cache_offset: 0,
+        seek_cache_cluster: 0,
+        entry_dirty: false,
+        append_buffer_offset: 0,
+        append_buffer: Vec::new(),
+        readahead: ReadAheadState::new(0),
+    });
+    Ok(fd)
+}
+
+pub(crate) fn get(id: u32) -> Option<(Arc<Anonymous>, FileFlags)> {
     if LIVE.load(Ordering::Acquire) == 0 { return None; }
     let vfs = vfs_lock();
     let f = vfs.as_ref()?.open_files.get(id as usize)?.as_ref()?;
     Some((f.shm.clone()?, f.flags))
 }
 
+/// Positional writes must leave a shared description's cursor untouched.
+pub(crate) fn write_at(id: u32, offset: u64, bytes: &[u8]) -> Result<usize, FsError> {
+    io(id, Some(offset), bytes.as_ptr() as *mut u8, bytes.len(), true)
+        .unwrap_or(Err(FsError::BadFd))
+}
+
 /// Return None for ordinary files. Copy after releasing the VFS lock.
 pub(super) fn io(id: u32, offset: Option<u64>, ptr: *mut u8, len: usize, write: bool)
     -> Option<Result<usize, FsError>>
 {
-    if LIVE.load(Ordering::Acquire) == 0 { return None; }
-    let (obj, start, n) = {
-        let mut vfs = vfs_lock();
-        let f = vfs.as_mut()?.open_files.get_mut(id as usize)?.as_mut()?;
-        let obj = f.shm.clone()?;
-        if (write && !f.flags.write) || (!write && !f.flags.read) {
-            return Some(Err(FsError::BadFd));
-        }
-        let start = offset.unwrap_or(f.position);
-        let n = len.min(obj.size.saturating_sub(start) as usize);
-        if n == 0 && write && len != 0 { return Some(Err(FsError::NoSpace)); }
-        if offset.is_none() { f.position += n as u64; }
-        (obj, start as usize, n)
+    let (file, flags) = get(id)?;
+    if (write && !flags.write) || (!write && !flags.read) {
+        return Some(Err(FsError::BadFd));
+    }
+    let mut data = file.data.lock();
+    let start = {
+        let vfs = vfs_lock();
+        let Some(f) = vfs.as_ref().and_then(|v| v.open_files.get(id as usize)).and_then(Option::as_ref)
+            .filter(|f| f.shm.as_ref().is_some_and(|other| Arc::ptr_eq(other, &file))) else {
+                return Some(Err(FsError::BadFd));
+            };
+        if write && flags.append { data.object.size } else { offset.unwrap_or(f.position) }
     };
+    if write && len != 0 {
+        if !data.may_write() { return Some(Err(FsError::Sealed)); }
+        let end = start.saturating_add(len as u64);
+        if end > data.object.size {
+            if let Err(e) = data.resize(&file, end) { return Some(Err(e)); }
+        }
+    }
+    let n = len.min(data.object.size.saturating_sub(start) as usize);
     let mut done = 0;
     while done < n {
-        let pos = start + done;
+        let pos = start as usize + done;
         let off = pos % PAGE;
         let count = (n - done).min(PAGE - off);
-        let Some(frame) = physmap::phys_to_virt(obj.frames[pos / PAGE]) else {
+        let Some(frame) = physmap::phys_to_virt(data.object.frames[pos / PAGE]) else {
             return Some(Err(FsError::IoError));
         };
-        // The Arc pins the frame, and the caller supplies a slice of len bytes.
+        // The object lock pins the frame and the caller supplies len bytes.
         unsafe {
             if write {
                 core::ptr::copy(ptr.add(done), frame.add(off), count);
@@ -204,6 +331,13 @@ pub(super) fn io(id: u32, offset: Option<u64>, ptr: *mut u8, len: usize, write: 
             }
         }
         done += count;
+    }
+    if offset.is_none() && done != 0 {
+        let mut vfs = vfs_lock();
+        if let Some(f) = vfs.as_mut().and_then(|v| v.open_files.get_mut(id as usize)).and_then(Option::as_mut)
+            .filter(|f| f.shm.as_ref().is_some_and(|other| Arc::ptr_eq(other, &file))) {
+                f.position = start + done as u64;
+            }
     }
     Some(Ok(done))
 }

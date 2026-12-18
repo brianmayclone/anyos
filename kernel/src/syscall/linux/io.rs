@@ -158,6 +158,32 @@ pub(super) fn linux_dup3(old_fd: u64, new_fd: u64, flags: u64) -> u64 {
     ret
 }
 
+pub(super) fn linux_memfd_create(name: u64, flags: u32) -> u64 {
+    #[cfg(not(target_arch = "x86_64"))]
+    return linux_err(ENOSYS);
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::fs::{fd_table::{FdFlags, FdKind}, vfs};
+        const MFD_CLOEXEC: u32 = 1;
+        const MFD_ALLOW_SEALING: u32 = 2;
+        if flags & !(MFD_CLOEXEC | MFD_ALLOW_SEALING) != 0 { return linux_err(EINVAL); }
+        let Some(name) = handlers::helpers::read_user_str_safe(name) else { return linux_err(EFAULT) };
+        if name.len() > 249 { return linux_err(EINVAL); }
+        let global_id = match vfs::shm::create(name, flags & MFD_ALLOW_SEALING != 0) {
+            Ok(id) => id,
+            Err(error) => return linux_fs_err(error),
+        };
+        let bits = FdFlags { cloexec: flags & MFD_CLOEXEC != 0, nonblock: false };
+        match crate::task::scheduler::current_fd_alloc_flags(FdKind::File { global_id }, bits) {
+            Some(fd) => fd as u64,
+            None => {
+                vfs::decref(global_id);
+                linux_err(24)
+            }
+        }
+    }
+}
+
 pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
     const F_GETFL: u32 = 3;
     const F_SETFL: u32 = 4;
@@ -167,6 +193,27 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
     const F_UNLCK: u16 = 2;
     match cmd {
         F_GETFL => linux_fcntl_getfl(fd),
+        #[cfg(target_arch = "x86_64")]
+        1033 | 1034 => {
+            let id = match linux_file_global_id(fd) {
+                Ok(id) => id,
+                Err(errno) => return linux_err(errno),
+            };
+            let Some((file, flags)) = crate::fs::vfs::shm::get(id) else { return linux_err(EINVAL) };
+            let add = (cmd == 1033).then_some(arg as u32);
+            if add.is_some() && !flags.write { return linux_err(EPERM); }
+            // waitpid can complete before the reaper has unmapped a
+            // child's last shared pages. Retry only while pins remain,
+            // dropping all object locks before sleeping. A live mapping
+            // still blocks the seal, and every attempt is all-or-nothing.
+            let mut result = file.seals(add);
+            for delay in [1, 2, 4, 8, 16] {
+                if !matches!(result, Err(crate::fs::vfs::FsError::Busy)) { break; }
+                handlers::sys_sleep(delay);
+                result = file.seals(add);
+            }
+            result.map_or_else(linux_fs_err, u64::from)
+        }
         36..=38 => linux_ofd_lock(fd, cmd, arg),
         F_SETFL => {
             if handlers::sys_fcntl(fd, cmd, arg as u32) == u32::MAX {
@@ -762,6 +809,10 @@ fn linux_write_fd_kernel(fd: u32, buf: &[u8], offset: Option<u64>) -> Result<usi
         if offset > i64::MAX as u64 {
             return Err(EINVAL);
         }
+        #[cfg(target_arch = "x86_64")]
+        if crate::fs::vfs::shm::get(global_id).is_some() {
+            return crate::fs::vfs::shm::write_at(global_id, offset, buf).map_err(fs_errno);
+        }
         // Capture the position with SEEK_CUR (cheap) instead of fstat (a full
         // directory walk) just to restore it after the positional write.
         let old_pos = crate::fs::vfs::lseek(global_id, 0, 1).map_err(fs_errno)?;
@@ -780,12 +831,20 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
         return Err(EINVAL);
     }
     let global_id = linux_file_global_id(fd)?;
-    // SEEK_CUR captures the position without the directory walk fstat does.
-    let old_pos = crate::fs::vfs::lseek(global_id, 0, 1).map_err(fs_errno)?;
-    crate::fs::vfs::lseek(global_id, offset as i64, 0).map_err(fs_errno)?;
+    #[cfg(target_arch = "x86_64")]
+    let anonymous = crate::fs::vfs::shm::get(global_id).is_some();
+    #[cfg(not(target_arch = "x86_64"))]
+    let anonymous = false;
+    let old_pos = if anonymous {
+        None
+    } else {
+        let pos = crate::fs::vfs::lseek(global_id, 0, 1).map_err(fs_errno)?;
+        crate::fs::vfs::lseek(global_id, offset as i64, 0).map_err(fs_errno)?;
+        Some(pos)
+    };
 
     #[cfg(target_arch = "x86_64")]
-    let mapping = if crate::memory::vma::shared_files::any() {
+    let mapping = if !anonymous && crate::memory::vma::shared_files::any() {
         crate::fs::vfs::file_mapping_cookie(global_id)
             .zip(crate::task::scheduler::current_thread_page_directory())
     } else {
@@ -803,7 +862,14 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
             result = if total > 0 { Ok(total) } else { Err(EFAULT) };
             break;
         };
-        match crate::fs::vfs::write(global_id, &buf).map_err(fs_errno) {
+        let write = || {
+            #[cfg(target_arch = "x86_64")]
+            if anonymous {
+                return crate::fs::vfs::shm::write_at(global_id, offset + total as u64, &buf);
+            }
+            crate::fs::vfs::write(global_id, &buf)
+        };
+        match write().map_err(fs_errno) {
             Ok(0) => {
                 result = Ok(total);
                 break;
@@ -829,7 +895,9 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
         }
     }
 
-    let _ = crate::fs::vfs::lseek(global_id, old_pos as i64, 0);
+    if let Some(pos) = old_pos {
+        let _ = crate::fs::vfs::lseek(global_id, pos as i64, 0);
+    }
     result
 }
 
