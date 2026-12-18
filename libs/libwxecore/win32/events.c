@@ -31,10 +31,18 @@ typedef struct {
     u32 size, reserved;
 } Data;
 typedef void(__stdcall *Enable)(const Guid *, u32, u8, uint64_t, uint64_t, void *, void *);
+typedef u32(__stdcall *Control)(u32, void *, u32 *, void *);
+typedef struct {
+    const Guid *guid;
+    uintptr_t registration;
+} TraceClass;
 typedef struct {
     Guid id;
     Handle handle;
     Enable notify;
+    Control control;
+    Guid *classes;
+    u32 class_count;
     void *context;
     u8 *traits;
     u32 count;
@@ -42,6 +50,7 @@ typedef struct {
 } Provider;
 static Provider providers[64];
 static u32 generation, lock;
+static uintptr_t next_class;
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
         __asm__ volatile("pause");
@@ -62,13 +71,26 @@ static int listen(void) {
     SetLastError(previous);
     return enabled;
 }
-u32 WIN(EventRegister, 16) EventRegister(const Guid *id, Enable cb, void *context, Handle *result) {
+static u32 register_provider(const Guid *id, Enable cb, void *context, Handle *result,
+                             Control control, u32 count, TraceClass *classes) {
     if (!result)
         return 87;
     *result = 0;
-    if (!id)
+    if (!id || (count && !classes))
         return 87;
-    int enabled = listen();
+    if (count > UINT32_MAX / sizeof(Guid))
+        return 8;
+    for (u32 i = 0; i < count; ++i)
+        if (!classes[i].guid)
+            return 87;
+    Guid *copy = count ? malloc(count * sizeof(Guid)) : NULL;
+    if (count && !copy)
+        return 8;
+    for (u32 i = 0; i < count; ++i)
+        copy[i] = *classes[i].guid;
+    // The WXE metadata listener handles modern EventWrite descriptors.
+    // Classic providers stay inactive until a classic session enables them.
+    int enabled = !control && listen();
     enter();
     for (unsigned i = 0; i < 64; i++)
         if (!providers[i].handle) {
@@ -77,6 +99,14 @@ u32 WIN(EventRegister, 16) EventRegister(const Guid *id, Enable cb, void *contex
                 ++generation;
             p->id = *id;
             p->notify = cb;
+            p->control = control;
+            p->classes = copy;
+            p->class_count = count;
+            for (u32 j = 0; j < count; ++j) {
+                if (!++next_class)
+                    ++next_class;
+                classes[j].registration = next_class;
+            }
             p->context = context;
             p->traits = NULL;
             p->count = 0;
@@ -88,12 +118,16 @@ u32 WIN(EventRegister, 16) EventRegister(const Guid *id, Enable cb, void *contex
             return 0;
         }
     leave();
+    free(copy);
     return 8;
 }
-u32 WIN(EventUnregister, 8) EventUnregister(Handle h) {
+u32 WIN(EventRegister, 16) EventRegister(const Guid *id, Enable cb, void *context, Handle *result) {
+    return register_provider(id, cb, context, result, NULL, 0, NULL);
+}
+static u32 unregister_provider(Handle h, int classic) {
     enter();
     Provider *p = lookup(h);
-    if (!p) {
+    if (!p || !!p->control != classic) {
         leave();
         return 87;
     }
@@ -102,10 +136,32 @@ u32 WIN(EventUnregister, 8) EventUnregister(Handle h) {
     *p = (Provider){0};
     leave();
     free(old.traits);
+    free(old.classes);
     if (old.enabled && old.notify)
         old.notify(NULL, 0, 0, 0, 0, NULL, old.context);
     return 0;
 }
+u32 WIN(EventUnregister, 8) EventUnregister(Handle h) { return unregister_provider(h, 0); }
+
+#ifdef _M_IX86
+u32 WIN(RegisterTraceGuidsW, 32)
+RegisterTraceGuidsW(Control cb, void *context, const Guid *id, u32 count, TraceClass *classes,
+                    const u16 *mof_path, const u16 *resource, Handle *result) {
+    if (!cb)
+        return 87;
+    if (mof_path || resource)
+        return 50;
+    return register_provider(id, NULL, context, result, cb, count, classes);
+}
+u32 WIN(RegisterTraceGuidsA, 32)
+RegisterTraceGuidsA(Control cb, void *context, const Guid *id, u32 count, TraceClass *classes,
+                    const char *mof_path, const char *resource, Handle *result) {
+    return RegisterTraceGuidsW(cb, context, id, count, classes, (const u16 *)mof_path,
+                               (const u16 *)resource, result);
+}
+u32 WIN(UnregisterTraceGuids, 8) UnregisterTraceGuids(Handle h) { return unregister_provider(h, 1); }
+#endif
+
 u32 WIN(EventSetInformation, 20) EventSetInformation(Handle h, u32 kind, const u8 *value, u32 n) {
     if (kind != 2)
         return 50; // EventProviderSetTraits
