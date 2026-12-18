@@ -20,7 +20,16 @@ static void handler(int sig, siginfo_t *info, void *ctx) {
         (uintptr_t)&uc - (uintptr_t)alt >= sizeof(alt) ||
         regs[REG_TRAPNO] != 14 || (void *)regs[REG_CR2] != info->si_addr)
         _exit(10);
-    if (++caught == 1) {
+    if (++caught == 3) {
+        // The indirect CALL pushed a return address before fetching at zero.
+        if (info->si_addr || regs[REG_RIP] || info->si_code != SEGV_MAPERR ||
+            *(uintptr_t *)regs[REG_RSP] != (uintptr_t)regs[REG_RDX])
+            _exit(13);
+        regs[REG_RIP] = regs[REG_RDX];
+        regs[REG_RSP] += sizeof(uintptr_t);
+        return;
+    }
+    if (caught == 1) {
         if (info->si_addr != page || info->si_code != SEGV_ACCERR ||
             mprotect((void *)page, 4096, PROT_READ | PROT_WRITE))
             _exit(11);
@@ -55,6 +64,10 @@ int main(int argc, char **argv) {
                       : "=a"(result), "=r"(simd) : "r"(99) : "xmm0", "memory", "cc");
     if (caught != 2 || result != 123 || simd != 99)
         return 4;
+    __asm__ volatile ("leaq 1f(%%rip), %%rdx; xor %%eax, %%eax; call *%%rax; 1:"
+                      ::: "rax", "rdx", "memory", "cc");
+    if (caught != 3)
+        return 6;
     puts("LXE_SIGFAULT_OK");
     return 0;
 }

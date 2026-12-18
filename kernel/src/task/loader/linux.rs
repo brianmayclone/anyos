@@ -463,7 +463,14 @@ fn describe_segments(
     bias: u64,
     path: &str,
 ) {
-    let path: alloc::sync::Arc<str> = alloc::sync::Arc::from(path);
+    // execve and PT_INTERP use rootfs-relative lookup names. Linux maps
+    // require absolute guest paths for file offsets to survive splits and
+    // for the fault handler to identify executable-backed return sites.
+    let path: alloc::sync::Arc<str> = if path.starts_with('/') {
+        alloc::sync::Arc::from(path)
+    } else {
+        alloc::sync::Arc::from(alloc::format!("/{}", path))
+    };
     for &(addr, len, offset, prot) in &elf.segments {
         if let Some(start) = addr.checked_add(bias) {
             maps.insert(start, len, prot, false, offset, Some(path.clone()));

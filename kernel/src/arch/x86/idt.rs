@@ -1910,6 +1910,16 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 // The old address space may have been retired on a different
                 // CPU between the first check and demand-page lookup.
                 crate::task::scheduler::stop_retired_user_thread();
+                if frame.err_code & 0x10 != 0 && frame.cs == 0x2b {
+                    // An indirect CALL may have pushed its return PC before the
+                    // instruction fetch failed. A JMP need not have done so. Report
+                    // this only as a candidate and never print arbitrary stack data.
+                    if let Some((pc, _)) = crate::memory::virtual_mem::try_read_user_frame(frame.rsp, 8) {
+                        if let Some((file, offset)) = crate::memory::vma::fault_location(pc, &mut [0; 96]) {
+                            crate::serial_println!("  Possible return: {} (file offset {:#x})", file, offset);
+                        }
+                    }
+                }
                 // Only unresolved user faults reach Linux. Leave demand paging,
                 // CoW, the vsyscall page and native fault handling unchanged.
                 if crate::syscall::handlers::deliver_linux_page_fault(frame, cr2) {
