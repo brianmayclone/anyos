@@ -3,6 +3,10 @@
 // Exercise both i386 timespec layouts without a host multilib dependency.
 extern long syscall(long, ...);
 extern int *__errno_location(void);
+extern int fork(void), kill(int, int), waitpid(int, int *, int);
+extern int close(int), ftruncate(int, long), munmap(void *, unsigned long);
+extern void *mmap(void *, unsigned long, int, int, int, long);
+extern void _exit(int) __attribute__((noreturn));
 extern int printf(const char *, ...), puts(const char *), usleep(unsigned);
 extern void exit(int) __attribute__((noreturn));
 
@@ -58,6 +62,46 @@ static int wait_for(int clock_nr, int futex_nr, int wide, int clock, int delay) 
     return 0;
 }
 
+// A dying waiter must not steal a wake-one from a surviving process.
+// Move each child to the second word via a different virtual mapping.
+// A successful CMP_REQUEUE proves the child was queued before SIGKILL.
+static int teardown(int clock_nr, int futex_nr, int memfd_nr) {
+    enum { cmp_requeue = 4, wake_bitset = 10, mask = 4 };
+    int fd = syscall(memfd_nr, "futex", 1);
+    CHECK(fd >= 0 && !ftruncate(fd, 4096));
+    int *p = mmap(0, 4096, 3, 1, fd, 0);
+    int *alias = mmap(0, 4096, 3, 1, fd, 0);
+    CHECK(p != (void *)-1 && alias != (void *)-1 && p != alias);
+    CHECK(!close(fd));
+    int child[2], status;
+    for (int i = 0; i < 2; ++i) {
+        child[i] = fork();
+        CHECK(child[i] >= 0);
+        if (!child[i]) {
+            long long deadline[2] = {0};
+            if (syscall(clock_nr, monotonic, deadline)) _exit(2);
+            deadline[0] += 3;
+            _exit(syscall(futex_nr, p, bitset, 0, deadline, 0, mask) != 0);
+        }
+        int moved = 0;
+        for (int j = 0; j < 500 && !moved; ++j) {
+            moved = syscall(futex_nr, alias, cmp_requeue, 0, 1, alias + 1, 0);
+            if (!moved) usleep(1000);
+        }
+        CHECK(moved == 1);
+    }
+    CHECK(!kill(child[0], 9));
+    CHECK(waitpid(child[0], &status, 0) == child[0] && (status & 127) == 9);
+    CHECK(!syscall(futex_nr, alias, wake_bitset, 1, 0, 0, mask));
+    CHECK(!syscall(futex_nr, alias + 1, wake_bitset, 1, 0, 0, 2));
+    CHECK(!syscall(futex_nr, p + 1, wake_bitset | private, 1, 0, 0, mask));
+    CHECK(syscall(futex_nr, alias + 1, wake_bitset, 1, 0, 0, mask) == 1);
+    CHECK(waitpid(child[1], &status, 0) == child[1] && !status);
+    CHECK(!syscall(futex_nr, alias + 1, wake_bitset, 1, 0, 0, mask));
+    CHECK(!munmap(p, 4096) && !munmap(alias, 4096));
+    return 0;
+}
+
 static int probe(int clock_nr, int futex_nr, int wide) {
     CHECK(!wait_for(clock_nr, futex_nr, wide, realtime, 20));
     CHECK(!wait_for(clock_nr, futex_nr, wide, realtime, 0));
@@ -67,13 +111,14 @@ static int probe(int clock_nr, int futex_nr, int wide) {
 
 #ifdef __i386__
 __attribute__((force_align_arg_pointer)) void _start(void) {
-    if (probe(265, 240, 0) || probe(403, 422, 1)) exit(1);
+    if (probe(265, 240, 0) || probe(403, 422, 1) || teardown(403, 422, 356)) exit(1);
     puts("LXE_FUTEX_TIME_OK");
     exit(0);
 }
 #else
 int main(void) {
     CHECK(!probe(228, 202, 1));
+    CHECK(!teardown(228, 202, 319));
     puts("LXE_FUTEX_TIME_OK");
     return 0;
 }

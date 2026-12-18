@@ -1910,9 +1910,8 @@ fn futex_add_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, key: FutexKey, tid
 /// thread that is no longer waiting.
 fn futex_remove_tid_locked(queues: &mut Vec<LinuxFutexQueue>, tid: u32) -> bool {
     for pos in 0..queues.len() {
-        let before = queues[pos].waiters.len();
-        queues[pos].waiters.retain(|(t, _)| *t != tid);
-        if queues[pos].waiters.len() != before {
+        if let Some(idx) = queues[pos].waiters.iter().position(|(t, _)| *t == tid) {
+            queues[pos].waiters.remove(idx);
             if queues[pos].waiters.is_empty() {
                 queues.swap_remove(pos);
             }
@@ -1920,6 +1919,13 @@ fn futex_remove_tid_locked(queues: &mut Vec<LinuxFutexQueue>, tid: u32) -> bool 
         }
     }
     false
+}
+
+/// Forced termination can skip the normal return from linux_futex_wait.
+/// A dead waiter would consume the next wake-one, even after requeueing.
+/// As in the wait path, take the futex lock outside the scheduler lock.
+pub(crate) fn cancel_futex_wait(tid: u32) {
+    futex_remove_tid_locked(&mut LINUX_FUTEX_QUEUES.lock(), tid);
 }
 
 fn futex_remove_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, key: FutexKey, tid: u32) -> bool {
