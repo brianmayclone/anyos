@@ -915,21 +915,34 @@ fn nt_allocate_virtual_memory(
     if process_handle != 0 && process_handle != NT_CURRENT_PROCESS {
         return STATUS_INVALID_HANDLE;
     }
-    let _allocation_type = stack_arg(regs, 5).unwrap_or(0);
-    let _protect = stack_arg(regs, 6).unwrap_or(0);
-    let Some(size) = read_user_u64(region_size_ptr) else {
+    use crate::memory::vma::reservation;
+    let kind = stack_arg(regs, 5).unwrap_or(0) as u32;
+    let protect = stack_arg(regs, 6).unwrap_or(0) as u32;
+    let (Some(base), Some(size)) = (read_user_u64(base_address_ptr), read_user_u64(region_size_ptr)) else {
         return STATUS_ACCESS_VIOLATION;
     };
-    if size == 0 {
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
+    if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) ||
+        (kind & 0x1000 != 0 && protect != 4) {
         return STATUS_INVALID_PARAMETER;
     }
-    let aligned = align_up(size, PAGE_SIZE);
-    let addr = crate::syscall::handlers::sys_mmap_u64(aligned);
-    if addr == u64::MAX {
-        return STATUS_NO_MEMORY;
-    }
+    let start = base & !(PAGE_SIZE - 1);
+    let Some(limit) = base.checked_add(size).and_then(|v| v.checked_add(PAGE_SIZE - 1)) else {
+        return STATUS_INVALID_PARAMETER;
+    };
+    let aligned = (limit & !(PAGE_SIZE - 1)) - start;
+    let addr = if base == 0 {
+        let Some(addr) = reservation::reserve(pd, aligned, protect, kind & 0x1000 != 0) else {
+            return STATUS_NO_MEMORY;
+        };
+        addr
+    } else if kind == 0x1000 && reservation::commit(pd, start, start + aligned) {
+        start
+    } else {
+        return STATUS_INVALID_PARAMETER;
+    };
     if !write_user_u64(base_address_ptr, addr) || !write_user_u64(region_size_ptr, aligned) {
-        let _ = crate::syscall::handlers::sys_munmap_u64(addr, aligned);
+        if base == 0 { reservation::release(pd, addr); }
         return STATUS_ACCESS_VIOLATION;
     }
     STATUS_SUCCESS
@@ -939,32 +952,22 @@ fn nt_free_virtual_memory(
     process_handle: u64,
     base_address_ptr: u64,
     region_size_ptr: u64,
-    _free_type: u64,
+    free_type: u64,
 ) -> u32 {
     if process_handle != 0 && process_handle != NT_CURRENT_PROCESS {
         return STATUS_INVALID_HANDLE;
     }
-    let Some(base) = read_user_u64(base_address_ptr) else {
+    let (Some(base), Some(size)) = (read_user_u64(base_address_ptr), read_user_u64(region_size_ptr)) else {
         return STATUS_ACCESS_VIOLATION;
     };
-    let Some(size) = read_user_u64(region_size_ptr) else {
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
+    if free_type as u32 != 0x8000 || size != 0 || !crate::memory::vma::reservation::release(pd, base) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if !write_user_u64(base_address_ptr, 0) || !write_user_u64(region_size_ptr, 0) {
         return STATUS_ACCESS_VIOLATION;
-    };
-    if base == 0 || size == 0 {
-        return STATUS_INVALID_PARAMETER;
     }
-    let aligned = align_up(size, PAGE_SIZE);
-    #[cfg(target_arch = "x86_64")]
-    if sections::overlaps(base, aligned) {
-        return STATUS_INVALID_PARAMETER;
-    }
-    if crate::syscall::handlers::sys_munmap_u64(base, aligned) == 0 {
-        let _ = write_user_u64(base_address_ptr, 0);
-        let _ = write_user_u64(region_size_ptr, 0);
-        STATUS_SUCCESS
-    } else {
-        STATUS_INVALID_PARAMETER
-    }
+    STATUS_SUCCESS
 }
 
 /// VirtualQuery for mapped PE images. The loader owns allocation boundaries.
@@ -997,6 +1000,20 @@ fn image_protection(page: u64) -> u32 {
 }
 
 fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
+    let page = address & !(PAGE_SIZE - 1);
+    if let Some((allocation, end, initial, committed)) = crate::task::scheduler::current_thread_page_directory()
+        .and_then(|pd| crate::memory::vma::reservation::query(pd, page)) {
+        if len < 48 { return 0; }
+        let mut info = [0; 48];
+        info[..8].copy_from_slice(&page.to_le_bytes());
+        info[8..16].copy_from_slice(&allocation.to_le_bytes());
+        info[16..20].copy_from_slice(&initial.to_le_bytes());
+        info[24..32].copy_from_slice(&(end - page).to_le_bytes());
+        info[32..36].copy_from_slice(&(if committed { 0x1000u32 } else { 0x2000 }).to_le_bytes());
+        if committed { info[36] = 4; }
+        info[40..44].copy_from_slice(&0x20000u32.to_le_bytes());
+        return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
+    }
     let Some((allocation, end)) = image_region(address) else {
         return 0;
     };

@@ -11,6 +11,7 @@ use crate::memory::user_vmap::{MMAP64_BASE, MMAP_BASE, MMAP_LIMIT};
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
+pub(crate) mod reservation;
 pub(crate) mod shared_files;
 pub(crate) mod linux_maps;
 
@@ -123,6 +124,7 @@ struct ProcessVmas {
     pd: PhysAddr,
     /// All mmap regions, sorted by start address.
     vmas: Ranges,
+    reservations: Vec<reservation::Region>,
     maps: linux_maps::Maps,
     files: Vec<shared_files::Mapping>,
     #[cfg(target_arch = "x86_64")]
@@ -193,6 +195,7 @@ pub fn init_process(pd: PhysAddr, mmap_hint: u64) {
     reg.push(ProcessVmas {
         pd,
         vmas: Ranges::default(),
+        reservations: Vec::new(),
         maps: linux_maps::Maps::default(),
         files: Vec::new(),
         #[cfg(target_arch = "x86_64")]
@@ -299,6 +302,7 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
     let Some(free_end) = addr.checked_add(size) else {
         return;
     };
+    proc.reservations.retain(|r| r.end <= addr || r.base >= free_end);
     proc.vmas.remove(addr, free_end);
     proc.maps.remove(addr, free_end);
     shared_files::remove(&mut proc.files, addr, free_end);
@@ -329,6 +333,8 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
     let child = ProcessVmas {
         pd: dst_pd,
         vmas: cloned_vmas,
+        reservations: reg.iter().find(|p| p.pd == src_pd)
+            .map(|p| p.reservations.clone()).unwrap_or_default(),
         maps: reg
             .iter()
             .find(|p| p.pd == src_pd)
@@ -396,6 +402,12 @@ pub(super) fn with_live_mmap<T>(
 ) -> Option<T> {
     let reg = VMA_REGISTRY.lock();
     let proc = reg.iter().find(|p| p.pd == pd)?;
+    let index = proc.reservations.partition_point(|r| r.end <= addr);
+    if let Some(r) = proc.reservations.get(index) {
+        if r.base <= addr && (r.releasing || !r.committed.contains(addr)) {
+            return None;
+        }
+    }
     if !proc.vmas.contains(addr) {
         return None;
     }
