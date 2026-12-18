@@ -4,7 +4,7 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS CreateFileW@28 DeleteFileW@4 CloseHandle@4 GetLastError@0 \
-    GetCurrentProcessId@0 GetProcessId@4 DuplicateHandle@28 \
+    GetErrorMode@0 SetErrorMode@4 GetCurrentProcessId@0 GetProcessId@4 DuplicateHandle@28 \
     CreateEventW@16 CreateMutexExW@16 ReleaseMutex@4 SetEvent@4 \
     GetCommandLineW@0 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 \
     GetHandleInformation@8 SetHandleInformation@12 GetModuleFileNameW@12 \

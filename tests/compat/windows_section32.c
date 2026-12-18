@@ -16,6 +16,8 @@ API int UnmapViewOfFile(const void *);
 API int FlushViewOfFile(const void *, U);
 API __declspec(noreturn) void ExitProcess(U);
 API U GetCurrentProcessId(void);
+API U GetErrorMode(void);
+API U SetErrorMode(U);
 API U GetProcessId(U);
 API int DuplicateHandle(U, U, U, U *, U, int, U);
 API int OpenProcessToken(U, U, U *);
@@ -50,6 +52,7 @@ static void check_inheritance(void) {
         if (!SetEvent(view[1]) || WaitForSingleObject(view[2], 0) != 258 ||
             !CloseHandle(view[1]) || !CloseHandle(view[2]))
             ExitProcess(46);
+        if (GetErrorMode() != 0) ExitProcess(48);
         U code, token;
         if (GetProcessId(view[3]) != view[4] || view[4] == GetCurrentProcessId() ||
             !GetExitCodeProcess(view[3], &code) || code != 259 ||
@@ -89,13 +92,16 @@ static void check_inheritance(void) {
         if (i == 2 && (!SetHandleInformation(event, 1, 1) ||
                        !SetHandleInformation(mutex, 1, 1))) ExitProcess(21);
         if (i && !SetHandleInformation(h, 1, i == 2)) ExitProcess(12);
-        if (!CreateProcessW(path, line, 0, 0, i != 0, 0, 0, 0, startup, child))
+        if (i == 2) SetErrorMode(0x8001);
+        U mode = i == 2 ? 0x04000020 : 0;
+        if (!CreateProcessW(path, line, 0, 0, i != 0, mode, 0, 0, startup, child))
             ExitProcess(13 + i);
         if (!CloseHandle(child[1]) || WaitForSingleObject(child[0], 5000) ||
             !GetExitCodeProcess(child[0], &status) || !CloseHandle(child[0]) ||
             status != (i == 2 ? 0u : 42u))
             ExitProcess(16 + i);
     }
+    if (SetErrorMode(0) != 0x8001) ExitProcess(24);
     if (WaitForSingleObject(event, 0) || WaitForSingleObject(event, 0) != 258 ||
         !ReleaseMutex(mutex) || !CloseHandle(mutex) || !CloseHandle(event))
         ExitProcess(22);

@@ -142,7 +142,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     // with SW_SHOWNORMAL requests exactly that, without inheriting any
     // handles. Keep rejecting hidden, minimized and maximized startup.
     const u32 use_show = 0x1, use_std = 0x100;
-    if (pa || ta || (flags & ~0x08000020u) || env || (startup->flags & ~(use_show | use_std)) ||
+    u32 allowed = 0x08000020u;
+#ifdef _M_IX86
+    // A fresh PE32 process already initializes its error mode to zero.
+    allowed |= 0x04000000u; // CREATE_DEFAULT_ERROR_MODE
+#endif
+    if (pa || ta || (flags & ~allowed) || env || (startup->flags & ~(use_show | use_std)) ||
         ((startup->flags & use_show) && startup->show != 1) ||
         ((startup->flags & use_std) && !inherit)) {
         SetLastError(50);
