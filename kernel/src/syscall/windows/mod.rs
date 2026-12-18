@@ -1024,13 +1024,9 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
         return None;
     }
     let pd = current_process_pd()?;
-    let (index, app_dir) = {
+    let app_dir = {
         let processes = WXE_PROCESSES.lock();
-        let process = processes.iter().find(|p| p.pd == pd)?;
-        if process.modules.len() >= MAX_WXE_MODULES_PER_PROCESS {
-            return None;
-        }
-        (process.modules.len(), process.app_dir.clone())
+        processes.iter().find(|p| p.pd == pd)?.app_dir.clone()
     };
     let dll = normalize_module_name(name);
     let path = if name.contains(['/', '\\', ':']) {
@@ -1049,25 +1045,62 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
             return None;
         }
     };
-    let (module, entry) = match crate::task::loader::load_windows_plugin(&path, index) {
-        Ok(result) => result,
-        Err(err) => {
-            crate::serial_verbose_println!("wxe: LoadLibrary '{}' failed ({})", path, err);
+    // Do not recurse on the kernel stack. Dependencies with initializers
+    // must finish in user mode before the importer can be published.
+    let mut pending = alloc::vec![(dll, path)];
+    while let Some((dll, path)) = pending.last() {
+        let index = {
+            let table = WXE_PROCESSES.lock();
+            table.iter().find(|p| p.pd == pd)?.modules.len()
+        };
+        if index + pending.len() > MAX_WXE_MODULES_PER_PROCESS {
             return None;
         }
-    };
-    if !write_user_u64(callback, entry) {
-        return None;
+        let mut missing = None;
+        let (module, entry) = match crate::task::loader::load_windows_plugin(path, index, &mut missing) {
+            Ok(result) => result,
+            Err(err) => {
+                let Some(dep) = missing else {
+                    crate::serial_verbose_println!("wxe: LoadLibrary '{}' failed ({})", path, err);
+                    return None;
+                };
+                if pending.len() >= 32 || pending.iter().any(|(name, _)| name == &dep) {
+                    return None;
+                }
+                let system = alloc::format!("{}/Windows/System32/{}", WXE_DRIVE_C_ROOT, dep);
+                let child = if crate::fs::vfs::stat(&system).is_ok() {
+                    system
+                } else if !app_dir.is_empty() && dep != "ntdll.dll" {
+                    alloc::format!("{}/{}", app_dir, dep)
+                } else {
+                    return None;
+                };
+                pending.push((dep, child));
+                continue;
+            }
+        };
+        let base = module.base;
+        {
+            let mut table = WXE_PROCESSES.lock();
+            let process = table.iter_mut().find(|p| p.pd == pd)?;
+            process.modules.push(WxeProcessModule {
+                path: module.name,
+                size: module.size,
+                base,
+                name: dll.clone(),
+            });
+        }
+        pending.pop();
+        if pending.is_empty() || entry != 0 {
+            if !write_user_u64(callback, entry) {
+                return None;
+            }
+            // One is never an aligned module base. It requests a retry
+            // of the original LoadLibrary after successful attachment.
+            return Some(if pending.is_empty() { base } else { 1 });
+        }
     }
-    let mut processes = WXE_PROCESSES.lock();
-    let process = processes.iter_mut().find(|p| p.pd == pd)?;
-    process.modules.push(WxeProcessModule {
-        path: module.name,
-        size: module.size,
-        base: module.base,
-        name: dll,
-    });
-    Some(module.base)
+    None
 }
 
 fn plugin_failure(base: u64) -> u64 {

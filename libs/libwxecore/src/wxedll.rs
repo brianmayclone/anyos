@@ -593,12 +593,27 @@ fn dispatch_message_stub() -> Vec<u8> {
 fn load_library_stub(id: u32) -> Vec<u8> {
     let mut code = vec![
         0x48, 0x83, 0xec, 0x38, // sub rsp, 56
+        0x48, 0x89, 0x4c, 0x24, 0x28, // preserve name across dependency callbacks
+    ];
+    let retry = code.len();
+    code.extend_from_slice(&[
+        0x48, 0x8b, 0x4c, 0x24, 0x28, // mov rcx, [rsp + 40]
         0x4c, 0x8d, 0x4c, 0x24, 0x20, // lea r9, [rsp + 32]
         0x49, 0xc7, 0x01, 0, 0, 0, 0, // mov qword [r9], 0
-    ];
+    ]);
     append_syscall(&mut code, id);
     code.extend_from_slice(&[
-        0x48, 0x83, 0x7c, 0x24, 0x20, 0, // cmp qword [rsp + 32], 0
+        0x48, 0x83, 0xf8, 1, // cmp rax, 1 (dependency pending)
+        0x75, 11, // jne root
+        0xff, 0x54, 0x24, 0x20, // call dependency initialization
+        0x48, 0x85, 0xc0, // test rax, rax
+        0x75, 0, // jnz retry
+    ]);
+    let next = code.len();
+    code[next - 1] = (retry as isize - next as isize) as i8 as u8;
+    code.extend_from_slice(&[
+        0xeb, 12, // failed dependency: return NULL
+        0x48, 0x83, 0x7c, 0x24, 0x20, 0, // root: cmp qword [rsp + 32], 0
         0x74, 0x04, // je done
         0xff, 0x54, 0x24, 0x20, // call [rsp + 32]
         0x48, 0x83, 0xc4, 0x38, 0xc3,

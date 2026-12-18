@@ -266,10 +266,17 @@ compile=(clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protect
 "${compile[@]}" -DLIBRARY -o "$tmp/dll.obj"
 lld-link /dll /nodefaultlib /entry:dllmain /base:0x100100000 /out:"$dir/adjacent.dll" \
     /implib:"$tmp/adjacent.lib" "$tmp/dll.obj" "$tmp/kernel32.lib"
+clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_dependency.c" -o "$tmp/dependency.obj"
+lld-link /dll /nodefaultlib /entry:attach /base:0x292000000 /out:"$dir/dependency.dll" \
+    /implib:"$tmp/dependency.lib" "$tmp/dependency.obj"
+"${compile[@]}" -DLIBRARY -DPLUGIN -o "$tmp/plugin.obj"
 lld-link /dll /nodefaultlib /entry:dllmain /base:0x290000000 /out:"$dir/plugin.dll" \
-    /implib:"$tmp/plugin.lib" "$tmp/dll.obj" "$tmp/kernel32.lib"
+    /implib:"$tmp/plugin.lib" "$tmp/plugin.obj" "$tmp/dependency.lib" "$tmp/kernel32.lib"
 lld-link /dll /nodefaultlib /entry:reject /base:0x291000000 /out:"$dir/reject.dll" \
     /implib:"$tmp/reject.lib" "$tmp/dll.obj" "$tmp/kernel32.lib"
+clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -DREFUSED_IMPORT -c "$(dirname "$0")/windows_dependency.c" -o "$tmp/refused.obj"
+lld-link /dll /nodefaultlib /entry:attach /base:0x293000000 /out:"$dir/blocked.dll" \
+    "$tmp/refused.obj" "$tmp/reject.lib"
 "${compile[@]}" -o "$tmp/client.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/tls.exe" \
     "$tmp/client.obj" "$tmp/adjacent.lib" "$tmp/kernel32.lib"

@@ -96,8 +96,15 @@ int reject(Handle module, U32 reason, void *reserved) {
     return 0;
 }
 
+#ifdef PLUGIN
+IMPORT U32 dependency_ready(void);
+#endif
 int dllmain(Handle module, U32 reason, void *reserved) {
     if (reason == 1) {
+#ifdef PLUGIN
+        if (!dependency_ready())
+            return 0;
+#endif
         char path[260];
         U32 len = GetModuleFileNameA(module, path, sizeof(path));
         if (stage != 1 || len < 5 || len >= sizeof(path) || path[len] || path[len - 4] != '.')
@@ -117,6 +124,8 @@ static Handle plugin;
 static U32 load_plugin(void *unused) {
     if (LoadLibraryA("reject.dll") || GetLastError() != 1114)
         return 4;
+    if (LoadLibraryA("blocked.dll") || GetLastError() != 1114)
+        return 5;
     plugin = LoadLibraryA("plugin.dll");
     if (!plugin)
         return 1;

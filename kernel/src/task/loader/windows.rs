@@ -1018,12 +1018,48 @@ fn map_pe_module_into_pd(
     Ok(mapped)
 }
 
+/// Discover one dependency at a time before reserving the importer's
+/// mapping or TLS slot. The caller walks the dependency graph iteratively.
+#[cfg(target_arch = "x86_64")]
+fn plugin_dependency(pd: PhysAddr, data: &[u8], info: &PeImageInfo) -> Result<Option<String>, &'static str> {
+    if info.import_rva == 0 && info.import_size == 0 {
+        return Ok(None);
+    }
+    for i in 0..MAX_IMPORT_DESCRIPTORS {
+        let delta = (i * 20) as u32;
+        if delta + 20 > info.import_size {
+            break;
+        }
+        let rva = info.import_rva.checked_add(delta).ok_or("wxe: invalid import RVA")?;
+        let off = rva_to_file_offset(data, info, rva, 20).ok_or("wxe: import descriptor OOB")?;
+        let name = read_u32(data, off + 12)?;
+        let thunk = read_u32(data, off + 16)?;
+        if name == 0 && thunk == 0 && read_u32(data, off)? == 0 {
+            return Ok(None);
+        }
+        if name == 0 || thunk == 0 {
+            return Err("wxe: malformed import descriptor");
+        }
+        let raw = read_cstr_rva(data, info, name, 260)?;
+        if raw.is_empty() || raw.contains(['/', '\\', ':']) || raw == "." || raw == ".." {
+            return Err("wxe: invalid dependency basename");
+        }
+        if crate::syscall::windows::lookup_current_module_base(&raw).is_none()
+            && load_system_leaf(pd, &raw).is_none()
+        {
+            return Ok(Some(normalize_dll_name(&raw)));
+        }
+    }
+    Err("wxe: unterminated plugin imports")
+}
+
 /// Map one additional DLL in the caller's address space. All callbacks
 /// run after SYSCALL returns to the generated LoadLibrary wrapper.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn load_plugin(
     path: &str,
     index: usize,
+    missing: &mut Option<String>,
 ) -> Result<(crate::syscall::windows::WxeProcessModuleInit, u64), &'static str> {
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
     let (uid, gid, mode) =
@@ -1036,6 +1072,10 @@ pub(crate) fn load_plugin(
     let mut info = inspect_pe64(&data)?;
     if !info.is_dll || info.image_base % PAGE_SIZE != 0 {
         return Err("wxe: invalid plugin image");
+    }
+    if let Some(dependency) = plugin_dependency(pd, &data, &info)? {
+        *missing = Some(dependency);
+        return Err("wxe: dependency requires a separate load");
     }
     let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
     let base = info.image_base;
