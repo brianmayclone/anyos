@@ -17,6 +17,26 @@ COPY_API int RemoveDirectoryW(const uint16_t *);
 #undef COPY_API
 
 #ifndef _M_IX86
+static int storage_query(uintptr_t file) {
+    int (*control)(uintptr_t, unsigned, void *, unsigned, void *, unsigned, unsigned *, void *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "DeviceIoControl");
+    unsigned in[3] = {7, 0, 0}, out[4] = {0, 0, 42, 43}, n = 77;
+    const unsigned query = 0x002d1400;
+    if (!control || control(UINTPTR_MAX, query, in, 12, out, 12, &n, NULL) ||
+        GetLastError() != 6 || n || control(file, query, in, 8, out, 12, &n, NULL) ||
+        GetLastError() != 87 || control(file, query, in, 12, out, 7, &n, NULL) ||
+        GetLastError() != 122 || n || out[0])
+        return 0;
+    if (!control(file, query, in, 12, out, 8, &n, NULL))
+        return GetLastError() == 50 && !n && !out[0]; // unreported rotation rate
+    if (n != 8 || out[0] != 12 || out[1] != 12 || out[2] != 42 ||
+        !control(file, query, in, 12, out, 12, &n, NULL) || n != 12 ||
+        out[0] != 12 || out[1] != 12 || out[2] > 1 || out[3] != 43)
+        return 0;
+    in[1] = 1; // PropertyExistsQuery
+    return control(file, query, in, 12, NULL, 0, &n, NULL) && !n;
+}
+
 static int file_ids(const uint16_t *src, const uint16_t *dst) {
     int (*query)(uintptr_t,unsigned,void *,unsigned) =
         GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetFileInformationByHandleEx");
@@ -47,7 +67,7 @@ static int file_ids(const uint16_t *src, const uint16_t *dst) {
         format[3] != 'A' || format[4] != 'T' || format[5] || format[6] != '!')
         goto failed;
 
-    ok = query && legacy && !query(a,18,x,23) && GetLastError() == 24 && x[0] == 99 &&
+    ok = storage_query(a) && query && legacy && !query(a,18,x,23) && GetLastError() == 24 && x[0] == 99 &&
         query(a,18,x,24) && query(b,18,y,24) && query(c,18,z,24) &&
         serial == x[0] && x[0] == y[0] && x[0] == z[0] && x[1] && x[1] == y[1] && x[1] != z[1] &&
         !x[2] && !y[2] && !z[2] && legacy(a,info) && info[7] == x[0] && info[12] == x[1] &&

@@ -227,6 +227,7 @@ struct AhciController {
     interrupt_driven: bool,
     /// ATA IDENTIFY model string (byte-swapped, trimmed).
     model: [u8; 40],
+    seek_penalty: Option<bool>,
     // Additional ATA disks (ports beyond the primary)
     extra_disks: [Option<PortDma>; MAX_EXTRA_DISKS],
     extra_disk_count: usize,
@@ -2023,6 +2024,7 @@ pub fn init_and_register(pci: &PciDevice) {
             irq,
             interrupt_driven: false,
             model: [0u8; 40],
+            seek_penalty: None,
             extra_disks: [None, None, None, None, None, None, None],
             extra_disk_count: 0,
             atapi_port: if atapi_clb_phys != 0 {
@@ -2083,6 +2085,16 @@ pub fn init_and_register(pci: &PciDevice) {
             if let Some(ahci) = AHCI.as_mut() {
                 ahci.total_sectors = total_sectors;
                 ahci.model = model;
+                // ATA IDENTIFY word 217. Reserved and unreported values
+                // cannot distinguish a rotating disk from flash storage.
+                let version = *identify.add(80);
+                if version != 0xffff && version & 0x7f80 != 0 {
+                    ahci.seek_penalty = match *identify.add(217) {
+                        1 => Some(false),
+                        0x401..=0xfffe => Some(true),
+                        _ => None,
+                    };
+                }
                 ahci.ncq_supported = ncq_enabled && ahci.slot_count > 1;
                 if ahci.ncq_supported {
                     ahci.slot_count = ahci.slot_count.min(queue_depth);
@@ -2703,6 +2715,10 @@ pub fn supports_parallel_io() -> bool {
         AHCI.as_ref()
             .map_or(false, |a| a.ncq_supported && a.slot_count > 1)
     }
+}
+
+pub(super) fn seek_penalty() -> Option<bool> {
+    unsafe { AHCI.as_ref()?.seek_penalty }
 }
 
 /// Return the model string of the primary SATA disk.

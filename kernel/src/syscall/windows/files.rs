@@ -1059,10 +1059,51 @@ fn volume(dir: u64, wide: bool) -> Result<(String, &'static str, u32), u32> {
     if vfs::stat(&path).map_err(file_error)?.file_type != crate::fs::file::FileType::Directory {
         return Err(267);
     }
-    vfs::list_mounts().into_iter()
-        .filter(|(root, _, _)| root == "/" || path == *root
+    containing_mount(&path)
+}
+
+fn containing_mount(path: &str) -> Result<(String, &'static str, u32), u32> {
+    crate::fs::vfs::list_mounts().into_iter()
+        .filter(|(root, _, _)| root == "/" || path == root.as_str()
             || path.strip_prefix(root.as_str()).is_some_and(|s| s.starts_with('/')))
         .max_by_key(|(root, _, _)| root.len()).ok_or(3u32)
+}
+
+/// Synchronous IOCTL_STORAGE_QUERY_PROPERTY on a file's backing disk.
+/// Unknown media must not be reported as SSDs.
+pub(super) fn device_control(regs: &SyscallRegs, handle: u64, code: u32,
+                            input: u64, len: u32) -> Result<u64, u32> {
+    use crate::drivers::storage;
+    let arg = |n| stack_arg(regs, n).ok_or(87u32);
+    let (out, capacity, returned) = (arg(5)?, arg(6)? as u32, arg(7)?);
+    if arg(8)? != 0 { return Err(50); } // no overlapped requests
+    if returned == 0 || !write_user_u32(returned, 0) { return Err(87); }
+    let fd = map_fd_handle(handle).ok_or(6u32)?;
+    let slot = regular_file(fd).ok_or(6u32)?;
+    if code != 0x002d1400 { return Err(1); }
+    if len < 12 || input == 0 { return Err(87); }
+    let request = helpers::copy_user_bytes(input, 12, 12).ok_or(998u32)?;
+    if request[..4] != 7u32.to_le_bytes() { return Err(50); }
+    let exists = match &request[4..8] {
+        [0,0,0,0] => false,
+        [1,0,0,0] => true,
+        _ => return Err(87),
+    };
+    if !exists && (capacity < 8 || out == 0) { return Err(122); }
+    let path = crate::fs::vfs::get_fd_path(slot).map_err(file_error)?;
+    let (_, kind, device) = containing_mount(&path)?;
+    if !matches!(kind, "exfat" | "fat16" | "ntfs" | "corefs") { return Err(50); }
+    let penalty = u8::try_from(device).ok().and_then(storage::blockdev::get_device)
+        .and_then(|dev| storage::seek_penalty(dev.disk_id)).ok_or(50u32)?;
+    if exists { return Ok(1); }
+    let mut descriptor = [0u8; 12];
+    descriptor[0] = 12; // Version
+    descriptor[4] = 12; // Size
+    descriptor[8] = penalty as u8;
+    let n = if capacity < 12 { 8 } else { 12 };
+    if !helpers::copy_to_user_bytes(out, &descriptor[..n], n) ||
+        !write_user_u32(returned, n as u32) { return Err(998); }
+    Ok(1)
 }
 
 pub(super) fn drive_type(dir: u64, wide: bool) -> u64 {

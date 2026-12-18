@@ -261,6 +261,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:disk-clusters-w" => priv_syscall_stub(0x02d1),
         "win32:file:set-time" => priv_syscall_stub(0x02d7),
         "win32:file:volume-w" => priv_syscall_stub(0x02d4),
+        "win32:file:device-control" => priv_syscall_stub(0x02e2),
         "win32:file:disk-space-w" => priv_syscall_stub(0x02a9),
         "win32:file:full-path-w" => priv_syscall_stub(0x0293),
         "win32:file:long-path-w" => priv_syscall_stub(0x0294),

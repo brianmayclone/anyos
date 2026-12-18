@@ -318,6 +318,15 @@ fn has_io_override(disk_id: u8) -> bool {
     IO_OVERRIDES.lock().iter().any(|h| h.disk_id == disk_id)
 }
 
+/// Only the primary AHCI controller currently records ATA rotation data.
+pub(crate) fn seek_penalty(disk_id: u8) -> Option<bool> {
+    if disk_id == 0 && !has_io_override(disk_id) && matches!(unsafe { BACKEND }, StorageBackend::Ahci) {
+        ahci::seek_penalty()
+    } else {
+        None
+    }
+}
+
 fn disk_limit_for_backend_io(disk_id: u8) -> u64 {
     let direct = disk_sector_count(disk_id);
     if direct > 0 {
