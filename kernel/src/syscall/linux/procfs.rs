@@ -499,6 +499,35 @@ pub(super) fn chmod_descriptor(path: &str, mode: u64) -> Option<u64> {
     })
 }
 
+/// Follow only the caller's own descriptor. A private tmpfs inode has
+/// immutable ownership, so requests to change either field must fail.
+pub(super) fn chown_descriptor(path: &str, uid: u32, gid: u32, follow: bool) -> Option<u64> {
+    use crate::{fs::{fd_table::FdKind, vfs::tmpfs}, task::scheduler};
+    let (LINUX_PROC_PID_FD_ENTRY, packed) = linux_proc_node(path)? else { return None };
+    let (pid, fd) = unpack_proc_fd(packed);
+    if !follow || !scheduler::linux_owns_fds(pid) { return Some(linux_err(EACCES)); }
+    let Some(entry) = scheduler::thread_fd_get(pid, fd) else { return Some(linux_err(ENOENT)); };
+    let Some((node, readonly)) = (match entry.kind {
+        FdKind::LinuxPath { id } => opath::ram(id),
+        FdKind::File { global_id } => tmpfs::get(global_id)
+            .map(|file| (alloc::sync::Arc::clone(&file.node), file.node.readonly())),
+        _ => None,
+    }) else { return Some(linux_err(EOPNOTSUPP)); };
+    if !scheduler::thread_fd_get(pid, fd).is_some_and(|e| e.kind == entry.kind) {
+        return Some(linux_err(ENOENT));
+    }
+    if readonly || node.quota.sysfs || node.quota.squashfs { return Some(linux_err(30)); }
+    let st = node.stat();
+    let caller = scheduler::current_thread_uid();
+    if (caller != 0 && caller != st.uid)
+        || (uid != u32::MAX && uid != st.uid as u32)
+        || (gid != u32::MAX && gid != st.gid as u32)
+    {
+        return Some(linux_err(EPERM));
+    }
+    Some(0)
+}
+
 /// Resolve an intermediate procfd as a directory, never by interpreting
 /// the printable readlink target. Only our own Linux descriptor table can
 /// supply a directory, and it must still be attached under this LXE root.

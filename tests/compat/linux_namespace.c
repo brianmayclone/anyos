@@ -2283,6 +2283,12 @@ static int proc_container(void) {
         struct statx devx;
         CHECK(!statx(AT_FDCWD, "dev/zero", 0, STATX_BASIC_STATS, &devx)
             && devx.stx_rdev_major == 1 && devx.stx_rdev_minor == 5);
+        int held_dev = open("dev/null", O_PATH | O_NOFOLLOW);
+        CHECK(held_dev >= 0);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", held_dev);
+        CHECK(!chown(link, 0, 0) && !chmod(link, 0666));
+        CHECK(chown(link, 1, 0) < 0 && errno == EPERM);
+        CHECK(lchown(link, 0, 0) < 0 && !close(held_dev));
         int entropy = open("dev/entropy", O_RDONLY);
         char random[16];
         CHECK(entropy >= 0 && read(entropy, random, sizeof random) == sizeof random && !close(entropy));

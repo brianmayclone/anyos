@@ -1560,8 +1560,15 @@ pub(super) fn linux_fchmodat(dirfd: i32, path_ptr: u64, mode: u64, _flags: u64) 
     linux_change_mode(&path, mode)
 }
 
-pub(super) fn linux_chown(path_ptr: u64, uid: u32, gid: u32) -> u64 {
-    let path = match linux_translate_user_path(path_ptr).and_then(namespace_entry) {
+pub(super) fn linux_chown(path_ptr: u64, uid: u32, gid: u32, follow: bool) -> u64 {
+    let path = match linux_translate_user_path(path_ptr) {
+        Ok(path) => path,
+        Err(errno) => return linux_err(errno),
+    };
+    if let Some(result) = procfs::chown_descriptor(&linux_strip_rootfs(&path), uid, gid, follow) {
+        return result;
+    }
+    let path = match namespace_entry(path) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
