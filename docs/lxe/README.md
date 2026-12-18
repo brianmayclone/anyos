@@ -51,6 +51,12 @@ for [Audacity](cli.md#audacity), [Blender](cli.md#blender),
 
 ### DaVinci Resolve Free
 
+[![DaVinci Resolve Free editor with the anyOS menu bar and Dock](../../assets/screenshots/anyos-resolve-editor.png)](../../assets/screenshots/anyos-resolve-editor.png)
+
+[New project](../../assets/screenshots/anyos-resolve-project.png) ·
+[New timeline](../../assets/screenshots/anyos-resolve-timeline.png) ·
+[Rendering status](grid.md#davinci-resolve-free)
+
 Version 21.2.2 for Linux installs in a Debian Bookworm LXE guest. The
 vendor installer writes to `/opt/resolve`. Running `lxe apps` publishes
 **DaVinci Resolve** in Applications with its own icon. The installed

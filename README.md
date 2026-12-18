@@ -73,6 +73,23 @@ Edit an image in [GIMP](assets/screenshots/anyos-gimp-lxe.png), trim a WAV in
 [LibreOffice](assets/screenshots/anyos-writer-lxe.png). These Linux apps install
 separately. The [compatibility guide](docs/lxe/cli.md) covers tested workflows and limitations.
 
+### DaVinci Resolve on anyOS
+
+[DaVinci Resolve Free 21.2.2](docs/lxe/README.md#davinci-resolve-free)
+opened its editor on the anyOS desktop through LXE. In the session
+shown below, we saved a project and created an empty timeline. The
+project database retained that timeline after Resolve closed.
+
+| Create a project | Create a timeline in the editor |
+|:---:|:---:|
+| [![DaVinci Resolve 21 Project Manager with the New Project dialog above the anyOS Dock](assets/screenshots/anyos-resolve-project.png)](assets/screenshots/anyos-resolve-project.png) | [![DaVinci Resolve editor showing the Media Pool, viewer and Create New Timeline dialog on anyOS](assets/screenshots/anyos-resolve-timeline.png)](assets/screenshots/anyos-resolve-timeline.png) |
+
+[View the editor at full size](assets/screenshots/anyos-resolve-editor.png) ·
+[How the shared GPU works](docs/lxe/grid.md#davinci-resolve-free)
+
+Resolve still stops while [rendering the first frame](https://github.com/brianmayclone/anyos/issues/596).
+Playback and export remain unverified.
+
 ### A pixel editor in two editions
 
 The Linux and Windows builds of [Mosaic Studio](examples/compat/mosaic/) use
@@ -183,12 +200,12 @@ specific operations for each app.
 | App or environment | What works today |
 |---|---|
 | [Linux Experience Extension](docs/lxe/README.md) | LXE runs selected Linux x86-64 and i386 programs. Both the Store and LXE Manager recovered from an incomplete Debian package list and installed the base environment. |
-| [LibreOffice](docs/lxe/cli.md#libreoffice) | Writer saved and reopened an ODT document. Calc calculated a formula and saved an ODS spreadsheet. |
+| [LibreOffice](docs/lxe/cli.md#libreoffice) | Writer saved and reopened an ODT document. Calc saved and reopened the same formula in both ODS and XLSX files. |
 | [Chrome and Firefox](tests/compat/linux_gui.md) | Both browsers ran interactive local pages. Chrome also rendered WebGL 2 with VirGL. Linux sandbox support is incomplete. |
 | [Podman](docs/app-store.md#container-tools) | Podman pulled and unpacked the official `hello-world` image. It remained available after reboot. Podman creates a private loopback network. Startup stops when the [CNI plugin requests a bridge](https://github.com/brianmayclone/anyos/issues/372). With `--network none`, [Podman ran the container](https://github.com/brianmayclone/anyos/issues/476), printed `Hello from Docker!` and exited with code 0. |
 | [Docker Engine](docs/app-store.md#container-tools) | Stock Docker requires Linux ABI 3.10 or newer. A diagnostic guest pulled and registered the image. The furthest run stopped while [loading the seccomp filter](https://github.com/brianmayclone/anyos/issues/477). |
 | [Snap](docs/lxe/cli.md#inspect-a-local-snap) | Inspect a local archive and list its files. Installing and running Snap apps remains unsupported. |
-| [Windows Experience Extension](docs/wxe/README.md) | WXE runs selected 64-bit Windows programs and a limited set of 32-bit apps. [Microsoft Office](docs/wxe/office.md) setup extracts files but installation remains incomplete. |
+| [Windows Experience Extension](docs/wxe/README.md) | Finder opens compatible Windows programs and installs [simple MSI packages](docs/wxe/README.md#windows-installer-packages) through WXE. [Microsoft Office](docs/wxe/office.md) setup extracts files but installation remains incomplete. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/81) and [Minecraft Launcher](docs/lxe/minecraft.md) | Steam reaches its loading screen. Minecraft Launcher reaches sign-in. Gameplay remains unverified. |
 
 ## Try anyOS

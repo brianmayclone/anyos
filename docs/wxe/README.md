@@ -43,6 +43,12 @@ Installation and application launch remain unverified.
 
 ## Windows Installer packages
 
+[![Finder opens the two-file anyOS MSI Demo package in the native Windows Installer dialog](../../assets/screenshots/anyos-wxe-msi.png)](../../assets/screenshots/anyos-wxe-msi.png)
+
+The [sample package](../../tests/compat/windows_msi_payload.wxs) installs two
+files. The desktop test runs under a standard account and verifies that the
+package can be cancelled, installed and removed.
+
 Use the original MSI for installation and removal. The CLI accepts
 native anyOS paths, including spaces, and runs without a dialog.
 
