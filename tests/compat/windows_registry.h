@@ -5,6 +5,7 @@
 #include <stdint.h>
 typedef uintptr_t TestKey;
 #define REGIMPORT __declspec(dllimport) long __stdcall
+REGIMPORT RegGetValueW(TestKey, const uint16_t *, const uint16_t *, unsigned, unsigned *, void *, unsigned *);
 REGIMPORT RegOpenKeyExW(TestKey, const uint16_t *, unsigned, unsigned, TestKey *);
 REGIMPORT RegCreateKeyExW(TestKey, const uint16_t *, unsigned, uint16_t *, unsigned,
                           unsigned, void *, TestKey *, unsigned *);
@@ -116,6 +117,16 @@ static int test_temporary_keys(void) {
         RegCreateKeyExW(key, L"Temporary\\Child", 0, NULL, 1, 3, NULL, &sub, NULL) ||
         RegSetValueExW(sub, L"Number", 0, 4, &n, 4) || RegCloseKey(sub))
         return 223;
+    unsigned value = 99, bytes = 4, kind = 0;
+    const uint16_t *child = L"Temporary\\Child";
+    if (RegGetValueW(key, child, L"Number", 0x20000002, NULL, &value, &bytes) != 1630 || value)
+        return 226;
+    bytes = 2;
+    if (RegGetValueW(key, child, L"Number", 16, &kind, &value, &bytes) != 234 ||
+        bytes != 4 || kind != 4 || value)
+        return 227;
+    if (RegGetValueW(key, child, L"Number", 16, &kind, &value, &bytes) || value != 20)
+        return 228;
     if (RegQueryInfoKeyW(key, NULL, NULL, NULL, &children, NULL, NULL, NULL, NULL, NULL, NULL, NULL) ||
         children != 1 || RegEnumKeyExW(key, 0, name, &n, NULL, NULL, NULL, stamp) ||
         n != 9 || name[0] != 'T' || name[8] != 'Y' || name[9])

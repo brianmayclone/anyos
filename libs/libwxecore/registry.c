@@ -309,10 +309,13 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
         key.view = access & 0x300;
     }
     key.access = access;
-    unsigned uid;
-    if (!principal(&uid))
+    // Only the HKCU base path and protected machine writes consume the UID.
+    // Always resolve it afresh for those operations.
+    unsigned uid = 0;
+    int protected_write = key.root != USER && (create || (access & 6));
+    if ((protected_write || (key.root == USER && !*key.path)) && !principal(&uid))
         return DENIED;
-    if (key.root != USER && (create || (access & 6)) && uid != 0)
+    if (protected_write && uid != 0)
         return DENIED;
     int system = key.root == MACHINE && !key.path[0] && equal(name, system_key);
     if (system && (create || (access & 6)))
@@ -626,16 +629,31 @@ long API(RegQueryInfoKeyW, 48)
     return short_class ? MORE : 0;
 }
 
-long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsigned *reserved,
-                                                unsigned *type, void *data, unsigned *bytes) {
-    if (reserved || (data && !bytes))
-        return INVALID;
+static int value_filter(unsigned kind, unsigned flags) {
+    unsigned mask = kind <= 4 ? 1u << kind : kind == 7 ? 32 : kind == 11 ? 64 : 0;
+    if ((flags & 0xffff) && !(flags & mask))
+        return 1630;
+    if (kind == 2 && !(flags & 0x10000000))
+        return UNSUPPORTED;
+    return 0;
+}
+
+// Filter and copy from the same open value, even if another process replaces it.
+static int query_value(Handle h, const Unit *name, unsigned *type, void *data, unsigned *bytes,
+                       int filtered, unsigned flags) {
     Key key;
     int err = resolve(h, &key, ACCESS_QUERY);
     if (err || (err = value_path(&key, name, ACCESS_QUERY)))
         return err;
-    if (key.system)
+    if (key.system) {
+        if (filtered) {
+            unsigned kind;
+            err = version_value(name ? name : L"", &kind, NULL, NULL);
+            if (err || (err = value_filter(kind, flags)))
+                return err;
+        }
         return version_value(name ? name : L"", type, data, bytes);
+    }
     Handle file = CreateFileW(key.path, 0x80000000u, 7, NULL, 3, 0, 0);
     if (file == (Handle)-1)
         return (long)GetLastError();
@@ -644,7 +662,7 @@ long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsi
     if (!GetFileSizeEx(file, &len) || len < 4 || len > LIMIT + 4 || !ReadFile(file, &kind, 4, &got, NULL) ||
         got != 4)
         err = CORRUPT;
-    else {
+    else if (!filtered || !(err = value_filter(kind, flags))) {
         unsigned n = (unsigned)len - 4, cap = data ? *bytes : 0;
         if (type)
             *type = kind;
@@ -657,6 +675,13 @@ long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsi
     }
     CloseHandle(file);
     return err;
+}
+
+long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsigned *reserved,
+                                                unsigned *type, void *data, unsigned *bytes) {
+    if (reserved || (data && !bytes))
+        return INVALID;
+    return query_value(h, name, type, data, bytes, 0, 0);
 }
 
 static int select_name(Handle h, Selection *pick, unsigned *length, Key *key) {
@@ -894,33 +919,8 @@ long API(RegGetValueW, 28) RegGetValueW(Handle h, const Unit *path, const Unit *
         err = open_key(h, path, ACCESS_QUERY | ((flags >> 8) & 0x300), 0, &opened, NULL);
         h = opened;
     }
-    unsigned kind = 0, n = 0;
     if (!err)
-        err = RegQueryValueExW(h, name, NULL, &kind, NULL, &n);
-    if (!err) {
-        unsigned mask = kind == 0    ? 1
-                        : kind == 1  ? 2
-                        : kind == 2  ? 4
-                        : kind == 3  ? 8
-                        : kind == 4  ? 16
-                        : kind == 7  ? 32
-                        : kind == 11 ? 64
-                                     : 0;
-        if ((flags & 0xffff) && !(flags & mask))
-            err = 1630;
-        else if (kind == 2 && !(flags & 0x10000000))
-            err = UNSUPPORTED;
-        else {
-            if (type)
-                *type = kind;
-            if (bytes)
-                *bytes = n;
-            if (data && cap < n)
-                err = MORE;
-            else if (data)
-                err = RegQueryValueExW(h, name, NULL, type, data, bytes);
-        }
-    }
+        err = query_value(h, name, type, data, bytes, 1, flags);
     if (opened)
         RegCloseKey(opened);
     if (err && (flags & 0x20000000))
