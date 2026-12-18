@@ -73,7 +73,7 @@ impl Providers {
                 if !name
                     .strip_prefix(prefix)
                     .and_then(|s| s.strip_prefix('_'))
-                    .is_some_and(identifier)
+                    .is_some_and(|s| s.len() <= 48 && s.split('_').all(identifier))
                     || !tool["description"].is_string()
                     || tool["inputSchema"]["type"].as_str() != Some("object")
                     || providers

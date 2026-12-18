@@ -7,6 +7,7 @@ use crate::searchd;
 use anyos_std::{String, Vec};
 
 pub enum SearchResult {
+    Task,
     App {
         app_idx: usize,
     },
@@ -21,6 +22,7 @@ pub enum SearchResult {
 impl SearchResult {
     pub fn display_name<'a>(&'a self, apps: &'a [AppEntry]) -> &'a str {
         match self {
+            SearchResult::Task => "Mit lokaler Intelligenz ausführen",
             SearchResult::App { app_idx } => &apps[*app_idx].name,
             SearchResult::File { name, .. } => name,
         }
@@ -29,6 +31,7 @@ impl SearchResult {
     pub fn category(&self) -> Category {
         match self {
             SearchResult::App { .. } => Category::Apps,
+            SearchResult::Task => Category::Task,
             SearchResult::File { kind, .. } => Category::from_kind(kind),
         }
     }
@@ -36,6 +39,7 @@ impl SearchResult {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Category {
+    Task,
     Apps,
     Documents,
     Images,
@@ -47,6 +51,7 @@ impl Category {
     pub fn label(self) -> &'static str {
         match self {
             Category::Apps => "Applications",
+            Category::Task => "Aufgabe",
             Category::Documents => "Documents",
             Category::Images => "Images",
             Category::Folders => "Folders",
@@ -66,6 +71,7 @@ impl Category {
     fn order(self) -> u8 {
         match self {
             Category::Apps => 0,
+            Category::Task => 0,
             Category::Documents => 1,
             Category::Images => 2,
             Category::Folders => 3,
@@ -104,6 +110,9 @@ pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
         }
     }
     let mut results = Vec::new();
+    if crate::intent::candidate(query) && lengths[0] == 0 {
+        results.push(SearchResult::Task);
+    }
     for (group, n) in groups.iter().zip(lengths) {
         for &app_idx in &group[..n] {
             results.push(SearchResult::App { app_idx });

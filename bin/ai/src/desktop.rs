@@ -1,5 +1,5 @@
-//! Explicit desktop capability for the local anyOS MCP server. This mode has
-//! no model, shell, launch or raw input tool. Resolve an application by TID,
+//! Explicit desktop capability for the local anyOS MCP server. The task
+//! connection can also open a validated installed application without arguments. Resolve an application by TID,
 //! then a live compositor window and a visible semantic control in that app.
 use super::{int, object, string, Result, Tool, Value};
 use alloc::{format, string::String, vec, vec::Vec};
@@ -23,7 +23,7 @@ fn active_session() -> Result<u32> {
         .ok_or("No active desktop for this user")
 }
 
-pub fn serve() -> Result<()> {
+pub fn serve(tasks: bool) -> Result<()> {
     let session = active_session()?;
     let providers = registry::Providers::load(session);
     let model = super::managed::Managed::start();
@@ -33,12 +33,53 @@ pub fn serve() -> Result<()> {
         }
         model.generate(v)
     };
+    let launch = |v: &Value| {
+        if active_session()? != session {
+            return Err("Desktop session changed");
+        }
+        let path = v["bundle"].as_str().ok_or("Missing application")?;
+        if v.as_object().is_none_or(|o| o.len() != 1)
+            || !path.starts_with("/Applications/")
+            || !path.ends_with(".app")
+            || path.len() > 245
+            || path.chars().any(|c| c.is_control() || c == '"')
+            || path.split('/').any(|s| matches!(s, ".." | "."))
+            || !anyos_std::icons::collect_app_bundles()
+                .iter()
+                .any(|p| p == path)
+        {
+            return Err("Unknown application");
+        }
+        let tid = process::launch_app_quiet(path);
+        if tid == 0 || tid >= 0x80000000 {
+            return Err("Application launch failed");
+        }
+        Ok(format!("{tid}"))
+    };
     with_tools(session, |tools| {
         let mut all = tools.to_vec();
         all.push(Tool {
             call: &generate,
             ..super::TOOLS[2]
         });
+        if tasks {
+            all.push(Tool {
+                name: "application_open",
+                description: "Open an installed application bundle without launch arguments",
+                schema: || {
+                    object([
+                        ("type", string("object")),
+                        (
+                            "properties",
+                            object([("bundle", object([("type", string("string"))]))]),
+                        ),
+                        ("required", Value::Array(vec![string("bundle")])),
+                        ("additionalProperties", Value::Bool(false)),
+                    ])
+                },
+                call: &launch,
+            });
+        }
         libmcp::serve_stdio(libmcp::Server::new("anyOS", &all).with_registry(&providers))
     })
 }

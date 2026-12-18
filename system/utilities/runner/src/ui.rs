@@ -62,7 +62,8 @@ pub fn build() {
     field.on_text_changed(|_| on_query_changed());
     field.on_submit(|_| on_submit());
     win.on_key_down(|e| match e.keycode {
-        ui::KEY_ESCAPE => ui::quit(),
+        ui::KEY_ESCAPE => crate::task::cancel(),
+        _ if state::get().task_active => (),
         ui::KEY_UP => move_selection(-1),
         ui::KEY_DOWN => move_selection(1),
         _ => {}
@@ -71,6 +72,7 @@ pub fn build() {
     // Catch-up timer for skipped searchd queries
     let mut glassy = ui::theme::glassy_active();
     ui::set_timer(SEARCHD_INTERVAL_MS, move || {
+        if state::get().task_active { return; }
         let active = ui::theme::glassy_active();
         if active != glassy {
             glassy = active;
@@ -80,12 +82,13 @@ pub fn build() {
     });
 
     win.on_close(|_| {
-        ui::quit();
+        crate::task::cancel();
     });
     field.focus();
 }
 
 fn on_query_changed() {
+    if state::get().task_active { return; }
     let s = state::get();
     let query = read_query(s.field_id);
 
@@ -151,9 +154,17 @@ fn move_selection(delta: i32) {
 }
 
 fn on_submit() {
+    if state::get().task_active { return; }
     let s = state::get();
     if let Some(result) = s.results.get(s.selected) {
         s.launch = Some(match result {
+            SearchResult::Task => {
+                let query = read_query(s.field_id);
+                if !crate::intent::candidate(&query) { return; }
+                s.task_active = true;
+                crate::task::begin(s, query);
+                return;
+            }
             SearchResult::App { app_idx } => state::Launch::App(s.apps[*app_idx].path.clone()),
             SearchResult::File { path, .. } => state::Launch::File(path.clone()),
         });
@@ -162,6 +173,7 @@ fn on_submit() {
 }
 
 fn on_canvas_click() {
+    if state::get().task_active { return; }
     let s = state::get();
     let (_mx, my, _btn) = s.canvas.get_mouse();
     if let Some(idx) = render::hit_test(&s.results[s.first..s.end], my) {

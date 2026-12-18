@@ -5,6 +5,7 @@ use alloc::format;
 use anyos_std::{ipc, process, sys};
 type Result<T> = core::result::Result<T, &'static str>;
 pub struct Client {
+    cancelled: fn() -> bool,
     tid: u32,
     input: u32,
     output: u32,
@@ -13,6 +14,14 @@ pub struct Client {
 }
 impl Client {
     pub fn spawn(path: &str, args: &str) -> Result<Self> {
+        Self::spawn_cancellable(path, args, || false)
+    }
+    /// Stop waiting promptly even during initialization. Drop the failed
+    /// connection so child processes cannot outlive a cancelled job.
+    pub fn spawn_cancellable(path: &str, args: &str, cancelled: fn() -> bool) -> Result<Self> {
+        if cancelled() {
+            return Err("MCP cancelled");
+        }
         if path.len() > 255
             || args.len() > 255
             || !path.starts_with('/')
@@ -27,6 +36,7 @@ impl Client {
         }
         let name = format!("mcp-{}-{:x}", process::getpid(), u64::from_le_bytes(nonce));
         let mut client = Self {
+            cancelled,
             tid: 0,
             id: 0,
             unread: Vec::new(),
@@ -82,6 +92,9 @@ impl Client {
         let mut bytes = line.as_bytes();
         let start = sys::uptime_ms();
         while !bytes.is_empty() {
+            if (self.cancelled)() {
+                return Err("MCP cancelled");
+            }
             let n = ipc::pipe_write(self.input, &bytes[..bytes.len().min(4096)]) as usize;
             if n > bytes.len() || sys::uptime_ms().wrapping_sub(start) > 5000 {
                 return Err("MCP write failed");
@@ -104,6 +117,9 @@ impl Client {
         let start = sys::uptime_ms();
         let mut buf = [0u8; 4096];
         loop {
+            if (self.cancelled)() {
+                return Err("MCP cancelled");
+            }
             if sys::uptime_ms().wrapping_sub(start) > 60000 {
                 return Err("MCP response timeout");
             }

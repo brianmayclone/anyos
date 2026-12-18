@@ -13,6 +13,7 @@ pub enum Launch {
 }
 
 pub struct RunnerState {
+    pub task_active: bool,
     pub launch: Option<Launch>,
     pub apps: Vec<AppEntry>,
     pub results: Vec<SearchResult>,
@@ -44,6 +45,7 @@ pub fn init(
     unsafe {
         STATE = Some(RunnerState {
             launch: None,
+            task_active: false,
             apps,
             results: Vec::new(),
             selected: 0,

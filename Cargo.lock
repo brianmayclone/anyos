@@ -2720,6 +2720,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libimage_client",
+ "libmcp",
 ]
 
 [[package]]

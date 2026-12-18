@@ -29,7 +29,7 @@ fn rows(results: &[SearchResult]) -> impl Iterator<Item = (usize, u32, u32, bool
             y += HEADING;
         }
         let h = match r {
-            SearchResult::App { .. } => 44,
+            SearchResult::Task | SearchResult::App { .. } => 44,
             SearchResult::File { .. } => 54,
         };
         y += h;
@@ -128,7 +128,14 @@ pub fn draw(
             } else {
                 secondary
             };
-            if matches!(results[idx], SearchResult::App { .. }) {
+            if matches!(results[idx], SearchResult::Task) {
+                for step in 0..11 {
+                    let half = 13 / (step + 1);
+                    for i in [13 + step, 13 - step] {
+                        panel.round(24 + i, iy + 14 - half, 1, half * 2, 0, fg);
+                    }
+                }
+            } else if matches!(results[idx], SearchResult::App { .. }) {
                 for j in [3, 15] {
                     for i in [3, 15] {
                         panel.round(23 + i, iy + j, 10, 10, 3, fg);
@@ -153,7 +160,7 @@ pub fn draw(
         let name = r.display_name(apps);
         let budget = w - 124;
         match r {
-            SearchResult::App { .. } => label(canvas, y as i32 + 12, fg, 0, 16, name, budget),
+            SearchResult::Task | SearchResult::App { .. } => label(canvas, y as i32 + 12, fg, 0, 16, name, budget),
             SearchResult::File { path, size, .. } => {
                 label(canvas, y as i32 + 6, fg, 1, 15, name, budget);
                 let mut detail = anyos_std::String::from(path.as_str());
@@ -265,4 +272,15 @@ fn coverage(f: impl Fn(u32, u32) -> bool) -> u32 {
         }
     }
     n
+}
+
+pub fn card(canvas:&ui::Canvas,w:u32,h:u32,color:u32) {
+    let stride=canvas.get_stride();
+    let buf=canvas.get_buffer();
+    if buf.is_null() || stride<w || canvas.get_height()<h{return;}
+    let pixels=unsafe{core::slice::from_raw_parts_mut(buf,(stride*h) as usize)};
+    pixels.fill(0);
+    let mut panel=Panel{pixels,stride};
+    panel.round(0,0,w,h,20,0x748c9caf);
+    panel.round(1,1,w-2,h-2,19,color);
 }

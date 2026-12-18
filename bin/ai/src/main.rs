@@ -109,8 +109,8 @@ fn serve(args: &str) -> Result<()> {
     if args == "--managed" {
         return managed::worker();
     }
-    if args == "--desktop" {
-        return desktop::serve();
+    if matches!(args, "--desktop" | "--tasks") {
+        return desktop::serve(args == "--tasks");
     }
     // Keep mapped weights, packed CPU rows and calibrated GPU resources
     // for the connection. Each call gets a fresh sequence and KV cache.
