@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // DRAWTEXTPARAMS contains only 32-bit fields on both Windows ABIs.
 typedef struct {
-    u32 size;
+    uint32_t size;
     int tab_length, left, right;
-    u32 drawn;
+    uint32_t drawn;
 } TextParams;
 
-DRAW_EX DrawTextExW(uintptr_t dc, u16 *s, int n, Rect *r, u32 flags, TextParams *p) {
+DRAW_EX DrawTextExW(uintptr_t dc, uint16_t *s, int n, Rect *r, uint32_t flags, TextParams *p) {
     if (!p)
         return DrawTextW(dc, s, n, r, flags);
     if (!s || !r || p->size != sizeof(*p) || n < -1 || n > 4096 ||

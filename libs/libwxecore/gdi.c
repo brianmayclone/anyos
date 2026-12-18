@@ -858,11 +858,11 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
                      .struck = o->strikeout, .family = 0x30, .charset = o->charset};
   return 1;
 }
+IMPORT void SetLastError(unsigned);
 #ifndef WXE_HOST_TEST
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
-IMPORT void SetLastError(unsigned);
 IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
 IMPORT void *malloc(size_t);
 IMPORT void free(void *);
