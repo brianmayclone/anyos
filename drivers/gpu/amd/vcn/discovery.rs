@@ -44,16 +44,21 @@ fn check(data: &[u8], expected: usize) -> Result<(), Error> {
 }
 
 pub fn parse(input: &[u8]) -> Result<Vcn, Error> {
-    scan(input, false)
+    scan(input, false, false)
 }
 
 /// In addition to the video IP, require the exact MMIO layout of the
 /// memory hubs, PSP and SMU before considering programming an engine.
 pub fn granite_ridge(input: &[u8]) -> Result<Vcn, Error> {
-    scan(input, true)
+    scan(input, true, false)
 }
 
-fn scan(input: &[u8], full: bool) -> Result<Vcn, Error> {
+/// The graphics autoload set additionally contains SDMA 5.2.6.
+pub fn granite_compute(input: &[u8]) -> Result<Vcn, Error> {
+    scan(input, true, true)
+}
+
+fn scan(input: &[u8], full: bool, compute: bool) -> Result<Vcn, Error> {
     if word(input, 0)? != 0x28211407 {
         return Err(Error::Signature);
     }
@@ -122,11 +127,12 @@ fn scan(input: &[u8], full: bool) -> Result<Vcn, Error> {
         if hw != 12 {
             if full {
                 let (bit, version, segment, base) = match hw {
-                    255 => (1, [13, 0, 5], 0, 0x16000), // MP0
-                    11 => (2, [10, 3, 6], 0, 0x1260),   // GC
-                    34 => (4, [2, 4, 1], 1, 0x1a000),   // MMHUB
-                    108 => (8, [7, 3, 0], 2, 0xd20),    // NBIF
-                    1 => (16, [13, 0, 5], 0, 0x16000),  // MP1
+                    255 => (1, [13, 0, 5], 0, 0x16000),          // MP0
+                    42 if compute => (32, [5, 2, 6], 0, 0x1260), // SDMA0
+                    11 => (2, [10, 3, 6], 0, 0x1260),            // GC
+                    34 => (4, [2, 4, 1], 1, 0x1a000),            // MMHUB
+                    108 => (8, [7, 3, 0], 2, 0xd20),             // NBIF
+                    1 => (16, [13, 0, 5], 0, 0x16000),           // MP1
                     _ => continue,
                 };
                 let base_dw = |slot: usize| -> Result<u32, Error> {
@@ -143,6 +149,8 @@ fn scan(input: &[u8], full: bool) -> Result<Vcn, Error> {
                     || (ver <= 2 && d[7] & 15 != 0)
                     // PCIE_INDEX2 and DATA2 use NBIF segment 0.
                     || (hw == 108 && base_dw(0)? != 0)
+                    // RLC_RLCS_BOOTLOAD_STATUS is in GC segment 1.
+                    || (compute && hw == 11 && base_dw(1)? != 0xa000)
                     || base_dw(segment)? != base
                 {
                     return Err(Error::Topology);
@@ -181,7 +189,7 @@ fn scan(input: &[u8], full: bool) -> Result<Vcn, Error> {
     }
     let vcn = found.ok_or(Error::Topology)?;
     if full {
-        if blocks != 31 || vcn.base_dw != [0x7800, 0x7e00, 0x2403000] {
+        if blocks != (if compute { 63 } else { 31 }) || vcn.base_dw != [0x7800, 0x7e00, 0x2403000] {
             return Err(Error::Topology);
         }
         // This generation uses ATOM reservations. Decline newer layouts
@@ -193,7 +201,9 @@ fn scan(input: &[u8], full: bool) -> Result<Vcn, Error> {
     // HARV has 32 four-byte entries. Check all of them, including any
     // stale entries after an empty slot, before allowing the encoder.
     for slot in disabled[8..].chunks_exact(4) {
-        if (half(slot, 0)? == 12 || (full && matches!(half(slot, 0)?, 1 | 11 | 34 | 108 | 255)))
+        if (half(slot, 0)? == 12
+            || (compute && half(slot, 0)? == 42)
+            || (full && matches!(half(slot, 0)?, 1 | 11 | 34 | 108 | 255)))
             && slot[2] == 0
         {
             return Err(Error::Harvest);

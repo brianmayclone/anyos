@@ -9,6 +9,9 @@ use super::{
 #[path = "../../../kernel/src/crypto/sha256.rs"]
 mod digest;
 
+#[path = "gc.rs"]
+mod gc_tests;
+
 const MIB: u64 = 1 << 20;
 const MC: u64 = 0x1_0000_0000;
 const PA: u64 = 0x2_0000_0000;
@@ -91,6 +94,23 @@ fn amd_vcn_granite_ridge_ips() {
     };
     sums(&mut raw);
     assert_eq!(ipd::granite_ridge(&raw).unwrap().ip, (3, 1, 2));
+    assert!(ipd::granite_compute(&raw).is_err());
+    let mut compute = raw.clone();
+    // Add GC segment 1 and the SDMA0 record without changing the VCN fixture.
+    compute.copy_within(208..cursor, 212);
+    compute[199] = 2;
+    put(&mut compute, 208, 0xa000);
+    let sdma = cursor + 4;
+    half(&mut compute, 162, 7);
+    half(&mut compute, sdma, 42);
+    compute[sdma + 3..sdma + 7].copy_from_slice(&[1, 5, 2, 6]);
+    put(&mut compute, sdma + 8, 0x1260);
+    sums(&mut compute);
+    assert!(ipd::granite_compute(&compute).is_ok());
+    compute[sdma + 6] = 7;
+    sums(&mut compute);
+    assert!(ipd::granite_compute(&compute).is_err());
+    assert!(ipd::granite_ridge(&compute).is_ok());
     let mut missing = raw.clone();
     half(&mut missing, 162, 5);
     sums(&mut missing);

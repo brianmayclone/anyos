@@ -1,6 +1,8 @@
-//! Granite Ridge MEC preparation, performed after IP discovery. Keeping the
-//! jump table separate allows the PSP owner to stage the two images on
-//! distinct page boundaries. No CPU address is used as a DMA address.
+//! Granite Ridge MEC preparation. MP0 13.0.5 autoload receives only
+//! the instruction region. The jump table is checked separately and is
+//! never appended to LOAD_IP_FW. CPU addresses never enter PSP commands.
+
+pub mod queue;
 
 pub const MEC_PATH: &str = "/System/Drivers/amdgpu/gc_10_3_6_mec.bin";
 pub const MEC_BYTES: usize = 268592;
@@ -11,9 +13,11 @@ pub enum Error {
     Header,
     JumpTable,
     Version,
+    Staging,
 }
 
 pub struct Mec<'a> {
+    raw: &'a [u8],
     pub version: u32,
     pub feature: u32,
     pub instructions: &'a [u8],
@@ -48,9 +52,27 @@ pub fn mec(bytes: &[u8], sha256_hex: fn(&[u8]) -> [u8; 64]) -> Result<Mec<'_>, E
     }
     let (instructions, jump_table) = payload.split_at(word(9) as usize * 4);
     Ok(Mec {
+        raw: instructions,
         version: word(4),
         feature: word(8),
         instructions,
         jump_table,
     })
+}
+
+impl Mec<'_> {
+    pub fn staging_bytes(&self) -> usize {
+        self.raw.len().next_multiple_of(4096)
+    }
+
+    /// The PSP reads only the signed payload. Zero unused bytes even if
+    /// the area previously carried a larger microcode image.
+    pub fn stage(&self, out: &mut [u8]) -> Result<(), Error> {
+        if out.len() != self.staging_bytes() {
+            return Err(Error::Staging);
+        }
+        out[..self.raw.len()].copy_from_slice(self.raw);
+        out[self.raw.len()..].fill(0);
+        Ok(())
+    }
 }

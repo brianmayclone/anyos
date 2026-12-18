@@ -74,12 +74,14 @@ const TABLE_FLAGS: u64 = 7; // valid, system, snooped
 const READ: u64 = 1 << 5;
 const WRITE: u64 = 1 << 6;
 const EXEC: u64 = 1 << 4;
-const UNCACHED: u64 = 3 << 48; // GFX11 MTYPE_UC
+const UNCACHED: u64 = 3 << 48; // NV10 and GFX11 MTYPE_UC
 
 #[derive(Clone, Copy)]
 pub enum Usage {
     Program,
     Weights,
+    /// A CPU-updated immutable input during each dispatch.
+    CoherentInput,
     Coherent,
 }
 
@@ -140,6 +142,7 @@ impl Tables {
                 | match r.usage {
                     Usage::Program => EXEC,
                     Usage::Weights => 0,
+                    Usage::CoherentInput => UNCACHED,
                     Usage::Coherent => WRITE | UNCACHED,
                 };
             for offset in (0..r.len).step_by(PAGE) {

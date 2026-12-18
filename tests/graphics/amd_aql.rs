@@ -760,5 +760,13 @@ fn gfx1036_mec_file_integrity() {
     assert_eq!((m.version, m.feature), (26, 38));
     assert_eq!(m.instructions.len(), 0x1052c * 4);
     assert_eq!(m.jump_table.len(), 224 * 4);
+    let mut staged = vec![0xff; m.staging_bytes()];
+    assert!(m.stage(&mut staged[1..]).is_err());
+    m.stage(&mut staged).unwrap();
+    assert_eq!(&staged[..m.instructions.len()], m.instructions);
+    assert!(staged[m.instructions.len()..].iter().all(|&b| b == 0));
     assert_eq!(m.instructions.len() + m.jump_table.len(), bytes.len() - 256);
 }
+
+#[path = "amd_gfx1036.rs"]
+mod granite;

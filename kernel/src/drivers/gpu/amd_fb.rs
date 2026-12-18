@@ -34,7 +34,10 @@ pub(crate) fn attach_compute(
 #[cfg(all(target_arch = "x86_64", not(test)))]
 mod boot;
 #[cfg(all(target_arch = "x86_64", not(test)))]
-pub(crate) use boot::{boot_video, stage_vcn};
+#[path = "amd_fb/compute.rs"]
+pub(crate) mod granite;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) use boot::{boot_video, load_graphics, stage_vcn, GraphicsAuthority};
 
 /// A dedicated queue keeps graphics and GEMV lifetimes independent.
 /// Probe the exact Glassy shader before publishing its capability.
