@@ -14,6 +14,7 @@
 #include <sys/epoll.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <stdio.h>
@@ -1655,7 +1656,27 @@ static int proc_socket_scopes(void) {
     return 0;
 }
 
+static int network_handle(void) {
+    char name[96], link[96], target[96] = {}, opened[96] = {};
+    snprintf(name, sizeof(name), "/proc/%d/task/%ld/ns/net", getpid(), syscall(SYS_gettid));
+    struct statfs fs;
+    struct stat a, b;
+    CHECK(!statfs(name, &fs) && fs.f_type == 0x6e736673);
+    CHECK(!stat("/proc/self/ns/net", &a));
+    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    CHECK(fd >= 0 && !fstat(fd, &b) && a.st_ino == b.st_ino);
+    CHECK(!fstatfs(fd, &fs) && fs.f_type == 0x6e736673);
+    CHECK(ioctl(fd, 0xb703) == CLONE_NEWNET);
+    CHECK(readlink(name, target, sizeof(target)-1) > 5 && !strncmp(target, "net:[", 5));
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    CHECK(readlink(link, opened, sizeof(opened)-1) > 5 && !strcmp(target, opened));
+    CHECK(!close(fd));
+    puts("NETWORK HANDLE PASS");
+    return 0;
+}
+
 static void *worker_fork(void *arg) {
+    if (network_handle()) return (void *)1;
     pid_t parent = getpid();
     if (getppid() != *(pid_t *)arg)
         return (void *)1;

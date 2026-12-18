@@ -19,6 +19,18 @@ const LINUX_PROC_NET_TCP: u16 = 139;
 const LINUX_PROC_NET_TCP6: u16 = 140;
 const LINUX_PROC_RANDOM_DIR: u16 = 141;
 const LINUX_PROC_BOOT_ID: u16 = 142;
+const LINUX_PROC_NS_NET: u16 = 143;
+
+/// Namespace descriptors refer to nsfs, even when opened through procfs.
+pub(super) fn namespace_type(file: u16) -> Option<u64> {
+    match file {
+        LINUX_PROC_NS_MNT => Some(namespace::CLONE_NEWNS),
+        LINUX_PROC_NS_PID => Some(namespace::CLONE_NEWPID),
+        LINUX_PROC_NS_USER => Some(namespace::CLONE_NEWUSER),
+        LINUX_PROC_NS_NET => Some(0x4000_0000), // CLONE_NEWNET
+        _ => None,
+    }
+}
 
 /// All Linux processes observe the same UUID for the lifetime of this kernel.
 fn boot_id() -> [u8; 16] {
@@ -199,6 +211,9 @@ pub(super) fn linux_read_proc_file(
         return linux_err(EBADF);
     }
     let file = file & !PROC_WRITABLE;
+    if namespace_type(file).is_some() {
+        return linux_err(EINVAL);
+    }
     if linux_proc_is_dir(file) {
         return linux_err(EISDIR);
     }
@@ -227,6 +242,9 @@ pub(super) fn linux_copy_proc_content(
         return linux_err(EBADF);
     }
     let file = file & !PROC_WRITABLE;
+    if namespace_type(file).is_some() {
+        return linux_err(EINVAL);
+    }
     if linux_proc_is_dir(file) {
         return linux_err(EISDIR);
     }
@@ -571,6 +589,9 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
     }
     if file == LINUX_PROC_PID_ROOT_LINK {
         return Some(Ok(String::from("/")));
+    }
+    if file == LINUX_PROC_NS_NET {
+        return Some(Ok(format!("net:[{}]", proc_inode(file, pid))));
     }
     if file == LINUX_PROC_NS_PID {
         return Some(Ok(format!("pid:[{}]", proc_inode(file, pid))));
@@ -929,6 +950,9 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "auxv" if same_address_space(pid) => Some((LINUX_PROC_AUXV, pid)),
         "task" => Some((LINUX_PROC_TASK, pid)),
         "ns" => Some((LINUX_PROC_PID_NS, pid)),
+        // LXE currently has a single, shared network stack. Expose its
+        // existing identity without granting CLONE_NEWNET or setns.
+        "ns/net" if pid == crate::task::scheduler::current_tid() => Some((LINUX_PROC_NS_NET, 0)),
         "ns/mnt" if pid == crate::task::scheduler::current_tid() => {
             Some((LINUX_PROC_NS_MNT, crate::task::scheduler::current_linux_identity().mounts.map_or(0, |ns| ns.id)))
         }
@@ -1097,6 +1121,7 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         }
         LINUX_PROC_PID_NS if pid == crate::task::scheduler::current_tid() => {
             let mnt = crate::task::scheduler::current_linux_identity().mounts.map_or(0, |ns| ns.id);
+            push_dirent(&mut entries, "net", proc_inode(LINUX_PROC_NS_NET, 0), DT_LNK);
             push_dirent(&mut entries, "mnt", proc_inode(LINUX_PROC_NS_MNT, mnt), DT_LNK);
             let id = crate::task::scheduler::current_linux_identity().scope.as_ref().map_or(0, |s| s.id);
             push_dirent(&mut entries, "user", proc_inode(LINUX_PROC_NS_USER, id), DT_LNK);
@@ -1768,6 +1793,9 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
             Some(String::from("/dev/tty"))
         }
         crate::fs::fd_table::FdKind::LinuxProc { file, pid, mount, .. } => {
+            if file == LINUX_PROC_NS_NET {
+                return Some(format!("net:[{}]", proc_inode(file, pid)));
+            }
             let path = linux_proc_fd_path(file, pid).unwrap_or_else(|| String::from("/proc"));
             mounts::proc_alias(mount, path)
         }

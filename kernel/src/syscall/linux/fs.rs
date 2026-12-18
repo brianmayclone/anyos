@@ -1892,6 +1892,9 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
 }
 
 fn virtual_statfs(file: u16, ptr: u64) -> u64 {
+    if namespace_type(file).is_some() {
+        return write_statfs(ptr, 0x6E73_6673, 0, 0, 0);
+    }
     let device = file & !(PROC_WRITABLE | PROC_WRITEONLY) == LINUX_DEV_URANDOM;
     write_statfs(ptr, if device { 0x0102_1994 } else { 0x9fa0 }, 0, 0, 0)
 }
