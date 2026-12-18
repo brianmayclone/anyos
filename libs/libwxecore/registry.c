@@ -60,7 +60,7 @@ enum {
 typedef struct {
     Unit path[MAX_PATH_UNITS];
     unsigned root, access, view;
-    int system, temporary;
+    int system, temporary, package;
 } Key;
 static struct {
     unsigned id;
@@ -97,7 +97,7 @@ static int lookup(Handle h, Key *out) {
         out->access = ~0u;
         out->view = sizeof(Handle) == 8 ? VIEW_64 : VIEW_32;
         out->path[0] = 0;
-        out->system = out->temporary = 0;
+        out->system = out->temporary = out->package = 0;
         return 0;
     }
     if (h < BASE || h >= BASE + 0x1000000)
@@ -289,6 +289,8 @@ static int key_component(Key *key, unsigned marker, int create, unsigned *dispos
     return error == 183 && is_directory(path) ? 0 : (error ? (int)error : DENIED);
 }
 
+static int package_key(const Key *key);
+
 static int open_key(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
     if (!out || ((access & 0x300) == 0x300))
         return INVALID;
@@ -299,7 +301,7 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
         return err;
     if (!name)
         name = L"";
-    if (create && !(key.access & ACCESS_CREATE))
+    if (create && (key.package || !(key.access & ACCESS_CREATE)))
         return DENIED;
     if (!root_id(h) && (access & 15 & ~key.access))
         return DENIED;
@@ -354,8 +356,12 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
             return err;
         if (*name)
             name++;
-        if (!key.system && (err = key_component(&key, marker, create, &disposition)))
-            return err;
+        if (!key.system) {
+            err = key_component(&key, marker, create, &disposition);
+            if (err && (err != MISSING || create || !package_key(&key)))
+                return err;
+            key.package = err == MISSING;
+        }
     }
     err = publish(&key, out);
     if (!err && disp)
@@ -433,6 +439,8 @@ static void add_value(Inventory *inv, unsigned units, unsigned bytes) {
     if (bytes > inv->largest_size)
         inv->largest_size = bytes;
 }
+
+#include "appv_registry.h"
 
 static int system_inventory(Inventory *inv, Selection *pick) {
     static const Unit *const names[] = {L"CurrentMajorVersionNumber", L"CurrentMinorVersionNumber",
@@ -552,6 +560,8 @@ static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
 }
 
 static int inventory(const Key *key, Inventory *inv, Selection *pick) {
+    if (key->package)
+        return package_inventory(key, inv, pick);
     if (key->system)
         return system_inventory(inv, pick);
     int err = scan(key, inv, pick, 0);
@@ -593,7 +603,7 @@ long API(RegQueryInfoKeyW, 48)
     if (!(key.access & ACCESS_QUERY))
         return DENIED;
     // The WXE registry does not expose a Windows security descriptor.
-    if (security || (last_write && key.system))
+    if (security || (last_write && (key.system || key.package)))
         return UNSUPPORTED;
     unsigned metadata[9]; // WIN32_FILE_ATTRIBUTE_DATA
     if (last_write && !GetFileAttributesExW(key.path, 0, metadata))
@@ -657,7 +667,31 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
                        int filtered, unsigned flags) {
     Key key;
     int err = resolve(h, &key, ACCESS_QUERY);
-    if (err || (err = value_path(&key, name, ACCESS_QUERY)))
+    if (err)
+        return err;
+    if (key.package) {
+        if (!(key.access & ACCESS_QUERY))
+            return DENIED;
+        if (filtered && (err = value_filter(4, flags)))
+            return err;
+        for (unsigned i = 0; i < language_count; ++i) {
+            const PackageValue *v = language_values + i;
+            if (!name || !equal(v->name, name) || !equal(v->path, key.path + ROOT_UNITS + 10))
+                continue;
+            unsigned cap = data ? *bytes : 0;
+            if (type)
+                *type = 4;
+            if (bytes)
+                *bytes = 4;
+            if (data && cap < 4)
+                return MORE;
+            if (data)
+                copy(data, &v->value, 4);
+            return 0;
+        }
+        return MISSING;
+    }
+    if ((err = value_path(&key, name, ACCESS_QUERY)))
         return err;
     if (key.system) {
         if (filtered) {
@@ -877,7 +911,7 @@ static long delete_subkey(Handle h, const Unit *name, unsigned view, int tree) {
     if (err)
         return err;
     int keep = !name;
-    if (parent.system || (keep && root_id(h)))
+    if (parent.package || parent.system || (keep && root_id(h)))
         return DENIED;
     unsigned required = tree ? (0x10000 | ACCESS_QUERY | ACCESS_ENUMERATE) : ACCESS_CREATE;
     if ((parent.access & required) != required)
@@ -893,7 +927,7 @@ static long delete_subkey(Handle h, const Unit *name, unsigned view, int tree) {
         Key target;
         err = lookup(sub, &target);
         RegCloseKey(sub);
-        if (err || target.system)
+        if (err || target.system || target.package)
             return err ? err : DENIED;
         copy(&parent, &target, sizeof parent);
     }

@@ -6,6 +6,8 @@ mod win32;
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-changed=keyboard.h");
+    println!("cargo:rerun-if-changed=appv_registry.h");
+    println!("cargo:rerun-if-changed=appv_language.h");
     println!("cargo:rerun-if-changed=dos_path.h");
     println!("cargo:rerun-if-changed=system_parameters.h");
     println!("cargo:rerun-if-changed=crt_exit.h");
