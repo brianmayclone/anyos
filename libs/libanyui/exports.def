@@ -74,6 +74,7 @@ EXPORTS
     anyui_textfield_get_cursor
     anyui_textfield_set_selection
     anyui_textfield_get_selection
+    anyui_textfield_wrap_lines
     anyui_textfield_set_max_length
     anyui_textarea_set_read_only
     anyui_textarea_select_all

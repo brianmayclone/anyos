@@ -10,7 +10,7 @@ use alloc::{boxed::Box, format, string::String, vec::Vec};
 use anyos_std::{json::Value, process};
 use core::{
     ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
 };
 use libanyui_client as ui;
 use libmcp::{int, object, string, Client};
@@ -27,6 +27,98 @@ struct Update {
     body: String,
     confirm: bool,
     done: bool,
+}
+// A worker accepts only the expected type of reply. Addresses never enter
+// the execution history or the command line.
+const ADDRESS: u32 = 1;
+const OPERATION: u32 = 2;
+static QUESTION: AtomicU32 = AtomicU32::new(0);
+static REPLY: AtomicPtr<String> = AtomicPtr::new(ptr::null_mut());
+// Single producer appends only fixed event codes, preserving repetitions
+// and order without retaining any query, account or message content.
+static HISTORY: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+static EXPANDED: AtomicBool = AtomicBool::new(false);
+static PANEL_TIMER: AtomicU32 = AtomicU32::new(0);
+fn mark(stage: u32) {
+    for event in &HISTORY {
+        if event.load(Ordering::Acquire) == 0 {
+            event.store(stage + 1, Ordering::Release);
+            break;
+        }
+    }
+}
+fn history() -> String {
+    let mut result = String::new();
+    let labels = [
+        "Auftrag ausgewählt",
+        "Auswahl übernommen",
+        "Adresse geprüft",
+        "Lokal ausgewertet",
+        "Einrichtung bestätigt",
+        "Konto gespeichert",
+        "Anwendung geöffnet",
+        "Nachrichten geladen",
+        "Zusammenfassung erstellt",
+        "Auftrag abgeschlossen",
+    ];
+    for event in &HISTORY {
+        let index = event.load(Ordering::Acquire);
+        if index == 0 {
+            break;
+        }
+        if let Some(label) = labels.get(index as usize - 1) {
+            result.push_str("✓  ");
+            result.push_str(label);
+            result.push('\n');
+        }
+    }
+    result
+}
+fn answer(kind: u32, content: String) {
+    if QUESTION
+        .compare_exchange(kind, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        REPLY.store(Box::into_raw(Box::new(content)), Ordering::Release);
+    }
+}
+fn submit_address(field: ui::TextField) {
+    let mut raw = [0; 160];
+    let len = field.get_text(&mut raw) as usize;
+    let input = core::str::from_utf8(&raw[..len.min(raw.len())])
+        .unwrap_or("")
+        .trim();
+    if intent::email(input).as_deref() == Some(input) && input.len() <= 128 {
+        answer(ADDRESS, String::from(input));
+        field.set_text("");
+    } else {
+        show(
+            "E-Mail-Adresse",
+            "Bitte eine gültige Adresse eingeben.",
+            false,
+            false,
+        );
+        field.focus();
+    }
+}
+fn ask(kind: u32) -> Result<String> {
+    QUESTION.store(kind, Ordering::Release);
+    let title = if kind == ADDRESS {
+        "E-Mail-Adresse"
+    } else {
+        "Welche Aktion?"
+    };
+    show(title, "", false, false);
+    loop {
+        if cancelled() {
+            return Err("Abgebrochen");
+        }
+        if let Some(reply) = take(&REPLY) {
+            mark(if kind == OPERATION { 1 } else { 2 });
+            return Ok(*reply);
+        }
+        process::sleep(35);
+    }
 }
 static INPUT: AtomicPtr<Request> = AtomicPtr::new(ptr::null_mut());
 static OUTPUT: AtomicPtr<Update> = AtomicPtr::new(ptr::null_mut());
@@ -93,16 +185,42 @@ fn infer(peer: &mut Client, prompt: &str, n: i64) -> Result<String> {
     )
 }
 fn run(req: &Request) -> Result<()> {
-    let steps = intent::clauses(&req.query);
+    if req.query.chars().count() > 1024 {
+        return Err("Bitte auf 1024 Zeichen kürzen.");
+    }
+    let mut query = req.query.clone();
+    if matches!(
+        query.trim().to_lowercase().as_str(),
+        "mailkonto verwalten" | "mailkonto bearbeiten" | "mailkonto auswählen"
+    ) {
+        query = ask(OPERATION)?;
+    }
+    let steps = intent::clauses(&query);
     if steps.is_empty() || steps.len() > 5 {
         return Err("Bitte eine bis fünf Aufgaben eingeben.");
     }
     if steps.iter().any(|s| s.to_lowercase().contains("konto"))
         && intent::email(&req.query).is_none()
     {
-        return Err("Bitte die E-Mail-Adresse des gewünschten Kontos angeben.");
+        if query.contains('@') {
+            return Err("Bitte genau eine gültige Adresse angeben.");
+        }
+        let address = ask(ADDRESS)?;
+        query = format!("{} für {address}", query.trim_end_matches(['.', '!']));
     }
+    let mut steps = intent::clauses(&query);
     let names: Vec<_> = req.apps.iter().map(|a| a.0.as_str()).collect();
+    // A shared verb can govern a list of installed names, e.g.
+    // "Öffne Terminal und danach Calculator". Only complete, unambiguous
+    // app lists inherit the verb. No unknown text is promoted to an action.
+    if let intent::Plan::Open(ids) = intent::plan(&query, &names) {
+        if ids.len() > 1 && steps.len() > 1 {
+            steps = ids
+                .iter()
+                .map(|&id| format!("Öffne {}", names[id]))
+                .collect();
+        }
+    }
     let mut peer = Client::spawn_cancellable("/System/bin/ai", "mcp --tasks", cancelled)
         .map_err(|_| "System-MCP konnte nicht starten.")?;
     let mut plan = Vec::new();
@@ -126,7 +244,8 @@ fn run(req: &Request) -> Result<()> {
         anyos_std::println!("runner: LibInfer step {} -> {}", i + 1, verb);
         plan.push(action);
     }
-    let address = intent::email(&req.query);
+    mark(3);
+    let address = intent::email(&query);
     let creates = plan.contains(&Action::Create);
     if plan.contains(&Action::Show) || creates {
         if address.is_none() || plan.iter().filter(|a| **a == Action::Create).count() > 1 {
@@ -175,6 +294,9 @@ fn run(req: &Request) -> Result<()> {
             process::sleep(40);
         }
     }
+    if creates {
+        mark(4);
+    }
     let mut summary = String::new();
 
     for (i, a) in plan.iter().enumerate() {
@@ -218,6 +340,11 @@ fn run(req: &Request) -> Result<()> {
             }
             Action::Answer => infer(&mut peer, &steps[i], 128)?,
         };
+        match *a {
+            Action::Create => mark(5),
+            Action::Show | Action::Open(_) => mark(6),
+            _ => {}
+        }
         if !result.is_empty() {
             if !summary.is_empty() {
                 summary.push('\n');
@@ -228,6 +355,7 @@ fn run(req: &Request) -> Result<()> {
     if summary.is_empty() {
         summary.push_str(email);
     }
+    mark(9);
     progress("Erledigt", &labels, labels.len(), &summary, false, true);
     Ok(())
 }
@@ -239,8 +367,15 @@ fn worker() {
     }
 }
 pub fn begin(s: &mut RunnerState, query: String) {
+    for event in &HISTORY {
+        event.store(0, Ordering::Release);
+    }
+    mark(0);
+    EXPANDED.store(false, Ordering::Release);
+    APPROVED.store(false, Ordering::Release);
+    CANCELLED.store(false, Ordering::Release);
     let (sw, sh) = ui::screen_size();
-    let width = sw.saturating_sub(32).clamp(240, 304);
+    let width = sw.saturating_sub(10).clamp(288, 304);
     let limit = sh.saturating_sub(108).clamp(165, 500);
     let win = s.win;
     ui::Control::from_id(s.field_id).set_visible(false);
@@ -273,7 +408,50 @@ pub fn begin(s: &mut RunnerState, query: String) {
     more.set_visible(false);
     static NEXT: AtomicBool = AtomicBool::new(false);
     more.on_click(|_| NEXT.store(true, Ordering::Release));
-    inbox::attach(win, canvas, stop, more);
+    let address = ui::TextField::new();
+    address.set_position(15, 41);
+    address.set_size(width - 96, 30);
+    address.set_font_size(14);
+    address.set_max_length(129);
+    address.set_placeholder("name@example.org");
+    address.set_visible(false);
+    win.add(&address);
+    address.on_submit(move |_| submit_address(address));
+    let button = |title: &str, x: i32, w: u32| {
+        let b = ui::Button::new(title);
+        b.set_position(x, 43);
+        b.set_size(w, 26);
+        b.set_font_size(13);
+        b.set_visible(false);
+        win.add(&b);
+        b
+    };
+    let send = button("Weiter", width as i32 - 77, 62);
+    send.on_click(move |_| submit_address(address));
+    let create = button("Einrichten", 15, (width - 38) / 2);
+    let view = button("Anzeigen", (width / 2 + 4) as i32, (width - 38) / 2);
+    create.on_click(|_| answer(OPERATION, "Mailkonto einrichten".into()));
+    view.on_click(|_| answer(OPERATION, "Zeige mir das Konto".into()));
+    let trail = button("Verlauf", 15, 72);
+    trail.on_click(|_| {
+        EXPANDED.fetch_xor(true, Ordering::AcqRel);
+    });
+    let back = button("Bearbeiten", 94, 92);
+    let inbox_timer = inbox::attach(win, canvas, stop, more, trail);
+    back.on_click(move |_| {
+        // Only offered after the worker has finished with an error.
+        ui::kill_timer(PANEL_TIMER.swap(0, Ordering::AcqRel));
+        ui::kill_timer(inbox_timer);
+        for b in [stop, accept, more, send, create, view, trail, back] {
+            b.set_visible(false);
+            win.remove_child(&b);
+        }
+        address.set_visible(false);
+        win.remove_child(&address);
+        canvas.set_visible(false);
+        win.remove_child(&canvas);
+        crate::ui::resume_search();
+    });
     let mut current = Box::new(Update {
         title: "Vorbereiten".into(),
         rows: Vec::new(),
@@ -284,11 +462,12 @@ pub fn begin(s: &mut RunnerState, query: String) {
     });
     let mut offset = 0;
     let mut theme = None;
-    ui::set_timer(75, move || {
+    let timer = ui::set_timer(75, move || {
         if inbox::active() {
             return;
         }
-        let mode = (ui::theme::is_light(), ui::theme::glassy_active());
+        let expanded = EXPANDED.load(Ordering::Acquire);
+        let mode = (ui::theme::is_light(), ui::theme::glassy_active(), expanded);
         let next = NEXT.swap(false, Ordering::AcqRel);
         if let Some(update) = take(&OUTPUT) {
             current = update;
@@ -301,7 +480,15 @@ pub fn begin(s: &mut RunnerState, query: String) {
         let ink = crate::render::ink();
         let secondary = crate::render::palette().2;
         let accent = if mode.0 { 0xff195cba } else { 0xffa4d5ff };
-        let mut y = 45;
+        let question = QUESTION.load(Ordering::Acquire);
+        address.set_visible(question == ADDRESS);
+        send.set_visible(question == ADDRESS);
+        create.set_visible(question == OPERATION);
+        view.set_visible(question == OPERATION);
+        if question == ADDRESS && !expanded {
+            address.focus();
+        }
+        let mut y = if question == 0 { 45 } else { 80 };
         let mut markers = Vec::new();
         let mut text = Vec::new();
         for (i, label) in u.rows.iter().enumerate() {
@@ -320,7 +507,15 @@ pub fn begin(s: &mut RunnerState, query: String) {
             }
             y += 8;
         }
-        let lines = wrap(&u.body, width - 36, 0, 13);
+        let mut lines = wrap(&u.body, width - 36, 0, 13);
+        let extra = if expanded {
+            wrap(&history(), width - 36, 0, 13)
+        } else {
+            Vec::new()
+        };
+        if !u.confirm || y + 53 + 17 * (lines.len() + extra.len()) as u32 <= limit {
+            lines.extend(extra);
+        }
         if y + 70 > limit || (u.confirm && y + 53 + 17 * lines.len() as u32 > limit) {
             // Never authorize an action if the entire request is not visible.
             CANCELLED.store(true, Ordering::Release);
@@ -365,9 +560,16 @@ pub fn begin(s: &mut RunnerState, query: String) {
         stop.set_text(if u.done { "Schließen" } else { "Abbrechen" });
         accept.set_position((width - 106) as i32, by);
         accept.set_visible(u.confirm && !APPROVED.load(Ordering::Acquire));
-        more.set_position(15, by);
-        more.set_visible(lines.len() > count && !u.confirm);
+        let edit = u.done && matches!(u.title.as_str(), "Aufgabe angehalten" | "Angehalten");
+        trail.set_visible(true);
+        trail.set_position(15, by);
+        trail.set_text(if expanded { "Weniger" } else { "Verlauf" });
+        back.set_visible(edit);
+        back.set_position(94, by);
+        more.set_position(94, by);
+        more.set_visible(lines.len() > count && !u.confirm && !edit);
     });
+    PANEL_TIMER.store(timer, Ordering::Release);
     let apps = s
         .apps
         .iter()

@@ -1383,6 +1383,17 @@ pub extern "C" fn anyui_textfield_get_selection(
     0
 }
 
+/// Enable visual wrapping while preserving Enter-to-submit and byte offsets.
+#[no_mangle]
+pub extern "C" fn anyui_textfield_wrap_lines(id: ControlId, limit:u32) -> u32 {
+    if let Some(tf)=state().controls.iter_mut().find(|c|c.id()==id).and_then(as_textfield){
+        tf.wrap_lines=limit.clamp(1,32);
+        tf.text_base.base.mark_dirty();
+        return tf.lines().0.len().min(tf.wrap_lines as usize) as u32;
+    }
+    1
+}
+
 /// Set the maximum text length for a TextField (0 = unlimited).
 #[no_mangle]
 pub extern "C" fn anyui_textfield_set_max_length(id: ControlId, max_len: u32) {

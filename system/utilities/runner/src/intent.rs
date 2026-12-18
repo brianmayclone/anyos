@@ -41,6 +41,7 @@ pub fn candidate(q: &str) -> bool {
                 || matches!(
                     w.as_str(),
                     "richte"
+                        | "mailkonto"
                         | "einrichten"
                         | "erstelle"
                         | "anlegen"

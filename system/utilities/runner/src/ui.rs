@@ -44,11 +44,12 @@ pub fn build() {
     canvas.set_position(0, 0);
     win.add(&canvas);
 
-    render::draw(&canvas, width, render::SEARCH_HEIGHT, &[], &apps_list, 0);
+    render::draw(&canvas, width, render::SEARCH_HEIGHT, 0, &[], &apps_list, 0);
     canvas.on_click(|_| on_canvas_click());
 
     let field = ui::TextField::new();
     field.set_size(width - 134, 46);
+    field.set_max_length(4096);
     field.set_position(54, 7);
     field.set_color(0);
     field.set_text_color(render::ink());
@@ -72,7 +73,9 @@ pub fn build() {
     // Catch-up timer for skipped searchd queries
     let mut glassy = ui::theme::glassy_active();
     ui::set_timer(SEARCHD_INTERVAL_MS, move || {
-        if state::get().task_active { return; }
+        if state::get().task_active {
+            return;
+        }
         let active = ui::theme::glassy_active();
         if active != glassy {
             glassy = active;
@@ -88,7 +91,9 @@ pub fn build() {
 }
 
 fn on_query_changed() {
-    if state::get().task_active { return; }
+    if state::get().task_active {
+        return;
+    }
     let s = state::get();
     let query = read_query(s.field_id);
 
@@ -137,9 +142,9 @@ fn on_catchup_tick() {
 
 fn read_query(field_id: u32) -> anyos_std::String {
     let ctrl = ui::Control::from_id(field_id);
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 4097];
     let len = ctrl.get_text(&mut buf) as usize;
-    let text = core::str::from_utf8(&buf[..len.min(256)]).unwrap_or("");
+    let text = core::str::from_utf8(&buf[..len.min(buf.len())]).unwrap_or("");
     anyos_std::String::from(text)
 }
 
@@ -154,13 +159,17 @@ fn move_selection(delta: i32) {
 }
 
 fn on_submit() {
-    if state::get().task_active { return; }
+    if state::get().task_active {
+        return;
+    }
     let s = state::get();
     if let Some(result) = s.results.get(s.selected) {
         s.launch = Some(match result {
             SearchResult::Task => {
                 let query = read_query(s.field_id);
-                if !crate::intent::candidate(&query) { return; }
+                if !crate::intent::candidate(&query) {
+                    return;
+                }
                 s.task_active = true;
                 crate::task::begin(s, query);
                 return;
@@ -173,10 +182,12 @@ fn on_submit() {
 }
 
 fn on_canvas_click() {
-    if state::get().task_active { return; }
+    if state::get().task_active {
+        return;
+    }
     let s = state::get();
     let (_mx, my, _btn) = s.canvas.get_mouse();
-    if let Some(idx) = render::hit_test(&s.results[s.first..s.end], my) {
+    if let Some(idx) = render::hit_test(&s.results[s.first..s.end], my - s.extra as i32) {
         s.selected = s.first + idx;
         on_submit();
     }
@@ -184,7 +195,12 @@ fn on_canvas_click() {
 
 fn redraw() {
     let s = state::get();
-    let new_h = render::calc_height(&s.results).min(s.limit);
+    let field = ui::Control::from_id(s.field_id);
+    let lines = field.textfield_wrap_lines((s.limit.saturating_sub(155) / 28 + 1).clamp(1, 8));
+    let extra = lines.saturating_sub(1) * 28;
+    field.set_size(s.width - 134, 46 + extra);
+    s.extra = extra;
+    let new_h = (render::calc_height(&s.results) + extra).min(s.limit);
     if new_h != s.current_height {
         let (sw, sh) = ui::screen_size();
         s.win.resize(s.width, new_h);
@@ -195,11 +211,13 @@ fn redraw() {
         s.current_height = new_h;
     }
     s.first = s.first.min(s.selected);
-    while s.first < s.selected && render::calc_height(&s.results[s.first..=s.selected]) > new_h {
+    while s.first < s.selected
+        && render::calc_height(&s.results[s.first..=s.selected]) + extra > new_h
+    {
         s.first += 1;
     }
     let mut end = s.first;
-    while end < s.results.len() && render::calc_height(&s.results[s.first..=end]) <= new_h {
+    while end < s.results.len() && render::calc_height(&s.results[s.first..=end]) + extra <= new_h {
         if let SearchResult::App { app_idx } = s.results[end] {
             let item = &mut s.apps[app_idx];
             item.icon.get_or_insert_with(|| apps::load_icon(&item.path));
@@ -211,8 +229,21 @@ fn redraw() {
         &s.canvas,
         s.width,
         new_h,
+        extra,
         &s.results[s.first..end],
         &s.apps,
         s.selected - s.first,
     );
+}
+
+pub fn resume_search() {
+    let s = state::get();
+    s.task_active = false;
+    s.current_height = 0;
+    s.canvas.set_visible(true);
+    let field = ui::Control::from_id(s.field_id);
+    field.set_visible(true);
+    field.focus();
+    field.set_textfield_cursor(read_query(s.field_id).len() as u32);
+    on_query_changed();
 }

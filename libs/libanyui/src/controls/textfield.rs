@@ -22,6 +22,7 @@ pub struct TextField {
 
     /// Horizontal scroll offset (pixels) for long text.
     scroll_x: i32,
+    pub(crate) wrap_lines: u32,
     /// Selection anchor (byte offset). If != cursor_pos, text is selected.
     sel_anchor: usize,
     /// Whether a mouse drag selection is in progress.
@@ -44,6 +45,7 @@ impl TextField {
             prefix_width: 28,
             postfix_width: 28,
             scroll_x: 0,
+            wrap_lines: 1,
             sel_anchor: 0,
             dragging: false,
             max_length: 0,
@@ -157,6 +159,10 @@ impl TextField {
 
     /// Ensure cursor is visible by adjusting scroll_x.
     fn ensure_cursor_visible(&mut self) {
+        if self.wrap_lines > 1 && !self.password_mode {
+            self.scroll_x = 0;
+            return;
+        }
         let fs = self.text_base.text_style.font_size;
         let display = self.display_text();
         let cursor = self.cursor_pos.min(display.len());
@@ -177,12 +183,66 @@ impl TextField {
         }
     }
 
+    pub(crate) fn lines(&self) -> (Vec<(usize, usize)>, usize, u32) {
+        let font = self.text_base.text_style.font_size;
+        let width = (self.text_area_right() - self.text_area_left() - 3).max(1) as u32;
+        let bytes = &self.text_base.text;
+        let mut lines = Vec::new();
+        let mut a = 0;
+        loop {
+            let mut end = a;
+            let mut space = a;
+            while end < bytes.len() {
+                let next = next_boundary(bytes, end);
+                if end > a && crate::draw::text_width_n_at(&bytes[a..next], next - a, font) > width
+                {
+                    if space > a {
+                        end = space;
+                    }
+                    break;
+                }
+                if bytes[end].is_ascii_whitespace() {
+                    space = next;
+                }
+                end = next;
+            }
+            lines.push((a, end));
+            a = end;
+            if a == bytes.len() {
+                break;
+            }
+        }
+        let cursor = lines
+            .iter()
+            .rposition(|&(a, _)| a <= self.cursor_pos)
+            .unwrap_or(0);
+        let start = (cursor + 1).saturating_sub(self.wrap_lines as usize);
+        (lines, start, font as u32 + 5)
+    }
+
     /// Convert a local x coordinate (relative to control) to a byte position.
-    fn x_to_pos(&self, local_x: i32) -> usize {
+    fn x_to_pos(&self, local_x: i32, local_y: i32) -> usize {
+        if self.wrap_lines > 1 && !self.password_mode {
+            let (lines, start, step) = self.lines();
+            let index = start + local_y.saturating_sub(10).max(0) as usize / step as usize;
+            let &(a, b) = lines.get(index).unwrap_or(lines.last().unwrap());
+            let bytes = &self.text_base.text[a..b];
+            return a + floor_boundary(
+                bytes,
+                crate::draw::text_hit_test(
+                    bytes,
+                    local_x - self.text_area_left(),
+                    self.text_base.text_style.font_size,
+                ),
+            );
+        }
         let fs = self.text_base.text_style.font_size;
         let display = self.display_text();
         let text_local_x = local_x - self.text_area_left() + self.scroll_x;
-        floor_boundary(&self.text_base.text, crate::draw::text_hit_test(&display, text_local_x, fs))
+        floor_boundary(
+            &self.text_base.text,
+            crate::draw::text_hit_test(&display, text_local_x, fs),
+        )
     }
 
     /// Find the start of the previous word boundary.
@@ -344,6 +404,55 @@ impl Control for TextField {
         let scaled_scroll_x = crate::theme::scale_i32(self.scroll_x);
         let text_x = x + text_left - scaled_scroll_x;
 
+        if self.wrap_lines > 1 && !self.password_mode && !self.text_base.text.is_empty() {
+            let (lines, start, step) = self.lines();
+            let (left, right) = self.selection_range();
+            for (i, &(a, b)) in lines
+                .iter()
+                .skip(start)
+                .take(self.wrap_lines as usize)
+                .enumerate()
+            {
+                let bytes = &self.text_base.text[a..b];
+                let pos = |n: usize| {
+                    x + text_left
+                        + crate::draw::text_width_n_at(bytes, n.clamp(a, b) - a, font_size) as i32
+                };
+                let top = y + crate::theme::scale_i32(10 + (i as u32 * step) as i32);
+                if self.focused && left < b && right > a && left != right {
+                    crate::draw::fill_rect(
+                        &clipped,
+                        pos(left),
+                        top,
+                        (pos(right) - pos(left)).max(0) as u32,
+                        font_size as u32 + 3,
+                        crate::theme::with_alpha(accent, 95),
+                    );
+                }
+                crate::draw::draw_text_sized(
+                    &clipped,
+                    x + text_left,
+                    top,
+                    text_color,
+                    bytes,
+                    font_size,
+                );
+                if self.focused
+                    && self.cursor_pos >= a
+                    && (self.cursor_pos < b || b == self.text_base.text.len())
+                {
+                    crate::draw::fill_rect(
+                        &clipped,
+                        pos(self.cursor_pos),
+                        top,
+                        crate::theme::scale(2),
+                        font_size as u32 + 3,
+                        accent,
+                    );
+                }
+            }
+            return;
+        }
         if self.text_base.text.is_empty() && !self.placeholder.is_empty() {
             crate::draw::draw_text_sized(
                 &clipped,
@@ -408,7 +517,7 @@ impl Control for TextField {
     }
 
     fn handle_mouse_down(&mut self, lx: i32, _ly: i32, _button: u32) -> EventResponse {
-        let pos = self.x_to_pos(lx);
+        let pos = self.x_to_pos(lx, _ly);
         self.cursor_pos = pos;
         self.sel_anchor = pos;
         self.dragging = true;
@@ -420,7 +529,7 @@ impl Control for TextField {
         if !self.dragging {
             return EventResponse::IGNORED;
         }
-        let pos = self.x_to_pos(lx);
+        let pos = self.x_to_pos(lx, _ly);
         self.cursor_pos = pos;
         self.ensure_cursor_visible();
         EventResponse::CONSUMED
@@ -438,7 +547,7 @@ impl Control for TextField {
 
     fn handle_double_click(&mut self, lx: i32, _ly: i32, _button: u32) -> EventResponse {
         // Select the word under cursor.
-        let pos = self.x_to_pos(lx);
+        let pos = self.x_to_pos(lx, _ly);
         let text = &self.text_base.text;
         if text.is_empty() {
             return EventResponse::CONSUMED;
@@ -547,8 +656,10 @@ impl Control for TextField {
         // Printable character input.
         if let Some(ch) = char::from_u32(char_code).filter(|ch| !ctrl && !ch.is_control()) {
             let (start, end) = self.selection_range();
-            if self.read_only || (self.max_length > 0
-                && self.text_base.text.len().saturating_sub(end - start) + ch.len_utf8() > self.max_length)
+            if self.read_only
+                || (self.max_length > 0
+                    && self.text_base.text.len().saturating_sub(end - start) + ch.len_utf8()
+                        > self.max_length)
             {
                 return EventResponse::CONSUMED;
             }

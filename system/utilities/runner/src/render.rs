@@ -82,6 +82,7 @@ pub fn draw(
     canvas: &ui::Canvas,
     w: u32,
     h: u32,
+    extra:u32,
     results: &[SearchResult],
     apps: &[AppEntry],
     selected: usize,
@@ -101,9 +102,10 @@ pub fn draw(
     panel.search(23, 19, secondary);
     panel.round(w - 61, 20, 40, 24, 7, key);
     if !results.is_empty() {
-        panel.round(20, SEARCH_HEIGHT - 1, w - 40, 1, 0, edge);
+        panel.round(20, SEARCH_HEIGHT + extra - 1, w - 40, 1, 0, edge);
     }
     for (idx, y, rh, _) in rows(results) {
+        let y=y+extra;
         if idx == selected {
             panel.round(10, y, w - 20, rh, 11, selection);
         }
@@ -147,6 +149,7 @@ pub fn draw(
     }
     canvas.draw_text((w - 52) as i32, 25, secondary, 0, 12, "Esc");
     for (idx, y, rh, heading) in rows(results) {
+        let y=y+extra;
         let r = &results[idx];
         if heading {
             canvas.draw_text(24, y as i32 - 23, secondary, 1, 12, r.category().label());

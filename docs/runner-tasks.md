@@ -64,3 +64,14 @@ revalidates installed bundles. It provides `application_open` and resolves
 the anyMail operations through the same provider registry as
 `ai mcp --desktop`. Opening anyMail and displaying the newly created
 account share one application launch via `mail_show_account`.
+
+## Clarifying and correcting a request
+
+“Mailkonto verwalten” offers a choice between setting up a local profile
+and displaying a saved one. If the address is missing, type it into the
+panel and press Enter. Creating a profile still requires an additional
+explicit confirmation. **Verlauf** shows only fixed milestone labels,
+without the address or message contents. **Bearbeiten** returns an unclear
+request to the original search field with focus at the end. Longer requests
+wrap visually, preserving the original text. Enter submits the selected
+result. Task requests are limited to 1,024 Unicode scalar values.

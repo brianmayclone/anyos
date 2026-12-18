@@ -35,6 +35,7 @@ pub fn active() -> bool {
 }
 pub(super) fn collect(peer: &mut Client, query: &str) -> Result<()> {
     let raw = call(peer, "mail_recent", object([("limit", int(10))]))?;
+    mark(7);
     let rows = libmcp::parse(&raw).ok_or("Ungültige E-Mail-Antwort")?;
     let rows = rows.as_array().ok_or("Keine Nachrichten verfügbar")?;
     if rows.is_empty() {
@@ -115,6 +116,7 @@ pub(super) fn collect(peer: &mut Client, query: &str) -> Result<()> {
         .any(|w| w.starts_with("wichtig") || w.starts_with("wichig"));
     let digest = Box::new(Digest { items, important });
     anyos_std::println!("runner: LibInfer digest ready, {} previews", ids.len());
+    mark(8);
     READY.store(Box::into_raw(digest), Ordering::Release);
     while !cancelled() {
         let selected = OPEN.swap(0, Ordering::AcqRel);
@@ -134,7 +136,13 @@ pub(super) fn collect(peer: &mut Client, query: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn attach(win: ui::Window, previous: ui::Canvas, stop: ui::Button, more: ui::Button) {
+pub(super) fn attach(
+    win: ui::Window,
+    previous: ui::Canvas,
+    stop: ui::Button,
+    more: ui::Button,
+    trail: ui::Button,
+) -> u32 {
     // Defer all inbox controls until after explicit task selection and fetch.
     let mut installed = false;
     ui::set_timer(90, move || {
@@ -147,8 +155,9 @@ pub(super) fn attach(win: ui::Window, previous: ui::Canvas, stop: ui::Button, mo
         previous.set_visible(false);
         stop.set_visible(false);
         more.set_visible(false);
+        trail.set_visible(false);
         view(win, *data);
-    });
+    })
 }
 
 fn view(win: ui::Window, mut data: Digest) {

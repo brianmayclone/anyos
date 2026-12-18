@@ -125,6 +125,7 @@ pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
 /// Full filter: apps + blocking searchd query.
 pub fn filter_all(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
     let mut results = filter_apps(apps, query);
+    if crate::intent::candidate(query) || query.contains('@') { return results; }
 
     if query.len() >= 2 {
         let file_results = searchd::search(query);

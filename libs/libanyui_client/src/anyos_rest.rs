@@ -219,6 +219,7 @@ struct AnyuiLib {
     textfield_get_cursor: extern "C" fn(u32) -> u32,
     textfield_set_selection: extern "C" fn(u32, u32, u32),
     textfield_get_selection: extern "C" fn(u32, *mut u32, *mut u32) -> u32,
+    textfield_wrap_lines: Option<extern "C" fn(u32, u32) -> u32>,
     textfield_set_max_length: extern "C" fn(u32, u32),
     textarea_set_read_only: extern "C" fn(u32, u32),
     textarea_select_all: extern "C" fn(u32),
@@ -586,6 +587,7 @@ pub fn init() -> bool {
             textfield_get_cursor: resolve(&handle, "anyui_textfield_get_cursor"),
             textfield_set_selection: resolve(&handle, "anyui_textfield_set_selection"),
             textfield_get_selection: resolve(&handle, "anyui_textfield_get_selection"),
+            textfield_wrap_lines: resolve_optional(&handle, "anyui_textfield_wrap_lines"),
             textfield_set_max_length: resolve(&handle, "anyui_textfield_set_max_length"),
             textarea_set_read_only: resolve(&handle, "anyui_textarea_set_read_only"),
             textarea_select_all: resolve(&handle, "anyui_textarea_select_all"),
@@ -1330,6 +1332,11 @@ impl Control {
     }
 
     // ── Focus ──
+
+    /// Enable soft wrapping, returning the visible line count. Enter still submits.
+    pub fn textfield_wrap_lines(&self, max_lines:u32)->u32 {
+        lib().textfield_wrap_lines.map_or(1, |wrap|wrap(self.id,max_lines))
+    }
 
     /// Programmatically set keyboard focus to this control.
     pub fn focus(&self) {
