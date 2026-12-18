@@ -15,13 +15,50 @@ void *malloc(size_t);
 void free(void *);
 
 enum { OK, FAILURE, INVALID, NO_MEMORY, BUSY, UNSUPPORTED = 6, VERSION = 17, UNINITIALIZED };
-static u32 sessions[32], serial;
+// The WXE renderer executes synchronously on the calling thread. In
+// suppressed-thread mode the application owns notification lifetimes
+// around its message loop, independently of the GDI+ startup tokens.
+static u32 sessions[32], loops[32], serial;
+static unsigned suppressed;
+static unsigned char session_lock;
+enum { NORMAL = 0x56000000, SUPPRESSED = 0x57000000, LOOP = 0x58000000 };
 
+static void lock_sessions(void) {
+    while (__atomic_test_and_set(&session_lock, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+}
+static void unlock_sessions(void) {
+    __atomic_clear(&session_lock, __ATOMIC_RELEASE);
+}
+static u32 reserve(u32 *slots, u32 kind) {
+    for (unsigned i = 0; i < 32; i++) {
+        if (slots[i]) continue;
+        u32 token = kind | ((++serial & 0x7ffff) << 5) | i;
+        __atomic_store_n(slots + i, token, __ATOMIC_RELEASE);
+        return token;
+    }
+    return 0;
+}
 static int active(void) {
     for (unsigned i = 0; i < 32; i++)
         if (__atomic_load_n(sessions + i, __ATOMIC_ACQUIRE))
             return 1;
     return 0;
+}
+static int __stdcall hook(uintptr_t *out) {
+    if (!out) return INVALID;
+    lock_sessions();
+    int enabled = suppressed != 0;
+    u32 token = enabled ? reserve(loops, LOOP) : 0;
+    unlock_sessions();
+    *out = token;
+    return !enabled ? UNINITIALIZED : token ? OK : NO_MEMORY;
+}
+static void __stdcall unhook(uintptr_t token) {
+    lock_sessions();
+    if (loops[token & 31] == token)
+        loops[token & 31] = 0;
+    unlock_sessions();
 }
 int WIN(GdiplusStartup, 12) GdiplusStartup(uintptr_t *out, const u32 *input, uintptr_t *hooks) {
     if (!input || !out)
@@ -29,25 +66,30 @@ int WIN(GdiplusStartup, 12) GdiplusStartup(uintptr_t *out, const u32 *input, uin
     *out = 0;
     if (*input != 1 && *input != 2)
         return VERSION;
-    if (input[2 * sizeof(uintptr_t) / sizeof(u32)])
-        return hooks ? UNSUPPORTED : INVALID;
-    if (hooks)
-        hooks[0] = hooks[1] = 0;
-    for (unsigned i = 0; i < 32; i++) {
-        u32 old = 0;
-        u32 token = 0x56000000 | ((__atomic_add_fetch(&serial, 1, __ATOMIC_RELAXED) & 0x7ffff) << 5) | i;
-        if (__atomic_compare_exchange_n(&sessions[i], &old, token, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
-            *out = token;
-            return OK;
-        }
+    int manual = input[2 * sizeof(uintptr_t) / sizeof(u32)] != 0;
+    if (manual && !hooks)
+        return INVALID;
+    lock_sessions();
+    u32 token = reserve(sessions, manual ? SUPPRESSED : NORMAL);
+    if (manual && token)
+        ++suppressed;
+    unlock_sessions();
+    if (hooks) {
+        hooks[0] = manual && token ? (uintptr_t)hook : 0;
+        hooks[1] = manual && token ? (uintptr_t)unhook : 0;
     }
-    return NO_MEMORY;
+    *out = token;
+    return token ? OK : NO_MEMORY;
 }
 void WIN(GdiplusShutdown, 4) GdiplusShutdown(uintptr_t value) {
-    if (value > UINT32_MAX)
-        return;
-    u32 token = (u32)value;
-    __atomic_compare_exchange_n(&sessions[token & 31], &token, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    lock_sessions();
+    if (value && sessions[value & 31] == value) {
+        __atomic_store_n(sessions + (value & 31), 0, __ATOMIC_RELEASE);
+        if ((value & 0xff000000) == SUPPRESSED && !--suppressed)
+            for (unsigned i = 0; i < 32; ++i)
+                loops[i] = 0;
+    }
+    unlock_sessions();
 }
 WIN(GdipAlloc, 4) void *GdipAlloc(size_t bytes) { return malloc(bytes); }
 void WIN(GdipFree, 4) GdipFree(void *p) {

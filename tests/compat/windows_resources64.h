@@ -6,7 +6,10 @@ IMPORT unsigned SizeofResource(uintptr_t, uintptr_t);
 IMPORT const Unit *LockResource(uintptr_t);
 #include "windows_stream.h"
 
+#include "windows_gdip_hooks.h"
 static void test_gdiplus64(void) {
+    if (!test_gdip_hooks())
+        ExitProcess(216);
     uintptr_t lib = LoadLibraryA("gdiplus.dll");
     int (*start)(uintptr_t *, void *, void *) = GetProcAddress(lib, "GdiplusStartup");
     void (*stop)(uintptr_t) = GetProcAddress(lib, "GdiplusShutdown");

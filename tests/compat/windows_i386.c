@@ -178,7 +178,12 @@ static int icon_test(void) {
            DestroyIcon(small) && !GdipBitmapGetPixel(image, 0, 0, &argb) && argb == 0x00123456 &&
            !GdipDisposeImage(image) && DestroyIcon(icon) && LoadIconW(module, L"APPICON") == icon;
 }
+API u32 LoadLibraryExA(const char *, u32, u32);
+API void *GetProcAddress(u32, const char *);
+#include "windows_gdip_hooks.h"
 static int graphics_test(void) {
+    if (!test_gdip_hooks())
+        return 0;
     u32 t, other, in[4] = {1}, brush, image, copy, context, argb;
     u32 pixels[4] = {0, 0, 0xff0000ff, 0};
     if (GdipCreateSolidFill(0, &brush) != 18 || GdiplusStartup(&t, in, 0) || GdiplusStartup(&other, in, 0) ||
@@ -258,7 +263,6 @@ API u32 RtlUnwind(void *, void *, void *, u32);
 API int LCIDToLocaleName(u32, uint16_t *, int, u32);
 API u32 LocaleNameToLCID(const uint16_t *, u32);
 API void RaiseException(u32, u32, u32, const u32 *);
-API u32 LoadLibraryExA(const char *, u32, u32);
 API void FreeLibraryAndExitThread(u32, u32);
 API int SetDefaultDllDirectories(u32);
 API int SetProcessMitigationPolicy(u32, const u32 *, u32);
@@ -338,7 +342,6 @@ API u32 GetProcessHeap(void);
 API void *HeapAlloc(u32, u32, u32);
 API int HeapFree(u32, u32, void *);
 API char *GetCommandLineA(void);
-API void *GetProcAddress(u32, const char *);
 #include "windows_memory_status.h"
 #include "windows_shlwapi.h"
 #include "windows_parameters.h"
