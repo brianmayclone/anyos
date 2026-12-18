@@ -143,6 +143,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
     match lower {
         "display" => Some(Property::Display),
         "fill" => Some(Property::SvgFill),
+        "stroke" => Some(Property::SvgStroke),
         "color" | "-webkit-text-fill-color" => Some(Property::Color),
         "background-color" => Some(Property::BackgroundColor),
         "background" => Some(Property::Background),

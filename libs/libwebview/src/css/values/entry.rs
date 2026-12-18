@@ -136,6 +136,7 @@ fn is_color_property(p: &Property) -> bool {
         p,
         Property::Color
             | Property::SvgFill
+            | Property::SvgStroke
             | Property::BackgroundColor
             | Property::Background
             | Property::BorderColor

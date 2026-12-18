@@ -2,16 +2,16 @@
 use crate::WebView;
 use alloc::{string::String, vec::Vec};
 
-/// Add matched solid fills to the original XML without round-tripping path
+/// Add matched solid paints to the original XML without round-tripping path
 /// data, mixed-case attribute names or entity references through HTML.
-pub fn apply_svg_fills(view: &WebView, root: usize, svg: String) -> String {
+pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
     use crate::dom::{Attr, Dom, NodeType, Tag};
     use core::fmt::Write;
     const LIMIT: usize = 256 * 1024;
     let Some(css) = view.prepared_stylesheets.as_ref() else {
         return svg;
     };
-    if !css.has_svg_fill || svg.len() > LIMIT {
+    if !css.has_svg_paint || svg.len() > LIMIT {
         return svg;
     }
     let Some(source) = view.dom() else { return svg };
@@ -109,20 +109,35 @@ pub fn apply_svg_fills(view: &WebView, root: usize, svg: String) -> String {
     let mut out = String::new();
     let mut prev = 0;
     let mut remaining = LIMIT - svg.len();
-    for (i, fill) in css.svg_fills(&dom, start).into_iter().enumerate() {
-        let Some(color) = fill else { continue };
+    for (i, paints) in css.svg_paints(&dom, start).into_iter().enumerate() {
+        use crate::css::CssValue;
         let id = start + i;
-        if dom.attr(id, "fill").is_some() || dom.attr(id, "style").is_some() {
+        if dom.attr(id, "style").is_some() {
             continue;
         }
-        let Some(left) = remaining.checked_sub(" fill=\"#000000\"".len()) else {
-            return svg;
-        };
-        remaining = left;
-        let slot = slots[i];
-        out.push_str(&svg[prev..slot]);
-        let _ = write!(out, " fill=\"#{:06x}\"", color & 0x00ff_ffff);
-        prev = slot;
+        for (attr, paint) in ["fill", "stroke"].into_iter().zip(paints) {
+            if dom.attr(id, attr).is_some() {
+                continue;
+            }
+            let color;
+            let value = match paint {
+                Some(CssValue::Color(rgb)) if rgb >> 24 == 255 => {
+                    color = alloc::format!("#{:06x}", rgb & 0x00ff_ffff);
+                    &color[..]
+                }
+                Some(CssValue::CurrentColor) => "currentColor",
+                Some(CssValue::None | CssValue::Color(0)) => "none",
+                _ => continue,
+            };
+            let Some(left) = remaining.checked_sub(attr.len() + value.len() + 4) else {
+                return svg;
+            };
+            remaining = left;
+            let slot = slots[i];
+            out.push_str(&svg[prev..slot]);
+            let _ = write!(out, " {attr}=\"{value}\"");
+            prev = slot;
+        }
     }
     if prev == 0 {
         return svg;
@@ -282,7 +297,7 @@ impl<'a> LocalSvgRoots<'a> {
             }
             let mut remaining = LIMIT - start - base;
             defs.push_str("<symbol");
-            for key in ["id", "fill", "stroke", "style", "viewBox"] {
+            for key in ["id", "class", "fill", "stroke", "style", "viewBox"] {
                 if let Some(v) = dom.attr(target, key) {
                     // Charge the space, name, equals sign and both quotes.
                     let Some(rest) = remaining.checked_sub(key.len() + 4) else {
@@ -355,9 +370,26 @@ mod tests {
                 "<path fill=\"#8dc63f\" class=\"b\"/>",
                 1,
             );
-        assert_eq!(apply_svg_fills(&view, id, svg.into()), expected);
+        assert_eq!(apply_svg_paints(&view, id, svg.into()), expected);
         let big = alloc::format!("{svg}{}", " ".repeat(256 * 1024 - svg.len()));
-        assert_eq!(apply_svg_fills(&view, id, big.clone()), big);
+        assert_eq!(apply_svg_paints(&view, id, big.clone()), big);
+    }
+
+    #[test]
+    fn local_symbols_take_css_stroke_from_each_use_site() {
+        let mut view = WebView::new_headless(400, 200);
+        view.set_html_no_js(r##"<style>.line { stroke:currentColor }</style>
+            <svg id="source" class="line" fill="none"><path d="M1 1L4 4"/></svg>
+            <svg id="icon"><use href="#source"/></svg>"##);
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
+        let inner = LocalSvgRoots::new(dom).prepare(id, dom.text_content(dom.get(id).children[0]));
+        let xml = apply_svg_paints(&view, id, alloc::format!("<svg>{inner}</svg>"));
+        for color in [0x112233, 0xeeeeee] {
+            let result = apply_svg_inherited_color(xml.clone(), Some(color));
+            assert!(result.contains(&alloc::format!("<symbol stroke=\"#{color:06x}\"")));
+            assert!(result.contains("fill=\"none\""));
+        }
     }
 
     #[test]

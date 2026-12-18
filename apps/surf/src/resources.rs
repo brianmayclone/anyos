@@ -1826,7 +1826,7 @@ pub(crate) fn queue_inline_svgs(
             };
 
             let inner = local.prepare(node_id, inner);
-            let svg = libwebview::inline_svg::apply_svg_fills(webview, node_id, reconstruct_inline_svg(attrs, &inner));
+            let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, reconstruct_inline_svg(attrs, &inner));
             let svg = apply_svg_inherited_color(
                 svg,
                 webview.resolved_style_ref(node_id).map(|style| style.color),
@@ -1891,7 +1891,7 @@ pub(crate) fn reraster_inline_svgs_with_sprite(
                 continue;
             };
             let inner = local.prepare(node_id, inner);
-            let svg = libwebview::inline_svg::apply_svg_fills(webview, node_id, reconstruct_inline_svg(attrs, &inner));
+            let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, reconstruct_inline_svg(attrs, &inner));
             // Sprite content (e.g. fill="var(--primary-color)") would survive
             // through apply_svg_inherited_color if we ran it first, so expand
             // the sprite uses *before* substituting CSS variables / fills.

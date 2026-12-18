@@ -201,6 +201,7 @@ pub enum Property {
     Display,
     Color,
     SvgFill,
+    SvgStroke,
     BackgroundColor,
     Background,
     FontSize,

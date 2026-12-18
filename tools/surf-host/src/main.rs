@@ -4420,7 +4420,7 @@ fn rasterize_inline_svgs(
 
     let mut rasterized_any = false;
     for (node_id, inner, attrs) in &svg_nodes {
-        let svg_markup = libwebview::inline_svg::apply_svg_fills(wv, *node_id, reconstruct_inline_svg(attrs, inner));
+        let svg_markup = libwebview::inline_svg::apply_svg_paints(wv, *node_id, reconstruct_inline_svg(attrs, inner));
         let svg_markup = expand_external_svg_uses(&svg_markup, base_url);
         let svg_markup = apply_svg_inherited_color(
             svg_markup,

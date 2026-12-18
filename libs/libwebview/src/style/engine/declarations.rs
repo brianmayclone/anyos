@@ -2246,7 +2246,7 @@ pub fn apply_declaration(
             }
         }
         // Inline SVG descendants are parsed separately at raster time.
-        Property::SvgFill => {}
+        Property::SvgFill | Property::SvgStroke => {}
         Property::CustomProperty(_) => {
             // Custom properties stored separately in resolve_styles; no-op here.
         }
