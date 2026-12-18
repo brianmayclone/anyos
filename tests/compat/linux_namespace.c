@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
@@ -103,6 +104,87 @@ static int mount_child(void *arg) {
     // A final binding remains active when the child exits. The parent
     // must continue to see the original target.
     CHECK(mount(b->source, b->target, NULL, MS_BIND, NULL) == 0);
+    return 0;
+}
+
+static int tmpfs_child(const char *covered) {
+    CHECK(unshare(CLONE_NEWUSER | CLONE_NEWNS) == 0);
+    CHECK(mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL) == 0);
+    CHECK(mount("tmpfs", "/proc", "tmpfs", 0, NULL) < 0 && errno == EPERM);
+    CHECK(mount("tmpfs", "/tmp", "tmpfs", 0, "bogus=1") < 0 && errno == EINVAL);
+    CHECK(mount("tmpfs", "/tmp", "tmpfs", MS_RDONLY, NULL) < 0);
+    CHECK(mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL) == 0);
+    CHECK(access(covered, F_OK) < 0 && errno == ENOENT);
+    CHECK(chdir("/tmp") == 0 && !mkdir("newroot", 0755) && !mkdir("oldroot", 0755));
+    CHECK(!mount("newroot", "newroot", NULL, MS_BIND | MS_REC | MS_SILENT | 0xc0ed0000UL, NULL));
+    CHECK(!mkdir("newroot/data", 0700));
+    CHECK(!mount("tmpfs", "newroot/data", "tmpfs", MS_NOEXEC, "mode=0750,size=8k,nr_inodes=5"));
+    struct stat s;
+    struct statfs fs;
+    CHECK(!stat("/tmp", &s) && (s.st_mode & 01777) == 01777);
+    CHECK(!stat("newroot/data", &s) && (s.st_mode & 0777) == 0750);
+    CHECK(!statfs("newroot/data", &fs) && fs.f_type == 0x01021994 && fs.f_blocks == 2 &&
+          fs.f_bfree == 2 && fs.f_files == 5 && fs.f_ffree == 4 && (fs.f_flags & 14) == 14);
+    int dir = open("newroot/data", O_RDONLY | O_DIRECTORY);
+    int file = openat(dir, "file", O_CREAT | O_EXCL | O_RDWR, 0700);
+    CHECK(dir >= 0 && file >= 0 && write(file, "abcd", 4) == 4);
+    CHECK(access("newroot/data/file", X_OK) < 0 && errno == EACCES);
+    CHECK(ftruncate(file, 8193) < 0 && errno == ENOSPC);
+    CHECK(!ftruncate(file, 2) && !ftruncate(file, 8192));
+    char buf[4096] = {0};
+    CHECK(pread(file, buf, 4, 0) == 4 && !memcmp(buf, "ab\0\0", 4));
+    CHECK(!fstatfs(file, &fs) && fs.f_bfree == 0 && fs.f_ffree == 3);
+    CHECK(!fstat(file, &s) && s.st_size == 8192 && s.st_dev != 0);
+    ino_t ino = s.st_ino;
+    dev_t dev = s.st_dev;
+    CHECK(!rename("newroot/data/file", "newroot/data/renamed"));
+    CHECK(!symlink("renamed", "newroot/data/link"));
+    CHECK(!fstatat(dir, "link", &s, 0) && s.st_ino == ino && s.st_dev == dev);
+    CHECK(rename("newroot/data/link", "other") < 0 && errno == EXDEV);
+    int info = open("/proc/self/mountinfo", O_RDONLY);
+    CHECK(info >= 0 && read(info, buf, sizeof(buf)-1) > 0 && !close(info));
+    CHECK(strstr(buf, " /tmp/newroot/data rw,nosuid,nodev,noexec") && strstr(buf, " - tmpfs tmpfs "));
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        if (unshare(CLONE_NEWNS) || stat("newroot/data/link", &s) ||
+            s.st_ino != ino || umount2("newroot/data", MNT_DETACH) ||
+            !stat("newroot/data/link", &s) || pread(file, buf, 2, 0) != 2 || memcmp(buf, "ab", 2))
+            _exit(1);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(!unlink("newroot/data/link") && !unlink("newroot/data/renamed"));
+    CHECK(!fstatfs(dir, &fs) && fs.f_bfree == 0 && fs.f_ffree == 3);
+    CHECK(!ftruncate(file, 1) && !fstatfs(dir, &fs) && fs.f_bfree == 1);
+    CHECK(!close(file) && !fstatfs(dir, &fs) && fs.f_bfree == 2 && fs.f_ffree == 4);
+    file = openat(dir, "again", O_CREAT | O_RDWR, 0600);
+    CHECK(file >= 0 && write(file, "xyz", 3) == 3);
+    int pinned = open("/tmp", O_PATH | O_DIRECTORY);
+    CHECK(pinned >= 0 && umount("newroot/data") < 0 && errno == EBUSY);
+    CHECK(!close(dir) && !chdir("/") && !umount2("/tmp", MNT_DETACH));
+    CHECK(!fstatfs(pinned, &fs) && fs.f_type == 0x01021994);
+    CHECK(openat(pinned, covered + 5, O_RDONLY) < 0 && !close(pinned));
+    CHECK(!access(covered, F_OK));
+    CHECK(pread(file, buf, 3, 0) == 3 && !memcmp(buf, "xyz", 3));
+    CHECK(!fstatfs(file, &fs) && fs.f_bfree == 1 && !close(file));
+    return 0;
+}
+
+static int isolated_tmpfs(void) {
+    char path[] = "/tmp/covered-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0 && !close(fd));
+    CHECK(mount("tmpfs", "/tmp", "tmpfs", 0, NULL) < 0 && errno == EPERM);
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (!child)
+        _exit(tmpfs_child(path));
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && status == 0);
+    CHECK(!unlink(path));
+    puts("PRIVATE TMPFS PASS");
     return 0;
 }
 
@@ -640,6 +722,7 @@ int main(void) {
     CHECK(stat("/proc/self/ns/user", &before) == 0);
     CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0) == 0);
     CHECK(isolated_mounts() == 0);
+    CHECK(isolated_tmpfs() == 0);
     pid_t pid = clone(child, stack + sizeof(stack), CLONE_NEWUSER | SIGCHLD, &before.st_ino);
     CHECK(pid > 0);
     int status;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::fs::permissions::posix;
+use crate::fs::{permissions::posix, vfs::tmpfs};
 
 pub(super) fn linux_umask(mask: u64) -> u64 {
     use crate::task::scheduler;
@@ -286,7 +286,8 @@ fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u
 
 pub(super) fn linux_visible_mode(anyos_type: u32, mode: u32) -> u32 {
     if let Some(bits) = posix::decode(mode as u16) {
-        return bits as u32;
+        let sticky = anyos_type == 1 && (mode as u16 & tmpfs::STICKY != 0);
+        return bits as u32 | if sticky { 0o1000 } else { 0 };
     }
     if mode == 0 || mode == 0xFFF {
         return match anyos_type {
@@ -819,6 +820,7 @@ pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
     if mounts::busy(&old_path) || mounts::busy(&new_path) {
         return linux_err(EBUSY);
     }
@@ -877,6 +879,7 @@ fn linux_renameat_impl(
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
     if mounts::busy(&old_path) || mounts::busy(&new_path) {
         return linux_err(EBUSY);
     }
@@ -942,6 +945,9 @@ fn linux_link_translated(old_path: &str, new_path: &str, nofollow: bool) -> u64 
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if tmpfs::different_volumes(&old_resolved, &new_resolved) { return linux_err(18); }
+    // A copy would break inode identity and charge the mount twice.
+    if tmpfs::volume(&old_resolved).is_some() { return linux_err(EOPNOTSUPP); }
     if crate::fs::vfs::stat(&new_resolved).is_ok() || crate::fs::vfs::lstat(&new_resolved).is_ok() {
         return linux_err(EEXIST);
     }
@@ -1351,7 +1357,12 @@ fn linux_change_mode(path: &str, mode: u64) -> u64 {
         return linux_err(EPERM);
     }
     let directory = st.file_type == crate::fs::file::FileType::Directory;
-    match crate::fs::vfs::set_mode(&path, posix::encode(mode as u16, directory)) {
+    let encoded = if tmpfs::volume(&path).is_some() {
+        tmpfs::encode_mode(mode as u16, directory)
+    } else {
+        posix::encode(mode as u16, directory)
+    };
+    match crate::fs::vfs::set_mode(&path, encoded) {
         Ok(()) => 0,
         Err(e) => linux_fs_err(e),
     }
@@ -1372,6 +1383,10 @@ pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
     let crate::fs::fd_table::FdKind::File { global_id } = entry.kind else {
         return linux_err(EBADF);
     };
+    if let Some(file) = tmpfs::get(global_id) {
+        let directory = file.node.stat().file_type == crate::fs::file::FileType::Directory;
+        return file.node.chmod(tmpfs::encode_mode(mode as u16, directory)).map_or_else(linux_fs_err, |_| 0);
+    }
     let path = match crate::fs::vfs::path_for_metadata(global_id, false, false) {
         Ok(path) => path,
         Err(e) => return linux_fs_err(e),
@@ -1479,15 +1494,7 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    let ret = if follow_last {
-        crate::fs::vfs::stat(&resolved)
-    } else {
-        crate::fs::vfs::lstat(&resolved)
-    };
-    match ret {
-        Ok(st) => linux_check_access(&st, mode),
-        Err(e) => linux_fs_err(e),
-    }
+    linux_access_translated(&resolved, mode, follow_last)
 }
 
 fn linux_access_translated(path: &str, mode: u64, follow_last: bool) -> u64 {
@@ -1497,6 +1504,8 @@ fn linux_access_translated(path: &str, mode: u64, follow_last: bool) -> u64 {
         crate::fs::vfs::lstat(path)
     };
     match ret {
+        Ok(st) if mode & 1 != 0 && st.file_type == crate::fs::file::FileType::Regular
+            && tmpfs::volume(path).is_some_and(|(ram, _)| ram.quota.noexec) => linux_err(EACCES),
         Ok(st) => linux_check_access(&st, mode),
         Err(crate::fs::vfs::FsError::NotFound) => linux_err(ENOENT),
         Err(crate::fs::vfs::FsError::PermissionDenied) => linux_err(EACCES),
@@ -1698,21 +1707,21 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
 
 fn linux_dirent_inode(parent: &str, name: &str) -> u64 {
     if name == "." {
-        return linux_path_inode(parent).max(1);
+        return linux_stat_identity(parent).1.max(1);
     }
     if name == ".." {
         let parent_path = match parent.rfind('/') {
             Some(0) | None => "/",
             Some(pos) => &parent[..pos],
         };
-        return linux_path_inode(parent_path).max(1);
+        return linux_stat_identity(parent_path).1.max(1);
     }
     let full = if parent == "/" {
         alloc::format!("/{}", name)
     } else {
         alloc::format!("{}/{}", parent, name)
     };
-    linux_path_inode(&full).max(1)
+    linux_stat_identity(&full).1.max(1)
 }
 
 fn linux_fd_metadata_times(global_id: u32) -> Option<crate::fs::timestamps::FileTimes> {
@@ -1750,8 +1759,18 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
     use crate::fs::fd_table::FdKind;
     let path = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
         Some(FdKind::LinuxProc { file, .. }) => return virtual_statfs(file, buf_ptr),
-        Some(FdKind::LinuxPath { id }) => opath::path(id).ok_or(EBADF),
-        Some(FdKind::File { global_id }) => crate::fs::vfs::get_fd_path(global_id).map_err(fs_errno),
+        Some(FdKind::LinuxPath { id }) => {
+            if let Some(node) = opath::ram(id) {
+                return ram_statfs(buf_ptr, &node.quota);
+            }
+            opath::attached_path(id, false)
+        }
+        Some(FdKind::File { global_id }) => {
+            if let Some(file) = tmpfs::get(global_id) {
+                return ram_statfs(buf_ptr, &file.node.quota);
+            }
+            crate::fs::vfs::get_fd_path(global_id).map_err(fs_errno)
+        }
         _ => return linux_err(EBADF),
     };
     match path {
@@ -1765,7 +1784,15 @@ fn virtual_statfs(file: u16, ptr: u64) -> u64 {
     write_statfs(ptr, if device { 0x0102_1994 } else { 0x9fa0 }, 0, 0, 0)
 }
 
+fn ram_statfs(ptr: u64, quota: &tmpfs::Quota) -> u64 {
+    write_statfs_info(ptr, 0x0102_1994, quota.dev, (quota.max_pages * tmpfs::PAGE) as u64,
+        (quota.free_pages() * tmpfs::PAGE) as u64, Some(quota))
+}
+
 fn linux_statfs_translated(path: &str, buf_ptr: u64) -> u64 {
+    if let Some((ram, _)) = tmpfs::volume(path) {
+        return ram_statfs(buf_ptr, &ram.quota);
+    }
     // VFS statfs accepts a mount point, not an arbitrary pathname. Match
     // complete components so a nested volume never reports root capacity.
     let mount = crate::fs::vfs::list_mounts().into_iter()
@@ -1796,6 +1823,10 @@ pub(super) const I386_STATFS64_SIZE: u64 = 84;
 // i386 statfs64 uses 32-bit words surrounding five unpadded u64 counts.
 // fsid is eight bytes on both ABIs. The VFS has no inode counts to report.
 fn write_statfs(ptr: u64, magic: u32, device: u32, total: u64, free: u64) -> u64 {
+    write_statfs_info(ptr, magic, device, total, free, None)
+}
+
+fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, ram: Option<&tmpfs::Quota>) -> u64 {
     const BLOCK: u64 = 4096;
     let compat = compat32();
     let size = if compat { I386_STATFS64_SIZE } else { 120 };
@@ -1816,7 +1847,14 @@ fn write_statfs(ptr: u64, magic: u32, device: u32, total: u64, free: u64) -> u64
         write_u32(ptr, fsid, device);
         write_u32(ptr, fsid + 8, 255);
         write_u32(ptr, fsid + 8 + width, BLOCK as u32);
-        write_u32(ptr, fsid + 8 + width * 2, 0x20); // ST_VALID
+        let mut flags = 0x20; // ST_VALID
+        if let Some(quota) = ram {
+            write_u64(ptr, counts + 24, quota.max_nodes as u64);
+            write_u64(ptr, counts + 32, quota.free_nodes() as u64);
+            flags |= 2 | 4; // ST_NOSUID | ST_NODEV
+            if quota.noexec { flags |= 8; }
+        }
+        write_u32(ptr, fsid + 8 + width * 2, flags);
     }
     0
 }

@@ -89,6 +89,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         13 => LINUX_SYS_TIME,
         15 => LINUX_SYS_CHMOD,
         20 => LINUX_SYS_GETPID,
+        21 => LINUX_SYS_MOUNT,
         30 => LINUX_SYS_UTIME,
         33 => LINUX_SYS_ACCESS,
         37 => LINUX_SYS_KILL,
@@ -98,6 +99,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         41 => LINUX_SYS_DUP,
         42 => LINUX_SYS_PIPE,
         45 => LINUX_SYS_BRK,
+        52 => LINUX_SYS_UMOUNT2,
         // Only fixed-width tty structures. The framebuffer ABI, in
         // particular, embeds unsigned long fields in fb_fix_screeninfo.
         54 if matches!(
@@ -204,6 +206,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
             args[4] = u64::from(number == 320);
             LINUX_SYS_UTIMENSAT
         }
+        310 => LINUX_SYS_UNSHARE,
         321 => LINUX_SYS_SIGNALFD,
         323 => LINUX_SYS_EVENTFD,
         327 => LINUX_SYS_SIGNALFD4,

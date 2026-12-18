@@ -1,6 +1,7 @@
 //! Metadata-only Linux descriptors. Keep the final symlink itself alive across
 //! unlink and dup without opening its target or granting a data descriptor.
 use super::*;
+use crate::fs::vfs::tmpfs;
 use crate::{fs::fd_table::FdKind, sync::spinlock::Spinlock, task::scheduler};
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -19,6 +20,7 @@ struct Entry {
 }
 
 struct PathFile {
+    ram: Option<tmpfs::Pin>,
     flags: u64,
     stat: crate::fs::vfs::StatResult,
     target: Option<String>,
@@ -68,6 +70,7 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
     };
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let file = Arc::new(PathFile {
+        ram: tmpfs::node(&path).map(tmpfs::Pin::new),
         identity: linux_stat_identity(&path),
         stat,
         target,
@@ -120,7 +123,18 @@ pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
     {
         return Err(ENOTDIR);
     }
-    Ok(f.path.clone())
+    let path = f.path.clone();
+    let file = f.file.clone();
+    drop(files);
+    match &file.ram {
+        Some(pin) if !tmpfs::node(&path).is_some_and(|node| Arc::ptr_eq(pin, &node)) => Err(ENOENT),
+        None if tmpfs::volume(&path).is_some() => Err(ENOENT),
+        _ => Ok(path),
+    }
+}
+
+pub(super) fn ram(id: u32) -> Option<Arc<tmpfs::Node>> {
+    get(id)?.ram.as_ref().map(|pin| Arc::clone(pin))
 }
 
 pub(super) fn directory(id: u32) -> Result<String, i32> {
@@ -141,7 +155,11 @@ pub(super) fn moved(old: &str, new: Option<&str>) {
     if new == Some(old) {
         return;
     }
+    let dev = tmpfs::volume(old).map(|(vol, _)| vol.quota.dev);
     for f in FILES.lock().iter_mut().filter(|f| f.linked) {
+        if f.file.ram.as_ref().map(|pin| pin.quota.dev) != dev {
+            continue;
+        }
         if Some(f.path.as_str()) == new {
             f.linked = false;
         } else if f.path == old
@@ -183,7 +201,9 @@ pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
         (entry.file.clone(), entry.times)
     };
     let (dev, ino) = file.identity;
-    let st = &file.stat;
+    let live = file.ram.as_ref().map(|pin| pin.stat());
+    let times = live.as_ref().map_or(times, |st| st.times);
+    let st = live.as_ref().unwrap_or(&file.stat);
     let ty = if st.is_symlink {
         3
     } else {

@@ -18,6 +18,7 @@ pub(crate) mod i386;
 mod ipc;
 mod memory;
 mod mounts;
+pub(crate) use mounts::private_ram_mount;
 mod namespace;
 mod path;
 mod opath;
@@ -535,7 +536,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_CLONE => linux_clone(regs, a1, a2, a3, a4, a5),
         LINUX_SYS_UNSHARE => namespace::unshare(a1),
         LINUX_SYS_CHROOT => namespace::chroot(a1),
-        LINUX_SYS_MOUNT => mounts::mount(a1, a2, a4),
+        LINUX_SYS_MOUNT => mounts::mount(a1, a2, a3, a4, a5),
         LINUX_SYS_UMOUNT2 => mounts::umount(a1, a2),
         LINUX_SYS_CLONE3 => linux_clone3(regs, a1, a2),
         LINUX_SYS_FORK => linux_fork(regs),

@@ -1,0 +1,721 @@
+//! Private memory filesystems. The namespace owns a directory tree. Open
+//! descriptions pin inodes directly, so unlink, rename and lazy unmount never
+//! re-open a namesake on the covered volume. Both kinds of references keep
+//! the quota alive. No directory entries are added to the global mount table.
+use super::*;
+use crate::{fs::permissions::posix, task::scheduler};
+use core::sync::atomic::AtomicUsize;
+
+// POSIX-encoded modes never use the native D bits. Reuse one only for
+// private in-memory directories, whose access checks use the rwx bits below.
+pub(crate) const STICKY: u16 = 0x400;
+pub(crate) fn encode_mode(bits: u16, directory: bool) -> u16 {
+    posix::encode(bits, directory)
+        | if directory && bits & 0o1000 != 0 {
+            STICKY
+        } else {
+            0
+        }
+}
+
+pub(crate) const PAGE: usize = 4096;
+pub(crate) const MAX_BYTES: usize = 32 << 20;
+pub(crate) const MAX_NODES: usize = 2048;
+const GLOBAL_PAGES: usize = (64 << 20) / PAGE;
+const GLOBAL_NODES: usize = 8192;
+static PAGES: AtomicUsize = AtomicUsize::new(0);
+static NODES: AtomicUsize = AtomicUsize::new(0);
+static NEXT_DEVICE: AtomicU32 = AtomicU32::new(1);
+
+fn charge(counter: &AtomicUsize, add: usize, limit: usize) -> Result<(), FsError> {
+    counter
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+            v.checked_add(add).filter(|&n| n <= limit)
+        })
+        .map(|_| ())
+        .map_err(|_| FsError::NoSpace)
+}
+
+pub(crate) struct Quota {
+    pub dev: u32,
+    pub max_pages: usize,
+    pub max_nodes: usize,
+    pub noexec: bool,
+    open: AtomicUsize,
+    pages: AtomicUsize,
+    nodes: AtomicUsize,
+}
+
+impl Quota {
+    pub fn busy(&self) -> bool {
+        self.open.load(Ordering::Acquire) != 0
+    }
+
+    pub fn free_pages(&self) -> usize {
+        self.max_pages
+            .saturating_sub(self.pages.load(Ordering::Acquire))
+    }
+
+    pub fn free_nodes(&self) -> usize {
+        self.max_nodes
+            .saturating_sub(self.nodes.load(Ordering::Acquire))
+    }
+
+    fn release(&self, n: usize) {
+        self.pages.fetch_sub(n, Ordering::Release);
+        PAGES.fetch_sub(n, Ordering::Release);
+    }
+}
+
+struct Data {
+    pages: Vec<Vec<u8>>,
+    len: usize,
+    mode: u16,
+    times: FileTimes,
+}
+
+fn now() -> FileTimes {
+    let ms = crate::time::wall_clock_unix_ms();
+    FileTimes {
+        atime: (ms / 1000) as u32,
+        mtime: (ms / 1000) as u32,
+        mtime_nsec: (ms % 1000) as u32 * 1_000_000,
+    }
+}
+
+impl Data {
+    fn resize(&mut self, quota: &Quota, len: u64) -> Result<(), FsError> {
+        if len > (quota.max_pages * PAGE) as u64 {
+            return Err(FsError::NoSpace);
+        }
+        let len = len as usize;
+        let old = self.pages.len();
+        let wanted = len.div_ceil(PAGE);
+        if wanted > old {
+            let add = wanted - old;
+            charge(&quota.pages, add, quota.max_pages)?;
+            if let Err(e) = charge(&PAGES, add, GLOBAL_PAGES) {
+                quota.pages.fetch_sub(add, Ordering::Release);
+                return Err(e);
+            }
+            if self.pages.try_reserve_exact(add).is_err() {
+                quota.release(add);
+                return Err(FsError::NoSpace);
+            }
+            for _ in old..wanted {
+                let mut page = Vec::new();
+                if page.try_reserve_exact(PAGE).is_err() {
+                    self.pages.truncate(old);
+                    self.pages.shrink_to_fit();
+                    quota.release(add);
+                    return Err(FsError::NoSpace);
+                }
+                page.resize(PAGE, 0);
+                self.pages.push(page);
+            }
+        } else if len < self.len {
+            self.pages.truncate(wanted);
+            self.pages.shrink_to_fit();
+            quota.release(old - wanted);
+            if len % PAGE != 0 {
+                self.pages[len / PAGE][len % PAGE..].fill(0);
+            }
+        }
+        self.len = len;
+        self.modified();
+        Ok(())
+    }
+
+    fn modified(&mut self) {
+        self.times = FileTimes {
+            atime: self.times.atime,
+            ..now()
+        };
+    }
+
+    fn read(&self, start: u64, buf: &mut [u8]) -> usize {
+        let n = buf.len().min(self.len.saturating_sub(start as usize));
+        let mut done = 0;
+        while done < n {
+            let pos = start as usize + done;
+            let len = (n - done).min(PAGE - pos % PAGE);
+            buf[done..done + len]
+                .copy_from_slice(&self.pages[pos / PAGE][pos % PAGE..pos % PAGE + len]);
+            done += len;
+        }
+        n
+    }
+}
+
+pub(crate) struct Node {
+    pub quota: Arc<Quota>,
+    pub ino: u32,
+    kind: FileType,
+    uid: u16,
+    gid: u16,
+    link: Option<String>,
+    data: Mutex<Data>,
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        self.quota.release(self.data.lock().pages.len());
+        self.quota.nodes.fetch_sub(1, Ordering::Release);
+        NODES.fetch_sub(1, Ordering::Release);
+    }
+}
+
+impl Node {
+    fn new(
+        quota: &Arc<Quota>,
+        ino: u32,
+        kind: FileType,
+        mode: u16,
+        link: Option<&str>,
+    ) -> Result<Arc<Self>, FsError> {
+        charge(&quota.nodes, 1, quota.max_nodes)?;
+        if let Err(e) = charge(&NODES, 1, GLOBAL_NODES) {
+            quota.nodes.fetch_sub(1, Ordering::Release);
+            return Err(e);
+        }
+        Ok(Arc::new(Self {
+            quota: quota.clone(),
+            ino,
+            kind,
+            uid: scheduler::current_thread_uid(),
+            gid: scheduler::current_thread_gid(),
+            link: link.map(String::from),
+            data: Mutex::new(Data {
+                pages: Vec::new(),
+                len: 0,
+                mode,
+                times: now(),
+            }),
+        }))
+    }
+
+    pub fn stat(&self) -> StatResult {
+        let data = self.data.lock();
+        StatResult {
+            file_type: self.kind,
+            size: self.link.as_ref().map_or(data.len, String::len) as u64,
+            is_symlink: self.link.is_some(),
+            uid: self.uid,
+            gid: self.gid,
+            mode: data.mode,
+            times: data.times,
+        }
+    }
+
+    pub fn identity(&self) -> (u64, u64) {
+        (self.quota.dev as u64, self.ino as u64)
+    }
+
+    pub(super) fn check(&self, needed: u16) -> Result<(), FsError> {
+        let uid = scheduler::current_thread_uid();
+        let shift = if self.uid == uid {
+            6
+        } else if self.gid == scheduler::current_thread_gid() {
+            3
+        } else {
+            0
+        };
+        let bits = posix::decode(self.data.lock().mode).unwrap_or(0);
+        if uid == 0 || (bits >> shift) & needed == needed {
+            Ok(())
+        } else {
+            Err(FsError::PermissionDenied)
+        }
+    }
+
+    fn may_remove(&self, victim: &Node) -> Result<(), FsError> {
+        let uid = scheduler::current_thread_uid();
+        if self.data.lock().mode & STICKY != 0 && uid != 0 && uid != self.uid && uid != victim.uid {
+            return Err(FsError::PermissionDenied);
+        }
+        Ok(())
+    }
+
+    pub fn chmod(&self, mode: u16) -> Result<(), FsError> {
+        let uid = scheduler::current_thread_uid();
+        if uid != self.uid && uid != 0 {
+            return Err(FsError::PermissionDenied);
+        }
+        self.data.lock().mode = mode;
+        Ok(())
+    }
+
+    pub fn set_times(
+        &self,
+        change: TimeUpdate,
+        checked: (u16, u16, u16),
+    ) -> Result<FileTimes, FsError> {
+        let mut data = self.data.lock();
+        if checked != (self.uid, self.gid, data.mode) {
+            return Err(FsError::PermissionDenied);
+        }
+        if let Some(t) = change.atime {
+            data.times.atime = t;
+        }
+        if let Some((t, ns)) = change.mtime {
+            data.times.mtime = t;
+            data.times.mtime_nsec = ns;
+        }
+        Ok(data.times)
+    }
+
+    pub fn truncate(&self, len: u64) -> Result<(), FsError> {
+        if self.kind == FileType::Directory {
+            return Err(FsError::IsADirectory);
+        }
+        if self.link.is_some() {
+            return Err(FsError::InvalidPath);
+        }
+        self.data.lock().resize(&self.quota, len)
+    }
+
+    pub fn read_all(&self) -> Result<Vec<u8>, FsError> {
+        self.check(4)?;
+        if self.kind == FileType::Directory {
+            return Err(FsError::IsADirectory);
+        }
+        if self.link.is_some() {
+            return Err(FsError::InvalidPath);
+        }
+        let data = self.data.lock();
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(data.len)
+            .map_err(|_| FsError::NoSpace)?;
+        bytes.resize(data.len, 0);
+        data.read(0, &mut bytes);
+        Ok(bytes)
+    }
+}
+
+struct Entry {
+    parent: u32,
+    name: String,
+    node: Arc<Node>,
+}
+
+struct Tree {
+    entries: Vec<Entry>,
+    next: u32,
+}
+
+impl Tree {
+    fn find(&self, parent: u32, name: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|e| e.parent == parent && e.name == name)
+    }
+
+    fn walk(&self, path: &str) -> Result<Arc<Node>, FsError> {
+        let mut index = 0;
+        for component in path.split('/').filter(|s| !s.is_empty()) {
+            let dir = &self.entries[index].node;
+            if dir.kind != FileType::Directory {
+                return Err(FsError::NotADirectory);
+            }
+            dir.check(1)?;
+            index = self.find(dir.ino, component).ok_or(FsError::NotFound)?;
+        }
+        Ok(self.entries[index].node.clone())
+    }
+
+    fn parent<'a>(&self, path: &'a str) -> Result<(Arc<Node>, &'a str), FsError> {
+        let (prefix, name) = path.rsplit_once('/').ok_or(FsError::InvalidPath)?;
+        if name.is_empty() || name.len() > 255 || name == "." || name == ".." {
+            return Err(FsError::InvalidPath);
+        }
+        let parent = self.walk(prefix)?;
+        if parent.kind != FileType::Directory {
+            return Err(FsError::NotADirectory);
+        }
+        parent.check(3)?;
+        Ok((parent, name))
+    }
+
+    fn create(
+        &mut self,
+        path: &str,
+        kind: FileType,
+        mode: u16,
+        link: Option<&str>,
+    ) -> Result<Arc<Node>, FsError> {
+        let (parent, name) = self.parent(path)?;
+        if self.find(parent.ino, name).is_some() {
+            return Err(FsError::AlreadyExists);
+        }
+        let ino = self.next;
+        self.next = ino.checked_add(1).ok_or(FsError::NoSpace)?;
+        let node = Node::new(&parent.quota, ino, kind, mode, link)?;
+        self.entries.try_reserve(1).map_err(|_| FsError::NoSpace)?;
+        self.entries.push(Entry {
+            parent: parent.ino,
+            name: String::from(name),
+            node: node.clone(),
+        });
+        parent.data.lock().modified();
+        Ok(node)
+    }
+
+    fn remove(&mut self, index: usize) -> Result<(), FsError> {
+        let ino = self.entries[index].node.ino;
+        if self.entries.iter().any(|entry| entry.parent == ino) {
+            return Err(FsError::DirectoryNotEmpty);
+        }
+        self.entries.swap_remove(index);
+        Ok(())
+    }
+}
+
+pub(crate) struct Volume {
+    pub quota: Arc<Quota>,
+    tree: Mutex<Tree>,
+}
+
+impl Volume {
+    pub fn new(mode: u16, bytes: usize, nodes: usize, noexec: bool) -> Result<Arc<Self>, FsError> {
+        if !(1..=MAX_BYTES).contains(&bytes) || !(1..=MAX_NODES).contains(&nodes) {
+            return Err(FsError::InvalidPath);
+        }
+        let id = NEXT_DEVICE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < 0xff_ffff).then_some(n + 1)
+            })
+            .map_err(|_| FsError::NoSpace)?;
+        let quota = Arc::new(Quota {
+            dev: 0x4000 + id,
+            max_pages: bytes.div_ceil(PAGE),
+            max_nodes: nodes,
+            noexec,
+            open: AtomicUsize::new(0),
+            pages: AtomicUsize::new(0),
+            nodes: AtomicUsize::new(0),
+        });
+        let root = Node::new(&quota, 1, FileType::Directory, mode, None)?;
+        Ok(Arc::new(Self {
+            quota,
+            tree: Mutex::new(Tree {
+                entries: alloc::vec![Entry {
+                    parent: 0,
+                    name: String::new(),
+                    node: root
+                }],
+                next: 2,
+            }),
+        }))
+    }
+
+    pub fn node(&self, path: &str) -> Result<Arc<Node>, FsError> {
+        self.tree.lock().walk(path)
+    }
+
+    pub(super) fn open(
+        &self,
+        relative: &str,
+        path: &str,
+        flags: FileFlags,
+        mode: Option<u16>,
+    ) -> Result<u32, FsError> {
+        let node = {
+            let mut tree = self.tree.lock();
+            match tree.walk(relative) {
+                Ok(n) => {
+                    if n.link.is_some() {
+                        return Err(FsError::InvalidPath);
+                    }
+                    if n.kind == FileType::Directory && (flags.write || flags.truncate) {
+                        return Err(FsError::IsADirectory);
+                    }
+                    n.check(
+                        (if flags.read { 4 } else { 0 })
+                            | (if flags.write || flags.truncate { 2 } else { 0 }),
+                    )?;
+                    if flags.truncate {
+                        n.truncate(0)?;
+                    }
+                    n
+                }
+                Err(FsError::NotFound) if flags.create => tree.create(
+                    relative,
+                    FileType::Regular,
+                    mode.unwrap_or_else(|| posix::encode(0o600, false)),
+                    None,
+                )?,
+                Err(e) => return Err(e),
+            }
+        };
+        let st = node.stat();
+        let position = if flags.append { st.size } else { 0 };
+        let mut vfs = vfs_lock();
+        let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
+        state.open_files[fd as usize] = Some(OpenFile {
+            fd,
+            path: String::from(path),
+            file_type: st.file_type,
+            flags,
+            position,
+            size: st.size,
+            times: st.times,
+            mode: st.mode,
+            path_retired: false,
+            fs_id: 10,
+            inode: node.ino,
+            parent_cluster: 0,
+            refcount: 1,
+            advisory_lock: None,
+            lock_cookie: 0,
+            tmpfs: Some(Arc::new(Handle {
+                node: Pin::new(node),
+                flags,
+                position: Mutex::new(position),
+            })),
+            #[cfg(target_arch = "x86_64")]
+            shm: None,
+            seek_cache_offset: 0,
+            seek_cache_cluster: 0,
+            entry_dirty: false,
+            append_buffer_offset: 0,
+            append_buffer: Vec::new(),
+            readahead: ReadAheadState::new(position),
+        });
+        Ok(fd)
+    }
+
+    pub(super) fn mkdir(&self, path: &str, mode: Option<u16>) -> Result<(), FsError> {
+        self.tree.lock().create(
+            path,
+            FileType::Directory,
+            mode.unwrap_or_else(|| posix::encode(0o755, true)),
+            None,
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn symlink(&self, path: &str, target: &str) -> Result<(), FsError> {
+        if target.is_empty() || target.len() > 4096 {
+            return Err(FsError::InvalidPath);
+        }
+        self.tree.lock().create(
+            path,
+            FileType::Regular,
+            posix::encode(0o777, false),
+            Some(target),
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn readlink(&self, path: &str) -> Result<String, FsError> {
+        self.node(path)?.link.clone().ok_or(FsError::InvalidPath)
+    }
+
+    pub(super) fn readdir(&self, path: &str) -> Result<Vec<DirEntry>, FsError> {
+        let tree = self.tree.lock();
+        let parent = tree.walk(path)?;
+        if parent.kind != FileType::Directory {
+            return Err(FsError::NotADirectory);
+        }
+        parent.check(4)?;
+        let mut out = Vec::new();
+        for entry in tree.entries.iter().filter(|e| e.parent == parent.ino) {
+            let st = entry.node.stat();
+            out.push(DirEntry {
+                name: entry.name.clone(),
+                file_type: st.file_type,
+                size: st.size,
+                is_symlink: st.is_symlink,
+                uid: st.uid,
+                gid: st.gid,
+                mode: st.mode,
+            });
+        }
+        Ok(out)
+    }
+
+    pub(super) fn delete(&self, path: &str) -> Result<(), FsError> {
+        let mut tree = self.tree.lock();
+        let (dir, name) = tree.parent(path)?;
+        let index = tree.find(dir.ino, name).ok_or(FsError::NotFound)?;
+        dir.may_remove(&tree.entries[index].node)?;
+        tree.remove(index)?;
+        dir.data.lock().modified();
+        Ok(())
+    }
+
+    pub(super) fn rename(&self, old: &str, new: &str) -> Result<(), FsError> {
+        let mut tree = self.tree.lock();
+        let (from, old_name) = tree.parent(old)?;
+        let (to, new_name) = tree.parent(new)?;
+        let old_pos = tree.find(from.ino, old_name).ok_or(FsError::NotFound)?;
+        from.may_remove(&tree.entries[old_pos].node)?;
+        if old == new {
+            return Ok(());
+        }
+        if new
+            .strip_prefix(old)
+            .is_some_and(|suffix| suffix.starts_with('/'))
+        {
+            return Err(FsError::InvalidPath);
+        }
+        if let Some(pos) = tree.find(to.ino, new_name) {
+            if tree.entries[pos].node.kind != tree.entries[old_pos].node.kind {
+                return Err(if tree.entries[pos].node.kind == FileType::Directory {
+                    FsError::IsADirectory
+                } else {
+                    FsError::NotADirectory
+                });
+            }
+            to.may_remove(&tree.entries[pos].node)?;
+            tree.remove(pos)?;
+        }
+        let index = tree.find(from.ino, old_name).ok_or(FsError::NotFound)?;
+        tree.entries[index].parent = to.ino;
+        tree.entries[index].name = String::from(new_name);
+        from.data.lock().modified();
+        to.data.lock().modified();
+        Ok(())
+    }
+}
+
+/// Count open descriptions (including O_PATH) independently of names and
+/// transient lookups. A duplicated description remains busy until final close.
+pub(crate) struct Pin(Arc<Node>);
+
+impl Pin {
+    pub fn new(node: Arc<Node>) -> Self {
+        node.quota.open.fetch_add(1, Ordering::AcqRel);
+        Self(node)
+    }
+}
+
+impl core::ops::Deref for Pin {
+    type Target = Arc<Node>;
+    fn deref(&self) -> &Arc<Node> {
+        &self.0
+    }
+}
+
+impl Drop for Pin {
+    fn drop(&mut self) {
+        self.0.quota.open.fetch_sub(1, Ordering::Release);
+    }
+}
+
+pub(crate) struct Handle {
+    pub node: Pin,
+    flags: FileFlags,
+    position: Mutex<u64>,
+}
+
+impl Handle {
+    pub(super) fn read(&self, offset: Option<u64>, buf: &mut [u8]) -> Result<usize, FsError> {
+        if !self.flags.read {
+            return Err(FsError::BadFd);
+        }
+        if self.node.kind == FileType::Directory {
+            return Err(FsError::IsADirectory);
+        }
+        let mut pos = self.position.lock();
+        let n = self.node.data.lock().read(offset.unwrap_or(*pos), buf);
+        if offset.is_none() {
+            *pos += n as u64;
+        }
+        Ok(n)
+    }
+
+    pub(super) fn write(&self, buf: &[u8]) -> Result<usize, FsError> {
+        if !self.flags.write {
+            return Err(FsError::BadFd);
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let mut pos = self.position.lock();
+        let mut data = self.node.data.lock();
+        let start = if self.flags.append {
+            data.len
+        } else {
+            *pos as usize
+        };
+        let end = start.checked_add(buf.len()).ok_or(FsError::NoSpace)?;
+        if end > data.len {
+            data.resize(&self.node.quota, end as u64)?;
+        }
+        let mut done = 0;
+        while done < buf.len() {
+            let index = start + done;
+            let len = (buf.len() - done).min(PAGE - index % PAGE);
+            data.pages[index / PAGE][index % PAGE..index % PAGE + len]
+                .copy_from_slice(&buf[done..done + len]);
+            done += len;
+        }
+        data.modified();
+        *pos = end as u64;
+        Ok(done)
+    }
+
+    pub(super) fn seek(&self, delta: i64, whence: u32) -> Result<u64, FsError> {
+        let mut pos = self.position.lock();
+        let base = match whence {
+            0 => 0,
+            1 => *pos,
+            2 => self.node.data.lock().len as u64,
+            _ => return Err(FsError::InvalidPath),
+        };
+        *pos = base
+            .checked_add_signed(delta)
+            .filter(|n| *n <= i64::MAX as u64)
+            .ok_or(FsError::InvalidPath)?;
+        Ok(*pos)
+    }
+
+    pub(super) fn metadata(&self) -> (FileType, u64, u64, FileTimes, u16) {
+        let pos = *self.position.lock();
+        let st = self.node.stat();
+        (st.file_type, st.size, pos, st.times, st.mode)
+    }
+
+    pub(super) fn truncate(&self, size: u64) -> Result<(), FsError> {
+        if !self.flags.write {
+            return Err(FsError::BadFd);
+        }
+        self.node.truncate(size)
+    }
+}
+
+pub(crate) fn get(fd: u32) -> Option<Arc<Handle>> {
+    if NODES.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let vfs = vfs_lock();
+    vfs.as_ref()?
+        .open_files
+        .get(fd as usize)?
+        .as_ref()?
+        .tmpfs
+        .clone()
+}
+
+pub(crate) fn volume(path: &str) -> Option<(Arc<Volume>, &str)> {
+    if NODES.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    crate::syscall::linux::private_ram_mount(path)
+}
+
+pub(crate) fn different_volumes(a: &str, b: &str) -> bool {
+    match (volume(a), volume(b)) {
+        (Some((a, _)), Some((b, _))) => !Arc::ptr_eq(&a, &b),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+pub(crate) fn node(path: &str) -> Option<Arc<Node>> {
+    let (volume, rel) = volume(path)?;
+    volume.node(rel).ok()
+}

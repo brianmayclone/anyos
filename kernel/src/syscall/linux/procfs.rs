@@ -1149,6 +1149,22 @@ fn private_mounts(info: bool) -> Option<String> {
     }
     for (i, bind) in entries.iter().enumerate() {
         let target = bind.target.replace(' ', "\\040");
+        if let Some(ram) = bind.ram.as_ref() {
+            let q = &ram.quota;
+            let source = bind.source.replace(' ', "\\040");
+            let exec = if q.noexec { ",noexec" } else { "" };
+            let options = format!("rw,nosuid,nodev{},relatime", exec);
+            if info {
+                let parent = entries.iter().enumerate()
+                    .filter(|(_, other)| other.target != bind.target && linux_path_under_rootfs(&other.target, &bind.target))
+                    .max_by_key(|(_, other)| other.target.len()).map_or(1, |(j, _)| j + 3);
+                let _ = writeln!(out, "{} {} {}:{} {} {} {} - tmpfs tmpfs rw,size={}k,nr_inodes={}",
+                    i + 3, parent, q.dev >> 8, q.dev & 255, source, target, options, q.max_pages * 4, q.max_nodes);
+            } else {
+                let _ = writeln!(out, "tmpfs {} tmpfs {},size={}k,nr_inodes={} 0 0", target, options, q.max_pages * 4, q.max_nodes);
+            }
+            continue;
+        }
         if info {
             let source = bind.source.replace(' ', "\\040");
             let _ = writeln!(

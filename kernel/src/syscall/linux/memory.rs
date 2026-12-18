@@ -100,6 +100,14 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     }
     if !anonymous {
         if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
+            if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
+                if let Some(file) = crate::fs::vfs::tmpfs::get(global_id) {
+                    // The shared mapping write-back path reopens by name.
+                    // Never let it target the disk beneath a detached mount.
+                    if file.node.quota.noexec { return linux_err(EACCES); }
+                    if shared { return linux_err(EOPNOTSUPP); }
+                }
+            }
             if let crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } = entry.kind {
                 return linux_fb_mmap(addr, len, prot, flags, offset);
             }

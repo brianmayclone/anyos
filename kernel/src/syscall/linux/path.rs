@@ -276,7 +276,8 @@ pub(super) fn linux_resolve_translated_path_inner(
     for (idx, component) in components.iter().enumerate() {
         let is_last = idx == components.len() - 1;
         let candidate = linux_join_path(&current, component);
-        if linux_negative_path_cache_contains(rootfs, &candidate) {
+        let cacheable = mounts::current().is_none();
+        if cacheable && linux_negative_path_cache_contains(rootfs, &candidate) {
             if is_last && allow_missing_final {
                 return Ok(candidate);
             }
@@ -309,11 +310,11 @@ pub(super) fn linux_resolve_translated_path_inner(
                 current = candidate;
             }
             Err(crate::fs::vfs::FsError::NotFound) if is_last && allow_missing_final => {
-                linux_negative_path_cache_put(rootfs, &candidate);
+                if cacheable { linux_negative_path_cache_put(rootfs, &candidate); }
                 return Ok(candidate);
             }
             Err(crate::fs::vfs::FsError::NotFound) => {
-                linux_negative_path_cache_put(rootfs, &candidate);
+                if cacheable { linux_negative_path_cache_put(rootfs, &candidate); }
                 return Err(ENOENT);
             }
             Err(e) => return Err(fs_errno(e)),
@@ -426,6 +427,9 @@ pub(super) fn fs_errno(e: crate::fs::vfs::FsError) -> i32 {
 }
 
 pub(super) fn linux_fd_identity(global_id: u32) -> (u64, u64) {
+    if let Some(file) = crate::fs::vfs::tmpfs::get(global_id) {
+        return file.node.identity();
+    }
     match crate::fs::vfs::get_fd_path(global_id) {
         Ok(path) => linux_stat_identity(&path),
         Err(_) => (1, global_id as u64 + 2),
@@ -433,6 +437,9 @@ pub(super) fn linux_fd_identity(global_id: u32) -> (u64, u64) {
 }
 
 pub(super) fn linux_stat_identity(path: &str) -> (u64, u64) {
+    if let Some(node) = crate::fs::vfs::tmpfs::node(path) {
+        return node.identity();
+    }
     let dev = if path.starts_with(LXE_ROOTFS) {
         0x1cf
     } else {

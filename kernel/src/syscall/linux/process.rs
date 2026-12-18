@@ -595,6 +595,11 @@ fn resolve_linux_exec_target(
     }
 
     for _ in 0..4 {
+        if let Some(node) = crate::fs::vfs::tmpfs::node(&resolved) {
+            if node.quota.noexec || linux_check_access(&node.stat(), 1) != 0 {
+                return Err(EACCES);
+            }
+        }
         let data = crate::task::loader::LinuxImage::open(&resolved).map_err(exec_loader_errno)?;
         let Some((interpreter, interpreter_arg)) = parse_shebang(data.prefix()) else {
             return Ok((linux_path, resolved, argv, data));

@@ -9,6 +9,7 @@ pub use esp::mount_uefi_boot;
 pub(crate) mod shm;
 pub(crate) mod path;
 mod types;
+pub(crate) mod tmpfs;
 
 use self::path::{dev_name, find_submount, is_dev_path, resolve_exfat_path, split_parent_name};
 pub use self::types::{Filesystem, FsError, FsType, StatFs, StatResult};
@@ -1299,6 +1300,7 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
         lock_cookie: 0,
         #[cfg(target_arch = "x86_64")]
         shm: None,
+        tmpfs: None,
         readahead: ReadAheadState::new(position),
     };
     state.open_files[slot_id as usize] = Some(file);
@@ -2483,6 +2485,9 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 pub(crate) fn open_with_mode(
     path: &str, flags: FileFlags, mode: Option<u16>,
 ) -> Result<FileDescriptor, FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return volume.open(rel, path, flags, mode);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::open(&driver, path, rel, flags);
     }
@@ -2535,6 +2540,7 @@ pub(crate) fn open_with_mode(
             lock_cookie: 0,
             #[cfg(target_arch = "x86_64")]
             shm: None,
+            tmpfs: None,
             readahead: ReadAheadState::new(0),
         };
 
@@ -2574,6 +2580,7 @@ pub(crate) fn open_with_mode(
                         lock_cookie: 0,
                         #[cfg(target_arch = "x86_64")]
                         shm: None,
+                        tmpfs: None,
                         readahead: ReadAheadState::new(0),
                     };
                     state.open_files[slot_id as usize] = Some(file);
@@ -2614,6 +2621,7 @@ pub(crate) fn open_with_mode(
                         lock_cookie: 0,
                         #[cfg(target_arch = "x86_64")]
                         shm: None,
+                        tmpfs: None,
                         readahead: ReadAheadState::new(0),
                     };
                     state.open_files[slot_id as usize] = Some(file);
@@ -2695,6 +2703,7 @@ pub(crate) fn open_with_mode(
                     lock_cookie: 0,
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
+                    tmpfs: None,
                     readahead: ReadAheadState::new(position),
                 };
                 state.open_files[slot_id as usize] = Some(file);
@@ -2762,6 +2771,7 @@ pub(crate) fn open_with_mode(
                     lock_cookie: 0,
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
+                    tmpfs: None,
                     readahead: ReadAheadState::new(position),
                 };
                 state.open_files[slot_id as usize] = Some(file);
@@ -2823,6 +2833,7 @@ pub(crate) fn open_with_mode(
                     lock_cookie: 0,
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
+                    tmpfs: None,
                     readahead: ReadAheadState::new(0),
                 };
                 state.open_files[slot_id as usize] = Some(file);
@@ -2901,6 +2912,7 @@ pub(crate) fn open_with_mode(
             lock_cookie: 0,
             #[cfg(target_arch = "x86_64")]
             shm: None,
+            tmpfs: None,
             readahead: ReadAheadState::new(position),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -2972,6 +2984,7 @@ pub(crate) fn open_with_mode(
             lock_cookie: 0,
             #[cfg(target_arch = "x86_64")]
             shm: None,
+            tmpfs: None,
             readahead: ReadAheadState::new(position),
         };
 
@@ -3012,6 +3025,7 @@ pub(crate) fn open_with_mode(
             lock_cookie: 0,
             #[cfg(target_arch = "x86_64")]
             shm: None,
+            tmpfs: None,
             readahead: ReadAheadState::new(0),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -3072,6 +3086,7 @@ pub(crate) fn open_with_mode(
             lock_cookie: 0,
             #[cfg(target_arch = "x86_64")]
             shm: None,
+            tmpfs: None,
             readahead: ReadAheadState::new(position),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -3126,6 +3141,7 @@ pub(crate) fn open_with_mode(
             lock_cookie: 0,
             #[cfg(target_arch = "x86_64")]
             shm: None,
+            tmpfs: None,
             readahead: ReadAheadState::new(position),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -3163,6 +3179,7 @@ pub(crate) fn open_with_mode(
             lock_cookie: 0,
             #[cfg(target_arch = "x86_64")]
             shm: None,
+            tmpfs: None,
             readahead: ReadAheadState::new(0),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -4255,6 +4272,7 @@ fn maybe_flush_exfat_metadata_periodic() {
 /// Read bytes from an open file into `buf`. `slot_id` is the global open_files index.
 /// Returns the number of bytes read (0 at EOF).
 pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
+    if let Some(file) = tmpfs::get(slot_id) { return file.read(None, buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_mut_ptr(), buf.len(), false) { return result; }
     flush_exfat_append_buffer(slot_id)?;
@@ -4476,6 +4494,7 @@ pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
 
 /// Read bytes from an open file at a fixed offset without changing its seek position.
 pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+    if let Some(file) = tmpfs::get(slot_id) { return file.read(Some(offset), buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_mut_ptr(), buf.len(), false) { return result; }
     // read_at is the Linux-only positional/mmap read path (pread64, mmap fill).
@@ -4560,6 +4579,7 @@ fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<(), FsError> {
 }
 
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
+    if let Some(file) = tmpfs::get(slot_id) { return file.write(buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
     let writer = slot_writer(slot_id)?;
@@ -4876,6 +4896,9 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
 
 /// Read directory entries at a given path.
 pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return volume.readdir(rel);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_dir(&driver, rel);
     }
@@ -5167,6 +5190,9 @@ fn add_virtual_root_entries_snapshot(
 /// on storage. Keep an Arc to the selected volume while looking up the
 /// path, so other filesystem operations can still acquire the VFS mutex.
 pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return volume.node(rel)?.read_all();
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_all(&driver, rel);
     }
@@ -5321,6 +5347,9 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
 /// Delete a file, directory, or symlink at the given path.
 /// Symlinks are deleted without following (only the link is removed).
 pub fn delete(path: &str) -> Result<(), FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return volume.delete(rel);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return driver.lock().delete(rel);
     }
@@ -5444,6 +5473,11 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
+    match (tmpfs::volume(old_path), tmpfs::volume(new_path)) {
+        (Some((a, old)), Some((b, new))) if Arc::ptr_eq(&a, &b) => return a.rename(old, new),
+        (None, None) => {}
+        _ => return Err(FsError::NotSupported),
+    }
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
     }
@@ -5571,6 +5605,9 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
 }
 
 pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return volume.mkdir(rel, mode);
+    }
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -5679,6 +5716,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
 /// LXE layer) are not artificially limited to 2 GiB; positions cover the full
 /// u64 range — the per-FS drivers bound what they can actually address.
 pub fn lseek(slot_id: FileDescriptor, offset: i64, whence: u32) -> Result<u64, FsError> {
+    if let Some(file) = tmpfs::get(slot_id) { return file.seek(offset, whence); }
     flush_exfat_append_buffer(slot_id)?;
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -5725,6 +5763,9 @@ pub fn lstat(path: &str) -> Result<StatResult, FsError> {
 }
 
 fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return Ok(volume.node(rel)?.stat());
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::stat(&driver, rel);
     }
@@ -5954,6 +5995,7 @@ pub fn fstat(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, u32), FsErr
 }
 
 pub(crate) fn fstat_with_metadata(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, FileTimes, u16), FsError> {
+    if let Some(file) = tmpfs::get(slot_id) { return Ok(file.metadata()); }
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
@@ -5983,7 +6025,17 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
         .get(slot_id as usize)
         .and_then(|e| e.as_ref())
         .ok_or(FsError::BadFd)?;
-    Ok(file.path.clone())
+    let path = file.path.clone();
+    let tmp = file.tmpfs.clone();
+    drop(vfs);
+    if let Some(handle) = tmp {
+        if !tmpfs::node(&path).is_some_and(|node| Arc::ptr_eq(&node, &handle.node)) {
+            return Err(FsError::NotFound);
+        }
+    } else if tmpfs::volume(&path).is_some() {
+        return Err(FsError::NotFound);
+    }
+    Ok(path)
 }
 
 static NEXT_COOKIE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
@@ -6138,6 +6190,11 @@ pub fn truncate(path: &str) -> Result<(), FsError> {
 
 /// Resize a file to `new_size` bytes where the backing filesystem supports it.
 pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        let node = volume.node(rel)?;
+        node.check(2)?;
+        return node.truncate(new_size);
+    }
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -6254,6 +6311,7 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
 
 /// Resize an open file description.
 pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsError> {
+    if let Some(file) = tmpfs::get(slot_id) { return file.truncate(new_size); }
     #[cfg(target_arch = "x86_64")]
     if let Some((obj, flags)) = shm::get(slot_id) {
         if !flags.write { return Err(FsError::PermissionDenied); }
@@ -6277,6 +6335,7 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
         (file.path.clone(), file.fs_id)
     };
 
+    if tmpfs::volume(&path).is_some() { return Err(FsError::NotFound); }
     truncate_to(&path, new_size)?;
     if matches!(fs_id, 3 | 6) {
         return Ok(()); // Already updated all matching descriptions.
@@ -6538,6 +6597,7 @@ pub fn fdatasync(slot_id: FileDescriptor) -> Result<(), FsError> {
 }
 
 fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
+    if tmpfs::get(slot_id).is_some() { return Ok(()); }
     #[cfg(target_arch = "x86_64")]
     if shm::get(slot_id).is_some() { return Ok(()); }
     let writer = slot_writer(slot_id)?;
@@ -6884,6 +6944,9 @@ pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
 /// Create a symbolic link at `link_path` pointing to `target`.
 /// Only supported on exFAT filesystems.
 pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(link_path) {
+        return volume.symlink(rel, target);
+    }
     if esp::volume(link_path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -7094,6 +7157,9 @@ fn execute_detached_symlink(plan: &DetachedSymlink) -> Result<(), FsError> {
 /// Read the target of a symbolic link WITHOUT following it.
 /// Returns the target path string.
 pub fn readlink(path: &str) -> Result<String, FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return volume.readlink(rel);
+    }
     if is_dev_path(path) {
         return Err(FsError::InvalidPath);
     }
@@ -7180,6 +7246,10 @@ pub fn readlink(path: &str) -> Result<String, FsError> {
 
 /// Get (uid, gid, mode) for a path. Returns defaults for non-exFAT filesystems.
 pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        let st = volume.node(rel)?.stat();
+        return Ok((st.uid, st.gid, st.mode));
+    }
     // Virtual paths always have root/full-access
     if path == "/dev" || path.starts_with("/dev/") || path == "/mnt" || path.starts_with("/mnt/") {
         return Ok((0, 0, 0xFFF));
@@ -7230,7 +7300,10 @@ pub(crate) fn path_for_metadata(fd: FileDescriptor, directory: bool, exfat_only:
     if exfat_only && !matches!(file.fs_id, 3 | 6) {
         return Err(FsError::NotSupported);
     }
-    Ok(file.path.clone())
+    let path = file.path.clone();
+    drop(vfs);
+    if tmpfs::volume(&path).is_some() { return Err(FsError::NotFound); }
+    Ok(path)
 }
 
 /// Update the directory entry itself. The caller has already resolved links
@@ -7240,6 +7313,9 @@ pub(crate) fn set_times(
     change: TimeUpdate,
     checked_permissions: (u16, u16, u16),
 ) -> Result<FileTimes, FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return volume.node(rel)?.set_times(change, checked_permissions);
+    }
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
@@ -7268,6 +7344,9 @@ pub(crate) fn set_times(
 
 /// Set the mode bits for a path.
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        return volume.node(rel)?.chmod(mode);
+    }
     set_stored_mode(path, mode)?;
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {
@@ -7333,6 +7412,10 @@ fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
 
 /// Set the owner (uid, gid) for a path.
 pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
+    if let Some((volume, rel)) = tmpfs::volume(path) {
+        let st = volume.node(rel)?.stat();
+        return if st.uid == uid && st.gid == gid { Ok(()) } else { Err(FsError::PermissionDenied) };
+    }
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -7729,6 +7812,7 @@ fn fuse_open_entry(
         lock_cookie: 0,
         #[cfg(target_arch = "x86_64")]
         shm: None,
+        tmpfs: None,
         readahead: ReadAheadState::new(position),
     };
     state.open_files[slot_id as usize] = Some(file);
