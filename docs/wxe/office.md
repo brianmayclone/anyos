@@ -12,7 +12,8 @@ into the Office application directory in an isolated anyOS guest.
 | Offline registry | The [registry worker](https://github.com/brianmayclone/anyos/issues/369) merged and staged the registry |
 | File publication | [RepoMan](https://github.com/brianmayclone/anyos/issues/388) completed publication using the copy fallback on exFAT |
 | Manifest merge | [App-V registration](https://github.com/brianmayclone/anyos/issues/450) completed in the administrator test. Setup read the merged AppX manifest (6,281,937 bytes) after the [CompareStringW fix](https://github.com/brianmayclone/anyos/issues/555). |
-| Configuration | Setup stops at **66%**. MSXML returns `E_NOTIMPL` when assigning a [stylesheet for the AppX manifest](https://github.com/brianmayclone/anyos/issues/557). |
+| Manifest transforms | MSXML accepted [both stylesheets](https://github.com/brianmayclone/anyos/issues/557) and [completed both transformations](https://github.com/brianmayclone/anyos/issues/563) in the installer. A separate reference comparison matched all 95,186 output elements. |
+| Configuration | Setup stops at **66%**. The Windows shell cannot activate [KnownFolderManager](https://github.com/brianmayclone/anyos/issues/566) to resolve system folders. |
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in
