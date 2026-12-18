@@ -35,6 +35,9 @@ pub(super) fn write_oom(tid: u32, ptr: u64, len: u64) -> u64 {
     let Some(value) = handlers::helpers::copy_user_bytes(ptr, len as usize, 16) else {
         return linux_err(EFAULT);
     };
+    // Some procfs clients include the C terminator in the write count.
+    // Embedded NULs and trailing non-numeric data remain invalid.
+    let value = value.strip_suffix(&[0]).unwrap_or(&value);
     let Some(score) = core::str::from_utf8(value.trim_ascii()).ok()
         .and_then(|text| text.parse::<i16>().ok())
         .filter(|score| (-1000..=1000).contains(score)) else { return linux_err(EINVAL); };

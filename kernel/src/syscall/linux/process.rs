@@ -154,8 +154,22 @@ pub(super) fn linux_clone(
     // namespace support, reject these flags before selecting any clone path.
     // CLONE_NEWNS and CLONE_NEWCGROUP through CLONE_NEWNET.
     const NAMESPACE_FLAGS: u64 = 0x0002_0000 | 0x7e00_0000;
+    const CLONE_PARENT: u64 = 0x8000;
     let new_user = flags & namespace::CLONE_NEWUSER != 0;
     let new_pid = flags & namespace::CLONE_NEWPID != 0;
+    let clone_parent = if flags & CLONE_PARENT != 0 {
+        use crate::task::scheduler;
+        let parent = scheduler::current_parent_tid();
+        if new_pid || parent == 0 || !scheduler::thread_exists(parent)
+            || scheduler::current_linux_identity().is_init(scheduler::linux_process_id()) {
+            return linux_err(EINVAL);
+        }
+        Some(parent)
+    } else { None };
+    if (new_pid || flags & CLONE_THREAD != 0)
+        && crate::task::scheduler::current_linux_identity().child_pids.is_some() {
+        return linux_err(EINVAL);
+    }
     let new_network = flags & netns::CLONE_NEWNET != 0;
     let new_mounts = flags & namespace::CLONE_NEWNS != 0;
     const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID | namespace::CLONE_NEWNS | netns::CLONE_NEWNET | objects::FLAGS;
@@ -227,7 +241,7 @@ pub(super) fn linux_clone(
             if tls >= 0x0000_8000_0000_0000 { return linux_err(EINVAL); }
             Some(tls)
         } else { None };
-        let tid = handlers::sys_fork_scoped(&child, 0, 0, Some(id), child_tls);
+        let tid = handlers::sys_fork_scoped(&child, 0, 0, Some(id), child_tls, None);
         return if tid == u32::MAX { linux_err(ENOMEM) } else { tid as u64 };
     }
     if (flags & (CLONE_VM | CLONE_THREAD | CLONE_SETTLS)) != 0 {
@@ -389,7 +403,7 @@ pub(super) fn linux_clone(
             if new_mounts && !id.copy_mounts(current_linux_id(true)) { return linux_err(EPERM); }
             Some(id)
         } else { None };
-        handlers::sys_fork_scoped(&child_regs, child_tidptr, clear_child_tidptr, identity, None)
+        handlers::sys_fork_scoped(&child_regs, child_tidptr, clear_child_tidptr, identity, None, clone_parent)
     };
     #[cfg(not(target_arch = "x86_64"))]
     let child_tid = handlers::sys_fork(regs);

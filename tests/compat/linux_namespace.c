@@ -2378,6 +2378,10 @@ static int oom_scores(void) {
     CHECK(write_file(oom_path, "-1001") == -1 && errno == EINVAL);
     CHECK(write_file(oom_path, "1001") == -1 && errno == EINVAL);
     CHECK(write_file(oom_path, "1x") == -1 && errno == EINVAL);
+    int score = open(oom_path, O_WRONLY);
+    CHECK(score >= 0 && write(score, "0", 2) == 2);
+    CHECK(write(score, "0\0x", 3) < 0 && errno == EINVAL);
+    CHECK(!close(score));
     CHECK(write_file(oom_path, "-12\n") == 4);
     pid_t pid = fork();
     CHECK(pid >= 0);
@@ -2398,6 +2402,38 @@ static int oom_scores(void) {
     CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
     CHECK(!check_score(oom_path, "-12\n") && write_file(oom_path, "0") == 1);
     puts("OOM ADJUSTMENT PASS");
+    return 0;
+}
+
+static int deferred_pids(void) {
+    int status;
+    int channel[2];
+    CHECK(!pipe(channel));
+    pid_t stage = fork();
+    CHECK(stage >= 0);
+    if (!stage) {
+        pid_t self = getpid();
+        CHECK(!unshare(CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWNET | CLONE_NEWPID));
+        CHECK(getpid() == self && !close(channel[0]));
+        CHECK(unshare(CLONE_NEWPID) < 0 && errno == EINVAL);
+        long init = syscall(SYS_clone, CLONE_PARENT | SIGCHLD, 0, 0, 0, 0);
+        CHECK(init >= 0);
+        if (!init) {
+            CHECK(getpid() == 1 && getppid() == 0);
+            CHECK(syscall(SYS_clone, CLONE_PARENT | SIGCHLD, 0, 0, 0, 0) < 0 && errno == EINVAL);
+            CHECK(!access("/proc/1/status", F_OK));
+            _exit(0);
+        }
+        CHECK(init > 1 && write(channel[1], &init, sizeof init) == sizeof init);
+        CHECK(waitpid(init, &status, WNOHANG) < 0 && errno == ECHILD);
+        _exit(0);
+    }
+    long init;
+    CHECK(!close(channel[1]));
+    CHECK(read(channel[0], &init, sizeof init) == sizeof init && !close(channel[0]));
+    CHECK(waitpid(stage, &status, 0) == stage && !status);
+    CHECK(waitpid(init, &status, 0) == init && !status);
+    puts("DEFERRED PIDS PASS");
     return 0;
 }
 
@@ -2458,6 +2494,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
     if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
     if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
+    CHECK(!deferred_pids());
     CHECK(!pipe_owners());
     CHECK(!oom_scores());
     CHECK(!capability_bounds());

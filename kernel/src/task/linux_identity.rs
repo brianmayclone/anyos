@@ -219,6 +219,9 @@ pub struct LinuxIdentity {
     pub(crate) oom_adj: Option<Arc<AtomicI16>>,
     pub scope: Option<Arc<UserNamespace>>,
     pub pids: Option<Arc<PidNamespace>>,
+    /// unshare(CLONE_NEWPID) selects the namespace for future processes.
+    /// The caller retains its own namespace until exit.
+    pub child_pids: Option<Arc<PidNamespace>>,
     /// Shared by native anyOS and LXE callers. None is the initial stack.
     pub network: Option<Arc<crate::net::namespace::NetworkNamespace>>,
     pub(crate) uts: Option<Arc<crate::syscall::linux::objects::Uts>>,
@@ -243,6 +246,7 @@ impl LinuxIdentity {
             oom_adj: None,
             scope: None,
             pids: None,
+            child_pids: None,
             network: None,
             uts: None,
             ipc: None,
@@ -315,6 +319,7 @@ impl LinuxIdentity {
             umask: Some(Arc::new(AtomicU16::new(self.umask()))),
             oom_adj: self.oom_adj.clone(),
             pids: self.pids.clone(),
+            child_pids: self.child_pids.clone(),
             network: self.network.clone(),
             uts: self.uts.clone(),
             ipc: self.ipc.clone(),
@@ -360,6 +365,13 @@ impl LinuxIdentity {
             copy.root = Some(FsRoot::new(self.sealed()));
         }
         copy
+    }
+
+    pub fn unshare_pids(&mut self, euid: u32) -> bool {
+        let own = self.pids.clone();
+        if !self.nest_pids(euid) { return false; }
+        self.child_pids = core::mem::replace(&mut self.pids, own);
+        true
     }
 
     pub fn nest_pids(&mut self, euid: u32) -> bool {

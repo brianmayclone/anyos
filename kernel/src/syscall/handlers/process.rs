@@ -1158,7 +1158,7 @@ pub fn sys_fork_with_child_tidptr(
     child_tidptr: u64,
     clear_child_tidptr: u64,
 ) -> u32 {
-    sys_fork_scoped(regs, child_tidptr, clear_child_tidptr, None, None)
+    sys_fork_scoped(regs, child_tidptr, clear_child_tidptr, None, None, None)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1168,6 +1168,7 @@ pub(crate) fn sys_fork_scoped(
     clear_child_tidptr: u64,
     identity: Option<crate::task::linux_identity::LinuxIdentity>,
     child_tls: Option<u64>,
+    clone_parent: Option<u32>,
 ) -> u32 {
     use crate::memory::virtual_mem;
     use crate::task::dll;
@@ -1184,6 +1185,10 @@ pub(crate) fn sys_fork_scoped(
         }
     };
 
+    if let Some(ns) = &snap.linux_identity.child_pids {
+        let init = ns.init_tid();
+        if init != 0 && !scheduler::thread_exists(init) { return u32::MAX; }
+    }
     let t_fork0 = crate::arch::hal::timer_current_ticks();
     let parent_tid = scheduler::current_tid();
 
@@ -1284,6 +1289,9 @@ pub(crate) fn sys_fork_scoped(
         }
         scheduler::set_thread_linux_clear_child_tid(child_tid, clear_child_tidptr);
         let mut child_identity = identity.unwrap_or_else(|| snap.linux_identity.forked());
+        if let Some(ns) = child_identity.child_pids.take() {
+            child_identity.pids = Some(ns);
+        }
         child_identity.copy_oom_score();
         scheduler::set_linux_identity(child_tid, child_identity);
     }
@@ -1307,8 +1315,8 @@ pub(crate) fn sys_fork_scoped(
     // Transfer the already-pinned snapshot to the blocked child.
     snap.files.install(child_tid);
 
-    // Child's parent_tid = the forking thread's TID (not grandparent)
-    scheduler::set_thread_parent_tid(child_tid, scheduler::current_tid());
+    // CLONE_PARENT must establish the wait relationship before wakeup.
+    scheduler::set_thread_parent_tid(child_tid, clone_parent.unwrap_or(parent_tid));
     // Inherit dispositions and blocked mask, but not pending signals. POSIX
     // fork starts the child with an empty pending-signal set.
     let mut child_signals = snap.signals.clone();
