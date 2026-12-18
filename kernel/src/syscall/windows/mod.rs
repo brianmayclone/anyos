@@ -218,8 +218,9 @@ struct WxeProcessState {
 
 static WXE_PROCESSES: Spinlock<Vec<WxeProcessState>> = Spinlock::new(Vec::new());
 
-pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16) {
+pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool) {
     if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+        process.ui.input_idle |= console;
         process.identity = Some((pid, uid));
     }
 }
@@ -353,7 +354,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             | WXE_NT_QUERY_PERFORMANCE_COUNTER
             | WXE_NT_QUERY_SYSTEM_TIME
             | WXE_NT_DELAY_EXECUTION
-            | 0x02a0 | 0x02c1 // Child and local RPC polls can run once per millisecond.
+            | 0x02a0 | 0x02db | 0x02c1 // Child and local RPC polls can run once per millisecond.
             | 0x02b2 | 0x02b3 // OutputDebugStringA/W already log their payload
             // Translation and procedure lookup run for each dispatched message.
             // Keep window registration, creation and destruction in the trace.
@@ -438,9 +439,18 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         0x029f => return spawn_child(a1, a2, a3 as u32, a4),
         #[cfg(target_arch = "x86_64")]
-        0x02a0 => {
-            return match crate::task::scheduler::poll_windows_child(a1 as u32, a3 != 0) {
-                Some(Some(code)) if a3 != 0 || write_user_u32(a2, code) => 1,
+        0x02a0 | 0x02db => {
+            // Validate parentage before consulting UI state. Never hold the
+            // process table lock across a scheduler call.
+            let release = nr == 0x02a0 && a3 != 0;
+            return match crate::task::scheduler::poll_windows_child(a1 as u32, release) {
+                Some(Some(code)) if release || write_user_u32(a2, code) => 1,
+                Some(None) if nr == 0x02db => {
+                    let idle = WXE_PROCESSES.lock().iter().any(|p| {
+                        p.identity.is_some_and(|(pid, _)| pid == a1 as u32) && p.ui.input_idle
+                    });
+                    if idle { 3 } else { 2 }
+                }
                 Some(None) => 2,
                 _ => 0,
             };

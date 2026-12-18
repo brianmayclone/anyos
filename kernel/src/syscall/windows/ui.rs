@@ -50,6 +50,7 @@ pub(super) struct Desktop {
     pointer_watched: bool,
     session_watched: bool,
     last_input: bool,
+    pub(super) input_idle: bool,
     foreground_grant: bool,
     windows: Vec<WindowState>,
     children: Vec<ChildClass>,
@@ -1131,6 +1132,9 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
             state(pd, |s| s.repaint = false);
             break (WM_PAINT, 0, 0);
         }
+        // The first empty input poll on any UI thread completes startup.
+        // Leave this latched even while later events are being processed.
+        desktop(pd, |d| d.input_idle = true);
         if !blocking {
             return 2; // No native event available.
         }

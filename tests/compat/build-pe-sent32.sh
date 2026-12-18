@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetCurrentThreadId@0 GetModuleHandleA@4 CreateThread@24 \
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS Sleep@4 GetCurrentThreadId@0 GetModuleHandleA@4 CreateThread@24 \
     WaitForSingleObject@8 CloseHandle@4 ExitProcess@4 >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageA@16 SendMessageW@16 GetWindow@8 GetTopWindow@4 GetDlgItem@8 \
     EndDialog@8 DialogBoxParamW@20 >"$work/user32.def"
@@ -20,7 +20,13 @@ BEGIN
 END
 RC
 (cd "$work" && llvm-rc /fo dialog.res dialog.rc)
-clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
+subsystem=console
+flags=()
+if [[ ${2:-} == --idle ]]; then
+    subsystem=windows
+    flags=(-DIDLE_TEST)
+fi
+clang "${flags[@]}" --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_sent32.c" -o "$work/sent.obj"
-lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
+lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:"$subsystem" /out:"$1" \
     "$work/sent.obj" "$work/dialog.res" "$work/kernel32.lib" "$work/user32.lib"

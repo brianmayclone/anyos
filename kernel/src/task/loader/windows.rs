@@ -75,6 +75,7 @@ const WXE_IMPORT_STUB_ADDR: u64 = WXE_PROCESS_BLOCK_BASE + WXE_PROCESS_BLOCK_SIZ
 
 #[derive(Clone, Copy)]
 struct PeImageInfo {
+    console: bool,
     i386: bool,
     is_dll: bool,
     entry_rva: u32,
@@ -292,7 +293,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
-    crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid);
+    crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console);
 
     crate::serial_verbose_println!(
         "wxe spawn: '{}' -> T{} ({}, {} pages, preferred={:#x}, entry={:#x})",
@@ -1827,6 +1828,7 @@ fn inspect_pe(data: &[u8], allow_i386: bool) -> Result<PeImageInfo, &'static str
         }
     }
     Ok(PeImageInfo {
+        console: subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI,
         i386,
         is_dll: read_u16(data, coff + 18)? & 0x2000 != 0,
         entry_rva: read_u32(data, opt + 16)?,

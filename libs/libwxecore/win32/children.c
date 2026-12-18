@@ -6,9 +6,11 @@
 
 #ifdef _M_IX86
 #define WxeSpawnChild(app, args, wide, fds) wxe_call(0x29f, U(app), U(args), wide, U(fds))
+#define WxePollIdle(tid, code) wxe_call(0x2db, tid, U(code), 0, 0)
 #define WxePollChild(tid, code, detach) wxe_call(0x2a0, tid, U(code), detach, 0)
 #else
 DISPATCH_IMPORT u32 WxeSpawnChild(const void *, const void *, int, const void *);
+DISPATCH_IMPORT u32 WxePollIdle(u32, u32 *);
 DISPATCH_IMPORT u32 WxePollChild(u32, u32 *, u32);
 DISPATCH_IMPORT const uint8_t *RtlGetCurrentPeb(void);
 #endif
@@ -313,6 +315,26 @@ int WIN(GetExitCodeProcess, 8) GetExitCodeProcess(uintptr_t h, u32 *out) {
         return 0;
     }
     return poll(h, out) != 0;
+}
+u32 WIN(WaitForInputIdle, 8) WaitForInputIdle(uintptr_t h, u32 ms) {
+    u32 start = GetTickCount();
+    for (;;) {
+        enter();
+        Child *c = (h & 1) ? NULL : lookup(h);
+        u32 state = !c ? 0 : c->done ? 1 : WxePollIdle(c->tid, &c->code);
+        if (state == 1)
+            c->done = 1; // Preserve exit status for GetExitCodeProcess.
+        leave();
+        if (state == 3)
+            return 0;
+        if (state != 2) {
+            SetLastError(state == 1 ? 1067 : 6);
+            return UINT32_MAX;
+        }
+        if (ms != UINT32_MAX && GetTickCount() - start >= ms)
+            return 258;
+        Sleep(1);
+    }
 }
 u32 wait_child(uintptr_t h, u32 ms) {
     u32 start = GetTickCount();

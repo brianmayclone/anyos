@@ -4,6 +4,7 @@
 #include <stdint.h>
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
+API void Sleep(U);
 API U GetCurrentThreadId(void);
 API U GetModuleHandleA(const char *);
 API U CreateThread(void *, U, U(__stdcall *)(void *), void *, U, U *);
@@ -22,6 +23,9 @@ static U owner, thread, worker;
 static volatile int result;
 
 static U __stdcall send(void *arg) {
+#ifdef IDLE_TEST
+    Sleep(400); // Let the dialog reach its first empty queue.
+#endif
     U dialog = (U)arg;
     if (SendMessageA(dialog, 0x401, 15, 0) != 23)
         ExitProcess(4);
@@ -64,6 +68,9 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
 }
 
 void mainCRTStartup(void) {
+#ifdef IDLE_TEST
+    Sleep(250); // The parent must time out before a window exists.
+#endif
     owner = GetCurrentThreadId();
     int rc = DialogBoxParamW(GetModuleHandleA(0), (const uint16_t *)101, 0, callback, 0);
     if (rc != 42 || owner == worker || WaitForSingleObject(thread, 3000) || result != 47)
