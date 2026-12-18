@@ -147,6 +147,18 @@ printf 'LIBRARY USER32.dll\nEXPORTS\n LoadCursorW@8\n SetCursor@4\n GetCursor@0\
 llvm-dlltool -m i386 -k -d "$work/gui.def" -l "$work/gui.lib"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n ShellExecuteExW@4\n ShellExecuteExA@4\n SHGetKnownFolderPath@16\n SHGetFolderPathW@20\n CommandLineToArgvW@8\n' > "$work/shell.def"
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
+cat > "$work/shlwapi.def" <<'DEF'
+LIBRARY SHLWAPI.dll
+EXPORTS
+ PathIsRelativeW@4
+ PathGetArgsW@4
+ PathIsUNCW@4
+ PathGetCharTypeW@4
+ PathGetDriveNumberW@4
+ StrRetToBufW@16
+ QISearch@16 @219 NONAME
+DEF
+llvm-dlltool -m i386 -k -d "$work/shlwapi.def" -l "$work/shlwapi.lib"
 printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n GetStockObject@4\n CreatePen@12\n Rectangle@20\n SelectObject@8\n GetCurrentObject@8\n SetTextColor@8\n SetBkColor@8\n SetDCBrushColor@8\n SetDCPenColor@8\n GetTextMetricsW@8\n GetTextExtentPoint32W@16\n CreateFontW@56\n CreateFontA@56\n CreateFontIndirectW@4\n CreateFontIndirectA@4\n CreateSolidBrush@4\n GetObjectA@12\n GetObjectW@12\n DeleteObject@4\n' > "$work/gdi.def"
 llvm-dlltool -m i386 -k -d "$work/gdi.def" -l "$work/gdi.lib"
 cat > "$work/combase.def" <<'DEF'
@@ -309,7 +321,7 @@ llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
 clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
-lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used "$work/auto.lib" \
+lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used "$work/auto.lib" "$work/shlwapi.lib" \
     /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/combase.lib" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/wininet.lib" "$work/urlmon.lib" "$work/iphelper.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'

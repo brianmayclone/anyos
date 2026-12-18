@@ -247,6 +247,7 @@ API int HeapFree(u32, u32, void *);
 #include "windows_cabinet.h"
 API char *GetCommandLineA(void);
 API void *GetProcAddress(u32, const char *);
+#include "windows_shlwapi.h"
 API int IsWow64Process(u32, int *);
 API int IsProcessorFeaturePresent(u32);
 API u32 TlsAlloc(void);
@@ -1779,6 +1780,8 @@ int mainCRTStartup(void) {
         return 191;
     if (!crt_integer_test())
         return 192;
+    if (!test_shlwapi())
+        return 193;
     if (!window_test())
         return 78;
     if (!status_test())

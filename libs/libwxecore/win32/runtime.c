@@ -597,6 +597,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
          equals(name, "gdiplus.dll") ||
+         equals(name, "shlwapi.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
         return U(&__ImageBase);
@@ -708,7 +709,7 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         !(U(name) >= 6 && U(name) <= 9) && U(name) != 149 &&
         U(name) != 111 && U(name) != 112 && U(name) != 115 &&
         U(name) != 116 && U(name) != 20 && U(name) != 22 && U(name) != 23 && U(name) != 39 && U(name) != 45 &&
-        U(name) != 173 && U(name) != 200 && U(name) != 201 && U(name) != 203) {
+        U(name) != 173 && U(name) != 200 && U(name) != 201 && U(name) != 203 && U(name) != 219) {
         char msg[] = "WXE32: unresolved ordinal 00000\n";
         u32 value = U(name);
         for (unsigned i = 0; i < 5; i++) {

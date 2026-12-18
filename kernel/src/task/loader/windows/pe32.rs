@@ -135,6 +135,7 @@ fn link(
                 | "msvcrt.dll"
                 | "vcruntime140.dll"
                 | "shell32.dll"
+                | "shlwapi.dll"
                 | "advapi32.dll"
                 | "ole32.dll"
                 | "oleaut32.dll"
@@ -180,6 +181,8 @@ fn link(
                     .get(&text)
                     .filter(|_| core && !text.starts_with("Wxe32"))
                     .copied()
+            } else if dll == "shlwapi.dll" && raw == 0x8000_00db {
+                exports.get("QISearch").copied()
             } else if dll == "oleaut32.dll" {
                 match raw & 0x7fff_ffff {
                     2 => exports.get("SysAllocString"),
