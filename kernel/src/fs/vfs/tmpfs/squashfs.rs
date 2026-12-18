@@ -36,20 +36,20 @@ impl Drop for Decode {
 }
 
 pub(crate) fn load(source: &str) -> Result<Arc<Volume>, FsError> {
-    if DECODING.swap(true, Ordering::Acquire) {
-        return Err(FsError::Busy);
-    }
-    let _guard = Decode;
     if lstat(source)?.file_type != FileType::Regular {
         return Err(FsError::InvalidPath);
     }
     let fd = open(source, FileFlags::READ_ONLY)?;
-    let result = decode(fd);
+    let result = load_fd(fd);
     close(fd)?;
     result
 }
 
-fn decode(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
+pub(crate) fn load_fd(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
+    if DECODING.swap(true, Ordering::Acquire) {
+        return Err(FsError::Busy);
+    }
+    let _guard = Decode;
     let (kind, size, _, _) = fstat(fd)?;
     if kind != FileType::Regular || size > MAX_VOLUME as u64 {
         return Err(FsError::InvalidPath);

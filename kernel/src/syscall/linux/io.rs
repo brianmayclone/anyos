@@ -1481,6 +1481,7 @@ pub(super) fn ms_to_ticks(ms: u64) -> u32 {
 }
 
 pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
+    if let Some(result) = loopdev::ioctl(fd, request, arg) { return result; }
     if request == 0xb703 { // NS_GET_NSTYPE
         return match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
             Some(crate::fs::fd_table::FdKind::LinuxProc { file, .. }) => {

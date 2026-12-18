@@ -53,7 +53,7 @@ pub fn sys_exit(status: u32) -> u32 {
                     crate::ipc::anon_pipe::decref_duplex(*pipe_id);
                 }
                 FdKind::UnixPty { end } => { end.decref(); }
-                FdKind::LinuxProc { file, pid, .. } => crate::syscall::linux::netns::release(*file, *pid),
+                FdKind::LinuxProc { file, pid, .. } => crate::syscall::linux::release_proc_fd(*file, *pid),
                 FdKind::LinuxPath { id } => {
                     crate::syscall::linux::path_decref(*id);
                 }

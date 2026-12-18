@@ -33,6 +33,7 @@ pub(super) fn write_linux_stat(
         3 => 0o120000,
         4 => 0o010000,
         5 => 0o140000,
+        6 => 0o060000, // block device
         _ => 0o100000,
     };
     let full_mode = file_type_bits | (mode & 0o7777);
@@ -116,6 +117,7 @@ pub(super) fn write_linux_statx(
         3 => 0o120000,
         4 => 0o010000,
         5 => 0o140000,
+        6 => 0o060000, // block device
         _ => 0o100000,
     };
     let full_mode = file_type_bits | (mode & 0o7777);

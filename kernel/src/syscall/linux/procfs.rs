@@ -79,6 +79,7 @@ struct ProcDirEntry {
 }
 
 pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: u64) -> u64 {
+    if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
     if flags & 4 != 0 || (!mapping && flags & (1 | 8) != 0) || linux_flags & 3 == 3 {
@@ -103,7 +104,7 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
         }) {
             Some(fd) => fd,
             None => {
-                netns::release(file, pid);
+                release_proc_fd(file, pid);
                 return linux_err(EMFILE);
             }
         };
@@ -320,6 +321,7 @@ pub(super) fn linux_copy_proc_content(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
+    if loopdev::is_device(file) { return loopdev::read(file, pid, offset, buf_ptr, len); }
     if file & PROC_WRITEONLY != 0 || matches!(file, LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_EXE) {
         return linux_err(EBADF);
     }
@@ -451,6 +453,7 @@ fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
 }
 
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
+    if let Some(file) = loopdev::number(path) { return Some((file, loopdev::namespace()?)); }
     let path = trim_proc_path(path);
     if path.starts_with("/dev/fd/") {
         // Share numeric validation and the caller's own descriptor table.
@@ -571,6 +574,7 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 /// Keep access probes consistent with procfs open and stat. In particular
 /// /proc/sys is a non-writable directory, including for namespace root.
 pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
+    if loopdev::is_device(file) { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
     if mode & 2 != 0 && !mapping && !proc_is_link(file) {
         return linux_err(EACCES);
@@ -582,6 +586,7 @@ pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
 }
 
 pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
+    if loopdev::is_device(file) { return Some(loopdev::path(file)); }
     match file {
         LINUX_PROC_ROOT_DIR => Some(String::from("/proc")),
         LINUX_PROC_NET => Some(String::from("/proc/net")),
@@ -636,6 +641,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
 }
 
 pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
+    if loopdev::is_device(file) { return loopdev::len(file, pid); }
     if file == LINUX_PROC_PID_ROOT_LINK {
         return 1;
     }
@@ -803,6 +809,7 @@ fn proc_is_link(file: u16) -> bool {
 }
 
 pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
+    if loopdev::is_device(file) { return loopdev::stat(file, stat_ptr, false); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(stat_ptr, ino, false));
@@ -866,6 +873,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
 }
 
 pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64 {
+    if loopdev::is_device(file) { return loopdev::stat(file, statx_ptr, true); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(statx_ptr, ino, true));
@@ -1651,11 +1659,12 @@ fn private_mounts(info: bool) -> Option<String> {
         } else if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
             if q.squashfs {
+                let device = ram.loop_lease.as_ref().map_or_else(|| String::from("none"), |lease| lease.source());
                 if info {
-                    let _ = writeln!(out, "{} {} {}:{} {} {} ro,nosuid,nodev,noexec{} - squashfs none ro",
+                    let _ = writeln!(out, "{} {} {}:{} {} {} ro,nosuid,nodev,noexec{} - squashfs {device} ro",
                         id, parent, q.dev >> 8, q.dev & 255, source, target, shared);
                 } else {
-                    let _ = writeln!(out, "none {} squashfs ro,nosuid,nodev,noexec 0 0", target);
+                    let _ = writeln!(out, "{device} {} squashfs ro,nosuid,nodev,noexec 0 0", target);
                 }
                 continue;
             }
@@ -1844,7 +1853,7 @@ fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
         }
         crate::fs::fd_table::FdKind::UnixPty { end } => { end.incref(); }
         crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } => {
-            netns::retain(file, pid);
+            retain_proc_fd(file, pid);
         }
         crate::fs::fd_table::FdKind::LinuxPath { id } => {
             crate::syscall::linux::path_incref(id)
@@ -1872,7 +1881,7 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
             crate::ipc::anon_pipe::decref_duplex(pipe_id)
         }
         crate::fs::fd_table::FdKind::UnixPty { end } => { end.decref(); }
-        crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } => netns::release(file, pid),
+        crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } => release_proc_fd(file, pid),
         crate::fs::fd_table::FdKind::LinuxPath { id } => {
             crate::syscall::linux::path_decref(id)
         }

@@ -552,7 +552,7 @@ pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>
             0 // Tty slot cleared, no resource to decref
         }
         Some(FdKind::LinuxProc { file, pid, .. }) => {
-            crate::syscall::linux::netns::release(file, pid);
+            crate::syscall::linux::release_proc_fd(file, pid);
             0
         }
         Some(FdKind::LinuxFramebuffer { .. }) => 0,

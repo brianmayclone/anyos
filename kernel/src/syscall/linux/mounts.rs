@@ -275,7 +275,7 @@ fn rebase(path: &str, from: &str, to: &str) -> String {
 // Block device access without hiding ordinary files or /dev/shm.
 fn blocked_device(flags: u64, source: &str) -> bool {
     flags & MS_NODEV != 0
-        && matches!(
+        && (loopdev::number(source).is_some() || matches!(
             source,
             "/dev/null"
                 | "/dev/zero"
@@ -284,7 +284,7 @@ fn blocked_device(flags: u64, source: &str) -> bool {
                 | "/dev/urandom"
                 | "/dev/fb0"
                 | "/dev/fb/0"
-        )
+        ))
 }
 
 /// Consult only the calling LXE namespace. Neither the system mount table
@@ -944,13 +944,26 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         let name = handlers::helpers::read_user_str_safe(fs).ok_or(EFAULT)?;
         if name == "squashfs" {
             let allowed = MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_RELATIME | MS_SILENT;
-            if flags & MS_RDONLY == 0 || flags & !allowed != 0
+            if flags & !allowed != 0
                 || (data != 0 && !handlers::helpers::read_user_str_safe(data).ok_or(EFAULT)?.is_empty())
             {
                 return Err(EOPNOTSUPP);
             }
-            let source = canonical(&bind_path(source)?)?;
             let target = bind_path(target)?;
+            let raw = mount_path(source)?;
+            if let Some(file) = loopdev::number(&raw) {
+                if pseudo(&raw) != raw {
+                    return Err(EPERM);
+                }
+                // A loop attachment is intrinsically read-only, including
+                // when util-linux calls mount without an explicit -r.
+                let volume = loopdev::mount(file, ns.id)?;
+                return mount_ram(&ns, target, volume, "/");
+            }
+            if flags & MS_RDONLY == 0 {
+                return Err(EOPNOTSUPP);
+            }
+            let source = canonical(&bind_path(source)?)?;
             if crate::fs::vfs::lstat(&source).map_err(fs_errno)?.file_type != crate::fs::file::FileType::Regular {
                 return Err(EOPNOTSUPP);
             }

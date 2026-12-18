@@ -459,6 +459,7 @@ pub(crate) struct Volume {
     writers: Arc<AtomicUsize>,
     file_only: bool,
     pub readonly: bool,
+    pub(crate) loop_lease: Option<Arc<crate::syscall::linux::loopdev::Lease>>,
 }
 
 impl Volume {
@@ -512,6 +513,7 @@ impl Volume {
             writers: Arc::new(AtomicUsize::new(0)),
             file_only: root.kind == FileType::Regular,
             readonly: root.quota.squashfs,
+            loop_lease: None,
             tree: Arc::new(Mutex::new(Tree {
                 entries: alloc::vec![Entry {
                     parent: 0,

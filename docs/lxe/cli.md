@@ -74,8 +74,13 @@ In an LXE private mount namespace, a process with mount privileges can
 use `mount("/opt/hello.snap", "/mnt", "squashfs", MS_RDONLY, NULL)`.
 The image path and target are both relative to the LXE root filesystem.
 LXE lists this service as `nodev squashfs` in `/proc/filesystems`.
-It has no loop device dependency. Linux tools which insist on setting
-up a loop device first cannot use this interface directly.
+The direct syscall needs no loop device. For programs like Debian
+util-linux, a privileged LXE process can use `/dev/loop-control` and
+`/dev/loop0` through `/dev/loop7` inside its own mount namespace.
+Only sector-aligned whole regular files up to 16 MiB are accepted. Devices
+are read-only and detach after the last open descriptor and mount close.
+They do not expose physical drives. Offset mappings, encryption, direct
+I/O and partition scans are unsupported.
 
 The kernel decodes the image into an immutable memory-backed tree before
 publishing the mount. File owners are mapped to the mounting user. Both
@@ -101,11 +106,12 @@ python3 tests/compat/linux_squashfs.py --build build --output build/squashfs-tes
 
 With the normal LXE `/sys/fs/cgroup` directory in place, Debian Bookworm
 `snapd` 2.57.6 started in a separate guest and the original `snap` client
-connected over `/run/snapd.socket`. Both `snap ack` and `snap install`
-failed the daemon system check. Debian util-linux 2.38.1 automatically
-requests a [loop device](https://github.com/brianmayclone/anyos/issues/378)
-for its test image before issuing the mount syscall. The daemon reported
-devmode. A functioning seccomp helper alone does not establish that the
+connected over `/run/snapd.socket`. Debian util-linux 2.38.1 successfully
+mounted and unmounted the daemon test image through a private loop device.
+`snap ack` accepted the revision 29 assertion bundle. `snap install` reached
+the original Debian `unsquashfs` binary, which failed on
+[`rt_sigtimedwait`](https://github.com/brianmayclone/anyos/issues/383).
+The daemon reported devmode. A functioning seccomp helper alone does not establish that the
 kernel enforces filters. No confined Snap installation was verified.
 
 ## `lxe status`

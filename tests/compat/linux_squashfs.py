@@ -28,13 +28,15 @@ def main():
         (opt.parent / "mnt").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(args.sample, opt / "hello.snap")
         shutil.copyfile(args.sample, root / "hello.snap")
-        subprocess.run(["cc", "-static", "-O2", Path(__file__).with_suffix(".c"),
-                        "-o", opt / "probe"], check=True)
+        for source, binary in [("linux_squashfs.c", "probe"), ("linux_loopdev.c", "loop")]:
+            subprocess.run(["cc", "-static", "-O2", Path(__file__).with_name(source),
+                            "-o", opt / binary], check=True)
 
     disk = stage(args, prepare)
     try:
         with boot(args, disk, online=False, fresh=True) as guest:
             check(b"SNAP_OK" in guest.command("lxe run /opt/probe"), "private mount failed")
+            check(b"LOOP_OK" in guest.command("lxe run /opt/loop"), "loop device failure")
             guest.command("mount -t squashfs /hello.snap /mnt/snap")
             manifest = "cat /mnt/snap/meta/snap.yaml"
             check(b"name: hello-world" in guest.command(manifest), "manifest mismatch")

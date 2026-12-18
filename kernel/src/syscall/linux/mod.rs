@@ -19,6 +19,7 @@ pub(crate) mod i386;
 mod ipc;
 mod memory;
 mod mounts;
+pub(crate) mod loopdev;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod path;
@@ -54,6 +55,24 @@ pub(crate) use event::{event_decref, event_incref, try_event_incref};
 pub(crate) use process::{cancel_futex_wait, futex_wake_addr};
 pub(crate) use shared_mmap::writeback_on_exit as shared_mmap_writeback_on_exit;
 pub(crate) use socket::{native_unix, socket_decref, socket_incref, try_socket_incref, Rights};
+
+/// Synthetic file descriptions can pin either a namespace or a private
+/// loop device. Dup, fork, exec and final close must use the same dispatch.
+pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
+    if loopdev::is_device(file) {
+        loopdev::retain(file, id)
+    } else {
+        netns::retain(file, id)
+    }
+}
+
+pub(crate) fn release_proc_fd(file: u16, id: u32) {
+    if loopdev::is_device(file) {
+        loopdev::release(file, id);
+    } else {
+        netns::release(file, id);
+    }
+}
 
 pub(crate) fn set_trace_enabled(enabled: bool) {
     trace::set_enabled(enabled);
