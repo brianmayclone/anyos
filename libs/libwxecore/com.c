@@ -143,7 +143,7 @@ static const Guid xsl_template60 = {{0x08, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 uint32_t wxe_xsl_factory(const uint8_t *, void **);
 uint32_t wxe_xml_schema_factory(const uint8_t *, void **);
-uint32_t wxe_xml_factory(const uint8_t *, void **, int);
+uint32_t wxe_xml_factory(const uint8_t *, void **, int, int);
 static const Guid acc_props = {{0x0b, 0x35, 0xf8, 0xb5, 0x48, 0x05, 0xb1, 0x48,
                                 0xa6, 0xee, 0x88, 0xbd, 0, 0xb4, 0xa5, 0xe7}};
 
@@ -299,7 +299,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     if (!match && hr == (uint32_t)CLASS_NOT_REG &&
         (equal_id(id, &dom_document) || equal_id(id, &dom_document30) ||
          equal_id(id, &dom_document60) || equal_id(id, &free_document60)))
-        return wxe_xml_factory(iid->bytes, out, equal_id(id, &free_document60));
+        return wxe_xml_factory(iid->bytes, out, equal_id(id, &free_document60),
+                               equal_id(id, &dom_document30));
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &schema_cache60))
         return wxe_xml_schema_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &xsl_template60))

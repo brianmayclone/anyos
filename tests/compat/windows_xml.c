@@ -1229,6 +1229,27 @@ static int run(void) {
         !string_is(legacy_node, 26, L"sample"))
         return 193;
     release(legacy_node);
+    // Legacy selection matches an unprefixed element under a default
+    // namespace, but does not match an explicitly prefixed lookalike.
+    Dom *legacy_doc = obj;
+    W *selection = SysAllocString(L"SelectionLanguage");
+    Value mode = {0};
+    if (!selection || SLOT(legacy_doc, 81, W *, Value *)(obj, selection, &mode) ||
+        mode.type != 8 || !equal(mode.s, L"XSLPattern") || VariantClear(&mode) ||
+        !parse_is(obj, L"<Root xmlns='urn:test' xmlns:t='urn:test'>"
+                       L"<t:Name>wrong</t:Name><Name>right</Name></Root>", 1) ||
+        lookup(obj, 37, L"//Root/Name", &legacy_node) ||
+        !string_is(legacy_node, 26, L"right"))
+        return 194;
+    release(legacy_node);
+    mode = (Value){.type = 8, .s = SysAllocString(L"XPath")};
+    if (!mode.s || SLOT(legacy_doc, 80, W *, Value)(obj, selection, mode) || VariantClear(&mode) ||
+        lookup(obj, 37, L"//Root/Name", &legacy_node) != 1 || legacy_node)
+        return 195;
+    mode = (Value){.type = 8, .s = SysAllocString(L"XSLPattern")};
+    if (!mode.s || !SLOT(legacy_doc, 80, W *, Value)(obj, selection, mode) || VariantClear(&mode))
+        return 196;
+    SysFreeString(selection);
     release(obj);
     // MSXML 6 can be activated by its versioned CLSID directly as a
     // node. QueryInterface must return a document with the same identity.

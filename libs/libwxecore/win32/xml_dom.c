@@ -42,7 +42,7 @@ struct Object {
     u32 next_child;
     XmlError *error;
     u32 ready, count, cursor;
-    Bool preserve, validate;
+    Bool preserve, validate, xsl_pattern;
     union {
         Object *schemas;
         Object *singleton;
@@ -231,6 +231,7 @@ static Object schema_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
 u32 wxe_xml_schema_factory(const u8 *iid, void **out) {
     return query(&schema_factory, iid, out);
 }
+static Object legacy_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
 static Object shared_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
 
 static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **out) {
@@ -244,6 +245,7 @@ static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **
     Object *o = make(NULL, kind, 0, 0);
     if (!o)
         return OOM;
+    o->xsl_pattern = factory == &legacy_factory;
     if (factory == &shared_factory)
         o->thread = 0;
     // Some early-bound clients request the coclass GUID at activation.
@@ -269,8 +271,10 @@ static u32 __stdcall lock_server(Object *factory, int lock) {
                                                   __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     return count ? 0 : INVALID;
 }
-u32 wxe_xml_factory(const u8 *iid, void **out, int threaded) {
+u32 wxe_xml_factory(const u8 *iid, void **out, int threaded, int legacy) {
     static Object factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
+    if (legacy)
+        return query(&legacy_factory, iid, out);
     return query(threaded ? &shared_factory : &factory, iid, out);
 }
 
@@ -608,6 +612,7 @@ static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
     // The shared tree becomes private on either document's next edit.
     copy->thread = o->thread;
     copy->preserve = o->preserve;
+    copy->xsl_pattern = o->xsl_pattern;
     if (o->namespaces && !(copy->namespaces = SysAllocString(o->namespaces))) {
         release(copy);
         return OOM;
@@ -1298,6 +1303,7 @@ static u32 context_selection(Object *o, int absolute, int single, Object **out) 
         if (!selected)
             return OOM;
         selected->thread = o->thread;
+        selected->xsl_pattern = document(o)->xsl_pattern;
         selected->ready = 4;
         bind_node(selected, o->tree, 0);
     } else
@@ -1349,8 +1355,10 @@ static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int
         if (!path_step(&s, &steps[count++], q))
             return q->oom ? OOM : INVALID;
         Step *step = &steps[count-1];
-        step->literal = tag_name;
-        if (!tag_name && !expand_name(&step->name, &step->uri, q->bindings))
+        // MSXML 3 defaults to XSLPattern. Its unprefixed names match
+        // literal node names even underneath a default XML namespace.
+        step->literal = tag_name || document(o)->xsl_pattern;
+        if (!step->literal && !expand_name(&step->name, &step->uri, q->bindings))
             return INVALID;
         if (tag_name && (steps[0].kind != XML_ELEMENT || steps[0].test))
             return INVALID;
@@ -1572,7 +1580,12 @@ static u32 __stdcall set_property(Object *o, const u16 *name, Variant v) {
     if (property_name(name, "selectionlanguage")) {
         if (v.type != VT_BSTR)
             return BAD_TYPE;
-        return property_name(v.string, "xpath") ? 0 : (u32)UNSUPPORTED;
+        if (property_name(v.string, "xpath")) {
+            // Switching a legacy document to XPath is irreversible.
+            o->xsl_pattern = 0;
+            return 0;
+        }
+        return o->xsl_pattern && property_name(v.string, "xslpattern") ? 0 : (u32)UNSUPPORTED;
     }
     return INVALID;
 }
@@ -1590,7 +1603,7 @@ static u32 __stdcall get_property(Object *o, const u16 *name, Variant *v) {
             return OOM;
         v->type = VT_BSTR;
     } else if (property_name(name, "selectionlanguage")) {
-        v->string = SysAllocString(L"XPath");
+        v->string = SysAllocString(o->xsl_pattern ? L"XSLPattern" : L"XPath");
         if (!v->string)
             return OOM;
         v->type = VT_BSTR;
