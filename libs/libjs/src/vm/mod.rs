@@ -4077,8 +4077,7 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         let existing_setter =
                             o.properties.get(&name).and_then(|p| p.setter.clone());
-                        o.properties
-                            .insert(name, Property::accessor(Some(getter_fn), existing_setter));
+                        o.define_descriptor(name, Property::accessor(Some(getter_fn), existing_setter));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         // Static getters on class constructors (which are Functions).
                         let mut f = fn_rc.borrow_mut();
@@ -4114,8 +4113,7 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         let existing_setter =
                             o.properties.get(&name).and_then(|p| p.setter.clone());
-                        o.properties
-                            .insert(name, Property::accessor(Some(getter_fn), existing_setter));
+                        o.define_descriptor(name, Property::accessor(Some(getter_fn), existing_setter));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
                         f.own_props.remove(&name);
@@ -4139,8 +4137,7 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         let existing_getter =
                             o.properties.get(&name).and_then(|p| p.getter.clone());
-                        o.properties
-                            .insert(name, Property::accessor(existing_getter, Some(setter_fn)));
+                        o.define_descriptor(name, Property::accessor(existing_getter, Some(setter_fn)));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
                         f.own_props
@@ -4166,8 +4163,7 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         let existing_getter =
                             o.properties.get(&name).and_then(|p| p.getter.clone());
-                        o.properties
-                            .insert(name, Property::accessor(existing_getter, Some(setter_fn)));
+                        o.define_descriptor(name, Property::accessor(existing_getter, Some(setter_fn)));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
                         f.own_props

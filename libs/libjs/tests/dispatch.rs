@@ -454,3 +454,27 @@ fn null_comparison_fast_path_preserves_temporal_dead_zone_and_strictness() {
         "true,true,false,false|true,false,false,true|false,false,true,true|ReferenceError",
     );
 }
+
+#[test]
+fn literal_accessors_keep_creation_order_and_their_other_half() {
+    check(
+        r#"
+        const key = 'b';
+        let value = 0;
+        const obj = {
+            z: 1,
+            get a() { return value; },
+            set [key](n) { value = n; },
+            middle: 2,
+            set a(n) { value = 2 * n; },
+            get [key]() { return value + 1; },
+            end: 3
+        };
+        obj.a = 4;
+        const first = obj.b;
+        obj.b = 5;
+        [Object.keys(obj).join(','), first, obj.a].join(':');
+    "#,
+        "z,a,b,middle,end:9:5",
+    );
+}
