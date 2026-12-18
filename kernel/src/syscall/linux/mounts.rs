@@ -1659,14 +1659,16 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
         return result.map_or_else(linux_err, |_| 0);
     }
     let mut table = ns.bindings.lock();
+    // A shared parent alone is not a mount at this path. Draining
+    // stacked mounts terminates with EINVAL after the last detach.
+    let Some(pos) = table.iter().rposition(|b| *b.target == path) else {
+        return linux_err(EINVAL);
+    };
     // A concurrent MS_SHARED must not turn a local umount into an
     // unpropagated operation. Let the caller retry against the new tree.
     if propagation::shared_parent(&table, &path).is_some() {
         return linux_err(EBUSY);
     }
-    let Some(pos) = table.iter().rposition(|b| *b.target == path) else {
-        return linux_err(EINVAL);
-    };
     if flags == 0 {
         if linux_path_under_rootfs(&path, &cwd)
             || table[pos].ram.as_ref().is_some_and(|ram| ram.quota.busy())

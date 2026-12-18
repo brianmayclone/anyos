@@ -2277,6 +2277,7 @@ static int shared_mounts(void) {
     CHECK(access(path, F_OK) < 0 && errno == ENOENT);
     CHECK(write(sync[0], &token, 1) == 1 && !close(sync[0]));
     CHECK(waitpid(slave, &status, 0) == slave && !status);
+    CHECK(umount2(child, MNT_DETACH) == -1 && errno == EINVAL);
     CHECK(!umount(dir) && !rmdir(child) && !rmdir(dir));
     puts("SHARED MOUNTS PASS");
     return 0;
