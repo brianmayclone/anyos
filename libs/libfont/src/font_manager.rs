@@ -719,6 +719,16 @@ pub fn line_height(font_id: u16, size: u16) -> u32 {
     size as u32
 }
 
+// Unicode Bidi_Control characters influence ordering but never produce
+// glyphs. Leave the caller's text intact and skip these controls before
+// fallback font lookup in both the measuring and drawing paths.
+#[inline]
+fn drawable_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter(|&ch| !matches!(ch,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    ))
+}
+
 /// Measure the pixel dimensions of a text string.
 pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
     let mut guard = ManagerLock::acquire();
@@ -731,7 +741,7 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
         Some(ttf) => (ttf.units_per_em as u32).max(1),
         None => {
             let char_w = (size as u32 * 6) / 10;
-            let w = text.chars().filter(|c| *c != '\n').count() as u32 * char_w;
+            let w = drawable_chars(text).filter(|c| *c != '\n').count() as u32 * char_w;
             return (w, size as u32);
         }
     };
@@ -740,7 +750,7 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
     let mut max_width = 0u32;
     let mut lines = 1u32;
 
-    for ch in text.chars() {
+    for ch in drawable_chars(text) {
         if ch == '\n' {
             max_width = max_width.max(width);
             width = 0;
@@ -846,7 +856,7 @@ pub fn draw_string_buf_clipped(
     let col_g = ((color >> 8) & 0xFF) as u8;
     let col_b = (color & 0xFF) as u8;
 
-    for ch in text.chars() {
+    for ch in drawable_chars(text) {
         if ch == '\n' {
             cx = x;
             cy += lh;
@@ -1125,6 +1135,33 @@ fn concurrent_font_measure_and_draw() {
 #[cfg(all(test, feature = "host"))]
 mod rendering_tests {
     use super::*;
+
+    #[test]
+    fn bidi_controls_have_no_ink_or_advance() {
+        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/sfpro.ttf").to_vec());
+        assert_ne!(font, u32::MAX);
+        let id = font as u16;
+        let plain = "Ready";
+        let expected = measure_string(plain, id, 16);
+        let render = |text| {
+            let mut pixels = vec![0; 128 * 32];
+            draw_string_buf(pixels.as_mut_ptr(), 128, 32, 0, 0, u32::MAX, id, 16, text);
+            pixels
+        };
+        let pixels = render(plain);
+        assert!(pixels.iter().any(|&p| p != 0));
+        for marked in [
+            "\u{202a}Ready\u{202c}",
+            "\u{200e}Re\u{200f}a\u{061c}dy",
+            "\u{2066}R\u{2069}e\u{2067}a\u{2069}d\u{2068}y\u{2069}",
+            "\u{202b}\u{202c}Re\u{202d}ad\u{202c}y\u{202e}\u{202c}",
+        ] {
+            assert_eq!(measure_string(marked, id, 16), expected);
+            assert!(render(marked) == pixels);
+        }
+        assert!(measure_string("Re ady", id, 16).0 > expected.0);
+        unload_font(id);
+    }
 
     #[test]
     fn opaque_blend_matches_reference_at_every_coverage() {
