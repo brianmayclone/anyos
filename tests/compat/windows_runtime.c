@@ -7,6 +7,7 @@
 typedef uint16_t Unit;
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 IMPORT uintptr_t GetCurrentProcess(void);
+IMPORT int IsProcessorFeaturePresent(unsigned);
 IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
@@ -487,6 +488,8 @@ void test_runtime(void) {
         _ui64toa_s(255, text, 2, 16) != 34 || *text)
         ExitProcess(63);
 
+    if (!IsProcessorFeaturePresent(10) || IsProcessorFeaturePresent(~0u))
+        ExitProcess(64);
     int wow = 1;
     unsigned version[71];
     version[0] = 4;

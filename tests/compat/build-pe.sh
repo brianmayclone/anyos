@@ -71,6 +71,7 @@ EXPORTS
  GetLastError
  SetLastError
  GetCurrentProcess
+ IsProcessorFeaturePresent
  IsWow64Process
  GetVersionExW
  VerSetConditionMask
