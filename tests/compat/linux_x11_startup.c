@@ -34,6 +34,60 @@ static xcb_window_t map_view(xcb_connection_t *c) {
     return sync_display(c) ? XCB_NONE : win;
 }
 
+static int argb_window(void) {
+    xcb_connection_t *c = xcb_connect(NULL, NULL);
+    if (sync_display(c))
+        return 2;
+    const xcb_setup_t *setup = xcb_get_setup(c);
+    xcb_screen_t *s = xcb_setup_roots_iterator(setup).data;
+    xcb_visualid_t visual = XCB_NONE;
+    for (xcb_depth_iterator_t d = xcb_screen_allowed_depths_iterator(s); d.rem; xcb_depth_next(&d)) {
+        if (d.data->depth != 32)
+            continue;
+        for (xcb_visualtype_iterator_t v = xcb_depth_visuals_iterator(d.data); v.rem; xcb_visualtype_next(&v)) {
+            if (v.data->_class == XCB_VISUAL_CLASS_TRUE_COLOR && v.data->red_mask == 0xff0000 &&
+                v.data->green_mask == 0xff00 && v.data->blue_mask == 0xff) {
+                visual = v.data->visual_id;
+                break;
+            }
+        }
+    }
+    if (!visual || visual == s->root_visual || s->root_depth != 24)
+        return 12;
+
+    xcb_colormap_t map = xcb_generate_id(c);
+    xcb_create_colormap(c, XCB_COLORMAP_ALLOC_NONE, map, s->root, visual);
+    xcb_window_t win = xcb_generate_id(c);
+    const uint32_t attrs[] = {0, 0, map};
+    xcb_create_window(c, 32, win, s->root, 50, 50, 200, 125, 0,
+                      XCB_WINDOW_CLASS_INPUT_OUTPUT, visual,
+                      XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_COLORMAP, attrs);
+    xcb_map_window(c, win);
+    xcb_get_window_attributes_reply_t *r =
+        xcb_get_window_attributes_reply(c, xcb_get_window_attributes(c, win), NULL);
+    if (!r || r->visual != visual || r->colormap != map)
+        return 13;
+    free(r);
+    xcb_pixmap_t pix = xcb_generate_id(c);
+    xcb_create_pixmap(c, 32, pix, win, 4, 1);
+    xcb_gcontext_t gc = xcb_generate_id(c);
+    xcb_create_gc(c, gc, pix, 0, NULL);
+    const uint32_t pixels[] = {0, 0x40102030, 0x80553311, 0xff102030};
+    xcb_put_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, pix, gc, 4, 1, 0, 0, 0, 32,
+                  sizeof pixels, (const uint8_t *)pixels);
+    xcb_copy_area(c, pix, win, gc, 0, 0, 0, 0, 4, 1);
+    xcb_get_image_reply_t *img = xcb_get_image_reply(c,
+        xcb_get_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, win, 0, 0, 4, 1, UINT32_MAX), NULL);
+    if (!img || img->depth != 32 || img->visual != visual ||
+        xcb_get_image_data_length(img) != sizeof pixels ||
+        memcmp(xcb_get_image_data(img), pixels, sizeof pixels))
+        return 14;
+    free(img);
+    xcb_disconnect(c);
+    puts("LXE_X11_ARGB_OK");
+    return 0;
+}
+
 static int concurrent_displays(void) {
     enum { capacity = 32 };
     xcb_connection_t *display[capacity] = {0};
@@ -91,6 +145,8 @@ int main(int argc, char **argv) {
         return 42;
     if (!strcmp(argv[1], "many"))
         return concurrent_displays();
+    if (!strcmp(argv[1], "argb"))
+        return argb_window();
     if (!strcmp(argv[1], "delay")) {
         struct timespec start, end;
         if (clock_gettime(CLOCK_MONOTONIC, &start) || sleep(122) ||

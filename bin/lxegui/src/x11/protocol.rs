@@ -19,6 +19,52 @@ use alloc::{
 /// drawable. Never treat a graphics context or an atom as a window.
 pub(super) const RESOURCE_MASK: u32 = 0x1f_ffff;
 pub(super) const DEFAULT_COLORMAP: u32 = 2;
+pub(super) const ARGB_VISUAL: u32 = 0x23;
+
+pub(super) fn visual(depth: u8) -> u32 {
+    if depth == 32 { ARGB_VISUAL } else { super::VISUAL }
+}
+
+/// Keep RGB24 as the default. Clients may request the distinct ARGB32 visual
+/// and use its high byte for alpha, unlike the padding byte of RGB24 ZPixmaps.
+pub(super) fn setup_success(base: u32, (w, h): (u32, u32), dpi: u32) -> [u8; 184] {
+    let mut b = [0u8; 184];
+    b[0] = 1;
+    put16(&mut b, 2, 11);
+    put16(&mut b, 6, 44);
+    put32(&mut b, 8, 1);
+    put32(&mut b, 12, base);
+    put32(&mut b, 16, RESOURCE_MASK);
+    put16(&mut b, 24, 5);
+    put16(&mut b, 26, 65535);
+    b[28..36].copy_from_slice(&[1, 3, 0, 0, 32, 32, 8, 255]);
+    b[40..45].copy_from_slice(b"anyOS");
+    b[48..51].copy_from_slice(&[24, 32, 32]);
+    b[56..59].copy_from_slice(&[1, 1, 32]);
+    b[64..67].copy_from_slice(&[32, 32, 32]);
+    put32(&mut b, 72, ROOT);
+    put32(&mut b, 76, DEFAULT_COLORMAP);
+    put32(&mut b, 80, 0xffffff);
+    let mm = |px| screen_mm(px, dpi);
+    for (i, n) in [w, h, mm(w), mm(h), 1, 1].iter().enumerate() {
+        put16(&mut b, 92 + 2 * i, *n as u16);
+    }
+    put32(&mut b, 104, super::VISUAL);
+    b[110..112].copy_from_slice(&[24, 3]);
+    for (off, depth) in [(112, 24), (152, 32)] {
+        b[off] = depth;
+        put16(&mut b, off + 2, 1);
+        put32(&mut b, off + 8, visual(depth));
+        b[off + 12] = 4;
+        b[off + 13] = 8;
+        put16(&mut b, off + 14, 256);
+        for (i, mask) in [0xff0000, 0xff00, 0xff].iter().enumerate() {
+            put32(&mut b, off + 16 + 4 * i, *mask);
+        }
+    }
+    b[144] = 1; // depth one has no visuals
+    b
+}
 pub(super) const PRESENT: u8 = 151;
 pub(super) const XFIXES: u8 = 152;
 pub(super) const BIG_REQUESTS: u8 = 153;
@@ -671,7 +717,7 @@ pub(super) struct State {
     pub(super) text_fonts: BTreeSet<u32>,
     // CreateCursor copies its mask. Clients may free the pixmap at once.
     cursor_hidden: BTreeMap<u32, bool>,
-    colormaps: BTreeSet<u32>,
+    colormaps: BTreeMap<u32, u32>,
     installed: Option<u32>,
     keys: [u8; 32],
     properties: BTreeMap<(u32, u32), Property>,
@@ -724,7 +770,15 @@ impl State {
     }
 
     pub(super) fn has_colormap(&self, xid: u32) -> bool {
-        xid == DEFAULT_COLORMAP || self.colormaps.contains(&xid)
+        self.colormap_visual(xid).is_some()
+    }
+
+    pub(super) fn colormap_visual(&self, xid: u32) -> Option<u32> {
+        if xid == DEFAULT_COLORMAP {
+            Some(super::VISUAL)
+        } else {
+            self.colormaps.get(&xid).copied()
+        }
     }
 
     fn intern(&mut self, name: &[u8]) -> u32 {
@@ -1048,9 +1102,9 @@ impl State {
                 Ok(None)
             }
             95 if b.len() == 8 && self.cursor_hidden.remove(&id(b, 4)).is_some() => Ok(None),
-            // All colormaps on our TrueColor visual share immutable RGB
-            // ramps. Track their XIDs and the single installed map separately.
-            78 if b.len() == 16 && (b[1] != 0 || id(b, 12) != super::VISUAL) => {
+            // TrueColor visuals share immutable RGB ramps, but colormaps
+            // from different visual depths cannot be interchanged.
+            78 if b.len() == 16 && (b[1] != 0 || !matches!(id(b, 12), super::VISUAL | ARGB_VISUAL)) => {
                 let code = if b[1] > 1 { 2 } else { 8 };
                 Ok(Some(error(seq, code, b[0], b[1] as u32).to_vec()))
             }
@@ -1059,13 +1113,18 @@ impl State {
             }
             78 | 80 if b.len() == if b[0] == 78 { 16 } else { 12 } => {
                 let xid = id(b, 4);
-                if xid <= super::VISUAL || self.has_colormap(xid) {
+                if xid <= super::VISUAL || xid == ARGB_VISUAL || self.has_colormap(xid) {
                     return Ok(Some(error(seq, 14, b[0], xid).to_vec()));
                 }
                 if self.colormaps.len() >= 1024 {
                     return Ok(Some(error(seq, 11, b[0], xid).to_vec()));
                 }
-                self.colormaps.insert(xid);
+                let visual = if b[0] == 78 {
+                    id(b, 12)
+                } else {
+                    self.colormap_visual(id(b, 8)).unwrap()
+                };
+                self.colormaps.insert(xid, visual);
                 Ok(None)
             }
             85 | 92 if b.len() < 12 || b.len() != 12 + (word(b, 8) as usize).next_multiple_of(4) => {

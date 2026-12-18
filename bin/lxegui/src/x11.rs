@@ -79,43 +79,7 @@ impl Desktop {
 }
 
 fn setup(fd: u32, base: u32, desktop: Desktop) -> Result<()> {
-    // SetupSuccess, vendor, bitmap and TrueColor formats, screen, depth and TrueColor visual.
-    let mut b = [0u8; 144];
-    b[0] = 1;
-    put16(&mut b, 2, 11);
-    put16(&mut b, 6, 34);
-    put32(&mut b, 8, 1);
-    put32(&mut b, 12, base);
-    put32(&mut b, 16, protocol::RESOURCE_MASK);
-    put16(&mut b, 24, 5);
-    put16(&mut b, 26, 65535);
-    b[28..36].copy_from_slice(&[1, 2, 0, 0, 32, 32, 8, 255]);
-    b[40..45].copy_from_slice(b"anyOS");
-    b[48..51].copy_from_slice(&[24, 32, 32]);
-    b[56..59].copy_from_slice(&[1, 1, 32]);
-    put32(&mut b, 64, ROOT);
-    put32(&mut b, 68, 2);
-    put32(&mut b, 72, 0xffffff);
-    let (w, h) = desktop.screen;
-    let mm = |px| protocol::screen_mm(px, desktop.dpi());
-    for (i, n) in [w, h, mm(w), mm(h), 1, 1]
-        .iter()
-        .enumerate()
-    {
-        put16(&mut b, 84 + 2 * i, *n as u16);
-    }
-    put32(&mut b, 96, VISUAL);
-    b[102..105].copy_from_slice(&[24, 2, 24]);
-    put16(&mut b, 106, 1);
-    put32(&mut b, 112, VISUAL);
-    b[116] = 4;
-    b[117] = 8;
-    put16(&mut b, 118, 256);
-    for (i, mask) in [0xff0000, 0xff00, 0xff].iter().enumerate() {
-        put32(&mut b, 120 + 4 * i, *mask);
-    }
-    b[136] = 1; // depth one has no visuals
-    send(fd, &b)
+    send(fd, &protocol::setup_success(base, desktop.screen, desktop.dpi()))
 }
 
 fn packet(kind: u8) -> [u8; 32] {
@@ -847,6 +811,21 @@ impl Display {
                 &protocol::error(SEQUENCE.load(Ordering::Relaxed), 12, b[0], xid),
             );
         }
+        if matches!(b[0], 1 | 2) && id(b, 4) != ROOT {
+            let depth = match b[0] {
+                1 if b.len() >= 32 => self.tree.window_depth(b),
+                2 if b.len() >= 12 => self.tree.get(id(b, 4)).ok().map(|s| s.depth),
+                _ => None,
+            };
+            let visual = cmap.filter(|&id| id != 0)
+                .and_then(|id| self.state.colormap_visual(id));
+            if depth.is_none() || visual.is_some() && depth.map(protocol::visual) != visual {
+                return send(
+                    fd,
+                    &protocol::error(SEQUENCE.load(Ordering::Relaxed), 8, b[0], id(b, 4)),
+                );
+            }
+        }
         match b[0] {
             1 if b.len() >= 32 => {
                 self.tree.create(b)?;
@@ -854,7 +833,7 @@ impl Display {
                     self.do_not_propagate.insert(id(b, 4), mask);
                 }
             }
-            53 if b.len() == 16 && matches!(b[1], 1 | 24) => {
+            53 if b.len() == 16 && matches!(b[1], 1 | 24 | 32) => {
                 if let Err(message) = self.tree.create(b) {
                     if option_env!("LXE_X11_TRACE").is_some() {
                         anyos_std::println!(
@@ -922,6 +901,7 @@ impl Display {
                     put32(&mut out, 36, self.root_events);
                 } else {
                     let s = self.tree.get(id(b, 4))?;
+                    put32(&mut out, 8, protocol::visual(s.depth));
                     cmap = s.colormap;
                     out[26] = protocol::map_state(&self.tree, id(b, 4));
                     out[27] = s.override_redirect as u8;
@@ -1265,7 +1245,13 @@ impl Display {
                 if b.len() < start || self.gc.len() > 1024 {
                     return Err("invalid graphics context");
                 }
-                let gc = self.gc.entry(id(b, 4)).or_default();
+                let depth = if b[0] == 55 && id(b, 8) != ROOT {
+                    self.tree.get(id(b, 8))?.depth
+                } else {
+                    24
+                };
+                let gc = self.gc.entry(id(b, 4))
+                    .or_insert_with(|| GraphicsContext::for_depth(depth));
                 gc.change(id(b, start - 4), &b[start..])?;
             }
             57 if b.len() == 16 => {
@@ -1288,6 +1274,12 @@ impl Display {
                             &protocol::error(SEQUENCE.load(Ordering::Relaxed), 9, b[0], id(b, off)),
                         );
                     }
+                }
+                if b[0] == 62 && self.tree.get(id(b, 4))?.depth != self.tree.get(id(b, 8))?.depth {
+                    return send(
+                        fd,
+                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), 8, b[0], id(b, 8)),
+                    );
                 }
                 if b[0] == 63
                     && (!id(b, 28).is_power_of_two()

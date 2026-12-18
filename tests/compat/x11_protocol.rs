@@ -984,6 +984,97 @@ fn desktop_reports_work_area_separately_from_geometry() {
 }
 
 #[test]
+fn setup_offers_argb_in_addition_to_rgb_and_bitmap_formats() {
+    let b = protocol::setup_success(0x20_0000, (1920, 1080), 96);
+    assert_eq!(8 + 4 * word(&b, 6) as usize, b.len());
+    assert_eq!((b[28], b[29]), (1, 3));
+    let screen = 40 + (word(&b, 24) as usize).next_multiple_of(4) + 8 * b[29] as usize;
+    for (i, format) in [[24, 32, 32], [1, 1, 32], [32, 32, 32]].iter().enumerate() {
+        assert_eq!(&b[48 + i * 8..51 + i * 8], format);
+    }
+    assert_eq!((word(&b, screen + 20), word(&b, screen + 22)), (1920, 1080));
+    assert_eq!((id(&b, screen + 32), b[screen + 38]), (VISUAL, 24));
+    assert_eq!(b[screen + 39], 3);
+    let mut at = screen + 40;
+    for (depth, visual) in [(24, VISUAL), (1, 0), (32, protocol::ARGB_VISUAL)] {
+        assert_eq!(b[at], depth);
+        let count = word(&b, at + 2);
+        assert_eq!(count, (depth != 1) as u16);
+        at += 8;
+        if count == 1 {
+            assert_eq!((id(&b, at), b[at + 4]), (visual, 4));
+            assert_eq!((id(&b, at + 8), id(&b, at + 12), id(&b, at + 16)),
+                       (0xff0000, 0xff00, 0xff));
+            at += 24;
+        }
+    }
+    assert_eq!(at, b.len());
+}
+
+#[test]
+fn argb_visual_preserves_alpha_through_gc_put_copy_and_masked_get() {
+    let mut state = State::default();
+    let mut tree = Drawables::default();
+    let (win, map, pix) = (0x20_0001, 0x20_0002, 0x20_0003);
+    let mut cmap = req(78, 0, 16);
+    put32(&mut cmap, 4, map);
+    put32(&mut cmap, 8, 1);
+    put32(&mut cmap, 12, protocol::ARGB_VISUAL);
+    assert!(state.handle(1, &cmap).unwrap().is_none());
+    assert_eq!(state.colormap_visual(map), Some(protocol::ARGB_VISUAL));
+    assert_eq!(state.colormap_visual(protocol::DEFAULT_COLORMAP), Some(VISUAL));
+
+    let mut top = window(win, 1, 2, 1);
+    top[1] = 32;
+    assert!(tree.window_depth(&top).is_none());
+    put32(&mut top, 24, protocol::ARGB_VISUAL);
+    put32(&mut top, 28, 1 << 13);
+    top.extend_from_slice(&map.to_le_bytes());
+    put16(&mut top, 2, 9);
+    tree.create(&top).unwrap();
+    let mut child = window(win + 3, win, 1, 1);
+    child[1] = 0;
+    assert_eq!(tree.window_depth(&child), Some(32));
+    assert_eq!(tree.get(win).unwrap().pixels, [0, 0]);
+
+    let mut pm = req(53, 32, 16);
+    put32(&mut pm, 4, pix);
+    put32(&mut pm, 8, win);
+    put16(&mut pm, 12, 2);
+    put16(&mut pm, 14, 1);
+    tree.create(&pm).unwrap();
+    let mut gc = GraphicsContext::for_depth(32);
+    gc.change(4, &0x40201008u32.to_le_bytes()).unwrap();
+    gc.fill(tree.get_mut(pix).unwrap(), &[0, 0, 0, 0, 1, 0, 1, 0]);
+    let mut put = req(72, 2, 28);
+    put16(&mut put, 12, 1);
+    put16(&mut put, 14, 1);
+    put16(&mut put, 16, 1);
+    put[21] = 32;
+    put32(&mut put, 24, 0x80605040);
+    tree.get_mut(pix).unwrap().put_image(&put, &gc).unwrap();
+    let mut copy = req(62, 0, 28);
+    put32(&mut copy, 4, pix);
+    put32(&mut copy, 8, win);
+    put16(&mut copy, 24, 2);
+    put16(&mut copy, 26, 1);
+    tree.copy_area(&copy, &gc).unwrap();
+    assert_eq!(tree.get(win).unwrap().pixels, [0x40201008, 0x80605040]);
+    let mut get = req(73, 2, 20);
+    put32(&mut get, 4, win);
+    put16(&mut get, 12, 2);
+    put16(&mut get, 14, 1);
+    put32(&mut get, 16, 0xff000000);
+    let mut data = Vec::new();
+    tree.get_image(3, &get, &mut Vec::new(), |p| {
+        data.extend_from_slice(p);
+        Ok(())
+    }).unwrap();
+    assert_eq!((data[1], id(&data, 8)), (32, protocol::ARGB_VISUAL));
+    assert_eq!((id(&data, 32), id(&data, 36)), (0x40000000, 0x80000000));
+}
+
+#[test]
 fn front_buffer_get_image_masks_clips_and_streams() {
     let mut tree = Drawables::default();
     let xid = 0x200002;

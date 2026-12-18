@@ -45,6 +45,7 @@ impl Rect {
 pub(super) struct GraphicsContext {
     pub color: u32,
     background: u32,
+    alpha_mask: u32,
     pub exposures: bool,
     winding: bool,
     origin: (i32, i32),
@@ -53,24 +54,33 @@ pub(super) struct GraphicsContext {
 
 impl Default for GraphicsContext {
     fn default() -> Self {
+        Self::for_depth(24)
+    }
+}
+
+fn alpha_mask(depth: u8) -> u32 {
+    if depth == 32 { 0 } else { 0xff00_0000 }
+}
+
+impl GraphicsContext {
+    pub fn for_depth(depth: u8) -> Self {
         Self {
-            color: 0xff000000,
-            background: 1,
+            color: alpha_mask(depth),
+            background: 1 | alpha_mask(depth),
+            alpha_mask: alpha_mask(depth),
             exposures: true,
             winding: false,
             origin: (0, 0),
             clips: None,
         }
     }
-}
 
-impl GraphicsContext {
     pub fn change(&mut self, mask: u32, values: &[u8]) -> Result<()> {
         if let Some(color) = value(mask, values, 4)? {
-            self.color = color | 0xff000000;
+            self.color = color | self.alpha_mask;
         }
         if let Some(bg) = value(mask, values, 8)? {
-            self.background = bg;
+            self.background = bg | self.alpha_mask;
         }
         if let Some(rule) = value(mask, values, 1 << 9)? {
             self.winding = rule != 0;
@@ -182,7 +192,7 @@ impl GraphicsContext {
                         if ink {
                             dest.pixels[at] = self.color;
                         } else if b[0] >= 76 {
-                            dest.pixels[at] = self.background | 0xff00_0000;
+                            dest.pixels[at] = self.background;
                         }
                     }
                 }
@@ -231,7 +241,7 @@ impl Surface {
             self.tile = tile;
         }
         if let Some(bg) = value(mask, data, 2)? {
-            self.bg = bg | 0xff000000;
+            self.bg = bg | alpha_mask(self.depth);
         }
         if let Some(flag) = value(mask, data, 1 << 9)? {
             self.override_redirect = flag != 0;
@@ -402,7 +412,7 @@ impl Surface {
         let pad = b[20] as usize;
         let stride = match (self.depth, b[21], b[1], pad) {
             (1, 1, 0..=1, 0..=31) | (1, 1, 2, 0) => (w as usize + pad).div_ceil(32) * 4,
-            (24, 24, 2, 0) => w as usize * 4,
+            (24, 24, 2, 0) | (32, 32, 2, 0) => w as usize * 4,
             _ => return Err("unsupported image format"),
         };
         if b.len() != 24 + stride * h as usize {
@@ -436,7 +446,7 @@ impl Surface {
                 } else {
                     let row = b[src + x * 4..src + (x + count) * 4].chunks_exact(4);
                     for (dst, pixel) in dst.iter_mut().zip(row) {
-                        *dst = id(pixel, 0) | 0xff00_0000;
+                        *dst = id(pixel, 0) | alpha_mask(self.depth);
                     }
                 }
             }
@@ -453,6 +463,16 @@ pub(super) struct Drawables {
     pub children: Vec<u32>,
 }
 impl Drawables {
+    pub fn window_depth(&self, b: &[u8]) -> Option<u8> {
+        let parent_depth = if id(b, 8) == 1 { 24 } else { self.get(id(b, 8)).ok()?.depth };
+        let depth = if b[1] == 0 { parent_depth } else { b[1] };
+        let requested = match id(b, 24) {
+            0 => super::protocol::visual(parent_depth),
+            visual => visual,
+        };
+        (matches!(depth, 24 | 32) && requested == super::protocol::visual(depth)).then_some(depth)
+    }
+
     fn available(&self) -> usize {
         let used = self
             .surfaces
@@ -509,7 +529,7 @@ impl Drawables {
         } else {
             (coord(b, 12), coord(b, 14), word(b, 16), word(b, 18))
         };
-        if xid <= 3
+        if xid <= 3 || xid == super::protocol::ARGB_VISUAL
             || self.surfaces.contains_key(&xid)
             || self.surfaces.len() >= 128
             || w == 0
@@ -525,15 +545,16 @@ impl Drawables {
         if count > available {
             return Err("X11 drawable memory exhausted");
         }
+        let depth = if pixmap { b[1] } else { self.window_depth(b).ok_or("invalid visual")? };
         let mut s = Surface {
             parent,
-            depth: if pixmap { b[1] } else { 24 },
+            depth,
             w,
             h,
             x,
             y,
             pixels: Vec::new(),
-            bg: 0xff000000,
+            bg: alpha_mask(depth),
             tile: None,
             events: 0,
             mapped: false,
@@ -735,10 +756,10 @@ impl Drawables {
         let words = if s.depth == 1 { w.div_ceil(32) } else { w };
         put32(&mut header, 4, (words * h) as u32);
         if s.parent != 0 {
-            put32(&mut header, 8, super::VISUAL);
+            put32(&mut header, 8, super::protocol::visual(s.depth));
         }
         emit(&header)?;
-        let mask = id(b, 16) & 0x00ff_ffff;
+        let mask = id(b, 16) & !alpha_mask(s.depth);
         if s.depth == 1 {
             let mut row = alloc::vec![0u8; words * 4];
             for y in y as usize..y as usize + h {
@@ -798,7 +819,7 @@ impl Drawables {
                             *dst = if src & plane != 0 {
                                 gc.color
                             } else {
-                                0xff000000 | gc.background
+                                gc.background
                             };
                         }
                     } else {

@@ -189,6 +189,8 @@ def verify_startup(guest):
     guest.command("lxegui /opt/xstart restart", 15, expected_status=42)
     log = guest.command("lxe gui --user /opt/xstart many", 45)
     check(b"LXE_X11_CONCURRENT_OK" in log, "X11 connection limit or reuse failed")
+    log = guest.command("lxe gui --user /opt/xstart argb", 20)
+    check(b"LXE_X11_ARGB_OK" in log, "X11 ARGB window round trip failed")
     print("PASS 32 simultaneous XCB clients, overflow rejection and slot reuse")
     guest.enter("lxegui /opt/xstart delay")
     log = guest.wait(rb"lxe linux execve: tid=\d+ linux='/opt/xstart'", 15)

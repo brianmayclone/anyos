@@ -444,6 +444,11 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   the TCP state needed to acknowledge the peer's FIN. An orphaned
   `FIN_WAIT_2` entry expires after 60 seconds. A write-only shutdown
   still leaves the read half open.
+  The `argb` probe checks that RGB24 remains the default and finds a
+  separate 32-bit TrueColor visual. It creates a matching colormap and
+  window as an ordinary user, uploads a 32-bit pixmap with four alpha
+  levels, copies it to the window and compares all four returned pixels
+  byte-for-byte. The success marker is `LXE_X11_ARGB_OK`.
 * Pass `--bulk-test` on image creation and replay to run
   [the XCB presenter test](linux_x11_bulk.c). The build host needs XCB
   headers and libxcb. The guest uses Debian's libxcb from the viewers'
