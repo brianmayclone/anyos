@@ -1391,6 +1391,21 @@ static int init_process(void *arg) {
     CHECK(openat(duplicate, "..", O_RDONLY | O_DIRECTORY) < 0 && errno == ENOENT);
     CHECK(openat(duplicate, "self/exe", O_RDONLY) < 0 && errno == ENOENT);
     CHECK(close(duplicate) == 0);
+    // Private PID creation is independent of the filesystem seal.
+    pid = syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0);
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(getpid() == 1 && getppid() == 0);
+        CHECK(open("/dev/urandom", O_RDONLY) == -1 && errno == ENOENT);
+        CHECK(open("/proc/self/status", O_RDONLY) == -1 && errno == ENOENT);
+        struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+        struct __user_cap_data_struct cap[2] = {0};
+        CHECK(!syscall(SYS_capset, &h, cap));
+        CHECK(syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    puts("SEALED PID PASS");
     pid = fork();
     CHECK(pid >= 0);
     if (!pid) _exit(47);

@@ -407,7 +407,15 @@ impl LinuxIdentity {
 
     pub fn nest_pids(&mut self, euid: u32) -> bool {
         let depth = self.pids.as_ref().map_or(1, |ns| ns.depth + 1);
-        if depth > 32 || !self.may_admin_mounts(euid) {
+        // Sealing a filesystem root does not revoke the local capability
+        // to create a private PID namespace. A nested child inherits the
+        // same seal and cannot acquire a broader filesystem view.
+        let allowed = if self.scope.is_some() {
+            self.effective & CAP_SYS_ADMIN != 0
+        } else {
+            self.may_admin_mounts(euid)
+        };
+        if depth > 32 || !allowed {
             return false;
         }
         self.pids = Some(Arc::new(PidNamespace {
