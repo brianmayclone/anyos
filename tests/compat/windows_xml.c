@@ -866,6 +866,37 @@ static int transform_test(Dom *doc) {
         !equal(result.s, L"<pair>a:b</pair>") || VariantClear(&result))
         return 128;
     release(proc);
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'"
+          L" xmlns:f='urn:schemas-microsoft-com:xslt' xmlns:s='urn:source'>"
+          L"<x:output omit-xml-declaration='yes'/><x:variable name='uri' select=\"'urn:extra'\"/>"
+          L"<x:variable name='tree'><x:element name='p:holder' namespace='{$uri}'/></x:variable>"
+          L"<x:template match='/*'><x:element name='{local-name()}' namespace='{namespace-uri()}'>"
+          L"<x:copy-of select='f:node-set($tree)//namespace::*'/>"
+          L"<x:apply-templates select='node() | @*'/></x:element></x:template>"
+          L"<x:template match='*'><x:element name='child'/></x:template>"
+          L"<x:template match='@*'><x:attribute name='other'><x:value-of select='.'/></x:attribute></x:template>"
+          L"<x:template match=\"/s:r/@key[namespace-uri() = '']\">"
+          L"<x:attribute name='key'>p</x:attribute></x:template></x:stylesheet>", 1) ||
+        !parse_is(doc, L"<a:r xmlns:a='urn:source' key='old' a:key='keep'><e/></a:r>", 1) ||
+        SLOT(sheet, 7, Dom *)(sheet, style) || child(sheet, 9, &proc) ||
+        SLOT(proc, 7, Value)(proc, input) || SLOT(proc, 15, Bool *)(proc, &done) || !done ||
+        SLOT(proc, 14, Value *)(proc, &result) || result.type != 8 ||
+        !equal(result.s, L"<r xmlns=\"urn:source\" xmlns:p=\"urn:extra\" key=\"p\" other=\"keep\">"
+                         L"<child xmlns=\"\"/></r>") || VariantClear(&result))
+        return 129;
+    release(proc);
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'"
+          L" xmlns:msxsl='urn:untrusted'><x:variable name='tree'>"
+          L"<x:element name='p:holder' namespace='urn:extra'/></x:variable>"
+          L"<x:template match='/*'><x:element name='r'>"
+          L"<x:copy-of select='msxsl:node-set($tree)//namespace::*'/></x:element>"
+          L"</x:template></x:stylesheet>", 1) || SLOT(sheet, 7, Dom *)(sheet, style) ||
+        child(sheet, 9, &proc) || SLOT(proc, 7, Value)(proc, input) ||
+        SLOT(proc, 15, Bool *)(proc, &done) != 0x80004001 || done)
+        return 130;
+    release(proc);
     if (release(style) || release(sheet))
         return 126;
     return 0;

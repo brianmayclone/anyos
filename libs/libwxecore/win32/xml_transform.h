@@ -33,7 +33,12 @@ typedef struct {
     u32 sheet, root, current, depth, budget, error, count, allocated;
     Output out;
     Temporary *temp;
-    struct { XmlSlice name, value; } vars[XSL_BINDINGS];
+    struct {
+        XmlSlice name, value;
+        // A single empty computed element has an empty string value. Its
+        // namespace axis is the only supported node-set projection.
+        XmlSlice element, uri;
+    } vars[XSL_BINDINGS];
 } Transform;
 
 static XmlSlice xsl_error(Transform *t, u32 hr) {
@@ -206,6 +211,7 @@ static void bind_variable(Transform *t, XmlSlice name, XmlSlice value) {
         return;
     }
     t->vars[t->count].name = name;
+    t->vars[t->count].element = t->vars[t->count].uri = (XmlSlice){0};
     t->vars[t->count++].value = value;
 }
 
@@ -514,6 +520,47 @@ static void children_of(Transform *t, u32 node, int attrs, int elements_only) {
             apply_template(t, j);
 }
 
+static int pattern_name(Transform *t, u32 instruction, u32 node, XmlSlice name) {
+    XmlSlice prefix, uri = {0};
+    if (!split_name(&name, &prefix) || !local_key(name) ||
+        (prefix.len && !local_key(prefix))) {
+        xsl_error(t, UNSUPPORTED);
+        return 0;
+    }
+    if (prefix.len) {
+        uri = namespace_value(t->style, instruction, prefix);
+        if (!uri.len) {
+            xsl_error(t, INVALID);
+            return 0;
+        }
+    }
+    return expanded_equal(t->xml, node, name, uri);
+}
+
+// Absolute /QName/@QName patterns, optionally with an attribute predicate.
+static int root_attribute(Transform *t, u32 instruction, u32 node, XmlSlice path) {
+    u32 pos = separator(path, '/');
+    XmlSlice parent = {path.p, pos};
+    path = (XmlSlice){path.p + pos, path.len - pos};
+    if (!consume(&path, XS_LITERAL("/@"))) {
+        xsl_error(t, UNSUPPORTED);
+        return 0;
+    }
+    if (t->xml[node].type != XML_ATTRIBUTE || t->xml[node].parent != t->root)
+        return 0;
+    pos = separator(path, '[');
+    if (!pattern_name(t, instruction, t->root, parent) ||
+        !pattern_name(t, instruction, node, (XmlSlice){path.p, pos}))
+        return 0;
+    if (pos == path.len)
+        return 1;
+    if (path.p[path.len-1] != ']') {
+        xsl_error(t, INVALID);
+        return 0;
+    }
+    return predicate(t, (XmlSlice){path.p + pos + 1, path.len - pos - 2}, 0);
+}
+
 static void apply_template(Transform *t, u32 node) {
     const XmlNode *n = t->style, *x = t->xml;
     u32 best = 0, priority = 0, previous = t->current;
@@ -522,6 +569,7 @@ static void apply_template(Transform *t, u32 node) {
         return;
     }
     ++t->depth;
+    t->current = node;
     for (u32 j = n[t->sheet].first; j; j = n[j].next) {
         if (!t->budget--) {
             xsl_error(t, UNSUPPORTED);
@@ -535,8 +583,12 @@ static void apply_template(Transform *t, u32 node) {
             continue;
         if (IS(match, "/"))
             rank = !node ? 3 : 0;
+        else if (IS(match, "/*"))
+            rank = node == t->root ? 3 : 0;
         else if (IS(match, "/*/@*"))
             rank = x[node].type == XML_ATTRIBUTE && x[node].parent == t->root ? 3 : 0;
+        else if (consume(&match, XS_LITERAL("/")))
+            rank = root_attribute(t, j, node, match) ? 3 : 0;
         else if (IS(match, "@*"))
             rank = x[node].type == XML_ATTRIBUTE;
         else if (IS(match, "*"))
@@ -555,7 +607,6 @@ static void apply_template(Transform *t, u32 node) {
             priority = rank;
         }
     }
-    t->current = node;
     if (best)
         execute(t, best);
     else if (!node || x[node].type == XML_ELEMENT)
@@ -566,6 +617,13 @@ static void apply_template(Transform *t, u32 node) {
     --t->depth;
 }
 
+static u32 content_node(const XmlNode *n, u32 j) {
+    while (j && (n[j].type == XML_COMMENT || n[j].type == XML_PI ||
+                 (n[j].type == XML_TEXT && !trim(n[j].value).len)))
+        j = n[j].next;
+    return j;
+}
+
 static void assign(Transform *t, u32 i) {
     XmlSlice name = xs_attr(t->style, i, L"name");
     if (INSTRUCTION(t->style, i, "param")) {
@@ -574,8 +632,77 @@ static void assign(Transform *t, u32 i) {
                 return;
     }
     XmlSlice select = xs_attr(t->style, i, L"select");
+    const XmlNode *n = t->style;
+    u32 j = content_node(n, n[i].first);
+    if (!select.p && j && INSTRUCTION(n, j, "element") &&
+        !content_node(n, n[j].next) && !content_node(n, n[j].first)) {
+        XmlSlice element = field(t, xs_attr(n, j, L"name"));
+        XmlSlice uri = field(t, xs_attr(n, j, L"namespace"));
+        XmlSlice local = element, prefix;
+        if (!split_name(&local, &prefix) || !local_key(local) ||
+            (prefix.len && !local_key(prefix))) {
+            xsl_error(t, INVALID);
+            return;
+        }
+        if (!uri.p)
+            uri = namespace_value(n, j, prefix);
+        if (prefix.len && (!uri.len || IS(prefix, "xml"))) {
+            xsl_error(t, UNSUPPORTED);
+            return;
+        }
+        bind_variable(t, name, (XmlSlice){0});
+        if (!t->error) {
+            t->vars[t->count-1].element = element;
+            t->vars[t->count-1].uri = uri;
+        }
+        return;
+    }
     XmlSlice value = select.p ? evaluate(t, select, 0) : capture(t, i);
     bind_variable(t, name, value);
+}
+
+// Resolve by namespace, never by the spelling of an extension prefix.
+// No script, COM extension or user-defined function is called.
+static void copy_namespaces(Transform *t, u32 instruction, XmlSlice select) {
+    select = trim(select);
+    if (!select.len)
+        goto unsupported;
+    u32 pos = separator(select, ':');
+    XmlSlice prefix = {select.p, pos};
+    select = (XmlSlice){select.p + pos, select.len - pos};
+    if (!local_key(prefix) || !consume(&select, XS_LITERAL(":node-set($")))
+        goto unsupported;
+    XmlSlice extension = namespace_value(t->style, instruction, prefix);
+    if (!IS(extension, "urn:schemas-microsoft-com:xslt") &&
+        !IS(extension, "http://exslt.org/common"))
+        goto unsupported;
+    pos = separator(select, ')');
+    XmlSlice name = {select.p, pos};
+    XmlSlice suffix = {select.p + pos, select.len - pos};
+    if (!local_key(name) || !IS(suffix, ")//namespace::*"))
+        goto unsupported;
+    for (u32 j = t->count; j; --j) {
+        if (!xml_equal(t->vars[j-1].name, name))
+            continue;
+        XmlSlice local = t->vars[j-1].element, uri = t->vars[j-1].uri;
+        if (!local.len || !split_name(&local, &prefix) || !t->out.open)
+            goto unsupported;
+        if (!prefix.len) {
+            if (uri.len && !xml_equal(t->out.default_uri, uri))
+                goto unsupported;
+            return;
+        }
+        emit(t, XS_LITERAL(" xmlns:"));
+        emit(t, prefix);
+        emit(t, XS_LITERAL("=\""));
+        characters(t, uri, 1);
+        emit(t, XS_LITERAL("\""));
+        return;
+    }
+    xsl_error(t, INVALID);
+    return;
+unsupported:
+    xsl_error(t, UNSUPPORTED);
 }
 
 static void call_template(Transform *t, u32 call) {
@@ -625,6 +752,8 @@ static void execute(Transform *t, u32 parent) {
             assign(t, j);
         else if (INSTRUCTION(n, j, "call-template"))
             call_template(t, j);
+        else if (INSTRUCTION(n, j, "copy-of"))
+            copy_namespaces(t, j, select);
         else if (INSTRUCTION(n, j, "value-of"))
             characters(t, evaluate(t, select, 0), 0);
         else if (INSTRUCTION(n, j, "text"))
@@ -739,7 +868,8 @@ static u32 inspect_sheet(const XmlTree *tree) {
             fields = "name namespace";
         else if (INSTRUCTION(n, j, "call-template"))
             fields = "name";
-        else if (INSTRUCTION(n, j, "apply-templates") || INSTRUCTION(n, j, "value-of"))
+        else if (INSTRUCTION(n, j, "apply-templates") || INSTRUCTION(n, j, "value-of") ||
+                 INSTRUCTION(n, j, "copy-of"))
             fields = "select";
         else if (INSTRUCTION(n, j, "if") || INSTRUCTION(n, j, "when"))
             fields = "test";
