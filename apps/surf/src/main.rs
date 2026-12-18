@@ -2937,6 +2937,7 @@ fn handle_image_done(
                 width,
                 height,
             );
+            st.tabs[tab_index].webview.image_finished(&image_src);
         }
         if alias_count > 0 {
             crate::surf_log!(
@@ -2947,6 +2948,7 @@ fn handle_image_done(
             );
         }
     } else {
+        st.tabs[tab_index].webview.image_finished(&src);
         crate::surf_log!(
             "[surf] image unavailable after worker decode: tab={} src={} bytes={}",
             tab_index,
@@ -2970,6 +2972,7 @@ fn handle_image_done(
         // independently of the blocking script queue.
         promote_viewport_deferred_images_for_tab(tab_index);
     }
+    schedule_js_runtime_timer();
     log_tab_load_state(tab_index, "after_image_done");
     needs_layout
 }

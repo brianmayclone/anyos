@@ -552,6 +552,7 @@ pub struct WebView {
     image_usage_cache_valid: bool,
     /// Pixels can finish decoding while the JS worker owns the document.
     pending_image_updates: Vec<String>,
+    detached_image_events: Vec<(String, bool)>,
     /// Viewport width used when `resolved_styles_cache` was built.
     resolved_styles_viewport_width: i32,
     /// Viewport height used when `resolved_styles_cache` was built.
@@ -668,6 +669,7 @@ impl WebView {
             image_usage_cache: BTreeMap::new(),
             image_usage_cache_valid: false,
             pending_image_updates: Vec::new(),
+            detached_image_events: Vec::new(),
             resolved_styles_viewport_width: 0,
             resolved_styles_viewport_height: 0,
             resolved_pseudo_styles: style::PseudoStyles::empty(0),
@@ -871,6 +873,7 @@ impl WebView {
         // Clear cached images.
         self.images.clear();
         self.pending_image_updates.clear();
+        self.detached_image_events.clear();
         // Clear DOM and layout tree.
         self.dom_val = None;
         self.layout_root = None;
@@ -938,6 +941,25 @@ impl WebView {
     /// Add a decoded image to the cache. Will be displayed on next render.
     pub fn add_image(&mut self, src: &str, pixels: Vec<u32>, w: u32, h: u32) {
         let _ = self.add_image_and_get_layout_effect(src, pixels, w, h);
+    }
+
+    /// Notify script listeners once the host has attempted to decode an image.
+    /// Keep completions received during worker execution until DOM reattachment.
+    pub fn image_finished(&mut self, src: &str) {
+        let ok = self.has_decoded_image(src);
+        if let Some(dom) = self.dom_val.as_ref() {
+            self.js_runtime.notify_images(dom, |url| (url == src).then_some(ok));
+        } else if self.layout_root.is_some() {
+            self.detached_image_events.push((String::from(src), ok));
+        }
+    }
+
+    /// A script can create another Image with an already decoded URL.
+    /// Check just the registered targets once after scanning the document.
+    pub fn notify_cached_images(&mut self) {
+        if let Some(dom) = self.dom_val.as_ref() {
+            self.js_runtime.notify_images(dom, |url| self.images.has_pixels_for(url).then_some(true));
+        }
     }
 
     /// Add a decoded image and return whether its arrival can affect layout.
@@ -1341,6 +1363,9 @@ impl WebView {
         if !self.js_runtime.mutations.is_empty() {
             self.flush_pending_mutations(&mut state.dom);
             changed = true;
+        }
+        for (src, ok) in core::mem::take(&mut self.detached_image_events) {
+            self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }
         self.dom_val = Some(state.dom);
         if !self.pending_image_updates.is_empty() {

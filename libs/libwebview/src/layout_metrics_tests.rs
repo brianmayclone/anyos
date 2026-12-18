@@ -755,3 +755,70 @@ fn nested_row_counts_only_in_flow_flex_items_and_their_gaps() {
     assert_eq!(w, 106);
     assert_eq!(rect(&view, "next").0, x + w);
 }
+
+#[test]
+fn detached_image_events_continue_script_without_a_timer() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only("<body><p id='result'>waiting</p></body>");
+    view.relayout();
+    view.execute_js(&[String::from(r#"
+        const probe = new Image();
+        probe.onerror = () => {
+            const photo = new Image();
+            photo.onload = () => { document.getElementById('result').textContent = 'ready' };
+            photo.src = 'photo.webp';
+        };
+        probe.src = 'data:image/avif;base64,AAAA';
+    "#)]);
+    view.image_finished("data:image/avif;base64,AAAA");
+    assert_eq!(view.next_js_task_delay_ms(), Some(0));
+    let mut job = view.take_js_execution_state().unwrap();
+    assert_eq!(job.run_timers_with_budget(1, 1), 1);
+    view.finish_js_execution_state(job);
+    let job = view.take_js_execution_state().unwrap();
+    view.add_image("photo.webp", vec![0xff445566; 4], 2, 2);
+    view.image_finished("photo.webp");
+    view.finish_js_execution_state(job);
+    assert_eq!(view.next_js_task_delay_ms(), Some(0));
+    view.run_timers_with_budget(1, 1);
+    assert!(view.dom().unwrap().text_content(0).contains("ready"));
+    assert!(!view.has_pending_js_work());
+}
+
+#[test]
+fn image_cache_notifies_each_element_once_and_skips_stale_targets() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only("<body><p id='result'>waiting</p></body>");
+    view.relayout();
+    view.add_image("cached", vec![0xff445566; 4], 2, 2);
+    view.execute_js(&[String::from(r#"
+        var calls = 0;
+        function record() { document.getElementById('result').textContent = '' + (++calls); }
+        var a = new Image(); var b = new Image(); var c = new Image();
+        a.onload = record;
+        a.addEventListener('load', function() { record() });
+        function obsolete() { calls += 100; record(); }
+        b.onload = obsolete;
+        b.addEventListener('load', obsolete);
+        c.onload = record;
+        a.src = 'cached'; b.src = 'cached'; c.src = 'cached';
+    "#)]);
+    assert!(view.has_decoded_image("cached"));
+    view.notify_cached_images();
+    assert!(view.has_pending_js_work());
+    view.execute_js(&[String::from(r#"
+        b.removeEventListener('load', obsolete);
+        b.onload = record;
+        c.src = 'new';
+    "#)]);
+    view.notify_cached_images();
+    view.run_timers_with_budget(1, 8);
+    assert_eq!(view.dom().unwrap().text_content(0), "3");
+    view.notify_cached_images();
+    assert!(!view.has_pending_js_work());
+    view.execute_js(&[String::from("c.src = 'cached'")]);
+    view.notify_cached_images();
+    assert!(view.has_pending_js_work());
+    view.navigate_clear();
+    assert!(!view.has_pending_js_work());
+}

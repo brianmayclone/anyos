@@ -1098,17 +1098,18 @@ pub(crate) fn queue_images(
 
                 if src.starts_with("data:") {
                     // Decode inline — no network fetch needed.
+                    if !mark_image_requested(tab_index, &src, &src) {
+                        continue;
+                    }
                     if let Some((bytes, is_svg)) = decode_data_uri(&src) {
-                        let key = src.clone();
-                        if !mark_image_requested(tab_index, &key, &src) {
-                            continue;
-                        }
                         if is_svg {
-                            decode_svg_no_relayout(&bytes, &key, tab_index);
+                            decode_svg_no_relayout(&bytes, &src, tab_index);
                         } else {
-                            decode_raster_no_relayout(&bytes, &key, tab_index);
+                            decode_raster_no_relayout(&bytes, &src, tab_index);
                         }
                     }
+                    let view = &mut crate::state().tabs[tab_index].webview;
+                    view.image_finished(&src);
                     continue;
                 }
 
@@ -1242,6 +1243,7 @@ pub(crate) fn queue_images(
 
     let st = crate::state();
     if tab_index < st.tabs.len() {
+        st.tabs[tab_index].webview.notify_cached_images();
         st.tabs[tab_index]
             .deferred_images
             .extend(deferred.into_iter().map(|(_, req)| req));
