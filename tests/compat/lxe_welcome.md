@@ -15,6 +15,12 @@ output through GCC and Make, clicks **Done**, then opens
 Terminal and runs `apt --version` and `gcc --version` inside LXE. Keep the
 serial log and screenshots in the local output directory under `build`.
 
+Use `--launch-only` for an offline check of login and manual startup.
+To test a staged upgrade, pair the current Manager with a compositor from
+before a4c4115b0 and add `--legacy-compositor`. This requires the old
+startup request to reach the Manager and be ignored before any UI opens.
+A manual launch from desktop search must still succeed.
+
 A root-only test misses permission regressions. On the affected build the
 downloads succeeded, but the normal account could not create the first
 package's documentation directory under `/usr/share/doc`. Native chmod had
