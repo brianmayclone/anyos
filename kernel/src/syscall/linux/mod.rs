@@ -305,6 +305,7 @@ const LINUX_SYS_PRLIMIT64: u64 = 302;
 const LINUX_SYS_SYNCFS: u64 = 306;
 const LINUX_SYS_SENDMMSG: u64 = 307;
 const LINUX_SYS_GETCPU: u64 = 309;
+const LINUX_SYS_SCHED_GETATTR: u64 = 315;
 const LINUX_SYS_RENAMEAT2: u64 = 316;
 const LINUX_SYS_GETRANDOM: u64 = 318;
 const LINUX_SYS_MEMFD_CREATE: u64 = 319;
@@ -722,6 +723,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         LINUX_SYS_PRLIMIT64 => linux_prlimit64(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_SYNCFS => linux_syncfs(a1 as u32),
+        LINUX_SYS_SCHED_GETATTR => scheduling::getattr(linux_i32_arg(a1), a2, linux_u32_arg(a3), linux_u32_arg(a4)),
         LINUX_SYS_RENAMEAT2 => {
             linux_renameat2(linux_i32_arg(a1), a2, linux_i32_arg(a3), a4, a5)
         }
@@ -880,6 +882,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_PSELECT6 => "pselect6",
         LINUX_SYS_DUP3 => "dup3",
         LINUX_SYS_PIPE2 => "pipe2",
+        LINUX_SYS_SCHED_GETATTR => "sched_getattr",
         LINUX_SYS_GETRANDOM => "getrandom",
         LINUX_SYS_MEMFD_CREATE => "memfd_create",
         LINUX_SYS_STATX => "statx",

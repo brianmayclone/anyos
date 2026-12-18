@@ -15,7 +15,7 @@ pub(crate) enum LinuxScheduleError {
 
 /// Check the owner and change the wake policy under the same scheduler
 /// lock. Policy changes never alter a thread's native priority.
-pub(crate) fn linux_schedule(tid: u32, op: LinuxSchedule) -> Result<bool, LinuxScheduleError> {
+pub(crate) fn linux_schedule(tid: u32, op: LinuxSchedule) -> Result<(bool, u8), LinuxScheduleError> {
     use LinuxScheduleError::{Denied, Missing};
     let mut guard = SCHEDULER.lock();
     let sched = guard.as_mut().ok_or(Missing)?;
@@ -34,7 +34,7 @@ pub(crate) fn linux_schedule(tid: u32, op: LinuxSchedule) -> Result<bool, LinuxS
     if let LinuxSchedule::SetBatch(value) = op {
         target.batch = value;
     }
-    Ok(target.batch)
+    Ok((target.batch, target.priority))
 }
 
 pub(crate) fn thread_priority(tid: u32) -> Option<u8> {

@@ -232,6 +232,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         331 => LINUX_SYS_PIPE2,
         340 => LINUX_SYS_PRLIMIT64,
         345 => LINUX_SYS_SENDMMSG,
+        352 => LINUX_SYS_SCHED_GETATTR,
         353 => LINUX_SYS_RENAMEAT2,
         355 => LINUX_SYS_GETRANDOM,
         356 => LINUX_SYS_MEMFD_CREATE,

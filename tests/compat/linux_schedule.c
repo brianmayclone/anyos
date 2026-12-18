@@ -12,13 +12,31 @@ extern void _exit(int) __attribute__((noreturn));
 extern void exit(int) __attribute__((noreturn));
 
 #ifdef __i386__
-enum { setparam = 154, getparam, setpolicy, getpolicy, gettid_nr = 224 };
+enum { setparam = 154, getparam, setpolicy, getpolicy, gettid_nr = 224, getattr_nr = 352 };
 #else
-enum { setparam = 142, getparam, setpolicy, getpolicy, gettid_nr = 186 };
+enum { setparam = 142, getparam, setpolicy, getpolicy, gettid_nr = 186, getattr_nr = 315 };
 #endif
 
 enum { OTHER = 0, FIFO = 1, BATCH = 3 };
 #define FAILS(call, code) ((call) == -1 && *__errno_location() == (code))
+
+static int attributes(int pid, unsigned policy, unsigned size) {
+    struct {
+        unsigned size, policy;
+        unsigned long long flags;
+        int nice;
+        unsigned priority;
+        unsigned long long runtime, deadline, period;
+        unsigned minimum, maximum, guard;
+    } a = {.minimum = 7, .maximum = 7, .guard = 42};
+    if (syscall(getattr_nr, pid, &a, size, 0) || a.size != (size > 56 ? 56 : size) ||
+        a.policy != policy || a.flags || a.nice < -20 || a.nice > 19 ||
+        a.priority || a.runtime || a.deadline || a.period || a.guard != 42)
+        return 0;
+    if (size == 48)
+        return a.minimum == 7 && a.maximum == 7;
+    return !a.minimum && a.maximum == 1024;
+}
 
 static void *worker(void *token) {
     int priority = 0;
@@ -37,6 +55,14 @@ static int check(void) {
     if (syscall(setparam, 0, &zero) || syscall(getparam, pid, &priority)
         || priority || syscall(getpolicy, 0) != BATCH)
         return 2;
+    if (!attributes(pid, BATCH, 56) || !attributes(0, BATCH, 48) ||
+        !attributes(0, BATCH, 4096) ||
+        !FAILS(syscall(getattr_nr, pid, &priority, 47, 0), 22) ||
+        !FAILS(syscall(getattr_nr, pid, &priority, 4097, 0), 22) ||
+        !FAILS(syscall(getattr_nr, pid, &priority, 56, 1), 22) ||
+        !FAILS(syscall(getattr_nr, 0, (void *)-1, 56, 0), 14) ||
+        !FAILS(syscall(getattr_nr, 0x7fffffff, &priority, 56, 0), 3))
+        return 6;
     if (!FAILS(syscall(setpolicy, 0, BATCH, &one), 22) ||
         !FAILS(syscall(setparam, pid, &one), 22) ||
         !FAILS(syscall(setpolicy, 0, 100, &zero), 22) ||
@@ -58,7 +84,7 @@ static int check(void) {
               syscall(getpolicy, 0) != OTHER);
     if (child < 0 || waitpid(child, &status, 0) != child || status ||
         syscall(getpolicy, 0) != BATCH || syscall(setpolicy, pid, OTHER, &zero) ||
-        syscall(getpolicy, pid) != OTHER)
+        syscall(getpolicy, pid) != OTHER || !attributes(pid, OTHER, 56))
         return 5;
     puts("LXE_SCHEDULE_OK");
     return 0;

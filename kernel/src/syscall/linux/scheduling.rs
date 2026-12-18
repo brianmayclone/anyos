@@ -47,17 +47,22 @@ pub(super) fn set(pid: i32, policy: Option<i32>, param: u64) -> u64 {
     scheduler::linux_schedule(tid, op).map_or_else(failure, |_| 0)
 }
 
+fn attributes(pid: i32) -> Result<(u32, i32), u64> {
+    let tid = target(pid).map_err(linux_err)?;
+    let (batch, priority) = scheduler::linux_schedule(tid, LinuxSchedule::Query).map_err(failure)?;
+    // Invert the existing LXE setpriority mapping. A thread launched
+    // directly by anyOS may start outside the Linux nice range.
+    let nice = (80 - i32::from(priority)).clamp(-20, 19);
+    Ok((if batch { BATCH } else { OTHER } as u32, nice))
+}
+
 pub(super) fn get(pid: i32, param: Option<u64>) -> u64 {
     if param == Some(0) {
         return linux_err(EINVAL);
     }
-    let tid = match target(pid) {
-        Ok(tid) => tid,
-        Err(errno) => return linux_err(errno),
-    };
-    let batch = match scheduler::linux_schedule(tid, LinuxSchedule::Query) {
+    let (policy, _) = match attributes(pid) {
         Ok(value) => value,
-        Err(error) => return failure(error),
+        Err(error) => return error,
     };
     if let Some(ptr) = param {
         if !handlers::helpers::copy_to_user_bytes(ptr, &[0; 4], 4) {
@@ -65,5 +70,28 @@ pub(super) fn get(pid: i32, param: Option<u64>) -> u64 {
         }
         return 0;
     }
-    if batch { BATCH as u64 } else { OTHER as u64 }
+    policy as u64
+}
+
+/// sched_attr has the same packed field offsets on both supported ABIs.
+/// Copy only the requested prefix, including for the 48-byte v0 layout.
+pub(super) fn getattr(pid: i32, ptr: u64, size: u32, flags: u32) -> u64 {
+    if ptr == 0 || !(48..=4096).contains(&size) || flags != 0 {
+        return linux_err(EINVAL);
+    }
+    let (policy, nice) = match attributes(pid) {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    let mut attr = [0u8; 56];
+    let length = size.min(attr.len() as u32);
+    attr[..4].copy_from_slice(&length.to_ne_bytes());
+    attr[4..8].copy_from_slice(&policy.to_ne_bytes());
+    attr[16..20].copy_from_slice(&nice.to_ne_bytes());
+    // Neither policy applies utilization clamps or deadline reservations.
+    attr[52..56].copy_from_slice(&1024u32.to_ne_bytes());
+    if !handlers::helpers::copy_to_user_bytes(ptr, &attr[..length as usize], attr.len()) {
+        return linux_err(EFAULT);
+    }
+    0
 }

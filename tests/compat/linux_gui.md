@@ -82,8 +82,9 @@ been checked at build time for this change.
 
 The scheduler probes `sched32` and `sched64` switch individual Linux
 threads between `SCHED_OTHER` and `SCHED_BATCH`. They check
-`sched_param`, inheritance across fork and pthread creation, and
-rejection of real-time elevation. A batch wake on a busy CPU queues
+`sched_param`, the 48-byte and 56-byte versions of `sched_getattr`,
+inheritance across fork and pthread creation, and rejection of
+real-time elevation. A batch wake on a busy CPU queues
 the worker for the next scheduling point without interrupting the
 running task. An idle CPU still wakes immediately. The scheduler
 KUnit test checks both cases. FIFO, round-robin real-time and
