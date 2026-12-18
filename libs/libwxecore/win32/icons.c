@@ -6,6 +6,8 @@
 typedef uint8_t u8;
 int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
 DISPATCH_IMPORT int WxeSetCursorVisible(int);
+DISPATCH_IMPORT int WxeWindowIcon(uintptr_t, u32, u32, const u32 *);
+DISPATCH_IMPORT u32 WxeWindowClassAtom(uintptr_t, int);
 #endif
 
 void *malloc(size_t);
@@ -261,12 +263,16 @@ int WIN(GdipCreateBitmapFromHICON, 8) GdipCreateBitmapFromHICON(u32 handle, void
     return status;
 }
 
-// WXE currently has a single native top-level surface per PE process.
-// Message-only helpers and native children cannot replace its artwork.
-static u32 owner, class_icon, window_icons[2];
-static int display_icon(u32 window, u32 handle) {
+static int send_icon(uintptr_t window, u32 w, u32 h, const u32 *pixels) {
+    return wxe_call(0x14e, window, w, h, U(pixels));
+}
+#else
+#define send_icon WxeWindowIcon
+#endif
+
+static int display_icon(uintptr_t window, uintptr_t handle) {
     if (!handle)
-        return wxe_call(0x14e, window, 0, 0, 0);
+        return send_icon(window, 0, 0, NULL);
     Icon *i = acquire(handle);
     if (!i)
         return 0;
@@ -286,12 +292,20 @@ static int display_icon(u32 window, u32 handle) {
             for (u32 x = 0; x < w; x++)
                 pixels[y * w + x] = i->pixels[(y * i->height / h) * i->width + x * i->width / w];
     }
-    int ok = wxe_call(0x14e, window, w, h, U(pixels));
+    int ok = send_icon(window, w, h, pixels);
     if (pixels != i->pixels)
         free(pixels);
     release(i);
     return ok;
 }
+#ifndef _M_IX86
+void wxe_bind_icon(uintptr_t window, uintptr_t icon) {
+    // Message-only helpers cannot replace the top-level surface artwork.
+    if (icon && WxeWindowClassAtom(window, 0))
+        display_icon(window, icon);
+}
+#else
+static u32 owner, class_icon, window_icons[2];
 void bind_class_icon(u32 window, u32 icon) {
     owner = window;
     window_icons[0] = window_icons[1] = 0;

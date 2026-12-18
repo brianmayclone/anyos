@@ -2,6 +2,51 @@
 // Resolve by name like a Win64 delay-load import. All IMAGE resources live
 // above 4 GiB, including the PNG data and group directory.
 #pragma once
+static uintptr_t icon_class_proc(uintptr_t h, unsigned message, uintptr_t w, uintptr_t l) {
+    (void)h;
+    (void)w;
+    (void)l;
+    return message == 0x81;
+}
+
+static int test_icon_classes(uintptr_t user, uintptr_t module, uintptr_t icon, uintptr_t cursor) {
+    static const char *names[] = {"RegisterClassA", "RegisterClassW", "RegisterClassExA", "RegisterClassExW"};
+    uintptr_t (*create)(unsigned, uintptr_t, const uint16_t *, unsigned, int, int, int, int,
+                        uintptr_t, uintptr_t, uintptr_t, void *) = GetProcAddress(user, "CreateWindowExW");
+    int (*destroy)(uintptr_t) = GetProcAddress(user, "DestroyWindow");
+    int (*remove_class)(const uint16_t *, uintptr_t) = GetProcAddress(user, "UnregisterClassW");
+    uintptr_t (*read_field)(uintptr_t, int) = GetProcAddress(user, "GetWindowLongPtrW");
+    if (!create || !destroy || !remove_class || !read_field)
+        return 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        uint16_t (*register_class)(const void *) = GetProcAddress(user, names[i]);
+        uintptr_t wc[10];
+        wc[0] = i & 2 ? 80 : 3;
+        wc[1] = (uintptr_t)icon_class_proc;
+        wc[2] = 8ull << 32;
+        wc[3] = module;
+        wc[4] = icon;
+        wc[5] = cursor;
+        wc[6] = wc[7] = wc[9] = 0;
+        wc[8] = i & 1 ? (uintptr_t)L"IconProbe" : (uintptr_t)"IconProbe";
+        if (!register_class)
+            return 0;
+        uint16_t atom = register_class(wc);
+        if (!atom || register_class(wc) || GetLastError() != 1410)
+            return 0;
+        // A message-only window has full class data but no artwork surface.
+        uintptr_t h = create(0, atom, L"test", 0, 0, 0, 0, 0, UINTPTR_MAX - 2, 0, module, NULL);
+        if (!h || read_field(h, -4) != wc[1] || !destroy(h) || !remove_class(L"IconProbe", module))
+            return 0;
+        if (i & 2) {
+            wc[0] = 72;
+            if (register_class(wc) || GetLastError() != 87)
+                return 0;
+        }
+    }
+    return 1;
+}
+
 static int test_icons64(void) {
     uintptr_t module = GetModuleHandleA(0), user = LoadLibraryA("user32.dll");
     uintptr_t (*icon)(uintptr_t, const uint16_t *) = GetProcAddress(user, "LoadIconW");
@@ -36,5 +81,7 @@ static int test_icons64(void) {
     if (!arrow || get_cursor() != arrow || cursor(0, (const uint16_t *)0x100007f00ull) ||
         GetLastError() != 1814 || set_cursor(dib) || GetLastError() != 1403 || get_cursor() != arrow)
         return 5;
+    if (!test_icon_classes(user, module, png, arrow))
+        return 6;
     return 0;
 }

@@ -27,7 +27,7 @@ IMPORT int SetDIBitsToDevice(Handle, int, int, UINT, UINT, int, int, UINT, UINT,
 IMPORT void PostQuitMessage(int);
 
 static Handle window_proc(Handle window, UINT msg, Handle wp, Handle lp) {
-  return 0;
+  return msg == 0x81; // Accept WM_NCCREATE.
 }
 
 void mainCRTStartup(void) {

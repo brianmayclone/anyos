@@ -227,6 +227,8 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
 }
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;
+    if (msg == 0x81 || msg == 0x84)
+        return 1; // WM_NCCREATE, HTCLIENT
     if (msg == 0xff)
         wxe_finish_input(h, l);
     if (msg == 0x10)

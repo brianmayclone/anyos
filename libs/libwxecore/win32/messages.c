@@ -119,6 +119,9 @@ static u32 raw_owner(uintptr_t h) { return WxeWindowOwner(h); }
 #endif
 
 #include "raw_input.h"
+#ifdef _M_X64
+#include "window64.h"
+#endif
 
 #ifdef _M_IX86
 
@@ -330,6 +333,9 @@ static void release_queue(void *token) {
     u32 tid = (u32)(uintptr_t)token;
     enter();
     raw_release_thread(tid);
+    for (unsigned i = 0; i < WINDOWS; ++i)
+        if (bindings[i].tid == tid)
+            release_binding(&bindings[i]);
 #endif
     for (unsigned i = 0; i < THREADS; i++)
         if (threads[i] == tid)
