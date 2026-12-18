@@ -6,8 +6,9 @@ typedef uint32_t u32;
 typedef uint16_t u16;
 
 enum {
-    VT_EMPTY = 0, VT_NULL = 1, VT_I4 = 3, VT_BSTR = 8, VT_DISPATCH = 9,
-    VT_BOOL = 11, VT_UNKNOWN = 13, VT_BYREF = 0x4000
+    VT_EMPTY = 0, VT_NULL = 1, VT_I2 = 2, VT_I4 = 3, VT_BSTR = 8, VT_DISPATCH = 9,
+    VT_BOOL = 11, VT_VARIANT = 12, VT_UNKNOWN = 13, VT_I1 = 16, VT_UI1 = 17,
+    VT_UI2 = 18, VT_UI4 = 19, VT_INT = 22, VT_UINT = 23, VT_BYREF = 0x4000
 };
 
 typedef struct {
@@ -33,3 +34,5 @@ u32 __stdcall SysStringLen(const u16 *);
 u32 __stdcall SysStringByteLen(const u16 *);
 void __stdcall VariantInit(Variant *);
 u32 __stdcall VariantClear(Variant *);
+u32 __stdcall VariantCopy(Variant *, const Variant *);
+u32 __stdcall VariantChangeType(Variant *, const Variant *, u16, u16);

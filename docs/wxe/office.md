@@ -438,6 +438,14 @@ can use `CLSIDFromProgID` and `CoCreateInstance` to obtain
 `IXMLDOMDocument` or `IDispatch`. This is a synchronous subset
 of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-versions/ms751206(v=vs.85)).
 
+- [OLE Automation #544](https://github.com/brianmayclone/anyos/issues/544)
+  exposes [VariantCopy](https://learn.microsoft.com/en-us/windows/win32/api/oleauto/nf-oleauto-variantcopy)
+  and [VariantChangeType](https://learn.microsoft.com/en-us/windows/win32/api/oleauto/nf-oleauto-variantchangetype)
+  by name and ordinal. Copies retain COM interfaces and duplicate counted
+  BSTRs. Conversions support strings, booleans and integers up to 32 bits,
+  including indirect values. Locale-specific parsing, arrays, records,
+  dates, floating-point conversion and default-property calls remain
+  outside this subset.
 - [MSXML 6 activation #145](https://github.com/brianmayclone/anyos/issues/145)
   accepts `Msxml2.DOMDocument.6.0` or `CLSID_DOMDocument60` directly.
   A client can request `IXMLDOMNode` and query the same document for

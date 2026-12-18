@@ -44,6 +44,8 @@ IMPORT U __stdcall SysStringLen(const W *);
 IMPORT U __stdcall SysStringByteLen(const W *);
 IMPORT void __stdcall VariantInit(Value *);
 IMPORT U __stdcall VariantClear(Value *);
+IMPORT U __stdcall VariantCopy(Value *, const Value *);
+IMPORT U __stdcall VariantChangeType(Value *, const Value *, W, W);
 IMPORT U __stdcall GetTempPathW(U, W *);
 IMPORT U __stdcall GetTempFileNameW(const W *, const W *, U, W *);
 IMPORT uintptr_t __stdcall CreateFileW(const W *, U, U, const U *, U, U, uintptr_t);
@@ -869,6 +871,46 @@ static int transform_test(Dom *doc) {
     return 0;
 }
 
+static int variant_test(Dom *doc) {
+    const W text[] = {'A', 0, 'B'};
+    Value a = {.type = 8, .s = SysAllocStringLen(text, 3)}, b = {0};
+    if (!a.s || VariantCopy(&b, &a) || b.type != 8 || a.s == b.s || SysStringLen(b.s) != 3 ||
+        b.s[0] != 'A' || b.s[1] || b.s[2] != 'B' || b.s[3] || VariantClear(&a) ||
+        VariantCopy(&b, &b) || SysStringLen(b.s) != 3 || VariantClear(&b))
+        return 141;
+    // The destination owns its reference. BYREF copies keep the original
+    // indirection, and conversion dereferences without freeing the source.
+    a = (Value){.type = 9, .object = doc};
+    U refs = SLOT(doc, 1)(doc);
+    if (VariantCopy(&b, &a) || b.object != doc || release(doc) != refs || VariantClear(&b))
+        return 142;
+    Value index = {.type = 3, .bits = 123};
+    a = (Value){.type = 0x400c, .object = (Dom *)&index};
+    if (VariantCopy(&b, &a) || b.type != 0x400c || b.object != a.object ||
+        VariantChangeType(&b, &b, 0, 8) || b.type != 8 || !equal(b.s, L"123") ||
+        index.type != 3 || index.bits != 123 || VariantClear(&b))
+        return 143;
+    a = (Value){.type = 8, .s = SysAllocString(L" -2147483648 ")};
+    if (VariantChangeType(&a, &a, 0, 3) || a.type != 3 || (int32_t)a.bits != INT32_MIN ||
+        VariantChangeType(&a, &a, 0, 8) || !equal(a.s, L"-2147483648") ||
+        VariantChangeType(&a, &a, 0, 2) != 0x8002000a || !equal(a.s, L"-2147483648") ||
+        VariantClear(&a))
+        return 144;
+    a = (Value){.type = 11, .b = -1};
+    if (VariantChangeType(&a, &a, 2, 8) || !equal(a.s, L"True") ||
+        VariantChangeType(&a, &a, 0, 11) || a.b != -1)
+        return 145;
+    a = (Value){.type = 8, .s = SysAllocString(L"xmlns:x='urn:app'")};
+    W *key = SysAllocString(L"SelectionNamespaces");
+    if (VariantCopy(&b, &a) || VariantClear(&a) || SLOT(doc, 80, W *, Value)(doc, key, b) ||
+        VariantChangeType(&b, &b, 0, 3) != 0x80020005 || VariantClear(&b) ||
+        SLOT(doc, 81, W *, Value *)(doc, key, &b) || !equal(b.s, L"xmlns:x='urn:app'") ||
+        VariantClear(&b))
+        return 146;
+    SysFreeString(key);
+    return 0;
+}
+
 static int run(void) {
     static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
     static const U factory[4] = {1, 0, 0xc0, 0x46000000};
@@ -894,6 +936,8 @@ static int run(void) {
         result = schema_test(obj);
     if (!result)
         result = transform_test(obj);
+    if (!result)
+        result = variant_test(obj);
     if (release(obj) && !result)
         result = 5;
     if (result)

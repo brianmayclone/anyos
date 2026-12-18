@@ -61,3 +61,191 @@ u32 __stdcall VariantClear(Variant *value) {
     VariantInit(value);
     return 0;
 }
+
+enum {
+    AUTO_INVALID = 0x80070057u, AUTO_OOM = 0x8007000eu,
+    AUTO_TYPE = 0x80020005u, AUTO_BAD_TAG = 0x80020008u, AUTO_OVERFLOW = 0x8002000au
+};
+
+// Build an independent value before clearing the destination. Source and
+// destination can alias, including through a BYREF pointer into the latter.
+static u32 replace_variant(Variant *dest, Variant value) {
+    u32 hr = VariantClear(dest);
+    if (hr)
+        VariantClear(&value);
+    else
+        *dest = value;
+    return hr;
+}
+
+u32 __stdcall VariantCopy(Variant *dest, const Variant *src) {
+    if (!dest || !src)
+        return AUTO_INVALID;
+    u16 type = src->type & ~VT_BYREF;
+    if (!(type <= 14 || (type >= 16 && type <= 23)) ||
+        (type == VT_VARIANT && !(src->type & VT_BYREF)))
+        return AUTO_BAD_TAG;
+    if (dest == src)
+        return 0;
+    Variant copy = *src;
+    if (src->type == VT_BSTR && src->string) {
+        // Counted BSTRs may contain NULs or have an odd byte length.
+        u32 bytes = SysStringByteLen(src->string);
+        if (bytes > UINT32_MAX - 6)
+            return AUTO_OOM;
+        u32 *base = malloc((size_t)bytes + 6);
+        if (!base)
+            return AUTO_OOM;
+        *base = bytes;
+        uint8_t *data = (uint8_t *)(base + 1);
+        for (u32 i = 0; i < bytes; ++i)
+            data[i] = ((const uint8_t *)src->string)[i];
+        data[bytes] = data[bytes + 1] = 0;
+        copy.string = (u16 *)data;
+    } else if ((src->type == VT_UNKNOWN || src->type == VT_DISPATCH) && src->object) {
+        typedef u32(__stdcall *AddRef)(void *);
+        const AddRef *vt = *(const AddRef **)src->object;
+        vt[1](src->object);
+    }
+    return replace_variant(dest, copy);
+}
+
+static u32 dereference(Variant *value) {
+    for (u32 depth = 0; value->type & VT_BYREF; ++depth) {
+        const void *ptr = value->object;
+        if (!ptr || depth >= 8)
+            return AUTO_INVALID;
+        u16 tag = value->type & ~VT_BYREF;
+        if (tag == VT_VARIANT) {
+            *value = *(const Variant *)ptr;
+            continue;
+        }
+        u32 size;
+        switch (tag) {
+        case VT_I1: case VT_UI1: size = 1; break;
+        case VT_BOOL: case VT_I2: case VT_UI2: size = 2; break;
+        case VT_I4: case VT_UI4: case VT_INT: case VT_UINT: size = 4; break;
+        case VT_BSTR: case VT_UNKNOWN: case VT_DISPATCH: size = sizeof(void *); break;
+        default: return AUTO_TYPE;
+        }
+        *value = (Variant){.type = tag};
+        for (u32 i = 0; i < size; ++i)
+            ((uint8_t *)&value->bits)[i] = ((const uint8_t *)ptr)[i];
+    }
+    return 0;
+}
+
+static int automation_space(u16 c) { return c == 32 || (c >= 9 && c <= 13); }
+static int word_is(const u16 *s, u32 len, const char *word) {
+    for (u32 i = 0; i < len; ++i)
+        if (!word[i] || (s[i] | 32) != (u16)word[i])
+            return 0;
+    return !word[len];
+}
+
+static u32 read_number(const Variant *v, u16 target, int64_t *out) {
+    switch (v->type) {
+    case VT_EMPTY: *out = 0; return 0;
+    case VT_BOOL: *out = v->boolean ? -1 : 0; return 0;
+    case VT_I1: *out = (int8_t)v->bits; return 0;
+    case VT_UI1: *out = (uint8_t)v->bits; return 0;
+    case VT_I2: *out = (int16_t)v->bits; return 0;
+    case VT_UI2: *out = (u16)v->bits; return 0;
+    case VT_INT: case VT_I4: *out = v->number; return 0;
+    case VT_UINT: case VT_UI4: *out = (u32)v->bits; return 0;
+    case VT_BSTR: break;
+    default: return AUTO_TYPE;
+    }
+    if (SysStringByteLen(v->string) & 1)
+        return AUTO_TYPE;
+    u32 len = SysStringLen(v->string);
+    const u16 *s = v->string;
+    while (len && automation_space(*s)) {
+        ++s;
+        --len;
+    }
+    while (len && automation_space(s[len - 1]))
+        --len;
+    if (target == VT_BOOL && (word_is(s, len, "true") || word_is(s, len, "false"))) {
+        *out = len == 4 ? -1 : 0;
+        return 0;
+    }
+    int negative = len && *s == '-';
+    if (len && (*s == '+' || negative)) {
+        ++s;
+        --len;
+    }
+    if (!len)
+        return AUTO_TYPE;
+    u32 number = 0;
+    for (u32 i = 0; i < len; ++i) {
+        u32 digit = s[i] - '0';
+        if (digit > 9)
+            return AUTO_TYPE;
+        if (number > (UINT32_MAX - digit) / 10)
+            return AUTO_OVERFLOW;
+        number = number * 10 + digit;
+    }
+    *out = negative ? -(int64_t)number : number;
+    return 0;
+}
+
+// Locale-independent integral conversions. Floating-point, date and
+// IDispatch default-property coercions remain unsupported.
+u32 __stdcall VariantChangeType(Variant *dest, const Variant *src, u16 flags, u16 target) {
+    if (!dest || !src)
+        return AUTO_INVALID;
+    if (target > VT_UINT || target == VT_VARIANT || target == 15)
+        return AUTO_BAD_TAG;
+    Variant v = *src;
+    u32 hr = dereference(&v);
+    if (hr)
+        return hr;
+    if (v.type == target)
+        return VariantCopy(dest, &v);
+    Variant result = {.type = target};
+    if (target == VT_EMPTY || target == VT_NULL)
+        return replace_variant(dest, result);
+    int64_t number;
+    hr = read_number(&v, target, &number);
+    if (hr)
+        return hr;
+    if (target == VT_BSTR) {
+        if (v.type == VT_EMPTY)
+            result.string = SysAllocStringLen(NULL, 0);
+        else if (v.type == VT_BOOL && (flags & 2)) // VARIANT_ALPHABOOL
+            result.string = SysAllocString(number ? L"True" : L"False");
+        else {
+            u16 digits[11];
+            u32 pos = 11, magnitude = (u32)(number < 0 ? -number : number);
+            do {
+                digits[--pos] = '0' + magnitude % 10;
+                magnitude /= 10;
+            } while (magnitude);
+            if (number < 0)
+                digits[--pos] = '-';
+            result.string = SysAllocStringLen(digits + pos, 11 - pos);
+        }
+        if (!result.string)
+            return AUTO_OOM;
+    } else if (target == VT_BOOL)
+        result.boolean = number ? -1 : 0;
+    else {
+        int64_t min = 0, max;
+        switch (target) {
+        case VT_I1: min = INT8_MIN; max = INT8_MAX; break;
+        case VT_UI1: max = UINT8_MAX; break;
+        case VT_I2: min = INT16_MIN; max = INT16_MAX; break;
+        case VT_UI2: max = UINT16_MAX; break;
+        case VT_INT: case VT_I4: min = INT32_MIN; max = INT32_MAX; break;
+        case VT_UINT: case VT_UI4: max = UINT32_MAX; break;
+        default: return AUTO_TYPE;
+        }
+        if (v.type == VT_BOOL && number && !min)
+            number = max;
+        if (number < min || number > max)
+            return AUTO_OVERFLOW;
+        result.bits = (uint64_t)number;
+    }
+    return replace_variant(dest, result);
+}
