@@ -103,6 +103,23 @@ pub fn draw_interactive(
     surface_layers(s, x, y, w, h, r, palette, crate::theme::scale(thickness));
 }
 
+/// Draw the cue in the same clipped coordinates as the rendered glyph.
+/// Ignore stale offsets when a caller changes a caption or a line wraps.
+pub fn draw_mnemonic(
+    s: &Surface, text: &crate::control::TextControlBase, line: &[u8], start: usize,
+    x: i32, y: i32, ink: u32, size: u16,
+) {
+    let Some(pos) = (text.base.style.mnemonic as usize).checked_sub(start + 1) else { return };
+    let Some(suffix) = line.get(pos..) else { return };
+    let Some(ch) = core::str::from_utf8(suffix).ok().and_then(|t| t.chars().next()) else { return };
+    let id = text.text_style.font_id;
+    let left = crate::draw::measure_text_ex(&line[..pos], id, size).0 as i32;
+    let (width, height) = crate::draw::measure_text_ex(&suffix[..ch.len_utf8()], id, size);
+    let thickness = (size as u32 / 16).max(1);
+    let offset = height.saturating_sub((size as u32 / 6).max(thickness));
+    crate::draw::fill_rect(s, x + left, y + offset as i32, width, thickness, ink);
+}
+
 pub fn draw_caption(
     s: &Surface,
     text: &crate::control::TextControlBase,
@@ -133,8 +150,9 @@ pub fn draw_caption(
     } else {
         default_color
     };
+    let clip = s.with_clip(x, y, w, h);
     crate::draw::draw_text_ex(
-        &s.with_clip(x, y, w, h),
+        &clip,
         tx,
         ty,
         ink,
@@ -142,6 +160,7 @@ pub fn draw_caption(
         style.font_id,
         size,
     );
+    draw_mnemonic(&clip, text, &text.text, 0, tx, ty, ink, size);
 }
 
 pub fn field_palette(custom: u32, hovered: bool, focused: bool, disabled: bool) -> Palette {

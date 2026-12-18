@@ -54,6 +54,20 @@ def inspect_pixels(path):
           "radio button rendered as a rectangular push button")
     check(ink((328, 94, 456, 128)) > 25, "static text is unreadable")
     check(disabled != (255, 255, 255), "disabled control disappeared")
+
+    # Look below the glyph baseline for a contiguous, contrasting stroke
+    # in the stock 13 px captions. Skip the check and radio indicators.
+    for left, top, baseline in ((24, 34, 23), (176, 34, 23), (24, 94, 23),
+                                (176, 94, 23), (328, 94, 14)):
+        background = image.getpixel((left + 115, top + 16))
+        stroke = 0
+        for x in range(left + 24, left + 110):
+            pixel = image.getpixel((x, top + baseline))
+            contrast = max(abs(a - b) for a, b in zip(pixel, background))
+            stroke = stroke + 1 if contrast > 130 else 0
+            if stroke >= 7:
+                break
+        check(stroke >= 7, f"missing mnemonic underline at {left}, {top}")
     heights = []
     for top in (168, 244):
         left, right = (image.crop((x, top, x + 212, top + 48)) for x in (24, 252))
@@ -73,6 +87,13 @@ def verify(guest):
     match = re.search(rb"VISUAL((?: [0-9]+){16}) READY", out)
     check(match, "visual application failed before reporting metrics")
     guest.screenshot("sample")
+    for key in ("alt-d", "alt-l"):
+        guest.key(key)
+    for key, event in (("s", "S"), ("g", "G"), ("a", "A"), ("e", "E"), ("s", "X")):
+        guest.key("alt-" + key)
+        marker = ("ACCESS " + event).encode()
+        response = guest.wait(rb"ACCESS [A-Z]|wxe run: process", 20)
+        check(marker in response, "missing or incorrect access key " + event)
     result = guest.wait(guest.done, 60)
     check(re.search(rb"wxe run: process [0-9]+ exited with 0\b", result), "probe did not exit normally")
     values = list(map(int, match[1].split()))
@@ -84,7 +105,7 @@ def verify(guest):
               "proportional text extents disagree with DrawTextW")
     check(values[10] > values[4] and values[12] > values[6], "font size ignored by metrics")
     inspect_pixels(guest.log.with_name("verify-sample.png"))
-    print("PASS Win64 control and text pixels")
+    print("PASS Win64 control and text pixels, Alt access keys and focus")
 
 
 def main():

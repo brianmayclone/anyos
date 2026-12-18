@@ -13,17 +13,13 @@ const WORDBREAK: u32 = 16;
 const SINGLELINE: u32 = 32;
 const CALCRECT: u32 = 0x400;
 const NOPREFIX: u32 = 0x800;
+const HIDEPREFIX: u32 = 0x0010_0000;
+const PREFIXONLY: u32 = 0x0020_0000;
 
 fn normalize(source: &str, flags: u32) -> String {
     let mut chars = source.chars().peekable();
     let mut text = String::new();
     while let Some(mut c) = chars.next() {
-        if c == '&' && flags & NOPREFIX == 0 {
-            if chars.peek() != Some(&'&') {
-                continue;
-            }
-            chars.next();
-        }
         if c == '\r' {
             if chars.peek() == Some(&'\n') {
                 chars.next();
@@ -80,7 +76,7 @@ pub fn execute(cmd: &Command, buf: &mut [u8]) -> Option<u32> {
     if source.len() > 16384 || source.chars().count() > 4096 {
         return None;
     }
-    let text = normalize(source, flags);
+    let (text, marks) = libwxeui::mnemonic::parse(&normalize(source, flags), flags & NOPREFIX != 0);
     let size = size as u16;
     let step = font::line_height(0, size);
     if !(1..=1024).contains(&step) {
@@ -119,24 +115,53 @@ pub fn execute(cmd: &Command, buf: &mut [u8]) -> Option<u32> {
             } else {
                 0
             };
-            // Alpha distinguishes untouched pixels from an opaque background.
-            let left = x.clamp(0, width as i32) as usize;
-            let right = (x + *w as i32).clamp(0, width as i32) as usize;
-            for row in y.max(0)..(y + step as i32).min(rows as i32) {
-                let base = row as usize * width as usize;
-                pixels[base + left..base + right].fill(0xff000000);
+            if flags & PREFIXONLY == 0 {
+                // Alpha distinguishes untouched pixels from an opaque background.
+                let left = x.clamp(0, width as i32) as usize;
+                let right = (x + *w as i32).clamp(0, width as i32) as usize;
+                for row in y.max(0)..(y + step as i32).min(rows as i32) {
+                    let base = row as usize * width as usize;
+                    pixels[base + left..base + right].fill(0xff000000);
+                }
+                font::draw_string_buf(
+                    pixels.as_mut_ptr(),
+                    width,
+                    rows,
+                    x,
+                    y,
+                    0xffffffff,
+                    0,
+                    size,
+                    line,
+                );
             }
-            font::draw_string_buf(
-                pixels.as_mut_ptr(),
-                width,
-                rows,
-                x,
-                y,
-                0xffffffff,
-                0,
-                size,
-                line,
-            );
+            if flags & HIDEPREFIX == 0 && !marks.is_empty() {
+                // Lines borrow slices of the normalized display string. Use byte
+                // positions so multibyte characters and repeated words stay distinct.
+                let start = line.as_ptr() as usize - text.as_ptr() as usize;
+                let first = marks.partition_point(|&p| p < start);
+                let mut from = 0;
+                let mut pen = x;
+                let thickness = (size as i32 / 16).max(1);
+                let y0 = y + (step as i32 - (size as i32 / 6).max(thickness)).max(0);
+                for &p in &marks[first..] {
+                    let pos = p - start;
+                    if pos >= line.len() {
+                        break;
+                    }
+                    let end = pos + line[pos..].chars().next()?.len_utf8();
+                    pen += font::measure(0, size, &line[from..pos]).0 as i32;
+                    let next = pen + font::measure(0, size, &line[pos..end]).0 as i32;
+                    let l = pen.clamp(0, width as i32) as usize;
+                    let r = next.clamp(0, width as i32) as usize;
+                    for row in y0.max(0)..(y0 + thickness).min(rows as i32) {
+                        let base = row as usize * width as usize;
+                        pixels[base + l..base + r].fill(0xffffffff);
+                    }
+                    pen = next;
+                    from = end;
+                }
+            }
         }
         // 0 skips the pixel, 1 means background, 255 is solid foreground.
         for (byte, pixel) in buf[..len].iter_mut().zip(pixels) {

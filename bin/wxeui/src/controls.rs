@@ -36,6 +36,8 @@ struct Child {
     button_type: u32,
     pushed: bool,
     caption: Option<String>,
+    keys: Vec<char>,
+    group: bool,
 }
 
 impl Child {
@@ -44,18 +46,13 @@ impl Child {
     }
 }
 
-// Single '&' marks the accelerator. '&&' is one visible ampersand.
-// Keep the original text for GetWindowText, including mnemonic markers.
-fn caption(text: &str) -> String {
-    let mut result = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '&' && chars.next_if_eq(&'&').is_none() {
-            continue;
-        }
-        result.push(c);
-    }
-    result
+// Keep original captions for GetWindowText. Only labels and buttons
+// opt into access keys, so edit text and SS_NOPREFIX stay literal.
+fn caption(text: &str) -> (String, Vec<char>, u32) {
+    let (display, marks) = mnemonic::parse(text, false);
+    let cue = marks.first().map_or(0, |p| *p as u32 + 1);
+    let keys = marks.into_iter().filter_map(|p| display[p..].chars().next()).collect();
+    (display, keys, cue)
 }
 
 fn button_color(style: u32, pushed: bool) -> u32 {
@@ -140,6 +137,53 @@ impl Controls {
                 ch.label_color = color;
             }
         }
+    }
+
+    // Handle a physical Alt chord in the window that owns these controls.
+    // Ctrl+Alt and AltGr stay available for keyboard layout input.
+    pub fn access_key(&mut self, surface: &Surface, key: char) -> bool {
+        let eligible = |ch: &Child| ch.parent == self.parent && ch.visible && ch.enabled;
+        let count = self.children.len();
+        let start = self.children.iter().position(|c| c.hwnd == self.focus)
+            .map_or(0, |i| i + 1);
+        let Some(index) = (0..count).map(|i| (start + i) % count).find(|&i| {
+            let child = &self.children[i];
+            eligible(child) && child.keys.iter().any(|c| c.to_lowercase().eq(key.to_lowercase()))
+        }) else { return false };
+        let source = &self.children[index];
+        // Static labels and group boxes transfer focus to their next tab stop.
+        let label = source.kind == STATIC || source.button_type == 7;
+        let target = if label {
+            let Some(i) = (1..count).map(|n| (index + n) % count).find(|&i| {
+                let ch = &self.children[i];
+                eligible(ch) && ch.tab_stop && ch.kind != STATIC
+            }) else { return false };
+            i
+        } else {
+            index
+        };
+        let child = &self.children[target];
+        child.ctrl.focus();
+        self.focus = child.hwnd;
+        if label {
+            return true;
+        }
+        match child.button_type {
+            3 => child.ctrl.set_state((child.ctrl.get_state() == 0) as u32),
+            9 => {
+                // A WS_GROUP starts a group and the following one ends it.
+                let first = self.children[..=target].iter().rposition(|c| c.group).unwrap_or(0);
+                for (i, ch) in self.children.iter().enumerate().skip(first) {
+                    if i != first && ch.group { break; }
+                    if ch.parent == child.parent && ch.kind == BUTTON && ch.button_type == 9 {
+                        ch.ctrl.set_state((i == target) as u32);
+                    }
+                }
+            }
+            _ => {}
+        }
+        surface.push(WM_COMMAND, child.id & 0xffff, child.hwnd);
+        true
     }
 
     pub fn poll(
@@ -313,8 +357,8 @@ impl Controls {
             let button_type = (a >> 16) & 15;
             let source = (kind == BUTTON || (kind == STATIC && (a >> 16) & 0x80 == 0))
                 .then(|| String::from(text));
-            let display = source.as_deref().map(caption);
-            let text = display.as_deref().unwrap_or(text);
+            let (display, keys, cue) = source.as_deref().map(caption).unwrap_or_default();
+            let text = if source.is_some() { display.as_str() } else { text };
             let ctrl = match kind {
                 REBAR | SYSLINK | CUSTOM_CHILD => **ui::View::new(),
                 COMBO => {
@@ -363,6 +407,11 @@ impl Controls {
             if ctrl.id() == 0 {
                 return None;
             }
+            // anyOS currently has no global keyboard-cue preference. Keep
+            // the accelerator visible for keyboard and mouse users alike.
+            if cue != 0 {
+                ctrl.set_style(ui::STYLE_MNEMONIC, cue);
+            }
             if kind == REBAR {
                 ctrl.set_position(0, 0);
                 ctrl.set_size(win.get_size().0, 0);
@@ -396,6 +445,8 @@ impl Controls {
                 button_type,
                 pushed: false,
                 caption: source,
+                keys,
+                group: a & CHILD_GROUP != 0,
                 links,
                 parent: target,
                 kind,
@@ -500,7 +551,10 @@ impl Controls {
                 } else {
                     if let Some(source) = &mut child.caption {
                         *source = String::from(text);
-                        ctrl.set_text(&caption(text));
+                        let (display, keys, cue) = caption(text);
+                        child.keys = keys;
+                        ctrl.set_style(ui::STYLE_MNEMONIC, cue);
+                        ctrl.set_text(&display);
                     } else {
                         ctrl.set_text(text);
                     }

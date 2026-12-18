@@ -14,7 +14,7 @@ imports() {
 imports kernel32 ExitProcess GetModuleHandleW GetStdHandle WriteFile Sleep
 imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow ShowWindow \
     GetDC ReleaseDC GetDpiForWindow SetProcessDPIAware FillRect DrawTextW \
-    SendMessageW PeekMessageW DispatchMessageW
+    SendMessageW PeekMessageW DispatchMessageW GetWindowTextW SetWindowTextW GetFocus
 imports gdi32 CreateSolidBrush DeleteObject CreateFontW SelectObject SetBkMode \
     SetTextColor TextOutW GetTextExtentPoint32W GetTextMetricsW GetDeviceCaps
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -Wall -Werror \

@@ -2,6 +2,7 @@
 //! the window host handles compositor objects and input. Only numbers and
 //! pixels cross this boundary, never host handles or pointers.
 #![no_std]
+pub mod mnemonic;
 use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 pub const REGISTER: u32 = 0x0110;
@@ -110,6 +111,7 @@ pub const CREATE_CONTROL: u32 = 1;
 pub const CHILD_TABSTOP: u32 = 1 << 8;
 pub const CHILD_DISABLED: u32 = 1 << 9;
 pub const CHILD_HIDDEN: u32 = 1 << 10;
+pub const CHILD_GROUP: u32 = 1 << 11;
 pub const CONTROL_KIND: u32 = 2;
 pub const REBAR_CONFIG: u32 = 3;
 pub const REBAR_INSERT: u32 = 4;

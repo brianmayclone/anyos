@@ -380,6 +380,9 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
     if regs.r9 & 0x0001_0000 != 0 {
         flags |= CHILD_TABSTOP;
     }
+    if regs.r9 & 0x0002_0000 != 0 {
+        flags |= CHILD_GROUP;
+    }
     if regs.r9 & 0x0800_0000 != 0 {
         flags |= CHILD_DISABLED;
     }

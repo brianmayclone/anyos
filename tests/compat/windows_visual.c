@@ -15,6 +15,9 @@ API H CreateWindowExW(U, Text, Text, U, int, int, int, int, H, H, H, void *);
 API H DefWindowProcW(H, U, H, H);
 API int DestroyWindow(H);
 API int ShowWindow(H, int);
+API int GetWindowTextW(H, uint16_t *, int);
+API int SetWindowTextW(H, Text);
+API H GetFocus(void);
 API H GetDC(H);
 API int ReleaseDC(H, H);
 API U GetDpiForWindow(H);
@@ -86,10 +89,50 @@ static void sample(H dc, int y, int size) {
     SelectObject(dc, old);
     DeleteObject(font);
 }
+static int equal_title(H h, Text expected) {
+    uint16_t text[64];
+    int n = GetWindowTextW(h, text, 64);
+    for (int i = 0; i < n; ++i)
+        if (!expected[i] || text[i] != expected[i])
+            return 0;
+    return n > 0 && !expected[n] && !text[n];
+}
+
+static void report(char event) {
+    char marker[] = "ACCESS X\n";
+    marker[7] = event;
+    U written;
+    WriteFile(GetStdHandle(-11), marker, sizeof marker - 1, &written, 0);
+}
+
+static H edit, radio, check, save, second, isolated;
+static U step;
+static H procedure(H hwnd, U message, H w, H l) {
+    if (message == 0x111 && !(w >> 16)) {
+        if (GetFocus() != l)
+            ExitProcess(111);
+        if (step == 0 && w == 2 && l == save) {
+            report('S');
+        } else if (step == 1 && w == 5 && l == check && !SendMessageW(check, 0xf0, 0, 0)) {
+            report('G');
+        } else if (step == 2 && w == 6 && l == radio && SendMessageW(radio, 0xf0, 0, 0) &&
+                   !SendMessageW(second, 0xf0, 0, 0) && SendMessageW(isolated, 0xf0, 0, 0)) {
+            report('A');
+        } else if (step == 4 && w == 2 && l == save && equal_title(edit, L"Grüße &&")) {
+            report('X');
+        } else {
+            ExitProcess(112);
+        }
+        ++step;
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, w, l);
+}
+
 void mainCRTStartup(void) {
     SetProcessDPIAware();
     instance = GetModuleHandleW(0);
-    H wc[10] = {80, (H)DefWindowProcW, 0, instance, 0, 0, 0, 0, (H)L"VisualProbe", 0};
+    H wc[10] = {80, (H)procedure, 0, instance, 0, 0, 0, 0, (H)L"VisualProbe", 0};
     if (!RegisterClassExW(wc))
         ExitProcess(100);
     root = CreateWindowExW(0, L"VisualProbe", L"Visual probe", 0x92000000, 120, 110,
@@ -98,15 +141,25 @@ void mainCRTStartup(void) {
         ExitProcess(100);
     ShowWindow(root, 5);
     child(L"BUTTON", L"&Öffnen", 0, 24, 34, 128, 1);
-    child(L"BUTTON", L"Speichern", 1, 176, 34, 128, 2);
-    child(L"BUTTON", L"Gesperrt", 0x08000000, 328, 34, 128, 3);
+    save = child(L"BUTTON", L"Speichern", 1, 176, 34, 128, 2);
+    child(L"BUTTON", L"&Deaktiviert", 0x08000000, 328, 34, 128, 3);
     H pushed = child(L"BUTTON", L"Gedrückt", 0, 480, 34, 128, 4);
     SendMessageW(pushed, 0xf3, 1, 0);
-    H check = child(L"BUTTON", L"Größe", 3, 24, 94, 146, 5);
+    check = child(L"BUTTON", L"&Größe", 3, 24, 94, 146, 5);
     SendMessageW(check, 0xf1, 1, 0);
-    child(L"BUTTON", L"Auswahl", 9, 176, 94, 128, 6);
-    child(L"STATIC", L"ÄÖÜ ß", 0, 328, 94, 128, 7);
-    child(L"EDIT", L"Grüße", 0, 480, 94, 128, 8);
+    radio = child(L"BUTTON", L"&Auswahl", 0x20009, 176, 94, 128, 6);
+    H label = child(L"STATIC", L"ÄÖÜ &Eingabe", 0, 328, 94, 128, 7);
+    edit = child(L"EDIT", L"Grüße &&", 0x10000, 480, 94, 128, 8);
+    second = child(L"BUTTON", L"Zwei", 9, 24, 308, 128, 9);
+    isolated = child(L"BUTTON", L"Drei", 0x20009, 176, 308, 128, 10);
+    SendMessageW(second, 0xf1, 1, 0);
+    SendMessageW(isolated, 0xf1, 1, 0);
+    H literal = child(L"STATIC", L"&L &&", 0x80, 328, 308, 110, 11);
+    H escaped = child(L"BUTTON", L"A && B", 0, 480, 308, 128, 12);
+    if (!SetWindowTextW(save, L"&Speichern") || !equal_title(save, L"&Speichern") ||
+        !equal_title(literal, L"&L &&") || !equal_title(escaped, L"A && B") ||
+        !equal_title(label, L"ÄÖÜ &Eingabe") || !equal_title(edit, L"Grüße &&"))
+        ExitProcess(110);
     H dc = GetDC(root);
     fill(dc, 0, 0, 640, 380, 0xffffff);
     fill(dc, 0, 0, 16, 16, 0xb64c17);
@@ -124,10 +177,14 @@ void mainCRTStartup(void) {
     U written;
     __builtin_memcpy(output + count, " READY\n", 7);
     WriteFile(GetStdHandle(-11), output, count + 7, &written, 0);
-    for (U i = 0; i < 500; ++i) {
+    for (U i = 0; i < 1200 && step != 5; ++i) {
         H message[6];
         if (PeekMessageW(message, 0, 0, 0, 1))
             DispatchMessageW(message);
+        if (step == 3 && GetFocus() == edit) {
+            report('E');
+            ++step;
+        }
         Sleep(10);
     }
     DestroyWindow(root);

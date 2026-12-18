@@ -1,4 +1,7 @@
+extern crate alloc;
+use alloc::rc::Rc;
 use anyos_std::ipc;
+use core::cell::RefCell;
 use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
@@ -27,7 +30,7 @@ pub fn run(args: &str) {
     // Publish the fallback before the compositor announces the new window.
     // A bootstrap window can close before the next Dock refresh.
     let base = surface.control_base.load(Ordering::Acquire);
-    let mut controls = crate::controls::Controls::new(shm, title, scale, base.max(0x10000));
+    let controls = Rc::new(RefCell::new(crate::controls::Controls::new(shm, title, scale, base.max(0x10000))));
     // A popup can still request a title bar (e.g. a standard dialog).
     // Only strip the native frame when the popup supplies its own chrome.
     const WS_POPUP: u32 = 0x80000000;
@@ -115,7 +118,17 @@ pub fn run(args: &str) {
             surface.push(WM_KEYUP, vk, 0xc0000001);
         }
     };
-    win.on_key_down(move |k| key_event(k, true));
+    let shortcuts = controls.clone();
+    win.on_key_down(move |k| {
+        if k.alt() && !k.ctrl() {
+            if let Some(key) = char::from_u32(k.char_code).filter(|c| !c.is_control()) {
+                if shortcuts.try_borrow_mut().is_ok_and(|mut c| c.access_key(surface, key)) {
+                    return;
+                }
+            }
+        }
+        key_event(k, true);
+    });
     win.on_key_up(move |k| key_event(k, false));
     win.on_close_request(move |_| {
         surface.push(WM_CLOSE, 0, 0);
@@ -128,6 +141,7 @@ pub fn run(args: &str) {
             return;
         }
         crate::palette::publish(&surface.palette);
+        let Ok(mut controls) = controls.try_borrow_mut() else { return };
         controls.poll(&win, surface, |[x, y, w, h, flags, _]| {
             if flags & 1 == 0 && dimensions != (w, h) {
                 if !surface_size(w.max(1), h.max(1)).is_some_and(|size| size <= capacity) {

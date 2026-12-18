@@ -70,6 +70,41 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
              draw(dc, L"Hall Hall", -1, box, 0x410) >= 2 * line;
     int area[4] = {0, 0, 180, 60};
     ok = ok && draw(dc, L"Grüße\r\nText", -1, area, 0x10) > 0;
+    unsigned (*pixel)(uintptr_t, int, int) = GetProcAddress(gdi, "GetPixel");
+    unsigned (*ink)(uintptr_t, unsigned) = GetProcAddress(gdi, "SetTextColor");
+    unsigned (*paper)(uintptr_t, unsigned) = GetProcAddress(gdi, "SetBkColor");
+    int plain[4] = {0, 0, 64, 24}, hidden[4] = {0, 0, 64, 24}, literal[4] = {0, 0, 64, 24};
+    ok = ok && pixel && ink && paper &&
+        draw(dc, L"Ä&& &O", -1, hidden, 0x100420) == line &&
+        draw(dc, L"Ä& O", -1, plain, 0xc20) == line && plain[2] == hidden[2] &&
+        draw(dc, L"Ä&& &O", -1, literal, 0xc20) == line && literal[2] > hidden[2];
+    if (ok) {
+        ink(dc, 0);
+        paper(dc, 0xffffff);
+        int normal[] = {0, 60, 64, 88}, hide[] = {80, 60, 144, 88}, only[] = {160, 60, 224, 88};
+        // Paint a blank background before asking for the underline alone.
+        ok = draw(dc, L"                ", -1, only, 0x820) == line &&
+            draw(dc, L"Ä&O", -1, normal, 0x20) == line &&
+            draw(dc, L"Ä&O", -1, hide, 0x100020) == line &&
+            draw(dc, L"Ä&O", -1, only, 0x200020) == line;
+        int marks = 0, glyphs = 0;
+        for (int y = 60; y < 60 + line; ++y) {
+            for (int x = 0; x < 24; ++x) {
+                unsigned regular = pixel(dc, x, y), no_mark = pixel(dc, x + 80, y);
+                unsigned mark = pixel(dc, x + 160, y);
+                if (mark == 0) {
+                    if (regular || x < 5)
+                        ok = 0;
+                    marks++;
+                } else if (regular != no_mark) {
+                    ok = 0;
+                } else if (no_mark != 0xffffff) {
+                    glyphs++;
+                }
+            }
+        }
+        ok = ok && marks > 2 && glyphs > marks;
+    }
     return select(dc, old) == face && destroy(face) && release_dc(h, dc) && ok;
 }
 
