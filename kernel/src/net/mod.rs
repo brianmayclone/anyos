@@ -7,6 +7,7 @@ pub mod checksum;
 pub mod dhcp;
 pub mod dns;
 pub mod ethernet;
+mod forward;
 pub mod icmp;
 pub mod icmpv6;
 pub mod interfaces;

@@ -1764,19 +1764,33 @@ static int network_loopback(void) {
     return 0;
 }
 
-static int check_forwarding(void) {
+static int check_forwarding(int active, int admin) {
     const char *path = "/proc/sys/net/ipv4/ip_forward";
     char state[4];
     int fd = open(path, O_RDONLY);
     CHECK(fd >= 0);
-    CHECK(read(fd, state, sizeof state) == 2 && !memcmp(state, "0\n", 2));
+    CHECK(read(fd, state, sizeof state) == 2 && !memcmp(state, active ? "1\n" : "0\n", 2));
     CHECK(!close(fd));
-    CHECK(open(path, O_WRONLY) == -1 && errno == EACCES);
+    if (!admin) CHECK(open(path, O_WRONLY) == -1 && errno == EACCES);
     return 0;
 }
 
 static int network_stacks(void) {
-    CHECK(!check_forwarding());
+    CHECK(!check_forwarding(0, 1));
+    int sysctl = open("/proc/sys/net/ipv4/ip_forward", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    CHECK(sysctl >= 0);
+    CHECK(write(sysctl, "2", 1) == -1 && errno == EINVAL);
+    CHECK(write(sysctl, "1\n", 2) == 2 && !check_forwarding(1, 1));
+    int bridge_status;
+    int observer = fork();
+    CHECK(observer >= 0);
+    if (!observer) {
+        CHECK(!setuid(1000));
+        CHECK(write(sysctl, "0", 1) == -1 && errno == EPERM);
+        CHECK(!check_forwarding(1, 0));
+        _exit(0);
+    }
+    CHECK(waitpid(observer, &bridge_status, 0) == observer && !bridge_status);
     int initial = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
     int handles[2], udp[2], tcp[2], local[2], control[2];
     CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, control));
@@ -1791,7 +1805,8 @@ static int network_stacks(void) {
     for (int i = 0; i < 2; i++) {
         CHECK(!unshare(CLONE_NEWNET));
         CHECK(!network_loopback());
-        CHECK(!check_forwarding());
+        CHECK(!check_forwarding(0, 0));
+        CHECK(write(sysctl, "0", 1) == -1 && errno == EPERM);
         int handle = open("/proc/self/ns/net", O_RDONLY);
         CHECK(handle >= 0 && !fstat(handle, identity+i));
         CHECK(identity[i].st_ino != original.st_ino);
@@ -1835,6 +1850,8 @@ static int network_stacks(void) {
     CHECK(recv(udp[1], &last, 1, 0) == 1 && last == 'Z');
     CHECK(!close(udp[1]) && !close(tcp[1]) && !close(local[1]));
     CHECK(!setns(initial, 0));
+    CHECK(!check_forwarding(1, 1));
+    CHECK(write(sysctl, "0", 1) == 1 && !close(sysctl) && !check_forwarding(0, 1));
     int status;
     long pid = syscall(SYS_clone, CLONE_NEWNET | SIGCHLD, 0, 0, 0, 0);
     CHECK(pid >= 0);

@@ -12,7 +12,7 @@ use alloc::{
     sync::{Arc, Weak},
     vec::Vec,
 };
-use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 static STACKS: Spinlock<Vec<Weak<NetworkNamespace>>> = Spinlock::new(Vec::new());
@@ -20,9 +20,8 @@ pub(super) static INITIAL: NetworkNamespace = NetworkNamespace::empty(0);
 
 pub struct NetworkNamespace {
     id: u32,
-    /// Transit packets may only enter an explicitly installed router.
-    /// Initial and loopback-only stacks currently have no such router.
-    pub(super) forward_ipv4: Option<fn(&NetworkNamespace, &[u8])>,
+    /// Never forward transit traffic until enabled by a network administrator.
+    forward_ipv4: AtomicBool,
     pub(crate) tcp: Spinlock<Option<Vec<Option<tcp::tcb::Tcb>>>>,
     pub(super) udp: Spinlock<Option<BTreeMap<u16, udp::PortConfig>>>,
     pub(super) ping: Spinlock<Vec<super::icmp::PingReply>>,
@@ -50,13 +49,21 @@ impl core::fmt::Debug for NetworkNamespace {
 
 impl NetworkNamespace {
     pub fn ipv4_forwarding(&self) -> bool {
-        self.forward_ipv4.is_some()
+        self.forward_ipv4.load(Ordering::Acquire)
+    }
+
+    /// Only the initial network stack owns the physical interface.
+    pub(crate) fn set_ipv4_forwarding(&self, enable: bool) -> bool {
+        if self.id != 0 { return false; }
+        self.forward_ipv4.store(enable, Ordering::Release);
+        if !enable { super::forward::clear(); }
+        true
     }
 
     const fn empty(id: u32) -> Self {
         Self {
             id,
-            forward_ipv4: None,
+            forward_ipv4: AtomicBool::new(false),
             tcp: Spinlock::new(None),
             udp: Spinlock::new(None),
             ping: Spinlock::new(Vec::new()),

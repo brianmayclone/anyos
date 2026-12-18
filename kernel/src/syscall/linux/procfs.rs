@@ -25,7 +25,28 @@ pub(super) const LINUX_PROC_NS_NET: u16 = 143;
 const LINUX_PROC_PID_EXE_TARGET: u16 = 144;
 const SYS_NET_DIR: u16 = 145;
 const SYS_IPV4_DIR: u16 = 146;
-const IP_FORWARD: u16 = 147;
+pub(super) const IP_FORWARD: u16 = 147;
+
+fn can_route() -> bool {
+    netns::current_id() == 0 && netns::authorized()
+        && crate::task::scheduler::current_linux_identity().devices.is_some_and(|m| m.group.root())
+}
+
+pub(super) fn write_forwarding(ptr: u64, len: u64) -> u64 {
+    // Recheck after setns, privilege changes or descriptor passing.
+    if !can_route() { return linux_err(EPERM); }
+    if !(1..=16).contains(&len) { return linux_err(EINVAL); }
+    let Some(value) = handlers::helpers::copy_user_bytes(ptr, len as usize, 16) else {
+        return linux_err(EFAULT);
+    };
+    let enabled = match value.trim_ascii() {
+        b"0" => false,
+        b"1" => true,
+        _ => return linux_err(EINVAL),
+    };
+    if !crate::net::namespace::current().set_ipv4_forwarding(enabled) { return linux_err(EPERM); }
+    len
+}
 
 /// Namespace descriptors refer to nsfs, even when opened through procfs.
 pub(super) fn namespace_type(file: u16) -> Option<u64> {
@@ -90,7 +111,15 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
-    if flags & 4 != 0 || (!mapping && flags & (1 | 8) != 0) || linux_flags & 3 == 3 {
+    if file == IP_FORWARD {
+        // sysctl accepts O_CREAT | O_TRUNC on an existing entry.
+        if (linux_flags & 3 != 0 && !can_route()) || linux_flags & 3 == 3 {
+            return linux_err(EACCES);
+        }
+        if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
+        if linux_flags & 0o200000 != 0 { return linux_err(ENOTDIR); }
+        if linux_flags & opath::O_PATH != 0 { return linux_err(EOPNOTSUPP); }
+    } else if flags & 4 != 0 || (!mapping && flags & (1 | 8) != 0) || linux_flags & 3 == 3 {
         return linux_err(EACCES);
     }
     // Writable descriptors are bound to the opening namespace, not to
@@ -590,6 +619,9 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 /// Keep access probes consistent with procfs open and stat. In particular
 /// /proc/sys is a non-writable directory, including for namespace root.
 pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
+    if file == IP_FORWARD {
+        return if mode & 1 == 0 && (mode & 2 == 0 || can_route()) { 0 } else { linux_err(EACCES) };
+    }
     if devices::mounted(file) { return devices::access(file, mode); }
     if loopdev::is_device(file) { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
@@ -885,6 +917,8 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
             0o555
         } else if is_link {
             0o777
+        } else if file == IP_FORWARD && netns::current_id() == 0 {
+            0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
         } else {
@@ -950,6 +984,8 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
             0o555
         } else if is_link {
             0o777
+        } else if file == IP_FORWARD && netns::current_id() == 0 {
+            0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
         } else {

@@ -105,7 +105,7 @@ pub(super) fn send_ipv4_in(stack: &NetworkNamespace, dst: Ipv4Addr, protocol: u8
         let mut packet = alloc::vec::Vec::with_capacity(total_len);
         packet.extend_from_slice(&header);
         packet.extend_from_slice(payload);
-        handle_ipv4_in(stack, &packet, true);
+        handle_ipv4_in(stack, &packet, None);
         return true;
     }
     let total_len = IPV4_HEADER_LEN + payload.len();
@@ -191,11 +191,8 @@ pub(super) fn send_ipv4_raw(
     header[0] = 0x45;
     header[2] = (total_len >> 8) as u8;
     header[3] = (total_len & 0xFF) as u8;
-    static mut RAW_IP_ID: u16 = 0x1000;
-    let id = unsafe {
-        RAW_IP_ID += 1;
-        RAW_IP_ID
-    };
+    static RAW_IP_ID: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0x1000);
+    let id = RAW_IP_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     header[4] = (id >> 8) as u8;
     header[5] = (id & 0xFF) as u8;
     header[6] = 0x40;
@@ -216,17 +213,17 @@ pub(super) fn send_ipv4_raw(
 }
 
 /// Handle an incoming IPv4 packet
-pub fn handle_ipv4(data: &[u8]) {
-    handle_ipv4_in(&namespace::INITIAL, data, false)
+pub fn handle_ipv4(data: &[u8], src: MacAddr, dst: MacAddr) {
+    handle_ipv4_in(&namespace::INITIAL, data, Some((src,dst)))
 }
 
-fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8], loopback: bool) {
+fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8], link: Option<(MacAddr, MacAddr)>) {
     let pkt = match parse(data) {
         Some(p) => p,
         None => return,
     };
 
-    if !loopback {
+    if let Some((src, dst)) = link {
         // Never feed transit unicast into local transport sockets. DHCP
         // replies can arrive before the assigned address is configured.
         if pkt.dst.0[0] == 127 { return; }
@@ -236,8 +233,8 @@ fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8], loopback: bool) {
         if pkt.dst != cfg.ip && pkt.dst != Ipv4Addr::BROADCAST && pkt.dst.to_u32() != broadcast
             && !(224..=239).contains(&pkt.dst.0[0]) && !dhcp
         {
-            if let Some(forward) = stack.forward_ipv4 {
-                forward(stack, &data[..pkt.total_len as usize]);
+            if stack.ipv4_forwarding() {
+                super::forward::receive(&cfg, &pkt, &data[..pkt.total_len as usize], src, dst);
             }
             return;
         }

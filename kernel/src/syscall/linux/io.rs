@@ -485,6 +485,7 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     if let crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } = entry.kind {
         if file & PROC_WRITABLE == 0 { return linux_err(EBADF); }
         let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+        if file == IP_FORWARD { return procfs::write_forwarding(buf_ptr, len); }
         if devices::mounted(file) { return devices::write(file, pid, buf_ptr, len); }
         return namespace::write_map(file, pid, buf_ptr, len);
     }

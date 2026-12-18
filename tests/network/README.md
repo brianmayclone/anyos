@@ -154,3 +154,23 @@ IPv4 configuration is unchanged. The last checks drop privileges in the test
 process and require both namespace creation and switching to fail. Success
 requires `NETNS_NATIVE_OK` and exit status zero. To separately exercise the
 initial stack over the virtual NIC, run the TCP download regression above.
+
+## IPv4 forwarding
+
+Forwarding starts disabled. An administrator in the initial network stack
+can change `/proc/sys/net/ipv4/ip_forward`. The current router uses the
+primary Ethernet link, its connected prefix and the configured default
+gateway. It preserves IP addresses, decrements TTL and recalculates the
+header checksum. It drops packets with IPv4 options and does not fragment
+oversized packets. It provides neither a bridge nor address translation.
+
+The host regression uses the kernel Ethernet, ARP and IPv4 code with a
+capture-only network device. It checks direct and default routes, ARP
+resolution and expiry, ICMP time exceeded, checksums and local delivery.
+The LXE namespace probe checks permissions and restoration in a disposable
+guest with forwarding initially off.
+
+```sh
+rustc --edition 2021 --test tests/network/forward.rs -o build/forward
+build/forward
+```

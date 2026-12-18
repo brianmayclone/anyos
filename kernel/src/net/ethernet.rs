@@ -65,7 +65,7 @@ pub fn handle_frame(data: &[u8]) {
 
     match frame.ethertype {
         ETHERTYPE_ARP => super::arp::handle_arp(frame.payload),
-        ETHERTYPE_IPV4 => super::ipv4::handle_ipv4(frame.payload),
+        ETHERTYPE_IPV4 => super::ipv4::handle_ipv4(frame.payload, frame.src, frame.dst),
         ETHERTYPE_IPV6 => super::ipv6::handle_ipv6(frame.payload),
         _ => {}
     }

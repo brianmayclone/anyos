@@ -38,6 +38,10 @@ pub fn insert(ip: Ipv4Addr, mac: MacAddr) {
         let ticks = crate::arch::hal::timer_current_ticks();
         map.insert(ip.to_u32(), (mac, ticks));
     }
+    drop(t);
+    if super::namespace::INITIAL.ipv4_forwarding() {
+        super::forward::resolved(ip, mac);
+    }
 }
 
 /// Get all ARP table entries
