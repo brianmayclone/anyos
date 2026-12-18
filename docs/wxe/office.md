@@ -89,9 +89,9 @@ The first useful on-disk worker log showed error 126 while loading RPCRT4.
 The process began shutdown before it attempted to record a volatile
 registry value. With the new [local RPC implementation](https://github.com/brianmayclone/anyos/issues/237),
 the worker registers the endpoint, starts its local server and enters
-installation mode. The next failure in the original x64 installer was
-[MSXML 6 activation](https://github.com/brianmayclone/anyos/issues/243)
-during scenario loading. The worker returned 17001.
+installation mode. With [Win64 MSXML 6](https://github.com/brianmayclone/anyos/issues/243)
+the original installer reaches task creation. Both deployment paths
+reported worker exit 17001 during [scenario selection](https://github.com/brianmayclone/anyos/issues/247).
 Installing the service, completing deployment, activation and interactive
 use of Word and Excel remain open.
 
@@ -250,7 +250,7 @@ Only private staging and serial logs remain in the output directory.
 ## Local XML documents in PE32
 
 [XMLDOM #62](https://github.com/brianmayclone/anyos/issues/62) adds an
-in-process `Microsoft.XMLDOM` class to the i386 runtime. Registered ProgIDs
+in-process `Microsoft.XMLDOM` class to the i386 and x64 runtimes. Registered ProgIDs
 and class factories retain priority. After COM initialization, a client
 can use `CLSIDFromProgID` and `CoCreateInstance` to obtain
 `IXMLDOMDocument` or `IDispatch`. This is a read-only, synchronous subset

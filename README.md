@@ -149,12 +149,13 @@ complete. The updated runtime passes its sandbox checks with
 container and launches the original 64-bit Steam executable. The SDL
 updater opens, verifies its files and closes. LXE exposes the current
 display through [RandR](https://github.com/brianmayclone/anyos/issues/204).
-The Steam client now displays its splash screen and launches Chromium
-helper processes. Sign-in and gameplay remain unverified.
+Steam now opens its animated loading screen and launches Chromium
+helper processes. The [web helper times out](https://github.com/brianmayclone/anyos/issues/249)
+before sign-in. Gameplay remains unverified.
 
 | Steam installation verification · LXE | Steam client startup · LXE |
 |:---:|:---:|
-| [![Steam verifying the installed files in anyOS](assets/screenshots/anyos-steam-verification.png)](assets/screenshots/anyos-steam-verification.png) | [![SteamRT3 splash screen on the anyOS desktop](assets/screenshots/anyos-steam-rt3.png)](assets/screenshots/anyos-steam-rt3.png) |
+| [![Steam verifying the installed files in anyOS](assets/screenshots/anyos-steam-verification.png)](assets/screenshots/anyos-steam-verification.png) | [![SteamRT3 loading on the anyOS desktop](assets/screenshots/anyos-steam-progress.png)](assets/screenshots/anyos-steam-progress.png) |
 
 [Earlier updater screenshot](assets/screenshots/anyos-steam-lxe.png) ·
 [Guest tests and rendering limits](tests/compat/linux_gui.md#linux-i386-compatibility-mode)

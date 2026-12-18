@@ -207,7 +207,12 @@ A 5120 MiB guest passed those mappings. A separate 1 GiB guest measured
 file before the change and 20 KiB afterward. This measures the test mapping
 alone. The full client's working set also includes modified pages and heaps.
 The same 2560 MiB configuration subsequently launched several Chromium
-processes. The next failure involves [controller pipe creation](https://github.com/brianmayclone/anyos/issues/241).
+processes. [Packet-mode pipes](https://github.com/brianmayclone/anyos/issues/244)
+let the client initialize its controller and display an
+[animated loading screen](../../assets/screenshots/anyos-steam-progress.png).
+The client reported network connectivity and initialized its WebUI transport.
+After about 145 seconds it reported an [unresponsive web helper](https://github.com/brianmayclone/anyos/issues/249).
+The test kept the sandbox enabled.
 
 The RandR test needs `libxrandr-dev` and `libx11-dev` on the build host.
 A fresh guest installs `libxrandr2`. The unprivileged Debian Xlib client
