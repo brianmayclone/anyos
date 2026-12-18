@@ -1391,8 +1391,13 @@ impl VirtioGpu {
             ColorDma::Upload(src) => src.len(),
             ColorDma::Download(dst) => dst.len(),
         };
+        // A byte-addressed buffer is one long row. Stripe along X when
+        // that row exceeds DMA staging, including after fragmented boot.
+        let staging_bytes = self.staging_pages * 4096;
+        let linear = height == 1 && resource.texel == 1 && width as usize > staging_bytes;
+        let (cols, lines) = if linear { (1, width) } else { (width, height) };
         let Some((stride, rows)) = super::surface::stripe_layout_for(
-            width, height, resource.texel, len, self.staging_pages * 4096,
+            cols, lines, resource.texel, len, staging_bytes,
         ) else {
             return false;
         };
@@ -1401,8 +1406,13 @@ impl VirtioGpu {
             return false;
         }
         let mut ok = true;
-        for y in (0..height as usize).step_by(rows) {
-            let h = rows.min(height as usize - y);
+        for y in (0..lines as usize).step_by(rows) {
+            let h = rows.min(lines as usize - y);
+            let (left, top, w, count, pitch) = if linear {
+                (y as u32, 0, h as u32, 1, h as u32)
+            } else {
+                (0, y as u32, width, h as u32, stride as u32)
+            };
             let start = y * stride;
             let end = start + stride * h;
             let staging = self.cmd_3d_buf_ptr();
@@ -1412,13 +1422,13 @@ impl VirtioGpu {
                         core::ptr::copy_nonoverlapping(src[start..end].as_ptr(), staging, end - start);
                     }
                     self.cmd_transfer_to_host_3d(
-                        sid, 0, y as u32, 0, width, h as u32, 1, 0, 0, stride as u32, 0, ctx,
+                        sid, left, top, 0, w, count, 1, 0, 0, pitch, 0, ctx,
                     )
                 }
                 ColorDma::Download(dst) => {
                     unsafe { core::ptr::write_bytes(staging, 0, end - start); }
                     let received = self.cmd_transfer_from_host_3d(
-                        sid, 0, y as u32, 0, width, h as u32, 1, 0, 0, stride as u32, 0, ctx,
+                        sid, left, top, 0, w, count, 1, 0, 0, pitch, 0, ctx,
                     );
                     if received {
                         unsafe {

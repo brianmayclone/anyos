@@ -2446,6 +2446,10 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
             else { pair_read(rx, ptr, len, true) }
         }
         (3, LinuxSocketState::UnixPair { tx, packet: false, .. }) => pair_write(tx, false, ptr, len, true),
+        #[cfg(target_arch = "x86_64")]
+        (4, LinuxSocketState::UnixPair { tx, packet: false, .. }) if ptr == 0 => {
+            if len == 0 { 0 } else { rights::share_buffer(tx, len).unwrap_or_else(linux_err) }
+        }
         _ => linux_err(EINVAL),
     };
     result as u32

@@ -43,7 +43,7 @@ fn invalid_sizes_and_unsupported_commands_rejected_before_body_allocation() {
         [65, INIT],
         [1, GET],
         [0, CREATE],
-        [1, 11],
+        [2, 11],
         [0, 0],
     ] {
         assert!(frame(&bytes(&h)).is_err());
@@ -215,9 +215,9 @@ fn invalid_vtest_context_batches_leave_the_live_set_intact() {
 #[test]
 fn legacy_reply_only_for_missing_or_invalid_capset2() {
     for mut words in [vec![], vec![2; 98], vec![1; 344], vec![2; 513]] {
-        let reply = Caps::new([900; 77], &mut words);
+        let reply = Caps::new([3000; 77], &mut words);
         assert!(reply.extended.is_empty());
-        assert_eq!(reply.legacy[67], 256);
+        assert_eq!(reply.legacy[67], 2048);
         assert_eq!(reply.legacy[71], 8);
     }
     let request = bytes(&[0, 9, 0, 1]);
@@ -233,15 +233,17 @@ fn capset2_clamps_transport_limits_without_upgrading_features() {
     words[71] = 4;
     words[98] = (1 << 14) | (1 << 17) | (1 << 26) | (1 << 31) | (1 << 7);
     words[122] = 64;
-    let reply = Caps::new([0; 77], &mut words);
-    assert_eq!(reply.extended.len(), 8 + 1376);
-    assert_eq!(&reply.extended[..8], &bytes(&[1377, 2]));
-    let data: Vec<_> = reply.extended[8..].chunks_exact(4).map(word).collect();
+    let caps = Caps::new([0; 77], &mut words);
+    let mut reply = Vec::new();
+    caps.reply(&mut reply, false);
+    assert_eq!(reply.len(), 8 + 1376);
+    assert_eq!(&reply[..8], &bytes(&[1377, 2]));
+    let data: Vec<_> = reply[8..].chunks_exact(4).map(word).collect();
     assert_eq!(data[66], 410);
-    assert_eq!(data[67], 256);
+    assert_eq!(data[67], 2048);
     assert_eq!(data[71], 4);
     assert_eq!(data[98], 1 << 7);
-    assert_eq!(&data[121..124], &[16384, 64, 4096]);
+    assert_eq!(&data[121..124], &[16384, 64, 16384]);
     assert_eq!(data[172] & (2 | 8 | 128 | 256), 0);
     assert_eq!(data[214], 0);
     assert_eq!(data[343], u32::MAX);
@@ -269,4 +271,70 @@ fn capset2_resource_handles_are_local_to_each_stream() {
         packet.pop();
         assert!(relocate(&mut packet, Some).is_err());
     }
+}
+
+#[test]
+fn shared_transfer_framing_has_no_inline_payload() {
+    let packet = bytes(&[11, PUT2, 1, 0, 0, 0, 0, 3, 1, 1, 3, 8, 2, WAIT, 1, 1]);
+    for n in 0..48 {
+        assert_eq!(frame(&packet[..n]), Ok(None));
+    }
+    assert_eq!(frame(&packet), Ok(Some((PUT2, 48))));
+    assert_eq!(frame(&packet[48..]), Ok(Some((WAIT, 16))));
+    let mut bad = packet.clone();
+    bad[0] = 12;
+    assert!(frame(&bad).is_err());
+    for (op, n) in [(VERSION, 1), (CREATE2, 11), (GET2, 10), (CREATE_BLOB, 6)] {
+        let mut v = vec![n, op];
+        v.resize(2 + n as usize, 0);
+        assert_eq!(frame(&bytes(&v)), Ok(Some((op, v.len() * 4))));
+    }
+}
+
+#[test]
+fn shared_storage_only_negotiated_with_both_sides() {
+    for version in [3, 4] {
+        for storage in [0, 1 << 31] {
+            for shared in [false, true] {
+                let mut words = [0; 344];
+                words[0] = 2;
+                words[98] = storage;
+                words[139] = version;
+                let caps = Caps::new([0; 77], &mut words);
+                let mut data = vec![99];
+                caps.reply(&mut data, shared);
+                assert_eq!(
+                    word(&data[9 + 98 * 4..]),
+                    if shared && version == 4 { storage } else { 0 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn blob_is_one_scoped_linear_allocation() {
+    let words = [11 << 16 | 48, 0, 49, 16, 4096, 1, 1, 1, 0, 0, 6, 8];
+    let blob = Blob::parse(&words).unwrap();
+    assert!(blob.matches(&[2, 1, 4096, 0, 8, 0]));
+    for i in 0..6 {
+        let mut desc = [2, 1, 4096, 0, 8, 0];
+        desc[i] += 1;
+        assert!(!blob.matches(&desc));
+    }
+    for (i, bad) in [
+        (0, 48),
+        (1, 2),
+        (4, 0),
+        (4, 1),
+        (4, u32::MAX),
+        (6, 2),
+        (10, 4),
+        (11, 0),
+    ] {
+        let mut packet = words;
+        packet[i] = bad;
+        assert!(Blob::parse(&packet).is_err());
+    }
+    assert!(relocate(&mut words.clone(), Some).is_err());
 }

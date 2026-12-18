@@ -43,9 +43,9 @@ pub fn valid_resource_shape(desc: &[u32; 9]) -> bool {
     }
     // Allow long, thin 2D textures and renderbuffers without increasing the
     // resident texel budget (including samples and array slices).
-    let axis = if matches!(target, 1 | 2 | 5 | 6 | 7) { 16384 } else { 4096 };
+    let axis = if target == 3 { 2048 } else { 16384 };
     if !(1..=axis).contains(&w) || !(1..=axis).contains(&h)
-        || !(1..=256).contains(&depth) || !(1..=256).contains(&layers)
+        || !(1..=2048).contains(&depth) || !(1..=2048).contains(&layers)
         || last > w.max(h).max(depth).ilog2()
         || !matches!(samples, 0 | 1 | 2 | 4 | 8)
         || samples > 1 && (last != 0 || !matches!(target, 2 | 7))
@@ -134,6 +134,10 @@ mod tests {
         assert!(valid_resource_shape(&[2, 1, 8, 1, 16384, 1, 1, 0, 0]));
         assert!(!valid_resource_shape(&[2, 1, 8, 16384, 1025, 1, 1, 0, 0]));
         assert!(!valid_resource_shape(&[2, 1, 8, 16385, 1, 1, 1, 0, 0]));
+        assert!(valid_resource_shape(&[3, 1, 8, 1, 1, 2048, 1, 11, 0]));
+        assert!(valid_resource_shape(&[7, 1, 8, 1, 1, 1, 2048, 0, 0]));
+        assert!(!valid_resource_shape(&[7, 1, 8, 1, 1, 1, 2049, 0, 0]));
+        assert!(!valid_resource_shape(&[3, 1, 8, 1, 1, 2049, 1, 0, 0]));
         assert!(!valid_resource_shape(&[u32::MAX; 9]));
     }
 

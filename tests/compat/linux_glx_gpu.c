@@ -117,8 +117,8 @@ static void transformed(Display *dpy, Window window) {
 }
 
 static void check_compute(Display *dpy, Window window, GLXContext old,
-                          PFNGLXCREATECONTEXTATTRIBSARBPROC create, GLXFBConfig config) {
-    int attrs[] = { GLX_CONTEXT_MAJOR_VERSION_ARB, 4, GLX_CONTEXT_MINOR_VERSION_ARB, 2,
+                          PFNGLXCREATECONTEXTATTRIBSARBPROC create, GLXFBConfig config, int gl45) {
+    int attrs[] = { GLX_CONTEXT_MAJOR_VERSION_ARB, 4, GLX_CONTEXT_MINOR_VERSION_ARB, gl45 ? 5 : 2,
                     GLX_CONTEXT_PROFILE_MASK_ARB, GLX_CONTEXT_CORE_PROFILE_BIT_ARB, None };
     GLXContext core = create(dpy, config, NULL, True, attrs);
     require(core && glXMakeCurrent(dpy, window, core) && glXIsDirect(dpy, core), "GLX core context");
@@ -172,6 +172,51 @@ static void check_compute(Display *dpy, Window window, GLXContext old,
     for (unsigned i = 0; i < 32; ++i)
         require(data[i] == i * i + 17, "unexpected shader storage buffer value");
     glDeleteBuffers(1, &buffer);
+    int tested = 0;
+    GLint extensions;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &extensions);
+    for (GLint i = 0; i < extensions; ++i) {
+        const char *name = (const char *)glGetStringi(GL_EXTENSIONS, i);
+        if (!name || strcmp(name, "GL_ARB_buffer_storage")) continue;
+        // Submit twice without unmapping. The CPU changes an input each
+        // time and observes GPU writes through the same mapped address.
+        const char *update = "#version 430\n"
+            "layout(local_size_x=8) in;"
+            "layout(std430,binding=0) buffer Result { uint data[]; };"
+            "void main(){uint i=gl_GlobalInvocationID.x; data[i]=data[i]*5u+3u;}";
+        glShaderSource(shader, 1, &update, NULL);
+        glCompileShader(shader);
+        glLinkProgram(program);
+        glGetProgramiv(program, GL_LINK_STATUS, &ok);
+        require(ok, "persistent compute shader link");
+        glUseProgram(program);
+        if (gl45) glCreateBuffers(1, &buffer);
+        else glGenBuffers(1, &buffer);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+        GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_WRITE_BIT |
+            GL_MAP_COHERENT_BIT | GL_MAP_PERSISTENT_BIT;
+        if (gl45) glNamedBufferStorage(buffer, 3 * 1024 * 1024, NULL, flags);
+        else glBufferStorage(GL_SHADER_STORAGE_BUFFER, sizeof(data), NULL, flags);
+        // The last page exercises a second DMA stripe beyond the 2 MiB staging area.
+        GLintptr offset = gl45 ? 3 * 1024 * 1024 - 4096 : 0;
+        volatile GLuint *mapped = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, offset, sizeof(data), flags);
+        require(mapped && glGetError() == GL_NO_ERROR, "persistent coherent map");
+        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0, buffer, offset, sizeof(data));
+        for (unsigned pass = 1; pass <= 2; ++pass) {
+            for (unsigned j = 0; j < 32; ++j) mapped[j] = pass * 100 + j;
+            glDispatchCompute(4, 1, 1);
+            glFinish();
+            require(glGetError() == GL_NO_ERROR, "persistent dispatch");
+            for (unsigned j = 0; j < 32; ++j)
+                require(mapped[j] == (pass * 100 + j) * 5 + 3, "coherent mapped output");
+        }
+        require(glUnmapBuffer(GL_SHADER_STORAGE_BUFFER), "persistent unmap");
+        glDeleteBuffers(1, &buffer);
+        tested = 1;
+        puts("GLXGPU persistent coherent PASS");
+        break;
+    }
+    require(!gl45 || tested, "missing ARB_buffer_storage");
     glDeleteProgram(program);
     glDeleteShader(shader);
     require(glXMakeCurrent(dpy, window, old), "restore GLX after compute");
@@ -188,7 +233,7 @@ static void check_profiles(Display *dpy, Window window, GLXContext old, int comp
                           GLX_RENDER_TYPE, GLX_RGBA_BIT, None };
     GLXFBConfig *configs = glXChooseFBConfig(dpy, DefaultScreen(dpy), config_args, &n);
     require(configs && n > 0, "GLX ES FBConfig");
-    if (compute) check_compute(dpy, window, old, create, configs[0]);
+    if (compute) check_compute(dpy, window, old, create, configs[0], compute == 2);
     int attribs[] = { GLX_CONTEXT_MAJOR_VERSION_ARB, 2, GLX_CONTEXT_MINOR_VERSION_ARB, 0,
                       GLX_CONTEXT_PROFILE_MASK_ARB, GLX_CONTEXT_ES_PROFILE_BIT_EXT, None };
     GLXContext es = create(dpy, configs[0], NULL, True, attribs);
@@ -209,7 +254,8 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     int cpu = argc == 2 && !strcmp(argv[1], "--cpu");
     int compute = argc == 2 && !strcmp(argv[1], "--compute");
-    require(argc == 1 || cpu || compute, "expected --compute, --cpu or no arguments");
+    if (argc == 2 && !strcmp(argv[1], "--gl45")) compute = 2;
+    require(argc == 1 || cpu || compute, "expected --gl45, --compute, --cpu or no arguments");
     const char *indirect = getenv("LIBGL_ALWAYS_INDIRECT");
     const char *driver = getenv("GALLIUM_DRIVER");
     int direct = driver && !strcmp(driver, "virpipe");

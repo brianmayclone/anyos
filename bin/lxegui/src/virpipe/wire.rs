@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Mesa vtest v0 uses byte counts for CREATE_RENDERER, dword counts for
+//! Mesa vtest uses byte counts for CREATE_RENDERER, dword counts for
 //! other requests, and an unpadded final payload for TRANSFER_PUT.
 use super::Result;
 
@@ -11,39 +11,51 @@ pub const PUT: u32 = 5;
 pub const SUBMIT: u32 = 6;
 pub const WAIT: u32 = 7;
 pub const INIT: u32 = 8;
+pub const PING: u32 = 10;
+pub const VERSION: u32 = 11;
+pub const CREATE2: u32 = 12;
+pub const GET2: u32 = 13;
+pub const PUT2: u32 = 14;
+pub const CREATE_BLOB: u32 = 18;
 
 pub struct Caps {
     pub legacy: [u32; 77],
+    pub storage: bool,
     pub extended: alloc::vec::Vec<u8>,
 }
 
 impl Caps {
     pub fn new(mut legacy: [u32; 77], data: &mut [u32]) -> Self {
         // Restrict both replies to the resources supported by this endpoint.
-        legacy[67] = legacy[67].min(256);
+        legacy[67] = legacy[67].min(2048);
         legacy[71] = legacy[71].min(8);
         let mut extended = alloc::vec::Vec::new();
+        let mut storage = false;
         // vtest v0 requests both capsets. If v2 is absent the v1 response
         // alone completes negotiation. Send only the known virgl_caps_v2 ABI.
         if (99..=512).contains(&data.len()) && data[0] == 2 {
             let count = data.len().min(344);
             let caps = &mut data[..count];
-            caps[67] = caps[67].min(256);
+            caps[67] = caps[67].min(2048);
             caps[71] = caps[71].min(8);
-            // v0 has no persistent coherent mappings or transfer commands.
+            // Transfers use the vtest channel, not encoded VirGL DMA.
             // The Linux client cannot enable logging on the renderer.
             const HOST_LOG: u32 = 1 << 14;
             const TRANSFERS: u32 = (1 << 17) | (1 << 26);
             const BUFFER_STORAGE: u32 = 1 << 31;
-            caps[98] &= !(HOST_LOG | TRANSFERS | BUFFER_STORAGE);
-            for (index, limit) in [(121, 16384), (122, 256), (123, 4096)] {
+            storage = count > 139 && caps[139] >= 4 && caps[98] & BUFFER_STORAGE != 0;
+            caps[98] &= !(HOST_LOG | TRANSFERS);
+            if !storage {
+                caps[98] &= !BUFFER_STORAGE;
+            }
+            for (index, limit) in [(121, 16384), (122, 2048), (123, 16384)] {
                 if let Some(value) = caps.get_mut(index) {
                     *value = (*value).min(limit);
                 }
             }
             if let Some(bits) = caps.get_mut(172) {
-                // Blend equation, video memory, string markers, SSO, shadow LOD.
-                *bits &= 1 | (1 << 2) | (1 << 4) | (1 << 9) | (1 << 10);
+                // Blend equation, video memory, string markers, SSO, shadow LOD, mirror clamp.
+                *bits &= 1 | (1 << 2) | (1 << 4) | (1 << 9) | (1 << 10) | (1 << 16) | (1 << 17);
             }
             if let Some(last) = caps.get_mut(189) {
                 *last &= 0x00ff_ffff;
@@ -59,7 +71,20 @@ impl Caps {
                 extended.extend_from_slice(&w.to_le_bytes());
             }
         }
-        Self { legacy, extended }
+        Self {
+            legacy,
+            extended,
+            storage,
+        }
+    }
+
+    pub fn reply(&self, out: &mut alloc::vec::Vec<u8>, shared: bool) {
+        let start = out.len();
+        out.extend_from_slice(&self.extended);
+        // Keep the device bit only after negotiating shared mappings.
+        if self.storage && !shared {
+            out[start + 8 + 98 * 4 + 3] &= 0x7f;
+        }
     }
 }
 
@@ -75,12 +100,28 @@ pub fn frame(input: &[u8]) -> Result<Option<(u32, usize)>> {
     let op = word(&input[4..]);
     let size = match (op, count) {
         (INIT, 1..=64) => count,
-        (1 | 9 | 10, 0)
+        (1 | 9 | PING, 0)
+        | (VERSION, 1)
+        | (CREATE2, 11)
+        | (CREATE_BLOB, 6)
+        | (GET2, 10)
         | (CREATE, 10)
         | (UNREF, 1)
         | (GET, 11)
         | (SUBMIT, 1..=16384)
         | (WAIT, 2) => count * 4,
+        (PUT2, 10..) => {
+            // Mesa includes the rounded byte count in its header even
+            // though the payload lives in a separate MAP_SHARED object.
+            if input.len() < 48 {
+                return Ok(None);
+            }
+            let bytes = word(&input[40..]) as usize;
+            if bytes > MAX_TRANSFER || count != 10 + bytes.div_ceil(4) {
+                return Err("invalid shared upload size");
+            }
+            40
+        }
         (PUT, 11..) => {
             if input.len() < 52 {
                 return Ok(None);
@@ -159,8 +200,8 @@ pub fn relocate(mut words: &mut [u32], lookup: impl Fn(u32) -> Option<u32>) -> R
                     remap(i)?;
                 }
             }
-            37 if count == 8 => remap(7)?, // indirect grid
-            42 if count == 6 => remap(2)?, // query result buffer
+            37 if count == 8 => remap(7)?,  // indirect grid
+            42 if count == 6 => remap(2)?,  // query result buffer
             47 if count == 12 => remap(1)?, // clear texture
             51 if count >= 2 && (packet[1] as usize).div_ceil(4) == count - 1 => (),
             52 if count == 6 => (),
@@ -307,4 +348,36 @@ pub fn scope_contexts(
         *live = ids;
     }
     Ok(())
+}
+
+/// Only persistent, linear, single-level PIPE_BUFFER allocations can
+/// become shared vtest blobs. Never forward a client-selected blob ID to
+/// the GPU, which also serves other streams.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blob {
+    pub id: u32,
+    pub bind: u32,
+    pub bytes: u32,
+}
+
+impl Blob {
+    pub fn parse(words: &[u32]) -> Result<Self> {
+        let [header, 0, _format, bind, bytes, 1, 1, 1, 0, 0, flags, id] = *words else {
+            return Err("invalid blob packet");
+        };
+        if header != (11 << 16 | 48)
+            || !matches!(flags, 2 | 6)
+            || bytes == 0
+            || bytes % 4096 != 0
+            || bytes as usize > MAX_TRANSFER
+            || id == 0
+        {
+            return Err("invalid persistent allocation");
+        }
+        Ok(Self { id, bind, bytes })
+    }
+
+    pub fn matches(self, words: &[u32]) -> bool {
+        words == [2, 1, self.bytes, 0, self.id, 0]
+    }
 }

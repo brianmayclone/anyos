@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Optional in-guest Mesa virpipe endpoint. Mesa owns the GL context and
 //! produces Gallium packets. The native process owns the VirGL resources.
-//! Each vtest v0 stream has its own resource handles and VirGL subcontexts.
+//! Each vtest v0/v2 stream has its own resource handles and VirGL subcontexts.
 use alloc::{collections::BTreeMap, vec, vec::Vec};
-use anyos_std::net::LxeStream;
+use anyos_std::{fs, net::LxeStream};
 use libsyscall as gpu;
 mod wire;
 use wire::*;
@@ -20,10 +20,15 @@ struct Resource {
     h: u32,
     slices: u32,
     last: u32,
+    shared: Option<(u32, u32)>,
+    persistent: Vec<u8>,
 }
 
 impl Drop for Resource {
     fn drop(&mut self) {
+        if let Some((fd, _)) = self.shared.take() {
+            fs::close(fd);
+        }
         gpu::gpu_3d_resource_destroy(self.id);
     }
 }
@@ -37,6 +42,7 @@ pub struct Server {
 // A Chromium GPU process may probe GL while the toolkit keeps its Mesa
 // descriptor open. Never wait for an unrelated X11 display to disconnect.
 const MAX_CLIENTS: u8 = 8;
+const SHARED_BUDGET: u64 = 128 << 20;
 
 struct Client {
     client: LxeStream,
@@ -45,6 +51,9 @@ struct Client {
     closed: bool,
     resources: BTreeMap<u32, Resource>,
     initialized: bool,
+    shared: bool,
+    blob: Option<Blob>,
+    publish: Option<u32>,
     input: Vec<u8>,
     output: Vec<u8>,
     sent: usize,
@@ -66,11 +75,25 @@ impl Server {
         }
         let mut extended = [0; 512];
         let n = gpu::gpu_3d_virgl_caps2(&mut extended);
+        if TRACE {
+            anyos_std::println!(
+                "virpipe raw flags={:#x} 3d={} cube={} layers={} feature={}",
+                extended[98],
+                extended[122],
+                extended[123],
+                extended[67],
+                extended[139]
+            );
+        }
         let caps = Caps::new(caps, &mut extended[..n]);
         let listener =
             LxeStream::listen("/tmp/.virgl_test").map_err(|_| "Mesa socket unavailable")?;
         if TRACE {
-            anyos_std::println!("virpipe listening GLSL {} caps2={} bytes", caps.legacy[66], caps.extended.len().saturating_sub(8));
+            anyos_std::println!(
+                "virpipe listening GLSL {} caps2={} bytes",
+                caps.legacy[66],
+                caps.extended.len().saturating_sub(8)
+            );
         }
         Ok(Self {
             listener,
@@ -120,6 +143,9 @@ impl Client {
             contexts: alloc::collections::BTreeSet::new(),
             resources: BTreeMap::new(),
             initialized: false,
+            shared: false,
+            blob: None,
+            publish: None,
             input: Vec::new(),
             output: Vec::new(),
             sent: 0,
@@ -143,6 +169,18 @@ impl Client {
                 self.sent += written as usize;
                 busy = true;
                 continue;
+            }
+            // The client consumes the response words with read(), then
+            // calls recvmsg() for exactly one byte carrying the shared FD.
+            if let Some(handle) = self.publish.take() {
+                let res = self
+                    .resources
+                    .get_mut(&handle)
+                    .ok_or("missing shared allocation")?;
+                let fd = client
+                    .share_buffer(res.w as usize)
+                    .map_err(|_| "blob descriptor failed")?;
+                res.shared = Some((fd, res.w));
             }
             self.output.clear();
             self.sent = 0;
@@ -174,7 +212,7 @@ impl Client {
                 }
                 if read == 0 {
                     self.closed = true;
-                    if !self.input.is_empty() || !self.front.is_empty() {
+                    if !self.input.is_empty() || !self.front.is_empty() || self.blob.is_some() {
                         return Err("truncated Mesa stream");
                     }
                     break;
@@ -195,23 +233,31 @@ impl Client {
         Ok(busy)
     }
 
-    fn handle(
-        &mut self,
-        op: u32,
-        mut words: Vec<u32>,
-        data: &[u8],
-        caps: &Caps,
-    ) -> Result<()> {
+    fn handle(&mut self, op: u32, mut words: Vec<u32>, data: &[u8], caps: &Caps) -> Result<()> {
         if !self.initialized && op != INIT {
             return Err("expected Mesa handshake");
         }
         if !self.front.is_empty() && op != WAIT {
             return Err("expected front-buffer fence");
         }
+        if self.blob.is_some() && op != CREATE_BLOB {
+            return Err("unmatched blob allocation");
+        }
         match op {
             INIT if !self.initialized => self.initialized = true,
-            10 => (), // v0 clients also send the corresponding legacy query.
-            9 => self.output.extend_from_slice(&caps.extended),
+            PING => {
+                if self.client.supports_buffers() {
+                    append(&mut self.output, &[0, PING]);
+                }
+            }
+            VERSION if self.resources.is_empty() => {
+                self.shared = words[0] >= 2 && self.client.supports_buffers();
+                append(
+                    &mut self.output,
+                    &[1, VERSION, if self.shared { 2 } else { 0 }],
+                );
+            }
+            9 => caps.reply(&mut self.output, self.shared),
             1 => {
                 append(&mut self.output, &[309, 1]);
                 append(&mut self.output, &caps.legacy);
@@ -226,8 +272,12 @@ impl Client {
                 append(&mut self.output, &[1, WAIT, 0]);
                 self.output.append(&mut self.front);
             }
-            CREATE => {
-                let [handle, target, format, bind, w, h, depth, array, last, samples] = words[..]
+            CREATE | CREATE2 if self.shared == (op == CREATE2) => {
+                let bytes = words.get(10).copied().unwrap_or(0);
+                if bytes as usize > MAX_TRANSFER || !self.can_share(bytes) {
+                    return Err("shared resource too large");
+                }
+                let [handle, target, format, bind, w, h, depth, array, last, samples] = words[..10]
                 else {
                     return Err("invalid resource description");
                 };
@@ -245,36 +295,149 @@ impl Client {
                 if id == u32::MAX {
                     return Err("VirGL allocation failed");
                 }
-                self.resources.insert(
-                    handle,
-                    Resource {
-                        id,
-                        target,
-                        format,
-                        bind,
-                        w,
-                        h,
-                        slices: if target == 3 { depth } else { layers },
-                        last,
-                    },
-                );
+                let mut resource = Resource {
+                    id,
+                    target,
+                    format,
+                    bind,
+                    w,
+                    h,
+                    slices: if target == 3 { depth } else { layers },
+                    last,
+                    shared: None,
+                    persistent: Vec::new(),
+                };
+                if bytes != 0 {
+                    let fd = self
+                        .client
+                        .share_buffer(bytes as usize)
+                        .map_err(|_| "VirGL shared descriptor failed")?;
+                    resource.shared = Some((fd, bytes));
+                }
+                self.resources.insert(handle, resource);
             }
             UNREF => {
                 self.resources
                     .remove(&words[0])
                     .ok_or("unknown VirGL release")?;
             }
+            SUBMIT if self.shared && caps.storage && words[0] == (11 << 16 | 48) => {
+                self.blob = Some(Blob::parse(&words)?);
+            }
+            CREATE_BLOB if self.shared && caps.storage => {
+                let blob = self
+                    .blob
+                    .take()
+                    .filter(|b| b.matches(&words))
+                    .ok_or("invalid blob request")?;
+                let used: usize = self.resources.values().map(|r| r.persistent.len()).sum();
+                if self.resources.len() >= 512
+                    || blob.bytes as usize > MAX_TRANSFER.saturating_sub(used)
+                    || !self.can_share(blob.bytes)
+                {
+                    return Err("persistent buffer budget exceeded");
+                }
+                let handle = self
+                    .resources
+                    .keys()
+                    .next_back()
+                    .copied()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or("blob handle exhausted")?;
+                // vtest blobs use Gallium format numbering. PIPE_BUFFER is byte-addressed.
+                let desc = [0, 64, blob.bind, blob.bytes, 1, 1, 1, 0, 0];
+                let id = gpu::gpu_3d_resource_create_ext(&desc);
+                if id == u32::MAX {
+                    return Err("persistent allocation failed");
+                }
+                self.resources.insert(
+                    handle,
+                    Resource {
+                        id,
+                        target: 0,
+                        format: 64,
+                        bind: blob.bind,
+                        w: blob.bytes,
+                        h: 1,
+                        slices: 1,
+                        last: 0,
+                        shared: None,
+                        persistent: vec![0; blob.bytes as usize],
+                    },
+                );
+                append(&mut self.output, &[1, CREATE_BLOB, handle]);
+                self.publish = Some(handle);
+            }
             SUBMIT => {
                 relocate(&mut words, |handle| {
                     self.resources.get(&handle).map(|r| r.id)
                 })?;
                 scope_contexts(&mut words, self.slot, &mut self.contexts)?;
+                for res in self
+                    .resources
+                    .values_mut()
+                    .filter(|r| !r.persistent.is_empty())
+                {
+                    res.upload_mapping()?;
+                }
                 if gpu::gpu_3d_submit(&words) != 0 {
                     return Err("VirGL submit failed");
                 }
+                for res in self.resources.values().filter(|r| !r.persistent.is_empty()) {
+                    res.publish_mapping()?;
+                }
             }
-            GET | PUT => self.transfer(op, &words, data)?,
+            GET | PUT if !self.shared => self.transfer(op, &words, data)?,
+            GET2 | PUT2 if self.shared => self.transfer_shared(op, &words)?,
+
             _ => return Err("unexpected vtest operation"),
+        }
+        Ok(())
+    }
+
+    fn can_share(&self, bytes: u32) -> bool {
+        let used: u64 = self
+            .resources
+            .values()
+            .filter_map(|r| r.shared.map(|(_, n)| u64::from(n)))
+            .sum();
+        used + u64::from(bytes) <= SHARED_BUDGET
+    }
+
+    fn transfer_shared(&mut self, op: u32, words: &[u32]) -> Result<()> {
+        let [id, level, x, y, z, w, h, d, size, offset] = *words else {
+            return Err("short shared transfer");
+        };
+        let (fd, capacity) = self
+            .resources
+            .get(&id)
+            .and_then(|res| res.shared)
+            .ok_or("missing shared buffer")?;
+        if h == 0 || size == 0 || size % h != 0 || size > capacity || offset > capacity - size {
+            return Err("invalid shared range");
+        }
+        let args = [id, level, size / h, 0, x, y, z, w, h, d, size];
+        if fs::lseek(fd, offset as i32, 0) != offset {
+            return Err("shared buffer seek failed");
+        }
+        if op == PUT2 {
+            let mut data = vec![0; size as usize];
+            if fs::read(fd, &mut data) != size {
+                return Err("shared upload failed");
+            }
+            self.transfer(PUT, &args, &data)?;
+        } else {
+            self.transfer(GET, &args, &[])?;
+            let bytes = if self.front.is_empty() {
+                &mut self.output
+            } else {
+                &mut self.front
+            };
+            if bytes.len() != size as usize || fs::write(fd, bytes) != size {
+                return Err("shared download failed");
+            }
+            bytes.clear();
         }
         Ok(())
     }
@@ -367,6 +530,49 @@ impl Client {
             let dst = (row * pitch) as usize;
             let len = (w * texel) as usize;
             result[dst..dst + len].copy_from_slice(&image[src..src + len]);
+        }
+        Ok(())
+    }
+}
+
+impl Resource {
+    // At each submission boundary, snapshot the CPU-visible mapping before
+    // running GPU commands. A readback completes before any client fence.
+    fn upload_mapping(&mut self) -> Result<()> {
+        let (fd, bytes) = self.shared.ok_or("missing persistent fd")?;
+        if fs::lseek(fd, 0, 0) != 0 || fs::read(fd, &mut self.persistent) != bytes {
+            return Err("cannot read mapped storage");
+        }
+        if gpu::gpu_3d_surface_dma(self.id, &self.persistent, bytes, 1) != 0 {
+            return Err("mapped GPU upload failed");
+        }
+        Ok(())
+    }
+
+    fn publish_mapping(&self) -> Result<()> {
+        let (fd, bytes) = self.shared.ok_or("missing persistent fd")?;
+        let mut result = vec![0; bytes as usize];
+        if gpu::gpu_3d_surface_dma_read(self.id, &mut result, bytes, 1) != 0 {
+            return Err("mapped GPU download failed");
+        }
+        // Do not overwrite CPU stores to disjoint ranges while a packet is
+        // in flight. Publish only changed runs from the device.
+        let mut start = 0;
+        while start < result.len() {
+            if result[start] == self.persistent[start] {
+                start += 1;
+                continue;
+            }
+            let mut end = start + 1;
+            while end < result.len() && result[end] != self.persistent[end] {
+                end += 1;
+            }
+            if fs::lseek(fd, start as i32, 0) != start as u32
+                || fs::write(fd, &result[start..end]) as usize != end - start
+            {
+                return Err("mapped GPU publication failed");
+            }
+            start = end;
         }
         Ok(())
     }

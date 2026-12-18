@@ -55,7 +55,7 @@ back pixels. These results cover the GLX probes only.
 ### Direct Mesa rendering
 
 `--virgl` sets `GALLIUM_DRIVER=virpipe` for one launch. The [native
-endpoint](../../bin/lxegui/src/virpipe.rs) speaks Mesa vtest v0 on
+endpoint](../../bin/lxegui/src/virpipe.rs) negotiates Mesa vtest v2 or v0 on
 `/tmp/.virgl_test` in the guest. The LXE socket listener accepts descendants
 of the launcher, including the user helper after it drops privileges.
 The display requests VirGL2 from virtio-gpu and falls back to the original
@@ -111,11 +111,40 @@ has a 16,777,216-texel budget across samples and layers.
 | --- | --- | --- | --- | --- |
 | GeForce RTX 5090 | 22.3.6 | 4.2 | 13 | 3.2 |
 | Radeon Raphael | 22.3.6 | 4.3 | 14 | 3.2 |
+| GeForce RTX 5090 | 25.0.7 | 4.2 | 13 | 3.2 |
+| Radeon Raphael | 25.0.7 | 4.5 | 14 | 3.2 |
 
-Both passed the compute and framebuffer checks without version overrides.
+Both GPUs passed the compute and framebuffer checks without version overrides.
 OpenGL 4.3 requires 14 vertex uniform blocks. The vtest transport in Mesa
 22.3.6 lacks coherent persistent mappings required for OpenGL 4.4.
 A successful GL compute dispatch does not register an OpenCL device.
+
+### OpenGL 4.5 on shared AMD graphics
+
+Use the matching Debian Bookworm backports packages for Mesa 25.0.7
+(`libglx-mesa0`, `libgl1-mesa-dri`, `mesa-libgallium`, `libgbm1` and
+the corresponding libdrm dependencies). Rebuild the Linux GLX client
+above before running the stricter check.
+
+```sh
+python3 tests/graphics/shared_gpu.py --host-gpu amd --image build/lxe-glx/guest.img --virpipe-gl45
+```
+
+This requires creation of a 4.5 core context. It creates a 3 MiB buffer
+with direct state access, keeps its last page mapped and checks two
+CPU-to-shader-to-CPU round trips after `glFinish` without remapping.
+The last page lies beyond the kernel's 2 MiB staging area.
+
+The native endpoint shares fixed-size anonymous files via `SCM_RIGHTS`
+and Linux `MAP_SHARED`. It enables persistent storage only on a v2
+stream whose renderer reports buffer storage. At submission boundaries
+it uploads mapped data and publishes GPU changes before replying to
+client fences. This costs a DMA round trip per persistent buffer.
+It is a staged implementation with a 32 MiB persistent budget and
+128 MiB total shared storage per stream. The ordinary v0 transport
+remains available to older kernels. These results apply to VirGL with
+a shared render node. Bare-metal OpenGL and full conformance testing
+remain separate work.
 
 For manual operation, boot the prepared image with VirGL and run
 `lxe gui --indirect /opt/glxgpu` in the anyOS terminal. Press Space after

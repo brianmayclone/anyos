@@ -196,7 +196,7 @@ def glx_window(image, background):
     return x, y
 
 
-def glx(guest, ram, direct=False, *, cpu=False, compute=False):
+def glx(guest, ram, direct=False, *, cpu=False, compute=False, gl45=False):
     """Run the Mesa client staged at /opt/glxgpu in the LXE rootfs."""
     if cpu:
         from PIL import Image
@@ -215,7 +215,7 @@ def glx(guest, ram, direct=False, *, cpu=False, compute=False):
     start = guest.offset
     prefix = "virpipe" if direct else "glx-cpu" if cpu else "glx"
     command = "lxe gui --virgl /opt/glxgpu" if direct else "lxe gui --indirect /opt/glxgpu"
-    guest.enter(command + (" --cpu" if cpu else " --compute" if compute else ""))
+    guest.enter(command + (" --cpu" if cpu else " --gl45" if gl45 else " --compute" if compute else ""))
     done = guest.done.replace(b"code=0 ", rb"code=\d+ ")
     failure = rb"GLXGPU_ERROR|EXCEPTION:|Thread Crash Report|KERNEL PANIC|" + done
     for i, background in enumerate(((18, 46, 87), (153, 54, 24))):
@@ -259,6 +259,9 @@ def glx(guest, ram, direct=False, *, cpu=False, compute=False):
         check(core and b"GLXGPU compute PASS" in log, "GLX compute readback missing")
         print(core[0].decode(errors="replace"))
         print("PASS GLSL compute, 4 work groups, 32 verified SSBO values")
+    if gl45:
+        check(b"GLXGPU persistent coherent PASS" in log, "persistent storage test missing")
+        print("PASS OpenGL 4.5 core, direct state access and coherent mapped storage")
     if cpu:
         check(b"GLXGPU software context recreation PASS" in log,
               "software context recreation or viewport check missing")
@@ -341,9 +344,13 @@ def main():
                         help="test direct Mesa VirGL via lxe gui --virgl with /opt/glxgpu")
     parser.add_argument("--virpipe-compute", action="store_true",
                         help="also request direct GL 4.2 core with compute extensions and verify GPU output through an SSBO")
+    parser.add_argument("--virpipe-gl45", action="store_true",
+                        help="require GL 4.5 core, named buffer storage and coherent CPU/GPU round trips")
     parser.add_argument("--forger", action="store_true", help="test and record Forger with ffmpeg")
     parser.add_argument("--capture-fps", type=int, choices=(30, 60), default=30)
     args = parser.parse_args()
+    if args.virpipe_gl45:
+        args.virpipe_compute = True
     if args.virpipe_compute:
         args.virpipe = True
     before = resolve(args.host_gpu, adapters())
@@ -384,7 +391,7 @@ def main():
                         glx(guest, backing)
                 if args.virpipe:
                     with ram.open("rb") as backing:
-                        glx(guest, backing, direct=True, compute=args.virpipe_compute)
+                        glx(guest, backing, direct=True, compute=args.virpipe_compute, gl45=args.virpipe_gl45)
                 if args.inference:
                     inference(guest, args.inference)
                 if args.qwen or args.qwen_coder:
