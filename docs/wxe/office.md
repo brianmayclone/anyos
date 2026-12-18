@@ -275,8 +275,11 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   throttling, named timers and APC callbacks remain unsupported.
 - The guest exercises message-only windows, cross-thread posting, filtered
   peeks, callbacks and timeouts. Wait-any supports native handles and
-  pending messages. Atomic multi-object wait-all and alertable waits are
-  unsupported.
+  pending messages. [Win64 alertable waits #223](https://github.com/brianmayclone/anyos/issues/223)
+  observe handle signals and timeouts with an empty APC queue. The guest
+  checks three auto-reset events, selection order and an infinite wait
+  woken by another thread. APC delivery, alertable message waits and
+  atomic multi-object wait-all remain unsupported.
 - [Registered window messages #65](https://github.com/brianmayclone/anyos/issues/65)
   and clipboard format names are scoped by anyOS UID until reboot.
   The catalog stores up to 512 names per user and 4096 overall. Each name

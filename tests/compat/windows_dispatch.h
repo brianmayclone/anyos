@@ -1,5 +1,6 @@
 // Exercise application-posted packets and timer waits in the Win64 guest.
 // The key and overlapped fields are opaque and must survive at full width.
+IMPORT void Sleep(unsigned);
 IMPORT uint64_t GetTickCount64(void);
 IMPORT uintptr_t CreateIoCompletionPort(uintptr_t, uintptr_t, uintptr_t, unsigned);
 IMPORT int PostQueuedCompletionStatus(uintptr_t, unsigned, uintptr_t, uintptr_t);
@@ -10,6 +11,7 @@ IMPORT int SetWaitableTimer(uintptr_t, const int64_t *, int, void *, void *, int
 IMPORT int SetWaitableTimerEx(uintptr_t, const int64_t *, int, void *, void *, void *, unsigned);
 IMPORT int CancelWaitableTimer(uintptr_t);
 IMPORT unsigned WaitForSingleObjectEx(uintptr_t, unsigned, int);
+IMPORT unsigned WaitForMultipleObjectsEx(unsigned, const uintptr_t *, int, unsigned, int);
 IMPORT void InitializeSListHead(void *);
 IMPORT uint16_t QueryDepthSList(void *);
 IMPORT void *InterlockedPushEntrySList(void *, void *);
@@ -24,7 +26,38 @@ static unsigned dispatch_worker(void *arg) {
     return !PostQueuedCompletionStatus(objects[0], 91, test_key, test_overlapped);
 }
 
+static unsigned signal_last(void *arg) {
+    Sleep(20);
+    return !SetEvent(((uintptr_t *)arg)[2]);
+}
+
+static void test_alertable_wait(void) {
+    uintptr_t handles[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        handles[i] = CreateEventExW(NULL, NULL, 0, 0x100002);
+        if (!handles[i])
+            ExitProcess(231);
+    }
+    uint64_t start = GetTickCount64();
+    if (WaitForMultipleObjectsEx(3, handles, 0, 10, 1) != 258 ||
+        GetTickCount64() - start < 10 || !SetEvent(handles[2]) || !SetEvent(handles[1]) ||
+        WaitForMultipleObjectsEx(3, handles, 0, 0, 1) != 1 ||
+        WaitForMultipleObjectsEx(3, handles, 0, 0, 1) != 2 ||
+        WaitForSingleObjectEx(handles[2], 0, 1) != 258)
+        ExitProcess(232);
+    unsigned tid, code;
+    uintptr_t worker = CreateThread(NULL, 0, signal_last, handles, 0, &tid);
+    if (!worker || WaitForMultipleObjectsEx(3, handles, 0, UINT32_MAX, 1) != 2 ||
+        WaitForSingleObjectEx(worker, 5000, 1) || !GetExitCodeThread(worker, &code) ||
+        code || !CloseHandle(worker))
+        ExitProcess(233);
+    for (unsigned i = 0; i < 3; ++i)
+        if (!CloseHandle(handles[i]))
+            ExitProcess(234);
+}
+
 static void test_dispatch(void) {
+    test_alertable_wait();
     _Alignas(16) uintptr_t head[2], a[2], b[2];
     InitializeSListHead(head);
     if (InterlockedPushEntrySList(head, a) || InterlockedPushEntrySList(head, b) != a ||
@@ -50,7 +83,7 @@ static void test_dispatch(void) {
     uintptr_t timer = CreateWaitableTimerW(&attrs, 0, NULL);
     int64_t due = -200000; // Relative 20 ms, in 100 ns units.
     if (!timer || WaitForSingleObject(timer, 1) != 258 ||
-        WaitForSingleObjectEx(timer, 0, 1) != UINT32_MAX || GetLastError() != 50 ||
+        WaitForSingleObjectEx(timer, 0, 1) != 258 ||
         CreateWaitableTimerA(NULL, 0, "named") || GetLastError() != 50 ||
         SetWaitableTimer(timer, &due, -1, NULL, NULL, 0) || GetLastError() != 87 ||
         SetWaitableTimerEx(timer, &due, 0, a, NULL, NULL, 0) || GetLastError() != 50)

@@ -29,10 +29,9 @@ EXPORT u32 WaitForSingleObject(DispatchHandle h, u32 ms) {
 }
 
 EXPORT u32 WaitForSingleObjectEx(DispatchHandle h, u32 ms, int alertable) {
-    if (alertable) {
-        SetLastError(50); // No APC delivery yet.
-        return UINT32_MAX;
-    }
+    // With no APC producers the queue is empty, just as on PE32.
+    // Alertable callers must still observe signalled objects and timeouts.
+    (void)alertable;
     return WaitForSingleObject(h, ms);
 }
 
@@ -44,12 +43,12 @@ EXPORT u32 WaitForMultipleObjectsEx(u32 count, const DispatchHandle *handles,
         SetLastError(87);
         return UINT32_MAX;
     }
-    if (alertable || (all && count > 1)) {
+    if (all && count > 1) {
         SetLastError(50);
         return UINT32_MAX;
     }
     if (count == 1)
-        return WaitForSingleObject(handles[0], ms);
+        return WaitForSingleObjectEx(handles[0], ms, alertable);
     u32 start = GetTickCount();
     for (;;) {
         for (u32 i = 0; i < count; ++i) {

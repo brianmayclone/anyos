@@ -133,6 +133,7 @@ EXPORTS
  ResetEvent
  WaitForSingleObject
  WaitForSingleObjectEx
+ WaitForMultipleObjectsEx
  CreateIoCompletionPort
  PostQueuedCompletionStatus
  GetQueuedCompletionStatus
