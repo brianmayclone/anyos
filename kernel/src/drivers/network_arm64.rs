@@ -49,7 +49,9 @@ static NET: Spinlock<Option<Box<dyn NetworkDriver>>> = Spinlock::new(None);
 
 pub fn register(driver: Box<dyn NetworkDriver>) {
     crate::serial_verbose_println!("  Network: registered '{}'", driver.name());
-    *NET.lock() = Some(driver);
+    let mut net = NET.lock();
+    crate::net::changes::observe(driver.as_ref());
+    *net = Some(driver);
 }
 
 pub fn with_net<F, R>(f: F) -> Option<R>
@@ -78,7 +80,10 @@ pub fn link_up() -> bool {
 }
 
 pub fn set_enabled(enabled: bool) {
-    let _ = with_net(|d| d.set_enabled(enabled));
+    let _ = with_net(|d| {
+        d.set_enabled(enabled);
+        crate::net::changes::observe(d);
+    });
 }
 
 pub fn is_enabled() -> bool {

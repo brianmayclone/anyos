@@ -2,7 +2,6 @@
 //! Provides global network configuration, packet polling, and sub-module access.
 
 pub mod arp;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod changes;
 pub mod checksum;
 pub mod dhcp;
@@ -114,7 +113,6 @@ pub fn config() -> NetConfig {
 /// Update network configuration (e.g. after DHCP).
 pub fn set_config(ip: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, dns: Ipv4Addr) {
     let mut cfg = NET_CONFIG.lock();
-    #[cfg(target_arch = "x86_64")]
     changes::ipv4(&cfg, ip, mask);
     cfg.ip = ip;
     cfg.mask = mask;
@@ -125,7 +123,6 @@ pub fn set_config(ip: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, dns: Ipv4Addr
 /// Update IPv6 network configuration (e.g. after SLAAC or DHCPv6).
 pub fn set_config_v6(addr: Ipv6Addr, prefix_len: u8, gateway: Ipv6Addr, dns: Ipv6Addr) {
     let mut cfg = NET_CONFIG.lock();
-    #[cfg(target_arch = "x86_64")]
     changes::ipv6(&cfg, addr, prefix_len);
     cfg.ipv6_addr = addr;
     cfg.ipv6_prefix_len = prefix_len;
