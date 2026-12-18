@@ -1378,6 +1378,11 @@ static int window_test(void) {
     if (!cp_info || !cp_info(0, 0, info32) || info32[0] != 4 || info32[5] != 65001 ||
         !cp_info(1252, 0, info32) || info32[0] != 1 || info32[5] != 1252)
         return 0;
+    int (__stdcall *screen)(u32, int *) = GetProcAddress(GetModuleHandleA("user32.dll"), "ClientToScreen");
+    int (__stdcall *client)(u32, int *) = GetProcAddress(GetModuleHandleA("user32.dll"), "ScreenToClient");
+    int point[2] = {-15, 41};
+    if (!screen || !client || !screen(popup, point) || !client(popup, point) || point[0] != -15 || point[1] != 41)
+        return 0;
     if (!test_properties(h, popup)) return 0;
     int (__stdcall *touch)(u32, u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "RegisterTouchHitTestingWindow");
     if (!touch || !touch(popup, 1) || !touch(popup, 2) || !touch(popup, 0) || touch(h, 3) || GetLastError() != 87)

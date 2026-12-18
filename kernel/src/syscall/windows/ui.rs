@@ -894,6 +894,23 @@ fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], 
     Some(HELPER_BASE + index as u64)
 }
 
+// POINT contains two independent signed LONGs. Never let a carry in x
+// affect y. Coordinates use the same DPI projection as GetWindowRect.
+fn client_point(ptr: u64, origin: u64, to_screen: bool) -> u64 {
+    let Some(point) = read_user_u64(ptr) else {
+        write_user_u32(last_error_address(), 87);
+        return 0;
+    };
+    let translate = |v: u32, d: u32| if to_screen { v.wrapping_add(d) } else { v.wrapping_sub(d) };
+    let x = translate(point as u32, origin as u32);
+    let y = translate((point >> 32) as u32, (origin >> 32) as u32);
+    if !write_user_u64(ptr, x as u64 | ((y as u64) << 32)) {
+        write_user_u32(last_error_address(), 87);
+        return 0;
+    }
+    1
+}
+
 fn copy_rect(ptr: u64, x: u32, y: u32, w: u32, h: u32) -> u64 {
     let mut rect = [0; 16];
     for (dst, val) in rect.chunks_exact_mut(4).zip([x, y, x.wrapping_add(w), y.wrapping_add(h)]) {
@@ -919,6 +936,9 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
     let window = (*slot)?;
     if window.owner != owner {
         return None;
+    }
+    if matches!(nr, CLIENT_TO_SCREEN | SCREEN_TO_CLIENT) {
+        return window.popup.then_some(window.creation[5].rotate_left(32));
     }
     if nr == WINDOW_CLASS_ATOM {
         // The default query is also used to detect a drawable surface.
@@ -1376,6 +1396,46 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, REGISTER_CLIPBOARD_FORMAT_W | CLIPBOARD_FORMAT_NAME_W) {
         return formats::dispatch(nr, regs);
     }
+    if matches!(nr, CLIENT_TO_SCREEN | SCREEN_TO_CLIENT) {
+        let handle = regs.r10;
+        let origin = if handle == 1 {
+            Some(0) // Desktop pseudo-HWND
+        } else if (HELPER_BASE..HELPER_BASE + HELPER_LIMIT as u64).contains(&handle) {
+            helper_proc(pd, handle, nr, 0)
+        } else {
+            // A foreign UI thread can query a root atomically. Only the
+            // owner may send a synchronous command for child geometry.
+            let window = desktop(pd, |d| d.windows.iter().copied().find(|w| {
+                w.shm as u64 == handle && !w.close_sent && w.quit.is_none()
+            })).flatten();
+            let child = handle.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64;
+            let target = window.or_else(|| {
+                (child && s.owner == scheduler::current_tid() && !s.close_sent && s.quit.is_none())
+                    .then_some(s)
+            });
+            target.and_then(|w| {
+                if w.host == 0 || !helpers::is_user_range_accessible(w.address, PIXELS as u64) {
+                    return None;
+                }
+                let surface = unsafe { &*(w.address as *const Surface) };
+                if !child {
+                    return Some(surface.window_position.load(Ordering::Acquire));
+                }
+                if request(surface, handle as u32, GET_WINDOW_RECT, &[], "")? == 0 {
+                    return None;
+                }
+                let [x, y, ..] = surface.command.args();
+                let base = surface.window_position.load(Ordering::Acquire);
+                Some(x.wrapping_add(base as u32) as u64
+                    | ((y.wrapping_add((base >> 32) as u32) as u64) << 32))
+            })
+        };
+        let Some(origin) = origin else {
+            write_user_u32(last_error_address(), 1400);
+            return 0;
+        };
+        return client_point(regs.rdx, origin, nr == CLIENT_TO_SCREEN);
+    }
     if nr == WINDOW_OWNER {
         return window_owner(pd, regs.r10) as u64;
     }
@@ -1619,12 +1679,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         // as exposed by GetWindowRect. Report queue-relative coordinates.
         CURSOR_POS => {
             let Some((xy, _)) = s.pointer else { return 0 };
-            let x = xy as i16 as i32;
-            let y = (xy >> 16) as i16 as i32;
-            write_user_u64(arg, (x as u32 as u64) | ((y as u64) << 32)) as u64
-        }
-        SCREEN_TO_CLIENT if arg == s.shm as u64 => {
-            helpers::is_user_range_accessible(regs.rdx, 8) as u64
+            let origin = surface.window_position.load(Ordering::Acquire);
+            let x = (xy as i16 as u32).wrapping_add(origin as u32);
+            let y = ((xy >> 16) as i16 as u32).wrapping_add((origin >> 32) as u32);
+            write_user_u64(arg, x as u64 | ((y as u64) << 32)) as u64
         }
         OPEN_FILE_W | SAVE_FILE_W => {
             let result = file_dialog::choose(s, surface, arg, nr);

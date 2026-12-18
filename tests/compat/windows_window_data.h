@@ -218,6 +218,17 @@ static int test_window_data(int visible) {
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
         uintptr_t (*root)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
         if (!test_properties(h, 0)) return 0;
+        int (*screen)(uintptr_t, int *) = GetProcAddress(user, "ClientToScreen");
+        int (*client)(uintptr_t, int *) = GetProcAddress(user, "ScreenToClient");
+        int (*rect)(uintptr_t, int *) = GetProcAddress(user, "GetWindowRect");
+        int pt[2] = {-11, 33}, bounds[4];
+        if (!screen || !client || !rect || screen(0, pt) || GetLastError() != 1400) return 0;
+        if (!visible) {
+            if (screen(h, pt) || GetLastError() != 1400) return 0;
+        } else if (screen(h, NULL) || GetLastError() != 87 || !rect(h, bounds) || !screen(h, pt) ||
+            pt[0] != bounds[0] - 11 || pt[1] != bounds[1] + 33 || !client(h, pt) ||
+            pt[0] != -11 || pt[1] != 33)
+            return 0;
         int (*touch)(uintptr_t, unsigned) = GetProcAddress(user, "RegisterTouchHitTestingWindow");
         if (!touch || touch(0, 1) || GetLastError() != 1400 || touch(h, 3) || GetLastError() != 87 ||
             !touch(h, 1) || !touch(h, 2) || !touch(h, 0))
@@ -238,11 +249,13 @@ static int test_window_data(int visible) {
             return 0;
         }
         if (visible) {
-            uintptr_t panel = CreateWindowExW(0, atom, L"Panel", 0x42000000, 0, 0, 100, 80, h, 5, 0, NULL);
-            uintptr_t inner = CreateWindowExW(0, atom, NULL, 0x56000000, 0, 0, 90, 60, panel, 6, 0, NULL);
+            uintptr_t panel = CreateWindowExW(0, atom, L"Panel", 0x42000000, 10, 4, 100, 80, h, 5, 0, NULL);
+            uintptr_t inner = CreateWindowExW(0, atom, NULL, 0x56000000, 8, 6, 90, 60, panel, 6, 0, NULL);
             uintptr_t leaf = CreateWindowExW(0, atom, NULL, 0x56000000, 0, 0, 70, 50, inner, 7, 0, NULL);
             if (!panel || !inner || !leaf || root(leaf, 2) != h || read_field(inner, -8) != panel ||
-                !DestroyWindow(panel) || valid_window(panel) || valid_window(inner) || valid_window(leaf) ||
+                !rect(leaf, bounds) || !screen(leaf, pt) ||
+                pt[0] != bounds[0] - 11 || pt[1] != bounds[1] + 33 || !client(leaf, pt) ||
+                pt[0] != -11 || pt[1] != 33 || !DestroyWindow(panel) || valid_window(panel) || valid_window(inner) || valid_window(leaf) ||
                 !valid_window(h) || data_events != 15)
                 return 0;
             data_events = 3;

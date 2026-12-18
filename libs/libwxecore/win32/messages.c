@@ -106,6 +106,12 @@ static int ensure_queue(void) {
     return free_slot >= 0 ? 1 : fail(8);
 }
 #ifdef _M_IX86
+int WIN(ClientToScreen, 8) ClientToScreen(u32 h, void *point) {
+    return wxe_call(0x165, h, U(point), 0, 0);
+}
+int WIN(ScreenToClient, 8) ScreenToClient(u32 h, void *point) {
+    return wxe_call(0x13d, h, U(point), 0, 0);
+}
 static Owner *find_window(u32 h) {
     for (unsigned i = 0; h && i < WINDOWS; ++i)
         if (owners[i].h == h)

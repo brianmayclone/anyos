@@ -1557,6 +1557,7 @@ user32.dll!LoadImageA=forward:wxegdi.dll!LoadImageA
 user32.dll!LoadImageW=forward:wxegdi.dll!LoadImageW
 user32.dll!CopyIcon=forward:wxegdi.dll!CopyIcon
 user32.dll!DestroyIcon=forward:wxegdi.dll!DestroyIcon
+user32.dll!ClientToScreen=anyui:window:client-to-screen
 user32.dll!ScreenToClient=anyui:window:screen-to-client
 user32.dll!GetDC=anyui:dc:get
 user32.dll!GetKeyboardLayout=forward:wxegdi.dll!GetKeyboardLayout
