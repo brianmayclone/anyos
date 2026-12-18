@@ -29,7 +29,7 @@ pub(super) const IP_FORWARD: u16 = 147;
 
 fn can_route() -> bool {
     netns::current_id() == 0 && netns::authorized()
-        && crate::task::scheduler::current_linux_identity().devices.is_some_and(|m| m.group.root())
+        && crate::task::scheduler::current_linux_identity().devices.is_some_and(|m| m.devices.group.root())
 }
 
 pub(super) fn write_forwarding(ptr: u64, len: u64) -> u64 {
