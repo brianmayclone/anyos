@@ -9,7 +9,7 @@ DISPATCH_IMPORT uintptr_t GetFocus(void);
 DISPATCH_IMPORT uintptr_t SetFocus(uintptr_t);
 DISPATCH_IMPORT uintptr_t GetDlgItem(uintptr_t, int);
 DISPATCH_IMPORT int IsWindowEnabled(uintptr_t);
-DISPATCH_IMPORT uintptr_t SendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int TranslateMessage(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageW(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageA(const WinMessage *);

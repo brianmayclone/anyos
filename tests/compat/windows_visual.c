@@ -143,6 +143,14 @@ void mainCRTStartup(void) {
     child(L"BUTTON", L"&Öffnen", 0, 24, 34, 128, 1);
     save = child(L"BUTTON", L"Speichern", 1, 176, 34, 128, 2);
     child(L"BUTTON", L"&Deaktiviert", 0x08000000, 328, 34, 128, 3);
+    for (U i = 0; i < 2; ++i) {
+        H caption = CreateWindowExW(0, L"STATIC", L"Height", 0x50000000, 24 + 152 * i, 69,
+                                    128, 24, root, 21 + i, instance, 0);
+        H font = CreateFontW(i ? -18 : -11, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, L"Segoe UI");
+        SendMessageW(caption, 0x30, font, 1);
+        if (!caption || !font || SendMessageW(caption, 0x31, 0, 0) != font)
+            ExitProcess(111);
+    }
     H pushed = child(L"BUTTON", L"Gedrückt", 0, 480, 34, 128, 4);
     SendMessageW(pushed, 0xf3, 1, 0);
     check = child(L"BUTTON", L"&Größe", 3, 24, 94, 146, 5);

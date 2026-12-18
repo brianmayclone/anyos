@@ -8,7 +8,7 @@ extern void wxe_bind_icon(uintptr_t, uintptr_t);
 extern void *malloc(size_t);
 extern void free(void *);
 typedef struct {
-    uintptr_t h, proc, instance, parent, id, user, child_of;
+    uintptr_t h, proc, instance, parent, id, user, child_of, font;
     u32 style, extended, tid, serial, size;
     int owner_button, drawing;
     unsigned char *extra;

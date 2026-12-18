@@ -838,6 +838,11 @@ EXPORT Handle CreateFontW(int height, int width, int escapement, int orientation
   o->charset = charset;
   return o->id;
 }
+int wxe_font_height(Handle id) {
+  Object *o = object(id);
+  if (!id) return 13;
+  return o && o->kind == FONT ? (o->height ? o->height : 16) : 0;
+}
 EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   Context *d = context(id);
   if (!d || !m)

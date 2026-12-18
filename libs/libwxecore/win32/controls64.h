@@ -139,3 +139,41 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
 CREATE_CONTROL(A)
 CREATE_CONTROL(W)
 #undef CREATE_CONTROL
+
+DISPATCH_IMPORT uintptr_t WxeSendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+DISPATCH_IMPORT uintptr_t WxeSendMessageA(uintptr_t, u32, uintptr_t, uintptr_t);
+DISPATCH_IMPORT int WxeControlFont(uintptr_t, int);
+int wxe_font_height(uintptr_t);
+
+// HFONT is local to the PE. Keep its full value for WM_GETFONT and send
+// only its resolved logical height to the native host. Registered window
+// procedures and the edit-stream callback retain their usual dispatch.
+static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
+    if (h && (m == 0x30 || m == 0x31)) {
+        enter();
+        Window64 *b = binding(h);
+        if (b && !b->proc && b->tid == me()) {
+            uintptr_t font = b->font;
+            u32 serial = b->serial;
+            leave();
+            if (m == 0x31)
+                return font;
+            int height = wxe_font_height(w);
+            if (height && WxeControlFont(h, height)) {
+                enter();
+                if (b->serial == serial)
+                    b->font = w;
+                leave();
+            }
+            return 0;
+        }
+        leave();
+    }
+    return wide ? WxeSendMessageW(h, m, w, l) : WxeSendMessageA(h, m, w, l);
+}
+uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return control_message(h, m, w, l, 1);
+}
+uintptr_t WIN(SendMessageA, 16) SendMessageA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return control_message(h, m, w, l, 0);
+}

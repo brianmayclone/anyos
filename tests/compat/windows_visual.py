@@ -69,6 +69,10 @@ def inspect_pixels(path):
             if stroke >= 7:
                 break
         check(stroke >= 7, f"missing mnemonic underline at {left}, {top}")
+    labels = [ImageChops.invert(image.crop((x, 69, x + 128, 93))).getbbox() for x in (24, 176)]
+    check(all(labels) and labels[1][3] - labels[1][1] > labels[0][3] - labels[0][1] + 2,
+          f"WM_SETFONT did not change native caption height {labels}")
+    print("Win64 label ink bounds at 11 and 18 px", labels)
     heights = []
     for top in (168, 244):
         left, right = (image.crop((x, top, x + 212, top + 48)) for x in (24, 252))
