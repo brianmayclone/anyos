@@ -39,7 +39,7 @@ struct Object {
     u16 *namespaces;
     u32 items[];
 };
-static const void *const document_vt[82], *const element_vt[52], *const attribute_vt[46],
+static const void *const document_vt[84], *const element_vt[52], *const attribute_vt[46],
                   *const node_vt[43], *const list_vt[12], *const map_vt[17],
                   *const error_vt[14], *const factory_vt[5];
 
@@ -105,6 +105,8 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
                 ok |= guid(iid, msxml);
             switch (o->kind) {
             case XML_DOCUMENT:
+                msxml[0] = 0x96; // IXMLDOMDocument3
+                ok |= guid(iid, msxml);
                 msxml[0] = 0x95; // IXMLDOMDocument2
                 ok |= guid(iid, msxml);
                 msxml[0] = 0x81;
@@ -409,36 +411,62 @@ static u32 __stdcall parent(Object *o, Object **out) {
     return !index && o->owner->tree == o->tree ? owner(o, out) : node(o, index, out);
 }
 
+// A detached node has an owner for subsequent operations but no parent.
+// Importing copies the source, including its attributes, without unlinking it.
+static u32 detached_copy(Object *doc, Object *source, Bool deep, Object **out) {
+    Object *copy = make(NULL, source->kind, 1, 0);
+    if (!copy)
+        return OOM;
+    copy->tree = xml_clone_subtree(source->tree, source->index, deep);
+    if (!copy->tree) {
+        release(copy);
+        return OOM;
+    }
+    attach_view(copy, doc);
+    *out = copy;
+    return 0;
+}
+
+static u32 __stdcall import_node(Object *doc, Object *source, Bool deep, Object **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    if (!source || (source->vt != element_vt && source->vt != node_vt && source->vt != attribute_vt))
+        return INVALID;
+    if (doc->thread != GetCurrentThreadId() || source->thread != doc->thread)
+        return WRONG_THREAD;
+    return detached_copy(doc, source, deep, out);
+}
+
+static u32 __stdcall validate_node(Object *doc, Object *node, Object **error) {
+    (void)doc;
+    (void)node;
+    if (error)
+        *error = NULL;
+    return UNSUPPORTED;
+}
+
 static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
     if (!out)
         return POINTER;
     *out = NULL;
     if (o->thread != GetCurrentThreadId())
         return WRONG_THREAD;
-    int document = o->kind == XML_DOCUMENT;
-    Object *copy = make(NULL, o->kind, document ? 0 : 1, 0);
+    if (o->kind != XML_DOCUMENT)
+        return detached_copy(o->owner, o, deep, out);
+    Object *copy = make(NULL, XML_DOCUMENT, 0, 0);
     if (!copy)
         return OOM;
-    if (document) {
-        // Document trees are immutable. Loading a new document replaces
-        // only that object's reference and leaves the clone unaffected.
-        copy->preserve = o->preserve;
-        if (o->namespaces && !(copy->namespaces = SysAllocString(o->namespaces))) {
-            release(copy);
-            return OOM;
-        }
-        if (deep && o->tree) {
-            copy->ready = o->ready;
-            copy->tree = o->tree;
-            __atomic_add_fetch(&copy->tree->refs, 1, __ATOMIC_RELAXED);
-        }
-    } else {
-        copy->tree = xml_clone_subtree(o->tree, o->index, deep);
-        if (!copy->tree) {
-            release(copy);
-            return OOM;
-        }
-        attach_view(copy, o->owner);
+    // The shared tree becomes private on either document's next edit.
+    copy->preserve = o->preserve;
+    if (o->namespaces && !(copy->namespaces = SysAllocString(o->namespaces))) {
+        release(copy);
+        return OOM;
+    }
+    if (deep && o->tree) {
+        copy->ready = o->ready;
+        copy->tree = o->tree;
+        __atomic_add_fetch(&copy->tree->refs, 1, __ATOMIC_RELAXED);
     }
     *out = copy;
     return 0;
@@ -1338,7 +1366,8 @@ static const void *const document_vt[] = {
     /* 55 */ tags, no7, no2, load, ready_state, parse_error, no1, disabled, put_disabled,
     /* 64 */ no0, load_xml, save, disabled, put_disabled, disabled, put_disabled,
     /* 71 */ preserve, put_preserve, no4, no4, no4,
-    /* 76 */ no1, no1, no4, no1, set_property, get_property
+    /* 76 */ no1, no1, no4, no1, set_property, get_property,
+    /* 82 */ validate_node, import_node
 };
 static const void *const list_vt[] = {DISPATCH, item, length, next, reset, no1};
 static const void *const map_vt[] = {

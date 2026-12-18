@@ -441,6 +441,10 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   `IXMLDOMDocument2`. Its early-bound property methods expose
   `ProhibitDTD=true` and `SelectionLanguage=XPath`. Attempts to enable DTDs
   or switch query languages fail. Schema validation remains unsupported.
+- [IXMLDOMDocument3 #512](https://github.com/brianmayclone/anyos/issues/512)
+  adds the early-bound `importNode` method. It copies a node into the target
+  document without inserting it or changing its original parent. A shallow
+  element copy keeps its attributes. Schema validation remains unsupported.
 - `load` accepts a local file path in a BSTR variant. Files may use
   UTF-8 or UTF-16 with a byte order mark. `loadXML` accepts a counted
   UTF-16 BSTR. Each input is limited to 16 MiB. The parser allows up to

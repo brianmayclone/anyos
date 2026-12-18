@@ -347,6 +347,28 @@ static int save_test(Dom *doc) {
     return 0;
 }
 
+static int import_test(Dom *doc) {
+    Dom *src, *node, *copy, *shallow, *tmp;
+    if (clone(doc, 0, &src) || !parse_is(src, L"<r><a n='1'><b/></a></r>", 1) ||
+        lookup(src, 37, L"/r/a", &node))
+        return 78;
+    if (SLOT(doc, 83, Dom *, Bool, Dom **)(doc, src, -1, &tmp) != 0x80070057 || tmp ||
+        SLOT(doc, 83, Dom *, Bool, Dom **)(doc, node, 0, &shallow) ||
+        SLOT(doc, 83, Dom *, Bool, Dom **)(doc, node, -1, &copy) ||
+        !string_is(shallow, 34, L"<a n='1'/>") || !string_is(copy, 34, L"<a n='1'><b/></a>") ||
+        child(copy, 11, &tmp) != 1 || tmp || child(copy, 23, &tmp) || tmp != doc)
+        return 79;
+    release(tmp);
+    if (!string_is(src, 34, L"<r><a n='1'><b/></a></r>") || append(doc, copy, NULL) ||
+        !string_is(doc, 34, L"<a n='1'><b/></a>"))
+        return 80;
+    release(src);
+    release(node);
+    release(copy);
+    release(shallow);
+    return 0;
+}
+
 static U replace(Dom *parent, Dom *replacement, Dom *old, Dom **out) {
     return SLOT(parent, 19, Dom *, Dom *, Dom **)(parent, replacement, old, out);
 }
@@ -596,6 +618,13 @@ static int run(void) {
     void *extended = NULL;
     if (SLOT(d, 0, const U *, void **)(d, doc2, &extended) || extended != document || !release(extended))
         return 36;
+    static const U doc3[4] = {0x2933bf96, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    if (SLOT(d, 0, const U *, void **)(d, doc3, &extended) || extended != document || !release(extended) ||
+        CoCreateInstance(dom60, NULL, 1, doc3, &extended) || !extended)
+        return 81;
+    int imported = import_test(extended);
+    if (release(extended) || imported)
+        return imported ? imported : 82;
     W *key = SysAllocString(L"ProhibitDTD");
     Value flag = {.type = 11, .b = -1}, val = {0};
     if (!key || SLOT(d, 80, W *, Value)(d, key, flag) ||
