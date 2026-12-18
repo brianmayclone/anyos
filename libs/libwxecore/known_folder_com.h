@@ -8,6 +8,7 @@
 extern void *malloc(size_t);
 extern void free(void *);
 void *API CoTaskMemAlloc(size_t);
+void API CoTaskMemFree(void *);
 uint32_t API SHGetKnownFolderPath(const uint8_t *, uint32_t, uintptr_t, uint16_t **);
 
 static const Guid kf_class = {{0x30,0xc7,0xf0,0x4d,0x9d,0xdf,0xe3,0x4a,0x91,0x53,0xaa,0x6b,0x82,0xe9,0x79,0x5a}};
@@ -170,6 +171,77 @@ static uint32_t API kf_redirect_caps(FolderObject *o, uint32_t *out) {
     return 0;
 }
 
+typedef struct {
+    uint32_t category;
+    uint16_t *name, *description;
+    Guid parent;
+    uint16_t *relative, *parsing, *tooltip, *localized, *icon, *security;
+    uint32_t attributes, flags;
+    Guid type;
+} FolderDefinition;
+_Static_assert(sizeof(FolderDefinition) == (sizeof(void *) == 4 ? 76 : 112),
+               "KNOWNFOLDER_DEFINITION ABI");
+
+static uint32_t API kf_type(FolderObject *o, Guid *out) {
+    if (!out)
+        return BAD_PTR;
+    // WXE has no registered Shell view templates.
+    (void)o;
+    *out = (Guid){0};
+    return 0;
+}
+
+static uint16_t *kf_string(const char *s) {
+    size_t n = 0;
+    while (s[n])
+        ++n;
+    uint16_t *out = CoTaskMemAlloc((n + 1) * sizeof(*out));
+    if (out)
+        for (size_t j = 0; j <= n; ++j)
+            out[j] = s[j];
+    return out;
+}
+
+static uint32_t API kf_definition(FolderObject *o, FolderDefinition *out) {
+    if (!out)
+        return BAD_PTR;
+    *out = (FolderDefinition){0};
+    FolderDefinition d = {.category = o->info->category};
+    d.name = kf_string(o->info->name);
+    if (!d.name)
+        return 0x8007000eu;
+    kf_type(o, &d.type);
+
+    // Fixed destinations use GetPath. Only publish relative paths when
+    // their parent is another registered folder in this profile.
+    static const struct {
+        uint8_t kind, parent;
+        const char *relative;
+    } children[] = {
+        {0, 40, "Desktop"},
+        {2, 11, "Programs"},
+        {5, 40, "Documents"},
+        {11, 26, "Microsoft\\Windows\\Start Menu"},
+        {22, 35, "Microsoft\\Windows\\Start Menu"},
+        {23, 22, "Programs"},
+        {26, 40, "AppData\\Roaming"},
+        {28, 40, "AppData\\Local"},
+        {100, 40, "AppData\\LocalLow"},
+    };
+    for (unsigned j = 0; j < sizeof children / sizeof *children; ++j) {
+        if (children[j].kind != o->info->kind)
+            continue;
+        uint32_t hr = kf_from_csidl(o, children[j].parent, &d.parent);
+        if (hr || !(d.relative = kf_string(children[j].relative))) {
+            CoTaskMemFree(d.name);
+            return hr ? hr : 0x8007000eu;
+        }
+        break;
+    }
+    *out = d;
+    return 0;
+}
+
 // Keep unsupported slots ABI-correct on both x86 stdcall and Win64.
 static uint32_t API kf_unsupported1(FolderObject *o, uintptr_t a) {
     (void)o; (void)a;
@@ -202,5 +274,5 @@ static const void *const kf_manager_vt[13] = {
 };
 static const void *const kf_folder_vt[12] = {
     kf_query, kf_add_ref, kf_release, kf_id, kf_category, kf_unsupported3, kf_path, kf_unsupported2,
-    kf_unsupported2, kf_unsupported1, kf_redirect_caps, kf_unsupported1
+    kf_unsupported2, kf_type, kf_redirect_caps, kf_definition
 };

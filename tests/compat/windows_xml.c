@@ -1011,6 +1011,70 @@ static int same_id(FolderId a, FolderId b) {
     return a.a == b.a && a.b == b.b && a.c == b.c && a.d == b.d;
 }
 
+typedef struct {
+    U category;
+    W *name, *description;
+    FolderId parent;
+    W *relative, *parsing, *tooltip, *localized, *icon, *security;
+    U attributes, flags;
+    FolderId type;
+} FolderDefinition;
+_Static_assert(sizeof(FolderDefinition) == (sizeof(void *) == 8 ? 112 : 76), "KNOWNFOLDER_DEFINITION");
+
+static void free_definition(FolderDefinition *d) {
+    CoTaskMemFree(d->name);
+    CoTaskMemFree(d->description);
+    CoTaskMemFree(d->relative);
+    CoTaskMemFree(d->parsing);
+    CoTaskMemFree(d->tooltip);
+    CoTaskMemFree(d->localized);
+    CoTaskMemFree(d->icon);
+    CoTaskMemFree(d->security);
+}
+
+static int task_string_is(const W *s, const W *expected) {
+    if (!s)
+        return 0;
+    while (*s && *s == *expected) {
+        ++s;
+        ++expected;
+    }
+    return *s == *expected;
+}
+
+// Discover folders the way deployment tools do, then use each canonical
+// name to locate the same folder again. Strings outlive the COM object.
+static int check_definition(Dom *m, const FolderId *id) {
+    Dom *folder = NULL, *again = NULL;
+    FolderDefinition d;
+    FolderId type = {1, 2, 3, 4}, roundtrip = {0};
+    U category = 0;
+    if (SLOT(m, 6, const FolderId *, Dom **)(m, id, &folder) || !folder ||
+        SLOT(folder, 4, U *)(folder, &category) ||
+        SLOT(folder, 9, FolderId *)(folder, &type) ||
+        SLOT(folder, 11, FolderDefinition *)(folder, &d))
+        return 171;
+    release(folder);
+    if (!d.name || !*d.name || d.category != category || !same_id(d.type, type) ||
+        SLOT(m, 7, const W *, Dom **)(m, d.name, &again) || !again ||
+        SLOT(again, 3, FolderId *)(again, &roundtrip) || !same_id(*id, roundtrip))
+        return 172;
+    release(again);
+    if (category == 2 && d.relative)
+        return 173;
+    if (id->a == 0xfd228cb7 && (!task_string_is(d.name, L"Fonts") ||
+                               !same_id(type, (FolderId){0})))
+        return 174;
+    if (id->a == 0xfdd39ad0) {
+        const FolderId profile = {0x5e6c858f, 0x47600e22, 0x33eafe9a, 0x7371b617};
+        if (category != 4 || !same_id(d.parent, profile) ||
+            !task_string_is(d.relative, L"Documents"))
+            return 175;
+    }
+    free_definition(&d);
+    return 0;
+}
+
 // GetPath returns a task-allocated LPWSTR, not an Automation BSTR.
 static int folder_is(Dom *folder, FolderId expected, const W *path) {
     FolderId id = {0};
@@ -1049,6 +1113,9 @@ static int known_folders(void) {
         return 163;
     U seen_fonts = 0, seen_programs = 0;
     for (U i = 0; i < count; ++i) {
+        int error = check_definition(m, &ids[i]);
+        if (error)
+            return error;
         seen_fonts += same_id(ids[i], fonts);
         seen_programs += same_id(ids[i], programs);
     }
