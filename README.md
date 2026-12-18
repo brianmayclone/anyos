@@ -145,7 +145,10 @@ The [launcher](https://github.com/brianmayclone/anyos/issues/171) keeps
 the console updater alive before its first X11 connection. Both updates
 complete. The updated runtime passes its sandbox checks with
 [read-only directory binds](https://github.com/brianmayclone/anyos/issues/175).
-The SteamRT3 client verifies its files and reaches container startup.
+[SteamRT3](https://github.com/brianmayclone/anyos/issues/81) starts its
+container and launches the original 64-bit Steam executable. The SDL
+updater opens, verifies its files and closes. LXE exposes the current
+display through [RandR](https://github.com/brianmayclone/anyos/issues/204).
 Sign-in and gameplay remain unverified.
 
 [![Valve's updater downloading Steam packages in an LXE window](assets/screenshots/anyos-steam-lxe.png)](tests/compat/linux_gui.md#linux-i386-compatibility-mode)

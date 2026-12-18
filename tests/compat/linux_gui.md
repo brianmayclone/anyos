@@ -80,6 +80,15 @@ An independent exFAT reboot test preserved the six-byte payload, UID
 1000, mode 0755 and execute access. CoreFS, FUSE and SMB have only
 been checked at build time for this change.
 
+The scheduler probes `sched32` and `sched64` switch individual Linux
+threads between `SCHED_OTHER` and `SCHED_BATCH`. They check
+`sched_param`, inheritance across fork and pthread creation, and
+rejection of real-time elevation. A batch wake on a busy CPU queues
+the worker for the next scheduling point without interrupting the
+running task. An idle CPU still wakes immediately. The scheduler
+KUnit test checks both cases. FIFO, round-robin real-time and
+`SCHED_IDLE` policies remain unsupported.
+
 The separate [Steam test](https://github.com/brianmayclone/anyos/issues/81)
 used an unprivileged 32-bit Valve updater from the Debian package. It
 opened an X11 window offline. In the online guest, DHCP supplied the DNS
@@ -126,8 +135,9 @@ through directory descriptors in the unprivileged guest.
   remounts can tighten `ro`, `nosuid` and `nodev`. They cannot relax an
   established restriction. The `mount_setattr` implementation validates
   the entire visible subtree before it changes any mount. Disk `noexec`
-  remounts, ID mappings and changes to fixed procfs or tmpfs flags
-  remain unsupported.
+  remounts, ID mappings and changes to fixed procfs flags remain
+  unsupported. [Private tmpfs #212](https://github.com/brianmayclone/anyos/issues/212)
+  can now be made read-only without changing a writable sibling bind.
 - The launcher uses [descriptor links #159](https://github.com/brianmayclone/anyos/issues/159)
   for Bash process substitution and [parent symlinks #162](https://github.com/brianmayclone/anyos/issues/162)
   to create its log directory. The [named pipe #85](https://github.com/brianmayclone/anyos/issues/85)
@@ -135,7 +145,29 @@ through directory descriptors in the unprivileged guest.
   transient and support stat and unlink. Directory enumeration and
   renaming a FIFO are still missing.
 
-Sign-in, game rendering, sound and input remain unverified.
+The updated client captures Debian libraries for both architectures,
+binds its D-Bus socket, exposes the host files inside the private guest
+namespace and switches root. The [mount table](https://github.com/brianmayclone/anyos/issues/207)
+holds up to 512 entries per namespace. The real Valve sandbox can
+read its [file-backed payload](https://github.com/brianmayclone/anyos/issues/202)
+and remount its font cache read-only. Reopening regular `O_PATH` descriptors
+through procfs removed two runtime copy errors.
+
+An unprivileged `pv-adverb` probe inside anyOS propagated exit statuses 0
+and 42. The full launcher reached Valve's 64-bit `steamrt64/steam` inside
+SteamRT3. Its SDL updater opened a window, verified the client and closed
+before GTK initialization. Sign-in, game rendering, sound and input remain
+unverified.
+
+The RandR test needs `libxrandr-dev` and `libx11-dev` on the build host.
+A fresh guest installs `libxrandr2`. The unprivileged Debian Xlib client
+checks the current private root, primary output, CRTC and mode. The test
+guest reported 1024 × 768. Physical mode changes belong to anyOS.
+
+```sh
+python3 tests/compat/linux_gui.py --output build/lxe-randr --randr-test
+```
+
 Reading a local Steam Snap is a separate
 [package inspection test](../../docs/lxe/cli.md#inspect-a-local-snap).
 
