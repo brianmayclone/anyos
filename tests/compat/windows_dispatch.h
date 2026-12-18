@@ -183,6 +183,51 @@ int test_raw_window(void) {
 static unsigned message_worker(void *arg) {
     return !PostThreadMessageW(*(unsigned *)arg, 0x402, test_key, test_overlapped);
 }
+
+static unsigned helper_events;
+static uintptr_t helper_proc(uintptr_t h, unsigned message, uintptr_t w, uintptr_t l) {
+    if (message == 0x81 || message == 1) {
+        const uintptr_t *args = (const uintptr_t *)l;
+        if (h && args && args[0] == test_key && !args[3] &&
+            args[4] == ((uintptr_t)0x80023 << 32 | 0x8000f) &&
+            args[5] == ((uintptr_t)(unsigned)-20 << 32 | 0x8001f) &&
+            (unsigned)args[6] == 0x80000000 && (unsigned)args[9] == 0x08000000)
+            helper_events |= message == 1 ? 2 : 1;
+    }
+    if (message == 2) helper_events |= 4;
+    if (message == 0x82) helper_events |= 8;
+    return window_proc(h, message, w, l);
+}
+
+static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, uintptr_t)) {
+    static const uintptr_t wc[10] = {80, (uintptr_t)helper_proc, 0, 0, 0, 0, 0, 0,
+                                     (uintptr_t)L"WXE64HiddenPopup", 0};
+    int (*visible)(uintptr_t) = GetProcAddress(user, "IsWindowVisible");
+    int (*client)(uintptr_t, int *) = GetProcAddress(user, "GetClientRect");
+    int (*window)(uintptr_t, int *) = GetProcAddress(user, "GetWindowRect");
+    uintptr_t (*dc)(uintptr_t) = GetProcAddress(user, "GetDC");
+    uint16_t atom = RegisterClassExW(wc);
+    if (!atom || !visible || !client || !window || !dc ||
+        CreateWindowExW(0x08000000, atom, NULL, 0x90000000, 0, 0, 0x80023, 0x8000f, 0, 0, 0, NULL) ||
+        CreateWindowExW(0, atom, NULL, 0x80000000, 0, 0, 0x80023, 0x8000f, 0, 0, 0, NULL))
+        return 0;
+    helper_events = 0;
+    uintptr_t h = CreateWindowExW(0x08000000, (uintptr_t)L"WXE64HiddenPopup", L"", 0x80000000,
+                                  -20, 0x8001f, 0x80023, 0x8000f, 0, 0, 0, (void *)test_key);
+    ProbeMessage msg;
+    int r[4];
+    if (!h || helper_events != 3 || !valid_window(h) || !client(h, r) ||
+        r[0] || r[1] || r[2] != 0x80023 || r[3] != 0x8000f ||
+        !window(h, r) || r[0] != -20 || r[1] != 0x8001f ||
+        r[2] != 0x80023-20 || r[3] != 0x8001f+0x8000f ||
+        visible(h) || ShowWindow(h, 5) || visible(h) || dc(h) ||
+        !PostMessageW(h, 0x401, test_key, 7) || !PeekMessageW(&msg, h, 0x401, 0x401, 1) ||
+        DispatchMessageW(&msg) != test_key + 7 || !DestroyWindow(h) ||
+        helper_events != 15 || valid_window(h))
+        return 0;
+    return remove_class((const Unit *)(uintptr_t)atom, 0);
+}
+
 static void test_messages(void) {
     if (!test_window_data(0))
         ExitProcess(453);
@@ -231,6 +276,8 @@ static void test_messages(void) {
         RegisterClassExW(wc) != atom || !remove_w((const Unit *)(uintptr_t)atom, 0) ||
         remove_a((const char *)(uintptr_t)atom, 0) || GetLastError() != 1411)
         ExitProcess(452);
+    if (!test_hidden_popup(user, remove_w))
+        ExitProcess(454);
 }
 
 IMPORT void GetLocalTime(Unit *);

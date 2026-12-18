@@ -504,14 +504,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 let [x, y, w, h, ..] = surface.command.args();
                 [x, y, w, h]
             };
-            let mut rect = [0; 16];
-            for (dst, val) in
-                rect.chunks_exact_mut(4)
-                    .zip([x, y, x.wrapping_add(w), y.wrapping_add(h)])
-            {
-                dst.copy_from_slice(&val.to_le_bytes());
-            }
-            Some(helpers::copy_to_user_bytes(a, &rect, 16) as u64)
+            Some(copy_rect(a, x, y, w, h))
         }
         SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE | IS_ENABLED | WINDOW_DPI | BRING_TO_TOP => {
             send(nr, &[], "")
@@ -747,7 +740,7 @@ impl WindowState {
     }
 }
 
-// A message-only window has a WNDPROC and an HWND but no backing pixels.
+// Message-only and hidden helper windows have a WNDPROC and an HWND but no backing pixels.
 // Keep these independent of the visible window and its compositor host.
 const HELPER_BASE: u64 = 0x7ffe0000;
 const HELPER_LIMIT: usize = 64;
@@ -757,10 +750,11 @@ pub(super) struct HelperWindow {
     class_atom: u64,
     procedure: u64,
     owner: u32,
+    popup: bool,
     creation: [u64; 10],
 }
 
-fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10]) -> Option<u64> {
+fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], popup: bool) -> Option<u64> {
     let owner = scheduler::current_tid();
     let mut table = WXE_PROCESSES.lock();
     let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.helper_windows;
@@ -771,8 +765,16 @@ fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10]) 
     if index == slots.len() {
         slots.push(None);
     }
-    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation });
+    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation, popup });
     Some(HELPER_BASE + index as u64)
+}
+
+fn copy_rect(ptr: u64, x: u32, y: u32, w: u32, h: u32) -> u64 {
+    let mut rect = [0; 16];
+    for (dst, val) in rect.chunks_exact_mut(4).zip([x, y, x.wrapping_add(w), y.wrapping_add(h)]) {
+        dst.copy_from_slice(&val.to_le_bytes());
+    }
+    helpers::copy_to_user_bytes(ptr, &rect, 16) as u64
 }
 
 fn copy_creation(creation: [u64; 10], ptr: u64) -> bool {
@@ -802,6 +804,20 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
         *slot = None;
     }
     drop(table);
+    if matches!(nr, GET_RECT | GET_WINDOW_RECT) {
+        if !window.popup {
+            return None;
+        }
+        // CREATESTRUCT packs cy,cx and y,x as two little-endian pairs.
+        let size = window.creation[4];
+        let pos = if nr == GET_WINDOW_RECT { window.creation[5] } else { 0 };
+        return Some(copy_rect(ptr, (pos >> 32) as u32, pos as u32, (size >> 32) as u32, size as u32));
+    }
+    // A logical helper cannot be promoted to a visible surface by ShowWindow.
+    // In particular, never allocate pixels from its unbounded logical size.
+    if matches!(nr, SHOW | IS_VISIBLE | GET_DC | SET_POS | MOVE_WINDOW) {
+        return Some(0);
+    }
     if nr == CREATE_PROC && !copy_creation(window.creation, ptr) {
         return None;
     }
@@ -851,9 +867,16 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let message_only = creation[3] == (-3i64) as u64
         || (creation[3] == (-3i32) as u32 as u64
             && scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386);
-    let hidden_popup = width == 0 && height == 0 && regs.r9 & 0x90000000 == 0x80000000;
+    // Non-activating hidden popups can be message sinks with logical
+    // coordinates too large for a canvas. Keep their full CREATESTRUCT.
+    // Ordinary drawable windows still go through window_capacity below.
+    let hidden_popup = regs.r9 & 0x9000_0000 == 0x8000_0000
+        && ((width == 0 && height == 0)
+            || (regs.r10 & 0x0800_0000 != 0
+                && (width as i32) > 0 && (height as i32) > 0
+                && window_capacity(width, height).is_none()));
     if message_only || hidden_popup {
-        return create_helper(pd, class_atom, procedure, creation);
+        return create_helper(pd, class_atom, procedure, creation, !message_only);
     }
     if s.host != 0 && s.quit.is_none() {
         write_user_u32(last_error_address(), 50); // One native root per UI thread.
@@ -1232,7 +1255,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, REGISTER | REGISTER_W) {
         return register(pd, arg, nr == REGISTER_W).unwrap_or(0);
     }
-    if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE | WINDOW_CLASS_ATOM) {
+    if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE | WINDOW_CLASS_ATOM
+        | GET_RECT | GET_WINDOW_RECT | SHOW | IS_VISIBLE | GET_DC | SET_POS | MOVE_WINDOW) {
         let handle = if nr == PROCEDURE { read_user_u64(arg).unwrap_or(0) } else { arg };
         if (HELPER_BASE..HELPER_BASE + HELPER_LIMIT as u64).contains(&handle) {
             return helper_proc(pd, handle, nr, regs.rdx).unwrap_or(0);
