@@ -683,20 +683,33 @@ pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
 }
 
 fn edit_path(name: &str, create: bool) -> Result<String, u32> {
-    use crate::fs::permissions::{check_permission, PERM_CREATE, PERM_DELETE};
     let native = dos_path_to_native(name).ok_or(123u32)?;
-    let (parent, _) = native.rsplit_once('/').ok_or(3u32)?;
-    if parent != WXE_DRIVE_C_ROOT && !parent.starts_with("/System/var/wxe/drive_c/") {
-        return Err(5);
-    }
-    let (uid, gid, mode) = crate::fs::vfs::get_permissions(parent).map_err(|_| 3u32)?;
-    // tmpfs validates write + search on its parent at mutation time.
-    // Encoded POSIX directories have no separate native delete bit.
-    let modify = create || crate::fs::vfs::tmpfs::volume(parent).is_some();
-    if !check_permission(uid, gid, mode, if modify { PERM_CREATE } else { PERM_DELETE }) {
-        return Err(5);
-    }
+    checked_parent(&native, create, true).map_err(|e| if matches!(e, crate::fs::vfs::FsError::NotFound) { 3u32 } else { 5 })?;
     Ok(native)
+}
+
+// Reuse the one parent lookup for permission checking and inheritance.
+// get_permissions can fall back to 0xFFF on lookup failure. Never widen
+// access when the backing directory could not be inspected.
+fn checked_parent(path: &str, create: bool, require_drive: bool) -> Result<Option<u16>, crate::fs::vfs::FsError> {
+    use crate::fs::permissions::{check_permission, PERM_CREATE, PERM_DELETE};
+    use crate::fs::vfs::{self, FsError};
+    let (parent, _) = path.rsplit_once('/').ok_or(FsError::NotFound)?;
+    let parent = if parent.is_empty() { "/" } else { parent };
+    let mapped = parent == WXE_DRIVE_C_ROOT || parent.starts_with("/System/var/wxe/drive_c/");
+    if require_drive && !mapped {
+        return Err(FsError::PermissionDenied);
+    }
+    let st = vfs::stat(parent)?;
+    let modify = create || vfs::tmpfs::volume(parent).is_some();
+    if !check_permission(st.uid, st.gid, st.mode, if modify { PERM_CREATE } else { PERM_DELETE }) {
+        return Err(FsError::PermissionDenied);
+    }
+    Ok((mapped && st.uid == 0 && matches!(st.mode, 0xf00 | 0xf11)).then_some(st.mode))
+}
+
+pub(super) fn inherited_directory_mode(path: &str) -> Result<Option<u16>, crate::fs::vfs::FsError> {
+    checked_parent(path, true, false)
 }
 
 pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
@@ -718,11 +731,36 @@ pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
     Ok(1)
 }
 
+pub(super) fn restricted_directory(ptr: u64, mode: u64) -> Result<u64, u32> {
+    if !super::super::syscall_capability_allowed(super::super::SYS_MKDIR)
+        || crate::task::scheduler::current_thread_uid() != 0
+    {
+        return Err(5);
+    }
+    if !matches!(mode, 0xf00 | 0xf11) {
+        return Err(87);
+    }
+    mkdir_mode(ptr, Some(mode as u16))
+}
+
 pub(super) fn create_directory(ptr: u64) -> Result<u64, u32> {
+    mkdir_mode(ptr, None)
+}
+
+fn mkdir_mode(ptr: u64, requested: Option<u16>) -> Result<u64, u32> {
     use crate::fs::vfs::{self, FsError};
     let name = read_wxe_string(ptr, true).ok_or(87u32)?;
-    let path = edit_path(&name, true)?;
-    match vfs::mkdir(&path) {
+    let path = dos_path_to_native(&name).ok_or(123u32)?;
+    let inherited = checked_parent(&path, true, true)
+        .map_err(|e| if matches!(e, FsError::NotFound) { 3u32 } else { 5 })?;
+    if requested.is_some() {
+        let kind = vfs::list_mounts().into_iter()
+            .filter(|(root, _, _)| root == "/" || path.strip_prefix(root.as_str()).is_some_and(|s| s.starts_with('/')))
+            .max_by_key(|(root, _, _)| root.len()).map(|(_, kind, _)| kind);
+        if !matches!(kind, Some("exfat" | "corefs")) { return Err(50); }
+    }
+    let mode = requested.or(inherited);
+    match vfs::mkdir_with_mode(&path, mode) {
         Ok(()) => Ok(1),
         Err(FsError::AlreadyExists) => Err(183),
         Err(FsError::NotFound | FsError::NotADirectory) => Err(3),

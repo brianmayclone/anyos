@@ -545,6 +545,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             }
             return 0;
         }
+        0x02d8 => return files::restricted_directory(a1, a2).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         0x0290 => return files::file_type(a1).unwrap_or(0),
         0x02d4 => return files::volume_information(regs, a1, a2, a3 as u32, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
@@ -1494,17 +1498,23 @@ fn open_wxe_file_handle(
         CREATE_ALWAYS | TRUNCATE_EXISTING => FILE_OVERWRITTEN,
         _ => FILE_OPENED,
     };
+    let create_file = || {
+        let mode = files::inherited_directory_mode(&native)?;
+        vfs::open_posix(&native, flags, mode)
+    };
     let global_id = if matches!(creation, OPEN_ALWAYS | CREATE_ALWAYS) {
         let existing = crate::fs::file::FileFlags { create: false, ..flags };
-        match vfs::open(&native, existing) {
+        match vfs::open_posix(&native, existing, None) {
             Err(FsError::NotFound) => {
                 info = FILE_CREATED;
-                vfs::open(&native, flags)
+                create_file()
             }
             result => result,
         }
+    } else if create {
+        create_file()
     } else {
-        vfs::open(&native, flags)
+        vfs::open_posix(&native, flags, None)
     }.map_err(|e| match e {
         FsError::NotFound => STATUS_OBJECT_NAME_NOT_FOUND,
         _ => STATUS_ACCESS_DENIED,

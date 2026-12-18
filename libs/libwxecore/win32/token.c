@@ -512,6 +512,54 @@ typedef struct {
 _Static_assert(sizeof(WxeDescriptor) == (sizeof(void *) == 4 ? 20 : 40) && sizeof(WxeAcl) == 8,
                "Windows security layout");
 
+#ifdef _M_IX86
+// Translate only inheritable allow entries with an exact native mapping.
+// Root represents Administrators and LocalSystem. A grant to Users is
+// redundant only when Everyone already has the same access.
+static int root_owner(const u8 *owner) {
+    u32 tmp[4];
+    sid(tmp, 22, 1, 0); // WXE token for UID 0
+    if (EqualSid(owner, (const u8 *)tmp)) return 1;
+    sid(tmp, 5, 32, 544); // BUILTIN\Administrators
+    if (EqualSid(owner, (const u8 *)tmp)) return 1;
+    sid(tmp, 5, 18, 0); // LocalSystem
+    tmp[0] = 0x101;
+    return EqualSid(owner, (const u8 *)tmp);
+}
+
+u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
+    if (!d || d->revision != 1 || d->group || d->sacl ||
+        (d->control != 4 && d->control != 12) || !d->dacl)
+        return 50;
+    if (d->owner && !root_owner(d->owner)) return 50;
+    WxeAcl *acl = d->dacl;
+    if (!acl_position(acl, acl->count)) return 1336;
+    unsigned admins = 0, system = 0, everyone = 0, users = 0;
+    const u8 *ace = (const u8 *)(acl + 1);
+    for (u32 i = 0; i < acl->count; ++i) {
+        u32 length = ace[2] | ((u32)ace[3] << 8);
+        if (ace[0] != 0 || ace[1] != 3 || (length != 20 && length != 24))
+            return 50;
+        const u32 *words = (const u32 *)ace;
+        if (length == 24 && words[2] == 0x201 && words[3] == 0x05000000 && words[4] == 32) {
+            if (words[5] == 544 && words[1] == 0x001f01ff) admins = 1;
+            else if (words[5] == 545 && words[1] == 0xa0000000) users = 1;
+            else return 50;
+        } else if (length == 20 && words[2] == 0x101 && words[3] == 0x05000000 &&
+                   words[4] == 18 && words[1] == 0x001f01ff) {
+            system = 1;
+        } else if (length == 20 && words[2] == 0x101 && words[3] == 0x01000000 &&
+                   !words[4] && words[1] == 0xa0000000) {
+            everyone = 1;
+        } else return 50;
+        ace += length;
+    }
+    if (!admins || !system || (users && !everyone)) return 50;
+    *mode = everyone ? 0xf11 : 0xf00;
+    return 0;
+}
+#endif
+
 int WIN(InitializeSecurityDescriptor, 8)
 InitializeSecurityDescriptor(WxeDescriptor *d, u32 revision) {
     if (!d) return error(87);

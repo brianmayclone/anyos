@@ -1334,9 +1334,19 @@ int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) { return MoveFil
 int WIN(RemoveDirectoryW, 4) RemoveDirectoryW(const u16 *name) { return wxe_call(0x2b4, U(name), 0, 0, 0); }
 int WIN(DeleteFileW, 4) DeleteFileW(const u16 *name) { return wxe_call(0x29a, U(name), 0, 0, 0); }
 int WIN(CreateDirectoryW, 8) CreateDirectoryW(const u16 *path, const u32 *attrs) {
-    if (attrs && (attrs[0] < 12 || attrs[1])) {
-        SetLastError(50);
+    if (attrs && attrs[0] != 12) {
+        SetLastError(87);
         return 0;
+    }
+    if (attrs && attrs[1]) {
+        extern u32 wxe_directory_mode(const void *, u32 *);
+        u32 mode;
+        u32 error = wxe_directory_mode((const void *)attrs[1], &mode);
+        if (error) {
+            SetLastError(error);
+            return 0;
+        }
+        return wxe_call(0x2d8, U(path), mode, 0, 0);
     }
     return wxe_call(0x297, U(path), 0, 0, 0);
 }
