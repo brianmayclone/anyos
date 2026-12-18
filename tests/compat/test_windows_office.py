@@ -56,6 +56,25 @@ class InstallerResult(unittest.TestCase):
         self.assertIn("CRT abort", result)
         self.assertNotIn("optional", result)
 
+    def test_independent_worker_failures(self):
+        result, ok = process_result(
+            b"WXE32: unresolved RegisterRawInputDevices\nWXE32: unhandled exception 0xC06D007F\n"
+            b"WXE32: unresolved DrawTextW\nWXE32: unhandled exception 0xC06D007F\n"
+            b"WXE32: unresolved ignored.dll\nwxe run: process 1 exited with 0\n", False)
+        self.assertFalse(ok)
+        self.assertLess(result.index("RegisterRawInputDevices"), result.index("DrawTextW"))
+        self.assertNotIn("ignored", result)
+
+    def test_child_crash_before_normal_exit_notice(self):
+        launch = b"wxe spawn: '/OfficeClickToRun.exe' -> T91 (pe32+, 27 pages)\n"
+        for tid, crashed in [(b"91", True), (b"910", False)]:
+            result, ok = process_result(
+                launch + b"WXE32: unresolved optional.dll\n[42] --- Thread Crash Report ---\r\n"
+                b"[43]   TID:    " + tid + b"\n", True)
+            self.assertFalse(ok)
+            self.assertEqual("main thread crashed" in result, crashed)
+            self.assertNotIn("optional", result)
+
     def test_optional_probes_allow_success(self):
         self.assertEqual(process_result(b"WXE32: unresolved module optional.dll\n"
                                         b"wxe run: process 2 exited with 0\n", False),

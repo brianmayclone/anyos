@@ -60,6 +60,26 @@ def verify(path, kind):
           f"unexpected {kind} SHA-256, see docs/wxe/office.md")
 
 
+def stage_payload(source, office):
+    """Allow only the pin list for the x64 en-US data set on this medium."""
+    manifest = Path(__file__).with_name("office_x64.sha256")
+    for line in manifest.read_text(encoding="ascii").splitlines():
+        expected, relative = line.split("  ")
+        check(re.fullmatch(r"Office/Data/(?:16\.0\.17928\.20148/)?[A-Za-z0-9][A-Za-z0-9._-]*",
+                           relative), "invalid Office media path")
+        src, dst = source / relative, office / relative
+        check(src.is_file() and src.resolve().is_relative_to(source.resolve()),
+              f"missing or external media file {relative}")
+        check(dst.resolve() == dst and not dst.exists(), "unexpected Office payload destination")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        with src.open("rb") as f, dst.open("xb") as out:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+                out.write(chunk)
+        check(digest.hexdigest() == expected, f"unexpected x64 media SHA-256 for {relative}")
+
+
 def trust_crls(directory):
     # Expiring revocation data cannot be hash-pinned. The verifier checks
     # the current signed list for each CA against the pinned root.
@@ -96,6 +116,7 @@ def stage(args, work):
     drive = root / "System/var/wxe/drive_c"
     profile = drive / "Users/Default"
     office = profile / "odt"
+    payload = getattr(args, "odt_payload", False)
     config = CONFIG
     if getattr(args, "odt_local", False):
         config = CONFIG.replace(
@@ -143,6 +164,8 @@ def stage(args, work):
                         (folder / target).write_bytes(data)
             if getattr(args, "odt_local", False):
                 stage_retail(args.retail_root, office, cabinets_only=True)
+                if payload:
+                    stage_payload(args.retail_root, office)
                 verify(office / "setup.exe", "setup.exe")
             if getattr(args, "cabinet_probe", False):
                 run(Path(__file__).with_name("build-pe-office-cab.sh"), office / "checkcab.exe")
@@ -170,7 +193,7 @@ def stage(args, work):
         disk = work / "office.img"
         run(build / "buildsystem/mkimage", "--uefi", "--bootloader", build / "bootx64.efi",
             "--kernel", build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
-            "--output", disk, "--image-size", "4096", "--sysroot", root)
+            "--output", disk, "--image-size", "12288" if payload else "4096", "--sysroot", root)
     return disk, commands
 
 
@@ -182,36 +205,46 @@ def process_result(output, timed_out):
     status = int(started[1]) if started else None
     result = "timeout after 60s" if timed_out else f"Windows exit {status}"
     missing = re.search(rb"WXE32: missing ([a-zA-Z0-9._!<>@-]{1,512})", output)
-    exception = re.search(rb"WXE32: unhandled exception (0x[0-9a-fA-F]{8})", output)
-    exception64 = re.search(rb"WXE64: unhandled exception (0x[0-9a-fA-F]{8})", output)
-    crash = re.search(rb"--- Thread Crash Report ---", output)
-    aborted = re.search(rb"WXE32: abort(?:\r?\n|$)", output)
-    failure = min((m for m in (missing, exception, exception64, crash, aborted) if m),
-                  key=lambda m: m.start(), default=None)
+    # Keep a separate diagnostic for each worker failure. A later optional
+    # lookup must never be attached to a previous delay-load exception.
+    events = re.compile(
+        rb"WXE32: unresolved (?:module |ordinal )?(?P<lookup>[a-zA-Z0-9._!@-]{1,144})"
+        rb"|WXE(?P<bits>32|64): unhandled exception (?P<exception>0x[0-9a-fA-F]{8})"
+        rb"|(?P<crash>--- Thread Crash Report ---)"
+        rb"|(?P<abort>WXE32: abort(?:\r?\n|$))")
+    failure = bool(missing)
     if missing:
         result += f"  missing {missing[1].decode('ascii')}"
-    if exception:
-        result += f"  unhandled {exception[1].decode('ascii')}"
-    if exception64:
-        result += f"  PE32+ unhandled {exception64[1].decode('ascii')}"
-    if crash:
-        result += "  guest thread crashed"
-    if aborted:
-        result += "  CRT abort"
-    if (timed_out or status or failure) and not missing:
-        # Optional probes can continue on another thread after an exception.
-        # Only report the preceding lookup, without attributing causality.
-        before = output[:failure.start()] if failure else output
-        lookups = re.findall(rb"WXE32: unresolved (?:module |ordinal )?([a-zA-Z0-9._!@-]{1,144})", before)
-        if lookups:
-            result += f"  last preceding unresolved lookup {lookups[-1].decode('ascii')}"
+    lookup = None
+    for event in events.finditer(output):
+        if event["lookup"]:
+            lookup = event["lookup"].decode("ascii")
+            continue
+        failure = True
+        if event["exception"]:
+            arch = "PE32+ " if event["bits"] == b"64" else ""
+            result += f"  {arch}unhandled {event['exception'].decode('ascii')}"
+        elif event["crash"]:
+            result += "  guest thread crashed"
+        else:
+            result += "  CRT abort"
+        if lookup and (event["bits"] == b"32" or event["abort"]):
+            result += f"  last preceding unresolved lookup {lookup}"
+        lookup = None
+    if lookup and (timed_out or status) and not failure:
+        result += f"  last preceding unresolved lookup {lookup}"
     success = not timed_out and status == 0 and not failure
     # A launcher can exit cleanly while its real bootstrap fails. Match
     # only children observed in this run and require the complete TID.
     for child in re.finditer(rb"wxe spawn: '[^'\r\n]*/OfficeClickToRun\.exe' -> T(\d+) \(pe32\+", output, re.I):
         pattern = rb"lxe exit: tid=" + child[1] + rb" parent=\d+ code=(\d+)\b"
-        ended = re.search(pattern, output[child.end():])
-        if ended:
+        child_log = output[child.end():]
+        ended = re.search(pattern, child_log)
+        fault = re.search(rb"--- Thread Crash Report ---[^\n]*\n[^\n]*\bTID:\s*" + child[1] + rb"\b", child_log)
+        if fault and (not ended or fault.start() < ended.start()):
+            result += "  OfficeClickToRun.exe main thread crashed"
+            success = False
+        elif ended:
             code = int(ended[1])
             result += f"  OfficeClickToRun.exe exit {code:#x}"
             success = success and code == 0
@@ -281,6 +314,8 @@ def main():
                         help="Check all four pinned retail cabinets through the PE32 FDI API")
     parser.add_argument("--odt-local", action="store_true",
                         help="Stage the local retail cabinets beside the extracted deployment tool")
+    parser.add_argument("--odt-payload", action="store_true",
+                        help="Include pinned x64 retail streams and catalogs in the local ODT source")
     parser.add_argument("--inspector-probe", action="store_true",
                         help="Also test the managed desktop package inspector from the retail cabinet")
     parser.add_argument("--setup64", type=Path, help="Office/Setup64.exe from 16.0.17928.20148")
@@ -308,6 +343,8 @@ def main():
         parser.error("--trust-root requires --retail-root")
     if args.trust_crls and not args.trust_root:
         parser.error("--trust-crls requires --trust-root")
+    if args.odt_payload:
+        args.odt_local = True
     if args.odt_local and not (args.odt and args.retail_root):
         parser.error("--odt-local requires --odt and --retail-root")
     if args.inspector_probe and not args.retail_root:

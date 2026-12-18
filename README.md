@@ -175,17 +175,14 @@ reopened an ODT file and Calc evaluated `=A1+A2` with 12 and 30. Draw and
 Impress also opened. On [WXE](docs/wxe/cli.md#libreoffice), the Windows x64
 build reports its version. [Windows desktop support is in progress](https://github.com/brianmayclone/anyos/issues/7).
 
-[Microsoft Office installation on WXE](docs/wxe/office.md) is blocked.
-The Deployment Tool opens its preparation window under
-[WXE on x86-64](docs/wxe/pe32.md). The retail launcher starts `Setup32.exe`,
-which reads its embedded product configuration, opens the version cabinet
-and copies it into the Click-to-Run staging directory. The next step is
-[verifying the signed cabinet](https://github.com/brianmayclone/anyos/issues/173).
-The original 64-bit integration helper launches
-the Click-to-Run client as a separate process. The client
-exits with a C++ exception. Guest tests cover HTTP over loopback, pipes,
-timers and registry data across both Windows architectures. Word and
-Excel have yet to launch.
+[Microsoft Office installation on WXE](docs/wxe/office.md) remains
+in progress. The original [32-bit setup](docs/wxe/pe32.md) verifies
+the signed bootstrap and version cabinet, extracts the setup files and
+starts the 64-bit Click-to-Run process. That process runs its own C++
+exception handlers and starts workers. In an offline anyOS guest with
+the original x64 data streams, setup still waits in the preparation
+window. [Installation, Word and Excel](https://github.com/brianmayclone/anyos/issues/38)
+remain unverified.
 
 | GIMP 2.10.34 · LXE | Vulkan cube · LXE |
 |:---:|:---:|

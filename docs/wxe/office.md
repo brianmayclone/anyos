@@ -15,12 +15,12 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Component | PE architecture | Result |
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
-| Extracted ODT `setup.exe /configure odt.xml` | i386 | Read the XML through MSXML 6 and opened a preparation window. The offline run returned 3 |
-| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. Its child read the product metadata and copied the version cabinet. It then needed [WinTrust #173](https://github.com/brianmayclone/anyos/issues/173) |
+| Extracted ODT `setup.exe /configure odt.xml` | i386 | With the local x64 data set, read the XML through MSXML 6, opened a preparation window and started the signed 64-bit Click-to-Run executable. The launcher was waiting at 60 seconds |
+| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. Its child verified the signed bootstrap and version cabinet, read the product metadata and launched Click-to-Run. Setup was still preparing after 150 seconds |
 | `InspectorOfficeGadget.exe` from `i320.cab` | i386 managed PE | A separate launch stopped at `mscoree.dll!_CorExeMain` with code 127 |
 | Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
-| `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
+| `OfficeClickToRun.exe` | AMD64 | Executed its original C++ handlers, including a rethrow, and started worker threads. Several workers exited normally. The main process remained live during the deployment test |
 | `IntegratedOffice.exe` | AMD64 | Launched the adjacent `OfficeC2RClient.exe`. In a follow-up run the parent returned 3 and the client continued independently until its C++ exception |
 
 The retail probe passed the [window storage fault #110](https://github.com/brianmayclone/anyos/issues/110),
@@ -72,11 +72,17 @@ creation and closing, starting a send, waiting for a response and
 receiving headers. DNS events, exact wire-byte send counts, asynchronous
 completion, Office CDN access and proxy login remain unverified.
 
-The three x64 probes launched each component from the same cabinet
-individually. They do not verify deployment, service installation,
-activation, Word or Excel. The client also calls unresolved resource,
-formatting and CRT functions before the throw. The original cause of that
-exception remains undetermined. The full offline suite also ran the optional
+The individual helper probes predate the deployment test. The newer
+[Win64 exception path #191](https://github.com/brianmayclone/anyos/issues/191)
+allows the loaded runtime to run its own language handlers. The original
+worker now uses [extended mutexes #203](https://github.com/brianmayclone/anyos/issues/203)
+and [WinRT strings #205](https://github.com/brianmayclone/anyos/issues/205).
+[Shared CRT conversions #206](https://github.com/brianmayclone/anyos/issues/206)
+fixed the null end-pointer fault after a missing `wcstol` call. The launcher
+still waits for the main process. Installing the service, completing
+deployment, activation and interactive use of Word and Excel remain open.
+
+The full offline suite also ran the optional
 signed-file query against the original deployment tool and returned 0.
 [The metadata decoder #167](https://github.com/brianmayclone/anyos/issues/167)
 reads the product description from the nested Authenticode message.
@@ -156,7 +162,34 @@ and `--odt-local`. The runner stages only the four cabinets under the
 deployment tool's `Office/Data` directory and rechecks the setup executable.
 It sets [SourcePath and Version](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/office-deployment-tool-configuration-options)
 in the XML. The retail disc launcher stays in a separate directory.
-The full Office data streams are still absent.
+The optional `--odt-payload` mode includes the four x64 streams,
+their catalogs, versioned cabinet aliases and support files. It implies
+`--odt-local`. Each additional file must match the [SHA-256 manifest](../../tests/compat/office_x64.sha256).
+This mode uses a 12 GiB guest disk and stages about 2.8 GiB of vendor files
+in a private temporary directory. The x86 application streams are excluded.
+The runner leaves the original setup executable and license prompt intact.
+
+For the signed bootstrap path, supply the Microsoft Root Certificate
+Authority 2010 DER certificate with `--trust-root`. The [WinTrust verifier](https://github.com/brianmayclone/anyos/issues/173)
+also needs the signed DER revocation lists in the directory passed to
+`--trust-crls`. Use the filenames listed by `windows_office.py --help`.
+The guest checks signatures and freshness. These inputs affect only the
+disposable WXE profile.
+
+```sh
+python3 tests/compat/windows_office.py \
+  --odt /path/to/officedeploymenttool_20527-20150.exe \
+  --retail-root /path/to/mounted/media --odt-payload \
+  --trust-root /path/to/msroot2010.crt --trust-crls /path/to/crls \
+  --output build/office-x64-check
+```
+
+The PE32 preparation and error windows use separate GDI surfaces.
+The four-cabinet test displayed the installer’s own error 30015-2031 (6)
+using the native font engine, with a working SysLink control in the
+separate UI probe. The `i386.exe lraw` fixture tests foreground
+`WM_INPUT` with a press and release on its client area. It accepts no
+background device registrations.
 
 Add `--inspector-probe` to extract the package inspector with
 `cabextract` and run it independently on a fresh snapshot. The
@@ -286,11 +319,12 @@ lookup, virtual unwinding and compiler-generated `__try`, `__finally` and
 `__except` scopes. Its C++ test checks typed scalar catches, cleanup and
 a direct rethrow. Separate runs verify that unhandled software exceptions
 keep their code and that resuming a noncontinuable exception fails.
-WXE currently handles version 1 PE unwind records and direct imports of
-the C language handler or MSVC FH3 for simple values. Unknown handlers,
-compressed FH4 tables, complex C++ object matching, arbitrary rethrows,
-machine frames and hardware fault translation remain outside this subset.
-The original Office exception may still require an unsupported handler.
+WXE handles version 1 PE unwind records and direct imports of the
+C language handler or MSVC FH3 for simple values. It can dispatch to a
+loaded language handler and unwind to a verified active frame. The
+original runtime can interpret its own metadata. A general built-in
+FH4 decoder, arbitrary C++ object matching, machine frames and hardware
+fault translation remain outside this subset.
 
 The separate `tls.exe` fixture checks the [static TLS slot fix #45](https://github.com/brianmayclone/anyos/issues/45).
 Optimized Win64 executables can read vector slot zero directly. WXE now
