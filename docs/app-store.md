@@ -96,7 +96,16 @@ The runtime mounts private [proc and sysfs views](https://github.com/brianmayclo
 [POSIX message queues](https://github.com/brianmayclone/anyos/issues/434). After [binding the hosts file](https://github.com/brianmayclone/anyos/issues/441)
 and [shared memory](https://github.com/brianmayclone/anyos/issues/448), crun mounts
 [read-only views of both controllers](https://github.com/brianmayclone/anyos/issues/454).
-Podman exits with 126 when crun tries to [create the null device](https://github.com/brianmayclone/anyos/issues/453).
+The runtime creates six [private character devices](https://github.com/brianmayclone/anyos/issues/453)
+and verifies [ownership through open descriptors](https://github.com/brianmayclone/anyos/issues/461).
+It generates a seccomp profile, protects [the sysctl subtree](https://github.com/brianmayclone/anyos/issues/464)
+and switches to the container root. Podman exits with 126 at
+[PR_SET_KEEPCAPS](https://github.com/brianmayclone/anyos/issues/469).
+
+Separate [seccomp tests](https://github.com/brianmayclone/anyos/issues/463) verify
+classic BPF filter enforcement on x86-64 and i386. The implemented actions are
+allow, errno, kill thread and kill process. Listener notifications and thread
+synchronization are unsupported.
 
 In a disposable diagnostic run past the version check, Docker enabled
 [IPv4 forwarding](https://github.com/brianmayclone/anyos/issues/402) and
@@ -107,7 +116,10 @@ runc mounted devpts and [tmpfs below sysfs](https://github.com/brianmayclone/any
 The [read-only cgroup bind](https://github.com/brianmayclone/anyos/issues/436) succeeded.
 Docker mounted POSIX message queues and [private shared memory](https://github.com/brianmayclone/anyos/issues/444).
 After [binding the generated configuration files](https://github.com/brianmayclone/anyos/issues/441),
-Docker exited with 125 when runc tried to [create the null device](https://github.com/brianmayclone/anyos/issues/453).
+runc created the six devices and completed a [multithreaded root switch](https://github.com/brianmayclone/anyos/issues/459).
+The furthest diagnostic run exited with 125 when runc tried to
+[mask the firmware path](https://github.com/brianmayclone/anyos/issues/468).
+Some retries encountered an earlier [shim connection failure](https://github.com/brianmayclone/anyos/issues/465).
 Neither run reached the greeting.
 
 The [guest test](../tests/compat/linux_containers.py) installs both packages in a
