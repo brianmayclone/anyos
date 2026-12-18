@@ -78,9 +78,19 @@ No OpenCL conformance version is claimed.
 This preview supports one context device, synchronous in-order queues,
 read/write buffers, completion events, and single-argument kernels with a
 local width of 64. The driver accepts the restricted SPIR-V subset through
-`clCreateProgramWithIL`. It has no online OpenCL C compiler, image objects,
-profiling or full GL sharing. Applications calling unsupported entry
-points may fail. Keep the driver out of the system-wide vendor directory.
+`clCreateProgramWithIL`. Online OpenCL C compilation, profiling and full
+GL sharing remain unavailable. Keep the driver out of the system-wide
+vendor directory.
+
+The ICD can transfer rectangles through a 2D view of an existing
+read/write buffer. A guest test wrote a 64 × 64 image, ran a Grid kernel
+on the same buffer and read the result through the image view. All 4,096
+values matched and the guard word remained intact. The view accepts
+unsigned 8-, 16- and 32-bit R, normalized 8-bit RGBA and BGRA, and
+floating-point RGBA. Query `CL_DEVICE_IMAGE_PITCH_ALIGNMENT` for the
+required row alignment in pixels. Kernels still take buffers. Standalone
+images, image instructions and samplers remain unsupported, so
+`CL_DEVICE_IMAGE_SUPPORT` stays false.
 
 In addition to the CLI's word kernels, the ICD accepts a single
 `__global uchar *` or `__global ushort *` buffer indexed by global ID.
