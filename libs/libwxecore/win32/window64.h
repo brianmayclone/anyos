@@ -12,6 +12,7 @@ typedef struct {
     u32 style, extended, tid, serial, size;
     int owner_button, drawing;
     unsigned char *extra;
+    struct WindowProperty *properties;
     Annotation *annotations;
 } Window64;
 static Window64 bindings[WINDOWS];
@@ -24,6 +25,7 @@ static Window64 *binding(uintptr_t h) {
     return NULL;
 }
 static void release_binding(Window64 *b) {
+    free_properties(b->properties);
     wxe_acc_destroy(b->annotations);
     if (b->extra)
         free(b->extra);

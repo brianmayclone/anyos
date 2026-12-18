@@ -175,6 +175,7 @@ static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
     return wide(h, &msg) && dialog_commands == 0xb02 && dialog_source == cancel;
 }
 
+#include "windows_properties.h"
 static int test_window_data(int visible) {
     uintptr_t user = LoadLibraryA("user32.dll");
     read_field = GetProcAddress(user, "GetWindowLongPtrW");
@@ -206,6 +207,7 @@ static int test_window_data(int visible) {
         data_events = 0;
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
         uintptr_t (*root)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
+        if (!test_properties(h, 0)) return 0;
         if (!root || root(0, 2) || GetLastError() != 1400 || root(h, 0) || GetLastError() != 87 ||
             root(h, 2) != h || root(h, 3) != h)
             return 0;

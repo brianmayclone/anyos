@@ -1352,6 +1352,7 @@ static int name_test(void) {
 #include "windows_ui_threads.h"
 #include "windows_syslink.h"
 
+#include "windows_properties.h"
 static int window_test(void) {
     u32 msg = RegisterWindowMessageW(L"WxeProbeEvent");
     if (msg < 0xc000 || msg > 0xffff || RegisterWindowMessageA("WxeProbeEvent") != msg ||
@@ -1372,6 +1373,7 @@ static int window_test(void) {
         return 0;
     u32 (__stdcall *ancestor)(u32, u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "GetAncestor");
     u32 popup = CreateWindowExW(0, atom, L"owned", 0x80000000u, 0, 0, 0, 0, h, 0, loaded, 0);
+    if (!test_properties(h, popup)) return 0;
     if (!ancestor || !popup || ancestor(h, 2) != h || ancestor(popup, 1) != 1 ||
         ancestor(popup, 2) != popup || ancestor(popup, 3) != h || !DestroyWindow(popup) ||
         ancestor(popup, 2) || GetLastError() != 1400)

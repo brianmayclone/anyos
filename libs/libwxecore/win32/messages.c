@@ -32,6 +32,7 @@ typedef struct {
     int owner_button, drawing;
     u8 *extra;
     u32 serial;
+    struct WindowProperty *properties;
     Annotation *annotations;
 } Owner;
 static u32 generation;
@@ -121,6 +122,8 @@ static void release_children(uintptr_t h);
 static void discard(u32 tid, uintptr_t h);
 #endif
 
+struct WindowProperty;
+static void free_properties(struct WindowProperty *list);
 #include "raw_input.h"
 #ifdef _M_X64
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
@@ -326,6 +329,8 @@ u32 WIN(SetWindowLongA, 12) SetWindowLongA(u32 h, int index, u32 value) {
     return window_long(h, index, 1, value);
 }
 #endif
+#include "window_props.h"
+
 // Take one snapshot under the message queue lock. GA_PARENT excludes
 // owners, GA_ROOT walks only WS_CHILD parents, GA_ROOTOWNER also follows
 // owners of top-level windows. No callback or anyUI IPC while locked.
@@ -373,6 +378,7 @@ static void discard(u32 tid, uintptr_t h) {
 #ifdef _M_IX86
 static void release_owner(Owner *owner) {
     raw_destroy(owner->h);
+    free_properties(owner->properties);
     wxe_acc_destroy(owner->annotations);
     wxe_release_window_dc(owner->h);
     if (owner->extra)
