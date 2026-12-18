@@ -37,7 +37,7 @@ enum {
     BAD_AUTH = 1747, UNSUPPORTED = 1764, BAD_STUB_DATA = 1783,
     RESERVE = 1, LISTEN = 2, PROBE = 3, SEND = 4, RECEIVE = 5, REPLY = 6, CANCEL = 7,
     SET_INTERFACE = 8, CHECK_INTERFACE = 9,
-    NEGOTIATE = 9, WINNT = 10, PRIVACY = 6,
+    NEGOTIATE = 9, WINNT = 10, GSS_KERBEROS = 16, PRIVACY = 6,
     MAX_NAME = 128, MAX_BINDINGS = 64, MAX_INTERFACES = 32
 };
 typedef struct {
@@ -60,7 +60,7 @@ typedef struct {
 } Interface;
 static Binding bindings[MAX_BINDINGS];
 static Interface interfaces[MAX_INTERFACES];
-static u32 lock, generation, listening, running, auth;
+static u32 lock, generation, listening, running, registered_services;
 
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
@@ -464,7 +464,8 @@ static u32 deliver(WxePacket *p, void *input) {
         leave();
         return NO_INTERFACE;
     }
-    if ((slot->flags & 8) && (!auth || p->service != WINNT)) {
+    if ((slot->flags & 8) && (p->service != WINNT ||
+        !(registered_services & ((1u << WINNT) | (1u << NEGOTIATE))))) {
         leave();
         return DENIED;
     }
@@ -561,12 +562,15 @@ u32 WIN(RpcServerUseProtseqEpW, 16)
 }
 u32 WIN(RpcServerRegisterAuthInfoW, 16)
     RpcServerRegisterAuthInfoW(const u16 *principal, u32 service, void *key_fn, void *key_arg) {
-    if (service != WINNT && service != NEGOTIATE)
+    if (service != WINNT && service != NEGOTIATE && service != GSS_KERBEROS)
         return BAD_AUTH;
     if ((principal && *principal) || key_fn || key_arg)
         return UNSUPPORTED;
     enter();
-    auth = WINNT;
+    // A server can advertise multiple services before starting its listener.
+    // Registration grants no credentials. Only WINNT and Negotiate can match
+    // a local peer. Kerberos bindings still require a ticket provider.
+    registered_services |= 1u << service;
     leave();
     return 0;
 }
