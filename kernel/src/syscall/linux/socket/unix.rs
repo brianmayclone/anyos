@@ -92,6 +92,7 @@ pub(crate) struct SocketNode {
 }
 
 struct Binding {
+    packet: bool,
     node: Arc<SocketNode>,
     /// Linux sockaddr_un as bound by the caller, independent of the
     /// translated filesystem key and of any later mount alias.
@@ -148,7 +149,7 @@ fn address(p: u64, n: u64, bind: bool) -> Result<(Address<'static>, Vec<u8>), i3
         return Ok((Address::Name(Cow::Owned(name.to_vec()), netns::current_id()), bytes));
     }
     let path = core::str::from_utf8(name.split(|b| *b == 0).next().unwrap()).map_err(|_| EINVAL)?;
-    let translated = linux_translate_path(path);
+    let translated = linux_translate_absolute_path(&linux_lookup_path(path)?);
     let absolute = linux_resolve_translated_path(&translated, !bind, true)?;
     if bind && mounts::readonly(&absolute) {
         return Err(30);
@@ -197,7 +198,8 @@ fn install(id: u32, state: LinuxSocketState) -> bool {
     };
     let mut sockets = LINUX_SOCKETS.lock();
     let socket = &mut sockets[i];
-    if socket.kind != LinuxSocketKind::UnixStream || !matches!(socket.state, LinuxSocketState::New)
+    if !matches!(socket.kind, LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket)
+        || !matches!(socket.state, LinuxSocketState::New)
     {
         return false;
     }
@@ -210,6 +212,8 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
         Ok(value) => value,
         Err(e) => return linux_err(e),
     };
+    let Some(socket) = socket_entry(id) else { return linux_err(EBADF) };
+    let packet = socket.kind == LinuxSocketKind::UnixSeqpacket;
     let token = NEXT.fetch_add(1, Ordering::Relaxed);
     let owner = handlers::sys_getuid();
     let group = handlers::sys_getgid();
@@ -230,6 +234,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
         return linux_err(EINVAL);
     }
     bindings.push(Binding {
+        packet,
         name,
         node: Arc::new(SocketNode {
             token,
@@ -372,6 +377,8 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     };
     let uid = handlers::sys_getuid();
     let gid = handlers::sys_getgid();
+    let Some(socket) = socket_entry(id) else { return linux_err(EBADF) };
+    let packet = socket.kind == LinuxSocketKind::UnixSeqpacket;
     let (token, launcher, listener, name) = {
         let bindings = BINDINGS.lock();
         let Some(b) = bindings.iter().find(|b| address.matches(b)) else {
@@ -385,6 +392,9 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         };
         if b.node.launcher.is_none() && !b.node.permits(uid, gid, 2) {
             return linux_err(EACCES);
+        }
+        if b.packet != packet {
+            return linux_err(if address.abstract_name() { ECONNREFUSED } else { 91 }); // EPROTOTYPE
         }
         let Some(listener) = b.listener else {
             return linux_err(ECONNREFUSED);
@@ -412,15 +422,15 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     let Some(client) = Peer::current() else {
         return linux_err(ESRCH);
     };
-    let Some(peer) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
+    let Some(peer) = socket_alloc(socket.kind, 0) else {
         return linux_err(ENOMEM);
     };
     let rx = if launcher.is_some() {
         anon_pipe::create_service_stream()
     } else {
-        anon_pipe::create_socket(false)
+        anon_pipe::create_socket(packet)
     };
-    let tx = anon_pipe::create_addressed_stream(name);
+    let tx = anon_pipe::create_addressed_socket(name, packet);
     if rx == 0 || tx == 0 {
         for p in [rx, tx] {
             if p != 0 {
@@ -435,7 +445,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         peer: listener,
         rx,
         tx,
-        packet: false,
+        packet,
     };
     socket_set_state(
         peer,
@@ -443,7 +453,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
             peer: client,
             rx: tx,
             tx: rx,
-            packet: false,
+            packet,
         },
     );
     let outcome = {

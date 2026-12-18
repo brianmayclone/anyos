@@ -41,6 +41,7 @@ static NEXT_STREAM_KEY: AtomicU64 = AtomicU64::new(1);
 const IPPROTO_UDP: u64 = 17;
 
 const SOL_SOCKET: u64 = 1;
+const SO_TYPE: u64 = 3;
 const SO_ERROR: u64 = 4;
 const SO_SNDBUF: u64 = 7;
 const SO_RCVBUF: u64 = 8;
@@ -72,6 +73,7 @@ fn udp_has_route(dst: Ipv4Addr) -> bool {
 enum LinuxSocketKind {
     Empty,
     UnixStream,
+    UnixSeqpacket,
     Route,
     InetStream,
     InetDatagram,
@@ -187,6 +189,7 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
         #[cfg(target_arch = "x86_64")]
         (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == uevent::PROTOCOL as u64 && netns::current_id() == 0 => LinuxSocketKind::Route,
         (AF_UNIX, SOCK_STREAM) if protocol == 0 => LinuxSocketKind::UnixStream,
+        (AF_UNIX, SOCK_SEQPACKET) if protocol == 0 => LinuxSocketKind::UnixSeqpacket,
         (AF_UNIX, _) => return linux_err(EPROTONOSUPPORT),
         _ => return linux_err(EAFNOSUPPORT),
     };
@@ -358,7 +361,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
             0
         }
-        LinuxSocketKind::UnixStream => unix::connect(socket_id, addr_ptr, addr_len),
+        LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket => unix::connect(socket_id, addr_ptr, addr_len),
         LinuxSocketKind::Route => linux_err(EOPNOTSUPP),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
@@ -491,7 +494,7 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
             0
         }
-        LinuxSocketKind::UnixStream => unix::bind(socket_id, addr_ptr, addr_len, None),
+        LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket => unix::bind(socket_id, addr_ptr, addr_len, None),
         LinuxSocketKind::Route => route::bind(socket_id, addr_ptr, addr_len),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
@@ -963,7 +966,7 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         Some(entry) => entry,
         None => return linux_err(EBADF),
     };
-    if entry.kind == LinuxSocketKind::UnixStream {
+    if matches!(entry.kind, LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket) {
         return unix::socket_name(entry.state, false, addr_ptr, addrlen_ptr);
     }
     // The TCP control block holds the actual local address and port for
@@ -1068,14 +1071,15 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
         return linux_err(EFAULT);
     }
     let Some(peer) = unix::Peer::current() else { return linux_err(ESRCH) };
-    let Some(a) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
+    let packet = ty & SOCK_TYPE_MASK == SOCK_SEQPACKET;
+    let kind = if packet { LinuxSocketKind::UnixSeqpacket } else { LinuxSocketKind::UnixStream };
+    let Some(a) = socket_alloc(kind, 0) else {
         return linux_err(ENOMEM);
     };
-    let Some(b) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
+    let Some(b) = socket_alloc(kind, 0) else {
         socket_decref(a);
         return linux_err(ENOMEM);
     };
-    let packet = ty & SOCK_TYPE_MASK == SOCK_SEQPACKET;
     let rx = anon_pipe::create_socket(packet);
     let tx = anon_pipe::create_socket(packet);
     if rx == 0 || tx == 0 {
@@ -1305,6 +1309,10 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             return linux_err(92); // ENOPROTOOPT
         }
         socket.errors.enabled as u32
+    } else if level == SOL_SOCKET && optname == SO_TYPE
+        && matches!(socket.kind, LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket)
+    {
+        if socket.kind == LinuxSocketKind::UnixSeqpacket { SOCK_SEQPACKET as u32 } else { SOCK_STREAM as u32 }
     } else if level == SOL_SOCKET && optname == SO_PASSCRED {
         socket.passcred as u32
     } else if level == SOL_SOCKET && matches!(optname, SO_SNDBUF | SO_RCVBUF) {
@@ -1717,7 +1725,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                     LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream => {
                         LinuxSocketState::New
                     }
-                    LinuxSocketKind::UnixStream => LinuxSocketState::New,
+                    LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket => LinuxSocketState::New,
                     LinuxSocketKind::Route => LinuxSocketState::Route(route::Route::default()),
                     LinuxSocketKind::Empty => LinuxSocketState::Empty,
                 },

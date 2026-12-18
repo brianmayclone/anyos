@@ -131,8 +131,8 @@ pub(crate) fn create_socket(packet: bool) -> u32 {
     allocate(packet, !packet, PIPE_BUF_SIZE, None)
 }
 
-pub(crate) fn create_addressed_stream(address: Arc<[u8]>) -> u32 {
-    allocate(false, true, PIPE_BUF_SIZE, Some(Box::new(Endpoint::Destination(address))))
+pub(crate) fn create_addressed_socket(address: Arc<[u8]>, packet: bool) -> u32 {
+    allocate(packet, !packet, PIPE_BUF_SIZE, Some(Box::new(Endpoint::Destination(address))))
 }
 
 pub(crate) fn destination(id: u32) -> Option<Arc<[u8]>> {

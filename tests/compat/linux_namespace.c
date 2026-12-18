@@ -1375,6 +1375,42 @@ static int socket_owner(void) {
     return 0;
 }
 
+static int named_seqpacket(void) {
+    char home[] = "/tmp/packet-XXXXXX";
+    CHECK(mkdtemp(home));
+    int dir = open(home, O_PATH | O_DIRECTORY);
+    int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    CHECK(dir >= 0 && listener >= 0);
+    CHECK((fcntl(listener, F_GETFD) & FD_CLOEXEC) && (fcntl(listener, F_GETFL) & O_NONBLOCK));
+    struct sockaddr_un address = {.sun_family=AF_UNIX};
+    snprintf(address.sun_path, sizeof(address.sun_path), "/proc/self/fd/%d/attach", dir);
+    CHECK(!bind(listener, (struct sockaddr *)&address, sizeof(address)));
+    CHECK(!close(dir) && !listen(listener, 4));
+    CHECK(accept(listener, NULL, NULL) < 0 && errno == EAGAIN);
+    snprintf(address.sun_path, sizeof(address.sun_path), "%s/attach", home);
+    int wrong = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(wrong >= 0 && connect(wrong, (struct sockaddr *)&address, sizeof(address)) < 0);
+    CHECK(errno == EPROTOTYPE && !close(wrong));
+    int client = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    CHECK(client >= 0 && !connect(client, (struct sockaddr *)&address, sizeof(address)));
+    int peer = accept4(listener, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    int kind = 0;
+    socklen_t len = sizeof(kind);
+    CHECK(peer >= 0 && !getsockopt(peer, SOL_SOCKET, SO_TYPE, &kind, &len));
+    CHECK(kind == SOCK_SEQPACKET && (fcntl(peer, F_GETFD) & FD_CLOEXEC));
+    CHECK(!unlink(address.sun_path) && !close(listener) && !rmdir(home));
+    CHECK(write(client, "abc", 3) == 3 && write(client, "next", 4) == 4);
+    char bytes[8];
+    CHECK(read(peer, bytes, 2) == 2 && !memcmp(bytes, "ab", 2));
+    CHECK(read(peer, bytes, sizeof(bytes)) == 4 && !memcmp(bytes, "next", 4));
+    CHECK(read(peer, bytes, sizeof(bytes)) < 0 && errno == EAGAIN);
+    CHECK(write(peer, "yes", 3) == 3 && read(client, bytes, sizeof(bytes)) == 3);
+    CHECK(!memcmp(bytes, "yes", 3));
+    CHECK(!close(client) && !close(peer));
+    puts("UNIX SEQPACKET PASS");
+    return 0;
+}
+
 static int local_socket(void) {
     char home[] = "/tmp/ipctest-XXXXXX";
     CHECK(mkdtemp(home) != NULL);
@@ -1994,6 +2030,7 @@ int main(void) {
     CHECK(edge_notifications() == 0);
     CHECK(udp_route() == 0);
     CHECK(local_socket() == 0);
+    CHECK(named_seqpacket() == 0);
     CHECK(credential_socket() == 0);
     CHECK(rights_socket() == 0);
     CHECK(statm_rights() == 0);
