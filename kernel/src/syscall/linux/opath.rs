@@ -169,6 +169,15 @@ pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
     }
 }
 
+/// Keep the originally opened socket pinned across UNIX connect. Reuse of
+/// its filename cannot redirect an existing handle to a different listener.
+pub(super) fn live_socket(id: u32) -> Result<Arc<SocketNode>, i32> {
+    let file = get(id).ok_or(ENOENT)?;
+    let PathStat::Socket(node) = &file.stat else { return Err(ECONNREFUSED) };
+    attached_path(id, false)?;
+    Ok(node.clone())
+}
+
 pub(super) fn fifo_info(id: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
     match &get(id)?.stat {
         PathStat::Fifo(info) => Some(info.clone()),
