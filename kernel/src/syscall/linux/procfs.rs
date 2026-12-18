@@ -60,6 +60,7 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
             file,
             pid,
             position: 0,
+            mount: mounts::proc_mount_id(abs),
         }) {
             Some(fd) => fd,
             None => return linux_err(EBADF),
@@ -251,7 +252,7 @@ pub(super) fn follow_proc_root(mut path: &str) -> &str {
 /// the printable readlink target. Only our own Linux descriptor table can
 /// supply a directory, and it must still be attached under this LXE root.
 pub(super) fn proc_directory_suffix(path: &str) -> Result<Option<String>, i32> {
-    use crate::{fs::fd_table::FdKind, fs::file::FileType, task::scheduler};
+    use crate::task::scheduler;
     for (index, _) in path.match_indices("/fd/") {
         let Some((number, suffix)) = path[index + 4..].split_once('/') else { continue };
         let parent = crate::fs::path::normalize(&path[..index + 3]);
@@ -260,38 +261,43 @@ pub(super) fn proc_directory_suffix(path: &str) -> Result<Option<String>, i32> {
             return Err(ENOENT);
         }
         let fd = number.parse::<u32>().map_err(|_| ENOENT)?;
-        let entry = scheduler::thread_fd_get(pid, fd).ok_or(ENOENT)?;
-        let native = match entry.kind {
-            FdKind::File { global_id } => {
-                use crate::fs::vfs;
-                // A concurrent close can recycle the global slot. Pin it
-                // and recheck the caller's entry before resolving the name.
-                if !vfs::try_incref(global_id) {
-                    return Err(ENOENT);
-                }
-                let result = (|| {
-                    if !scheduler::thread_fd_get(pid, fd).is_some_and(|e| e.kind == entry.kind) {
-                        return Err(ENOENT);
-                    }
-                    if vfs::fstat(global_id).map_err(fs_errno)?.0 != FileType::Directory {
-                        return Err(ENOTDIR);
-                    }
-                    vfs::get_fd_path(global_id).map_err(fs_errno)
-                })();
-                vfs::decref(global_id);
-                result?
-            }
-            FdKind::LinuxPath { id } => opath::directory(id)?,
-            FdKind::None => return Err(ENOENT),
-            _ => return Err(ENOTDIR),
-        };
-        if !linux_path_under_rootfs(&current_linux_rootfs(), &native) {
-            return Err(EACCES);
-        }
-        let base = linux_strip_rootfs(&native);
+        let base = proc_directory_path(pid, fd)?;
         return Ok(Some(crate::fs::path::normalize(&format!("{base}/{suffix}"))));
     }
     Ok(None)
+}
+
+fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
+    use crate::{fs::fd_table::FdKind, fs::file::FileType, task::scheduler};
+    let entry = scheduler::thread_fd_get(pid, fd).ok_or(ENOENT)?;
+    let native = match entry.kind {
+        FdKind::File { global_id } => {
+            use crate::fs::vfs;
+            // A concurrent close can recycle the global slot. Pin it
+            // and recheck the caller's entry before resolving the name.
+            if !vfs::try_incref(global_id) {
+                return Err(ENOENT);
+            }
+            let result = (|| {
+                if !scheduler::thread_fd_get(pid, fd).is_some_and(|e| e.kind == entry.kind) {
+                    return Err(ENOENT);
+                }
+                if vfs::fstat(global_id).map_err(fs_errno)?.0 != FileType::Directory {
+                    return Err(ENOTDIR);
+                }
+                vfs::get_fd_path(global_id).map_err(fs_errno)
+            })();
+            vfs::decref(global_id);
+            result?
+        }
+        FdKind::LinuxPath { id } => opath::directory(id)?,
+        FdKind::None => return Err(ENOENT),
+        _ => return Err(ENOTDIR),
+    };
+    if !linux_path_under_rootfs(&current_linux_rootfs(), &native) {
+        return Err(EACCES);
+    }
+    Ok(linux_strip_rootfs(&native))
 }
 
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
@@ -369,8 +375,20 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
         return None;
     }
     let entry = crate::task::scheduler::current_fd_get(dirfd as u32)?;
-    let crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } = entry.kind else {
-        return None;
+    let crate::fs::fd_table::FdKind::LinuxProc { file, pid, mount, .. } = entry.kind else {
+        // A path rooted at an ordinary directory may cross into a proc
+        // mount, for example openat(old_root_fd, "proc", O_PATH). Only
+        // redirect paths visible in the caller's current mount namespace.
+        if mounts::current().is_none() && !raw_path.split('/').any(|name| name == "proc") {
+            return None;
+        }
+        let tid = crate::task::scheduler::current_tid();
+        let base = proc_directory_path(tid, dirfd as u32).ok()?;
+        let path = crate::fs::path::normalize(&format!("{base}/{raw_path}"));
+        if !linux_path_under_rootfs("/proc", &mounts::pseudo(&path)) {
+            return None;
+        }
+        return Some(linux_lookup_path(&path));
     };
     if !linux_proc_is_dir(file) {
         return Some(Err(ENOTDIR));
@@ -378,8 +396,24 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
     let Some(base) = linux_proc_fd_path(file, pid) else {
         return Some(Err(EBADF));
     };
+    let Some(base) = mounts::proc_alias(mount, base) else {
+        return Some(Err(ENOENT));
+    };
     let path = format!("{}/{}", base, raw_path);
     Some(linux_lookup_path(&path))
+}
+
+/// Keep access probes consistent with procfs open and stat. In particular
+/// /proc/sys is a non-writable directory, including for namespace root.
+pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
+    let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
+    if mode & 2 != 0 && !mapping && !proc_is_link(file) {
+        return linux_err(EACCES);
+    }
+    if mode & 1 != 0 && !linux_proc_is_dir(file) && !proc_is_link(file) {
+        return linux_err(EACCES);
+    }
+    0
 }
 
 pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
@@ -1588,8 +1622,9 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         crate::fs::fd_table::FdKind::Tty | crate::fs::fd_table::FdKind::PtySlave { .. } => {
             Some(String::from("/dev/tty"))
         }
-        crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } => {
-            linux_proc_fd_path(file, pid).or_else(|| Some(String::from("/proc")))
+        crate::fs::fd_table::FdKind::LinuxProc { file, pid, mount, .. } => {
+            let path = linux_proc_fd_path(file, pid).unwrap_or_else(|| String::from("/proc"));
+            mounts::proc_alias(mount, path)
         }
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             Some(format!("socket:[{}]", socket_id))

@@ -151,8 +151,8 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
     if linux_fb_is_path(&abs) {
         return 0;
     }
-    if linux_proc_node(&abs).is_some() {
-        return 0;
+    if let Some((file, _)) = linux_proc_node(&abs) {
+        return proc_access(file, mode);
     }
     let path = linux_translate_path(&abs);
     let resolved = match linux_resolve_translated_path(&path, true, false) {
@@ -1533,13 +1533,13 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
     }
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
         let abs = lookup_path!(&raw_path);
-        if linux_proc_node(&abs).is_some() {
-            return 0;
+        if let Some((file, _)) = linux_proc_node(&abs) {
+            return proc_access(file, mode);
         }
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         return match result {
-            Ok(abs) if linux_proc_node(&abs).is_some() => 0,
-            Ok(_) => linux_err(ENOENT),
+            Ok(abs) => linux_proc_node(&abs)
+                .map_or_else(|| linux_err(ENOENT), |(file, _)| proc_access(file, mode)),
             Err(errno) => linux_err(errno),
         };
     }
@@ -1648,6 +1648,7 @@ pub(super) fn linux_getdents64(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
             file,
             pid,
             position,
+            ..
         } => return linux_getdents64_proc(fd, file, pid, position, dirent_ptr, count),
         crate::fs::fd_table::FdKind::File { global_id } => global_id,
         _ => return linux_err(EBADF),
@@ -1717,6 +1718,7 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
             file,
             pid,
             position,
+            ..
         } => return linux_getdents_proc(fd, file, pid, position, dirent_ptr, count),
         crate::fs::fd_table::FdKind::File { global_id } => global_id,
         _ => return linux_err(EBADF),

@@ -65,6 +65,8 @@ pub(crate) enum BindEntry {
 pub(crate) struct DirectoryBind {
     /// Stable across pivots and namespace copies, distinct for every bind.
     pub pin: Arc<()>,
+    /// Stable identifier for descriptors whose mount moves with pivot_root.
+    pub mount_id: u32,
     pub source: Arc<str>,
     pub target: Arc<str>,
     pub flags: u64,

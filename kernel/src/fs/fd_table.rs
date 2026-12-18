@@ -26,7 +26,7 @@ pub enum FdKind {
     /// Pseudo-terminal slave endpoint backed by a terminal master pipe pair.
     PtySlave { pty_id: u32 },
     /// Read-only procfs node exposed by the lxe Linux ABI.
-    LinuxProc { file: u16, pid: u32, position: u32 },
+    LinuxProc { file: u16, pid: u32, position: u32, mount: u32 },
     /// Socket exposed by the lxe Linux ABI.
     LinuxSocket { socket_id: u32 },
     /// Linux O_PATH descriptor retaining metadata only.

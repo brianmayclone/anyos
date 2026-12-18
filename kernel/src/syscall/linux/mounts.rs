@@ -28,6 +28,43 @@ const PROPAGATION: u64 = MS_UNBINDABLE | MS_PRIVATE | MS_SLAVE | MS_SHARED;
 const MNT_DETACH: u64 = 2;
 const MAX_BINDS: usize = 64;
 
+// The initial LXE root and its implicit procfs start at mount zero.
+// Copies of the namespace preserve ids, but each new bind gets its own.
+fn next_mount_id() -> Result<u32, i32> {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .map_err(|_| ENOMEM)
+}
+
+pub(super) fn proc_mount_id(path: &str) -> u32 {
+    let Some(ns) = current() else { return 0 };
+    let table = ns.bindings.lock();
+    covering(&table, path).map_or(0, |b| b.mount_id)
+}
+
+/// Reconstruct the visible name of a synthetic descriptor using its own
+/// mount. A covered or detached mount cannot redirect to a new alias.
+pub(super) fn proc_alias(mount: u32, path: String) -> Option<String> {
+    let Some(ns) = current() else {
+        return (mount == 0).then_some(path);
+    };
+    let table = ns.bindings.lock();
+    if !pivoted(&table) {
+        return (mount == 0 && covering(&table, &path).is_none()).then_some(path);
+    }
+    let bind = table
+        .iter()
+        .find(|b| b.mount_id == mount && !b.target.starts_with(STACK))?;
+    if bind.source.as_ref() != "/" && !linux_path_under_rootfs(&bind.source, &path) {
+        return None;
+    }
+    let name = rebase(&path, &bind.source, &bind.target);
+    covering(&table, &name)
+        .is_some_and(|visible| visible.mount_id == mount)
+        .then_some(name)
+}
+
 pub(super) fn current() -> Option<Arc<MountNamespace>> {
     if !MountNamespace::active() {
         return None;
@@ -111,10 +148,9 @@ fn descriptor_target(fd: u32) -> Result<String, i32> {
         // proc mount. It has no backing directory in the native VFS.
         crate::fs::fd_table::FdKind::LinuxProc {
             file: LINUX_PROC_ROOT_DIR,
+            mount,
             ..
-        } => {
-            return Ok(String::from("/proc"));
-        }
+        } => return proc_alias(mount, String::from("/proc")).ok_or(ENOENT),
         _ => return Err(ENOTDIR),
     };
     if !linux_path_under_rootfs(&current_linux_rootfs(), &native) {
@@ -504,6 +540,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     }
     table.push(DirectoryBind {
         pin: Arc::new(()),
+        mount_id: 0,
         source: Arc::from("/"),
         target: Arc::from(dest),
         flags: 0,
@@ -540,6 +577,7 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
     }
     table.push(DirectoryBind {
         pin: Arc::new(()),
+        mount_id: next_mount_id()?,
         source: Arc::from("/proc"),
         target: Arc::from(target),
         flags: 0,
@@ -622,6 +660,7 @@ fn mount_ram(
         0,
         DirectoryBind {
             pin: Arc::new(()),
+            mount_id: next_mount_id()?,
             source: Arc::from(source),
             target: Arc::from(target),
             flags: MS_NOSUID | MS_NODEV,
@@ -700,6 +739,7 @@ fn bind_subtree(
     let leaf = entry.is_some();
     let mut copies = alloc::vec![DirectoryBind {
         pin: Arc::new(()),
+        mount_id: next_mount_id()?,
         target: Arc::from(target),
         source: Arc::from(backing),
         flags: root.flags | inherited,
@@ -720,6 +760,7 @@ fn bind_subtree(
             }
             copies.push(DirectoryBind {
                 pin: Arc::new(()),
+                mount_id: next_mount_id()?,
                 target: Arc::from(name),
                 ..b.clone()
             });
@@ -832,6 +873,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     }
     table.push(DirectoryBind {
         pin: Arc::new(()),
+        mount_id: next_mount_id()?,
         source: Arc::from(source),
         target: Arc::from(target),
         flags: 0,

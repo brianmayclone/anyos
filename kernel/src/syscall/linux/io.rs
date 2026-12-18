@@ -439,6 +439,7 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
             file,
             pid,
             position,
+            ..
         } => {
             return linux_read_proc_file(fd, file, pid, position, buf_ptr, len as u32);
         }
@@ -545,6 +546,7 @@ pub(super) fn linux_lseek(fd: u32, offset: u64, whence: u64) -> u64 {
                 file,
                 pid,
                 position,
+                ..
             } => {
                 let size = linux_proc_content_len(file, pid) as i64;
                 let base = match whence {

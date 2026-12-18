@@ -235,6 +235,10 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   original socket name. Across the second root switch the mounted name
   must still connect to the first listener. Closing the listener leaves
   the metadata visible and new connections must fail with `ECONNREFUSED`.
+  The procfs test opens `proc` relative to the old root descriptor, then
+  compares the two names returned through `/proc/self/fd` before and
+  after detaching the old root. Only the surviving alias remains usable
+  by name. A write access probe on `/proc/sys` must fail with `EACCES`.
   Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.
