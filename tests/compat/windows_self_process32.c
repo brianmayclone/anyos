@@ -5,6 +5,7 @@ typedef uint32_t U;
 typedef uint16_t W;
 API int LookupAccountSidW(const W *, const void *, W *, U *, W *, U *, U *);
 API int GetUserNameW(W *, U *);
+API uint8_t GetComputerObjectNameW(int, W *, U *);
 API int GetComputerNameW(W *, U *);
 API int GetTokenInformation(U, U, void *, U, U *);
 typedef struct {
@@ -97,6 +98,15 @@ void mainCRTStartup(void) {
     if (!h || WaitForSingleObject(h, 0) != 258 || GetProcessId(h) || GetLastError() != 5 ||
         OpenProcessToken(h, 8, &token) || GetLastError() != 5 || !CloseHandle(h))
         ExitProcess(5);
+    W host[257];
+    host[0] = 0xfefe;
+    U n = 257;
+    if (GetComputerObjectNameW(0, host, &n) || GetLastError() != 87 ||
+        GetComputerObjectNameW(2, host, 0) || GetLastError() != 87 ||
+        GetComputerObjectNameW(2, host, &n) || GetLastError() != 1351 ||
+        GetComputerObjectNameW(1, 0, &n) || GetLastError() != 1351 ||
+        host[0] != 0xfefe || n != 257 || !GetComputerNameW(host, &n) || !n)
+        ExitProcess(15);
     snapshot(pid);
     ExitProcess(0);
 }

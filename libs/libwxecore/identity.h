@@ -70,3 +70,11 @@ u8 WIN(GetUserNameExW, 12) GetUserNameExW(int format, u16 *out, u32 *size) {
         return identity_error(1332);
     return identity_name(out, size, 1, 1);
 }
+u8 WIN(GetComputerObjectNameW, 12) GetComputerObjectNameW(int format, u16 *out, u32 *size) {
+    (void)out;
+    if (!size || format < 1 || format > 14 || format == 4 || format == 5 || format == 11)
+        return identity_error(87);
+    // WXE currently exposes NetSetupUnjoined. The local host name is not
+    // a directory computer account, even for NameSamCompatible.
+    return identity_error(1351); // ERROR_CANT_ACCESS_DOMAIN_INFO
+}
