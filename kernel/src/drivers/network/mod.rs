@@ -61,6 +61,7 @@ pub fn register(mut driver: Box<dyn NetworkDriver>) {
         old.set_enabled(false);
     }
     driver.set_enabled(true);
+    crate::net::changes::observe(driver.as_ref());
     *net = Some(driver);
 }
 
@@ -101,7 +102,10 @@ pub fn link_up() -> bool {
 
 /// Enable or disable the NIC.
 pub fn set_enabled(enabled: bool) {
-    with_net(|d| d.set_enabled(enabled));
+    with_net(|d| {
+        d.set_enabled(enabled);
+        crate::net::changes::observe(d);
+    });
 }
 
 /// Check if the NIC is enabled.

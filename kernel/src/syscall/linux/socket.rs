@@ -728,7 +728,7 @@ pub(super) fn linux_recvfrom(
         LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => {
             uevent::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None)
         }
-        LinuxSocketState::Route(_) => route::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr),
+        LinuxSocketState::Route(_) => route::recv(fd, socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None),
         LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
             socket_read_flags(fd, buf_ptr, len, flags)
@@ -819,6 +819,13 @@ pub(super) fn linux_sendmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
             return rights::send(fd, tx, &msg, flags, packet).unwrap_or_else(linux_err);
         }
     }
+    if entry.kind == LinuxSocketKind::Route {
+        if msg.count != 1 { return linux_err(EOPNOTSUPP); }
+        return match msg.vector(0) {
+            Ok((base, len)) => linux_sendto(fd, base, len, flags, msg.name, msg.namelen),
+            Err(errno) => linux_err(errno),
+        };
+    }
     socket_send_iov(fd, &msg, flags, entry.kind)
 }
 
@@ -871,6 +878,9 @@ pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
     }
     if let LinuxSocketState::UnixPair { rx, .. } = entry.state {
         return rights::receive(fd, rx, &msg, flags, entry.passcred).unwrap_or_else(linux_err);
+    }
+    if matches!(entry.state, LinuxSocketState::Route(_)) && entry.protocol == 0 {
+        return route::recv(fd, id, 0, 0, flags, msg.name, msg.namelen_ptr(), Some(&msg));
     }
     let tcp = matches!(entry.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream);
     let mut total = 0;
@@ -1405,8 +1415,8 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
                 }
             }
         }
-        LinuxSocketState::Udp { .. } | LinuxSocketState::UdpV6 { .. } => {
-            linux_recvfrom(fd, buf_ptr, len, 0, 0, 0)
+        LinuxSocketState::Route(_) | LinuxSocketState::Udp { .. } | LinuxSocketState::UdpV6 { .. } => {
+            linux_recvfrom(fd, buf_ptr, len, flags, 0, 0)
         }
         _ => linux_err(ENOTCONN),
     }
@@ -1431,6 +1441,7 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::Route(_) => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
         LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd)),
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
@@ -1524,7 +1535,10 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
     };
 
     let ready = match entry.state {
-        LinuxSocketState::Route(r) => events & if r.readable() { POLLIN | POLLOUT } else { POLLOUT },
+        LinuxSocketState::Route(r) => {
+            let (readable, epoch) = r.readiness(entry.protocol);
+            return (events & if readable { POLLIN | POLLOUT } else { POLLOUT }, epoch, 0);
+        }
         LinuxSocketState::UnixBound { token } if unix::ready(token) => events & POLLIN,
         LinuxSocketState::UnixPair { rx, tx, .. } => {
             let (available, eof, writes) = anon_pipe::read_status(rx);

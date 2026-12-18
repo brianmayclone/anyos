@@ -1,7 +1,7 @@
-//! Netlink addressing and read-only NETLINK_ROUTE dumps. Keep a single request on the
-//! socket. The bounded reply comes from the same anyOS configuration that
-//! services IP traffic, with no host or virtual-machine dependencies.
+//! Read-only NETLINK_ROUTE snapshots and native primary interface changes.
+//! Each socket has one pending dump and a cursor shared by duplicate fds.
 use super::*;
+use crate::net::changes::{self, Change, Link, Topic};
 use crate::{drivers::network, net::types::MacAddr};
 
 pub(super) const AF_NETLINK: u64 = 16;
@@ -10,6 +10,17 @@ const RTM_GETLINK: u16 = 18;
 const RTM_GETADDR: u16 = 22;
 const RTM_NEWLINK: u16 = 16;
 const RTM_NEWADDR: u16 = 20;
+const RTM_DELADDR: u16 = 21;
+const RTMGRP_LINK: u32 = 1;
+// RTMGRP_NOTIFY is a separate legacy membership. Link and address
+// messages go only to their specific groups.
+const RTMGRP_NOTIFY: u32 = 2;
+const RTMGRP_IPV4_IFADDR: u32 = 0x10;
+const RTMGRP_IPV6_IFADDR: u32 = 0x100;
+const ENOBUFS: i32 = 105;
+const MSG_PEEK: u64 = 2;
+const MSG_TRUNC: u64 = 0x20;
+const MSG_DONTWAIT: u64 = 0x40;
 const NLMSG_DONE: u16 = 3;
 const REQUEST_DUMP: u16 = 0x301;
 const MULTI: u16 = 2;
@@ -31,12 +42,39 @@ pub(super) struct Route {
     kind: u16,
     family: u8,
     seq: u32,
+    dumps: u64,
+}
+
+fn group(topic: Topic) -> u32 {
+    match topic {
+        Topic::Link => RTMGRP_LINK,
+        Topic::Ipv4 => RTMGRP_IPV4_IFADDR,
+        Topic::Ipv6 => RTMGRP_IPV6_IFADDR,
+    }
 }
 
 impl Route {
-    pub fn readable(self) -> bool {
-        self.kind != 0
-            || (self.groups != 0 && self.cursor < crate::drivers::hotplug::next_sequence())
+    fn notification(&self) -> Result<Option<(Change, u64)>, u64> {
+        changes::read(self.cursor, |topic| self.groups & group(topic) != 0)
+    }
+
+    pub fn readiness(self, protocol: u16) -> (bool, u64) {
+        let latest = if self.groups == 0 {
+            0
+        } else if protocol == uevent::PROTOCOL {
+            crate::drivers::hotplug::next_sequence()
+        } else {
+            if self.groups & RTMGRP_LINK != 0 {
+                changes::poll_link();
+            }
+            changes::latest(|topic| self.groups & group(topic) != 0)
+        };
+        // Rearm EPOLLET on a new producer event even if the application
+        // drained the previous reply between epoll_wait calls.
+        (
+            self.kind != 0 || self.cursor < latest,
+            latest.wrapping_add(self.dumps),
+        )
     }
 }
 
@@ -75,6 +113,26 @@ pub(super) fn write_addr(ptr: u64, len_ptr: u64, port: u32, groups: u32) -> u64 
     0
 }
 
+// Explicit bind and implicit bind at the first send share a port space
+// for one protocol. Port zero is reserved for the kernel.
+fn allocate_port(
+    table: &[LinuxSocketEntry],
+    id: u32,
+    protocol: u16,
+    want: u32,
+) -> Result<u32, i32> {
+    let mut port = if want == 0 { 0x80000000 | id } else { want };
+    while table.iter().any(|e| {
+        e.protocol == protocol && matches!(e.state, LinuxSocketState::Route(s) if s.port == port)
+    }) {
+        if want != 0 {
+            return Err(EADDRINUSE);
+        }
+        port = port.wrapping_add(1);
+    }
+    Ok(port)
+}
+
 pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
     let (want, groups) = match sockaddr(ptr, len) {
         Ok(addr) => addr,
@@ -84,30 +142,33 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
     let Some(index) = socket_index(id) else {
         return linux_err(EBADF);
     };
+    if groups & RTMGRP_LINK != 0 && socket_entry(id).is_some_and(|e| e.protocol == 0) {
+        changes::sample_link();
+    }
     let mut table = LINUX_SOCKETS.lock();
     let LinuxSocketState::Route(r) = table[index].state else {
         return linux_err(EBADF);
     };
     let protocol = table[index].protocol;
-    if groups != 0 && (protocol != uevent::PROTOCOL || groups & !3 != 0) {
+    let allowed = match protocol {
+        uevent::PROTOCOL => 3,
+        0 => RTMGRP_LINK | RTMGRP_NOTIFY | RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR,
+        _ => 0,
+    };
+    if groups & !allowed != 0 {
         return linux_err(EOPNOTSUPP);
     }
     if r.port != 0 {
         return linux_err(EINVAL);
     }
-    let mut port = if want == 0 { 0x80000000 | id } else { want };
-    while table.iter().any(|e| {
-        e.protocol == protocol && matches!(e.state, LinuxSocketState::Route(s) if s.port == port)
-    }) {
-        if want != 0 {
-            return linux_err(EADDRINUSE);
-        }
-        port = port.wrapping_add(1);
-    }
-    let cursor = if groups != 0 {
-        crate::drivers::hotplug::next_sequence()
-    } else {
-        0
+    let port = match allocate_port(&*table, id, protocol, want) {
+        Ok(port) => port,
+        Err(errno) => return linux_err(errno),
+    };
+    let cursor = match (groups, protocol) {
+        (0, _) => 0,
+        (_, uevent::PROTOCOL) => crate::drivers::hotplug::next_sequence(),
+        _ => changes::next_sequence(),
     };
     table[index].state = LinuxSocketState::Route(Route {
         port,
@@ -145,62 +206,157 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
         return linux_err(EBADF);
     };
     let mut table = LINUX_SOCKETS.lock();
-    let LinuxSocketState::Route(r) = &mut table[index].state else {
+    if table[index].protocol != 0 {
+        return linux_err(EBADF);
+    }
+    let LinuxSocketState::Route(mut r) = table[index].state else {
         return linux_err(EBADF);
     };
-    if r.readable() {
+    if r.kind != 0 {
         return linux_err(EBUSY);
     }
     if r.port == 0 {
-        r.port = 0x80000000 | id;
+        r.port = match allocate_port(&*table, id, 0, 0) {
+            Ok(port) => port,
+            Err(errno) => return linux_err(errno),
+        };
     }
+    r.dumps = r.dumps.wrapping_add(1);
     r.kind = kind;
     r.family = buf[16];
     r.seq = word(8);
+    table[index].state = LinuxSocketState::Route(r);
     len
 }
 
-pub(super) fn recv(id: u32, ptr: u64, len: u64, flags: u64, src: u64, src_len: u64) -> u64 {
-    let Some(index) = socket_index(id) else {
+// Claim a single message under the socket lock. Sampling the NIC, waiting,
+// constructing the message and writing user memory are all done outside it.
+fn receive_one(id: u32, key: u64, peek: bool) -> Result<(Route, Option<Change>), i32> {
+    let index = socket_index(id).ok_or(EBADF)?;
+    let mut sockets = LINUX_SOCKETS.lock();
+    let entry = &mut sockets[index];
+    if entry.protocol != 0 || entry.stream_key != key {
+        return Err(EBADF);
+    }
+    let LinuxSocketState::Route(r) = &mut entry.state else {
+        return Err(EBADF);
+    };
+    if r.kind != 0 {
+        let request = *r;
+        if !peek {
+            r.kind = 0;
+        }
+        return Ok((request, None));
+    }
+    if r.groups == 0 {
+        return Err(EAGAIN);
+    }
+    match r.notification() {
+        Ok(Some((change, next))) => {
+            if !peek {
+                r.cursor = next;
+            }
+            // Multicast sender, sequence and family filter are independent of
+            // the last RTM_GET* request submitted by this socket.
+            Ok((Route::default(), Some(change)))
+        }
+        Ok(None) => Err(EAGAIN),
+        Err(first) => {
+            r.cursor = first;
+            Err(ENOBUFS)
+        }
+    }
+}
+
+pub(super) fn recv(
+    fd: u32,
+    id: u32,
+    ptr: u64,
+    len: u64,
+    flags: u64,
+    src: u64,
+    src_len: u64,
+    msg: Option<&Message>,
+) -> u64 {
+    let Some(entry) = socket_entry(id) else {
         return linux_err(EBADF);
     };
-    let request = {
-        let mut table = LINUX_SOCKETS.lock();
-        let LinuxSocketState::Route(r) = &mut table[index].state else {
-            return linux_err(EBADF);
-        };
-        if !r.readable() {
-            return linux_err(EAGAIN);
+    let LinuxSocketState::Route(route) = entry.state else {
+        return linux_err(EBADF);
+    };
+    let nonblock = flags & MSG_DONTWAIT != 0 || fd_nonblock(fd);
+    let (request, change) = loop {
+        if route.groups & RTMGRP_LINK != 0 {
+            changes::poll_link();
         }
-        let request = *r;
-        if flags & 2 == 0 {
-            r.kind = 0;
-        } // MSG_PEEK
-        request
+        match receive_one(id, entry.stream_key, flags & MSG_PEEK != 0) {
+            Ok(reply) => break reply,
+            Err(EAGAIN) if !nonblock => {
+                if crate::task::scheduler::current_signal_interrupts_io() {
+                    return linux_err(EINTR);
+                }
+                crate::net::wait_for_poll_progress();
+            }
+            Err(errno) => return linux_err(errno),
+        }
     };
     let mut dump = Dump {
         bytes: Vec::with_capacity(512),
         request,
     };
-    match request.kind {
-        RTM_GETLINK => dump.links(),
-        RTM_GETADDR => dump.addresses(),
-        _ => return linux_err(EINVAL),
+    let sender_group = if let Some(change) = change {
+        match change {
+            Change::Link(link) => dump.nic(link),
+            Change::Ipv4 { ip, prefix, added } => dump.address(NIC, &ip.0, prefix, 0, added),
+            Change::Ipv6 { ip, prefix, added } => dump.address(NIC, &ip.0, prefix, 0, added),
+        }
+        group(change.topic())
+    } else {
+        match request.kind {
+            RTM_GETLINK => dump.links(),
+            RTM_GETADDR => dump.addresses(),
+            _ => return linux_err(EINVAL),
+        }
+        dump.message(NLMSG_DONE, |b| b.extend_from_slice(&0i32.to_le_bytes()));
+        0
+    };
+    let mut n = 0;
+    for i in 0..msg.map_or(1, |m| m.count) {
+        let (base, size) = match msg {
+            None => (ptr, len),
+            Some(m) => match m.vector(i) {
+                Ok(pair) => pair,
+                Err(errno) => return linux_err(errno),
+            },
+        };
+        let end = n + (dump.bytes.len() - n).min(size as usize);
+        if end > n && !handlers::helpers::copy_to_user_bytes(base, &dump.bytes[n..end], 4096) {
+            return linux_err(EFAULT);
+        }
+        n = end;
+        if n == dump.bytes.len() {
+            break;
+        }
     }
-    dump.message(NLMSG_DONE, |b| b.extend_from_slice(&0i32.to_le_bytes()));
-    let n = dump.bytes.len().min(len as usize);
-    if n > 0 && !handlers::helpers::copy_to_user_bytes(ptr, &dump.bytes[..n], 4096) {
-        return linux_err(EFAULT);
-    }
-    let rc = write_addr(src, src_len, 0, 0);
+    let rc = write_addr(src, src_len, 0, sender_group);
     if rc != 0 {
         return rc;
     }
-    if flags & 0x20 != 0 {
+    if let Some(msg) = msg {
+        let out_flags = if n < dump.bytes.len() {
+            MSG_TRUNC as u32
+        } else {
+            0
+        };
+        if let Err(errno) = msg.finish(0, out_flags) {
+            return linux_err(errno);
+        }
+    }
+    if flags & MSG_TRUNC != 0 {
         dump.bytes.len() as u64
     } else {
         n as u64
-    } // MSG_TRUNC
+    }
 }
 
 struct Dump {
@@ -220,7 +376,8 @@ impl Dump {
         let start = self.bytes.len();
         self.bytes.extend_from_slice(&[0; 4]);
         self.bytes.extend_from_slice(&kind.to_le_bytes());
-        self.bytes.extend_from_slice(&MULTI.to_le_bytes());
+        let flags = if self.request.kind == 0 { 0 } else { MULTI };
+        self.bytes.extend_from_slice(&flags.to_le_bytes());
         self.bytes
             .extend_from_slice(&self.request.seq.to_le_bytes());
         self.bytes
@@ -250,24 +407,28 @@ impl Dump {
             b"lo\0",
             MacAddr::ZERO,
         );
-        if let Some(mac) = network::get_mac() {
-            let mut flags = IF_BROADCAST | IF_MULTICAST;
-            if network::is_enabled() {
-                flags |= IF_UP;
-            }
-            if network::link_up() {
-                flags |= IF_RUNNING | IF_LOWER_UP;
-            }
-            self.link(NIC, 1, flags, b"eth0\0", MacAddr(mac));
+        if let Some(link) = changes::sample_link() {
+            self.nic(link);
         }
     }
 
-    fn address(&mut self, index: u32, ip: &[u8], prefix: u8, scope: u8) {
+    fn nic(&mut self, link: Link) {
+        let mut flags = IF_BROADCAST | IF_MULTICAST;
+        if link.enabled {
+            flags |= IF_UP;
+        }
+        if link.carrier {
+            flags |= IF_RUNNING | IF_LOWER_UP;
+        }
+        self.link(NIC, 1, flags, b"eth0\0", MacAddr(link.mac));
+    }
+
+    fn address(&mut self, index: u32, ip: &[u8], prefix: u8, scope: u8, added: bool) {
         let family = if ip.len() == 4 { AF_INET } else { AF_INET6 } as u8;
         if self.request.family != 0 && family != self.request.family {
             return;
         }
-        self.message(RTM_NEWADDR, |buf| {
+        self.message(if added { RTM_NEWADDR } else { RTM_DELADDR }, |buf| {
             buf.extend_from_slice(&[family, prefix, 0x80, scope]); // ifaddrmsg, permanent
             buf.extend_from_slice(&index.to_le_bytes());
             attribute(buf, 1, ip); // IFA_ADDRESS
@@ -283,8 +444,8 @@ impl Dump {
     }
 
     fn addresses(&mut self) {
-        self.address(LO, &[127, 0, 0, 1], 8, 254);
-        self.address(LO, &1u128.to_be_bytes(), 128, 254);
+        self.address(LO, &[127, 0, 0, 1], 8, 254, true);
+        self.address(LO, &1u128.to_be_bytes(), 128, 254, true);
         if !network::is_available() {
             return;
         }
@@ -295,13 +456,14 @@ impl Dump {
                 &cfg.ip.0,
                 u32::from_be_bytes(cfg.mask.0).leading_ones() as u8,
                 0,
+                true,
             );
         }
         if !cfg.ipv6_link_local.is_unspecified() {
-            self.address(NIC, &cfg.ipv6_link_local.0, 64, 253);
+            self.address(NIC, &cfg.ipv6_link_local.0, 64, 253, true);
         }
         if !cfg.ipv6_addr.is_unspecified() {
-            self.address(NIC, &cfg.ipv6_addr.0, cfg.ipv6_prefix_len, 0);
+            self.address(NIC, &cfg.ipv6_addr.0, cfg.ipv6_prefix_len, 0, true);
         }
     }
 }

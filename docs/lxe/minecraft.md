@@ -83,7 +83,11 @@ including account state, downloads and saved worlds.
 * Linux x86-64 processes can handle synchronous page faults using SIGSEGV
   and resume via ucontext. This lets HotSpot complete its CPU checks.
 * The read-only NETLINK_ROUTE interface dumps expose the anyOS loopback and
-  primary interface to glibc. Network configuration stays in anyOS.
+  primary interface to glibc. Listeners can subscribe to primary link,
+  IPv4 and IPv6 address changes. Duplicated descriptors share a cursor.
+  If subscribed updates fall out of the 32-entry history, the next read
+  reports `ENOBUFS` so clients can refresh their snapshot. Network
+  configuration stays in anyOS.
 * Linux device monitors can subscribe to native USB registration and
   removal through NETLINK_KOBJECT_UEVENT. The test compares libudev's
   kernel monitor to an independent raw netlink socket. LXE does not

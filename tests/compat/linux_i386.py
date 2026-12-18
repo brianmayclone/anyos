@@ -29,8 +29,16 @@ def prepare(root, opt, glibc):
     multiarch.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(glibc / "ld-linux.so.2", lib / "ld-linux.so.2")
     shutil.copyfile(glibc / "libc.so.6", multiarch / "libc.so.6")
+    (opt.parent / "tmp").mkdir(exist_ok=True)
+    repo = HERE.parents[1]
+    subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
+                    "-mno-red-zone", "-I", repo / "include", "-c", HERE / "native-route.c",
+                    "-o", obj], check=True)
+    subprocess.run(["ld.lld", "-T", repo / "libs/stdlib/link.ld", "--oformat=binary",
+                    obj, "-o", root / "System/bin/routetest"], check=True)
     for source, native, compat in (("linux_i386.c", "space64", "pie32"),
                                    ("linux_accept4.c", "accept64", "accept32"),
+                                   ("linux_route.c", "route64", "route32"),
                                    ("linux_proc_tcp.c", "ptcp64", "ptcp32"),
                                    ("linux_auxv.c", "aux64", "aux32"),
                                    ("linux_close_range.c", "close64", "close32"),
@@ -93,6 +101,11 @@ def main():
                 check(b"LXE_ACCEPT4_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " accept4 flags or peer credentials failed")
             print("PASS accept4, truncated addresses and SO_PEERCRED on i386 and x86-64")
+            for program in ("route32", "route64"):
+                check(b"LXE_ROUTE_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " netlink bind, readiness or route dump failed")
+            check(b"NATIVE_ROUTE_OK" in guest.command("routetest"), "netlink interface notifications")
+            print("PASS route multicast filters, duplicated fds and native IPv4/IPv6 changes")
             for program in ("ptcp32", "ptcp64"):
                 check(b"LXE_PROC_TCP_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " TCP table address, state, UID or socket inode mismatch")
