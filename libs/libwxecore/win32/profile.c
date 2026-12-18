@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Version, encoding and C locale for the x86 view of WXE's Win10 profile.
 #include "runtime.h"
+#include "product_info.h"
 static int version(u32 *out, int wide) {
     u32 min = wide ? 276 : 148;
     if (!out || (*out != min && *out != min + 8)) {

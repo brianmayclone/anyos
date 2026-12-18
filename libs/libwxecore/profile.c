@@ -16,6 +16,7 @@ IMPORT uintptr_t CreateFileW(const Unit *, unsigned, unsigned, void *, unsigned,
 IMPORT int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
 IMPORT int CloseHandle(uintptr_t);
 IMPORT void SetLastError(unsigned);
+#include "win32/product_info.h"
 IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT int RtlGetVersion(unsigned *);
 IMPORT int QueryPerformanceCounter(uint64_t *);
