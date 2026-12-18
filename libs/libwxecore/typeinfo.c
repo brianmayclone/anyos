@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Win64 VCRUNTIME type_info helpers. All metadata and allocations belong
+// Win64 VCRUNTIME exception and type_info helpers. All allocations belong
 // to the PE process. The caller passes the part after the vtable pointer.
 #include <stddef.h>
 #include <stdint.h>
@@ -15,6 +15,39 @@
 IMPORT uintptr_t GetProcessHeap(void);
 IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
 IMPORT int HeapFree(uintptr_t, unsigned, void *);
+
+// std::exception stores this pair immediately after the vfptr. A borrowed
+// string may be a static literal. An owned message needs its own lifetime
+// in each copy so either exception may be destroyed first.
+struct ExceptionData {
+    const char *what;
+    unsigned char owns;
+};
+
+EXPORT void __std_exception_copy(const struct ExceptionData *src, struct ExceptionData *dst) {
+    if (src == dst)
+        return;
+    if (!src->what || !src->owns) {
+        dst->what = src->what;
+        dst->owns = 0;
+        return;
+    }
+    size_t size = 1;
+    while (src->what[size - 1])
+        ++size;
+    char *message = HeapAlloc(GetProcessHeap(), 0, size);
+    if (message)
+        __builtin_memcpy(message, src->what, size);
+    dst->what = message;
+    dst->owns = message != NULL;
+}
+
+EXPORT void __std_exception_destroy(struct ExceptionData *data) {
+    if (data->owns && data->what)
+        HeapFree(GetProcessHeap(), 0, (void *)data->what);
+    data->what = NULL;
+    data->owns = 0;
+}
 
 struct TypeData {
     const char *name;

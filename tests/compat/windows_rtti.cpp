@@ -11,6 +11,13 @@ public:
 class bad_cast : public exception {};
 }
 
+struct ExceptionData {
+    const char *what;
+    bool owns;
+};
+extern "C" __declspec(dllimport) void __std_exception_copy(const ExceptionData *, ExceptionData *);
+extern "C" __declspec(dllimport) void __std_exception_destroy(ExceptionData *);
+
 namespace {
 struct Base {
     virtual int read() const { return 7; }
@@ -62,9 +69,40 @@ __declspec(noinline) int check_release() {
     }
     return destroyed == 1 ? 0 : 110;
 }
+
+static int check_messages() {
+    ExceptionData borrowed{"literal", false}, copy{};
+    __std_exception_copy(&borrowed, &copy);
+    if (copy.what != borrowed.what || copy.owns)
+        return 111;
+    __std_exception_destroy(&copy);
+    if (copy.what || copy.owns || borrowed.what[0] != 'l')
+        return 112;
+    char text[] = "owned";
+    ExceptionData from{text, true};
+    __std_exception_copy(&from, &copy);
+    text[0] = 'x';
+    if (!copy.owns || !copy.what || copy.what == text || copy.what[0] != 'o' ||
+        copy.what[4] != 'd' || copy.what[5])
+        return 113;
+    ExceptionData second{};
+    __std_exception_copy(&copy, &second);
+    if (!second.owns || !second.what || second.what == copy.what)
+        return 114;
+    __std_exception_destroy(&copy);
+    if (copy.owns || copy.what || second.what[0] != 'o')
+        return 115;
+    __std_exception_destroy(&second);
+    __std_exception_destroy(&second);
+    __std_exception_copy(&second, &copy);
+    return !second.owns && !second.what && !copy.what && !copy.owns ? 0 : 116;
+}
 }
 
 extern "C" int check_rtti(void) {
+    int messages = check_messages();
+    if (messages)
+        return messages;
     Base plain;
     Leaf leaf;
     Hidden private_base;
