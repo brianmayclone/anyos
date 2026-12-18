@@ -22,6 +22,27 @@ IMPORT unsigned GetFileAttributesW(const Unit *);
 IMPORT int CloseHandle(uintptr_t);
 IMPORT unsigned GetLastError(void);
 
+// Process-local installer UI subscription. Inventory queries do not
+// generate installer messages or enter the external callback.
+typedef int (API *InstallHandlerW)(void *, unsigned, const Unit *);
+static struct {
+    unsigned char lock;
+    InstallHandlerW handler;
+    unsigned filter;
+    void *context;
+} external_ui;
+
+InstallHandlerW API MsiSetExternalUIW(InstallHandlerW handler, unsigned filter, void *context) {
+    while (__atomic_test_and_set(&external_ui.lock, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+    InstallHandlerW previous = external_ui.handler;
+    external_ui.handler = handler;
+    external_ui.filter = handler ? filter : 0;
+    external_ui.context = handler ? context : NULL;
+    __atomic_clear(&external_ui.lock, __ATOMIC_RELEASE);
+    return previous;
+}
+
 enum {
     MISSING_FILE = 2,
     NO_MEMORY = 8,

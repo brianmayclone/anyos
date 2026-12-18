@@ -35,10 +35,22 @@ static void create(const Unit *path, const void *data, unsigned bytes) {
         ExitProcess(90);
 }
 
+typedef int (*InstallHandler)(void *, unsigned, const Unit *);
+static int on_message(void *context, unsigned type, const Unit *message) {
+    (void)context; (void)type; (void)message;
+    return 0;
+}
+
 void test_msi(void) {
     uintptr_t dll = LoadLibraryA("msi.dll");
     if (!dll)
         ExitProcess(91);
+    InstallHandler (*subscribe)(InstallHandler, unsigned, void *) =
+        GetProcAddress(dll, (const char *)137);
+    if (!subscribe || subscribe != GetProcAddress(dll, "MsiSetExternalUIW") ||
+        subscribe(on_message, 1, &dll) || subscribe(on_message, 2, NULL) != on_message ||
+        subscribe(NULL, 0, NULL) != on_message || subscribe(NULL, 0, NULL))
+        ExitProcess(89);
     unsigned (*products)(unsigned, Unit *) = GetProcAddress(dll, (const char *)45);
     unsigned (*qualifiers)(const Unit *, unsigned, Unit *, unsigned *, Unit *, unsigned *) =
         GetProcAddress(dll, (const char *)39);

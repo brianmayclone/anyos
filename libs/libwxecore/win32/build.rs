@@ -227,6 +227,7 @@ pub fn build() {
                 "msi32.obj",
                 "/export:MsiEnumComponentQualifiersW=_MsiEnumComponentQualifiersW@24,@39",
                 "/export:MsiEnumProductsW=_MsiEnumProductsW@8,@45",
+                "/export:MsiSetExternalUIW=_MsiSetExternalUIW@12,@137",
                 "/export:MsiGetComponentPathW=_MsiGetComponentPathW@16,@173",
                 "/export:MsiProvideQualifiedComponentExW=_MsiProvideQualifiedComponentExW@32,@203",
                 "cabinet32.obj",
