@@ -165,7 +165,12 @@ fn cache_builder(path: &str) -> &'static [&'static str] {
         return &["/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders"];
     }
     if generated("usr/share/glib-2.0/schemas/gschemas.compiled") {
-        return &["/usr/bin/glib-compile-schemas"];
+        // Debian's /usr/bin entry can be a symlink. The LXE loader
+        // records the resolved executable, never the caller's argv[0].
+        return &[
+            "/usr/bin/glib-compile-schemas",
+            "/usr/lib/x86_64-linux-gnu/glib-2.0/glib-compile-schemas",
+        ];
     }
     if let Some(rest) = name.strip_prefix("usr/share/mime/") {
         if !rest
