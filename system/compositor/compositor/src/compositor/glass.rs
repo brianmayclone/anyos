@@ -1,6 +1,6 @@
 //! Optional hardware lens over a cached capture of the desktop. No raw
 //! backdrop or output texture ever crosses the compositor process boundary.
-use super::{alpha_blend, corners::arc, Compositor, Rect};
+use super::{alpha_blend, corners::arc, glassy_policy, Compositor, Layer, Rect};
 use alloc::vec::Vec;
 use anyos_std::sys::uptime_ms;
 use libgpu::{compute, Adapter, Device2d, DrvAttrib, GpuDrv};
@@ -33,7 +33,7 @@ pub(crate) struct Glass {
     active: bool,
     dark: bool,
     mode: u32,
-    accelerated: bool,
+    published: Option<u32>,
     blur: u32,
     refresh: bool,
     last_check: Option<u32>,
@@ -155,14 +155,41 @@ impl Glass {
         }
     }
 
-    pub(super) fn program_reset(&mut self) {
+    // This word is a UI hint only. The render path never trusts it.
+    fn publish(&mut self, state: u32) {
+        if self.published != Some(state)
+            && anyos_std::dll::set_dll_u32(0x0400_0000, 0x1C, state) == 0
+        {
+            self.published = Some(state);
+        }
+    }
+
+    pub(super) fn revoke(&mut self, layers: &mut [Layer]) {
         self.program = None;
-        self.adapter = None;
-        self.last_check = None;
+        self.active = false;
         self.refresh = true;
+        self.publish(0);
+        // Keep the failed adapter identity latched until capabilities change.
+        for layer in layers {
+            if let Some(request) = &mut layer.glass {
+                if request.active.take().is_some() {
+                    request.strength = 0.;
+                    layer.blur_cache = None;
+                    layer.dirty = true;
+                }
+            }
+        }
     }
 }
+
 impl Compositor {
+    pub(crate) fn request_glass_policy(&mut self, mode: u32, blur: u32) {
+        // A client cannot turn a missing or failed shader into an active
+        // material. Startup profile loading separately retains user intent.
+        let mode = glassy_policy::accepted(mode, self.glass.program.is_some());
+        self.set_glass_policy(mode, (blur <= 60).then_some(blur));
+    }
+
     pub(crate) fn set_glass_policy(&mut self, mode: Option<u32>, blur: Option<u32>) {
         let g = &mut self.glass;
         if let Some(mode) = mode {
@@ -199,37 +226,33 @@ impl Compositor {
     pub(super) fn update_glass(&mut self) {
         let g = &mut self.glass;
         let now = uptime_ms();
-        if g.mode == 1 {
-            if !g.active && g.adapter.is_none() {
-                return;
-            }
-            g.program_reset();
-        } else if g.last_check.is_none_or(|t| now.wrapping_sub(t) >= 500) {
+        // A successful shader probe is a prerequisite in every mode.
+        // Revalidate active hardware before composition. On unsupported
+        // systems only poll for changes twice per second.
+        if g.program.is_some() || g.last_check.is_none_or(|t| now.wrapping_sub(t) >= 500) {
             g.last_check = Some(now);
-            let has_3d = anyos_std::ui::window::gpu_has_3d();
-            g.accelerated = anyos_std::ui::window::gpu_has_accel() || has_3d;
-            // An active accelerator opts into the material. The shader
-            // itself requires a verified physical context and real output.
-            let info = if has_3d && self.gpu_scene.device.is_some() && libgpu::isolated_contexts() {
+            let info = if self.gpu_scene.device.is_some()
+                && anyos_std::ui::window::gpu_has_3d()
+                && libgpu::isolated_contexts()
+            {
                 compute::device_info().filter(|i| i.flags == compute::INFO_PCI && i.pci_id != 0)
             } else {
                 None
             };
             if info != g.adapter {
-                g.program = None;
+                g.revoke(&mut self.layers);
                 g.adapter = info;
-                g.refresh = true;
                 if info.is_some() {
                     g.program = Program::open(self.gpu_scene.device.as_mut().unwrap());
                 }
             }
         }
-        let enabled = g.mode == 2 || (g.mode == 0 && g.accelerated);
-        // Invalidate old caches once when disabling the material.
-        if !enabled && !g.active {
+        let state = glassy_policy::state(g.mode, g.program.is_some());
+        g.publish(state);
+        if state != glassy_policy::ACTIVE && !g.active {
             return;
         }
-        g.active = enabled;
+        g.active = state == glassy_policy::ACTIVE;
         let dark = !crate::desktop::theme::is_light();
         let theme_changed = core::mem::take(&mut g.refresh) || g.dark != dark;
         g.dark = dark;
@@ -312,6 +335,7 @@ impl Compositor {
         let t = request.strength;
         g.original.clear();
         if g.original.try_reserve_exact(w * h).is_err() {
+            g.revoke(&mut self.layers);
             return false;
         }
         for y in 0..h {
@@ -333,15 +357,14 @@ impl Compositor {
             0.,
             0.,
         ];
-        if let (Some(p), Some(device)) = (&g.program, self.gpu_scene.device.as_mut()) {
-            if !p.render(device, &g.original, pixels, &params) {
-                g.program = None; // latch failure until capabilities change
-                g.refresh = true;
-                return false;
-            }
-        } else if g.active {
-            super::glassy_cpu::render(&g.original, pixels, &params);
-        } else {
+        if !g.active
+            || !g
+                .program
+                .as_ref()
+                .zip(self.gpu_scene.device.as_mut())
+                .is_some_and(|(p, device)| p.render(device, &g.original, pixels, &params))
+        {
+            g.revoke(&mut self.layers);
             return false;
         }
         // Restore untouched pixels outside the pill, including the Dock's

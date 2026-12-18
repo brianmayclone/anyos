@@ -248,6 +248,9 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
 
     glass(rs, dock_x, dock_y, total_w, pill_h, border_radius);
     draw_shadow(fb, dock_x, dock_y, total_w, pill_h, border_radius, 2, 10, 32);
+    if !libanyui_client::theme::glassy_active() {
+        fb.fill_rounded_rect(dock_x - 1, dock_y - 1, total_w + 2, pill_h + 2, border_radius + 1, 0x46FFFFFF);
+    }
     fb.fill_rounded_rect(dock_x, dock_y, total_w, pill_h, border_radius, dock_bg());
 
     // Top highlight line
@@ -436,6 +439,9 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
     // Shadow + pill background (constant width)
     glass(rs, dock_x, dock_y, pill_w, total_h, border_radius);
     draw_shadow(fb, dock_x, dock_y, pill_w, total_h, border_radius, 1, 10, 32);
+    if !libanyui_client::theme::glassy_active() {
+        fb.fill_rounded_rect(dock_x - 1, dock_y - 1, pill_w + 2, total_h + 2, border_radius + 1, 0x46FFFFFF);
+    }
     fb.fill_rounded_rect(dock_x, dock_y, pill_w, total_h, border_radius, dock_bg());
 
     // Side highlight line

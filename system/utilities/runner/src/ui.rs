@@ -69,7 +69,15 @@ pub fn build() {
     });
 
     // Catch-up timer for skipped searchd queries
-    ui::set_timer(SEARCHD_INTERVAL_MS, || on_catchup_tick());
+    let mut glassy = ui::theme::glassy_active();
+    ui::set_timer(SEARCHD_INTERVAL_MS, move || {
+        let active = ui::theme::glassy_active();
+        if active != glassy {
+            glassy = active;
+            redraw();
+        }
+        on_catchup_tick();
+    });
 
     win.on_close(|_| {
         ui::quit();

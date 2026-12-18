@@ -473,6 +473,10 @@ pub(crate) fn invalidate_all_pages() {
 
     // Kill any running wallpaper loading timer before destroying pages
     unsafe {
+        if page_display::GLASSY_TIMER != 0 {
+            ui::kill_timer(page_display::GLASSY_TIMER);
+            page_display::GLASSY_TIMER = 0;
+        }
         if page_display::WP_TIMER != 0 {
             ui::kill_timer(page_display::WP_TIMER);
             page_display::WP_TIMER = 0;

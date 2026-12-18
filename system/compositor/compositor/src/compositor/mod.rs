@@ -17,7 +17,7 @@ mod scene;
 #[cfg(not(test))]
 mod glass;
 #[cfg(not(test))]
-mod glassy_cpu;
+mod glassy_policy;
 use scanout::copy_rotated_to_fb;
 pub mod vram_alloc;
 

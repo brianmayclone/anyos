@@ -41,6 +41,7 @@ struct AccentStyle {
 
 /// Active wallpaper loading timer — kill this before destroying the page.
 pub(crate) static mut WP_TIMER: u32 = 0;
+pub(crate) static mut GLASSY_TIMER: u32 = 0;
 
 // ── Build ───────────────────────────────────────────────────────────────────
 
@@ -258,6 +259,22 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
 
 // ── Theme Appearance card ────────────────────────────────────────────────────
 
+fn glassy_modes(available: bool) -> String {
+    let auto = i18n::t("Automatic");
+    let off = i18n::t("Off");
+    if available {
+        format!("{}|{}|{}", auto, off, i18n::t("On"))
+    } else {
+        format!("{} ({})|{}", auto, off, off)
+    }
+}
+
+fn glassy_selection(available: bool) -> u32 {
+    let mode = libconf_schema::profile("settings")
+        .read_i64("glassy_mode").unwrap_or(0).clamp(0, 2) as u32;
+    if !available && mode == 2 { 1 } else { mode }
+}
+
 /// Build the theme card with Dark/Light DropDown and accent color swatches.
 fn build_theme_card(panel: &ui::View) {
     let card = layout::build_auto_card(panel);
@@ -279,23 +296,13 @@ fn build_theme_card(panel: &ui::View) {
 
     layout::build_separator(&card);
     let row = layout::build_setting_row(&card, "Glassy", false);
-    let modes = format!("{}|{}|{}", i18n::t("Automatic"), i18n::t("Off"), i18n::t("On"));
-    let glass = ui::DropDown::new(&modes);
+    let mut available = ui::theme::glassy_available();
+    let glass = ui::DropDown::new(&glassy_modes(available));
     glass.set_dock(ui::DOCK_FILL);
     glass.set_margin(196, 8, 0, 8);
     glass.set_size(280, 28);
     let profile = libconf_schema::profile("settings");
-    let mode = profile.read_i64("glassy_mode").unwrap_or(0).clamp(0, 2) as u32;
-    glass.set_selected_index(mode);
-    glass.on_selection_changed(move |e| {
-        let profile = libconf_schema::profile("settings");
-        if profile.write_i64("glassy_mode", e.index as i64).is_ok() {
-            ipc::evt_chan_emit(ui::get_compositor_channel(), &[0x103A, e.index, u32::MAX, 0, 0]);
-        } else {
-            glass.set_selected_index(profile.read_i64("glassy_mode").unwrap_or(0) as u32);
-            ui::show_notification(i18n::t("Settings"), i18n::t("Could not save your preference."), None, 3500);
-        }
-    });
+    glass.set_selected_index(glassy_selection(available));
     row.add(&glass);
 
     layout::build_separator(&card);
@@ -305,8 +312,39 @@ fn build_theme_card(panel: &ui::View) {
     let slider = ui::Slider::new((blur - 10) * 2);
     slider.set_position(196, 6);
     slider.set_size(316, 24);
+    slider.set_enabled(available && glass.selected_index() != 1);
+    glass.on_selection_changed(move |e| {
+        let ready = ui::theme::glassy_available();
+        if e.index > 2 || (e.index == 2 && !ready) {
+            glass.set_selected_index(glassy_selection(ready));
+            slider.set_enabled(false);
+            return;
+        }
+        let profile = libconf_schema::profile("settings");
+        if profile.write_i64("glassy_mode", e.index as i64).is_ok() {
+            ipc::evt_chan_emit(ui::get_compositor_channel(), &[0x103A, e.index, u32::MAX, 0, 0]);
+        } else {
+            glass.set_selected_index(glassy_selection(ready));
+            ui::show_notification(i18n::t("Settings"), i18n::t("Could not save your preference."), None, 3500);
+        }
+        slider.set_enabled(ready && glass.selected_index() != 1);
+    });
+    let timer = ui::set_timer(250, move || {
+        let ready = ui::theme::glassy_available();
+        if ready != available {
+            available = ready;
+            glass.set_items(&glassy_modes(ready));
+            glass.set_selected_index(glassy_selection(ready));
+            slider.set_enabled(ready && glass.selected_index() != 1);
+        }
+    });
+    unsafe {
+        if GLASSY_TIMER != 0 { ui::kill_timer(GLASSY_TIMER); }
+        GLASSY_TIMER = timer;
+    }
     let mut previous = blur;
     slider.on_value_changed(move |e| {
+        if !ui::theme::glassy_available() || glass.selected_index() == 1 { return; }
         // The last pixel inside the track usually reports 99.
         let amount = match e.value {
             0..=1 => 10,

@@ -473,9 +473,7 @@ impl Desktop {
                 None
             }
             proto::CMD_GLASS_POLICY => {
-                self.compositor.set_glass_policy(
-                    (cmd[1] <= 2).then_some(cmd[1]), (cmd[2] <= 60).then_some(cmd[2]),
-                );
+                self.compositor.request_glass_policy(cmd[1], cmd[2]);
                 None
             }
             proto::CMD_SET_GLASS => {

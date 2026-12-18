@@ -85,6 +85,7 @@ fn unscale_cursor_coord(v: i32) -> i32 {
 
 struct DockApp {
     win: anyui::Window,
+    glassy_active: bool,
     last_glass: core::cell::Cell<(i32, i32, u32, u32, u32)>,
     canvas: anyui::Canvas,
     trigger_win: anyui::Window,
@@ -504,6 +505,7 @@ fn main() {
             mag_start_time: 0,
             kb_focus: false,
             kb_selected: 0,
+            glassy_active: anyui::theme::glassy_active(),
             last_glass: core::cell::Cell::default(),
             last_window_poll: 0,
             auto_hide_hot: false,
@@ -662,6 +664,11 @@ fn main() {
 }
 
 fn tick() {
+    let active = anyui::theme::glassy_active();
+    if app().glassy_active != active {
+        app().glassy_active = active;
+        app().needs_redraw = true;
+    }
     // Scale changes arrive on the UI event channel, separate from the
     // resolution events we receive through the process subscription.
     if anyui::theme::get_scale_factor() != app().scale_factor {

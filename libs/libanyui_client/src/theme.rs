@@ -158,6 +158,25 @@ pub fn get_scale_factor() -> u32 {
     (crate::lib().get_scale_factor)()
 }
 
+/// Shared display state from the compositor. A zero word also covers
+/// older compositors without a hardware glass probe.
+fn glassy_state() -> u32 {
+    #[cfg(target_os = "none")]
+    unsafe { core::ptr::read_volatile(0x0400_001c as *const u32) }
+    #[cfg(not(target_os = "none"))]
+    { 0 }
+}
+
+/// The compositor verified a physical shader and read back correct pixels.
+pub fn glassy_available() -> bool {
+    matches!(glassy_state(), 1 | 3)
+}
+
+/// Display the translucent material only while the verified pass is active.
+pub fn glassy_active() -> bool {
+    glassy_state() == 3
+}
+
 // ── Color utility functions ──────────────────────────────────────────
 
 /// Darken a color by subtracting `amount` from each RGB channel.

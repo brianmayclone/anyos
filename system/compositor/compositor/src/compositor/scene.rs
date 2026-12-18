@@ -443,7 +443,7 @@ impl Compositor {
             .is_none()
         {
             anyos_std::println!("compositor: GPU draw failed, reverting to CPU");
-            self.glass.program_reset();
+            self.glass.revoke(&mut self.layers);
             scene.device = None;
             scene.textures.clear();
             scene.mesh = None;
