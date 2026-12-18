@@ -1223,6 +1223,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
         return linux_err(EBUSY);
     }
     if !remove_dir {
+        if let Some(result) = mqueue::unlink_path(path) { return result; }
         if let Some(result) = socket::unix::unlink(path) { return result; }
     }
     if linux_is_protected_rootfs_path(path) {
@@ -1948,6 +1949,7 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
 }
 
 fn virtual_statfs(file: u16, id: u32, ptr: u64) -> u64 {
+    if matches!(file, mqueue::DIR | mqueue::FD | mqueue::ENTRY) { return write_statfs(ptr, 0x19800202, 62, 0, 0); }
     if devices::mounted(file) { return write_statfs(ptr, 0x27e0_eb, devices::dev(id), 0, 0); }
     if namespace_type(file).is_some() {
         return write_statfs(ptr, 0x6E73_6673, 0, 0, 0);

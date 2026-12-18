@@ -328,7 +328,7 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     {
         return Some(tmpfs::Route::Hidden);
     }
-    if matches!(bind.entry, Some(BindEntry::Network { .. } | BindEntry::Proc { .. } | BindEntry::Cgroup { .. })) {
+    if matches!(bind.entry, Some(BindEntry::Network { .. } | BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. })) {
         return Some(tmpfs::Route::Hidden);
     }
     if let Some(BindEntry::Socket(node)) = &bind.entry {
@@ -392,7 +392,7 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
     };
     let table = ns.bindings.lock();
     if !pivoted(&table) {
-        return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. }))) {
+        return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. }))) {
             None
         } else {
             Some(path)
@@ -429,6 +429,12 @@ pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
     let pids = identity.pids;
     let table = ns.bindings.lock();
     if let Some(bind) = covering(&table, path) {
+        if let Some(BindEntry::Mqueue { owner }) = &bind.entry {
+            if path.contains('\0') || !identity.ipc.as_ref().is_some_and(|ns| Arc::ptr_eq(ns,owner)) {
+                return Cow::Borrowed("");
+            }
+            return Cow::Owned(rebase(path, &bind.target, mqueue::PREFIX));
+        }
         if let Some(BindEntry::Cgroup { group, service, .. }) = &bind.entry {
             let Some(membership) = identity.devices else { return Cow::Borrowed(""); };
             let member = if *service { membership.service } else { membership.devices };
@@ -583,7 +589,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         .any(|b| linux_path_under_rootfs(&old, &b.target)
             || (b.ram.is_none() && !core::ptr::eq(b, entry)
                 && !(disk_root && disk_ancestor(b, &new))
-                && !(matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. })) && linux_path_under_rootfs(&new, &b.target))))
+                && !(matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. })) && linux_path_under_rootfs(&new, &b.target))))
     {
         return Err(EBUSY);
     }
@@ -625,6 +631,61 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
 
 pub(super) fn pivot_root(new_root: u64, put_old: u64) -> u64 {
     pivot(new_root, put_old).map_or_else(linux_err, |_| 0)
+}
+
+/// Keep the queue namespace alive while any copy of its mount exists.
+fn mount_mqueue(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Result<(), i32> {
+    let required = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+    if flags & required != required
+        || flags & !(required | MS_RELATIME | MS_SILENT) != 0
+        || (data != 0
+            && !handlers::helpers::read_user_str_safe(data)
+                .ok_or(EFAULT)?
+                .is_empty())
+    {
+        return Err(EOPNOTSUPP);
+    }
+    let identity = scheduler::current_linux_identity();
+    if identity.scope.is_some() {
+        return Err(EPERM);
+    }
+    let owner = identity.ipc.ok_or(EPERM)?;
+    let target = mount_path(target)?;
+    if target != "/dev/mqueue"
+        && ["/dev", "/proc", "/sys"]
+            .iter()
+            .any(|r| linux_path_under_rootfs(r, &target))
+    {
+        return Err(EPERM);
+    }
+    require_directory(&target)?;
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS {
+        return Err(ENOMEM);
+    }
+    if table
+        .iter()
+        .any(|b| linux_path_under_rootfs(&target, &b.target))
+        || !covering(&table, &target).is_some_and(|parent| {
+            parent.shared == 0
+                && parent.master == 0
+                && parent.ram.as_ref().is_some_and(|v| !v.readonly)
+        })
+    {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from(mqueue::PREFIX),
+        target: Arc::from(target),
+        flags: required,
+        ram: None,
+        entry: Some(BindEntry::Mqueue { owner }),
+    });
+    Ok(())
 }
 
 /// A private Unix98 multiplexer within a private in-memory device tree.
@@ -1176,6 +1237,9 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     }
     if flags & MS_BIND == 0 && fs != 0 {
         let name = handlers::helpers::read_user_str_safe(fs).ok_or(EFAULT)?;
+        if name == "mqueue" {
+            return mount_mqueue(&ns, target, flags, data);
+        }
         if name == "devpts" {
             return mount_devpts(&ns, target, flags, data);
         }
@@ -1336,6 +1400,11 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
             && b.ram.as_ref().is_some_and(|ram| ram.quota.sysfs))
     {
         String::from("/sys")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/dev/mqueue")
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev/mqueue"
+            && matches!(b.entry, Some(BindEntry::Mqueue { .. })))
+    {
+        String::from("/dev/mqueue")
     } else if handlers::helpers::read_user_str_safe(target) == Some("/dev/pts")
         && scheduler::current_linux_identity().scope.is_none()
         && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev/pts"

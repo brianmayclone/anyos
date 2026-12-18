@@ -18,6 +18,7 @@ mod io;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod i386;
 mod ipc;
+mod mqueue;
 mod memory;
 mod mounts;
 pub(crate) mod loopdev;
@@ -62,6 +63,7 @@ pub(crate) use socket::{native_unix, socket_decref, socket_incref, try_socket_in
 /// Synthetic file descriptions can pin either a namespace or a private
 /// loop device. Dup, fork, exec and final close must use the same dispatch.
 pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
+    if file == mqueue::FD { return mqueue::retain(id); }
     if matches!(file, objects::UTS | objects::IPC) {
         objects::retain(file, id)
     } else if loopdev::is_device(file) {
@@ -72,6 +74,7 @@ pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
 }
 
 pub(crate) fn release_proc_fd(file: u16, id: u32) {
+    if file == mqueue::FD { return mqueue::release(id); }
     if matches!(file, objects::UTS | objects::IPC) {
         objects::release(file, id);
     } else if loopdev::is_device(file) {
@@ -618,6 +621,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SEMCTL => linux_semctl(a1, a2, a3, a4),
         #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMDT => linux_shmdt(a1),
+        nr @ 240..=245 => mqueue::syscall(nr, a1, a2, a3, a4, a5, false),
         LINUX_SYS_MSGGET => linux_msgget(a1, a2),
         LINUX_SYS_MSGSND => linux_msgsnd(a1, a2, a3, a4),
         LINUX_SYS_MSGRCV => linux_msgrcv(a1, a2, a3, a4, a5),

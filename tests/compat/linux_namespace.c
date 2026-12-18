@@ -8,6 +8,7 @@
 #include <linux/futex.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
+#include <mqueue.h>
 #include <time.h>
 #include <sched.h>
 #include <poll.h>
@@ -60,6 +61,78 @@ struct binding {
     ino_t initial;
     char source[80], target[80], alias[80], original[96], bound[96], link[96];
 };
+
+static int private_mqueue(void) {
+    CHECK(!unshare(CLONE_NEWIPC));
+    CHECK(!mkdir("/tmp/queues", 0755));
+    const unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+    CHECK(mount("mqueue", "/tmp/queues", "mqueue", flags, "bogus=1") < 0);
+    CHECK(!mount("mqueue", "/tmp/queues", "mqueue", flags, NULL));
+    struct statfs fs;
+    CHECK(!statfs("/tmp/queues", &fs) && fs.f_type == 0x19800202);
+    struct mq_attr attrs = {.mq_maxmsg = 3, .mq_msgsize = 8}, saved;
+    const char *name = "/messages";
+    int mode = O_CREAT | O_EXCL | O_RDWR | O_NONBLOCK;
+    mqd_t mq = mq_open(name, mode, 0600, &attrs);
+    CHECK(mq >= 0 && mq_open(name, mode, 0600, &attrs) < 0 && errno == EEXIST);
+    CHECK(!mq_send(mq, "a", 1, 2) && !mq_send(mq, "b", 1, 5) && !mq_send(mq, "c", 1, 5));
+    CHECK(mq_send(mq, "d", 1, 0) < 0 && errno == EAGAIN);
+    struct pollfd poller = {mq, POLLIN | POLLOUT, 0};
+    CHECK(poll(&poller, 1, 0) == 1 && poller.revents == POLLIN);
+    int alias = dup(mq);
+    CHECK(alias >= 0 && !fcntl(alias, F_SETFL, 0) && !(fcntl(mq, F_GETFL) & O_NONBLOCK));
+    CHECK(!fcntl(mq, F_SETFL, O_NONBLOCK) && (fcntl(alias, F_GETFL) & O_NONBLOCK) && !close(alias));
+    CHECK(!mq_getattr(mq, &saved) && saved.mq_curmsgs == 3 && saved.mq_msgsize == 8);
+    char buf[128] = {0};
+    unsigned int priority;
+    int fd = open("/tmp/queues/messages", O_RDONLY);
+    CHECK(fd >= 0 && read(fd, buf, sizeof buf) > 0 && !strncmp(buf, "QSIZE:3", 7) && !close(fd));
+    CHECK(mq_receive(mq, buf, 8, &priority) == 1 && buf[0] == 'b' && priority == 5);
+    CHECK(mq_receive(mq, buf, 8, &priority) == 1 && buf[0] == 'c' && priority == 5);
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWIPC));
+        CHECK(mq_open(name, O_RDONLY) < 0 && errno == ENOENT);
+        CHECK(open("/tmp/queues/messages", O_RDONLY) < 0);
+        mqd_t other = mq_open(name, mode, 0600, &attrs);
+        CHECK(other >= 0 && mq_receive(other, buf, 8, NULL) < 0 && errno == EAGAIN);
+        CHECK(!mq_close(other) && !mq_unlink(name));
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!setuid(1000));
+        CHECK(mq_open(name, O_RDONLY) < 0 && errno == EACCES);
+        CHECK(syscall(SYS_mq_unlink, name + 1) < 0 && errno == EPERM);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(!mq_unlink(name) && access("/tmp/queues/messages", F_OK) < 0);
+    CHECK(mq_receive(mq, buf, 8, &priority) == 1 && buf[0] == 'a' && priority == 2);
+    CHECK(mq_receive(mq, buf, 8, NULL) < 0 && errno == EAGAIN);
+    attrs.mq_flags = 0;
+    CHECK(!mq_setattr(mq, &attrs, &saved) && saved.mq_flags == O_NONBLOCK);
+    struct timespec expired = {0, 0};
+    CHECK(mq_timedreceive(mq, buf, 8, NULL, &expired) < 0 && errno == ETIMEDOUT);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        usleep(10000);
+        _exit(mq_send(mq, "d", 1, 1) != 0);
+    }
+    struct timespec limit;
+    CHECK(!clock_gettime(CLOCK_REALTIME, &limit));
+    limit.tv_sec += 2;
+    CHECK(mq_timedreceive(mq, buf, 8, &priority, &limit) == 1 && buf[0] == 'd');
+    CHECK(waitpid(pid, &status, 0) == pid && !status && !mq_close(mq));
+    CHECK(!umount("/tmp/queues") && !rmdir("/tmp/queues"));
+    puts("PRIVATE MQUEUE PASS");
+    return 0;
+}
 
 static int private_pts(void) {
     const char *opts = "newinstance,ptmxmode=0666,mode=0620,gid=5";
@@ -2647,6 +2720,7 @@ int main(int argc, char **argv) {
     if (!pts) {
         CHECK(!unshare(CLONE_NEWNS));
         CHECK(!mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL));
+        CHECK(!private_mqueue());
         _exit(private_pts());
     }
     int pts_status;

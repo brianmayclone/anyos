@@ -65,6 +65,7 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 /// Objects retained across unlink and reuse for namespace-local mounts.
 #[derive(Clone)]
 pub(crate) enum BindEntry {
+    Mqueue { owner: Arc<crate::syscall::linux::objects::Ipc> },
     Cgroup {
         group: Arc<super::device_groups::Group>,
         service: bool,

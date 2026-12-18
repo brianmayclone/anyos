@@ -152,6 +152,7 @@ struct ProcDirEntry {
 }
 
 pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: u64) -> u64 {
+    if matches!(file, mqueue::ENTRY | mqueue::DIR) { return mqueue::open_entry(abs, file, pid, linux_flags); }
     if devices::mounted(file) { return devices::open(abs, file, pid, linux_flags); }
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
@@ -418,6 +419,7 @@ pub(super) fn linux_copy_proc_content(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
+    if file == mqueue::FD && !mqueue::readable(pid) { return linux_err(EBADF); }
     if loopdev::is_device(file) { return loopdev::read(file, pid, offset, buf_ptr, len); }
     if file & PROC_WRITEONLY != 0 || matches!(file, LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_EXE) {
         return linux_err(EBADF);
@@ -552,6 +554,7 @@ fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
     if let Some(file) = loopdev::number(path) { return Some((file, loopdev::namespace()?)); }
     let path = trim_proc_path(path);
+    if path.starts_with(mqueue::PREFIX) { return mqueue::lookup(path); }
     if path.starts_with(devices::MOUNT) { return devices::lookup(path); }
     if path == "/proc/cgroups" { return Some((devices::CONTROLLERS, 0)); }
     if path.starts_with("/dev/fd/") {
@@ -660,7 +663,7 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
         // The cgroup root is a real tmpfs directory. Only its controller
         // children are synthetic, so preserve normal dirfd lookup at the root.
         let visible = mounts::pseudo(&path);
-        if !linux_path_under_rootfs("/proc", &visible)
+        if !linux_path_under_rootfs("/proc", &visible) && !visible.starts_with(mqueue::PREFIX)
             && (visible == devices::MOUNT || !linux_path_under_rootfs(devices::MOUNT, &visible)) {
             return None;
         }
@@ -685,6 +688,7 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 /// Keep access probes consistent with procfs open and stat. In particular
 /// /proc/sys is a non-writable directory, including for namespace root.
 pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
+    if matches!(file, mqueue::ENTRY | mqueue::DIR) { return mqueue::access(path, mode); }
     if devices::mounted(file) && mode & 2 != 0 && mounts::proc_mount_id(path) != 0 {
         return linux_err(30); // EROFS
     }
@@ -708,6 +712,7 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
 }
 
 pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
+    if matches!(file, mqueue::FD | mqueue::DIR) { return mqueue::path(file, pid); }
     if devices::mounted(file) { return devices::path(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid); }
     if loopdev::is_device(file) { return Some(loopdev::path(file)); }
     match file {
@@ -753,6 +758,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
 }
 
 pub(super) fn linux_proc_is_dir(file: u16) -> bool {
+    if file == mqueue::DIR { return true; }
     if devices::mounted(file) { return file & !(PROC_WRITABLE | PROC_WRITEONLY) == devices::DIR; }
     matches!(
         file,
@@ -843,6 +849,7 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
 }
 
 pub(super) fn linux_proc_content(file: u16, pid: u32) -> Vec<u8> {
+    if file == mqueue::FD { return mqueue::status(pid); }
     if devices::mounted(file) || matches!(file, devices::CONTROLLERS | devices::MEMBERSHIP) {
         return devices::content(file, pid);
     }
@@ -955,6 +962,7 @@ fn proc_is_link(file: u16) -> bool {
 }
 
 pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
+    if matches!(file, mqueue::FD | mqueue::ENTRY | mqueue::DIR) { return mqueue::stat(file, pid, stat_ptr, false); }
     if devices::mounted(file) { return devices::stat(file, pid, stat_ptr, false); }
     if loopdev::is_device(file) { return loopdev::stat(file, stat_ptr, false); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
@@ -1027,6 +1035,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
 }
 
 pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64 {
+    if matches!(file, mqueue::FD | mqueue::ENTRY | mqueue::DIR) { return mqueue::stat(file, pid, statx_ptr, true); }
     if devices::mounted(file) { return devices::stat(file, pid, statx_ptr, true); }
     if loopdev::is_device(file) { return loopdev::stat(file, statx_ptr, true); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
@@ -1300,6 +1309,11 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         DT_DIR,
     );
     match file {
+        mqueue::DIR => {
+            for (name, id) in mqueue::entries(pid) {
+                push_dirent(&mut entries,&name, 1 + id as u64, DT_REG);
+            }
+        }
         devices::DIR => {
             for (name, kind, id) in devices::entries(pid) {
                 let ty = if kind == devices::DIR { DT_DIR } else { DT_REG };
@@ -1862,7 +1876,13 @@ fn private_mounts(info: bool) -> Option<String> {
                 .filter(|(_, other)| other.target != bind.target && linux_path_under_rootfs(&other.target, &bind.target))
                 .max_by_key(|(_, other)| other.target.len()).map_or(1, |(j, _)| j + 3)
         };
-        if let Some(crate::task::linux_identity::BindEntry::Cgroup { group, service, .. }) = &bind.entry {
+        if let Some(crate::task::linux_identity::BindEntry::Mqueue { .. }) = &bind.entry {
+            if info {
+                let _ = writeln!(out,"{} {} 0:62 / {} rw,nosuid,nodev,noexec - mqueue mqueue rw",id,parent,target);
+            } else {
+                let _ = writeln!(out,"mqueue {} mqueue rw,nosuid,nodev,noexec 0 0",target);
+            }
+        } else if let Some(crate::task::linux_identity::BindEntry::Cgroup { group, service, .. }) = &bind.entry {
             let name = if *service { "name=systemd" } else { "devices" };
             if info {
                 let _ = writeln!(out, "{} {} 0:{} {} {} ro,nosuid,nodev,noexec - cgroup cgroup ro,{}",
@@ -2231,6 +2251,9 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
             if file == objects::IPC { return Some(format!("ipc:[{}]", proc_inode(file, pid))); }
             if file == LINUX_PROC_NS_NET {
                 return Some(format!("net:[{}]", proc_inode(file, pid)));
+            }
+            if file == mqueue::FD && mount == 0 {
+                return mqueue::path(file, pid).map(|p| String::from(&p[mqueue::PREFIX.len()..]));
             }
             let path = linux_proc_fd_path(file, pid).unwrap_or_else(|| String::from("/proc"));
             mounts::proc_alias(mount, path)

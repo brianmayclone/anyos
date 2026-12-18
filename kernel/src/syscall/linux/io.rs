@@ -220,6 +220,11 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
         }
         36..=38 => linux_ofd_lock(fd, cmd, arg),
         F_SETFL => {
+            if let Some(crate::fs::fd_table::FdKind::LinuxProc { file: mqueue::FD, pid, .. }) =
+                crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind)
+            {
+                return mqueue::flags(pid, Some(arg));
+            }
             if handlers::sys_fcntl(fd, cmd, arg as u32) == u32::MAX {
                 return linux_err(EBADF);
             }
@@ -361,6 +366,7 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
 
     let mut flags = if entry.flags.nonblock { O_NONBLOCK } else { 0 };
     flags |= match entry.kind {
+        crate::fs::fd_table::FdKind::LinuxProc { file: mqueue::FD, pid, .. } => return mqueue::flags(pid, None),
         crate::fs::fd_table::FdKind::UnixPty { end } => end.access as u64,
         crate::fs::fd_table::FdKind::LinuxPath { id } => return opath::flags(id),
         crate::fs::fd_table::FdKind::File { global_id } => {
@@ -1389,6 +1395,7 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
     const POLLHUP: i16 = 0x0010;
 
     let ready = match kind {
+        crate::fs::fd_table::FdKind::LinuxProc { file: mqueue::FD, pid, .. } => mqueue::poll(pid, events),
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             return socket::socket_readiness(socket_id, events);
         }

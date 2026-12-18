@@ -6,6 +6,7 @@
 pub mod anon_pipe;
 pub mod event_bus;
 pub mod message_queue;
+pub(crate) mod posix_queue;
 pub mod pipe;
 pub mod pty;
 pub mod shared_memory;
