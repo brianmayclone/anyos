@@ -32,7 +32,9 @@ lxe desktop-install chatgpt /Downloads/chatgpt.deb
 
 The registered desktop entry starts Electron with [private network and PID namespaces](https://github.com/brianmayclone/anyos/issues/648) for its sandboxed child. In the guest, `lxe desktop-run com.microsoft.VSCode.desktop` opened the workbench. **Ctrl+N** created a text editor, **Ctrl+S** opened the Save As dialog and the file was written to the Linux home directory.
 
-After the [memory reservation fix](https://github.com/brianmayclone/anyos/issues/682), the shell helper exited successfully and the editor opened under a standard anyOS account without the earlier timeout. Startup can still be slow. Extensions and the integrated terminal have not been verified. Follow [issue #639](https://github.com/brianmayclone/anyos/issues/639) for current test results.
+After the [memory reservation fix](https://github.com/brianmayclone/anyos/issues/682), the shell helper exited successfully and the editor opened under a standard anyOS account without the earlier timeout. We saved a Python file, closed its tab with **Ctrl+W** and reopened it with **Ctrl+O**. The text and Python syntax highlighting were preserved.
+
+At 1024 × 768 the GTK file chooser can clip the buttons. In the English dialog, **Alt+S** saves and **Alt+O** opens the selected file. Startup can still be slow. Extensions and the integrated terminal have not been verified. Follow [issue #639](https://github.com/brianmayclone/anyos/issues/639) for current test results.
 
 [Anthropic includes Debian 12](https://support.claude.com/en/articles/10065433-install-claude-desktop) in its supported Linux versions. [OpenAI lists Debian 13](https://help.openai.com/en/articles/6825453-chatgpt-release-notes) for the Linux preview. LXE currently uses Debian 12. Neither vendor lists anyOS as a supported platform.
 

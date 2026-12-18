@@ -77,8 +77,9 @@ separately. The [compatibility guide](docs/lxe/cli.md) covers tested workflows a
 
 Find **Visual Studio Code** next to Blender in the App Store’s Discover
 view. The [Microsoft Linux package](docs/lxe/vendor-desktops.md) runs
-through LXE and appears in Finder’s Applications folder. We opened
-the editor, entered text and saved a file with version 1.151.0.
+through LXE and appears in Finder’s Applications folder. In version
+1.151.0, we saved a Python file, closed its tab and reopened it with
+syntax highlighting intact.
 
 | Featured in the App Store | Editing in Visual Studio Code |
 |:---:|:---:|
