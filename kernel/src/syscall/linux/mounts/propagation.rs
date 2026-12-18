@@ -12,7 +12,12 @@ pub(super) fn change(ns: &Arc<MountNamespace>, target: u64, flags: u64) -> Resul
         return Err(EOPNOTSUPP);
     }
     // Resolve the held target exactly as the preceding bind operation.
-    let path = mount_path(target)?;
+    let path = if mode != MS_SHARED && handlers::helpers::read_user_str_safe(target) == Some(".")
+        && linux_absolute_path(".") == STACK {
+        String::from(STACK)
+    } else {
+        mount_path(target)?
+    };
     let implicit = path == "/" || path == "/proc";
     if !implicit && !ns.bindings.lock().iter().any(|b| *b.target == path) {
         require_directory(&path)?;

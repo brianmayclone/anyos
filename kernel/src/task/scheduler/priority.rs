@@ -430,6 +430,40 @@ pub(crate) fn linux_mount_exclusive(id: u32) -> bool {
         })
 }
 
+/// Commit a disk root switch for a single Linux process. The caller
+/// holds its binding table, so never wait for the scheduler in this order.
+/// Validate every working directory before modifying any of them.
+pub(crate) fn linux_stack_cwds(id: u32, root: &str, commit: impl FnOnce()) -> bool {
+    let Some(mut guard) = SCHEDULER.try_lock() else { return false; };
+    let Some(sched) = guard.as_mut() else { return false; };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return false; };
+    let pd = sched.threads[me].page_directory;
+    let member = |t: &crate::task::thread::Thread| {
+        t.state != crate::task::thread::ThreadState::Terminated
+            && t.linux_identity.mounts.as_ref().is_some_and(|ns| ns.id == id)
+    };
+    if pd.is_none() || !member(&sched.threads[me]) { return false; }
+    for t in sched.threads.iter().filter(|t| member(t)) {
+        if t.page_directory != pd { return false; }
+        let len = t.cwd.iter().position(|&b| b == 0).unwrap_or(t.cwd.len());
+        let cwd = &t.cwd[..len];
+        if cwd != b"/" && cwd != root.as_bytes()
+            && !(cwd.starts_with(root.as_bytes()) && cwd.get(root.len()) == Some(&b'/'))
+        {
+            return false;
+        }
+    }
+    for t in sched.threads.iter_mut().filter(|t| member(t)) {
+        if t.cwd.starts_with(root.as_bytes()) && t.cwd[root.len()] == b'/' {
+            t.cwd.copy_within(root.len().., 0);
+        } else {
+            t.cwd[..2].copy_from_slice(b"/\0");
+        }
+    }
+    commit();
+    true
+}
+
 pub(crate) fn linux_task_ids(tid: u32) -> alloc::vec::Vec<u32> {
     let guard = SCHEDULER.lock();
     let Some(sched) = guard.as_ref() else { return alloc::vec::Vec::new() };

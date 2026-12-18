@@ -814,6 +814,9 @@ pub(super) fn linux_fchdir(fd: u32) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if path.ends_with(mounts::STACK) && path.strip_suffix(mounts::STACK) == Some(&current_linux_rootfs()) {
+        return mounts::set_cwd(mounts::STACK);
+    }
     let resolved = match linux_resolve_translated_path(&path, true, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),

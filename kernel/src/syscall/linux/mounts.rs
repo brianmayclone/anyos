@@ -403,6 +403,9 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
             Some(path)
         };
     }
+    if local == "/" && pin.is_none() && table.iter().any(|b| b.target.as_ref() == STACK && b.mount_id == 0) {
+        return Some(format!("{root}{STACK}"));
+    }
     for bind in table.iter().filter(|b| {
         b.ram.is_none()
             && !matches!(b.entry, Some(BindEntry::Socket(_)))
@@ -487,8 +490,44 @@ pub(super) fn disk_flags(native: &str) -> u32 {
 /// The second pivot can stack the previous root on the new one. Keep
 /// the temporary mount tree alive for open directory descriptions without
 /// introducing a user-visible name below the newly installed root.
+/// Stack the implicit disk root beneath a pinned self-bind. The old
+/// attachment is a detach handle only, never a path back to the disk.
+fn stack_disk(ns: &MountNamespace, new: &str) -> Result<(), i32> {
+    let mut table = ns.bindings.lock();
+    if new.len() >= 512 || pivoted(&table) || table.len() >= MAX_BINDS { return Err(EINVAL); }
+    let entry = covering(&table, new).ok_or(EINVAL)?;
+    if entry.target.as_ref() != new || entry.source.as_ref() != new || entry.flags != 0
+        || !propagation::pinned_directory(entry) { return Err(EINVAL); }
+    for b in table.iter() {
+        if b.shared != 0 || (b.master != 0 && !disk_ancestor(b, new)) { return Err(EOPNOTSUPP); }
+        if b.ram.is_none() && !core::ptr::eq(b, entry) && !disk_ancestor(b, new)
+            && !(linux_path_under_rootfs(new, &b.target) && matches!(b.entry,
+                Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. }
+                    | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. })))
+        {
+            return Err(EBUSY);
+        }
+    }
+    let mut next = table.clone();
+    for b in next.iter_mut() {
+        b.target = Arc::from(if linux_path_under_rootfs(new, &b.target) {
+            rebase(&b.target, new, "/")
+        } else {
+            rebase(&b.target, "/", STACK)
+        });
+    }
+    next.push(DirectoryBind {
+        pin: Arc::new(()), mount_id: 0, shared: 0, master: 0,
+        source: Arc::from("/"), target: Arc::from(STACK), flags: 0, ram: None, entry: None,
+    });
+    let switched = scheduler::linux_stack_cwds(ns.id, new, || core::mem::swap(&mut *table, &mut next));
+    drop(table);
+    switched.then_some(()).ok_or(EBUSY)
+}
+
 fn stack_root(ns: &MountNamespace, new: &str) -> Result<(), i32> {
     require_directory(new)?;
+    if !pivoted(&ns.bindings.lock()) { return stack_disk(ns, new); }
     if !scheduler::linux_mount_exclusive(ns.id) {
         return Err(EBUSY);
     }

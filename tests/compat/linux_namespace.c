@@ -2419,6 +2419,44 @@ static int proc_container(void) {
     return 0;
 }
 
+static void *stacked_cwd_worker(void *arg) {
+    char token, cwd[256];
+    if (read(*(int *)arg, &token, 1) != 1 || !getcwd(cwd, sizeof cwd) ||
+        strcmp(cwd, "/") || !access("/tmp", F_OK))
+        return (void *)1;
+    return NULL;
+}
+
+static int threaded_disk_root(void) {
+    char dir[] = "/tmp/pivot-threaded-XXXXXX";
+    CHECK(mkdtemp(dir));
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWNS));
+        CHECK(!mount(NULL, "/", NULL, MS_PRIVATE | MS_REC, NULL));
+        int old = open("/", O_RDONLY | O_DIRECTORY);
+        CHECK(old >= 0 && !mount(dir, dir, NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!chdir(dir));
+        int fds[2];
+        pthread_t thread;
+        CHECK(!pipe(fds) && !pthread_create(&thread, NULL, stacked_cwd_worker, &fds[0]));
+        CHECK(!syscall(SYS_pivot_root, ".", "."));
+        CHECK(!fchdir(old));
+        CHECK(!mount(NULL, ".", NULL, MS_SLAVE | MS_REC, NULL));
+        CHECK(!umount2(".", MNT_DETACH) && !chdir("/"));
+        CHECK(fchdir(old) < 0 && !close(old) && access("/tmp", F_OK) < 0);
+        CHECK(write(fds[1], "x", 1) == 1);
+        void *result;
+        CHECK(!pthread_join(thread, &result) && !result);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status && !rmdir(dir));
+    puts("THREADED DISK ROOT PASS");
+    return 0;
+}
+
 static int nested_disk_root(void) {
     char dir[] = "/tmp/pivot-parent-XXXXXX", layer[128], path[192], outside[128];
     CHECK(mkdtemp(dir));
@@ -2845,6 +2883,7 @@ int main(int argc, char **argv) {
     CHECK(worker_adoption() == 0);
     CHECK(disk_root() == 0);
     CHECK(nested_disk_root() == 0);
+    CHECK(threaded_disk_root() == 0);
     CHECK(!proc_container());
     CHECK(private_worker_mount() == 0);
     struct stat before, after;
