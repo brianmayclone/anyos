@@ -56,6 +56,14 @@ Cleanup runs on ordinary exits, cooperative group retirement and successful
 exec. Priority-inheritance futexes and forced teardown from a different
 address space remain outside this coverage.
 
+The [packet pipe test](linux_packet.c) calls `pipe2(O_DIRECT | O_CLOEXEC)`
+on both Linux ABIs. Each write stores a separate record. Writes above
+4096 bytes split at that boundary, and a short read discards only the
+unread tail of its record. The test checks `readv` and `writev`, an empty
+and a full nonblocking queue, inheritance through fork and dup, and EOF.
+Mode selection at creation is supported. Changing packet mode on an
+existing pipe via `F_SETFL` remains outside this implementation.
+
 The [accept4 probe](linux_accept4.c) exercises both Linux ABIs and
 i386 `socketcall` on UNIX streams, with additional IPv4 and IPv6 TCP
 loopback connections. Both `poll` and edge-triggered `epoll` watch the

@@ -87,7 +87,7 @@ struct AnonPipe {
     stream: bool,
     /// Capture the sender of plain stream writes when SO_PASSCRED is set.
     passcred: bool,
-    /// SOCK_SEQPACKET only. Keep boundaries under the same lock as data.
+    /// SOCK_SEQPACKET and packet pipes. Protect boundaries with the data.
     packets: Option<VecDeque<PacketInfo>>,
     /// Unix stream rights travel with the first byte of a sendmsg. Here
     /// len is the byte offset of that byte relative to the queue head.
@@ -112,6 +112,17 @@ static PIPES: Spinlock<[Option<AnonPipe>; MAX_PIPES]> = Spinlock::new([const { N
 /// Create a new anonymous pipe. Returns the pipe_id (>0), or 0 on failure (table full).
 pub fn create() -> u32 {
     allocate(false, false, PIPE_BUF_SIZE, None)
+}
+
+/// Linux packet pipes keep one length per write. A read consumes a single
+/// record, including any bytes beyond the reader's buffer. Reuse the
+/// bounded packet queue without enabling Unix socket ancillary data.
+pub(crate) fn create_packet_pipe() -> u32 {
+    allocate(true, false, 16 * PIPE_BUF_SIZE, None)
+}
+
+pub(crate) fn packet_mode(id: u32) -> bool {
+    find_pipe(&mut PIPES.lock(), id).is_some_and(|p| p.packets.is_some())
 }
 
 /// Unix stream sockets accept short writes, whereas pipes must preserve

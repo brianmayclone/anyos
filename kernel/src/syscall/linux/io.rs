@@ -1,5 +1,6 @@
 use super::*;
 use alloc::vec::Vec;
+mod packet_pipe;
 
 const LINUX_COPY_CHUNK: usize = 16 * 1024;
 const LINUX_WRITEV_COALESCE_MAX: usize = 128 * 1024;
@@ -377,7 +378,9 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
         }
         crate::fs::fd_table::FdKind::PipeRead { .. }
         | crate::fs::fd_table::FdKind::LinuxProc { .. } => 0,
-        crate::fs::fd_table::FdKind::PipeWrite { .. } => O_WRONLY,
+        crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
+            O_WRONLY | if crate::ipc::anon_pipe::packet_mode(pipe_id) { packet_pipe::DIRECT } else { 0 }
+        }
         crate::fs::fd_table::FdKind::PipeReadWrite { .. } => O_RDWR,
         crate::fs::fd_table::FdKind::Tty
         | crate::fs::fd_table::FdKind::PtySlave { .. }
@@ -474,6 +477,9 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         return namespace::write_map(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid, buf_ptr, len);
     }
     if let crate::fs::fd_table::FdKind::PipeWrite { pipe_id } | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } = entry.kind {
+        if len > crate::ipc::anon_pipe::PIPE_BUF_SIZE as u64 && crate::ipc::anon_pipe::packet_mode(pipe_id) {
+            return packet_pipe::transfer(pipe_id, &[(buf_ptr, len)], true, entry.flags.nonblock);
+        }
         return socket::pair_write(pipe_id, false, buf_ptr, len, entry.flags.nonblock);
     }
     if let crate::fs::fd_table::FdKind::LinuxSocket { .. } = entry.kind {
@@ -494,32 +500,42 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
 }
 
 pub(super) fn linux_pipe2(pipefd_ptr: u64, linux_flags: u64) -> u64 {
+    use crate::{fs::fd_table::{FdFlags, FdKind}, ipc::anon_pipe, task::scheduler};
     const O_NONBLOCK: u64 = 0x800;
     const O_CLOEXEC: u64 = 0x80000;
-    const SUPPORTED: u64 = O_NONBLOCK | O_CLOEXEC;
+    const SUPPORTED: u64 = O_NONBLOCK | O_CLOEXEC | packet_pipe::DIRECT;
+    let linux_flags = linux_flags as u32 as u64;
 
     if (linux_flags & !SUPPORTED) != 0 {
         return linux_err(EINVAL);
     }
-    if pipefd_ptr == 0 || !handlers::helpers::is_user_range_accessible(pipefd_ptr, 8) {
+    if !handlers::helpers::is_user_range_writable(pipefd_ptr, 8) {
         return linux_err(EFAULT);
     }
-
-    let anyos_flags = if (linux_flags & O_CLOEXEC) != 0 {
-        0x10
+    let pipe_id = if linux_flags & packet_pipe::DIRECT != 0 {
+        anon_pipe::create_packet_pipe()
     } else {
-        0
+        anon_pipe::create()
     };
-    let ret = handlers::sys_pipe2(pipefd_ptr, anyos_flags);
-    if (ret as i32) < 0 {
-        return anyos_u32_ret(ret);
+    if pipe_id == 0 {
+        return linux_err(23); // ENFILE
     }
-
-    if (linux_flags & O_NONBLOCK) != 0 {
-        let read_fd = unsafe { *((pipefd_ptr) as *const u32) };
-        let write_fd = unsafe { *((pipefd_ptr + 4) as *const u32) };
-        crate::task::scheduler::current_fd_set_nonblock(read_fd, true);
-        crate::task::scheduler::current_fd_set_nonblock(write_fd, true);
+    let flags = FdFlags {
+        cloexec: linux_flags & O_CLOEXEC != 0,
+        nonblock: linux_flags & O_NONBLOCK != 0,
+    };
+    let kinds = [FdKind::PipeRead { pipe_id }, FdKind::PipeWrite { pipe_id }];
+    let Some([rx, tx]) = scheduler::current_fd_alloc_pair(kinds, flags) else {
+        anon_pipe::decref_duplex(pipe_id);
+        return linux_err(24); // EMFILE
+    };
+    let mut out = [0u8; 8];
+    out[..4].copy_from_slice(&rx.to_ne_bytes());
+    out[4..].copy_from_slice(&tx.to_ne_bytes());
+    if !handlers::helpers::copy_to_user_bytes(pipefd_ptr, &out, 8) {
+        if scheduler::current_fd_close_if(rx, kinds[0]) { anon_pipe::decref_read(pipe_id); }
+        if scheduler::current_fd_close_if(tx, kinds[1]) { anon_pipe::decref_write(pipe_id); }
+        return linux_err(EFAULT);
     }
 
     0
@@ -922,6 +938,9 @@ pub(super) fn linux_iov_io(fd: u32, iov_ptr: u64, iovcnt: u64, write: bool) -> u
     };
     if !handlers::helpers::is_user_range_accessible(iov_ptr, iov_bytes) {
         return linux_err(EFAULT);
+    }
+    if let Some(result) = packet_pipe::vectored(fd, iov_ptr, iovcnt, write, compat) {
+        return result;
     }
     if write && !compat {
         if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {

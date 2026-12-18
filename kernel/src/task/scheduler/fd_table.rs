@@ -17,6 +17,38 @@ pub fn current_fd_alloc(kind: FdKind) -> Option<u32> {
     with_current_fd_table(|t| t.alloc(kind)).flatten()
 }
 
+/// Publish both endpoints and their initial flags together. A fork must
+/// not observe half a pair or a temporary clear close-on-exec bit.
+pub(crate) fn current_fd_alloc_pair(
+    kinds: [FdKind; 2],
+    flags: crate::fs::fd_table::FdFlags,
+) -> Option<[u32; 2]> {
+    with_current_fd_table(|table| {
+        let first = table.alloc(kinds[0])?;
+        let Some(second) = table.alloc(kinds[1]) else {
+            table.close(first);
+            return None;
+        };
+        for fd in [first, second] {
+            table.entries[fd as usize].flags = flags;
+        }
+        Some([first, second])
+    }).flatten()
+}
+
+/// Roll back a failed copy to userspace without closing a descriptor a
+/// sibling may already have reused. The caller releases the removed kind.
+pub(crate) fn current_fd_close_if(fd: u32, kind: FdKind) -> bool {
+    with_current_fd_table(|table| {
+        if table.get(fd).is_some_and(|entry| entry.kind == kind) {
+            table.close(fd);
+            true
+        } else {
+            false
+        }
+    }).unwrap_or(false)
+}
+
 /// Publish descriptor and flags together. A concurrent fork or exec must
 /// never observe a newly accepted socket before its close-on-exec bit.
 pub(crate) fn current_fd_alloc_flags(kind: FdKind, flags: crate::fs::fd_table::FdFlags) -> Option<u32> {

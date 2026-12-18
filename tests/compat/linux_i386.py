@@ -32,6 +32,7 @@ def prepare(root, opt, glibc):
                                    ("linux_schedule.c", "sched64", "sched32"),
                                    ("linux_devfd.c", "devfd64", "devfd32"),
                                    ("linux_fifo.c", "fifo64", "fifo32"),
+                                   ("linux_packet.c", "packet64", "packet32"),
                                    ("linux_memfd.c", "mem64", "mem32"),
                                    ("linux_modes.c", "modes64", "modes32"),
                                    ("linux_ofd.c", "ofd64", "ofd32"),
@@ -83,6 +84,10 @@ def main():
                 check(b"LXE_MEMFD_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " anonymous files, mapping lifetime or seal enforcement failed")
             print("PASS memfd_create, sealed writes and mmap lifetime on i386 and x86-64")
+            for program in ("packet32", "packet64"):
+                check(b"LXE_PACKET_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " pipe2 packet mode, truncation or vector I/O failed")
+            print("PASS packet pipes, write splitting, short reads and vectored I/O on both ABIs")
             for program in ("ofd32", "ofd64"):
                 check(b"LXE_OFD_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " OFD byte-range locking or fd lifetime failed")
