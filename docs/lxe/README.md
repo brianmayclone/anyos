@@ -72,14 +72,14 @@ aborted before the project manager appeared.
 
 With the optional [Grid OpenCL driver](grid.md) and its GLX buffer
 transfer enabled in a [shared GPU guest](glx.md), **Resolve 21.2.2
-reached the project manager**. Resolve created an OpenGL 4.5 context
+opened the editing workspace**. Resolve created an OpenGL 4.5 context
 on AMD Raphael through VirGL and Mesa 25.0.7 from Bookworm backports.
 It selected the virtual Grid device for OpenCL and reused the DVIP
 context. The test boot used an explicit ICD selection. The stock
-VGA configuration does not provide this setup. Creating a project now
-passes the first Fusion buffer upload. Resolve still aborts during
-[editor initialization](https://github.com/brianmayclone/anyos/issues/579). Timeline playback and
-final export still need verification. See [OpenCL support](https://github.com/brianmayclone/anyos/issues/508)
+VGA configuration does not provide this setup. The project database
+retained the new timeline after exit. Resolve still aborts when
+[rendering the first frame](https://github.com/brianmayclone/anyos/issues/596).
+Playback and export remain unverified. See [OpenCL support](https://github.com/brianmayclone/anyos/issues/508)
 and [the compatibility issue](https://github.com/brianmayclone/anyos/issues/488)
 for the current result. The installer is available separately from
 [Blackmagic Design](https://www.blackmagicdesign.com/event/davinciresolvedownload).

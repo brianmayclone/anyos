@@ -165,8 +165,13 @@ and a standard LXE user on AMD-backed VirGL.
 Resolve selected OpenCL, initialized the player and scopes and displayed
 the project manager. After [increasing the VirGL command capacity](https://github.com/brianmayclone/anyos/issues/567),
 the guest accepted a 34,680-word submission during project creation
-and Fusion uploaded its 32-byte buffer successfully. A subsequent run
-reported [invalid shared transfer ranges](https://github.com/brianmayclone/anyos/issues/579)
-before Resolve aborted. Whether those errors cause the abort is still under investigation.
+and Fusion uploaded its 32-byte buffer successfully. The
+[display stride fix](https://github.com/brianmayclone/anyos/issues/579)
+handled a 1,345 × 760 BGRA transfer with 5,380 bytes per shared row and
+5,440 bytes per display row. Resolve opened the editor, accepted Save
+and created a timeline. A read-only check of the project database
+confirmed the timeline and its project association. DVIP hit an
+[alignment assertion](https://github.com/brianmayclone/anyos/issues/596)
+on the first frame.
 DVIP still reports missing `cl_khr_byte_addressable_store`. Media processing
 and export remain unverified. See [the application report](https://github.com/brianmayclone/anyos/issues/488).
