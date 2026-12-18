@@ -194,12 +194,26 @@ fn ensure_linux_account_files(rootfs: &str) {
         0o640,
     );
     ensure_rootfs_line(rootfs, "/etc/gshadow", "nogroup:", "nogroup:*::\n", 0o640);
-    ensure_rootfs_file(
-        rootfs,
-        "/etc/nsswitch.conf",
-        b"passwd: files\ngroup: files\nshadow: files\nhosts: files dns\nnetworks: files\nprotocols: files\nservices: files\nethers: files\nrpc: files\n",
-        0o644,
-    );
+    const STOCK: &str = "passwd: files\ngroup: files\nshadow: files\nhosts: files dns\nnetworks: files\nprotocols: files\nservices: files\nethers: files\nrpc: files\n";
+    const NSS: &str = "/etc/nsswitch.conf";
+    const MODULE: &str = "/usr/lib/x86_64-linux-gnu/libnss_lxe.so.2";
+    if regular_file_exists(&linux_path_in_rootfs(rootfs, MODULE)) {
+        // Only migrate our own exact bootstrap file. Preserve custom NSS
+        // policy and keep local Debian accounts first in lookup order.
+        let path = linux_path_in_rootfs(rootfs, NSS);
+        let config = STOCK.replacen(": files\n", ": files lxe\n", 2);
+        if !path_exists_no_follow(&path) {
+            ensure_rootfs_file(rootfs, NSS, config.as_bytes(), 0o644);
+        } else if !path_is_symlink(&path)
+            && file_size(&path) == STOCK.len() as u32
+            && read_text_file(&path).as_deref() == Some(STOCK)
+            && write_bytes_atomic(&path, config.as_bytes())
+        {
+            let _ = fs::chmod(&path, crate::posix::encode(0o644, false));
+        }
+    } else {
+        ensure_rootfs_file(rootfs, NSS, STOCK.as_bytes(), 0o644);
+    }
     ensure_linux_pam_files(rootfs);
 }
 

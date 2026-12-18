@@ -67,6 +67,26 @@ set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}")
 # Build the opt-in Linux ICD with the host's Linux libc and Vulkan headers.
 # Keep its manifest outside the loader's default scan directories.
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  # Debian uses this fallback after local account lookup. Hosts without
+  # glibc NSS headers keep the original files-only guest configuration.
+  find_path(LXE_NSS_INCLUDE_DIR NAMES nss.h)
+  if(LXE_NSS_INCLUDE_DIR)
+    set(LXE_NSS_DIR "${SYSROOT_DIR}/System/var/lxe/rootfs/usr/lib/x86_64-linux-gnu")
+    set(LXE_NSS_SO "${LXE_NSS_DIR}/libnss_lxe.so.2")
+    add_custom_command(
+      OUTPUT "${LXE_NSS_SO}"
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_NSS_DIR}"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -fPIC -shared
+        -Wl,-z,defs,-soname,libnss_lxe.so.2,-s "-I${LXE_NSS_INCLUDE_DIR}"
+        "${CMAKE_SOURCE_DIR}/bin/lxe/linux/nss.c" -o "${LXE_NSS_SO}"
+      DEPENDS "${CMAKE_SOURCE_DIR}/bin/lxe/linux/nss.c"
+      COMMENT "Building LXE desktop account lookup"
+      VERBATIM
+    )
+    add_custom_target(lxe-nss DEPENDS "${LXE_NSS_SO}")
+    list(APPEND C_TOOLCHAIN_DEPS "${LXE_NSS_SO}")
+  endif()
+
   # Restricted offline IL dispatch requires only the Linux C runtime.
   set(LXE_GRID_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux")
   set(LXE_GRID_ELF "${LXE_USER_DIR}/lxe-grid")

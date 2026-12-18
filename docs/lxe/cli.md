@@ -462,6 +462,19 @@ For example, the desktop root account uses `/home/lxe-0`, separate
 from `/root` and `/home/lxe-1000`. These directories separate profiles.
 LXE's partial Linux permissions and sandbox support limit isolation.
 
+On x86-64 Linux builds with glibc NSS headers, the default Debian base
+includes `libnss_lxe.so.2`. Local Debian accounts take precedence. When
+a desktop identity has no local entry, glibc can look up the current
+unprivileged user and primary group through this module. This lets
+services such as `dbus-run-session` identify their caller. The fallback
+requires matching real and effective IDs, the launcher home and
+`PR_SET_NO_NEW_PRIVS`. It grants no group memberships or login access.
+
+On an existing base with the module installed, run `lxe repair` to update
+the stock `/etc/nsswitch.conf`. Custom configurations are preserved.
+To enable the module in a custom policy, place `lxe` after `files` on
+the `passwd` and `group` lines.
+
 Use `--indirect` for compatible legacy [GLX applications](glx.md).
 The experimental `--virgl` option requests Mesa virpipe on VirGL.
 It cannot be combined with `--indirect` and requires a compatible
