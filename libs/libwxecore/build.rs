@@ -180,6 +180,7 @@ fn build_graphics() {
         "services",
         "registry",
         "once",
+        "aligned",
         "typeinfo",
         "apartment",
         "winrt",

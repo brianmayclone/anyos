@@ -8,13 +8,15 @@ Launching the applications remains unverified.
 | --- | --- |
 | Package verification | Seven cabinets and four catalogs passed signature checks |
 | Extraction | All 11,073 files present in staging match the expected sizes and SHA-256 digests |
-| Finalization | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) returns `0x80070003` on the first attempt and on retry |
+| Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
+| Installation | The service reported 48% before an [offline registry worker](https://github.com/brianmayclone/anyos/issues/369) faulted |
 | Progress window | The [graphics client](https://github.com/brianmayclone/anyos/issues/359) needs a Direct3D device |
 
 The deployment database records 11,086 file tasks in state 2. The 13
 absent entries are empty `Placeholder.txt` files. All their parent
-directories exist. The operation remains in state 1. The cause of the
-path error is still under investigation.
+directories exist. The operation advanced from state 1
+to state 2. The earlier path error came from a stale last-error value.
+The percentage above comes from the scenario controller in the service.
 
 The bootstrap programs run in [WXE compatibility mode](pe32.md).
 Selecting `OfficeClientEdition="64"` changes the application architecture.

@@ -82,3 +82,27 @@ EXPORT int InitOnceExecuteOnce(uintptr_t *once, Initializer init, void *paramete
         *out = context;
     return 1;
 }
+
+#ifndef _M_IX86
+__declspec(dllimport) unsigned GetLastError(void);
+
+// The NT interface shares the Win32 state word, returns STATUS_PENDING
+// to the initializer and preserves the caller's Win32 last-error value.
+EXPORT unsigned RtlRunOnceBeginInitialize(uintptr_t *once, unsigned flags, uintptr_t *out) {
+    unsigned saved = GetLastError();
+    int pending = 0;
+    int ok = InitOnceBeginInitialize(once, flags, &pending, out);
+    unsigned status = ok ? (pending ? 0x103u : 0u)
+                         : GetLastError() == 31 ? 0xc0000001u : 0xc000000du;
+    SetLastError(saved);
+    return status;
+}
+
+EXPORT unsigned RtlRunOnceComplete(uintptr_t *once, unsigned flags, uintptr_t context) {
+    unsigned saved = GetLastError();
+    int ok = InitOnceComplete(once, flags, context);
+    unsigned status = ok ? 0u : GetLastError() == 31 ? 0xc0000001u : 0xc000000du;
+    SetLastError(saved);
+    return status;
+}
+#endif

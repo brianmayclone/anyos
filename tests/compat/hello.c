@@ -11,6 +11,8 @@ IMPORT int CryptCreateHash(HANDLE, DWORD, HANDLE, DWORD, HANDLE *);
 IMPORT int CryptHashData(HANDLE, const void *, DWORD, DWORD);
 IMPORT int CryptGetHashParam(HANDLE, DWORD, void *, DWORD *, DWORD);
 IMPORT int CryptDestroyHash(HANDLE);
+IMPORT HANDLE LoadLibraryA(const char *);
+IMPORT void *GetProcAddress(HANDLE, const char *);
 IMPORT HANDLE GetStdHandle(DWORD);
 IMPORT int WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
 IMPORT int ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
@@ -259,6 +261,38 @@ void mainCRTStartup(void) {
   if (CryptHashData(hash, "z", 1, 0) || !CryptDestroyHash(hash)
       || CryptDestroyHash(hash) || !CryptReleaseContext(provider, 0))
     ExitProcess(92);
+
+  HANDLE ntlib = LoadLibraryA("ntdll.dll"), crtlib = LoadLibraryA("msvcrt.dll");
+  DWORD (*begin)(HANDLE *, DWORD, HANDLE *) = GetProcAddress(ntlib, "RtlRunOnceBeginInitialize");
+  DWORD (*complete)(HANDLE *, DWORD, HANDLE) = GetProcAddress(ntlib, "RtlRunOnceComplete");
+  void (*init_lock)(uintptr_t *) = GetProcAddress(ntlib, "RtlInitializeSRWLock");
+  void (*acquire)(uintptr_t *) = GetProcAddress(ntlib, "RtlAcquireSRWLockExclusive");
+  void (*release)(uintptr_t *) = GetProcAddress(ntlib, "RtlReleaseSRWLockExclusive");
+  void *(*aligned)(size_t, size_t) = GetProcAddress(crtlib, "_aligned_malloc");
+  void (*dispose)(void *) = GetProcAddress(crtlib, "_aligned_free");
+  if (!begin || !complete || !aligned || !dispose || !init_lock || !acquire || !release)
+    ExitProcess(93);
+  HANDLE control = 0, published = 0;
+  uintptr_t lock_word = 42;
+  init_lock(&lock_word);
+  if (lock_word) ExitProcess(94);
+  acquire(&lock_word);
+  if (!lock_word) ExitProcess(95);
+  release(&lock_word);
+  SetLastError(321);
+  if (lock_word || begin(&control, 0, 0) != 0x103 || complete(&control, 4, 0)
+      || begin(&control, 0, 0) != 0x103 || complete(&control, 0, &lock_word)
+      || begin(&control, 1, &published) || published != &lock_word || GetLastError() != 321)
+    ExitProcess(96);
+  if (aligned(12, 3) || aligned(SIZE_MAX, 16)) ExitProcess(97);
+  for (size_t align = 1; align <= 4096; align *= 2) {
+    unsigned char *block = aligned(513, align);
+    if (!block || ((uintptr_t)block & (align-1))) ExitProcess(98);
+    block[0] = 12;
+    block[512] = 34;
+    dispose(block);
+  }
+  dispose(0);
 
   char message[] = "WXE_OK pid=0000000000\r\n";
   for (int i = sizeof(message) - 4; pid; --i, pid /= 10)
