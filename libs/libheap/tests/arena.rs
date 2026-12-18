@@ -110,3 +110,40 @@ fn independent_arenas_share_only_the_atomic_program_break() {
         }
     });
 }
+
+#[test]
+fn minimum_split_tail_is_reusable_and_coalesces() {
+    use libheap::{free_list_dealloc, MIN_BLOCK};
+
+    #[repr(align(16))]
+    struct Pool([u8; 3 * MIN_BLOCK]);
+
+    let mut bytes = Pool([0; 3 * MIN_BLOCK]);
+    let start = bytes.0.as_mut_ptr();
+    let mut list = ptr::null_mut();
+    unsafe {
+        free_list_dealloc(&mut list, start, bytes.0.len());
+        for free_tail_first in [false, true] {
+            let first = free_list_alloc_aligned(&mut list, 2 * MIN_BLOCK, 16);
+            assert_eq!(first, start);
+            first.write_bytes(0x5a, 2 * MIN_BLOCK);
+            let tail = free_list_alloc_aligned(&mut list, MIN_BLOCK, 16);
+            assert_eq!(tail, start.add(2 * MIN_BLOCK));
+            assert!(list.is_null());
+            tail.write_bytes(0xa5, MIN_BLOCK);
+            assert!(std::slice::from_raw_parts(first, 2 * MIN_BLOCK)
+                .iter()
+                .all(|&b| b == 0x5a));
+            if free_tail_first {
+                free_list_dealloc(&mut list, tail, MIN_BLOCK);
+                free_list_dealloc(&mut list, first, 2 * MIN_BLOCK);
+            } else {
+                free_list_dealloc(&mut list, first, 2 * MIN_BLOCK);
+                free_list_dealloc(&mut list, tail, MIN_BLOCK);
+            }
+            assert_eq!(list.cast::<u8>(), start);
+            assert_eq!((*list).size, bytes.0.len());
+            assert!((*list).next.is_null());
+        }
+    }
+}

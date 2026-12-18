@@ -113,6 +113,17 @@ der asynchrone Anteil der Render-Aktion von 25 ms in Runde 1 auf
 469 ms in Runde 10. Bereits in Lauf 133 stieg er von 27 auf 498 ms.
 Die Ursache ist offen.
 
+Ein separater [Test der Speicherverwaltung](https://github.com/brianmayclone/anyos/issues/562)
+zeigte einen Fehler in libheap. Beim Teilen eines freien Blocks gingen
+16 Byte große Reststücke verloren. Ein Host-Test rasterte dasselbe
+SVG-Diagramm mit 300 Kerzen 24-mal bei 800 × 600 Pixeln. Für kleine
+Allokationen nutzte der Test die Freiliste von anyOS mit simuliertem
+Speicherwachstum, ab 64 KiB den Host-Allocator. Vor der Korrektur wuchs
+die Freiliste von 306 auf 2.206 Einträge. Danach blieb sie bei einem
+Eintrag. Der Median der letzten vier Renderzeiten sank von 286,7 auf
+14,8 ms bei identischen Pixelprüfsummen. Eine weitere Messung im Gast
+muss klären, wie stark sich das auf Speedometer auswirkt.
+
 Ein ergänzender Host-Test mit dem Preact-Bundle von Speedometer 3.1
 verglich vier Laufpaare in wechselnder Reihenfolge. Nach dem Anlegen von
 100 Aufgaben wurden in einem DOM mit 6.034 Knoten alle 100 Kontrollkästchen

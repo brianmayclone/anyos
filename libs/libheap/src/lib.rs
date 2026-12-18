@@ -156,7 +156,9 @@ pub unsafe fn free_list_alloc_aligned(
     while !curr.is_null() {
         if (*curr).size >= size && (curr as usize) & (align - 1) == 0 {
             let remaining = (*curr).size - size;
-            if remaining >= MIN_BLOCK + 8 {
+            // Deallocation only returns the rounded request size. Dropping
+            // a minimum-size tail here would leave a permanent gap.
+            if remaining >= MIN_BLOCK {
                 // Split: allocate from front, new free block after
                 let new_free = (curr as *mut u8).add(size) as *mut FreeBlock;
                 (*new_free).size = remaining;
