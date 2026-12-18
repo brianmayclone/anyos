@@ -559,41 +559,78 @@ pub(super) fn terminated(ptr: u64, max_bytes: usize, wide: bool) -> Option<Vec<u
     None
 }
 
-pub(super) fn convert(regs: &SyscallRegs, to_wide: bool) -> Option<u64> {
+// MultiByteToWideChar counts UTF-16 code units, even if the buffer
+// ends between two surrogates. Windows writes the available prefix on
+// ERROR_INSUFFICIENT_BUFFER. A size query never touches the destination.
+fn to_wide_chars(regs: &SyscallRegs) -> Result<u64, u32> {
     let cp = regs.r10 as u32;
     let flags = regs.rdx as u32;
-    let data = input(regs.r8, regs.r9 as i32, !to_wide)?;
+    let len = regs.r9 as i32;
+    let dst = stack_arg(regs, 5).ok_or(87u32)?;
+    let cap = usize::try_from(stack_arg(regs, 6).ok_or(87u32)? as i32).map_err(|_| 87u32)?;
+    if len == 0 || regs.r8 == 0 || (cap != 0 && (dst == 0 || dst == regs.r8))
+        || !matches!(cp, 0 | 1 | 3 | 1252 | 65001)
+    {
+        return Err(87); // ERROR_INVALID_PARAMETER
+    }
+    let data = input(regs.r8, len, false).ok_or(87u32)?;
+    let invalid = cp == 65001 && flags & 8 != 0 && core::str::from_utf8(&data).is_err();
+    let text = codepage::decode(cp, &data, false).ok_or(1113u32)?;
+    let mut units = text.encode_utf16();
+    let mut count = 0;
+    if cap != 0 {
+        let out: Vec<u8> = units.by_ref().take(cap).flat_map(u16::to_le_bytes).collect();
+        if !helpers::copy_to_user_bytes(dst, &out, 2 * MAX_CONVERSION) {
+            return Err(87);
+        }
+        count = out.len() / 2;
+        if units.next().is_some() {
+            return Err(122);
+        }
+    }
+    if invalid {
+        return Err(1113); // ERROR_NO_UNICODE_TRANSLATION
+    }
+    Ok(if cap == 0 { units.count() } else { count } as u64)
+}
+
+pub(super) fn convert(regs: &SyscallRegs, to_wide: bool) -> Option<u64> {
+    if to_wide {
+        return match to_wide_chars(regs) {
+            Ok(count) => Some(count),
+            Err(error) => {
+                write_user_u32(last_error_address(), error);
+                None
+            }
+        };
+    }
+    let cp = regs.r10 as u32;
+    let flags = regs.rdx as u32;
+    let data = input(regs.r8, regs.r9 as i32, true)?;
     let dst = stack_arg(regs, 5)?;
     let cap = usize::try_from(stack_arg(regs, 6)? as i32).ok()?;
-    let out = if to_wide {
-        let text = codepage::decode(cp, &data, flags & 8 != 0)?;
-        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
-    } else {
-        let default = stack_arg(regs, 7)?;
-        let used = stack_arg(regs, 8)?;
-        if cp == 65001 && (default != 0 || used != 0) {
-            return None;
-        }
-        let fallback = if default == 0 {
-            b'?'
-        } else {
-            helpers::copy_user_bytes(default, 1, 1)?[0]
-        };
-        let units: Vec<_> = data
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        let (bytes, replaced) = codepage::encode(cp, &units, flags & 0x80 != 0, fallback)?;
-        if used != 0 && !write_user_u32(used, replaced as u32) {
-            return None;
-        }
-        bytes
-    };
-    let count = out.len() / (1 + to_wide as usize);
-    if cap != 0 && (count > cap || !helpers::copy_to_user_bytes(dst, &out, 2 * MAX_CONVERSION)) {
+    let default = stack_arg(regs, 7)?;
+    let used = stack_arg(regs, 8)?;
+    if cp == 65001 && (default != 0 || used != 0) {
         return None;
     }
-    Some(count as u64)
+    let fallback = if default == 0 {
+        b'?'
+    } else {
+        helpers::copy_user_bytes(default, 1, 1)?[0]
+    };
+    let units: Vec<_> = data
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let (bytes, replaced) = codepage::encode(cp, &units, flags & 0x80 != 0, fallback)?;
+    if used != 0 && !write_user_u32(used, replaced as u32) {
+        return None;
+    }
+    if cap != 0 && (bytes.len() > cap || !helpers::copy_to_user_bytes(dst, &bytes, 2 * MAX_CONVERSION)) {
+        return None;
+    }
+    Some(bytes.len() as u64)
 }
 
 // MSVCRT's _[w]finddata64_t has a different layout from WIN32_FIND_DATA.

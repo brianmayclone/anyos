@@ -63,10 +63,8 @@ int WIN(MultiByteToWideChar, 24)
         SetLastError(87);
         return 0;
     }
-    int n = wxe_call8(0x264, cp, flags, U(src), len, U(dst), cap, 0, 0);
-    if (!n)
-        SetLastError(cap ? 122 : 1113);
-    return n;
+    // The converter records the precise failure in this thread's TEB.
+    return wxe_call8(0x264, cp, flags, U(src), len, U(dst), cap, 0, 0);
 }
 int WIN(WideCharToMultiByte, 32) WideCharToMultiByte(u32 cp, u32 flags, const u16 *src, int len, char *dst,
                                                      int cap, const char *def, int *used) {
