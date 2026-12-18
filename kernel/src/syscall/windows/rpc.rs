@@ -65,13 +65,21 @@ struct Call {
     phase: Phase,
 }
 
+struct InterfacePolicy {
+    server: u64,
+    slot: u32,
+    policy: security::Policy,
+}
+
 struct Bus {
+    interfaces: Vec<InterfacePolicy>,
     endpoints: Vec<Endpoint>,
     calls: Vec<Call>,
     sequence: u32,
 }
 
 static RPC: Spinlock<Bus> = Spinlock::new(Bus {
+    interfaces: Vec::new(),
     endpoints: Vec::new(),
     calls: Vec::new(),
     sequence: 0,
@@ -108,6 +116,7 @@ impl Bus {
 
 pub(super) fn cleanup(pd: u64) {
     let mut bus = RPC.lock();
+    bus.interfaces.retain(|i| i.server != pd);
     bus.endpoints.retain(|e| e.owner != pd);
     bus.calls.retain(|c| c.client != pd);
     bus.stop(pd, true);
@@ -306,6 +315,47 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
             .lock()
             .calls
             .retain(|v| !(v.client == pd && v.packet.word(40) == a as u32)),
+        // A server owns at most 32 interface slots. Capture the descriptor
+        // while it is valid. A null descriptor releases the slot.
+        8 if a < 32 => {
+            let policy = security::Policy::capture(b, security::Kind::Port)?;
+            let mut bus = RPC.lock();
+            let slot = a as u32;
+            bus.interfaces.retain(|i| i.server != pd || i.slot != slot);
+            if b != 0 {
+                bus.interfaces.push(InterfacePolicy {
+                    server: pd,
+                    slot,
+                    policy,
+                });
+            }
+        }
+        // Check the principal saved at send(), never an identity supplied
+        // by user mode. The server pins this slot until the callback exits.
+        9 if a < 32 => {
+            let bus = RPC.lock();
+            let call = bus
+                .calls
+                .iter()
+                .find(|call| {
+                    call.server == pd
+                        && call.phase == Phase::Running
+                        && u64::from(call.packet.word(40)) == b
+                })
+                .ok_or(FAILED)?;
+            let interface = bus
+                .interfaces
+                .iter()
+                .find(|i| i.server == pd && i.slot == a as u32)
+                .ok_or(DENIED)?;
+            let principal = call.packet.word(44);
+            if !interface
+                .policy
+                .permits(principal as u16, (principal >> 16) as u16, PORT_CONNECT)
+            {
+                return Err(DENIED);
+            }
+        }
         _ => return Err(INVALID),
     }
     Ok(())

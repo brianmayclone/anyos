@@ -724,6 +724,7 @@ rpcrt4.dll!RpcRevertToSelf=forward:wxegdi.dll!RpcRevertToSelf
 rpcrt4.dll!RpcServerUseProtseqEpW=forward:wxegdi.dll!RpcServerUseProtseqEpW
 rpcrt4.dll!RpcServerRegisterAuthInfoW=forward:wxegdi.dll!RpcServerRegisterAuthInfoW
 rpcrt4.dll!RpcServerRegisterIf2=forward:wxegdi.dll!RpcServerRegisterIf2
+rpcrt4.dll!RpcServerRegisterIf3=forward:wxegdi.dll!RpcServerRegisterIf3
 rpcrt4.dll!RpcServerUnregisterIf=forward:wxegdi.dll!RpcServerUnregisterIf
 rpcrt4.dll!RpcMgmtWaitServerListen=forward:wxegdi.dll!RpcMgmtWaitServerListen
 rpcrt4.dll!RpcServerListen=forward:wxegdi.dll!RpcServerListen

@@ -36,6 +36,7 @@ enum {
     NO_INTERFACE = 1717, NO_ENDPOINT = 1719, BUSY = 1723, FAILED = 1726, BAD_SYNTAX = 1730,
     BAD_AUTH = 1747, UNSUPPORTED = 1764, BAD_STUB_DATA = 1783,
     RESERVE = 1, LISTEN = 2, PROBE = 3, SEND = 4, RECEIVE = 5, REPLY = 6, CANCEL = 7,
+    SET_INTERFACE = 8, CHECK_INTERFACE = 9,
     NEGOTIATE = 9, WINNT = 10, PRIVACY = 6,
     MAX_NAME = 128, MAX_BINDINGS = 64, MAX_INTERFACES = 32
 };
@@ -55,7 +56,7 @@ typedef struct {
     RPC_SERVER_INTERFACE *spec;
     void *epv;
     Check check;
-    u32 flags, limit, active;
+    u32 flags, limit, active, restricted;
 } Interface;
 static Binding bindings[MAX_BINDINGS];
 static Interface interfaces[MAX_INTERFACES];
@@ -467,6 +468,10 @@ static u32 deliver(WxePacket *p, void *input) {
         leave();
         return DENIED;
     }
+    if (slot->restricted && WxeRpc(CHECK_INTERFACE, slot - interfaces, p->id, 0)) {
+        leave();
+        return DENIED;
+    }
     ++slot->active;
     leave();
     RPC_SERVER_INTERFACE *spec = slot->spec;
@@ -565,9 +570,9 @@ u32 WIN(RpcServerRegisterAuthInfoW, 16)
     leave();
     return 0;
 }
-u32 WIN(RpcServerRegisterIf2, 28)
-    RpcServerRegisterIf2(RPC_SERVER_INTERFACE *spec, const void *type, void *epv, u32 flags,
-                         u32 max_calls, u32 max_size, Check check) {
+u32 WIN(RpcServerRegisterIf3, 32)
+    RpcServerRegisterIf3(RPC_SERVER_INTERFACE *spec, const void *type, void *epv, u32 flags,
+                         u32 max_calls, u32 max_size, Check check, const void *sd) {
     static const WxeRpcSyntax ndr = {
         {4, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 8, 0, 0x2b, 0x10, 0x48, 0x60},
         2, 0
@@ -591,10 +596,18 @@ u32 WIN(RpcServerRegisterIf2, 28)
         if (!s->spec)
             slot = s;
     }
-    if (slot)
-        *slot = (Interface){spec, epv, check, flags, max_size ? max_size : WXE_RPC_MAX_BYTES, 0};
+    u32 error = slot ? 0 : NOMEM;
+    if (slot && sd)
+        error = WxeRpc(SET_INTERFACE, slot - interfaces, (Handle)sd, 0);
+    if (!error)
+        *slot = (Interface){spec, epv, check, flags, max_size ? max_size : WXE_RPC_MAX_BYTES, 0, !!sd};
     leave();
-    return slot ? 0 : NOMEM;
+    return error;
+}
+u32 WIN(RpcServerRegisterIf2, 28)
+    RpcServerRegisterIf2(RPC_SERVER_INTERFACE *spec, const void *type, void *epv, u32 flags,
+                         u32 max_calls, u32 max_size, Check check) {
+    return RpcServerRegisterIf3(spec, type, epv, flags, max_calls, max_size, check, NULL);
 }
 u32 WIN(RpcServerUnregisterIf, 12) RpcServerUnregisterIf(void *spec, const void *type, int wait) {
     if (type)
@@ -611,8 +624,11 @@ u32 WIN(RpcServerUnregisterIf, 12) RpcServerUnregisterIf(void *spec, const void 
         }
         if (!active)
             for (unsigned i = 0; i < MAX_INTERFACES; ++i)
-                if (!spec || interfaces[i].spec == spec)
-                    interfaces[i].spec = NULL;
+                if (!spec || interfaces[i].spec == spec) {
+                    if (interfaces[i].restricted)
+                        WxeRpc(SET_INTERFACE, i, 0, 0);
+                    interfaces[i] = (Interface){0};
+                }
         leave();
         if (!active)
             return found ? 0 : NO_INTERFACE;
