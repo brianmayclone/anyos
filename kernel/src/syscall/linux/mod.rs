@@ -32,6 +32,7 @@ mod ptmx;
 mod robust;
 pub(crate) use robust::release_current as release_robust_list;
 mod scheduling;
+mod sigwait;
 mod shared_mmap;
 mod socket;
 pub(crate) use socket::unix::SocketNode;
@@ -253,6 +254,7 @@ const LINUX_SYS_GETSID: u64 = 124;
 const LINUX_SYS_CAPGET: u64 = 125;
 const LINUX_SYS_CAPSET: u64 = 126;
 const LINUX_SYS_RT_SIGPENDING: u64 = 127;
+const LINUX_SYS_RT_SIGTIMEDWAIT: u64 = 128;
 const LINUX_SYS_RT_SIGSUSPEND: u64 = 130;
 const LINUX_SYS_SIGALTSTACK: u64 = 131;
 const LINUX_SYS_UTIME: u64 = 132;
@@ -687,6 +689,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_CAPGET => namespace::capabilities(a1, a2, false),
         LINUX_SYS_CAPSET => namespace::capabilities(a1, a2, true),
         LINUX_SYS_RT_SIGPENDING => linux_rt_sigpending(a1, a2),
+        LINUX_SYS_RT_SIGTIMEDWAIT => sigwait::timedwait(a1, a2, a3, a4, compat32() && a6 != 0),
         LINUX_SYS_RT_SIGSUSPEND => linux_rt_sigsuspend(a1, a2),
         LINUX_SYS_SIGALTSTACK => linux_sigaltstack(a1, a2, regs.rsp),
         LINUX_SYS_UTIME => linux_utime(a1, a2),
@@ -840,6 +843,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_BRK => "brk",
         LINUX_SYS_RT_SIGACTION => "rt_sigaction",
         LINUX_SYS_RT_SIGPROCMASK => "rt_sigprocmask",
+        LINUX_SYS_RT_SIGTIMEDWAIT => "rt_sigtimedwait",
         LINUX_SYS_RT_SIGRETURN => "rt_sigreturn",
         LINUX_SYS_IOCTL => "ioctl",
         LINUX_SYS_PREAD64 => "pread64",

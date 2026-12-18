@@ -367,6 +367,7 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_RT_SIGPROCMASK
         | LINUX_SYS_RT_SIGRETURN
         | LINUX_SYS_RT_SIGPENDING
+        | LINUX_SYS_RT_SIGTIMEDWAIT
         | LINUX_SYS_RT_SIGSUSPEND
         | LINUX_SYS_KILL
         | LINUX_SYS_TGKILL

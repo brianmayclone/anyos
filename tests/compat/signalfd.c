@@ -1,11 +1,11 @@
 /* Freestanding Linux signalfd reference and LXE regression probe. */
 #ifdef __i386__
 enum { EXIT=1, FORK=2, READ=3, WRITE=4, CLOSE=6, WAIT=7, PID=20, KILL=37, DUP=41,
-       FCNTL=55, POLL=168, SIGMASK=175, PENDING=176, UID=199, EP_CTL=255,
+       FCNTL=55, POLL=168, SIGMASK=175, PENDING=176, TIMEDWAIT=177, UID=199, EP_CTL=255,
        EP_WAIT=256, TGKILL=270, SIGNALFD=321, SIGNALFD4=327, EP_CREATE=329 };
 #else
 enum { EXIT=60, FORK=57, READ=0, WRITE=1, OPEN=2, CLOSE=3, WAIT=61, PID=39, KILL=62,
-       DUP=32, FCNTL=72, POLL=7, SIGMASK=14, PENDING=127, UID=102, EP_CTL=233,
+       DUP=32, FCNTL=72, POLL=7, SIGMASK=14, PENDING=127, TIMEDWAIT=128, UID=102, EP_CTL=233,
        EP_WAIT=232, TGKILL=234, SIGNALFD=282, SIGNALFD4=289, EP_CREATE=291,
        CLONE=56, CHROOT=161 };
 #endif
@@ -139,6 +139,35 @@ static int probe(void) {
     CHECK(s[0].signo == CHLD && s[0].pid == child && s[0].status == 42);
     CHECK(RUN(WAIT,child,&status,0,0) == child && status == (42<<8));
     CHECK(RUN(CLOSE,fd,0,0,0) == 0);
+    /* The synchronous wait shares pending signals with signalfd but has
+       a different siginfo layout. Verify both Linux timespec ABIs too. */
+    long zero[2]={0,0}, invalid[2]={0,1000000000}, delay[2]={0,2000000};
+    unsigned info[32];
+    unsigned base = sizeof(long)==4 ? 3 : 4;
+    CHECK(RUN(TIMEDWAIT,&one,0,zero,4)==-22);
+    CHECK(RUN(TIMEDWAIT,0,0,zero,8)==-14);
+    CHECK(RUN(TIMEDWAIT,&one,0,invalid,8)==-22);
+    CHECK(RUN(TIMEDWAIT,&one,0,delay,8)==-11);
+    CHECK(RUN(KILL,me,USR2,0,0)==0);
+    CHECK(RUN(TIMEDWAIT,&one,info,zero,8)==-11);
+    CHECK(RUN(KILL,me,USR1,0,0)==0);
+    CHECK(RUN(TIMEDWAIT,&one,info,zero,8)==USR1);
+    CHECK(info[0]==USR1 && !info[1] && !info[2] && info[base]==(unsigned)me && info[base+1]==uid);
+    CHECK(RUN(PENDING,&pending,8,0,0)==0 && pending==BIT(USR2));
+    CHECK(RUN(TIMEDWAIT,&mask,0,0,8)==USR2);
+    CHECK(RUN(TIMEDWAIT,&mask,0,zero,8)==-11);
+#ifdef __i386__
+    long long t64[2]={0,0};
+    CHECK(RUN(421,&mask,0,t64,8)==-11);
+#endif
+    child=ID(FORK);
+    CHECK(child>=0);
+    if (!child) return 37;
+    long deadline[2]={2,0};
+    CHECK(RUN(TIMEDWAIT,&mask,info,deadline,8)==CHLD);
+    CHECK(info[0]==CHLD && info[2]==1 && info[base]==(unsigned)child && info[base+2]==37);
+    CHECK(RUN(WAIT,child,&status,0,0)==child && status==(37<<8));
+    SAY("SIGTIMEDWAIT_OK\n");
     SAY("SIGNALFD_OK\n");
     return 0;
 }

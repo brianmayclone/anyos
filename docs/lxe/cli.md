@@ -108,11 +108,17 @@ With the normal LXE `/sys/fs/cgroup` directory in place, Debian Bookworm
 `snapd` 2.57.6 started in a separate guest and the original `snap` client
 connected over `/run/snapd.socket`. Debian util-linux 2.38.1 successfully
 mounted and unmounted the daemon test image through a private loop device.
-`snap ack` accepted the revision 29 assertion bundle. `snap install` reached
-the original Debian `unsquashfs` binary, which failed on
-[`rt_sigtimedwait`](https://github.com/brianmayclone/anyos/issues/383).
-The daemon reported devmode. A functioning seccomp helper alone does not establish that the
-kernel enforces filters. No confined Snap installation was verified.
+`snap ack` accepted the revision 29 assertion bundle. With
+[`rt_sigtimedwait`](https://github.com/brianmayclone/anyos/issues/383)
+available, the original Debian `unsquashfs` completed its checks.
+`snap install --no-wait` queued a change. The queue entry alone does not
+confirm installation. The daemon reported devmode and `snap list` showed
+no installed applications. No confined Snap launch was verified.
+
+The [signal tests](../../tests/compat/signalfd.c) cover synchronous waits
+on the same per-thread queue as `signalfd`, including sender identity,
+child status and both i386 timeout layouts. This queue currently handles
+classic signals 1–31. Realtime signal queuing remains unsupported.
 
 ## `lxe status`
 
