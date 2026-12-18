@@ -1442,6 +1442,11 @@ pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
         return linux_err(EBADF);
     };
     if let Some(file) = tmpfs::get(global_id) {
+        if file.node.readonly()
+            || crate::fs::vfs::get_fd_path(global_id).is_ok_and(|path| mounts::readonly(&path))
+        {
+            return linux_err(30);
+        }
         let directory = file.node.stat().file_type == crate::fs::file::FileType::Directory;
         return file.node.chmod(tmpfs::encode_mode(mode as u16, directory)).map_or_else(linux_fs_err, |_| 0);
     }
@@ -1827,14 +1832,14 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
     let path = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
         Some(FdKind::LinuxProc { file, .. }) => return virtual_statfs(file, buf_ptr),
         Some(FdKind::LinuxPath { id }) => {
-            if let Some(node) = opath::ram(id) {
-                return ram_statfs(buf_ptr, &node.quota);
+            if let Some((node, readonly)) = opath::ram(id) {
+                return ram_statfs(buf_ptr, &node.quota, readonly);
             }
             opath::attached_path(id, false)
         }
         Some(FdKind::File { global_id }) => {
             if let Some(file) = tmpfs::get(global_id) {
-                return ram_statfs(buf_ptr, &file.node.quota);
+                return ram_statfs(buf_ptr, &file.node.quota, file.node.readonly());
             }
             #[cfg(target_arch = "x86_64")]
             if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
@@ -1857,14 +1862,14 @@ fn virtual_statfs(file: u16, ptr: u64) -> u64 {
     write_statfs(ptr, if device { 0x0102_1994 } else { 0x9fa0 }, 0, 0, 0)
 }
 
-fn ram_statfs(ptr: u64, quota: &tmpfs::Quota) -> u64 {
+fn ram_statfs(ptr: u64, quota: &tmpfs::Quota, readonly: bool) -> u64 {
     write_statfs_info(ptr, 0x0102_1994, quota.dev, (quota.max_pages * tmpfs::PAGE) as u64,
-        (quota.free_pages() * tmpfs::PAGE) as u64, Some(quota), 0)
+        (quota.free_pages() * tmpfs::PAGE) as u64, Some(quota), u32::from(readonly))
 }
 
 fn linux_statfs_translated(path: &str, buf_ptr: u64) -> u64 {
     if let Some((ram, _)) = tmpfs::volume(path) {
-        return ram_statfs(buf_ptr, &ram.quota);
+        return ram_statfs(buf_ptr, &ram.quota, ram.readonly);
     }
     // VFS statfs accepts a mount point, not an arbitrary pathname. Match
     // complete components so a nested volume never reports root capacity.

@@ -325,9 +325,10 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
         });
     }
     if let Some(ram) = &bind.ram {
+        let source = if ram.file_only() { "/" } else { &bind.source };
         return Some(tmpfs::Route::Ram(
             ram.clone(),
-            rebase(local, &bind.target, &bind.source),
+            rebase(local, &bind.target, source),
         ));
     }
     if !pivoted(&table) {
@@ -693,6 +694,7 @@ fn bind_subtree(
         return Err(EOPNOTSUPP);
     }
     let mut source_pin = None;
+    let mut ram_file = None;
     let entry = if let Some(node) = node {
         if dst.file_type != FileType::Regular {
             return Err(ENOTDIR);
@@ -703,13 +705,22 @@ fn bind_subtree(
         if st.file_type != dst.file_type {
             return Err(ENOTDIR);
         }
-        match st.file_type {
-            FileType::Regular => {
+        match (st.file_type, tmpfs::volume(&src)) {
+            (FileType::Regular, Some((volume, rel))) => {
+                let inode = volume.node(&rel).map_err(fs_errno)?;
+                let st = inode.stat();
+                if st.file_type != FileType::Regular || st.is_symlink {
+                    return Err(EBUSY);
+                }
+                ram_file = Some((volume, tmpfs::Volume::from_root(inode)));
+                None
+            }
+            (FileType::Regular, None) => {
                 let (file, mount) = files::bind_file(source, &src)?;
                 source_pin = Some(mount);
                 Some(BindEntry::File(file))
             }
-            FileType::Directory => None,
+            (FileType::Directory, _) => None,
             _ => return Err(EOPNOTSUPP),
         }
     };
@@ -718,9 +729,12 @@ fn bind_subtree(
     if source_pin.is_some_and(|pin| !Arc::ptr_eq(&pin, &root.pin)) {
         return Err(EBUSY);
     }
-    if root.ram.is_some() {
-        return Err(EOPNOTSUPP);
-    }
+    let ram = match (&root.ram, ram_file) {
+        (Some(root), Some((source, leaf))) if Arc::ptr_eq(root, &source) => Some(leaf),
+        (Some(_), None) => return Err(EOPNOTSUPP),
+        (None, None) => None,
+        _ => return Err(EBUSY),
+    };
     let backing = rebase(source, &root.target, &root.source);
     // procfs needs a distinct synthetic attachment. A non-recursive
     // bind of / would have to omit it, which LXE cannot represent yet.
@@ -734,20 +748,26 @@ fn bind_subtree(
     {
         return Err(EBUSY);
     }
-    let inherited = if dest.ram.is_none() { dest.flags } else { 0 };
+    let inherited = if dest.ram.is_none() {
+        dest.flags
+    } else {
+        dest.flags & MS_RDONLY
+    };
     if table.len() == MAX_BINDS {
         return Err(ENOMEM);
     }
-    let leaf = entry.is_some();
-    let mut copies = alloc::vec![DirectoryBind {
+    let leaf = entry.is_some() || ram.is_some();
+    let mut copy = DirectoryBind {
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         target: Arc::from(target),
         source: Arc::from(backing),
         flags: root.flags | inherited,
-        ram: None,
+        ram,
         entry,
-    }];
+    };
+    set_flags(&mut copy, root.flags | inherited);
+    let mut copies = alloc::vec![copy];
     if recursive && !leaf {
         for b in table
             .iter()
@@ -788,7 +808,18 @@ pub(super) fn crosses_mount(a: &str, b: &str) -> bool {
     }
 }
 
-/// Only allow tightening a disk mount. Read-only applies to the selected
+fn set_flags(entry: &mut DirectoryBind, flags: u64) {
+    if let Some(volume) = entry.ram.as_mut() {
+        // A copied namespace shares the inode and quota, not later
+        // changes to the access flags of another namespace's mount.
+        if volume.file_only() && flags & MS_RDONLY != 0 {
+            Arc::make_mut(volume).readonly = true;
+        }
+    }
+    entry.flags = flags;
+}
+
+/// Only allow tightening a mount. Read-only applies to the selected
 /// mount, leaving separate writable bindings of the same volume intact.
 fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
     if flags & !(MS_BIND | MS_REMOUNT | MS_SILENT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_RELATIME)
@@ -805,14 +836,17 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
         .iter_mut()
         .rfind(|b| *b.target == target)
         .ok_or(EINVAL)?;
-    if entry.ram.is_some() || entry.source.as_ref() == "/proc" {
+    if entry.ram.as_ref().is_some_and(|ram| !ram.file_only()) || entry.source.as_ref() == "/proc" {
         return Err(EOPNOTSUPP);
     }
     let next = flags & (MS_RDONLY | MS_NOSUID | MS_NODEV);
     if entry.flags & !next != 0 {
         return Err(EPERM);
     }
-    entry.flags = next;
+    if next & MS_RDONLY != 0 && entry.ram.as_ref().is_some_and(|ram| ram.has_writers()) {
+        return Err(EBUSY);
+    }
+    set_flags(entry, next);
     Ok(())
 }
 
@@ -1026,7 +1060,7 @@ fn update_attributes(dir: i32, path: u64, flags: u64, attr: u64, size: u64) -> R
         {
             continue;
         }
-        let fixed = if let Some(ram) = entry.ram.as_ref() {
+        let fixed = if let Some(ram) = entry.ram.as_ref().filter(|ram| !ram.file_only()) {
             Some(MS_NOSUID | MS_NODEV | if ram.quota.noexec { MS_NOEXEC } else { 0 })
         } else if entry.source.as_ref() == "/proc" {
             Some(MS_NOSUID | MS_NODEV | MS_NOEXEC)
@@ -1049,10 +1083,13 @@ fn update_attributes(dir: i32, path: u64, flags: u64, attr: u64, size: u64) -> R
         {
             return Err(EOPNOTSUPP);
         }
+        if next & MS_RDONLY != 0 && entry.ram.as_ref().is_some_and(|ram| ram.has_writers()) {
+            return Err(EBUSY);
+        }
         updates.push((i, next));
     }
     for (i, next) in updates {
-        table[i].flags = next;
+        set_flags(&mut table[i], next);
     }
     Ok(())
 }

@@ -239,6 +239,11 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   compares the two names returned through `/proc/self/fd` before and
   after detaching the old root. Only the surviving alias remains usable
   by name. A write access probe on `/proc/sys` must fail with `EACCES`.
+  The tmpfs file test binds a temporary inode by descriptor, changes
+  the mount to read-only and unlinks the source. It checks writer
+  lifetime across dup, namespace isolation and data after detach.
+  An unmodified Valve `srt-bwrap --ro-bind-data` probe read its payload
+  from inside the container as UID 1000.
   Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.

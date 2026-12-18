@@ -1380,7 +1380,8 @@ fn private_mounts(info: bool) -> Option<String> {
         if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
             let exec = if q.noexec { ",noexec" } else { "" };
-            let options = format!("rw,nosuid,nodev{},relatime", exec);
+            let access = if ram.readonly { "ro" } else { "rw" };
+            let options = format!("{},nosuid,nodev{},relatime", access, exec);
             if info {
                 let _ = writeln!(out, "{} {} {}:{} {} {} {} - tmpfs tmpfs rw,size={}k,nr_inodes={}",
                     id, parent, q.dev >> 8, q.dev & 255, source, target, options, q.max_pages * 4, q.max_nodes);

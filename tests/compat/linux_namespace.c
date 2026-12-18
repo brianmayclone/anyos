@@ -432,6 +432,65 @@ static int readonly_bind_child(const char *covered) {
     return 0;
 }
 
+static int ram_file_bind_child(void) {
+    CHECK(!unshare(CLONE_NEWNS));
+    char tmp[] = "/payload-XXXXXX", src[64], dst[64], data[8] = {0};
+    const char *path = "/newroot/payload";
+    int file = mkstemp(tmp);
+    CHECK(file >= 0 && write(file, "abcd", 4) == 4);
+    struct stat s, alias;
+    struct statfs fs;
+    CHECK(!fstat(file, &s));
+    CHECK(!close(open(path, O_CREAT | O_EXCL | O_RDWR, 0600)));
+    int target = open(path, O_PATH);
+    CHECK(target >= 0);
+    snprintf(src, sizeof(src), "/proc/self/fd/%d", file);
+    snprintf(dst, sizeof(dst), "/proc/self/fd/%d", target);
+    CHECK(!mount(src, dst, NULL, MS_SILENT | MS_BIND | MS_REC, NULL));
+    CHECK(!close(target));
+    CHECK(!stat(path, &alias) && alias.st_dev == s.st_dev && alias.st_ino == s.st_ino);
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWNS));
+        struct mount_attr attr = {.attr_set = MOUNT_ATTR_RDONLY};
+        int fd = open(path, O_PATH);
+        CHECK(fd >= 0 && !syscall(SYS_mount_setattr, fd, "", AT_EMPTY_PATH, &attr, sizeof(attr)));
+        CHECK(!close(fd) && open(path, O_RDWR) < 0 && errno == EROFS);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    int writable = open(path, O_WRONLY);
+    CHECK(writable >= 0 && write(writable, "P", 1) == 1);
+    CHECK(pread(file, data, 4, 0) == 4 && !memcmp(data, "Pbcd", 4));
+    const unsigned long flags = MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV;
+    int duplicate = dup(writable);
+    CHECK(duplicate >= 0 && !close(writable));
+    CHECK(mount("none", path, NULL, flags | MS_RDONLY, NULL) < 0 && errno == EBUSY);
+    CHECK(!close(duplicate));
+    CHECK(!mount("none", path, NULL, flags | MS_RDONLY, NULL));
+    CHECK(mount("none", path, NULL, flags, NULL) < 0 && errno == EPERM);
+    CHECK(open(path, O_RDWR) < 0 && errno == EROFS);
+    CHECK(open(path, O_RDONLY | O_TRUNC) < 0 && errno == EROFS);
+    CHECK(truncate(path, 0) < 0 && errno == EROFS);
+    CHECK(chmod(path, 0777) < 0 && errno == EROFS);
+    CHECK(utimensat(AT_FDCWD, path, NULL, 0) < 0 && errno == EROFS);
+    CHECK(!statfs(path, &fs) && (fs.f_flags & 7) == 7);
+    int reader = open(path, O_RDONLY);
+    CHECK(reader >= 0 && !fstatfs(reader, &fs) && (fs.f_flags & 7) == 7);
+    CHECK(fchmod(reader, 0777) < 0 && errno == EROFS);
+    CHECK(!unlink(tmp) && write(file, "x", 1) == 1 && !close(file));
+    CHECK(!close(open(tmp, O_CREAT | O_EXCL | O_RDWR, 0600)) && !unlink(tmp));
+    CHECK(!stat(path, &alias) && alias.st_ino == s.st_ino && alias.st_size == 5);
+    CHECK(!umount2(path, MNT_DETACH));
+    CHECK(!stat(path, &alias) && alias.st_ino != s.st_ino && alias.st_size == 0);
+    CHECK(read(reader, data, 5) == 5 && !memcmp(data, "Pbcdx", 5));
+    CHECK(!close(reader) && !unlink(path));
+    puts("TMPFS FILE BIND PASS");
+    return 0;
+}
+
 static int socket_bind_child(void) {
     CHECK(!unshare(CLONE_NEWNS));
     char home[] = "/oldroot/tmp/bind-ipc-XXXXXX";
@@ -555,6 +614,10 @@ static int pivot_child(const char *covered) {
     pid = fork();
     CHECK(pid >= 0);
     if (!pid) _exit(readonly_bind_child(covered));
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(ram_file_bind_child());
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     pid = fork();
     CHECK(pid >= 0);

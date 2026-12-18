@@ -86,7 +86,7 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
     };
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let file = Arc::new(PathFile {
-        ram: tmpfs::node(&path).map(tmpfs::Pin::new),
+        ram: tmpfs::Pin::for_path(&path),
         identity: linux_stat_identity(&path),
         stat,
         target,
@@ -155,8 +155,11 @@ pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
     }
 }
 
-pub(super) fn ram(id: u32) -> Option<Arc<tmpfs::Node>> {
-    get(id)?.ram.as_ref().map(|pin| Arc::clone(pin))
+pub(super) fn ram(id: u32) -> Option<(Arc<tmpfs::Node>, bool)> {
+    get(id)?
+        .ram
+        .as_ref()
+        .map(|pin| (Arc::clone(pin), pin.readonly()))
 }
 
 pub(super) fn directory(id: u32) -> Result<String, i32> {

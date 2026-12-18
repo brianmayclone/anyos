@@ -371,9 +371,12 @@ impl Tree {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Volume {
     pub quota: Arc<Quota>,
-    tree: Mutex<Tree>,
+    tree: Arc<Mutex<Tree>>,
+    writers: Option<Arc<AtomicUsize>>,
+    pub readonly: bool,
 }
 
 impl Volume {
@@ -396,17 +399,42 @@ impl Volume {
             nodes: AtomicUsize::new(0),
         });
         let root = Node::new(&quota, 1, FileType::Directory, mode, None)?;
-        Ok(Arc::new(Self {
-            quota,
-            tree: Mutex::new(Tree {
+        Ok(Self::from_root(root))
+    }
+
+    /// A bind of a regular file exposes exactly one existing inode. Its
+    /// pages, size, mode and quota stay shared after the source is unlinked.
+    pub fn from_root(root: Arc<Node>) -> Arc<Self> {
+        Arc::new(Self {
+            quota: root.quota.clone(),
+            writers: (root.kind == FileType::Regular).then(|| Arc::new(AtomicUsize::new(0))),
+            readonly: false,
+            tree: Arc::new(Mutex::new(Tree {
                 entries: alloc::vec![Entry {
                     parent: 0,
                     name: String::new(),
                     node: root
                 }],
                 next: 2,
-            }),
-        }))
+            })),
+        })
+    }
+
+    pub(super) fn writable_node(&self, path: &str) -> Result<Arc<Node>, FsError> {
+        if self.readonly {
+            return Err(FsError::ReadOnly);
+        }
+        self.node(path)
+    }
+
+    pub fn file_only(&self) -> bool {
+        self.writers.is_some()
+    }
+
+    pub fn has_writers(&self) -> bool {
+        self.writers
+            .as_ref()
+            .is_some_and(|count| count.load(Ordering::Acquire) != 0)
     }
 
     pub fn node(&self, path: &str) -> Result<Arc<Node>, FsError> {
@@ -420,6 +448,22 @@ impl Volume {
         flags: FileFlags,
         mode: Option<u16>,
     ) -> Result<u32, FsError> {
+        if self.readonly && (flags.write || flags.truncate || flags.create) {
+            return Err(FsError::ReadOnly);
+        }
+        let writer = if flags.write || flags.truncate {
+            self.writers.as_ref().map(|count| {
+                count.fetch_add(1, Ordering::AcqRel);
+                Writer(count.clone())
+            })
+        } else {
+            None
+        };
+        // A concurrent remount can replace this view between route
+        // lookup and acquiring our writer count. Recheck before writing.
+        if writer.is_some() && !volume(path).is_some_and(|(v, _)| core::ptr::eq(self, &*v)) {
+            return Err(FsError::Busy);
+        }
         let node = {
             let mut tree = self.tree.lock();
             match tree.walk(relative) {
@@ -472,7 +516,8 @@ impl Volume {
             lock_cookie: 0,
             ofd_locks: Vec::new(),
             tmpfs: Some(Arc::new(Handle {
-                node: Pin::new(node),
+                node: Pin::new(node, self.readonly),
+                _writer: writer,
                 flags,
                 position: Mutex::new(position),
             })),
@@ -585,12 +630,21 @@ impl Volume {
 
 /// Count open descriptions (including O_PATH) independently of names and
 /// transient lookups. A duplicated description remains busy until final close.
-pub(crate) struct Pin(Arc<Node>);
+pub(crate) struct Pin(Arc<Node>, bool);
 
 impl Pin {
-    pub fn new(node: Arc<Node>) -> Self {
+    fn new(node: Arc<Node>, readonly: bool) -> Self {
         node.quota.open.fetch_add(1, Ordering::AcqRel);
-        Self(node)
+        Self(node, readonly)
+    }
+
+    pub fn for_path(path: &str) -> Option<Self> {
+        let (volume, rel) = volume(path)?;
+        Some(Self::new(volume.node(&rel).ok()?, volume.readonly))
+    }
+
+    pub fn readonly(&self) -> bool {
+        self.1
     }
 }
 
@@ -607,8 +661,19 @@ impl Drop for Pin {
     }
 }
 
+/// Count descriptions, including dup/fork references until final close.
+/// A separate writable name for the same inode does not block remounting.
+struct Writer(Arc<AtomicUsize>);
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
 pub(crate) struct Handle {
     pub node: Pin,
+    _writer: Option<Writer>,
     flags: FileFlags,
     position: Mutex<u64>,
 }

@@ -6257,7 +6257,7 @@ pub fn truncate(path: &str) -> Result<(), FsError> {
 pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
-        let node = volume.node(rel)?;
+        let node = volume.writable_node(rel)?;
         node.check(2)?;
         return node.truncate(new_size);
     }
@@ -7387,7 +7387,7 @@ pub(crate) fn set_times(
 ) -> Result<FileTimes, FsError> {
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
-        return volume.node(rel)?.set_times(change, checked_permissions);
+        return volume.writable_node(rel)?.set_times(change, checked_permissions);
     }
     let path = route.writable(path)?;
     if esp::volume(path).is_some() {
@@ -7420,7 +7420,7 @@ pub(crate) fn set_times(
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
-        return volume.node(rel)?.chmod(mode);
+        return volume.writable_node(rel)?.chmod(mode);
     }
     let path = route.writable(path)?;
     set_stored_mode(path, mode)?;
@@ -7490,7 +7490,7 @@ fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
 pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
-        let st = volume.node(rel)?.stat();
+        let st = volume.writable_node(rel)?.stat();
         return if st.uid == uid && st.gid == gid { Ok(()) } else { Err(FsError::PermissionDenied) };
     }
     let path = route.writable(path)?;
