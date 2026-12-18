@@ -86,8 +86,11 @@ def main():
                       program + " OFD byte-range locking or fd lifetime failed")
             print("PASS OFD range locking, independent opens, fork and dup on i386 and x86-64")
             for program in ("death32", "death64"):
-                check(b"LXE_PDEATHSIG_OK" in guest.command("lxe run --user /opt/" + program),
+                output = guest.command("lxe run --user /opt/" + program)
+                check(b"LXE_SUBREAPER_OK" in output, program + " orphan adoption failed")
+                check(b"LXE_PDEATHSIG_OK" in output,
                       program + " parent-death signal delivery, fork or exec failed")
+            print("PASS PR_SET_CHILD_SUBREAPER, nested adoption, SIGKILL and zombie wait on both ABIs")
             print("PASS PR_SET_PDEATHSIG, default actions and signalfd sender on both ABIs")
             for program in ("aux32", "aux64"):
                 check(b"LXE_AUXV_OK" in guest.command("lxe run --user /opt/" + program),

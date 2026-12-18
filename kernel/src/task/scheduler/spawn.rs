@@ -395,6 +395,7 @@ pub fn create_linux_clone_thread(
             }) {
                 thread.parent_tid = parent.tid;
                 thread.linux_job = parent.linux_job;
+                thread.linux_subreaper = parent.linux_subreaper;
                 Some(sched.add_thread_blocked(thread))
             } else {
                 None

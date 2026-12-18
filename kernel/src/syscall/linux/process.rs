@@ -726,6 +726,12 @@ fn read_exec_string_array(ptr: u64, max_entries: usize) -> Result<Vec<String>, i
     Err(E2BIG)
 }
 
+/// Linux waitpid encodes normal exit codes and terminating signals separately.
+pub(super) fn linux_wait_status(code: u32) -> u32 {
+    let (reason, value) = crate::task::scheduler::linux_exit_info(code);
+    if reason == 1 { value << 8 } else { value }
+}
+
 /// waitid(P_ALL/P_PID, WEXITED). WNOWAIT observes an exit while leaving
 /// both the status and SIGCHLD available to a subsequent reaper.
 pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) -> u64 {
@@ -761,7 +767,8 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
         LinuxChildStatus::Exited { pid, uid, code } => {
             // The i386 siginfo union starts immediately after si_code.
             let base = if compat { 12 } else { 16 };
-            for (off, field) in [(0, 17u32), (8, 1), (base, pid), (base + 4, uid), (base + 8, code & 0xff)] {
+            let (reason, value) = scheduler::linux_exit_info(code);
+            for (off, field) in [(0, 17u32), (8, reason), (base, pid), (base + 4, uid), (base + 8, value)] {
                 info[off..off + 4].copy_from_slice(&field.to_le_bytes());
             }
             if !keep {
@@ -795,10 +802,10 @@ pub(super) fn linux_wait4(
     if (options & !SUPPORTED_WAIT_OPTIONS) != 0 {
         return linux_err(EINVAL);
     }
-    if status_ptr != 0 && !handlers::helpers::is_user_range_accessible(status_ptr, 4) {
+    if status_ptr != 0 && !handlers::helpers::is_user_range_writable(status_ptr, 4) {
         return linux_err(EFAULT);
     }
-    if rusage_ptr != 0 && !handlers::helpers::is_user_range_accessible(rusage_ptr, 144) {
+    if rusage_ptr != 0 && !handlers::helpers::is_user_range_writable(rusage_ptr, 144) {
         return linux_err(EFAULT);
     }
 
@@ -822,82 +829,21 @@ pub(super) fn linux_wait4(
     }
 
     let wnohang = (options & WNOHANG) != 0;
-    let (child_tid, code) = if pid == -1 || pid == 0 || pid < -1 {
-        if wnohang {
-            crate::task::scheduler::try_waitpid_any()
-        } else {
-            crate::task::scheduler::waitpid_any()
+    use crate::task::scheduler::{linux_wait_child, LinuxChildStatus};
+    let target = (pid > 0).then_some(pid as u32);
+    let (child_tid, code) = match linux_wait_child(target, wnohang, false) {
+        LinuxChildStatus::Missing => {
+            if log_wait4 {
+                log_errno_probe("wait4-echild", current_hw_fs_base());
+                crate::task::scheduler::debug_wait4_snapshot("echild", pid, options);
+            }
+            return linux_err(ECHILD);
         }
-    } else if pid > 0 {
-        let code = if wnohang {
-            crate::task::scheduler::try_waitpid(pid as u32)
-        } else {
-            crate::task::scheduler::waitpid(pid as u32)
-        };
-        (pid as u32, code)
-    } else {
-        if log_wait4 {
-            crate::serial_verbose_println!(
-                "lxe linux wait4: immediate ECHILD tid={} pid={} options={:#x}",
-                crate::task::scheduler::current_tid(),
-                pid,
-                options
-            );
-            crate::task::scheduler::debug_wait4_snapshot("bad-pid", pid, options);
-        }
-        return linux_err(ECHILD);
+        LinuxChildStatus::Running => return 0,
+        LinuxChildStatus::Exited { pid, code, .. } => (pid, code),
     };
 
-    let still_running = child_tid == u32::MAX - 1 || code == u32::MAX - 1;
-    if log_wait4 || (!still_running && child_tid != u32::MAX) {
-        crate::serial_verbose_println!(
-            "lxe linux wait4: result tid={} pid={} -> child={} code={}",
-            crate::task::scheduler::current_tid(),
-            pid,
-            child_tid,
-            code
-        );
-        crate::task::scheduler::debug_wait4_snapshot("result", pid, options);
-    }
-
-    if child_tid == u32::MAX || code == u32::MAX {
-        let ret = linux_err(ECHILD);
-        if log_wait4 {
-            log_errno_probe("wait4-echild", current_hw_fs_base());
-            crate::serial_verbose_println!(
-                "lxe linux wait4: ECHILD tid={} pid={} raw_ret={:#x} signed_ret={} hw_fs={:#x}",
-                crate::task::scheduler::current_tid(),
-                pid,
-                ret,
-                ret as i64,
-                current_hw_fs_base()
-            );
-            crate::task::scheduler::debug_wait4_snapshot("echild", pid, options);
-        }
-        return ret;
-    }
-    if still_running {
-        if log_wait4 {
-            crate::serial_verbose_println!(
-                "lxe linux wait4: WNOHANG-none tid={} pid={} child={}",
-                crate::task::scheduler::current_tid(),
-                pid,
-                child_tid
-            );
-        }
-        return 0;
-    }
-    if code == u32::MAX - 2 {
-        crate::serial_verbose_println!(
-            "lxe linux wait4: stopped tid={} pid={} child={}",
-            crate::task::scheduler::current_tid(),
-            pid,
-            child_tid
-        );
-        return 0;
-    }
-
-    let status_value = (code & 0xff) << 8;
+    let status_value = linux_wait_status(code);
     if status_ptr != 0 {
         unsafe {
             write_u32(status_ptr, 0, status_value);
@@ -1845,6 +1791,17 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
             write_buf[..limit].copy_from_slice(&name_buf[..limit]);
             write_buf[limit] = 0;
             if !super::handlers::helpers::copy_to_user_bytes(arg2, &write_buf, limit + 1) {
+                return linux_err(EFAULT);
+            }
+            0
+        }
+        36 => { // PR_SET_CHILD_SUBREAPER
+            crate::task::scheduler::current_linux_subreaper(Some(arg2 != 0));
+            0
+        }
+        37 => { // PR_GET_CHILD_SUBREAPER
+            let value = crate::task::scheduler::current_linux_subreaper(None) as u32;
+            if !handlers::helpers::copy_to_user_bytes(arg2, &value.to_le_bytes(), 4) {
                 return linux_err(EFAULT);
             }
             0

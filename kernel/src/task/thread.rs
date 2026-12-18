@@ -348,6 +348,9 @@ pub struct Thread {
     /// PR_SET_PDEATHSIG belongs to the calling task. A new task starts
     /// disarmed even when it inherits the parent's signal dispositions.
     pub(crate) linux_pdeathsig: u8,
+    /// Process-wide PR_SET_CHILD_SUBREAPER. Copied only for new pthreads,
+    /// retained on exec and initially clear for every fork.
+    pub(crate) linux_subreaper: bool,
     /// TID of the parent process (set by fork/spawn, 0 for init/kernel threads).
     pub parent_tid: u32,
     /// Userspace ABI personality for syscall dispatch.
@@ -565,6 +568,7 @@ impl Thread {
             fd_table_released: false,
             signals: SignalState::new(),
             linux_pdeathsig: 0,
+            linux_subreaper: false,
             parent_tid: 0,
             abi: AbiPersonality::AnyOs,
             linux_rootfs: [0u8; 512],

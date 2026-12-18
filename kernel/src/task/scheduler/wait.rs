@@ -185,6 +185,16 @@ pub(crate) enum LinuxChildStatus {
     Exited { pid: u32, uid: u32, code: u32 },
 }
 
+/// kill_thread records a sentinel outside the eight-bit exit() range.
+/// Once a child has exited this cannot mean "still running".
+pub(crate) fn linux_exit_info(code: u32) -> (u32, u32) {
+    if code == u32::MAX - 1 {
+        (2, crate::ipc::signal::SIGKILL) // CLD_KILLED
+    } else {
+        (1, code & 0xff) // CLD_EXITED
+    }
+}
+
 pub(crate) fn linux_wait_child(
     target: Option<u32>,
     nonblock: bool,

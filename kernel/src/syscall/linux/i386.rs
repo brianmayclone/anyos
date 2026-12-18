@@ -337,7 +337,7 @@ fn waitpid(pid: i32, status: u64, options: u64, usage: u64) -> u64 {
         LinuxChildStatus::Running => 0,
         LinuxChildStatus::Exited { pid, code, .. } => {
             if status != 0 {
-                unsafe { write_u32(status, 0, (code & 0xff) << 8) };
+                unsafe { write_u32(status, 0, linux_wait_status(code)) };
             }
             if usage != 0 {
                 unsafe { core::ptr::write_bytes(usage as *mut u8, 0, 72) };
