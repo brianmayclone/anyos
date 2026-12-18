@@ -1517,6 +1517,8 @@ pub struct JsRuntime {
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
     pub event_listeners: Vec<EventListener>,
+    window_load_pending: bool,
+    window_load_fired: bool,
     image_events: alloc::collections::VecDeque<usize>,
     image_outcomes: BTreeMap<usize, (String, &'static str)>,
     http_get: Option<HttpTransport>,
@@ -1659,6 +1661,8 @@ impl JsRuntime {
             live_frames: BTreeMap::new(),
             parsed_docs: BTreeMap::new(),
             event_listeners: Vec::new(),
+            window_load_pending: false,
+            window_load_fired: false,
             image_events: Default::default(),
             image_outcomes: BTreeMap::new(),
             http_get: None,
@@ -2593,6 +2597,8 @@ impl JsRuntime {
         self.live_frames.clear();
         self.parsed_docs.clear();
         self.event_listeners.clear();
+        self.window_load_pending = false;
+        self.window_load_fired = false;
         self.image_events.clear();
         self.image_outcomes.clear();
         self.http_get = None;
@@ -3505,8 +3511,35 @@ impl JsRuntime {
         }
     }
 
+    /// Called by the host after the document's script queue finishes.
+    /// The actual property handler must execute on the JS worker.
+    pub fn queue_window_load(&mut self) {
+        if !self.window_load_fired {
+            self.window_load_pending = true;
+        }
+    }
+
+    fn fire_window_load(&mut self, dom: &Dom) {
+        self.window_load_pending = false;
+        self.window_load_fired = true;
+        self.run_with_dom(dom, |engine| {
+            let vm = engine.vm();
+            let window = vm.get_global("window");
+            let handler = window.get_property("onload");
+            if matches!(handler, JsValue::Function(_)) {
+                let evt = build_event_object(
+                    "load", &EventData::None, vm.get_global("document"), false, false,
+                );
+                evt.set_property(String::from("currentTarget"), window.clone());
+                evt.set_property(String::from("eventPhase"), JsValue::Number(2.0));
+                call_event_listener(vm, &handler, &evt, &window);
+            }
+            JsValue::Undefined
+        });
+    }
+
     pub fn has_pending_js_work(&self) -> bool {
-        !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
+        self.window_load_pending || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
 
@@ -3645,6 +3678,10 @@ impl JsRuntime {
                 self.dispatch_event(dom, id, event, &EventData::None);
                 fired += 1;
             }
+        }
+        if self.window_load_pending && fired < max_callbacks {
+            self.fire_window_load(dom);
+            fired += 1;
         }
         if self.timers.is_empty() {
             self.run_microtask_checkpoint(dom);
@@ -3848,7 +3885,7 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
-        if !self.image_events.is_empty() {
+        if self.window_load_pending || !self.image_events.is_empty() {
             return Some(0);
         }
         self.timers

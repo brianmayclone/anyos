@@ -1448,6 +1448,14 @@ fn finish_blocking_scripts_for_tab(tab_index: usize) {
         pump_deferred_images_for_tab(tab_index);
         flush_deferred_resize_if_ready();
     }
+    if st.config.js_enabled
+        && !st.tabs[tab_index].pending_scripts.is_empty()
+        && !tab_has_pending_script_kind(tab_index, true)
+        && st.tabs[tab_index].load_state.ready_for_script_execution()
+    {
+        st.tabs[tab_index].webview.js_runtime().queue_window_load();
+        schedule_js_runtime_timer();
+    }
     schedule_script_pump_for_tab(tab_index);
 }
 

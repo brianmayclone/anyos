@@ -1111,7 +1111,7 @@ pub fn make_window(
     document.set_property(String::from("defaultView"), win.clone());
     if let JsValue::Object(win_obj) = &win {
         let mut win_obj = win_obj.borrow_mut();
-        win_obj.set_hook = Some(super::dom_property_hook);
+        win_obj.set_hook = Some(window_property_hook);
         win_obj.set_hook_data = usize::MAX as *mut u8;
     }
     win
@@ -1127,6 +1127,14 @@ pub fn native_alert(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .push(alloc::format!("[alert] {}", msg.to_js_string()));
     }
     JsValue::Undefined
+}
+
+// Window properties are not virtual DOM nodes. In particular the window
+// sentinel is also the signed ID of the first detached element.
+fn window_property_hook(data: *mut u8, key: &str, value: &JsValue) {
+    if key != "onload" {
+        super::dom_property_hook(data, key, value);
+    }
 }
 
 fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {

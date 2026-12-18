@@ -840,3 +840,35 @@ fn loaded_replaced_images_are_not_covered_by_generated_content() {
     view.snapshot_viewport_pixels(&mut pixels, 160, 90, 0);
     assert_eq!(pixels[20 * 160 + 40], 0xff1277cc);
 }
+
+#[test]
+fn window_load_uses_current_handler_once_and_counts_connected_images() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only("<body><img src='x'><p id='result'>waiting</p></body>");
+    view.relayout();
+    view.execute_js(&[String::from(r#"
+        window.calls = 0;
+        window.onload = function() { window.calls += 100; };
+        var detached = new Image();
+        detached.src = 'x';
+    "#)]);
+    view.execute_js(&[String::from(r#"
+        window.onload = function(e) {
+            window.calls++;
+            document.getElementById('result').textContent =
+                e.type + '/' + (this === window) + '/' + (e.target === document)
+                + '/' + document.images.length + '/' + window.calls;
+        };
+    "#)]);
+    view.add_image("x", vec![0xff445566; 4], 2, 2);
+    view.image_finished("x");
+    assert!(!view.has_pending_js_work());
+    view.js_runtime().queue_window_load();
+    assert_eq!(view.next_js_task_delay_ms(), Some(0));
+    let mut worker = view.take_js_execution_state().unwrap();
+    assert_eq!(worker.run_timers_with_budget(1, 1), 1);
+    view.finish_js_execution_state(worker);
+    view.js_runtime().queue_window_load();
+    assert!(!view.has_pending_js_work());
+    assert_eq!(view.dom().unwrap().text_content(0), "load/true/true/1/1");
+}
