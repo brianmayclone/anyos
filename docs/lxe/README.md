@@ -70,12 +70,15 @@ media folder and keyboard layout. Resolve then loaded video plug-ins
 and initialized Fairlight. The standard VGA guest used llvmpipe and
 aborted before the project manager appeared.
 
-In a separate [shared GPU test](glx.md), Resolve initialized its requested
-OpenGL 4.5 context on AMD Raphael with VirGL and Mesa 25.0.7 from
-Bookworm backports. GPU detection still found no compute device. The
-player and scopes failed to create DVIP contexts and Resolve displayed
-**Unsupported GPU Processing Mode**. Editing and rendering remain
-blocked. See [OpenCL support](https://github.com/brianmayclone/anyos/issues/508)
+With the optional [Grid OpenCL driver](grid.md) and its GLX buffer
+transfer enabled in a [shared GPU guest](glx.md), **Resolve 21.2.2
+reached the project manager**. Resolve created an OpenGL 4.5 context
+on AMD Raphael through VirGL and Mesa 25.0.7 from Bookworm backports.
+It selected the virtual Grid device for OpenCL and reused the DVIP
+context. The test boot used an explicit ICD selection. The stock
+VGA configuration does not provide this setup. Confirming a new project
+currently triggers a [Fusion graphics fault](https://github.com/brianmayclone/anyos/issues/551). Timeline playback and
+final export still need verification. See [OpenCL support](https://github.com/brianmayclone/anyos/issues/508)
 and [the compatibility issue](https://github.com/brianmayclone/anyos/issues/488)
 for the current result. The installer is available separately from
 [Blackmagic Design](https://www.blackmagicdesign.com/event/davinciresolvedownload).

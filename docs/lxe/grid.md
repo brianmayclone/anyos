@@ -107,14 +107,15 @@ OCL_ICD_VENDORS=/opt/anyos-cl/vendors clinfo -l
 OCL_ICD_VENDORS=/opt/anyos-cl/vendors /opt/anyos-cl/loaderprobe
 ```
 
-The loader probe creates a context, queue, program and kernel. It links
-the write, dispatch and read commands with events and checks the result
+The loader probe creates a context, queue, program and kernel. It verifies
+that retaining and releasing the root device leaves it available with
+a reference count of one. It links the write, dispatch and read commands
+with events and checks the result
 against the CPU reference. In the AMD-backed VirGL guest, `clinfo` found
 one virtual GPU and the probe passed all 4,096 words and the guard.
 The same probe also verified two rounds of 4,096 byte and halfword
 updates each, including overflow and three untouched trailing bytes.
-Resolve 21.2.2 selected OpenCL automatically, then failed to initialize
-its DVIP board manager. See [the application report](https://github.com/brianmayclone/anyos/issues/488).
+Resolve requires the GLX variant below to create its DVIP context.
 
 ### Optional GLX buffer transfer
 
@@ -152,7 +153,17 @@ driver leaves `cl_khr_gl_sharing` out of its extension list.
 
 In the AMD-backed VirGL guest, the GLX probe passed two consecutive
 GL → Grid → GL transfers of 4,096 words and preserved the guard word.
-With this variant Resolve 21.2.2 created its OpenCL context and reported
-the board manager ready. It also reported missing
-`cl_khr_byte_addressable_store`. Startup continued to the Fairlight
-stage before a guest thread faulted. The cause remains under investigation.
+
+### DaVinci Resolve Free
+
+With [Resolve 21.2.2 installed](README.md#davinci-resolve-free), use
+the GLX test environment above and replace the final line of the guest
+script with `exec /opt/resolve/bin/resolve`. This keeps the driver local
+to the application. The test used Mesa 25.0.7 from Bookworm backports
+and a standard LXE user on AMD-backed VirGL.
+
+Resolve selected OpenCL, initialized the player and scopes and displayed
+the project manager. The New Project dialog opened, but confirming it
+triggered a [Fusion OpenGL upload fault](https://github.com/brianmayclone/anyos/issues/551).
+DVIP still reports missing `cl_khr_byte_addressable_store`. Media processing
+and export remain unverified. See [the application report](https://github.com/brianmayclone/anyos/issues/488).
