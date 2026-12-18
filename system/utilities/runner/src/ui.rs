@@ -7,9 +7,8 @@ use crate::{apps, render, search, state};
 use libanyui_client as ui;
 use ui::Widget;
 
-const BLUR_RADIUS: u32 = 12;
-const TEXT_COLOR: u32 = 0xFF_F0_F0_F0;
-const FONT_SIZE: u32 = 20;
+const BLUR_RADIUS: u32 = 18;
+const FONT_SIZE: u32 = 23;
 const MAX_HEIGHT: u32 = 500;
 
 /// Minimum interval between searchd queries (ms).
@@ -19,14 +18,16 @@ pub fn build() {
     let apps_list = apps::scan_apps();
 
     let (sw, sh) = ui::screen_size();
-    let x = (sw.saturating_sub(render::WIN_WIDTH) / 2) as i32;
-    let y = (sh / 4).saturating_sub(render::SEARCH_HEIGHT / 2) as i32;
+    let width = sw.saturating_sub(40).clamp(240, 580);
+    let limit = sh.saturating_sub(120).clamp(170, MAX_HEIGHT);
+    let x = (sw.saturating_sub(width) / 2) as i32;
+    let y = (sh.saturating_sub(render::SEARCH_HEIGHT) / 2) as i32;
 
     let win = ui::Window::new_with_flags(
         "",
         x,
         y,
-        render::WIN_WIDTH,
+        width,
         render::SEARCH_HEIGHT,
         ui::WIN_FLAG_BORDERLESS
             | ui::WIN_FLAG_NOT_RESIZABLE
@@ -38,38 +39,31 @@ pub fn build() {
     win.set_color(0x00_000000);
     ui::set_blur_behind(&win, BLUR_RADIUS);
 
-    let canvas = ui::Canvas::new(render::WIN_WIDTH, MAX_HEIGHT);
+    let canvas = ui::Canvas::new(width, limit);
     canvas.set_position(0, 0);
     win.add(&canvas);
 
-    render::draw(
-        &canvas,
-        render::WIN_WIDTH,
-        render::SEARCH_HEIGHT,
-        &[],
-        &apps_list,
-        0,
-    );
+    render::draw(&canvas, width, render::SEARCH_HEIGHT, &[], &apps_list, 0);
     canvas.on_click(|_| on_canvas_click());
 
     let field = ui::TextField::new();
-    field.set_size(render::WIN_WIDTH - 36, 36);
-    field.set_position(18, 14);
-    field.set_color(render::BG_COLOR);
-    field.set_text_color(TEXT_COLOR);
+    field.set_size(width - 134, 46);
+    field.set_position(54, 7);
+    field.set_color(0);
+    field.set_text_color(render::ink());
     field.set_font_size(FONT_SIZE);
-    field.set_placeholder("Type to search \u{2026}");
+    field.set_placeholder("Search apps and files");
     win.add(&field);
 
     let field_id = field.id();
-    state::init(apps_list, field_id, canvas, win);
+    state::init(apps_list, field_id, canvas, win, width, limit);
 
     field.on_text_changed(|_| on_query_changed());
     field.on_submit(|_| on_submit());
-    field.on_key_down(|e| match e.keycode {
-        0x103 => ui::quit(),
-        0x106 => move_selection(-1),
-        0x107 => move_selection(1),
+    win.on_key_down(|e| match e.keycode {
+        ui::KEY_ESCAPE => ui::quit(),
+        ui::KEY_UP => move_selection(-1),
+        ui::KEY_DOWN => move_selection(1),
         _ => {}
     });
 
@@ -89,7 +83,10 @@ fn on_query_changed() {
     let now = anyos_std::sys::uptime_ms();
     let searchd_ready = now.wrapping_sub(s.last_searchd_time) >= SEARCHD_INTERVAL_MS;
 
-    if query.len() >= 2 && searchd_ready {
+    s.pending_query = false;
+    if query.trim().is_empty() {
+        s.results.clear();
+    } else if query.len() >= 2 && searchd_ready {
         s.results = search::filter_all(&s.apps, &query);
         s.last_searchd_time = now;
         s.pending_query = false;
@@ -100,6 +97,7 @@ fn on_query_changed() {
         }
     }
     s.selected = 0;
+    s.first = 0;
     redraw();
 }
 
@@ -118,7 +116,7 @@ fn on_catchup_tick() {
     if query.len() >= 2 {
         s.results = search::filter_all(&s.apps, &query);
         s.last_searchd_time = now;
-        if s.selected >= s.results.len() && !s.results.is_empty() {
+        if s.selected >= s.results.len() {
             s.selected = 0;
         }
         redraw();
@@ -157,25 +155,43 @@ fn on_submit() {
 fn on_canvas_click() {
     let s = state::get();
     let (_mx, my, _btn) = s.canvas.get_mouse();
-    if let Some(idx) = render::hit_test(&s.results, my) {
-        s.selected = idx;
+    if let Some(idx) = render::hit_test(&s.results[s.first..s.end], my) {
+        s.selected = s.first + idx;
         on_submit();
     }
 }
 
 fn redraw() {
     let s = state::get();
-    let new_h = render::calc_height(&s.results).min(MAX_HEIGHT);
+    let new_h = render::calc_height(&s.results).min(s.limit);
     if new_h != s.current_height {
-        s.win.resize(render::WIN_WIDTH, new_h);
+        let (sw, sh) = ui::screen_size();
+        s.win.resize(s.width, new_h);
+        s.win.move_to(
+            (sw.saturating_sub(s.width) / 2) as i32,
+            (sh.saturating_sub(new_h) / 2) as i32,
+        );
         s.current_height = new_h;
     }
+    s.first = s.first.min(s.selected);
+    while s.first < s.selected && render::calc_height(&s.results[s.first..=s.selected]) > new_h {
+        s.first += 1;
+    }
+    let mut end = s.first;
+    while end < s.results.len() && render::calc_height(&s.results[s.first..=end]) <= new_h {
+        if let SearchResult::App { app_idx } = s.results[end] {
+            let item = &mut s.apps[app_idx];
+            item.icon.get_or_insert_with(|| apps::load_icon(&item.path));
+        }
+        end += 1;
+    }
+    s.end = end;
     render::draw(
         &s.canvas,
-        render::WIN_WIDTH,
+        s.width,
         new_h,
-        &s.results,
+        &s.results[s.first..end],
         &s.apps,
-        s.selected,
+        s.selected - s.first,
     );
 }
