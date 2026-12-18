@@ -96,8 +96,13 @@ void mainCRTStartup(void) {
     int plain[4] = {0, 0, 300, 30};
     if (!DrawTextExW(dc, L"Sample", -1, plain, 0xc20, NULL) ||
         !DrawTextExW(dc, L"Sample", -1, rect, 0xc20, params) || params[4] != 6 ||
-        rect[2] != plain[2] + 8 || !ReleaseDC(root, dc))
+        rect[2] != plain[2] + 8)
         ExitProcess(9);
+    int note[4] = {24, 8, 24 + plain[2], 8};
+    if (DrawTextExW(dc, L"Sample Sample", -1, note, 0x110, NULL) != 2 * plain[3] ||
+        note[0] != 24 || note[1] != 8 || note[2] != 24 + plain[2] || note[3] != 8 ||
+        !ReleaseDC(root, dc))
+        ExitProcess(10);
     ShowWindow(root, 5);
     buttons[0] = CreateWindowExW(0, L"BUTTON", L"Small", 0x5003000b, 302, 12, 16, 16, root, 42, module, NULL);
     buttons[1] = CreateWindowExW(0, L"Button", L"Custom", 0x5000000b, 24, 54, 75, 12, root, 43, module, NULL);
