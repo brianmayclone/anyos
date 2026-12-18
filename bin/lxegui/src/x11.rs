@@ -270,6 +270,9 @@ impl Display {
             let position = |v: i32| dpi::logical_size(v.max(0) as u32, self.desktop.scale) as i32;
             (position(surface.x), position(surface.y))
         } else {
+            if self.state.borderless(xid) {
+                flags |= ui::WIN_FLAG_BORDERLESS;
+            }
             (-1, -1)
         };
         let win = ui::Window::new_with_flags(&title, x, y, lw, lh, flags);

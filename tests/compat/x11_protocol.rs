@@ -1521,3 +1521,33 @@ fn core_text_uses_drawable_pixels_with_clipping_and_background() {
     }).unwrap();
     assert_eq!(dest.pixels[8], gc.color);
 }
+
+#[test]
+fn managed_window_decoration_hints_at_map_time() {
+    let mut state = State::default();
+    state.set_desktop((1024, 768), (0, 0, 1024, 768));
+    let motif = intern(&mut state, b"_MOTIF_WM_HINTS", false);
+    let kind = intern(&mut state, b"_NET_WM_WINDOW_TYPE", true);
+    let splash = intern(&mut state, b"_NET_WM_WINDOW_TYPE_SPLASH", true);
+    assert_ne!(splash, 0);
+    assert!(!state.borderless(7));
+    let mut install = |atom, ty, values: &[u32]| {
+        let bytes: Vec<u8> = values.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let mut request = property(0, &bytes);
+        put32(&mut request, 8, atom);
+        put32(&mut request, 12, ty);
+        request[16] = 32;
+        put32(&mut request, 20, values.len() as u32);
+        state.handle(2, &request).unwrap();
+        state.borderless(7)
+    };
+    assert!(!install(motif, motif, &[2, 0, 0]));
+    assert!(!install(motif, 6, &[2, 0, 0, 0, 0]));
+    assert!(!install(motif, motif, &[1, 0, 0, 0, 0]));
+    assert!(install(motif, motif, &[2, 0, 0, 0, 0]));
+    assert!(!install(motif, motif, &[0; 5]));
+    assert!(!install(kind, 6, &[splash]));
+    assert!(install(kind, 4, &[splash]));
+    assert!(!install(motif, motif, &[2, 0, 1, 0, 0]));
+    assert!(!state.borderless(8));
+}

@@ -845,6 +845,8 @@ impl State {
         } else {
             [0, 0, w, h]
         };
+        let window_type = self.intern(b"_NET_WM_WINDOW_TYPE");
+        let splash = self.intern(b"_NET_WM_WINDOW_TYPE_SPLASH");
         let mut set = |name: &[u8], kind, values: &[u32]| {
             let atom = self.intern(name);
             self.properties.insert(
@@ -858,6 +860,8 @@ impl State {
             atom
         };
         let supported = [
+            window_type,
+            splash,
             set(b"_NET_NUMBER_OF_DESKTOPS", CARDINAL, &[1]),
             set(b"_NET_CURRENT_DESKTOP", CARDINAL, &[0]),
             set(b"_NET_DESKTOP_VIEWPORT", CARDINAL, &[0, 0]),
@@ -894,6 +898,24 @@ impl State {
         let list = self.properties.get(&(window, protocols))?;
         (list.format == 32 && list.bytes.chunks_exact(4).any(|p| id(p, 0) == delete))
             .then_some((protocols, delete))
+    }
+
+    /// Managed windows can request client-side decorations while still
+    /// taking keyboard focus. Explicit Motif decoration flags take priority.
+    pub(super) fn borderless(&self, window: u32) -> bool {
+        if let Some(atom) = self.atom(b"_MOTIF_WM_HINTS") {
+            if let Some(p) = self.properties.get(&(window, atom)) {
+                if p.kind == atom && p.format == 32 && p.bytes.len() >= 20
+                    && id(&p.bytes, 0) & 2 != 0
+                {
+                    return id(&p.bytes, 8) == 0;
+                }
+            }
+        }
+        let Some(kind) = self.atom(b"_NET_WM_WINDOW_TYPE") else { return false };
+        let Some(p) = self.properties.get(&(window, kind)) else { return false };
+        p.kind == 4 && p.format == 32 && p.bytes.len() >= 4
+            && self.atom(b"_NET_WM_WINDOW_TYPE_SPLASH") == Some(id(&p.bytes, 0))
     }
 
     pub(super) fn title(&self, window: u32) -> Option<&[u8]> {
