@@ -116,6 +116,14 @@ EXPORTS
  SetEnvironmentVariableW
  GetModuleHandleA
  FindResourceW
+ QueryActCtxW
+ CreateActCtxW
+ AddRefActCtx
+ ReleaseActCtx
+ GetCurrentActCtx
+ ActivateActCtx
+ DeactivateActCtx
+ FindActCtxSectionStringW
  FindResourceA
  LoadResource
  SizeofResource

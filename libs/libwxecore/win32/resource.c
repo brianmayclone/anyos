@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "dispatcher.h"
+#include "resource.h"
 #define ID(v) ((uintptr_t)(v))
 #define ADDR(v) ((void *)(uintptr_t)(v))
 DISPATCH_IMPORT uintptr_t __stdcall GetModuleHandleW(const u16 *);
@@ -12,13 +12,6 @@ static uintptr_t WxeFindResource(uintptr_t module, uintptr_t kind, uintptr_t key
 DISPATCH_IMPORT uintptr_t WxeFindResource(uintptr_t, uintptr_t, uintptr_t, u32 *);
 #endif
 
-// Each HRSRC belongs to one mapped PE. Its data pointer remains valid for
-// that module's lifetime. Never interpret caller-provided handles as RVAs.
-typedef struct {
-    uintptr_t module, address;
-    u32 length;
-} Resource;
-typedef Resource *ResourceHandle;
 typedef void *ResourceData;
 static Resource resources[512];
 static u32 table_lock;

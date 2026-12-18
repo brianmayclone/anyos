@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT
+// A process default, an isolation-aware resource and malformed XML.
+1 24 BEGIN
+    "<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'>"
+    "<assemblyIdentity name='WXE.Default' version='1.0.0.0' type='win32'/>"
+    "<file name='Default.dll'/></assembly>"
+END
+2 24 BEGIN
+    "<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'>"
+    "<assemblyIdentity name='WXE.Isolated' version='1.0.0.0' type='win32'/>"
+    "<file name='Widget.dll'/></assembly>"
+END
+4 24 BEGIN
+    "<assembly>"
+END

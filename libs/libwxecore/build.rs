@@ -144,6 +144,7 @@ fn build_graphics() {
         "calendar",
         "version",
         "resource",
+        "actctx",
         "pipes",
         "children",
         "http",
@@ -178,7 +179,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "calendar" | "version"
-            | "resource" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
+            | "resource" | "actctx" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "math" | "strtod" | "random" | "heap_size" | "rpc" | "ndr"
             | "xml_parser" | "xml_dom" | "automation" => {
                 format!("win32/{source}.c")

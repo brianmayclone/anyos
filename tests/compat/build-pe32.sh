@@ -28,6 +28,14 @@ EXPORTS
  WriteFile@20
  ReadFile@20
  FindResourceW@12
+ QueryActCtxW@28
+ CreateActCtxW@4
+ AddRefActCtx@4
+ ReleaseActCtx@4
+ GetCurrentActCtx@4
+ ActivateActCtx@8
+ DeactivateActCtx@8
+ FindActCtxSectionStringW@20
  FormatMessageW@28
  FormatMessageA@28
  FindResourceA@12

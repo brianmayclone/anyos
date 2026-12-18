@@ -49,6 +49,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_wcsftime.h"
 #include "windows_copyfile.h"
 #include "windows_thread_files.h"
+#include "windows_actctx.h"
 #include "windows_ucrt_strings.h"
 #include "windows_ucrt_format.h"
 #include "windows_ucrt_util.h"
@@ -355,6 +356,9 @@ void test_runtime(void) {
     int thread_file_error = test_thread_files();
     if (thread_file_error)
         ExitProcess(410 + thread_file_error);
+    int activation_error = test_activation();
+    if (activation_error)
+        ExitProcess(420 + activation_error);
     int rpc_error = test_rpc();
     if (rpc_error)
         ExitProcess(rpc_error);
