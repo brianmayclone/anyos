@@ -80,6 +80,7 @@ pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
 pub const WM_PAINT: u32 = 15;
 pub const WM_KEYDOWN: u32 = 0x100;
+pub const WM_KEYUP: u32 = 0x101;
 pub const WM_MOUSEMOVE: u32 = 0x200;
 pub const WM_LBUTTONDOWN: u32 = 0x201;
 pub const WM_LBUTTONUP: u32 = 0x202;

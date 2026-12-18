@@ -1,3 +1,4 @@
+#include "windows_raw_input.h"
 // The "link" command also exercises a real pointer click on a native link.
 typedef struct {
     u32 mask, index, state, state_mask;
@@ -50,16 +51,22 @@ static int syslink_test(int interactive) {
     item->index = 2;
     if (SendMessageW(child, 0x703, 0, (u32)item))
         return 96;
+    if (!raw_registration_test(h, interactive == 2))
+        return 99;
     if (interactive) {
         OutputDebugStringA("WXE_LINK_READY\n");
-        for (u32 n = 0; n < 8000 && !link_clicked; ++n) {
+        for (u32 n = 0; n < 8000 && (interactive == 2 ? raw_buttons != 3 : !link_clicked); ++n) {
             u32 event[7];
-            if (PeekMessageW(event, 0, 0, 0, 1))
-                DispatchMessageW(event);
-            else
+            if (PeekMessageW(event, 0, 0, 0, 1)) {
+                if (event[1] == 0xff) {
+                    if (!raw_message_test(event[0], event[3]))
+                        return 100;
+                } else
+                    DispatchMessageW(event);
+            } else
                 Sleep(10);
         }
-        if (!link_clicked)
+        if (interactive == 2 ? raw_buttons != 3 : !link_clicked)
             return 97;
     }
     if (!DestroyWindow(h) || !UnregisterClassW((const uint16_t *)atom, loaded))

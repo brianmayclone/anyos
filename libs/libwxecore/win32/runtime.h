@@ -31,6 +31,7 @@ typedef struct {
 } WindowInfo;
 int bind_window(u32 h, WindowInfo info);
 void unbind_window(u32 h);
+void wxe_finish_input(u32 h, u32 token);
 int wxe_dialog_target(u32 dialog, u32 target);
 u32 __stdcall GetNextDlgTabItem(u32 dialog, u32 current, int back);
 

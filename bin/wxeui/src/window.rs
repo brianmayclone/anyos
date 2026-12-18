@@ -71,7 +71,7 @@ pub fn run(args: &str) {
     canvas.on_mouse_move(move |x, y| {
         surface.push(WM_MOUSEMOVE, BUTTON.load(Ordering::Relaxed), xy(x, y))
     });
-    win.on_key_down(move |k| {
+    let key_event = move |k: &ui::KeyEvent, down: bool| {
         let vk = match k.keycode {
             ui::KEY_BACKSPACE => 8,
             ui::KEY_TAB => 9,
@@ -84,6 +84,7 @@ pub fn run(args: &str) {
             _ if k.char_code == b'+' as u32 => 0xbb, // VK_OEM_PLUS
             _ if k.char_code == b'-' as u32 => 0xbd,
             _ if k.char_code == b'.' as u32 => 0xbe,
+            _ if k.char_code == 0 && (1..=127).contains(&k.keycode) => (k.keycode as u8).to_ascii_uppercase() as u32,
             _ if k.char_code == 0 => return,
             _ if k.ctrl() && k.char_code <= 26 => k.char_code + 64,
             _ if k.char_code <= 127 => (k.char_code as u8).to_ascii_uppercase() as u32,
@@ -98,8 +99,14 @@ pub fn run(args: &str) {
         // Preserve Shift, Control and Alt on the event itself. Looking up
         // current state after a delayed dequeue loses short key chords.
         let flags = (k.shift() as u32) << 2 | (k.ctrl() as u32) << 3 | (k.alt() as u32) << 4;
-        surface.push(WM_KEYDOWN, vk | (flags << 16), ch);
-    });
+        if down {
+            surface.push(WM_KEYDOWN, vk | (flags << 16), ch);
+        } else {
+            surface.push(WM_KEYUP, vk, 0xc0000001);
+        }
+    };
+    win.on_key_down(move |k| key_event(k, true));
+    win.on_key_up(move |k| key_event(k, false));
     win.on_close_request(move |_| {
         surface.push(WM_CLOSE, 0, 0);
     });

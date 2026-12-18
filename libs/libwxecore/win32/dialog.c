@@ -247,6 +247,8 @@ int __stdcall DestroyWindow(u32);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x7f || msg == 0x80)
         return icon_message(h, msg, w, l);
+    if (msg == 0xff)
+        wxe_finish_input(h, l);
     if (msg == 0x10)
         DestroyWindow(h);
     if (msg == 0x81 || msg == 0x84)

@@ -1735,7 +1735,7 @@ int mainCRTStartup(void) {
         if (av[1][0] == 'h')
             return http_test();
         if (av[1][0] == 'l')
-            return syslink_test(av[1][1] == 'i');
+            return syslink_test(av[1][1] == 'r' ? 2 : av[1][1] == 'i');
         if (av[1][0] == 'm')
             return ui_threads_test();
         if (av[1][0] == 't')
