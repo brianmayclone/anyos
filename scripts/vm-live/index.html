@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101116">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 34'%3E%3Crect width='40' height='34' rx='8' fill='%231b1d24'/%3E%3Ctext x='1' y='27' font-family='sans-serif' font-size='32' font-weight='900' fill='white'%3E.a%3C/text%3E%3C/svg%3E">
+<title>Virtual machines · anyOS</title>
+<style>
+:root{color-scheme:dark;--base:#101116;--panel:#1b1d24;--line:#30323c;--muted:#acaebc;--live:#69e0b0;--accent:#b4bdff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:#f5f6fb;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+button{color:inherit;background:transparent;font:inherit;border:0;cursor:pointer;padding:0}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+svg{display:block;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.wrap{max-width:2100px;margin:auto;padding-inline:clamp(16px,4vw,80px)}
+header{border-bottom:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:12px}
+header .row{height:68px}
+.brand{font-size:21px;font-weight:650;letter-spacing:-.8px}
+.logo{width:37px;height:34px;stroke:none;fill:currentColor}
+.status{margin-left:auto;font-size:13px;color:var(--muted);gap:8px}
+.status::before,.tag::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.status[data-ok=yes]::before,.tag[data-live=yes]{color:var(--live)}
+.status[data-ok=no]::before{color:#f2bd78}
+.intro{margin:clamp(24px,4vw,54px) 0 24px;flex-wrap:wrap;justify-content:space-between}
+h1,h2,p{margin:0}
+h1{font-size:clamp(24px,3vw,34px);letter-spacing:-.04em;font-weight:630}
+#summary,.meta,.notice,footer{color:var(--muted);font-size:13px}
+#summary,.meta{font-variant-numeric:tabular-nums}
+#notice{margin-bottom:20px;background:#28231f;color:#f4d0a6;border-radius:10px;padding:12px 16px}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--width,405px)),1fr));gap:clamp(16px,1.8vw,32px);align-items:start}
+#grid:has(>:only-child){max-width:1100px;margin:auto}
+.card{container-type:inline-size;min-width:0;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;transition:border-color .15s}
+.card:hover{border-color:#777fa6}
+.card:hover .expand{color:var(--accent)}
+.screen{position:relative;display:grid;place-items:center;aspect-ratio:16/10;background:#07080b;overflow:hidden}
+.screen img{position:absolute;width:100%;height:100%;object-fit:contain}
+.placeholder{color:var(--muted);font-size:14px;text-align:center;padding:20px}
+.placeholder svg{margin:0 auto 12px;width:32px;height:32px;opacity:.65}
+.caption{padding:15px 18px;gap:16px}
+.info{flex:1;min-width:0}
+.name,.meta{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.name{font-size:16px;font-weight:620;letter-spacing:-.015em}
+.meta{margin-top:4px}
+.tag{color:#d1d2df;font-size:13px;gap:7px;white-space:nowrap}
+.expand{color:var(--muted)}
+#empty{margin:5vh auto;text-align:center;padding:clamp(55px,10vh,120px) 24px;border:1px dashed var(--line);border-radius:18px}
+#empty svg{margin:0 auto 24px;width:54px;height:54px;stroke-width:1.2;color:#8f97c7}
+h2{font-size:19px;font-weight:580;letter-spacing:-.02em}
+#empty p{color:var(--muted);margin:8px auto 0;max-width:42ch}
+footer{padding-block:26px 40px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+dialog{background:var(--base);color:inherit;border:1px solid var(--line);padding:0;border-radius:16px;width:96vw;height:94vh;height:94dvh;max-width:none;max-height:none;overflow:hidden}
+dialog[open]{display:flex;flex-direction:column}
+dialog::backdrop{background:#050609eb}
+body:has(dialog[open]){overflow:hidden}
+.toolbar{padding:12px 16px;flex-wrap:wrap}
+.toolbar .info{min-width:130px}
+.tools{gap:4px;margin-left:auto}
+.tools button{min-width:38px;height:38px;display:grid;place-items:center;border-radius:9px}
+.tools button:hover{background:#292c35}
+.tools button:disabled{opacity:.35;cursor:default}
+#fit{min-width:56px;font-size:13px;font-variant-numeric:tabular-nums}
+#close{background:var(--line);margin-left:10px}
+#viewport{flex:1;overflow:auto;background:#07080b;display:flex}
+#zoomed{flex:none;margin:auto;width:100%;height:100%;display:grid;place-items:center}
+#zoomed canvas{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain}
+[hidden]{display:none!important}
+@container (max-width:390px){
+ .caption{display:grid;grid-template-columns:1fr auto;gap:6px;padding:12px 14px}
+ .info{display:contents}
+ .name{grid-column:1/-1}
+ .meta{min-width:0;margin:0}
+ .tag,.meta{font-size:12px}
+ .expand{display:none}
+}
+@media(max-width:640px){.hint,.expand{display:none}.intro{gap:4px;align-items:start;flex-direction:column}.caption{padding:13px;gap:8px}.name{font-size:15px}.meta,.tag{font-size:12px}dialog{border:none;border-radius:0;width:100vw;height:100dvh}.toolbar{gap:8px}.tools{margin:auto}}
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+ <symbol id="display" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4M8 21h8"/></symbol>
+ <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+</svg>
+<header><div class="wrap row">
+ <svg class="logo" viewBox="0 0 40 34" aria-hidden="true"><circle cx="5" cy="27" r="4"/><path fill-rule="evenodd" d="M12 11Q16 5 25 5Q37 5 37 16V31H30V28Q27 32 20 32Q11 32 11 24Q11 15 24 15H29Q29 11 24 11Q20 11 17 14ZM29 20H24Q19 20 19 23Q19 26 23 26Q29 26 29 20Z"/></svg>
+ <span class="brand">anyOS</span>
+ <span class="row status" id="status" role="status">Connecting</span>
+</div></header>
+<main class="wrap">
+ <div class="intro row"><h1>Virtual machines</h1><p id="summary"></p></div>
+ <p id="notice" hidden></p>
+ <section id="empty"><svg aria-hidden="true"><use href="#display"/></svg><h2>Connecting to the host</h2><p></p></section>
+ <div id="grid"></div>
+ <footer><span>View only · Updates every second</span><span class="hint">Enter to enlarge · + / − to zoom · Esc to close</span></footer>
+</main>
+<template id="tile">
+ <button class="card" type="button" aria-haspopup="dialog">
+  <span class="screen"><span class="placeholder"><svg aria-hidden="true"><use href="#display"/></svg><span></span></span></span>
+  <span class="caption row"><span class="info"><span class="name"></span><span class="meta"></span></span>
+   <span class="tag row"></span><svg class="expand" aria-hidden="true"><use href="#expand"/></svg>
+  </span>
+ </button>
+</template>
+<dialog aria-labelledby="title">
+ <div class="toolbar row">
+  <div class="info"><h2 class="name" id="title"></h2><p class="meta"></p></div><span class="tag row"></span>
+  <div class="tools row">
+   <button id="prev" title="Previous machine (←)" aria-label="Previous machine"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+   <button id="next" title="Next machine (→)" aria-label="Next machine"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+   <button id="minus" title="Zoom out (−)" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+   <button id="fit" title="Fit to window (0)">Fit</button>
+   <button id="plus" title="Zoom in (+)" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+   <button id="close" title="Close (Esc)" aria-label="Close" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+  </div>
+ </div>
+ <div id="viewport" tabindex="0" aria-label="Desktop preview"><div id="zoomed"></div></div>
+</dialog>
+<script>
+'use strict';
+const $ = selector => document.querySelector(selector);
+const dialog = $('dialog'), grid = $('#grid'), viewport = $('#viewport'), zoomed = $('#zoomed');
+const machines = new Map();
+let selected = null, connected = false, zoom = 1, lastUpdate = 0;
+const seconds = n => Math.max(0, Math.floor(n));
+function duration(n) {
+  const s = seconds(n), m = Math.floor(s/60), h = Math.floor(m/60);
+  if (h) return h+'h '+m%60+'m';
+  return m ? m+'m '+s%60+'s' : s+'s';
+}
+function caption(el, item) {
+  const {vm, shown} = item;
+  const live = connected && shown && vm.running && vm.frame && vm.live && age(item) < 4 && !item.failed;
+  const time = !connected ? 'Host offline' : vm.running ? 'Up '+duration(vm.uptime) : 'Stopped';
+  const label = live ? 'Live' : shown ? 'Snapshot · '+duration(age(item))+' ago' :
+    !vm.running ? 'Stopped' : item.failed ? 'Unavailable' : 'Waiting';
+  const tag = el.querySelector('.tag');
+  tag.textContent = label;
+  tag.dataset.live = live ? 'yes' : 'no';
+  el.querySelector('.name').textContent = vm.name;
+  el.querySelector('.meta').textContent = [vm.group, time].filter(Boolean).join(' · ');
+  return Boolean(live);
+}
+function age(item) { return (performance.now() - item.captured)/1000; }
+function refresh() {
+  let live = 0;
+  for (const [id,item] of machines) {
+    if (caption(item.card,item)) live++;
+    if (id === selected) caption(dialog,item);
+  }
+  $('#summary').textContent = machines.size ? live+' live · '+machines.size+' total' : '';
+}
+function setZoom(value) {
+  const x = (viewport.scrollLeft + viewport.clientWidth/2)/zoom;
+  const y = (viewport.scrollTop + viewport.clientHeight/2)/zoom;
+  zoom = Math.max(1,Math.min(4,value));
+  zoomed.style.width = zoomed.style.height = zoom*100+'%';
+  viewport.scrollLeft = x*zoom - viewport.clientWidth/2;
+  viewport.scrollTop = y*zoom - viewport.clientHeight/2;
+  $('#fit').textContent = zoom === 1 ? 'Fit' : zoom*100+'%';
+  $('#minus').disabled = zoom === 1;
+  $('#plus').disabled = zoom === 4;
+}
+// Render the already decoded frame. A second image URL would re-request
+// no-store snapshots on every tick and could show a different frame.
+function preview(item) {
+  const img = item.screen.firstElementChild;
+  if (!item.shown) {
+    zoomed.replaceChildren(img.cloneNode(true));
+    return;
+  }
+  let canvas = zoomed.querySelector('canvas');
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    zoomed.replaceChildren(canvas);
+  }
+  if (canvas.width !== img.naturalWidth) canvas.width = img.naturalWidth;
+  if (canvas.height !== img.naturalHeight) canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(img,0,0);
+}
+function show(id) {
+  const item = machines.get(id);
+  if (!item) return;
+  selected = id;
+  caption(dialog,item);
+  preview(item);
+  if (!dialog.open) dialog.showModal();
+  setZoom(1);
+}
+function step(n) {
+  const ids = [...machines.keys()];
+  if (ids.length > 1) show(ids[(ids.indexOf(selected)+n+ids.length)%ids.length]);
+}
+$('#next').onclick = () => step(1);
+$('#prev').onclick = () => step(-1);
+$('#plus').onclick = () => setZoom(zoom+.5);
+$('#minus').onclick = () => setZoom(zoom-.5);
+$('#fit').onclick = () => setZoom(1);
+$('#close').onclick = () => dialog.close();
+dialog.onclose = () => { selected = null; zoomed.replaceChildren(); };
+dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
+dialog.onkeydown = e => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  switch (e.key) {
+    case '+': case '=': setZoom(zoom+.5); break;
+    case '-': setZoom(zoom-.5); break;
+    case '0': setZoom(1); break;
+    case 'ArrowLeft': case 'ArrowRight':
+      if (zoom !== 1) return;
+      step(e.key === 'ArrowLeft' ? -1 : 1); break;
+    default: return;
+  }
+  e.preventDefault();
+};
+function updateFrame(item, now) {
+  const {vm,screen} = item;
+  if (!vm.frame || !Number.isFinite(vm.age)) {
+    item.pending = null;
+    item.failed = false;
+    if (item.shown) return;
+    item.placeholder.querySelector('span').textContent = vm.running ? 'Waiting for first frame' : 'No snapshot available';
+    if (selected === vm.id) preview(item);
+    return;
+  }
+  const captured = now - vm.age*1000;
+  if (vm.frame === item.shown) { item.captured = captured; return; }
+  if (item.pending && now - item.started < 5000) return;
+  const url = new URL(vm.frame, document.baseURI);
+  if (url.origin !== location.origin) return;
+  const image = new Image();
+  item.pending = image;
+  item.started = now;
+  image.alt = '';
+  image.onload = image.onerror = event => {
+    if (item.pending !== image || machines.get(vm.id) !== item) return;
+    item.pending = null;
+    item.failed = event.type === 'error';
+    if (!item.failed) {
+      item.shown = vm.frame;
+      item.captured = captured;
+      screen.replaceChildren(image);
+    } else if (!item.shown) {
+      item.placeholder.querySelector('span').textContent = 'Preview unavailable';
+    }
+    if (selected === vm.id) preview(item);
+    refresh();
+  };
+  image.src = url.href;
+}
+function render(vms) {
+  const ids = new Set(vms.map(vm => vm.id));
+  for (const [id,item] of machines) {
+    if (ids.has(id)) continue;
+    if (id === selected) dialog.close();
+    item.card.remove();
+    machines.delete(id);
+  }
+  const now = performance.now();
+  for (const vm of vms) {
+    if (!machines.has(vm.id)) {
+      const card = $('#tile').content.firstElementChild.cloneNode(true);
+      const screen = card.querySelector('.screen');
+      card.onclick = () => show(vm.id);
+      machines.set(vm.id,{card,screen,placeholder:screen.firstElementChild});
+      grid.append(card);
+    }
+    const item = machines.get(vm.id);
+    item.vm = vm;
+    updateFrame(item,now);
+  }
+  $('#next').disabled = $('#prev').disabled = machines.size < 2;
+  grid.style.setProperty('--width',machines.size <= 2 ? '510px' : machines.size <= 6 ? '390px' : '300px');
+  $('#empty').hidden = machines.size > 0;
+  $('#empty h2').textContent = 'No virtual machines';
+  $('#empty p').textContent = 'Desktops will appear here when the next test starts.';
+}
+async function poll() {
+  const start = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(),4000);
+  try {
+    const response = await fetch('api/vms',{cache:'no-store',signal:controller.signal});
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!Array.isArray(data.vms)) throw Error();
+    render(data.vms);
+    connected = true;
+    lastUpdate = Date.now();
+    $('#notice').hidden = true;
+  } catch {
+    connected = false;
+    if (!machines.size) {
+      $('#empty h2').textContent = 'Host unavailable';
+      $('#empty p').textContent = 'Reconnecting automatically.';
+    } else {
+      $('#notice').hidden = false;
+      $('#notice').textContent = 'Showing saved frames. Last update at '+new Date(lastUpdate).toLocaleTimeString()+'.';
+    }
+  } finally {
+    clearTimeout(timer);
+    $('#status').textContent = connected ? 'Connected' : 'Reconnecting';
+    $('#status').dataset.ok = connected ? 'yes' : 'no';
+    refresh();
+    setTimeout(poll,Math.max(0,1000-(performance.now()-start)));
+  }
+}
+poll();
+</script>
+</body>
+</html>

@@ -71,6 +71,10 @@ def _build_disk(root, disk, args, prepare):
 class SharedGuest(Guest):
     """EGL headless has no HMP screen. Read the actual anyOS scanout."""
     def send(self, command):
+        with self.monitor_lock:
+            return self._send_shared(command)
+
+    def _send_shared(self, command):
         if not command.startswith("screendump "):
             return super().send(command)
         from graphics.shared_gpu import scanout

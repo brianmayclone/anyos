@@ -14,6 +14,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import threading
 
 HERE = Path(__file__).resolve().parent
 
@@ -83,6 +84,7 @@ class Guest:
         self.process, self.monitor, self.log = process, monitor, log
         self.delay = 0.18 if tcg else 0.105
         self.offset = 0
+        self.monitor_lock = threading.RLock()
         self.response()
 
     def response(self):
@@ -94,8 +96,16 @@ class Guest:
         return data
 
     def send(self, command):
-        self.monitor.sendall((command + "\n").encode())
-        return self.response()
+        with self.monitor_lock:
+            self.monitor.sendall((command + "\n").encode())
+            return self.response()
+
+    def start_preview(self):
+        if __package__:
+            from . import vm_preview
+        else:
+            import vm_preview
+        vm_preview.start(self)
 
     def wait(self, pattern, timeout=90):
         deadline = time.monotonic() + timeout
@@ -149,6 +159,7 @@ class Guest:
             time.sleep(.5)
         self.key("ret")
         self.wait(rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
+        self.start_preview()
         time.sleep(3.5)
         self.key("alt-r")
         # Runner scans the installed applications before creating its input
