@@ -21,7 +21,8 @@ const VISUAL_ID: u32 = 0x800b;
 const SCREEN: u32 = 0x800c;
 const RGBA_TYPE: u32 = 0x8014;
 const RENDER_TYPE: u32 = 0x8011;
-const EXTENSIONS:&[u8]=b"GLX_ARB_create_context GLX_ARB_create_context_profile GLX_EXT_create_context_es_profile GLX_EXT_create_context_es2_profile GLX_EXT_visual_info GLX_EXT_visual_rating";
+const VENDOR_NAMES_EXT: u32 = 0x20f6;
+const EXTENSIONS:&[u8]=b"GLX_ARB_create_context GLX_ARB_create_context_profile GLX_EXT_create_context_es_profile GLX_EXT_create_context_es2_profile GLX_EXT_visual_info GLX_EXT_visual_rating GLX_EXT_libglvnd";
 const MAX_RESOURCES: usize = 256;
 
 fn string(seq: u16, text: &[u8]) -> Vec<u8> {
@@ -154,6 +155,10 @@ impl Glx {
                 1 => string(seq, b"anyOS"),
                 2 => string(seq, b"1.4"),
                 3 => string(seq, EXTENSIONS),
+                // Identify the client-side GLX module, independently of
+                // the X server vendor or Mesa's chosen graphics driver.
+                // A runtime may lack the libGLX_indirect compatibility link.
+                VENDOR_NAMES_EXT => string(seq, b"mesa"),
                 name => return fail(2, name),
             },
             20 if b.len() >= 16 && b.len() - 16 == (id(b, 12) as usize).div_ceil(4) * 4 => {

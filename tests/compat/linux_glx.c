@@ -77,6 +77,8 @@ int main(int argc, char **argv) {
     printf("GLX version %d.%d\n", major, minor);
     const char *vendor = glXQueryServerString(dpy, screen, GLX_VENDOR);
     require(vendor != NULL, "GLX server vendor");
+    const char *extensions = glXQueryExtensionsString(dpy, screen);
+    require(extensions && *extensions, "glXQueryExtensionsString");
     printf("GLX server %s\n", vendor);
     if (major > 1 || minor >= 3) {
         int count = 0;

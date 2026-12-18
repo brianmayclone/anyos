@@ -388,7 +388,12 @@ python3 tests/compat/linux_glx.py --image build/lxe-glx/guest.img --pbuffer \
     --output build/lxe-glx-replay
 ```
 
-The client queries GLX, selects a visual and creates a double-buffered
+The LXE display exposes `GLX_EXT_libglvnd` and names `mesa` as its
+screen-zero GLX module. This lets GLVND load `libGLX_mesa.so.0` in a
+runtime that omits the `libGLX_indirect.so.0` compatibility link.
+Driver selection within Mesa still follows the chosen rendering path.
+
+The client queries GLX and its extension string, selects a visual and creates a double-buffered
 context. It clears the back buffer to red, checks a pixel with
 `glReadPixels`, swaps, then checks the front buffer using `XGetImage`.
 The harness checks the color of the visible desktop window, sends Space,

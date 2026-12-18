@@ -874,6 +874,25 @@ fn glx_discovery_and_wire_formats() {
 }
 
 #[test]
+fn glx_dispatch_names_the_mesa_client_for_screen_zero() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let mut query = req(glx::OPCODE, 19, 12);
+    for (name, token) in [(1, "anyOS"), (3, "GLX_EXT_libglvnd"), (0x20f6, "mesa")] {
+        put32(&mut query, 8, name);
+        let out = gl.handle(17, 0x200000, &query, &mut tree, || false).unwrap();
+        assert_eq!(out[0], 1);
+        let len = id(&out, 12) as usize;
+        assert_eq!(out[31 + len], 0);
+        let value = core::str::from_utf8(&out[32..31 + len]).unwrap();
+        assert!(value.split_ascii_whitespace().any(|item| item == token));
+    }
+    put32(&mut query, 4, 1);
+    let err = gl.handle(18, 0x200000, &query, &mut tree, || false).unwrap();
+    assert_eq!(&err[..2], &[0, 2]);
+}
+
+#[test]
 fn glx_direct_context_lifetime_and_share_lists() {
     let mut gl = glx::Glx::default();
     let mut tree = Drawables::default();
