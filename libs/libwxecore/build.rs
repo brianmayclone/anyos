@@ -171,6 +171,7 @@ fn build_graphics() {
         "pipes",
         "children",
         "http",
+        "httpapi",
         "stream",
         "adapter",
         "urls",

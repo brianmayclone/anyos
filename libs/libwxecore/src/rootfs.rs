@@ -59,6 +59,7 @@ msi.dll
 normaliz.dll
 rpcrt4.dll
 version.dll
+httpapi.dll
 winhttp.dll
 iphlpapi.dll
 urlmon.dll
@@ -856,6 +857,19 @@ wininet.dll!InternetReadFile=forward:wxegdi.dll!InternetReadFile
 wininet.dll!HttpQueryInfoA=forward:wxegdi.dll!HttpQueryInfoA
 wininet.dll!InternetCrackUrlA=forward:wxegdi.dll!InternetCrackUrlA
 wininet.dll!InternetCrackUrlW=forward:wxegdi.dll!InternetCrackUrlW
+httpapi.dll!HttpInitialize=forward:wxegdi.dll!HttpInitialize
+httpapi.dll!HttpTerminate=forward:wxegdi.dll!HttpTerminate
+httpapi.dll!HttpCreateServerSession=forward:wxegdi.dll!HttpCreateServerSession
+httpapi.dll!HttpCloseServerSession=forward:wxegdi.dll!HttpCloseServerSession
+httpapi.dll!HttpCreateUrlGroup=forward:wxegdi.dll!HttpCreateUrlGroup
+httpapi.dll!HttpCloseUrlGroup=forward:wxegdi.dll!HttpCloseUrlGroup
+httpapi.dll!HttpCreateRequestQueue=forward:wxegdi.dll!HttpCreateRequestQueue
+httpapi.dll!HttpCloseRequestQueue=forward:wxegdi.dll!HttpCloseRequestQueue
+httpapi.dll!HttpShutdownRequestQueue=forward:wxegdi.dll!HttpShutdownRequestQueue
+httpapi.dll!HttpAddUrlToUrlGroup=forward:wxegdi.dll!HttpAddUrlToUrlGroup
+httpapi.dll!HttpSetUrlGroupProperty=forward:wxegdi.dll!HttpSetUrlGroupProperty
+httpapi.dll!HttpReceiveHttpRequest=forward:wxegdi.dll!HttpReceiveHttpRequest
+httpapi.dll!HttpSendHttpResponse=forward:wxegdi.dll!HttpSendHttpResponse
 winhttp.dll!WinHttpGetIEProxyConfigForCurrentUser=forward:wxegdi.dll!WinHttpGetIEProxyConfigForCurrentUser
 winhttp.dll!WinHttpCrackUrl=forward:wxegdi.dll!WinHttpCrackUrl
 kernel32.dll!GlobalAlloc=forward:wxegdi.dll!GlobalAlloc
@@ -1829,6 +1843,7 @@ const BASE_DLLS: &[&str] = &[
     "normaliz.dll",
     "rpcrt4.dll",
     "version.dll",
+    "httpapi.dll",
     "winhttp.dll",
     "iphlpapi.dll",
     "urlmon.dll",
