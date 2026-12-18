@@ -229,7 +229,7 @@ pub struct Child {
 | `time` | `fn time(buf: &mut [u8; 8]) -> u32` | Get current time. Writes `[year_lo, year_hi, month, day, hour, min, sec, 0]`. |
 | `uptime` | `fn uptime() -> u32` | System uptime in ticks. Divide by `tick_hz()` for seconds. |
 | `tick_hz` | `fn tick_hz() -> u32` | Timer tick frequency (typically 1000 Hz). |
-| `sysinfo` | `fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32` | Command 0 writes memory data, command 1 writes 80-byte thread entries, command 2 returns the CPU count, command 4 returns hardware information, and command 7 returns NUMA topology on x86. Command 9 resolves immutable application identity: put the TID in bytes 0..4 of a 68-byte buffer; on success bytes 0..64 contain the application ID and bytes 64..66 the UID. |
+| `sysinfo` | `fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32` | Command 0 writes memory data, command 1 writes thread entries, command 2 returns CPU count, and commands 4/7 return hardware/NUMA information. Command 9 resolves immutable application identity using a 72-byte buffer: input TID at 0, application ID at 0..64, UID at 64 and capabilities at 68. |
 | `cpu_count` | `fn cpu_count() -> u32` | Returns the number of online logical CPUs, falling back to one if unavailable. |
 | `swapon` | `fn swapon(path: &str, flags: u32) -> u32` | Enable a regular file as swap backing store. Returns 0 on success. |
 | `swapoff` | `fn swapoff(path: &str) -> u32` | Disable a swap backing file when no swap slots are in use. Returns 0 on success. |

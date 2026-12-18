@@ -1,10 +1,10 @@
-//! Single session only. Never persist credentials in the config registry,
-//! the shell history or IPC arguments. Successful associations alone can
-//! create an automatic join profile.
+//! Credentials are persisted only in the system keyring after a successful
+//! association. They never enter the config registry, shell history or IPC
+//! arguments.
 use crate::radio;
 use anyos_std::{
     net::{BssInfo, WifiSecurity, WifiState, WifiStatus},
-    Vec,
+    String, Vec,
 };
 
 pub fn name(bss: &BssInfo) -> &[u8] {
@@ -27,6 +27,7 @@ impl Secret {
     pub fn value(&self) -> &[u8] {
         &self.bytes
     }
+    fn from_bytes(bytes: Vec<u8>) -> Self { Self { bytes } }
     pub fn push(&mut self, ch: char) {
         if !ch.is_control() && self.bytes.len() + ch.len_utf8() <= 64 {
             self.bytes
@@ -166,6 +167,9 @@ impl Wireless {
     }
 
     pub fn forget(&mut self, ap: &BssInfo) {
+        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            let _ = keyring.delete(&profile_name(ap));
+        }
         self.known.retain(|p| !same(&p.ap, ap));
         if self.current(ap) {
             self.disconnect();
@@ -278,6 +282,9 @@ impl Wireless {
         if let Some(profile) = self.pending.take() {
             if self.current(&profile.ap) {
                 self.last_attempt = None;
+                if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+                    let _ = keyring.store(&profile_name(&profile.ap), profile.key.value());
+                }
                 self.known.retain(|p| !same(&p.ap, &profile.ap));
                 if self.known.len() >= 32 {
                     self.known.remove(0);
@@ -289,6 +296,17 @@ impl Wireless {
 
     fn refresh_list(&mut self) {
         let mut results = radio::wifi_scan_results(128);
+        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            for ap in &results {
+                if ap.security.personal() && !self.known(ap) {
+                    if let Ok(bytes) = keyring.load(&profile_name(ap)) {
+                        if ap.security.accepts(&bytes) {
+                            self.known.push(Profile { ap: ap.clone(), key: Secret::from_bytes(bytes) });
+                        }
+                    }
+                }
+            }
+        }
         results.sort_by_key(|ap| {
             (
                 !self.current(ap),
@@ -381,4 +399,17 @@ impl Wireless {
         }
         changed
     }
+}
+
+fn profile_name(ap: &BssInfo) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::from("wifi/");
+    out.push(HEX[(ap.security as u8 >> 4) as usize] as char);
+    out.push(HEX[(ap.security as u8 & 15) as usize] as char);
+    out.push('/');
+    for &byte in name(ap) {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 15) as usize] as char);
+    }
+    out
 }

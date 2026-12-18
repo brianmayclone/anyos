@@ -14,7 +14,7 @@ const VNCD_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/enabled", false),
     default_int("config/port", 5900),
     default_bool("config/allow_root", false),
-    default_string("config/password", "anyos"),
+    default_string("config/password", ""),
     default_string("config/allowed_users_csv", ""),
 ];
 const VNCD_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
@@ -155,9 +155,31 @@ fn load_from_confd(cfg: &mut VncConfig) -> bool {
         cfg.allow_root = v;
         loaded = true;
     }
-    if let Some(v) = VNCD_SCHEMA.read_string("config/password") {
-        cfg.set_password(v.as_bytes());
-        loaded = true;
+    let stored = VNCD_SCHEMA.read_string("config/password").unwrap_or_default();
+    if stored == "keyring:v1" {
+        let mut secret_loaded = false;
+        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            if let Ok(secret) = keyring.load("vnc/password") {
+                cfg.set_password(&secret);
+                loaded = true;
+                secret_loaded = true;
+            }
+        }
+        if !secret_loaded { cfg.enabled = false; }
+    } else {
+        let plaintext = if stored.is_empty() { "anyos" } else { stored.as_str() };
+        let mut secret_migrated = false;
+        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            if keyring.store("vnc/password", plaintext.as_bytes()).is_ok()
+                && keyring.load("vnc/password").ok().as_deref() == Some(plaintext.as_bytes())
+            {
+                let _ = VNCD_SCHEMA.write_string("config/password", "keyring:v1");
+                cfg.set_password(plaintext.as_bytes());
+                loaded = true;
+                secret_migrated = true;
+            }
+        }
+        if !secret_migrated { cfg.enabled = false; }
     }
     if let Some(v) = VNCD_SCHEMA.read_string("config/allowed_users_csv") {
         parse_allowed_users(cfg, v.as_bytes());

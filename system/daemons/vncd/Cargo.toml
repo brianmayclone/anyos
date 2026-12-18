@@ -7,6 +7,7 @@ edition = "2021"
 anyos_std = { path = "../../../libs/stdlib" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
 libsvc = { path = "../../../libs/libsvc" }
+libkeyring = { path = "../../../libs/libkeyring" }
 
 [profile.dev]
 panic = "abort"

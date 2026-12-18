@@ -34,6 +34,7 @@ struct FileEntry {
 
 const SITES_FILE: &str = ".anyzilla_sites.json";
 const PREFS_FILE: &str = ".anyzilla_prefs.json";
+const KEYRING_MARKER: &str = "keyring:v1";
 const ANYZILLA_DIRS: &[&str] = &["config"];
 const ANYZILLA_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/sites_json", ""),
@@ -87,7 +88,7 @@ impl SiteProfile {
         obj.set("host", Value::from(self.host.as_str()));
         obj.set("port", (self.port as i64).into());
         obj.set("user", Value::from(self.user.as_str()));
-        obj.set("pass", Value::from(self.pass.as_str()));
+        obj.set("pass", Value::from(if self.pass.is_empty() { "" } else { KEYRING_MARKER }));
         if !self.remote_dir.is_empty() {
             obj.set("remote_dir", Value::from(self.remote_dir.as_str()));
         }
@@ -124,14 +125,18 @@ fn load_sites() -> Vec<SiteProfile> {
     let _ = config_schema().register();
     if let Some(text) = config_schema().read_string("config/sites_json") {
         if !text.trim().is_empty() {
-            return parse_sites_json(&text);
+            let mut sites = parse_sites_json(&text);
+            resolve_site_secrets(&mut sites);
+            return sites;
         }
     }
     let path = sites_path();
     let text = read_legacy_json(&path);
-    let sites = parse_sites_json(&text);
-    if !sites.is_empty() {
+    let mut sites = parse_sites_json(&text);
+    resolve_site_secrets(&mut sites);
+    if !sites.is_empty() && sites.iter().all(site_secret_ready) {
         save_sites(&sites);
+        let _ = fs::unlink(&path);
     }
     sites
 }
@@ -157,11 +162,61 @@ fn save_sites(sites: &[SiteProfile]) {
     let mut root = Value::new_object();
     let mut arr = Value::new_array();
     for site in sites {
-        arr.push(site.to_json());
+        let stored = persist_site_secret(site);
+        let mut persisted = site.clone();
+        if !stored { persisted.pass.clear(); }
+        arr.push(persisted.to_json());
     }
     root.set("sites", arr);
     let json = root.to_json_string_pretty();
     let _ = config_schema().write_string("config/sites_json", &json);
+}
+
+fn site_secret_name(site: &SiteProfile) -> String {
+    let identity = format!("{}:{}:{}", site.host, site.port, site.user);
+    let digest = anyos_std::crypto::md5_hex(identity.as_bytes());
+    format!("sites/{}", core::str::from_utf8(&digest).unwrap_or("invalid"))
+}
+
+fn persist_site_secret(site: &SiteProfile) -> bool {
+    if site.pass.is_empty() { return true; }
+    if site.pass == KEYRING_MARKER { return true; }
+    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        let name = site_secret_name(site);
+        return keyring.store(&name, site.pass.as_bytes()).is_ok()
+            && keyring.load(&name).ok().as_deref() == Some(site.pass.as_bytes());
+    }
+    false
+}
+
+fn resolve_site_secrets(sites: &mut [SiteProfile]) {
+    let Ok(mut keyring) = libkeyring::Keyring::connect() else { return };
+    let mut migrated = false;
+    for site in sites.iter_mut() {
+        let name = site_secret_name(site);
+        if site.pass == KEYRING_MARKER {
+            site.pass = keyring.load(&name).ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
+        } else if !site.pass.is_empty()
+            && keyring.store(&name, site.pass.as_bytes()).is_ok()
+            && keyring.load(&name).ok().as_deref() == Some(site.pass.as_bytes())
+        {
+            migrated = true;
+        }
+    }
+    if migrated { save_sites(sites); }
+}
+
+fn delete_site_secret(site: &SiteProfile) {
+    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        let _ = keyring.delete(&site_secret_name(site));
+    }
+}
+
+fn site_secret_ready(site: &SiteProfile) -> bool {
+    if site.pass.is_empty() { return true; }
+    libkeyring::Keyring::connect().and_then(|mut keyring| keyring.load(&site_secret_name(site))).ok()
+        .as_deref() == Some(site.pass.as_bytes())
 }
 
 struct Prefs {
@@ -184,13 +239,17 @@ fn load_prefs() -> Prefs {
     let _ = config_schema().register();
     if let Some(text) = config_schema().read_string("config/prefs_json") {
         if !text.trim().is_empty() {
-            return parse_prefs_json(&text);
+            let mut prefs = parse_prefs_json(&text);
+            resolve_quick_secret(&mut prefs);
+            return prefs;
         }
     }
     let path = prefs_path();
-    let prefs = parse_prefs_json(&read_legacy_json(&path));
-    if prefs.win_x != -1 || !prefs.last_host.is_empty() {
+    let mut prefs = parse_prefs_json(&read_legacy_json(&path));
+    resolve_quick_secret(&mut prefs);
+    if (prefs.win_x != -1 || !prefs.last_host.is_empty()) && quick_secret_ready(&prefs) {
         save_prefs(&prefs);
+        let _ = fs::unlink(&path);
     }
     prefs
 }
@@ -231,7 +290,12 @@ fn save_prefs(p: &Prefs) {
         root.set("last_host", Value::from(p.last_host.as_str()));
         root.set("last_port", (p.last_port as i64).into());
         root.set("last_user", Value::from(p.last_user.as_str()));
-        root.set("last_pass", Value::from(p.last_pass.as_str()));
+        let stored = if p.last_pass.is_empty() { "" } else if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            if keyring.store("quick-connect/password", p.last_pass.as_bytes()).is_ok()
+                && keyring.load("quick-connect/password").ok().as_deref() == Some(p.last_pass.as_bytes())
+            { KEYRING_MARKER } else { "" }
+        } else { "" };
+        root.set("last_pass", Value::from(stored));
     }
     let json = root.to_json_string_pretty();
     let _ = config_schema().write_string("config/prefs_json", &json);
@@ -239,6 +303,25 @@ fn save_prefs(p: &Prefs) {
     let _ = config_schema().write_i64("config/win_y", p.win_y as i64);
     let _ = config_schema().write_i64("config/win_w", p.win_w as i64);
     let _ = config_schema().write_i64("config/win_h", p.win_h as i64);
+}
+
+fn resolve_quick_secret(prefs: &mut Prefs) {
+    if prefs.last_pass.is_empty() { return; }
+    let Ok(mut keyring) = libkeyring::Keyring::connect() else { return };
+    if prefs.last_pass == KEYRING_MARKER {
+        prefs.last_pass = keyring.load("quick-connect/password").ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
+    } else if keyring.store("quick-connect/password", prefs.last_pass.as_bytes()).is_ok()
+        && keyring.load("quick-connect/password").ok().as_deref() == Some(prefs.last_pass.as_bytes())
+    {
+        save_prefs(prefs);
+    }
+}
+
+fn quick_secret_ready(prefs: &Prefs) -> bool {
+    if prefs.last_pass.is_empty() { return true; }
+    libkeyring::Keyring::connect().and_then(|mut keyring| keyring.load("quick-connect/password")).ok()
+        .as_deref() == Some(prefs.last_pass.as_bytes())
 }
 
 fn default_prefs() -> Prefs {
@@ -2114,7 +2197,8 @@ fn show_site_manager() {
         if row >= sites.len() {
             return;
         }
-        sites.remove(row);
+        let removed = sites.remove(row);
+        delete_site_secret(&removed);
         save_sites(sites);
         populate_site_grid(&grid_c4, sites);
         // Update app state
@@ -2275,6 +2359,9 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
         let sites = unsafe { SM_SITES.as_mut().unwrap() };
         if let Some(idx) = edit_index {
             if idx < sites.len() {
+                if site_secret_name(&sites[idx]) != site_secret_name(&profile) {
+                    delete_site_secret(&sites[idx]);
+                }
                 sites[idx] = profile;
             }
         } else {

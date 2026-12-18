@@ -132,6 +132,8 @@ const AI_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/privacy_mode", true),
     default_bool("config/require_patch_review", true),
 ];
+const API_KEY_SECRET: &str = "ai/api-key";
+const KEYRING_MARKER: &str = "keyring:v1";
 const AI_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const AI_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/anycode_ai",
@@ -220,7 +222,18 @@ impl AiConfig {
         };
         let _ = ai_schema().register();
         let _ = ai_schema().write_string("config/provider", provider_str);
-        let _ = ai_schema().write_string("config/api_key", &self.api_key);
+        if self.api_key.is_empty() {
+            if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+                let _ = keyring.delete(API_KEY_SECRET);
+            }
+            let _ = ai_schema().write_string("config/api_key", "");
+        } else if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            if keyring.store(API_KEY_SECRET, self.api_key.as_bytes()).is_ok()
+                && keyring.load(API_KEY_SECRET).ok().as_deref() == Some(self.api_key.as_bytes())
+            {
+                let _ = ai_schema().write_string("config/api_key", KEYRING_MARKER);
+            }
+        }
         let _ = ai_schema().write_string("config/model", &self.model);
         let _ = ai_schema().write_i64("config/max_tokens", self.max_tokens as i64);
         let temp = format!("{}", self.temperature);
@@ -266,11 +279,21 @@ fn load_from_confd() -> Option<AiConfig> {
         .read_string("config/temperature")
         .and_then(|v| v.parse::<f64>().ok())
         .unwrap_or(0.7);
+    let stored_key = ai_schema().read_string("config/api_key").unwrap_or_default();
+    let api_key = if stored_key == KEYRING_MARKER {
+        libkeyring::Keyring::connect().and_then(|mut keyring| keyring.load(API_KEY_SECRET)).ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
+    } else if !stored_key.is_empty() {
+        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            if keyring.store(API_KEY_SECRET, stored_key.as_bytes()).is_ok()
+                && keyring.load(API_KEY_SECRET).ok().as_deref() == Some(stored_key.as_bytes())
+            { let _ = ai_schema().write_string("config/api_key", KEYRING_MARKER); }
+        }
+        stored_key
+    } else { String::new() };
     Some(AiConfig {
         provider,
-        api_key: ai_schema()
-            .read_string("config/api_key")
-            .unwrap_or_default(),
+        api_key,
         model,
         max_tokens,
         temperature,

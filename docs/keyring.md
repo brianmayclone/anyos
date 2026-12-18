@@ -33,6 +33,11 @@ let secret = keyring.load("accounts/work/imap")?;
 keyring.delete("accounts/work/imap")?;
 ```
 
+System settings applications may provision a root service secret with
+`store_for(service, name, value)`. `keyringd` accepts this operation only when
+the kernel-reported caller capability mask contains `SYSTEM`; ordinary clients
+cannot select or cross application namespaces.
+
 The service is started by `svc` from `/System/etc/svc/keyringd`.
 
 ## anyMail migration

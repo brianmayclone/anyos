@@ -54,7 +54,7 @@ const VNC_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/enabled", false),
     default_int("config/port", 5900),
     default_bool("config/allow_root", false),
-    default_string("config/password", "anyos"),
+    default_string("config/password", ""),
     default_string("config/allowed_users_csv", ""),
 ];
 const VNC_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
@@ -85,7 +85,7 @@ impl VncConf {
             enabled: false,
             port: 5900,
             allow_root: false,
-            password: String::from("anyos"),
+            password: String::new(),
             allowed_users: Vec::new(),
         }
     }
@@ -106,9 +106,8 @@ fn load_conf() -> VncConf {
     if let Some(v) = VNC_SETTINGS_SCHEMA.read_bool("config/allow_root") {
         cfg.allow_root = v;
     }
-    if let Some(v) = VNC_SETTINGS_SCHEMA.read_string("config/password") {
-        cfg.password = v;
-    }
+    // The daemon owns the VNC secret. Settings intentionally shows an empty
+    // field; entering a value replaces it through the privileged keyring API.
     if let Some(v) = VNC_SETTINGS_SCHEMA.read_string("config/allowed_users_csv") {
         for user in v.split(',') {
             let u = user.trim();
@@ -124,7 +123,13 @@ fn save_conf(cfg: &VncConf) {
     let _ = VNC_SETTINGS_SCHEMA.write_bool("config/enabled", cfg.enabled);
     let _ = VNC_SETTINGS_SCHEMA.write_i64("config/port", cfg.port as i64);
     let _ = VNC_SETTINGS_SCHEMA.write_bool("config/allow_root", cfg.allow_root);
-    let _ = VNC_SETTINGS_SCHEMA.write_string("config/password", &cfg.password);
+    if !cfg.password.is_empty() {
+        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+            if keyring.store_for("vncd", "vnc/password", cfg.password.as_bytes()).is_ok() {
+                let _ = VNC_SETTINGS_SCHEMA.write_string("config/password", "keyring:v1");
+            }
+        }
+    }
     let mut users_csv = String::new();
     for (i, u) in cfg.allowed_users.iter().enumerate() {
         if i > 0 {

@@ -161,6 +161,7 @@ dependencies = [
  "libanyui_client",
  "libconf_schema",
  "libhttp_client",
+ "libkeyring",
 ]
 
 [[package]]
@@ -246,6 +247,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf_schema",
+ "libkeyring",
 ]
 
 [[package]]
@@ -2282,6 +2284,7 @@ dependencies = [
  "dynlink",
  "libcompositor_client",
  "libfont_client",
+ "libkeyring",
  "librender_client",
 ]
 
@@ -3322,6 +3325,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libconf_schema",
+ "libkeyring",
 ]
 
 [[package]]
@@ -3330,6 +3334,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libconf_schema",
+ "libkeyring",
  "libsvc",
 ]
 

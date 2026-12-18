@@ -44,6 +44,16 @@ impl Keyring {
         else { Err(map_error(&response)) }
     }
 
+    /// Store a secret in another application's namespace. keyringd permits
+    /// this only to callers with the kernel SYSTEM capability.
+    pub fn store_for(&mut self, application: &str, name: &str, secret: &[u8]) -> Result<(), Error> {
+        validate_name(application)?;
+        validate_name(name)?;
+        if secret.len() > 16 * 1024 { return Err(Error::Invalid); }
+        let response = self.request(&format!("PUT_FOR\t{}\t{}\t{}", application, name, hex(secret)))?;
+        if response == "OK" { Ok(()) } else { Err(map_error(&response)) }
+    }
+
     fn request(&mut self, command: &str) -> Result<String, Error> {
         let tid = current_tid();
         let line = format!("{}\t{}\t{}\n", tid, self.reply_name, command);
