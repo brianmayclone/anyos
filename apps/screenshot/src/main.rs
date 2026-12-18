@@ -452,6 +452,13 @@ fn main() {
                 }
                 window::EVENT_MENU_ITEM => {
                     match event[1] {
+                        100 | 0xFFF0 => {
+                            anyos_std::ui::dialog::show_info(
+                                win,
+                                "About Screenshot",
+                                "Screenshot\nVersion 1.0\n\nCaptures the screen.\nPart of anyOS.",
+                            );
+                        }
                         199 | 0xFFF2 => {
                             window::destroy(win);
                             return;

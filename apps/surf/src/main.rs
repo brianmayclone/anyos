@@ -3636,7 +3636,7 @@ fn main() {
             11 => settings::open_settings(),
             12 => ui::toggle_devtools(), // Developer Tools
             // 13 = separator
-            14 => {} // About Surf (TODO)
+            14 => ui_lib::show_about(), // About Surf
             _ => {}
         }
     });

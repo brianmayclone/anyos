@@ -19,6 +19,7 @@ mod imageview;
 mod label;
 mod linklabel;
 mod listbox;
+mod about;
 mod menubar;
 mod plainbutton;
 mod progressbar;
@@ -139,4 +140,5 @@ pub use menubar::{
     MENU_FLAG_SEPARATOR,
 };
 pub use messagebox::{MessageBox, MessageBoxType};
+pub use about::{set_about_text, show_about, APP_MENU_ABOUT};
 pub use trayicon::TrayIcon;

@@ -262,8 +262,10 @@ fn main() {
     let menu_data = mb.build();
     let menu = ui::MenuBar::set(win.id(), menu_data);
     menu.on_item(|e| {
-        if e.item_id == 101 {
-            ui::quit();
+        match e.item_id {
+            100 => ui::show_about(),
+            101 => ui::quit(),
+            _ => {}
         }
     });
 

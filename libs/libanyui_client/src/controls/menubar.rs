@@ -30,6 +30,11 @@ impl MenuBar {
     /// Register a callback for menu item clicks on this window.
     pub fn on_item(&self, mut f: impl FnMut(&MenuItemEvent) + 'static) {
         let (thunk, ud) = events::register(move |item_id, _| {
+            // "About <App>" is added by the compositor: handled centrally.
+            if item_id == super::about::APP_MENU_ABOUT {
+                super::about::show_about();
+                return;
+            }
             f(&MenuItemEvent { item_id });
         });
         (lib().on_menu_item_fn)(self.win_id, thunk, ud);
