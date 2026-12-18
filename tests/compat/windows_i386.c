@@ -1563,14 +1563,21 @@ static int token_test(void) {
         GetTokenInformation(h, 1, 0, 0, &n) || GetLastError() != 122 || n != 24 ||
         !GetTokenInformation(h, 1, buf, n, &n) || buf[0] != (u32)(buf + 2))
         return 0;
+    u32 uid = buf[5];
     const unsigned char auth[] = {0, 0, 0, 0, 0, 22};
     void *s = 0;
     if (!AllocateAndInitializeSid(auth, 2, 1, buf[5], 0, 0, 0, 0, 0, 0, &s) || !EqualSid(s, buf + 2) ||
         FreeSid(s) || !GetTokenInformation(h, 2, buf, sizeof buf, &n) || (buf[0] != 2 && buf[0] != 3) ||
         !CloseHandle(h) || GetTokenInformation(h, 1, buf, sizeof buf, &n) || GetLastError() != 6)
         return 0;
-    u32 dup;
-    return OpenProcessToken(~0u, 0x2000a, &h) && !DuplicateToken(h, 2, &dup) && DuplicateToken(h, 1, &dup) &&
+    u32 dup, denied = 1;
+    return OpenProcessToken(~0u, 0x2000a, &h) && !DuplicateToken(h, 3, &dup) &&
+           GetLastError() == 1346 && !dup && DuplicateToken(h, 2, &dup) &&
+           GetTokenInformation(dup, 9, buf, 4, &n) && buf[0] == 2 &&
+           GetTokenInformation(dup, 1, buf, sizeof buf, &n) && buf[5] == uid &&
+           !DuplicateToken(dup, 2, &denied) && GetLastError() == 5 && !denied &&
+           CloseHandle(dup) && DuplicateToken(h, 1, &dup) &&
+           GetTokenInformation(dup, 9, buf, 4, &n) && buf[0] == 1 &&
            CloseHandle(h) && GetTokenInformation(dup, 8, buf, 4, &n) && buf[0] == 2 && CloseHandle(dup);
 }
 static int list_test(void) {

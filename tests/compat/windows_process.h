@@ -153,8 +153,15 @@ static void test_tokens(void) {
         ExitProcess(206);
     int member;
     void *everyone = (uint8_t *)d + needed - 12;
-    if (DuplicateToken(token, 2, &duplicate) || GetLastError() != 1346 ||
+    uintptr_t denied = 1;
+    if (DuplicateToken(token, 3, &duplicate) || GetLastError() != 1346 || duplicate ||
+        !DuplicateToken(token, 2, &duplicate) ||
+        !GetTokenInformation(duplicate, 9, d, 4, &needed) || d[0] != 2 ||
+        !GetTokenInformation(duplicate, 1, &info, 32, &needed) || d[7] != uid ||
+        DuplicateToken(duplicate, 2, &denied) || GetLastError() != 5 || denied ||
+        !CloseHandle(duplicate) ||
         !DuplicateToken(token, 1, &duplicate) || !CloseHandle(token) ||
+        !GetTokenInformation(duplicate, 9, d, 4, &needed) || d[0] != 1 ||
         !CheckTokenMembership(duplicate, everyone, &member) || !member ||
         GetTokenInformation(token, 8, d, 4, &needed) || GetLastError() != 6 ||
         !GetTokenInformation(duplicate, 8, d, 4, &needed) || d[0] != 2 || !CloseHandle(duplicate))

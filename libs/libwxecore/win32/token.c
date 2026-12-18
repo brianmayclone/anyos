@@ -27,7 +27,7 @@ typedef struct {
 } SidAttributes;
 typedef struct {
     uintptr_t handle;
-    u32 principal, rights, type;
+    u32 principal, rights, type, level;
 } Token;
 
 enum { MAX_TOKENS = 32 };
@@ -52,7 +52,7 @@ static int error(u32 code) {
     return 0;
 }
 
-static int allocate(u32 identity, u32 rights, u32 type, uintptr_t *out) {
+static int allocate(u32 identity, u32 rights, u32 type, u32 level, uintptr_t *out) {
     enter();
     for (unsigned i = 0; i < MAX_TOKENS; i++) {
         uintptr_t handle = DISPATCH_TOKEN | (generation++ & DISPATCH_ID_MASK);
@@ -62,6 +62,7 @@ static int allocate(u32 identity, u32 rights, u32 type, uintptr_t *out) {
         tokens[idx].principal = identity;
         tokens[idx].rights = rights;
         tokens[idx].type = type;
+        tokens[idx].level = level;
         tokens[idx].handle = handle;
         leave();
         *out = handle;
@@ -81,10 +82,10 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
     u32 identity;
     if (!WxeCurrentPrincipal(&identity))
         return error(5);
-    return allocate(identity, rights, 1, out);
+    return allocate(identity, rights, 1, 0, out);
 }
-// SecurityIdentification duplicates can be used to query membership.
-// They have no authority to become a thread's effective identity.
+// Both levels describe the local caller for SID and membership queries.
+// No duplicate carries TOKEN_IMPERSONATE, TOKEN_DUPLICATE or delegation.
 int WIN(DuplicateToken, 12) DuplicateToken(uintptr_t handle, u32 level, uintptr_t *out) {
     if (!out || level > 3)
         return error(87);
@@ -94,9 +95,12 @@ int WIN(DuplicateToken, 12) DuplicateToken(uintptr_t handle, u32 level, uintptr_
         return error(6);
     if (!(token.rights & 2))
         return error(5);
-    if (level != 1)
+    if ((level != 1 && level != 2) || (token.type == 2 && level > token.level))
         return error(1346);
-    return allocate(token.principal, 8, 2, out);
+    u32 current;
+    if (!WxeCurrentPrincipal(&current) || current != token.principal)
+        return error(5);
+    return allocate(current, 8, 2, level, out);
 }
 int close_token(uintptr_t handle) {
     unsigned idx = handle % MAX_TOKENS;
@@ -117,7 +121,7 @@ static void sid(u32 *out, u8 authority, u32 kind, u32 number) {
 int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 *out, u32 cap, u32 *length) {
     if (!length)
         return error(87);
-    u32 value, type;
+    u32 value, type, level = 1;
     if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && wxe_rpc_thread_identity(&value)) {
         type = 2;
     } else if (h == (uintptr_t)-5) {
@@ -135,6 +139,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
             return error(5);
         value = token.principal;
         type = token.type;
+        level = token.level;
     }
     u32 uid = value & 65535, gid = value >> 16;
     u32 groups = uid == 0 ? 3 : 2;
@@ -209,9 +214,11 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         out[0] = type;
         break;
     case 9:
+        out[0] = level;
+        break;
     case 18:
         out[0] = 1;
-        break; // SecurityIdentification or TokenElevationTypeDefault
+        break; // TokenElevationTypeDefault
     case 25:
         // Report the level of the existing principal. Never claim the
         // Windows service identity or change any underlying permissions.
@@ -276,7 +283,7 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
         return error(1008);
     if (!(access & 10) || (access & ~0x2000au))
         return error(5);
-    return allocate(identity, access, 2, out);
+    return allocate(identity, access, 2, 1, out);
 }
 int WIN(RevertToSelf, 0) RevertToSelf(void) {
     wxe_rpc_revert();
