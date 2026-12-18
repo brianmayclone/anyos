@@ -28,7 +28,18 @@ static void properties(void) {
     props[3] = CL_TRUE;
     assert(!context(props, 1, &id, NULL, NULL, &rc) && rc == CL_INVALID_PROPERTY);
     props[0] = CL_GL_CONTEXT_KHR;
+#ifdef GRID_GLX
+    assert(!context(props, 1, &id, NULL, NULL, &rc) &&
+           rc == CL_INVALID_GL_SHAREGROUP_REFERENCE_KHR);
+    props[2] = CL_GLX_DISPLAY_KHR;
+    props[1] = props[3] = 0;
+    assert(!context(props, 1, &id, NULL, NULL, &rc) &&
+           rc == CL_INVALID_GL_SHAREGROUP_REFERENCE_KHR);
+    assert(gl_context_info(props, CL_DEVICES_FOR_GL_CONTEXT_KHR, 0, NULL, NULL)
+           == CL_INVALID_GL_SHAREGROUP_REFERENCE_KHR);
+#else
     assert(!context(props, 1, &id, NULL, NULL, &rc) && rc == CL_INVALID_PROPERTY);
+#endif
 }
 
 int main(void) {
@@ -44,6 +55,12 @@ int main(void) {
     assert(!create(a, CL_MEM_COPY_HOST_PTR, 4, NULL, &rc) && rc == CL_INVALID_HOST_PTR);
     cl_mem m = create(a, CL_MEM_COPY_HOST_PTR, 4, input, &rc);
     assert(m && rc == CL_SUCCESS);
+#ifdef GRID_GLX
+    assert(!import_gl(a, CL_MEM_READ_WRITE, 1, &rc) && rc == CL_INVALID_CONTEXT);
+    assert(gl_info(m, NULL, NULL) == CL_INVALID_GL_OBJECT);
+    assert(acquire_gl(q, 1, &m, 0, NULL, NULL) == CL_INVALID_GL_OBJECT);
+    assert(release_gl(q, 1, &m, 0, NULL, NULL) == CL_INVALID_GL_OBJECT);
+#endif
     cl_mem second = create(b, 0, 4, NULL, &rc);
     assert(second && !rc);
     input[0] = 0;

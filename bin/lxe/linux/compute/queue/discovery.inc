@@ -104,30 +104,70 @@ static cl_int device_info(cl_device_id id, cl_device_info key, size_t n, void *p
     }
 }
 
-static cl_context context(const cl_context_properties *props, cl_uint count, const cl_device_id *ids,
-                          void (*notify)(const char *,const void *,size_t,void *), void *data, cl_int *error) {
-    if (!ids || count != 1 || (!notify && data)) FAIL(CL_INVALID_VALUE);
-    if (*ids != &device) FAIL(CL_INVALID_DEVICE);
+#ifdef GRID_GLX
+#include "glx.inc"
+#endif
+static cl_int parse_properties(const cl_context_properties *props, void **display, void **gl,
+                               size_t *length) {
     unsigned seen = 0;
     size_t words = 0;
     if (props) {
         while (props[words]) {
             if (props[words] == CL_CONTEXT_PLATFORM && !(seen & 1)) {
-                if (props[words + 1] != (intptr_t)&platform) FAIL(CL_INVALID_PLATFORM);
+                if (props[words + 1] != (intptr_t)&platform) return CL_INVALID_PLATFORM;
                 seen |= 1;
             } else if (props[words] == CL_CONTEXT_INTEROP_USER_SYNC && !(seen & 2)) {
-                // There are no shared objects. Store the requested policy for
-                // readback, but reject GL context/display handles explicitly.
                 if (props[words + 1] != CL_FALSE && props[words + 1] != CL_TRUE)
-                    FAIL(CL_INVALID_PROPERTY);
+                    return CL_INVALID_PROPERTY;
                 seen |= 2;
-            } else FAIL(CL_INVALID_PROPERTY);
+#ifdef GRID_GLX
+            } else if (props[words] == CL_GL_CONTEXT_KHR && !(seen & 4)) {
+                *gl = (void *)props[words + 1];
+                seen |= 4;
+            } else if (props[words] == CL_GLX_DISPLAY_KHR && !(seen & 8)) {
+                *display = (void *)props[words + 1];
+                seen |= 8;
+#endif
+            } else return CL_INVALID_PROPERTY;
             words += 2;
         }
         ++words; // trailing zero
     }
+#ifdef GRID_GLX
+    if ((seen & 12) && ((seen & 12) != 12 || !current(*display, *gl)))
+        return CL_INVALID_GL_SHAREGROUP_REFERENCE_KHR;
+#else
+    (void)display;
+    (void)gl;
+#endif
+    *length = words;
+    return CL_SUCCESS;
+}
+#ifdef GRID_GLX
+static cl_int gl_context_info(const cl_context_properties *props, cl_gl_context_info key,
+                              size_t n, void *p, size_t *actual) {
+    void *display = NULL, *gl = NULL;
+    size_t words = 0;
+    cl_int rc = parse_properties(props, &display, &gl, &words);
+    if (rc) return rc;
+    if (!gl) return CL_INVALID_GL_SHAREGROUP_REFERENCE_KHR;
+    if (key != CL_CURRENT_DEVICE_FOR_GL_CONTEXT_KHR && key != CL_DEVICES_FOR_GL_CONTEXT_KHR)
+        return CL_INVALID_VALUE;
+    RESULT(cl_device_id, &device);
+}
+#endif
+static cl_context context(const cl_context_properties *props, cl_uint count, const cl_device_id *ids,
+                          void (*notify)(const char *,const void *,size_t,void *), void *data, cl_int *error) {
+    if (!ids || count != 1 || (!notify && data)) FAIL(CL_INVALID_VALUE);
+    if (*ids != &device) FAIL(CL_INVALID_DEVICE);
+    void *display = NULL, *gl = NULL;
+    size_t words = 0;
+    cl_int rc = parse_properties(props, &display, &gl, &words);
+    if (rc) FAIL(rc);
     cl_context ctx = lxe_grid_context();
     if (ctx) {
+        ctx->display = display;
+        ctx->gl = gl;
         ctx->property_bytes = words * sizeof(*props);
         if (words) memcpy(ctx->properties, props, ctx->property_bytes);
     }

@@ -79,8 +79,8 @@ This preview supports one context device, synchronous in-order queues,
 read/write buffers, completion events, and single-argument kernels with a
 local width of 64. The driver accepts the restricted SPIR-V subset through
 `clCreateProgramWithIL`. It has no online OpenCL C compiler, image objects,
-GL sharing or profiling. Applications calling unsupported entry points may
-fail. Keep the driver out of the system-wide vendor directory.
+profiling or full GL sharing. Applications calling unsupported entry
+points may fail. Keep the driver out of the system-wide vendor directory.
 
 Build on Linux x86-64 with OpenCL headers, the ICD loader development
 package, Clang with a SPIR-V backend, SPIRV-Tools and Python 3.
@@ -104,3 +104,44 @@ against the CPU reference. In the AMD-backed VirGL guest, `clinfo` found
 one virtual GPU and the probe passed all 4,096 words and the guard.
 Resolve 21.2.2 selected OpenCL automatically, then failed to initialize
 its DVIP board manager. See [the application report](https://github.com/brianmayclone/anyos/issues/488).
+
+### Optional GLX buffer transfer
+
+The GLX variant requires OpenGL and X11 development headers and libraries.
+Build it into a fresh directory, then stage that directory as
+`/opt/anyos-cl` in the same Linux guest.
+
+```sh
+GRID_GLX=1 tests/compat/lxe_cl_icd.sh build/anyos-cl-glx
+```
+
+Create `/opt/anyos-cl/run-glx.sh` in the guest with the following content.
+
+```sh
+export OCL_ICD_VENDORS=/opt/anyos-cl/vendors
+exec /opt/anyos-cl/glxprobe
+```
+
+Use `lxe gui --user --virgl /bin/sh /opt/anyos-cl/run-glx.sh` in anyOS.
+The test requires Mesa with direct OpenGL 4.5 on the active virtual GPU.
+
+The bridge supports one GL buffer per acquire or release. The importing
+GLX context and display must be current on the calling thread at each
+handoff. Both APIs must use the single LXE VirGL adapter. The driver
+rejects mapped buffers, immutable storage without dynamic updates and
+duplicate imports of a live GL name. Keep the GL allocation alive and
+unchanged until the CL object is released. Do not access it from OpenGL
+while the compute queue owns it.
+
+Acquisition finishes pending GL work and reads the buffer into staging
+memory. Release uploads the results and waits for GL completion. This
+costs a round trip through host-visible memory. Textures, renderbuffers,
+unrelated contexts and shared-context groups are unsupported. The
+driver leaves `cl_khr_gl_sharing` out of its extension list.
+
+In the AMD-backed VirGL guest, the GLX probe passed two consecutive
+GL → Grid → GL transfers of 4,096 words and preserved the guard word.
+With this variant Resolve 21.2.2 created its OpenCL context and reported
+the board manager ready. It also reported missing
+`cl_khr_byte_addressable_store`. Startup continued to the Fairlight
+stage before a guest thread faulted. The cause remains under investigation.

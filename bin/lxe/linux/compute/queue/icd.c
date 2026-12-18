@@ -22,7 +22,8 @@ struct header {
 struct _cl_context {
     struct header h;
     pthread_mutex_t lock;
-    cl_context_properties properties[5];
+    cl_context_properties properties[9];
+    void *display, *gl;
     size_t property_bytes;
 };
 struct _cl_command_queue { struct header h; cl_context ctx; };
@@ -31,6 +32,9 @@ struct _cl_mem {
     cl_context ctx;
     cl_mem_flags flags;
     size_t size;
+    cl_GLuint gl_name;
+    cl_mem next;
+    int owned;
     unsigned char data[];
 };
 struct _cl_program {
@@ -73,14 +77,19 @@ static void init(struct header *h, enum kind k) {
     }
 LIFETIME(cl_context, CONTEXT, CL_INVALID_CONTEXT, pthread_mutex_destroy(&x->lock))
 LIFETIME(cl_command_queue, QUEUE, CL_INVALID_COMMAND_QUEUE, release_cl_context(x->ctx))
+#ifdef GRID_GLX
+static void forget_gl(cl_mem m);
+LIFETIME(cl_mem, MEMORY, CL_INVALID_MEM_OBJECT, forget_gl(x); release_cl_context(x->ctx))
+#else
 LIFETIME(cl_mem, MEMORY, CL_INVALID_MEM_OBJECT, release_cl_context(x->ctx))
+#endif
 LIFETIME(cl_program, PROGRAM, CL_INVALID_PROGRAM, release_cl_context(x->ctx))
 LIFETIME(cl_kernel, KERNEL, CL_INVALID_KERNEL, release_cl_program(x->owner))
 LIFETIME(cl_event, EVENT, CL_INVALID_EVENT, release_cl_command_queue(x->queue))
 #undef LIFETIME
 
 static cl_context lxe_grid_context(void) {
-    cl_context ctx = malloc(sizeof(*ctx));
+    cl_context ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return NULL;
     if (pthread_mutex_init(&ctx->lock, NULL)) {
         free(ctx);
@@ -154,6 +163,11 @@ static cl_int transfer(cl_command_queue q, cl_mem m, cl_bool block, size_t offse
     cl_event e = out ? make_event(q, dst ? CL_COMMAND_READ_BUFFER : CL_COMMAND_WRITE_BUFFER) : NULL;
     if (out && !e) return CL_OUT_OF_HOST_MEMORY;
     pthread_mutex_lock(&q->ctx->lock);
+    if (m->gl_name && !m->owned) {
+        pthread_mutex_unlock(&q->ctx->lock);
+        if (e) release_cl_event(e);
+        return CL_INVALID_OPERATION;
+    }
     if (dst) memcpy(dst, m->data + offset, n);
     else memcpy(m->data + offset, src, n);
     pthread_mutex_unlock(&q->ctx->lock);
@@ -203,6 +217,7 @@ static cl_int enqueue(cl_command_queue q, cl_kernel k, cl_uint dim, const size_t
     pthread_mutex_lock(&q->ctx->lock);
     cl_mem m = k->buffer;
     if (!m) rc = CL_INVALID_KERNEL_ARGS;
+    else if (m->gl_name && !m->owned) rc = CL_INVALID_OPERATION;
     else if (*global > m->size / 4) rc = CL_INVALID_GLOBAL_WORK_SIZE;
     else if (!anyos_vk_dispatch(&k->program, m->data, m->size, *global / width))
         rc = CL_OUT_OF_RESOURCES;
@@ -251,6 +266,11 @@ static cl_int event_info(cl_event e, cl_event_info key, size_t n, void *p, size_
 #include "program.inc"
 
 static const cl_icd_dispatch ops = {
+#ifdef GRID_GLX
+    .clCreateFromGLBuffer = import_gl, .clGetGLObjectInfo = gl_info,
+    .clEnqueueAcquireGLObjects = acquire_gl, .clEnqueueReleaseGLObjects = release_gl,
+    .clGetGLContextInfoKHR = gl_context_info,
+#endif
     .clGetPlatformIDs = clIcdGetPlatformIDsKHR, .clGetPlatformInfo = clGetPlatformInfo,
     .clGetDeviceIDs = devices, .clGetDeviceInfo = device_info,
     .clGetExtensionFunctionAddress = clGetExtensionFunctionAddress,
