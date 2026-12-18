@@ -193,11 +193,73 @@ static int task_groups(void) {
     return 0;
 }
 
+#define ACCT "/sys/fs/cgroup/cpuacct"
+#define JOB ACCT "/job"
+#define UNIT JOB "/unit"
+
+static long long cpu_ns(const char *path) {
+    FILE *f = fopen(path, "r");
+    long long n = -1;
+    if (f) {
+        if (fscanf(f, "%lld", &n) != 1) n = -1;
+        fclose(f);
+    }
+    return n;
+}
+
+static int account_worker(void) {
+    CHECK(has("/proc/self/cgroup", "4:cpuacct:/job/unit\n"));
+    CHECK(has("/proc/self/cgroup", "1:devices:/\n"));
+    CHECK(put(UNIT "/cpuacct.usage", "1") < 0);
+    long long before = cpu_ns(UNIT "/cpuacct.usage");
+    CHECK(before >= 0);
+    // Burn CPU, not wall time. A sleeping member must not accrue the
+    // CPU time of an unrelated task outside this hierarchy.
+    volatile unsigned long v = 1;
+    for (unsigned i = 0; i < 256 && cpu_ns(UNIT "/cpuacct.usage") < before + 30000000; ++i)
+        for (unsigned j = 0; j < 1000000; ++j) v = v * 3 + j;
+    CHECK(cpu_ns(UNIT "/cpuacct.usage") >= before + 30000000);
+    return 0;
+}
+
+static int cpu_accounting(void) {
+    CHECK(has("/proc/cgroups", "cpuacct\t4\t1\t1"));
+    CHECK(has("/proc/self/mountinfo", " - cgroup cgroup rw,cpuacct"));
+    CHECK(!mkdir(JOB, 0755) && !mkdir(UNIT, 0755));
+    CHECK(cpu_ns(UNIT "/cpuacct.usage") == 0);
+    CHECK(access(UNIT "/pids.max", F_OK) < 0);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!put(UNIT "/cgroup.procs", "0"));
+        pid_t worker = fork();
+        CHECK(worker >= 0);
+        if (!worker) {
+            execl("/proc/self/exe", "devtest", "account-worker", NULL);
+            _exit(1);
+        }
+        int status;
+        CHECK(waitpid(worker, &status, 0) == worker && !status);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    long long usage = cpu_ns(UNIT "/cpuacct.usage");
+    CHECK(usage >= 30000000 && usage == cpu_ns(JOB "/cpuacct.usage"));
+    CHECK(usage <= cpu_ns(ACCT "/cpuacct.usage"));
+    CHECK(has(UNIT "/cpuacct.stat", "user ") && has(UNIT "/cpuacct.stat", "\nsystem "));
+    CHECK(!rmdir(UNIT) && usage == cpu_ns(JOB "/cpuacct.usage") && !rmdir(JOB));
+    puts("CPUACCT CONTROLLER PASS");
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "account-worker")) return account_worker();
     if (argc == 2 && !strcmp(argv[1], "after-exec")) return restricted();
     if (argc == 2 && !strcmp(argv[1], "task-child")) return task_child();
     CHECK(!devtree());
     CHECK(!task_groups());
+    CHECK(!cpu_accounting());
     CHECK(!sysfs_cpu());
     CHECK(!service_groups());
     // A runtime can ask to keep both fields on inherited streams.

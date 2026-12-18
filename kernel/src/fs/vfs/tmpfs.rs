@@ -559,10 +559,12 @@ impl Volume {
     /// A v1 hierarchy mounts controller filesystems on an actual tmpfs.
     /// No ordinary file may masquerade as an unsupported controller.
     pub(crate) fn cgroup_root() -> Result<Arc<Self>, FsError> {
-        let mut root = Self::new(encode_mode(0o755, true), PAGE, 4, true)?;
-        root.mkdir("/systemd", Some(encode_mode(0o755, true)))?;
-        root.mkdir("/pids", Some(encode_mode(0o755, true)))?;
-        root.mkdir("/devices", Some(encode_mode(0o755, true)))?;
+        let controllers = ["/systemd", "/pids", "/devices", "/cpuacct"];
+        let mode = encode_mode(0o755, true);
+        let mut root = Self::new(mode, PAGE, (controllers.len() + 1) as _, true)?;
+        for path in controllers {
+            root.mkdir(path, Some(mode))?;
+        }
         Arc::get_mut(&mut root).ok_or(FsError::Busy)?.readonly = true;
         Ok(root)
     }

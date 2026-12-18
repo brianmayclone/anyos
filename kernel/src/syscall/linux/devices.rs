@@ -17,6 +17,7 @@ use core::fmt::Write;
 
 pub(super) const MOUNT: &str = "/sys/fs/cgroup";
 pub(super) const SERVICE: &str = "/sys/fs/cgroup/systemd";
+pub(super) const CPUACCT: &str = "/sys/fs/cgroup/cpuacct";
 pub(super) const PIDS: &str = "/sys/fs/cgroup/pids";
 const ROOT: &str = "/sys/fs/cgroup/devices";
 pub(super) const DIR: u16 = 0x400;
@@ -30,7 +31,11 @@ pub(super) const CONTROLLERS: u16 = DIR + 7;
 const MAX: u16 = DIR + 8;
 const CURRENT: u16 = DIR + 9;
 const EVENTS: u16 = DIR + 10;
-const FILES: [(&str, u16); 8] = [
+const USAGE: u16 = DIR + 11;
+const CPU_STAT: u16 = DIR + 12;
+const FILES: [(&str, u16); 10] = [
+    ("cpuacct.usage", USAGE),
+    ("cpuacct.stat", CPU_STAT),
     ("pids.max", MAX),
     ("pids.current", CURRENT),
     ("pids.events", EVENTS),
@@ -58,7 +63,9 @@ fn controller_for(id: u32) -> Controller {
     let Some(m) = scheduler::current_linux_identity().devices else {
         return Controller::Devices;
     };
-    if m.pids.by_id(id).is_some() {
+    if m.cpuacct.by_id(id).is_some() {
+        Controller::Cpuacct
+    } else if m.pids.by_id(id).is_some() {
         Controller::Pids
     } else if m.service.by_id(id).is_some() {
         Controller::Systemd
@@ -71,6 +78,7 @@ pub(super) fn controller_info(controller: Controller) -> (&'static str, u32) {
     match controller {
         Controller::Systemd => ("name=systemd", 61),
         Controller::Pids => ("pids", 63),
+        Controller::Cpuacct => ("cpuacct", 64),
         Controller::Devices => ("devices", 60),
     }
 }
@@ -79,6 +87,7 @@ pub(super) fn controller_suffix(controller: Controller) -> &'static str {
     match controller {
         Controller::Systemd => "/systemd",
         Controller::Pids => "/pids",
+        Controller::Cpuacct => "/cpuacct",
         Controller::Devices => "/devices",
     }
 }
@@ -86,6 +95,7 @@ pub(super) fn controller_suffix(controller: Controller) -> &'static str {
 fn exposes(controller: Controller, file: u16, root: bool) -> bool {
     match file {
         PROCS | TASKS => true,
+        USAGE | CPU_STAT => controller == Controller::Cpuacct,
         MAX | CURRENT | EVENTS => controller == Controller::Pids && !root,
         _ => controller == Controller::Devices,
     }
@@ -109,7 +119,7 @@ fn admin() -> bool {
 pub(super) fn mounted(file: u16) -> bool {
     matches!(
         file & !(PROC_WRITEONLY | PROC_WRITABLE),
-        DIR..=LIST | MAX | CURRENT | EVENTS
+        DIR..=LIST | MAX | CURRENT | EVENTS | USAGE | CPU_STAT
     )
 }
 
@@ -168,12 +178,12 @@ pub(super) fn show(out: &mut String, info: bool) {
         );
         let _ = writeln!(
             out,
-            "45003 45000 0:63 / {PIDS} rw,nosuid,nodev,noexec - cgroup cgroup rw,pids\n45002 45000 0:61 / {SERVICE} rw,nosuid,nodev,noexec - cgroup cgroup rw,name=systemd"
+            "45004 45000 0:64 / {CPUACCT} rw,nosuid,nodev,noexec - cgroup cgroup rw,cpuacct\n45003 45000 0:63 / {PIDS} rw,nosuid,nodev,noexec - cgroup cgroup rw,pids\n45002 45000 0:61 / {SERVICE} rw,nosuid,nodev,noexec - cgroup cgroup rw,name=systemd"
         );
     } else {
         let _ = writeln!(
             out,
-            "cgroup {PIDS} cgroup rw,nosuid,nodev,noexec,pids 0 0\ncgroup {SERVICE} cgroup rw,nosuid,nodev,noexec,name=systemd 0 0"
+            "cgroup {CPUACCT} cgroup rw,nosuid,nodev,noexec,cpuacct 0 0\ncgroup {PIDS} cgroup rw,nosuid,nodev,noexec,pids 0 0\ncgroup {SERVICE} cgroup rw,nosuid,nodev,noexec,name=systemd 0 0"
         );
         let _ = writeln!(out, "tmpfs {MOUNT} tmpfs ro,nosuid,nodev,noexec 0 0");
         let _ = writeln!(
@@ -188,6 +198,7 @@ fn local(path: &str) -> Option<(Controller, &str)> {
         (ROOT, Controller::Devices),
         (SERVICE, Controller::Systemd),
         (PIDS, Controller::Pids),
+        (CPUACCT, Controller::Cpuacct),
     ] {
         if linux_path_under_rootfs(root, path) {
             return Some((
@@ -238,6 +249,7 @@ pub(super) fn path(file: u16, id: u32) -> Option<String> {
         Controller::Systemd => SERVICE,
         Controller::Devices => ROOT,
         Controller::Pids => PIDS,
+        Controller::Cpuacct => CPUACCT,
     };
     let mut name = format!("{root}{}", group.path.trim_end_matches('/'));
     if file != DIR {
@@ -314,7 +326,7 @@ pub(super) fn change_dir(native: &str, create: bool) -> Option<u64> {
 
 pub(super) fn access(file: u16, mask: u64) -> u64 {
     if (mask & 1 != 0 && file != DIR)
-        || (mask & 2 != 0 && (matches!(file, LIST | CURRENT | EVENTS) || !admin() || (file == MAX && !current_pids_root())))
+        || (mask & 2 != 0 && (matches!(file, LIST | CURRENT | EVENTS | USAGE | CPU_STAT) || !admin() || (file == MAX && !current_pids_root())))
         || (mask & 4 != 0 && matches!(file, ALLOW | DENY))
     {
         linux_err(EACCES)
@@ -343,7 +355,7 @@ pub(super) fn open(abs: &str, file: u16, id: u32, flags: u64) -> u64 {
         return linux_err(EISDIR);
     }
     if flags & 3 == 3
-        || (write && (matches!(file, LIST | CURRENT | EVENTS) || !admin() || (file == MAX && !current_pids_root())))
+        || (write && (matches!(file, LIST | CURRENT | EVENTS | USAGE | CPU_STAT) || !admin() || (file == MAX && !current_pids_root())))
         || (!write && flags & opath::O_PATH == 0 && matches!(file, ALLOW | DENY))
     {
         return linux_err(EACCES);
@@ -373,7 +385,7 @@ pub(super) fn stat(file: u16, id: u32, ptr: u64, extended: bool) -> u64 {
     let mode = match file {
         DIR => 0o755,
         ALLOW | DENY => 0o200,
-        LIST | CURRENT | EVENTS => 0o444,
+        LIST | CURRENT | EVENTS | USAGE | CPU_STAT => 0o444,
         _ => 0o644,
     };
     let writer = if extended {
@@ -411,6 +423,9 @@ pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
                 "#subsys_name\thierarchy\tnum_cgroups\tenabled\ndevices\t1\t{}\t1",
                 m.count()
             );
+            if let Some(cpu) = hierarchy(Controller::Cpuacct) {
+                let _ = writeln!(out, "cpuacct\t4\t{}\t1", cpu.count());
+            }
             if let Some(pids) = hierarchy(Controller::Pids) {
                 let _ = writeln!(out, "pids\t3\t{}\t1", pids.count());
             }
@@ -420,6 +435,7 @@ pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
                 let _ = writeln!(out, "1:devices:{}", target.devices.group.path);
                 let _ = writeln!(out, "2:name=systemd:{}", target.service.group.path);
                 let _ = writeln!(out, "3:pids:{}", target.pids.group.path);
+                let _ = writeln!(out, "4:cpuacct:{}", target.cpuacct.group.path);
             }
         }
         PROCS | TASKS if m.by_id(id).is_some() => {
@@ -428,6 +444,17 @@ pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
                 if pid != 0 {
                     let _ = writeln!(out, "{pid}");
                 }
+            }
+        }
+        USAGE | CPU_STAT => {
+            let Some(group) = m.by_id(id) else { return Vec::new(); };
+            let (user, system) = group.cpu_ticks();
+            let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
+            if file == USAGE {
+                let ns = (user as u128 + system as u128) * 1_000_000_000 / hz;
+                let _ = writeln!(out, "{ns}");
+            } else {
+                let _ = writeln!(out, "user {}\nsystem {}", user as u128 * 100 / hz, system as u128 * 100 / hz);
             }
         }
         MAX | CURRENT | EVENTS => {

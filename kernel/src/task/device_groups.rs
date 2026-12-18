@@ -2,7 +2,7 @@
 //! across fork and exec. Holding a group also pins all of its ancestors.
 use crate::{fs::vfs::tmpfs, sync::spinlock::Spinlock};
 use alloc::{string::String, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
@@ -103,6 +103,7 @@ pub(crate) enum Controller {
     Devices,
     Systemd,
     Pids,
+    Cpuacct,
 }
 
 pub(crate) struct Group {
@@ -111,9 +112,26 @@ pub(crate) struct Group {
     pub path: String,
     parent: Option<Arc<Group>>,
     policy: Spinlock<Policy>,
+    user_ticks: AtomicU64,
+    system_ticks: AtomicU64,
 }
 
 impl Group {
+    /// Called only by the scheduler. No allocation or hierarchy lock
+    /// on the timer path. Membership pins the bounded ancestor chain.
+    pub fn account(&self, user: bool, ticks: u32) {
+        let mut next = Some(self);
+        while let Some(group) = next {
+            let count = if user { &group.user_ticks } else { &group.system_ticks };
+            count.fetch_add(ticks as u64, Ordering::Relaxed);
+            next = group.parent.as_deref();
+        }
+    }
+
+    pub fn cpu_ticks(&self) -> (u64, u64) {
+        (self.user_ticks.load(Ordering::Relaxed), self.system_ticks.load(Ordering::Relaxed))
+    }
+
     pub fn root(&self) -> bool {
         self.parent.is_none()
     }
@@ -159,6 +177,8 @@ fn next_id() -> Option<u32> {
 impl Member {
     pub fn new() -> Option<Self> {
         let group = Arc::new(Group {
+            user_ticks: AtomicU64::new(0),
+            system_ticks: AtomicU64::new(0),
             id: next_id()?,
             path: String::from("/"),
             tasks: super::scheduler::resources::TaskGroup::new(None, u32::MAX),
@@ -229,6 +249,8 @@ impl Member {
             .ok_or(Error::Missing)?
             .clone();
         groups.push(Arc::new(Group {
+            user_ticks: AtomicU64::new(0),
+            system_ticks: AtomicU64::new(0),
             id: next_id().ok_or(Error::Full)?,
             path: String::from(path),
             tasks: super::scheduler::resources::TaskGroup::new(Some(parent.tasks.clone()), u32::MAX),
@@ -291,6 +313,7 @@ pub(crate) struct Membership {
     pub devices: Member,
     pub service: Member,
     pub pids: Member,
+    pub cpuacct: Member,
 }
 
 impl Membership {
@@ -299,6 +322,7 @@ impl Membership {
             devices: Member::new()?,
             service: Member::new()?,
             pids: Member::new()?,
+            cpuacct: Member::new()?,
         })
     }
 
@@ -307,10 +331,11 @@ impl Membership {
             Controller::Devices => &self.devices,
             Controller::Systemd => &self.service,
             Controller::Pids => &self.pids,
+            Controller::Cpuacct => &self.cpuacct,
         }
     }
 
     pub fn same_tree(&self, other: &Self) -> bool {
-        self.pids.same_tree(&other.pids) && self.devices.same_tree(&other.devices) && self.service.same_tree(&other.service)
+        self.cpuacct.same_tree(&other.cpuacct) && self.pids.same_tree(&other.pids) && self.devices.same_tree(&other.devices) && self.service.same_tree(&other.service)
     }
 }
