@@ -4,6 +4,9 @@
 use super::*;
 use crate::sync::mutex::Mutex;
 use alloc::sync::Arc;
+use core::sync::atomic::{AtomicUsize, Ordering};
+#[path = "sharing_ranges.rs"]
+pub(super) mod ranges;
 
 /// Serialize position changes on a Windows open file description.
 /// This is a sleeping lock, acquired only after releasing WXE_PROCESSES.
@@ -11,6 +14,7 @@ pub(super) struct FileIo {
     pub(super) position: Mutex<()>,
     pub(super) overlapped: bool,
     pub(super) can_write: bool,
+    range_count: Arc<AtomicUsize>,
 }
 
 pub(super) fn io(fd: u32) -> Option<Arc<FileIo>> {
@@ -37,6 +41,22 @@ pub(super) struct Open {
     share: u32,
     fd: Option<u32>,
     io: Option<Arc<FileIo>>,
+    ranges: Vec<ranges::Range>,
+    range_count: Arc<AtomicUsize>,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        if !self.ranges.is_empty() {
+            self.range_count.fetch_sub(self.ranges.len(), Ordering::Release);
+        }
+    }
+}
+
+impl FileIo {
+    pub(super) fn has_ranges(&self) -> bool {
+        self.range_count.load(Ordering::Acquire) != 0
+    }
 }
 
 /// Pending and closing entries remain visible to competing open requests.
@@ -65,18 +85,22 @@ impl Reservation {
             access = ALL;
         }
         let pd = current_process_pd().ok_or(STATUS_INVALID_HANDLE)?;
-        let entry = Open {
+        let mut entry = Open {
             path: path.to_string(),
             access,
             share,
             fd: None,
             io: None,
+            ranges: Vec::new(),
+            range_count: Arc::new(AtomicUsize::new(0)),
         };
         let mut table = WXE_PROCESSES.lock();
         for other in table.iter().flat_map(|p| p.open_files.iter().flatten()) {
-            if (other.access & !share != 0 || access & !other.share != 0)
-                && other.path.eq_ignore_ascii_case(path)
-            {
+            if !other.path.eq_ignore_ascii_case(path) {
+                continue;
+            }
+            entry.range_count = other.range_count.clone();
+            if other.access & !share != 0 || access & !other.share != 0 {
                 return Err(VIOLATION);
             }
         }
@@ -117,6 +141,7 @@ impl Reservation {
             position: Mutex::new(()),
             overlapped,
             can_write: file.access & WRITE != 0,
+            range_count: file.range_count.clone(),
         }));
         self.slot = usize::MAX;
         Ok(fd as u64)

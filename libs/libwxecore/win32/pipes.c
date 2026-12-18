@@ -32,10 +32,8 @@ WIN(WxeDispatchRead, 20) int WxeDispatchRead(uintptr_t h, void *data, u32 bytes,
         return 0;
     }
     u32 actual = 0;
-    if (!WxeReadFile(h, data, bytes, &actual, NULL)) {
-        SetLastError(6);
-        return 0;
-    }
+    if (!WxeReadFile(h, data, bytes, &actual, NULL))
+        return 0; // Preserve the specific file error, including lock conflicts.
     if (bytes && !actual && GetFileType(h) == 3) {
         SetLastError(109);
         return 0;

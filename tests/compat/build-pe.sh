@@ -18,6 +18,11 @@ EXPORTS
  GetStdHandle
  WriteFile
  GetOverlappedResult
+ FlushFileBuffers
+ LockFile
+ UnlockFile
+ LockFileEx
+ UnlockFileEx
  SetFilePointerEx
  ReadFile
  CreatePipe

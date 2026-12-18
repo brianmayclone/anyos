@@ -23,10 +23,27 @@ requires a separate check against its listed digest.
 
 A separate German x64 deployment using build 16.0.18025.20140 passed
 the seven CAB and four catalog signature tests. Both XMLDOM guest probes
-passed. The service selected the requested product and reached catalog
-registration. A subsequent run launched `OfficeC2RClient.exe` after the
-worker requested foreground delegation. Application installation and
-launch still require verification.
+passed. The service selected the requested product, registered the
+catalogs and started `OfficeC2RClient.exe`. The white preparation window
+now displays the German status text. Its progress applies to the bootstrap
+stage only. Application installation and launch still require verification.
+
+The worker dynamically loads RepoMan and its sibling MSIX library. WXE
+initializes imported libraries in dependency order and provides the COM
+task allocator through `CoGetMalloc`. Both PE architectures exercise
+allocation, resizing and freeing across the IMalloc and CoTaskMem APIs.
+The runtime supports same-process thread queries and short path requests
+on volumes without 8.3 aliases. The BCrypt implementation covers SHA-256
+and random bytes. Restart Manager enumerates files open by same-user WXE
+processes. MSDelta decompression remains unsupported.
+
+Win64 file ranges are shared across WXE opens of the same normalized
+path. The guest probe exercises shared and exclusive ranges, high offsets,
+exact unlocking, conflicts with ReadFile and WriteFile, and release at
+close. Conflicting overlapped lock requests fail immediately. There is no
+queue for deferred lock completion. These locks do not cover non-WXE
+opens or memory mappings. `FlushFileBuffers` on a writable regular file
+calls the native anyOS filesystem synchronization path.
 
 ## What ran in anyOS
 

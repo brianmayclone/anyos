@@ -20,6 +20,7 @@ fn fail(error: u32) -> u64 {
 fn status_error(status: u32) -> u32 {
     match status {
         END_OF_FILE => 38,
+        0xc000_0054 => 33,
         STATUS_INVALID_HANDLE => 6,
         STATUS_ACCESS_DENIED => 5,
         STATUS_INVALID_PARAMETER => 87,
@@ -59,6 +60,14 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
             return fail(87);
         }
         let _guard = state.as_ref().map(|s| s.position.lock());
+        if let Some(state) = state.as_ref().filter(|s| s.has_ranges()) {
+            let Some(id) = files::regular_file(fd) else { return fail(6) };
+            if let Ok(pos) = crate::fs::vfs::lseek(id, 0, 1) {
+                if sharing::ranges::denied(state, pos, len, write) {
+                    return fail(33);
+                }
+            }
+        }
         let n = perform();
         if is_syscall_error(n) {
             return fail(6);
@@ -116,7 +125,9 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     } else {
         lseek(id, offset as i64, 0)
     };
-    let (mut status, n) = if seek.is_err() {
+    let (mut status, n) = if seek.as_ref().is_ok_and(|pos| sharing::ranges::denied(&state, *pos, len, write)) {
+        (0xc000_0054, 0)
+    } else if seek.is_err() {
         (STATUS_INVALID_PARAMETER, 0)
     } else {
         let n = perform();
@@ -191,4 +202,26 @@ pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {
     } else {
         fail(998)
     }
+}
+
+pub(super) fn flush(handle: u64) -> u64 {
+    let Some(fd) = map_fd_handle(handle) else {
+        return fail(6);
+    };
+    let Some(state) = sharing::io(fd) else {
+        return fail(6);
+    };
+    if !state.can_write {
+        return fail(5);
+    }
+    let _guard = state.position.lock();
+    if !sharing::io(fd).is_some_and(|s| alloc::sync::Arc::ptr_eq(&s, &state))
+        || files::regular_file(fd).is_none()
+    {
+        return fail(6);
+    }
+    if handlers::sys_fsync(fd) != 0 {
+        return fail(1117);
+    }
+    1
 }
