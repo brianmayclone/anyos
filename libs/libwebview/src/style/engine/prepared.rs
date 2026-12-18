@@ -124,6 +124,7 @@ impl AttrRecalcFeatures {
 #[derive(Clone)]
 pub struct PreparedStylesheets {
     has_utility_css: bool,
+    pub(crate) has_svg_fill: bool,
     rules: Vec<(Rule, usize)>,
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
@@ -216,6 +217,9 @@ impl PreparedStylesheets {
         });
         Self {
             has_utility_css,
+            has_svg_fill: rules.iter().any(|(rule, _)| {
+                rule.declarations.iter().any(|d| d.property == Property::SvgFill)
+            }),
             rules,
             rule_index,
             pseudo_index,
@@ -228,6 +232,48 @@ impl PreparedStylesheets {
     /// computed style of any element via a selector in the active sheets.
     pub fn attribute_can_affect_style(&self, name_lower: &str) -> bool {
         self.attr_features.selector_keys_on(name_lower)
+    }
+
+    /// Reuse the active media rules, selector index and cascade priorities.
+    /// HTML keeps SVG contents as raw markup instead of HTML layout nodes.
+    pub(crate) fn svg_fills(&self, dom: &Dom, start: usize) -> Vec<Option<u32>> {
+        let state = SelectorState::default();
+        let context = SelectorContext::new(dom, &state, &self.attr_features, false);
+        let mut candidates = Vec::new();
+        let mut fills = Vec::new();
+        for (id, node) in dom.nodes.iter().enumerate().skip(start) {
+            let mut winner = None;
+            if let crate::dom::NodeType::Element { tag, attrs } = &node.node_type {
+                self.rule_index.candidates(*tag, attrs, &mut candidates);
+                for &index in &candidates {
+                    let item = self.rule_index.selectors[index];
+                    let (rule, order) = &self.rules[item.rule];
+                    if rule.container_query.is_some() {
+                        continue;
+                    }
+                    for d in rule.declarations.iter().filter(|d| d.property == Property::SvgFill) {
+                        let key = (
+                            d.important,
+                            cascade_layer_key(rule.layer_index, d.important, self.layer_count),
+                            item.specificity,
+                            *order,
+                        );
+                        if winner.as_ref().is_some_and(|(best, _)| key < *best)
+                            || !selector_matches(&rule.selectors[item.branch], dom, id, &context)
+                        {
+                            continue;
+                        }
+                        let fill = match d.value {
+                            CssValue::Color(rgb) if rgb >> 24 == 255 => Some(rgb),
+                            _ => None,
+                        };
+                        winner = Some((key, fill));
+                    }
+                }
+            }
+            fills.push(winner.and_then(|(_, fill)| fill));
+        }
+        fills
     }
 
     fn as_rule_refs(&self) -> Vec<(&Rule, usize)> {

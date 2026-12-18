@@ -200,6 +200,7 @@ pub struct Declaration {
 pub enum Property {
     Display,
     Color,
+    SvgFill,
     BackgroundColor,
     Background,
     FontSize,

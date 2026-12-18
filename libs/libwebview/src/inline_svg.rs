@@ -1,6 +1,135 @@
 //! Inline SVG preparation shared by Surf and its host test tool.
 use crate::WebView;
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
+
+/// Add matched solid fills to the original XML without round-tripping path
+/// data, mixed-case attribute names or entity references through HTML.
+pub fn apply_svg_fills(view: &WebView, root: usize, svg: String) -> String {
+    use crate::dom::{Attr, Dom, NodeType, Tag};
+    use core::fmt::Write;
+    const LIMIT: usize = 256 * 1024;
+    let Some(css) = view.prepared_stylesheets.as_ref() else {
+        return svg;
+    };
+    if !css.has_svg_fill || svg.len() > LIMIT {
+        return svg;
+    }
+    let Some(source) = view.dom() else { return svg };
+    let Some(node) = source.nodes.get(root) else {
+        return svg;
+    };
+    // A small isolated selector tree, never exposed to layout or script.
+    let mut ancestors = Vec::new();
+    let mut parent = node.parent;
+    while let Some(id) = parent {
+        if ancestors.len() >= 64 {
+            return svg;
+        }
+        ancestors.push(id);
+        parent = source.nodes[id].parent;
+    }
+    let mut dom = Dom::new();
+    let mut budget = LIMIT;
+    for id in ancestors.into_iter().rev() {
+        if let NodeType::Element { tag, attrs } = &source.nodes[id].node_type {
+            for attr in attrs {
+                let Some(left) = budget.checked_sub(attr.name.len() + attr.value.len()) else {
+                    return svg;
+                };
+                budget = left;
+            }
+            let attrs = attrs
+                .iter()
+                .map(|a| Attr {
+                    name: a.name.clone(),
+                    value: a.value.clone(),
+                })
+                .collect();
+            parent = Some(dom.add_node(NodeType::Element { tag: *tag, attrs }, parent));
+        }
+    }
+    let start = dom.nodes.len();
+    let mut slots = Vec::new();
+    let mut pos = 0;
+    let mut depth = 0usize;
+    while let Some(offset) = svg[pos..].find('<') {
+        pos += offset + 1;
+        if svg[pos..].starts_with("!--") {
+            let Some(end) = svg[pos..].find("-->") else {
+                return svg;
+            };
+            pos += end + 3;
+            continue;
+        }
+        if svg[pos..].starts_with('/') {
+            let Some(end) = svg[pos..].find('>') else {
+                return svg;
+            };
+            if depth == 0 {
+                return svg;
+            }
+            parent = parent.and_then(|id| dom.nodes[id].parent);
+            pos += end + 1;
+            depth -= 1;
+            continue;
+        }
+        let begin = pos;
+        while svg
+            .as_bytes()
+            .get(pos)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
+        {
+            pos += 1;
+        }
+        if pos == begin || depth >= 64 || slots.len() >= 1024 {
+            return svg;
+        }
+        let name = svg[begin..pos].to_ascii_lowercase();
+        let slot = pos;
+        let (raw, closed) = crate::html::parse_attrs(svg.as_bytes(), &mut pos);
+        let mut attrs: Vec<_> = raw
+            .into_iter()
+            .map(|(name, value)| Attr { name, value })
+            .collect();
+        let tag = Tag::from_str(&name);
+        attrs.push(Attr {
+            name: String::from("\0"),
+            value: name,
+        });
+        let id = dom.add_node(NodeType::Element { tag, attrs }, parent);
+        slots.push(slot);
+        if !closed {
+            parent = Some(id);
+            depth += 1;
+        }
+    }
+    if depth != 0 {
+        return svg;
+    }
+    let mut out = String::new();
+    let mut prev = 0;
+    let mut remaining = LIMIT - svg.len();
+    for (i, fill) in css.svg_fills(&dom, start).into_iter().enumerate() {
+        let Some(color) = fill else { continue };
+        let id = start + i;
+        if dom.attr(id, "fill").is_some() || dom.attr(id, "style").is_some() {
+            continue;
+        }
+        let Some(left) = remaining.checked_sub(" fill=\"#000000\"".len()) else {
+            return svg;
+        };
+        remaining = left;
+        let slot = slots[i];
+        out.push_str(&svg[prev..slot]);
+        let _ = write!(out, " fill=\"#{:06x}\"", color & 0x00ff_ffff);
+        prev = slot;
+    }
+    if prev == 0 {
+        return svg;
+    }
+    out.push_str(&svg[prev..]);
+    out
+}
 
 /// Only explicit currentColor references take their color from the HTML
 /// context. Leave descendants without paint attributes untouched so the
@@ -197,6 +326,40 @@ impl<'a> LocalSvgRoots<'a> {
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_paths_match_document_css_without_overwriting_local_paints() {
+        let mut view = WebView::new_headless(400, 200);
+        let svg = r#"<svg class="icon" viewBox="0 0 24 24"><g class="row">
+            <path class="a"/><path class="b"/><path class="a" fill="none"/>
+            <path class="a" style="fill:red"/></g><path class="b"/></svg>"#;
+        view.set_html_no_js(&alloc::format!(
+            r#"<style>
+            main .icon .row > .a {{fill:#f26522}}
+            .a {{fill:blue}}
+            .icon .row > .b {{fill:#8dc63f}}
+            @media (min-width:800px) {{ main .icon .row > .b {{fill:red}} }}
+        </style><main>{svg}</main>"#
+        ));
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len())
+            .find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg))
+            .unwrap();
+        let expected = svg
+            .replacen(
+                "<path class=\"a\"/>",
+                "<path fill=\"#f26522\" class=\"a\"/>",
+                1,
+            )
+            .replacen(
+                "<path class=\"b\"/>",
+                "<path fill=\"#8dc63f\" class=\"b\"/>",
+                1,
+            );
+        assert_eq!(apply_svg_fills(&view, id, svg.into()), expected);
+        let big = alloc::format!("{svg}{}", " ".repeat(256 * 1024 - svg.len()));
+        assert_eq!(apply_svg_fills(&view, id, big.clone()), big);
+    }
+
     #[test]
     fn leaves_group_paint_inheritance_intact() {
         let input =

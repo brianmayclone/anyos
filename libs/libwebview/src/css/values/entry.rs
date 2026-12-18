@@ -135,6 +135,7 @@ fn is_color_property(p: &Property) -> bool {
     matches!(
         p,
         Property::Color
+            | Property::SvgFill
             | Property::BackgroundColor
             | Property::Background
             | Property::BorderColor
