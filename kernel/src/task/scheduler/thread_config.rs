@@ -371,6 +371,10 @@ pub fn process_leader_tid() -> u32 {
     let guard = SCHEDULER.lock();
     let Some(sched) = guard.as_ref() else { return 0 };
     let Some(idx) = sched.current_idx(get_cpu_id()) else { return 0 };
+    leader_tid(sched, idx)
+}
+
+fn leader_tid(sched: &super::Scheduler, idx: usize) -> u32 {
     let me = &sched.threads[idx];
     if me.pd_shared && me.page_directory.is_some() {
         if let Some(leader) = sched.threads.iter().find(|t| {
@@ -380,6 +384,36 @@ pub fn process_leader_tid() -> u32 {
         }
     }
     me.tid
+}
+
+/// Capture the native TGID and credentials in one scheduler snapshot.
+/// SO_PEERCRED uses effective IDs. For explicit SCM_CREDENTIALS the
+/// requested IDs must belong to this task and be mapped in its namespace.
+/// Translate the verified native IDs only when the receiver reads them.
+pub(crate) fn linux_socket_credentials(claim: Option<[u32; 3]>) -> Option<(u32, u16, u16)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let idx = sched.current_idx(get_cpu_id())?;
+    let me = &sched.threads[idx];
+    let pid = leader_tid(sched, idx);
+    let Some([claimed_pid, uid, gid]) = claim else {
+        return Some((pid, me.uid, me.gid));
+    };
+    let visible_pid = if me.linux_identity.is_init(pid) { 1 } else { pid };
+    let uid = u16::try_from(uid).ok()?;
+    let gid = u16::try_from(gid).ok()?;
+    if claimed_pid != visible_pid
+        || ![me.linux_real_uid, me.uid, me.linux_saved_uid].contains(&uid)
+        || ![me.linux_real_gid, me.gid, me.linux_saved_gid].contains(&gid)
+    {
+        return None;
+    }
+    if let Some(ns) = &me.linux_identity.scope {
+        if !ns.mapped(true) || !ns.mapped(false) || uid != ns.uid || gid != ns.gid {
+            return None;
+        }
+    }
+    Some((pid, uid, gid))
 }
 
 pub(crate) fn linux_job(tid: u32) -> Option<LinuxJob> {

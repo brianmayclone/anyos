@@ -77,6 +77,8 @@ struct AnonPipe {
     reads: u32,
     writes: u32,
     stream: bool,
+    /// Capture the sender of plain stream writes when SO_PASSCRED is set.
+    passcred: bool,
     /// SOCK_SEQPACKET only. Keep boundaries under the same lock as data.
     packets: Option<VecDeque<PacketInfo>>,
     /// Unix stream rights travel with the first byte of a sendmsg. Here
@@ -149,6 +151,7 @@ fn allocate(packet: bool, stream: bool, capacity: usize) -> u32 {
                 reads: 0,
                 writes: 0,
                 stream,
+                passcred: false,
                 packets: packet.then_some(packets),
                 stream_rights: VecDeque::new(),
                 read_refs: 1,
@@ -423,6 +426,18 @@ pub fn read_with_info(pipe_id: u32, buf: &mut [u8], nonblock: bool, interruptibl
                     }
                     if let Some(delivered) = info.as_mut() {
                         delivered.len = n as u16;
+                        // A short read consumes rights exactly once. Keep
+                        // credentials for any bytes from the same sender.
+                        if pipe.passcred && delivered.pid != 0 && n < pipe.buffer.len()
+                            && pipe.stream_rights.front().is_none_or(|next| next.len != 0)
+                        {
+                            pipe.stream_rights.push_front(PacketInfo {
+                                pid: delivered.pid,
+                                uid: delivered.uid,
+                                gid: delivered.gid,
+                                ..PacketInfo::default()
+                            });
+                        }
                     }
                 }
                 // VecDeque stores data in up to two contiguous slices (ring buffer).
@@ -580,7 +595,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                 packets.len() < MAX_PACKETS && data.len() <= space
             } else {
                 if data.is_empty() { return 0; }
-                if info.rights.is_some() {
+                if pipe.passcred || info.rights.is_some() {
                     pipe.stream_rights.len() < MAX_PACKETS && space > 0
                 } else if !pipe.stream && interruptible && data.len() <= PIPE_BUF_SIZE {
                     space >= data.len()
@@ -594,7 +609,14 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                 if let Some(packets) = &mut pipe.packets {
                     info.len = n as u16;
                     packets.push_back(core::mem::take(&mut info));
-                } else if info.rights.is_some() {
+                } else if pipe.passcred || info.rights.is_some() {
+                    if info.pid == 0 {
+                        let Some((pid, uid, gid)) = crate::task::scheduler::linux_socket_credentials(None)
+                        else { return u32::MAX };
+                        info.pid = pid;
+                        info.uid = uid;
+                        info.gid = gid;
+                    }
                     info.len = pipe.buffer.len() as u16;
                     pipe.stream_rights.push_back(core::mem::take(&mut info));
                 }
@@ -696,6 +718,13 @@ pub(crate) fn peek(pipe_id: u32, prefix: &mut [u8]) -> Option<(usize, bool)> {
     Some((pipe.buffer.len(), pipe.write_refs == 0))
 }
 
+pub(crate) fn set_stream_passcred(pipe_id: u32, enabled: bool) -> bool {
+    let mut guard = PIPES.lock();
+    let Some(pipe) = find_pipe(&mut guard, pipe_id).filter(|p| p.stream) else { return false };
+    pipe.passcred = enabled;
+    true
+}
+
 /// Maximum payload bytes in a single pipe or socket queue.
 pub(crate) fn capacity(pipe_id: u32) -> Option<u32> {
     find_pipe(&mut PIPES.lock(), pipe_id).map(|p| p.capacity as u32)
@@ -716,6 +745,7 @@ pub(crate) fn read_status(pipe_id: u32) -> (bool, bool, u32) {
 pub(crate) fn write_status(pipe_id: u32) -> (bool, bool, u32) {
     find_pipe(&mut PIPES.lock(), pipe_id).map_or((false, true, 0), |pipe| {
         let room = pipe.buffer.len() < pipe.capacity
+            && (!pipe.passcred || pipe.stream_rights.len() < MAX_PACKETS)
             && pipe.packets.as_ref().is_none_or(|q| q.len() < MAX_PACKETS);
         (room, pipe.read_refs == 0, pipe.reads)
     })

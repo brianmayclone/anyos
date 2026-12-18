@@ -1161,12 +1161,18 @@ pub(super) fn linux_setsockopt(
         let Some(data) = handlers::helpers::copy_user_bytes(optval, 4, 4) else { return linux_err(EFAULT) };
         let Some(i) = socket_index(id) else { return linux_err(EBADF) };
         let mut table = LINUX_SOCKETS.lock();
-        if !matches!(table[i].state, LinuxSocketState::UnixPair { packet: true, .. })
-            && !(matches!(table[i].state, LinuxSocketState::Route(_)) && table[i].protocol == uevent::PROTOCOL)
-        {
-            return linux_err(EOPNOTSUPP);
+        let enabled = data != [0; 4];
+        match table[i].state {
+            LinuxSocketState::UnixPair { rx, packet: false, .. } => {
+                if !anon_pipe::set_stream_passcred(rx, enabled) {
+                    return linux_err(EBADF);
+                }
+            }
+            LinuxSocketState::UnixPair { packet: true, .. } => {}
+            LinuxSocketState::Route(_) if table[i].protocol == uevent::PROTOCOL => {}
+            _ => return linux_err(EOPNOTSUPP),
         }
-        table[i].passcred = data != [0; 4];
+        table[i].passcred = enabled;
         return 0;
     }
     if optval == 0 {

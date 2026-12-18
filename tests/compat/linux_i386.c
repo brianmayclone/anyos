@@ -15,8 +15,12 @@ extern int fstatvfs64(int, struct statvfs64 *);
 extern int open(const char *, int, ...);
 extern int close(int);
 extern int read(int, void *, unsigned);
+extern int write(int, const void *, unsigned);
 extern int printf(const char *, ...);
 extern long syscall(long, ...);
+extern int getpid(void);
+extern unsigned getuid(void);
+extern unsigned getgid(void);
 extern int socket(int, int, int);
 extern int socketpair(int, int, int, int *);
 extern int setsockopt(int, int, int, const void *, unsigned);
@@ -97,9 +101,63 @@ static int check_udp_errors(void) {
     return 0;
 }
 
+// Like a D-Bus client, send an explicit ucred with the initial NUL byte.
+// Rejected control data must not enqueue even a single byte on the stream.
+static int check_credentials(void) {
+    int pair[2], yes = 1;
+    enum { unix_domain = 1, stream = 1, socket_level = 1, passcred = 16,
+           deny = 1, invalid = 22, dontwait = 0x40, nosignal = 0x4000 };
+    if (socketpair(unix_domain, stream, 0, pair) ||
+        setsockopt(pair[1], socket_level, passcred, &yes, sizeof yes))
+        return 60;
+    struct credentials {
+        unsigned long length;
+        int level, kind;
+        unsigned id[3];
+    } cred = {sizeof(long) + 20, socket_level, 2, {getpid(), getuid(), getgid()}};
+    struct iovec byte = {"!", 1};
+    struct msghdr tx = {0, 0, &byte, 1, &cred, sizeof cred, 0};
+    for (int i = 0; i < 3; ++i) {
+        ++cred.id[i];
+        if (sendmsg(pair[0], &tx, dontwait | nosignal) != -1 || errno != deny)
+            return 61 + i;
+        --cred.id[i];
+    }
+    cred.length -= 4;
+    if (sendmsg(pair[0], &tx, dontwait) != -1 || errno != invalid)
+        return 64;
+    cred.length += 4;
+    char nul = 0;
+    struct iovec payload = {&nul, 1};
+    struct msghdr good = {0, 0, &payload, 1, &cred, sizeof cred, 0};
+    if (sendmsg(pair[0], &good, dontwait | nosignal) != 1)
+        return 65;
+    char received = '!';
+    struct iovec in = {&received, 1};
+    struct credentials peer = {0};
+    struct msghdr rx = {0, 0, &in, 1, &peer, sizeof peer, 0};
+    if (recvmsg(pair[1], &rx, dontwait) != 1 || received ||
+        peer.length != cred.length || peer.level != socket_level || peer.kind != 2 ||
+        peer.id[0] != cred.id[0] || peer.id[1] != cred.id[1] || peer.id[2] != cred.id[2])
+        return 66;
+    // Implicit credentials must also survive a partial stream read.
+    if (write(pair[0], "AB", 2) != 2)
+        return 68;
+    for (int i = 0; i < 2; ++i) {
+        peer.id[0] = 0;
+        if (recvmsg(pair[1], &rx, dontwait) != 1 || received != 'A' + i ||
+            peer.id[0] != cred.id[0] || peer.id[1] != cred.id[1] || peer.id[2] != cred.id[2])
+            return 69;
+    }
+    return close(pair[0]) || close(pair[1]) ? 67 : 0;
+}
+
 // A single fd and SCM_CREDENTIALS have different cmsg sizes and
 // alignment on the two ABIs. Exercise both i386 entry points explicitly.
 static int check_messages(int multiplexed) {
+    int credentials = check_credentials();
+    if (credentials)
+        return credentials;
     int pair[2], yes = 1;
     enum { unix_domain = 1, seqpacket = 5, socket_level = 1, passcred = 16 };
     if (socketpair(unix_domain, seqpacket, 0, pair) ||
@@ -208,7 +266,6 @@ int main(int argc, char **argv) {
 }
 #else
 extern int puts(const char *);
-extern int getpid(void);
 extern int snprintf(char *, unsigned, const char *, ...);
 extern int memcmp(const void *, const void *, unsigned);
 extern int getppid(void);

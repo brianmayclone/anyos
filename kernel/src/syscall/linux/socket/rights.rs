@@ -101,7 +101,7 @@ fn vectors(msg: &Message, sending: bool) -> Result<Vec<(u64, usize)>, i32> {
     Ok(result)
 }
 
-fn read_rights(msg: &Message) -> Result<Option<Box<Rights>>, i32> {
+fn read_control(msg: &Message, claim: &mut Option<[u32; 3]>) -> Result<Option<Box<Rights>>, i32> {
     let p = msg.control;
     let n = msg.capacity;
     let header = msg.header_len();
@@ -112,7 +112,7 @@ fn read_rights(msg: &Message) -> Result<Option<Box<Rights>>, i32> {
         return Err(EINVAL);
     }
     let bytes = handlers::helpers::copy_user_bytes(p, n, MAX_CTRL).ok_or(EFAULT)?;
-    let mut rights = Box::new(Rights(Vec::new(),Vec::new()));
+    let mut rights = Box::new(Rights(Vec::new(), Vec::new()));
     let mut pos = 0;
     while pos + header <= n {
         let ctl = &bytes[pos..];
@@ -120,14 +120,30 @@ fn read_rights(msg: &Message) -> Result<Option<Box<Rights>>, i32> {
         if size < header + 4 || size > ctl.len() || size % 4 != 0 {
             return Err(EINVAL);
         }
-        if level != SOL_SOCKET as u32 || kind != 1 {
+        if level != SOL_SOCKET as u32 {
             return Err(EOPNOTSUPP);
         }
-        for word in ctl[header..size].chunks_exact(4) {
-            rights.add(u32::from_ne_bytes(word.try_into().unwrap()))?;
+        let payload = &ctl[header..size];
+        match kind {
+            1 => { // SCM_RIGHTS
+                for word in payload.chunks_exact(4) {
+                    rights.add(u32::from_ne_bytes(word.try_into().unwrap()))?;
+                }
+            }
+            2 => { // SCM_CREDENTIALS: three 32-bit fields on both ABIs.
+                if payload.len() != 12 || claim.is_some() {
+                    return Err(EINVAL);
+                }
+                *claim = Some(core::array::from_fn(|i| {
+                    u32::from_ne_bytes(payload[i * 4..i * 4 + 4].try_into().unwrap())
+                }));
+            }
+            _ => return Err(EOPNOTSUPP),
         }
         pos += msg.aligned(size);
     }
+    // Keep an empty rights record for credentials-only stream sends. It
+    // associates the sender with the first byte at the correct pipe offset.
     Ok(Some(rights))
 }
 
@@ -143,13 +159,10 @@ pub(super) fn send(
         let bytes = handlers::helpers::copy_user_bytes(p, n, n).ok_or(EFAULT)?;
         data.extend_from_slice(&bytes);
     }
-    let info = anon_pipe::PacketInfo {
-        pid: scheduler::linux_process_id(),
-        uid: handlers::sys_getuid() as u16,
-        gid: handlers::sys_getgid() as u16,
-        len: 0,
-        rights: read_rights(msg)?,
-    };
+    let mut claim = None;
+    let rights = read_control(msg, &mut claim)?;
+    let (pid, uid, gid) = scheduler::linux_socket_credentials(claim).ok_or(EPERM)?;
+    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights };
     let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
     match anon_pipe::write_with_info(tx, &data, nonblock, true, info) {
         anon_pipe::RIGHTS_LIMIT => Err(109), // ETOOMANYREFS
