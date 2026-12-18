@@ -458,7 +458,10 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   XSL transformations remain unsupported.
 - [Child replacement #490](https://github.com/brianmayclone/anyos/issues/490)
   supports the [MSXML replaceChild method](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms753687(v=vs.85))
-  and `removeChild` through the vtable and `IDispatch`. An inserted subtree
+  and `removeChild` through the vtable and `IDispatch`.
+  [Child insertion #494](https://github.com/brianmayclone/anyos/issues/494)
+  adds `appendChild` on both interfaces, including on an empty document
+  or a self-closing element with attributes. An inserted subtree
   moves from its old parent. The removed subtree remains available through
   outstanding references. Existing child lists and attribute maps follow
   changes, while XPath results keep their query snapshot. A failed operation

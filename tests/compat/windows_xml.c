@@ -218,6 +218,51 @@ static int clone_test(Dom *doc) {
     return 0;
 }
 
+static U append(Dom *parent, Dom *node, Dom **out) {
+    return SLOT(parent, 21, Dom *, Dom **)(parent, node, out);
+}
+
+static int append_test(Dom *doc) {
+    Dom *root, *dest, *src, *list, *tmp, *blank, *copy;
+    U count;
+    if (!parse_is(doc, L"<r><a n='&amp;'><x/></a><b id='2'/><c/></r>", 1) ||
+        child(doc, 45, &root) || child(root, 13, &src) ||
+        lookup(doc, 37, L"/r/b", &dest) || child(dest, 12, &list))
+        return 60;
+    if (append(dest, root, &tmp) != 0x80070057 || tmp ||
+        append(dest, NULL, NULL) != 0x80070057 || append(dest, src, &tmp) || tmp != src ||
+        !string_is(doc, 34, L"<r><b id='2'><a n='&amp;'><x/></a></b><c/></r>"))
+        return 61;
+    release(tmp);
+    if (child(list, 9, &tmp) || !string_is(tmp, 7, L"a") || append(dest, src, NULL))
+        return 62;
+    release(tmp);
+    if (clone(src, -1, &copy))
+        return 63;
+    Value arg = {.type = 9, .object = copy}, result;
+    if (automation(dest, L"appendChild", 16, 1, &arg, &result) ||
+        result.type != 9 || result.object != copy || VariantClear(&result) ||
+        SLOT(list, 8, U *)(list, &count) || count != 2 || child(list, 9, &tmp) ||
+        !string_is(tmp, 7, L"a") ||
+        !string_is(dest, 34, L"<b id='2'><a n='&amp;'><x/></a><a n='&amp;'><x/></a></b>"))
+        return 64;
+    release(tmp);
+    if (clone(doc, 0, &blank) || append(blank, copy, NULL) ||
+        append(blank, src, &tmp) != 0x80070057 || tmp ||
+        !string_is(blank, 34, L"<a n='&amp;'><x/></a>") ||
+        !string_is(doc, 34, L"<r><b id='2'><a n='&amp;'><x/></a></b><c/></r>") ||
+        child(copy, 11, &tmp) || tmp != blank)
+        return 65;
+    release(tmp);
+    release(blank);
+    release(copy);
+    release(root);
+    release(list);
+    release(dest);
+    release(src);
+    return 0;
+}
+
 static U replace(Dom *parent, Dom *replacement, Dom *old, Dom **out) {
     return SLOT(parent, 19, Dom *, Dom *, Dom **)(parent, replacement, old, out);
 }
@@ -415,7 +460,8 @@ static int exercise(Dom *o) {
     release(entry);
     release(list);
     int cloned = clone_test(o);
-    return cloned ? cloned : replace_test(o);
+    int replaced = cloned ? cloned : replace_test(o);
+    return replaced ? replaced : append_test(o);
 }
 
 static int run(void) {

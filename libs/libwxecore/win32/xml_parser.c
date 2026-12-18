@@ -94,16 +94,44 @@ XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep) {
 // Do not reparse: adjacent text nodes must retain separate identities, and
 // insignificant whitespace and the source encoding declaration must survive.
 // Rebuild links in preorder. Parents always precede their children.
-XmlTree *xml_splice(const XmlTree *tree, u32 at, const XmlTree *from, u32 first, u32 *hr) {
+XmlTree *xml_splice(const XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from, u32 first, u32 *hr) {
     *hr = 0x80070057;
-    if (!tree || !at || at >= tree->count || (from && (!first || first >= from->count)))
+    // A new document has no snapshot until its first root is appended.
+    XmlNode empty = {.type = XML_DOCUMENT, .end = 1, .raw = {L"", 0}};
+    XmlTree blank = {.nodes = &empty, .count = 1};
+    if (!tree)
+        tree = &blank;
+    if (parent_index >= tree->count || at >= tree->count || (!at && !from) ||
+        (from && (!first || first >= from->count)))
         return NULL;
-    const XmlNode *old = tree->nodes + at, *src = from ? from->nodes + first : NULL;
-    u32 drop = old->end - at, add = src ? src->end - first : 0;
+    const XmlNode *parent_node = tree->nodes + parent_index;
+    const XmlNode *old = at ? tree->nodes + at : NULL, *src = from ? from->nodes + first : NULL;
+    u32 drop = old ? old->end - at : 0, add = src ? src->end - first : 0;
     XmlSlice original = tree->nodes[0].raw, incoming = src ? src->raw : (XmlSlice){0};
-    u32 prefix = old->raw.p - original.p;
-    u32 tail = original.len - prefix - old->raw.len;
-    u32 len = prefix + incoming.len + tail;
+    u32 prefix, suffix, expand = 0;
+    if (old) {
+        prefix = old->raw.p - original.p;
+        suffix = prefix + old->raw.len;
+    } else {
+        // Append immediately before the closing tag. Expand <name .../>
+        // in place, keeping attribute slices and surrounding markup intact.
+        at = parent_node->end;
+        prefix = suffix = (parent_node->raw.p - original.p) + parent_node->raw.len;
+        if (parent_index) {
+            if (prefix < 2)
+                return NULL;
+            if (original.p[prefix - 2] == '/') {
+                prefix -= 2;
+                expand = parent_node->name.len + 4; // > and </name>
+            } else {
+                while (prefix && original.p[--prefix] != '<') {}
+                if (original.p[prefix + 1] != '/')
+                    return NULL;
+                suffix = prefix;
+            }
+        }
+    }
+    u32 tail = original.len - suffix, len = prefix + expand + incoming.len + tail;
     u32 count = tree->count - drop + add;
     if (count > XML_NODE_LIMIT || len > XML_BYTE_LIMIT)
         return NULL;
@@ -121,8 +149,17 @@ XmlTree *xml_splice(const XmlTree *tree, u32 at, const XmlTree *from, u32 first,
     }
     u16 *p = out->source, *decoded = out->decoded;
     copy_slice(&p, (XmlSlice){original.p, prefix});
+    if (expand)
+        *p++ = '>';
+    u32 inserted_start = p - out->source;
     copy_slice(&p, incoming);
-    copy_slice(&p, (XmlSlice){old->raw.p + old->raw.len, tail});
+    if (expand) {
+        *p++ = '<';
+        *p++ = '/';
+        copy_slice(&p, parent_node->name);
+        *p++ = '>';
+    }
+    copy_slice(&p, (XmlSlice){original.p + suffix, tail});
     *p = 0;
 
     u32 ends[XML_DEPTH_LIMIT], depth = 0;
@@ -138,19 +175,22 @@ XmlTree *xml_splice(const XmlTree *tree, u32 at, const XmlTree *from, u32 first,
         d->value = copy_slice(&decoded, n->value);
         d->prev = d->next = d->first = d->last = 0;
         if (inserted) {
-            d->raw.p = out->source + prefix + (n->raw.p - incoming.p);
-            d->parent = i == at ? old->parent : at + (n->parent - first);
+            d->raw.p = out->source + inserted_start + (n->raw.p - incoming.p);
+            d->parent = i == at ? parent_index : at + (n->parent - first);
             d->end = at + (n->end - first);
         } else {
             u32 offset = n->raw.p - original.p;
+            // The final sibling may also end at the insertion point.
+            // Only the parent and its ancestors grow in that case.
+            int ancestor = i <= parent_index && n->end > parent_index;
             if (i >= at)
-                offset = offset - old->raw.len + incoming.len;
-            else if (n->end > at)
-                d->raw.len = n->raw.len - old->raw.len + incoming.len;
+                offset = offset + len - original.len;
+            else if (ancestor)
+                d->raw.len = n->raw.len + len - original.len;
             d->raw.p = out->source + offset;
-            if (n->parent >= old->end)
+            if (n->parent >= at + drop)
                 d->parent = n->parent - drop + add;
-            if (n->end >= old->end)
+            if (ancestor || i >= at)
                 d->end = n->end - drop + add;
         }
         if (!i || d->type == XML_ATTRIBUTE)
