@@ -39,7 +39,7 @@ const FAILED: u64 = u32::MAX as u64;
 #[derive(Clone)]
 pub(super) enum Object {
     #[cfg(target_arch = "x86_64")]
-    Section(Arc<crate::fs::vfs::shm::Object>),
+    Section(Arc<super::sections::Section>),
     Thread {
         tid: u32,
         access: u32,

@@ -204,7 +204,7 @@ struct WxeProcessState {
     helper_windows: Vec<Option<ui::HelperWindow>>,
     handles: handles::Handles,
     #[cfg(target_arch = "x86_64")]
-    views: Vec<(u64, u64)>,
+    views: Vec<sections::View>,
     #[cfg(target_arch = "x86_64")]
     workers: threads::Workers,
     find_slots: Vec<Option<files::CrtSearch>>,
@@ -234,7 +234,7 @@ pub fn register_process(init: WxeProcessInit) {
     let created_filetime = filetime_now();
     let ui = ui::Desktop::new();
     let mut table = WXE_PROCESSES.lock();
-    table.retain(|proc| proc.pd != init.pd);
+    let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
         identity: None,
         created_filetime,
@@ -263,14 +263,20 @@ pub fn register_process(init: WxeProcessInit) {
         accelerators: [None; 8],
         modules,
     });
+    drop(table);
+    drop(previous);
 }
 
 pub fn cleanup_process(pd: u64) {
     rpc::cleanup(pd);
     #[cfg(target_arch = "x86_64")]
     services::cleanup(pd);
-    let mut table = WXE_PROCESSES.lock();
-    table.retain(|proc| proc.pd != pd);
+    // Dropping the last section reference can close a VFS descriptor.
+    let removed = {
+        let mut table = WXE_PROCESSES.lock();
+        table.iter().position(|proc| proc.pd == pd).map(|i| table.swap_remove(i))
+    };
+    drop(removed);
 }
 
 // Keep the first requests and periodic samples for each hot service.
@@ -521,11 +527,16 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_GET_FILE_ATTRIBUTES_W => return wxe_get_file_attributes(a1, true),
         WXE_PRIV_GET_FILE_SIZE_EX => return files::file_size(a1, a2, true).unwrap_or(0),
         #[cfg(target_arch = "x86_64")]
-        sections::CREATE => return sections::create(regs).unwrap_or(0),
+        sections::CREATE => return sections::create(regs).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         #[cfg(target_arch = "x86_64")]
         sections::MAP => return sections::map(regs).unwrap_or(0),
         #[cfg(target_arch = "x86_64")]
-        sections::UNMAP => return sections::unmap(a1).unwrap_or(0),
+        0x02f5 => return sections::flush(a1, a2, false),
+        #[cfg(target_arch = "x86_64")]
+        sections::UNMAP => return sections::flush(a1, 0, true),
         files::CRT_OPEN_HANDLE..=files::CRT_FSTAT64 => {
             return files::crt_descriptor(nr, a1, a2).unwrap_or(u64::MAX);
         }

@@ -12,6 +12,7 @@ IMPORT HANDLE CreateFileA(const char *, DWORD, DWORD, void *, DWORD, DWORD,
                           HANDLE);
 IMPORT HANDLE CreateFileMappingA(HANDLE, void *, DWORD, DWORD, DWORD, const char *);
 IMPORT const char *MapViewOfFile(HANDLE, DWORD, DWORD, DWORD, unsigned long long);
+IMPORT int FlushViewOfFile(const void *, unsigned long long);
 IMPORT int UnmapViewOfFile(const void *);
 IMPORT int CloseHandle(HANDLE);
 IMPORT DWORD GetCurrentProcessId(void);
@@ -193,6 +194,7 @@ void mainCRTStartup(void) {
       ExitProcess(18);
   // The file position is at EOF. The section starts at byte zero, and
   // the view must survive closing both the file and section handles.
+  if (CreateFileMappingA(file, 0, 4, 0, 0, 0) || GetLastError() != 5) ExitProcess(81);
   HANDLE section = CreateFileMappingA(file, 0, 2, 0, 0, 0);
   if (!section || MapViewOfFile(section, 2, 0, 0, 0)
       || MapViewOfFile(section, 4, 0, 1, 0)
@@ -208,6 +210,26 @@ void mainCRTStartup(void) {
       ExitProcess(23);
   if (UnmapViewOfFile(view + 1) || !UnmapViewOfFile(view) || UnmapViewOfFile(view))
     ExitProcess(24);
+
+  file = CreateFileA(path, 0xc0000000, 0, 0, 3, 0, 0);
+  section = CreateFileMappingA(file, 0, 4, 0, 0, 0);
+  char *edit = (char *)MapViewOfFile(section, 2, 0, 0, 0);
+  view = MapViewOfFile(section, 4, 0, 0, 0);
+  if (!section || !edit || !view) ExitProcess(82);
+  if (FlushViewOfFile(edit + 1, sizeof(data)) || GetLastError() != 87)
+    ExitProcess(87);
+  edit[0] = 'Z';
+  char first;
+  if (view[0] != 'Z' || !FlushViewOfFile(edit, 1)
+      || !ReadFile(file, &first, 1, &count, 0) || count != 1 || first != 'Z')
+    ExitProcess(83);
+  if (!CloseHandle(section) || !CloseHandle(file)) ExitProcess(84);
+  edit[0] = 'Y';
+  if (!UnmapViewOfFile(edit) || view[0] != 'Y' || !UnmapViewOfFile(view))
+    ExitProcess(85);
+  file = CreateFileA(path, 0x80000000, 0, 0, 3, 0, 0);
+  if (!ReadFile(file, &first, 1, &count, 0) || count != 1 || first != 'Y'
+      || !CloseHandle(file)) ExitProcess(86);
 
   char message[] = "WXE_OK pid=0000000000\r\n";
   for (int i = sizeof(message) - 4; pid; --i, pid /= 10)

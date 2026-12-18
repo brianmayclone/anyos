@@ -843,6 +843,7 @@ enum DetachedWriteBackend {
 }
 
 struct DetachedWrite {
+    positioned: bool,
     backend: DetachedWriteBackend,
     fs_id: u32,
     inode: u32,
@@ -3884,6 +3885,7 @@ fn detached_read_file_changed(slot_id: FileDescriptor, plan: &DetachedRead) -> b
 fn prepare_detached_write(
     slot_id: FileDescriptor,
     len: usize,
+    offset: Option<u64>,
 ) -> Result<DetachedWritePrep, FsError> {
     if len == 0 {
         return Ok(DetachedWritePrep::Empty);
@@ -3915,7 +3917,7 @@ fn prepare_detached_write(
             file.path.clone(),
             file.inode,
             file.size,
-            file.position,
+            offset.unwrap_or(file.position),
             file.parent_cluster,
             file.seek_cache_offset,
             file.seek_cache_cluster,
@@ -3953,11 +3955,18 @@ fn prepare_detached_write(
         .get_mut(slot_id as usize)
         .and_then(|e| e.as_mut())
         .ok_or(FsError::BadFd)?;
-    if file.fs_id != fs_id || file.inode != inode || file.path != path || file.position != position
+    if file.fs_id != fs_id || file.inode != inode || file.path != path || (offset.is_none() && file.position != position)
     {
         return Err(FsError::BadFd);
     }
-    file.position = position.saturating_add(len as u64);
+    if offset.is_some() {
+        // Mapped writes cannot extend the file or move a shared seek cursor.
+        if !matches!(fs_id, 3 | 6 | 8) || position.saturating_add(len as u64) > size {
+            return Err(FsError::IoError);
+        }
+    } else {
+        file.position = position.saturating_add(len as u64);
+    }
     file.readahead.reset(file.position);
 
     let seek_hint = if seek_cache_cluster >= 2 && seek_cache_offset <= position {
@@ -3967,6 +3976,7 @@ fn prepare_detached_write(
     };
 
     Ok(DetachedWritePrep::Ready(DetachedWrite {
+        positioned: offset.is_some(),
         backend,
         fs_id,
         inode,
@@ -4341,7 +4351,7 @@ fn prepare_exfat_append_buffer_write(
 }
 
 fn rollback_detached_write(slot_id: FileDescriptor, plan: &DetachedWrite, amount: usize) {
-    if amount == 0 {
+    if plan.positioned || amount == 0 {
         return;
     }
 
@@ -4695,6 +4705,18 @@ fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<(), FsError> {
     Ok(())
 }
 
+/// Persist an existing mapped range without seeking the open file.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Result<usize, FsError> {
+    let writer = slot_writer(slot)?;
+    flush_exfat_append_locked(slot, &writer)?;
+    let DetachedWritePrep::Ready(plan) = prepare_detached_write(slot, buf.len(), Some(offset))? else {
+        return Err(FsError::IoError);
+    };
+    let result = execute_detached_write(&plan, buf);
+    finish_detached_write(slot, &plan, result)
+}
+
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.write(buf); }
     #[cfg(target_arch = "x86_64")]
@@ -4713,7 +4735,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
         }
         ExFatAppendBufferWrite::NotApplicable => {}
     }
-    match prepare_detached_write(slot_id, buf.len())? {
+    match prepare_detached_write(slot_id, buf.len(), None)? {
         DetachedWritePrep::Empty => return Ok(0),
         DetachedWritePrep::Ready(plan) => {
             let result = execute_detached_write(&plan, buf);

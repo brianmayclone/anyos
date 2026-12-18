@@ -135,13 +135,17 @@ the thread function and runs detach callbacks on normal return. Explicit
 `ExitThread`, loading new TLS modules while other workers run, and the full
 Windows synchronization API still need work.
 
-`CreateFileMappingA/W` supports unnamed, read-only sections on regular files.
-The kernel loads up to 128 MiB into a snapshot using the shared frame
-allocator. `MapViewOfFile` accepts `FILE_MAP_READ` at 64 KiB offsets.
-Views retain these frames independently of the file and section handles
-until `UnmapViewOfFile` or process exit. Changes to the file after the
-snapshot are invisible. Named, writable and executable sections are
-unsupported. The CRT descriptor bridge includes `_open_osfhandle`,
+`CreateFileMappingA/W` supports unnamed read-only and read/write file
+sections up to 128 MiB. Views of the same section share frames and use
+64 KiB aligned offsets. A view remains usable after both handles close.
+Writable mappings require a readable and writable file. On exFAT and
+CoreFS, `FlushViewOfFile` and `UnmapViewOfFile` write dirty pages back
+without changing the caller's file position. Explicitly flush or unmap
+before exiting. Independent sections take separate snapshots and cannot
+track external writes. Named sections, file growth, executable views and
+copy-on-write views remain unsupported.
+
+The CRT descriptor bridge includes `_open_osfhandle`,
 `_get_osfhandle`, `_fstat64` and `_close` for the regular files GLib opens.
 
 ## `ntdll.dll`

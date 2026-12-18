@@ -38,6 +38,7 @@ EXPORTS
  CreateDirectoryW
  RemoveDirectoryW
  CreateFileMappingA
+ FlushViewOfFile
  MapViewOfFile
  UnmapViewOfFile
  CloseHandle
