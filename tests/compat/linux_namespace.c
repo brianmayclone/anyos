@@ -3267,6 +3267,32 @@ static int seccomp_pipe(void) {
     return 0;
 }
 
+static volatile sig_atomic_t deliveries;
+static void count_delivery(int sig) {
+    if (sig == SIGTERM) ++deliveries;
+}
+
+static int signal_dispositions(void) {
+    for (int once = 0; once <= 1; ++once) {
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            struct sigaction action = {.sa_handler = count_delivery,
+                                       .sa_flags = once ? SA_RESETHAND : 0};
+            CHECK(!sigaction(SIGTERM, &action, NULL));
+            CHECK(!raise(SIGTERM) && deliveries == 1);
+            CHECK(!sigaction(SIGTERM, NULL, &action));
+            CHECK(action.sa_handler == (once ? SIG_DFL : count_delivery));
+            CHECK(!raise(SIGTERM) && deliveries == 2);
+            _exit(0);
+        }
+        int status;
+        CHECK(waitpid(pid, &status, 0) == pid);
+        CHECK(once ? WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM : !status);
+    }
+    return 0;
+}
+
 static volatile sig_atomic_t trapped;
 static void handle_trap(int sig, siginfo_t *info, void *frame) {
     ucontext_t *uc = frame;
@@ -3429,6 +3455,7 @@ int main(int argc, char **argv) {
     CHECK(!supplementary_groups());
     CHECK(!seccomp_filter());
     CHECK(!seccomp_trap());
+    CHECK(!signal_dispositions());
     CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);
     CHECK(network_mount() == 0);

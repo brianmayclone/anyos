@@ -155,6 +155,7 @@ const LINUX_FPSTATE_OFFSET: u64 = LINUX_RT_SIGFRAME_MAGIC_OFFSET + 16;
 const LINUX_RT_SIGFRAME_SIZE: u64 =
     LINUX_FPSTATE_OFFSET + crate::task::thread::FPU_STATE_SIZE as u64;
 const LINUX_X86_64_RED_ZONE_SIZE: u64 = 128;
+const LINUX_SA_RESETHAND: u64 = 0x8000_0000;
 const LINUX_SA_NODEFER: u64 = 0x4000_0000;
 const LINUX_UC_SIGCONTEXT_SS: u64 = 0x2;
 const LINUX_UC_STRICT_RESTORE_SS: u64 = 0x4;
@@ -345,7 +346,13 @@ fn next_linux_handler() -> Option<(u32, LinuxAction, u32, u32)> {
 
     if handler == SIG_DFL {
         if SignalState::default_is_terminate(sig) {
-            super::sys_exit(128 + sig);
+            use crate::task::scheduler;
+            let code = scheduler::linux_signal_exit(sig);
+            scheduler::exit_linux_group(code);
+            if let Some(pd) = scheduler::current_thread_page_directory() {
+                crate::syscall::linux::undo_semaphores(pd);
+            }
+            super::sys_exit(code);
         }
         if SignalState::default_is_stop(sig) {
             crate::task::scheduler::stop_current_thread(sig);
@@ -471,6 +478,11 @@ fn install_linux_signal(
         *((frame_base + LINUX_RT_SIGFRAME_MAGIC_OFFSET) as *mut u64) = LINUX_RT_SIGFRAME_MAGIC;
     }
 
+    // A one-shot handler may re-raise the signal before rt_sigreturn.
+    // Reset the disposition before handing control to user space.
+    if flags & LINUX_SA_RESETHAND != 0 {
+        crate::task::scheduler::current_signal_set_action(sig, 0, 0, 0, 0);
+    }
     let mut new_blocked = active_mask | (mask as u32);
     if (flags & LINUX_SA_NODEFER) == 0 {
         new_blocked |= 1u32 << sig;
