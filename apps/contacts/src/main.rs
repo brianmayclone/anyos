@@ -46,6 +46,8 @@ pub fn avatar_color(name: &str) -> u32 {
 
 pub struct AppState {
     pub client: Option<Contacts>,
+    /// Why the last attempt to talk to contactsd failed (None = no failure).
+    pub conn_error: Option<libcontacts::Error>,
     pub win: anyui::Window,
     pub bar: anyui::View,
     pub search_field: anyui::SearchField,
@@ -79,7 +81,10 @@ anyos_std::global_app_state!(AppState);
 impl AppState {
     pub fn connect(&mut self) {
         if self.client.is_none() {
-            self.client = Contacts::connect().ok();
+            match Contacts::connect() {
+                Ok(c) => self.client = Some(c),
+                Err(e) => self.conn_error = Some(e),
+            }
         }
     }
 
@@ -91,8 +96,12 @@ impl AppState {
             return;
         };
         match c.list(None, Filter::All) {
-            Ok(list) => self.all = list,
-            Err(_) => {
+            Ok(list) => {
+                self.all = list;
+                self.conn_error = None;
+            }
+            Err(e) => {
+                self.conn_error = Some(e);
                 self.client = None;
                 self.all.clear();
                 return;
@@ -597,6 +606,7 @@ fn main() {
     unsafe {
         APP = Some(AppState {
             client: None,
+            conn_error: None,
             win,
             bar,
             search_field,

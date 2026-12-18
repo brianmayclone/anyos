@@ -99,7 +99,8 @@ fn identity(tid: u32) -> Option<(u16, String)> {
         }
     }
     let uid = uid?;
-    let mut id = [0u8; 68];
+    // The kernel rejects buffers smaller than 72 bytes (app id, uid, caps).
+    let mut id = [0u8; 72];
     id[..4].copy_from_slice(&tid.to_le_bytes());
     if anyos_std::sys::sysinfo(9, &mut id) == u32::MAX {
         return None;

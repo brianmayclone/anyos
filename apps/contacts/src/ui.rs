@@ -184,10 +184,24 @@ fn offline(s: &AppState, inner: u32, h: u32) {
     let g = glyph("plug-off", 56, tc.text_disabled);
     g.set_position((inner / 2 - 28) as i32, (h / 2 - 100) as i32);
     v.add(&g);
-    let l = text(t("The address book service is not running"), 0, (h / 2 - 28) as i32, inner, 18, tc.text, true);
+    let (title, hint) = match s.conn_error {
+        Some(libcontacts::Error::Denied) => (
+            t("Access to the address book was denied"),
+            t("This app is not allowed to use the address book. Check /System/etc/contactsd/acl.conf."),
+        ),
+        Some(libcontacts::Error::Protocol) => (
+            t("The address book service sent an unexpected reply"),
+            t("Restart contactsd from the service manager, then try again."),
+        ),
+        _ => (
+            t("The address book service is not running"),
+            t("Start contactsd from the service manager, then try again."),
+        ),
+    };
+    let l = text(title, 0, (h / 2 - 28) as i32, inner, 18, tc.text, true);
     l.set_text_align(ui::TEXT_ALIGN_CENTER);
     v.add(&l);
-    let l2 = text(t("Start contactsd from the service manager, then try again."), 0, (h / 2) as i32, inner, 13, tc.text_secondary, false);
+    let l2 = text(hint, 0, (h / 2) as i32, inner, 13, tc.text_secondary, false);
     l2.set_text_align(ui::TEXT_ALIGN_CENTER);
     v.add(&l2);
     pill(v, (inner / 2 - 55) as i32, (h / 2 + 40) as i32, 110, t("Try again"), tc.accent, 0xffffffff, |_| {
