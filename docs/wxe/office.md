@@ -432,7 +432,7 @@ Only private staging and serial logs remain in the output directory.
 in-process `Microsoft.XMLDOM` class to the i386 and x64 runtimes. Registered ProgIDs
 and class factories retain priority. After COM initialization, a client
 can use `CLSIDFromProgID` and `CoCreateInstance` to obtain
-`IXMLDOMDocument` or `IDispatch`. This is a read-only, synchronous subset
+`IXMLDOMDocument` or `IDispatch`. This is a synchronous subset
 of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-versions/ms751206(v=vs.85)).
 
 - [MSXML 6 activation #145](https://github.com/brianmayclone/anyos/issues/145)
@@ -455,7 +455,15 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   `translate(@name, 'ABC', 'abc')` with a literal. Unsupported XPath
   syntax fails. Parse errors clear the
   current document while retained nodes keep their original data.
-  Mutation and XSL transformations are unsupported.
+  XSL transformations remain unsupported.
+- [Child replacement #490](https://github.com/brianmayclone/anyos/issues/490)
+  supports the [MSXML replaceChild method](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms753687(v=vs.85))
+  and `removeChild` through the vtable and `IDispatch`. An inserted subtree
+  moves from its old parent. The removed subtree remains available through
+  outstanding references. Existing child lists and attribute maps follow
+  changes, while XPath results keep their query snapshot. A failed operation
+  leaves both documents unchanged. The new node must already exist, for
+  example as a deep clone of another element.
 - `SelectionNamespaces` maps XPath prefixes to namespace URIs for each
   document. For example, with `xmlns:p='urn:app'`, the path
   `/p:Package/p:Item` also matches elements in a default namespace of

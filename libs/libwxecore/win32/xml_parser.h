@@ -40,6 +40,7 @@ int xml_equal(XmlSlice a, XmlSlice b);
 int xml_name_start(u16 c);
 int xml_name_char(u16 c);
 void xml_release(XmlTree *tree);
+XmlTree *xml_splice(const XmlTree *tree, u32 at, const XmlTree *from, u32 first, u32 *hr);
 XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep);
 XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error);
 XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error);

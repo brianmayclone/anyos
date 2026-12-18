@@ -218,6 +218,76 @@ static int clone_test(Dom *doc) {
     return 0;
 }
 
+static U replace(Dom *parent, Dom *replacement, Dom *old, Dom **out) {
+    return SLOT(parent, 19, Dom *, Dom *, Dom **)(parent, replacement, old, out);
+}
+
+static int replace_test(Dom *doc) {
+    Dom *copy, *source, *root, *old, *alias, *kept, *incoming, *below, *siblings, *tmp;
+    static const W before[] = L"<r><a/><b>first</b><c attr='keep'/></r>";
+    if (!parse_is(doc, before, 1) || clone(doc, -1, &copy) || clone(doc, 0, &source) ||
+        !parse_is(source, L"<s><x v='&amp;'><y/>second</x><z/></s>", 1) ||
+        child(doc, 45, &root) || child(root, 12, &siblings) ||
+        lookup(doc, 37, L"/r/b", &old) || lookup(root, 37, L"b", &alias) ||
+        child(root, 14, &kept) || lookup(source, 37, L"/s/x", &incoming) ||
+        child(incoming, 13, &below))
+        return 51;
+    if (replace(root, root, old, &tmp) != 0x80070057 || tmp ||
+        replace(doc, incoming, old, NULL) != 0x80070057 ||
+        replace(root, incoming, NULL, NULL) != 0x80070057 ||
+        !string_is(doc, 34, before) || replace(root, incoming, old, &tmp) || tmp != old)
+        return 52;
+    release(tmp);
+    if (!string_is(doc, 34, L"<r><a/><x v='&amp;'><y/>second</x><c attr='keep'/></r>") ||
+        !string_is(root, 26, L"second") || !string_is(copy, 34, before) ||
+        !string_is(source, 34, L"<s><z/></s>") || !string_is(alias, 34, L"<b>first</b>") ||
+        child(alias, 11, &tmp) != 1 || tmp || child(below, 23, &tmp) || tmp != doc)
+        return 53;
+    release(tmp);
+    if (child(kept, 15, &tmp) || !string_is(tmp, 7, L"x"))
+        return 54;
+    release(tmp);
+    if (lookup(doc, 37, L"/r/x/@v", &tmp) || !string_is(tmp, 26, L"&"))
+        return 55;
+    release(tmp);
+    if (replace(root, incoming, incoming, NULL) || replace(root, incoming, kept, NULL) ||
+        !string_is(doc, 34, L"<r><a/><x v='&amp;'><y/>second</x></r>"))
+        return 56;
+    U count;
+    if (SLOT(siblings, 8, U *)(siblings, &count) || count != 2 ||
+        SLOT(siblings, 7, U, Dom **)(siblings, 1, &tmp) || !string_is(tmp, 7, L"x"))
+        return 57;
+    release(tmp);
+    // IDispatch arguments are stored in reverse order. Reinsert the
+    // previously detached child while retaining aliases to both subtrees.
+    const W *name = L"replaceChild";
+    const U iid[4] = {0};
+    int id;
+    Value args[2] = {{.type = 9, .object = incoming}, {.type = 9, .object = old}}, ret;
+    Params params = {args, NULL, 2, 0};
+    if (SLOT(root, 5, const U *, const W **, U, U, int *)(root, iid, &name, 1, 0, &id) || id != 14 ||
+        SLOT(root, 6, int, const U *, U, W, Params *, Value *, void *, U *)(
+            root, id, iid, 0, 1, &params, &ret, NULL, NULL) ||
+        ret.type != 9 || ret.object != incoming || VariantClear(&ret) ||
+        !string_is(doc, 34, L"<r><a/><b>first</b></r>") ||
+        child(alias, 11, &tmp) || !string_is(tmp, 7, L"r"))
+        return 58;
+    release(tmp);
+    if (replace(root, NULL, old, NULL) || !string_is(doc, 34, L"<r><a/></r>") ||
+        !string_is(below, 7, L"y") || !string_is(kept, 34, L"<c attr='keep'/>"))
+        return 59;
+    release(source);
+    release(copy);
+    release(root);
+    release(siblings);
+    release(below);
+    release(incoming);
+    release(old);
+    release(alias);
+    release(kept);
+    return 0;
+}
+
 static int exercise(Dom *o) {
     static const W config[] = L"<?xml version='1.0' encoding='utf-8'?>\r\n"
         L"<Setup language='de'><!--message--><Item name='A&amp;B'>one</Item>"
@@ -344,7 +414,8 @@ static int exercise(Dom *o) {
         return 30;
     release(entry);
     release(list);
-    return clone_test(o);
+    int cloned = clone_test(o);
+    return cloned ? cloned : replace_test(o);
 }
 
 static int run(void) {
