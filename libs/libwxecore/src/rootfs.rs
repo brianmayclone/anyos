@@ -1587,6 +1587,7 @@ user32.dll!IsDialogMessageW=forward:wxegdi.dll!IsDialogMessageW
 user32.dll!IsDialogMessageA=forward:wxegdi.dll!IsDialogMessageA
 user32.dll!GetWindow=anyui:window:related
 user32.dll!WaitForInputIdle=forward:wxegdi.dll!WaitForInputIdle
+user32.dll!GetForegroundWindow=anyui:window:foreground
 user32.dll!GetTopWindow=anyui:window:top
 user32.dll!GetDlgItem=anyui:window:child
 user32.dll!SetWindowPos=anyui:window:position

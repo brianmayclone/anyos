@@ -48,6 +48,8 @@ pub fn run(args: &str) {
         lh,
         flags,
     );
+    win.on_focus(move |_| surface.foreground.store(1, Ordering::Release));
+    win.on_blur(move |_| surface.foreground.store(0, Ordering::Release));
     let canvas = ui::Canvas::new(lw, lh);
     if scale != 100 && !canvas.set_pixel_size(width.max(1), height.max(1)) {
         surface.closed.store(1, Ordering::Release);

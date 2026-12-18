@@ -94,7 +94,8 @@ pub const GPU_FILL: u32 = 0x015f;
 pub const CONTROL_PIXELS: u32 = 0x0160;
 pub const TOP_WINDOW: u32 = 0x0161;
 pub const RELATED_WINDOW: u32 = 0x0162;
-pub const LAST_SERVICE: u32 = RELATED_WINDOW;
+pub const GET_FOREGROUND: u32 = 0x0163;
+pub const LAST_SERVICE: u32 = GET_FOREGROUND;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;
@@ -248,6 +249,8 @@ pub struct Surface {
     /// temporary off-screen location while hidden.
     pub window_position: AtomicU64,
     pub move_pending: AtomicU32,
+    /// Written by the native window host on compositor focus transitions.
+    pub foreground: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 

@@ -1276,6 +1276,24 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         return done as u64;
     }
+    if nr == GET_FOREGROUND {
+        // Only the calling process owns these HWNDs. Never disclose a
+        // foreign surface, and never infer activation from creation order.
+        return desktop(pd, |d| {
+            d.windows.iter().rev().find_map(|w| {
+                if w.close_sent || w.quit.is_some()
+                    || !helpers::is_user_range_accessible(w.address, PIXELS as u64)
+                {
+                    return None;
+                }
+                let surface = unsafe { &*(w.address as *const Surface) };
+                (surface.foreground.load(Ordering::Acquire) != 0
+                    && surface.closed.load(Ordering::Acquire) == 0
+                    && surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0)
+                    .then_some(w.shm as u64)
+            }).unwrap_or(0)
+        }).unwrap_or(0);
+    }
     if nr == ALLOW_FOREGROUND {
         if let Err(code) = foreground(pd, Some(regs.r10 as u32)) {
             write_user_u32(last_error_address(), code);
