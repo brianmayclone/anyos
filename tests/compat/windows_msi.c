@@ -67,6 +67,15 @@ void test_msi(void) {
         ExitProcess(92);
     Unit text[64], data[8];
     unsigned n = 64, m = 8;
+    unsigned (*clients)(const Unit *, unsigned, Unit *) = GetProcAddress(dll, (const char *)37);
+    unsigned (*product_code)(const Unit *, Unit *) = GetProcAddress(dll, (const char *)66);
+    if (!product_code || product_code != GetProcAddress(dll, "MsiGetProductCodeW") ||
+        product_code(COMPONENT, text) != 1607)
+        ExitProcess(86);
+    if (!clients || clients != GetProcAddress(dll, "MsiEnumClientsW") ||
+        clients(COMPONENT, 0, text) != 1607 || clients(NULL, 0, text) != 87 ||
+        clients(COMPONENT, 0, NULL) != 87)
+        ExitProcess(87);
     if (products(0, text) != 259 || products(0, NULL) != 87 ||
         component(PRODUCT, COMPONENT, text, &n) != -1 ||
         component(PRODUCT, L"invalid", text, &n) != -2 ||
@@ -75,6 +84,10 @@ void test_msi(void) {
         ExitProcess(93);
     create(KEY, payload, sizeof payload);
     create(TABLE, rows, sizeof rows - 2);
+    if (clients(COMPONENT, 0, text) || !same(text, PRODUCT) ||
+        clients(COMPONENT, 1, text) != 259 || clients(PRODUCT, 0, text) != 1607 ||
+        product_code(GROUP, text) || !same(text, PRODUCT))
+        ExitProcess(88);
     if (products(0, text) || !same(text, PRODUCT) || products(1, text) != 259)
         ExitProcess(94);
     n = 4;

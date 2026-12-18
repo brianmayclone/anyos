@@ -231,6 +231,37 @@ static int copy(const Unit *s, Unit *out, unsigned *size) {
     return 1;
 }
 
+unsigned API MsiEnumClientsW(const Unit *component, unsigned n, Unit *product) {
+    if (!guid(component) || !product)
+        return INVALID;
+    struct Index index;
+    unsigned status = load(&index);
+    if (status)
+        return status;
+    status = UNKNOWN_COMPONENT;
+    const Unit *previous = NULL;
+    for (unsigned i = 0; i < index.count; i++) {
+        const struct Row *row = &index.rows[i];
+        if (compare(row->component, component) || (previous && !compare(row->product, previous)))
+            continue;
+        previous = row->product;
+        status = NO_MORE;
+        if (!n--) {
+            for (unsigned j = 0; j < 39; j++)
+                product[j] = upper(row->product[j]);
+            status = 0;
+            break;
+        }
+    }
+    release(&index);
+    return status;
+}
+
+// The WXE inventory only records installed clients.
+unsigned API MsiGetProductCodeW(const Unit *component, Unit *product) {
+    return MsiEnumClientsW(component, 0, product);
+}
+
 unsigned API MsiEnumProductsW(unsigned n, Unit *product) {
     if (!product)
         return INVALID;

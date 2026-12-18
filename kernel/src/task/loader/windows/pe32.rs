@@ -225,8 +225,11 @@ fn link(
                 .copied()
             } else if dll == "msi.dll" {
                 match raw & 0x7fff_ffff {
+                    37 => exports.get("MsiEnumClientsW"),
                     39 => exports.get("MsiEnumComponentQualifiersW"),
                     45 => exports.get("MsiEnumProductsW"),
+                    66 => exports.get("MsiGetProductCodeW"),
+                    137 => exports.get("MsiSetExternalUIW"),
                     173 => exports.get("MsiGetComponentPathW"),
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
                     _ => None,
