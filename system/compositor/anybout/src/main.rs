@@ -122,7 +122,7 @@ fn main() {
     copyright1.set_text_align(ui::TEXT_ALIGN_CENTER);
     root.add(&copyright1);
 
-    let copyright2 = ui::Label::new("Christian Moeller & Maik Stratmann");
+    let copyright2 = ui::Label::new("Christian Moeller & Mike Strathmann");
     copyright2.set_dock(ui::DOCK_TOP);
     copyright2.set_size(WIN_W, 16);
     copyright2.set_margin(0, 2, 0, 0);

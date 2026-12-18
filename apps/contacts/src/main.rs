@@ -129,7 +129,6 @@ impl AppState {
                 Nav::All => true,
                 _ => true,
             })
-            .filter(|c| c.groups.iter().all(|g| g != "Auto") || !q.is_empty() || self.nav != Nav::All)
             .filter(|c| c.matches(&q))
             .collect()
     }

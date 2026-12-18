@@ -242,7 +242,7 @@ fn sidebar(s: &mut AppState, h: u32) {
     let tc = ui::theme::colors();
     s.bar.clear();
     let mut y = 60;
-    let total = s.all.iter().filter(|c| c.groups.iter().all(|g| g != "Auto")).count() as u32;
+    let total = s.all.len() as u32;
     nav_item(s, y, "users", tc.accent, t("All Contacts"), Some(total), Nav::All);
     y += 36;
     let fav = s.all.iter().filter(|c| c.favorite).count() as u32;

@@ -6,7 +6,7 @@ use ui::Widget;
 
 const LICENSE: &str = concat!(
     "anyOS Software License Agreement\nMIT License\n\n",
-    "Copyright (c) 2024-2026 Christian Moeller, Mike Stratmann\n\n",
+    "Copyright (c) 2024-2026 Christian Moeller, Mike Strathmann\n\n",
     "Permission is hereby granted, free of charge, to any person \n",
     "obtaining a copy of this software and associated documentation \n",
     "files (the \"Software\"), to deal in the Software without \n",
