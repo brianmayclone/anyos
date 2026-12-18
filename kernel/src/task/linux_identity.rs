@@ -52,11 +52,14 @@ impl Drop for FsRoot {
 }
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
-/// A leaf mount must retain its original object across unlink and reuse.
+/// Objects retained across unlink and reuse for namespace-local mounts.
 #[derive(Clone)]
 pub(crate) enum BindEntry {
     Socket(Arc<crate::syscall::linux::SocketNode>),
     File(Arc<crate::fs::vfs::file_bind::Pin>),
+    /// Keep a disk directory hidden by tmpfs from being renamed or
+    /// replaced through another alias before the final detach.
+    CoveredDirectory { _pin: Arc<crate::fs::vfs::file_bind::Pin> },
 }
 
 /// Private LXE bindings. Both paths are relative to the Linux

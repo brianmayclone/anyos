@@ -244,6 +244,10 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   lifetime across dup, namespace isolation and data after detach.
   An unmodified Valve `srt-bwrap --ro-bind-data` probe read its payload
   from inside the container as UID 1000.
+  The nested tmpfs test mounts RAM storage under a disk directory
+  bind. It verifies the page limit and checks that another namespace
+  cannot rename the covered directory until the last mount detaches.
+  The RAM file remains readable through its open descriptor.
   Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.

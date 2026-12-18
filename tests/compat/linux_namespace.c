@@ -195,6 +195,48 @@ static int stacked_pivot_child(const char *covered) {
     return 0;
 }
 
+static int nested_tmpfs_child(void) {
+    CHECK(!unshare(CLONE_NEWNS));
+    char source[] = "/oldroot/tmp/overlay-XXXXXX", disk[96], moved[96], fd_name[64];
+    CHECK(mkdtemp(source));
+    snprintf(disk, sizeof(disk), "%s/covered", source);
+    snprintf(moved, sizeof(moved), "%s/moved", source);
+    CHECK(!mkdir(disk, 0700));
+    CHECK(!mkdir("newroot/parent", 0700));
+    CHECK(!mount(source, "newroot/parent", NULL, MS_BIND | MS_REC, NULL));
+    const char *path = "/newroot/parent/covered";
+    int target = open(path, O_PATH | O_DIRECTORY);
+    CHECK(target >= 0);
+    snprintf(fd_name, sizeof(fd_name), "/proc/self/fd/%d", target);
+    CHECK(!mount("tmpfs", fd_name, "tmpfs", MS_NOSUID | MS_NODEV, "size=4096,mode=0700"));
+    CHECK(!close(target));
+    CHECK(mount("tmpfs", path, "tmpfs", 0, NULL) < 0 && errno == EBUSY);
+    CHECK(rename(disk, moved) < 0 && errno == EBUSY);
+    CHECK(rmdir(disk) < 0 && errno == EBUSY);
+    const char *data = "/newroot/parent/covered/data";
+    int file = open(data, O_CREAT | O_EXCL | O_RDWR, 0600);
+    CHECK(file >= 0 && write(file, "r", 1) == 1);
+    CHECK(ftruncate(file, 4097) < 0 && errno == ENOSPC);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWNS) && !umount2(path, MNT_DETACH));
+        CHECK(access(data, F_OK) < 0 && errno == ENOENT);
+        CHECK(rename(disk, moved) < 0 && errno == EBUSY);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(!access(data, F_OK) && !umount2(path, MNT_DETACH));
+    CHECK(access(data, F_OK) < 0 && errno == ENOENT);
+    CHECK(!rename(disk, moved) && !rmdir(moved));
+    char byte;
+    CHECK(pread(file, &byte, 1, 0) == 1 && byte == 'r' && !close(file));
+    CHECK(!umount2("newroot/parent", MNT_DETACH) && !rmdir(source));
+    puts("NESTED TMPFS PASS");
+    return 0;
+}
+
 static int recursive_bind_child(const char *covered) {
     CHECK(!unshare(CLONE_NEWNS));
     int source = open("oldroot", O_PATH | O_DIRECTORY);
@@ -605,8 +647,12 @@ static int pivot_child(const char *covered) {
     CHECK(readlink(fd_path, link, sizeof(link)) == 13 && !memcmp(link, "/oldroot/proc", 13));
     pid_t pid = fork();
     CHECK(pid >= 0);
-    if (!pid) _exit(recursive_bind_child(covered));
+    if (!pid) _exit(nested_tmpfs_child());
     int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(recursive_bind_child(covered));
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     pid = fork();
     CHECK(pid >= 0);

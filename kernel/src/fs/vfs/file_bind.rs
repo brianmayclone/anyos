@@ -1,4 +1,4 @@
-//! A regular file bind must never follow a replacement at its old name.
+//! Disk file binds and covered mount points must not follow replacements.
 //! Disk routes currently identify their backing by path. Reserve the name
 //! and its ancestors until the last namespace copy releases the binding.
 //! The VFS, including non-LXE callers, must see this reservation.

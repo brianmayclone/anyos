@@ -1,4 +1,4 @@
-//! Namespace-local regular file bind mounts.
+//! Pins for disk-backed objects in private LXE mount namespaces.
 use super::*;
 use crate::fs::{
     file::FileType,
@@ -7,7 +7,11 @@ use crate::fs::{
 
 /// Return both the pinned file and the exact mount it came from. Check
 /// the route again when publishing so a concurrent pivot cannot redirect it.
-pub(super) fn bind_file(source: &str, native: &str) -> Result<(Arc<file_bind::Pin>, Arc<()>), i32> {
+pub(super) fn pin_path(
+    source: &str,
+    native: &str,
+    kind: FileType,
+) -> Result<(Arc<file_bind::Pin>, Arc<()>), i32> {
     let Some(tmpfs::Route::Disk {
         backing,
         pin: mount,
@@ -20,7 +24,7 @@ pub(super) fn bind_file(source: &str, native: &str) -> Result<(Arc<file_bind::Pi
     // Reserve before validation. An earlier path check alone would leave
     // a window for replacing a file with a symlink.
     let stat = vfs::lstat(&canonical(source)?).map_err(fs_errno)?;
-    if stat.is_symlink || stat.file_type != FileType::Regular {
+    if stat.is_symlink || stat.file_type != kind {
         return Err(EOPNOTSUPP);
     }
     Ok((pin, mount))

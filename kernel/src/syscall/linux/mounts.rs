@@ -648,17 +648,41 @@ fn mount_ram(
     volume: Arc<tmpfs::Volume>,
     source: &str,
 ) -> Result<(), i32> {
-    require_directory(&target)?;
+    let path = canonical(&target)?;
+    // A private disk alias is resolved at VFS dispatch after pivot_root.
+    // Pin the covered directory before validation, including for mutations
+    // through the original tree or an unrelated namespace.
+    let covered = if matches!(private_mount(&path), Some(tmpfs::Route::Disk { .. })) {
+        Some(files::pin_path(
+            &target,
+            &path,
+            crate::fs::file::FileType::Directory,
+        )?)
+    } else {
+        require_directory(&target)?;
+        None
+    };
     let mut table = ns.bindings.lock();
     if table.len() == MAX_BINDS {
         return Err(ENOMEM);
     }
+    let pivoted = pivoted(&table);
     if table.iter().any(|b| {
         linux_path_under_rootfs(&target, &b.target)
-            || (b.ram.is_none() && (overlap(&target, &b.source) || overlap(&target, &b.target)))
+            || (!pivoted
+                && b.ram.is_none()
+                && (overlap(&target, &b.source) || overlap(&target, &b.target)))
     }) {
         return Err(EBUSY);
     }
+    let entry = match (covering(&table, &target), covered) {
+        (Some(parent), Some((pin, mount))) if Arc::ptr_eq(&parent.pin, &mount) => {
+            Some(BindEntry::CoveredDirectory { _pin: pin })
+        }
+        (Some(parent), None) if parent.ram.is_some() => None,
+        (None, None) if !pivoted => None,
+        _ => return Err(EBUSY),
+    };
     table.insert(
         0,
         DirectoryBind {
@@ -668,7 +692,7 @@ fn mount_ram(
             target: Arc::from(target),
             flags: MS_NOSUID | MS_NODEV,
             ram: Some(volume),
-            entry: None,
+            entry,
         },
     );
     Ok(())
@@ -716,7 +740,7 @@ fn bind_subtree(
                 None
             }
             (FileType::Regular, None) => {
-                let (file, mount) = files::bind_file(source, &src)?;
+                let (file, mount) = files::pin_path(source, &src, FileType::Regular)?;
                 source_pin = Some(mount);
                 Some(BindEntry::File(file))
             }
