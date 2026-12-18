@@ -37,7 +37,16 @@ static void fill(Image *im, int l, int t, int r, int b, Color color) {
       line[x] = color;
   }
 }
-static void raster_stroke(Image *im, Point a, Point b, int style, int width, Color color, int rop) {
+static Rect image_bounds(const Image *im) {
+  return (Rect){0, 0, im->w, im->h};
+}
+static void fill_clipped(Image *im, Rect clip, int l, int t, int r, int b, Color color) {
+  fill(im, max_i(l, clip.left), max_i(t, clip.top),
+       min_i(r, clip.right), min_i(b, clip.bottom), color);
+}
+// Clip the coverage, never the geometry. This keeps dash phases, stroke
+// endpoints and the four rectangle edges in their original positions.
+static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int width, Color color, int rop) {
   if (style == 5)
     return;
   const int sx = a.x < b.x ? 1 : -1, sy = a.y < b.y ? 1 : -1;
@@ -48,9 +57,9 @@ static void raster_stroke(Image *im, Point a, Point b, int style, int width, Col
   while (a.x != b.x || a.y != b.y) {
     if (pattern[style] & (1u << (i++ & 7))) {
       int l = a.x - width / 2, t = a.y - width / 2;
-      for (int y = max_i(t, 0); y < min_i(t + width, im->h); y++) {
+      for (int y = max_i(t, clip.top); y < min_i(t + width, clip.bottom); y++) {
         Color *line = row(im, y);
-        for (int x = max_i(l, 0); x < min_i(l + width, im->w); x++) {
+        for (int x = max_i(l, clip.left); x < min_i(l + width, clip.right); x++) {
           if (rop == 6)
             line[x] ^= 0xffffff;
           else if (rop == 7)
@@ -72,23 +81,23 @@ static void raster_stroke(Image *im, Point a, Point b, int style, int width, Col
   }
 }
 
-static void raster_rectangle(Image *im, int l, int t, int r, int b, int paint,
+static void raster_rectangle(Image *im, Rect clip, int l, int t, int r, int b, int paint,
                              Color interior, int style, int width, Color outline, int rop) {
   if (paint)
-    fill(im, l, t, r, b, interior);
+    fill_clipped(im, clip, l, t, r, b, interior);
   if (style == 5)
     return;
   // A solid axis-aligned border is four clipped spans. Avoid repeatedly
   // touching width squared pixels for every step of a thick line.
   if (!style && rop == 13 && r - l > 1 && b - t > 1) {
     int lo = width / 2, hi = width - lo - 1;
-    fill(im, l - lo, t - lo, r + hi, t + hi + 1, outline);
-    fill(im, l - lo, b - 1 - lo, r + hi, b + hi, outline);
-    fill(im, l - lo, t + hi + 1, l + hi + 1, b - 1 - lo, outline);
-    fill(im, r - 1 - lo, t + hi + 1, r + hi, b - 1 - lo, outline);
+    fill_clipped(im, clip, l - lo, t - lo, r + hi, t + hi + 1, outline);
+    fill_clipped(im, clip, l - lo, b - 1 - lo, r + hi, b + hi, outline);
+    fill_clipped(im, clip, l - lo, t + hi + 1, l + hi + 1, b - 1 - lo, outline);
+    fill_clipped(im, clip, r - 1 - lo, t + hi + 1, r + hi, b - 1 - lo, outline);
     return;
   }
   Point corners[] = {{l, t}, {r - 1, t}, {r - 1, b - 1}, {l, b - 1}};
   for (int i = 0; i < 4; i++)
-    raster_stroke(im, corners[i], corners[(i + 1) % 4], style, width, outline, rop);
+    raster_stroke(im, clip, corners[i], corners[(i + 1) % 4], style, width, outline, rop);
 }

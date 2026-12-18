@@ -705,10 +705,10 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
             --r;
             --b;
         } else if (p->style && d->opaque == 2) {
-            raster_rectangle(&im, l, t, r, b, !br[0], interior, 0, 1, opaque_color(d->background), 13);
+            raster_rectangle(&im, image_bounds(&im), l, t, r, b, !br[0], interior, 0, 1, opaque_color(d->background), 13);
             br[0] = 1;
         }
-        raster_rectangle(&im, l, t, r, b, !br[0], interior, p->style, width, outline, 13);
+        raster_rectangle(&im, image_bounds(&im), l, t, r, b, !br[0], interior, p->style, width, outline, 13);
     }
     wxe_dc_dirty();
     return 1;
@@ -727,7 +727,8 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     int width = 0, height = 0;
     u32 *pixels = (flags & 0x400) ? NULL : wxe_dc_pixels(dc, &width, &height);
     int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
-                           opaque_color(d->text), opaque_color(d->background), d->opaque == 2);
+                           opaque_color(d->text), opaque_color(d->background), d->opaque == 2,
+                           (Rect){0, 0, width, height});
     if (pixels && result)
         wxe_dc_dirty();
     return result;

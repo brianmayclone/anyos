@@ -91,6 +91,14 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
         !shape(h, region(3, 3, 3, 4), 0) || clip(dc, extent) != 1 || extent[2] ||
         !shape(h, 0, 1) || clip(dc, extent) != 2 || extent[2] != 250 || extent[3] != 140)
         return 0;
+    int (*select_clip)(uintptr_t, uintptr_t) = GetProcAddress(gdi, "SelectClipRgn");
+    int (*get_clip)(uintptr_t, uintptr_t) = GetProcAddress(gdi, "GetClipRgn");
+    uintptr_t limit = region(8, 8, 20, 20), saved = region(0, 0, 0, 0);
+    if (!select_clip || !get_clip || !limit || !saved || get_clip(dc, saved) ||
+        select_clip(dc, limit) != 2 || !destroy(limit) || get_clip(dc, saved) != 1 ||
+        !point(saved, 8, 8) || point(saved, 20, 8) || clip(dc, extent) != 2 || extent[0] != 8 ||
+        select_clip(dc, 0) != 2 || get_clip(dc, saved) || !destroy(saved))
+        return 0;
     int tm[15], box[4] = {0, 0, 180, 60};
     int line = draw(dc, L"Hall", -1, box, 0x420);
     int ok = dc && face && old && metrics(dc, tm) && tm[0] == 16 &&

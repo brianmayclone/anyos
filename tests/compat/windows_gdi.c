@@ -92,9 +92,15 @@ static void check_borders(void) {
           Point p[] = {{x,y}, {x+8,y}, {x+8,y+5}, {x,y+5}};
           fill(&a, x, y, x+9, y+6, 0x112233);
           for (int i = 0; i < 4; ++i)
-            raster_stroke(&a, p[i], p[(i+1)%4], 0, width, 0x88aa33, 13);
-          raster_rectangle(&b, x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13);
+            raster_stroke(&a, image_bounds(&a), p[i], p[(i+1)%4], 0, width, 0x88aa33, 13);
+          raster_rectangle(&b, image_bounds(&b), x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13);
           assert(!memcmp(reference, actual, sizeof reference));
+          memset(actual, 0, sizeof actual);
+          Rect inner = {2, 1, 10, 7};
+          raster_rectangle(&b, inner, x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13);
+          for (int j = 0; j < 9; ++j)
+            for (int i = 0; i < 13; ++i)
+              assert(row(&b, j)[i] == (i >= 2 && i < 10 && j >= 1 && j < 7 ? row(&a, j)[i] : 0));
         }
   }
 }
@@ -156,6 +162,22 @@ int main(void) {
   assert(GetClipBox(a, &clip_bounds) == 2 && clip_bounds.right == 3 && clip_bounds.bottom == 2);
   assert(a0 && !DeleteObject(small) && !SelectObject(b, small));
   Handle red = CreateSolidBrush(255);
+  Handle sub = CreateRectRgn(1, 0, 2, 1), out_mask = CreateRectRgn(0, 0, 0, 0);
+  assert(!GetClipRgn(a, out_mask) && SelectClipRgn(a, sub) == 2 && DeleteObject(sub));
+  assert(!SelectClipRgn(a, red) && GetClipRgn(a, out_mask) == 1 && PtInRegion(out_mask, 1, 0));
+  assert(!GetClipRgn(b, out_mask) && !PtInRegion(out_mask, 0, 0));
+  assert(FillRect(a, &(Rect){0, 0, 3, 2}, red));
+  assert(GetPixel(a, 0, 0) == UINT32_MAX && SetPixel(a, 2, 1, 7) == UINT32_MAX);
+  assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 255);
+  assert(SetPixel(a, 2, 0, 128) == 128 && SelectClipRgn(a, out_mask) == 2);
+  assert(BitBlt(a, 0, 0, 2, 1, a, 1, 0, SRCCOPY));
+  assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 128);
+  assert(SelectClipRgn(a, out_mask) == 2 && TextOutA(a, 0, 0, " ", 1));
+  assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 0xffffff);
+  assert(SetRectRgn(out_mask, 0, 0, 0, 0) && SelectClipRgn(a, out_mask) == 1);
+  assert(FillRect(a, &(Rect){0, 0, 3, 2}, red));
+  assert(SelectClipRgn(a, 0) == 2 && GetPixel(a, 1, 0) == 0xffffff);
+  assert(DeleteObject(out_mask));
   assert(FillRect(a, &(Rect){-1, -1, 5, 5}, red));
   assert(GetPixel(a, 0, 0) == 255 && GetPixel(a, 3, 1) == UINT32_MAX);
   assert(SetPixel(a, 2, 1, 0xff0000) == 0xff0000);

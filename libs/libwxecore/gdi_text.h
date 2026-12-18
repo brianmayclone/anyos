@@ -22,7 +22,7 @@ static u32 blend_text(u32 dst, u32 src, u32 coverage) {
 }
 
 static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags, int size,
-                     u32 *pixels, int width, int height, int pitch, u32 fg, u32 bg, int opaque) {
+                     u32 *pixels, int width, int height, int pitch, u32 fg, u32 bg, int opaque, Rect clip) {
     if (!s || !r || n < -1 || n > 4096 || !limited(r->left) || !limited(r->right) ||
         !limited(r->top) || !limited(r->bottom)) {
         SetLastError(87);
@@ -82,7 +82,8 @@ static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags,
         return 0;
     }
     req.mask = (uintptr_t)mask;
-    int left = max_i(-r->left, 0), right = min_i(w, width - r->left);
+    int left = max_i(0, max_i(0, clip.left) - r->left);
+    int right = min_i(w, min_i(width, clip.right) - r->left);
     for (int top = 0; top < h; top += rows) {
         req.top = top;
         req.rows = min_i(rows, h - top);
@@ -92,7 +93,7 @@ static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags,
         }
         for (int y = 0; y < (int)req.rows; ++y) {
             int py = r->top + top + y;
-            if (py < 0 || py >= height)
+            if (py < 0 || py >= height || py < clip.top || py >= clip.bottom)
                 continue;
             for (int x = left; x < right; ++x) {
                 unsigned a = mask[y * w + x];

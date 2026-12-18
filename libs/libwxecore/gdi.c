@@ -72,8 +72,8 @@ typedef struct {
   Handle id;
   Object *selected[5];
   Point pos, brush_origin;
-  Rect window_bounds;
-  int shaped;
+  Rect window_bounds, app_clip;
+  int shaped, clipped;
   int bk_mode, rop, stretch, screen, window, dirty;
   Color text, background, dc_brush, dc_pen;
 } Context;
@@ -248,6 +248,22 @@ static Image *image(Context *d) {
     fill(im, 0, 0, r.right, r.bottom, canvas_background(d->id, d));
   }
   return im->bits ? im : NULL;
+}
+static Rect restrict_bounds(Rect box, Rect clip) {
+  box.left = max_i(box.left, clip.left);
+  box.top = max_i(box.top, clip.top);
+  box.right = min_i(box.right, clip.right);
+  box.bottom = min_i(box.bottom, clip.bottom);
+  return box;
+}
+// A bitmap may be selected into another DC later. Application clipping
+// belongs to the destination context, not the underlying storage.
+static Rect dc_bounds(const Context *dc, Rect box) {
+  if (dc->shaped)
+    box = restrict_bounds(box, dc->window_bounds);
+  if (dc->clipped)
+    box = restrict_bounds(box, dc->app_clip);
+  return box;
 }
 static void changed(Context *d) {
   if (d && d->screen)
@@ -519,8 +535,9 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
       !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
       !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh))
     return 0;
-  int x0 = max_i(0, dx), x1 = min_i(target->w, dx + dw);
-  int y0 = max_i(0, dy), y1 = min_i(target->h, dy + dh);
+  Rect clip = dc_bounds(d, image_bounds(target));
+  int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
+  int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
   if (x1 <= x0 || y1 <= y0)
     return 1;
   Image temp = {0};
@@ -628,7 +645,7 @@ EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   if (!im || !r || !b || b->kind != BRUSH)
     return 0;
   if (b->style != 5)
-    fill(im, r->left, r->top, r->right, r->bottom, dc_color(d, b));
+    fill_clipped(im, dc_bounds(d, image_bounds(im)), r->left, r->top, r->right, r->bottom, dc_color(d, b));
   changed(d);
   return 1;
 }
@@ -641,25 +658,28 @@ EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
     return 0;
   if (b->style == 5)
     return 1;
-  fill(im, r->left, r->top, r->right, r->top + 1, dc_color(d, b));
-  fill(im, r->left, r->bottom - 1, r->right, r->bottom, dc_color(d, b));
-  fill(im, r->left, r->top, r->left + 1, r->bottom, dc_color(d, b));
-  fill(im, r->right - 1, r->top, r->right, r->bottom, dc_color(d, b));
+  Rect clip = dc_bounds(d, image_bounds(im));
+  fill_clipped(im, clip, r->left, r->top, r->right, r->top + 1, dc_color(d, b));
+  fill_clipped(im, clip, r->left, r->bottom - 1, r->right, r->bottom, dc_color(d, b));
+  fill_clipped(im, clip, r->left, r->top, r->left + 1, r->bottom, dc_color(d, b));
+  fill_clipped(im, clip, r->right - 1, r->top, r->right, r->bottom, dc_color(d, b));
   changed(d);
   return 1;
 }
-static Color *pixel(Image *im, int x, int y) {
-  return im && (unsigned)x < (unsigned)im->w && (unsigned)y < (unsigned)im->h
-             ? row(im, y) + x
-             : NULL;
+static Color *pixel(Context *d, int x, int y) {
+  Image *im = image(d);
+  if (!im)
+    return NULL;
+  Rect clip = dc_bounds(d, image_bounds(im));
+  return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom ? row(im, y) + x : NULL;
 }
 EXPORT Color GetPixel(Handle id, int x, int y) {
-  Color *p = pixel(image(context(id)), x, y);
+  Color *p = pixel(context(id), x, y);
   return p ? swap_rb(*p) : UINT32_MAX;
 }
 EXPORT Color SetPixel(Handle id, int x, int y, Color color) {
   Context *d = context(id);
-  Color *p = pixel(image(d), x, y);
+  Color *p = pixel(d, x, y);
   if (!p)
     return UINT32_MAX;
   *p = swap_rb(color);
@@ -691,7 +711,7 @@ EXPORT int LineTo(Handle id, int x, int y) {
     return 0;
   Point end = {x, y};
   Object *pen = d->selected[PEN];
-  raster_stroke(im, d->pos, end, pen->style, pen->width, dc_color(d, pen), d->rop);
+  raster_stroke(im, dc_bounds(d, image_bounds(im)), d->pos, end, pen->style, pen->width, dc_color(d, pen), d->rop);
   d->pos = end;
   changed(d);
   return 1;
@@ -704,7 +724,7 @@ EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
     return 0;
   Object *brush = d->selected[BRUSH];
   Object *pen = d->selected[PEN];
-  raster_rectangle(im, l, t, r, b, brush->style != 5, dc_color(d, brush), pen->style,
+  raster_rectangle(im, dc_bounds(d, image_bounds(im)), l, t, r, b, brush->style != 5, dc_color(d, brush), pen->style,
                    pen->width, dc_color(d, pen), d->rop);
   changed(d);
   return 1;
@@ -749,7 +769,7 @@ static int textout(Handle id, int x, int y, const void *s, int wide, int count,
     while (count < 65535 && (wide ? ws[count] : bs[count]))
       count++;
   }
-  Rect clip = {0, 0, im->w, im->h};
+  Rect clip = dc_bounds(d, image_bounds(im));
   if (box) {
     if (flags & 0x400) {
       box->right = box->left + count * 8;
@@ -934,12 +954,6 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
     if (dc->window) {
       if (!GetClientRect(id, &box))
         return 0;
-      if (dc->shaped) {
-        box.left = max_i(box.left, dc->window_bounds.left);
-        box.top = max_i(box.top, dc->window_bounds.top);
-        box.right = min_i(box.right, dc->window_bounds.right);
-        box.bottom = min_i(box.bottom, dc->window_bounds.bottom);
-      }
     } else if (dc->screen) {
       box = screen_rect();
     } else {
@@ -948,6 +962,7 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
       box = bm == stock(DEFAULT_BITMAP) ? (Rect){0, 0, 1, 1}
                                         : (Rect){0, 0, bm->image.w, bm->image.h};
     }
+    box = dc_bounds(dc, box);
   }
   if (box.left >= box.right || box.top >= box.bottom) {
     *out = (Rect){0};
@@ -955,6 +970,32 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
   }
   *out = box;
   return 2;
+}
+EXPORT int SelectClipRgn(Handle id, Handle rgn) {
+  Context *dc = context(id);
+  if (!dc) {
+    SetLastError(6);
+    return 0;
+  }
+  Rect *r = rgn ? region(rgn) : NULL;
+  if (rgn && !r)
+    return 0;
+  dc->clipped = !!r;
+  dc->app_clip = r ? *r : (Rect){0};
+  Rect box;
+  return GetClipBox(id, &box);
+}
+EXPORT int GetClipRgn(Handle id, Handle rgn) {
+  Context *dc = context(id);
+  Rect *out = region(rgn);
+  if (!dc || !out) {
+    SetLastError(6);
+    return -1;
+  }
+  if (!dc->clipped)
+    return 0;
+  *out = dc->app_clip;
+  return 1;
 }
 EXPORT int GetRgnBox(Handle id, Rect *out) {
   Rect *r = region(id);
@@ -1137,7 +1178,8 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
     int width = 0, height = 0, pitch = 0;
     Color *bits = (flags & 0x400) ? NULL : wxe_dc_pixels(id, &width, &height, &pitch);
     int result = draw_wide(surface, s, n, r, flags, m.height, bits, width, height, pitch,
-                           d->text, d->background, d->bk_mode == 2);
+                           d->text, d->background, d->bk_mode == 2,
+                           dc_bounds(d, (Rect){0, 0, width, height}));
     if (bits && result)
       changed(d);
     return result;
