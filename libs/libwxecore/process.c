@@ -153,6 +153,16 @@ EXPORT int GetLogicalProcessorInformation(LogicalProcessor *out, unsigned *lengt
     return 1;
 }
 
+// Process-local, shared by every thread. Like PE32 on x86, alignment
+// faults are handled in hardware and SEM_NOALIGNMENTFAULTEXCEPT is ignored.
+static unsigned error_mode;
+EXPORT unsigned GetErrorMode(void) {
+    return __atomic_load_n(&error_mode, __ATOMIC_SEQ_CST);
+}
+EXPORT unsigned SetErrorMode(unsigned mode) {
+    return __atomic_exchange_n(&error_mode, mode & 0x8003u, __ATOMIC_SEQ_CST);
+}
+
 // The generated DLL has private writable data in each Windows process.
 // CoCreateGuid uses the native entropy provider. Publish only one cookie
 // if two threads initialize pointer encoding at the same time.

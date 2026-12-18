@@ -125,6 +125,15 @@ static void test_process(void) {
         rows[count+1].relation != 3 || rows[count+1].mask != active)
         ExitProcess(184);
 
+    unsigned (*get_mode)(void) = GetProcAddress(kernel, "GetErrorMode");
+    unsigned (*set_mode)(unsigned) = GetProcAddress(kernel, "SetErrorMode");
+    if (!get_mode || !set_mode)
+        ExitProcess(184);
+    unsigned original = get_mode();
+    if (set_mode(0x8003) != original || get_mode() != 0x8003 ||
+        set_mode(1) != 0x8003 || set_mode(original) != 1 || get_mode() != original)
+        ExitProcess(184);
+
     uintptr_t values[] = {0x1234567887654321, EncodePointer(0x1234567887654321)};
     unsigned id, code;
     uintptr_t thread = CreateThread(NULL, 0, pointer_worker, values, 0, &id);
