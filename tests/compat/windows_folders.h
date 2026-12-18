@@ -2,7 +2,32 @@
 #pragma once
 __declspec(dllimport) unsigned __stdcall SHGetKnownFolderPath(const void *, unsigned, uintptr_t, uint16_t **);
 
+__declspec(dllimport) uintptr_t __stdcall GetModuleHandleA(const char *);
+__declspec(dllimport) void *__stdcall GetProcAddress(uintptr_t, const char *);
+
+static int shell_directory_test(void) {
+    typedef int (__stdcall *Create)(uintptr_t, const uint16_t *);
+    typedef int (__stdcall *Remove)(const uint16_t *);
+    uintptr_t shell = GetModuleHandleA("shell32.dll");
+    Create create = GetProcAddress(shell, (const char *)(uintptr_t)165);
+    Remove remove = GetProcAddress(GetModuleHandleA("kernel32.dll"), "RemoveDirectoryW");
+    uint16_t long_name[261];
+    for (unsigned i = 0; i < 260; ++i)
+        long_name[i] = 'a';
+    long_name[260] = 0;
+    if (!create || create != GetProcAddress(shell, "SHCreateDirectory") || !remove ||
+        create(0, L"relative") != 161 || create(0, long_name) != 206)
+        return 0;
+    const uint16_t *leaf = L"C:\\Windows\\Temp\\wxe-folder-test\\child";
+    if (create(0, leaf))
+        return 0;
+    int exists = create(0, leaf);
+    return remove(leaf) && remove(L"C:\\Windows\\Temp\\wxe-folder-test") && exists == 183;
+}
+
 static int known_folder_test(void) {
+    if (!shell_directory_test())
+        return 0;
     static const uint32_t programs[] = {0x905e63b6, 0x494ec1bf, 0xb7659cb2, 0x1ad2d332};
     static const uint32_t unknown[4] = {0};
     static const uint32_t profiles[] = {0x0762d272, 0x4bb0c50a, 0x7d6982a3, 0x809b72cd};

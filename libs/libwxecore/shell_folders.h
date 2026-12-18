@@ -12,6 +12,69 @@ IMPORT unsigned GetFileAttributesW(const Unit *);
 IMPORT int CreateDirectoryW(const Unit *, const void *);
 #endif
 
+#ifdef _M_IX86
+u32 __stdcall GetLastError(void);
+// win32/build.rs exports both the undecorated name and ordinal 165.
+int __stdcall
+#else
+IMPORT unsigned GetLastError(void);
+int EXPORT
+#endif
+SHCreateDirectory(uintptr_t hwnd, const uint16_t *path) {
+    (void)hwnd;
+    uint16_t dir[260];
+    unsigned n = 0;
+    if (!path)
+        return 87;
+    while (n < 260 && path[n]) {
+        dir[n] = path[n] == '/' ? '\\' : path[n];
+        ++n;
+    }
+    if (n == 260)
+        return 206;
+    if (n < 3 || (dir[0] | 32) < 'a' || (dir[0] | 32) > 'z' || dir[1] != ':' || dir[2] != '\\')
+        return 161;
+    while (n > 3 && dir[n - 1] == '\\')
+        --n;
+    dir[n] = 0;
+    // Validate the full path before creating parents. WXE has no UNC or
+    // device namespace, and must never reinterpret one as a drive path.
+    for (unsigned i = 3; i < n; ++i) {
+        if (dir[i] == ':' || dir[i] == '?' || dir[i] == '*' || dir[i] == '"' ||
+            dir[i] == '<' || dir[i] == '>' || dir[i] == '|' || dir[i] < 32)
+            return 123;
+        if (dir[i - 1] == '\\' && dir[i] == '.' && dir[i + 1] == '.' &&
+            (!dir[i + 2] || dir[i + 2] == '\\'))
+            return 161;
+    }
+    for (unsigned i = 3; i <= n; ++i) {
+        if (i < n && (dir[i] != '\\' || dir[i - 1] == '\\'))
+            continue;
+        dir[i] = 0;
+        unsigned attr = GetFileAttributesW(dir);
+        if (attr == UINT32_MAX) {
+            if (CreateDirectoryW(dir, 0)) {
+                if (i == n)
+                    return 0;
+            } else {
+                unsigned error = GetLastError();
+                // Another creator may have won the race for a parent.
+                if (i == n || (error != 183 && error != 80))
+                    return error ? (int)error : 5;
+                attr = GetFileAttributesW(dir);
+                if (attr == UINT32_MAX)
+                    return error;
+            }
+        }
+        if (i == n)
+            return (attr & 16) ? 183 : 80;
+        if (!(attr & 16))
+            return 3;
+        dir[i] = '\\';
+    }
+    return 3;
+}
+
 // CSIDL paths match the WXE drive and process profile. WXE has no
 // redirection policy so current and default destinations coincide.
 static const uint16_t *folder_path(uint32_t kind) {

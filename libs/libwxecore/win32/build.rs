@@ -187,6 +187,7 @@ pub fn build() {
                 "/export:RaiseException=_RaiseException@16",
                 "/export:RtlUnwind=_RtlUnwind@16",
                 "profile32.obj",
+                "/export:SHCreateDirectory=_SHCreateDirectory@8,@165",
                 "shlwapi32.obj",
                 "/export:QISearch=_QISearch@16,@219",
                 "nls32.obj",

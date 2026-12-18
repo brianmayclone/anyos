@@ -980,7 +980,13 @@ fn build_export_section(
 ) -> Vec<u8> {
     let n = exports.len();
     let eat_off = 40usize;
-    let name_ptrs_off = eat_off + n * 4;
+    // Shell32 clients delay-load SHCreateDirectory by its stable ordinal.
+    // Keep the names sorted for binary search, but reserve EAT index 164.
+    let shell_create = dll_name.eq_ignore_ascii_case("shell32.dll")
+        .then(|| exports.iter().position(|e| e.name == "SHCreateDirectory"))
+        .flatten();
+    let functions = if shell_create.is_some() { n.max(165) } else { n };
+    let name_ptrs_off = eat_off + functions * 4;
     let ordinals_off = name_ptrs_off + n * 4;
     let mut edata = vec![0u8; ordinals_off + n * 2];
 
@@ -998,20 +1004,25 @@ fn build_export_section(
 
     put_u32(&mut edata, 12, edata_rva + dll_name_off as u32);
     put_u32(&mut edata, 16, 1);
-    put_u32(&mut edata, 20, n as u32);
+    put_u32(&mut edata, 20, functions as u32);
     put_u32(&mut edata, 24, n as u32);
     put_u32(&mut edata, 28, edata_rva + eat_off as u32);
     put_u32(&mut edata, 32, edata_rva + name_ptrs_off as u32);
     put_u32(&mut edata, 36, edata_rva + ordinals_off as u32);
 
     for (idx, rva) in function_rvas.iter().enumerate() {
-        put_u32(&mut edata, eat_off + idx * 4, *rva);
+        let slot = match shell_create {
+            Some(original) if idx == original => 164,
+            Some(original) if idx == 164 => original,
+            _ => idx,
+        };
+        put_u32(&mut edata, eat_off + slot * 4, *rva);
         put_u32(
             &mut edata,
             name_ptrs_off + idx * 4,
             edata_rva + name_offsets[idx] as u32,
         );
-        put_u16(&mut edata, ordinals_off + idx * 2, idx as u16);
+        put_u16(&mut edata, ordinals_off + idx * 2, slot as u16);
     }
 
     edata

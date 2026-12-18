@@ -661,6 +661,7 @@ ole32.dll!CoTaskMemRealloc=forward:wxegdi.dll!CoTaskMemRealloc
 setupapi.dll!SetupIterateCabinetW=forward:wxegdi.dll!SetupIterateCabinetW
 shell32.dll!Shell_NotifyIconW=forward:wxegdi.dll!Shell_NotifyIconW
 shell32.dll!Shell_NotifyIconA=forward:wxegdi.dll!Shell_NotifyIconA
+shell32.dll!SHCreateDirectory=forward:wxegdi.dll!SHCreateDirectory
 shell32.dll!SHGetKnownFolderPath=forward:wxegdi.dll!SHGetKnownFolderPath
 shell32.dll!ShellExecuteExW=forward:wxegdi.dll!ShellExecuteExW
 shell32.dll!ShellExecuteExA=forward:wxegdi.dll!ShellExecuteExA
