@@ -271,9 +271,11 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             | WXE_NT_QUERY_PERFORMANCE_COUNTER
             | WXE_NT_QUERY_SYSTEM_TIME
             | WXE_NT_DELAY_EXECUTION
-            | 0x02c1 // Local RPC polls can run once per millisecond.
+            | 0x02a0 | 0x02c1 // Child and local RPC polls can run once per millisecond.
             | 0x02b2 | 0x02b3 // OutputDebugStringA/W already log their payload
-            | libwxeui::TRY_MESSAGE
+            // Translation and procedure lookup run for each dispatched message.
+            // Keep window registration, creation and destruction in the trace.
+            | libwxeui::TRY_MESSAGE | libwxeui::TRANSLATE | libwxeui::PROCEDURE
     ) && !(nr == handles::WAIT && a2 == 0) {
         crate::serial_verbose_println!(
             "wxe svc {:#06x} rip={:#x} a1={:#x} a2={:#x} a3={:#x} a4={:#x}",
