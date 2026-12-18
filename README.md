@@ -75,17 +75,16 @@ separately. The [compatibility guide](docs/lxe/cli.md) covers tested workflows a
 
 ### DaVinci Resolve on anyOS
 
+[![DaVinci Resolve 21 open on the anyOS desktop in Full HD with the Media Pool, viewer, timeline and Dock](assets/screenshots/anyos-resolve-editor.png)](assets/screenshots/anyos-resolve-editor.png)
+
 [DaVinci Resolve Free 21.2.2](docs/lxe/README.md#davinci-resolve-free)
-opened its editor on the anyOS desktop through LXE. In the session
-shown below, we saved a project and created an empty timeline. The
-project database retained that timeline after Resolve closed.
+opens its editor at 1920 × 1080 on anyOS through LXE. In a separate
+session, we saved a project and created an empty timeline. The project
+database retained the timeline after Resolve closed.
 
-| Create a project | Create a timeline in the editor |
-|:---:|:---:|
-| [![DaVinci Resolve 21 Project Manager with the New Project dialog above the anyOS Dock](assets/screenshots/anyos-resolve-project.png)](assets/screenshots/anyos-resolve-project.png) | [![DaVinci Resolve editor showing the Media Pool, viewer and Create New Timeline dialog on anyOS](assets/screenshots/anyos-resolve-timeline.png)](assets/screenshots/anyos-resolve-timeline.png) |
-
-[View the editor at full size](assets/screenshots/anyos-resolve-editor.png) ·
-[How the shared GPU works](docs/lxe/grid.md#davinci-resolve-free)
+[Create a project](assets/screenshots/anyos-resolve-project.png) ·
+[New timeline dialog](assets/screenshots/anyos-resolve-timeline.png) ·
+[Shared GPU setup](docs/lxe/grid.md#davinci-resolve-free)
 
 Resolve still stops while [rendering the first frame](https://github.com/brianmayclone/anyos/issues/596).
 Playback and export remain unverified.

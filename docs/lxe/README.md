@@ -53,9 +53,13 @@ for [Audacity](cli.md#audacity), [Blender](cli.md#blender),
 
 [![DaVinci Resolve Free editor with the anyOS menu bar and Dock](../../assets/screenshots/anyos-resolve-editor.png)](../../assets/screenshots/anyos-resolve-editor.png)
 
-[New project](../../assets/screenshots/anyos-resolve-project.png) ·
-[New timeline](../../assets/screenshots/anyos-resolve-timeline.png) ·
-[Rendering status](grid.md#davinci-resolve-free)
+The Full HD capture above shows the editor running in an anyOS VM.
+The two captures below show project creation and the timeline dialog
+in a separate 1024 × 768 session.
+
+| Project Manager | Create New Timeline |
+|:---:|:---:|
+| [![Start a new local project in Resolve](../../assets/screenshots/anyos-resolve-project.png)](../../assets/screenshots/anyos-resolve-project.png) | [![Resolve timeline settings in the editor](../../assets/screenshots/anyos-resolve-timeline.png)](../../assets/screenshots/anyos-resolve-timeline.png) |
 
 Version 21.2.2 for Linux installs in a Debian Bookworm LXE guest. The
 vendor installer writes to `/opt/resolve`. Running `lxe apps` publishes
