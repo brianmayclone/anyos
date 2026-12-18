@@ -226,6 +226,24 @@ static int exercise(Dom *o) {
         !string_is(entry, 26, L"two <3!") || lookup(entry, 37, L"missing", &attr) != 1 || attr)
         return 16;
     release(entry);
+    Dom *translated;
+    if (lookup(o, 36, L"//Setup/Item[translate(@name, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', "
+                      L"'abcdefghijklmnopqrstuvwxyz')='a&b']", &translated) ||
+        SLOT(translated, 8, U *)(translated, &count) || count != 1 ||
+        child(translated, 9, &entry) || !string_is(entry, 26, L"one"))
+        return 53;
+    release(entry);
+    release(translated);
+    if (lookup(o, 37, L"//Item[ translate(@name,'AAB&','xyZ') = 'xZ' ]", &entry) ||
+        !string_is(entry, 26, L"one"))
+        return 54;
+    release(entry);
+    if (lookup(o, 37, L"//Item[translate(@missing,'a','b')='']", &entry))
+        return 55;
+    release(entry);
+    if (lookup(o, 37, L"//Item[translate(@name,'A')='a']", &entry) != 0x80070057 || entry ||
+        lookup(o, 37, L"//Item[translate(@name,'A','a')='a']", &entry) != 1 || entry)
+        return 56;
     if (lookup(o, 37, L"//Item/@name", &attr) || !string_is(attr, 7, L"name") ||
         !string_is(attr, 26, L"A&B"))
         return 17;

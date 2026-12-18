@@ -499,7 +499,7 @@ static u32 __stdcall attributes(Object *o, Object **out) {
 // suffices, even with repeated names.
 typedef struct {
     u32 kind;
-    XmlSlice name, attr, value;
+    XmlSlice name, attr, value, from, to;
 } Step;
 static XmlSlice path_name(const u16 **cursor) {
     const u16 *s = *cursor;
@@ -507,6 +507,60 @@ static XmlSlice path_name(const u16 **cursor) {
         while (xml_name_char(**cursor))
             ++*cursor;
     return (XmlSlice){s, *cursor - s};
+}
+static void path_spaces(const u16 **s) {
+    while (**s == ' ' || **s == '\r' || **s == '\n' || **s == '\t')
+        ++*s;
+}
+static int path_token(const u16 **s, u16 token) {
+    path_spaces(s);
+    if (**s != token)
+        return 0;
+    ++*s;
+    path_spaces(s);
+    return 1;
+}
+static int path_literal(const u16 **cursor, XmlSlice *value) {
+    const u16 *s = *cursor;
+    u16 quote = *s;
+    if (quote != '\'' && quote != '"')
+        return 0;
+    value->p = ++s;
+    while (*s && *s != quote)
+        ++s;
+    if (!*s)
+        return 0;
+    value->len = s - value->p;
+    *cursor = s + 1;
+    return 1;
+}
+static u32 path_char(XmlSlice *s) {
+    u32 ch = *s->p++;
+    --s->len;
+    if (ch >= 0xd800 && ch <= 0xdbff && s->len && (*s->p & 0xfc00) == 0xdc00) {
+        ch = 0x10000 + ((ch - 0xd800) << 10) + (*s->p++ - 0xdc00);
+        --s->len;
+    }
+    return ch;
+}
+// XPath translate() uses the first occurrence of each source character.
+// A shorter replacement string deletes characters with no counterpart.
+static int translated_equal(XmlSlice input, const Step *step) {
+    XmlSlice expected = step->value;
+    while (input.len) {
+        u32 ch = path_char(&input);
+        XmlSlice from = step->from, to = step->to;
+        while (from.len) {
+            u32 src = path_char(&from), dst = to.len ? path_char(&to) : 0;
+            if (src == ch) {
+                ch = dst;
+                break;
+            }
+        }
+        if (ch && (!expected.len || path_char(&expected) != ch))
+            return 0;
+    }
+    return !expected.len;
 }
 static int path_step(const u16 **cursor, Step *step) {
     const u16 *s = *cursor;
@@ -528,23 +582,28 @@ static int path_step(const u16 **cursor, Step *step) {
             s += 2;
         }
     }
-    if (step->kind == XML_ELEMENT && *s == '[' && s[1] == '@') {
-        s += 2;
+    if (step->kind == XML_ELEMENT && *s == '[') {
+        ++s;
+        path_spaces(&s);
+        int translate = *s != '@';
+        if (translate && (!xml_equal(path_name(&s), (XmlSlice){L"translate", 9}) ||
+                          !path_token(&s, '(')))
+            return 0;
+        if (!path_token(&s, '@'))
+            return 0;
         step->attr = path_name(&s);
         if (!step->attr.len)
             return 0;
-        if (*s == '=') {
-            u16 quote = *++s;
-            if (quote != '\'' && quote != '"')
+        if (translate && (!path_token(&s, ',') || !path_literal(&s, &step->from) ||
+                          !path_token(&s, ',') || !path_literal(&s, &step->to) ||
+                          !path_token(&s, ')')))
+            return 0;
+        if (path_token(&s, '=')) {
+            if (!path_literal(&s, &step->value))
                 return 0;
-            step->value.p = ++s;
-            while (*s && *s != quote)
-                ++s;
-            if (!*s)
-                return 0;
-            step->value.len = s - step->value.p;
-            ++s;
-        }
+        } else if (translate)
+            return 0;
+        path_spaces(&s);
         if (*s++ != ']')
             return 0;
     }
@@ -560,7 +619,11 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
             return 0;
         if (s->attr.len) {
             u32 a = find_attr(nodes, i, s->attr);
-            if (!a || (s->value.p && !xml_equal(s->value, nodes[a].value)))
+            if (s->from.p) {
+                // An absent attribute converts to the empty XPath string.
+                if (!translated_equal(a ? nodes[a].value : (XmlSlice){0}, s))
+                    return 0;
+            } else if (!a || (s->value.p && !xml_equal(s->value, nodes[a].value)))
                 return 0;
         }
         i = n->parent;
