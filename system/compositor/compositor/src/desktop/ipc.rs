@@ -637,10 +637,6 @@ impl Desktop {
                 self.clipboard_data = data.to_vec();
                 self.clipboard_format = format;
                 anyos_std::ipc::shm_unmap(shm_id);
-                let preview_len = len.min(40);
-                let preview =
-                    core::str::from_utf8(&self.clipboard_data[..preview_len]).unwrap_or("(binary)");
-                anyos_std::println!("[clipboard] SET ok: {} bytes, preview='{}'", len, preview);
                 None
             }
             proto::CMD_GET_CLIPBOARD => {

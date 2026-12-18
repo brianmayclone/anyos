@@ -7,7 +7,7 @@
 # SPDX-License-Identifier: MIT
 
 # Run anyOS in QEMU on Windows
-# Usage: .\scripts\run.ps1 [-Vmware] [-Std] [-Virtio] [-Virgl] [-Res "WxH"] [-Ide] [-Cdrom] [-Audio] [-Usb] [-Uefi] [-Kvm] [-Fwd "H:G","H:G"] [-Wifi] [-PersistPower] [-VBox] [-VMwareWS]
+# Usage: .\scripts\run.ps1 [-Vmware] [-Std] [-Virtio] [-Virgl] [-Res "WxH"] [-Ide] [-Cdrom] [-Audio] [-Usb] [-Uefi] [-Kvm] [-Fwd "H:G","H:G"] [-Wifi] [-PersistPower] [-Clipboard | -Spice] [-VBox] [-VMwareWS]
 #
 #   -VBox     Start VirtualBox VM named 'anyos' and stream its COM1 serial output here
 #   -VMwareWS Start VMware Workstation VM named 'anyos' and stream its COM1 serial output here
@@ -20,6 +20,8 @@
 #   -Cdrom    Boot from ISO image (CD-ROM) instead of hard drive
 #   -Audio    Enable AC'97 audio device
 #   -Usb      Enable USB controller with keyboard + mouse devices
+#   -Clipboard Share text via the QEMU GTK display and qemu-vdagent
+#   -Spice    Share text via a SPICE viewer on localhost (port 5930)
 #   -Uefi     Boot via UEFI (OVMF) instead of BIOS
 #   -Kvm      Enable hardware virtualization (WHPX on Windows)
 #   -Fwd H:G  Forward host port H to guest port G (TCP). Repeatable.
@@ -42,11 +44,20 @@ param(
     [switch]$Kvm,
     [switch]$Wifi,
     [switch]$PersistPower,
+    [switch]$Clipboard,
+    [switch]$Spice,
     [string]$Res = "",
     [string[]]$Fwd = @()
 )
 
 $ErrorActionPreference = "Stop"
+
+if (($Clipboard -or $Spice) -and ($VBox -or $VMwareWS)) {
+    throw "Clipboard sharing via -Clipboard or -Spice requires QEMU."
+}
+if ($Clipboard -and ($Virgl -or $Spice)) {
+    throw "-Clipboard requires GTK. Use -Spice alone for a SPICE viewer or with -Virgl for SDL."
+}
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectDir = Split-Path -Parent $ScriptDir
@@ -654,6 +665,26 @@ if ($Kvm) {
 if (($Virtio -or $Virgl) -and -not $Usb) {
     $args += "-usb"
     $args += "-device", "usb-tablet"
+}
+
+if ($Clipboard -or $Spice) {
+    $args += "-device", "virtio-serial"
+    if ($Spice) {
+        $args += "-spice", "port=5930,addr=127.0.0.1,disable-ticketing=on,agent-mouse=off,disable-agent-file-xfer=on"
+        $args += "-chardev", "spicevmc,id=vdagent,name=vdagent"
+        Write-Host "Connect for clipboard sharing: remote-viewer spice://127.0.0.1:5930"
+    } else {
+        $display = "gtk"
+        & $qemu -display "gtk,clipboard=on" -version *> $null
+        if ($LASTEXITCODE -eq 0) {
+            $display = "gtk,clipboard=on"
+        } else {
+            Write-Warning "GTK clipboard depends on QEMU build options. If unavailable, use -Spice with remote-viewer."
+        }
+        $args += "-display", $display
+        $args += "-chardev", "qemu-vdagent,id=vdagent,clipboard=on"
+    }
+    $args += "-device", "virtserialport,chardev=vdagent,name=com.redhat.spice.0"
 }
 
 # Resolution label

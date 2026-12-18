@@ -4422,16 +4422,8 @@ pub extern "C" fn anyui_clipboard_get(out: *mut u8, capacity: u32) -> u32 {
                 core::ptr::copy_nonoverlapping(data.as_ptr(), out, copy_len);
             }
         }
-        let preview_len = copy_len.min(30);
-        let preview = core::str::from_utf8(&data[..preview_len]).unwrap_or("?");
-        crate::log!(
-            "[anyui_clipboard_get] got {} bytes: '{}'",
-            copy_len,
-            preview
-        );
         copy_len as u32
     } else {
-        crate::log!("[anyui_clipboard_get] empty");
         0
     }
 }
