@@ -177,8 +177,8 @@ Handle WIN(OpenServiceW, 12) OpenServiceW(Handle manager, const u16 *name, u32 a
         return 0;
     return publish(SERVICE, access, name);
 }
-// WXE cannot launch services yet. A registered executable remains stopped
-// with no PID. Do not infer a running service from the presence of a key.
+enum { SC_START = 2, SC_QUERY, SC_CONTROL, SC_CONNECT, SC_READY,
+       SC_STATUS, SC_POLL, SC_REPLY, NO_ACTIVE_SERVICE = 1062 };
 static int status(Handle h, u32 *out, u32 bytes, u32 *needed, u32 count) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, QUERY_STATUS, name))
@@ -199,6 +199,14 @@ static int status(Handle h, u32 *out, u32 bytes, u32 *needed, u32 count) {
     RegCloseKey(key);
     if (!ok)
         return 0;
+    u32 live[9];
+    u32 err = WxeService(SC_QUERY, (Handle)name, (Handle)live, 0);
+    if (!err) {
+        __builtin_memcpy(out, live, count * 4);
+        return 1;
+    }
+    if (err != NO_ACTIVE_SERVICE)
+        return fail(err);
     out[0] = type;
     out[1] = 1; // SERVICE_STOPPED
     for (unsigned i = 2; i < count; i++)
@@ -267,6 +275,8 @@ static int read_config(Handle key, Config *tmp, Config *out, u32 bytes, u32 *nee
     }
     if (!out)
         return fail(INVALID);
+    if (tmp == out)
+        return 1;
     tmp->binary = rebase(tmp->binary, tmp, out);
     tmp->group = rebase(tmp->group, tmp, out);
     tmp->dependencies = rebase(tmp->dependencies, tmp, out);
@@ -376,3 +386,4 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
 }
 
 #include "win32/service_config.h"
+#include "win32/service_dispatch.h"

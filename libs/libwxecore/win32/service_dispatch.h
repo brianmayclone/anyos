@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: MIT
+// Own-process WXE service dispatch. Control callbacks and ServiceMain run
+// inside the launched PE. No callback pointer crosses the kernel boundary.
+#pragma once
+
+typedef u32 (__stdcall *ServiceThread)(void *);
+typedef void (__stdcall *ServiceMain)(u32, u16 **);
+typedef void (__stdcall *ServiceHandler)(u32);
+typedef u32 (__stdcall *ServiceHandlerEx)(u32, u32, void *, void *);
+DISPATCH_IMPORT Handle __stdcall CreateThread(const u32 *, uintptr_t, ServiceThread, void *, u32, u32 *);
+DISPATCH_IMPORT u32 __stdcall ExpandEnvironmentStringsW(const u16 *, u16 *, u32);
+extern int wxe_split_executable(const void *, int, u16 [512], const void **);
+
+enum { ARGUMENTS = 32, ARG_UNITS = (8192 - 4) / 2, STATUS_HANDLE = 0x5e000001 };
+typedef struct {
+    u32 count;
+    u16 data[ARG_UNITS];
+} ServiceArgs;
+typedef struct {
+    uint64_t image, tail;
+    ServiceArgs args;
+} StartPacket;
+_Static_assert(offsetof(StartPacket, args) == 16 && sizeof(ServiceArgs) == 8192, "WXE service packet");
+
+static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u16 **args) {
+    if (cfg->start == 4)
+        return 1058;
+    if (cfg->type != 16 || (cfg->start != 2 && cfg->start != 3) ||
+        (cfg->dependencies && *cfg->dependencies))
+        return UNSUPPORTED;
+    if (cfg->account && *cfg->account && !equal(cfg->account, L"LocalSystem"))
+        return 1057;
+    if (!cfg->binary || !*cfg->binary)
+        return BAD_DATA;
+    Handle heap = GetProcessHeap();
+    StartPacket *packet = HeapAlloc(heap, 8, sizeof(StartPacket) + MAX_CONFIG);
+    if (!packet)
+        return 8;
+    u16 *line = (u16 *)(packet + 1), image[512];
+    const void *tail;
+    u32 err = 0;
+    u32 n = ExpandEnvironmentStringsW(cfg->binary, line, MAX_CONFIG / 2);
+    if (!n || n > MAX_CONFIG / 2)
+        err = 206;
+    else if (!wxe_split_executable(line, 1, image, &tail))
+        err = GetLastError();
+    else if (!*image)
+        err = BAD_DATA;
+    else {
+        packet->image = (Handle)image;
+        packet->tail = (Handle)tail;
+        packet->args.count = count + 1;
+        u32 used = 0;
+        for (u32 i = 0; i <= count; ++i) {
+            const u16 *arg = i ? args[i - 1] : name;
+            if (!arg) {
+                err = INVALID;
+                break;
+            }
+            u32 chars = length(arg, ARG_UNITS - used);
+            if (chars >= ARG_UNITS - used) {
+                err = 206;
+                break;
+            }
+            __builtin_memcpy(packet->args.data + used, arg, 2 * (chars + 1));
+            used += chars + 1;
+        }
+        if (!err)
+            err = WxeService(SC_START, (Handle)name, (Handle)packet, 4 + 2 * used);
+    }
+    HeapFree(heap, 0, packet);
+    return err;
+}
+
+int WIN(StartServiceW, 12) StartServiceW(Handle h, u32 count, const u16 **args) {
+    u16 name[MAX_NAME + 1];
+    if (!lookup(h, SERVICE, 0x10, name))
+        return 0;
+    if (count > ARGUMENTS || (count && !args))
+        return fail(INVALID);
+    Handle key;
+    if (!service_key(name, &key))
+        return 0;
+    Handle heap = GetProcessHeap();
+    Config *cfg = HeapAlloc(heap, 8, MAX_CONFIG);
+    u32 need;
+    int ok = cfg && read_config(key, cfg, cfg, MAX_CONFIG, &need);
+    u32 err = !cfg ? 8 : !ok ? GetLastError() : 0;
+    RegCloseKey(key);
+    if (!err)
+        err = launch_service(name, cfg, count, args);
+    if (cfg)
+        HeapFree(heap, 0, cfg);
+    return err ? fail(err) : 1;
+}
+
+int WIN(ControlService, 12) ControlService(Handle h, u32 control, u32 *out) {
+    u16 name[MAX_NAME + 1];
+    if (!out)
+        return fail(INVALID);
+    if (control != 1 && control != 4)
+        return fail(1052);
+    if (!lookup(h, SERVICE, control == 1 ? 0x20 : 0x80, name))
+        return 0;
+    u32 err = WxeService(SC_CONTROL, (Handle)name, control, (Handle)out);
+    return err ? fail(err) : 1;
+}
+
+typedef struct {
+    const u16 *name;
+    ServiceMain main;
+} TableEntry;
+typedef struct {
+    ServiceArgs args;
+    ServiceMain main;
+    u16 *argv[ARGUMENTS + 2];
+} ServiceWork;
+static struct {
+    int active;
+    ServiceHandler basic;
+    ServiceHandlerEx extended;
+    void *context;
+} dispatcher;
+
+static Handle register_handler(const u16 *name, ServiceHandler basic, ServiceHandlerEx extended, void *ctx) {
+    if (!name || (!basic && !extended))
+        return fail(INVALID);
+    enter();
+    int active = dispatcher.active;
+    if (active) {
+        dispatcher.basic = basic;
+        dispatcher.extended = extended;
+        dispatcher.context = ctx;
+    }
+    leave();
+    return active ? STATUS_HANDLE : fail(1063);
+}
+Handle WIN(RegisterServiceCtrlHandlerExW, 12)
+RegisterServiceCtrlHandlerExW(const u16 *name, ServiceHandlerEx handler, void *context) {
+    return register_handler(name, NULL, handler, context);
+}
+Handle WIN(RegisterServiceCtrlHandlerW, 8)
+RegisterServiceCtrlHandlerW(const u16 *name, ServiceHandler handler) {
+    return register_handler(name, handler, NULL, NULL);
+}
+int WIN(SetServiceStatus, 8) SetServiceStatus(Handle handle, const u32 *status) {
+    enter();
+    int valid = handle == STATUS_HANDLE && dispatcher.active && (dispatcher.basic || dispatcher.extended);
+    leave();
+    if (!valid)
+        return fail(BAD_HANDLE);
+    if (!status)
+        return fail(INVALID);
+    u32 err = WxeService(SC_STATUS, (Handle)status, 0, 0);
+    return err ? fail(err) : 1;
+}
+static u32 __stdcall service_worker(void *arg) {
+    ServiceWork *work = arg;
+    work->main(work->args.count, work->argv);
+    HeapFree(GetProcessHeap(), 0, work);
+    return 0;
+}
+
+static u32 serve_controls(Handle thread) {
+    u32 err = WxeService(SC_READY, 0, 0, 0);
+    while (!err) {
+        u32 code;
+        err = WxeService(SC_POLL, (Handle)&code, 0, 0);
+        if (err == NO_ACTIVE_SERVICE)
+            return 0;
+        if (err == 997) {
+            u32 result = dispatch_wait(thread, 10);
+            if (result == 258) {
+                err = 0;
+                continue;
+            }
+            if (result)
+                return GetLastError();
+            // The thread returned. It may have just published STOPPED.
+            err = WxeService(SC_POLL, (Handle)&code, 0, 0);
+            if (err == NO_ACTIVE_SERVICE)
+                return 0;
+            if (err == 997)
+                return 1067;
+        }
+        if (err)
+            return err;
+        enter();
+        ServiceHandler basic = dispatcher.basic;
+        ServiceHandlerEx extended = dispatcher.extended;
+        void *ctx = dispatcher.context;
+        leave();
+        // User code may call SetServiceStatus; hold no service table lock.
+        u32 reply = 0;
+        if (extended)
+            reply = extended(code, 0, NULL, ctx);
+        else if (basic)
+            basic(code);
+        else
+            reply = 1052;
+        err = WxeService(SC_REPLY, reply, 0, 0);
+    }
+    return err;
+}
+
+int WIN(StartServiceCtrlDispatcherW, 4) StartServiceCtrlDispatcherW(const TableEntry *table) {
+    if (!table || !table->name || !table->main)
+        return fail(INVALID);
+    if (table[1].name || table[1].main)
+        return fail(UNSUPPORTED);
+    Handle heap = GetProcessHeap();
+    ServiceWork *work = HeapAlloc(heap, 8, sizeof(ServiceWork));
+    if (!work)
+        return fail(8);
+    u32 err = 997;
+    for (unsigned attempt = 0; attempt < 1000 && err == 997; ++attempt) {
+        err = WxeService(SC_CONNECT, (Handle)&work->args, 0, 0);
+        if (err == 997)
+            Sleep(1);
+    }
+    if (err) {
+        HeapFree(heap, 0, work);
+        return fail(err == 997 ? 1063 : err);
+    }
+    work->main = table->main;
+    u16 *arg = work->args.data;
+    for (u32 i = 0; i < work->args.count; ++i) {
+        work->argv[i] = arg;
+        while (*arg++)
+            ;
+    }
+    enter();
+    dispatcher.active = 1;
+    leave();
+    Handle thread = CreateThread(NULL, 0, service_worker, work, 0, NULL);
+    if (!thread) {
+        err = GetLastError();
+        HeapFree(heap, 0, work);
+    } else {
+        err = serve_controls(thread);
+        dispatch_close(thread);
+    }
+    enter();
+    dispatcher.active = 0;
+    dispatcher.basic = NULL;
+    dispatcher.extended = NULL;
+    dispatcher.context = NULL;
+    leave();
+    return err ? fail(err) : 1;
+}

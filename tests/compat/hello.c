@@ -56,11 +56,16 @@ IMPORT __declspec(noreturn) void _exit(int);
 
 static void at_child_exit(void) { ExitProcess(88); }
 
+int run_service_probe(void);
 int test_notify_click(void);
 int test_visible_window_data(void);
 int test_raw_window(void);
 void mainCRTStartup(void) {
   const Unit *mode = _get_wide_winmain_command_line();
+  if (mode && CompareStringOrdinal(mode, -1, L"qsvc", -1, 0) == 2)
+    ExitProcess(80);
+  if (mode && CompareStringOrdinal(mode, -1, L"zsvc", -1, 0) == 2)
+    ExitProcess(run_service_probe());
   if (mode && CompareStringOrdinal(mode, -1, L"tray", -1, 0) == 2)
     ExitProcess(test_notify_click() ? 77 : 78);
   if (mode && CompareStringOrdinal(mode, -1, L"wdata", -1, 0) == 2)

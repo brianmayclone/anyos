@@ -17,6 +17,8 @@ typedef uintptr_t (__stdcall *CreateServiceProc)(
     uintptr_t, const uint16_t *, const uint16_t *, unsigned, unsigned, unsigned, unsigned,
     const uint16_t *, const uint16_t *, unsigned *, const uint16_t *, const uint16_t *, const uint16_t *);
 
+#include "windows_service_process.h"
+
 static int test_service_security(uintptr_t sc, const uint16_t *name, uintptr_t old) {
     uintptr_t module = GetModuleHandleA("advapi32.dll");
     typedef int (__stdcall *Set)(uintptr_t, unsigned, const void *);
@@ -100,7 +102,9 @@ static int test_service_install(void) {
     for (unsigned i = 0; i < sizeof path / 2; ++i)
         if (cfg.path[i] != path[i])
             return 565;
-    int result = test_service_security(sc, name, h);
+    int result = test_service_process(sc, create);
+    if (!result)
+        result = test_service_security(sc, name, h);
     if (result)
         return result;
     if (!CloseServiceHandle(h) || RegDeleteKeyExW(0x80000002u, key, 0x100, 0) ||

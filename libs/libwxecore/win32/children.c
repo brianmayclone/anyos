@@ -87,23 +87,10 @@ int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
 static u32 unit(const void *p, unsigned pos, int wide) {
     return wide ? ((const u16 *)p)[pos] : ((const uint8_t *)p)[pos];
 }
-static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  Result *out, int wide);
-static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
-                 const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
-    if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
-        SetLastError(87);
-        return 0;
-    }
-    // WXE starts console children without allocating a new console and
-    // uses NORMAL_PRIORITY_CLASS. STARTF_USESTDHANDLES selects a remap.
-    if (pa || ta || (flags & ~0x08000020u) || env || (startup->flags & ~0x100u) ||
-        (startup->flags && !inherit)) {
-        SetLastError(50);
-        return 0;
-    }
-    u16 name[512];
-    const void *tail = NULL;
+// Keep CreateProcess and the WXE service loader on the same quoted
+// executable/argument boundary. Neither command line invokes a shell.
+int wxe_split_executable(const void *line, int wide, u16 name[512], const void **tail) {
+    *tail = NULL;
     if (line) {
         unsigned n = 0, i = 0;
         int quoted = 0;
@@ -134,13 +121,34 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             name[n] = 0;
         else
             ((uint8_t *)name)[n] = 0;
-        if (!app)
-            app = name;
         while (unit(line, i, wide) == ' ' || unit(line, i, wide) == '\t')
             i++;
         if (unit(line, i, wide))
-            tail = (const uint8_t *)line + i * (wide ? 2 : 1);
+            *tail = (const uint8_t *)line + i * (wide ? 2 : 1);
     }
+    return 1;
+}
+static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
+                  Result *out, int wide);
+static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
+                 const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
+    if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
+        SetLastError(87);
+        return 0;
+    }
+    // WXE starts console children without allocating a new console and
+    // uses NORMAL_PRIORITY_CLASS. STARTF_USESTDHANDLES selects a remap.
+    if (pa || ta || (flags & ~0x08000020u) || env || (startup->flags & ~0x100u) ||
+        (startup->flags && !inherit)) {
+        SetLastError(50);
+        return 0;
+    }
+    u16 name[512];
+    const void *tail = NULL;
+    if (!wxe_split_executable(line, wide, name, &tail))
+        return 0;
+    if (!app)
+        app = name;
     if (!app || !unit(app, 0, wide)) {
         SetLastError(87);
         return 0;

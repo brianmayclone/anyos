@@ -27,6 +27,8 @@ pub(crate) mod registry;
 mod resources;
 mod rpc;
 mod security;
+#[cfg(target_arch = "x86_64")]
+mod services;
 mod sharing;
 mod ui;
 
@@ -249,6 +251,8 @@ pub fn register_process(init: WxeProcessInit) {
 
 pub fn cleanup_process(pd: u64) {
     rpc::cleanup(pd);
+    #[cfg(target_arch = "x86_64")]
+    services::cleanup(pd);
     let mut table = WXE_PROCESSES.lock();
     table.retain(|proc| proc.pd != pd);
 }
@@ -276,7 +280,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             // Translation and procedure lookup run for each dispatched message.
             // Keep window registration, creation and destruction in the trace.
             | libwxeui::TRY_MESSAGE | libwxeui::TRANSLATE | libwxeui::PROCEDURE
-    ) && !(nr == handles::WAIT && a2 == 0) {
+    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) {
         crate::serial_verbose_println!(
             "wxe svc {:#06x} rip={:#x} a1={:#x} a2={:#x} a3={:#x} a4={:#x}",
             nr,
@@ -422,6 +426,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         // streams. A redirected pipe may contain a private child protocol.
         0x02c1 => return rpc::dispatch(a1 as u32, a2, a3, a4).err().unwrap_or(0) as u64,
         0x02c2 if a1 == 1 => return security::service_mask(a2, a3, a4).err().unwrap_or(0) as u64,
+        #[cfg(target_arch = "x86_64")]
+        0x02c2 => return services::dispatch(a1 as u32, a2, a3, a4).err().unwrap_or(0) as u64,
         0x02b2 | 0x02b3 => {
             if a1 != 0 && crate::drivers::serial::is_verbose() {
                 if nr == 0x02b3 {

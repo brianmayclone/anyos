@@ -1710,6 +1710,10 @@ int mainCRTStartup(void) {
     char **av = *__p___argv();
     uint16_t **wv = *__p___wargv();
     if (*__p___argc() == 2 && av && av[1]) {
+        if (av[1][0] == 'q')
+            return 80;
+        if (av[1][0] == 'z')
+            return run_service_probe();
         if (av[1][0] == 'j')
             return ndr_child();
         if (av[1][0] == 'p') {
