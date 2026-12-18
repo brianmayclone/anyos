@@ -96,6 +96,28 @@ int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
 int WIN(GetDeviceCaps, 8) GetDeviceCaps(u32 handle, int cap) {
     return context(handle) ? wxe_call(0x144, cap, 0, 0, 0) : 0;
 }
+static Rect screen_rect(void) {
+    return (Rect){0, 0, wxe_call(0x144, 8, 0, 0, 0), wxe_call(0x144, 10, 0, 0, 0)};
+}
+#include "../monitor.h"
+
+int __stdcall GetWindowRect(u32 window, void *rect);
+u32 WIN(MonitorFromWindow, 8) MonitorFromWindow(u32 window, u32 flags) {
+    if (flags == 1 || flags == 2) return 1; // DEFAULTTOPRIMARY or DEFAULTTONEAREST
+    if (flags > 2 || !window) return 0;
+    if (window == 1) return 1; // desktop
+    Rect r;
+    if (!GetWindowRect(window, &r)) return 0;
+    Rect screen = screen_rect();
+    return r.left < r.right && r.top < r.bottom && r.right > 0 && r.bottom > 0 &&
+           r.left < screen.right && r.top < screen.bottom;
+}
+u32 WIN(MonitorFromPoint, 12) MonitorFromPoint(Point pt, u32 flags) {
+    if (flags == 1 || flags == 2) return 1;
+    Rect r = screen_rect();
+    return !flags && pt.x >= 0 && pt.y >= 0 && pt.x < r.right && pt.y < r.bottom;
+}
+
 u32 WIN(GetStockObject, 4) GetStockObject(unsigned i) { return i <= 19 && i != 9 && i != 15 ? STOCK + i : 0; }
 static int stock_font(u32 h) { return h >= STOCK + 10 && h <= STOCK + 17 && h != STOCK + 15; }
 static int stock_brush(u32 h) { return h - STOCK <= 5 || h == STOCK + 18; }

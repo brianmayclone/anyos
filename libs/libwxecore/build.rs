@@ -12,6 +12,7 @@ fn main() {
     println!("cargo:rerun-if-changed=system_parameters.h");
     println!("cargo:rerun-if-changed=crt_exit.h");
     println!("cargo:rerun-if-changed=gdi_raster.h");
+    println!("cargo:rerun-if-changed=monitor.h");
     println!("cargo:rerun-if-changed=dxgi_surface.h");
     println!("cargo:rerun-if-changed=d3d_surface.h");
     println!("cargo:rerun-if-changed=d3d_device.h");

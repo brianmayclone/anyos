@@ -307,11 +307,6 @@ EXPORT int GetDeviceCaps(Handle id, int index) {
 
 // WXE presents one logical monitor per desktop. Use the same DPI policy
 // and dimensions as GetDeviceCaps, including before the first window.
-typedef struct {
-  uint32_t size;
-  Rect monitor, work;
-  uint32_t flags;
-} MonitorInfo;
 typedef int (*MonitorProc)(Handle, Handle, const Rect *, intptr_t);
 
 static Rect screen_rect(void) {
@@ -332,36 +327,7 @@ EXPORT int EnumDisplayMonitors(Handle dc, const Rect *clip, MonitorProc callback
     return 1;
   return callback(1, dc, &r, data);
 }
-extern int SystemParametersInfoW(uint32_t, uint32_t, uint32_t *, uint32_t);
-static int monitor_info(Handle monitor, MonitorInfo *info, int wide) {
-  if (monitor != 1 || !info)
-    return 0;
-  unsigned extra = wide ? 64 : 32;
-  if (info->size != sizeof(*info) && info->size != sizeof(*info) + extra)
-    return 0;
-  uint32_t work[4];
-  if (!SystemParametersInfoW(0x30, 0, work, 0))
-    return 0;
-  info->monitor = screen_rect();
-  info->work = (Rect){work[0], work[1], work[2], work[3]};
-  info->flags = 1; // MONITORINFOF_PRIMARY
-  if (info->size > sizeof(*info)) {
-    const char name[] = "\\\\.\\DISPLAY1";
-    for (unsigned i = 0; i < sizeof(name); ++i) {
-      if (wide)
-        ((uint16_t *)(info + 1))[i] = name[i];
-      else
-        ((char *)(info + 1))[i] = name[i];
-    }
-  }
-  return 1;
-}
-EXPORT int GetMonitorInfoA(Handle monitor, MonitorInfo *info) {
-  return monitor_info(monitor, info, 0);
-}
-EXPORT int GetMonitorInfoW(Handle monitor, MonitorInfo *info) {
-  return monitor_info(monitor, info, 1);
-}
+#include "monitor.h"
 EXPORT Handle MonitorFromPoint(Point pt, unsigned flags) {
   Rect r = screen_rect();
   return (pt.x >= 0 && pt.y >= 0 && pt.x < r.right && pt.y < r.bottom)
