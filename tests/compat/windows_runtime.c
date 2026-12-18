@@ -53,6 +53,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_ucrt_util.h"
 #include "windows_ucrt_numbers.h"
 #include "windows_winrt.h"
+#include "windows_dos_paths.h"
 #include "windows_sddl.h"
 #include "windows_named_events.h"
 #include "windows_heap_size.h"
@@ -297,6 +298,8 @@ void test_runtime(void) {
     test_children();
     test_tokens();
     test_locale();
+    if (!test_dos_paths())
+        ExitProcess(251);
     test_shell_paths();
     if (!known_folder_test()) ExitProcess(187);
     int deletion = test_registry_delete();

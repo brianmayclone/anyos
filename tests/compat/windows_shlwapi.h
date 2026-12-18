@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Exercise both static imports and the name/ordinal lookup used by delay loading.
+API uint16_t *PathBuildRootW(uint16_t *, int);
 API int PathIsRelativeW(const uint16_t *);
 API int PathGetDriveNumberW(const uint16_t *);
 API int PathIsUNCW(const uint16_t *);
@@ -14,19 +15,15 @@ static u32 __stdcall shell_addref(void *self) {
     return 2;
 }
 
+#include "windows_dos_paths.h"
+
 static int test_shlwapi(void) {
     u32 lib = LoadLibraryExA("sHlWaPi", 0, 0x800);
     void *qi = GetProcAddress(lib, "QISearch");
     if (!lib || !qi || GetProcAddress(lib, (const char *)219) != qi ||
         GetProcAddress(lib, (const char *)218) || GetLastError() != 127)
         return 0;
-    const uint16_t cmd[] = L"\"C:\\Sample Dir\\app.exe\" /play";
-    if (*PathGetArgsW(cmd) != '/' || *PathGetArgsW(L"app.exe") ||
-        !PathIsRelativeW(L"foo\\bar") || PathIsRelativeW(L"\\foo") || PathIsRelativeW(L"d:foo") ||
-        PathGetDriveNumberW(L"f:\\") != 5 || PathGetDriveNumberW(L"9:") != -1 ||
-        PathIsUNCW(L"\\server") || !PathIsUNCW(L"\\\\server\\share") ||
-        PathGetCharTypeW('*') != 4 || PathGetCharTypeW('\\') != 8 || PathGetCharTypeW('A') != 3 ||
-        PathGetCharTypeW(' ') != 1 || PathGetCharTypeW('<'))
+    if (!test_dos_paths())
         return 0;
     const u32 first[4] = {1}, second[4] = {2}, other[4] = {3}, unknown[4] = {0,0,0xc0,0x46000000};
     const struct { const u32 *iid; int offset; } table[] = {{first, 4}, {second, 8}, {0, 0}};

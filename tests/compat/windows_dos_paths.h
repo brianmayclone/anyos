@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+// PE32 uses imports from SHLWAPI. Win64 resolves the exports at run time,
+// as a client with delay-loaded shell helpers would.
+static int test_dos_paths(void) {
+#ifdef _WIN64
+    uintptr_t module = LoadLibraryA("shlwapi.dll");
+    if (!module)
+        return 0;
+#define PATH_FUNCTION(type, name, args) \
+    type (*name) args = GetProcAddress(module, #name); \
+    if (!name) return 0
+    PATH_FUNCTION(int, PathIsRelativeW, (const uint16_t *));
+    PATH_FUNCTION(int, PathIsUNCW, (const uint16_t *));
+    PATH_FUNCTION(int, PathGetDriveNumberW, (const uint16_t *));
+    PATH_FUNCTION(uint16_t *, PathBuildRootW, (uint16_t *, int));
+    PATH_FUNCTION(const uint16_t *, PathGetArgsW, (const uint16_t *));
+    PATH_FUNCTION(unsigned, PathGetCharTypeW, (uint16_t));
+#undef PATH_FUNCTION
+#endif
+    uint16_t buf[5] = {0, 0, 0, '!', 'x'};
+    if (PathBuildRootW(buf, 25) != buf || buf[0] != 'Z' || buf[1] != ':' || buf[2] != '\\' ||
+        buf[3] || buf[4] != 'x' || PathGetDriveNumberW(buf) != 25 ||
+        PathBuildRootW(buf, 26) != buf || buf[0] != 'Z' ||
+        PathBuildRootW(buf, -1) != buf || buf[0] != 'Z' || PathBuildRootW(NULL, 0))
+        return 0;
+    static const uint16_t cmd[] = L"\"C:\\Sample Dir\\app.exe\" /play";
+    if (*PathGetArgsW(cmd) != '/' || *PathGetArgsW(L"app.exe") ||
+        !PathIsRelativeW(L"foo\\bar") || PathIsRelativeW(L"\\foo") || PathIsRelativeW(L"d:foo") ||
+        PathGetDriveNumberW(L"f:\\") != 5 || PathGetDriveNumberW(L"9:") != -1 ||
+        PathIsUNCW(L"\\server") || !PathIsUNCW(L"\\\\server\\share") ||
+        PathGetCharTypeW('*') != 4 || PathGetCharTypeW('\\') != 8 || PathGetCharTypeW('A') != 3 ||
+        PathGetCharTypeW(' ') != 1 || PathGetCharTypeW('<'))
+        return 0;
+    return 1;
+}

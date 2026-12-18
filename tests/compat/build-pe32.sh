@@ -165,6 +165,7 @@ llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
 cat > "$work/shlwapi.def" <<'DEF'
 LIBRARY SHLWAPI.dll
 EXPORTS
+ PathBuildRootW@8
  PathIsRelativeW@4
  PathGetArgsW@4
  PathIsUNCW@4

@@ -2,49 +2,7 @@
 // These helpers operate on DOS strings before translation to a VFS path.
 #include "runtime.h"
 
-int WIN(PathGetDriveNumberW, 4) PathGetDriveNumberW(const u16 *path) {
-    if (!path || !*path || path[1] != ':')
-        return -1;
-    unsigned drive = (*path | 32u) - 'a';
-    return drive < 26 ? (int)drive : -1;
-}
-
-int WIN(PathIsRelativeW, 4) PathIsRelativeW(const u16 *path) {
-    return !path || !*path || (*path != '\\' && path[1] != ':');
-}
-
-int WIN(PathIsUNCW, 4) PathIsUNCW(const u16 *path) {
-    return path && path[0] == '\\' && path[1] == '\\';
-}
-
-const u16 *WIN(PathGetArgsW, 4) PathGetArgsW(const u16 *path) {
-    if (!path)
-        return NULL;
-    int quotes = 0;
-    for (; *path; ++path) {
-        if (*path == '"')
-            quotes ^= 1;
-        if (!quotes && *path == ' ')
-            return path + 1;
-    }
-    return path;
-}
-
-u32 WIN(PathGetCharTypeW, 4) PathGetCharTypeW(u16 c) {
-    enum { LONG = 1, SHORT = 2, WILD = 4, SEPARATOR = 8 };
-    if (c < 32 || c == '"' || c == '<' || c == '>' || c == '|')
-        return 0;
-    if (c == ':' || c == '\\' || c == '/')
-        return SEPARATOR;
-    if (c == '*' || c == '?')
-        return WILD;
-    if (c >= 128 || (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z'))
-        return LONG | SHORT;
-    for (const char *allowed = "!#$%&'()-@^_`{}~"; *allowed; ++allowed)
-        if (c == *allowed)
-            return LONG | SHORT;
-    return LONG;
-}
+#include "../dos_path.h"
 
 typedef struct {
     const u32 *iid;
