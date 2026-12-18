@@ -269,7 +269,6 @@ static int registry_reply(void) {
 API u32 GetProcessHeap(void);
 API void *HeapAlloc(u32, u32, u32);
 API int HeapFree(u32, u32, void *);
-#include "windows_cabinet.h"
 API char *GetCommandLineA(void);
 API void *GetProcAddress(u32, const char *);
 #include "windows_shlwapi.h"
@@ -291,6 +290,7 @@ API int CreateProcessW(const uint16_t *, uint16_t *, void *, void *, int, u32, v
 API u32 WaitForSingleObject(u32, u32);
 API int GetExitCodeProcess(u32, u32 *);
 API int CloseHandle(u32);
+#include "windows_cabinet.h"
 #include "windows_shell.h"
 API int GetThreadTimes(u32, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
 API int GetProcessTimes(u32, uint64_t *, uint64_t *, uint64_t *, uint64_t *);

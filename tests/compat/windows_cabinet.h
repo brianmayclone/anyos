@@ -56,6 +56,70 @@ static int cab_notice(int event, CabNotice *n) {
         return n->file == 4 ? 1 : -1;
     return -1;
 }
+typedef u32 (__stdcall *CabCallback)(void *, u32, u32, u32);
+API int SetupIterateCabinetW(const uint16_t *, u32, CabCallback, void *);
+static uint16_t cab_dest[260];
+static u32 cab_action, cab_step;
+static u32 __stdcall cab_callback(void *user, u32 event, u32 param, u32 source) {
+    if (user != &cab_step || !param)
+        return 87;
+    const u32 *words = (const u32 *)param;
+    if (event == 0x10 && cab_step == 0 && words[0] && words[1] && (words[3] & 65535) == 7) {
+        ++cab_step;
+        return 0;
+    }
+    if (event == 0x11 && cab_step == 1 && source && words[0] &&
+        *(const uint16_t *)words[0] == 't' && words[1] == 33792 && !words[2]) {
+        ++cab_step;
+        uint16_t *dest = (uint16_t *)(param + 18);
+        for (u32 i = 0; i < 260; ++i)
+            dest[i] = cab_dest[i];
+        return cab_action;
+    }
+    if (event == 0x13 && cab_step == 2 && !source && words[0] && words[1] && !words[2]) {
+        ++cab_step;
+        return 0;
+    }
+    return 87;
+}
+
+static int setup_cabinet_test(void) {
+    uint16_t dir[260], src[260];
+    u32 done;
+    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"SRC", 0, src) ||
+        !GetTempFileNameW(dir, L"DST", 0, cab_dest))
+        return 0;
+    u32 file = CreateFileW(src, 0x40000000, 0, 0, 3, 0, 0);
+    if (file == ~0u || !WriteFile(file, lzx0, sizeof lzx0, &done, 0) || done != sizeof lzx0 ||
+        !CloseHandle(file) || SetupIterateCabinetW(src, 1, cab_callback, &cab_step) ||
+        GetLastError() != 87)
+        return 0;
+    cab_action = 0;
+    if (SetupIterateCabinetW(src, 0, cab_callback, &cab_step) || cab_step != 2 || GetLastError() != 995)
+        return 0;
+    cab_action = 2;
+    cab_step = 0;
+    if (!SetupIterateCabinetW(src, 0, cab_callback, &cab_step) || cab_step != 2)
+        return 0;
+    cab_action = 1;
+    cab_step = 0;
+    if (!SetupIterateCabinetW(src, 0, cab_callback, &cab_step) || cab_step != 3)
+        return 0;
+    file = CreateFileW(cab_dest, 0x80000000, 1, 0, 3, 0, 0);
+    if (file == ~0u)
+        return 0;
+    unsigned char data[1024];
+    for (unsigned i = 0; i < 33; ++i) {
+        if (!ReadFile(file, data, sizeof data, &done, 0) || done != sizeof data)
+            return 0;
+        for (unsigned j = 0; j < sizeof data; ++j)
+            if (data[j] != (unsigned char)j)
+                return 0;
+    }
+    return ReadFile(file, data, 1, &done, 0) && !done && CloseHandle(file) &&
+           DeleteFileW(src) && DeleteFileW(cab_dest);
+}
+
 static int cabinet_test(void) {
     int err[3];
     void *ctx = FDICreate(cab_alloc, cab_free, cab_open, cab_read, cab_write, cab_close, cab_seek, -1, err);
@@ -81,5 +145,5 @@ static int cabinet_test(void) {
     if (FDICopy(ctx, "a.cab", "", 0, cab_notice, 0, &delivered) ||
         err[0] != 4 || !err[2] || delivered || closed != 5)
         return 0;
-    return FDIDestroy(ctx) && !allocs;
+    return FDIDestroy(ctx) && !allocs && setup_cabinet_test();
 }

@@ -142,6 +142,7 @@ fn link(
                 | "oleacc.dll"
                 | "combase.dll"
                 | "crypt32.dll"
+                | "setupapi.dll"
                 | "cabinet.dll"
                 | "msi.dll"
                 | "gdi32.dll"
