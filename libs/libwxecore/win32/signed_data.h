@@ -110,6 +110,17 @@ static int attributes(Bytes *input, unsigned tag, Bytes *body) {
     return 1;
 }
 
+// A legacy SignerIdentifier may contain a negative serial number. Preserve
+// the signed DER integer for the caller, including a required sign octet.
+// As elsewhere in this reader, this is not certificate policy validation.
+static int serial_number(Bytes *fields, Bytes *out) {
+    if (!der(fields, 2, out, NULL) || !out->n)
+        return 0;
+    if (out->n == 1)
+        return 1;
+    return out->p[0] != ((out->p[1] & 128) ? 255 : 0);
+}
+
 static int signer_info(Bytes *input, Signer *s) {
     Bytes fields, version, issuer_serial;
     if (!der(input, 0x30, &fields, NULL) || !der(&fields, 2, &version, NULL) || version.n != 1 ||
@@ -117,7 +128,7 @@ static int signer_info(Bytes *input, Signer *s) {
         return 0;
     s->version = version.p[0];
     return der(&fields, 0x30, &issuer_serial, NULL) && der(&issuer_serial, 0x30, NULL, &s->issuer) &&
-           der(&issuer_serial, 2, &s->serial, NULL) && s->serial.n && !(s->serial.p[0] & 128) &&
+           serial_number(&issuer_serial, &s->serial) &&
            !issuer_serial.n && algorithm(&fields, &s->digest) && attributes(&fields, 0xa0, &s->attributes) &&
            algorithm(&fields, &s->encryption) && der(&fields, 4, &s->hash, NULL) && s->hash.n &&
            attributes(&fields, 0xa1, &s->unauthenticated) && !fields.n;

@@ -453,13 +453,14 @@ int WIN(CryptMsgGetParam, 20) CryptMsgGetParam(u32 handle, u32 param, u32 index,
     return code ? error(code) : 1;
 }
 
-// Nested Authenticode signatures contain complete PKCS#7 messages. Only
-// non-streamed, signed content is accepted by this decoder.
+// Both attached and detached messages carry signer metadata in the first
+// finalized PKCS#7 block. This reader exposes that block only. It does not
+// consume detached content or compute/verify a digest.
 u32 WIN(CryptMsgOpenToDecode, 24)
     CryptMsgOpenToDecode(u32 encoding, u32 flags, u32 type, u32 provider, void *recipient, void *stream) {
     if (!(encoding & 0x10000) || (type && type != 2))
         return error(BAD_ARGUMENT);
-    if (flags || provider || recipient || stream)
+    if ((flags & ~4u) || provider || recipient || stream) // CMSG_DETACHED_FLAG
         return error(50);
     Object *obj = malloc(sizeof *obj);
     if (!obj)
@@ -491,6 +492,156 @@ int WIN(CryptMsgUpdate, 16) CryptMsgUpdate(u32 handle, const u8 *data, u32 lengt
     }
     drop(obj);
     return ok;
+}
+
+// SPC_SP_OPUS_INFO is an optional program name followed by up to two
+// optional links. First validate all encoded lengths, then build the Win32
+// structures and pointed-to data in the caller's single output buffer.
+typedef struct {
+    u32 choice;
+    union {
+        u16 *text;
+        struct {
+            u8 class_id[16];
+            Blob data;
+        } moniker;
+    };
+} SpcLink;
+typedef struct {
+    u16 *program;
+    SpcLink *links[2];
+} SpcOpus;
+_Static_assert(sizeof(SpcOpus) == 12 && sizeof(SpcLink) == 28, "SPC_SP_OPUS_INFO32");
+
+typedef struct {
+    Bytes data, class_id;
+    u32 width, choice;
+} SpcValue;
+
+// SpcString is a choice of an implicit BMPString (big endian) or IA5String.
+static int spc_string(Bytes value, SpcValue *out) {
+    if (!value.n || (value.p[0] != 0x80 && value.p[0] != 0x81))
+        return 0;
+    out->width = value.p[0] == 0x80 ? 2 : 1;
+    if (!der(&value, value.p[0], &out->data, NULL) || value.n || out->data.n % out->width)
+        return 0;
+    for (u32 i = 0; i < out->data.n; i += out->width) {
+        u8 c = out->data.p[i];
+        if (out->width == 1 ? c > 127 : (c >= 0xd8 && c <= 0xdf))
+            return 0;
+    }
+    return 1;
+}
+
+static int spc_link(Bytes value, SpcValue *out) {
+    Bytes item;
+    if (!value.n)
+        return 0;
+    u8 tag = value.p[0];
+    if (!der(&value, tag, &item, NULL) || value.n)
+        return 0;
+    if (tag == 0x80) { // URL, implicit IA5String
+        out->choice = 1;
+        out->width = 1;
+        out->data = item;
+        for (u32 i = 0; i < item.n; i++)
+            if (item.p[i] > 127)
+                return 0;
+        return 1;
+    }
+    if (tag == 0xa1) { // Serialized moniker, never instantiated
+        out->choice = 2;
+        return der(&item, 4, &out->class_id, NULL) && out->class_id.n == 16 &&
+               der(&item, 4, &out->data, NULL) && !item.n;
+    }
+    out->choice = 3; // File name, explicit SpcString
+    return tag == 0xa2 && spc_string(item, out);
+}
+
+static u16 *put_spc_text(Buffer *b, const SpcValue *v) {
+    u32 n = v->data.n / v->width;
+    u16 *p = reserve(b, (n + 1) * sizeof *p);
+    if (p) {
+        const u8 *s = v->data.p;
+        for (u32 i = 0; i < n; i++)
+            p[i] = v->width == 1 ? s[i] : ((u16)s[2 * i] << 8) | s[2 * i + 1];
+        p[n] = 0;
+    }
+    return p;
+}
+
+static void put_opus(Buffer *b, const SpcValue fields[3]) {
+    SpcOpus *out = reserve(b, sizeof *out);
+    u16 *program = fields[0].width ? put_spc_text(b, fields) : NULL;
+    if (out)
+        *out = (SpcOpus){program, {NULL, NULL}};
+    for (u32 i = 1; i < 3; i++) {
+        const SpcValue *v = &fields[i];
+        if (!v->choice)
+            continue;
+        SpcLink *link = reserve(b, sizeof *link);
+        if (link) {
+            out->links[i - 1] = link;
+            link->choice = v->choice;
+        }
+        if (v->choice == 2) {
+            if (link)
+                memcpy(link->moniker.class_id, v->class_id.p, 16);
+            put_blob(b, link ? &link->moniker.data : NULL, v->data, 0);
+        } else {
+            u16 *text = put_spc_text(b, v);
+            if (link)
+                link->text = text;
+        }
+    }
+}
+
+static int opus_type(const char *type) {
+    static const char id[] = "1.3.6.1.4.1.311.2.1.12";
+    if (U(type) <= 0xffff)
+        return U(type) == 2007; // SPC_SP_OPUS_INFO_STRUCT
+    for (u32 i = 0; i < sizeof id; i++)
+        if (type[i] != id[i])
+            return 0;
+    return 1;
+}
+
+int WIN(CryptDecodeObject, 28)
+    CryptDecodeObject(u32 encoding, const char *type, const u8 *data, u32 count, u32 flags,
+                      void *buffer, u32 *size) {
+    if (!size || !type || !data || !count || count > ENCODED_LIMIT)
+        return error(BAD_ARGUMENT);
+    if (!(encoding & ENCODING) || !opus_type(type))
+        return error(2); // No decoder registered for this type.
+    if (flags & ~15u)
+        return error(50);
+    const u32 corrupt = 0x80093103; // CRYPT_E_ASN1_CORRUPT
+    Bytes input = {data, count}, sequence;
+    if (!der(&input, 0x30, &sequence, NULL) || input.n)
+        return error(corrupt);
+    SpcValue fields[3] = {0};
+    for (u32 i = 0; i < 3 && sequence.n; i++) {
+        if (sequence.p[0] != 0xa0 + i)
+            continue;
+        Bytes value;
+        if (!der(&sequence, 0xa0 + i, &value, NULL) ||
+            !(i ? spc_link(value, &fields[i]) : spc_string(value, &fields[i])))
+            return error(corrupt);
+    }
+    if (sequence.n)
+        return error(corrupt);
+    Buffer probe = {NULL, 0};
+    put_opus(&probe, fields);
+    if (buffer && *size < probe.used) {
+        *size = probe.used;
+        return error(MORE_DATA);
+    }
+    if (buffer) {
+        Buffer output = {buffer, 0};
+        put_opus(&output, fields);
+    }
+    *size = probe.used;
+    return 1;
 }
 
 extern int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);

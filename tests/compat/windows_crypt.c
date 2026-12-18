@@ -43,12 +43,98 @@ API int CryptMsgClose(U);
 API int CryptMsgGetParam(U, U, U, void *, U *);
 API U CryptMsgOpenToDecode(U, U, U, U, void *, void *);
 API int CryptMsgUpdate(U, const Byte *, U, int);
+API int CryptDecodeObject(U, const char *, const Byte *, U, U, void *, U *);
 API U CertNameToStrW(U, const Blob *, U, W *, U);
 API U CoInitializeEx(void *, U);
 API U CoGetApartmentType(int *, int *);
 API void CoUninitialize(void);
 
-static int check_signed(const W *path) {
+typedef struct {
+    U kind;
+    union {
+        W *text;
+        struct {
+            Byte id[16];
+            Blob data;
+        } moniker;
+    };
+} Link;
+typedef struct {
+    W *program;
+    Link *more, *publisher;
+} Opus;
+static const char opus_id[] = "1.3.6.1.4.1.311.2.1.12";
+static int test_opus(void) {
+    const Byte value[] = {0x30, 22, 0xa0, 6, 0x80, 4, 0, 'W', 0x03, 0xa9,
+                          0xa1, 4, 0x80, 2, 'x', ':', 0xa2, 6, 0xa2, 4, 0x81, 2, 'a', 'b'};
+    U storage[40] = {77}, n;
+    Opus *out = (Opus *)storage;
+    if (!CryptDecodeObject(1, opus_id, value, sizeof value, 0, NULL, &n) ||
+        n < sizeof(Opus) + 2 * sizeof(Link) || n > sizeof storage)
+        return 140;
+    U short_size = n - 1;
+    if (CryptDecodeObject(1, opus_id, value, sizeof value, 0, out, &short_size) ||
+        GetLastError() != 234 || short_size != n || storage[0] != 77)
+        return 141;
+    if (!CryptDecodeObject(0x10001, (const char *)2007, value, sizeof value, 0, out, &n) ||
+        !out->program || out->program[0] != 'W' || out->program[1] != 0x3a9 || out->program[2] ||
+        !out->more || out->more->kind != 1 || out->more->text[1] != ':' || out->more->text[2] ||
+        !out->publisher || out->publisher->kind != 3 || out->publisher->text[0] != 'a' ||
+        out->publisher->text[2])
+        return 142;
+    const Byte odd[] = {0x30, 5, 0xa0, 3, 0x80, 1, 1};
+    const Byte dup[] = {0x30, 8, 0xa0, 2, 0x80, 0, 0xa0, 2, 0x80, 0};
+    if (CryptDecodeObject(1, opus_id, value, sizeof value - 1, 0, NULL, &n) ||
+        CryptDecodeObject(1, opus_id, odd, sizeof odd, 0, NULL, &n) ||
+        CryptDecodeObject(1, opus_id, dup, sizeof dup, 0, NULL, &n) ||
+        CryptDecodeObject(1, "1.2.3", value, sizeof value, 0, NULL, &n) || GetLastError() != 2 ||
+        CryptMsgOpenToDecode(0x10001, 1, 0, 0, NULL, NULL))
+        return 143;
+    return 0;
+}
+
+static Attribute *find_attribute(Attributes a, const char *id) {
+    for (U i = 0; i < a.count; i++) {
+        const char *p = a.list[i].id;
+        U j = 0;
+        while (id[j] && id[j] == p[j])
+            j++;
+        if (!id[j] && !p[j] && a.list[i].count)
+            return a.list + i;
+    }
+    return NULL;
+}
+
+// Pinned retail media have a nested signer with a signed serial number.
+// Read the actual product metadata, without invoking the installer.
+static int check_nested(Attributes attrs, const W *expected) {
+    U heap = GetProcessHeap(), size;
+    Attribute *a = find_attribute(attrs, "1.3.6.1.4.1.311.2.4.1");
+    U h = CryptMsgOpenToDecode(0x10001, 4, 0, 0, NULL, NULL);
+    if (!a || !h || !CryptMsgUpdate(h, a->values->data, a->values->bytes, 1) ||
+        !CryptMsgGetParam(h, 6, 0, NULL, &size))
+        return 144;
+    Signer *s = HeapAlloc(heap, 0, size);
+    if (!s || !CryptMsgGetParam(h, 6, 0, s, &size) || !CryptMsgClose(h) ||
+        !s->serial.bytes || !(s->serial.data[s->serial.bytes - 1] & 128))
+        return 145;
+    a = find_attribute(s->authenticated, opus_id);
+    if (!a || !CryptDecodeObject(0x10001, a->id, a->values->data, a->values->bytes, 0, NULL, &size))
+        return 146;
+    Opus *out = HeapAlloc(heap, 0, size);
+    if (!out || !CryptDecodeObject(0x10001, a->id, a->values->data, a->values->bytes, 0, out, &size) ||
+        !HeapFree(heap, 0, s) || !out->program || out->more || out->publisher)
+        return 147;
+    for (U i = 0; ; i++) {
+        if (out->program[i] != expected[i])
+            return 148;
+        if (!expected[i])
+            break;
+    }
+    return HeapFree(heap, 0, out) ? 0 : 149;
+}
+
+static int check_signed(const W *path, const W *expected) {
     U store = 0, msg = 0, content = 0, format = 0, encoding = 0;
     const void *context = (void *)1;
     if (!CryptQueryObject(1, path, 1 << 10, 2, 0, &encoding, &content, &format, &store, &msg, &context) ||
@@ -77,6 +163,11 @@ static int check_signed(const W *path) {
     if (length < 2 || length > 512 || CertNameToStrW(encoding, &info->issuer, 3, name, 512) != length ||
         !name[0] || name[length - 1])
         return 107;
+    if (expected) {
+        int nested = check_nested(info->unauthenticated, expected);
+        if (nested)
+            return nested;
+    }
     if (!HeapFree(heap, 0, info))
         return 108;
 
@@ -159,14 +250,22 @@ static int check_version(const W *path, const char *ansi, unsigned build, unsign
     return HeapFree(heap, 0, data) ? 0 : 162;
 }
 
-static int check_versions(void) {
+static int check_versions(int odt, int retail) {
     if (GetFileVersionInfoSizeW(L"C:/Users/Default/odt/checkcrypt.exe", NULL))
         return 150;
-    int err = check_version(L"C:/Users/Default/odt/odt.exe", "C:/Users/Default/odt/odt.exe",
+    int err = 0;
+    if (odt)
+        err = check_version(L"C:/Users/Default/odt/odt.exe", "C:/Users/Default/odt/odt.exe",
                             20527, 20150, "16.0.20527.20150");
-    if (!err)
+    if (!err && odt)
         err = check_version(L"C:/Users/Default/odt/setup.exe", "C:/Users/Default/odt/setup.exe",
                             20527, 20150, "16.0.20527.20150");
+    if (!err && retail)
+        err = check_version(L"C:/Users/Default/Office/Setup32.exe", "C:/Users/Default/Office/Setup32.exe",
+                            17928, 20148, "16.0.17928.20148");
+    if (!err && retail)
+        err = check_version(L"C:/Users/Default/Office/Setup64.exe", "C:/Users/Default/Office/Setup64.exe",
+                            17928, 20148, "16.0.17928.20148");
     if (!err && GetFileAttributesW(L"C:/Users/Default/odt/setup64.exe") != UINT32_MAX)
         err = check_version(L"C:/Users/Default/odt/setup64.exe", "C:/Users/Default/odt/setup64.exe",
                             17928, 20148, "16.0.17928.20148");
@@ -177,7 +276,9 @@ static int check_versions(void) {
 }
 
 int mainCRTStartup(void) {
-    int version = check_versions();
+    int retail = GetFileAttributesW(L"C:/Users/Default/Office/Setup32.exe") != UINT32_MAX;
+    int odt = !retail || GetFileAttributesW(L"C:/Users/Default/odt/odt.exe") != UINT32_MAX;
+    int version = check_versions(odt, retail);
     if (version)
         return version;
     int type, qualifier;
@@ -206,10 +307,18 @@ int mainCRTStartup(void) {
     Blob malformed = {sizeof indefinite, indefinite};
     if (CryptQueryObject(2, &malformed, 1 << 8, 2, 0, NULL, NULL, NULL, NULL, &msg, NULL) || msg)
         return 120;
-    int code = check_signed(L"C:/Users/Default/odt/odt.exe");
-    if (!code)
-        code = check_signed(L"C:/Users/Default/odt/setup.exe");
+    int code = test_opus();
+    if (!code && odt)
+        code = check_signed(L"C:/Users/Default/odt/odt.exe", NULL);
+    if (!code && odt)
+        code = check_signed(L"C:/Users/Default/odt/setup.exe", NULL);
+    if (!code && retail)
+        code = check_signed(L"C:/Users/Default/Office/Setup32.exe",
+                            L"_culture_en-us_platform_x32_productreleaseid_O365ProPlusRetail");
+    if (!code && retail)
+        code = check_signed(L"C:/Users/Default/Office/Setup64.exe",
+                            L"_culture_en-us_platform_x64_productreleaseid_O365ProPlusRetail");
     if (!code && GetFileAttributesW(L"C:/Users/Default/odt/setup64.exe") != UINT32_MAX)
-        code = check_signed(L"C:/Users/Default/odt/setup64.exe");
+        code = check_signed(L"C:/Users/Default/odt/setup64.exe", NULL);
     return code;
 }
