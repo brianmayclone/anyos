@@ -329,6 +329,7 @@ int WIN(SetForegroundWindow, 4) SetForegroundWindow(u32 hwnd) {
     }
     return BringWindowToTop(hwnd);
 }
+u32 WIN(GetTopWindow, 4) GetTopWindow(u32 hwnd) { return wxe_call(0x161, hwnd, 0, 0, 0); }
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) { return wxe_call(0x12c, hwnd, 0, 0, 0); }
 int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
     int ok = wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);

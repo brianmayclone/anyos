@@ -15,6 +15,7 @@ struct Band {
 }
 
 struct Child {
+    z_order: u64,
     kind: u32,
     parent: u32,
     bands: Vec<Band>,
@@ -286,11 +287,18 @@ impl Controls {
             }
             return self.fonts_ready.then(|| crate::draw_text::execute(cmd, &mut self.buf))?;
         }
+        if op == TOP_WINDOW {
+            return Some(self.children.iter().filter(|ch| ch.parent == target)
+                .max_by_key(|ch| ch.z_order).map_or(0, |ch| ch.hwnd));
+        }
         if op == BRING_TO_TOP {
             // A PE can only address this host's window or one of its controls.
             if target != self.parent {
-                let child = self.children.iter().find(|ch| ch.hwnd == target)?;
+                // Keep keyboard traversal and dialog IDs independent of stacking.
+                let next = self.children.iter().map(|ch| ch.z_order).max().unwrap_or(0) + 1;
+                let child = self.children.iter_mut().find(|ch| ch.hwnd == target)?;
                 child.ctrl.bring_to_front();
+                child.z_order = next;
             }
             ui::focus_by_tid(anyos_std::process::getpid());
             return Some(1);
@@ -444,7 +452,9 @@ impl Controls {
                 ctrl.set_enabled(false);
             }
             self.labels_changed |= matches!(kind, STATIC | SYSLINK | BUTTON);
+            let z_order = self.children.iter().map(|ch| ch.z_order).max().unwrap_or(0) + 1;
             self.children.push(Child {
+                z_order,
                 button_type,
                 face: None,
                 pushed: false,

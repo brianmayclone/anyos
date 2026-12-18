@@ -1550,6 +1550,7 @@ user32.dll!EnableWindow=anyui:window:enable
 user32.dll!IsWindowEnabled=anyui:window:enabled
 user32.dll!IsDialogMessageW=forward:wxegdi.dll!IsDialogMessageW
 user32.dll!IsDialogMessageA=forward:wxegdi.dll!IsDialogMessageA
+user32.dll!GetTopWindow=anyui:window:top
 user32.dll!GetDlgItem=anyui:window:child
 user32.dll!SetWindowPos=anyui:window:position
 user32.dll!MoveWindow=anyui:window:move

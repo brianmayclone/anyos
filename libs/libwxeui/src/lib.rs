@@ -92,7 +92,8 @@ pub const GPU_FILL: u32 = 0x015f;
 /// Top-down BGRA rows from a private owner-draw DC. Arguments: width, height,
 /// first scanline, row count. The receiving control owns its pixel store.
 pub const CONTROL_PIXELS: u32 = 0x0160;
-pub const LAST_SERVICE: u32 = CONTROL_PIXELS;
+pub const TOP_WINDOW: u32 = 0x0161;
+pub const LAST_SERVICE: u32 = TOP_WINDOW;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;

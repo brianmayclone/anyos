@@ -144,7 +144,7 @@ fn detach(pd: u64, owner: u32) -> Option<WindowState> {
     desktop(pd, |d| {
         let index = d.windows.iter().position(|w| w.owner == owner)?;
         d.children.retain(|c| c.owner != owner);
-        Some(d.windows.swap_remove(index))
+        Some(d.windows.remove(index))
     })?
 }
 
@@ -1040,11 +1040,12 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     };
     let installed = desktop(pd, |d| {
         window.dpi_policy = d.dpi_policy;
-        if let Some(previous) = d.windows.iter_mut().find(|w| w.owner == owner) {
-            if previous.quit.is_none() {
+        if let Some(index) = d.windows.iter().position(|w| w.owner == owner) {
+            if d.windows[index].quit.is_none() {
                 return false;
             }
-            *previous = window;
+            d.windows.remove(index);
+            d.windows.push(window);
         } else {
             if d.windows.try_reserve(1).is_err() {
                 return false;
@@ -1277,6 +1278,13 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             return 0;
         }
         return 1;
+    }
+    // Window handles are scoped to this WXE process. The most recently
+    // created or raised live root is last, including hidden windows.
+    if nr == TOP_WINDOW && regs.r10 == 0 {
+        return desktop(pd, |d| d.windows.iter().rev()
+            .find(|w| !w.close_sent && w.quit.is_none())
+            .map_or(0, |w| w.shm as u64)).unwrap_or(0);
     }
     if nr == BRING_TO_TOP && foreground(pd, None).is_err() {
         return 0;
@@ -1640,6 +1648,26 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             });
             release_surface(s);
             0
+        }
+        TOP_WINDOW => {
+            // Only the owning thread can use this synchronous command slot.
+            if arg != s.shm as u64 && arg.wrapping_sub(s.control_base as u64) >= CONTROL_LIMIT as u64 {
+                write_user_u32(last_error_address(), 1400);
+                return 0;
+            }
+            let child = request(surface, arg as u32, nr, &[], "").unwrap_or(0);
+            if child.wrapping_sub(s.control_base) < CONTROL_LIMIT { child as u64 } else { 0 }
+        }
+        BRING_TO_TOP => {
+            let result = command(s, surface, nr, regs).unwrap_or(0);
+            if result != 0 {
+                desktop(pd, |d| {
+                    if let Some(i) = d.windows.iter().position(|w| w.shm == s.shm) {
+                        d.windows[i..].rotate_left(1);
+                    }
+                });
+            }
+            result
         }
         _ => command(s, surface, nr, regs).unwrap_or(0),
     }

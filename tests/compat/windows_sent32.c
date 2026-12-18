@@ -12,6 +12,7 @@ API int CloseHandle(U);
 API __declspec(noreturn) void ExitProcess(U);
 API int DialogBoxParamW(U, const uint16_t *, U, int(__stdcall *)(U, U, U, U), U);
 API int EndDialog(U, int);
+API U GetTopWindow(U);
 API U GetDlgItem(U, int);
 API int SendMessageW(U, U, U, U);
 API int SendMessageA(U, U, U, U);
@@ -37,6 +38,9 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
     }
     if (msg == 0x401 || msg == 0x402) {
         U bar = GetDlgItem(dialog, 1000);
+        if (GetTopWindow(0) != dialog || GetTopWindow(dialog) != bar || GetTopWindow(bar) ||
+            GetTopWindow(0xdeadbeef))
+            ExitProcess(8);
         if (GetCurrentThreadId() != owner || !bar)
             ExitProcess(2);
         if (SendMessageW(bar, 0x402, w, 0) != (msg == 0x401 ? 0 : 15))
@@ -57,6 +61,8 @@ void mainCRTStartup(void) {
     int rc = DialogBoxParamW(GetModuleHandleA(0), (const uint16_t *)101, 0, callback, 0);
     if (rc != 42 || owner == worker || WaitForSingleObject(thread, 3000) || result != 47)
         ExitProcess(6);
+    if (GetTopWindow(0))
+        ExitProcess(9);
     CloseHandle(thread);
     ExitProcess(0);
 }
