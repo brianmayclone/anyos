@@ -1372,6 +1372,24 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RELATIME;
     if flags & MS_BIND != 0 && flags & !sys_flags == 0 {
         if let Ok(name) = mount_path(target) {
+            // Resolve the target against the exposed immutable sysfs tree
+            // before applying bind policy. OCI runtimes skip missing masks
+            // and distinguish directories from files via ENOTDIR.
+            if flags & MS_REMOUNT == 0 {
+                let path = format!("{}{}", current_linux_rootfs(), name);
+                if let Some((volume, rel)) = tmpfs::volume(&path) {
+                    if volume.quota.sysfs {
+                        let target = volume.node(&rel).map_err(fs_errno)?;
+                        if mount_path(source)? == "/dev/null" {
+                            return Err(if target.stat().file_type == crate::fs::file::FileType::Directory {
+                                ENOTDIR
+                            } else {
+                                EPERM
+                            });
+                        }
+                    }
+                }
+            }
             let visible = pseudo(&name);
             if visible == "/proc/sys" {
                 let remount = flags & MS_REMOUNT != 0;

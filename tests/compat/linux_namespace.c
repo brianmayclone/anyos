@@ -2367,7 +2367,11 @@ static int proc_container(void) {
         CHECK(!access("/proc/1/status", F_OK));
         struct statfs fs;
         CHECK(!statfs("/sys", &fs) && fs.f_type == 0x62656572 && (fs.f_flags & 15) == 15);
+        CHECK(mount("/dev/null", "/sys/firmware", NULL, MS_BIND, NULL) < 0 && errno == ENOENT);
+        CHECK(mount("/dev/null", "/sys/devices", NULL, MS_BIND, NULL) < 0 && errno == ENOTDIR);
+        CHECK(mount("/dev/null", "/sys/devices/system/cpu/online", NULL, MS_BIND, NULL) < 0 && errno == EPERM);
         CHECK(!access("/sys/devices/system/cpu/online", R_OK));
+        puts("SYSFS BIND TARGET PASS");
         CHECK(!access("/sys/fs/cgroup/test", F_OK));
         CHECK(access("/sys/fs/cgroup/devices/test-bind/cgroup.procs", F_OK) < 0);
         CHECK(access("/sys/fs/cgroup/devices/tasks", W_OK) < 0 && errno == EROFS);
