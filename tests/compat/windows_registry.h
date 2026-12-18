@@ -17,6 +17,8 @@ REGIMPORT RegSetValueExA(TestKey, const char *, unsigned, unsigned, const void *
 REGIMPORT RegSetValueExW(TestKey, const uint16_t *, unsigned, unsigned, const void *, unsigned);
 REGIMPORT RegDeleteValueW(TestKey, const uint16_t *);
 REGIMPORT RegCloseKey(TestKey);
+REGIMPORT RegQueryInfoKeyA(TestKey, char *, unsigned *, unsigned *, unsigned *, unsigned *,
+                           unsigned *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *);
 REGIMPORT RegQueryInfoKeyW(TestKey, uint16_t *, unsigned *, unsigned *, unsigned *, unsigned *,
                            unsigned *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *);
 REGIMPORT RegEnumValueW(TestKey, unsigned, uint16_t *, unsigned *, unsigned *, unsigned *, void *, unsigned *);
@@ -170,6 +172,14 @@ static int test_inventory(void) {
         multi[2] != 'b' || multi[3] || multi[4] || RegDeleteValueW(key, L"List") ||
         RegSetValueExA(key, NULL, 0, 3, NULL, 1) != 87)
         return 137;
+    char ansi_class[2] = {42, 43};
+    unsigned ansi_size = 1, ansi_values = 0;
+    if (RegQueryInfoKeyA(key, ansi_class, &ansi_size, NULL, NULL, NULL, NULL,
+                         &ansi_values, NULL, NULL, NULL, NULL) ||
+        ansi_class[0] || ansi_class[1] != 43 || ansi_size || ansi_values != 2 ||
+        RegQueryInfoKeyA(key, ansi_class, &ansi_size, NULL, NULL, NULL, NULL,
+                         NULL, NULL, NULL, NULL, NULL) != 234)
+        return 138;
     unsigned created = 0;
     if (RegCreateKeyExA(key, "sub.key", 0, NULL, 0, 1, NULL, &sub, &created) ||
         created != 2 || RegCloseKey(sub) ||

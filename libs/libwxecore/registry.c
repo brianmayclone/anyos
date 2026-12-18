@@ -629,6 +629,20 @@ long API(RegQueryInfoKeyW, 48)
     return short_class ? MORE : 0;
 }
 
+long API(RegQueryInfoKeyA, 48)
+    RegQueryInfoKeyA(Handle h, char *cls, unsigned *class_units, unsigned *reserved,
+                     unsigned *subkeys, unsigned *max_key, unsigned *max_class, unsigned *values,
+                     unsigned *max_name, unsigned *max_size, unsigned *security, unsigned *last_write) {
+    // The WXE registry accepts only empty class names. Use a temporary
+    // UTF-16 terminator so the ANSI caller only needs a single byte.
+    Unit empty;
+    long err = RegQueryInfoKeyW(h, cls ? &empty : NULL, class_units, reserved, subkeys, max_key,
+                                max_class, values, max_name, max_size, security, last_write);
+    if (!err && cls)
+        *cls = 0;
+    return err;
+}
+
 static int value_filter(unsigned kind, unsigned flags) {
     unsigned mask = kind <= 4 ? 1u << kind : kind == 7 ? 32 : kind == 11 ? 64 : 0;
     if ((flags & 0xffff) && !(flags & mask))
