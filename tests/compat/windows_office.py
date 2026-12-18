@@ -65,12 +65,13 @@ def verify(path, kind):
           f"unexpected {kind} SHA-256, see docs/wxe/office.md")
 
 
-def stage_payload(source, office, *, only=None):
-    """Allow only the pin list for the x64 en-US data set on this medium."""
-    manifest = Path(__file__).with_name("office_x64.sha256")
+def stage_payload(source, office, *, only=None, german=False):
+    """Stage only the files pinned for the selected x64 release."""
+    manifest = Path(__file__).with_name("office_x64_de.sha256" if german else "office_x64.sha256")
+    version = "16.0.18025.20140" if german else "16.0.17928.20148"
     for line in manifest.read_text(encoding="ascii").splitlines():
         expected, relative = line.split("  ")
-        check(re.fullmatch(r"Office/Data/(?:16\.0\.17928\.20148/)?[A-Za-z0-9][A-Za-z0-9._-]*",
+        check(re.fullmatch(rf"Office/Data/(?:{re.escape(version)}/)?[A-Za-z0-9][A-Za-z0-9._-]*",
                            relative), "invalid Office media path")
         if only is not None and relative != only:
             continue
@@ -88,6 +89,10 @@ def stage_payload(source, office, *, only=None):
         if only is not None:
             return
     check(only is None, "missing Office probe file in x64 media manifest")
+    if german:
+        data = office / "Office/Data"
+        with (data / f"v64_{version}.cab").open("rb") as src, (data / "v64.cab").open("xb") as dst:
+            shutil.copyfileobj(src, dst)
 
 
 def trust_crls(directory, sources=TRUST_CRLS):
@@ -126,11 +131,14 @@ def stage(args, work):
     drive = root / "System/var/wxe/drive_c"
     profile = drive / "Users/Default"
     office = profile / "odt"
-    payload = getattr(args, "odt_payload", False)
+    german = getattr(args, "odt_de_root", None)
+    payload = bool(german) or getattr(args, "odt_payload", False)
     config = CONFIG
     if getattr(args, "odt_local", False):
         config = CONFIG.replace(
             '<Add ', r'<Add SourcePath="C:\Users\Default\odt" Version="16.0.17928.20148" AllowCdnFallback="FALSE" ')
+    if german:
+        config = config.replace('ID="en-us"', 'ID="de-de"').replace("16.0.17928.20148", "16.0.18025.20140")
     for folder in (drive, profile, office):
         check(folder.resolve() == folder, "unexpected link in private sysroot")
         folder.mkdir(parents=True, exist_ok=True)
@@ -165,6 +173,7 @@ def stage(args, work):
             catalog = "Office/Data/16.0.17928.20148/stream.x64.x-none.dat.cat"
             if args.crypto_probe and not payload and (args.retail_root / catalog).exists():
                 stage_payload(args.retail_root, office, only=catalog)
+        if args.retail_root or german:
             if getattr(args, "trust_root", None):
                 # Private guest only. Never change host or system trust.
                 folder = drive / "Windows" / "WXETrust"
@@ -182,6 +191,10 @@ def stage(args, work):
                     verify(cert, "msroot2011")
                     for target, data in trust_crls(args.trust_crls, CATALOG_CRLS):
                         (folder / target).write_bytes(data)
+        if german:
+            stage_payload(german, office, german=True)
+            verify(office / "setup.exe", "setup.exe")
+        if args.retail_root:
             if getattr(args, "odt_local", False):
                 stage_retail(args.retail_root, office, cabinets_only=True)
                 if payload:
@@ -333,6 +346,8 @@ def diagnose(guest, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--odt", type=Path, help="Microsoft ODT 16.0.20527.20150")
+    parser.add_argument("--odt-de-root", type=Path,
+                        help="Root containing pinned Office/Data x64 de-DE 16.0.18025.20140 files")
     parser.add_argument("--retail-root", type=Path, help="Root of mounted en-US retail 16.0.17928.20148 media")
     parser.add_argument("--cabinet-probe", action="store_true",
                         help="Check all four pinned retail cabinets through the PE32 FDI API")
@@ -365,15 +380,19 @@ def main():
         parser.error("provide --odt, --retail-root, --msaa-probe or --xml-probe")
     if args.cabinet_probe and not args.retail_root:
         parser.error("--cabinet-probe requires --retail-root")
-    if args.trust_root and not args.retail_root:
-        parser.error("--trust-root requires --retail-root")
+    if args.odt_de_root:
+        if not args.odt or args.retail_root or args.odt_payload:
+            parser.error("--odt-de-root requires --odt and a separate run from the retail medium")
+        args.odt_local = True
+    if args.trust_root and not (args.retail_root or args.odt_de_root):
+        parser.error("--trust-root requires --retail-root or --odt-de-root")
     if args.catalog_root and not args.trust_crls:
         parser.error("--catalog-root requires --trust-crls")
     if args.trust_crls and not args.trust_root:
         parser.error("--trust-crls requires --trust-root")
     if args.odt_payload:
         args.odt_local = True
-    if args.odt_local and not (args.odt and args.retail_root):
+    if args.odt_local and not (args.odt and (args.retail_root or args.odt_de_root)):
         parser.error("--odt-local requires --odt and --retail-root")
     if args.inspector_probe and not args.retail_root:
         parser.error("--inspector-probe requires --retail-root")

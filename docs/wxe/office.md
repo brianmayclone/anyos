@@ -5,6 +5,29 @@ programs now run code in [WXE compatibility mode](pe32.md). Selecting
 `OfficeClientEdition="64"` in the configuration changes the requested
 application architecture. The installer itself still needs Win32 support.
 
+## Click-to-Run progress
+
+The original 32-bit preparation window now displays its white class
+background and the Microsoft logo without an extra anyOS title bar.
+The Win64 service uses the same native font masks and line wrapping as
+Win32. Some controls in the secondary popup still clip their captions.
+
+The x64 service can unwind nested C++ exceptions, inspect dynamic types,
+extract signed cabinets and verify version 2 catalogs. In the 17928.20148
+Italian test it read the signed OfficeVersion attribute using the
+Microsoft application root policy. The neutral catalog in that release
+fails the supplemental timestamp certificate check. The original English
+language cabinet also fails that check. See [#314](https://github.com/brianmayclone/anyos/issues/314).
+A catalog signature only authenticates the list. Each payload still
+requires a separate check against its listed digest.
+
+A separate German x64 deployment using build 16.0.18025.20140 passed
+the seven CAB and four catalog signature tests. Both XMLDOM guest probes
+passed. The service selected the requested product and reached catalog
+registration. A subsequent run launched `OfficeC2RClient.exe` after the
+worker requested foreground delegation. Application installation and
+launch still require verification.
+
 ## What ran in anyOS
 
 The test used the [Microsoft Office Deployment Tool](https://www.microsoft.com/en-us/download/details.aspx?id=49117)
@@ -231,6 +254,17 @@ also needs the signed DER revocation lists in the directory passed to
 The guest checks signatures and freshness. These inputs affect only the
 disposable WXE profile.
 
+For catalogs, also pass `--catalog-root` with the DER certificate for
+Microsoft Root Certificate Authority 2011. Include
+`MicRooCerAut2011_2011_03_22.crl` and `MicCodSigPCA2011_2011-07-08.crl`
+in the CRL directory. The [Microsoft PKI repository](https://www.microsoft.com/pkiops/docs/repository.htm)
+lists the authorities. The timestamp chain still requires the 2010 root.
+To exercise the production verifier on the host, run
+`tests/compat/windows_catalog.py` with Python 3 and the same
+`--retail-root`, `--trust-root`, `--catalog-root` and `--trust-crls` arguments.
+The pinned neutral catalog is a negative test. The other five catalog
+fixtures must verify, including checks that altered copies are rejected.
+
 ```sh
 python3 tests/compat/windows_office.py \
   --odt /path/to/officedeploymenttool_20527-20150.exe \
@@ -238,6 +272,14 @@ python3 tests/compat/windows_office.py \
   --trust-root /path/to/msroot2010.crt --trust-crls /path/to/crls \
   --output build/office-x64-check
 ```
+
+To reproduce the German deployment, replace `--retail-root ... --odt-payload`
+with `--odt-de-root /path/to/deployment` and supply both roots and the CRLs.
+Place the files listed in the [German manifest](../../tests/compat/office_x64_de.sha256)
+under that directory with the indicated relative paths. The harness
+copies the verified version descriptor to the unversioned v64.cab alias
+inside the guest. The deployment uses a pinned version, disabled CDN
+fallback and a visible setup UI. No automatic license acceptance is enabled.
 
 The PE32 preparation and error windows use separate GDI surfaces.
 The four-cabinet test displayed the installer’s own error 30015-2031 (6)
@@ -303,7 +345,9 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   resolution requests cannot be enabled.
 - The DOM supports element, text, attribute and collection access, plus
   simple paths, leading descendant searches, wildcards, attribute tests
-  and `text()`. Unsupported XPath syntax fails. Parse errors clear the
+  and `text()`. Attribute predicates can compare the result of
+  `translate(@name, 'ABC', 'abc')` with a literal. Unsupported XPath
+  syntax fails. Parse errors clear the
   current document while retained nodes keep their original data.
   Mutation, namespace resolution and XSL transformations are unsupported.
 
