@@ -32,6 +32,9 @@ pub struct AutoCompleteTextField {
     pub(crate) popup_nav: i32,
     /// Set to true when Enter is pressed while popup is open → accept hovered item.
     pub(crate) popup_accept: bool,
+    /// Set when the text was shortened (Backspace): close the popup instead of
+    /// re-opening a new suggestion window on every deleted character.
+    pub(crate) popup_dismiss: bool,
 }
 
 impl AutoCompleteTextField {
@@ -46,6 +49,7 @@ impl AutoCompleteTextField {
             suggest: false,
             popup_nav: 0,
             popup_accept: false,
+            popup_dismiss: false,
         }
     }
 
@@ -379,7 +383,8 @@ impl Control for AutoCompleteTextField {
                     self.sel_anchor = self.cursor_pos;
                 }
                 self.ensure_cursor_visible();
-                self.suggest = !self.text_base.text.is_empty();
+                self.suggest = false;
+                self.popup_dismiss = true;
                 self.text_base.base.mark_dirty();
                 if self.has_selection() || self.cursor_pos > 0 {
                     EventResponse::CHANGED

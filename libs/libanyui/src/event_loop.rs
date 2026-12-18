@@ -1725,6 +1725,7 @@ pub fn run_once() -> u32 {
                     // AutoCompleteTextField with `suggest == true`.
                     if let Some(focus_id) = focused {
                         if let Some(idx) = control::find_idx(&st.controls, focus_id) {
+                            let mut ac_dismiss = false;
                             let (triggered_suggest, matches, ac_w, ac_h, nav, accept) =
                                 if let Some(ac) = control::cast_mut::<
                                     crate::controls::autocomplete_textfield::AutoCompleteTextField,
@@ -1736,6 +1737,10 @@ pub fn run_once() -> u32 {
                                     ac.popup_nav = 0;
                                     let accept = ac.popup_accept;
                                     ac.popup_accept = false;
+                                    if ac.popup_dismiss {
+                                        ac.popup_dismiss = false;
+                                        ac_dismiss = true;
+                                    }
                                     let ac_w = ac.text_base.base.w;
                                     let ac_h = ac.text_base.base.h;
                                     if ac.suggest {
@@ -1747,6 +1752,16 @@ pub fn run_once() -> u32 {
                                 } else {
                                     (false, alloc::vec::Vec::new(), 0, 0, 0, false)
                                 };
+
+                            if ac_dismiss
+                                && st
+                                    .popup
+                                    .as_ref()
+                                    .map(|p| p.owner_autocomplete == Some(focus_id))
+                                    .unwrap_or(false)
+                            {
+                                dismiss_popup(st);
+                            }
 
                             if triggered_suggest {
                                 if !matches.is_empty() {
