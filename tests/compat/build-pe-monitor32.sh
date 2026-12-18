@@ -4,7 +4,8 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS MonitorFromWindow@8 MonitorFromPoint@12 GetMonitorInfoA@8 GetMonitorInfoW@8 GetSystemMetrics@4 SystemParametersInfoW@16 >"$work/user32.def"
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS GetDesktopWindow@0 GetWindowRect@8 GetClientRect@8 IsWindowVisible@4 \
+    MonitorFromWindow@8 MonitorFromPoint@12 GetMonitorInfoA@8 GetMonitorInfoW@8 GetSystemMetrics@4 SystemParametersInfoW@16 >"$work/user32.def"
 for dll in kernel32 user32; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done

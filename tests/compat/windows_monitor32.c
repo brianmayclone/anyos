@@ -3,6 +3,10 @@
 typedef uint32_t U;
 typedef struct { int x, y; } Point;
 #define API __declspec(dllimport) __stdcall
+API U GetDesktopWindow(void);
+API int GetWindowRect(U, int *);
+API int GetClientRect(U, int *);
+API int IsWindowVisible(U);
 API U MonitorFromWindow(U, U);
 API U MonitorFromPoint(Point, U);
 API int GetMonitorInfoW(U, void *);
@@ -19,6 +23,15 @@ void mainCRTStartup(void) {
         MonitorFromPoint((Point){-1, 0}, 2) != m ||
         MonitorFromPoint((Point){w - 1, h - 1}, 0) != m)
         ExitProcess(1);
+    U desktop = GetDesktopWindow();
+    int rect[4];
+    if (!desktop || GetDesktopWindow() != desktop || !IsWindowVisible(desktop) ||
+        IsWindowVisible(0) || MonitorFromWindow(desktop, 0) != m ||
+        !GetWindowRect(desktop, rect) || rect[0] || rect[1] || rect[2] != w || rect[3] != h)
+        ExitProcess(9);
+    rect[3] = -1;
+    if (!GetClientRect(desktop, rect) || rect[0] || rect[1] || rect[2] != w || rect[3] != h)
+        ExitProcess(10);
     info[0] = 39;
     info[1] = 1234;
     if (GetMonitorInfoW(m, info) || info[1] != 1234)

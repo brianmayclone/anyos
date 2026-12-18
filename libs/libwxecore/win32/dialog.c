@@ -346,8 +346,27 @@ int WIN(MoveWindow, 24) MoveWindow(u32 hwnd, int x, int y, int w, int h, int rep
         wxe_dc_resized(hwnd, w, h);
     return ok;
 }
-int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return wxe_call(0x11d, hwnd, U(rect), 0, 0); }
-int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return wxe_call(0x11e, hwnd, U(rect), 0, 0); }
+// The shared WXE desktop has the same pseudo HWND as PE32+. Its
+// bounds cover the whole screen, including the reserved work-area edges.
+int __stdcall GetSystemMetrics(int index);
+u32 WIN(GetDesktopWindow, 0) GetDesktopWindow(void) { return 1; }
+int WIN(IsWindowVisible, 4) IsWindowVisible(u32 hwnd) {
+    return hwnd == GetDesktopWindow() || (hwnd && wxe_call(0x130, hwnd, 0, 0, 0));
+}
+static int window_rect(u32 service, u32 hwnd, int *rect) {
+    if (hwnd != GetDesktopWindow())
+        return wxe_call(service, hwnd, U(rect), 0, 0);
+    if (!rect) {
+        SetLastError(87);
+        return 0;
+    }
+    rect[0] = rect[1] = 0;
+    rect[2] = GetSystemMetrics(0);
+    rect[3] = GetSystemMetrics(1);
+    return 1;
+}
+int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return window_rect(0x11d, hwnd, rect); }
+int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return window_rect(0x11e, hwnd, rect); }
 int __stdcall SendMessageW(u32, u32, u32, u32);
 int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
     if (!wide && (msg == 0xc || msg == 0xd || msg == 0xe))
