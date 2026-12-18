@@ -10,6 +10,7 @@ mod catalog;
 mod feed;
 mod lxe;
 mod progress;
+mod source;
 mod ui;
 
 use alloc::{
@@ -48,6 +49,7 @@ struct AppState {
     packages: Vec<PackageInfo>,
     installed: Vec<InstalledEntry>,
     known: Vec<catalog::Entry>,
+    debian: String,
     linux_ids: BTreeSet<String>,
     bundles: BTreeMap<String, String>,
     base: usize,
@@ -61,7 +63,7 @@ struct AppState {
     status: anyui::Label,
     progress: anyui::ProgressBar,
     artwork: art::Artwork,
-    fetch: Option<feed::Fetch>,
+    fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
     install: Option<process::Thread>,
     installing: String,
@@ -83,7 +85,7 @@ impl AppState {
     fn reload(&mut self) {
         self.packages = apkg::load_index();
         self.installed = apkg::load_installed();
-        self.known = catalog::tested(feed::cached().as_deref());
+        (self.known, self.debian) = feed::load();
         let config = LxeConfig::load();
         // Keep thousands of filesystem checks out of the search input handler.
         self.linux_ids = fs::read_to_string(&format!("{}/var/lib/dpkg/status", config.rootfs))
@@ -116,7 +118,7 @@ impl AppState {
     fn filter(&mut self) {
         self.packages.truncate(self.base);
         if matches!(self.tab, DEBIAN | INSTALLED) || !self.search.is_empty() || self.tab > UPDATES {
-            for entry in catalog::debian(&self.known, &self.search) {
+            for entry in catalog::search_debian(&self.debian, &self.known, &self.search) {
                 let present = self.linux_ids.contains(&entry.id);
                 if self.tab == INSTALLED && !present {
                     continue;
@@ -333,8 +335,8 @@ fn refresh() {
         return;
     }
     state.status.set_text(t("Updating package index..."));
-    if state.fetch.is_none() {
-        state.fetch = feed::Fetch::start();
+    if state.fetch.is_empty() {
+        state.fetch = feed::start();
     }
     state.refresh_pid = Some(process::spawn("/System/bin/apkg", "apkg update"));
 }
@@ -370,10 +372,13 @@ fn poll() {
             reload = true;
         }
     }
-    if let Some(ok) = state.fetch.as_mut().and_then(feed::Fetch::complete) {
-        state.fetch = None;
-        reload |= ok;
-    }
+    state.fetch.retain_mut(|job| match job.complete() {
+        Some(ok) => {
+            reload |= ok;
+            false
+        }
+        None => true,
+    });
     let redraw = state.artwork.poll();
     if reload {
         state.reload();
@@ -411,12 +416,13 @@ fn main() {
     let progress = anyui::ProgressBar::new(0);
     progress.set_visible(false);
     win.add(&progress);
-    let fetch = feed::Fetch::start();
+    let fetch = feed::start();
     unsafe {
         APP = Some(AppState {
             packages: Vec::new(),
             installed: Vec::new(),
             known: Vec::new(),
+            debian: String::new(),
             linux_ids: BTreeSet::new(),
             bundles: BTreeMap::new(),
             base: 0,
@@ -462,6 +468,7 @@ fn main() {
                 None,
             );
         } else {
+            app().fetch.clear();
             anyui::quit();
         }
     });

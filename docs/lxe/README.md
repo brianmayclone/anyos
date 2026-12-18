@@ -20,6 +20,24 @@ anyOS driver. Chrome blocked WebGL on llvmpipe. With `lxe chrome --virgl`
 it passed a WebGL 2 shader and pixel readback test on a shared RTX 5090.
 The Chrome tests use local pages only. Linux sandbox support is incomplete.
 
+## Setting up LXE
+
+Open **LXE Manager** under **Applications → Management**, choose
+**Install LXE and app** from a Linux app in the [App Store](../app-store.md),
+or run `lxe setup` in Terminal. All three use the same Debian bootstrap.
+Once it finishes, run `lxe run /usr/bin/apt --version` to check the
+installed APT binary.
+
+An incomplete cached Debian index can leave APT visible while one of its
+dependencies is missing. During setup, LXE retries once with a fresh index
+if it cannot resolve the package plan or prefetch archives from a cached
+list. It can still try individual downloads when a plan is available.
+If setup keeps failing, check access to the configured Debian mirror and
+available disk space. Run `lxe setup` in Terminal to identify the failing
+package. Refreshing Store metadata alone does not rebuild the Debian
+dependency index. This retry covers initial setup, not general repair of
+installed packages.
+
 ### Desktop applications
 
 Use the [App Store](../app-store.md) or install Debian packages with
@@ -71,8 +89,8 @@ stage the 32-bit interpreter and libraries separately. A default installation
 does not yet resolve Debian multiarch packages automatically.
 
 ```sh
-lxe init
-lxe apt install <package>
+lxe setup
+lxe apt install -y <package>
 lxe run /usr/bin/<tool> [args...]
 ```
 

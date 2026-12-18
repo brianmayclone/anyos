@@ -11,7 +11,7 @@ arrows next to the page number to see more entries.
 
 Native apps can be opened from their installed bundles. The Store uses
 `apkg` to install, upgrade and remove packages it manages. **Refresh**
-updates the native index and checks GitHub for new LXE metadata. The
+updates the native index and checks the configured source for LXE metadata. The
 **Updates** view currently covers native packages.
 
 Linux apps show a status based on checks performed under LXE.
@@ -76,13 +76,41 @@ for the current status of image downloads and local execution.
 
 ## Catalog and release images
 
-The app embeds [catalog.tsv](../apps/store/catalog.tsv). On launch it checks
-the same file in the GitHub tag `v<ANYOS_VERSION>`. If no usable file is
-available there, it tries `main`. A validated copy is cached under
-`/System/etc/apkg/lxe-v<ANYOS_VERSION>.tsv`. The built-in entries remain
-available offline. A shorter or older catalog cannot downgrade tested apps
-to experimental. Search resolves package IDs, names and aliases, including
-case variations, desktop file names and Debian architecture qualifiers.
+The Store reads [catalog.tsv](../apps/store/catalog.tsv) and
+[debian.tsv](../apps/store/debian.tsv) from separate files in
+`/System/share/store`. Run `ninja -C build store-data` to stage them for an
+offline image. Neither list requires recompiling the app.
+
+On startup and **Refresh**, the Store checks each file independently in the
+background. By default it reads `apps/store/` at the matching GitHub tag
+`v<ANYOS_VERSION>`, then tries `main` if a file is missing or invalid.
+It keeps the last validated copies in `/System/etc/apkg/` as
+`lxe-v<ANYOS_VERSION>.tsv` and `debian-v<ANYOS_VERSION>.tsv`.
+An interrupted replacement can recover from the corresponding `.bak`.
+A shorter or older list cannot downgrade tested entries from the image to
+experimental. Search resolves package IDs, aliases, desktop file names and
+Debian architecture qualifiers. Without any copies the Store still shows
+native apps and adds the lists as they arrive.
+
+### Optional static mirror
+
+To use an HTTPS origin such as a public Cloudflare R2 custom domain,
+place one base URL in `/System/etc/apkg/store-mirror.conf`, for example
+`https://store.example.org/anyos`. Use a DNS hostname and an optional
+path with letters, digits, dots, underscores or hyphens, at most 120
+characters total. Blank lines and lines beginning with `#` are ignored.
+An empty or absent file selects GitHub. An invalid configuration disables
+catalog downloads. A configured mirror never falls back to GitHub.
+
+Run `bash scripts/export-store.sh dist/store` from the repository root.
+The x86 CI job also exports this directory. Copy its contents to the base
+URL, preserving the `v<ANYOS_VERSION>/` directory. The client requests
+`catalog.tsv` and `debian.tsv` there. `SHA256SUMS` is for publisher checks.
+The client validates the TSV formats and sizes. It does not authenticate
+the list against a signed manifest. The mirror supplies metadata only.
+Debian package downloads still use LXE's configured repository.
+
+### Catalog format
 
 To publish changes, edit the UTF-8 TSV before tagging the release. Preserve
 the first line, `anyos-store-v1`, `bookworm` and `amd64` separated by tabs.
@@ -92,7 +120,9 @@ list of aliases. End the file with a newline. Package IDs are restricted to
 Debian name characters. Rows contain no installer commands, URLs or options.
 Keep the file within 512 entries and 128 KiB.
 
-The desktop search index and application artwork come from
+The headerless `debian.tsv` has one tab-separated package ID, display name
+and category per line. End it with a newline and keep it within 4,096
+unique entries and 128 KiB. The desktop search index and application artwork come from
 [Debian AppStream](https://deb.debian.org/debian/dists/bookworm/main/dep11/).
 To refresh the index, download `Components-amd64.yml.gz` there and run the
 generator with PyYAML installed.

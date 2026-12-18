@@ -2,3 +2,68 @@
 extern crate alloc;
 #[path = "../../apps/store/src/catalog.rs"]
 mod catalog;
+#[path = "../../apps/store/src/source.rs"]
+mod source;
+
+// Test fixtures only. The Store reads these files at runtime.
+const TESTED: &str = include_str!("../../apps/store/catalog.tsv");
+const DEBIAN: &str = include_str!("../../apps/store/debian.tsv");
+
+#[test]
+fn validate_debian_before_replacing_cache() {
+    assert!(catalog::valid_debian(DEBIAN));
+    for broken in [
+        "",
+        "vlc\tVLC\tvideo",
+        "sh;id\tShell\tutils\n",
+        "vlc\tVLC\tvideo\tcmd\n",
+        "vlc\tVLC\tvideo\nvlc\tVLC\tvideo\n",
+        "vlc\tVLC\0\tvideo\n",
+        "vlc\tVLC\t../../etc\n",
+    ] {
+        assert!(!catalog::valid_debian(broken));
+    }
+    assert!(!catalog::valid_debian(&DEBIAN.repeat(3)));
+}
+
+#[test]
+fn empty_install_can_load_both_feeds() {
+    assert!(catalog::merge("", None).is_empty());
+    let known = catalog::merge("", Some(TESTED));
+    assert!(known.iter().any(|entry| entry.id == "blender"));
+    assert!(catalog::search_debian(DEBIAN, &known, "").len() > 1500);
+    assert!(catalog::search_debian(DEBIAN, &known, "blender").is_empty());
+}
+
+#[test]
+fn versioned_sources_are_data_only() {
+    for name in ["catalog.tsv", "debian.tsv"] {
+        let github = source::source("# no origin configured\n").unwrap();
+        assert!(github
+            .url("1.2.3", name, false)
+            .unwrap()
+            .ends_with(&format!("/v1.2.3/apps/store/{name}")));
+        assert!(github
+            .url("1.2.3", name, true)
+            .unwrap()
+            .ends_with(&format!("/main/apps/store/{name}")));
+        let mirror = source::source("https://store.example.org/data/\n").unwrap();
+        assert_eq!(
+            mirror.url("1.2.3", name, false).unwrap(),
+            format!("https://store.example.org/data/v1.2.3/{name}")
+        );
+        assert!(mirror.url("1.2.3", name, true).is_none());
+    }
+    for bad in [
+        "http://example.org",
+        "https://",
+        "https://example.org --help",
+        "https://user@host",
+        "https://host/../etc",
+        "https://host/query?a=b",
+        "https://host\nhttps://second",
+        "https://host/$(id)",
+    ] {
+        assert!(source::source(bad).is_none());
+    }
+}

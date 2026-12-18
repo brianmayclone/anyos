@@ -38,6 +38,7 @@ xorriso -indev build/anyos.iso -report_el_torito plain 2>&1 | tee build/ci-tests
 grep -q 'El Torito boot img' build/ci-tests/boot.log
 rm -f build/ci-tests/krnl64
 xorriso -osirrox on -indev build/anyos.iso -extract /SYSTEM/KRNL64 build/ci-tests/krnl64
+bash scripts/export-store.sh dist/store "$version"
 python3 scripts/pack_update.py build/sysroot build/ci-tests/krnl64 dist "$version"
 cp build/anyos.iso dist/anyos-x86_64.iso
 for image in anyos anyos-uefi; do

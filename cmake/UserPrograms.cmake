@@ -1335,6 +1335,21 @@ add_app(gldemo      ${CMAKE_SOURCE_DIR}/apps/gldemo        "GL Demo")
 add_app(forger      ${CMAKE_SOURCE_DIR}/apps/forger        "Forger")
 add_app(iconview    ${CMAKE_SOURCE_DIR}/apps/iconview      "Icon Browser")
 add_app(store       ${CMAKE_SOURCE_DIR}/apps/store         "App Store")
+# Data files are independently replaceable and included in offline images.
+set(STORE_DATA_DIR "${SYSROOT_DIR}/System/share/store")
+foreach(_catalog IN ITEMS catalog.tsv debian.tsv)
+  add_custom_command(
+    OUTPUT "${STORE_DATA_DIR}/${_catalog}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${STORE_DATA_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_SOURCE_DIR}/apps/store/${_catalog}" "${STORE_DATA_DIR}/${_catalog}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/apps/store/${_catalog}"
+    VERBATIM
+  )
+  list(APPEND SYSTEM_BINS "${STORE_DATA_DIR}/${_catalog}")
+endforeach()
+add_custom_target(store-data DEPENDS "${STORE_DATA_DIR}/catalog.tsv" "${STORE_DATA_DIR}/debian.tsv")
+
 add_app(contacts    ${CMAKE_SOURCE_DIR}/apps/contacts      "Contacts")
 if(NOT ANYOS_ARCH STREQUAL "arm64")
   add_app(vmmanager   ${CMAKE_SOURCE_DIR}/apps/vmmanager    "VM Manager")

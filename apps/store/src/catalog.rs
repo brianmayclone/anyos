@@ -3,8 +3,6 @@
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 
 const HEADER: &str = "anyos-store-v1\tbookworm\tamd64";
-const TESTED: &str = include_str!("../catalog.tsv");
-const DEBIAN: &str = include_str!("../debian.tsv");
 pub const MAX_BYTES: usize = 128 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -153,8 +151,8 @@ pub fn parse(input: &str) -> Option<Vec<Entry>> {
     (!entries.is_empty()).then_some(entries)
 }
 
-pub fn tested(remote: Option<&str>) -> Vec<Entry> {
-    let mut entries = parse(TESTED).expect("built-in catalog");
+pub fn merge(bundled: &str, remote: Option<&str>) -> Vec<Entry> {
+    let mut entries = parse(bundled).unwrap_or_default();
     if let Some(mut remote) = remote.and_then(parse) {
         remote.sort_by_key(|row| row.coverage == Coverage::Experimental);
         let mut reserved: BTreeSet<_> = entries.iter().flat_map(names).collect();
@@ -186,9 +184,38 @@ pub fn tested(remote: Option<&str>) -> Vec<Entry> {
     entries
 }
 
+/// Validate before publishing. Never accept a partially valid list.
+pub fn valid_debian(input: &str) -> bool {
+    if input.len() > MAX_BYTES || !input.ends_with('\n') {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    for row in input.lines() {
+        let mut fields = row.split('\t');
+        let (Some(id), Some(name), Some(category), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return false;
+        };
+        if !valid_package(id)
+            || seen.len() >= 4096
+            || !seen.insert(id)
+            || name.trim().is_empty()
+            || name.len() > 128
+            || name.chars().any(char::is_control)
+            || category.is_empty()
+            || category.len() > 24
+            || !category.bytes().all(|b| b.is_ascii_lowercase())
+        {
+            return false;
+        }
+    }
+    !seen.is_empty()
+}
+
 /// Resolve aliases before creating a Debian result, including exact package
 /// names typed by the user that are missing from the offline AppStream data.
-pub fn debian(known: &[Entry], query: &str) -> Vec<Entry> {
+pub fn search_debian(index: &str, known: &[Entry], query: &str) -> Vec<Entry> {
     let query = query.trim().to_ascii_lowercase();
     let q = query
         .strip_suffix(":amd64")
@@ -200,7 +227,7 @@ pub fn debian(known: &[Entry], query: &str) -> Vec<Entry> {
     if reserved.contains(&key) {
         return results;
     }
-    for line in DEBIAN.lines() {
+    for line in index.lines() {
         let mut fields = line.split('\t');
         let (Some(id), Some(name), Some(category)) = (fields.next(), fields.next(), fields.next())
         else {
@@ -246,6 +273,13 @@ pub fn gate(ready: bool, setup_attempted: bool) -> Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{DEBIAN, TESTED};
+    fn tested(remote: Option<&str>) -> Vec<Entry> {
+        merge(TESTED, remote)
+    }
+    fn debian(known: &[Entry], query: &str) -> Vec<Entry> {
+        search_debian(DEBIAN, known, query)
+    }
     #[test]
     fn protected_even_offline_or_with_old_catalog() {
         let older = format!("{HEADER}\ntested\tinkscape\tInkscape\tgraphics\tVector editor\torg.inkscape.Inkscape\n");
@@ -369,7 +403,11 @@ mod tests {
     #[test]
     fn container_tools_install_the_debian_packages() {
         let apps = tested(None);
-        for (query, id) in [("podman", "podman"), ("docker", "docker.io"), ("dockerd", "docker.io")] {
+        for (query, id) in [
+            ("podman", "podman"),
+            ("docker", "docker.io"),
+            ("dockerd", "docker.io"),
+        ] {
             let item = apps.iter().find(|app| app.matches(query)).unwrap();
             assert_eq!(item.id, id);
             assert_eq!(item.category, "dev");
