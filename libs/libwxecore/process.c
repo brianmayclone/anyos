@@ -124,6 +124,35 @@ EXPORT int GetProcessAffinityMask(uintptr_t process, uintptr_t *allowed, uintptr
     return 1;
 }
 
+// anyOS exposes one flat processor group. Model each schedulable CPU as
+// an independent virtual core until the HAL exports SMT and package IDs.
+typedef struct {
+    uintptr_t mask;
+    unsigned relationship, padding;
+    uint64_t data[2];
+} LogicalProcessor;
+_Static_assert(sizeof(LogicalProcessor) == 32, "SYSTEM_LOGICAL_PROCESSOR_INFORMATION ABI");
+
+EXPORT int GetLogicalProcessorInformation(LogicalProcessor *out, unsigned *length) {
+    if (!length)
+        return reject(87);
+    SystemInfo info = {0};
+    GetSystemInfo(&info);
+    if (!info.mask || !info.count || info.count > 64)
+        return reject(31);
+    unsigned capacity = *length;
+    *length = (info.count + 2) * sizeof(*out);
+    if (capacity < *length)
+        return reject(122);
+    if (!out)
+        return reject(87);
+    for (uintptr_t bits = info.mask; bits; bits &= bits - 1)
+        *out++ = (LogicalProcessor){.mask = bits & -bits}; // RelationProcessorCore
+    *out++ = (LogicalProcessor){.mask = info.mask, .relationship = 1}; // NUMA node 0
+    *out = (LogicalProcessor){.mask = info.mask, .relationship = 3}; // Package
+    return 1;
+}
+
 // The generated DLL has private writable data in each Windows process.
 // CoCreateGuid uses the native entropy provider. Publish only one cookie
 // if two threads initialize pointer encoding at the same time.

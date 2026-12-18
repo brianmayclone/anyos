@@ -1103,6 +1103,7 @@ kernel32.dll!K32GetProcessImageFileNameW=forward:wxegdi.dll!K32GetProcessImageFi
 kernel32.dll!QueryFullProcessImageNameA=forward:wxegdi.dll!QueryFullProcessImageNameA
 kernel32.dll!QueryFullProcessImageNameW=forward:wxegdi.dll!QueryFullProcessImageNameW
 kernel32.dll!GetProcessAffinityMask=forward:wxegdi.dll!GetProcessAffinityMask
+kernel32.dll!GetLogicalProcessorInformation=forward:wxegdi.dll!GetLogicalProcessorInformation
 kernel32.dll!EncodePointer=forward:wxegdi.dll!EncodePointer
 kernel32.dll!DecodePointer=forward:wxegdi.dll!DecodePointer
 kernel32.dll!MulDiv=forward:wxegdi.dll!MulDiv

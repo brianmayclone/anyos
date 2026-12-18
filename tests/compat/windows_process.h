@@ -103,6 +103,28 @@ static void test_process(void) {
         GetProcessAffinityMask(self, NULL, &active) || GetLastError() != 87)
         ExitProcess(184);
 
+    int (*topology)(void *, unsigned *) = GetProcAddress(kernel, "GetLogicalProcessorInformation");
+    struct { uintptr_t mask; unsigned relation, pad; uint64_t data[2]; } rows[66];
+    unsigned bytes = 0;
+    if (!topology || topology(NULL, &bytes) || GetLastError() != 122 ||
+        bytes != ((unsigned)info[4] + 2) * sizeof(rows[0]) || bytes > sizeof rows)
+        ExitProcess(184);
+    unsigned short_size = bytes - 1;
+    rows[0].mask = 0;
+    if (topology(rows, &short_size) || GetLastError() != 122 || short_size != bytes ||
+        rows[0].mask || !topology(rows, &bytes) || bytes != short_size)
+        ExitProcess(184);
+    uintptr_t cores = 0;
+    unsigned count = bytes / sizeof(rows[0]) - 2;
+    for (unsigned i = 0; i < count; ++i) {
+        if (rows[i].relation || !rows[i].mask || (cores & rows[i].mask))
+            ExitProcess(184);
+        cores |= rows[i].mask;
+    }
+    if (cores != active || rows[count].relation != 1 || rows[count].mask != active ||
+        rows[count+1].relation != 3 || rows[count+1].mask != active)
+        ExitProcess(184);
+
     uintptr_t values[] = {0x1234567887654321, EncodePointer(0x1234567887654321)};
     unsigned id, code;
     uintptr_t thread = CreateThread(NULL, 0, pointer_worker, values, 0, &id);
