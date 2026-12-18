@@ -9,6 +9,7 @@
 #![no_main]
 
 mod account_prefs;
+mod inbox_id;
 mod autodiscover;
 mod applog;
 mod columns;
@@ -827,14 +828,24 @@ fn main() {
     // Load configuration
     let config = MailConfig::load(&config_path);
     let mut args = [0; 256];
-    let requested = anyos_std::process::args(&mut args).trim().strip_prefix("--show-local ");
+    let args = anyos_std::process::args(&mut args).trim();
+    let requested = args.strip_prefix("--show-local ");
+    let mut source = None;
+    if let Some(key) = args.strip_prefix("--show-message ") {
+        let Some((id, uid)) = inbox_id::parse(key) else { return };
+        let Some(index) = config.accounts.iter().position(|a| a.id == id) else { return };
+        let path = maildir::message_path(&base_dir, id, "INBOX", uid);
+        let Some(raw) = maildir::load_message(&path) else { return };
+        source = Some((index, mail::mime::parse_message(&raw)));
+    }
+    let interactive = requested.is_none() && source.is_none();
     let selected_local = requested
         .and_then(|index| index.parse::<usize>().ok())
         .filter(|&i| config.accounts.get(i).is_some_and(|a| a.is_local()));
     if requested.is_some() && selected_local.is_none() {
         return;
     }
-    if selected_local.is_none() {
+    if interactive {
         testaccount::ensure_server(&config);
     }
     let address_book = AddressBook::load(&contacts_path);
@@ -1151,7 +1162,7 @@ fn main() {
             folders: Vec::new(),
             messages: Vec::new(),
             all_messages: Vec::new(),
-            current_account: selected_local.unwrap_or(0),
+            current_account: selected_local.or_else(|| source.as_ref().map(|m| m.0)).unwrap_or(0),
             current_folder: String::from("INBOX"),
             selected_msg_idx: None,
             current_full_msg: None,
@@ -1503,7 +1514,7 @@ fn main() {
     anyui::set_timer(40, search::tick);
 
     // ── Start periodic mail check timer ──────────────────────────────
-    if has_accounts && selected_local.is_none() {
+    if has_accounts && interactive {
         restart_check_timer();
 
         // Initial check if configured (now non-blocking)
@@ -1518,6 +1529,12 @@ fn main() {
         set_status(t("Ready"));
     } else {
         set_status("Start by adding a mail account.");
+    }
+
+    if let Some((_, full)) = source {
+        load_folder_messages();
+        msgview::open_tab(full);
+        anyos_std::println!("anyMail: cached message opened");
     }
 
     if !has_accounts && !testaccount::offer_on_first_run() {

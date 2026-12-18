@@ -10,6 +10,14 @@ use libconf_schema::{ConfClient, RegistryScope::User};
 use libmcp::{object, string, Server, Tool};
 mod address;
 #[allow(dead_code)]
+#[path = "../../../apps/anymail/src/mail/base64.rs"]
+mod base64;
+#[path = "../../../apps/anymail/src/inbox_id.rs"]
+mod inbox_id;
+#[allow(dead_code)]
+#[path = "../../../apps/anymail/src/mail/message.rs"]
+mod message;
+#[allow(dead_code)]
 #[path = "../../../apps/anymail/src/mail/rfc2822.rs"]
 mod rfc2822;
 #[path = "../../../apps/anymail/src/storage/schema.rs"]
@@ -160,6 +168,79 @@ fn account(token: u32, args: &Value, create: bool) -> Result<String> {
     .to_json_string())
 }
 
+fn cached_headers(db: &libdb_client::Database, uid: u32) -> Option<String> {
+    let rows = db
+        .query(&format!(
+            "SELECT raw_chunk FROM msg_body_chunk WHERE folder = 'INBOX' AND uid = {uid} \
+         AND chunk_idx = 0 LIMIT 1"
+        ))
+        .ok()?;
+    let encoded = if rows.row_count() == 0 {
+        db.query(&format!(
+            "SELECT raw_message FROM msg_body WHERE folder = 'INBOX' AND uid = {uid} LIMIT 1"
+        ))
+        .ok()?
+        .get_text_small(0, 0)?
+    } else {
+        rows.get_text_small(0, 0)?
+    };
+    if encoded.is_empty() {
+        return None;
+    }
+    let decoded = base64::decode_str(&encoded);
+    Some(String::from_utf8_lossy(&decoded).into_owned())
+}
+
+fn show(token: u32, args: &Value) -> Result<String> {
+    session(token)?;
+    if args.as_object().is_none_or(|a| a.len() != 1) {
+        return Err("Unexpected field");
+    }
+    let key = args["id"].as_str().ok_or("Missing ID")?;
+    let (id, uid) = inbox_id::parse(key).ok_or("Invalid ID")?;
+    if !(0..count()?).any(|i| field(i, "id").as_deref() == Ok(id)) {
+        return Err("Unknown account");
+    }
+    let path = format!("{}/accounts/{id}/mailindex.db", base_dir()?);
+    let mut stat = [0; 7];
+    if fs::lstat(&path, &mut stat) != 0
+        || stat[0] != 0
+        || stat[1] < 4096
+        || stat[2] & 1 != 0
+        || !libdb_client::init()
+    {
+        return Err("No inbox");
+    }
+    {
+        let db = libdb_client::Database::open(&path).ok_or("Cannot read cache")?;
+        let rows = db
+            .query(&format!(
+                "SELECT uid FROM msg_head WHERE folder = 'INBOX' AND uid = {uid} LIMIT 1"
+            ))
+            .map_err(|_| "Cannot read inbox")?;
+        let meta = db
+            .query(&format!(
+                "SELECT flags FROM msg_meta WHERE folder = 'INBOX' AND uid = {uid} LIMIT 1"
+            ))
+            .map_err(|_| "Cannot read metadata")?;
+        if rows.row_count() != 1
+            || meta.get_int(0, 0).unwrap_or_default() as u32 & message::FLAG_DELETED != 0
+            || cached_headers(&db, uid).is_none()
+        {
+            return Err("No cached original");
+        }
+    }
+    session(token)?;
+    let tid = process::launch_app_quiet_args(
+        "/Applications/anyMail.app",
+        &format!("anyMail --show-message {key}"),
+    );
+    if tid == 0 || tid >= 0x80000000 {
+        return Err("Cannot launch anyMail");
+    }
+    Ok(object([("opened", true.into())]).to_json_string())
+}
+
 fn recent(token: u32, args: &Value) -> Result<String> {
     session(token)?;
     if args.as_object().is_none_or(|a| a.len() != 1) {
@@ -169,12 +250,19 @@ fn recent(token: u32, args: &Value) -> Result<String> {
         .as_i64()
         .filter(|n| (1..=20).contains(n))
         .ok_or("Invalid limit")? as usize;
+    schema()
+        .register()
+        .map_err(|_| "Mail configuration unavailable")?;
+    let accounts = count()?;
+    if accounts == 0 {
+        return Ok(String::from("[]"));
+    }
     let base = base_dir()?;
     let mut messages = Vec::new();
     if !libdb_client::init() {
         return Err("Cache unavailable");
     }
-    for i in 0..count()? {
+    for i in 0..accounts {
         session(token)?;
         let id = field(i, "id")?;
         if id.len() != 8 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -182,17 +270,35 @@ fn recent(token: u32, args: &Value) -> Result<String> {
         }
         let path = format!("{base}/accounts/{id}/mailindex.db");
         let mut stat = [0; 7];
-        if fs::lstat(&path, &mut stat) != 0 || stat[0] != 0 || stat[2] & 1 != 0 {
+        if fs::lstat(&path, &mut stat) != 0 || stat[0] != 0 || stat[1] < 4096 || stat[2] & 1 != 0 {
             continue;
         }
         let db = libdb_client::Database::open(&path).ok_or("Cannot read cache")?;
-        let rows=db.query(&format!("SELECT uid, subject, from_addr, date FROM msg_head WHERE folder = 'INBOX' ORDER BY uid DESC LIMIT {limit}")).map_err(|_|"Cannot read inbox")?;
+        // A message copied from another folder can have a new UID yet
+        // an older date. Sort by the same UTC key as anyMail before limiting.
+        let rows = db
+            .query("SELECT uid, subject, from_addr, date FROM msg_head WHERE folder = 'INBOX'")
+            .map_err(|_| "Cannot read inbox")?;
+        let mut order = Vec::new();
         for row in 0..rows.row_count() {
-            let Some(uid) = rows.get_int(row, 0) else {
+            let Some(uid) = rows
+                .get_int(row, 0)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n > 0)
+            else {
                 continue;
             };
+            let date = rows.get_text_small(row, 3).unwrap_or_default();
+            order.push((rfc2822::sort_key(&date), uid, row));
+        }
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        let mut remaining = limit;
+        for (sort_key, uid, row) in order {
+            if remaining == 0 {
+                break;
+            }
             let text = |col| {
-                rows.get_text(row, col)
+                rows.get_text_small(row, col)
                     .unwrap_or_default()
                     .chars()
                     .take(128)
@@ -201,18 +307,28 @@ fn recent(token: u32, args: &Value) -> Result<String> {
             let date = text(3);
             let meta = db
                 .query(&format!(
-                    "SELECT preview FROM msg_meta WHERE folder = 'INBOX' AND uid = {uid} LIMIT 1"
+                    "SELECT preview, flags FROM msg_meta WHERE folder = 'INBOX' AND uid = {uid} LIMIT 1"
                 ))
                 .map_err(|_| "Cannot read preview")?;
+            let flags = meta.get_int(0, 1).unwrap_or_default() as u32;
+            if flags & message::FLAG_DELETED != 0 {
+                continue;
+            }
+            remaining -= 1;
+            let important = flags & message::FLAG_FLAGGED != 0
+                || cached_headers(&db, uid).is_some_and(|headers| inbox_id::urgent(&headers));
             let body = meta
-                .get_text(0, 0)
+                .get_text_small(0, 0)
                 .unwrap_or_default()
                 .chars()
                 .take(512)
                 .collect::<String>();
             messages.push((
-                rfc2822::sort_key(&date),
+                sort_key,
                 object([
+                    ("id", string(&format!("{id}:INBOX:{uid}"))),
+                    ("unread", (flags & message::FLAG_SEEN == 0).into()),
+                    ("important", important.into()),
                     ("subject", string(&text(1))),
                     ("from", string(&text(2))),
                     ("date", string(&date)),
@@ -262,6 +378,12 @@ fn main() -> u32 {
             description: "Read untrusted cached inbox previews",
             schema: || descriptor(2),
             call: &|a| recent(token, a),
+        },
+        Tool {
+            name: "mail_show_message",
+            description: "Open one cached inbox message",
+            schema: || descriptor(3),
+            call: &|a| show(token, a),
         },
     ];
     libmcp::serve_stdio(Server::new("Mail", &tools)).is_err() as u32

@@ -597,9 +597,10 @@ fn cmd_start_all_parallel() {
     // Publish the built-in app's metadata before desktop discovery. The
     // private per-user adapter runs only on a central MCP request.
     const MAIL: &libconf_schema::RegistryManifest<'static> =
-        &libconf_schema::mcp_provider("mcp/providers/mail", 1,
+        &libconf_schema::mcp_provider("mcp/providers/mail", 2,
             &[default_bool("enabled", true),
-              default_string("descriptor", include_str!("../../../apps/anymail/mcp.json"))], &[]);
+              default_string("descriptor", include_str!("../../../apps/anymail/mcp.json"))],
+            &[libconf_schema::migration_string(2, "descriptor", include_str!("../../../apps/anymail/mcp.json"))]);
     if ServiceSchema::new("svc", MAIL).register().is_err() {
         anyos_std::println!("svc: Mail MCP registration unavailable");
     }
