@@ -233,7 +233,8 @@ typedef struct {
     Image image;
     Function *function;
     Landing land;
-    int catching, stop_state, can_rethrow;
+    int catching, stop_state, borrowed;
+    const void *catch_info, *catch_block;
     void *catch_dest;
     U32 catch_size;
     void *catch_ref;
@@ -394,11 +395,11 @@ static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target,
     return d.invalid ? -1 : result;
 }
 
-static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointers *info, U64 target) {
+static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointers *info, U64 target, int has_target) {
     U32 flags = info->record->flags;
     info->record->flags |= 2; // EXCEPTION_UNWINDING
     for (Frame *f = first; f <= last; ++f) {
-        if (f == last)
+        if (f == last && has_target)
             info->record->flags |= 0x20; // EXCEPTION_TARGET_UNWIND
         if ((f->land.flags & 2) && invoke(thread, f, info, target, NULL, NULL, NULL) != 1)
             fatal(info->record->code);
@@ -449,7 +450,7 @@ EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *reco
     Pointers info = {record, ctx};
     Frame *first = d->first;
     d->first = NULL;
-    unwind_frames(thread, first, d->frame, &info, target);
+    unwind_frames(thread, first, d->frame, &info, target, 1);
     duplicate(ctx, &d->frame->saved, sizeof *ctx);
     ctx->reg[4] = frame;
     ctx->reg[0] = value;
@@ -466,11 +467,24 @@ EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *reco
 }
 
 enum { FRAME_LIMIT = 128 };
-static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, Dispatch **crossed) {
+static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, Dispatch **crossed,
+                           CatchTransfer *boundary) {
     Context cursor;
     unsigned first = 0;
     duplicate(&cursor, info->context, sizeof(cursor));
     for (unsigned i = 0; i < FRAME_LIMIT; ++i) {
+        if (boundary) {
+            int at = rethrow_boundary(boundary, cursor.rip);
+            if (at < 0 || cursor.reg[4] > boundary->resume.reg[4])
+                return 0;
+            if (at) {
+                if (i > first)
+                    unwind_frames(thread, frames + first, frames + i - 1, info, 0, 0);
+                boundary->requested = 1;
+                duplicate(info->context, &boundary->resume, sizeof(Context));
+                return 2;
+            }
+        }
         if (cursor.rip == (U64)wxe_consolidate_return) {
             Dispatch *outer = *crossed ? (*crossed)->parent : thread->active;
             if (!outer || !outer->callback_sp || cursor.reg[4] != outer->callback_sp ||
@@ -483,6 +497,7 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         }
         Frame *f = &frames[i];
         f->catching = 0;
+        f->borrowed = boundary != NULL;
         f->catch_dest = NULL;
         f->catch_ref = NULL;
         f->destroy = NULL;
@@ -505,12 +520,14 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
             return 1; // continue at the exception context
         if (!target)
             continue;
-        unwind_frames(thread, frames + first, f, info, target);
+        unwind_frames(thread, frames + first, f, info, target, 1);
         if (f->catching) {
             target = run_catch(thread, f, info->record, target);
             if (!target) {
                 // A direct rethrow keeps the same exception object. The
                 // frames already cleaned up must never run their actions twice.
+                if (((const FuncInfo *)f->catch_info)->flags & 4)
+                    terminate();
                 first = i + 1;
                 continue;
             }
@@ -550,18 +567,19 @@ static void make_record(Record *record, Context *ctx, int kind) {
 
 void wxe_dispatch_exception(Context *ctx, int kind) {
     int rethrow = kind == 1 && !ctx->reg[1] && !ctx->reg[2];
+    CatchTransfer *boundary = NULL;
     if (rethrow) {
         ThreadState *state = thread_state();
-        if (state->rethrow) {
-            resume_search(ctx);
-            return;
-        }
-        if (!state->active || !state->record || state->record->code != CXX)
+        boundary = state->rethrow;
+        if ((!boundary && !state->active) || !state->record || state->record->code != CXX)
             fatal(CXX);
     }
     Record local;
     Record *record = &local;
-    if (kind == 2) {
+    if (boundary) {
+        duplicate(record, thread_state()->record, sizeof(*record));
+        record->flags = NONCONTINUABLE;
+    } else if (kind == 2) {
         record = (Record *)ctx->reg[1];
         if (!record || record->count > 15)
             fatal(0xc000000du);
@@ -588,7 +606,7 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     if (!frames)
         fatal(0xc0000017u);
     Dispatch *crossed = NULL;
-    int resume = dispatch_frames(thread, &info, frames, &crossed);
+    int resume = dispatch_frames(thread, &info, frames, &crossed, boundary);
     HeapFree(GetProcessHeap(), 0, frames);
     if (!resume)
         resume = UnhandledExceptionFilter(&info) == -1;

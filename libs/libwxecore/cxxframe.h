@@ -93,11 +93,11 @@ static int handle_cpp(Record *record, Dispatch *d) {
     if (!where)
         return 0;
     const FuncInfo *fi = span(img, read32(where), sizeof(*fi));
-    if (!fi || (fi->magic & 0x1fffffffu) != 0x19930522 || fi->types || fi->flags > 1 ||
+    if (!fi || (fi->magic & 0x1fffffffu) != 0x19930522 || fi->types || (fi->flags & ~5u) ||
         fi->states > 65536 || fi->entries > 65536 || fi->tries > 4096)
         return 0;
     if (record->code != CXX)
-        return fi->flags == 1;
+        return (fi->flags & 1) != 0;
     const StateEntry *ips = span(img, fi->ip_map, fi->entries * sizeof(*ips));
     if (!ips)
         return 0;
@@ -105,8 +105,13 @@ static int handle_cpp(Record *record, Dispatch *d) {
     int state = -1;
     for (unsigned i = 0; i < fi->entries && ips[i].ip <= pc; ++i)
         state = ips[i].state;
-    if (state < 0)
+    // A noexcept frame may handle exceptions locally. Only an exception
+    // escaping the frame invokes termination (FH3 EHFlags bit 2).
+    if (state < 0) {
+        if ((fi->flags & 4) && !(record->flags & 2))
+            terminate();
         return 1;
+    }
     if ((U32)state >= fi->states)
         return 0;
     if (record->flags & 2) {
@@ -150,13 +155,13 @@ static int handle_cpp(Record *record, Dispatch *d) {
                 return 0;
             f->catching = 1;
             f->stop_state = t->low - 1;
-            const UnwindStep *steps = span(img, fi->cleanup, fi->states * sizeof(*steps));
-            f->can_rethrow = fi->tries == 1 && fi->states == 2 && t->low == 0 &&
-                             t->high == 0 && t->last == 1 && steps &&
-                             steps[1].next == -1 && !steps[1].action;
+            f->catch_info = fi;
+            f->catch_block = t;
             return 1;
         }
     }
+    if (fi->flags & 4)
+        terminate();
     return 1;
 }
 
@@ -167,9 +172,9 @@ EXPORT int __CxxFrameHandler3(Record *record, U64 frame, Context *ctx, Dispatch 
     return 1;
 }
 
-// A direct throw; inside a simple catch resumes the original search.
-// Only allow it in the catch funclet itself when there are no intervening
-// cleanup actions. Never jump past a nested call or object destructor.
+// A helper called by a catch can itself catch and rethrow the current
+// object. Stop the nested search at the active funclet. The suspended
+// dispatcher owns its frame array and exception object.
 typedef struct CatchTransfer {
     Context resume;
     Frame *frame;
@@ -179,16 +184,38 @@ typedef struct CatchTransfer {
 
 void RtlCaptureContext(Context *) __attribute__((returns_twice));
 
-static void resume_search(Context *ctx) {
-    CatchTransfer *pending = thread_state()->rethrow;
-    if (!pending || !pending->frame->can_rethrow)
-        fatal(CXX);
-    Image *img = &pending->frame->image;
+static int rethrow_boundary(CatchTransfer *pending, U64 pc) {
+    Frame *f = pending->frame;
+    const Image *img = &f->image;
     Function *funclet = lookup(img, pending->handler);
-    if (!funclet || lookup(img, ctx->rip) != funclet)
-        fatal(CXX);
-    pending->requested = 1;
-    duplicate(ctx, &pending->resume, sizeof(*ctx));
+    if (!funclet || pc < (U64)img->base || pc - (U64)img->base >= img->size ||
+        lookup(img, pc) != funclet)
+        return 0;
+    const FuncInfo *fi = f->catch_info;
+    const TryBlock *t = f->catch_block;
+    // Do not skip enclosing try regions, live destructors or a nested
+    // catch inside the same function.
+    if (fi->tries != 1 || t->low != 0 || !fi->cleanup)
+        return -1;
+    const UnwindStep *steps = span(img, fi->cleanup, fi->states * sizeof(*steps));
+    const StateEntry *ips = span(img, fi->ip_map, fi->entries * sizeof(*ips));
+    if (!steps || !ips)
+        return -1;
+    int state = -1;
+    for (U32 i = 0; i < fi->entries && ips[i].ip <= pc - (U64)img->base; ++i)
+        if (ips[i].ip >= pending->handler - (U64)img->base)
+            state = ips[i].state;
+    if (state < 0 && fi->states == 2 && t->last == 1 && t->high == 0)
+        state = 1;
+    if (state <= t->high || state > t->last || (U32)state >= fi->states)
+        return -1;
+    while (state >= 0) {
+        UnwindStep step = steps[state];
+        if (step.action || step.next >= state || step.next < -1)
+            return -1;
+        state = step.next;
+    }
+    return 1;
 }
 
 static __declspec(noinline) U64 run_catch(ThreadState *thread, Frame *f, Record *record, U64 target) {
@@ -206,7 +233,7 @@ static __declspec(noinline) U64 run_catch(ThreadState *thread, Frame *f, Record 
     RtlCaptureContext(&transfer.resume);
     U64 resume = transfer.requested ? 0 : ((U64 (*)(void *, U64))target)(NULL, f->land.frame);
     thread->rethrow = previous;
-    if (!transfer.requested && f->destroy)
+    if (!transfer.requested && f->destroy && !f->borrowed)
         f->destroy((void *)record->params[1]);
     ++thread->processing;
     if (transfer.requested)

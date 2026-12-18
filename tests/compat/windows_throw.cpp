@@ -30,6 +30,37 @@ static __declspec(noinline) void rethrow_integer() {
     }
 }
 
+static __declspec(noinline) void rethrow_helper() {
+    Cleanup cleanup{7};
+    throw;
+}
+
+static __declspec(noinline) void nested_helper() {
+    try {
+        rethrow_helper();
+    } catch (int value) {
+        inner += value;
+        throw;
+    }
+}
+
+static __declspec(noinline) void call_helper() {
+    try {
+        throw_integer();
+    } catch (...) {
+        nested_helper();
+    }
+}
+
+static __declspec(noinline) int catch_local() noexcept {
+    try {
+        throw_integer();
+    } catch (...) {
+        return destroyed == 99 && !__uncaught_exceptions();
+    }
+    return 0;
+}
+
 extern "C" int check_catch(void) {
     try {
         throw_integer();
@@ -47,5 +78,12 @@ extern "C" int check_catch(void) {
         if (value != 42 || inner != value || destroyed != 46 || __uncaught_exceptions())
             return 85;
     }
-    return 57;
+    try {
+        call_helper();
+        return 86;
+    } catch (int value) {
+        if (value != 42 || inner != 84 || destroyed != 76 || __uncaught_exceptions())
+            return 87;
+    }
+    return catch_local() ? 57 : 88;
 }
