@@ -76,12 +76,39 @@ done:
     return CloseHandle(h) && ok;
 }
 
+static int empty_directory(const uint16_t *dir) {
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    uintptr_t (__stdcall *first)(const uint16_t *, void *) = GetProcAddress(module, "FindFirstFileW");
+    int (__stdcall *next)(uintptr_t, void *) = GetProcAddress(module, "FindNextFileW");
+    uint16_t pattern[263];
+    unsigned n = 0, seen = 0, record[148];
+    while (n < 260 && dir[n]) { pattern[n] = dir[n]; ++n; }
+    pattern[n++] = '\\';
+    pattern[n++] = '*';
+    pattern[n] = 0;
+    if (!first || !next) return 0;
+    uintptr_t h = first(pattern, record);
+    if (h == UINTPTR_MAX) return 0;
+    do {
+        const uint16_t *name = (const uint16_t *)(record + 11);
+        unsigned bit = name[0] != '.' ? 0 : !name[1] ? 1 :
+                       name[1] == '.' && !name[2] ? 2 : 0;
+        if (!(record[0] & 16) || !bit || (seen & bit)) {
+            FindClose(h);
+            return 0;
+        }
+        seen |= bit;
+    } while (next(h, record));
+    unsigned error = GetLastError();
+    return FindClose(h) && seen == 3 && error == 18;
+}
+
 static int test_remove_directory(void) {
     uint16_t base[260], dir[260], file[260];
     if (!GetTempPathW(260, base) || !GetTempFileNameW(base, L"DIR", 0, dir))
         return 0;
     if (RemoveDirectoryW(dir) || GetLastError() != 267 || !DeleteFileW(dir) ||
-        !CreateDirectoryW(dir, 0) || !GetTempFileNameW(dir, L"SUB", 0, file))
+        !CreateDirectoryW(dir, 0) || !empty_directory(dir) || !GetTempFileNameW(dir, L"SUB", 0, file))
         return 0;
     return !RemoveDirectoryW(dir) && GetLastError() == 145 && copy_contents(file, 0) &&
            DeleteFileW(file) && RemoveDirectoryW(dir) &&

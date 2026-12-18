@@ -266,8 +266,26 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
         return Err(5);
     }
     let mut entries = crate::fs::vfs::read_dir(dir).map_err(directory_error)?;
+    // exFAT stores no dot entries. Enumerate them for a mapped DOS
+    // subdirectory, including empty ones, but never above a drive root.
+    if dir.len() > WXE_DRIVE_C_ROOT.len()
+        && dir.get(..WXE_DRIVE_C_ROOT.len()).is_some_and(|s| s.eq_ignore_ascii_case(WXE_DRIVE_C_ROOT))
+        && dir.as_bytes()[WXE_DRIVE_C_ROOT.len()] == b'/'
+    {
+        for name in [".", ".."] {
+            if matches_name(pattern, name) && !entries.iter().any(|e| e.name == name) {
+                entries.push(crate::fs::file::DirEntry {
+                    name: String::from(name),
+                    file_type: crate::fs::file::FileType::Directory,
+                    size: 0,
+                    is_symlink: false,
+                    uid, gid, mode,
+                });
+            }
+        }
+    }
     entries.retain(|entry| matches_name(pattern, &entry.name));
-    if entries.len() > 4096 {
+    if entries.len() > 4098 {
         return Err(8);
     }
     entries.shrink_to_fit();
