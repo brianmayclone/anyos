@@ -18,6 +18,9 @@ static void *sid_alloc(size_t bytes) { return HeapAlloc(GetProcessHeap(), 0, byt
 static void sid_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 #endif
 
+extern int wxe_rpc_thread_identity(u32 *out);
+extern void wxe_rpc_revert(void);
+
 typedef struct {
     u32 *sid;
     u32 attributes;
@@ -115,9 +118,12 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     if (!length)
         return error(87);
     u32 value, type;
-    if (h == (uintptr_t)-4 || h == (uintptr_t)-6) {
+    if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && wxe_rpc_thread_identity(&value)) {
+        type = 2;
+    } else if (h == (uintptr_t)-5) {
+        return error(1008);
+    } else if (h == (uintptr_t)-4 || h == (uintptr_t)-6) {
         // Process and effective-token pseudo-handles are query-only.
-        // WXE has no impersonating thread tokens.
         if (!WxeCurrentPrincipal(&value))
             return error(5);
         type = 1;
@@ -256,17 +262,24 @@ WIN(FreeSid, 4) void *FreeSid(void *s) {
     return NULL;
 }
 
-// There is no impersonation token on an anyOS worker. All authority
-// remains with the process principal, including after RevertToSelf.
+// An authenticated local RPC call can expose a query-only thread token
+// while its handler is acting for the identical caller uid and gid.
 int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int self, uintptr_t *out) {
-    (void)access;
     (void)self;
     if (!out)
         return error(87);
     *out = 0;
-    return error(thread == UINTPTR_MAX - 1 ? 1008 : 6);
+    if (thread != UINTPTR_MAX - 1)
+        return error(6);
+    u32 identity;
+    if (!wxe_rpc_thread_identity(&identity))
+        return error(1008);
+    if (!(access & 10) || (access & ~0x2000au))
+        return error(5);
+    return allocate(identity, access, 2, out);
 }
 int WIN(RevertToSelf, 0) RevertToSelf(void) {
+    wxe_rpc_revert();
     u32 identity;
     return WxeCurrentPrincipal(&identity) ? 1 : error(5);
 }

@@ -14,6 +14,8 @@ RPC_IMPORT RpcBindingToStringBindingW(uintptr_t, uint16_t **);
 RPC_IMPORT RpcBindingFree(uintptr_t *);
 RPC_IMPORT RpcBindingSetAuthInfoW(uintptr_t, const uint16_t *, unsigned, unsigned, void *, unsigned);
 RPC_IMPORT RpcBindingInqAuthClientW(uintptr_t, void **, uint16_t **, unsigned *, unsigned *, unsigned *);
+RPC_IMPORT RpcImpersonateClient(uintptr_t);
+RPC_IMPORT RpcRevertToSelf(void);
 RPC_IMPORT RpcMgmtIsServerListening(uintptr_t);
 RPC_IMPORT RpcServerUseProtseqEpW(const uint16_t *, unsigned, const uint16_t *, const void *);
 RPC_IMPORT RpcServerRegisterAuthInfoW(const uint16_t *, unsigned, void *, void *);
@@ -38,11 +40,58 @@ static RPC_SERVER_INTERFACE rpc_spec = {
 };
 #include "windows_ndr.h"
 
+__declspec(dllimport) int __stdcall GetUserNameW(uint16_t *, unsigned *);
+__declspec(dllimport) int __stdcall OpenThreadToken(uintptr_t, unsigned, int, uintptr_t *);
+__declspec(dllimport) int __stdcall GetTokenInformation(uintptr_t, unsigned, void *, unsigned, unsigned *);
+
+static int rpc_identity(uintptr_t binding) {
+    typedef int (__stdcall *ToText)(const void *, uint16_t **);
+    typedef int (__stdcall *ToSid)(const uint16_t *, void **);
+    typedef int (__stdcall *Equal)(const void *, const void *);
+    uintptr_t module = GetModuleHandleA("advapi32.dll");
+    ToText text = GetProcAddress(module, "ConvertSidToStringSidW");
+    ToSid sid = GetProcAddress(module, "ConvertStringSidToSidW");
+    Equal equal = GetProcAddress(module, "EqualSid");
+    uintptr_t thread = UINTPTR_MAX - 1, token = 0, temp;
+    uint16_t name[257], *string = NULL;
+    unsigned chars = 257, n, type;
+    void *client = NULL, *copy = NULL;
+    if (!text || !sid || !equal || !GetUserNameW(name, &chars) || chars < 2 ||
+        RpcBindingInqAuthClientW(binding, &client, NULL, NULL, NULL, NULL) || !client ||
+        OpenThreadToken(thread, 8, 1, &temp) || GetLastError() != 1008)
+        return 0;
+    for (unsigned i = 0; i < chars; ++i)
+        if (((uint16_t *)client)[i] != name[i])
+            return 0;
+    uintptr_t user[8], process[8];
+    if (!RpcImpersonateClient(binding + 1) || RpcImpersonateClient(binding) ||
+        OpenThreadToken(thread, 0x20, 1, &temp) || GetLastError() != 5 ||
+        !OpenThreadToken(thread, 8, 1, &token) ||
+        !GetTokenInformation(token, 8, &type, sizeof type, &n) || type != 2 ||
+        !GetTokenInformation(token, 1, user, sizeof user, &n) ||
+        !GetTokenInformation((uintptr_t)-4, 1, process, sizeof process, &n) ||
+        !equal((void *)user[0], (void *)process[0]) ||
+        RpcRevertToSelf() || OpenThreadToken(thread, 8, 0, &temp) || GetLastError() != 1008 ||
+        !CloseHandle(token))
+        return 0;
+    if (!text((void *)user[0], &string) || !sid(string, &copy) ||
+        !equal(copy, (void *)process[0]) || LocalFree(string) || LocalFree(copy))
+        return 0;
+    if (sid(L"S-1-5-7unexpected", &copy) || copy ||
+        !sid(L"S-1-0x123456789abc-4294967295", &copy) || !text(copy, &string))
+        return 0;
+    static const uint16_t wide[] = L"S-1-0x123456789abc-4294967295";
+    for (unsigned i = 0; i < sizeof wide / 2; ++i)
+        if (string[i] != wide[i])
+            return 0;
+    return !LocalFree(copy) && !LocalFree(string);
+}
+
 static unsigned __stdcall rpc_check(void *spec, uintptr_t binding) {
     unsigned level, service, authz;
     if (spec != &rpc_spec ||
         RpcBindingInqAuthClientW(binding, NULL, NULL, &level, &service, &authz) ||
-        level != 6 || service != 10 || authz != 0)
+        level != 6 || service != 10 || authz != 0 || !rpc_identity(binding))
         return 5;
     return 0;
 }
@@ -76,7 +125,7 @@ static int test_rpc(void) {
     static const uint16_t complete[] = L"ncalrpc:[WXE_rpc_check]";
     unsigned char uuid[16];
     uint16_t *text = NULL;
-    if (UuidCreate(uuid) || (uuid[7] & 0xf0) != 0x40 || (uuid[8] & 0xc0) != 0x80 ||
+    if (!RpcImpersonateClient(0) || !RpcRevertToSelf() || UuidCreate(uuid) || (uuid[7] & 0xf0) != 0x40 || (uuid[8] & 0xc0) != 0x80 ||
         UuidToStringW(uuid, &text) || !text || text[8] != '-' || text[14] != '4' ||
         text[36] || RpcStringFreeW(&text) || text)
         return 2371;

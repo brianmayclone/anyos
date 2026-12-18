@@ -7,6 +7,7 @@ typedef uintptr_t Handle;
 typedef u32 (__stdcall *ThreadProc)(void *);
 DISPATCH_IMPORT Handle __stdcall CreateThread(const u32 *, uintptr_t, ThreadProc, void *, u32, u32 *);
 DISPATCH_IMPORT u32 __stdcall GetCurrentThreadId(void);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT u32 __stdcall CoCreateGuid(void *);
 int __stdcall StringFromGUID2(const uint8_t *, u16 *, int);
 #ifdef _M_IX86
@@ -14,11 +15,15 @@ extern void *malloc(size_t);
 extern void free(void *);
 void *wxe_rpc_alloc(u32 n) { return malloc(n); }
 void wxe_rpc_free(void *p) { free(p); }
+static u32 WxeLocalUserName(char *out, u32 cap) { return wxe_call(0x2ab, U(out), cap, 0, 0); }
+static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 0); }
 static u32 WxeRpc(u32 op, Handle a, Handle b, Handle c) { return wxe_call(0x2c1, op, a, b, c); }
 #else
 DISPATCH_IMPORT Handle GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(Handle, u32, size_t);
 DISPATCH_IMPORT int HeapFree(Handle, u32, void *);
+DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
+DISPATCH_IMPORT u32 WxeLocalUserName(char *, u32);
 DISPATCH_IMPORT u32 WxeRpc(u32, Handle, Handle, Handle);
 void *wxe_rpc_alloc(u32 n) { return HeapAlloc(GetProcessHeap(), 0, n); }
 void wxe_rpc_free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
@@ -260,7 +265,9 @@ u32 wxe_rpc_call(Handle id, const WxeRpcSyntax *iid, u32 proc, const void *input
 typedef struct {
     RPC_MESSAGE *message;
     void *result;
-    u32 capacity, fault, thread, service;
+    u32 capacity, fault, thread, service, principal;
+    int impersonating;
+    u16 name[257];
 } Call;
 // This listener serializes calls. Neither binding nor message is valid on
 // another thread, or after the dispatch function returns.
@@ -379,22 +386,61 @@ static int active_binding(Handle binding) {
     return __atomic_load_n(&current.thread, __ATOMIC_ACQUIRE) == GetCurrentThreadId() &&
            current.message && (!binding || current.message->Handle == binding);
 }
+// ncalrpc supplies the effective uid and gid in the kernel-owned packet,
+// never in NDR data. WXE can expose only a matching local identity.
+// Different credentials would require a kernel-level identity change.
+static int matching_principal(void) {
+    u32 local;
+    return current.service == WINNT && WxeCurrentPrincipal(&local) && local == current.principal;
+}
+int wxe_rpc_thread_identity(u32 *out) {
+    if (!active_binding(0) || !current.impersonating || !matching_principal())
+        return 0;
+    *out = current.principal;
+    return 1;
+}
+void wxe_rpc_revert(void) {
+    if (active_binding(0))
+        current.impersonating = 0;
+}
 u32 WIN(RpcBindingInqAuthClientW, 24)
     RpcBindingInqAuthClientW(Handle id, void **privs, u16 **name, u32 *level, u32 *service, u32 *authz) {
     if (!active_binding(id))
         return BAD_HANDLE;
-    if (privs || name)
-        return UNSUPPORTED; // No Windows privileges or named SSP credentials.
+    if (name)
+        return UNSUPPORTED; // No registered named server principal.
+    if (!current.service)
+        return 1746; // RPC_S_BINDING_HAS_NO_AUTH
+    if (privs) {
+        if (!matching_principal())
+            return DENIED;
+        char local[257];
+        u32 n = WxeLocalUserName(local, 256);
+        if (!n || n > 256)
+            return 1332;
+        local[n] = 0;
+        if (!MultiByteToWideChar(65001, 0, local, -1, current.name, 257))
+            return 1332;
+        *privs = current.name;
+    }
     if (level) *level = PRIVACY;
     if (service) *service = current.service;
     if (authz) *authz = 0;
     return 0;
 }
 u32 WIN(RpcImpersonateClient, 4) RpcImpersonateClient(Handle id) {
-    return active_binding(id) ? UNSUPPORTED : BAD_HANDLE;
+    if (!active_binding(id))
+        return id ? BAD_HANDLE : 1725;
+    if (!matching_principal())
+        return DENIED;
+    current.impersonating = 1;
+    return 0;
 }
 u32 WIN(RpcRevertToSelf, 0) RpcRevertToSelf(void) {
-    return UNSUPPORTED;
+    if (!active_binding(0))
+        return 1725;
+    wxe_rpc_revert();
+    return 0;
 }
 
 static int same_syntax(const WxeRpcSyntax *a, const WxeRpcSyntax *b) {
@@ -436,6 +482,8 @@ static u32 deliver(WxePacket *p, void *input) {
     m.ManagerEpv = slot->epv ? slot->epv : spec->DefaultManagerEpv;
     current.message = &m;
     current.service = p->service;
+    current.principal = p->principal;
+    current.impersonating = 0;
     current.fault = current.capacity = 0;
     current.result = NULL;
     __atomic_store_n(&current.thread, GetCurrentThreadId(), __ATOMIC_RELEASE);
@@ -452,6 +500,8 @@ static u32 deliver(WxePacket *p, void *input) {
         if (!error && (m.Buffer != current.result || m.BufferLength > current.capacity))
             error = BAD_STUB_DATA;
     }
+    current.impersonating = 0;
+    current.name[0] = 0;
     __atomic_store_n(&current.thread, 0, __ATOMIC_RELEASE);
     current.message = NULL;
     p->size = error ? 0 : m.BufferLength;

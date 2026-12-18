@@ -310,3 +310,67 @@ int WIN(ConvertStringSecurityDescriptorToSecurityDescriptorW, 16)
         *size = result.used;
     return 1;
 }
+
+int WIN(ConvertStringSidToSidW, 8) ConvertStringSidToSidW(const u16 *text, void **out) {
+    if (!out)
+        return fail(INVALID_PARAMETER);
+    *out = NULL;
+    if (!text)
+        return fail(INVALID_PARAMETER);
+    Sid value;
+    u32 error = parse_sid(&text, &value);
+    if (error || *text)
+        return fail(error ? error : INVALID_SID);
+    u32 bytes = 8 + 4 * value.count;
+    void *result = malloc(bytes);
+    if (!result)
+        return fail(NO_MEMORY);
+    __builtin_memcpy(result, &value, bytes);
+    *out = result;
+    return 1;
+}
+static u16 *sid_decimal(u16 *cursor, u32 value) {
+    u16 digits[10];
+    unsigned n = 0;
+    do {
+        digits[n++] = '0' + value % 10;
+        value /= 10;
+    } while (value);
+    while (n)
+        *cursor++ = digits[--n];
+    return cursor;
+}
+int WIN(ConvertSidToStringSidW, 8) ConvertSidToStringSidW(const Sid *sid, u16 **out) {
+    if (!out)
+        return fail(INVALID_PARAMETER);
+    *out = NULL;
+    if (!sid || sid->revision != 1 || sid->count > 15)
+        return fail(INVALID_SID);
+    // S-1-, 48-bit authority, up to 15 hyphenated DWORDs, terminator.
+    u16 *result = malloc((4 + 14 + 15 * 11 + 1) * sizeof(u16));
+    if (!result)
+        return fail(NO_MEMORY);
+    u16 *cursor = result;
+    *cursor++ = 'S';
+    *cursor++ = '-';
+    *cursor++ = '1';
+    *cursor++ = '-';
+    const u8 *a = sid->authority;
+    if (a[0] || a[1]) {
+        *cursor++ = '0';
+        *cursor++ = 'x';
+        for (unsigned i = 0; i < 6; ++i) {
+            *cursor++ = "0123456789abcdef"[a[i] >> 4];
+            *cursor++ = "0123456789abcdef"[a[i] & 15];
+        }
+    } else {
+        cursor = sid_decimal(cursor, ((u32)a[2] << 24) | ((u32)a[3] << 16) | ((u32)a[4] << 8) | a[5]);
+    }
+    for (unsigned i = 0; i < sid->count; ++i) {
+        *cursor++ = '-';
+        cursor = sid_decimal(cursor, sid->rid[i]);
+    }
+    *cursor = 0;
+    *out = result;
+    return 1;
+}
