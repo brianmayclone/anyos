@@ -144,6 +144,8 @@ int main(int argc, char **argv) {
     CHECK(!mkdir(CHILD "/nested", 0755));
     CHECK(put(CHILD "/nested/devices.allow", "c 1:3 rw") < 0 && errno == EPERM);
     CHECK(!rmdir(CHILD "/nested"));
+    CHECK(!mkdir(CHILD "/nested", 0755));
+    CHECK(!unlinkat(AT_FDCWD, CHILD "/nested", AT_REMOVEDIR));
     int inherited = open(CHILD "/devices.allow", O_WRONLY);
     CHECK(inherited >= 0);
     int status;

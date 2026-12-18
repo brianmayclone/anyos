@@ -1187,28 +1187,37 @@ pub(super) fn linux_unlink_path(path_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_rmdir_path(path_ptr: u64) -> u64 {
-    let path = match linux_translate_user_path(path_ptr).and_then(namespace_entry) {
+    let path = match linux_translate_user_path(path_ptr) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    linux_unlink_translated(&path, true)
+    unlink_entry(path, true)
 }
 
 pub(super) fn linux_unlinkat(dirfd: i32, path_ptr: u64, flags: u64) -> u64 {
     if (flags & !LINUX_AT_REMOVEDIR) != 0 {
         return linux_err(EINVAL);
     }
-    let path = match linux_translate_at_path(dirfd, path_ptr).and_then(namespace_entry) {
+    let path = match linux_translate_at_path(dirfd, path_ptr) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    linux_unlink_translated(&path, (flags & LINUX_AT_REMOVEDIR) != 0)
+    unlink_entry(path, flags & LINUX_AT_REMOVEDIR != 0)
+}
+
+// Controller groups are virtual. Their ancestors are not ordinary
+// directories in the underlying tmpfs, even in a private namespace.
+fn unlink_entry(path: String, remove_dir: bool) -> u64 {
+    if remove_dir {
+        if let Some(result) = devices::change_dir(&path, false) { return result; }
+    }
+    match namespace_entry(path) {
+        Ok(path) => linux_unlink_translated(&path, remove_dir),
+        Err(errno) => linux_err(errno),
+    }
 }
 
 pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
-    if remove_dir {
-        if let Some(result) = devices::change_dir(path, false) { return result; }
-    }
     if mounts::readonly(path) { return linux_err(30); }
     if mounts::busy(path) {
         return linux_err(EBUSY);
