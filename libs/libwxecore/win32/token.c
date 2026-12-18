@@ -525,4 +525,44 @@ MakeSelfRelativeSD(WxeDescriptor *d, u32 *out, u32 *size) {
     }
     return 1;
 }
+
+// Absolute descriptors have native pointers. A self-relative descriptor
+// stores four 32-bit offsets even in Win64, and can share a SID.
+static u32 descriptor_length(const WxeDescriptor *d) {
+    if (!d || d->revision != 1) return 0;
+    int relative = !!(d->control & 0x8000);
+    u32 length = relative ? 20 : sizeof(*d);
+    for (unsigned i = 0; i < 4; ++i) {
+        if ((i == 2 && !(d->control & 16)) || (i == 3 && !(d->control & 4))) continue;
+        const u8 *field;
+        u32 offset = length;
+        if (relative) {
+            offset = ((const u32 *)d)[1+i];
+            if (!offset) continue;
+            if (offset < 20 || (offset & 3) || offset > UINT32_MAX-65536u) return 0;
+            field = (const u8 *)d + offset;
+        } else {
+            field = i == 0 ? d->owner : i == 1 ? d->group :
+                    i == 2 ? (const u8 *)d->sacl : (const u8 *)d->dacl;
+            if (!field) continue;
+        }
+        u32 n;
+        if (i < 2) {
+            if (!IsValidSid(field)) return 0;
+            n = GetLengthSid(field);
+        } else {
+            WxeAcl *acl = (WxeAcl *)field;
+            if ((acl->bytes & 3) || !acl_position(acl, acl->count)) return 0;
+            n = acl->bytes;
+        }
+        if (offset + n > length) length = offset + n;
+    }
+    return length;
+}
+u32 WIN(GetSecurityDescriptorLength, 4) GetSecurityDescriptorLength(const WxeDescriptor *d) {
+    return descriptor_length(d);
+}
+int WIN(IsValidSecurityDescriptor, 4) IsValidSecurityDescriptor(const WxeDescriptor *d) {
+    return descriptor_length(d) != 0;
+}
 #endif

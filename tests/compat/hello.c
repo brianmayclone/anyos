@@ -285,6 +285,9 @@ void mainCRTStartup(void) {
       || begin(&control, 1, &published) || published != &lock_word || GetLastError() != 321)
     ExitProcess(96);
   if (aligned(12, 3) || aligned(SIZE_MAX, 16)) ExitProcess(97);
+  void *empty_block = aligned(0, 16);
+  if (!empty_block || ((uintptr_t)empty_block & 15)) ExitProcess(107);
+  dispose(empty_block);
   for (size_t align = 1; align <= 4096; align *= 2) {
     unsigned char *block = aligned(513, align);
     if (!block || ((uintptr_t)block & (align-1))) ExitProcess(98);
@@ -322,6 +325,14 @@ void mainCRTStartup(void) {
       || !relative(sd,packed,&length) || packed[0] != 0x80040001 ||
       packed[1] != 20 || packed[2] != 32 || packed[4] != 44 ||
       packed[17] != 18 || owner(packed,sid,0)) ExitProcess(104);
+
+  DWORD (*sd_length)(const void *) = GetProcAddress(adv, "GetSecurityDescriptorLength");
+  int (*sd_valid)(const void *) = GetProcAddress(adv, "IsValidSecurityDescriptor");
+  if (!sd_length || !sd_valid || !sd_valid(packed) || !sd_valid(sd)
+      || sd_length(packed) != sizeof packed || sd_length(sd) != sizeof sd + 52)
+    ExitProcess(105);
+  packed[1] = 3;
+  if (sd_valid(packed) || sd_length(packed)) ExitProcess(106);
 
   char message[] = "WXE_OK pid=0000000000\r\n";
   for (int i = sizeof(message) - 4; pid; --i, pid /= 10)

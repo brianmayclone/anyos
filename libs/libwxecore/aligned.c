@@ -9,7 +9,9 @@ __declspec(dllimport) void *HeapAlloc(void *, unsigned, size_t);
 __declspec(dllimport) int HeapFree(void *, unsigned, void *);
 
 __declspec(dllexport) void *_aligned_malloc(size_t size, size_t alignment) {
-    if (!size || !alignment || (alignment & (alignment - 1))) return NULL;
+    // Legacy msvcrt allows a freeable allocation for an empty buffer.
+    if (!size) size = 1;
+    if (!alignment || (alignment & (alignment - 1))) return NULL;
     if (alignment < sizeof(void *)) alignment = sizeof(void *);
     size_t extra = sizeof(void *) + alignment - 1;
     if (size > SIZE_MAX - extra) return NULL;
