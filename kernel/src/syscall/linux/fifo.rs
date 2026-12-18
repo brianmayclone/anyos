@@ -1,0 +1,284 @@
+//! Ephemeral Linux FIFO names. A name holds no open pipe ends. Open file
+//! descriptions own the transport, including across unlink and exec.
+use super::*;
+use crate::{
+    fs::{
+        fd_table::FdKind,
+        vfs::{
+            self,
+            tmpfs::{Route, Volume},
+        },
+    },
+    ipc::anon_pipe::{self, FifoError, FifoInfo},
+    sync::spinlock::Spinlock,
+    task::scheduler,
+};
+use alloc::{
+    borrow::Cow,
+    sync::{Arc, Weak},
+};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+const MAX_NAMES: usize = 256;
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static NEXT_INO: AtomicU32 = AtomicU32::new(0x7000_0000);
+static NAMES: Spinlock<Vec<Name>> = Spinlock::new(Vec::new());
+
+struct Name {
+    path: String,
+    volume: Option<Weak<Volume>>,
+    info: FifoInfo,
+    pipe: u32,
+}
+
+struct Key<'a> {
+    path: Cow<'a, str>,
+    volume: Option<Weak<Volume>>,
+}
+
+impl<'a> Key<'a> {
+    // Rebase through the caller's private mounts, with RAM names attached
+    // to the actual volume rather than a reusable mount point.
+    fn new(path: &'a str) -> Option<Self> {
+        let (path, volume) = match mounts::private_mount(path) {
+            Some(Route::Hidden) => return None,
+            Some(Route::Ram(ram, local)) => (Cow::Owned(local), Some(Arc::downgrade(&ram))),
+            Some(Route::Disk(disk)) => (Cow::Owned(disk), None),
+            _ => (Cow::Borrowed(path), None),
+        };
+        Some(Self { path, volume })
+    }
+
+    fn same_volume(&self, n: &Name) -> bool {
+        match (&self.volume, &n.volume) {
+            (Some(a), Some(b)) => Weak::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    fn matches(&self, n: &Name) -> bool {
+        n.path == self.path && self.same_volume(n)
+    }
+}
+
+fn lookup(path: &str) -> Option<Key<'_>> {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return None;
+    }
+    Key::new(path)
+}
+
+pub(super) fn metadata(path: &str) -> Option<FifoInfo> {
+    let key = lookup(path)?;
+    NAMES.lock().iter().find(|n| key.matches(n)).map(|n| n.info)
+}
+
+pub(super) fn busy(path: &str) -> bool {
+    let Some(key) = lookup(path) else {
+        return false;
+    };
+    NAMES
+        .lock()
+        .iter()
+        .any(|n| key.same_volume(n) && linux_path_under_rootfs(&key.path, &n.path))
+}
+
+fn allowed(info: FifoInfo, uid: u32, gid: u32, required: u32) -> bool {
+    let shift = if uid == info.uid {
+        6
+    } else if gid == info.gid {
+        3
+    } else {
+        0
+    };
+    uid == 0 || (info.mode >> shift) & required == required
+}
+
+pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
+    let info = metadata(path)?;
+    let ok = allowed(
+        info,
+        current_linux_id(true),
+        current_linux_id(false),
+        mode as u32,
+    );
+    Some(if ok { 0 } else { linux_err(EACCES) })
+}
+
+pub(super) fn stat(info: FifoInfo, ptr: u64, extended: bool) {
+    if extended {
+        write_linux_statx(
+            ptr,
+            0,
+            info.ino as u64,
+            4,
+            0,
+            info.uid,
+            info.gid,
+            info.mode,
+            0,
+        );
+    } else {
+        write_linux_stat(
+            ptr,
+            0,
+            info.ino as u64,
+            4,
+            0,
+            info.uid,
+            info.gid,
+            info.mode,
+            0,
+        );
+    }
+}
+
+fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
+    if mode & 0o170000 != 0o010000 {
+        return Err(EOPNOTSUPP);
+    }
+    let raw = linux_translate_at_path(dirfd, ptr)?;
+    let path = linux_resolve_translated_path(&raw, false, true)?;
+    match vfs::lstat(&path) {
+        Ok(_) => return Err(EEXIST),
+        Err(vfs::FsError::NotFound) => (),
+        Err(e) => return Err(fs_errno(e)),
+    }
+    if socket::unix::metadata(&path).is_some() {
+        return Err(EEXIST);
+    }
+    let key = Key::new(&path).ok_or(ENOENT)?;
+    let parent = vfs::stat(&linux_parent_path(&path)).map_err(fs_errno)?;
+    if parent.file_type != crate::fs::file::FileType::Directory {
+        return Err(ENOTDIR);
+    }
+    if linux_check_access(&parent, 3) != 0 {
+        return Err(EACCES);
+    }
+    let uid = current_linux_id(true);
+    let gid = current_linux_id(false);
+    let mask = scheduler::current_linux_identity().umask();
+    let mut names = NAMES.lock();
+    names.retain(|n| n.volume.as_ref().is_none_or(|v| v.strong_count() != 0));
+    if names.iter().any(|n| key.matches(n)) {
+        return Err(EEXIST);
+    }
+    if names.len() >= MAX_NAMES {
+        return Err(28);
+    } // ENOSPC
+    let ino = NEXT_INO
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |i| i.checked_add(1))
+        .map_err(|_| 28)?;
+    let info = FifoInfo {
+        ino,
+        uid,
+        gid,
+        mode: (mode as u32 & 0o777) & !(mask as u32),
+    };
+    names.push(Name {
+        path: key.path.into_owned(),
+        volume: key.volume,
+        info,
+        pipe: 0,
+    });
+    ACTIVE.store(true, Ordering::Release);
+    drop(names);
+    linux_resolve_cache_invalidate_path(&path);
+    if raw != path {
+        linux_resolve_cache_invalidate_path(&raw);
+    }
+    inotify::notify(&path, inotify::CREATE);
+    Ok(())
+}
+
+pub(super) fn mknodat(dirfd: i32, ptr: u64, mode: u64) -> u64 {
+    create(dirfd, ptr, mode).map_or_else(linux_err, |_| 0)
+}
+
+pub(super) fn unlink(path: &str, directory: bool) -> Option<u64> {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return None;
+    }
+    let resolved = linux_resolve_translated_path(path, false, false).ok()?;
+    let key = lookup(&resolved)?;
+    let uid = current_linux_id(true);
+    let mut names = NAMES.lock();
+    let i = names.iter().position(|n| key.matches(n))?;
+    if directory {
+        return Some(linux_err(ENOTDIR));
+    }
+    if uid != 0 && uid != names[i].info.uid {
+        return Some(linux_err(EPERM));
+    }
+    names.swap_remove(i);
+    ACTIVE.store(!names.is_empty(), Ordering::Release);
+    drop(names);
+    linux_resolve_cache_invalidate_path(path);
+    if path != resolved {
+        linux_resolve_cache_invalidate_path(&resolved);
+    }
+    inotify::notify(&resolved, inotify::DELETE);
+    Some(0)
+}
+
+pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
+    let key = lookup(path)?;
+    let uid = current_linux_id(true);
+    let gid = current_linux_id(false);
+    let mut names = NAMES.lock();
+    let name = names.iter_mut().find(|n| key.matches(n))?;
+    if flags & 0o300 == 0o300 {
+        return Some(linux_err(EEXIST));
+    } // O_CREAT|O_EXCL
+    if flags & 0o200000 != 0 {
+        return Some(linux_err(ENOTDIR));
+    }
+    let (read, write, required) = match flags & 3 {
+        0 => (true, false, 4),
+        1 => (false, true, 2),
+        2 => (true, true, 6),
+        _ => return Some(linux_err(EOPNOTSUPP)),
+    };
+    if !allowed(name.info, uid, gid, required) {
+        return Some(linux_err(EACCES));
+    }
+    let nonblock = flags & 0o4000 != 0;
+    let (pipe_id, wait) = match anon_pipe::open_fifo(name.pipe, name.info, read, write, nonblock) {
+        Ok(opened) => opened,
+        Err(FifoError::NoReader) => return Some(linux_err(6)), // ENXIO
+        Err(FifoError::Full) => return Some(linux_err(23)),    // ENFILE
+    };
+    name.pipe = pipe_id;
+    drop(names);
+    let kind = if read && write {
+        FdKind::PipeReadWrite { pipe_id }
+    } else if read {
+        FdKind::PipeRead { pipe_id }
+    } else {
+        FdKind::PipeWrite { pipe_id }
+    };
+    let Some(fd) = scheduler::current_fd_alloc(kind) else {
+        if read {
+            anon_pipe::decref_read(pipe_id);
+        }
+        if write {
+            anon_pipe::decref_write(pipe_id);
+        }
+        return Some(linux_err(24)); // EMFILE
+    };
+    if flags & 0o2000000 != 0 {
+        scheduler::current_fd_set_cloexec(fd, true);
+    }
+    if nonblock {
+        scheduler::current_fd_set_nonblock(fd, true);
+    }
+    if let Some(epoch) = wait {
+        if !anon_pipe::wait_fifo_peer(pipe_id, read, epoch) {
+            handlers::sys_close(fd);
+            return Some(linux_err(EINTR));
+        }
+    }
+    inotify::notify(path, inotify::OPEN);
+    Some(fd as u64)
+}

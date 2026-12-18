@@ -313,6 +313,9 @@ pub(super) fn linux_resolve_translated_path_inner(
             Ok(_) => {
                 current = candidate;
             }
+            Err(crate::fs::vfs::FsError::NotFound) if fifo::metadata(&candidate).is_some() => {
+                return if is_last { Ok(candidate) } else { Err(ENOTDIR) };
+            }
             Err(crate::fs::vfs::FsError::NotFound) if is_last && allow_missing_final => {
                 if cacheable { linux_negative_path_cache_put(rootfs, &candidate); }
                 return Ok(candidate);

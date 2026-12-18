@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 mod abi;
 mod event;
 mod fb;
+mod fifo;
 mod fs;
 mod utime;
 mod io;
@@ -225,6 +226,7 @@ const LINUX_SYS_RT_SIGPENDING: u64 = 127;
 const LINUX_SYS_RT_SIGSUSPEND: u64 = 130;
 const LINUX_SYS_SIGALTSTACK: u64 = 131;
 const LINUX_SYS_UTIME: u64 = 132;
+const LINUX_SYS_MKNOD: u64 = 133;
 const LINUX_SYS_STATFS: u64 = 137;
 const LINUX_SYS_FSTATFS: u64 = 138;
 const LINUX_SYS_GETPRIORITY: u64 = 140;
@@ -272,6 +274,7 @@ const LINUX_SYS_INOTIFY_RM_WATCH: u64 = 255;
 const LINUX_SYS_INOTIFY_INIT1: u64 = 294;
 const LINUX_SYS_OPENAT: u64 = 257;
 const LINUX_SYS_MKDIRAT: u64 = 258;
+const LINUX_SYS_MKNODAT: u64 = 259;
 const LINUX_SYS_FCHOWNAT: u64 = 260;
 const LINUX_SYS_FUTIMESAT: u64 = 261;
 const LINUX_SYS_NEWFSTATAT: u64 = 262;
@@ -569,6 +572,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_FCHDIR => linux_fchdir(a1 as u32),
         LINUX_SYS_RENAME => linux_rename(a1, a2),
         LINUX_SYS_MKDIR => linux_mkdir(a1, a2),
+        LINUX_SYS_MKNOD => fifo::mknodat(LINUX_AT_FDCWD, a1, a2),
         LINUX_SYS_RMDIR => linux_rmdir_path(a1),
         LINUX_SYS_CREAT => linux_creat(a1, a2),
         LINUX_SYS_LINK => linux_link(a1, a2),
@@ -679,6 +683,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_TGKILL => linux_tgkill(linux_i32_arg(a1), linux_i32_arg(a2), a3),
         LINUX_SYS_UTIMES => linux_futimesat(LINUX_AT_FDCWD, a1, a2),
         LINUX_SYS_MKDIRAT => linux_mkdirat(linux_i32_arg(a1), a2, a3),
+        LINUX_SYS_MKNODAT => fifo::mknodat(linux_i32_arg(a1), a2, a3),
         LINUX_SYS_FCHOWNAT => {
             linux_fchownat(linux_i32_arg(a1), a2, linux_u32_arg(a3), linux_u32_arg(a4))
         }
@@ -798,6 +803,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_RECVMSG => "recvmsg",
         LINUX_SYS_CLONE => "clone",
         LINUX_SYS_LINK => "link",
+        LINUX_SYS_MKNOD => "mknod",
         LINUX_SYS_FORK => "fork",
         LINUX_SYS_VFORK => "vfork",
         LINUX_SYS_EXECVE => "execve",
@@ -846,6 +852,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_FUTIMESAT => "futimesat",
         LINUX_SYS_NEWFSTATAT => "newfstatat",
         LINUX_SYS_LINKAT => "linkat",
+        LINUX_SYS_MKNODAT => "mknodat",
         LINUX_SYS_PSELECT6 => "pselect6",
         LINUX_SYS_DUP3 => "dup3",
         LINUX_SYS_PIPE2 => "pipe2",

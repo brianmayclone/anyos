@@ -890,7 +890,7 @@ pub fn sys_pipe_bytes_available(fd: u32) -> u32 {
         None => return u32::MAX, // FD not open
     };
     match entry.kind {
-        FdKind::PipeRead { pipe_id } => {
+        FdKind::PipeRead { pipe_id } | FdKind::PipeReadWrite { pipe_id } => {
             let avail = crate::ipc::anon_pipe::bytes_available(pipe_id);
             if avail > 0 {
                 avail

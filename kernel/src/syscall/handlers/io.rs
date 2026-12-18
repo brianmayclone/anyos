@@ -82,7 +82,7 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     }
                     total as u32
                 }
-                FdKind::PipeWrite { pipe_id } => {
+                FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id } => {
                     let chunk_len = (len as usize).min(WRITE_COPY_CHUNK);
                     let Some(buf) = copy_user_bytes(buf_ptr, chunk_len, WRITE_COPY_CHUNK) else {
                         return u32::MAX;
@@ -202,7 +202,7 @@ pub fn sys_read(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     }
                     total as u32
                 }
-                FdKind::PipeRead { pipe_id } => {
+                FdKind::PipeRead { pipe_id } | FdKind::PipeReadWrite { pipe_id } => {
                     if entry.flags.nonblock {
                         // O_NONBLOCK: return EAGAIN (-11 as u32) if pipe is empty and open
                         let avail = crate::ipc::anon_pipe::bytes_available(pipe_id);
@@ -304,7 +304,7 @@ pub fn write_fd_kernel(fd: u32, data: &[u8]) -> u32 {
                 }
                 Err(e) => fs_err(e),
             },
-            FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::write(pipe_id, data),
+            FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::write(pipe_id, data),
             FdKind::Tty => {
                 let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
                 if pipe_id != 0 {
@@ -351,7 +351,7 @@ pub fn read_fd_kernel(fd: u32, out: &mut [u8], blocking: bool) -> u32 {
                 }
                 Err(e) => fs_err(e),
             },
-            FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::read(pipe_id, out),
+            FdKind::PipeRead { pipe_id } | FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::read(pipe_id, out),
             FdKind::Tty => {
                 let pipe = crate::task::scheduler::current_thread_stdin_pipe();
                 if pipe != 0 {
@@ -534,6 +534,10 @@ pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>
             crate::ipc::anon_pipe::decref_write(pipe_id);
             0
         }
+        Some(FdKind::PipeReadWrite { pipe_id }) => {
+            crate::ipc::anon_pipe::decref_duplex(pipe_id);
+            0
+        }
         Some(FdKind::Tty) | Some(FdKind::PtySlave { .. }) => {
             0 // Tty slot cleared, no resource to decref
         }
@@ -616,6 +620,7 @@ pub fn sys_fstat(fd: u32, buf_ptr: u64) -> u32 {
             FdKind::File { global_id } => Some(global_id),
             FdKind::PipeRead { .. }
             | FdKind::PipeWrite { .. }
+            | FdKind::PipeReadWrite { .. }
             | FdKind::Tty
             | FdKind::PtySlave { .. }
             | FdKind::LinuxProc { .. }
@@ -688,6 +693,7 @@ pub fn sys_isatty(fd: u32) -> u32 {
             FdKind::File { .. }
             | FdKind::PipeRead { .. }
             | FdKind::PipeWrite { .. }
+            | FdKind::PipeReadWrite { .. }
             | FdKind::LinuxProc { .. }
             | FdKind::LinuxPath { .. }
             | FdKind::LinuxEvent { .. }
@@ -815,6 +821,9 @@ pub fn sys_dup(old_fd: u32) -> u32 {
 
     // Incref the underlying resource
     incref_fd_kind(kind);
+    if entry.flags.nonblock {
+        crate::task::scheduler::current_fd_set_nonblock(new_fd, true);
+    }
 
     new_fd
 }
@@ -849,6 +858,9 @@ pub fn sys_dup2(old_fd: u32, new_fd: u32) -> u32 {
 
     // Incref the underlying resource
     incref_fd_kind(kind);
+    if entry.flags.nonblock {
+        crate::task::scheduler::current_fd_set_nonblock(new_fd, true);
+    }
 
     new_fd
 }
@@ -880,6 +892,9 @@ pub fn sys_fcntl(fd: u32, cmd: u32, arg: u32) -> u32 {
             };
 
             incref_fd_kind(kind);
+            if entry.flags.nonblock {
+                crate::task::scheduler::current_fd_set_nonblock(new_fd, true);
+            }
 
             if cmd == F_DUPFD_CLOEXEC {
                 crate::task::scheduler::current_fd_set_cloexec(new_fd, true);
@@ -936,6 +951,7 @@ fn incref_fd_kind(kind: crate::fs::fd_table::FdKind) {
         FdKind::File { global_id } => crate::fs::vfs::incref(global_id),
         FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
         FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
+        FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::incref_duplex(pipe_id),
         FdKind::LinuxPath { id } => crate::syscall::linux::path_incref(id),
         FdKind::LinuxEvent { id } => crate::syscall::linux::event_incref(id),
         FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_incref(socket_id),
@@ -954,6 +970,7 @@ fn decref_fd_kind(kind: crate::fs::fd_table::FdKind) {
         FdKind::File { global_id } => crate::fs::vfs::decref(global_id),
         FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::decref_read(pipe_id),
         FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::decref_write(pipe_id),
+        FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::decref_duplex(pipe_id),
         FdKind::LinuxPath { id } => crate::syscall::linux::path_decref(id),
         FdKind::LinuxEvent { id } => crate::syscall::linux::event_decref(id),
         FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_decref(socket_id),

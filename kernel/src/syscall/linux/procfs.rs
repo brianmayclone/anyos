@@ -100,7 +100,7 @@ pub(super) fn linux_open_proc_fd_entry(
     // Shell redirections use O_CREAT and O_TRUNC even for an existing
     // output pipe or terminal. Neither flag changes these endpoints.
     use crate::fs::fd_table::FdKind;
-    let output = matches!(entry.kind, FdKind::PipeWrite { .. } | FdKind::PtySlave { .. } | FdKind::Tty);
+    let output = matches!(entry.kind, FdKind::PipeWrite { .. } | FdKind::PipeReadWrite { .. } | FdKind::PtySlave { .. } | FdKind::Tty);
     if flags & (4 | 8) != 0 && !(output && linux_flags & 3 == 1) {
         return Some(linux_err(EACCES));
     }
@@ -1399,6 +1399,9 @@ fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
             crate::ipc::anon_pipe::incref_write(pipe_id)
         }
+        crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } => {
+            crate::ipc::anon_pipe::incref_duplex(pipe_id)
+        }
         crate::fs::fd_table::FdKind::LinuxPath { id } => {
             crate::syscall::linux::path_incref(id)
         }
@@ -1420,6 +1423,9 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
         }
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
             crate::ipc::anon_pipe::decref_write(pipe_id)
+        }
+        crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } => {
+            crate::ipc::anon_pipe::decref_duplex(pipe_id)
         }
         crate::fs::fd_table::FdKind::LinuxPath { id } => {
             crate::syscall::linux::path_decref(id)
@@ -1444,6 +1450,7 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
             .map(|path| linux_strip_rootfs(&path))
             .or_else(|| Some(format!("anon_inode:[file{}]", global_id))),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id }
+        | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id }
         | crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => Some(format!("pipe:[{}]", pipe_id)),
         crate::fs::fd_table::FdKind::Tty | crate::fs::fd_table::FdKind::PtySlave { .. } => {
             Some(String::from("/dev/tty"))

@@ -56,6 +56,7 @@ impl Rights {
             }
             FdKind::PipeRead { pipe_id } => anon_pipe::incref_read(pipe_id),
             FdKind::PipeWrite { pipe_id } => anon_pipe::incref_write(pipe_id),
+            FdKind::PipeReadWrite { pipe_id } => anon_pipe::incref_duplex(pipe_id),
             FdKind::LinuxEvent { id } => event_incref(id),
             FdKind::LinuxProc {
                 // Only exact, read-only nodes. A broker can pass a renderer

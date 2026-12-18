@@ -51,9 +51,25 @@ pub struct PacketInfo {
 }
 const MAX_PACKETS: usize = 512;
 
+/// Named pipes retain their inode metadata even after the name is unlinked.
+#[derive(Clone, Copy)]
+pub(crate) struct FifoInfo {
+    pub ino: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
+}
+
+struct Fifo {
+    info: FifoInfo,
+    read_opens: u32,
+    write_opens: u32,
+}
+
 /// A single anonymous pipe.
 struct AnonPipe {
     id: u32,
+    fifo: Option<alloc::boxed::Box<Fifo>>,
     buffer: VecDeque<u8>,
     capacity: usize,
     // Edge-triggered clients can drain and refill a queue between polls.
@@ -127,6 +143,7 @@ fn allocate(packet: bool, stream: bool, capacity: usize) -> u32 {
         if slot.is_none() {
             *slot = Some(AnonPipe {
                 id,
+                fifo: None,
                 buffer,
                 capacity,
                 reads: 0,
@@ -147,6 +164,118 @@ fn allocate(packet: bool, stream: bool, capacity: usize) -> u32 {
         id = successor(id);
     }
     0
+}
+
+pub(crate) enum FifoError {
+    NoReader,
+    Full,
+}
+
+/// Caller serializes opens of a given name. An idle FIFO consumes no pipe
+/// slots. On last close both the buffered data and this generation disappear.
+/// The returned epoch lets a blocking open observe a short-lived peer.
+pub(crate) fn open_fifo(
+    previous: u32,
+    info: FifoInfo,
+    read: bool,
+    write: bool,
+    nonblock: bool,
+) -> Result<(u32, Option<u32>), FifoError> {
+    if previous != 0 {
+        let mut guard = PIPES.lock();
+        if let Some(pipe) = find_pipe(&mut guard, previous) {
+            if let Some(fifo) = pipe.fifo.as_mut().filter(|f| f.info.ino == info.ino) {
+                if nonblock && !read && pipe.read_refs == 0 {
+                    return Err(FifoError::NoReader);
+                }
+                let mut wake = [0; MAX_BLOCKED];
+                let n = if read && pipe.read_refs == 0 {
+                    drain_waiters(&mut pipe.blocked_writers, &mut pipe.blocked_writer_count, &mut wake)
+                } else if write && pipe.write_refs == 0 {
+                    drain_waiters(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, &mut wake)
+                } else {
+                    0
+                };
+                pipe.read_refs += u32::from(read);
+                pipe.write_refs += u32::from(write);
+                fifo.read_opens = fifo.read_opens.wrapping_add(u32::from(read));
+                fifo.write_opens = fifo.write_opens.wrapping_add(u32::from(write));
+                let wait = if nonblock {
+                    None
+                } else if pipe.read_refs == 0 {
+                    Some(fifo.read_opens)
+                } else if pipe.write_refs == 0 {
+                    Some(fifo.write_opens)
+                } else {
+                    None
+                };
+                drop(guard);
+                for &tid in &wake[..n] {
+                    crate::task::scheduler::wake_thread(tid);
+                }
+                return Ok((previous, wait));
+            }
+        }
+    }
+    if nonblock && !read {
+        return Err(FifoError::NoReader);
+    }
+    let fifo = alloc::boxed::Box::new(Fifo {
+        info,
+        read_opens: u32::from(read),
+        write_opens: u32::from(write),
+    });
+    let id = create();
+    let mut guard = PIPES.lock();
+    let pipe = find_pipe(&mut guard, id).ok_or(FifoError::Full)?;
+    pipe.read_refs = u32::from(read);
+    pipe.write_refs = u32::from(write);
+    pipe.fifo = Some(fifo);
+    Ok((id, (!nonblock && read != write).then_some(0)))
+}
+
+/// Wait on the same queue as ordinary reads or writes. Compare the peer
+/// generation before sleeping, so an open followed by close still pairs.
+pub(crate) fn wait_fifo_peer(id: u32, read: bool, epoch: u32) -> bool {
+    use crate::task::scheduler;
+    let tid = scheduler::current_tid();
+    loop {
+        let mut guard = PIPES.lock();
+        let Some(pipe) = find_pipe(&mut guard, id) else { return false };
+        let Some(fifo) = pipe.fifo.as_ref() else { return false };
+        let arrived = (if read { fifo.write_opens } else { fifo.read_opens }) != epoch;
+        let (waiters, count) = if read {
+            (&mut pipe.blocked_readers, &mut pipe.blocked_reader_count)
+        } else {
+            (&mut pipe.blocked_writers, &mut pipe.blocked_writer_count)
+        };
+        if arrived || scheduler::current_signal_interrupts_io() {
+            remove_waiter(waiters, count, tid);
+            return arrived;
+        }
+        let queued = add_waiter(waiters, count, tid);
+        let now = crate::arch::hal::timer_current_ticks();
+        scheduler::prepare_to_block_until(now.wrapping_add(if queued { 100 } else { 1 }));
+        drop(guard);
+        scheduler::schedule();
+    }
+}
+
+pub(crate) fn fifo_info(id: u32) -> Option<FifoInfo> {
+    find_pipe(&mut PIPES.lock(), id)?.fifo.as_ref().map(|f| f.info)
+}
+
+pub fn incref_duplex(pipe_id: u32) {
+    let mut guard = PIPES.lock();
+    if let Some(pipe) = find_pipe(&mut guard, pipe_id) {
+        pipe.read_refs += 1;
+        pipe.write_refs += 1;
+    }
+}
+
+pub fn decref_duplex(pipe_id: u32) {
+    decref_read(pipe_id);
+    decref_write(pipe_id);
 }
 
 /// Increment the read-end reference count (for fork/dup).
@@ -576,7 +705,10 @@ pub(crate) fn capacity(pipe_id: u32) -> Option<u32> {
 pub(crate) fn read_status(pipe_id: u32) -> (bool, bool, u32) {
     find_pipe(&mut PIPES.lock(), pipe_id).map_or((false, true, 0), |pipe| {
         let data = !pipe.buffer.is_empty() || pipe.packets.as_ref().is_some_and(|q| !q.is_empty());
-        (data, pipe.write_refs == 0, pipe.writes)
+        // A nonblocking FIFO reader does not report POLLHUP before its
+        // first writer has connected. A read still returns EOF.
+        let had_writer = pipe.fifo.as_ref().is_none_or(|f| f.write_opens != 0);
+        (data, had_writer && pipe.write_refs == 0, pipe.writes)
     })
 }
 

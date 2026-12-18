@@ -207,6 +207,7 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
         crate::fs::fd_table::FdKind::PipeRead { .. }
         | crate::fs::fd_table::FdKind::LinuxProc { .. } => 0,
         crate::fs::fd_table::FdKind::PipeWrite { .. } => O_WRONLY,
+        crate::fs::fd_table::FdKind::PipeReadWrite { .. } => O_RDWR,
         crate::fs::fd_table::FdKind::Tty
         | crate::fs::fd_table::FdKind::PtySlave { .. }
         | crate::fs::fd_table::FdKind::LinuxSocket { .. }
@@ -259,7 +260,8 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     };
     match entry.kind {
         crate::fs::fd_table::FdKind::LinuxPath { .. } => return linux_err(EBADF),
-        crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
+        crate::fs::fd_table::FdKind::PipeRead { pipe_id }
+        | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } => {
             return socket::pair_read(pipe_id, buf_ptr, len, entry.flags.nonblock);
         }
         crate::fs::fd_table::FdKind::LinuxProc {
@@ -299,7 +301,7 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         if file & PROC_WRITABLE == 0 { return linux_err(EBADF); }
         return namespace::write_map(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid, buf_ptr, len);
     }
-    if let crate::fs::fd_table::FdKind::PipeWrite { pipe_id } = entry.kind {
+    if let crate::fs::fd_table::FdKind::PipeWrite { pipe_id } | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } = entry.kind {
         return socket::pair_write(pipe_id, false, buf_ptr, len, entry.flags.nonblock);
     }
     if let crate::fs::fd_table::FdKind::LinuxSocket { .. } = entry.kind {
@@ -394,6 +396,7 @@ pub(super) fn linux_lseek(fd: u32, offset: u64, whence: u64) -> u64 {
             }
             crate::fs::fd_table::FdKind::PipeRead { .. }
             | crate::fs::fd_table::FdKind::PipeWrite { .. }
+            | crate::fs::fd_table::FdKind::PipeReadWrite { .. }
             | crate::fs::fd_table::FdKind::Tty
             | crate::fs::fd_table::FdKind::PtySlave { .. }
             | crate::fs::fd_table::FdKind::LinuxEvent { .. }
@@ -1173,6 +1176,13 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
             }
             return (revents, writes as u64, 0);
         }
+        crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } => {
+            let (available, _, writes) = crate::ipc::anon_pipe::read_status(pipe_id);
+            let (room, _, reads) = crate::ipc::anon_pipe::write_status(pipe_id);
+            let input = if available { events & POLLIN } else { 0 };
+            let output = if room { events & POLLOUT } else { 0 };
+            return (input | output, writes as u64, reads);
+        }
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
             let (room, broken, reads) = crate::ipc::anon_pipe::write_status(pipe_id);
             let mut revents = if room { events & POLLOUT } else { 0 };
@@ -1401,7 +1411,7 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
                 if let crate::fs::fd_table::FdKind::LinuxSocket { socket_id } = entry.kind {
                     return linux_socket_fionread(socket_id, arg);
                 }
-                if let crate::fs::fd_table::FdKind::PipeRead { pipe_id } = entry.kind {
+                if let crate::fs::fd_table::FdKind::PipeRead { pipe_id } | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } = entry.kind {
                     if arg == 0 || !handlers::helpers::is_user_range_accessible(arg, 4) {
                         return linux_err(EFAULT);
                     }

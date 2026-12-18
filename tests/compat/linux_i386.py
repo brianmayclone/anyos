@@ -28,6 +28,7 @@ def prepare(root, opt, glibc):
     for source, native, compat in (("linux_i386.c", "space64", "pie32"),
                                    ("linux_auxv.c", "aux64", "aux32"),
                                    ("linux_devfd.c", "devfd64", "devfd32"),
+                                   ("linux_fifo.c", "fifo64", "fifo32"),
                                    ("linux_modes.c", "modes64", "modes32"),
                                    ("linux_pselect.c", "ps64", "ps32")):
         subprocess.run(["cc", "-static", "-O2", HERE / source, "-o", opt / native], check=True)
@@ -59,6 +60,10 @@ def main():
                 check(b"LXE_DEVFD_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " /dev/fd pipe and standard stream aliases failed")
             print("PASS numbered pipe and standard stream aliases on i386 and x86-64")
+            for program in ("fifo32", "fifo64"):
+                check(b"LXE_FIFO_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " named FIFO creation, readiness, unlink or rendezvous failed")
+            print("PASS named FIFO nonblocking I/O, poll, unlink and independent opens on both ABIs")
             for program in ("aux32", "aux64"):
                 check(b"LXE_AUXV_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " auxiliary vector, fork or exec identity failed")

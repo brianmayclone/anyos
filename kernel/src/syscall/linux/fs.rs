@@ -236,6 +236,9 @@ fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u
         return linux_err(EEXIST);
     }
 
+    if let Some(result) = fifo::open(&resolved_path, linux_flags) {
+        return result;
+    }
     if (linux_flags & LINUX_O_DIRECTORY) != 0 || file_flags.write || file_flags.truncate {
         match crate::fs::vfs::stat(&resolved_path) {
             Ok(st) => {
@@ -367,6 +370,7 @@ fn linux_sync_fd(fd: u32, flush_hardware: bool) -> u64 {
             }
             FdKind::PipeRead { .. }
             | FdKind::PipeWrite { .. }
+            | FdKind::PipeReadWrite { .. }
             | FdKind::Tty
             | FdKind::PtySlave { .. }
             | FdKind::LinuxEvent { .. }
@@ -421,6 +425,10 @@ pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if let Some(info) = fifo::metadata(&path) {
+        fifo::stat(info, stat_ptr, false);
+        return 0;
+    }
     let ret = if nofollow {
         crate::fs::vfs::lstat(&path)
     } else {
@@ -488,8 +496,12 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                 }
                 Err(_) => linux_err(EBADF),
             },
-            FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } => {
-                write_linux_stat(stat_ptr, 0, 2, 4, 0, 0, 0, 0o666, 0);
+            FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id } => {
+                if let Some(info) = crate::ipc::anon_pipe::fifo_info(pipe_id) {
+                    fifo::stat(info, stat_ptr, false);
+                } else {
+                    write_linux_stat(stat_ptr, 0, 2, 4, 0, 0, 0, 0o666, 0);
+                }
                 0
             }
             FdKind::Tty | FdKind::PtySlave { .. } => {
@@ -605,8 +617,12 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                 }
                 Err(_) => linux_err(EBADF),
             },
-            FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } => {
-                write_linux_statx(statx_ptr, 0, 2, 4, 0, 0, 0, 0o666, 0);
+            FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id } => {
+                if let Some(info) = crate::ipc::anon_pipe::fifo_info(pipe_id) {
+                    fifo::stat(info, statx_ptr, true);
+                } else {
+                    write_linux_statx(statx_ptr, 0, 2, 4, 0, 0, 0, 0o666, 0);
+                }
                 0
             }
             FdKind::Tty | FdKind::PtySlave { .. } => {
@@ -643,6 +659,10 @@ fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if let Some(info) = fifo::metadata(&path) {
+        fifo::stat(info, statx_ptr, true);
+        return 0;
+    }
     let ret = if nofollow {
         crate::fs::vfs::lstat(&path)
     } else {
@@ -827,7 +847,7 @@ pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
         Err(errno) => return linux_err(errno),
     };
     if tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
-    if mounts::busy(&old_path) || mounts::busy(&new_path) {
+    if mounts::busy(&old_path) || mounts::busy(&new_path) || fifo::busy(&old_path) || fifo::busy(&new_path) {
         return linux_err(EBUSY);
     }
     let ret = match crate::fs::vfs::rename(&old_path, &new_path) {
@@ -886,7 +906,7 @@ fn linux_renameat_impl(
         Err(errno) => return linux_err(errno),
     };
     if tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
-    if mounts::busy(&old_path) || mounts::busy(&new_path) {
+    if mounts::busy(&old_path) || mounts::busy(&new_path) || fifo::busy(&old_path) || fifo::busy(&new_path) {
         return linux_err(EBUSY);
     }
     if (flags & RENAME_NOREPLACE) != 0
@@ -1077,6 +1097,9 @@ fn linux_symlink_translated(target_ptr: u64, link_path: &str) -> u64 {
         Some(_) => return linux_err(ENOENT),
         None => return linux_err(EFAULT),
     };
+    if fifo::metadata(link_path).is_some() {
+        return linux_err(EEXIST);
+    }
     match crate::fs::vfs::create_symlink(link_path, target) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(link_path);
@@ -1109,6 +1132,9 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if fifo::metadata(&resolved).is_some() {
+        return linux_err(EEXIST);
+    }
     match crate::fs::vfs::mkdir_with_mode(&resolved, Some(creation_mode(mode, true))) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(path);
@@ -1161,6 +1187,12 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
             path
         );
         return linux_err(EBUSY);
+    }
+    if let Some(result) = fifo::unlink(path, remove_dir) {
+        return result;
+    }
+    if remove_dir && fifo::busy(path) {
+        return linux_err(39); // ENOTEMPTY
     }
     match crate::fs::vfs::lstat(path) {
         Ok(st) => {
@@ -1511,6 +1543,9 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
 }
 
 fn linux_access_translated(path: &str, mode: u64, follow_last: bool) -> u64 {
+    if let Some(result) = fifo::access(path, mode) {
+        return result;
+    }
     let ret = if follow_last {
         crate::fs::vfs::stat(path)
     } else {

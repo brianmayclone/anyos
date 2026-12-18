@@ -18,6 +18,8 @@ pub enum FdKind {
     PipeRead { pipe_id: u32 },
     /// Write end of an anonymous pipe.
     PipeWrite { pipe_id: u32 },
+    /// A named FIFO opened O_RDWR owns one reference to each end.
+    PipeReadWrite { pipe_id: u32 },
     /// Terminal I/O — uses legacy stdout_pipe / stdin_pipe on the Thread.
     /// Reserves fd 0/1/2 so pipe()/open() start at fd 3.
     Tty,
@@ -165,7 +167,10 @@ impl FdTable {
         }
         // Copy kind, but dup2 clears CLOEXEC on the new FD per POSIX
         self.entries[new_fd as usize].kind = self.entries[old_fd as usize].kind;
-        self.entries[new_fd as usize].flags = FdFlags::default();
+        self.entries[new_fd as usize].flags = FdFlags {
+            cloexec: false,
+            nonblock: self.entries[old_fd as usize].flags.nonblock,
+        };
         true
     }
 
