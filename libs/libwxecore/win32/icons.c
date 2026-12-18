@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 // USER32 application icons. Resource directories are packed little-endian,
 // including DWORDs at odd multiples of two. Decode in the PE process.
-#include "runtime.h"
+#include "resource.h"
+#ifndef _M_IX86
+typedef uint8_t u8;
+int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
+DISPATCH_IMPORT int WxeSetCursorVisible(int);
+#endif
 
 void *malloc(size_t);
 void free(void *);
-int __stdcall GetSystemMetrics(int);
-int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT int __stdcall GetSystemMetrics(int);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int gdip_copy_argb(u32 *pixels, int width, int height, void **out);
 
 static u32 word(const u8 *p) { return p[0] | p[1] << 8; }
@@ -17,7 +22,7 @@ typedef struct {
     u32 pixels[];
 } Icon;
 typedef struct {
-    u32 handle, group;
+    uintptr_t handle, group;
     Icon *image;
 } Slot;
 static Slot slots[128];
@@ -33,7 +38,7 @@ static void release(Icon *i) {
     if (!__atomic_sub_fetch(&i->refs, 1, __ATOMIC_ACQ_REL))
         free(i);
 }
-static Icon *acquire(u32 h) {
+static Icon *acquire(uintptr_t h) {
     Slot *s = &slots[h & 127];
     lock();
     Icon *i = h && s->handle == h ? s->image : NULL;
@@ -47,17 +52,17 @@ static Icon *acquire(u32 h) {
 
 // The mapped group address identifies both the module and its resource.
 // Only metadata changes under the lock. Allocations and GDI+ run outside.
-static u32 shared(u32 group, u32 w, u32 h) {
+static uintptr_t shared(uintptr_t group, u32 w, u32 h) {
     for (unsigned j = 0; j < 128; j++) {
         Slot *s = slots + j;
-        if (s->group == group && s->image->width == w && s->image->height == h)
+        if (s->image && s->group == group && s->image->width == w && s->image->height == h)
             return s->handle;
     }
     return 0;
 }
-static u32 publish(Icon *i, u32 group) {
+static uintptr_t publish(Icon *i, uintptr_t group) {
     lock();
-    u32 h = group ? shared(group, i->width, i->height) : 0;
+    uintptr_t h = group ? shared(group, i->width, i->height) : 0;
     for (unsigned j = 0; !h && j < 128; j++) {
         if (slots[j].handle)
             continue;
@@ -73,11 +78,11 @@ static u32 publish(Icon *i, u32 group) {
     return h;
 }
 
-u32 WIN(CopyIcon, 4) CopyIcon(u32 h) {
+uintptr_t WIN(CopyIcon, 4) CopyIcon(uintptr_t h) {
     Icon *i = acquire(h);
     return i ? publish(i, 0) : 0;
 }
-int WIN(DestroyIcon, 4) DestroyIcon(u32 h) {
+int WIN(DestroyIcon, 4) DestroyIcon(uintptr_t h) {
     Slot *s = &slots[h & 127];
     lock();
     if (!h || s->handle != h) {
@@ -159,7 +164,7 @@ invalid:
     SetLastError(13);
     return NULL;
 }
-static u32 load(u32 module, const u16 *key, u32 w, u32 h, u32 flags) {
+static uintptr_t load(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags) {
     if (!module || (flags & ~0x8040u)) {
         SetLastError(50);
         return 0;
@@ -168,14 +173,16 @@ static u32 load(u32 module, const u16 *key, u32 w, u32 h, u32 flags) {
         SetLastError(87);
         return 0;
     }
-    u32 n = 0, group = wxe_call(0x2a2, module, 14, U(key), U(&n));
-    if (!group || n < 6 || n > UINT32_MAX - group) {
-        SetLastError(1814);
+    Resource *group = FindResourceW(module, key, (const u16 *)14);
+    if (!group)
+        return 0;
+    if (group->length < 6) {
+        SetLastError(13);
         return 0;
     }
-    const u8 *g = PTR(group);
+    const u8 *g = (const u8 *)group->address;
     u32 count = word(g + 4);
-    if (dword(g) != 0x10000 || !count || count > (n - 6) / 14) {
+    if (dword(g) != 0x10000 || !count || count > (group->length - 6) / 14) {
         SetLastError(13);
         return 0;
     }
@@ -189,7 +196,7 @@ static u32 load(u32 module, const u16 *key, u32 w, u32 h, u32 flags) {
     }
     if (flags & 0x8000) {
         lock();
-        u32 previous = shared(group, w, h);
+        uintptr_t previous = shared(group->address, w, h);
         unlock();
         if (previous)
             return previous;
@@ -215,32 +222,33 @@ static u32 load(u32 module, const u16 *key, u32 w, u32 h, u32 flags) {
         SetLastError(50);
         return 0;
     }
-    u32 data = wxe_call(0x2a2, module, 3, word(best + 12), U(&n));
-    if (!data || n > UINT32_MAX - data || n != dword(best + 8)) {
+    Resource *data = FindResourceW(module, (const u16 *)(uintptr_t)word(best + 12), (const u16 *)3);
+    if (!data || data->length != dword(best + 8)) {
         SetLastError(13);
         return 0;
     }
-    Icon *i = decode(PTR(data), n, w, h, sw, sh);
-    return i ? publish(i, (flags & 0x8000) ? group : 0) : 0;
+    Icon *i = decode((const u8 *)data->address, data->length, w, h, sw, sh);
+    return i ? publish(i, (flags & 0x8000) ? group->address : 0) : 0;
 }
-u32 WIN(LoadImageW, 24) LoadImageW(u32 module, const u16 *name, u32 kind, int w, int h, u32 flags) {
+uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
     if (kind != 1) {
         SetLastError(50);
         return 0;
     }
     return load(module, name, w, h, flags);
 }
-u32 WIN(LoadImageA, 24) LoadImageA(u32 module, const char *name, u32 kind, int w, int h, u32 flags) {
+uintptr_t WIN(LoadImageA, 24) LoadImageA(uintptr_t module, const char *name, u32 kind, int w, int h, u32 flags) {
     u16 label[256];
-    if (U(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256))
+    if ((uintptr_t)name > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256))
         return 0;
-    return LoadImageW(module, U(name) > 65535 ? label : PTR(name), kind, w, h, flags);
+    return LoadImageW(module, (uintptr_t)name > 65535 ? label : (const u16 *)name, kind, w, h, flags);
 }
-u32 WIN(LoadIconW, 8) LoadIconW(u32 module, const u16 *key) { return load(module, key, 0, 0, 0x8040); }
-u32 WIN(LoadIconA, 8) LoadIconA(u32 module, const char *key) {
+uintptr_t WIN(LoadIconW, 8) LoadIconW(uintptr_t module, const u16 *key) { return load(module, key, 0, 0, 0x8040); }
+uintptr_t WIN(LoadIconA, 8) LoadIconA(uintptr_t module, const char *key) {
     return LoadImageA(module, key, 1, 0, 0, 0x8040);
 }
 
+#ifdef _M_IX86
 int WIN(GdipCreateBitmapFromHICON, 8) GdipCreateBitmapFromHICON(u32 handle, void **out) {
     if (!out)
         return 2;
@@ -312,29 +320,32 @@ int icon_message(u32 window, u32 message, u32 kind, u32 handle) {
     }
     return previous;
 }
+#endif
 
 // The native compositor's arrow is a shared system cursor. A NULL
 // SetCursor request hides it. Unavailable shapes fail explicitly.
 enum { ARROW = 0x5a007f00 };
-static u32 cursor = ARROW;
-u32 WIN(LoadCursorW, 8) LoadCursorW(u32 module, const u16 *key) {
-    if (!module && U(key) == 32512)
+static uintptr_t cursor = ARROW;
+uintptr_t WIN(LoadCursorW, 8) LoadCursorW(uintptr_t module, const u16 *key) {
+    if (!module && (uintptr_t)key == 32512)
         return ARROW;
     SetLastError(1814);
     return 0;
 }
-u32 WIN(LoadCursorA, 8) LoadCursorA(u32 module, const char *key) {
+uintptr_t WIN(LoadCursorA, 8) LoadCursorA(uintptr_t module, const char *key) {
     return LoadCursorW(module, (const u16 *)key);
 }
-u32 WIN(GetCursor, 0) GetCursor(void) { return cursor; }
-u32 WIN(SetCursor, 4) SetCursor(u32 handle) {
+uintptr_t WIN(GetCursor, 0) GetCursor(void) { return __atomic_load_n(&cursor, __ATOMIC_RELAXED); }
+uintptr_t WIN(SetCursor, 4) SetCursor(uintptr_t handle) {
     if (handle && handle != ARROW) {
         SetLastError(1403);
         return 0;
     }
+#ifdef _M_IX86
     if (!wxe_call(0x150, !!handle, 0, 0, 0))
+#else
+    if (!WxeSetCursorVisible(!!handle))
+#endif
         return 0;
-    u32 previous = cursor;
-    cursor = handle;
-    return previous;
+    return __atomic_exchange_n(&cursor, handle, __ATOMIC_RELAXED);
 }

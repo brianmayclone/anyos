@@ -1,4 +1,28 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, path::{Path, PathBuf}, process::Command};
+
+// The same freestanding inflater decodes PNG icon resources in both PEs.
+pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
+    let zlib = "../../third_party/libgit2/deps/zlib";
+    println!("cargo:rerun-if-changed={zlib}");
+    let mut objects = Vec::new();
+    for unit in ["inflate", "inftrees", "inffast", "zutil", "adler32", "crc32"] {
+        let name = format!("{unit}{suffix}.obj");
+        let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+            .arg(format!("--target={target}"))
+            .args([
+                "-Os", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+                "-DZ_SOLO", "-DNO_GZIP", "-DNO_DIVIDE", "-c",
+            ])
+            .arg(format!("{zlib}/{unit}.c"))
+            .arg("-o")
+            .arg(dir.join(&name))
+            .status()
+            .expect("WXE requires clang");
+        assert!(status.success(), "compiling {unit} for {target}");
+        objects.push(name);
+    }
+    objects
+}
 
 pub fn build() {
     println!("cargo:rerun-if-changed=win32");
@@ -12,27 +36,7 @@ pub fn build() {
             .args(["-f", "win32", "win32/gate.asm", "-o"])
             .arg(dir.join("gate32.obj")),
     );
-    let zlib = "../../third_party/libgit2/deps/zlib";
-    println!("cargo:rerun-if-changed={zlib}");
-    for unit in ["inflate", "inftrees", "inffast", "zutil", "adler32", "crc32"] {
-        run(
-            Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-                .args([
-                    "--target=i686-pc-windows-msvc",
-                    "-Os",
-                    "-ffreestanding",
-                    "-fno-builtin",
-                    "-fno-stack-protector",
-                    "-DZ_SOLO",
-                    "-DNO_GZIP",
-                    "-DNO_DIVIDE",
-                    "-c",
-                ])
-                .arg(format!("{zlib}/{unit}.c"))
-                .arg("-o")
-                .arg(dir.join(format!("{unit}32.obj"))),
-        );
-    }
+    let inflate = inflater(&dir, "i686-pc-windows-msvc", "32");
     // Compile the existing BearSSL verification primitives for the PE's
     // own ABI. No host library, TLS transport or private-key operation.
     let bear = "../../third_party/bearssl";
@@ -209,12 +213,6 @@ pub fn build() {
                 "/export:MsiGetComponentPathW=_MsiGetComponentPathW@16,@173",
                 "/export:MsiProvideQualifiedComponentExW=_MsiProvideQualifiedComponentExW@32,@203",
                 "cabinet32.obj",
-                "inflate32.obj",
-                "inftrees32.obj",
-                "inffast32.obj",
-                "zutil32.obj",
-                "adler3232.obj",
-                "crc3232.obj",
                 "/export:FDICreate,@20",
                 "/export:FDICopy,@22",
                 "/export:FDIDestroy,@23",
@@ -261,6 +259,7 @@ pub fn build() {
                 "registry32.obj",
                 "gate32.obj",
             ])
+            .args(inflate)
             .args(verification),
     );
 }

@@ -81,7 +81,7 @@ fn build_graphics() {
             "kernel32",
             "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap WxeHeapSize WxeRpc GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeRandomStrong WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
-        ("user32", "GetDpiForSystem GetSystemMetrics GetDC GetClientRect RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeTryMessage WxePostQuit"),
+        ("user32", "GetDpiForSystem GetSystemMetrics GetDC GetClientRect RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeTryMessage WxePostQuit WxeSetCursorVisible"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("ole32", "CoCreateGuid"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
@@ -118,6 +118,7 @@ fn build_graphics() {
         .status()
         .expect("assembling the Win64 exception entry requires NASM");
     assert!(status.success(), "assembling the WXE exception entry");
+    link.args(win32::inflater(&dir, "x86_64-pc-windows-msvc", "64"));
     link.arg(gate).args([
         "/export:RtlCaptureContext",
         "/export:RtlRaiseException",
@@ -145,6 +146,8 @@ fn build_graphics() {
         "version",
         "resource",
         "actctx",
+        "icons",
+        "png",
         "pipes",
         "children",
         "http",
@@ -179,7 +182,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "calendar" | "version"
-            | "resource" | "actctx" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
+            | "resource" | "actctx" | "icons" | "png" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "math" | "strtod" | "random" | "heap_size" | "rpc" | "ndr"
             | "xml_parser" | "xml_dom" | "automation" => {
                 format!("win32/{source}.c")

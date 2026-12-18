@@ -55,6 +55,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_ucrt_util.h"
 #include "windows_ucrt_numbers.h"
 #include "windows_winrt.h"
+#include "windows_icons64.h"
 #include "windows_dos_paths.h"
 #include "windows_parameters.h"
 #include "windows_ime.h"
@@ -360,6 +361,9 @@ void test_runtime(void) {
     int activation_error = test_activation();
     if (activation_error)
         ExitProcess(420 + activation_error);
+    int icon_error = test_icons64();
+    if (icon_error)
+        ExitProcess(440 + icon_error);
     int rpc_error = test_rpc();
     if (rpc_error)
         ExitProcess(rpc_error);

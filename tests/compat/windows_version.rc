@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "windows_manifest.rc"
+#include "windows_icons.rc"
 1 VERSIONINFO
 FILEVERSION 5,7,11,13
 PRODUCTVERSION 5,7,11,13

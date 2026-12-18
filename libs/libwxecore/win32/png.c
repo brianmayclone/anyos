@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Noninterlaced PNGs embedded in RT_ICON and GDI+ image streams. Keep
 // decoding and allocations in the PE process alongside the FDI inflater.
-#include "runtime.h"
+#include "dispatcher.h"
+#ifndef _M_IX86
+typedef uint8_t u8;
+#endif
 #define Z_SOLO
 #include "../../../third_party/libgit2/deps/zlib/zlib.h"
 void *malloc(size_t);
