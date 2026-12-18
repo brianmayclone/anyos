@@ -238,6 +238,14 @@ fn poll_at_every_position_within_a_fused_sequence() {
     // The limit is polled every 1024 steps. A fused sequence crossing the
     // poll would incorrectly reach Return instead of aborting at step 1024.
     let cases: &[(&[_], &[_])] = &[
+        (
+            &[LoadUndefined, InitLocal(0), Pop],
+            &[LoadNull, LoadLocal(0), Eq, Dup, JumpIfFalse(1), Pop],
+        ),
+        (&[LoadNull, LoadUndefined], &[Eq, Dup, JumpIfFalse(1), Pop]),
+        (&[LoadNull, LoadUndefined], &[StrictEq, Dup, JumpIfTrue(1), Pop]),
+        (&[LoadNull, LoadNull], &[StrictNe, JumpIfTrue(0)]),
+        (&[LoadFalse, LoadTrue], &[Ne, JumpIfFalse(0)]),
         (&[LoadTrue], &[Dup, JumpIfFalse(1), Pop]),
         (&[LoadFalse], &[Dup, JumpIfTrue(1), Pop]),
         (&[LoadTrue], &[Dup, JumpIfTrue(0)]),
@@ -411,5 +419,38 @@ fn quoted_selector_keys_are_public_properties() {
         card.read() + card["#title"]
         "##,
         "31",
+    );
+}
+
+#[test]
+fn equality_branches_keep_only_the_selected_operand() {
+    check(
+        r#"
+        let calls = 0;
+        function rhs() { calls++; return "right"; }
+        function pick(a, b) {
+            let result = [a == b && rhs(), a !== b || rhs(),
+                          a === b && rhs(), a != b || rhs()];
+            if (a == b) result.push("equal");
+            return result.join(",");
+        }
+        [pick(null, undefined), pick(2, 2), pick(2, 3), calls].join("|")
+        "#,
+        "right,true,false,right,equal|right,right,right,right,equal|false,true,false,true|6",
+    );
+}
+
+#[test]
+fn null_comparison_fast_path_preserves_temporal_dead_zone_and_strictness() {
+    check(
+        r#"
+        function compare(x) {
+            return [null == x, null === x, null != x, null !== x].join(",");
+        }
+        let error = "";
+        try { null == later; let later; } catch (e) { error = e.name; }
+        [compare(null), compare(undefined), compare({}), error].join("|")
+        "#,
+        "true,true,false,false|true,false,false,true|false,false,true,true|ReferenceError",
     );
 }

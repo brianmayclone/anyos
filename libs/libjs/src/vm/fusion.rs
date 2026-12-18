@@ -207,3 +207,70 @@ impl Vm {
         true
     }
 }
+
+impl Vm {
+    /// Comparisons often feed a conditional directly or via && and ||.
+    /// Keep a boolean on the stack only if the selected path needs it.
+    #[inline]
+    pub(super) fn finish_comparison(&mut self, frame_idx: usize, value: bool) {
+        let frame = &self.frames[frame_idx];
+        let tail = &frame.chunk.code[frame.ip..];
+        let (when, offset, duplicated) = match tail {
+            [Op::JumpIfFalse(n), ..] => (false, *n, false),
+            [Op::JumpIfTrue(n), ..] => (true, *n, false),
+            [Op::Dup, Op::JumpIfFalse(n), Op::Pop, ..] => (false, *n, true),
+            [Op::Dup, Op::JumpIfTrue(n), Op::Pop, ..] => (true, *n, true),
+            _ => {
+                self.stack.push(JsValue::Bool(value));
+                return;
+            }
+        };
+        let taken = when == value;
+        let count = match (duplicated, taken) {
+            (false, _) => 1,
+            (true, true) => 2,
+            (true, false) => 3,
+        };
+        if !self.can_fuse(count) {
+            self.stack.push(JsValue::Bool(value));
+            return;
+        }
+        let next = frame.ip + count;
+        self.steps += count as u64;
+        if taken && duplicated {
+            self.stack.push(JsValue::Bool(value));
+        }
+        self.frames[frame_idx].ip = if taken {
+            (next as i32 + offset) as usize
+        } else {
+            next
+        };
+    }
+
+    /// Null equality never coerces its other operand. Inspect local values
+    /// in place, falling back for uninitialized bindings and captured cells.
+    #[inline]
+    pub(super) fn compare_null_local(&mut self, frame_idx: usize) -> bool {
+        let frame = &self.frames[frame_idx];
+        let [Op::LoadLocal(slot), comparison, ..] = &frame.chunk.code[frame.ip..] else {
+            return false;
+        };
+        let Some(LocalSlot::Direct(value)) = frame.locals.get(*slot as usize) else {
+            return false;
+        };
+        if matches!(value, JsValue::Empty) || !self.can_fuse(2) {
+            return false;
+        }
+        let result = match comparison {
+            Op::Eq => value.is_nullish(),
+            Op::Ne => !value.is_nullish(),
+            Op::StrictEq => matches!(value, JsValue::Null),
+            Op::StrictNe => !matches!(value, JsValue::Null),
+            _ => return false,
+        };
+        self.frames[frame_idx].ip += 2;
+        self.steps += 2;
+        self.finish_comparison(frame_idx, result);
+        true
+    }
+}

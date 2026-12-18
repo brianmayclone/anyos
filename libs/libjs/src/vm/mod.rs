@@ -1295,7 +1295,11 @@ impl Vm {
                 }
                 Op::LoadEmpty => self.stack.push(JsValue::Empty),
                 Op::LoadUndefined => self.stack.push(JsValue::Undefined),
-                Op::LoadNull => self.stack.push(JsValue::Null),
+                Op::LoadNull => {
+                    if !self.compare_null_local(frame_idx) {
+                        self.stack.push(JsValue::Null);
+                    }
+                }
                 Op::LoadTrue => self.stack.push(JsValue::Bool(true)),
                 Op::LoadFalse => self.stack.push(JsValue::Bool(false)),
                 Op::Pop => {
@@ -2164,22 +2168,22 @@ impl Vm {
                 Op::Eq => {
                     let b = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    self.stack.push(JsValue::Bool(a.abstract_eq(&b)));
+                    self.finish_comparison(frame_idx, a.abstract_eq(&b));
                 }
                 Op::Ne => {
                     let b = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    self.stack.push(JsValue::Bool(!a.abstract_eq(&b)));
+                    self.finish_comparison(frame_idx, !a.abstract_eq(&b));
                 }
                 Op::StrictEq => {
                     let b = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    self.stack.push(JsValue::Bool(a.strict_eq(&b)));
+                    self.finish_comparison(frame_idx, a.strict_eq(&b));
                 }
                 Op::StrictNe => {
                     let b = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    self.stack.push(JsValue::Bool(!a.strict_eq(&b)));
+                    self.finish_comparison(frame_idx, !a.strict_eq(&b));
                 }
                 Op::Lt => self.compare_op(|a, b| a < b),
                 Op::Le => self.compare_op(|a, b| a <= b),
