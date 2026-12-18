@@ -12,6 +12,8 @@ const LINUX_PROC_OVERFLOWUID: u16 = 132;
 const LINUX_PROC_OVERFLOWGID: u16 = 133;
 const LINUX_PROC_NS_MNT: u16 = 134;
 const LINUX_DEV_FD_LINK: u16 = 135;
+pub(super) const LINUX_PROC_PID_ROOT_LINK: u16 = 136;
+const LINUX_PROC_PID_ROOT_TARGET: u16 = 137;
 // These conventional /dev links target synthetic procfs nodes. An on-disk
 // symlink would instead be resolved in the backing filesystem by the VFS.
 const DEV_FD_LINKS: [(&str, &str); 4] = [
@@ -76,6 +78,23 @@ pub(super) fn linux_open_proc_fd_entry(
     linux_flags: u64,
 ) -> Option<u64> {
     const O_NOFOLLOW: u64 = 0o400000;
+    if file == LINUX_PROC_PID_ROOT_LINK {
+        if linux_flags & 0xc0 == 0xc0 {
+            return Some(linux_err(EEXIST));
+        }
+        if linux_flags & O_NOFOLLOW == 0 {
+            // Return a real directory description of this LXE root. All
+            // later *at calls retain the normal mount and rootfs checks.
+            return Some(linux_open_linux_path("/", linux_flags, 0));
+        }
+        if linux_flags & opath::O_PATH == 0 {
+            return Some(linux_err(ELOOP));
+        }
+        if linux_flags & 0o200000 != 0 {
+            return Some(linux_err(ENOTDIR));
+        }
+        return None; // O_PATH | O_NOFOLLOW holds the link itself.
+    }
     if linux_flags & O_NOFOLLOW != 0 && (file == LINUX_PROC_PID_FD_ENTRY || dev_fd_link(abs).is_some()) {
         return Some(linux_err(ELOOP));
     }
@@ -137,7 +156,9 @@ pub(super) fn linux_read_proc_file(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
-    if file & PROC_WRITEONLY != 0 { return linux_err(EBADF); }
+    if file & PROC_WRITEONLY != 0 || file == LINUX_PROC_PID_ROOT_LINK {
+        return linux_err(EBADF);
+    }
     let file = file & !PROC_WRITABLE;
     if linux_proc_is_dir(file) {
         return linux_err(EISDIR);
@@ -163,7 +184,9 @@ pub(super) fn linux_copy_proc_content(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
-    if file & PROC_WRITEONLY != 0 { return linux_err(EBADF); }
+    if file & PROC_WRITEONLY != 0 || file == LINUX_PROC_PID_ROOT_LINK {
+        return linux_err(EBADF);
+    }
     let file = file & !PROC_WRITABLE;
     if linux_proc_is_dir(file) {
         return linux_err(EISDIR);
@@ -193,6 +216,19 @@ pub(super) fn linux_proc_file_id(path: &str) -> Option<u16> {
 
 pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
     visible_proc_node(&mounts::pseudo(path))
+}
+
+/// A suffix of /proc/self/root is relative to the calling task's own
+/// root, including after pivot_root. Never substitute a backing VFS path.
+/// Strip before resolving '..' so it cannot climb back into procfs.
+pub(super) fn follow_proc_root(mut path: &str) -> &str {
+    const LINK: &str = "/root";
+    while let Some((index, _)) = path.match_indices("/root/").find(|(i, _)| {
+        linux_proc_file_id(&path[..i + LINK.len()]) == Some(LINUX_PROC_PID_ROOT_LINK)
+    }) {
+        path = &path[index + LINK.len()..];
+    }
+    path
 }
 
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
@@ -254,7 +290,10 @@ pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u
     if nofollow && path == "/proc/self" {
         return Some((LINUX_PROC_SELF_LINK, 0));
     }
-    visible_proc_node(path)
+    match visible_proc_node(path) {
+        Some((LINUX_PROC_PID_ROOT_LINK, pid)) if !nofollow => Some((LINUX_PROC_PID_ROOT_TARGET, pid)),
+        node => node,
+    }
 }
 
 fn self_link_target() -> String {
@@ -276,10 +315,8 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
     let Some(base) = linux_proc_fd_path(file, pid) else {
         return Some(Err(EBADF));
     };
-    Some(Ok(crate::fs::path::normalize(&format!(
-        "{}/{}",
-        base, raw_path
-    ))))
+    let path = format!("{}/{}", base, raw_path);
+    Some(Ok(crate::fs::path::normalize(follow_proc_root(&path))))
 }
 
 pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
@@ -329,6 +366,9 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
 }
 
 pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
+    if file == LINUX_PROC_PID_ROOT_LINK {
+        return 1;
+    }
     if file == LINUX_DEV_FD_LINK {
         return DEV_FD_LINKS.get(pid as usize).map_or(0, |(_, target)| target.len() as u64);
     }
@@ -362,6 +402,9 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
     let (file, pid) = visible_proc_node(path)?;
     if file == LINUX_PROC_SELF_DIR {
         return Some(Ok(self_link_target()));
+    }
+    if file == LINUX_PROC_PID_ROOT_LINK {
+        return Some(Ok(String::from("/")));
     }
     if file == LINUX_PROC_NS_PID {
         return Some(Ok(format!("pid:[{}]", proc_inode(file, pid))));
@@ -465,15 +508,23 @@ SwapFree:       {:>8} kB\n",
     )
 }
 
+fn proc_is_link(file: u16) -> bool {
+    matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE |
+        LINUX_PROC_SELF_LINK | LINUX_DEV_FD_LINK | LINUX_PROC_PID_ROOT_LINK)
+}
+
 pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    if file == LINUX_PROC_PID_ROOT_TARGET {
+        return linux_stat_translated(&current_linux_rootfs(), stat_ptr, false);
+    }
     if file == LINUX_DEV_URANDOM {
         write_linux_stat(stat_ptr, 1, 9, 2, 0, 0, 0, 0o444, 0);
         unsafe { write_u64(stat_ptr, if compat32() { 32 } else { 40 }, 0x109); }
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
-    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE | LINUX_PROC_SELF_LINK | LINUX_DEV_FD_LINK);
+    let is_link = proc_is_link(file);
     write_linux_stat(
         stat_ptr,
         PROCFS_DEV,
@@ -514,13 +565,16 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
 
 pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64 {
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    if file == LINUX_PROC_PID_ROOT_TARGET {
+        return linux_statx_translated(&current_linux_rootfs(), statx_ptr, false);
+    }
     if file == LINUX_DEV_URANDOM {
         write_linux_statx(statx_ptr, 1, 9, 2, 0, 0, 0, 0o444, 0);
         unsafe { write_u32(statx_ptr, 128, 1); write_u32(statx_ptr, 132, 9); }
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
-    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE | LINUX_PROC_SELF_LINK | LINUX_DEV_FD_LINK);
+    let is_link = proc_is_link(file);
     write_linux_statx(
         statx_ptr,
         PROCFS_DEV,
@@ -674,6 +728,7 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "stat" => Some((LINUX_PROC_PID_STAT, pid)),
         "status" => Some((LINUX_PROC_PID_STATUS, pid)),
         "exe" => Some((LINUX_PROC_PID_EXE, pid)),
+        "root" if same_address_space(pid) => Some((LINUX_PROC_PID_ROOT_LINK, pid)),
         "cmdline" => Some((LINUX_PROC_PID_CMDLINE, pid)),
         "comm" => Some((LINUX_PROC_PID_COMM, pid)),
         "statm" => Some((LINUX_PROC_PID_STATM, pid)),
@@ -880,6 +935,9 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 DT_REG,
             );
             push_dirent(&mut entries, "exe", proc_inode(LINUX_PROC_PID_EXE, target_pid), DT_LNK);
+            if same_address_space(target_pid) {
+                push_dirent(&mut entries, "root", proc_inode(LINUX_PROC_PID_ROOT_LINK, target_pid), DT_LNK);
+            }
             push_dirent(
                 &mut entries,
                 "cmdline",

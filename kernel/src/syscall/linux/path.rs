@@ -79,7 +79,7 @@ pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
 
 pub(super) fn linux_absolute_path(path: &str) -> String {
     if path.starts_with('/') {
-        crate::fs::path::normalize(path)
+        crate::fs::path::normalize(follow_proc_root(path))
     } else {
         let mut cwd_buf = [0u8; 512];
         let cwd_len = crate::task::scheduler::current_thread_cwd(&mut cwd_buf);

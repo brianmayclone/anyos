@@ -2,6 +2,7 @@
 // Use glibc's startup vector as an independent reference for /proc/self/auxv.
 extern int puts(const char *);
 extern int open(const char *, int, ...);
+extern int openat(int, const char *, int, ...);
 extern int close(int);
 extern __PTRDIFF_TYPE__ read(int, void *, __SIZE_TYPE__);
 extern unsigned long getauxval(unsigned long);
@@ -12,6 +13,7 @@ extern __PTRDIFF_TYPE__ readlinkat(int, const char *, char *, __SIZE_TYPE__);
 extern int *__errno_location(void);
 extern long syscall(long, ...);
 extern int getpid(void);
+extern int getppid(void);
 extern int snprintf(char *, __SIZE_TYPE__, const char *, ...);
 extern int fork(void);
 extern int waitpid(int, int *, int);
@@ -26,6 +28,40 @@ enum { statx_nr = 383 };
 static const char exe[] = "/opt/aux64";
 enum { statx_nr = 332 };
 #endif
+
+static int check_root(void) {
+    enum { directory = 0x10000, nofollow = 0x20000, path_only = 0x200000 };
+    char path[64], bytes[4];
+    snprintf(path, sizeof path, "/proc/%d/root", getpid());
+    int self = open("/proc/self", directory);
+    if (self < 0 || readlink(path, bytes, 2) != 1 || bytes[0] != '/' ||
+        readlinkat(self, "root", bytes, 2) != 1 || bytes[0] != '/')
+        return 20;
+    unsigned short metadata[128] = {0};
+    if (syscall(statx_nr, self, "root", 0x100, 0x7ff, metadata) ||
+        (metadata[14] & 0170000) != 0120000 ||
+        syscall(statx_nr, self, "root", 0, 0x7ff, metadata) ||
+        (metadata[14] & 0170000) != 0040000)
+        return 21;
+    if (open(path, nofollow) != -1 || *__errno_location() != 40)
+        return 22;
+    int link = open(path, path_only | nofollow);
+    if (link < 0 || readlinkat(link, "", bytes, 2) != 1 || bytes[0] != '/' ||
+        read(link, bytes, 1) != -1 || *__errno_location() != 9 || close(link))
+        return 23;
+    for (int i = 0; i < 2; ++i) {
+        int root = i ? openat(self, "root", path_only | directory)
+                     : open("/proc/self/root", directory);
+        int fd = openat(root, "opt/elf32", 0);
+        if (root < 0 || fd < 0 || read(fd, bytes, 4) != 4 ||
+            bytes[0] != 127 || bytes[1] != 'E' || close(fd) || close(root))
+            return 24;
+    }
+    int nested = open("/proc/self/root/../opt/elf32", 0);
+    if (nested < 0 || close(nested) || close(self))
+        return 25;
+    return 0;
+}
 
 static int check_self(void) {
     char expected[48], path[4096];
@@ -48,7 +84,7 @@ static int check_self(void) {
         return 17;
     if (!realpath("/proc/self/exe", path) || strcmp(path, exe))
         return 18;
-    return 0;
+    return check_root();
 }
 
 static int inspect(const char *path, const char *execfn) {
@@ -108,6 +144,9 @@ static int check(char *arg) {
         char byte;
         if (read(fd, &byte, 1) > 0 || open(path, 0) >= 0)
             _exit(10); // do not disclose the parent's addresses
+        snprintf(path, sizeof path, "/proc/%d/root", getppid());
+        if (readlink(path, &byte, 1) >= 0 || open(path, 0x10000) >= 0)
+            _exit(26); // do not disclose another address space's root
         _exit(inspect("/proc/self/auxv", exe));
     }
     if (pid < 0 || waitpid(pid, &status, 0) != pid || status || close(fd))

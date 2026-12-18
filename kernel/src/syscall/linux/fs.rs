@@ -153,7 +153,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
     linux_access_translated(&resolved, mode, true)
 }
 
-fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
+pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = linux_absolute_path(path);
     if mounts::pseudo(&abs) == "/dev/tty" {
         // Existing TTY descriptors survive setsid, the controlling TTY does not.
@@ -650,7 +650,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
     }
 }
 
-fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool) -> u64 {
+pub(super) fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool) -> u64 {
     if let Some((ino, uid, gid)) = socket::unix::metadata(path) {
         write_linux_statx(statx_ptr, 0, ino as u64, 5, 0, uid, gid, 0o600, 0);
         return 0;
@@ -727,7 +727,11 @@ pub(super) fn linux_chdir(path_ptr: u64) -> u64 {
         return linux_err(ENOENT);
     }
     let linux_path = linux_absolute_path(raw_path);
-    let host_path = linux_translate_path(&linux_path);
+    let host_path = if linux_proc_file_id(&linux_path) == Some(LINUX_PROC_PID_ROOT_LINK) {
+        current_linux_rootfs()
+    } else {
+        linux_translate_path(&linux_path)
+    };
     let resolved = match linux_resolve_translated_path(&host_path, true, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -791,6 +795,11 @@ pub(super) fn linux_readlinkat(dirfd: i32, path_ptr: u64, buf_ptr: u64, buf_size
         None => return linux_err(EFAULT),
     };
     if raw_path.is_empty() {
+        if matches!(crate::task::scheduler::current_fd_get(dirfd as u32).map(|e| e.kind),
+            Some(crate::fs::fd_table::FdKind::LinuxProc { file: LINUX_PROC_PID_ROOT_LINK, .. }))
+        {
+            return linux_copy_readlink_target("/", buf_ptr, buf_size);
+        }
         return opath::readlink(dirfd as u32, buf_ptr, buf_size);
     }
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
