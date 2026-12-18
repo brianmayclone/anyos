@@ -412,6 +412,55 @@ pub(super) fn command_line_argv(ptr: u64, argc: u64) -> u64 {
     base
 }
 
+/// USERENV builds a fresh environment rather than inheriting the process.
+/// Scan UTF-16 directly to preserve unknown references and unpaired units.
+/// Both input and expanded output are bounded, including the terminator.
+pub(super) fn expand_profile(src: u64, dst: u64, cap: u32, profile: bool) -> Result<u64, u32> {
+    const LIMIT: usize = 32768;
+    if src == 0 || dst == 0 {
+        return Err(87);
+    }
+    let bytes = super::files::terminated(src, LIMIT * 2, true).ok_or(87u32)?;
+    let units: Vec<u16> = bytes[..bytes.len() - 2].chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+    let env = crate::task::loader::windows_profile_environment(is_pe32(), profile);
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < units.len() {
+        let start = pos;
+        pos += 1;
+        let mut replacement = None;
+        if units[start] == b'%' as u16 {
+            if let Some(len) = units[pos..].iter().position(|&c| c == b'%' as u16) {
+                let key = &units[pos..pos + len];
+                replacement = env.iter().filter_map(|s| s.split_once('=')).find_map(|(name, value)| {
+                    (key.len() == name.len() && key.iter().zip(name.bytes()).all(|(&c, b)| {
+                        c < 128 && (c as u8).eq_ignore_ascii_case(&b)
+                    })).then_some(value)
+                });
+                pos += len + 1;
+            }
+        }
+        if let Some(value) = replacement {
+            out.extend(value.encode_utf16());
+        } else {
+            out.extend_from_slice(&units[start..pos]);
+        }
+        if out.len() >= LIMIT {
+            return Err(206);
+        }
+    }
+    if cap as usize <= out.len() {
+        return Err(122);
+    }
+    out.push(0);
+    let result: Vec<u8> = out.into_iter().flat_map(u16::to_le_bytes).collect();
+    if !crate::syscall::handlers::helpers::copy_to_user_bytes(dst, &result, result.len()) {
+        return Err(998);
+    }
+    Ok(1)
+}
+
 /// ExpandEnvironmentStringsW: expand `%VAR%` references using the process env.
 pub(super) fn wxe_expand_env_w(src_ptr: u64, dst_ptr: u64, size_chars: u64) -> u64 {
     let Some(src) = read_user_utf16_z(src_ptr, MAX_WXE_STRING) else {

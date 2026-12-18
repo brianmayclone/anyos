@@ -135,6 +135,7 @@ fn link(
                 | "msvcrt.dll"
                 | "vcruntime140.dll"
                 | "shell32.dll"
+                | "userenv.dll"
                 | "shlwapi.dll"
                 | "advapi32.dll"
                 | "ole32.dll"

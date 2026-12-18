@@ -775,14 +775,22 @@ fn write_env_w(
 }
 
 fn default_environment_entries(wow64: bool) -> Vec<String> {
+    profile_environment(wow64, true)
+}
+
+/// Machine defaults, optionally including the provisioned local profile.
+/// Never include private overrides from the caller's process environment.
+pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<String> {
     let mut entries = Vec::new();
     entries.push(String::from("COMSPEC=C:\\Windows\\System32\\cmd.exe"));
     entries.push(String::from("SystemDrive=C:"));
     entries.push(String::from("SystemRoot=C:\\Windows"));
     entries.push(String::from("WINDIR=C:\\Windows"));
-    entries.push(String::from("USERPROFILE=C:\\Users\\Default"));
-    entries.push(String::from("APPDATA=C:\\Users\\Default\\AppData\\Roaming"));
-    entries.push(String::from("LOCALAPPDATA=C:\\Users\\Default\\AppData\\Local"));
+    if include_profile {
+        entries.push(String::from("USERPROFILE=C:\\Users\\Default"));
+        entries.push(String::from("APPDATA=C:\\Users\\Default\\AppData\\Roaming"));
+        entries.push(String::from("LOCALAPPDATA=C:\\Users\\Default\\AppData\\Local"));
+    }
     entries.push(String::from("PROGRAMDATA=C:\\ProgramData"));
     // Both architectures see the explicit 32-bit and 64-bit directories.
     // The unqualified names refer to the current process architecture.

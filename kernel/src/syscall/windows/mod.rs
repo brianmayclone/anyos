@@ -545,6 +545,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             }
             return 0;
         }
+        0x02d9 => return crt::expand_profile(a1, a2, a3 as u32, a4 != 0).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         0x02d8 => return files::restricted_directory(a1, a2).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0

@@ -5,6 +5,39 @@ __declspec(dllimport) unsigned __stdcall SHGetKnownFolderPath(const void *, unsi
 __declspec(dllimport) uintptr_t __stdcall GetModuleHandleA(const char *);
 __declspec(dllimport) void *__stdcall GetProcAddress(uintptr_t, const char *);
 
+static int user_environment_test(void) {
+    typedef uintptr_t (__stdcall *Load)(const char *);
+    typedef int (__stdcall *Free)(uintptr_t);
+    typedef int (__stdcall *Expand)(uintptr_t, const uint16_t *, uint16_t *, unsigned);
+    typedef int (__stdcall *Token)(uintptr_t, unsigned, uintptr_t *);
+    uintptr_t base = GetModuleHandleA("kernel32.dll");
+    Load load = GetProcAddress(base, "LoadLibraryA");
+    Free unload = GetProcAddress(base, "FreeLibrary");
+    Free close = GetProcAddress(base, "CloseHandle");
+    Token token = GetProcAddress(GetModuleHandleA("advapi32.dll"), "OpenProcessToken");
+    if (!load || !unload || !token || !close)
+        return 0;
+    uintptr_t env = load("userenv.dll"), h;
+    Expand expand = GetProcAddress(env, "ExpandEnvironmentStringsForUserW");
+    uint16_t out[128];
+    out[0] = 0x1234;
+    if (!env || !expand || expand(0, L"%SystemDrive%", out, 2) ||
+        GetLastError() != 122 || out[0] != 0x1234 ||
+        !expand(0, L"%SystemDrive%", out, 3) || out[0] != 'C' || out[1] != ':' || out[2])
+        return 0;
+    if (!expand(0, L"%sYsTeMrOoT%\\%USERPROFILE%-%MISSING%", out, 128))
+        return 0;
+    const uint16_t *expected = L"C:\\Windows\\%USERPROFILE%-%MISSING%";
+    for (unsigned i = 0; out[i] || expected[i]; ++i)
+        if (out[i] != expected[i])
+            return 0;
+    if (expand(123, L"%USERPROFILE%", out, 128) || GetLastError() != 6 ||
+        !token(UINTPTR_MAX, 8, &h) || expand(h, L"%USERPROFILE%", out, 128) ||
+        GetLastError() != 5 || !close(h))
+        return 0;
+    return unload(env);
+}
+
 static int file_attributes_test(void) {
     typedef int (__stdcall *Set)(const uint16_t *, unsigned);
     typedef int (__stdcall *SetA)(const char *, unsigned);
@@ -70,7 +103,7 @@ static int shell_directory_test(void) {
 }
 
 static int known_folder_test(void) {
-    if (!shell_directory_test() || !file_attributes_test())
+    if (!shell_directory_test() || !file_attributes_test() || !user_environment_test())
         return 0;
     static const uint32_t programs[] = {0x905e63b6, 0x494ec1bf, 0xb7659cb2, 0x1ad2d332};
     static const uint32_t unknown[4] = {0};

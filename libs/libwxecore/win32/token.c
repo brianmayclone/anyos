@@ -770,6 +770,31 @@ int WIN(DestroyPrivateObjectSecurity, 4) DestroyPrivateObjectSecurity(void **obj
 #endif
 
 #ifndef _M_IX86
+DISPATCH_IMPORT int WxeExpandProfileEnvironment(const u16 *, u16 *, u32, u32);
+#endif
+
+int WIN(ExpandEnvironmentStringsForUserW, 16)
+    ExpandEnvironmentStringsForUserW(uintptr_t handle, const u16 *src, u16 *dst, u32 count) {
+    if (!src || !dst)
+        return error(87);
+    if (handle) {
+        Token token;
+        if (!lookup(handle, &token))
+            return error(6);
+        // Existing WXE query handles intentionally lack TOKEN_IMPERSONATE.
+        // Never substitute the caller's process environment for another user.
+        u32 identity;
+        if ((token.rights & 0x0e) != 0x0e || !WxeCurrentPrincipal(&identity) || token.principal != identity)
+            return error(5);
+    }
+#ifdef _M_IX86
+    return wxe_call(0x02d9, U(src), U(dst), count, handle != 0);
+#else
+    return WxeExpandProfileEnvironment(src, dst, count, handle != 0);
+#endif
+}
+
+#ifndef _M_IX86
 // WXE provisions one persistent local profile. Keep this path consistent
 // with CSIDL_PROFILE and never map an unrelated token to the default user.
 static const u16 local_profile[] = L"C:\\Users\\Default";

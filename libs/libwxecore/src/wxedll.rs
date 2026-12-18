@@ -393,6 +393,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:env:get-w" => priv_syscall_stub(0x0221),
         "win32:env:set-w" => priv_syscall_stub(0x0222),
         "win32:env:expand-w" => priv_syscall_stub(0x0224),
+        "win32:env:profile-w" => priv_syscall_stub(0x02d9),
         "win32:module:handle-ex-a" => priv_syscall_stub(0x028e),
         "win32:module:handle-ex-w" => priv_syscall_stub(0x028f),
         "win32:module:filename-a" => priv_syscall_stub(0x0227),
