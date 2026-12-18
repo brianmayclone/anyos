@@ -3,7 +3,7 @@
 //! pixels cross this boundary, never host handles or pointers.
 #![no_std]
 pub mod mnemonic;
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 pub const REGISTER: u32 = 0x0110;
 pub const CREATE_A: u32 = 0x0111;
@@ -99,6 +99,8 @@ pub mod display;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
 pub const WM_PAINT: u32 = 15;
+pub const WM_SHOWWINDOW: u32 = 0x18;
+pub const WS_VISIBLE: u32 = 0x10000000;
 pub const WM_KEYDOWN: u32 = 0x100;
 pub const WM_KEYUP: u32 = 0x101;
 pub const WM_MOUSEMOVE: u32 = 0x200;
@@ -238,8 +240,12 @@ pub struct Surface {
     /// Only a tray host routes events to several HWNDs on a single queue.
     targets: [AtomicU32; CAPACITY as usize],
     pub palette: SystemColors,
-    /// Original CreateWindowEx style, sampled only when creating the native host.
+    /// CreateWindowEx style, with WS_VISIBLE updated by ShowWindow/SetWindowPos.
     pub window_style: AtomicU32,
+    /// Signed x/y in Win32 desktop coordinates. Never expose the compositor's
+    /// temporary off-screen location while hidden.
+    pub window_position: AtomicU64,
+    pub move_pending: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 

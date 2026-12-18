@@ -135,6 +135,17 @@ pub fn run(args: &str) {
     });
     let mut pixels = anyos_std::vec![0u32; (width * height) as usize];
     let mut dimensions = (width, height);
+    let mut visible = true;
+    let mut moved_while_hidden = false;
+    let mut native_position = win.get_position();
+    let desktop_scale = ui::theme::get_scale_factor();
+    let project = move |(x, y): (i32, i32)| {
+        let edge = |v| dpi::edge(dpi::logical_edge(v, desktop_scale), scale) as u32 as u64;
+        edge(x) | (edge(y) << 32)
+    };
+    if surface.move_pending.load(Ordering::Acquire) == 0 {
+        surface.window_position.store(project(native_position), Ordering::Release);
+    }
     let timer = ui::set_timer(10, move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
@@ -142,7 +153,7 @@ pub fn run(args: &str) {
         }
         crate::palette::publish(&surface.palette);
         let Ok(mut controls) = controls.try_borrow_mut() else { return };
-        controls.poll(&win, surface, |[x, y, w, h, flags, _]| {
+        controls.poll(&win, surface, |[_, _, w, h, flags, _]| {
             if flags & 1 == 0 && dimensions != (w, h) {
                 if !surface_size(w.max(1), h.max(1)).is_some_and(|size| size <= capacity) {
                     return false;
@@ -164,11 +175,35 @@ pub fn run(args: &str) {
                 surface.push(WM_SIZE, 0, w | (h << 16));
                 surface.push(WM_PAINT, 0, 0);
             }
-            if flags & 2 == 0 {
-                win.move_to(dpi::logical_edge(x as i32, scale), dpi::logical_edge(y as i32, scale));
-            }
             true
         });
+        let show = surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0;
+        if visible != show {
+            if show {
+                ui::focus_by_tid(anyos_std::process::getpid());
+            } else {
+                win.minimize();
+            }
+            visible = show;
+            surface.push(WM_SHOWWINDOW, show as u32, 0);
+            if show {
+                surface.push(WM_PAINT, 0, 0);
+            }
+        }
+        moved_while_hidden |= surface.move_pending.swap(0, Ordering::AcqRel) != 0;
+        if visible {
+            let current = win.get_position();
+            if moved_while_hidden {
+                let pos = surface.window_position.load(Ordering::Acquire);
+                win.move_to(dpi::logical_edge(pos as i32, scale), dpi::logical_edge((pos >> 32) as i32, scale));
+                moved_while_hidden = false;
+            } else if current != native_position {
+                let _ = surface.window_position.compare_exchange(
+                    project(native_position), project(current), Ordering::AcqRel, Ordering::Acquire,
+                );
+            }
+            native_position = current;
+        }
         if surface.frame_ready.load(Ordering::Acquire) == 0 {
             // A PE may create or move a STATIC after presenting its last frame.
             controls.match_label_contrast(&pixels, dimensions.0, false);

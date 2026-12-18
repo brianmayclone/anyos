@@ -547,6 +547,25 @@ fn stream(surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u64> {
     }
 }
 
+fn show_window(surface: &Surface, visible: bool) -> u64 {
+    let old = if visible {
+        surface.window_style.fetch_or(WS_VISIBLE, Ordering::AcqRel)
+    } else {
+        surface.window_style.fetch_and(!WS_VISIBLE, Ordering::AcqRel)
+    };
+    (old & WS_VISIBLE != 0) as u64
+}
+
+fn place_window(surface: &Surface, x: u32, y: u32, flags: u32) {
+    if flags & 2 == 0 { // !SWP_NOMOVE
+        surface.window_position.store(x as u64 | ((y as u64) << 32), Ordering::Release);
+        surface.move_pending.store(1, Ordering::Release);
+    }
+    if flags & 0xc0 != 0 { // SWP_SHOWWINDOW / SWP_HIDEWINDOW
+        show_window(surface, flags & 0x40 != 0);
+    }
+}
+
 fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u64> {
     let target: u32 = regs.r10.try_into().ok()?;
     if target == 0 {
@@ -590,16 +609,13 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             request_bytes(surface, target, nr, &[a as u32, b as u32], &pixels).map(u64::from)
         }
         GET_RECT | GET_WINDOW_RECT => {
-            let [x, y, w, h] = if target == s.shm {
-                [0, 0, s.width, s.height]
-            } else {
-                if send(nr, &[], "")? == 0 {
-                    return None;
-                }
-                let [x, y, w, h, ..] = surface.command.args();
-                [x, y, w, h]
-            };
-            Some(copy_rect(a, x, y, w, h))
+            // The native child coordinates are relative to its root's client area.
+            if send(nr, &[], "")? == 0 {
+                return None;
+            }
+            let [x, y, w, h, ..] = surface.command.args();
+            let origin = if nr == GET_RECT { 0 } else { surface.window_position.load(Ordering::Acquire) };
+            Some(copy_rect(a, x.wrapping_add(origin as u32), y.wrapping_add((origin >> 32) as u32), w, h))
         }
         SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE | IS_ENABLED | WINDOW_DPI | BRING_TO_TOP => {
             send(nr, &[], "")
@@ -619,6 +635,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             if send(SET_POS, &[x as u32, y as u32, w, h, flags], "")? == 0 {
                 return None;
             }
+            place_window(surface, x as u32, y as u32, flags);
             state(current_process_pd()?, |owner| {
                 owner.width = w;
                 owner.height = h;
@@ -999,6 +1016,11 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let surface = unsafe { &*(address as *const Surface) };
     surface.control_base.store(control_base, Ordering::Relaxed);
     surface.window_style.store(regs.r9 as u32, Ordering::Relaxed);
+    let initial = creation[5].rotate_left(32);
+    if initial as u32 != 0x80000000 {
+        surface.window_position.store(initial, Ordering::Relaxed);
+        surface.move_pending.store(1, Ordering::Release);
+    }
     surface
         .coordinate_scale
         .store(s.metrics((0, 0)).scale, Ordering::Release);
@@ -1407,6 +1429,37 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             return helper_proc(pd, handle, nr, regs.rdx).unwrap_or(0);
         }
     }
+    // A worker can present a notification owned by another thread. Never
+    // borrow that thread's synchronous command slot or invoke its WNDPROC.
+    // Only process-owned root windows may receive these atomic updates.
+    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS)
+        && arg != 0 && arg < 0x4000_0000
+    {
+        let target = desktop(pd, |d| d.windows.iter().copied().find(|w| {
+            w.shm as u64 == arg && !w.close_sent && w.quit.is_none()
+        })).flatten();
+        let Some(target) = target else { return 0 };
+        if !helpers::is_user_range_accessible(target.address, PIXELS as u64) {
+            return 0;
+        }
+        let surface = unsafe { &*(target.address as *const Surface) };
+        match nr {
+            SHOW => return show_window(surface, regs.rdx as u32 != 0),
+            IS_VISIBLE => return (surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0) as u64,
+            GET_RECT | GET_WINDOW_RECT => {
+                let pos = if nr == GET_RECT { 0 } else { surface.window_position.load(Ordering::Acquire) };
+                return copy_rect(regs.rdx, pos as u32, (pos >> 32) as u32, target.width, target.height);
+            }
+            SET_POS => {
+                let Some(flags) = stack_arg(regs, 7) else { return 0 };
+                if flags & 1 != 0 { // SWP_NOSIZE
+                    place_window(surface, regs.r8 as u32, regs.r9 as u32, flags as u32);
+                    return 1;
+                }
+            }
+            _ => {}
+        }
+    }
     if matches!(nr, CREATE_A | CREATE_W) {
         if regs.r9 & 0x40000000 == 0 {
             let previous = read_user_u32(last_error_address()).unwrap_or(0);
@@ -1525,7 +1578,6 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         GET_WINDOW if arg == s.shm as u64 => s.procedure,
         GET_FOCUS => request(surface, s.shm, GET_FOCUS, &[], "").unwrap_or(0) as u64,
         IS_ENABLED if arg == s.shm as u64 => (s.creation[6] & 0x0800_0000 == 0) as u64,
-        SHOW | IS_VISIBLE if arg == s.shm as u64 => 1,
         // GetDC(NULL) shares the calling UI thread’s display context.
         GET_DC if arg == 0 || arg == s.shm as u64 => s.shm as u64,
         WINDOW_DPI if arg == s.shm as u64 => s.metrics((0, 0)).dpi as u64,

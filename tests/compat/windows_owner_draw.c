@@ -16,6 +16,8 @@ API(H) CreateWindowExW(U, Text, Text, U, int, int, int, int, H, H, H, void *);
 API(H) DefWindowProcW(H, U, H, H);
 API(int) DestroyWindow(H);
 API(int) ShowWindow(H, int);
+API(int) GetWindowRect(H, int *);
+API(int) SetWindowPos(H, H, int, int, int, int, U);
 API(int) MoveWindow(H, int, int, int, int, int);
 API(int) UpdateWindow(H);
 API(H) GetDC(H);
@@ -115,6 +117,22 @@ void mainCRTStartup(void) {
         }
         Sleep(25);
     }
+    int bounds[4];
+    if (!GetWindowRect(buttons[1], bounds) || bounds[0] != 144 || bounds[1] != 164 ||
+        bounds[2] != 424 || bounds[3] != 236)
+        ExitProcess(12);
+    if (!ShowWindow(root, 0) || ShowWindow(root, 0) ||
+        !SetWindowPos(root, 0, -42, 133, 0, 0, 5) || !GetWindowRect(root, bounds) ||
+        bounds[0] != -42 || bounds[1] != 133 || bounds[2] != 298 || bounds[3] != 303)
+        ExitProcess(10);
+    Sleep(400);
+    print("DRAW HIDDEN\n", 12);
+    Sleep(1200);
+    if (!SetWindowPos(root, 0, 90, 90, 0, 0, 5) || ShowWindow(root, 5) || !ShowWindow(root, 5))
+        ExitProcess(11);
+    Sleep(400);
+    print("DRAW RESTORED\n", 14);
+    Sleep(1200);
     DestroyWindow(root);
     ExitProcess(clicked == 1 ? 0 : 5);
 }

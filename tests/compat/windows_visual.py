@@ -134,6 +134,18 @@ def owner_draw(guest, qmp):
                   f"{abi} button bitmap clipped or overwritten")
         with pointer(guest, qmp) as mouse:
             mouse((x + 30, y + 24), "down", "up")
+            mouse((0, 0))
+        for phase in ("HIDDEN", "RESTORED"):
+            event = f"DRAW {phase}".encode()
+            check(event in guest.wait(event + rb"|wxe run: process", 20), f"{abi} {phase} transition failed")
+            tag = f"{name}-{phase.lower()}"
+            guest.screenshot(tag)
+            shot = Image.open(guest.log.with_name(f"verify-{tag}.png")).convert("RGB")
+            check((shot.getpixel((146, 176)) == color) == (phase == "RESTORED"),
+                  f"{abi} {phase} visibility mismatch")
+            if phase == "RESTORED":
+                check(shot.crop((115, 145, 393, 215)).getcolors() == [(278 * 70, color)],
+                      f"{abi} did not restore the window at the requested position")
         result = guest.wait(guest.done, 30)
         check(re.search(rb"wxe run: process [0-9]+ exited with 0\b", result),
               f"{abi} native button activation failed")
