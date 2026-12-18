@@ -33,7 +33,9 @@ typedef struct {
     AuthTime now;
     Bytes root_crl, signing_crl, timestamp_crl;
     // Called only on success, before the input buffers are released.
-    int (*record)(void *, const AuthCertificate *const [3], const Signer *, AuthTime);
+    int (*record)(void *, const AuthCertificate *const [3], const Signer *, AuthTime, int application_root);
     void *context;
+    Bytes root2011, root2011_crl, signing2011_crl;
 } AuthStore;
+int wxe_catalog_v2(Bytes fields, Bytes *attrs);
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store);

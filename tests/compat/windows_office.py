@@ -15,6 +15,7 @@ from run import check
 # Keep the reproduction tied to known vendor media. No downloads, account
 # interaction, automatic license acceptance or Windows binaries in the tree.
 HASHES = {
+    "msroot2011": "847df6a78497943f27fc72eb93f9a637320a02b561d0a91b09e87a7807ed7c61",
     "msroot2010": "df545bf919a2439c36983b54cdfc903dfa4f37d3996d8d84b4c31eec6f3c163e",
     "odt": "28bc762075c758b5ef841fe94487565168deeed59f78ded5d5dfdfb08a9e827a",
     "setup.exe": "daea2a1c2beef16e88dded58916b9c4d816ff247e76ee5ebb41c3810fee16be1",
@@ -28,6 +29,10 @@ HASHES = {
     "i640": "0299bac30e3d9e959339e8e847842cdd073f4a7eccecc2d9599844601655c490",
 }
 RETAIL_LAUNCH = "setup.exe /autorun"
+CATALOG_CRLS = {
+    "MicRooCerAut2011_2011_03_22.crl": "root2011.crl",
+    "MicCodSigPCA2011_2011-07-08.crl": "codesign2011.crl",
+}
 TRUST_CRLS = {
     "MicRooCerAut_2010-06-23.crl": "root.crl",
     "MicCodSigPCA_2010-07-06.crl": "codesign.crl",
@@ -80,10 +85,10 @@ def stage_payload(source, office):
         check(digest.hexdigest() == expected, f"unexpected x64 media SHA-256 for {relative}")
 
 
-def trust_crls(directory):
+def trust_crls(directory, sources=TRUST_CRLS):
     # Expiring revocation data cannot be hash-pinned. The verifier checks
     # the current signed list for each CA against the pinned root.
-    for source, target in TRUST_CRLS.items():
+    for source, target in sources.items():
         path = directory / source
         check(path.is_file(), f"missing {source}")
         with path.open("rb") as stream:
@@ -161,6 +166,12 @@ def stage(args, work):
                 verify(root_cert, "msroot2010")
                 if getattr(args, "trust_crls", None):
                     for target, data in trust_crls(args.trust_crls):
+                        (folder / target).write_bytes(data)
+                if getattr(args, "catalog_root", None):
+                    cert = folder / "msroot2011.crt"
+                    shutil.copyfile(args.catalog_root, cert)
+                    verify(cert, "msroot2011")
+                    for target, data in trust_crls(args.trust_crls, CATALOG_CRLS):
                         (folder / target).write_bytes(data)
             if getattr(args, "odt_local", False):
                 stage_retail(args.retail_root, office, cabinets_only=True)
@@ -328,6 +339,8 @@ def main():
                         help="Check PE32 COM, registry and file versions, and both PE signature and chain APIs first")
     parser.add_argument("--trust-root", type=Path,
                         help="Provision pinned Microsoft Root CA 2010 DER in the private retail guest")
+    parser.add_argument("--catalog-root", type=Path,
+                        help="Also stage pinned Microsoft Root CA 2011 with CRLs " + ", ".join(CATALOG_CRLS))
     parser.add_argument("--trust-crls", type=Path,
                         help="Directory with current signed DER lists: " + ", ".join(TRUST_CRLS))
     parser.add_argument("--msaa-probe", action="store_true",
@@ -345,6 +358,8 @@ def main():
         parser.error("--cabinet-probe requires --retail-root")
     if args.trust_root and not args.retail_root:
         parser.error("--trust-root requires --retail-root")
+    if args.catalog_root and not args.trust_crls:
+        parser.error("--catalog-root requires --trust-crls")
     if args.trust_crls and not args.trust_root:
         parser.error("--trust-crls requires --trust-root")
     if args.odt_payload:

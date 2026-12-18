@@ -7,6 +7,7 @@ The host build runs the production parser and BearSSL verification code.
 import argparse
 import ctypes as c
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 import struct
 import subprocess
@@ -31,7 +32,8 @@ class Bytes(c.Structure):
 class Store(c.Structure):
     _fields_ = [("root", Bytes), ("date", c.c_uint32), ("clock", c.c_uint32),
                 ("root_crl", Bytes), ("signing_crl", Bytes), ("timestamp_crl", Bytes),
-                ("record", c.c_void_p), ("context", c.c_void_p)]
+                ("record", c.c_void_p), ("context", c.c_void_p),
+                ("root2011", Bytes), ("root2011_crl", Bytes), ("signing2011_crl", Bytes)]
 
 
 def build(folder):
@@ -55,8 +57,83 @@ def build(folder):
     return auth
 
 
-def check_file(auth, path, root, crls):
+def timestamp_bindings(data):
+    """Inspect only the pinned CABs' two ESSCertIDv2s, independently of WXE.
+
+    This diagnostic cannot confer trust. It reports whether the signed
+    identifiers agree with the token's certificate bag, including the DER
+    SEQUENCE tag of the IMPLICIT time attribute certificate (TAC).
+    """
+    def field(pos, limit, tag):
+        if pos + 2 > limit or data[pos] != tag:
+            raise ValueError("unexpected DER tag")
+        head, length = pos + 2, data[pos + 1]
+        if length >= 128:
+            n = length & 127
+            if not 1 <= n <= 4 or head + n > limit:
+                raise ValueError("invalid DER length")
+            length = int.from_bytes(data[head:head + n], "big")
+            head += n
+        if head + length > limit:
+            raise ValueError("truncated DER value")
+        return head, head + length
+
+    # These are test vectors checked against office_x64.sha256 before
+    # looking up either OID. Do not locate fields this way in a verifier.
+    def attribute(oid, start, end):
+        marker = bytes.fromhex(oid)
+        if data.count(marker, start, end) != 1:
+            raise ValueError("expected one signed attribute")
+        return field(data.index(marker, start, end) + len(marker), end, 0x31)
+
+    offset = struct.unpack_from("<I", data, 8)[0]
+    pos, end = attribute("060a2b060104018237030301", offset, len(data))
+    pos, end = field(pos, end, 0x30)  # ContentInfo
+    _, pos = field(pos, end, 6)
+    pos, end = field(pos, end, 0xa0)
+    pos, end = field(pos, end, 0x30)  # SignedData
+    for tag in (2, 0x31, 0x30):
+        _, pos = field(pos, end, tag)
+    first, after = field(pos, end, 0xa0)
+    _, second = field(first, after, 0x30)
+    _, tac = field(second, after, 0x30)
+    _, stop = field(tac, after, 0xa1)
+    if stop != after:
+        raise ValueError("unexpected timestamp certificates")
+    # Match the issuer and serial from SignerInfo rather than assuming
+    # either of the two X.509 certificates is the timestamp signer.
+    pos, end = field(after, end, 0x31)
+    pos, end = field(pos, end, 0x30)
+    _, pos = field(pos, end, 2)
+    sid, sid_end = field(pos, end, 0x30)
+    matches = []
+    for start, stop in ((first, second), (second, tac)):
+        cert, limit = field(start, stop, 0x30)
+        tbs, limit = field(cert, limit, 0x30)
+        _, serial = field(tbs, limit, 0xa0)
+        _, serial_end = field(serial, limit, 2)
+        _, issuer = field(serial_end, limit, 0x30)
+        _, issuer_end = field(issuer, limit, 0x30)
+        if data[issuer:issuer_end] + data[serial:serial_end] == data[sid:sid_end]:
+            matches.append(sha256(data[start:stop]).digest())
+    pos, end = attribute("060b2a864886f70d010910022f", sid_end, end)
+    pos, end = field(pos, end, 0x30)
+    pos, end = field(pos, end, 0x30)
+    item, pos = field(pos, end, 0x30)
+    signer, finish = field(item, pos, 4)
+    item, last = field(pos, end, 0x30)
+    supplemental, finish2 = field(item, last, 4)
+    if finish - signer != 32 or finish2 - supplemental != 32 or last != end or finish2 != last:
+        raise ValueError("unexpected ESSCertIDv2 profile")
+    signer_match = matches == [data[signer:finish]]
+    tac_match = sha256(b"\x30" + data[tac + 1:after]).digest() == data[supplemental:finish2]
+    return signer_match, tac_match, signer, supplemental, after - 1
+
+
+def check_file(auth, path, root, crls, *, payload_digest=None):
     original = path.read_bytes()
+    if payload_digest is not None and sha256(original).hexdigest() != payload_digest:
+        raise RuntimeError(f"unverified payload cabinet {path.name}")
     now = datetime.now(timezone.utc)
 
     def check(label, expected, *, anchor=root, date=int(now.strftime("%Y%m%d")), flip=None, lists=crls):
@@ -76,8 +153,24 @@ def check_file(auth, path, root, crls):
         store = Store(Bytes(anchor, len(anchor)), date, int(now.strftime("%H%M%S")),
                       *(Bytes(x, len(x)) for x in lists))
         status = auth(None, read, len(original), c.byref(store))
-        if status != expected:
+        if expected is not None and status != expected:
             raise RuntimeError(f"{path.name} {label}: {status:#x}, expected {expected:#x}")
+        return status
+
+    if payload_digest is not None:
+        status = check("payload", None)
+        detail = ""
+        if status in (0, BAD_TIMESTAMP):
+            leaf, tac, signer_id, tac_id, tac_byte = timestamp_bindings(original)
+            detail = f"  ESSCertIDv2 signer_match={leaf} tac_match={tac}"
+            if not status:
+                if not leaf or not tac:
+                    raise RuntimeError(f"{path.name} accepted a mismatched timestamp identifier")
+                check("timestamp signer identifier", BAD_TIMESTAMP, flip=signer_id)
+                check("TAC identifier", BAD_TIMESTAMP, flip=tac_id)
+                check("TAC bytes", BAD_TIMESTAMP, flip=tac_byte)
+        print(f"{path.name}  WinTrust {status:#010x}" + detail)
+        return status == 0
 
     check("no anchor", UNTRUSTED, anchor=b"")
     if root:
@@ -121,12 +214,32 @@ def check_file(auth, path, root, crls):
     print(f"{path.name}: signature and rejection checks passed")
 
 
+def check_payload(auth, folder, root, crls):
+    passed = count = 0
+    manifest = Path(__file__).with_name("office_x64.sha256")
+    for line in manifest.read_text(encoding="ascii").splitlines():
+        expected, relative = line.split("  ")
+        if not relative.endswith(".cab"):
+            continue
+        path = folder / relative
+        if not path.resolve().is_relative_to(folder.resolve()):
+            raise RuntimeError(f"unverified payload cabinet {relative}")
+        count += 1
+        passed += check_file(auth, path, root, crls, payload_digest=expected)
+    print(f"Verified {passed}/{count} payload cabinets")
+    return count > 0 and passed == count
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--retail-root", type=Path, required=True)
     parser.add_argument("--trust-root", type=Path, help="Microsoft Root CA 2010 in DER form")
     parser.add_argument("--trust-crls", type=Path, help="Current DER revocation lists, as for windows_office.py")
+    parser.add_argument("--payload-cabs", action="store_true",
+                        help="Also inspect signed timestamp bindings on pinned x64 media and fail on any rejection")
     args = parser.parse_args()
+    if args.payload_cabs and not args.trust_crls:
+        parser.error("--payload-cabs requires --trust-root and --trust-crls")
     if args.trust_crls and not args.trust_root:
         parser.error("--trust-crls requires --trust-root")
     crls = [data for _, data in trust_crls(args.trust_crls)] if args.trust_crls else []
@@ -144,6 +257,8 @@ def main():
             path = args.retail_root / relative
             verify(path, kind)
             check_file(auth, path, root, crls)
+        if args.payload_cabs and not check_payload(auth, args.retail_root, root, crls):
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

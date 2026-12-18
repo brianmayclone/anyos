@@ -146,6 +146,7 @@ typedef struct {
     u32 size;
     View *view;
     u8 digest[32];
+    int application_root;
 } State;
 static State states[MAX_STATES];
 static u32 generation;
@@ -175,11 +176,12 @@ int wxe_auth_time(AuthTime at, WxeFileTime *out) {
 }
 
 static int record(void *context, const AuthCertificate *const chain[3],
-                  const Signer *signer, AuthTime at) {
+                  const Signer *signer, AuthTime at, int application_root) {
     State *state = context;
     u32 size = wxe_auth_records(chain, signer, NULL, NULL);
     if (!size || size > 2 * 1024 * 1024)
         return 0;
+    state->application_root = application_root;
     state->size = sizeof(View) + size;
     View *v = malloc(state->size);
     if (!v)
@@ -308,12 +310,12 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     }
     u32 flags = params ? params->flags : 0;
     // CERT_CHAIN_POLICY_MICROSOFT_ROOT. All states have been checked
-    // against the separate pinned 2010 production root, never test roots.
+    // against the pinned production roots, never test roots.
     if (policy != 7 || (flags & ~0x70000u)) {
         SetLastError(50);
         return 0;
     }
-    int valid = 0;
+    int valid = 0, application_root = 0;
     lock();
     for (u32 i = 0; i < MAX_STATES; i++) {
         const State *state = &states[i];
@@ -321,6 +323,7 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
         if (v && chain == &v->chain) {
             u8 digest[32];
             view_hash(state, digest);
+            application_root = state->application_root;
             valid = !memcmp(state->digest, digest, sizeof digest);
             break;
         }
@@ -332,7 +335,7 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     }
     // CHECK_APPLICATION_ROOT asks for Microsoft Root CA 2011 instead.
     // The function result signals whether the policy could be evaluated.
-    if (flags & 0x20000u)
+    if (!!(flags & 0x20000u) != application_root)
         *out = (PolicyResult){sizeof *out, AUTH_UNTRUSTED_ROOT, 0, 2, 0};
     else
         *out = (PolicyResult){sizeof *out, 0, UINT32_MAX, UINT32_MAX, 0};
@@ -367,7 +370,7 @@ static Bytes load(const u16 *path, u32 max) {
 }
 
 static void load_store(AuthStore *store) {
-    // Independent verification of the full DER fingerprint and three
+    // Independent verification of the full DER fingerprint and all
     // signed revocation lists is mandatory even for user-supplied files.
     store->root = load(L"C:\\Windows\\WXETrust\\msroot2010.crt", 16384);
     if (!store->root.n)
@@ -375,6 +378,9 @@ static void load_store(AuthStore *store) {
     store->root_crl = load(L"C:\\Windows\\WXETrust\\root.crl", 1024 * 1024);
     store->signing_crl = load(L"C:\\Windows\\WXETrust\\codesign.crl", 1024 * 1024);
     store->timestamp_crl = load(L"C:\\Windows\\WXETrust\\timestamp.crl", 1024 * 1024);
+    store->root2011 = load(L"C:\\Windows\\WXETrust\\msroot2011.crt", 16384);
+    store->root2011_crl = load(L"C:\\Windows\\WXETrust\\root2011.crl", 1024 * 1024);
+    store->signing2011_crl = load(L"C:\\Windows\\WXETrust\\codesign2011.crl", 1024 * 1024);
     u16 t[8] = {0};
     GetSystemTime(t);
     store->now.date = t[0] * 10000u + t[1] * 100u + t[3];
@@ -414,8 +420,11 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
         if (!status && store.record)
             status = publish(state, data, window, store.now);
         free((void *)store.root.p);
+        free((void *)store.root2011.p);
         free((void *)store.root_crl.p);
+        free((void *)store.root2011_crl.p);
         free((void *)store.signing_crl.p);
+        free((void *)store.signing2011_crl.p);
         free((void *)store.timestamp_crl.p);
     }
     CloseHandle(handle);

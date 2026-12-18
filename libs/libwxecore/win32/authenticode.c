@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Authenticode integrity for PE images and single-volume MSCF cabinets. Accept only the
+// Authenticode integrity for PE images, single-volume MSCF cabinets and catalogs. Accept only the
 // supported digest/signature suite. Never infer trust from embedded bytes.
 #include "authenticode.h"
 #include <bearssl.h>
@@ -8,6 +8,9 @@ extern void *malloc(size_t);
 extern void free(void *);
 
 static const uint8_t signed_oid[] = {42, 134, 72, 134, 247, 13, 1, 7, 2};
+static const uint8_t ctl_oid[] = {43, 6, 1, 4, 1, 130, 55, 10, 1};
+static const uint8_t catalog_oid[] = {43, 6, 1, 4, 1, 130, 55, 12, 1, 1};
+static const uint8_t catalog_v2_oid[] = {43, 6, 1, 4, 1, 130, 55, 12, 1, 3};
 static const uint8_t indirect_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 1, 4};
 static const uint8_t cabinet_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 1, 28};
 static const uint8_t image_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 1, 15};
@@ -93,15 +96,18 @@ static int find_leaf(Message *msg, int timestamp) {
     return msg->leaf.n != 0;
 }
 
-static int message(Bytes input, Message *msg, int timestamp) {
+enum ContentKind { INDIRECT_DATA, TIME_TOKEN, CATALOG };
+static int message(Bytes input, Message *msg, enum ContentKind kind) {
+    int timestamp = kind == TIME_TOKEN;
     Bytes outer, id, wrapper, fields, version, algorithms, alg, content, signers;
-    if (!der(&input, 0x30, &outer, NULL) || input.n > (timestamp ? 0u : 7u) ||
+    if (!der(&input, 0x30, &outer, NULL) || input.n > (kind == INDIRECT_DATA ? 7u : 0u) ||
         !oid(&outer, &id) || !IS_OID(id, signed_oid) || !der(&outer, 0xa0, &wrapper, NULL) || outer.n ||
         !der(&wrapper, 0x30, &fields, NULL) || wrapper.n || !der(&fields, 2, &version, NULL) ||
         version.n != 1 || version.p[0] != (timestamp ? 3 : 1) || !der(&fields, 0x31, &algorithms, NULL) ||
         !der(&algorithms, 0x30, &alg, NULL) || algorithms.n || !is_sha256(alg) ||
         !der(&fields, 0x30, &content, NULL) || !oid(&content, &msg->content_id) ||
-        !(timestamp ? IS_OID(msg->content_id, tstinfo_oid) : IS_OID(msg->content_id, indirect_oid)) ||
+        !(timestamp ? IS_OID(msg->content_id, tstinfo_oid) :
+          kind == CATALOG ? IS_OID(msg->content_id, ctl_oid) : IS_OID(msg->content_id, indirect_oid)) ||
         !der(&content, 0xa0, &wrapper, NULL) || content.n ||
         !der(&wrapper, timestamp ? 4 : 0x30, &msg->content, NULL) || wrapper.n ||
         !der(&fields, 0xa0, &msg->certificates, NULL) || !der(&fields, 0x31, &signers, NULL) || fields.n)
@@ -205,7 +211,7 @@ static int timestamp_token(const Message *msg, Message *tsa, Bytes *time) {
             return 0;
         if (!IS_OID(id, timestamp_oid))
             continue;
-        if (time->n || !message(values, tsa, 1) || !verify_signature(tsa))
+        if (time->n || !message(values, tsa, TIME_TOKEN) || !verify_signature(tsa))
             return 0;
         Bytes content = tsa->content, fields, version, policy, imprint, serial;
         uint8_t actual[32];
@@ -465,26 +471,78 @@ static uint32_t revocation(Bytes bytes, AuthTime now, const Certificate *ca,
     while (list.n) {
         Bytes entry, serial;
         AuthTime when;
-        // Per-entry extensions and indirect issuers are unsupported.
+        // Accept a single non-critical reasonCode on a direct, full CRL.
+        // Every matching serial remains revoked, including certificateHold.
         if (!der(&list, 0x30, &entry, NULL) || !serial_number(&entry, &serial) ||
-            (serial.p[0] & 128) || !certificate_time(&entry, &when) || entry.n)
+            (serial.p[0] & 128) || !certificate_time(&entry, &when))
             return AUTH_OFFLINE;
+        if (entry.n) {
+            static const uint8_t reason_oid[] = {85, 29, 21};
+            Bytes extensions, ext, value, reason;
+            if (!der(&entry, 0x30, &extensions, NULL) || entry.n ||
+                !der(&extensions, 0x30, &ext, NULL) || extensions.n ||
+                !oid(&ext, &id) || !IS_OID(id, reason_oid) ||
+                !der(&ext, 4, &value, NULL) || ext.n ||
+                !der(&value, 10, &reason, NULL) || value.n || reason.n != 1 ||
+                reason.p[0] == 7 || reason.p[0] == 8 || reason.p[0] > 10)
+                return AUTH_OFFLINE;
+        }
         if (equal(serial, first->serial) || (second && equal(serial, second->serial)))
             return AUTH_REVOKED;
     }
     return 0;
 }
 
-static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store, int pe) {
+// A signed catalog authenticates the list itself. Matching a member to
+// external file data requires a separate digest comparison by the caller.
+int wxe_catalog_v2(Bytes fields, Bytes *attrs) {
+    Bytes usage, id, identifier, algorithm, entries, extensions;
+    AuthTime time;
+    if (!der(&fields, 0x30, &usage, NULL) || !oid(&usage, &id) || usage.n ||
+        !IS_OID(id, catalog_oid) || !der(&fields, 4, &identifier, NULL) || identifier.n != 16 ||
+        !certificate_time(&fields, &time) || !der(&fields, 0x30, &algorithm, NULL) ||
+        !algorithm_id(algorithm, &id) || !IS_OID(id, catalog_v2_oid) ||
+        !der(&fields, 0x30, &entries, NULL) || !entries.n)
+        return 0;
+    while (entries.n) {
+        Bytes item, key, attributes;
+        if (!der(&entries, 0x30, &item, NULL) || !der(&item, 4, &key, NULL) || (key.n != 20 && key.n != 32) ||
+            !der(&item, 0x31, &attributes, NULL) || item.n)
+            return 0;
+        while (attributes.n) {
+            Bytes record, values;
+            if (!der(&attributes, 0x30, NULL, &record) || !attribute(&record, &id, &values))
+                return 0;
+        }
+    }
+    Bytes list = {0};
+    if (fields.n && (!der(&fields, 0xa0, &extensions, NULL) || fields.n ||
+                     !der(&extensions, 0x30, &list, NULL) || extensions.n))
+        return 0;
+    if (attrs)
+        *attrs = list;
+    return 1;
+}
+
+enum FileKind { CAB_FILE, PE_FILE, CATALOG_FILE };
+static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store,
+                               enum FileKind kind) {
     Message msg = {0};
-    if (!message(signature, &msg, 0))
+    if (!message(signature, &msg, kind == CATALOG_FILE ? CATALOG : INDIRECT_DATA))
         return AUTH_BAD_MESSAGE;
-    Bytes fields = msg.content, object, id, expected;
-    if (!der(&fields, 0x30, &object, NULL) || !oid(&object, &id) ||
-        !(pe ? IS_OID(id, image_oid) : IS_OID(id, cabinet_oid)) ||
-        !digest_info(&fields, &expected) || fields.n)
-        return AUTH_BAD_MESSAGE;
-    if (memcmp(expected.p, digest, 32) || !verify_signature(&msg))
+    if (kind == CATALOG_FILE) {
+        if (!wxe_catalog_v2(msg.content, NULL))
+            return AUTH_BAD_MESSAGE;
+    } else {
+        Bytes fields = msg.content, object, id, expected;
+        if (!der(&fields, 0x30, &object, NULL) || !oid(&object, &id) ||
+            !(kind == PE_FILE ? IS_OID(id, image_oid) : IS_OID(id, cabinet_oid)) ||
+            !digest_info(&fields, &expected) || fields.n)
+            return AUTH_BAD_MESSAGE;
+        if (memcmp(expected.p, digest, 32))
+            return AUTH_BAD_DIGEST;
+    }
+    if (!verify_signature(&msg))
         return AUTH_BAD_DIGEST;
     Message tsa = {0};
     Bytes time = {0};
@@ -508,16 +566,35 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     Chain signing, timestamp;
     if (before(store->now, at) || !verify_chain(&timestamp, &tsa, &root, at, 1))
         return AUTH_BAD_TIMESTAMP;
-    if (!verify_chain(&signing, &msg, &root, at, 0))
+    // Catalog signing and timestamping can use different Microsoft PKIs.
+    // Constrain the additional anchor to catalogs and check both CRL paths.
+    Certificate other;
+    Certificate *anchor = &root;
+    Bytes signing_crl = store->signing_crl;
+    if (kind == CATALOG_FILE && store->root2011.n) {
+        static const uint8_t hash2011[32] = {
+            0x84, 0x7d, 0xf6, 0xa7, 0x84, 0x97, 0x94, 0x3f, 0x27, 0xfc, 0x72, 0xeb, 0x93, 0xf9, 0xa6, 0x37,
+            0x32, 0x0a, 0x02, 0xb5, 0x61, 0xd0, 0xa9, 0x1b, 0x09, 0xe8, 0x7a, 0x78, 0x07, 0xed, 0x7c, 0x61};
+        hash(store->root2011, fingerprint);
+        if (memcmp(fingerprint, hash2011, sizeof fingerprint) || !certificate(store->root2011, &other) ||
+            !valid_at(&other, store->now) || !valid_at(&other, at) || !usage(&other, 0, 1) ||
+            !certificate_signature(&other, &other))
+            return AUTH_UNTRUSTED_ROOT;
+        anchor = &other;
+        signing_crl = store->signing2011_crl;
+    }
+    if (!verify_chain(&signing, &msg, anchor, at, 0))
         return AUTH_BAD_CHAIN;
     uint32_t status = revocation(store->root_crl, store->now, &root,
-                                 &signing.issuer, &timestamp.issuer);
+                                 &timestamp.issuer, anchor == &root ? &signing.issuer : NULL);
+    if (!status && anchor != &root)
+        status = revocation(store->root2011_crl, store->now, anchor, &signing.issuer, NULL);
     if (!status)
-        status = revocation(store->signing_crl, store->now, &signing.issuer, &signing.signer, NULL);
+        status = revocation(signing_crl, store->now, &signing.issuer, &signing.signer, NULL);
     if (!status)
         status = revocation(store->timestamp_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL);
-    const Certificate *chain[] = {&signing.signer, &signing.issuer, &root};
-    if (!status && store->record && !store->record(store->context, chain, &msg.signer, at))
+    const Certificate *chain[] = {&signing.signer, &signing.issuer, anchor};
+    if (!status && store->record && !store->record(store->context, chain, &msg.signer, at, anchor != &root))
         return AUTH_NO_MEMORY;
     return status;
 }
@@ -594,6 +671,22 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
         return AUTH_NO_SIGNATURE;
     if (!r->read(r->file, r->buf, r->pos))
         return AUTH_NOT_READABLE;
+    if (r->buf[0] == 0x30) {
+        if (r->size > MAX_SIGNATURE)
+            return AUTH_BAD_MESSAGE;
+        if (r->size > BUFFER) {
+            uint8_t *full = malloc(r->size);
+            if (!full)
+                return AUTH_NO_MEMORY;
+            for (uint32_t i = 0; i < r->pos; i++)
+                full[i] = r->buf[i];
+            free(r->buf);
+            r->buf = full;
+        }
+        if (!r->read(r->file, r->buf + r->pos, r->size - r->pos))
+            return AUTH_NOT_READABLE;
+        return verify_message((Bytes){r->buf, r->size}, NULL, store, CATALOG_FILE);
+    }
     int pe = le16(r->buf) == 0x5a4d;
     if (!pe && memcmp(r->buf, "MSCF", 4))
         return AUTH_UNSUPPORTED;
@@ -627,7 +720,7 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
             return AUTH_BAD_MESSAGE;
         signature = (Bytes){r->buf + 8, size - 8};
     }
-    return verify_message(signature, digest, store, pe);
+    return verify_message(signature, digest, store, pe ? PE_FILE : CAB_FILE);
 }
 
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store) {
