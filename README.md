@@ -95,6 +95,11 @@ disk and network use change as you work. Pause the graphs to inspect a spike.
 
 ### Local AI and desktop automation
 
+Press **Alt+R** to run a [local task](docs/runner-tasks.md). Type
+**Terminal öffnen** to open Terminal, or ask Quick Search to create a
+local anyMail profile and show the inbox. Review the address before
+confirming. A compact panel shows progress and lets you cancel.
+
 **Assistant** runs supported GGUF models on the device. Try the included
 English story model or use [System MCP](docs/mcp-registry.md) with local
 Qwen2.5 0.5B Instruct and on-demand Contacts queries. System MCP skips

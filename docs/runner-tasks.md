@@ -7,6 +7,26 @@ A small panel shows the current step, any confirmation and the result.
 **Abbrechen** or Escape cancels the outstanding request and skips later
 steps. Already completed actions remain in effect.
 
+## Try it with anyMail
+
+Boot a freshly built image with the [System MCP model](mcp-registry.md#local-inference)
+included. The default build downloads and verifies the Q8_0 weights. For
+an offline build, set `ANYOS_MCP_MODEL_FILE` to an existing copy of the
+same GGUF when configuring CMake. Allow at least 1,536 MiB of free physical
+memory for automatic model startup. Check **Settings → General → Local
+model for System MCP** if the model is unavailable.
+
+1. Press **Alt+R**, enter the German account setup example below and choose
+   **Mit lokaler Intelligenz ausführen**.
+2. Review the local address in the side panel and choose **Einrichten**.
+   Review the system permission request if this is the first launch.
+3. Check that the address appears in the anyMail sidebar. Close anyMail
+   and use **Alt+R** again with “Zeige mir das Konto für demo@example.invalid”.
+   The same local inbox should reopen without a second account setup.
+
+The test address is local to this user. An empty inbox is expected.
+Receiving mail from a server requires a separately configured online account.
+
 ## Supported tasks
 
 - Open installed application bundles without command-line arguments.
