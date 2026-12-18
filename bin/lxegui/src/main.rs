@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use anyos_std::{net, process, sys};
+use anyos_std::{net, process};
 use libanyui_client as ui;
 use liblxecore::{config::LxeConfig, daemon};
 
@@ -34,21 +34,18 @@ struct Client {
     exit: Option<u32>,
 }
 
-fn accept(listener: &Socket, client: &mut Client) -> Result<Socket, &'static str> {
-    let start = sys::uptime_ms();
-    // Java and browser-based apps may initialize their runtime before XOpenDisplay.
-    while sys::uptime_ms().wrapping_sub(start) < 120_000 {
-        if let Some(socket) = listener.accept_local() {
-            return Ok(socket);
+impl Client {
+    // try_waitpid consumes an exit status. Store it exactly once so a
+    // console-only launch can report success or request a restart.
+    fn exited(&mut self) -> bool {
+        if self.exit.is_none() {
+            match process::try_waitpid(self.tid) {
+                process::STILL_RUNNING | process::STOPPED => return false,
+                status => self.exit = Some(status),
+            }
         }
-        let code = process::try_waitpid(client.tid);
-        if code != process::STILL_RUNNING {
-            client.exit = Some(code);
-            return Err("client exited before connecting");
-        }
-        process::sleep(10);
+        true
     }
-    Err("timed out waiting for the local X11 client")
 }
 
 fn launch(args: &str) -> Result<(), &'static str> {
@@ -96,12 +93,11 @@ fn launch(args: &str) -> Result<(), &'static str> {
     }
     let _ = daemon::track_process(tid);
     let mut client = Client { tid, exit: None };
-    let result = accept(&listener, &mut client)
-        .and_then(|socket| x11::serve(listener, socket, mesa, &mut client));
+    let result = x11::serve(listener, mesa, &mut client);
     let code = client.exit.unwrap_or_else(|| {
         if result.is_err() {
             let code = process::try_waitpid(tid);
-            if code != process::STILL_RUNNING {
+            if !matches!(code, process::STILL_RUNNING | process::STOPPED) {
                 return code;
             }
             process::kill(tid);

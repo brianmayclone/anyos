@@ -136,11 +136,14 @@ message and its OK button. In an online guest, the updater fetched
 Valve’s HTTPS manifest, downloaded all 504,927 KB, extracted 13,352
 files and installed the update. The second update also completed. The
 client started `steamsysinfo`, `steamwebhelper.sh` and the Steam runtime
-checks. Valve’s unmodified `steam-runtime-check-requirements` and a
+checks. The initial runtime’s `steam-runtime-check-requirements` and a
 Bubblewrap root-bind test now both return 0. LXE handles [private tmpfs
 mounts](https://github.com/brianmayclone/anyos/issues/146), [root switches
 and recursive binds](https://github.com/brianmayclone/anyos/issues/164)
 and [named pipes](https://github.com/brianmayclone/anyos/issues/85) in anyOS.
+The [launcher](https://github.com/brianmayclone/anyos/issues/171) keeps
+the console updater alive before its first X11 connection. The updated
+runtime requests [additional directory binds](https://github.com/brianmayclone/anyos/issues/175).
 Sign-in and gameplay remain unverified.
 
 [![Valve's updater downloading Steam packages in an LXE window](assets/screenshots/anyos-steam-lxe.png)](tests/compat/linux_gui.md#linux-i386-compatibility-mode)

@@ -78,9 +78,15 @@ After [executable path resolution #136](https://github.com/brianmayclone/anyos/i
 the unprivileged launcher and the original `steam-runtime-check-requirements`
 both reached Bubblewrap. The latest guest passed user and mount namespace
 creation, the `MS_SLAVE` request and [signalfd #143](https://github.com/brianmayclone/anyos/issues/143).
-The original requirements checker and an independent
-`srt-bwrap --bind / / /bin/true` test now both exit 0. The unmodified
-launcher also reports that client requirements are satisfied.
+The requirements checker in the Debian bootstrap runtime and an independent
+`srt-bwrap --bind / / /bin/true` test both exit 0. In that run the
+unmodified launcher reported that client requirements were satisfied.
+The [GUI launcher #171](https://github.com/brianmayclone/anyos/issues/171)
+keeps the display available while the child runs console updates. The
+official updater finished after about 158 seconds and restarted with
+the downloaded runtime. Its newer checker requests additional sandbox
+mounts. It currently exits 71 at the
+[`/etc` directory bind #175](https://github.com/brianmayclone/anyos/issues/175).
 
 - [Private tmpfs #146](https://github.com/brianmayclone/anyos/issues/146)
   stores data in bounded anyOS memory. The namespace test verifies
@@ -188,11 +194,23 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   uses the remaining queue space, while pipes and packets retain atomic
   writes. A restricted guest without a default route must report
   `ENETUNREACH` for off-link UDP connect, sendto and sendmsg. A subsequent
-  loopback connect must succeed. Fresh images run the test automatically.
+  loopback connect must succeed. The private mount tests cover tmpfs page
+  and inode quotas, mode and mount flags, lazy detach with open files,
+  and isolation across a mount namespace copy. Two root switches exercise
+  recursive binds through directory descriptors, remount restrictions,
+  procfs visibility and the lifetime of the old root.
+  Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.
 * `inotify.c` checks directory and one-shot watches, readiness and a shared
   queue across duplicated descriptors, short reads, rename cookies and removal.
+* Pass `--startup-test` on image creation and replay to run the
+  [X11 startup probe](linux_x11_startup.c). Install XCB headers and
+  libxcb on the build host. The test checks console exits with status 0
+  and 42, then interrupts a waiting launcher with Ctrl+C. The delayed launch
+  waits 122 seconds before opening its first display. Both immediate and
+  delayed probes complete a round trip, disconnect without mapping a
+  window and repeat the round trip on a new XCB connection.
 * Pass `--bulk-test` on image creation and replay to run
   [the XCB presenter test](linux_x11_bulk.c). The build host needs XCB
   headers and libxcb. The guest uses Debian's libxcb from the viewers'

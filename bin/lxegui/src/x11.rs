@@ -1588,34 +1588,33 @@ impl Connection {
 
 pub(super) fn serve(
     listener: Socket,
-    primary: Socket,
     mut mesa: Option<crate::virpipe::Server>,
     child: &mut super::Client,
 ) -> Result<()> {
-    let mut clients = alloc::vec![Connection::new(primary, 0x200000)];
+    let mut clients: Vec<Connection> = Vec::new();
     let mut selections = protocol::Selections::default();
-    let mut next = 2u32;
+    let mut next = 1u32;
+    let mut idle_ms = 5;
     let mut buf = alloc::vec![0u8; 65536];
     let mut last_frame = sys::uptime_ms();
     let mut last_traffic = last_frame;
     let mut last_desktop = last_frame;
-    let started = last_frame;
     loop {
-        // A mapped splash screen can be the last X11 connection before an
-        // updater execs its UI. Keep the listener for the lifetime of the
-        // original child, just as launch() would otherwise wait for it.
+        // A console installer can run for minutes before XOpenDisplay.
+        // Splash screens and toolkit probes may disconnect during updates.
+        // Keep polling Mesa in both cases, even with no X11 connections.
         if clients.is_empty() {
-            let code = process::try_waitpid(child.tid);
-            if code != process::STILL_RUNNING {
-                child.exit = Some(code);
+            if child.exited() {
                 return Ok(());
             }
+            next = 1;
         }
         if clients.len() < 8 {
             if let Some(socket) = listener.accept_local() {
                 while clients.iter().any(|c| c.base == (next << 21)) {
                     next = (next - 1) % 126 + 2;
                 }
+                idle_ms = 5;
                 let mut connection = Connection::new(socket, next << 21);
                 if let Some(first) = clients.first() {
                     connection.display.state.share_atoms(&first.display.state);
@@ -1627,7 +1626,7 @@ pub(super) fn serve(
         let now = sys::uptime_ms();
         // Share one geometry query across X11 connections. Do not query
         // display configuration on the image and event hot paths.
-        let desktop = (now.wrapping_sub(last_desktop) >= 250).then(|| {
+        let desktop = (!clients.is_empty() && now.wrapping_sub(last_desktop) >= 250).then(|| {
             last_desktop = now;
             Desktop::read()
         });
@@ -1646,11 +1645,13 @@ pub(super) fn serve(
                 .display
                 .destroyed
                 .is_some_and(|t| gone || now.wrapping_sub(t) > 2000);
-            let timeout = now.wrapping_sub(client.started) > 60000;
+            // Bound incomplete handshakes independently of the time the
+            // application takes to map its first window.
+            let timeout = !client.ready && now.wrapping_sub(client.started) > 60_000;
             let result = if gone || done {
                 Err("X11 connection lost")
-            } else if timeout && (!client.ready || index == 0 && !client.display.opened) {
-                Err("no window mapped")
+            } else if timeout {
+                Err("X11 handshake timed out")
             } else if available > 0 {
                 pending = true;
                 client.pump(&mut buf, available as usize, before, after, &mut selections)
@@ -1678,17 +1679,10 @@ pub(super) fn serve(
                 if index == 0 {
                     // Some toolkits open a temporary display to probe the
                     // desktop, then reconnect after choosing a backend.
-                    if gone
-                        && client.ready
-                        && !client.display.opened
-                        && client.queue.is_empty()
-                        && now.wrapping_sub(started) < 30_000
-                    {
+                    if timeout || (gone && !client.display.opened && client.queue.is_empty()) {
                         clients.remove(0);
                         if clients.is_empty() {
                             selections = protocol::Selections::default();
-                            clients
-                                .push(Connection::new(super::accept(&listener, child)?, 0x200000));
                             break;
                         }
                         continue;
@@ -1707,7 +1701,6 @@ pub(super) fn serve(
                         clients.remove(0);
                         if clients.is_empty() {
                             selections = protocol::Selections::default();
-                            next = 1;
                             break;
                         }
                         if let Some(active) =
@@ -1748,12 +1741,16 @@ pub(super) fn serve(
         }
         if pending {
             last_traffic = now;
+            idle_ms = 5;
+        } else if clients.is_empty() {
+            process::sleep(idle_ms);
+            idle_ms = (idle_ms * 2).min(100);
         } else if now.wrapping_sub(last_traffic) < 32 {
             // Mesa and GTK alternate synchronous queries and X11 writes.
             // Avoid an entire idle interval between messages of a hot frame.
             process::sleep(1);
         } else {
-            process::sleep(if visible || clients.is_empty() { 8 } else { 2 });
+            process::sleep(if visible { 8 } else { 2 });
         }
     }
 }

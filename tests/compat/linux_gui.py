@@ -43,6 +43,9 @@ def _build_disk(root, disk, args, prepare):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / f"{name}.c", "-o", opt / program],
                        check=True)
     subprocess.run(["cc", "-O2", HERE / "elf_reserve.c", "-o", opt / "reserve"], check=True)
+    if getattr(args, "startup_test", False):
+        subprocess.run(["cc", "-O2", HERE / "linux_x11_startup.c", "-lxcb", "-o", opt / "xstart"],
+                       check=True)
     if getattr(args, "bulk_test", False):
         subprocess.run(["cc", "-O2", HERE / "linux_x11_bulk.c", "-lxcb", "-o", opt / "xbulk"],
                        check=True)
@@ -176,6 +179,23 @@ def verify(guest, app):
     print(f"PASS {app} red -> blue -> red, Linux exit 0")
 
 
+def verify_startup(guest):
+    # Invoke lxegui directly to check the status before lxe's CLI turns
+    # a failed command into a generic failure code.
+    guest.command("lxegui /opt/xstart success", 15)
+    guest.command("lxegui /opt/xstart restart", 15, expected_status=42)
+    guest.enter("lxegui /opt/xstart delay")
+    log = guest.wait(rb"lxe linux execve: tid=\d+ linux='/opt/xstart'", 15)
+    launcher = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+) ", log)
+    check(launcher, "lxegui was never started")
+    guest.key("ctrl-c")
+    guest.wait(rb"kill_thread\(tid=" + launcher[1] + rb"\): cascade-killed [1-9]\d* child", 10)
+    for mode, timeout in [("probe", 15), ("delay", 150)]:
+        output = guest.command(f"lxegui /opt/xstart {mode}", timeout)
+        check(b"LXE_X11_STARTUP_OK" in output, f"{mode}: no X11 round-trip after reconnect")
+    print("PASS console exits 0 and 42, Ctrl+C, XCB reconnect and initial display after 122 seconds")
+
+
 def verify_bulk(guest):
     guest.enter("lxe gui /opt/xbulk")
     for frame, color in enumerate([RED, BLUE, RED]):
@@ -205,6 +225,7 @@ def main():
     cli = parser()
     cli.add_argument("--namespace-test", action="store_true", help="run Linux namespace and IPC probes")
     cli.add_argument("--sqlite-test", action="store_true", help="run static SQLite mapped-file test")
+    cli.add_argument("--startup-test", action="store_true", help="test console exits and delayed X11 startup (122 s)")
     cli.add_argument("--bulk-test", action="store_true", help="test large X11 frames over loopback")
     cli.add_argument("--viewer", choices=["xloadimage", "feh", "both"], default="both")
     args = cli.parse_args()
@@ -226,6 +247,8 @@ def main():
             check(marker in guest.command("lxe run /opt/" + path), f"{path} failed")
         if args.sqlite_test:
             check(b"LXE_SQLITE_OK" in guest.command("lxe run /opt/sqltest"), "SQLite test failed")
+        if args.startup_test:
+            verify_startup(guest)
         if args.bulk_test:
             verify_bulk(guest)
         for app in apps:
