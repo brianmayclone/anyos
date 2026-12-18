@@ -1842,6 +1842,10 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
                     && st[1] >= 512
             })
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
+        && path_exists(&join(&config.drive_c, "ProgramData/Microsoft/Windows/Start Menu/Programs"))
+        && path_exists(&join(&config.drive_c, "Users/Public/Desktop"))
+        && path_exists(&join(&config.drive_c, "Users/Public/Documents"))
+        && path_exists(&join(&config.drive_c, "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"))
         && path_exists(&join(&config.drive_c, "Program Files/Common Files"))
         && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
@@ -1871,9 +1875,20 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
         join(&config.drive_c, "Users/Default"),
         join(&config.drive_c, "Users/Default/AppData"),
         join(&config.drive_c, "Users/Default/AppData/Roaming"),
+        join(&config.drive_c, "Users/Default/AppData/Roaming/Microsoft"),
+        join(&config.drive_c, "Users/Default/AppData/Roaming/Microsoft/Windows"),
+        join(&config.drive_c, "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu"),
+        join(&config.drive_c, "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"),
         join(&config.drive_c, "Users/Default/AppData/Local"),
         join(&config.drive_c, "Users/Default/AppData/LocalLow"),
         join(&config.drive_c, "ProgramData"),
+        join(&config.drive_c, "ProgramData/Microsoft"),
+        join(&config.drive_c, "ProgramData/Microsoft/Windows"),
+        join(&config.drive_c, "ProgramData/Microsoft/Windows/Start Menu"),
+        join(&config.drive_c, "ProgramData/Microsoft/Windows/Start Menu/Programs"),
+        join(&config.drive_c, "Users/Public"),
+        join(&config.drive_c, "Users/Public/Desktop"),
+        join(&config.drive_c, "Users/Public/Documents"),
         join(&config.drive_c, "Users/Default/Desktop"),
         join(&config.drive_c, "Users/Default/Documents"),
         join(&config.drive_c, "Program Files"),

@@ -25,6 +25,17 @@ static int known_folder_test(void) {
         if (one[j] != L"C:\\Users"[j])
             return 0;
     CoTaskMemFree(one);
+    static const uint32_t common[][4] = {
+        {0xa4115719, 0x491dd62e, 0x4be77caa, 0x67b0e38b}, // CommonStartMenu
+        {0x0139d44e, 0x49f26afe, 0xaf3d9086, 0xb8ffe6ca}, // CommonPrograms
+        {0xc4aa340d, 0x4863f20f, 0x7ef8efaf, 0x25bae6f2}, // PublicDesktop
+        {0xed4824af, 0x45a8dce4, 0x79fce281, 0x34360865}, // PublicDocuments
+    };
+    for (unsigned j = 0; j < sizeof common / sizeof *common; ++j) {
+        if (SHGetKnownFolderPath(common[j], 0x1000, 0, &one) || !one || !*one)
+            return 0;
+        CoTaskMemFree(one);
+    }
     return SHGetKnownFolderPath(unknown, 0, 0, &one) == 0x80070002 && !one &&
            SHGetKnownFolderPath(programs, 0, 123, &two) == 0x80070057 && !two;
 }
