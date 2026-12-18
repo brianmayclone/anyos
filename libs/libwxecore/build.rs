@@ -174,6 +174,7 @@ fn build_graphics() {
         "urls",
         "timer",
         "timer_queue",
+        "threadpool",
         "events",
         "slist",
         "gdi",

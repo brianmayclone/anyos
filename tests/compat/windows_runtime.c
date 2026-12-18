@@ -264,7 +264,9 @@ static void test_apartments(void) {
     CoUninitialize();
 }
 
+#include "windows_threadpool.h"
 void test_runtime(void) {
+    if (!test_threadpool()) ExitProcess(585);
     if (!test_nested_worker()) ExitProcess(199);
     if (!test_wcsftime()) ExitProcess(200);
     if (!test_timer_queue()) ExitProcess(198);
