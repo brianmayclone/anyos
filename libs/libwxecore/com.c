@@ -137,6 +137,9 @@ static const Guid free_document60 = {{0x06, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 
                                       0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 static const Guid schema_cache60 = {{0x07, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
+static const Guid xsl_template60 = {{0x08, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
+                                     0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
+uint32_t wxe_xsl_factory(const uint8_t *, void **);
 uint32_t wxe_xml_schema_factory(const uint8_t *, void **);
 uint32_t wxe_xml_factory(const uint8_t *, void **, int);
 static const Guid acc_props = {{0x0b, 0x35, 0xf8, 0xb5, 0x48, 0x05, 0xb1, 0x48,
@@ -294,6 +297,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_xml_factory(iid->bytes, out, equal_id(id, &free_document60));
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &schema_cache60))
         return wxe_xml_schema_factory(iid->bytes, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &xsl_template60))
+        return wxe_xsl_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
     if (!match)
@@ -423,7 +428,8 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
         {"microsoft.xmldom", &dom_document},
         {"msxml2.domdocument.6.0", &dom_document60},
         {"msxml2.freethreadeddomdocument.6.0", &free_document60},
-        {"msxml2.xmlschemacache.6.0", &schema_cache60}
+        {"msxml2.xmlschemacache.6.0", &schema_cache60},
+        {"msxml2.xsltemplate.6.0", &xsl_template60}
     };
     for (unsigned j = 0; j < sizeof builtins / sizeof builtins[0]; ++j) {
         const char *key = builtins[j].name;

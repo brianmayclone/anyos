@@ -22,7 +22,7 @@ enum {
     POINTER = 0x80004003u, INVALID = 0x80070057u, UNSUPPORTED = 0x80004001u,
     NO_INTERFACE = 0x80004002u, OOM = 0x8007000eu, WRONG_THREAD = 0x8001010eu,
     NO_MEMBER = 0x80020003u, BAD_TYPE = 0x80020005u,
-    LIST = 10, MAP = 11, ERROR_INFO = 12, FACTORY = 13, SCHEMAS = 14
+    LIST = 10, MAP = 11, ERROR_INFO = 12, FACTORY = 13, SCHEMAS = 14, XSL_TEMPLATE = 15, XSL_PROCESSOR = 16
 };
 
 typedef int16_t Bool;
@@ -46,13 +46,16 @@ struct Object {
     union {
         Object *schemas;
         SchemaEntry *entries;
+        struct Processor *processor;
     };
     u16 *namespaces;
     u32 items[];
 };
 static const void *const document_vt[84], *const element_vt[52], *const attribute_vt[46],
                   *const node_vt[43], *const list_vt[12], *const map_vt[17],
-                  *const error_vt[14], *const factory_vt[5], *const schema_vt[19];
+                  *const error_vt[14], *const factory_vt[5], *const schema_vt[19],
+                  *const xsl_template_vt[10], *const processor_vt[21];
+static void destroy_processor(struct Processor *p);
 
 // A zero thread ID identifies a free-threaded DOM and its views.
 // Cross-document operations transfer entire view lists. Serialize those
@@ -110,7 +113,9 @@ static u32 __stdcall release(Object *o) {
                 xml_release(entry->tree);
                 free(entry);
             }
-        } else if (o->schemas)
+        } else if (o->kind == XSL_PROCESSOR)
+            destroy_processor(o->processor);
+        else if (o->schemas)
             release(o->schemas);
         SysFreeString(o->namespaces);
         xml_release(o->tree);
@@ -165,6 +170,8 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
                 ok |= guid(iid, msxml);
                 msxml[0] = 0x81;
                 break;
+            case XSL_TEMPLATE: msxml[0] = 0x93; break;
+            case XSL_PROCESSOR: msxml[0] = 0x92; break;
             case LIST: msxml[0] = 0x82; break;
             case MAP: msxml[0] = 0x83; break;
             case XML_ATTRIBUTE: msxml[0] = 0x85; break;
@@ -193,6 +200,8 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
         *o->error = (XmlError){0};
     }
     switch (kind) {
+    case XSL_TEMPLATE: o->vt = xsl_template_vt; o->thread = 0; break;
+    case XSL_PROCESSOR: o->vt = processor_vt; break;
     case SCHEMAS: o->vt = schema_vt; o->thread = 0; o->validate = -1; break;
     case XML_DOCUMENT: o->vt = document_vt; break;
     case XML_ELEMENT: o->vt = element_vt; break;
@@ -211,6 +220,10 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     }
     return o;
 }
+static Object xsl_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
+u32 wxe_xsl_factory(const u8 *iid, void **out) {
+    return query(&xsl_factory, iid, out);
+}
 static Object schema_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
 u32 wxe_xml_schema_factory(const u8 *iid, void **out) {
     return query(&schema_factory, iid, out);
@@ -223,7 +236,9 @@ static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **
     *out = NULL;
     if (outer)
         return 0x80040110; // CLASS_E_NOAGGREGATION
-    Object *o = make(NULL, factory == &schema_factory ? SCHEMAS : XML_DOCUMENT, 0, 0);
+    u32 kind = factory == &schema_factory ? SCHEMAS :
+               factory == &xsl_factory ? XSL_TEMPLATE : XML_DOCUMENT;
+    Object *o = make(NULL, kind, 0, 0);
     if (!o)
         return OOM;
     if (factory == &shared_factory)
@@ -1528,6 +1543,14 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
     /* 24 */ clone_node, no1, text, no1, no1, no1, no1, no4, no1, no1, raw_xml, no2, \
     /* 36 */ select_many, select_one, no1, no1, no1, no1, no5
 
+#include "xml_transform.h"
+static const void *const xsl_template_vt[] = {
+    DISPATCH, set_stylesheet, get_stylesheet, create_processor
+};
+static const void *const processor_vt[] = {
+    DISPATCH, set_input, get_input, get_template, no2, no1, no1, set_output, get_output,
+    transform, processor_reset, ready_state, add_parameter, no2, get_stylesheet
+};
 static const void *const schema_vt[] = {
     DISPATCH, schema_add, schema_get, schema_remove, length, schema_namespace,
     schema_merge, no1, schema_check, put_validate, get_validate, no2, no2

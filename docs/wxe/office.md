@@ -457,6 +457,16 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   expressions, identity constraints, imported type resolution and schema
   object introspection remain incomplete. The runtime never downloads
   schemas or resolves external entities.
+- [XSL templates #534](https://github.com/brianmayclone/anyos/issues/534)
+  support early-bound `IXSLTemplate` and `IXSLProcessor` calls through
+  `Msxml2.XSLTemplate.6.0`. Assign a free-threaded stylesheet document,
+  create a processor, set a DOM input and pass string parameters.
+  Results are available as a BSTR or a separate DOM. A failed transform
+  leaves the destination document intact. The implementation covers
+  named and matching templates, conditional instructions, computed XML
+  names, selected namespace queries and string functions. It does not
+  provide general XPath or XSLT, external resource loading, scripting,
+  extension objects, or streams.
 - `Msxml2.FreeThreadedDOMDocument.6.0` supports concurrent in-process use.
   The runtime serializes operations across free-threaded DOMs to protect
   shared trees and cross-document moves. Ordinary documents still require

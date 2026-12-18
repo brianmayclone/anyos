@@ -789,6 +789,86 @@ static int schema_test(Dom *doc) {
     return 0;
 }
 
+static U parameter(Dom *proc, const W *name, const W *value) {
+    W *key = SysAllocString(name);
+    Value v = {.type = 8, .s = SysAllocString(value)};
+    U hr = SLOT(proc, 18, W *, Value, W *)(proc, key, v, NULL);
+    SysFreeString(key);
+    VariantClear(&v);
+    return hr;
+}
+
+static int transform_test(Dom *doc) {
+    static const U template_id[4] = {0x2933bf93, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    static const U processor_id[4] = {0x2933bf92, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    static const U dom_id[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    U cls[4];
+    Dom *sheet = NULL, *style = NULL, *proc = NULL, *other = NULL;
+    if (CLSIDFromProgID(L"Msxml2.XSLTemplate.6.0", cls) || cls[0] != 0x88d96a08 ||
+        CoCreateInstance(cls, NULL, 1, template_id, (void **)&sheet) ||
+        CLSIDFromProgID(L"Msxml2.FreeThreadedDOMDocument.6.0", cls) ||
+        CoCreateInstance(cls, NULL, 1, dom_id, (void **)&style))
+        return 121;
+    if (!parse_is(style,
+          L"<x:transform version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:output method='xml' omit-xml-declaration='yes'/><x:param name='uri'/>"
+          L"<x:template match='*'><x:element name='{local-name()}' namespace='{$uri}'>"
+          L"<x:apply-templates select='node() | @*'/></x:element></x:template>"
+          L"<x:template match='@*'><x:copy/></x:template></x:transform>", 1) ||
+        SLOT(sheet, 7, Dom *)(sheet, style) || child(sheet, 9, &proc) ||
+        SLOT(proc, 0, const U *, Dom **)(proc, processor_id, &other) || other != proc)
+        return 122;
+    release(other);
+    Bool done = 0;
+    Value input = {.type = 9, .object = doc}, output = {.type = 9, .object = style}, result = {0};
+    const W *expected = L"<r xmlns=\"urn:test\" key=\"a&amp;b\">a&lt;b</r>";
+    if (!parse_is(doc, L"<r key='a&amp;b'>a&lt;b</r>", 1) ||
+        SLOT(proc, 7, Value)(proc, input) || parameter(proc, L"uri", L"urn:test") ||
+        SLOT(proc, 15, Bool *)(proc, &done) || done != -1 ||
+        SLOT(proc, 14, Value *)(proc, &result) || result.type != 8 || !equal(result.s, expected) ||
+        VariantClear(&result))
+        return 123;
+    if (SLOT(proc, 13, Value)(proc, output) || SLOT(proc, 15, Bool *)(proc, &done) ||
+        done != -1 || !string_is(style, 34, expected) || SLOT(proc, 16)(proc) ||
+        child(proc, 9, &other) || other != sheet)
+        return 124;
+    release(other);
+    release(proc);
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:template match='/'><x:value-of select=\"document('external.xml')\"/>"
+          L"</x:template></x:stylesheet>", 1) || SLOT(sheet, 7, Dom *)(sheet, style) ||
+        child(sheet, 9, &proc) || SLOT(proc, 7, Value)(proc, input) ||
+        SLOT(proc, 13, Value)(proc, output) || SLOT(proc, 15, Bool *)(proc, &done) != 0x80004001 ||
+        done || child(style, 45, &other) || !string_is(other, 7, L"x:stylesheet"))
+        return 125;
+    release(other);
+    release(proc);
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:include href='external.xsl'/></x:stylesheet>", 1) ||
+        SLOT(sheet, 7, Dom *)(sheet, style) != 0x80004001)
+        return 127;
+    if (!parse_is(style,
+          L"<x:stylesheet version='1.0' xmlns:x='http://www.w3.org/1999/XSL/Transform'>"
+          L"<x:output omit-xml-declaration='yes'/><x:template match='/'>"
+          L"<x:call-template name='join'><x:with-param name='list' select=\"' a   b '\"/>"
+          L"</x:call-template></x:template><x:template name='join'><x:param name='list'/>"
+          L"<x:variable name='norm' select='normalize-space($list)'/>"
+          L"<x:if test=\"contains($norm, ' ')\"><x:element name='pair'>"
+          L"<x:value-of select=\"concat(substring-before($norm, ' '), ':', substring-after($norm, ' '))\"/>"
+          L"</x:element></x:if></x:template></x:stylesheet>", 1) ||
+        SLOT(sheet, 7, Dom *)(sheet, style) || child(sheet, 9, &proc) ||
+        SLOT(proc, 7, Value)(proc, input) || SLOT(proc, 15, Bool *)(proc, &done) || !done ||
+        SLOT(proc, 14, Value *)(proc, &result) || result.type != 8 ||
+        !equal(result.s, L"<pair>a:b</pair>") || VariantClear(&result))
+        return 128;
+    release(proc);
+    if (release(style) || release(sheet))
+        return 126;
+    return 0;
+}
+
 static int run(void) {
     static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
     static const U factory[4] = {1, 0, 0xc0, 0x46000000};
@@ -812,6 +892,8 @@ static int run(void) {
     int result = exercise(obj);
     if (!result)
         result = schema_test(obj);
+    if (!result)
+        result = transform_test(obj);
     if (release(obj) && !result)
         result = 5;
     if (result)
