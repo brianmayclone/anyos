@@ -620,10 +620,32 @@ fn load_linux_image_into_pd(
 fn build_spawn_argv(path: &str, args: &str) -> alloc::vec::Vec<alloc::string::String> {
     let mut argv = alloc::vec::Vec::<alloc::string::String>::new();
     argv.push(alloc::string::String::from(path));
-    for arg in args.split_ascii_whitespace() {
-        if !arg.is_empty() {
-            argv.push(alloc::string::String::from(arg));
+    // Native spawn carries a flat command line. Linux execve already
+    // provides a vector and must never go through this parser.
+    let mut word = alloc::string::String::new();
+    let mut quoted = false;
+    let mut started = false;
+    let mut chars = args.chars().peekable();
+    while let Some(c) = chars.next() {
+        if !quoted && c.is_ascii_whitespace() {
+            if started {
+                argv.push(core::mem::take(&mut word));
+                started = false;
+            }
+            continue;
         }
+        started = true;
+        match c {
+            '"' => quoted = !quoted,
+            '\\' if chars.peek() == Some(&'"') => {
+                chars.next();
+                word.push('"');
+            }
+            _ => word.push(c),
+        }
+    }
+    if started {
+        argv.push(word);
     }
     argv
 }
