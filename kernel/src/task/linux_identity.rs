@@ -69,7 +69,7 @@ pub(crate) enum BindEntry {
     Mqueue { owner: Arc<crate::syscall::linux::objects::Ipc> },
     Cgroup {
         group: Arc<super::device_groups::Group>,
-        service: bool,
+        controller: super::device_groups::Controller,
         covered: Arc<crate::fs::vfs::tmpfs::Node>,
     },
     Proc {

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sched.h>
+#include <pthread.h>
 #include <sys/mount.h>
 #include <dirent.h>
 #include <sys/statfs.h>
@@ -136,9 +137,67 @@ static int restricted(void) {
     return 0;
 }
 
+#define PIDS "/sys/fs/cgroup/pids"
+#define BUDGET PIDS "/budget"
+#define LEAF BUDGET "/leaf"
+
+static void *blocked_thread(void *arg) {
+    return arg;
+}
+
+static int task_child(void) {
+    CHECK(has("/proc/self/cgroup", "3:pids:/budget/leaf\n"));
+    CHECK(has(BUDGET "/pids.current", "1\n") && has(LEAF "/pids.current", "1\n"));
+    CHECK(put(BUDGET "/pids.max", "max") < 0 && put(PIDS "/cgroup.procs", "0") < 0);
+    int status;
+    for (int i = 0; i < 2; ++i) {
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            CHECK(has(BUDGET "/pids.current", "2\n") && has(LEAF "/pids.current", "2\n"));
+            pid = fork();
+            if (!pid) _exit(1);
+            CHECK(pid < 0 && errno == EAGAIN);
+            pthread_t t;
+            CHECK(pthread_create(&t, NULL, blocked_thread, NULL) == EAGAIN);
+            _exit(0);
+        }
+        CHECK(waitpid(pid, &status, 0) == pid && !status);
+        CHECK(has(BUDGET "/pids.current", "1\n"));
+    }
+    CHECK(has(BUDGET "/pids.events", "max 4\n"));
+    return 0;
+}
+
+static int task_groups(void) {
+    CHECK(has("/proc/cgroups", "pids\t3\t1\t1"));
+    CHECK(has("/proc/self/mountinfo", " - cgroup cgroup rw,pids"));
+    CHECK(!mkdir(BUDGET, 0755) && !mkdir(LEAF, 0755));
+    CHECK(has(BUDGET "/pids.max", "max\n"));
+    CHECK(put(BUDGET "/pids.max", "-1") < 0 && errno == EINVAL);
+    CHECK(put(BUDGET "/pids.current", "2") < 0);
+    CHECK(!put(BUDGET "/pids.max", "2") && !put(LEAF "/pids.max", "8"));
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!put(LEAF "/cgroup.procs", "0"));
+        execl("/proc/self/exe", "devtest", "task-child", NULL);
+        _exit(1);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(has(BUDGET "/pids.current", "0\n"));
+    CHECK(!put(BUDGET "/pids.max", "max"));
+    CHECK(!rmdir(LEAF) && !rmdir(BUDGET));
+    puts("PIDS CONTROLLER PASS");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "after-exec")) return restricted();
+    if (argc == 2 && !strcmp(argv[1], "task-child")) return task_child();
     CHECK(!devtree());
+    CHECK(!task_groups());
     CHECK(!sysfs_cpu());
     CHECK(!service_groups());
     // A runtime can ask to keep both fields on inherited streams.

@@ -8,7 +8,7 @@ use crate::{
         vfs::tmpfs,
     },
     task::{
-        device_groups::{Error, Member, Selector},
+        device_groups::{Controller, Error, Member, Selector},
         scheduler,
     },
 };
@@ -17,6 +17,7 @@ use core::fmt::Write;
 
 pub(super) const MOUNT: &str = "/sys/fs/cgroup";
 pub(super) const SERVICE: &str = "/sys/fs/cgroup/systemd";
+pub(super) const PIDS: &str = "/sys/fs/cgroup/pids";
 const ROOT: &str = "/sys/fs/cgroup/devices";
 pub(super) const DIR: u16 = 0x400;
 const PROCS: u16 = DIR + 1;
@@ -26,7 +27,13 @@ const DENY: u16 = DIR + 4;
 const LIST: u16 = DIR + 5;
 pub(super) const MEMBERSHIP: u16 = DIR + 6;
 pub(super) const CONTROLLERS: u16 = DIR + 7;
-const FILES: [(&str, u16); 5] = [
+const MAX: u16 = DIR + 8;
+const CURRENT: u16 = DIR + 9;
+const EVENTS: u16 = DIR + 10;
+const FILES: [(&str, u16); 8] = [
+    ("pids.max", MAX),
+    ("pids.current", CURRENT),
+    ("pids.events", EVENTS),
     ("cgroup.procs", PROCS),
     ("tasks", TASKS),
     ("devices.allow", ALLOW),
@@ -38,25 +45,58 @@ fn current() -> Option<Member> {
     Some(scheduler::current_linux_identity().devices?.devices)
 }
 
-fn hierarchy(service: bool) -> Option<Member> {
-    let membership = scheduler::current_linux_identity().devices?;
-    Some(if service {
-        membership.service
-    } else {
-        membership.devices
-    })
+fn hierarchy(controller: Controller) -> Option<Member> {
+    Some(
+        scheduler::current_linux_identity()
+            .devices?
+            .member(controller)
+            .clone(),
+    )
 }
 
-fn named(id: u32) -> bool {
-    hierarchy(true).is_some_and(|m| m.by_id(id).is_some())
+fn controller_for(id: u32) -> Controller {
+    let Some(m) = scheduler::current_linux_identity().devices else {
+        return Controller::Devices;
+    };
+    if m.pids.by_id(id).is_some() {
+        Controller::Pids
+    } else if m.service.by_id(id).is_some() {
+        Controller::Systemd
+    } else {
+        Controller::Devices
+    }
+}
+
+pub(super) fn controller_info(controller: Controller) -> (&'static str, u32) {
+    match controller {
+        Controller::Systemd => ("name=systemd", 61),
+        Controller::Pids => ("pids", 63),
+        Controller::Devices => ("devices", 60),
+    }
+}
+
+pub(super) fn controller_suffix(controller: Controller) -> &'static str {
+    match controller {
+        Controller::Systemd => "/systemd",
+        Controller::Pids => "/pids",
+        Controller::Devices => "/devices",
+    }
+}
+
+fn exposes(controller: Controller, file: u16, root: bool) -> bool {
+    match file {
+        PROCS | TASKS => true,
+        MAX | CURRENT | EVENTS => controller == Controller::Pids && !root,
+        _ => controller == Controller::Devices,
+    }
 }
 
 pub(super) fn dev(id: u32) -> u32 {
-    if named(id) {
-        61
-    } else {
-        60
-    }
+    controller_info(controller_for(id)).1
+}
+
+fn current_pids_root() -> bool {
+    hierarchy(Controller::Pids).is_some_and(|m| m.group.root())
 }
 
 fn admin() -> bool {
@@ -67,7 +107,10 @@ fn admin() -> bool {
 }
 
 pub(super) fn mounted(file: u16) -> bool {
-    (DIR..=LIST).contains(&(file & !(PROC_WRITEONLY | PROC_WRITABLE)))
+    matches!(
+        file & !(PROC_WRITEONLY | PROC_WRITABLE),
+        DIR..=LIST | MAX | CURRENT | EVENTS
+    )
 }
 
 pub(super) fn route(local: &str) -> Option<tmpfs::Route> {
@@ -125,12 +168,12 @@ pub(super) fn show(out: &mut String, info: bool) {
         );
         let _ = writeln!(
             out,
-            "45002 45000 0:61 / {SERVICE} rw,nosuid,nodev,noexec - cgroup cgroup rw,name=systemd"
+            "45003 45000 0:63 / {PIDS} rw,nosuid,nodev,noexec - cgroup cgroup rw,pids\n45002 45000 0:61 / {SERVICE} rw,nosuid,nodev,noexec - cgroup cgroup rw,name=systemd"
         );
     } else {
         let _ = writeln!(
             out,
-            "cgroup {SERVICE} cgroup rw,nosuid,nodev,noexec,name=systemd 0 0"
+            "cgroup {PIDS} cgroup rw,nosuid,nodev,noexec,pids 0 0\ncgroup {SERVICE} cgroup rw,nosuid,nodev,noexec,name=systemd 0 0"
         );
         let _ = writeln!(out, "tmpfs {MOUNT} tmpfs ro,nosuid,nodev,noexec 0 0");
         let _ = writeln!(
@@ -140,44 +183,45 @@ pub(super) fn show(out: &mut String, info: bool) {
     }
 }
 
-fn local(path: &str) -> Option<(bool, &str)> {
-    if linux_path_under_rootfs(SERVICE, path) {
-        return Some((
-            true,
-            if path == SERVICE {
-                "/"
-            } else {
-                &path[SERVICE.len()..]
-            },
-        ));
+fn local(path: &str) -> Option<(Controller, &str)> {
+    for (root, controller) in [
+        (ROOT, Controller::Devices),
+        (SERVICE, Controller::Systemd),
+        (PIDS, Controller::Pids),
+    ] {
+        if linux_path_under_rootfs(root, path) {
+            return Some((
+                controller,
+                if path == root {
+                    "/"
+                } else {
+                    &path[root.len()..]
+                },
+            ));
+        }
     }
-    if !linux_path_under_rootfs(ROOT, path) {
-        return None;
-    }
-    Some((
-        false,
-        if path == ROOT {
-            "/"
-        } else {
-            &path[ROOT.len()..]
-        },
-    ))
+    None
 }
 
 /// Only the caller's own launch and membership can supply a private
 /// controller root. The mount pin prevents removal and path reuse.
-pub(super) fn pin(path: &str) -> Option<(alloc::sync::Arc<crate::task::device_groups::Group>, bool)> {
-    let (service, relative) = local(path)?;
-    let member = hierarchy(service)?;
-    (relative == member.group.path).then_some((member.group, service))
+pub(super) fn pin(
+    path: &str,
+) -> Option<(
+    alloc::sync::Arc<crate::task::device_groups::Group>,
+    Controller,
+)> {
+    let (controller, relative) = local(path)?;
+    let member = hierarchy(controller)?;
+    (relative == member.group.path).then_some((member.group, controller))
 }
 
 pub(super) fn lookup(path: &str) -> Option<(u16, u32)> {
-    let (service, path) = local(path)?;
-    let m = hierarchy(service)?;
+    let (controller, path) = local(path)?;
+    let m = hierarchy(controller)?;
     if let Some((parent, name)) = path.rsplit_once('/') {
         if let Some((_, file)) = FILES.iter().find(|(n, _)| *n == name) {
-            if service && !matches!(*file, PROCS | TASKS) {
+            if !exposes(controller, *file, parent.is_empty()) {
                 return None;
             }
             let group = m.find(if parent.is_empty() { "/" } else { parent })?;
@@ -188,9 +232,13 @@ pub(super) fn lookup(path: &str) -> Option<(u16, u32)> {
 }
 
 pub(super) fn path(file: u16, id: u32) -> Option<String> {
-    let service = named(id);
-    let group = hierarchy(service)?.by_id(id)?;
-    let root = if service { SERVICE } else { ROOT };
+    let controller = controller_for(id);
+    let group = hierarchy(controller)?.by_id(id)?;
+    let root = match controller {
+        Controller::Systemd => SERVICE,
+        Controller::Devices => ROOT,
+        Controller::Pids => PIDS,
+    };
     let mut name = format!("{root}{}", group.path.trim_end_matches('/'));
     if file != DIR {
         name.push('/');
@@ -200,16 +248,16 @@ pub(super) fn path(file: u16, id: u32) -> Option<String> {
 }
 
 pub(super) fn entries(id: u32) -> Vec<(String, u16, u32)> {
-    let service = named(id);
-    let Some(m) = hierarchy(service) else {
+    let controller = controller_for(id);
+    let Some(m) = hierarchy(controller) else {
         return Vec::new();
     };
-    if m.by_id(id).is_none() {
+    let Some(group) = m.by_id(id) else {
         return Vec::new();
-    }
+    };
     let mut entries = Vec::new();
     for (name, file) in FILES {
-        if service && !matches!(file, PROCS | TASKS) {
+        if !exposes(controller, file, group.root()) {
             continue;
         }
         entries.push((String::from(name), file, id));
@@ -239,9 +287,11 @@ pub(super) fn change_dir(native: &str, create: bool) -> Option<u64> {
     }
     let name = linux_strip_rootfs(native);
     let visible = mounts::pseudo(&name);
-    let (service, rel) = local(&visible)?;
-    if visible != name || mounts::readonly(native) { return Some(linux_err(30)); }
-    if !admin() {
+    let (controller, rel) = local(&visible)?;
+    if visible != name || mounts::readonly(native) {
+        return Some(linux_err(30));
+    }
+    if !admin() || (controller == Controller::Pids && !current_pids_root()) {
         return Some(linux_err(EPERM));
     }
     if rel
@@ -257,14 +307,14 @@ pub(super) fn change_dir(native: &str, create: bool) -> Option<u64> {
     {
         return Some(linux_err(EINVAL));
     }
-    let m = hierarchy(service)?;
+    let m = hierarchy(controller)?;
     let result = if create { m.create(rel) } else { m.remove(rel) };
     Some(result.map_or_else(|e| linux_err(errno(e)), |_| 0))
 }
 
 pub(super) fn access(file: u16, mask: u64) -> u64 {
     if (mask & 1 != 0 && file != DIR)
-        || (mask & 2 != 0 && (file == LIST || !admin()))
+        || (mask & 2 != 0 && (matches!(file, LIST | CURRENT | EVENTS) || !admin() || (file == MAX && !current_pids_root())))
         || (mask & 4 != 0 && matches!(file, ALLOW | DENY))
     {
         linux_err(EACCES)
@@ -275,7 +325,11 @@ pub(super) fn access(file: u16, mask: u64) -> u64 {
 
 pub(super) fn open(abs: &str, file: u16, id: u32, flags: u64) -> u64 {
     let mount = mounts::proc_mount_id(abs);
-    if path(file, id).and_then(|path| mounts::proc_alias(mount, path)).as_deref() != Some(abs) {
+    if path(file, id)
+        .and_then(|path| mounts::proc_alias(mount, path))
+        .as_deref()
+        != Some(abs)
+    {
         return linux_err(ENOENT);
     }
     if mount != 0 && flags & opath::O_PATH == 0 && flags & (3 | 0o1000) != 0 {
@@ -289,7 +343,7 @@ pub(super) fn open(abs: &str, file: u16, id: u32, flags: u64) -> u64 {
         return linux_err(EISDIR);
     }
     if flags & 3 == 3
-        || (write && (file == LIST || !admin()))
+        || (write && (matches!(file, LIST | CURRENT | EVENTS) || !admin() || (file == MAX && !current_pids_root())))
         || (!write && flags & opath::O_PATH == 0 && matches!(file, ALLOW | DENY))
     {
         return linux_err(EACCES);
@@ -319,7 +373,7 @@ pub(super) fn stat(file: u16, id: u32, ptr: u64, extended: bool) -> u64 {
     let mode = match file {
         DIR => 0o755,
         ALLOW | DENY => 0o200,
-        LIST => 0o444,
+        LIST | CURRENT | EVENTS => 0o444,
         _ => 0o644,
     };
     let writer = if extended {
@@ -342,7 +396,11 @@ pub(super) fn stat(file: u16, id: u32, ptr: u64, extended: bool) -> u64 {
 }
 
 pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
-    let Some(m) = hierarchy(mounted(file) && named(id)) else {
+    let Some(m) = hierarchy(if mounted(file) {
+        controller_for(id)
+    } else {
+        Controller::Devices
+    }) else {
         return Vec::new();
     };
     let mut out = String::new();
@@ -353,11 +411,15 @@ pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
                 "#subsys_name\thierarchy\tnum_cgroups\tenabled\ndevices\t1\t{}\t1",
                 m.count()
             );
+            if let Some(pids) = hierarchy(Controller::Pids) {
+                let _ = writeln!(out, "pids\t3\t{}\t1", pids.count());
+            }
         }
         MEMBERSHIP => {
             if let Some(target) = scheduler::device_membership(id) {
                 let _ = writeln!(out, "1:devices:{}", target.devices.group.path);
                 let _ = writeln!(out, "2:name=systemd:{}", target.service.group.path);
+                let _ = writeln!(out, "3:pids:{}", target.pids.group.path);
             }
         }
         PROCS | TASKS if m.by_id(id).is_some() => {
@@ -365,6 +427,24 @@ pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
                 let pid = scheduler::linux_pid_visible(tid);
                 if pid != 0 {
                     let _ = writeln!(out, "{pid}");
+                }
+            }
+        }
+        MAX | CURRENT | EVENTS => {
+            let Some(group) = m.by_id(id) else {
+                return Vec::new();
+            };
+            let budget = &group.tasks;
+            match file {
+                CURRENT => {
+                    let _ = writeln!(out, "{}", scheduler::resources::pids_current(budget));
+                }
+                EVENTS => {
+                    let _ = writeln!(out, "max {}", budget.denied());
+                }
+                _ if budget.limit() == u32::MAX => out.push_str("max\n"),
+                _ => {
+                    let _ = writeln!(out, "{}", budget.limit());
                 }
             }
         }
@@ -451,8 +531,27 @@ pub(super) fn write(file: u16, id: u32, ptr: u64, len: u64) -> u64 {
         }
         let bytes = handlers::helpers::copy_user_bytes(ptr, len as usize, 4096).ok_or(EFAULT)?;
         let text = core::str::from_utf8(&bytes).map_err(|_| EINVAL)?.trim();
-        let mut m = hierarchy(matches!(file, PROCS | TASKS) && named(id)).ok_or(EPERM)?;
+        let mut m = hierarchy(controller_for(id)).ok_or(EPERM)?;
         match file {
+            MAX => {
+                if !current_pids_root() {
+                    return Err(EPERM);
+                }
+                let group = m.by_id(id).ok_or(ENOENT)?;
+                if group.root() {
+                    return Err(EPERM);
+                }
+                let value = match text {
+                    "max" => u32::MAX,
+                    _ => text
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|v| *v != u32::MAX)
+                        .ok_or(EINVAL)?,
+                };
+                if !scheduler::resources::set_pids_max(&group.tasks, value) { return Err(EPERM); }
+                Ok(())
+            }
             ALLOW | DENY => {
                 let (rule, bits) = rule(text)?;
                 m.configure(id, file == ALLOW, rule, bits).map_err(errno)

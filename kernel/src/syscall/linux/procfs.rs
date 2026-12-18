@@ -1915,11 +1915,11 @@ fn private_mounts(info: bool) -> Option<String> {
             } else {
                 let _ = writeln!(out,"mqueue {} mqueue rw,nosuid,nodev,noexec 0 0",target);
             }
-        } else if let Some(crate::task::linux_identity::BindEntry::Cgroup { group, service, .. }) = &bind.entry {
-            let name = if *service { "name=systemd" } else { "devices" };
+        } else if let Some(crate::task::linux_identity::BindEntry::Cgroup { group, controller, .. }) = &bind.entry {
+            let (name, device) = devices::controller_info(*controller);
             if info {
                 let _ = writeln!(out, "{} {} 0:{} {} {} ro,nosuid,nodev,noexec - cgroup cgroup ro,{}",
-                    id, parent, if *service { 61 } else { 60 }, group.path, target, name);
+                    id, parent, device, group.path, target, name);
             } else {
                 let _ = writeln!(out, "cgroup {} cgroup ro,nosuid,nodev,noexec,{} 0 0", target, name);
             }

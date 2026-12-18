@@ -460,9 +460,9 @@ pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
             }
             return Cow::Owned(rebase(path, &bind.target, mqueue::PREFIX));
         }
-        if let Some(BindEntry::Cgroup { group, service, .. }) = &bind.entry {
+        if let Some(BindEntry::Cgroup { group, controller, .. }) = &bind.entry {
             let Some(membership) = identity.devices else { return Cow::Borrowed(""); };
-            let member = if *service { membership.service } else { membership.devices };
+            let member = membership.member(*controller);
             if !member.by_id(group.id).is_some_and(|g| Arc::ptr_eq(&g, group)) {
                 return Cow::Borrowed("");
             }
@@ -1334,14 +1334,14 @@ fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Resul
     if scheduler::current_linux_identity().scope.is_some() || pseudo(&source) != source {
         return Err(EPERM);
     }
-    let (group, service) = devices::pin(&source).ok_or(EPERM)?;
+    let (group, controller) = devices::pin(&source).ok_or(EPERM)?;
     require_directory(&target)?;
     let covered = tmpfs::node(&canonical(&target)?).ok_or(ENOENT)?;
     let mut table = ns.bindings.lock();
     if table.len() == MAX_BINDS { return Err(ENOMEM); }
     let Some(parent) = covering(&table, &target) else { return Err(EPERM); };
     if parent.shared != 0 || parent.master != 0 || !parent.target.ends_with("/fs/cgroup")
-        || target.strip_prefix(parent.target.as_ref()) != Some(if service { "/systemd" } else { "/devices" })
+        || target.strip_prefix(parent.target.as_ref()) != Some(devices::controller_suffix(controller))
         || !parent.ram.as_ref().is_some_and(|ram| !ram.readonly && ram.quota.noexec)
         || table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
     {
@@ -1356,7 +1356,7 @@ fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Resul
         target: Arc::from(target),
         flags: MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY,
         ram: None,
-        entry: Some(BindEntry::Cgroup { group, service, covered }),
+        entry: Some(BindEntry::Cgroup { group, controller, covered }),
     });
     Ok(())
 }

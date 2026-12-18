@@ -41,6 +41,32 @@ fn native(t: &Thread) -> Option<&TaskGroup> {
     t.task_group.as_deref()
 }
 
+fn linux(t: &Thread) -> Option<&TaskGroup> {
+    Some(&t.linux_identity.devices.as_ref()?.pids.group.tasks)
+}
+
+pub(crate) fn pids_current(group: &TaskGroup) -> u32 {
+    SCHEDULER.lock().as_ref().map_or(0, |s| s.group_count(group, linux))
+}
+
+pub(crate) fn set_pids_max(group: &TaskGroup, limit: u32) -> bool {
+    // Serialize the new limit with admission and publication of children.
+    let guard = SCHEDULER.lock();
+    let Some(s) = guard.as_ref() else { return false };
+    let Some(i) = s.current_idx(get_cpu_id()) else { return false };
+    let t = &s.threads[i];
+    let id = &t.linux_identity;
+    let Some(m) = &id.devices else { return false };
+    if id.scope.is_some() || !id.may_admin_mounts(t.uid as u32)
+        || !m.devices.group.root() || !m.pids.group.root()
+        || !m.pids.group.tasks.includes(Some(group))
+    {
+        return false;
+    }
+    group.max.store(limit, Ordering::Release);
+    true
+}
+
 impl Scheduler {
     fn group_count(&self, group: &TaskGroup, membership: fn(&Thread) -> Option<&TaskGroup>) -> u32 {
         self.threads
@@ -71,7 +97,7 @@ impl Scheduler {
     }
 
     pub(super) fn admit_task(&self, t: &Thread, record: bool) -> bool {
-        self.permits_child(t, native, record)
+        self.permits_child(t, native, record) && self.permits_child(t, linux, record)
     }
 }
 

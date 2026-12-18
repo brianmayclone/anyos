@@ -117,6 +117,11 @@ pub(super) fn linux_unsupported_syscall(
     linux_err(ENOSYS)
 }
 
+fn fork_failure() -> u64 {
+    if crate::task::scheduler::resources::task_limit_reached() { linux_err(EAGAIN) }
+    else { linux_err(ENOMEM) }
+}
+
 pub(super) fn linux_clone(
     regs: &SyscallRegs,
     flags: u64,
@@ -242,7 +247,7 @@ pub(super) fn linux_clone(
             Some(tls)
         } else { None };
         let tid = handlers::sys_fork_scoped(&child, 0, 0, Some(id), child_tls, None);
-        return if tid == u32::MAX { linux_err(ENOMEM) } else { tid as u64 };
+        return if tid == u32::MAX { fork_failure() } else { tid as u64 };
     }
     if (flags & (CLONE_VM | CLONE_THREAD | CLONE_SETTLS)) != 0 {
         if (flags & !SUPPORTED_THREAD_FLAGS) != 0 {
@@ -337,7 +342,7 @@ pub(super) fn linux_clone(
             flags & CLONE_FS != 0,
         );
         if child_tid == 0 {
-            return linux_err(ENOMEM);
+            return fork_failure();
         }
         if (flags & CLONE_PARENT_SETTID) != 0 && parent_tidptr != 0 {
             unsafe {
@@ -417,7 +422,7 @@ pub(super) fn linux_clone(
         child_tid
     );
     if child_tid == u32::MAX {
-        return linux_err(ENOMEM);
+        return fork_failure();
     }
     if (flags & CLONE_PARENT_SETTID) != 0 && parent_tidptr != 0 {
         unsafe {
@@ -503,7 +508,7 @@ pub(super) fn linux_fork(regs: &SyscallRegs) -> u64 {
         child_tid
     );
     if child_tid == u32::MAX {
-        linux_err(ENOMEM)
+        fork_failure()
     } else {
         child_tid as u64
     }
