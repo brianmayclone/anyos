@@ -24,6 +24,7 @@ rstrtmgr.dll
 wtsapi32.dll
 crypt32.dll
 wintrust.dll
+api-ms-win-core-path-l1-1-0.dll
 combase.dll
 api-ms-win-core-winrt-l1-1-0.dll
 api-ms-win-core-winrt-string-l1-1-0.dll
@@ -77,6 +78,7 @@ api-ms-win-core-namedpipe-l1-1-0.dll
 const DLL_ROUTES: &str = "\
 # WXE DLL route manifest v3
 # format: dll!export=route
+api-ms-win-core-path-l1-1-0.dll!PathCchCanonicalize=forward:wxegdi.dll!PathCchCanonicalize
 api-ms-win-core-winrt-l1-1-0.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoUninitialize=forward:wxegdi.dll!RoUninitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
@@ -1749,6 +1751,7 @@ const BASE_DLLS: &[&str] = &[
     "wtsapi32.dll",
     "crypt32.dll",
     "wintrust.dll",
+    "api-ms-win-core-path-l1-1-0.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

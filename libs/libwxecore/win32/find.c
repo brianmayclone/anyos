@@ -234,3 +234,74 @@ u32 WIN(GetShortPathNameA, 12) GetShortPathNameA(const char *src, char *out, u32
 u32 WIN(GetShortPathNameW, 12) GetShortPathNameW(const u16 *src, u16 *out, u32 cap) {
     return short_path(src, out, cap, 1);
 }
+
+#ifndef _M_IX86
+// Lexical only. Do not query the filesystem, expand relative paths against
+// the current directory or treat forward slashes as Win32 separators.
+long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity, const u16 *in) {
+    if (!out || !capacity || capacity > 32768 || !in)
+        return 0x80070057u;
+    u16 path[260];
+    size_t n = 0, root = 0;
+    int unc = in[0] == '\\' && in[1] == '\\';
+    if (unc && in[2] == '?' && in[3] == '\\') {
+        if (wxe_uppercase(in[4]) == 'U' && wxe_uppercase(in[5]) == 'N' &&
+            wxe_uppercase(in[6]) == 'C' && in[7] == '\\')
+            in += 8;
+        else if (in[4] && in[5] == ':') {
+            unc = 0;
+            in += 4;
+        } else
+            in += 2;
+    } else if (unc)
+        in += 2;
+    if (unc) {
+        path[n++] = '\\';
+        path[n++] = '\\';
+        // Protect the server and share from parent traversal.
+        for (int i = 0; i < 2; ++i) {
+            while (*in && *in != '\\') {
+                if (n >= 259) goto too_long;
+                path[n++] = *in++;
+            }
+            if (!*in) break;
+            if (n >= 259) goto too_long;
+            path[n++] = *in++;
+        }
+    } else {
+        if (*in && in[1] == ':') {
+            path[n++] = *in++;
+            path[n++] = *in++;
+        }
+        if (*in == '\\') path[n++] = *in++;
+    }
+    root = n;
+    while (*in) {
+        const u16 *part = in;
+        while (*in && *in != '\\') ++in;
+        size_t len = in - part;
+        if (*in) ++in;
+        if (!len || (len == 1 && part[0] == '.')) continue;
+        if (len == 2 && part[0] == '.' && part[1] == '.') {
+            while (n > root && path[n - 1] != '\\') --n;
+            if (n > root) --n;
+            continue;
+        }
+        if (len > 256 || n + (n > root) + len >= 260) goto too_long;
+        if (n > root) path[n++] = '\\';
+        for (size_t i = 0; i < len; ++i) path[n++] = part[i];
+    }
+    while (n > root && path[n - 1] == '.' && (n < 2 || path[n - 2] != '*')) --n;
+    if (!n || (n == 2 && path[1] == ':')) path[n++] = '\\';
+    if (capacity <= n) {
+        out[0] = 0;
+        return 0x8007007au;
+    }
+    for (size_t i = 0; i < n; ++i) out[i] = path[i];
+    out[n] = 0;
+    return 0;
+too_long:
+    out[0] = 0;
+    return 0x800700ceu;
+}
+#endif
