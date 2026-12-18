@@ -2822,7 +2822,43 @@ static int deferred_pids(void) {
     return 0;
 }
 
+static int capability_keep(void) {
+    CHECK(!prctl(PR_GET_KEEPCAPS));
+    CHECK(prctl(PR_SET_KEEPCAPS, 2) == -1 && errno == EINVAL);
+    for (int keep = 0; keep < 2; ++keep) {
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+            struct __user_cap_data_struct cap[2] = {};
+            CHECK(!syscall(SYS_capget, &h, cap));
+            unsigned allowed = cap[0].permitted;
+            CHECK(allowed & (1U << CAP_SETUID));
+            CHECK(!prctl(PR_SET_KEEPCAPS, keep) && prctl(PR_GET_KEEPCAPS) == keep);
+            CHECK(!setresuid(-1, 1000, -1));
+            CHECK(!syscall(SYS_capget, &h, cap) && !cap[0].effective && cap[0].permitted == allowed);
+            allowed &= ~(1U << CAP_SETGID);
+            cap[0].permitted = allowed;
+            CHECK(!syscall(SYS_capset, &h, cap));
+            CHECK(!setresuid(-1, 0, -1));
+            CHECK(!syscall(SYS_capget, &h, cap) && cap[0].effective == allowed);
+            CHECK(!setuid(1000));
+            CHECK(!syscall(SYS_capget, &h, cap) && !cap[0].effective);
+            CHECK(cap[0].permitted == (keep ? allowed : 0));
+            cap[0].permitted |= 1U << CAP_SETGID;
+            CHECK(syscall(SYS_capset, &h, cap) == -1 && errno == EPERM);
+            CHECK(setuid(0) == -1 && errno == EPERM);
+            _exit(0);
+        }
+        int status;
+        CHECK(waitpid(pid, &status, 0) == pid && !status);
+    }
+    puts("CAPABILITY KEEP PASS");
+    return 0;
+}
+
 static int capability_exec(void) {
+    CHECK(!prctl(PR_GET_KEEPCAPS));
     struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
     struct __user_cap_data_struct cap[2] = {};
     CHECK(prctl(PR_CAPBSET_READ, CAP_SYS_ADMIN) == 0);
@@ -2865,6 +2901,7 @@ static int capability_bounds(void) {
         CHECK(!prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN));
         CHECK(!prctl(PR_CAPBSET_READ, CAP_SYS_ADMIN));
         CHECK(!syscall(SYS_capget, &h, cap) && (cap[0].effective & (1U << CAP_SYS_ADMIN)));
+        CHECK(!prctl(PR_SET_KEEPCAPS, 1));
         execl("/proc/self/exe", "testns", "cap-exec", NULL);
         _exit(1);
     }
@@ -2946,6 +2983,7 @@ int main(int argc, char **argv) {
     CHECK(waitpid(pts, &pts_status, 0) == pts && !pts_status);
     CHECK(!pipe_owners());
     CHECK(!oom_scores());
+    CHECK(!capability_keep());
     CHECK(!capability_bounds());
     CHECK(!seccomp_filter());
     CHECK(!object_namespaces());

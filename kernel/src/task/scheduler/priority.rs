@@ -310,6 +310,10 @@ pub fn set_process_linux_ids(
             thread.linux_pdeathsig = 0;
         }
         if uid {
+            let old = [thread.linux_real_uid, thread.uid, thread.linux_saved_uid];
+            thread.linux_identity.uid_transition(old, [
+                real.unwrap_or(old[0]), effective.unwrap_or(old[1]), saved.unwrap_or(old[2])
+            ]);
             if let Some(value) = real {
                 thread.linux_real_uid = value;
             }

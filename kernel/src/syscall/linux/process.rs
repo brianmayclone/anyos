@@ -1849,6 +1849,14 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
             }
             0
         }
+        7 => crate::task::scheduler::current_linux_identity().keep_caps as u64,
+        8 if arg2 <= 1 => {
+            use crate::task::scheduler;
+            let mut id = scheduler::current_linux_identity();
+            id.keep_caps = arg2 == 1;
+            scheduler::set_linux_identity(scheduler::current_tid(), id);
+            0
+        }
         23 | 24 => namespace::bounding(arg2, option == 24),
         3 => crate::task::scheduler::current_linux_identity().dumpable as u64,
         4 if arg2 <= 1 => {

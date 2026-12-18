@@ -245,6 +245,7 @@ pub struct LinuxIdentity {
     pub root_permitted: u64,
     pub effective: u64,
     pub permitted: u64,
+    pub keep_caps: bool,
     pub no_new_privs: bool,
     pub filters: Option<Arc<crate::syscall::linux::seccomp::Filters>>,
     pub dumpable: bool,
@@ -270,6 +271,7 @@ impl LinuxIdentity {
             root_permitted: ROOT_CAPS,
             effective: 0,
             permitted: 0,
+            keep_caps: false,
             no_new_privs: false,
             filters: None,
             dumpable: true,
@@ -351,6 +353,7 @@ impl LinuxIdentity {
             root_permitted: 0,
             effective: LOCAL_CAPS & self.bounding,
             permitted: LOCAL_CAPS & self.bounding,
+            keep_caps: false,
             no_new_privs: self.no_new_privs,
             filters: self.filters.clone(),
             dumpable: self.dumpable,
@@ -456,7 +459,36 @@ impl LinuxIdentity {
         }
     }
 
+    /// Keep a temporary UID switch distinct from relinquishing every root
+    /// identity. A switch back to a saved root UID must respect intervening
+    /// capset drops. Scoped IDs cannot change to a different mapping here.
+    pub fn uid_transition(&mut self, old: [u16; 3], new: [u16; 3]) {
+        if self.scope.is_some() || old == new {
+            return;
+        }
+        if old[1] == 0 && new[1] != 0 {
+            self.effective = 0;
+            self.permitted = self.root_permitted;
+            self.root_effective = 0;
+        }
+        if old.contains(&0) && !new.contains(&0) && !self.keep_caps {
+            self.permitted = 0;
+            self.effective = 0;
+        }
+        if old[1] != 0 && new[1] == 0 {
+            self.root_permitted &= self.permitted;
+            self.root_effective = self.root_permitted;
+            self.effective = 0;
+            self.permitted = 0;
+        }
+        if !new.contains(&0) {
+            self.root_permitted = 0;
+            self.root_effective = 0;
+        }
+    }
+
     pub fn exec(&mut self) {
+        self.keep_caps = false;
         // A bounding-set drop is inherited immediately. Only exec removes
         // the corresponding active authority from an existing root task.
         self.root_permitted &= self.bounding;
