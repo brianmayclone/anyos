@@ -85,9 +85,25 @@ static void run(cl_platform_id platform, cl_device_id device) {
     if (!(type & CL_DEVICE_TYPE_GPU) || (type & CL_DEVICE_TYPE_CPU)) exit(1);
 
     cl_int status;
-    const cl_context_properties props[] = { CL_CONTEXT_PLATFORM, (cl_context_properties)platform, 0 };
+    const cl_context_properties props[] = {
+        CL_CONTEXT_PLATFORM, (cl_context_properties)platform,
+#ifdef TEST_GRID_IL
+        CL_CONTEXT_INTEROP_USER_SYNC, CL_TRUE,
+#endif
+        0
+    };
     cl_context context = clCreateContext(props, 1, &device, NULL, NULL, &status);
     CHECK(status);
+#ifdef TEST_GRID_IL
+    cl_context_properties copy[sizeof(props)/sizeof(props[0])];
+    size_t bytes = 0;
+    CHECK(clGetContextInfo(context, CL_CONTEXT_PROPERTIES, sizeof(copy), copy, &bytes));
+    if (bytes != sizeof(props) || memcmp(copy, props, bytes)) exit(1);
+    copy[2] = CL_CONTEXT_PLATFORM;
+    copy[3] = (cl_context_properties)platform;
+    if (clCreateContext(copy, 1, &device, NULL, NULL, &status) || status != CL_INVALID_PROPERTY)
+        exit(1);
+#endif
     cl_command_queue queue = clCreateCommandQueue(context, device, 0, &status);
     CHECK(status);
 #ifdef TEST_GRID_IL

@@ -19,7 +19,12 @@ struct header {
     enum kind kind;
     atomic_uint refs;
 };
-struct _cl_context { struct header h; pthread_mutex_t lock; };
+struct _cl_context {
+    struct header h;
+    pthread_mutex_t lock;
+    cl_context_properties properties[5];
+    size_t property_bytes;
+};
 struct _cl_command_queue { struct header h; cl_context ctx; };
 struct _cl_mem {
     struct header h;
@@ -32,7 +37,7 @@ struct _cl_program {
     struct header h;
     cl_context ctx;
     size_t bytes;
-    cl_build_status status;
+    _Atomic cl_build_status status;
     const char *entry;
     struct anyos_vk_program compiled;
     uint32_t il[];

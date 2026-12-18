@@ -83,6 +83,8 @@ static cl_int device_info(cl_device_id id, cl_device_info key, size_t n, void *p
     case CL_DRIVER_VERSION: STRING("Grid v1 preview");
     case CL_DEVICE_EXTENSIONS: case CL_DEVICE_OPENCL_C_VERSION: STRING("");
     case CL_DEVICE_AVAILABLE: RESULT(cl_bool, available);
+    // Grid snapshots and copies the active range across the driver boundary.
+    case CL_DEVICE_HOST_UNIFIED_MEMORY:
     case CL_DEVICE_IMAGE_SUPPORT: case CL_DEVICE_COMPILER_AVAILABLE:
     case CL_DEVICE_LINKER_AVAILABLE: case CL_DEVICE_ERROR_CORRECTION_SUPPORT:
         RESULT(cl_bool, CL_FALSE);
@@ -106,9 +108,29 @@ static cl_context context(const cl_context_properties *props, cl_uint count, con
                           void (*notify)(const char *,const void *,size_t,void *), void *data, cl_int *error) {
     if (!ids || count != 1 || (!notify && data)) FAIL(CL_INVALID_VALUE);
     if (*ids != &device) FAIL(CL_INVALID_DEVICE);
-    if (props && *props && (*props != CL_CONTEXT_PLATFORM || props[1] != (intptr_t)&platform || props[2]))
-        FAIL(CL_INVALID_PROPERTY);
+    unsigned seen = 0;
+    size_t words = 0;
+    if (props) {
+        while (props[words]) {
+            if (props[words] == CL_CONTEXT_PLATFORM && !(seen & 1)) {
+                if (props[words + 1] != (intptr_t)&platform) FAIL(CL_INVALID_PLATFORM);
+                seen |= 1;
+            } else if (props[words] == CL_CONTEXT_INTEROP_USER_SYNC && !(seen & 2)) {
+                // There are no shared objects. Store the requested policy for
+                // readback, but reject GL context/display handles explicitly.
+                if (props[words + 1] != CL_FALSE && props[words + 1] != CL_TRUE)
+                    FAIL(CL_INVALID_PROPERTY);
+                seen |= 2;
+            } else FAIL(CL_INVALID_PROPERTY);
+            words += 2;
+        }
+        ++words; // trailing zero
+    }
     cl_context ctx = lxe_grid_context();
+    if (ctx) {
+        ctx->property_bytes = words * sizeof(*props);
+        if (words) memcpy(ctx->properties, props, ctx->property_bytes);
+    }
     if (error) *error = ctx ? CL_SUCCESS : CL_OUT_OF_HOST_MEMORY;
     return ctx;
 }
@@ -122,6 +144,7 @@ static cl_context context_type(const cl_context_properties *props, cl_device_typ
 static cl_int context_info(cl_context ctx, cl_context_info key, size_t n, void *p, size_t *actual) {
     if (!valid(ctx, CONTEXT)) return CL_INVALID_CONTEXT;
     switch (key) {
+    case CL_CONTEXT_PROPERTIES: return info(ctx->properties, ctx->property_bytes, n, p, actual);
     case CL_CONTEXT_DEVICES: RESULT(cl_device_id, &device);
     case CL_CONTEXT_NUM_DEVICES: RESULT(cl_uint, 1);
     case CL_CONTEXT_REFERENCE_COUNT: RESULT(cl_uint, atomic_load(&ctx->h.refs));

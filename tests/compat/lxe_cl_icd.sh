@@ -23,5 +23,8 @@ PY
     "$src/vulkan/compute.c" -o "$out/libanyos_cl.so"
 "$cc" -std=c11 -O2 -Wall -Wextra -Werror -I"$out" -DTEST_GRID_IL \
     tests/compat/linux_opencl.c -lOpenCL -o "$out/loaderprobe"
+"$cc" -std=c11 -O2 -Wall -Wextra -Werror -pthread tests/compat/lxe_cl_objects.c \
+    "$src/compute/opencl.c" "$src/vulkan/compute.c" -o "$out/check-objects"
+"$out/check-objects"
 mkdir "$out/vendors"
 printf '%s\n' /opt/anyos-cl/libanyos_cl.so > "$out/vendors/anyos.icd"
