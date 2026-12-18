@@ -1328,6 +1328,10 @@
   "Show more": "Mehr anzeigen",
   "skipped": "übersprungen",
   "Start contactsd from the service manager, then try again.": "Starte contactsd im Dienstmanager und versuche es erneut.",
+  "Access to the address book was denied": "Zugriff auf das Adressbuch verweigert",
+  "This app is not allowed to use the address book. Check /System/etc/contactsd/acl.conf.": "Diese App darf das Adressbuch nicht verwenden. Prüfe /System/etc/contactsd/acl.conf.",
+  "The address book service sent an unexpected reply": "Der Adressbuch-Dienst hat unerwartet geantwortet",
+  "Restart contactsd from the service manager, then try again.": "Starte contactsd im Dienstmanager neu und versuche es erneut.",
   "Synchronised with": "Abgeglichen mit",
   "Synchronising…": "Abgleich läuft…",
   "Sync now": "Jetzt abgleichen",
@@ -1442,5 +1446,11 @@
   "Downloading message...": "Nachricht wird geladen...",
   "Looking up server settings...": "Servereinstellungen werden gesucht...",
   "Server settings found": "Servereinstellungen gefunden",
-  "No server settings found. Please enter them manually.": "Keine Servereinstellungen gefunden. Bitte manuell eingeben."
+  "No server settings found. Please enter them manually.": "Keine Servereinstellungen gefunden. Bitte manuell eingeben.",
+  "Address book": "Adressbuch",
+  "Search contacts": "Kontakte suchen",
+  "The address book is empty.": "Das Adressbuch ist leer.",
+  "Cannot send": "Senden nicht möglich",
+  "Save draft": "Entwurf speichern",
+  "This is a local storage account and cannot send mail. Save the message as a draft instead?": "Dies ist ein lokales Speicherkonto und kann keine E-Mails senden. Nachricht stattdessen als Entwurf speichern?"
 }
