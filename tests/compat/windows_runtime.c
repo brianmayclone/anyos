@@ -455,6 +455,18 @@ void test_runtime(void) {
     int named_event_error = test_named_events();
     if (named_event_error)
         ExitProcess(named_event_error);
+    void *(*local_alloc)(unsigned, uintptr_t) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "LocalAlloc");
+    if (!local_alloc || local_alloc(2, 16) || GetLastError() != 50)
+        ExitProcess(254);
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned n = i ? 8193 : 31;
+        unsigned char *block = local_alloc(0x40, n);
+        if (!block || block[0] || block[n - 1])
+            ExitProcess(254);
+        block[n - 1] = 77;
+        if (LocalFree(block))
+            ExitProcess(254);
+    }
     int heap_size_error = test_heap_size();
     if (heap_size_error)
         ExitProcess(heap_size_error);

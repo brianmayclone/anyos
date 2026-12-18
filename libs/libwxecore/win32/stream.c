@@ -64,6 +64,21 @@ static void destroy(Block *b) {
     drop(bytes);
 }
 
+#ifdef _M_X64
+// Fixed local memory is a process heap pointer. Do not register it as
+// an HGLOBAL: LocalFree also accepts buffers returned by other APIs.
+WIN(LocalAlloc, 8) void *LocalAlloc(u32 flags, size_t n) {
+    if (flags & ~ZEROINIT) {
+        SetLastError(50);
+        return NULL;
+    }
+    void *p = HeapAlloc(GetProcessHeap(), flags & ZEROINIT ? 8 : 0, n);
+    if (!p)
+        SetLastError(8);
+    return p;
+}
+#endif
+
 WIN(GlobalAlloc, 8) void *GlobalAlloc(u32 flags, size_t n) {
     if (flags & ~(MOVEABLE | ZEROINIT)) {
         SetLastError(50);
