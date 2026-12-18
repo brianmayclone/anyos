@@ -139,3 +139,15 @@ Run `ai selftest --bundles` in a fresh desktop session to invoke each
 installed view through the central server. The test verifies tool identity,
 the shape of the response and rejection of an unexpected PID override.
 It does not launch every application to populate the views.
+
+For a disposable x86-64 desktop image, run
+`python3 tests/ai/live_views.py --image build/anyos-uefi.img`.
+This runs `ai selftest --live-views` in an offline snapshot. It opens
+Calculator, Notepad, Paint, Clock, Calendar, MouseTest and Minesweeper
+one at a time. It compares projected controls with a separate paged
+`ui_inspect` query, checks the numeric Calculator result after button
+presses and closes the fresh instances. Run this test in a clean session
+without pending permission prompts. In the disposable snapshot the host
+accepts normal permission prompts after checking the expected app ID.
+Screenshot has a legacy compositor
+window and currently exposes process counters only.

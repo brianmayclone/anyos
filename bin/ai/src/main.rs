@@ -433,6 +433,7 @@ fn run(args: &str) -> Result<()> {
         "bench-chat" => return infer(rest, Mode::BenchChat),
         "infer" => return infer(rest, Mode::Infer),
         "selftest" if rest == "--desktop" => return desktop::test(),
+        "selftest" if rest == "--live-views" => return desktop::live_views(),
         "selftest" if rest.is_empty() => return selftest(),
         "selftest" => {
             let path = rest
@@ -451,7 +452,7 @@ fn run(args: &str) -> Result<()> {
         _ => {
             println!("ai [ui|ask TEXT|tools|devices|status|selftest [--gpu PATH]]");
             println!("ai mcp [--cpu|--gpu] [PATH]");
-            println!("ai mcp --desktop | ai tools --desktop | ai selftest --desktop");
+            println!("ai mcp --desktop | ai tools --desktop | ai selftest --desktop | --bundles | --live-views");
             println!("ai infer|bench|bench-chat [--cpu|--gpu] [demo|PATH [N [PROMPT]]]");
             println!("ai draft-native /model.gguf VVVV:DDDD");
             println!("ai setup native|local[:PORT]|openai|claude MODEL");

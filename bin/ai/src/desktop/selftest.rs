@@ -1,6 +1,6 @@
-//! Exercise the real child process and JSON-RPC transport. Only the CLI
-//! self-test can start and tear down this private Calculator instance.
+//! Exercise real windows through the central MCP transport in a private desktop.
 use super::*;
+use libconf_schema::bundles::{catalog, Bundle};
 use libmcp::Client;
 
 const APP: &str = "/Applications/Calculator.app";
@@ -167,6 +167,176 @@ pub fn run() -> Result<()> {
     if !label(&inspect(&mut client)?, "12") {
         return Err("Incorrect Calculator result");
     }
+    let calc = catalog()
+        .find(|b| b.tool == "calc_display")
+        .ok_or("Missing Calculator view")?;
+    verify_view(&mut client, &calc, pid, "Label", Some(window))?;
     println!("ai: PASS desktop MCP Calculator 7 + 5 = 12");
+    Ok(())
+}
+
+// Compare app-specific projections with a separate paged accessibility query.
+// Neither titles, values nor contents of arbitrary controls are logged.
+fn verify_view(
+    client: &mut Client,
+    b: &Bundle,
+    pid: u32,
+    role: &str,
+    expected: Option<u32>,
+) -> Result<()> {
+    let start = sys::uptime_ms();
+    loop {
+        if !bundles::belongs(pid, b) {
+            return Err("Application identity changed");
+        }
+        let view = call(client, b.tool, Value::new_object())?;
+        if view["application"].as_str() != Some(b.id) || view["view"].as_str() != Some(b.tool) {
+            return Err("Incorrect app identity");
+        }
+        for win in view["windows"].as_array().ok_or("No window list")? {
+            if id(win, "pid", false)? != pid {
+                continue;
+            }
+            keys(win, &["pid", "window", "controls"])?;
+            let window = id(win, "window", false)?;
+            if expected.is_some_and(|w| w != window) {
+                continue;
+            }
+            let controls = win["controls"].as_array().ok_or("No controls")?;
+            if !controls.iter().any(|c| c["role"].as_str() == Some(role)) {
+                continue;
+            }
+            if view["running"].as_bool() != Some(true)
+                || !view["processes"]
+                    .as_array()
+                    .is_some_and(|list| list.iter().any(|r| r["pid"].as_u64() == Some(pid as u64)))
+            {
+                return Err("Missing app process");
+            }
+            if b.tool == "calc_display"
+                && !controls.iter().any(|c| {
+                    c["role"].as_str() == Some("Label") && c["number"].as_str() == Some("12")
+                })
+            {
+                return Err("Calculator view did not reflect the computation");
+            }
+            compare_controls(client, b, pid, window, controls)?;
+            println!(
+                "ai: PASS live view {} {} controls={}",
+                b.tool,
+                role,
+                controls.len()
+            );
+            process::sleep(400); // Let the host snapshot the verified window.
+            return Ok(());
+        }
+        if sys::uptime_ms().wrapping_sub(start) >= 5000 {
+            return Err("Expected visible role missing");
+        }
+        process::sleep(100);
+    }
+}
+
+fn compare_controls(
+    client: &mut Client,
+    b: &Bundle,
+    pid: u32,
+    window: u32,
+    controls: &[Value],
+) -> Result<()> {
+    let mut pending = Vec::new();
+    for c in controls {
+        keys(c, &["control", "role", "enabled", "state", "number"])?;
+        let key = id(c, "control", false)?;
+        let role = c["role"].as_str().ok_or("Missing role")?;
+        if pending.contains(&key)
+            || !b.roles.split(',').any(|r| r == role)
+            || c["enabled"].as_bool().is_none()
+            || (!c["number"].is_null() && (b.tool != "calc_display" || role != "Label"))
+            || (!c["state"].is_null() && c["state"].as_i64().is_none())
+        {
+            return Err("Invalid projected control");
+        }
+        pending.push(key);
+    }
+    let mut after = 0;
+    for _ in 0..32 {
+        let mut args = object([("pid", int(pid as i64)), ("window", int(window as i64))]);
+        if after != 0 {
+            args.set("after", int(after as i64));
+        }
+        let tree = call(client, "ui_inspect", args)?;
+        if id(&tree, "window", false)? != window {
+            return Err("Wrong semantic window");
+        }
+        for node in tree["controls"]
+            .as_array()
+            .ok_or("Missing semantic controls")?
+        {
+            let key = id(node, "id", false)?;
+            let Some(i) = pending.iter().position(|k| *k == key) else {
+                continue;
+            };
+            let c = &controls[i];
+            if node["protected"].as_bool() == Some(true)
+                || c["role"].as_str() != node["role"].as_str()
+                || c["enabled"].as_bool() != node["enabled"].as_bool()
+                || (!c["state"].is_null() && c["state"].as_i64() != node["state"].as_i64())
+                || (!c["number"].is_null() && c["number"].as_str() != node["name"].as_str())
+            {
+                return Err("Control differs from semantic tree");
+            }
+            pending[i] = 0;
+        }
+        if pending.iter().all(|key| *key == 0) {
+            return Ok(());
+        }
+        let next = id(&tree, "next_after", true)?;
+        if next <= after {
+            break;
+        }
+        after = next;
+    }
+    Err("Projected control not visible in semantic tree")
+}
+
+/// Explicit CLI regression only. Never accept caller-selected apps or targets.
+pub fn live_views() -> Result<()> {
+    run()?;
+    let mut client = Client::spawn("/System/bin/ai", "mcp --desktop")?;
+    for (tool, role) in [
+        ("notepad_documents", "TextEditor"),
+        ("paint_tools", "Canvas"),
+        ("clock_time", "Canvas"),
+        ("calendar_date", "Button"),
+        ("mousetest_devices", "Canvas"),
+        ("minesweeper_board", "Button"),
+    ] {
+        println!("ai: testing {}", tool);
+        let b = catalog()
+            .find(|b| b.tool == tool)
+            .filter(bundles::installed)
+            .ok_or("Missing application")?;
+        let existing = processes()?;
+        if existing
+            .chunks_exact(ROW)
+            .any(|r| bundles::belongs(u32::from_le_bytes(r[..4].try_into().unwrap()), &b))
+        {
+            return Err("Use a fresh session without existing app instances");
+        }
+        let pid = process::launch_app(b.path, "");
+        if pid == 0
+            || pid >= 0x8000_0000
+            || existing
+                .chunks_exact(ROW)
+                .any(|r| r[..4] == pid.to_le_bytes())
+            || !bundles::belongs(pid, &b)
+        {
+            return Err("Fresh application launch not verified");
+        }
+        let _child = Child(pid);
+        verify_view(&mut client, &b, pid, role, None)?;
+    }
+    println!("ai: PASS live application views");
     Ok(())
 }

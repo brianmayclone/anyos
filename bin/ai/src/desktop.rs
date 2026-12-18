@@ -403,4 +403,4 @@ impl Reply {
 }
 
 mod selftest;
-pub use selftest::run as test;
+pub use selftest::{live_views, run as test};

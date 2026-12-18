@@ -59,7 +59,7 @@ pub(crate) fn serve(name: &str) -> Result<()> {
     libmcp::serve_stdio(libmcp::Server::new("anyOS application view", &tools))
 }
 
-fn belongs(pid: u32, b: &Bundle) -> bool {
+pub(super) fn belongs(pid: u32, b: &Bundle) -> bool {
     let mut identity = [0; 72];
     identity[..4].copy_from_slice(&pid.to_le_bytes());
     sys::sysinfo(9, &mut identity) == 0
@@ -151,9 +151,9 @@ fn snapshot(token: u32, b: &Bundle) -> Result<String> {
                     ]);
                     if matches!(
                         role,
-                        "CheckBox"
+                        "Checkbox"
                             | "RadioButton"
-                            | "Switch"
+                            | "Toggle"
                             | "Slider"
                             | "SegmentedControl"
                             | "ProgressBar"

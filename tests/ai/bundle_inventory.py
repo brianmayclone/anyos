@@ -10,13 +10,21 @@ ROOT = Path(__file__).resolve().parents[2]
 def builtins():
     """Parse the same fixed read-only adapter metadata as svc and ai."""
     table = ROOT / 'libs/libconf_schema/src/bundles.tsv'
+    vocabulary = (ROOT / 'libs/libanyui/src/accessibility.rs').read_text(encoding='utf-8')
+    vocabulary = vocabulary.split('fn kind_name(', 1)[1].split('\n}', 1)[0]
+    allowed = set(re.findall(r'ControlKind::\w+ => "([^"]+)"', vocabulary))
+    allowed -= {'TextField', 'Password', 'Terminal', 'AutoCompleteTextField'}
     catalog = {}
     for row in table.read_text(encoding='utf-8').splitlines():
         cargo, identity, path, key, roles, description = row.split('\t')
+        selectors = roles.split(',')
+        if not (cargo == 'screenshot' and roles == '-'):
+            if set(selectors) - allowed or len(set(selectors)) != len(selectors):
+                raise ValueError(f'{cargo}: unsupported or duplicate semantic roles: {roles}')
         prefix = cargo.replace('-', '').replace('_', '')
         if (cargo in catalog or not key.startswith(prefix + '_')
                 or not re.fullmatch('[a-z0-9]{1,48}(_[a-z0-9]+)+', key)
-                or not description or not re.fullmatch('[A-Za-z0-9,]+', roles)):
+                or not description):
             raise ValueError(f'Invalid bundled MCP view: {row}')
         catalog[cargo] = (identity, path, key)
     return catalog
