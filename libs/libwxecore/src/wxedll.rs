@@ -328,6 +328,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:heap:block-size" => priv_syscall_stub(0x0203),
         "win32:rpc" => priv_syscall_stub(0x02c1),
         "win32:service" => priv_syscall_stub(0x02c2),
+        "win32:global-atom" => priv_syscall_stub(0x02c3),
         // CRT heap: malloc(size)/free(ptr)/realloc(ptr,size)/calloc(n,size).
         "crt:leaf" | "rtl:version" => crt_leaf(name),
         "crt:wgetmainargs" => getmainargs(true),
@@ -414,6 +415,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:visible" => raw_syscall_stub(libwxeui::IS_VISIBLE),
         "anyui:window:focus" => raw_syscall_stub(libwxeui::SET_FOCUS),
         "anyui:window:get-focus" => raw_syscall_stub(libwxeui::GET_FOCUS),
+        "anyui:window:raise" => raw_syscall_stub(libwxeui::BRING_TO_TOP),
         "anyui:window:next-tab" => raw_syscall_stub(libwxeui::NEXT_DLG_TAB),
         "anyui:window:enable" => raw_syscall_stub(libwxeui::ENABLE_WINDOW),
         "anyui:window:enabled" => raw_syscall_stub(libwxeui::IS_ENABLED),

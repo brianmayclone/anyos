@@ -75,13 +75,19 @@ static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
     unsigned (*color)(int) = GetProcAddress(user, "GetSysColor");
     if (!color || color(5) == color(8) || color(8) != color(18) || color(-1))
         return 0;
+    int (*raise)(uintptr_t) = GetProcAddress(user, "BringWindowToTop");
+    int (*foreground)(uintptr_t) = GetProcAddress(user, "SetForegroundWindow");
+    if (!raise || !foreground || raise(0) || GetLastError() != 1400 ||
+        foreground(0x7fffffffu) || !raise(h) || !foreground(h))
+        return 0;
     uintptr_t ok = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"OK", 0x50010000,
                                     5, 5, 70, 25, h, 11, 0, NULL);
     uintptr_t skip = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"Skip", 0x58010000,
                                       80, 5, 70, 25, h, 12, 0, NULL);
     uintptr_t cancel = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"Cancel", 0x50010000,
                                         155, 5, 70, 25, h, 2, 0, NULL);
-    if (!ok || !skip || !cancel || next(h, 0, 0) != ok || next(h, 0, 1) != cancel ||
+    if (!ok || !skip || !cancel || !raise(ok) || foreground(ok) ||
+        next(h, 0, 0) != ok || next(h, 0, 1) != cancel ||
         next(h, ok, 0) != cancel || next(h, cancel, 0) != ok)
         return 0;
     msg.h = ok;

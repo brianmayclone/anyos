@@ -58,6 +58,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_icons64.h"
 #include "windows_dos_paths.h"
 #include "windows_parameters.h"
+#include "windows_atoms.h"
 #include "windows_ime.h"
 #include "windows_sddl.h"
 #include "windows_format_message.h"
@@ -306,6 +307,10 @@ void test_runtime(void) {
     if (!test_exit_tables() || !test_exit_children())
         ExitProcess(252);
     test_children();
+    if (!test_global_atoms())
+        ExitProcess(212);
+    if (!test_join_information())
+        ExitProcess(213);
     test_tokens();
     test_locale();
     if (!test_attribute_errors())

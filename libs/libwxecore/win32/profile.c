@@ -213,3 +213,5 @@ int WIN(GetSystemPowerStatus, 4) GetSystemPowerStatus(u32 *out) {
 }
 
 #include "../shell_folders.h"
+#include "global_atoms.h"
+#include "net_join.h"

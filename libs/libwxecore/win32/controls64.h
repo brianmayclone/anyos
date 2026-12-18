@@ -3,6 +3,18 @@
 // and accessibility properties for the lifetime of the corresponding HWND.
 #include "link_notify.h"
 
+DISPATCH_IMPORT int WxeRaiseWindow(uintptr_t);
+int WIN(BringWindowToTop, 4) BringWindowToTop(uintptr_t h) {
+    if (!h || GetWindowThreadProcessId(h, NULL) != me() || !WxeRaiseWindow(h))
+        return fail(1400);
+    return 1;
+}
+int WIN(SetForegroundWindow, 4) SetForegroundWindow(uintptr_t h) {
+    if (!h || WxeWindowOwner(h) != me())
+        return fail(1400);
+    return BringWindowToTop(h);
+}
+
 // Called with the queue lock held. Native controls have no PE window proc.
 static u32 raw_owner(uintptr_t h) {
     Window64 *b = h ? binding(h) : NULL;

@@ -122,6 +122,7 @@ static void discard(u32 tid, uintptr_t h);
 
 #include "raw_input.h"
 #ifdef _M_X64
+u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "window64.h"
 #include "dialog64.h"
 #include "controls64.h"

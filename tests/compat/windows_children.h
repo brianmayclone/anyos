@@ -86,6 +86,13 @@ static void test_children(void) {
         ExitProcess(226);
     for (unsigned i = 0; i < status; ++i)
         if (data[i] != "outerr"[i]) ExitProcess(226);
+    static Unit atoms[] = L"\"/system/bin/i386.exe\" k";
+    static uintptr_t plain[13] = {sizeof plain};
+    if (!atom_cross(ATOM_CREATE) ||
+        !CreateProcessW(NULL, atoms, NULL, NULL, 0, 0, NULL, NULL, plain, &child) ||
+        WaitForSingleObject(child.process, 10000) || !GetExitCodeProcess(child.process, &status) ||
+        status != 80 || !CloseHandle(child.process) || !CloseHandle(child.thread) || !atom_cross(ATOM_RELEASE))
+        ExitProcess(214);
 }
 
 // The real 32-bit process calls back into the registered 64-bit server.

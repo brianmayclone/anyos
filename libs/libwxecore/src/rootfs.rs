@@ -16,6 +16,7 @@ shlwapi.dll
 ole32.dll
 oleaut32.dll
 oleacc.dll
+netapi32.dll
 combase.dll
 api-ms-win-core-winrt-l1-1-0.dll
 api-ms-win-core-winrt-string-l1-1-0.dll
@@ -1045,6 +1046,14 @@ kernel32.dll!HeapSize=forward:kernelbase.dll!HeapSize
 kernel32.dll!WxeHeapSize=win32:heap:block-size
 kernel32.dll!WxeRpc=win32:rpc
 kernel32.dll!WxeService=win32:service
+kernel32.dll!WxeGlobalAtom=win32:global-atom
+kernel32.dll!GlobalAddAtomW=forward:wxegdi.dll!GlobalAddAtomW
+kernel32.dll!GlobalAddAtomA=forward:wxegdi.dll!GlobalAddAtomA
+kernel32.dll!GlobalFindAtomW=forward:wxegdi.dll!GlobalFindAtomW
+kernel32.dll!GlobalFindAtomA=forward:wxegdi.dll!GlobalFindAtomA
+kernel32.dll!GlobalDeleteAtom=forward:wxegdi.dll!GlobalDeleteAtom
+kernel32.dll!GlobalGetAtomNameW=forward:wxegdi.dll!GlobalGetAtomNameW
+kernel32.dll!GlobalGetAtomNameA=forward:wxegdi.dll!GlobalGetAtomNameA
 kernel32.dll!GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
 kernel32.dll!GetLastError=forward:kernelbase.dll!GetLastError
 kernel32.dll!WxeLookupAddress=win32:net:lookup
@@ -1082,6 +1091,8 @@ advapi32.dll!SystemFunction036=forward:wxegdi.dll!SystemFunction036
 kernel32.dll!WxeLocalUserName=win32:security:local-user
 kernel32.dll!WxeLocalHostName=win32:security:local-host
 kernel32.dll!GetComputerNameW=forward:secur32.dll!GetComputerNameW
+netapi32.dll!NetGetJoinInformation=forward:wxegdi.dll!NetGetJoinInformation
+netapi32.dll!NetApiBufferFree=forward:wxegdi.dll!NetApiBufferFree
 advapi32.dll!GetUserNameW=forward:secur32.dll!GetUserNameW
 advapi32.dll!OpenProcessToken=forward:wxegdi.dll!OpenProcessToken
 advapi32.dll!DuplicateToken=forward:wxegdi.dll!DuplicateToken
@@ -1275,6 +1286,9 @@ user32.dll!wsprintfW=crt:leaf
 user32.dll!IsWindowVisible=anyui:window:visible
 user32.dll!SetFocus=anyui:window:focus
 user32.dll!GetFocus=anyui:window:get-focus
+user32.dll!WxeRaiseWindow=anyui:window:raise
+user32.dll!BringWindowToTop=forward:wxegdi.dll!BringWindowToTop
+user32.dll!SetForegroundWindow=forward:wxegdi.dll!SetForegroundWindow
 user32.dll!GetNextDlgTabItem=anyui:window:next-tab
 user32.dll!EnableWindow=anyui:window:enable
 user32.dll!IsWindowEnabled=anyui:window:enabled
@@ -1539,6 +1553,7 @@ const BASE_DLLS: &[&str] = &[
     "urlmon.dll",
     "wininet.dll",
     "oleacc.dll",
+    "netapi32.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

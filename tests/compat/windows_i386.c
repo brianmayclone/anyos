@@ -319,6 +319,7 @@ API char *GetCommandLineA(void);
 API void *GetProcAddress(u32, const char *);
 #include "windows_shlwapi.h"
 #include "windows_parameters.h"
+#include "windows_atoms.h"
 #include "windows_ime.h"
 #include "windows_crt_exit.h"
 API int IsWow64Process(u32, int *);
@@ -1693,6 +1694,8 @@ int mainCRTStartup(void) {
             return run_service_probe();
         if (av[1][0] == 'j')
             return ndr_child();
+        if (av[1][0] == 'k')
+            return atom_cross(ATOM_READ) ? 80 : 81;
         if (av[1][0] == 'p') {
             // These must never appear in the six-byte stdout/stderr pipe.
             OutputDebugStringA("WXE32_DEBUG_A\n");
@@ -1886,6 +1889,10 @@ int mainCRTStartup(void) {
         return 198;
     if (!crt_integer_test())
         return 192;
+    if (!test_global_atoms())
+        return 212;
+    if (!test_join_information())
+        return 213;
     if (!test_exit_tables() || !test_shlwapi() || !test_parameters() || !test_ime())
         return 193;
     if (!window_test())

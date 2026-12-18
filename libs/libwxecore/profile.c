@@ -267,3 +267,8 @@ EXPORT unsigned GetSystemWow64DirectoryW(Unit *out, unsigned cap) {
 EXPORT unsigned GetSystemWow64DirectoryA(char *out, unsigned cap) {
   return directory_path(41, out, cap, 0);
 }
+
+#ifndef WXE_HOST_TEST
+#include "win32/global_atoms.h"
+#include "win32/net_join.h"
+#endif
