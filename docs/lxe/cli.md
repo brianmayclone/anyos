@@ -110,7 +110,11 @@ python3 tests/compat/linux_squashfs.py --build build --output build/squashfs-tes
 
 Add `--core core_17292.snap` to test an original amd64 base image in
 the same guest. This optional probe checks link resolution, denied device
-access and reads across compressed block boundaries after lazy detach.
+access, reads across compressed block boundaries and another read after
+lazy detach. The [descriptor probe](../../tests/compat/linux_fdinfo.c)
+checks mount IDs against the guest mount table and exercises runtime
+directory quotas. Percentage sizes and scaled inode counts are bounded
+by the private tmpfs ceilings of 64 MiB and 2048 inodes.
 
 With the normal LXE `/sys/fs/cgroup` directory in place, Debian Bookworm
 `snapd` 2.57.6 started in a separate guest and the original `snap` client
@@ -125,6 +129,14 @@ no installed applications. No confined Snap launch was verified.
 The signed core base reached the mount task. Its request for
 `systemctl daemon-reload` failed because the guest lacks systemd as PID 1
 and the corresponding bus connection.
+
+A separate isolated Debian init test reached the machine ID setup stage
+with a private PID and mount namespace. PID 1 recognized the read-only
+sysfs CPU tree and the existing cgroup mounts. It mounted devtmpfs on
+`/dev` and tmpfs on both `/run` and `/run/lock`. The control socket is
+still unavailable. See [service activation](https://github.com/brianmayclone/anyos/issues/396)
+for the remaining work. These tests do not activate systemd during a
+normal LXE launch.
 
 The [signal tests](../../tests/compat/signalfd.c) cover synchronous waits
 on the same per-thread queue as `signalfd`, including sender identity,
