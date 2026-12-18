@@ -22,6 +22,7 @@ use alloc::{
 use anyos_std::{fs, i18n::t, process};
 use anyui::Widget;
 use apkg::{InstalledEntry, PackageInfo, PkgStatus};
+use catalog::PackageKey;
 use libanyui_client as anyui;
 use liblxecore::config::LxeConfig;
 
@@ -51,6 +52,9 @@ struct AppState {
     known: Vec<catalog::Entry>,
     debian: String,
     linux_ids: BTreeSet<String>,
+    // dpkg can record a package before a cache builder fails. Keep Retry
+    // available across navigation and feed refreshes until the worker succeeds.
+    incomplete: BTreeSet<String>,
     bundles: BTreeMap<String, String>,
     base: usize,
     tab: usize,
@@ -68,6 +72,9 @@ struct AppState {
     refresh_pid: Option<u32>,
     install: Option<process::Thread>,
     installing: String,
+    active: Option<PackageKey>,
+    rings: core::cell::RefCell<Vec<anyui::Spinner>>,
+    launchers: BTreeMap<String, Option<String>>,
     removing: bool,
     log_dialog: Option<LogDialog>,
 }
@@ -87,6 +94,41 @@ fn sha256_matches(data: &[u8], hex: &str) -> bool {
             .iter()
             .enumerate()
             .all(|(i, b)| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16) == Ok(*b))
+}
+
+impl PackageInfo {
+    fn key(&self) -> PackageKey {
+        match &self.linux {
+            Some(entry) => PackageKey::Linux(entry.id.clone()),
+            None => PackageKey::Native(self.name.clone()),
+        }
+    }
+}
+
+fn resolve_launcher(
+    entry: &catalog::Entry,
+    desktop: &BTreeMap<String, String>,
+    cache: &mut BTreeMap<String, Option<String>>,
+) -> Option<String> {
+    let id = entry.id.as_str();
+    if let Some(path) = cache.get(id) {
+        return path.clone();
+    }
+    let result = catalog::launcher(id, &entry.name, desktop, || {
+        if desktop.is_empty() || !catalog::valid_package(id) {
+            return None;
+        }
+        let root = LxeConfig::load().rootfs;
+        let path = format!("{root}/var/lib/dpkg/info/{id}.list");
+        let mut st = [0; 7];
+        if fs::lstat(&path, &mut st) != 0 || st[0] != 0 || st[2] & 1 != 0 || st[1] > 1024 * 1024 {
+            return None;
+        }
+        fs::read_to_string(&path).ok()
+    })
+    .cloned();
+    cache.insert(id.into(), result.clone());
+    result
 }
 
 impl AppState {
@@ -109,11 +151,19 @@ impl AppState {
         for entry in &self.known {
             self.packages.push(PackageInfo::linux(
                 entry.clone(),
-                lxe::installed(&config, &entry.id),
+                !self.incomplete.contains(&entry.id) && lxe::installed(&config, &entry.id),
             ));
         }
         self.bundles.clear();
         apkg::discover(&mut self.packages, &mut self.bundles, "/Applications", 0);
+        self.launchers.clear();
+        for pkg in &mut self.packages {
+            if let Some(app) = &pkg.linux {
+                if pkg.present {
+                    pkg.bundle = resolve_launcher(app, &self.bundles, &mut self.launchers);
+                }
+            }
+        }
         self.packages.sort_by(|a, b| a.name.cmp(&b.name));
         self.base = self.packages.len();
         self.filter();
@@ -127,18 +177,19 @@ impl AppState {
         self.packages.truncate(self.base);
         if matches!(self.tab, DEBIAN | INSTALLED) || !self.search.is_empty() || self.tab > UPDATES {
             for entry in catalog::search_debian(&self.debian, &self.known, &self.search) {
-                let present = self.linux_ids.contains(&entry.id);
+                let present =
+                    self.linux_ids.contains(&entry.id) && !self.incomplete.contains(&entry.id);
                 if self.tab == INSTALLED && !present {
                     continue;
                 }
                 if self.tab > UPDATES && !ui::matches(self.tab, &entry.category) {
                     continue;
                 }
-                let bundle = self
-                    .bundles
-                    .get(&entry.id)
-                    .or_else(|| self.bundles.get(&entry.name))
-                    .cloned();
+                let bundle = if present {
+                    resolve_launcher(&entry, &self.bundles, &mut self.launchers)
+                } else {
+                    None
+                };
                 let mut pkg = PackageInfo::linux(entry, present);
                 pkg.bundle = bundle;
                 self.packages.push(pkg);
@@ -194,6 +245,9 @@ impl AppState {
     }
 
     fn render(&mut self) {
+        // Spinner controls are owned by this view. The existing poll timer
+        // advances only visible controls, and is shared by all copies.
+        self.rings.get_mut().clear();
         self.content.clear();
         let (w, h) = self.win.get_size();
         let w = w.max(710);
@@ -222,13 +276,23 @@ impl AppState {
 fn action(index: usize) {
     let state = app();
     let pkg = &state.packages[index];
+    if state.active.as_ref().is_some_and(|key| *key == pkg.key()) {
+        state.detail = Some(index);
+        state.render();
+        return;
+    }
     if let Some(path) = &pkg.bundle {
         if apkg::get_status(pkg, &state.installed) != PkgStatus::Updatable
             && pkg.present
             && (pkg.linux.is_none() || lxe::ready(&LxeConfig::load()))
         {
-            if process::launch_app(path, "") == u32::MAX {
-                state.status.set_text(t("Could not open the app."));
+            if matches!(process::launch_app(path, ""), 0 | u32::MAX) {
+                state.reload();
+                anyui::MessageBox::show(
+                    anyui::MessageBoxType::Alert,
+                    t("Could not open the app."),
+                    None,
+                );
             }
             return;
         }
@@ -270,6 +334,7 @@ fn install_linux(index: usize, allow_setup: bool) {
         state.status.set_text(t("The installer could not start."));
         return;
     }
+    state.active = Some(state.packages[index].key());
     state.detail = None;
     state.render();
     poll();
@@ -302,12 +367,17 @@ fn install_native(index: usize, remove: bool) {
         state.status.set_text(t("The installer could not start."));
         return;
     }
+    state.active = Some(state.packages[index].key());
     state.detail = None;
     state.render();
     poll();
 }
 
 fn show_progress(state: &AppState) {
+    let frame = anyos_std::sys::uptime_ms() / 100 % 12;
+    for ring in state.rings.borrow().iter() {
+        ring.set_state(frame * 4);
+    }
     let percent = progress::read();
     let phase = if lxe::setting_up() {
         "Installing LXE"
@@ -331,7 +401,9 @@ fn show_progress(state: &AppState) {
     state
         .status
         .set_text(&format!("{}  ·  {}{suffix}", t(phase), state.installing));
-    state.status.set_text_color(anyui::theme::colors().text_secondary);
+    state
+        .status
+        .set_text_color(anyui::theme::colors().text_secondary);
     state.details.set_visible(true);
     state
         .progress
@@ -395,7 +467,9 @@ fn refresh() {
     }
     state.installing.clear();
     state.details.set_visible(false);
-    state.status.set_text_color(anyui::theme::colors().text_secondary);
+    state
+        .status
+        .set_text_color(anyui::theme::colors().text_secondary);
     state.status.set_text(t("Updating package index..."));
     if state.fetch.is_empty() {
         state.fetch = feed::start();
@@ -412,20 +486,38 @@ fn poll() {
             return;
         }
         state.install = None;
+        let active = state.active.take();
+        for ring in state.rings.get_mut().drain(..) {
+            ring.set_visible(false);
+        }
+        let detail = state.detail.map(|index| state.packages[index].key());
         state.progress.set_visible(false);
         let result = lxe::finish();
+        if let Some(PackageKey::Linux(id)) = active {
+            if result.is_err() {
+                state.incomplete.insert(id);
+            } else {
+                state.incomplete.remove(&id);
+            }
+        }
+        let reason = result.is_err().then(lxe::failure_reason).flatten();
         let message = match result {
             Ok(()) if state.removing => t("removed successfully"),
             Ok(()) => t("installed successfully"),
+            Err(_) if reason.is_some() => t("Failed to install"),
             Err(e) => t(e),
         };
         state.details.set_visible(true);
         let tc = anyui::theme::colors();
-        state.status.set_text_color(if result.is_err() { tc.destructive } else { tc.success });
+        state.status.set_text_color(if result.is_err() {
+            tc.destructive
+        } else {
+            tc.success
+        });
         let mut summary = format!("{}  ·  {message}", state.installing);
         state.status.set_text(&summary);
         if result.is_err() {
-            if let Some(reason) = lxe::failure_reason() {
+            if let Some(reason) = reason {
                 summary.push_str("\n");
                 summary.push_str(t(&reason));
             }
@@ -435,6 +527,10 @@ fn poll() {
             anyui::MessageBox::show(anyui::MessageBoxType::Alert, &summary, None);
         }
         state.reload();
+        if let Some(key) = detail {
+            state.detail = state.packages.iter().position(|pkg| pkg.key() == key);
+            state.render();
+        }
         return;
     }
     // Never change a selected package while the user is confirming it.
@@ -507,6 +603,7 @@ fn main() {
             known: Vec::new(),
             debian: String::new(),
             linux_ids: BTreeSet::new(),
+            incomplete: BTreeSet::new(),
             bundles: BTreeMap::new(),
             base: 0,
             tab: DISCOVER,
@@ -524,6 +621,9 @@ fn main() {
             refresh_pid: None,
             install: None,
             installing: String::new(),
+            active: None,
+            rings: core::cell::RefCell::new(Vec::new()),
+            launchers: BTreeMap::new(),
             removing: false,
             log_dialog: None,
         });

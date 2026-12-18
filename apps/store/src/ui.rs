@@ -221,6 +221,23 @@ fn pill(
     view.add(&button);
 }
 
+fn activity(state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool {
+    if !state
+        .active
+        .as_ref()
+        .is_some_and(|key| *key == state.packages[index].key())
+    {
+        return false;
+    }
+    let ring = ui::Spinner::new();
+    ring.set_size(24, 24);
+    ring.set_position(x, y);
+    ring.set_spinner_color(color);
+    state.content.add(&ring);
+    state.rings.borrow_mut().push(ring);
+    true
+}
+
 fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
     let view = &state.content;
     let (name, tag, subtitle) = if blender {
@@ -263,6 +280,9 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
         icon.set_position(x + (w - size) as i32 - 12, y + ((h - size) / 2) as i32);
     }
     view.add(&icon);
+    if activity(state, index, x + inset + 37, y + h as i32 - 46, 0xffffffff) {
+        return;
+    }
     pill(
         view,
         x + inset,
@@ -333,21 +353,23 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
         t("Open")
     } else {
         match status {
-            PkgStatus::Installed => t("Installed"),
+            PkgStatus::Installed => t("Details"),
             PkgStatus::Available => t("Get"),
             PkgStatus::Updatable => t("Update"),
         }
     };
-    pill(
-        view,
-        x + width as i32 - 84,
-        y + 19,
-        84,
-        action,
-        tc.control_hover,
-        link(),
-        move |_| crate::action(index),
-    );
+    if !activity(state, index, x + width as i32 - 54, y + 21, link()) {
+        pill(
+            view,
+            x + width as i32 - 84,
+            y + 19,
+            84,
+            action,
+            tc.control_hover,
+            link(),
+            move |_| crate::action(index),
+        );
+    }
     let divider = ui::Divider::new();
     divider.set_size(width - 60, 1);
     divider.set_position(x + 60, y + 66);
@@ -550,6 +572,19 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         view.add(&text(&part, x, offset, inner, sz, color, false));
     };
     line(&pkg.description, 193, 15, tc.text);
+    if activity(state, index, x, 311, link()) {
+        line(
+            t(if state.removing {
+                "Removing"
+            } else {
+                "Installing"
+            }),
+            352,
+            15,
+            tc.text_secondary,
+        );
+        return;
+    }
     if let Some(entry) = &pkg.linux {
         let note=match entry.id.as_str(){
             "audacity"=>"A plug-in helper can close unexpectedly on exit.",
@@ -580,6 +615,12 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                 );
             } else {
                 line(t("Installed"), 312, 15, tc.success);
+                line(
+                    t("No desktop launcher is available."),
+                    346,
+                    13,
+                    tc.text_secondary,
+                );
             }
             return;
         }
@@ -659,6 +700,15 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                 tc.accent,
                 0xffffffff,
                 move |_| crate::action(index),
+            );
+        }
+        if status == PkgStatus::Installed && pkg.bundle.is_none() {
+            line(t("Installed"), 312, 15, tc.success);
+            line(
+                t("No desktop launcher is available."),
+                346,
+                13,
+                tc.text_secondary,
             );
         }
         if state.installed.iter().any(|p| p.name == pkg.name) {

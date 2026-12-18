@@ -26,13 +26,15 @@ Linux apps show a status based on checks performed under LXE.
 2. If the Linux environment is missing, choose **Install LXE and app** or
    **Cancel**. The Store verifies readiness again after setup and before
    running the installer. If setup fails, retry from the app details.
-3. Follow the progress bar at the bottom of the window. Percentages apply
-   to the current phase, such as downloading or unpacking packages. When
-   the total is unknown, the Store shows the phase without a percentage.
-4. Once installation finishes, open desktop apps directly from
-   **Applications** in Finder. `lxe apps` refreshes these shortcuts. A
-   package can include several launchers or none. Command-line tools and
-   desktop entries marked `NoDisplay=true` stay out of Finder.
+3. A spinning ring follows the app across lists and detail pages during
+   setup and installation. The bottom bar estimates overall progress. It
+   moves without a percentage while the total is unknown. Choose **Details**
+   to see package output. If setup fails, the Store shows the reason and
+   lets you retry.
+4. Choose **Open** to start a desktop app from its installed bundle. The
+   same shortcuts appear in **Applications** in Finder. `lxe apps` refreshes
+   them. Packages without a unique launcher show **Details**. Command-line
+   tools and entries marked `NoDisplay=true` stay out of Finder.
 
 ![App Store downloading packages for feh at 19 percent](../assets/screenshots/anyos-store-progress.png)
 
@@ -219,11 +221,16 @@ archive length in `src/art.rs`. The Blender feature uses the project's
 ```sh
 rustc +stable --edition 2021 --test tests/compat/store.rs -o /tmp/store-test
 /tmp/store-test
+python3 tests/compat/store_lxe.py build/anyos-uefi.img
 ```
+
+The online test uses a disposable fresh desktop. It covers denial and retry,
+opening and reopening package details, both administrator approvals and the
+first XZoom window. [Desktop magnification remains open](https://github.com/brianmayclone/anyos/issues/486).
 
 On a clean offline desktop, verify native browsing, search for
 `libreoffice-calc` and check that a tested LibreOffice entry appears.
 Select Blender and cancel the LXE setup prompt. On a networked test image
-with enough disk space, select `feh`, confirm setup and wait for **Installed**.
+with enough disk space, install `feh` and check its **Details** page.
 Its upstream launcher is hidden. To check a visible desktop shortcut, install
 Audacity and open it directly from Applications.
