@@ -24,10 +24,8 @@ EXPORT u32 WaitForSingleObject(DispatchHandle h, u32 ms) {
         return wait_child(h, ms);
     if ((h & ~DISPATCH_ID_MASK) == DISPATCH_TIMER)
         return wait_timer(h, ms);
-    u32 result = dispatch_wait(h, ms);
-    if (result == UINT32_MAX)
-        SetLastError(6);
-    return result;
+    // The kernel distinguishes invalid handles from denied access.
+    return dispatch_wait(h, ms);
 }
 
 EXPORT u32 WaitForSingleObjectEx(DispatchHandle h, u32 ms, int alertable) {

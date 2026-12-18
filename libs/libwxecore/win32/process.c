@@ -5,12 +5,8 @@
 u32 WIN(WaitForSingleObject, 8) WaitForSingleObject(u32 h, u32 ms) {
     if ((h >> 24) == 0x54)
         return wait_timer(h, ms);
-    if ((h >> 24) == 0x52) {
-        u32 r = wxe_call(0x274, h, ms, 0, 0);
-        if (r == UINT32_MAX)
-            SetLastError(6);
-        return r;
-    }
+    if ((h >> 24) == 0x52)
+        return wxe_call(0x274, h, ms, 0, 0);
     return wait_child(h, ms);
 }
 int WIN(CloseHandle, 4) CloseHandle(u32 h) {
@@ -72,14 +68,9 @@ u32 WIN(CreateEventA, 16) CreateEventA(const u32 *attrs, int manual, int initial
 int WIN(SetEvent, 4) SetEvent(u32 h) { return wxe_call(0x271, h, 0, 0, 0) ? 1 : fail(6); }
 int WIN(ResetEvent, 4) ResetEvent(u32 h) { return wxe_call(0x272, h, 0, 0, 0) ? 1 : fail(6); }
 static u32 mutex(const u32 *attrs, const void *name, u32 flags, u32 access, int wide) {
-    if ((flags & ~1u) || (access & ~0x1f0001u))
-        return fail(87);
-    // MUTEX_MODIFY_STATE is reserved. SYNCHRONIZE suffices to acquire
-    // ownership. ReleaseMutex still checks the owner in the kernel.
-    if (!local_access(attrs) || !(access & 0x100000))
+    if (!local_access(attrs))
         return fail(50);
-    u32 h = wxe_call(wide ? 0x29c : 0x289, 0, flags, U(name), 0);
-    return !h && !name ? fail(8) : h;
+    return wxe_call(wide ? 0x2b6 : 0x2b5, 0, U(name), flags, access);
 }
 u32 WIN(CreateMutexExW, 16) CreateMutexExW(const u32 *attrs, const u16 *name, u32 flags, u32 access) {
     return mutex(attrs, name, flags, access, 1);
@@ -93,7 +84,13 @@ u32 WIN(CreateMutexA, 12) CreateMutexA(const u32 *attrs, int initial, const char
 u32 WIN(CreateMutexW, 12) CreateMutexW(const u32 *attrs, int initial, const u16 *name) {
     return mutex(attrs, name, !!initial, 0x1f0001, 1);
 }
-int WIN(ReleaseMutex, 4) ReleaseMutex(u32 h) { return wxe_call(0x28a, h, 0, 0, 0) ? 1 : fail(288); }
+u32 WIN(OpenMutexA, 12) OpenMutexA(u32 access, int inherit, const char *name) {
+    return wxe_call(0x2b7, access, inherit, U(name), 0);
+}
+u32 WIN(OpenMutexW, 12) OpenMutexW(u32 access, int inherit, const u16 *name) {
+    return wxe_call(0x2b8, access, inherit, U(name), 0);
+}
+int WIN(ReleaseMutex, 4) ReleaseMutex(u32 h) { return wxe_call(0x28a, h, 0, 0, 0); }
 static u32 semaphore(const u32 *attrs, int initial, int max, const void *name) {
     if (initial < 0 || initial > max || max <= 0)
         return fail(87);

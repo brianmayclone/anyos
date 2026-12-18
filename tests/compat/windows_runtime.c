@@ -26,6 +26,12 @@ IMPORT unsigned SHGetFolderPathA(uintptr_t, unsigned, uintptr_t, unsigned, char 
 IMPORT int SHGetSpecialFolderPathW(uintptr_t, Unit *, unsigned, int);
 IMPORT int SHGetSpecialFolderPathA(uintptr_t, char *, unsigned, int);
 IMPORT uintptr_t CreateEventExW(const void *, const Unit *, unsigned, unsigned);
+IMPORT uintptr_t CreateMutexExA(const void *, const char *, unsigned, unsigned);
+IMPORT uintptr_t CreateMutexExW(const void *, const Unit *, unsigned, unsigned);
+IMPORT uintptr_t OpenMutexA(unsigned, int, const char *);
+IMPORT uintptr_t OpenMutexW(unsigned, int, const Unit *);
+IMPORT int ReleaseMutex(uintptr_t);
+IMPORT int DuplicateHandle(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, unsigned, int, unsigned);
 IMPORT int ResetEvent(uintptr_t);
 IMPORT int SetEvent(uintptr_t);
 IMPORT unsigned WaitForSingleObject(uintptr_t, unsigned);
@@ -63,6 +69,38 @@ IMPORT int __std_type_info_compare(const void *, const void *);
 IMPORT void __std_type_info_destroy_list(void *);
 
 #include "windows_dispatch.h"
+
+static int test_mutex_access(void) {
+    const unsigned sync = 0x100000, all = 0x1f0001;
+    const Unit *name = L"Local\\WxeRuntimeMutex";
+    if (OpenMutexW(sync, 0, name) || GetLastError() != 2 ||
+        CreateMutexExA(NULL, NULL, 2, all) || GetLastError() != 87 ||
+        CreateMutexExW(NULL, name, 0, 2) || GetLastError() != 87)
+        return 231;
+    uintptr_t owner = CreateMutexExW(NULL, name, 1, sync);
+    uintptr_t other = CreateMutexExA(NULL, "WxeRuntimeMutex", 1, all);
+    if (!owner || !other || owner == other || GetLastError() != 183 ||
+        !ReleaseMutex(other) || ReleaseMutex(owner) || GetLastError() != 288)
+        return 232;
+    uintptr_t allowed = OpenMutexA(sync, 0, "WxeRuntimeMutex");
+    uintptr_t denied = OpenMutexW(1, 0, name);
+    if (!allowed || !denied || WaitForSingleObject(denied, 0) != UINT32_MAX ||
+        GetLastError() != 5 || WaitForSingleObject(allowed, 0) || WaitForSingleObject(owner, 0) ||
+        !ReleaseMutex(owner) || !ReleaseMutex(allowed))
+        return 233;
+    uintptr_t self = GetCurrentProcess(), reduced = 0, same = 0, out = 0;
+    if (!DuplicateHandle(self, other, self, &reduced, 1, 0, 0) ||
+        !DuplicateHandle(self, reduced, self, &same, sync, 0, 2) ||
+        WaitForSingleObject(same, 0) != UINT32_MAX || GetLastError() != 5 ||
+        DuplicateHandle(self, reduced, self, &out, sync, 0, 0) || GetLastError() != 5 ||
+        !CloseHandle(same) || !CloseHandle(reduced))
+        return 234;
+    if (!CloseHandle(owner) || !CloseHandle(other) || !CloseHandle(denied) ||
+        WaitForSingleObject(allowed, 0) || !ReleaseMutex(allowed) || !CloseHandle(allowed) ||
+        OpenMutexA(sync, 0, "WxeRuntimeMutex") || GetLastError() != 2)
+        return 235;
+    return 0;
+}
 #include "windows_process.h"
 #include "windows_version.h"
 #include "windows_children.h"
@@ -221,6 +259,9 @@ void test_runtime(void) {
         ExitProcess(82);
     for (unsigned i = 0; i < sizeof(expected_folders) / sizeof(*expected_folders); ++i)
         if (folders[i] != expected_folders[i]) ExitProcess(82);
+    int mutex_error = test_mutex_access();
+    if (mutex_error)
+        ExitProcess(mutex_error);
     uintptr_t event = CreateEventExW(NULL, NULL, 3, 0x1f0003);
     if (!event || WaitForSingleObject(event, 0) || WaitForSingleObject(event, 0) ||
         !ResetEvent(event) || WaitForSingleObject(event, 0) != 258 || !CloseHandle(event))

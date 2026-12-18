@@ -147,6 +147,10 @@ EXPORTS
  FlsGetValue
  FlsFree
  CreateMutexW
+ CreateMutexExA
+ CreateMutexExW
+ OpenMutexA
+ OpenMutexW
  ReleaseMutex
  CreateSemaphoreW
  ReleaseSemaphore

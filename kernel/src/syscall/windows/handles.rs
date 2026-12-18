@@ -38,7 +38,10 @@ pub(super) enum Object {
     Worker(Arc<threads::Worker>),
     InitialThread(u32),
     Process,
-    Mutex(Arc<AtomicU64>),
+    Mutex {
+        state: Arc<AtomicU64>,
+        access: u32,
+    },
     Semaphore {
         count: Arc<AtomicU32>,
         max: u32,
@@ -98,7 +101,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     let Some(flags) = stack_arg(regs, 7) else {
         return 0;
     };
-    let copy = match obj {
+    let mut copy = match obj {
         NT_CURRENT_THREAD => {
             #[cfg(target_arch = "x86_64")]
             if let Some(worker) = threads::current() {
@@ -117,6 +120,23 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     };
     if flags & 1 != 0 {
         close(obj);
+    }
+    if let Object::Mutex { access, .. } = &mut copy {
+        if flags as u32 & !3 != 0 {
+            return fail(87);
+        }
+        if stack_arg(regs, 6).map(|n| n as u32) != Some(0) {
+            return fail(50); // No inheritable handles.
+        }
+        if flags & 2 == 0 { // DUPLICATE_SAME_ACCESS
+            let Some(desired) = stack_arg(regs, 5).and_then(|n| mutex_access(n as u32)) else {
+                return fail(87);
+            };
+            if desired & !*access != 0 {
+                return fail(5); // Never upgrade the source handle.
+            }
+            *access = desired;
+        }
     }
     let handle = open(copy);
     if handle == 0 || !write_user_u64(out, handle) {
@@ -147,6 +167,11 @@ pub(super) fn set_event(handle: u64, state: bool) -> u64 {
 // A mutex holds its owner TID in the high word and recursion depth
 // in the low word. Duplicated handles refer to the same atomic state.
 pub(super) const CREATE_MUTEX: u32 = 0x0289;
+pub(super) const CREATE_MUTEX_W: u32 = 0x029c;
+pub(super) const CREATE_MUTEX_EX: u32 = 0x02b5;
+pub(super) const CREATE_MUTEX_EX_W: u32 = 0x02b6;
+pub(super) const OPEN_MUTEX: u32 = 0x02b7;
+pub(super) const OPEN_MUTEX_W: u32 = 0x02b8;
 pub(super) const RELEASE_MUTEX: u32 = 0x028a;
 pub(super) const CREATE_SEMAPHORE: u32 = 0x028b;
 pub(super) const RELEASE_SEMAPHORE: u32 = 0x028c;
@@ -160,21 +185,84 @@ struct NamedMutex {
 }
 static MUTEXES: Spinlock<Vec<NamedMutex>> = Spinlock::new(Vec::new());
 
-pub(super) fn create_mutex(initial: u64, ptr: u64, wide: bool) -> u64 {
-    let state = if initial as u32 == 0 {
+const MUTEX_ALL_ACCESS: u32 = 0x001f_0001;
+const SYNCHRONIZE: u32 = 0x0010_0000;
+
+fn fail(error: u32) -> u64 {
+    write_user_u32(last_error_address(), error);
+    0
+}
+
+fn mutex_access(access: u32) -> Option<u32> {
+    (access & !MUTEX_ALL_ACCESS == 0).then_some(access)
+}
+
+// Keep rights on the handle. Creating a second handle for a named object
+// shares the owner and recursion depth, never another handle's rights.
+pub(super) fn mutex(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+    let wide = matches!(nr, CREATE_MUTEX_W | CREATE_MUTEX_EX_W | OPEN_MUTEX_W);
+    let opening = matches!(nr, OPEN_MUTEX | OPEN_MUTEX_W);
+    let (ptr, initial, desired) = if opening {
+        if a2 as u32 != 0 {
+            return fail(50); // Inheritance is not implemented.
+        }
+        if a3 == 0 {
+            return fail(87);
+        }
+        (a3, false, a1 as u32)
+    } else {
+        // PE32 validates its 12-byte SECURITY_ATTRIBUTES before dispatch.
+        // Win64 accepts only the default descriptor and no inheritance.
+        if a1 != 0 {
+            if read_user_u32(a1) != Some(24) {
+                return fail(87);
+            }
+            if a1.checked_add(8).and_then(read_user_u64) != Some(0)
+                || a1.checked_add(16).and_then(read_user_u32) != Some(0)
+            {
+                return fail(50);
+            }
+        }
+        if matches!(nr, CREATE_MUTEX_EX | CREATE_MUTEX_EX_W) {
+            if a3 as u32 & !1 != 0 {
+                return fail(87);
+            }
+            (a2, a3 as u32 != 0, a4 as u32)
+        } else {
+            (a3, a2 as u32 != 0, MUTEX_ALL_ACCESS)
+        }
+    };
+    let Some(access) = mutex_access(desired) else {
+        return fail(87);
+    };
+    let state = if !initial {
         0
     } else {
         (u64::from(crate::task::scheduler::current_tid()) << 32) | 1
     };
     if ptr == 0 {
-        return open(Object::Mutex(Arc::new(AtomicU64::new(state))));
+        let handle = open(Object::Mutex {
+            state: Arc::new(AtomicU64::new(state)),
+            access,
+        });
+        return if handle == 0 { fail(8) } else { handle };
     }
-    let Some(name) = read_wxe_string(ptr, wide) else {
-        return 0;
+    let Some(mut name) = read_wxe_string(ptr, wide) else {
+        return fail(87);
     };
-    if name.is_empty() || name.encode_utf16().count() > 260 {
-        write_user_u32(last_error_address(), 123);
-        return 0;
+    // One session per principal. A Local prefix selects the same namespace
+    // as an unqualified name. Global names remain distinct and uid-scoped.
+    let local = name.starts_with("Local\\");
+    let body = if local {
+        &name[6..]
+    } else {
+        name.strip_prefix("Global\\").unwrap_or(&name)
+    };
+    if body.is_empty() || body.contains('\\') || name.encode_utf16().count() > 260 {
+        return fail(123);
+    }
+    if local {
+        name.drain(..6);
     }
     let uid = crate::task::scheduler::current_thread_uid();
     let mut names = MUTEXES.lock();
@@ -184,10 +272,11 @@ pub(super) fn create_mutex(initial: u64, ptr: u64, wide: bool) -> u64 {
         .find(|m| m.uid == uid && m.name == name)
         .and_then(|m| m.state.upgrade());
     let (mutex, error) = if let Some(existing) = existing {
-        (existing, 183) // ERROR_ALREADY_EXISTS
+        (existing, if opening { 0 } else { 183 }) // ERROR_ALREADY_EXISTS
     } else {
-        if names.len() >= 4096 {
-            return 0;
+        if opening || names.len() >= 4096 {
+            drop(names);
+            return fail(if opening { 2 } else { 8 });
         }
         let mutex = Arc::new(AtomicU64::new(state));
         names.push(NamedMutex {
@@ -198,7 +287,7 @@ pub(super) fn create_mutex(initial: u64, ptr: u64, wide: bool) -> u64 {
         (mutex, 0)
     };
     drop(names);
-    let handle = open(Object::Mutex(mutex));
+    let handle = open(Object::Mutex { state: mutex, access });
     write_user_u32(
         last_error_address(),
         if handle == 0 { 8 } else { error },
@@ -207,11 +296,12 @@ pub(super) fn create_mutex(initial: u64, ptr: u64, wide: bool) -> u64 {
 }
 
 pub(super) fn release_mutex(handle: u64) -> u64 {
-    let Some(Object::Mutex(state)) = lookup(handle) else {
-        return 0;
+    let Some(Object::Mutex { state, .. }) = lookup(handle) else {
+        return fail(6);
     };
+    // MUTEX_MODIFY_STATE is reserved. Only the owning thread can release.
     let tid = crate::task::scheduler::current_tid();
-    state
+    let released = state
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
             if v == 0 || (v >> 32) as u32 != tid {
                 None
@@ -219,7 +309,8 @@ pub(super) fn release_mutex(handle: u64) -> u64 {
                 Some(if v as u32 == 1 { 0 } else { v - 1 })
             }
         })
-        .is_ok() as u64
+        .is_ok();
+    if released { 1 } else { fail(288) }
 }
 
 pub(super) fn create_semaphore(initial: i32, maximum: i32, name: u64) -> u64 {
@@ -250,10 +341,16 @@ pub(super) fn release_semaphore(handle: u64, amount: i32, previous: u64) -> u64 
 pub(super) fn wait(handle: u64, ms: u32) -> u64 {
     use crate::syscall::handlers::{sys_sleep, sys_uptime_ms};
     let Some(object) = lookup(handle) else {
+        write_user_u32(last_error_address(), 6);
         return FAILED;
     };
     #[cfg(target_arch = "x86_64")]
     if matches!(object, Object::Section(_)) {
+        write_user_u32(last_error_address(), 6);
+        return FAILED;
+    }
+    if matches!(&object, Object::Mutex { access, .. } if access & SYNCHRONIZE == 0) {
+        write_user_u32(last_error_address(), 5);
         return FAILED;
     }
     let start = sys_uptime_ms();
@@ -264,7 +361,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
                 return 0;
             }
         }
-        if let Object::Mutex(state) = &object {
+        if let Object::Mutex { state, .. } = &object {
             let tid = crate::task::scheduler::current_tid();
             let held = (u64::from(tid) << 32) | 1;
             let old = state.load(Ordering::Acquire);

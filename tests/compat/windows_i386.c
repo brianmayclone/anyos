@@ -925,6 +925,8 @@ API int ResetEvent(u32);
 API u32 WaitForMultipleObjects(u32, u32 *, int, u32);
 API u32 CreateMutexExW(void *, const uint16_t *, u32, u32);
 API u32 CreateMutexW(void *, int, const uint16_t *);
+API u32 OpenMutexW(u32, int, const uint16_t *);
+API u32 OpenMutexA(u32, int, const char *);
 API int ReleaseMutex(u32);
 API u32 CreateSemaphoreW(void *, int, int, const uint16_t *);
 API int ReleaseSemaphore(u32, int, int *);
@@ -1514,8 +1516,16 @@ static int sync_test(void) {
         return 0;
     a = CreateMutexW(0, 1, L"Local\\WxeI386");
     b = CreateMutexExW(0, L"Local\\WxeI386", 0, 0x100000);
-    if (!a || !b || GetLastError() != 183 || WaitForSingleObject(b, 0) || !ReleaseMutex(b) ||
-        !ReleaseMutex(a) || ReleaseMutex(a) || !CloseHandle(b) || !CloseHandle(a))
+    if (!a || !b || GetLastError() != 183)
+        return 0;
+    u32 restricted = OpenMutexW(1, 0, L"WxeI386");
+    u32 allowed = OpenMutexA(0x100000, 0, "Local\\WxeI386");
+    if (!restricted || !allowed || WaitForSingleObject(restricted, 0) != UINT32_MAX ||
+        GetLastError() != 5 || WaitForSingleObject(allowed, 0) || !ReleaseMutex(allowed) ||
+        !CloseHandle(restricted) || !CloseHandle(allowed))
+        return 0;
+    if (WaitForSingleObject(b, 0) || !ReleaseMutex(b) || !ReleaseMutex(a) || ReleaseMutex(a) ||
+        !CloseHandle(b) || !CloseHandle(a) || OpenMutexA(0x100000, 0, "WxeI386") || GetLastError() != 2)
         return 0;
     int prev = -1;
     a = CreateSemaphoreW(0, 0, 1, 0);
