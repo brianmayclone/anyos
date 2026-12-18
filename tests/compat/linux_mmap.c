@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
+#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/sysinfo.h>
 #include <sys/wait.h>
@@ -111,6 +112,31 @@ static int growing_file(void) {
     CHECK(munmap((void *)view, 8192) == 0);
     CHECK(close(fd) == 0 && close(writer) == 0 && unlink(name) == 0);
     puts("PWRITE AND MREMAP PASS");
+    return 0;
+}
+
+// The producer and consumer of a duplex stream may each need a large
+// region at the same time. A failed resize must leave both channels intact.
+static int shm_quota(void) {
+    char first[] = "/dev/shm/source-XXXXXX", second[] = "/dev/shm/reply-XXXXXX";
+    int a = mkstemp(first), b = mkstemp(second);
+    CHECK(a >= 0 && b >= 0);
+    struct statfs before, used, after;
+    CHECK(fstatfs(a, &before) == 0 && before.f_type == 0x01021994 && before.f_bsize == 4096);
+    const off_t size = (25 << 20) + 16;
+    const unsigned long blocks = (size + 4095) / 4096;
+    CHECK(before.f_bfree >= blocks * 2);
+    CHECK(ftruncate(a, size) == 0 && ftruncate(b, size) == 0);
+    CHECK(fstatfs(b, &used) == 0 && before.f_bfree - used.f_bfree == blocks * 2);
+    CHECK(pwrite(a, "L", 1, size-1) == 1 && pwrite(b, "R", 1, size-1) == 1);
+    CHECK(ftruncate(b, before.f_blocks * before.f_bsize) == -1 && errno == ENOSPC);
+    char byte;
+    CHECK(lseek(b, 0, SEEK_END) == size);
+    CHECK(pread(a, &byte, 1, size-1) == 1 && byte == 'L');
+    CHECK(pread(b, &byte, 1, size-1) == 1 && byte == 'R');
+    CHECK(unlink(first) == 0 && unlink(second) == 0 && close(a) == 0 && close(b) == 0);
+    CHECK(statfs("/dev/shm", &after) == 0 && after.f_bfree == before.f_bfree);
+    puts("SHM DUPLEX QUOTA PASS");
     return 0;
 }
 
@@ -288,7 +314,7 @@ int main(int argc, char **argv) {
         if (!ret) _exit(1);
         CHECK(ret == -1 && errno == EINVAL);
     }
-    CHECK(named_shm() == 0);
+    CHECK(shm_quota() == 0 && named_shm() == 0);
     CHECK(private_files() == 0);
     CHECK(growing_file() == 0);
     CHECK(size_after_unlink() == 0);

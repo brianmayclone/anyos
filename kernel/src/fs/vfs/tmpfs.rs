@@ -24,6 +24,11 @@ pub(crate) const MAX_NODES: usize = 2048;
 const GLOBAL_PAGES: usize = (64 << 20) / PAGE;
 const GLOBAL_NODES: usize = 8192;
 static PAGES: AtomicUsize = AtomicUsize::new(0);
+// POSIX shared memory uses physical frames, not heap-backed tmpfs pages.
+// Bound each LXE root to 1/8 of RAM and all roots together to 1/4. The
+// ceilings below limit kernel metadata even on very large machines.
+const SHM_MAX_PAGES: usize = (256 << 20) / PAGE;
+static SHM_PAGES: AtomicUsize = AtomicUsize::new(0);
 static NODES: AtomicUsize = AtomicUsize::new(0);
 static NEXT_DEVICE: AtomicU32 = AtomicU32::new(1);
 
@@ -48,6 +53,14 @@ pub(crate) struct Quota {
 }
 
 impl Quota {
+    fn pool(&self) -> (&'static AtomicUsize, usize) {
+        if self.shared_memory {
+            (&SHM_PAGES, self.max_pages * 2)
+        } else {
+            (&PAGES, GLOBAL_PAGES)
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.open.load(Ordering::Acquire) != 0
     }
@@ -64,7 +77,7 @@ impl Quota {
 
     fn release(&self, n: usize) {
         self.pages.fetch_sub(n, Ordering::Release);
-        PAGES.fetch_sub(n, Ordering::Release);
+        self.pool().0.fetch_sub(n, Ordering::Release);
     }
 }
 
@@ -141,7 +154,8 @@ impl Data {
         if wanted > old {
             let add = wanted - old;
             charge(&quota.pages, add, quota.max_pages)?;
-            if let Err(e) = charge(&PAGES, add, GLOBAL_PAGES) {
+            let (counter, limit) = quota.pool();
+            if let Err(e) = charge(counter, add, limit) {
                 quota.pages.fetch_sub(add, Ordering::Release);
                 return Err(e);
             }
@@ -434,13 +448,15 @@ impl Volume {
     /// process to access it is unprivileged. Its sticky bit protects peers.
     #[cfg(target_arch = "x86_64")]
     pub(crate) fn dev_shm() -> Result<Arc<Self>, FsError> {
-        Self::allocate(encode_mode(0o1777, true), MAX_BYTES, MAX_NODES, false, true)
+        let pages = (crate::memory::physical::total_frames() / 8).min(SHM_MAX_PAGES);
+        Self::allocate(encode_mode(0o1777, true), pages * PAGE, MAX_NODES, false, true)
     }
 
     fn allocate(mode: u16, bytes: usize, nodes: usize, noexec: bool, shared_memory: bool)
         -> Result<Arc<Self>, FsError>
     {
-        if !(1..=MAX_BYTES).contains(&bytes) || !(1..=MAX_NODES).contains(&nodes) {
+        let max = if shared_memory { SHM_MAX_PAGES * PAGE } else { MAX_BYTES };
+        if !(1..=max).contains(&bytes) || !(1..=MAX_NODES).contains(&nodes) {
             return Err(FsError::InvalidPath);
         }
         let id = NEXT_DEVICE
