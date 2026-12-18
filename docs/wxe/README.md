@@ -42,6 +42,13 @@ completed staging and package configuration. Setup reaches **67%** and
 rolls back during licensing integration. Word and Excel start loading from
 a preserved copy of the published files. Neither has opened an editor.
 
+[Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570)
+opens its bootstrapper and requests .NET Framework 4.7.2 or later.
+In a separate WXE run, the official .NET Framework 4.8 installer extracted
+its files, loaded localized resources and [selected the x64 packages](https://github.com/brianmayclone/anyos/issues/694).
+Installing the framework and launching the IDE remain open. For a tested
+editor, see [Visual Studio Code in the App Store](../lxe/vendor-desktops.md).
+
 ## Windows Installer packages
 
 [![Finder opens the two-file anyOS MSI Demo package in the native Windows Installer dialog](../../assets/screenshots/anyos-wxe-msi.png)](../../assets/screenshots/anyos-wxe-msi.png)
