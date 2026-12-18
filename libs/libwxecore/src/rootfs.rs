@@ -30,6 +30,7 @@ api-ms-win-core-localization-obsolete-l1-2-0.dll
 api-ms-win-appmodel-runtime-l1-1-2.dll
 api-ms-win-security-systemfunctions-l1-1-0.dll
 slc.dll
+powrprof.dll
 sppc.dll
 userenv.dll
 api-ms-win-core-path-l1-1-0.dll
@@ -121,6 +122,8 @@ api-ms-win-security-systemfunctions-l1-1-0.dll!SystemFunction036=forward:wxegdi.
 slc.dll!SLGetWindowsInformation=forward:wxegdi.dll!SLGetWindowsInformation
 slc.dll!SLGetWindowsInformationDWORD=forward:wxegdi.dll!SLGetWindowsInformationDWORD
 slc.dll!SLOpen=forward:wxegdi.dll!SLOpen
+powrprof.dll!PowerDeterminePlatformRole=win32:power:role
+powrprof.dll!PowerDeterminePlatformRoleEx=win32:power:role-ex
 sppc.dll!SLOpen=forward:wxegdi.dll!SLOpen
 userenv.dll!GetProfileType=forward:wxegdi.dll!GetProfileType
 userenv.dll!ExpandEnvironmentStringsForUserW=forward:wxegdi.dll!ExpandEnvironmentStringsForUserW
@@ -1906,6 +1909,7 @@ const BASE_DLLS: &[&str] = &[
     "api-ms-win-security-systemfunctions-l1-1-0.dll",
     "userenv.dll",
     "slc.dll",
+    "powrprof.dll",
     "sppc.dll",
 ];
 

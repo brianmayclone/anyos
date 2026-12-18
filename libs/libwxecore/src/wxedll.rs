@@ -454,6 +454,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:allow-foreground" => raw_syscall_stub(libwxeui::ALLOW_FOREGROUND),
         "anyui:window:related" => raw_syscall_stub(libwxeui::RELATED_WINDOW),
         "anyui:window:foreground" => raw_syscall_stub(libwxeui::GET_FOREGROUND),
+        "win32:power:role" => priv_syscall_stub(0x02e0),
+        "win32:power:role-ex" => priv_syscall_stub(0x02e1),
         "anyui:window:top" => raw_syscall_stub(libwxeui::TOP_WINDOW),
         "anyui:window:raise" => raw_syscall_stub(libwxeui::BRING_TO_TOP),
         "anyui:window:next-tab" => raw_syscall_stub(libwxeui::NEXT_DLG_TAB),

@@ -709,6 +709,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "gdiplus.dll") ||
          equals(name, "shlwapi.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
+         equals(name, "powrprof.dll") ||
          equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
         return U(&__ImageBase);
@@ -1232,6 +1233,12 @@ u32 WIN(GetDpiForSystem, 0) GetDpiForSystem(void) { return wxe_call(0x13e, 0, 0,
 u32 WIN(GetDpiForWindow, 4) GetDpiForWindow(u32 window) { return wxe_call(0x13f, window, 0, 0, 0); }
 // Same effective double-click interval as libanyui and PE32+.
 u32 WIN(GetDoubleClickTime, 0) GetDoubleClickTime(void) { return 400; }
+u32 WIN(PowerDeterminePlatformRole, 0) PowerDeterminePlatformRole(void) {
+    return wxe_call(0x2e0, 0, 0, 0, 0);
+}
+u32 WIN(PowerDeterminePlatformRoleEx, 4) PowerDeterminePlatformRoleEx(u32 version) {
+    return wxe_call(0x2e1, version, 0, 0, 0);
+}
 int WIN(GetSystemMetrics, 4) GetSystemMetrics(int index) { return wxe_call(0x11a, index, 0, 0, 0); }
 int WIN(GetSystemMetricsForDpi, 8) GetSystemMetricsForDpi(int index, u32 dpi) {
     return wxe_call(0x140, index, dpi, 0, 0);

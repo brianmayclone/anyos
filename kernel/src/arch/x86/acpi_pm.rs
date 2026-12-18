@@ -90,6 +90,8 @@ struct AcpiSdtHeader {
 /// Covers ACPI 1.0 + 2.0 fields needed for P-states, C-states, sleep, and reset.
 #[derive(Debug, Clone, Copy)]
 pub struct Fadt {
+    /// ACPI Preferred_PM_Profile, zero if unspecified or reserved.
+    pub preferred_pm_profile: u8,
     /// Legacy 32-bit DSDT physical address.
     pub dsdt: u32,
     /// SCI interrupt vector (x86 IRQ line).
@@ -397,6 +399,7 @@ fn parse_fadt_table(virt: u64) -> Option<Fadt> {
     };
 
     Some(Fadt {
+        preferred_pm_profile: if table_length > 45 && ru8!(8) >= 3 { ru8!(45) } else { 0 },
         dsdt,
         sci_interrupt,
         smi_cmd,

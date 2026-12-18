@@ -542,6 +542,20 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 0
             });
         }
+        0x02e0 | 0x02e1 => {
+            let version = if nr == 0x02e0 { 1 } else { a1 as u32 };
+            #[cfg(target_arch = "x86_64")]
+            let profile = crate::arch::x86::acpi_pm::get_fadt()
+                .map_or(0, |table| table.preferred_pm_profile);
+            #[cfg(not(target_arch = "x86_64"))]
+            let profile = 0u8;
+            return match (version, profile) {
+                (1, 8) => 2, // V1 represents a tablet as a mobile system.
+                (1 | 2, 1..=8) => profile as u64,
+                (1 | 2, _) => 1, // No battery device is exposed to WXE yet.
+                _ => 0,
+            };
+        }
         0x02b1 => return files::drive_type(a1, a2 != 0),
         // Debugger output is independent of the application's standard
         // streams. A redirected pipe may contain a private child protocol.

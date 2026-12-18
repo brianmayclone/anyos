@@ -6,6 +6,16 @@
 #define STATUS_CALL
 #endif
 static int test_memory_status(uintptr_t kernel) {
+#ifdef _M_IX86
+    uintptr_t library = GetModuleHandleA("powrprof.dll");
+#else
+    uintptr_t library = LoadLibraryA("powrprof.dll");
+#endif
+    unsigned (STATUS_CALL *role)(void) = GetProcAddress(library, "PowerDeterminePlatformRole");
+    unsigned (STATUS_CALL *versioned)(unsigned) = GetProcAddress(library, "PowerDeterminePlatformRoleEx");
+    if (!library || !role || !versioned || !role() || role() > 7 || role() != versioned(1) ||
+        versioned(2) != (role() == 2 && versioned(2) == 8 ? 8 : role()))
+        return 0;
     int (STATUS_CALL *status)(void *) = GetProcAddress(kernel, "GlobalMemoryStatusEx");
     int (STATUS_CALL *installed)(uint64_t *) = GetProcAddress(kernel, "GetPhysicallyInstalledSystemMemory");
     int (STATUS_CALL *power)(unsigned *) = GetProcAddress(kernel, "GetSystemPowerStatus");
