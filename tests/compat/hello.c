@@ -28,6 +28,7 @@ IMPORT DWORD GetCurrentThreadId(void);
 IMPORT void SetLastError(DWORD);
 IMPORT DWORD GetLastError(void);
 #include "windows_once.h"
+IMPORT int CompareStringW(DWORD, DWORD, const Unit *, int, const Unit *, int);
 IMPORT int CompareStringEx(const Unit *, DWORD, const Unit *, int, const Unit *, int,
                            const void *, const void *, long long);
 IMPORT int CompareStringOrdinal(const Unit *, int, const Unit *, int, int);
@@ -126,6 +127,12 @@ void mainCRTStartup(void) {
       CompareStringOrdinal(L"Z", 1, L"a", 1, 0) != 1 ||
       CompareStringOrdinal(L"", 0, L"", -1, 0) != 2)
     ExitProcess(25);
+  if (CompareStringW(0x409, 1, L"Test", -1, L"test!", 4) != 2 ||
+      CompareStringW(0x400, 0, L"Z", 1, L"a", 1) != 3 ||
+      CompareStringW(0x7f, 0, L"a", 1, L"b", 1) != 1 ||
+      CompareStringW(0xffff, 0, L"Z", 1, L"a", 1) || GetLastError() != 87 ||
+      CompareStringW(0, 0x80000000, L"A", 1, L"a", 1) || GetLastError() != 1004)
+    ExitProcess(181);
   if (CompareStringEx(L"", 1, L"Native", -1, L"NATIVE!", 6, 0, 0, 0) != 2 ||
       CompareStringEx(0, 0, L"Z", 1, L"a", 1, 0, 0, 0) != 3 ||
       CompareStringEx(0, 0x80000000, L"a", 1, L"a", 1, 0, 0, 0) ||

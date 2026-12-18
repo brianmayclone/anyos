@@ -148,19 +148,10 @@ CRT const u16 *__pctype_func(void) {
 
 CRT int ___mb_cur_max_func(void) { return 1; } // Single-byte C locale
 
-int __stdcall CompareStringEx(const u16 *, u32, const u16 *, int, const u16 *, int, const void *,
-                              const void *, intptr_t);
+int __stdcall CompareStringW(u32, u32, const u16 *, int, const u16 *, int);
 void *malloc(size_t);
 void free(void *);
 
-int WIN(CompareStringW, 24)
-    CompareStringW(u32 locale, u32 flags, const u16 *a, int na, const u16 *b, int nb) {
-    if (locale && locale != 0x400 && locale != 0x800 && locale != 0x7f && locale != 0x409) {
-        SetLastError(87);
-        return 0;
-    }
-    return CompareStringEx(NULL, flags, a, na, b, nb, NULL, NULL, 0);
-}
 int WIN(CompareStringA, 24)
     CompareStringA(u32 locale, u32 flags, const char *a, int na, const char *b, int nb) {
     if (!a || !b || na < -1 || nb < -1) {

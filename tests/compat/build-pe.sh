@@ -103,6 +103,7 @@ EXPORTS
  QueryUnbiasedInterruptTime
  ExpandEnvironmentStringsW
  CompareStringEx
+ CompareStringW
  CompareStringOrdinal
  InitOnceBeginInitialize
  InitOnceComplete

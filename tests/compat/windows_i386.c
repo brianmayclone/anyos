@@ -13,6 +13,7 @@ API void OutputDebugStringW(const uint16_t *);
 API int ProcessIdToSessionId(u32, u32 *);
 API void SetLastError(u32);
 API u32 GetLastError(void);
+API int CompareStringW(u32, u32, const uint16_t *, int, const uint16_t *, int);
 #include "windows_once.h"
 API u32 GetStdHandle(int);
 API int WriteFile(u32, const void *, u32, u32 *, void *);
@@ -1694,6 +1695,12 @@ int mainCRTStartup(void) {
         return 1;
     if (!teb[8] || teb[8] != GetCurrentProcessId() || teb[9] != GetCurrentThreadId())
         return 2;
+    if (CompareStringW(0x409, 1, L"Test", -1, L"test!", 4) != 2 ||
+        CompareStringW(0x400, 0, L"Z", 1, L"a", 1) != 3 ||
+        CompareStringW(0x7f, 0, L"a", 1, L"b", 1) != 1 ||
+        CompareStringW(0xffff, 0, L"Z", 1, L"a", 1) || GetLastError() != 87 ||
+        CompareStringW(0, 0x80000000, L"A", 1, L"a", 1) || GetLastError() != 1004)
+        return 181;
     u32 session = ~0u;
     if (ProcessIdToSessionId(0, &session) || session != ~0u || ProcessIdToSessionId(teb[8], 0) ||
         !ProcessIdToSessionId(teb[8], &session) || session != ((u32 *)teb[12])[0x1d4 / 4])

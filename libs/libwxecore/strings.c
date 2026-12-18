@@ -104,6 +104,18 @@ API(CompareStringEx, 36) int CompareStringEx(const Unit *locale, unsigned flags,
     return compare(a, na, b, nb, flags & IGNORE_CASE, 1);
 }
 
+// Keep the LCID and locale-name APIs on the same comparison path on
+// both PE architectures. The locale profile accepts invariant, default
+// and en-US requests. Unsupported LCIDs must not silently change ordering.
+API(CompareStringW, 24) int CompareStringW(unsigned locale, unsigned flags,
+                                         const Unit *a, int na, const Unit *b, int nb) {
+    if (locale && locale != 0x400 && locale != 0x800 && locale != 0x7f && locale != 0x409) {
+        SetLastError(INVALID_PARAMETER);
+        return 0;
+    }
+    return CompareStringEx(NULL, flags, a, na, b, nb, NULL, NULL, 0);
+}
+
 API(StringFromGUID2, 12) int StringFromGUID2(const uint8_t *guid, Unit *out, int capacity) {
     if (!guid || !out || capacity < 39)
         return 0;

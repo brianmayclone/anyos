@@ -15,6 +15,7 @@ EXPORTS
  ProcessIdToSessionId@8
  SetLastError@4
  GetLastError@0
+ CompareStringW@24
  InitOnceExecuteOnce@16
  GlobalAlloc@8
  GlobalFree@4
