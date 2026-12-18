@@ -55,6 +55,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_winrt.h"
 #include "windows_sddl.h"
 #include "windows_named_events.h"
+#include "windows_heap_size.h"
 IMPORT unsigned CoInitializeEx(void *, unsigned);
 IMPORT unsigned CoInitialize(void *);
 IMPORT unsigned CoGetApartmentType(int *, int *);
@@ -336,6 +337,9 @@ void test_runtime(void) {
     int named_event_error = test_named_events();
     if (named_event_error)
         ExitProcess(named_event_error);
+    int heap_size_error = test_heap_size();
+    if (heap_size_error)
+        ExitProcess(heap_size_error);
     // The vtable is outside the data argument passed to VCRUNTIME.
     static struct {
         const char *cached;

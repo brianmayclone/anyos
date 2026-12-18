@@ -125,7 +125,6 @@ CRT void *calloc(size_t n, size_t width) {
     return malloc(n * width);
 }
 CRT void *realloc(void *p, size_t n) { return PTR(wxe_call(0x202, U(p), n, 0, 0)); }
-CRT size_t _msize(void *p) { return wxe_call(0x203, U(p), 0, 0, 0); }
 u32 WIN(GetProcessHeap, 0) GetProcessHeap(void) { return DWORD(DWORD(teb() + 0x30) + 0x18); }
 void *WIN(HeapAlloc, 12) HeapAlloc(u32 heap, u32 flags, u32 n) {
     if (heap != GetProcessHeap() || (flags & ~9u)) {
@@ -1218,18 +1217,7 @@ int WIN(LoadStringW, 16) LoadStringW(u32 module, u32 id, u16 *out, int cap) {
     return count;
 }
 
-u32 WIN(HeapSize, 12) HeapSize(u32 heap, u32 flags, void *p) {
-    if (heap != GetProcessHeap() || (flags & ~1u) || !p) {
-        SetLastError(87);
-        return UINT32_MAX;
-    }
-    size_t size = _msize(p);
-    if (!size) {
-        SetLastError(87);
-        return UINT32_MAX;
-    }
-    return size;
-}
+size_t __stdcall HeapSize(uintptr_t, u32, const void *);
 void *WIN(HeapReAlloc, 16) HeapReAlloc(u32 heap, u32 flags, void *p, u32 n) {
     if (heap != GetProcessHeap() || !p || (flags & ~25u)) {
         SetLastError(87);

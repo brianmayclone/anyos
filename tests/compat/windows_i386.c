@@ -1542,6 +1542,7 @@ static int list_test(void) {
 #include "windows_ucrt_strings.h"
 #include "windows_sddl.h"
 #include "windows_named_events.h"
+#include "windows_heap_size.h"
 #include "windows_ucrt_files.h"
 
 static int file_test(void) {
@@ -1908,6 +1909,9 @@ int mainCRTStartup(void) {
     int named_event_error = test_named_events();
     if (named_event_error)
         return named_event_error;
+    int heap_size_error = test_heap_size();
+    if (heap_size_error)
+        return heap_size_error;
     int file_error = shared_stream_test();
     if (file_error)
         return file_error;

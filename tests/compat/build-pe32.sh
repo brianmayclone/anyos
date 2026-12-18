@@ -71,6 +71,8 @@ EXPORTS
  GetProcessMitigationPolicy@16
  GetProcessHeap@0
  HeapAlloc@12
+ HeapReAlloc@16
+ HeapSize@12
  HeapFree@12
  GetCommandLineA@0
  GetModuleHandleA@4
@@ -339,6 +341,10 @@ EXPORTS
  _beginthreadex
  _endthreadex
  _errno
+ _msize
+ malloc
+ realloc
+ free
  _configure_narrow_argv
  _configure_wide_argv
  __p___argc

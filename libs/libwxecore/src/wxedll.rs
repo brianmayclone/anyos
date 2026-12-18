@@ -316,8 +316,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:heap:realloc" => heap_realloc_win_stub(),
         // HeapFree(heap, flags, ptr): ptr=r8.
         "win32:heap:free" => priv_syscall_from_r8(0x0201),
-        // HeapSize(heap, flags, ptr): ptr=r8.
-        "win32:heap:size" => priv_syscall_from_r8(0x0203),
+        // HeapSize and _msize translate errors separately in wxegdi.
+        "win32:heap:block-size" => priv_syscall_stub(0x0203),
         // CRT heap: malloc(size)/free(ptr)/realloc(ptr,size)/calloc(n,size).
         "crt:leaf" | "rtl:version" => crt_leaf(name),
         "crt:wgetmainargs" => getmainargs(true),

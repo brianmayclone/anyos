@@ -89,10 +89,26 @@ pub(super) fn wxe_heap_realloc(ptr: u64, size: u64) -> u64 {
 }
 
 pub(super) fn wxe_heap_size(ptr: u64) -> u64 {
-    if ptr == 0 {
+    // Both ABIs return a pointer exactly one header past a page boundary.
+    // The header lives in user memory. Reject an inconsistent size or
+    // mapping instead of exposing arbitrary preceding data as a length.
+    let Some(base) = ptr.checked_sub(WXE_HEAP_HEADER) else {
+        return 0;
+    };
+    if base == 0 || base % PAGE_SIZE != 0 {
         return 0;
     }
-    read_user_u64(ptr - WXE_HEAP_HEADER + 8).unwrap_or(0)
+    let Some(header) = crate::syscall::handlers::helpers::copy_user_bytes(base, 16, 16) else {
+        return 0;
+    };
+    let total = u64::from_le_bytes(header[..8].try_into().unwrap());
+    let size = u64::from_le_bytes(header[8..].try_into().unwrap());
+    if !(1..=WXE_HEAP_MAX_BLOCK).contains(&size)
+        || total != align_up(size + WXE_HEAP_HEADER, PAGE_SIZE)
+    {
+        return 0;
+    }
+    size
 }
 
 /// WriteConsoleW: convert `count` UTF-16 units to UTF-8 and write to the fd.
