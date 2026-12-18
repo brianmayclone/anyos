@@ -602,7 +602,8 @@ fn load_runtime_entries() -> Vec<RuntimeEntry> {
         } else {
             runtime.push(RuntimeEntry {
                 name: String::from(name),
-                state: String::from("stopped"),
+                // Empty = the service never published a state to AMI.
+                state: String::new(),
                 error: String::new(),
             });
             runtime.len() - 1
@@ -627,10 +628,43 @@ fn load_runtime_entries() -> Vec<RuntimeEntry> {
 }
 
 fn read_runtime_state(runtime: &[RuntimeEntry], name: &str) -> (String, String) {
-    if let Some(entry) = runtime.iter().find(|entry| entry.name == name) {
-        return (entry.state.clone(), entry.error.clone());
+    let published = runtime.iter().find(|entry| entry.name == name);
+    let alive = service_thread_alive(name);
+    let (state, error) = match published {
+        Some(entry) => (entry.state.as_str(), entry.error.clone()),
+        None => ("", String::new()),
+    };
+    // Services that never call notify_ready (or published before amid was
+    // restarted) have no state in AMI: fall back to the live thread list, the
+    // same source `svc status` uses.
+    if state.is_empty() {
+        let s = if alive { "running" } else { "stopped" };
+        return (String::from(s), error);
     }
-    (String::from("stopped"), String::new())
+    // A published "ready"/"starting" is stale when the process is gone.
+    if !alive && matches!(state, "ready" | "running" | "starting") {
+        return (String::from("stopped"), error);
+    }
+    (String::from(state), error)
+}
+
+/// True if a live thread (state ready/running/blocked) carries the service name.
+fn service_thread_alive(name: &str) -> bool {
+    const ENTRY: usize = 80;
+    const MAX: usize = 256;
+    let mut buf = alloc::vec![0u8; ENTRY * MAX];
+    let count = anyos_std::sys::sysinfo(1, &mut buf);
+    if count == u32::MAX {
+        return false;
+    }
+    let want = name.as_bytes();
+    for row in buf.chunks_exact(ENTRY).take((count as usize).min(MAX)) {
+        let len = row[8..8 + 23].iter().position(|b| *b == 0).unwrap_or(23);
+        if &row[8..8 + len] == want && row[5] <= 2 {
+            return true;
+        }
+    }
+    false
 }
 
 fn refresh_visible() {
