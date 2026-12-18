@@ -277,6 +277,58 @@ fn window(xid: u32, parent: u32, w: u16, h: u16) -> Vec<u8> {
     b
 }
 #[test]
+fn cached_pixmaps_do_not_exhaust_window_slots_or_abort_pipelined_create_gc() {
+    let mut tree = Drawables::default();
+    let mut pix = req(53, 24, 16);
+    put32(&mut pix, 8, 1);
+    put16(&mut pix, 12, 80);
+    put16(&mut pix, 14, 16);
+    for i in 0..1024 {
+        put32(&mut pix, 4, 0x200000 + i);
+        tree.create(&pix).unwrap();
+    }
+    let mut gc = req(55, 0, 16);
+    put32(&mut gc, 4, 0x202000);
+    put32(&mut gc, 8, 0x200080);
+    assert!(tree.create_gc(40, &gc).is_ok());
+    // At the pixmap limit the client can still create actual windows.
+    for i in 0..128 {
+        tree.create(&window(0x201000 + i, 1, 1, 1)).unwrap();
+    }
+    assert!(tree.create(&window(0x201080, 1, 1, 1)).is_err());
+    let rejected = 0x200400;
+    put32(&mut pix, 4, rejected);
+    assert!(tree.create(&pix).is_err());
+    put32(&mut gc, 8, rejected);
+    assert_eq!(tree.create_gc(42, &gc).err(), Some(protocol::error(42, 9, 55, rejected)));
+    tree.remove(0x200080);
+    tree.create(&pix).unwrap();
+    assert!(tree.create_gc(43, &gc).is_ok());
+}
+
+#[test]
+fn create_gc_checks_length_and_uses_drawable_depth() {
+    let mut tree = Drawables::default();
+    let mut pix = req(53, 32, 16);
+    put32(&mut pix, 4, 4);
+    put32(&mut pix, 8, 1);
+    put16(&mut pix, 12, 1);
+    put16(&mut pix, 14, 1);
+    tree.create(&pix).unwrap();
+    let mut gc = req(55, 0, 20);
+    put32(&mut gc, 4, 5);
+    put32(&mut gc, 8, 4);
+    put32(&mut gc, 12, 4);
+    put32(&mut gc, 16, 0x12345678);
+    assert_eq!(tree.create_gc(1, &gc).unwrap().color, 0x12345678);
+    put32(&mut gc, 8, 1);
+    assert_eq!(tree.create_gc(2, &gc).unwrap().color, 0xff345678);
+    for n in [12, 16] {
+        assert_eq!(tree.create_gc(3, &gc[..n]).err(), Some(protocol::error(3, 16, 55, 0)));
+    }
+}
+
+#[test]
 fn offscreen_image_survives_free_and_clipped_child_motion() {
     let mut tree = Drawables::default();
     tree.create(&window(4, 1, 5, 2)).unwrap();

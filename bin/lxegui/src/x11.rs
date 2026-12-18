@@ -1273,24 +1273,39 @@ impl Display {
                     send(fd, &reply)?;
                 }
             }
-            55 | 56 => {
-                let start = if b[0] == 55 { 16 } else { 12 };
-                if b.len() < start || self.gc.len() > 1024 {
-                    return Err("invalid graphics context");
-                }
-                let depth = if b[0] == 55 && id(b, 8) != ROOT {
-                    self.tree.get(id(b, 8))?.depth
-                } else {
-                    24
+            55 => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                let gc = match self.tree.create_gc(seq, b) {
+                    Ok(gc) => gc,
+                    Err(error) => return send(fd, &error),
                 };
-                let gc = self.gc.entry(id(b, 4))
-                    .or_insert_with(|| GraphicsContext::for_depth(depth));
-                gc.change(id(b, start - 4), &b[start..])?;
+                let xid = id(b, 4);
+                if self.gc.contains_key(&xid) {
+                    return send(fd, &protocol::error(seq, 14, 55, xid));
+                }
+                if self.gc.len() >= 1024 {
+                    return send(fd, &protocol::error(seq, 11, 55, 0));
+                }
+                self.gc.insert(xid, gc);
+            }
+            // A rejected CreateGC may already have dependent requests in flight.
+            56 | 57 | 59 | 60 if b.len() >= 8 && !self.gc.contains_key(&id(b, 4)) => {
+                return send(
+                    fd,
+                    &protocol::error(SEQUENCE.load(Ordering::Relaxed), 13, b[0], id(b, 4)),
+                );
+            }
+            56 if b.len() >= 12 => {
+                if let Some(gc) = self.gc.get_mut(&id(b, 4)) {
+                    gc.change(id(b, 8), &b[12..])?;
+                }
             }
             57 if b.len() == 16 => {
                 let (src, dst) = (id(b, 4), id(b, 8));
                 if src != dst {
-                    let mut gc = self.gc.remove(&dst).ok_or("missing destination GC")?;
+                    let Some(mut gc) = self.gc.remove(&dst) else {
+                        return send(fd, &protocol::error(SEQUENCE.load(Ordering::Relaxed), 13, 57, dst));
+                    };
                     gc.copy_from(self.gc.get(&src).ok_or("missing source GC")?, id(b, 12));
                     self.gc.insert(dst, gc);
                 }
@@ -1323,7 +1338,12 @@ impl Display {
                         &protocol::error(SEQUENCE.load(Ordering::Relaxed), 2, b[0], id(b, 28)),
                     );
                 }
-                let gc = self.gc.get(&id(b, 12)).ok_or("missing graphics context")?;
+                let Some(gc) = self.gc.get(&id(b, 12)) else {
+                    return send(
+                        fd,
+                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), 13, b[0], id(b, 12)),
+                    );
+                };
                 self.tree.copy_area(b, gc)?;
                 self.dirty = true;
                 if gc.exposures {

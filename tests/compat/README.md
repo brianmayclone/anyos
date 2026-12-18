@@ -208,6 +208,22 @@ arbeitet in einem temporären Snapshot. In diesem Modus wird Writer in
 derselben Sitzung neu gestartet. Die Dateinamen `roundtrip.odt` und
 `formula.ods` müssen im Testprofil frei sein.
 
+Für den zusätzlichen [Calc-Test im App Store](https://github.com/brianmayclone/anyos/issues/568)
+zwei Testdateien mit denselben Zellen als XLSX und ODS vorbereiten. In A1
+steht `12`, in A2 `30` und in A3 die Formel `=A1+A2`.
+
+1. In einem frischen Benutzerprofil LibreOffice über den App Store
+   installieren. Nach „LibreOffice Calc“ suchen und das Ergebnis öffnen.
+   Eine leere Tabelle muss erscheinen.
+2. Die XLSX-Datei öffnen und A3 auf `42` prüfen. Über „Speichern unter“
+   eine Kopie im selben Format im eigenen Ordner anlegen.
+3. A1 auf `15` ändern, speichern, die Kopie schließen und erneut öffnen.
+   A3 muss `45` zeigen und die Formelzeile weiterhin `=A1+A2` enthalten.
+4. Die Kopie schließen und die Schritte 2 und 3 mit der ODS-Datei
+   **im selben Prozess** wiederholen. Ein Neustart zwischen den Formaten
+   verdeckt den [Abbruch beim zweiten Dokument](https://github.com/brianmayclone/anyos/issues/576).
+5. Calc beenden, aus dem Programme-Ordner starten und beide Kopien prüfen.
+
 Für den [Windows-Test](../../docs/wxe/cli.md#libreoffice) muss das originale
 Programm seine Versionszeile ausgeben und mit Code 0 enden. Der Start der
 grafischen Oberfläche wird getrennt in [#7](https://github.com/brianmayclone/anyos/issues/7)

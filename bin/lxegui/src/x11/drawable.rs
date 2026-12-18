@@ -463,6 +463,24 @@ pub(super) struct Drawables {
     pub children: Vec<u32>,
 }
 impl Drawables {
+    // A client can pipeline CreatePixmap and CreateGC. If the pixmap was
+    // rejected, report BadDrawable on this request without closing the display.
+    pub fn create_gc(&self, seq: u16, b: &[u8]) -> core::result::Result<GraphicsContext, [u8; 32]> {
+        use super::protocol::error;
+        if b.len() < 16 || b.len() != 16 + 4 * id(b, 12).count_ones() as usize {
+            return Err(error(seq, 16, 55, 0));
+        }
+        let drawable = id(b, 8);
+        let depth = if drawable == 1 {
+            24
+        } else {
+            self.get(drawable).map_err(|_| error(seq, 9, 55, drawable))?.depth
+        };
+        let mut gc = GraphicsContext::for_depth(depth);
+        gc.change(id(b, 12), &b[16..]).map_err(|_| error(seq, 16, 55, 0))?;
+        Ok(gc)
+    }
+
     pub fn window_depth(&self, b: &[u8]) -> Option<u8> {
         let parent_depth = if id(b, 8) == 1 { 24 } else { self.get(id(b, 8)).ok()?.depth };
         let depth = if b[1] == 0 { parent_depth } else { b[1] };
@@ -529,9 +547,13 @@ impl Drawables {
         } else {
             (coord(b, 12), coord(b, 14), word(b, 16), word(b, 18))
         };
+        // Keep the window cap independent of small pixmaps cached by desktop
+        // toolkits. Both types still share the same pixel budget in available().
+        let limit = if pixmap { 1024 } else { 128 };
         if xid <= 3 || xid == super::protocol::ARGB_VISUAL
             || self.surfaces.contains_key(&xid)
-            || self.surfaces.len() >= 128
+            || (self.surfaces.len() >= limit
+                && self.surfaces.values().filter(|s| (s.parent == 0) == pixmap).count() >= limit)
             || w == 0
             || h == 0
             || w > 4096
