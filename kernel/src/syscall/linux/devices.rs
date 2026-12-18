@@ -8,7 +8,7 @@ use crate::{
         vfs::tmpfs,
     },
     task::{
-        device_groups::{Error, Membership, Selector},
+        device_groups::{Error, Member, Selector},
         scheduler,
     },
 };
@@ -16,6 +16,7 @@ use alloc::format;
 use core::fmt::Write;
 
 pub(super) const MOUNT: &str = "/sys/fs/cgroup";
+pub(super) const SERVICE: &str = "/sys/fs/cgroup/systemd";
 const ROOT: &str = "/sys/fs/cgroup/devices";
 pub(super) const DIR: u16 = 0x400;
 const PROCS: u16 = DIR + 1;
@@ -33,8 +34,29 @@ const FILES: [(&str, u16); 5] = [
     ("devices.list", LIST),
 ];
 
-fn current() -> Option<Membership> {
-    scheduler::current_linux_identity().devices
+fn current() -> Option<Member> {
+    Some(scheduler::current_linux_identity().devices?.devices)
+}
+
+fn hierarchy(service: bool) -> Option<Member> {
+    let membership = scheduler::current_linux_identity().devices?;
+    Some(if service {
+        membership.service
+    } else {
+        membership.devices
+    })
+}
+
+fn named(id: u32) -> bool {
+    hierarchy(true).is_some_and(|m| m.by_id(id).is_some())
+}
+
+pub(super) fn dev(id: u32) -> u32 {
+    if named(id) {
+        61
+    } else {
+        60
+    }
 }
 
 fn admin() -> bool {
@@ -42,7 +64,7 @@ fn admin() -> bool {
     !identity.sealed()
         && identity.scope.is_none()
         && scheduler::current_thread_uid() == 0
-        && identity.devices.is_some_and(|m| m.group.root())
+        && identity.devices.is_some_and(|m| m.devices.group.root())
 }
 
 pub(super) fn mounted(file: u16) -> bool {
@@ -79,7 +101,15 @@ pub(super) fn show(out: &mut String, info: bool) {
             out,
             "45001 45000 0:60 / {ROOT} rw,nosuid,nodev,noexec - cgroup cgroup rw,devices"
         );
+        let _ = writeln!(
+            out,
+            "45002 45000 0:61 / {SERVICE} rw,nosuid,nodev,noexec - cgroup cgroup rw,name=systemd"
+        );
     } else {
+        let _ = writeln!(
+            out,
+            "cgroup {SERVICE} cgroup rw,nosuid,nodev,noexec,name=systemd 0 0"
+        );
         let _ = writeln!(out, "tmpfs {MOUNT} tmpfs ro,nosuid,nodev,noexec 0 0");
         let _ = writeln!(
             out,
@@ -88,22 +118,38 @@ pub(super) fn show(out: &mut String, info: bool) {
     }
 }
 
-fn local(path: &str) -> Option<&str> {
+fn local(path: &str) -> Option<(bool, &str)> {
+    if linux_path_under_rootfs(SERVICE, path) {
+        return Some((
+            true,
+            if path == SERVICE {
+                "/"
+            } else {
+                &path[SERVICE.len()..]
+            },
+        ));
+    }
     if !linux_path_under_rootfs(ROOT, path) {
         return None;
     }
-    Some(if path == ROOT {
-        "/"
-    } else {
-        &path[ROOT.len()..]
-    })
+    Some((
+        false,
+        if path == ROOT {
+            "/"
+        } else {
+            &path[ROOT.len()..]
+        },
+    ))
 }
 
 pub(super) fn lookup(path: &str) -> Option<(u16, u32)> {
-    let path = local(path)?;
-    let m = current()?;
+    let (service, path) = local(path)?;
+    let m = hierarchy(service)?;
     if let Some((parent, name)) = path.rsplit_once('/') {
         if let Some((_, file)) = FILES.iter().find(|(n, _)| *n == name) {
+            if service && !matches!(*file, PROCS | TASKS) {
+                return None;
+            }
             let group = m.find(if parent.is_empty() { "/" } else { parent })?;
             return Some((*file, group.id));
         }
@@ -112,8 +158,10 @@ pub(super) fn lookup(path: &str) -> Option<(u16, u32)> {
 }
 
 pub(super) fn path(file: u16, id: u32) -> Option<String> {
-    let group = current()?.by_id(id)?;
-    let mut name = format!("{ROOT}{}", group.path.trim_end_matches('/'));
+    let service = named(id);
+    let group = hierarchy(service)?.by_id(id)?;
+    let root = if service { SERVICE } else { ROOT };
+    let mut name = format!("{root}{}", group.path.trim_end_matches('/'));
     if file != DIR {
         name.push('/');
         name.push_str(FILES.iter().find(|(_, f)| *f == file)?.0);
@@ -122,7 +170,8 @@ pub(super) fn path(file: u16, id: u32) -> Option<String> {
 }
 
 pub(super) fn entries(id: u32) -> Vec<(String, u16, u32)> {
-    let Some(m) = current() else {
+    let service = named(id);
+    let Some(m) = hierarchy(service) else {
         return Vec::new();
     };
     if m.by_id(id).is_none() {
@@ -130,6 +179,9 @@ pub(super) fn entries(id: u32) -> Vec<(String, u16, u32)> {
     }
     let mut entries = Vec::new();
     for (name, file) in FILES {
+        if service && !matches!(file, PROCS | TASKS) {
+            continue;
+        }
         entries.push((String::from(name), file, id));
     }
     for child in m.children(id) {
@@ -157,7 +209,7 @@ pub(super) fn change_dir(native: &str, create: bool) -> Option<u64> {
     }
     let name = linux_strip_rootfs(native);
     let visible = mounts::pseudo(&name);
-    let rel = local(&visible)?;
+    let (service, rel) = local(&visible)?;
     if !admin() {
         return Some(linux_err(EPERM));
     }
@@ -174,7 +226,7 @@ pub(super) fn change_dir(native: &str, create: bool) -> Option<u64> {
     {
         return Some(linux_err(EINVAL));
     }
-    let m = current()?;
+    let m = hierarchy(service)?;
     let result = if create { m.create(rel) } else { m.remove(rel) };
     Some(result.map_or_else(|e| linux_err(errno(e)), |_| 0))
 }
@@ -239,7 +291,7 @@ pub(super) fn stat(file: u16, id: u32, ptr: u64, extended: bool) -> u64 {
     };
     writer(
         ptr,
-        60,
+        dev(id) as u64,
         ((id as u64) << 16) | file as u64,
         (file == DIR) as u32,
         0,
@@ -252,7 +304,7 @@ pub(super) fn stat(file: u16, id: u32, ptr: u64, extended: bool) -> u64 {
 }
 
 pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
-    let Some(m) = current() else {
+    let Some(m) = hierarchy(mounted(file) && named(id)) else {
         return Vec::new();
     };
     let mut out = String::new();
@@ -266,7 +318,8 @@ pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
         }
         MEMBERSHIP => {
             if let Some(target) = scheduler::device_membership(id) {
-                let _ = writeln!(out, "1:devices:{}", target.group.path);
+                let _ = writeln!(out, "1:devices:{}", target.devices.group.path);
+                let _ = writeln!(out, "2:name=systemd:{}", target.service.group.path);
             }
         }
         PROCS | TASKS if m.by_id(id).is_some() => {
@@ -360,7 +413,7 @@ pub(super) fn write(file: u16, id: u32, ptr: u64, len: u64) -> u64 {
         }
         let bytes = handlers::helpers::copy_user_bytes(ptr, len as usize, 4096).ok_or(EFAULT)?;
         let text = core::str::from_utf8(&bytes).map_err(|_| EINVAL)?.trim();
-        let mut m = current().ok_or(EPERM)?;
+        let mut m = hierarchy(matches!(file, PROCS | TASKS) && named(id)).ok_or(EPERM)?;
         match file {
             ALLOW | DENY => {
                 let (rule, bits) = rule(text)?;

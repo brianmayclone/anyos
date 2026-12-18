@@ -29,7 +29,7 @@ pub(super) const IP_FORWARD: u16 = 147;
 
 fn can_route() -> bool {
     netns::current_id() == 0 && netns::authorized()
-        && crate::task::scheduler::current_linux_identity().devices.is_some_and(|m| m.group.root())
+        && crate::task::scheduler::current_linux_identity().devices.is_some_and(|m| m.devices.group.root())
 }
 
 pub(super) fn write_forwarding(ptr: u64, len: u64) -> u64 {
@@ -1746,6 +1746,8 @@ fn private_mounts(info: bool) -> Option<String> {
         let source = bind.source.replace(' ', "\\040");
         let shared = if info && bind.shared != 0 {
             format!(" shared:{}", bind.shared)
+        } else if info && bind.master != 0 {
+            format!(" master:{}", bind.master)
         } else {
             String::new()
         };
@@ -1776,7 +1778,8 @@ fn private_mounts(info: bool) -> Option<String> {
             }
             let exec = if q.noexec { ",noexec" } else { "" };
             let access = if ram.readonly { "ro" } else { "rw" };
-            let options = format!("{},nosuid,nodev{},relatime", access, exec);
+            let atime = if q.strict_atime { "strictatime" } else { "relatime" };
+            let options = format!("{},nosuid,nodev{},{}", access, exec, atime);
             if info {
                 let _ = writeln!(out, "{} {} {}:{} {} {} {}{} - tmpfs tmpfs rw,size={}k,nr_inodes={}",
                     id, parent, q.dev >> 8, q.dev & 255, source, target, options, shared, q.max_pages * 4, q.max_nodes);

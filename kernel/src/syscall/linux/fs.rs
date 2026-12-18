@@ -1886,8 +1886,8 @@ pub(super) fn linux_statfs(path_ptr: u64, buf_ptr: u64) -> u64 {
         return linux_err(ENOENT);
     }
     let abs = lookup_path!(raw_path);
-    if let Some((file, _)) = linux_proc_node(&abs) {
-        return virtual_statfs(file, buf_ptr);
+    if let Some((file, id)) = linux_proc_node(&abs) {
+        return virtual_statfs(file, id, buf_ptr);
     }
     let translated = linux_translate_absolute_path(&abs);
     let path = match linux_resolve_translated_path(&translated, true, false) {
@@ -1900,7 +1900,7 @@ pub(super) fn linux_statfs(path_ptr: u64, buf_ptr: u64) -> u64 {
 pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
     use crate::fs::fd_table::FdKind;
     let path = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
-        Some(FdKind::LinuxProc { file, .. }) => return virtual_statfs(file, buf_ptr),
+        Some(FdKind::LinuxProc { file, pid, .. }) => return virtual_statfs(file, pid, buf_ptr),
         Some(FdKind::LinuxPath { id }) => {
             if let Some((node, readonly)) = opath::ram(id) {
                 let readonly = readonly || opath::attached_path(id, false).is_ok_and(|path| mounts::readonly(&path));
@@ -1930,8 +1930,8 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
     }
 }
 
-fn virtual_statfs(file: u16, ptr: u64) -> u64 {
-    if devices::mounted(file) { return write_statfs(ptr, 0x27e0_eb, 60, 0, 0); }
+fn virtual_statfs(file: u16, id: u32, ptr: u64) -> u64 {
+    if devices::mounted(file) { return write_statfs(ptr, 0x27e0_eb, devices::dev(id), 0, 0); }
     if namespace_type(file).is_some() {
         return write_statfs(ptr, 0x6E73_6673, 0, 0, 0);
     }

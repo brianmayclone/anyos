@@ -132,12 +132,12 @@ struct Hierarchy {
 }
 
 #[derive(Clone)]
-pub(crate) struct Membership {
+pub(crate) struct Member {
     pub group: Arc<Group>,
     tree: Arc<Hierarchy>,
 }
 
-impl core::fmt::Debug for Membership {
+impl core::fmt::Debug for Member {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_tuple("Devices").field(&self.group.id).finish()
     }
@@ -148,7 +148,7 @@ fn next_id() -> Option<u32> {
         .ok()
 }
 
-impl Membership {
+impl Member {
     pub fn new() -> Option<Self> {
         let group = Arc::new(Group {
             id: next_id()?,
@@ -271,5 +271,26 @@ impl Membership {
         }
         let result = group.policy.lock().apply(allow, selector, bits);
         result
+    }
+}
+
+/// Two independent cgroup v1 hierarchies per LXE launch. The named
+/// hierarchy tracks processes only and never authorizes device operations.
+#[derive(Clone, Debug)]
+pub(crate) struct Membership {
+    pub devices: Member,
+    pub service: Member,
+}
+
+impl Membership {
+    pub fn new() -> Option<Self> {
+        Some(Self {
+            devices: Member::new()?,
+            service: Member::new()?,
+        })
+    }
+
+    pub fn same_tree(&self, other: &Self) -> bool {
+        self.devices.same_tree(&other.devices) && self.service.same_tree(&other.service)
     }
 }

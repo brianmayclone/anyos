@@ -85,6 +85,21 @@ pub(super) fn content(packed: u32) -> Option<String> {
             file,
             pid,
             position,
+            ..
+        } if devices::mounted(file) => {
+            let kind = file & !(PROC_WRITEONLY | PROC_WRITABLE);
+            let path = devices::path(kind, pid)?;
+            (
+                position as u64,
+                path,
+                ((pid as u64) << 16) | kind as u64,
+                false,
+            )
+        }
+        FdKind::LinuxProc {
+            file,
+            pid,
+            position,
             mount,
         } if !devices::mounted(file) && !loopdev::is_device(file) => {
             let path = linux_proc_fd_path(file, pid).unwrap_or_else(|| String::from("/proc"));
@@ -99,6 +114,8 @@ pub(super) fn content(packed: u32) -> Option<String> {
     };
     let mount = if linux_path_under_rootfs("/sys/fs/cgroup/devices", &path) {
         45001
+    } else if linux_path_under_rootfs(devices::SERVICE, &path) {
+        45002
     } else if linux_path_under_rootfs(devices::MOUNT, &path) {
         45000
     } else {

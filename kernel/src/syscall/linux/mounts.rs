@@ -486,6 +486,15 @@ fn stack_root(ns: &MountNamespace, new: &str) -> Result<(), i32> {
     Ok(())
 }
 
+/// A strict ancestor pinned at its original disk name may move into
+/// put_old. A shared, read-only or aliased ancestor must not be bypassed.
+fn disk_ancestor(bind: &DirectoryBind, child: &str) -> bool {
+    bind.shared == 0 && bind.flags == 0 && bind.ram.is_none()
+        && bind.source == bind.target && bind.target.as_ref() != child
+        && matches!(bind.entry, Some(BindEntry::CoveredDirectory { .. }))
+        && linux_path_under_rootfs(&bind.target, child)
+}
+
 fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     let ns = writable()?;
     let new = bind_path(new_root)?;
@@ -519,7 +528,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     }
     let shm = dev_shm::initial(&current_linux_rootfs())?;
     let mut table = ns.bindings.lock();
-    if pivoted(&table) || table.iter().any(|b| b.shared != 0) {
+    if pivoted(&table) || table.iter().any(|b| b.shared != 0 || (b.master != 0 && !disk_ancestor(b, &new))) {
         return Err(EOPNOTSUPP);
     }
     let entry = covering(&table, &new).ok_or(EINVAL)?;
@@ -541,7 +550,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     if table
         .iter()
         .any(|b| linux_path_under_rootfs(&old, &b.target)
-            || (b.ram.is_none() && !core::ptr::eq(b, entry)))
+            || (b.ram.is_none() && !core::ptr::eq(b, entry) && !(disk_root && disk_ancestor(b, &new))))
     {
         return Err(EBUSY);
     }
@@ -550,6 +559,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
             shared: 0,
+            master: 0,
             target: Arc::from(dev_shm::PATH),
             source: Arc::from("/"),
             flags: MS_NOSUID | MS_NODEV,
@@ -568,6 +578,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         pin: Arc::new(()),
         mount_id: 0,
         shared: 0,
+        master: 0,
         source: Arc::from("/"),
         target: Arc::from(dest),
         flags: 0,
@@ -606,6 +617,7 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
+        master: 0,
         source: Arc::from("/proc"),
         target: Arc::from(target),
         flags: 0,
@@ -615,8 +627,20 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
     Ok(())
 }
 
+fn quantity(value: &str) -> Result<usize, i32> {
+    let (amount, scale) = match value.as_bytes().last() {
+        Some(b'k' | b'K') => (&value[..value.len() - 1], 1024),
+        Some(b'm' | b'M') => (&value[..value.len() - 1], 1024 * 1024),
+        _ => (value, 1),
+    };
+    if !amount.bytes().all(|c| c.is_ascii_digit()) { return Err(EINVAL); }
+    amount.parse::<usize>().ok().and_then(|n| n.checked_mul(scale))
+        .filter(|&n| n > 0).ok_or(EINVAL)
+}
+
 fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
-    if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT) != 0 {
+    const MS_STRICTATIME: u64 = 1 << 24;
+    if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_STRICTATIME) != 0 {
         return Err(EOPNOTSUPP);
     }
     let text = if data != 0 {
@@ -636,19 +660,17 @@ fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
                     return Err(EINVAL);
                 }
             }
-            "size" => {
-                let (amount, scale) = match value.as_bytes().last() {
-                    Some(b'k' | b'K') => (&value[..value.len() - 1], 1024),
-                    Some(b'm' | b'M') => (&value[..value.len() - 1], 1024 * 1024),
-                    _ => (value, 1),
-                };
-                size = amount
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|n| n.checked_mul(scale))
-                    .ok_or(EINVAL)?;
+            // Linux tools express quotas relative to machine RAM. Retain the
+            // private pool ceiling and expose the effective limits in statfs.
+            "size" if value.ends_with('%') => {
+                let percent = quantity(&value[..value.len() - 1])?;
+                if percent > 100 { return Err(EINVAL); }
+                let pages = crate::memory::physical::total_frames()
+                    .checked_mul(percent).ok_or(EINVAL)? / 100;
+                size = pages.min(tmpfs::MAX_BYTES / tmpfs::PAGE) * tmpfs::PAGE;
             }
-            "nr_inodes" => nodes = value.parse().map_err(|_| EINVAL)?,
+            "size" => size = quantity(value)?,
+            "nr_inodes" => nodes = quantity(value)?.min(tmpfs::MAX_NODES),
             "uid" | "gid" => {
                 let id = value.parse::<u16>().map_err(|_| EINVAL)?;
                 if id != scheduler::current_thread_linux_ids(key == "uid").1 {
@@ -658,11 +680,12 @@ fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
             _ => return Err(EINVAL),
         }
     }
-    tmpfs::Volume::new(
+    tmpfs::Volume::private(
         tmpfs::encode_mode(mode, true),
         size,
         nodes,
         flags & MS_NOEXEC != 0,
+        flags & MS_STRICTATIME != 0,
     )
     .map_err(fs_errno)
 }
@@ -717,6 +740,7 @@ fn mount_ram(
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
             shared: 0,
+            master: 0,
             source: Arc::from(source),
             target: Arc::from(target),
             flags: MS_NOSUID | MS_NODEV | if volume.readonly { MS_RDONLY } else { 0 },
@@ -817,6 +841,7 @@ fn bind_subtree(
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
+        master: 0,
         target: Arc::from(target),
         source: Arc::from(backing),
         flags: root.flags | inherited,
@@ -841,6 +866,7 @@ fn bind_subtree(
                 pin: Arc::new(()),
                 mount_id: next_mount_id()?,
                 shared: 0,
+                master: 0,
                 target: Arc::from(name),
                 ..b.clone()
             });
@@ -1004,7 +1030,8 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                     return Err(ENOMEM);
                 }
                 if pivoted(&table) || table.iter().any(|b| {
-                    overlap(&target, &b.target) || overlap(&target, &b.source)
+                    !disk_ancestor(b, &target)
+                        && (overlap(&target, &b.target) || overlap(&target, &b.source))
                 }) {
                     return Err(EBUSY);
                 }
@@ -1012,6 +1039,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                     pin: Arc::new(()),
                     mount_id: next_mount_id()?,
                     shared: 0,
+                    master: 0,
                     source: Arc::from(source),
                     target: Arc::from(target),
                     flags: 0,
@@ -1047,6 +1075,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
+        master: 0,
         source: Arc::from(source),
         target: Arc::from(target),
         flags: 0,

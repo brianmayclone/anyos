@@ -26,6 +26,10 @@ static int test_dos_paths(void) {
     static const uint16_t cmd[] = L"\"C:\\Sample Dir\\app.exe\" /play";
     if (*PathGetArgsW(cmd) != '/' || *PathGetArgsW(L"app.exe") ||
         !PathIsRelativeW(L"foo\\bar") || PathIsRelativeW(L"\\foo") || PathIsRelativeW(L"d:foo") ||
+        PathGetDriveNumberW(L"\\\\?\\C:\\Program Files") != 2 ||
+        PathGetDriveNumberW(L"\\\\?\\z:\\") != 25 ||
+        PathGetDriveNumberW(L"\\\\?\\UNC\\server\\share") != -1 ||
+        PathGetDriveNumberW(L"\\\\?\\") != -1 ||
         PathGetDriveNumberW(L"f:\\") != 5 || PathGetDriveNumberW(L"9:") != -1 ||
         PathIsUNCW(L"\\server") || !PathIsUNCW(L"\\\\server\\share") ||
         PathGetCharTypeW('*') != 4 || PathGetCharTypeW('\\') != 8 || PathGetCharTypeW('A') != 3 ||

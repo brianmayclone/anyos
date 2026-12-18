@@ -39,6 +39,8 @@ pub(super) fn change(ns: &Arc<MountNamespace>, target: u64, flags: u64) -> Resul
         }
         let mut changes = Vec::new();
         for (i, b) in table.iter().enumerate().filter(|(_, b)| selected(b)) {
+            // Shared-and-slave requires a second, downstream peer group.
+            if b.master != 0 { return Err(EOPNOTSUPP); }
             if b.shared == 0 {
                 changes.push((i, next_mount_id()?));
             }
@@ -52,20 +54,18 @@ pub(super) fn change(ns: &Arc<MountNamespace>, target: u64, flags: u64) -> Resul
             table[i].shared = id;
         }
     } else {
-        // A shared mount with surviving peers needs a one-way master
-        // for MS_SLAVE. Do not silently detach it as MS_PRIVATE.
-        if mode == MS_SLAVE && table.iter().any(|b| selected(b) && b.shared != 0) {
-            for peer in members.iter().filter_map(|p| p.upgrade()) {
-                if peer.id != ns.id
-                    && peer.bindings.lock().iter().any(|b| {
-                        b.shared != 0 && table.iter().any(|a| selected(a) && b.shared == a.shared)
-                    })
-                {
-                    return Err(EOPNOTSUPP);
-                }
-            }
-        }
         for b in table.iter_mut().filter(|b| selected(b)) {
+            if mode == MS_PRIVATE {
+                b.master = 0;
+            } else if b.shared != 0 {
+                // With no remaining peer a former shared mount is private.
+                // Otherwise keep the group as a one-way source of events.
+                let peer = members.iter().filter_map(|p| p.upgrade()).any(|p| {
+                    p.id != ns.id && p.owner == ns.owner
+                        && p.bindings.lock().iter().any(|other| other.shared == b.shared)
+                });
+                b.master = if peer { b.shared } else { 0 };
+            }
             b.shared = 0;
         }
     }
@@ -87,13 +87,13 @@ fn update<T>(
     ns: &MountNamespace,
     target: &str,
     parent: u32,
-    prepare: impl Fn(&[DirectoryBind]) -> Result<T, i32>,
+    prepare: impl Fn(&[DirectoryBind], bool, &str) -> Result<T, i32>,
     mut commit: impl FnMut(&mut Vec<DirectoryBind>, T),
 ) -> Result<(), i32> {
     // A formerly shared subtree can now be private in this table.
     if parent == 0 {
         let mut table = ns.bindings.lock();
-        let item = prepare(&table)?;
+        let item = prepare(&table, false, target)?;
         commit(&mut table, item);
         return Ok(());
     }
@@ -107,8 +107,26 @@ fn update<T>(
     let mut found = false;
     for peer in &peers {
         let table = peer.bindings.lock();
-        if shared_parent(&table, target) == Some(parent) {
-            let item = prepare(&table)?;
+        // A slave can move with the old root during pivot_root. Match the
+        // original source, then deliver only below the rebased attachment.
+        let rebased = table.iter().find(|b| {
+            b.master == parent && linux_path_under_rootfs(&b.source, target)
+        }).map(|b| rebase(target, &b.source, &b.target));
+        let target = rebased.as_deref().unwrap_or(target);
+        let receiver = rebased.is_some() && table.iter()
+            .filter(|b| b.target.as_ref() != target && linux_path_under_rootfs(&b.target, target))
+            .max_by_key(|b| b.target.len()).is_some_and(|b| b.master == parent);
+        // A concurrent MS_SLAVE must not allow an operation started
+        // before conversion to travel back to its former peers.
+        if receiver && peer.id == ns.id { return Err(EBUSY); }
+        if receiver || shared_parent(&table, target) == Some(parent) {
+            let item = match prepare(&table, receiver, target) {
+                Ok(item) => item,
+                // A local cover or detach must never let a receiver
+                // suppress an operation in the originating namespace.
+                Err(EBUSY | EINVAL) if receiver => continue,
+                Err(errno) => return Err(errno),
+            };
             tables.push((table, item));
             found |= peer.id == ns.id;
         }
@@ -124,7 +142,7 @@ fn update<T>(
 
 fn pinned_directory(b: &DirectoryBind) -> bool {
     b.ram.is_none()
-        && b.source == b.target
+        && (b.source == b.target || b.master != 0)
         && matches!(b.entry, Some(BindEntry::CoveredDirectory { .. }))
 }
 
@@ -151,7 +169,7 @@ pub(super) fn mount_tmpfs(
             ns,
             target,
             parent,
-            |table| {
+            |table, receiver, target| {
                 if table.len() == MAX_BINDS {
                     return Err(ENOMEM);
                 }
@@ -162,14 +180,15 @@ pub(super) fn mount_tmpfs(
                     return Err(EBUSY);
                 }
                 if !covering(table, target)
-                    .is_some_and(|b| b.shared == parent && pinned_directory(b))
+                    .is_some_and(|b| (if receiver { b.master } else { b.shared }) == parent && pinned_directory(b))
                 {
                     return Err(EOPNOTSUPP);
                 }
                 Ok(DirectoryBind {
                     pin: Arc::new(()),
                     mount_id: next_mount_id()?,
-                    shared,
+                    shared: if receiver { 0 } else { shared },
+                    master: if receiver { shared } else { 0 },
                     source: Arc::from(source),
                     target: Arc::from(target),
                     flags: MS_NOSUID | MS_NODEV | if volume.readonly { MS_RDONLY } else { 0 },
@@ -201,7 +220,7 @@ pub(super) fn mount_network(ns: &MountNamespace, target: &str, id: u32) -> Resul
         ns,
         target,
         parent,
-        |table| {
+        |table, receiver, target| {
             if table.len() == MAX_BINDS {
                 return Err(ENOMEM);
             }
@@ -212,14 +231,15 @@ pub(super) fn mount_network(ns: &MountNamespace, target: &str, id: u32) -> Resul
                 return Err(EBUSY);
             }
             if let Some(b) = covering(table, target) {
-                if !pinned_directory(b) || b.shared != parent {
+                if !pinned_directory(b) || (if receiver { b.master } else { b.shared }) != parent {
                     return Err(EOPNOTSUPP);
                 }
             }
             Ok(DirectoryBind {
                 pin: Arc::new(()),
                 mount_id: next_mount_id()?,
-                shared,
+                shared: if receiver { 0 } else { shared },
+                master: if receiver { shared } else { 0 },
                 source: Arc::from(target),
                 target: Arc::from(target),
                 flags: MS_NOSUID | MS_NODEV | MS_NOEXEC,
@@ -240,7 +260,12 @@ pub(super) fn unmount(
     cwd: &str,
     flags: u64,
 ) -> Option<Result<(), i32>> {
-    let parent = shared_parent(&ns.bindings.lock(), path)?;
+    let (parent, source) = {
+        let table = ns.bindings.lock();
+        let parent = shared_parent(&table, path)?;
+        let source = table.iter().rfind(|b| b.target.as_ref() == path)?.shared;
+        (parent, source)
+    };
     if flags == 0 && linux_path_under_rootfs(path, cwd) {
         return Some(Err(EBUSY));
     }
@@ -249,11 +274,14 @@ pub(super) fn unmount(
         ns,
         path,
         parent,
-        |table| {
+        |table, receiver, path| {
             let pos = table
                 .iter()
                 .rposition(|b| b.target.as_ref() == path)
                 .ok_or(EINVAL)?;
+            if receiver && (source == 0 || table[pos].master != source) {
+                return Err(EINVAL);
+            }
             if flags == 0 && table[pos].ram.as_ref().is_some_and(|v| v.quota.busy()) {
                 return Err(EBUSY);
             }

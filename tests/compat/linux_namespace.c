@@ -1950,6 +1950,40 @@ static int shared_mounts(void) {
         if (step < 2) CHECK(!access(path, F_OK));
     }
     CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+
+    int sync[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, sync));
+    pid_t slave = fork();
+    CHECK(slave >= 0);
+    char token = 's';
+    if (!slave) {
+        close(sync[0]);
+        CHECK(!unshare(CLONE_NEWNS));
+        CHECK(!mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL));
+        int mounts = open("/proc/self/mountinfo", O_RDONLY);
+        char view[4096] = {};
+        CHECK(mounts >= 0 && read(mounts, view, sizeof view - 1) > 0 && !close(mounts));
+        CHECK(strstr(view, " master:"));
+        CHECK(write(sync[1], &token, 1) == 1 && read(sync[1], &token, 1) == 1);
+        CHECK(!access(path, F_OK));
+        CHECK(write(sync[1], &token, 1) == 1 && read(sync[1], &token, 1) == 1);
+        CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+        CHECK(!mount("tmpfs", child, "tmpfs", MS_NODEV, "size=4096"));
+        CHECK(!mkdir(path, 0700));
+        CHECK(write(sync[1], &token, 1) == 1 && read(sync[1], &token, 1) == 1);
+        CHECK(!umount2(child, MNT_DETACH));
+        _exit(0);
+    }
+    close(sync[1]);
+    CHECK(read(sync[0], &token, 1) == 1);
+    CHECK(!mount("tmpfs", child, "tmpfs", MS_NODEV, "size=4096"));
+    CHECK(!mkdir(path, 0700));
+    CHECK(write(sync[0], &token, 1) == 1 && read(sync[0], &token, 1) == 1);
+    CHECK(!umount2(child, MNT_DETACH));
+    CHECK(write(sync[0], &token, 1) == 1 && read(sync[0], &token, 1) == 1);
+    CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+    CHECK(write(sync[0], &token, 1) == 1 && !close(sync[0]));
+    CHECK(waitpid(slave, &status, 0) == slave && !status);
     CHECK(!umount(dir) && !rmdir(child) && !rmdir(dir));
     puts("SHARED MOUNTS PASS");
     return 0;
@@ -1978,6 +2012,47 @@ static int launch_tmpfs(void) {
     CHECK(access(path, F_OK) == -1 && errno == ENOENT);
     CHECK(!rmdir(dir));
     puts("LAUNCH TMPFS PASS");
+    return 0;
+}
+
+static int nested_disk_root(void) {
+    char dir[] = "/tmp/pivot-parent-XXXXXX", layer[128], path[192], outside[128];
+    CHECK(mkdtemp(dir));
+    snprintf(layer, sizeof layer, "%s/layer", dir);
+    snprintf(outside, sizeof outside, "%s/outside", dir);
+    CHECK(!mkdir(layer, 0700) && !mkdir(outside, 0700));
+    CHECK(!mount(dir, dir, NULL, MS_BIND, NULL));
+    CHECK(!mount(NULL, dir, NULL, MS_SHARED, NULL));
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        int prior = open(dir, O_RDONLY | O_DIRECTORY);
+        CHECK(prior >= 0 && !unshare(CLONE_NEWNS));
+        CHECK(mount(layer, layer, NULL, MS_BIND | MS_REC, NULL) < 0 && errno == EBUSY);
+        CHECK(!mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL));
+        CHECK(!mount(layer, layer, NULL, MS_BIND | MS_REC, NULL));
+        snprintf(path, sizeof path, "%s/old", layer);
+        CHECK(!mkdir(path, 0700));
+        CHECK(!syscall(SYS_pivot_root, layer, path));
+        CHECK(!chdir("/"));
+        CHECK(!mount(NULL, "/old", NULL, MS_PRIVATE | MS_REC, NULL));
+        CHECK(!umount2("/old", MNT_DETACH) && !rmdir("/old"));
+        CHECK(access("/tmp", F_OK) < 0 && errno == ENOENT);
+        CHECK(access("/../outside", F_OK) < 0 && errno == ENOENT);
+        CHECK(openat(prior, "outside", O_RDONLY | O_DIRECTORY) < 0 && !close(prior));
+        int fd = open("/payload", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        CHECK(fd >= 0 && write(fd, "Y", 1) == 1 && !close(fd));
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    snprintf(path, sizeof path, "%s/payload", layer);
+    int fd = open(path, O_RDONLY);
+    char c;
+    CHECK(fd >= 0 && read(fd, &c, 1) == 1 && c == 'Y' && !close(fd));
+    CHECK(!access(outside, F_OK) && !umount(dir));
+    CHECK(!unlink(path) && !rmdir(layer) && !rmdir(outside) && !rmdir(dir));
+    puts("NESTED DISK ROOT PASS");
     return 0;
 }
 
@@ -2133,6 +2208,7 @@ int main(int argc, char **argv) {
     CHECK(shared_mounts() == 0);
     CHECK(worker_ppid() == 0);
     CHECK(disk_root() == 0);
+    CHECK(nested_disk_root() == 0);
     CHECK(private_worker_mount() == 0);
     struct stat before, after;
     CHECK(socket_owner() == 0);

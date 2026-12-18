@@ -15,6 +15,8 @@
 } } while (0)
 #define ROOT "/sys/fs/cgroup/devices"
 #define CHILD ROOT "/device-test"
+#define SERVICE "/sys/fs/cgroup/systemd"
+#define SCOPE SERVICE "/init.scope"
 
 static int has(const char *file, const char *needle) {
     char text[8192];
@@ -37,7 +39,41 @@ static int put(const char *path, const char *data) {
     return n == (ssize_t)strlen(data) ? 0 : -1;
 }
 
+static int service_groups(void) {
+    struct stat dev, service;
+    struct statfs fs;
+    CHECK(!stat(ROOT, &dev) && !stat(SERVICE, &service) && dev.st_dev != service.st_dev);
+    CHECK(!statfs(SERVICE, &fs) && fs.f_type == 0x27e0eb);
+    CHECK(has("/proc/self/mountinfo", " - cgroup cgroup rw,name=systemd"));
+    CHECK(has("/proc/self/cgroup", "2:name=systemd:/\n"));
+    CHECK(!mkdir(SCOPE, 0755));
+    CHECK(open(SCOPE "/devices.allow", O_WRONLY) < 0);
+    CHECK(!put(SCOPE "/cgroup.procs", "0"));
+    CHECK(has("/proc/self/cgroup", "2:name=systemd:/init.scope\n"));
+    CHECK(has("/proc/self/cgroup", "1:devices:/\n"));
+    CHECK(rmdir(SCOPE) == -1 && errno == EBUSY);
+    int pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        char number[32];
+        snprintf(number, sizeof(number), "%d\n", getpid());
+        CHECK(has(SCOPE "/cgroup.procs", number));
+        CHECK(has(SCOPE "/tasks", number));
+        CHECK(!put(SERVICE "/cgroup.procs", "0"));
+        CHECK(has("/proc/self/cgroup", "2:name=systemd:/\n"));
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(has("/proc/self/cgroup", "2:name=systemd:/init.scope\n"));
+    CHECK(!put(SERVICE "/cgroup.procs", "0"));
+    CHECK(!rmdir(SCOPE));
+    return 0;
+}
+
 static int restricted(void) {
+    CHECK(has("/proc/self/cgroup", "2:name=systemd:/\n"));
+    CHECK(put(SERVICE "/cgroup.procs", "0") < 0);
     CHECK(has("/proc/self/cgroup", "1:devices:/device-test\n"));
     int allowed = open("/dev/null", O_WRONLY);
     CHECK(allowed >= 0 && !close(allowed));
@@ -53,6 +89,7 @@ static int restricted(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "after-exec")) return restricted();
+    CHECK(!service_groups());
     // A runtime can ask to keep both fields on inherited streams.
     int device = open("/dev/null", O_RDONLY);
     struct stat before, after;
