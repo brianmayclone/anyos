@@ -1273,21 +1273,6 @@ impl Display {
                     send(fd, &reply)?;
                 }
             }
-            55 => {
-                let seq = SEQUENCE.load(Ordering::Relaxed);
-                let gc = match self.tree.create_gc(seq, b) {
-                    Ok(gc) => gc,
-                    Err(error) => return send(fd, &error),
-                };
-                let xid = id(b, 4);
-                if self.gc.contains_key(&xid) {
-                    return send(fd, &protocol::error(seq, 14, 55, xid));
-                }
-                if self.gc.len() >= 1024 {
-                    return send(fd, &protocol::error(seq, 11, 55, 0));
-                }
-                self.gc.insert(xid, gc);
-            }
             // A rejected CreateGC may already have dependent requests in flight.
             56 | 57 | 59 | 60 if b.len() >= 8 && !self.gc.contains_key(&id(b, 4)) => {
                 return send(
@@ -1597,6 +1582,22 @@ impl Connection {
                         fd,
                         &protocol::error(sequence, 14, request[0], id(request, 4)),
                     )?;
+                } else if request[0] == 55 {
+                    // The GC belongs to the requester. Electron creates it
+                    // against a window owned by a different display connection.
+                    let xid = id(request, 4);
+                    let gc = self.display.tree.create_gc_for(sequence, request, |base|
+                        before.iter().chain(after.iter())
+                            .find(|c| c.ready && c.base == base)
+                            .map(|c| &c.display.tree));
+                    match gc {
+                        Err(error) => send(fd, &error)?,
+                        Ok(_) if self.display.gc.contains_key(&xid) =>
+                            send(fd, &protocol::error(sequence, 14, 55, xid))?,
+                        Ok(_) if self.display.gc.len() >= 1024 =>
+                            send(fd, &protocol::error(sequence, 11, 55, 0))?,
+                        Ok(gc) => { self.display.gc.insert(xid, gc); }
+                    }
                 } else if let Some(owner) =
                     protocol::drawable_owner(request).filter(|&base| base != self.base)
                 {

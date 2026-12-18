@@ -307,6 +307,32 @@ fn cached_pixmaps_do_not_exhaust_window_slots_or_abort_pipelined_create_gc() {
 }
 
 #[test]
+fn helper_gc_uses_the_peer_drawable_depth_and_local_resource_id() {
+    let owner = 0x200000;
+    let helper = 0x400000;
+    let mut peer = Drawables::default();
+    let local = Drawables::default();
+    let mut pix = req(53, 32, 16);
+    put32(&mut pix, 4, owner | 3);
+    put32(&mut pix, 8, 1);
+    put16(&mut pix, 12, 16);
+    put16(&mut pix, 14, 16);
+    peer.create(&pix).unwrap();
+    let mut gc = req(55, 0, 20);
+    put32(&mut gc, 4, helper | 5);
+    put32(&mut gc, 8, owner | 3);
+    put32(&mut gc, 12, 4);
+    put32(&mut gc, 16, 0x12345678);
+    assert!(protocol::valid_allocation(&gc, helper));
+    assert!(!protocol::valid_allocation(&gc, owner));
+    assert_eq!(local.create_gc(3, &gc).err(), Some(protocol::error(3, 9, 55, owner | 3)));
+    let find = |base| (base == owner).then_some(&peer);
+    assert_eq!(local.create_gc_for(4, &gc, find).unwrap().color, 0x12345678);
+    put32(&mut gc, 8, owner | 4);
+    assert_eq!(local.create_gc_for(5, &gc, find).err(), Some(protocol::error(5, 9, 55, owner | 4)));
+}
+
+#[test]
 fn create_gc_checks_length_and_uses_drawable_depth() {
     let mut tree = Drawables::default();
     let mut pix = req(53, 32, 16);

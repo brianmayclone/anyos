@@ -466,6 +466,12 @@ impl Drawables {
     // A client can pipeline CreatePixmap and CreateGC. If the pixmap was
     // rejected, report BadDrawable on this request without closing the display.
     pub fn create_gc(&self, seq: u16, b: &[u8]) -> core::result::Result<GraphicsContext, [u8; 32]> {
+        self.create_gc_for(seq, b, |_| None)
+    }
+
+    pub fn create_gc_for<'a>(&self, seq: u16, b: &[u8], peer: impl FnOnce(u32) -> Option<&'a Self>)
+        -> core::result::Result<GraphicsContext, [u8; 32]>
+    {
         use super::protocol::error;
         if b.len() < 16 || b.len() != 16 + 4 * id(b, 12).count_ones() as usize {
             return Err(error(seq, 16, 55, 0));
@@ -474,7 +480,8 @@ impl Drawables {
         let depth = if drawable == 1 {
             24
         } else {
-            self.get(drawable).map_err(|_| error(seq, 9, 55, drawable))?.depth
+            let base = drawable & !super::protocol::RESOURCE_MASK;
+            peer(base).unwrap_or(self).get(drawable).map_err(|_| error(seq, 9, 55, drawable))?.depth
         };
         let mut gc = GraphicsContext::for_depth(depth);
         gc.change(id(b, 12), &b[16..]).map_err(|_| error(seq, 16, 55, 0))?;
