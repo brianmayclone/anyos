@@ -73,6 +73,17 @@ Edit an image in [GIMP](assets/screenshots/anyos-gimp-lxe.png), trim a WAV in
 [LibreOffice](assets/screenshots/anyos-writer-lxe.png). These Linux apps install
 separately. The [compatibility guide](docs/lxe/cli.md) covers tested workflows and limitations.
 
+### Visual Studio Code on anyOS
+
+Find **Visual Studio Code** next to Blender in the App Store’s Discover
+view. The [Microsoft Linux package](docs/lxe/vendor-desktops.md) runs
+through LXE and appears in Finder’s Applications folder. We opened
+the editor, entered text and saved a file with version 1.151.0.
+
+| Featured in the App Store | Editing in Visual Studio Code |
+|:---:|:---:|
+| [![Discover featuring Blender and Visual Studio Code](assets/screenshots/anyos-store-vscode.png)](assets/screenshots/anyos-store-vscode.png) | [![VS Code with a line of Python in a new tab on the anyOS desktop](assets/screenshots/anyos-vscode-lxe.png)](assets/screenshots/anyos-vscode-lxe.png) |
+
 ### DaVinci Resolve on anyOS
 
 [![DaVinci Resolve 21 open on the anyOS desktop in Full HD with the Media Pool, viewer, timeline and Dock](assets/screenshots/anyos-resolve-editor.png)](assets/screenshots/anyos-resolve-editor.png)
