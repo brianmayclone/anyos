@@ -387,8 +387,7 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
 #include "../identity.h"
 #endif
 
-#ifndef _M_IX86
-// Binary SID, ACL and security descriptor builders for Win64 callers.
+// Binary SID, ACL and security descriptor builders for both Windows ABIs.
 // All data belongs to the caller. These APIs never modify anyOS permissions.
 u32 WIN(GetSidLengthRequired, 4) GetSidLengthRequired(u8 count) {
     return 8u + 4u * count;
@@ -458,7 +457,8 @@ typedef struct {
     u8 *owner, *group;
     WxeAcl *sacl, *dacl;
 } WxeDescriptor;
-_Static_assert(sizeof(WxeDescriptor) == 40 && sizeof(WxeAcl) == 8, "Win64 security layout");
+_Static_assert(sizeof(WxeDescriptor) == (sizeof(void *) == 4 ? 20 : 40) && sizeof(WxeAcl) == 8,
+               "Windows security layout");
 
 int WIN(InitializeSecurityDescriptor, 8)
 InitializeSecurityDescriptor(WxeDescriptor *d, u32 revision) {
@@ -533,6 +533,7 @@ MakeSelfRelativeSD(WxeDescriptor *d, u32 *out, u32 *size) {
     return 1;
 }
 
+#ifndef _M_IX86
 // Absolute descriptors have native pointers. A self-relative descriptor
 // stores four 32-bit offsets even in Win64, and can share a SID.
 static u32 descriptor_size(const WxeDescriptor *d, u32 limit) {

@@ -8,7 +8,22 @@ API int CryptReleaseContext(U, U);
 API int CryptGenRandom(U, U, void *);
 API __declspec(noreturn) void ExitProcess(U);
 
+API int InitializeSecurityDescriptor(void *, U);
+API int GetSecurityDescriptorControl(void *, uint16_t *, U *);
+API int SetSecurityDescriptorDacl(void *, int, void *, int);
+API int InitializeAcl(void *, U, U);
+API int MakeSelfRelativeSD(void *, U *, U *);
+
 void mainCRTStartup(void) {
+    U sd[6] = {0, 0, 0, 0, 0, 0xabcdef01}, acl[2], relative[7], revision, size = sizeof relative;
+    uint16_t control = 0;
+    if (InitializeSecurityDescriptor(sd, 2) || GetLastError() != 1305 ||
+        !InitializeSecurityDescriptor(sd, 1) || sd[5] != 0xabcdef01 ||
+        !InitializeAcl(acl, sizeof acl, 2) || !SetSecurityDescriptorDacl(sd, 1, acl, 0) ||
+        sd[4] != (U)acl || !GetSecurityDescriptorControl(sd, &control, &revision) ||
+        control != 4 || revision != 1 || !MakeSelfRelativeSD(sd, relative, &size) ||
+        size != 28 || relative[4] != 20 || relative[5] != acl[0] || sd[5] != 0xabcdef01)
+        ExitProcess(8);
     U h = 0, next;
     uint8_t bytes[257];
     if (CryptAcquireContextW(&h, L"test", 0, 1, 0) || h)
