@@ -294,6 +294,35 @@ void mainCRTStartup(void) {
   }
   dispose(0);
 
+  HANDLE adv = LoadLibraryA("advapi32.dll");
+  DWORD (*sid_size)(unsigned char) = GetProcAddress(adv, "GetSidLengthRequired");
+  int (*sid_init)(void *,const void *,unsigned char) = GetProcAddress(adv, "InitializeSid");
+  int (*acl_init)(void *,DWORD,DWORD) = GetProcAddress(adv, "InitializeAcl");
+  int (*allow)(void *,DWORD,DWORD,void *) = GetProcAddress(adv, "AddAccessAllowedAce");
+  int (*ace_at)(void *,DWORD,void **) = GetProcAddress(adv, "GetAce");
+  int (*sd_init)(void *,DWORD) = GetProcAddress(adv, "InitializeSecurityDescriptor");
+  int (*owner)(void *,void *,int) = GetProcAddress(adv, "SetSecurityDescriptorOwner");
+  int (*group)(void *,void *,int) = GetProcAddress(adv, "SetSecurityDescriptorGroup");
+  int (*dacl)(void *,int,void *,int) = GetProcAddress(adv, "SetSecurityDescriptorDacl");
+  int (*relative)(void *,void *,DWORD *) = GetProcAddress(adv, "MakeSelfRelativeSD");
+  if (!sid_size || !sid_init || !acl_init || !allow || !ace_at || !sd_init ||
+      !owner || !group || !dacl || !relative) ExitProcess(101);
+  const unsigned char nt_auth[6] = {0,0,0,0,0,5};
+  DWORD sid[3], acl[7], packed[18], length = 0;
+  uintptr_t sd[5];
+  void *ace;
+  if (sid_size(1) != 12 || sid_init(sid,nt_auth,16) || !sid_init(sid,nt_auth,1)
+      || sid[0] != 0x101 || sid[1] != 0x05000000) ExitProcess(102);
+  sid[2] = 18;
+  if (!acl_init(acl,sizeof acl,2) || !allow(acl,2,123,sid)
+      || allow(acl,2,124,sid) || !ace_at(acl,0,&ace) || ace != acl+2
+      || acl[3] != 123 || acl[6] != 18 || ace_at(acl,1,&ace)) ExitProcess(103);
+  if (!sd_init(sd,1) || !owner(sd,sid,0) || !group(sd,sid,0) || !dacl(sd,1,acl,0)
+      || relative(sd,0,&length) || GetLastError() != 122 || length != sizeof packed
+      || !relative(sd,packed,&length) || packed[0] != 0x80040001 ||
+      packed[1] != 20 || packed[2] != 32 || packed[4] != 44 ||
+      packed[17] != 18 || owner(packed,sid,0)) ExitProcess(104);
+
   char message[] = "WXE_OK pid=0000000000\r\n";
   for (int i = sizeof(message) - 4; pid; --i, pid /= 10)
     message[i] = '0' + pid % 10;

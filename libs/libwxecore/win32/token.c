@@ -379,3 +379,150 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
 #ifdef _M_IX86
 #include "../identity.h"
 #endif
+
+#ifndef _M_IX86
+// Binary SID, ACL and security descriptor builders for Win64 callers.
+// All data belongs to the caller. These APIs never modify anyOS permissions.
+u32 WIN(GetSidLengthRequired, 4) GetSidLengthRequired(u8 count) {
+    return 8u + 4u * count;
+}
+int WIN(InitializeSid, 12) InitializeSid(u8 *sid, const u8 *authority, u8 count) {
+    if (!sid || !authority || count > 15) return error(87);
+    sid[0] = 1;
+    sid[1] = count;
+    for (unsigned i = 0; i < 6; ++i) sid[i + 2] = authority[i];
+    for (unsigned i = 0; i < count * 4u; ++i) sid[8 + i] = 0;
+    return 1;
+}
+
+typedef struct {
+    u8 revision, reserved;
+    u16 bytes, count, padding;
+} WxeAcl;
+
+static u8 *acl_position(WxeAcl *acl, u32 index) {
+    if (!acl || acl->revision < 2 || acl->revision > 4 ||
+        acl->bytes < sizeof *acl || index > acl->count) return NULL;
+    u32 pos = sizeof *acl;
+    for (u32 i = 0; i < acl->count; ++i) {
+        if (pos + 4 > acl->bytes) return NULL;
+        u8 *ace = (u8 *)acl + pos;
+        u32 length = ace[2] | ((u32)ace[3] << 8);
+        if (length < 4 || (length & 3) || length > acl->bytes - pos) return NULL;
+        if (i == index) return ace;
+        pos += length;
+    }
+    return (u8 *)acl + pos;
+}
+
+int WIN(InitializeAcl, 12) InitializeAcl(WxeAcl *acl, u32 bytes, u32 revision) {
+    if (!acl || bytes < sizeof *acl || bytes > 65535) return error(87);
+    if (revision < 2 || revision > 4) return error(1306);
+    *acl = (WxeAcl){(u8)revision, 0, (u16)(bytes & ~3u), 0, 0};
+    return 1;
+}
+int WIN(AddAccessAllowedAce, 16)
+AddAccessAllowedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
+    if (!IsValidSid(sid)) return error(1337);
+    if (revision < 2 || revision > 4) return error(1306);
+    u8 *ace = acl ? acl_position(acl, acl->count) : NULL;
+    if (!ace) return error(1336);
+    u32 size = 8 + GetLengthSid(sid);
+    if (size > acl->bytes - (size_t)(ace - (u8 *)acl)) return error(1344);
+    ace[0] = ace[1] = ace[3] = 0;
+    ace[2] = (u8)size;
+    for (unsigned i = 0; i < 4; ++i) ace[4+i] = (u8)(mask >> (i*8));
+    for (unsigned i = 8; i < size; ++i) ace[i] = sid[i-8];
+    if (revision > acl->revision) acl->revision = (u8)revision;
+    ++acl->count;
+    return 1;
+}
+int WIN(GetAce, 12) GetAce(WxeAcl *acl, u32 index, void **out) {
+    if (!out || !acl || index >= acl->count) return error(87);
+    u8 *ace = acl_position(acl, index);
+    if (!ace) return error(1336);
+    *out = ace;
+    return 1;
+}
+
+typedef struct {
+    u8 revision, reserved;
+    u16 control;
+    u8 *owner, *group;
+    WxeAcl *sacl, *dacl;
+} WxeDescriptor;
+_Static_assert(sizeof(WxeDescriptor) == 40 && sizeof(WxeAcl) == 8, "Win64 security layout");
+
+int WIN(InitializeSecurityDescriptor, 8)
+InitializeSecurityDescriptor(WxeDescriptor *d, u32 revision) {
+    if (!d) return error(87);
+    if (revision != 1) return error(1305);
+    *d = (WxeDescriptor){.revision = 1};
+    return 1;
+}
+int WIN(GetSecurityDescriptorControl, 12)
+GetSecurityDescriptorControl(const WxeDescriptor *d, u16 *control, u32 *revision) {
+    if (!d || !control || !revision) return error(87);
+    *revision = d->revision;
+    if (d->revision != 1) return error(1305);
+    *control = d->control;
+    return 1;
+}
+static int absolute_sd(WxeDescriptor *d) {
+    return d && d->revision == 1 && !(d->control & 0x8000);
+}
+int WIN(SetSecurityDescriptorDacl, 16)
+SetSecurityDescriptorDacl(WxeDescriptor *d, int present, WxeAcl *acl, int inferred) {
+    if (!absolute_sd(d)) return error(1338);
+    if (present && acl && !acl_position(acl, acl->count)) return error(1336);
+    d->dacl = present ? acl : NULL;
+    d->control = (d->control & ~12u) | (present ? (inferred ? 12 : 4) : 0);
+    return 1;
+}
+int WIN(SetSecurityDescriptorOwner, 12)
+SetSecurityDescriptorOwner(WxeDescriptor *d, u8 *sid, int inferred) {
+    if (!absolute_sd(d)) return error(1338);
+    if (sid && !IsValidSid(sid)) return error(1337);
+    d->owner = sid;
+    d->control = (d->control & ~1u) | !!inferred;
+    return 1;
+}
+int WIN(SetSecurityDescriptorGroup, 12)
+SetSecurityDescriptorGroup(WxeDescriptor *d, u8 *sid, int inferred) {
+    if (!absolute_sd(d)) return error(1338);
+    if (sid && !IsValidSid(sid)) return error(1337);
+    d->group = sid;
+    d->control = (d->control & ~2u) | (inferred ? 2 : 0);
+    return 1;
+}
+int WIN(MakeSelfRelativeSD, 12)
+MakeSelfRelativeSD(WxeDescriptor *d, u32 *out, u32 *size) {
+    if (!size || !absolute_sd(d)) return error(87);
+    const u8 *fields[] = {d->owner, d->group, (d->control & 16) ? (u8 *)d->sacl : NULL,
+                          (d->control & 4) ? (u8 *)d->dacl : NULL};
+    u32 lengths[4] = {0};
+    u32 need = 20;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (!fields[i]) continue;
+        if (i < 2) {
+            lengths[i] = GetLengthSid(fields[i]);
+            if (!lengths[i]) return 0;
+        } else {
+            WxeAcl *a = (WxeAcl *)fields[i];
+            if (!acl_position(a, a->count) || (a->bytes & 3)) return error(1336);
+            lengths[i] = a->bytes;
+        }
+        need += lengths[i];
+    }
+    u32 cap = *size;
+    *size = need;
+    if (!out || cap < need) return error(122);
+    out[0] = 1u | ((u32)(d->control | 0x8000u) << 16);
+    u32 pos = 20;
+    for (unsigned i = 0; i < 4; ++i) {
+        out[1+i] = lengths[i] ? pos : 0;
+        for (u32 j = 0; j < lengths[i]; ++j) ((u8 *)out)[pos++] = fields[i][j];
+    }
+    return 1;
+}
+#endif
