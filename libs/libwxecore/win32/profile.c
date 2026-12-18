@@ -190,34 +190,6 @@ int WIN(CompareStringA, 24)
     return result;
 }
 
-// x86 returns double in ST(0). Limit the x87 control-word change to the
-// rounding instruction so a caller's rounding mode survives the call.
-int _fltused = 0;
-static double integral(double x, u16 mode) {
-    u16 saved;
-    double out;
-    __asm__ volatile("fnstcw %0" : "=m"(saved));
-    u16 control = (saved & ~0xc00) | mode;
-    __asm__ volatile("fldcw %1; fldl %2; frndint; fstpl %0; fldcw %3"
-                     : "=m"(out)
-                     : "m"(control), "m"(x), "m"(saved)
-                     : "st");
-    return out;
-}
-CRT double ceil(double x) { return integral(x, 0x800); }
-CRT double floor(double x) { return integral(x, 0x400); }
-CRT double round(double x) {
-    double whole = integral(x, 0xc00);
-    if (whole == x)
-        return whole;
-    double fraction = x - whole;
-    if (fraction >= 0.5)
-        return whole + 1;
-    if (fraction <= -0.5)
-        return whole - 1;
-    return whole;
-}
-
 // MulDiv rounds halves away from zero. Divide the unsigned magnitude so
 // INT_MIN inputs are valid and check the high word before DIV can fault.
 static u32 magnitude(int x) { return x < 0 ? 0u - (u32)x : (u32)x; }

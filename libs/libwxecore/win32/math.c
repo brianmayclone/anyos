@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
-// PE32 CRT elementary functions. Keep the product y*log2(x) in extended
+// PE32/PE32+ CRT elementary functions. Keep the product y*log2(x) in extended
 // precision through range reduction. This avoids overflow in the product
 // and keeps results near powers of two accurate for large exponents.
-#include "runtime.h"
-extern int *_errno(void);
+#include "dispatcher.h"
+#ifndef _M_IX86
+#define CRT __declspec(dllexport)
+#endif
+DISPATCH_IMPORT int *_errno(void);
 
 typedef union { double x; uint64_t bits; } Real;
 #define SIGN (UINT64_C(1) << 63)
@@ -101,3 +104,31 @@ static double logarithm(double x, int decimal) {
 }
 CRT double log(double x) { return logarithm(x, 0); }
 CRT double log10(double x) { return logarithm(x, 1); }
+
+// Keep the x87 control-word change local to the
+// rounding instruction so a caller's rounding mode survives the call.
+int _fltused = 0;
+static double integral(double x, u16 mode) {
+    u16 saved;
+    double out;
+    __asm__ volatile("fnstcw %0" : "=m"(saved));
+    u16 control = (saved & ~0xc00) | mode;
+    __asm__ volatile("fldcw %1; fldl %2; frndint; fstpl %0; fldcw %3"
+                     : "=m"(out)
+                     : "m"(control), "m"(x), "m"(saved)
+                     : "st");
+    return out;
+}
+CRT double ceil(double x) { return integral(x, 0x800); }
+CRT double floor(double x) { return integral(x, 0x400); }
+CRT double round(double x) {
+    double whole = integral(x, 0xc00);
+    if (whole == x)
+        return whole;
+    double fraction = x - whole;
+    if (fraction >= 0.5)
+        return whole + 1;
+    if (fraction <= -0.5)
+        return whole - 1;
+    return whole;
+}

@@ -51,6 +51,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_ucrt_strings.h"
 #include "windows_ucrt_format.h"
 #include "windows_ucrt_util.h"
+#include "windows_ucrt_numbers.h"
 #include "windows_winrt.h"
 #include "windows_sddl.h"
 IMPORT unsigned CoInitializeEx(void *, unsigned);
@@ -282,6 +283,9 @@ void test_runtime(void) {
         ExitProcess(string_error);
     if (!test_crt_util())
         ExitProcess(175);
+    int number_error = test_crt_numbers();
+    if (number_error)
+        ExitProcess(number_error);
     int format_error = test_ucrt_format();
     if (format_error)
         ExitProcess(format_error);

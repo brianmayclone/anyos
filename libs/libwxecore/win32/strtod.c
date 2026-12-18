@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 // C-locale UCRT conversion. Build a bounded integer ratio, then round it
 // directly to binary64 so the caller's x87 precision cannot round it twice.
-#include "runtime.h"
-extern int *_errno(void);
+#include "dispatcher.h"
+#ifndef _M_IX86
+#define CRT __declspec(dllexport)
+#endif
+DISPATCH_IMPORT int *_errno(void);
 
 // Every binary64 rounding midpoint is an integer times a power of two,
 // with at most 54 significant binary digits and an exponent >= -1075.

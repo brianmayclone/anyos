@@ -76,13 +76,13 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
+            "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeRandomStrong WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
         ("user32", "GetDC GetClientRect RegisterWindowMessageW WxeWindowOwner WxeTryMessage WxePostQuit"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("ole32", "CoCreateGuid"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
-        ("ucrtbase", "_errno memcpy"),
+        ("ucrtbase", "_errno memcpy memset"),
     ] {
         let def = format!("{dll}.def");
         let lib = format!("{dll}.lib");
@@ -128,6 +128,9 @@ fn build_graphics() {
         "messages",
         "token",
         "sddl",
+        "math",
+        "strtod",
+        "random",
         "nls",
         "find",
         "calendar",
@@ -162,7 +165,8 @@ fn build_graphics() {
     ] {
         let file = match source {
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "calendar" | "version"
-            | "resource" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format" => {
+            | "resource" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
+            | "math" | "strtod" | "random" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

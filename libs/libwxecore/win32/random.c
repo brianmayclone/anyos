@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+// Both CRT ABIs and RtlGenRandom use the capability-checked anyOS strong
+// randomness syscall. A failed or short read is never a successful draw.
+#include "dispatcher.h"
+#ifdef _M_IX86
+static u32 WxeRandomStrong(void *dest, u32 n) { return wxe_call(0x2af, U(dest), n, 0, 0); }
+#else
+DISPATCH_IMPORT u32 WxeRandomStrong(void *, u32);
+#define CRT __declspec(dllexport)
+#endif
+DISPATCH_IMPORT int *_errno(void);
+
+uint8_t WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
+    uintptr_t start = (uintptr_t)buffer;
+    if (size && (!start || size - 1 > UINTPTR_MAX - start))
+        return 0;
+    while (size) {
+        u32 n = size > 256 ? 256 : size;
+        if (WxeRandomStrong((void *)start, n) != n)
+            return 0;
+        start += n;
+        size -= n;
+    }
+    return 1;
+}
+
+CRT int rand_s(u32 *out) {
+    if (!out)
+        return *_errno() = 22;
+    if (!SystemFunction036(out, sizeof *out)) {
+        *out = 0;
+        return *_errno() = 12;
+    }
+    return 0;
+}

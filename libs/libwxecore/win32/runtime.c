@@ -1336,30 +1336,6 @@ u32 WIN(SetFilePointer, 16) SetFilePointer(u32 h, int offset, int *hi, u32 metho
     return wxe_call(0x267, h, offset, U(hi), method);
 }
 
-u8 WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
-    u32 start = U(buffer);
-    if (size && (!start || size - 1 > UINT32_MAX - start))
-        return 0;
-    while (size) {
-        u32 n = size > 256 ? 256 : size;
-        if (wxe_call(0x2af, start, n, 0, 0) != n)
-            return 0;
-        start += n;
-        size -= n;
-    }
-    return 1;
-}
-
-CRT int rand_s(u32 *out) {
-    if (!out)
-        return crt_errno = 22;
-    if (!SystemFunction036(out, sizeof *out)) {
-        *out = 0;
-        return crt_errno = 12;
-    }
-    return 0;
-}
-
 u32 WIN(CoCreateGuid, 4) CoCreateGuid(void *guid) { return wxe_call(0x29d, U(guid), 0, 0, 0); }
 void *WIN(CoTaskMemAlloc, 4) CoTaskMemAlloc(u32 n) { return malloc(n ? n : 1); }
 void WIN(CoTaskMemFree, 4) CoTaskMemFree(void *p) {
