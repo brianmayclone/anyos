@@ -499,6 +499,7 @@ ucrtbase.dll!_set_fmode=crt:leaf
 ucrtbase.dll!_set_app_type=crt:leaf
 ucrtbase.dll!_query_app_type=crt:leaf
 ucrtbase.dll!__acrt_iob_func=crt:leaf
+ucrtbase.dll!_get_stream_buffer_pointers=crt:leaf
 ucrtbase.dll!fputc=crt:fputc
 ucrtbase.dll!fputs=crt:leaf
 ucrtbase.dll!fwrite=crt:fwrite

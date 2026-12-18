@@ -3,6 +3,8 @@
 // for narrower printf arguments. Upper bits of narrow integers are unused.
 #pragma once
 IMPORT int *_errno(void);
+IMPORT void *__acrt_iob_func(unsigned);
+IMPORT int _get_stream_buffer_pointers(void *, char ***, char ***, int **);
 IMPORT long wcstol(const Unit *, Unit **, int);
 IMPORT int64_t wcstoll(const Unit *, Unit **, int);
 IMPORT uint64_t strtoull(const char *, char **, int);
@@ -15,6 +17,27 @@ IMPORT int __stdio_common_vswscanf(uint64_t, const Unit *, size_t, const Unit *,
 IMPORT int __stdio_common_vsscanf(uint64_t, const char *, size_t, const char *, void *, const uintptr_t *);
 
 static int test_ucrt_format(void) {
+    char **base = NULL, **ptr = NULL;
+    int *count = NULL;
+    for (unsigned i = 0; i < 3; ++i) {
+        void *s = __acrt_iob_func(i);
+        char **old_base = base, **old_ptr = ptr;
+        int *old_count = count;
+        if (!s || _get_stream_buffer_pointers(s, &base, &ptr, &count) ||
+            !base || !ptr || !count || base == ptr || *base || *ptr || *count ||
+            base == old_base || ptr == old_ptr || count == old_count ||
+            _get_stream_buffer_pointers(s, NULL, NULL, NULL))
+            return 247;
+        int *again = NULL;
+        *count = 7;
+        if (_get_stream_buffer_pointers(s, NULL, NULL, &again) || again != count || *again != 7)
+            return 248;
+        *count = 0;
+    }
+    *_errno() = 0;
+    if (_get_stream_buffer_pointers(NULL, NULL, NULL, NULL) != 22 || *_errno() != 22)
+        return 249;
+    *_errno() = 0;
     Unit *end, buf[80];
     char *tail, narrow[10];
     const Unit *empty = L"-X";

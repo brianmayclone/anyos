@@ -184,6 +184,36 @@ function __acrt_iob_func
     ret
 endfunction
 
+; Both CRT interfaces share the three process-local 48-byte FILEs.
+; MSVCRT's Win64 layout starts with _ptr, _cnt, padding, _base.
+; The streams are unbuffered. Return live fields so a caller can cache
+; their addresses and observe later changes to the buffer and count.
+function _get_stream_buffer_pointers
+    test rcx,rcx
+    jz .invalid
+    test rdx,rdx
+    jz .pointer
+    lea rax,[rcx+16]
+    mov [rdx],rax
+.pointer:
+    test r8,r8
+    jz .count
+    mov [r8],rcx
+.count:
+    test r9,r9
+    jz .ok
+    lea rax,[rcx+8]
+    mov [r9],rax
+.ok:
+    xor eax,eax
+    ret
+.invalid:
+    mov rax,0x7ffee0007000          ; WXE_ERRNO_ADDR
+    mov dword [rax],22
+    mov eax,22
+    ret
+endfunction
+
 function strlen
     xor eax,eax
 .loop:
