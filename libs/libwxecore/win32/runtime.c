@@ -31,6 +31,24 @@ int WIN(lstrlenW, 4) lstrlenW(const u16 *s) {
         ++end;
     return (int)(end - s);
 }
+u16 *WIN(PathFindExtensionW, 4) PathFindExtensionW(const u16 *path) {
+    if (!path)
+        return NULL;
+    const u16 *dot = NULL;
+    while (*path) {
+        if (*path == '\\' || *path == ' ')
+            dot = NULL;
+        else if (*path == '.')
+            dot = path;
+        ++path;
+    }
+    return (u16 *)(dot ? dot : path);
+}
+void WIN(PathRemoveExtensionW, 4) PathRemoveExtensionW(u16 *path) {
+    u16 *dot = PathFindExtensionW(path);
+    if (dot && *dot)
+        *dot = 0;
+}
 u32 WIN(GetModuleFileNameA, 12) GetModuleFileNameA(u32 mod, char *out, u32 n) {
     return wxe_call(0x227, mod, U(out), n, 0);
 }
