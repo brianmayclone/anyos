@@ -224,6 +224,10 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
                                   -20, 0x8001f, 0x80023, 0x8000f, 0, 0, 0, (void *)test_key);
     ProbeMessage msg;
     int r[4];
+    int (*pointer_watch)(uintptr_t, int) = GetProcAddress(user, "RegisterPointerDeviceNotifications");
+    if (!pointer_watch || pointer_watch(0, 0) || GetLastError() != 1400 ||
+        !pointer_watch(h, 0) || !pointer_watch(h, 1) || PeekMessageW(&msg, h, 0x238, 0x23a, 1))
+        return 0;
     uintptr_t wts = LoadLibraryA("wtsapi32.dll");
     int (*watch)(uintptr_t, unsigned) = GetProcAddress(wts, "WTSRegisterSessionNotification");
     int (*unwatch)(uintptr_t) = GetProcAddress(wts, "WTSUnRegisterSessionNotification");
@@ -242,7 +246,7 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
         visible(h) || ShowWindow(h, 5) || visible(h) || dc(h) ||
         !PostMessageW(h, 0x401, test_key, 7) || !PeekMessageW(&msg, h, 0x401, 0x401, 1) ||
         DispatchMessageW(&msg) != test_key + 7 || !DestroyWindow(h) ||
-        helper_events != 15 || valid_window(h) || unwatch(h) || GetLastError() != 1400)
+        helper_events != 15 || valid_window(h) || pointer_watch(h, 0) || unwatch(h) || GetLastError() != 1400)
         return 0;
     return remove_class((const Unit *)(uintptr_t)atom, 0) &&
            !info(0, (const Unit *)(uintptr_t)atom, cls) && GetLastError() == 1411;

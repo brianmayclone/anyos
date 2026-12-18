@@ -13,6 +13,7 @@ mod file_dialog;
 mod formats;
 mod palette;
 mod tray;
+mod pointer_devices;
 mod session;
 
 #[derive(Default, Copy, Clone)]
@@ -31,6 +32,7 @@ pub(super) struct WindowState {
     quit: Option<u32>,
     close_sent: bool,
     session_watch: bool,
+    pointers: Option<pointer_devices::Watch>,
     key: Option<(u32, u32, u32)>,
     pending_char: Option<u32>,
     repaint: bool,
@@ -44,6 +46,7 @@ pub(super) struct WindowState {
 #[derive(Default)]
 pub(super) struct Desktop {
     session: u32,
+    pointer_watched: bool,
     session_watched: bool,
     last_input: bool,
     foreground_grant: bool,
@@ -99,7 +102,7 @@ fn record_input(pd: u64) {
     }
 }
 
-fn snapshot(pd: u64) -> Option<(WindowState, Option<WindowState>, u32)> {
+fn snapshot(pd: u64) -> Option<(WindowState, Option<WindowState>, u32, bool)> {
     let owner = scheduler::current_tid();
     desktop(pd, |d| {
         let window = d.windows.iter().find(|w| w.owner == owner).copied().unwrap_or(WindowState {
@@ -107,7 +110,7 @@ fn snapshot(pd: u64) -> Option<(WindowState, Option<WindowState>, u32)> {
             ..WindowState::default()
         });
         let watched = if d.session_watched { d.session } else { 0 };
-        (window, d.trays.iter().find(|w| w.owner == owner).copied(), watched)
+        (window, d.trays.iter().find(|w| w.owner == owner).copied(), watched, d.pointer_watched)
     })
 }
 
@@ -256,7 +259,7 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
 /// The request acknowledges creation only. A user can take arbitrarily
 /// long to respond. Keep the process table unlocked throughout both waits.
 pub(super) fn dialog(owner: u64, flags: u32, caption: &str, text: &str) -> Option<u64> {
-    let (s, _, _) = snapshot(current_process_pd()?)?;
+    let (s, _, _, _) = snapshot(current_process_pd()?)?;
     if s.host == 0
         || s.owner != scheduler::current_tid()
         || owner != s.shm as u64
@@ -757,6 +760,7 @@ pub(super) struct HelperWindow {
     owner: u32,
     popup: bool,
     session_watch: bool,
+    pointers: Option<pointer_devices::Watch>,
     creation: [u64; 10],
 }
 
@@ -771,7 +775,7 @@ fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], 
     if index == slots.len() {
         slots.push(None);
     }
-    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation, popup, session_watch: false });
+    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation, popup, session_watch: false, pointers: None });
     Some(HELPER_BASE + index as u64)
 }
 
@@ -1147,7 +1151,18 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             0
         });
     }
-    let Some((mut s, tray, watched)) = snapshot(pd) else { return 0 };
+    if nr == POINTER_REGISTER {
+        return pointer_devices::register(pd, regs.r10, regs.rdx as u32 != 0).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        });
+    }
+    let Some((mut s, tray, watched, pointers)) = snapshot(pd) else { return 0 };
+    if nr == TRY_MESSAGE && pointers {
+        if let Some(status) = pointer_devices::poll(pd, regs.r10) {
+            return status;
+        }
+    }
     if nr == TRY_MESSAGE && watched != 0 {
         if let Some(status) = session::poll(pd, watched, regs.r10) {
             return status;

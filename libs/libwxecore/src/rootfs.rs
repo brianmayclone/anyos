@@ -1443,6 +1443,7 @@ gdi32.dll!GetTextMetricsW=forward:wxegdi.dll!GetTextMetricsW
 gdi32.dll!WxeGetDisplayCaps=anyui:profile:display-caps
 user32.dll!WxeRegisterClassA=wxe-ui:class:register-a
 user32.dll!WxeRegisterClassW=wxe-ui:class:register-w
+user32.dll!RegisterPointerDeviceNotifications=anyui:pointer:register
 user32.dll!WxeLookupClassW=wxe-ui:class:lookup-w
 user32.dll!GetClassInfoExW=forward:wxegdi.dll!GetClassInfoExW
 user32.dll!WxeWindowClassAtom=wxe-ui:class:atom

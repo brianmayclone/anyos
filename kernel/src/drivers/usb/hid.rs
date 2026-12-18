@@ -61,6 +61,7 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface) -> Option<Pointer> {
 }
 
 struct HidDevice {
+    touchpad_bit: u32,
     pointer: Option<Pointer>,
     buttons: u8,
     address: u8,
@@ -74,6 +75,14 @@ struct HidDevice {
 }
 
 static HID_DEVICES: Spinlock<Vec<HidDevice>> = Spinlock::new(Vec::new());
+
+// Read-mostly snapshot for desktop device notifications. Serialize updates
+// with HID_DEVICES and keep the assigned slot stable until disconnect.
+static TOUCHPADS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn touchpad_mask() -> u32 {
+    TOUCHPADS.load(core::sync::atomic::Ordering::Acquire)
+}
 
 /// Called when a HID interface is detected during USB enumeration.
 /// Accepts boot protocol keyboards/mice (subclass=1) and tablets (subclass=0).
@@ -163,7 +172,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         0,
     );
 
-    let hid_dev = HidDevice {
+    let mut hid_dev = HidDevice {
+        touchpad_bit: 0,
         pointer,
         buttons: 0,
         address: dev.address,
@@ -176,7 +186,15 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         prev_keys: [0u8; 6],
     };
 
-    HID_DEVICES.lock().push(hid_dev);
+    {
+        let mut devices = HID_DEVICES.lock();
+        if hid_dev.pointer.as_ref().is_some_and(|p| p.kind == Kind::Touchpad) {
+            let free = !touchpad_mask();
+            hid_dev.touchpad_bit = free & free.wrapping_neg();
+            TOUCHPADS.fetch_or(hid_dev.touchpad_bit, core::sync::atomic::Ordering::Release);
+        }
+        devices.push(hid_dev);
+    }
     crate::serial_println!(
         "[USB-HID] registered {} (addr={}, ep={:#04x}, {:?})",
         type_name,
@@ -187,9 +205,10 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
 }
 
 pub(super) fn disconnect(dev: &UsbDevice) {
-    HID_DEVICES
-        .lock()
-        .retain(|d| d.controller != dev.controller || d.address != dev.address);
+    let mut devices = HID_DEVICES.lock();
+    devices.retain(|d| d.controller != dev.controller || d.address != dev.address);
+    let mask = devices.iter().fold(0, |mask, d| mask | d.touchpad_bit);
+    TOUCHPADS.store(mask, core::sync::atomic::Ordering::Release);
 }
 
 /// Per-device debug counters (first N events logged).

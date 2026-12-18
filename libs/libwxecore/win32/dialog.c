@@ -291,6 +291,9 @@ u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
         active->focus = hwnd;
     return old;
 }
+int WIN(RegisterPointerDeviceNotifications, 8) RegisterPointerDeviceNotifications(u32 hwnd, int range) {
+    return wxe_call(0x15e, hwnd, range, 0, 0);
+}
 int WIN(WTSRegisterSessionNotification, 8) WTSRegisterSessionNotification(u32 hwnd, u32 flags) {
     return wxe_call(0x159, hwnd, flags, 0, 0);
 }
