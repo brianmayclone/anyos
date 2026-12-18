@@ -66,6 +66,7 @@ const WXE_NT_QUERY_INFORMATION_PROCESS: u32 = 0x000C;
 const WXE_NT_QUERY_INFORMATION_THREAD: u32 = 0x000D;
 const WXE_NT_CREATE_FILE: u32 = 0x000E;
 const WXE_NT_OPEN_FILE: u32 = 0x000F;
+const WXE_NT_QUERY_SYSTEM_INFORMATION: u32 = 0x0011;
 const WXE_NT_QUERY_INFORMATION_FILE: u32 = 0x0010;
 
 const WXE_PRIV_GET_MODULE_HANDLE_EX_A: u32 = 0x028e;
@@ -741,6 +742,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_NT_READ_FILE => nt_read_file(regs, a1, a2, a3, a4),
         WXE_NT_WRITE_FILE => nt_write_file(regs, a1, a2, a3, a4),
         WXE_NT_DELAY_EXECUTION => nt_delay_execution(a1, a2),
+        WXE_NT_QUERY_SYSTEM_INFORMATION => nt_query_system_information(a1 as u32, a2, a3 as u32, a4),
         WXE_NT_QUERY_SYSTEM_TIME => nt_query_system_time(a1),
         WXE_NT_QUERY_PERFORMANCE_COUNTER => nt_query_performance_counter(a1, a2),
         WXE_NT_ALLOCATE_VIRTUAL_MEMORY => nt_allocate_virtual_memory(regs, a1, a2, a3, a4),
@@ -905,6 +907,38 @@ fn filetime_now() -> u64 {
     crate::time::wall_clock_unix_ms()
         .saturating_add(UNIX_TO_WINDOWS_EPOCH_SECS * 1000)
         .saturating_mul(WINDOWS_TICK_HZ / 1000)
+}
+
+// PE32+ SystemBasicInformation. Expose the guest frame inventory, not
+// physical addresses or the host's hardware topology.
+fn nt_query_system_information(class: u32, out: u64, length: u32, returned: u64) -> u32 {
+    if class != 0 {
+        return 0xc0000003; // STATUS_INVALID_INFO_CLASS
+    }
+    let mut info = [0u8; 64];
+    if returned != 0 && !write_user_u32(returned, info.len() as u32) {
+        return STATUS_ACCESS_VIOLATION;
+    }
+    if length != info.len() as u32 {
+        return 0xc0000004; // STATUS_INFO_LENGTH_MISMATCH
+    }
+    let count = (crate::arch::hal::cpu_count() as u32).clamp(1, 64);
+    let pages = crate::memory::physical::total_frames().min(u32::MAX as usize) as u32;
+    let tick = (10_000_000 / crate::arch::hal::timer_frequency_hz().max(1)) as u32;
+    info[4..8].copy_from_slice(&tick.to_le_bytes());
+    info[8..12].copy_from_slice(&(PAGE_SIZE as u32).to_le_bytes());
+    info[12..16].copy_from_slice(&pages.to_le_bytes());
+    info[20..24].copy_from_slice(&pages.saturating_sub(1).to_le_bytes());
+    info[24..28].copy_from_slice(&65536u32.to_le_bytes());
+    info[32..40].copy_from_slice(&0x10000u64.to_le_bytes());
+    info[40..48].copy_from_slice(&0x7fff_fffe_ffffu64.to_le_bytes());
+    info[48..56].copy_from_slice(&(u64::MAX >> (64 - count)).to_le_bytes());
+    info[56] = count as u8;
+    if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, info.len()) {
+        STATUS_SUCCESS
+    } else {
+        STATUS_ACCESS_VIOLATION
+    }
 }
 
 fn nt_query_system_time(system_time_ptr: u64) -> u32 {
@@ -1647,6 +1681,7 @@ fn service_name(nr: u32) -> &'static str {
         WXE_NT_READ_FILE => "NtReadFile",
         WXE_NT_WRITE_FILE => "NtWriteFile",
         WXE_NT_DELAY_EXECUTION => "NtDelayExecution",
+        WXE_NT_QUERY_SYSTEM_INFORMATION => "NtQuerySystemInformation",
         WXE_NT_QUERY_SYSTEM_TIME => "NtQuerySystemTime",
         WXE_NT_QUERY_PERFORMANCE_COUNTER => "NtQueryPerformanceCounter",
         WXE_NT_ALLOCATE_VIRTUAL_MEMORY => "NtAllocateVirtualMemory",

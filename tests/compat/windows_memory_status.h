@@ -10,6 +10,14 @@ static int test_memory_status(uintptr_t kernel) {
     uintptr_t library = GetModuleHandleA("powrprof.dll");
 #else
     uintptr_t library = LoadLibraryA("powrprof.dll");
+    uintptr_t ntdll = LoadLibraryA("ntdll.dll");
+    unsigned (*query)(unsigned, void *, unsigned, unsigned *) =
+        GetProcAddress(ntdll, "NtQuerySystemInformation");
+    unsigned basic[16], required = 0;
+    if (!query || query(0, basic, 4, &required) != 0xc0000004 || required != sizeof basic ||
+        query(0, basic, sizeof basic, &required) || basic[2] != 4096 || !basic[3] ||
+        basic[6] != 65536 || !basic[14] || query(~0u, NULL, 0, NULL) != 0xc0000003)
+        return 0;
 #endif
     unsigned (STATUS_CALL *role)(void) = GetProcAddress(library, "PowerDeterminePlatformRole");
     unsigned (STATUS_CALL *versioned)(unsigned) = GetProcAddress(library, "PowerDeterminePlatformRoleEx");

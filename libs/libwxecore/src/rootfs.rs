@@ -230,6 +230,8 @@ ntdll.dll!NtCreateFile=nt:0x000e
 ntdll.dll!ZwCreateFile=nt:0x000e
 ntdll.dll!NtOpenFile=nt:0x000f
 ntdll.dll!ZwOpenFile=nt:0x000f
+ntdll.dll!NtQuerySystemInformation=nt:0x0011
+ntdll.dll!ZwQuerySystemInformation=nt:0x0011
 ntdll.dll!NtQueryInformationFile=nt:0x0010
 ntdll.dll!ZwQueryInformationFile=nt:0x0010
 ntdll.dll!RtlGetCurrentPeb=rtl:peb
@@ -1825,6 +1827,7 @@ const NT_SERVICES: &str = "\
 0x000e,NtCreateFile,implemented-wxe-path-fd-backed
 0x000f,NtOpenFile,implemented-wxe-path-fd-backed
 0x0010,NtQueryInformationFile,implemented-standard-info
+0x0011,NtQuerySystemInformation,implemented-basic-info
 0x0100,WxeGetModuleHandleA,private-win32-helper
 0x0101,WxeGetModuleHandleW,private-win32-helper
 0x0102,WxeGetProcAddress,private-win32-helper
