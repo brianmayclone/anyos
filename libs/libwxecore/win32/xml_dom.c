@@ -432,6 +432,18 @@ static void graft_views(Object *src, XmlTree *part, Object *dest, XmlTree *tree,
     release(src);
 }
 
+// Only views rebound by splice_views may observe an in-place change.
+// Deep document clones and XPath snapshots retain the original tree.
+static int exclusive_snapshot(Object *doc, XmlTree *tree) {
+    if (!tree)
+        return 0;
+    u32 refs = doc->tree == tree;
+    for (Object *v = doc->views; v; v = v->next_view)
+        if (v->tree == tree && (v->kind != LIST || v->live_children))
+            ++refs;
+    return refs == __atomic_load_n(&tree->refs, __ATOMIC_RELAXED);
+}
+
 static u32 edit_child(Object *o, Object *fresh, Object *old, Object **out) {
     if (out)
         *out = NULL;
@@ -460,7 +472,7 @@ static u32 edit_child(Object *o, Object *fresh, Object *old, Object **out) {
     // A clone has a sentinel parent but no document child chain. All other
     // nodes must first be unlinked, even when moving between two documents.
     if (input && (input->nodes[first].parent || input->nodes[0].first)) {
-        source_after = xml_splice(input, input->nodes[first].parent, first, NULL, 0, &hr);
+        source_after = xml_splice(input, input->nodes[first].parent, first, NULL, 0, 0, &hr);
         if (!source_after)
             goto done;
         moving = xml_clone_subtree(input, first, 1);
@@ -476,7 +488,9 @@ static u32 edit_child(Object *o, Object *fresh, Object *old, Object **out) {
             base = source_after;
         }
     }
-    result = xml_splice(base, target, at, input, first, &hr);
+    u32 insertion = base ? base->nodes[target].end : 1;
+    int exclusive = !old && !same && exclusive_snapshot(dest, base);
+    result = xml_splice(base, target, at, input, first, exclusive, &hr);
     if (!result)
         goto done;
     if (old) {
@@ -486,7 +500,7 @@ static u32 edit_child(Object *o, Object *fresh, Object *old, Object **out) {
             goto done;
         }
     } else {
-        at = base ? base->nodes[target].end : 1;
+        at = insertion;
     }
     u32 added = input ? input->nodes[first].end - first : 0;
     if (source_after)

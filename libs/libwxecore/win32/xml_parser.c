@@ -90,15 +90,97 @@ XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep) {
     return copy;
 }
 
+// A growing document usually receives many small subtrees at the same
+// position. Reuse an exclusive buffer after checking every failure case.
+// Nodes preceding the insertion stay put. Only the parent's ancestors,
+// their sibling links, the former last child and the suffix change.
+static XmlTree *append_reserved(XmlTree *tree, u32 parent, u32 prefix,
+                                const XmlNode *src, u32 first, u32 add, u32 *hr) {
+    u32 depth = 0, ends[XML_DEPTH_LIMIT];
+    for (u32 j = parent; j; j = tree->nodes[j].parent)
+        ends[depth++] = src->end;
+    u32 units = tree->decoded_used;
+    for (u32 j = 0; j < add; ++j) {
+        const XmlNode *n = src + j;
+        units += n->name.len + n->value.len;
+        if (n->type == XML_ELEMENT) {
+            while (depth && first + j >= ends[depth - 1])
+                --depth;
+            if (depth == XML_DEPTH_LIMIT)
+                return NULL;
+            ends[depth++] = n->end;
+        }
+    }
+    if (units > tree->unit_capacity)
+        return NULL;
+
+    XmlNode *nodes = tree->nodes, *p = nodes + parent;
+    u32 at = p->end, chars = src->raw.len;
+    for (u32 j = nodes[0].raw.len + 1; j > prefix; --j)
+        tree->source[j - 1 + chars] = tree->source[j - 1];
+    u16 *raw = tree->source + prefix;
+    copy_slice(&raw, src->raw);
+    for (u32 j = tree->count; j > at; --j) {
+        XmlNode *n = nodes + j - 1 + add;
+        *n = nodes[j - 1];
+        n->raw.p += chars;
+        n->end += add;
+        if (n->parent >= at) n->parent += add;
+        if (n->first) n->first += add;
+        if (n->last) n->last += add;
+        if (n->next) n->next += add;
+        if (n->prev >= at) n->prev += add;
+    }
+    for (u32 j = parent;; j = nodes[j].parent) {
+        XmlNode *n = nodes + j;
+        n->end += add;
+        n->raw.len += chars;
+        if (n->last >= at) n->last += add;
+        if (n->next >= at) n->next += add;
+        if (!j)
+            break;
+    }
+    u16 *decoded = tree->decoded + tree->decoded_used;
+    for (u32 i = 0; i < add; ++i) {
+        XmlNode *n = nodes + at + i;
+        *n = src[i];
+        n->name = copy_slice(&decoded, n->name);
+        n->value = copy_slice(&decoded, n->value);
+        n->raw.p = tree->source + prefix + (n->raw.p - src->raw.p);
+        n->end = at + (n->end - first);
+        n->parent = i ? at + (n->parent - first) : parent;
+        n->prev = !i ? p->last : n->prev ? at + (n->prev - first) : 0;
+        n->next = i && n->next ? at + (n->next - first) : 0;
+        if (n->first) n->first = at + (n->first - first);
+        if (n->last) n->last = at + (n->last - first);
+    }
+    if (p->last)
+        nodes[p->last].next = at;
+    else
+        p->first = at;
+    p->last = at;
+    tree->count += add;
+    tree->decoded_used = units;
+    __atomic_add_fetch(&tree->refs, 1, __ATOMIC_RELAXED);
+    *hr = 0;
+    return tree;
+}
+
+static u32 reserve(u32 n, u32 limit) {
+    u32 extra = n / 3 + 32;
+    return extra < limit - n ? n + extra : limit;
+}
+
 // Replace one contiguous preorder range and its raw XML in a new snapshot.
 // Do not reparse: adjacent text nodes must retain separate identities, and
 // insignificant whitespace and the source encoding declaration must survive.
 // Rebuild links in preorder. Parents always precede their children.
-XmlTree *xml_splice(const XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from, u32 first, u32 *hr) {
+XmlTree *xml_splice(XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from,
+                    u32 first, int exclusive, u32 *hr) {
     *hr = 0x80070057;
     // A new document has no snapshot until its first root is appended.
-    XmlNode empty = {.type = XML_DOCUMENT, .end = 1, .raw = {L"", 0}};
-    XmlTree blank = {.nodes = &empty, .count = 1};
+    static XmlNode empty = {.type = XML_DOCUMENT, .end = 1, .raw = {L"", 0}};
+    static XmlTree blank = {.nodes = &empty, .count = 1};
     if (!tree)
         tree = &blank;
     if (parent_index >= tree->count || at >= tree->count || (!at && !from) ||
@@ -135,14 +217,20 @@ XmlTree *xml_splice(const XmlTree *tree, u32 parent_index, u32 at, const XmlTree
     u32 count = tree->count - drop + add;
     if (count > XML_NODE_LIMIT || len > XML_BYTE_LIMIT)
         return NULL;
+    if (!old && exclusive && parent_index && !expand && from != tree &&
+        count <= tree->node_capacity && len <= tree->unit_capacity)
+        return append_reserved(tree, parent_index, prefix, src, first, add, hr);
+    u32 nodes = old ? count : reserve(count, XML_NODE_LIMIT);
+    u32 units = old ? len : reserve(len, XML_BYTE_LIMIT);
     *hr = NO_MEMORY;
     XmlTree *out = malloc(sizeof *out);
     if (!out)
         return NULL;
     *out = (XmlTree){.refs = 1, .count = count,
-                     .nodes = malloc(count * sizeof(XmlNode)),
-                     .source = malloc((len + 1) * sizeof(u16)),
-                     .decoded = malloc((len + 1) * sizeof(u16))};
+                     .node_capacity = nodes, .unit_capacity = units,
+                     .nodes = malloc(nodes * sizeof(XmlNode)),
+                     .source = malloc((units + 1) * sizeof(u16)),
+                     .decoded = malloc((units + 1) * sizeof(u16))};
     if (!out->nodes || !out->source || !out->decoded) {
         xml_release(out);
         return NULL;
@@ -215,6 +303,7 @@ XmlTree *xml_splice(const XmlTree *tree, u32 parent_index, u32 at, const XmlTree
             parent->first = i;
         parent->last = i;
     }
+    out->decoded_used = decoded - out->decoded;
     *hr = 0;
     return out;
 invalid:

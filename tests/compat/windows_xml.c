@@ -130,12 +130,12 @@ static int manifest_size_test(Dom *doc) {
     int ok = file_test(doc, buf, bytes, L"");
     // A valid but excessively wide document must still hit the node limit.
     buf[2] = '>';
-    for (U i = 0; i < 65536; ++i)
+    for (U i = 0; i < 262144; ++i)
         for (U j = 0; j < 4; ++j)
             buf[3 + 4*i + j] = "<x/>"[j];
     for (U j = 0; j < 4; ++j)
-        buf[3 + 4*65536 + j] = "</r>"[j];
-    ok = ok && file_test(doc, buf, 7 + 4*65536, NULL);
+        buf[3 + 4*262144 + j] = "</r>"[j];
+    ok = ok && file_test(doc, buf, 7 + 4*262144, NULL);
     SysFreeString(storage);
     return ok;
 }
@@ -260,6 +260,49 @@ static int append_test(Dom *doc) {
     release(list);
     release(dest);
     release(src);
+    return 0;
+}
+
+// Grow past 65,536 nodes with a retained sibling, a live collection,
+// a document clone, and a query snapshot. The growing parent is not last.
+static int append_many(Dom *doc) {
+    Dom *root, *dest, *src, *list, *tail, *prev, *copy, *query, *tmp;
+    if (!parse_is(doc, L"<r><a/><b><after/></b><t><i/><i/><i/><i/><i/><i/><i/><i/>"
+                       L"<v><w id='1'/><w/><w/><w/><w/><w/></v></t></r>", 1) ||
+        child(doc, 45, &root) || child(root, 13, &dest) || child(root, 14, &src) ||
+        child(dest, 12, &list) || child(src, 15, &tail))
+        return 66;
+    for (U i = 0; i < 4000; ++i) {
+        if (i == 32 && (clone(doc, -1, &copy) || lookup(doc, 36, L"/r/a", &query)))
+            return 67;
+        if (clone(src, -1, &tmp) || append(dest, tmp, NULL))
+            return 68;
+        release(tmp);
+    }
+    U count;
+    if (SLOT(list, 8, U *)(list, &count) || count != 4000 ||
+        child(tail, 15, &prev) || !string_is(prev, 7, L"a") ||
+        !string_is(tail, 34, L"<b><after/></b>") ||
+        SLOT(list, 7, U, Dom **)(list, 3999, &tmp))
+        return 69;
+    release(tmp);
+    release(prev);
+    if (lookup(copy, 36, L"/r/a/t", &tmp) ||
+        SLOT(tmp, 8, U *)(tmp, &count) || count != 32)
+        return 70;
+    release(tmp);
+    if (child(query, 9, &tmp) || child(tmp, 12, &prev) ||
+        SLOT(prev, 8, U *)(prev, &count) || count != 32)
+        return 71;
+    release(prev);
+    release(tmp);
+    release(query);
+    release(copy);
+    release(list);
+    release(tail);
+    release(src);
+    release(dest);
+    release(root);
     return 0;
 }
 
@@ -461,7 +504,8 @@ static int exercise(Dom *o) {
     release(list);
     int cloned = clone_test(o);
     int replaced = cloned ? cloned : replace_test(o);
-    return replaced ? replaced : append_test(o);
+    int appended = replaced ? replaced : append_test(o);
+    return appended ? appended : append_many(o);
 }
 
 static int run(void) {

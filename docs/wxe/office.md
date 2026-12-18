@@ -443,8 +443,8 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   or switch query languages fail. Schema validation remains unsupported.
 - `load` accepts a local file path in a BSTR variant. Files may use
   UTF-8 or UTF-16 with a byte order mark. `loadXML` accepts a counted
-  UTF-16 BSTR. Each input is limited to 4 MiB. The parser allows up to
-  128 nested elements, 128 attributes per element and 65,536 total nodes.
+  UTF-16 BSTR. Each input is limited to 16 MiB. The parser allows up to
+  128 nested elements, 128 attributes per element and 262,144 total nodes.
 - The reader rejects URLs, UNC paths and DTDs. It decodes the five XML
   predefined entities and numeric character references. It never follows
   processing instructions. Asynchronous loading, validation and external
@@ -467,6 +467,10 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   changes, while XPath results keep their query snapshot. A failed operation
   leaves both documents unchanged. The new node must already exist, for
   example as a deep clone of another element.
+- [Large XML documents #496](https://github.com/brianmayclone/anyos/issues/496)
+  use reserved space when appending subtrees to an unshared document.
+  A deep document clone or an XPath result still referencing the old
+  snapshot forces a copy before the next change.
 - `SelectionNamespaces` maps XPath prefixes to namespace URIs for each
   document. For example, with `xmlns:p='urn:app'`, the path
   `/p:Package/p:Item` also matches elements in a default namespace of

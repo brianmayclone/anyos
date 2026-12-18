@@ -9,7 +9,7 @@ typedef uint8_t u8;
 enum {
     XML_ELEMENT = 1, XML_ATTRIBUTE = 2, XML_TEXT = 3, XML_CDATA = 4,
     XML_PI = 7, XML_COMMENT = 8, XML_DOCUMENT = 9,
-    XML_BYTE_LIMIT = 4 * 1024 * 1024, XML_NODE_LIMIT = 65536, XML_DEPTH_LIMIT = 128
+    XML_BYTE_LIMIT = 16 * 1024 * 1024, XML_NODE_LIMIT = 262144, XML_DEPTH_LIMIT = 128
 };
 
 typedef struct {
@@ -27,6 +27,7 @@ typedef struct {
 
 typedef struct {
     u32 refs, root, count;
+    u32 node_capacity, unit_capacity, decoded_used;
     XmlNode *nodes;
     u16 *source, *decoded;
 } XmlTree;
@@ -40,7 +41,8 @@ int xml_equal(XmlSlice a, XmlSlice b);
 int xml_name_start(u16 c);
 int xml_name_char(u16 c);
 void xml_release(XmlTree *tree);
-XmlTree *xml_splice(const XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from, u32 first, u32 *hr);
+XmlTree *xml_splice(XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from,
+                    u32 first, int exclusive, u32 *hr);
 XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep);
 XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error);
 XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error);
