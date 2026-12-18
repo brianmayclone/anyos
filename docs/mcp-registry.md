@@ -6,6 +6,9 @@ All desktop and application requests use this one stdio endpoint.
 The plain `ai mcp` mode intentionally keeps personal and desktop tools
 out of inference-only connections.
 
+See the [LXE and WXE semantic access proposal](mcp-compatibility.md) for
+planned guest window discovery, control inspection and confirmed actions.
+
 ## Contacts
 
 The address-book service registers the
