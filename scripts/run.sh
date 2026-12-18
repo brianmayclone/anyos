@@ -1175,7 +1175,19 @@ elif [ "$DISPLAYS" -gt 1 ] && [ "$SPICE_MODE" = false ] && [ "$SPICE_APP_MODE" =
         DISPLAY_FLAGS="-display sdl"
     fi
 elif [ "$VGA" = "virgl" ]; then
-    DISPLAY_FLAGS="-display gtk,gl=on"
+    # QEMU's GTK GL scanout stays black with the proprietary NVIDIA GLX/EGL
+    # stack even though the guest keeps rendering and RESOURCE_FLUSH succeeds.
+    # SDL uses a different presentation path and displays the same VirGL
+    # resource correctly. Keep GTK on other renderers, where its integration
+    # and resize behaviour are preferable.
+    if command -v glxinfo >/dev/null 2>&1 &&
+        glxinfo -B 2>/dev/null | grep -qi 'NVIDIA'; then
+        DISPLAY_FLAGS="-display sdl,gl=on"
+        VIRGL_SDL_INPUT=true
+        echo "Using SDL for VirGL (NVIDIA GTK scanout workaround)"
+    else
+        DISPLAY_FLAGS="-display gtk,gl=on"
+    fi
 else
     DISPLAY_FLAGS="-display gtk"
 fi
@@ -1192,7 +1204,7 @@ fi
 # scanouts 0..N-1, so each tablet's absolute coords correctly target the
 # right output. Per-output absolute pointers + relative PS/2 fallback.
 INPUT_FLAGS=""
-if [ "$DISPLAYS" -gt 1 ]; then
+if [ "$DISPLAYS" -gt 1 ] || [ "${VIRGL_SDL_INPUT:-false}" = true ]; then
     # USB tablet provides an absolute pointer device that the kernel's
     # USB-HID path injects via inject_absolute() → MoveAbsolute event →
     # compositor's apply_mouse_move_absolute() with multi-monitor
