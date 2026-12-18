@@ -196,6 +196,16 @@ pub(crate) fn release_fd_kind(kind: &crate::fs::fd_table::FdKind) {
 pub(super) fn cleanup_thread_resources(tid: u32) {
     crate::syscall::linux::cancel_futex_wait(tid);
     crate::syscall::linux::cancel_semaphore_wait(tid);
+    // Pipeline stages: the downstream reader sees EOF once this writer is gone.
+    let out_pipe = super::thread_stdout_pipe(tid);
+    if out_pipe != 0 {
+        crate::ipc::pipe::set_eof(out_pipe);
+    }
+    // Writers feeding this thread's stdin must stop waiting for buffer space.
+    let in_pipe = super::thread_stdin_pipe(tid);
+    if in_pipe != 0 {
+        crate::ipc::pipe::set_reader_gone(in_pipe);
+    }
     let closed = close_all_fds_for_thread(tid);
     for kind in closed.iter().map(|entry| &entry.kind) {
         release_fd_kind(kind);

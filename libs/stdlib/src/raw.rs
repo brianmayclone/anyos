@@ -320,6 +320,7 @@ pub(crate) const SYS_MONITOR_COUNT: u32 = 327;
 pub(crate) const SYS_MONITOR_INFO: u32 = 328;
 pub(crate) const SYS_MONITOR_EDID: u32 = 329;
 pub(crate) const SYS_MONITOR_MODES: u32 = 330;
+pub(crate) const SYS_PIPE_SET_EOF: u32 = 331;
 
 // Event bus
 pub(crate) const SYS_EVT_SYS_SUBSCRIBE: u32 = 60;

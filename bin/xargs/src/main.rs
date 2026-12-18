@@ -10,19 +10,6 @@ use anyos_std::Vec;
 anyos_std::entry!(main);
 
 /// Read all available data from a file descriptor into a Vec<u8>.
-fn read_all(fd: u32) -> Vec<u8> {
-    let mut data = Vec::new();
-    let mut buf = [0u8; 512];
-    loop {
-        let n = fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
-    data
-}
-
 /// Resolve a command name via PATH.
 fn resolve_command(cmd: &str) -> String {
     if cmd.starts_with('/') || cmd.starts_with("./") {
@@ -48,52 +35,80 @@ fn resolve_command(cmd: &str) -> String {
     format!("/System/bin/{}", cmd)
 }
 
-/// Split input into items by whitespace, respecting single and double quotes.
-fn split_items(input: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let mut chars = input.char_indices().peekable();
+/// Maximum command line passed to a spawned program (spawn truncates at 256).
+const MAX_CMDLINE: usize = 240;
 
-    while let Some(&(start, ch)) = chars.peek() {
-        if ch.is_whitespace() {
-            chars.next();
-            continue;
+/// Builds and runs commands as items arrive (streaming, like real xargs:
+/// input of any size is split into as many invocations as needed).
+struct Runner<'a> {
+    base_cmd: &'a str,
+    cmd_path: &'a str,
+    fixed_args: &'a [&'a str],
+    replace: Option<&'a str>,
+    max_args: usize,
+    batch: Vec<String>,
+    batch_len: usize,
+}
+
+impl<'a> Runner<'a> {
+    fn fixed_line(&self) -> String {
+        let mut full = String::from(self.base_cmd);
+        for arg in self.fixed_args {
+            full.push(' ');
+            full.push_str(arg);
         }
+        full
+    }
 
-        if ch == '\'' || ch == '"' {
-            let quote = ch;
-            chars.next(); // consume opening quote
-            let inner_start = start + 1;
-            let mut end = inner_start;
-            while let Some(&(i, c)) = chars.peek() {
-                if c == quote {
-                    end = i;
-                    chars.next(); // consume closing quote
-                    break;
-                }
-                end = i + c.len_utf8();
-                chars.next();
-            }
-            let item = &input[inner_start..end];
-            if !item.is_empty() {
-                items.push(item);
-            }
-        } else {
-            let mut end = start;
-            while let Some(&(i, c)) = chars.peek() {
-                if c.is_whitespace() {
-                    break;
-                }
-                end = i + c.len_utf8();
-                chars.next();
-            }
-            let item = &input[start..end];
-            if !item.is_empty() {
-                items.push(item);
-            }
+    fn run(&self, full: &str) {
+        let tid = process::spawn(self.cmd_path, full);
+        if tid != u32::MAX {
+            process::waitpid(tid);
         }
     }
 
-    items
+    fn flush(&mut self) {
+        if self.batch.is_empty() {
+            return;
+        }
+        let mut full = self.fixed_line();
+        for item in &self.batch {
+            full.push(' ');
+            full.push_str(item);
+        }
+        self.run(&full);
+        self.batch.clear();
+        self.batch_len = 0;
+    }
+
+    fn item(&mut self, item: String) {
+        if let Some(repl) = self.replace {
+            // -I mode: one run per item, replacing the marker in the args.
+            let mut full = String::from(self.base_cmd);
+            for arg in self.fixed_args {
+                full.push(' ');
+                if arg.contains(repl) {
+                    full.push_str(&arg.replace(repl, &item));
+                } else {
+                    full.push_str(arg);
+                }
+            }
+            self.run(&full);
+            return;
+        }
+        let base_len = self.fixed_line().len();
+        if !self.batch.is_empty()
+            && (base_len + self.batch_len + 1 + item.len() > MAX_CMDLINE
+                || (self.max_args > 0 && self.batch.len() >= self.max_args))
+        {
+            self.flush();
+        }
+        self.batch_len += 1 + item.len();
+        self.batch.push(item);
+        if self.max_args > 0 && self.batch.len() >= self.max_args {
+            self.flush();
+        }
+    }
 }
 
 fn main() {
@@ -131,91 +146,66 @@ fn main() {
         }
     }
 
-    // Read all stdin
-    let stdin_data = read_all(0);
-    let stdin_str = match core::str::from_utf8(&stdin_data) {
-        Ok(s) => s,
-        Err(_) => {
-            anyos_std::println!("xargs: invalid UTF-8 on stdin");
-            return;
-        }
-    };
-
-    // Split input into items
-    let items = if let Some(d) = delimiter {
-        let d_char = d.chars().next().unwrap_or('\n');
-        stdin_str
-            .split(d_char)
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<&str>>()
-    } else {
-        // Default: split by whitespace/newlines
-        split_items(stdin_str)
-    };
-
-    if items.is_empty() {
-        return;
-    }
-
     let cmd_path = resolve_command(base_cmd);
+    let mut runner = Runner {
+        base_cmd,
+        cmd_path: &cmd_path,
+        fixed_args: &fixed_args,
+        replace: replace_str,
+        max_args,
+        batch: Vec::new(),
+        batch_len: 0,
+    };
 
-    if let Some(repl) = replace_str {
-        // -I mode: run command once per item, replacing {} in args
-        for item in &items {
-            let mut full = String::from(base_cmd);
-            for arg in &fixed_args {
-                full.push(' ');
-                if arg.contains(repl) {
-                    let replaced = arg.replace(repl, item);
-                    full.push_str(&replaced);
-                } else {
-                    full.push_str(arg);
-                }
-            }
-            let tid = process::spawn(&cmd_path, &full);
-            if tid != u32::MAX {
-                process::waitpid(tid);
-            }
-        }
-    } else if max_args > 0 {
-        // -n mode: batch items in groups of max_args
-        let mut i = 0;
-        while i < items.len() {
-            let end = (i + max_args).min(items.len());
-            let batch = &items[i..end];
-
-            let mut full = String::from(base_cmd);
-            for arg in &fixed_args {
-                full.push(' ');
-                full.push_str(arg);
-            }
-            for item in batch {
-                full.push(' ');
-                full.push_str(item);
-            }
-
-            let tid = process::spawn(&cmd_path, &full);
-            if tid != u32::MAX {
-                process::waitpid(tid);
-            }
-            i = end;
-        }
+    // Delimiter: -0 (NUL) or -d C (single byte); otherwise whitespace with
+    // quote handling. Input is tokenized as it streams in.
+    let delim_byte: Option<u8> = if parsed.has(b'0') {
+        Some(0)
     } else {
-        // Default: pass all items as arguments to a single invocation
-        let mut full = String::from(base_cmd);
-        for arg in &fixed_args {
-            full.push(' ');
-            full.push_str(arg);
-        }
-        for item in &items {
-            full.push(' ');
-            full.push_str(item);
-        }
+        delimiter.map(|d| d.bytes().next().unwrap_or(b'\n'))
+    };
 
-        let tid = process::spawn(&cmd_path, &full);
-        if tid != u32::MAX {
-            process::waitpid(tid);
+    let mut reader = anyos_std::lines::LineReader::new(0);
+    let mut chunk = [0u8; 8192];
+    let mut cur: Vec<u8> = Vec::new();
+    let mut quote: Option<u8> = None;
+
+    fn emit(runner: &mut Runner, cur: &mut Vec<u8>, trim: bool) {
+        let bytes: &[u8] = if trim { cur.trim_ascii() } else { &cur[..] };
+        if !bytes.is_empty() {
+            runner.item(String::from_utf8_lossy(bytes).into_owned());
+        }
+        cur.clear();
+    }
+
+    loop {
+        let n = reader.read_raw(&mut chunk);
+        if n == 0 {
+            break;
+        }
+        for &b in &chunk[..n] {
+            if let Some(d) = delim_byte {
+                if b == d {
+                    emit(&mut runner, &mut cur, true);
+                } else {
+                    cur.push(b);
+                }
+            } else if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                    emit(&mut runner, &mut cur, false);
+                } else {
+                    cur.push(b);
+                }
+            } else if (b == b'\'' || b == b'"') && cur.is_empty() {
+                quote = Some(b);
+            } else if b.is_ascii_whitespace() {
+                emit(&mut runner, &mut cur, false);
+            } else {
+                cur.push(b);
+            }
         }
     }
+    emit(&mut runner, &mut cur, delim_byte.is_some());
+    runner.flush();
 }

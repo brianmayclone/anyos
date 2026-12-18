@@ -73,28 +73,8 @@ fn matches_line(line: &[u8], needle: &[u8], ignore_case: bool, whole_word: bool)
     }
 }
 
-fn read_file(fd: u32) -> anyos_std::Vec<u8> {
-    let mut file_buf = anyos_std::vec![0u8; 64 * 1024];
-    let mut total: usize = 0;
-    let mut read_buf = [0u8; 512];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut read_buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        let n = n as usize;
-        if total + n > file_buf.len() {
-            break;
-        }
-        file_buf[total..total + n].copy_from_slice(&read_buf[..n]);
-        total += n;
-    }
-    file_buf.truncate(total);
-    file_buf
-}
-
-fn grep_data(
-    data: &[u8],
+fn grep_stream(
+    fd: u32,
     needle: &[u8],
     ignore_case: bool,
     invert: bool,
@@ -104,33 +84,41 @@ fn grep_data(
     whole_word: bool,
     prefix: &str,
 ) -> bool {
-    let mut match_count: u32 = 0;
-    let mut line_no: u32 = 0;
+    // Streams line by line: works on inputs of any size without loading
+    // them into memory.
+    let mut reader = anyos_std::lines::LineReader::new(fd);
+    let mut out = anyos_std::lines::OutBuf::new(1);
+    let mut match_count: u64 = 0;
+    let mut line_no: u64 = 0;
+    let mut tmp = anyos_std::String::new();
 
-    for line in data.split(|&b| b == b'\n') {
+    while let Some(line) = reader.next_line() {
         line_no += 1;
         let mut hit = matches_line(line, needle, ignore_case, whole_word);
         if invert {
             hit = !hit;
         }
-        if hit {
-            match_count += 1;
-            if !count_only && !list_only {
-                let s = core::str::from_utf8(line).unwrap_or("");
-                if !prefix.is_empty() && show_num {
-                    anyos_std::println!("{}:{}:{}", prefix, line_no, s);
-                } else if !prefix.is_empty() {
-                    anyos_std::println!("{}:{}", prefix, s);
-                } else if show_num {
-                    anyos_std::println!("{}:{}", line_no, s);
-                } else {
-                    anyos_std::println!("{}", s);
-                }
-            }
+        if !hit {
+            continue;
         }
+        match_count += 1;
+        if count_only || list_only {
+            continue;
+        }
+        tmp.clear();
+        if !prefix.is_empty() {
+            tmp.push_str(prefix);
+            tmp.push(':');
+        }
+        if show_num {
+            tmp.push_str(&anyos_std::format!("{}:", line_no));
+        }
+        out.write(tmp.as_bytes());
+        out.write_line(line);
     }
 
     if count_only {
+        out.flush();
         if !prefix.is_empty() {
             anyos_std::println!("{}:{}", prefix, match_count);
         } else {
@@ -168,9 +156,8 @@ fn main() {
 
     if args.pos_count == 1 {
         // Read from stdin
-        let data = read_file(0);
-        grep_data(
-            &data,
+        grep_stream(
+            0,
             needle,
             ignore_case,
             invert,
@@ -190,12 +177,9 @@ fn main() {
             anyos_std::println!("grep: {}: No such file or directory", path);
             continue;
         }
-        let data = read_file(fd);
-        anyos_std::fs::close(fd);
-
         let prefix = if multi { path } else { "" };
-        let found = grep_data(
-            &data,
+        let found = grep_stream(
+            fd,
             needle,
             ignore_case,
             invert,
@@ -205,6 +189,7 @@ fn main() {
             whole_word,
             prefix,
         );
+        anyos_std::fs::close(fd);
         if list_only && found {
             anyos_std::println!("{}", path);
         }

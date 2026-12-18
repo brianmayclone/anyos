@@ -302,6 +302,9 @@ pub const SYS_MONITOR_INFO: u32 = 328;
 pub const SYS_MONITOR_EDID: u32 = 329;
 pub const SYS_MONITOR_MODES: u32 = 330;
 
+// Pipes: EOF marker for pipeline stages
+pub const SYS_PIPE_SET_EOF: u32 = 331;
+
 // GPU 3D acceleration (SVGA3D)
 pub const SYS_GPU_3D_SUBMIT: u32 = 512;
 pub const SYS_GPU_3D_QUERY: u32 = 513;

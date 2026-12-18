@@ -114,7 +114,26 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     // protocol data, including MCP accessibility snapshots.
                     let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
                     if pipe_id != 0 {
-                        crate::ipc::pipe::write(pipe_id, &buf);
+                        // Backpressure: a full pipe blocks the writer until
+                        // the reader drains it. Stop if the reader exited
+                        // or the pipe was destroyed.
+                        let mut off = 0usize;
+                        while off < buf.len() {
+                            let n = crate::ipc::pipe::write(pipe_id, &buf[off..]);
+                            if n == u32::MAX {
+                                break;
+                            }
+                            if n != 0 {
+                                off += n as usize;
+                                continue;
+                            }
+                            if crate::ipc::pipe::is_reader_gone(pipe_id) {
+                                break;
+                            }
+                            let wake_at =
+                                crate::arch::hal::timer_current_ticks().wrapping_add(1);
+                            crate::task::scheduler::sleep_until(wake_at);
+                        }
                     }
                     if crate::drivers::serial::is_verbose()
                         && (pipe_id == 0 || crate::task::scheduler::current_thread_stdin_pipe() == 0
@@ -410,6 +429,10 @@ fn read_tty_pipe(pipe: u32, buf: &mut [u8], blocking: bool) -> u32 {
         let n = crate::ipc::pipe::read(pipe, buf);
         if n != 0 {
             return n;
+        }
+        // Writer finished (pipeline stage exited) and everything was read.
+        if crate::ipc::pipe::is_eof_drained(pipe) {
+            return 0;
         }
         if !blocking {
             return EAGAIN_SENTINEL;

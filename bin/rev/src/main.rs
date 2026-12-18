@@ -3,25 +3,6 @@
 
 anyos_std::entry!(main);
 
-fn read_all(fd: u32) -> (anyos_std::Vec<u8>, usize) {
-    let mut file_buf = anyos_std::vec![0u8; 64 * 1024];
-    let mut total: usize = 0;
-    let mut read_buf = [0u8; 512];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut read_buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        let n = n as usize;
-        if total + n > file_buf.len() {
-            break;
-        }
-        file_buf[total..total + n].copy_from_slice(&read_buf[..n]);
-        total += n;
-    }
-    (file_buf, total)
-}
-
 fn main() {
     let mut args_buf = [0u8; 256];
     let raw = anyos_std::process::args(&mut args_buf);
@@ -44,14 +25,24 @@ fn main() {
         0 // stdin
     };
 
-    let (file_buf, total) = read_all(fd);
+    let mut reader = anyos_std::lines::LineReader::new(fd);
+    let mut out = anyos_std::lines::OutBuf::new(1);
+    let mut rev_buf: anyos_std::Vec<u8> = anyos_std::Vec::new();
+    while let Some(line) = reader.next_line() {
+        rev_buf.clear();
+        match core::str::from_utf8(line) {
+            Ok(text) => {
+                let mut tmp = [0u8; 4];
+                for ch in text.chars().rev() {
+                    rev_buf.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());
+                }
+            }
+            Err(_) => rev_buf.extend(line.iter().rev()),
+        }
+        out.write_line(&rev_buf);
+    }
+    drop(out);
     if fd != 0 {
         anyos_std::fs::close(fd);
-    }
-
-    let text = core::str::from_utf8(&file_buf[..total]).unwrap_or("");
-    for line in text.lines() {
-        let reversed: alloc::string::String = line.chars().rev().collect();
-        anyos_std::println!("{}", reversed);
     }
 }

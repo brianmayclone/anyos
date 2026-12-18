@@ -16,114 +16,114 @@ fn b64_val(c: u8) -> u8 {
     }
 }
 
-fn base64_encode(input: &[u8]) {
-    let mut i = 0;
-    let mut col = 0;
-    let mut line = [0u8; 76];
+/// Streaming encoder: 76-column lines, any input size.
+fn base64_encode(fd: u32) {
+    let mut reader = anyos_std::lines::LineReader::new(fd);
+    let mut out = anyos_std::lines::OutBuf::new(1);
+    let mut chunk = [0u8; 3 * 4096];
+    let mut carry = [0u8; 3];
+    let mut carry_len = 0usize;
+    let mut col = 0usize;
+    let mut enc: anyos_std::Vec<u8> = anyos_std::Vec::with_capacity(4 * 4096 + 8);
 
-    while i + 3 <= input.len() {
-        let b0 = input[i] as u32;
-        let b1 = input[i + 1] as u32;
-        let b2 = input[i + 2] as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-
-        line[col] = B64_CHARS[((triple >> 18) & 0x3F) as usize];
-        line[col + 1] = B64_CHARS[((triple >> 12) & 0x3F) as usize];
-        line[col + 2] = B64_CHARS[((triple >> 6) & 0x3F) as usize];
-        line[col + 3] = B64_CHARS[(triple & 0x3F) as usize];
-        col += 4;
-        i += 3;
-
-        if col >= 76 {
-            if let Ok(s) = core::str::from_utf8(&line[..col]) {
-                anyos_std::println!("{}", s);
-            }
-            col = 0;
-        }
-    }
-
-    let rem = input.len() - i;
-    if rem == 1 {
-        let b0 = input[i] as u32;
-        line[col] = B64_CHARS[((b0 >> 2) & 0x3F) as usize];
-        line[col + 1] = B64_CHARS[((b0 << 4) & 0x3F) as usize];
-        line[col + 2] = b'=';
-        line[col + 3] = b'=';
-        col += 4;
-    } else if rem == 2 {
-        let b0 = input[i] as u32;
-        let b1 = input[i + 1] as u32;
-        line[col] = B64_CHARS[((b0 >> 2) & 0x3F) as usize];
-        line[col + 1] = B64_CHARS[(((b0 << 4) | (b1 >> 4)) & 0x3F) as usize];
-        line[col + 2] = B64_CHARS[((b1 << 2) & 0x3F) as usize];
-        line[col + 3] = b'=';
-        col += 4;
-    }
-
-    if col > 0 {
-        if let Ok(s) = core::str::from_utf8(&line[..col]) {
-            anyos_std::println!("{}", s);
-        }
-    }
-}
-
-fn base64_decode(input: &[u8]) {
-    let mut out = anyos_std::Vec::new();
-    let mut buf = [0u8; 4];
-    let mut buf_len = 0;
-
-    for &c in input {
-        if c == b'\n' || c == b'\r' || c == b' ' {
-            continue;
-        }
-        if c == b'=' {
-            break;
-        }
-        let v = b64_val(c);
-        if v == 0xFF {
-            continue;
-        }
-        buf[buf_len] = v;
-        buf_len += 1;
-        if buf_len == 4 {
-            out.push((buf[0] << 2) | (buf[1] >> 4));
-            out.push((buf[1] << 4) | (buf[2] >> 2));
-            out.push((buf[2] << 6) | buf[3]);
-            buf_len = 0;
-        }
-    }
-
-    // Handle remaining
-    if buf_len == 2 {
-        out.push((buf[0] << 2) | (buf[1] >> 4));
-    } else if buf_len == 3 {
-        out.push((buf[0] << 2) | (buf[1] >> 4));
-        out.push((buf[1] << 4) | (buf[2] >> 2));
-    }
-
-    // Write as raw bytes
-    for &b in &out {
-        anyos_std::print!("{}", b as char);
-    }
-}
-
-fn read_all(fd: u32) -> (anyos_std::Vec<u8>, usize) {
-    let mut file_buf = anyos_std::vec![0u8; 64 * 1024];
-    let mut total: usize = 0;
-    let mut read_buf = [0u8; 512];
     loop {
-        let n = anyos_std::fs::read(fd, &mut read_buf);
-        if n == 0 || n == u32::MAX {
+        // Fill `chunk` after any carried bytes so groups never straddle reads.
+        chunk[..carry_len].copy_from_slice(&carry[..carry_len]);
+        let n = reader.read_raw(&mut chunk[carry_len..]);
+        let total = carry_len + n;
+        if n == 0 {
+            carry_len = total;
+            carry[..carry_len].copy_from_slice(&chunk[..carry_len]);
             break;
         }
-        let n = n as usize;
-        if total + n > file_buf.len() {
-            break;
+        let full = total - total % 3;
+        enc.clear();
+        let mut i = 0;
+        while i < full {
+            let triple =
+                ((chunk[i] as u32) << 16) | ((chunk[i + 1] as u32) << 8) | chunk[i + 2] as u32;
+            for sh in [18u32, 12, 6, 0] {
+                enc.push(B64_CHARS[((triple >> sh) & 0x3F) as usize]);
+                col += 1;
+                if col == 76 {
+                    enc.push(b'\n');
+                    col = 0;
+                }
+            }
+            i += 3;
         }
-        file_buf[total..total + n].copy_from_slice(&read_buf[..n]);
-        total += n;
+        out.write(&enc);
+        carry_len = total - full;
+        carry[..carry_len].copy_from_slice(&chunk[full..total]);
     }
-    (file_buf, total)
+
+    // Final 1-2 bytes with padding.
+    enc.clear();
+    if carry_len == 1 {
+        let b0 = carry[0] as u32;
+        enc.push(B64_CHARS[((b0 >> 2) & 0x3F) as usize]);
+        enc.push(B64_CHARS[((b0 << 4) & 0x3F) as usize]);
+        enc.extend_from_slice(b"==");
+        col += 4;
+    } else if carry_len == 2 {
+        let b0 = carry[0] as u32;
+        let b1 = carry[1] as u32;
+        enc.push(B64_CHARS[((b0 >> 2) & 0x3F) as usize]);
+        enc.push(B64_CHARS[(((b0 << 4) | (b1 >> 4)) & 0x3F) as usize]);
+        enc.push(B64_CHARS[((b1 << 2) & 0x3F) as usize]);
+        enc.push(b'=');
+        col += 4;
+    }
+    out.write(&enc);
+    if col > 0 {
+        out.write(b"\n");
+    }
+}
+
+/// Streaming decoder: raw bytes out (not UTF-8), any input size.
+fn base64_decode(fd: u32) {
+    let mut reader = anyos_std::lines::LineReader::new(fd);
+    let mut out = anyos_std::lines::OutBuf::new(1);
+    let mut chunk = [0u8; 4096];
+    let mut buf = [0u8; 4];
+    let mut buf_len = 0usize;
+    let mut done = false;
+
+    while !done {
+        let n = reader.read_raw(&mut chunk);
+        if n == 0 {
+            break;
+        }
+        for &c in &chunk[..n] {
+            if c == b'\n' || c == b'\r' || c == b' ' {
+                continue;
+            }
+            if c == b'=' {
+                done = true;
+                break;
+            }
+            let v = b64_val(c);
+            if v == 0xFF {
+                continue;
+            }
+            buf[buf_len] = v;
+            buf_len += 1;
+            if buf_len == 4 {
+                out.write(&[
+                    (buf[0] << 2) | (buf[1] >> 4),
+                    (buf[1] << 4) | (buf[2] >> 2),
+                    (buf[2] << 6) | buf[3],
+                ]);
+                buf_len = 0;
+            }
+        }
+    }
+
+    if buf_len == 2 {
+        out.write(&[(buf[0] << 2) | (buf[1] >> 4)]);
+    } else if buf_len == 3 {
+        out.write(&[(buf[0] << 2) | (buf[1] >> 4), (buf[1] << 4) | (buf[2] >> 2)]);
+    }
 }
 
 fn main() {
@@ -150,14 +150,12 @@ fn main() {
         0 // stdin
     };
 
-    let (file_buf, total) = read_all(fd);
+    if decode {
+        base64_decode(fd);
+    } else {
+        base64_encode(fd);
+    }
     if fd != 0 {
         anyos_std::fs::close(fd);
-    }
-
-    if decode {
-        base64_decode(&file_buf[..total]);
-    } else {
-        base64_encode(&file_buf[..total]);
     }
 }

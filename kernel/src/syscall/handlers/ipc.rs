@@ -60,6 +60,12 @@ pub fn sys_pipe_close(pipe_id: u32) -> u32 {
     0
 }
 
+/// sys_pipe_set_eof - Mark a pipe as having no more data (EOF for readers).
+pub fn sys_pipe_set_eof(pipe_id: u32) -> u32 {
+    crate::ipc::pipe::set_eof(pipe_id);
+    0
+}
+
 /// sys_pipe_write - Write data to a pipe. Returns bytes written.
 pub fn sys_pipe_write(pipe_id: u32, buf_ptr: u64, len: u32) -> u32 {
     if buf_ptr == 0 || len == 0 || !is_valid_user_ptr(buf_ptr as u64, len as u64) {

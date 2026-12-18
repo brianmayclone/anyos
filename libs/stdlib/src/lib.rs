@@ -75,6 +75,7 @@ pub mod error;
 pub mod fmt;
 pub mod hashmap;
 pub mod json;
+pub mod lines;
 pub mod partition;
 pub mod path;
 pub mod xml;

@@ -1987,14 +1987,40 @@ impl Interpreter {
         }
     }
 
-    fn run(&mut self, rules: &[Rule], lines: &[&str]) {
-        // Check for -v variable assignments already set
-        // Run BEGIN rules
+    /// Run all BEGIN rules.
+    fn run_begin(&mut self, rules: &[Rule]) {
         for rule in rules {
             if let Pattern::Begin = rule.pattern {
                 for stmt in &rule.action {
+                    if let StmtResult::Exit(c) = self.exec_stmt(stmt) {
+                        anyos_std::process::exit(c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Process one input record against the main rules (streaming: the
+    /// caller feeds lines one at a time, so input size is unbounded).
+    fn process_line(&mut self, rules: &[Rule], line: &str) {
+        self.nr += 1;
+        self.fnr += 1;
+        self.set_record(line);
+
+        for rule in rules {
+            let matches = match &rule.pattern {
+                Pattern::Begin | Pattern::End => false,
+                Pattern::All => true,
+                Pattern::Regex(pat) => regex_match(line, pat),
+                Pattern::Expr(expr) => self.eval_expr(expr).is_true(),
+            };
+            if matches {
+                for stmt in &rule.action {
                     match self.exec_stmt(stmt) {
+                        StmtResult::Next => return,
                         StmtResult::Exit(c) => {
+                            // Run END rules before exit
+                            self.run_end(rules);
                             anyos_std::process::exit(c);
                         }
                         _ => {}
@@ -2002,38 +2028,6 @@ impl Interpreter {
                 }
             }
         }
-
-        // Process each line
-        'lines: for line in lines {
-            self.nr += 1;
-            self.fnr += 1;
-            self.set_record(line);
-
-            for rule in rules {
-                let matches = match &rule.pattern {
-                    Pattern::Begin | Pattern::End => false,
-                    Pattern::All => true,
-                    Pattern::Regex(pat) => regex_match(line, pat),
-                    Pattern::Expr(expr) => self.eval_expr(expr).is_true(),
-                };
-                if matches {
-                    for stmt in &rule.action {
-                        match self.exec_stmt(stmt) {
-                            StmtResult::Next => continue 'lines,
-                            StmtResult::Exit(c) => {
-                                // Run END rules before exit
-                                self.run_end(rules);
-                                anyos_std::process::exit(c);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-        }
-
-        // Run END rules
-        self.run_end(rules);
     }
 
     fn run_end(&mut self, rules: &[Rule]) {
@@ -2392,21 +2386,6 @@ mod libm {
     }
 }
 
-// ─── Read helpers ────────────────────────────────────────────────────────────
-
-fn read_all(fd: u32) -> Vec<u8> {
-    let mut data = Vec::new();
-    let mut buf = [0u8; 512];
-    loop {
-        let n = fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
-    data
-}
-
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 fn main() {
@@ -2516,28 +2495,39 @@ fn main() {
         interp.set_var(k, Value::Str(v.clone()));
     }
 
-    // Read input
-    if files.is_empty() {
-        // Read from stdin
-        let data = read_all(0);
-        if let Ok(text) = core::str::from_utf8(&data) {
-            let lines: Vec<&str> = text.lines().collect();
-            interp.run(&rules, &lines);
-        }
-    } else {
-        for file in &files {
-            interp.fnr = 0;
-            interp.set_var("FILENAME", Value::Str(file.clone()));
-            let fd = fs::open(file, 0);
-            if fd == u32::MAX {
-                anyos_std::println!("awk: cannot open '{}'", file);
-                continue;
+    // Stream input line by line: BEGIN once, every record, END once.
+    interp.run_begin(&rules);
+
+    // A program with only BEGIN rules must not read any input.
+    let needs_input = rules.iter().any(|r| !matches!(r.pattern, Pattern::Begin));
+    if needs_input {
+        if files.is_empty() {
+            stream_records(&mut interp, &rules, 0);
+        } else {
+            for file in &files {
+                interp.fnr = 0;
+                interp.set_var("FILENAME", Value::Str(file.clone()));
+                let fd = fs::open(file, 0);
+                if fd == u32::MAX {
+                    anyos_std::println!("awk: cannot open '{}'", file);
+                    continue;
+                }
+                stream_records(&mut interp, &rules, fd);
+                fs::close(fd);
             }
-            let data = read_all(fd);
-            fs::close(fd);
-            if let Ok(text) = core::str::from_utf8(&data) {
-                let lines: Vec<&str> = text.lines().collect();
-                interp.run(&rules, &lines);
+        }
+    }
+    interp.run_end(&rules);
+}
+
+fn stream_records(interp: &mut Interpreter, rules: &[Rule], fd: u32) {
+    let mut reader = anyos_std::lines::LineReader::new(fd);
+    while let Some(raw) = reader.next_line() {
+        match core::str::from_utf8(raw) {
+            Ok(line) => interp.process_line(rules, line),
+            Err(_) => {
+                let lossy = String::from_utf8_lossy(raw);
+                interp.process_line(rules, &lossy);
             }
         }
     }

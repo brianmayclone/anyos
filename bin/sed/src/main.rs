@@ -366,47 +366,22 @@ fn transliterate(line: &[u8], src: &[u8], dst: &[u8]) -> Vec<u8> {
 
 // ─── Execution ──────────────────────────────────────────────────────────────
 
-fn read_file(fd: u32) -> Vec<u8> {
-    let mut data = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
-    data
-}
-
-fn print_bytes(data: &[u8]) {
-    // Write raw bytes to stdout
-    anyos_std::fs::write(1, data);
-}
-
-fn run_sed(data: &[u8], commands: &[Command], suppress: bool) {
-    // Split into lines
-    let mut lines: Vec<&[u8]> = Vec::new();
-    let mut start = 0;
-    for i in 0..data.len() {
-        if data[i] == b'\n' {
-            lines.push(&data[start..i]);
-            start = i + 1;
-        }
-    }
-    if start < data.len() {
-        lines.push(&data[start..]);
-    }
-
-    let total = lines.len() as u32;
+/// Streaming editor: lines are processed one at a time (with one line of
+/// lookahead for `$`), so input of any size works in constant memory.
+fn run_sed(fd: u32, commands: &[Command], suppress: bool) {
+    let mut reader = anyos_std::lines::LineReader::new(fd);
+    let mut out = anyos_std::lines::OutBuf::new(1);
+    let mut next: Option<Vec<u8>> = reader.next_line().map(|l| l.to_vec());
+    let mut line_no: u32 = 0;
 
     // Track range state per command (is the range currently active?)
     let mut range_active = alloc::vec![false; commands.len()];
 
-    for (idx, &line) in lines.iter().enumerate() {
-        let line_no = (idx as u32) + 1;
-        let is_last = line_no == total;
-        let mut current: Vec<u8> = line.to_vec();
+    while let Some(line) = next.take() {
+        next = reader.next_line().map(|l| l.to_vec());
+        line_no = line_no.wrapping_add(1);
+        let is_last = next.is_none();
+        let mut current: Vec<u8> = line;
         let mut deleted = false;
         let mut extra_before: Option<String> = None;
         let mut extra_after: Option<String> = None;
@@ -463,8 +438,7 @@ fn run_sed(data: &[u8], commands: &[Command], suppress: bool) {
                     break;
                 }
                 ('p', _) => {
-                    print_bytes(&current);
-                    print_bytes(b"\n");
+                    out.write_line(&current);
                 }
                 ('q', _) => {
                     quit = true;
@@ -483,16 +457,15 @@ fn run_sed(data: &[u8], commands: &[Command], suppress: bool) {
         }
 
         if let Some(text) = extra_before {
-            anyos_std::println!("{}", text);
+            out.write_line(text.as_bytes());
         }
 
         if !deleted && !suppress {
-            print_bytes(&current);
-            print_bytes(b"\n");
+            out.write_line(&current);
         }
 
         if let Some(text) = extra_after {
-            anyos_std::println!("{}", text);
+            out.write_line(text.as_bytes());
         }
 
         if quit {
@@ -578,8 +551,7 @@ fn main() {
     // Process files, or stdin if none given
     if file_start >= args.pos_count {
         // Read from stdin
-        let data = read_file(0);
-        run_sed(&data, &commands, suppress);
+        run_sed(0, &commands, suppress);
     } else {
         for i in file_start..args.pos_count {
             let path = args.positional[i];
@@ -588,9 +560,8 @@ fn main() {
                 anyos_std::println!("sed: {}: No such file or directory", path);
                 continue;
             }
-            let data = read_file(fd);
+            run_sed(fd, &commands, suppress);
             anyos_std::fs::close(fd);
-            run_sed(&data, &commands, suppress);
         }
     }
 }

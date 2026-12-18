@@ -788,6 +788,26 @@ pub fn set_thread_stdout_pipe(tid: u32, pipe_id: u32) {
     }
 }
 
+/// Get a thread's stdout pipe by tid (0 if none/unknown).
+pub fn thread_stdout_pipe(tid: u32) -> u32 {
+    let guard = SCHEDULER.lock();
+    guard
+        .as_ref()
+        .and_then(|s| s.threads.iter().find(|t| t.tid == tid))
+        .map(|t| t.stdout_pipe)
+        .unwrap_or(0)
+}
+
+/// Get a thread's stdin pipe by tid (0 if none/unknown).
+pub fn thread_stdin_pipe(tid: u32) -> u32 {
+    let guard = SCHEDULER.lock();
+    guard
+        .as_ref()
+        .and_then(|s| s.threads.iter().find(|t| t.tid == tid))
+        .map(|t| t.stdin_pipe)
+        .unwrap_or(0)
+}
+
 /// Get the current thread's stdout pipe.
 pub fn current_thread_stdout_pipe() -> u32 {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);

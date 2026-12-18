@@ -184,6 +184,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_MONITOR_INFO, "monitor_info"),
     (SYS_MONITOR_EDID, "monitor_edid"),
     (SYS_MONITOR_MODES, "monitor_modes"),
+    (SYS_PIPE_SET_EOF, "pipe_set_eof"),
     // Debug / trace (anyTrace)
     (SYS_DEBUG_ATTACH, "debug_attach"),
     (SYS_DEBUG_DETACH, "debug_detach"),

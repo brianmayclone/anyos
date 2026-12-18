@@ -57,6 +57,12 @@ pub fn pipe_open(name: &str) -> u32 {
     syscall1(SYS_PIPE_OPEN, buf.as_ptr() as u64)
 }
 
+/// Mark a pipe as finished: blocking stdin readers get EOF (0) once the
+/// buffered data is drained. Used by pipelines after a stage exits.
+pub fn pipe_set_eof(pipe_id: u32) -> u32 {
+    syscall1(SYS_PIPE_SET_EOF, pipe_id as u64)
+}
+
 /// Close and destroy a pipe.
 pub fn pipe_close(pipe_id: u32) -> u32 {
     syscall1(SYS_PIPE_CLOSE, pipe_id as u64)

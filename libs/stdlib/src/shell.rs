@@ -938,6 +938,15 @@ pub fn run_pipeline_err(
         *pipe_counter = pipe_counter.wrapping_add(1);
         pipes.push(ipc::pipe_create(&name));
     }
+    // Stage 0 has no upstream: give it an already-finished (empty) stdin so
+    // readers see EOF immediately instead of blocking forever.
+    let first_stdin = {
+        let name = format!("sh:pipe:{}:in", *pipe_counter);
+        *pipe_counter = pipe_counter.wrapping_add(1);
+        let id = ipc::pipe_create(&name);
+        ipc::pipe_set_eof(id);
+        id
+    };
 
     let display_pipe = pipes[n - 1];
     let mut last_tid = 0u32;
@@ -955,6 +964,18 @@ pub fn run_pipeline_err(
         }
 
         let mut arg_tokens = expand_args(raw_args, cwd);
+
+        // Shell builtins that only produce output (echo, pwd) can feed a
+        // pipeline: write their output into this stage's pipe and mark it
+        // finished. (The last stage is spawned normally.)
+        if i + 1 < n {
+            if let Some(text) = builtin_pipe_output(cmd, &arg_tokens, cwd) {
+                ipc::pipe_write(pipes[i], text.as_bytes());
+                ipc::pipe_set_eof(pipes[i]);
+                continue;
+            }
+        }
+
         // Inject cwd for bare `ls`
         if cmd == "ls" {
             if arg_tokens.is_empty() {
@@ -976,25 +997,68 @@ pub fn run_pipeline_err(
             format!("{} {}", cmd, quoted_args)
         };
 
-        let stdin_pipe = if i > 0 { pipes[i - 1] } else { 0 };
+        let stdin_pipe = if i > 0 { pipes[i - 1] } else { first_stdin };
         let stdout_pipe = pipes[i];
 
-        let tid = process::spawn_piped_full(&path, &full_args, stdout_pipe, stdin_pipe);
+        // Plain byte streams (no PTY): a PTY would echo the upstream data
+        // back into this stage's output and translate "\n" to "\r\n".
+        let tid = process::spawn_streams(&path, &full_args, stdout_pipe, stdin_pipe);
         if tid == u32::MAX {
             for &p in &pipes {
                 ipc::pipe_close(p);
             }
+            ipc::pipe_close(first_stdin);
             return Err(String::from(cmd));
         }
         last_tid = tid;
     }
 
-    let extra_pipes: Vec<u32> = pipes[..n - 1].to_vec();
+    if last_tid == 0 {
+        // Nothing was spawned (e.g. only builtins / empty segments).
+        for &p in &pipes {
+            ipc::pipe_close(p);
+        }
+        ipc::pipe_close(first_stdin);
+        return Err(String::from("pipeline"));
+    }
+
+    let mut extra_pipes: Vec<u32> = pipes[..n - 1].to_vec();
+    extra_pipes.push(first_stdin);
     Ok(PipelineResult {
         last_tid,
         display_pipe,
         extra_pipes,
     })
+}
+
+/// Output of an output-only shell builtin used as a non-final pipeline stage.
+/// Returns `None` for anything that is not such a builtin.
+fn builtin_pipe_output(cmd: &str, args: &[String], cwd: &str) -> Option<String> {
+    match cmd {
+        "echo" => {
+            let (no_newline, rest) = match args.first() {
+                Some(a) if a == "-n" => (true, &args[1..]),
+                _ => (false, args),
+            };
+            let mut out = String::new();
+            for (i, a) in rest.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                out.push_str(a);
+            }
+            if !no_newline {
+                out.push('\n');
+            }
+            Some(out)
+        }
+        "pwd" => {
+            let mut out = String::from(cwd);
+            out.push('\n');
+            Some(out)
+        }
+        _ => None,
+    }
 }
 
 /// Split on unquoted `|` characters (respects single/double quoting).

@@ -17,6 +17,10 @@ struct Pipe {
     name: [u8; MAX_PIPE_NAME],
     name_len: usize,
     buffer: VecDeque<u8>,
+    /// Writer side finished: a blocking reader sees EOF once the buffer drains.
+    eof: bool,
+    /// Reader side exited: writers must stop instead of waiting for space.
+    reader_gone: bool,
 }
 
 impl Pipe {
@@ -46,8 +50,47 @@ pub fn create(name: &str) -> u32 {
         name: name_buf,
         name_len: len,
         buffer: VecDeque::new(),
+        eof: false,
+        reader_gone: false,
     });
     id
+}
+
+/// Mark the writer side of a pipe as finished. Blocking stdin readers then
+/// return 0 (EOF) once the buffered data is consumed.
+pub fn set_eof(pipe_id: u32) {
+    let mut pipes = PIPES.lock();
+    if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
+        pipe.eof = true;
+    }
+}
+
+/// Mark the reader side of a pipe as gone (its consumer exited).
+pub fn set_reader_gone(pipe_id: u32) {
+    let mut pipes = PIPES.lock();
+    if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
+        pipe.reader_gone = true;
+    }
+}
+
+/// True if the pipe is gone or its reader exited (writes can never be consumed).
+pub fn is_reader_gone(pipe_id: u32) -> bool {
+    let pipes = PIPES.lock();
+    pipes
+        .iter()
+        .find(|p| p.id == pipe_id)
+        .map(|p| p.reader_gone)
+        .unwrap_or(true)
+}
+
+/// True if the writer finished and no buffered data remains.
+pub fn is_eof_drained(pipe_id: u32) -> bool {
+    let pipes = PIPES.lock();
+    pipes
+        .iter()
+        .find(|p| p.id == pipe_id)
+        .map(|p| p.eof && p.buffer.is_empty())
+        .unwrap_or(false)
 }
 
 /// Open an existing pipe by name. Returns pipe_id or 0 if not found.

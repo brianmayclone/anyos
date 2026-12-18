@@ -3900,7 +3900,7 @@ impl Shell {
 
         match cmd {
             "help" => self.cmd_help(buf),
-            "echo" => {
+            "echo" if !anyos_std::shell::has_pipe(&line) => {
                 buf.current_fg = COLOR_FG;
                 buf.write_str(args);
                 buf.write_char('\n');
@@ -3917,7 +3917,7 @@ impl Shell {
                 buf.write_str(" x86_64\n");
             }
             "cd" => self.cmd_cd(args, buf),
-            "pwd" => {
+            "pwd" if !anyos_std::shell::has_pipe(&line) => {
                 buf.current_fg = COLOR_FG;
                 buf.write_str(&self.cwd);
                 buf.write_char('\n');

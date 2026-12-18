@@ -415,6 +415,12 @@ impl ShellState {
         };
         let use_capture = capture_buf.is_some();
 
+        // Output-only builtins used as the first stage of a pipeline are run
+        // by the pipeline runner (echo hi | grep h), not as a plain builtin.
+        if (cmd == "echo" || cmd == "pwd") && shell::has_pipe(&line) {
+            return self.execute_external(cmd, &line, redirect, input_data, out);
+        }
+
         // Try app-specific builtins first
         if app.handle(cmd, args, self, out) {
             self.flush_capture(capture_buf, redirect);

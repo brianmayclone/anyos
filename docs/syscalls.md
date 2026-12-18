@@ -305,7 +305,7 @@ unmaps the region or exits.
 |---|------|------|--------|-------------|
 | 30 | `time` | buf_ptr (8 bytes) | 0 | Get RTC time: [year_lo, year_hi, month, day, hour, min, sec, 0] |
 | 31 | `uptime` | — | ticks | System uptime in PIT ticks |
-| 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. 1 returns the total thread count and writes as many 80-byte entries as fit. 2 returns the CPU count directly and ignores the buffer. 3 reports CPU load. 4 writes a 96, 108 or 116-byte hardware record and returns its size. Boot mode is the u32 at offset 72 (0 BIOS, 1 UEFI). 5 and 6 report CPU power and frequency. On x86, command 7 returns NUMA topology and command 8 reports unmatched PCI types. Command 9 accepts a TID in the first four buffer bytes and writes its immutable 64-byte application ID followed by UID at offset 64; it requires a 68-byte buffer and returns `u32::MAX` for an unknown TID. |
+| 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. 1 returns the total thread count and writes as many 80-byte entries as fit. 2 returns the CPU count directly and ignores the buffer. 3 reports CPU load. 4 writes a hardware record. Commands 7 and 8 report NUMA and unmatched PCI types. Command 9 accepts a TID in the first four bytes of a 72-byte buffer and writes its immutable 64-byte application ID, UID at offset 64 and capability mask at offset 68; unknown TIDs return `u32::MAX`. |
 | 33 | `dmesg` | buf_ptr, buf_size | bytes_written | Read kernel log ring buffer |
 | 34 | `tick_hz` | — | hz | Get PIT tick frequency in Hz |
 | 35 | `uptime_ms` | — | ms | System uptime in milliseconds (TSC-based, sub-ms precision) |
@@ -653,6 +653,7 @@ Monitor EDID and display mode enumeration. Only functional on x86_64.
 | 327 | `monitor_count` | — | count | Get number of detected monitors |
 | 328 | `monitor_info` | monitor_id, buf_ptr | 0 or error | Get packed monitor info (92 bytes). Fields: id, gpu_output, manufacturer, model_name, serial, dimensions_mm, gamma, native resolution, color depth, chromaticity |
 | 329 | `monitor_edid` | monitor_id, buf_ptr, buf_len | bytes_written or 0 | Copy raw EDID bytes to user buffer |
+| 331 | `pipe_set_eof` | pipe_id | 0 | Mark a named pipe as finished. Blocking stdin readers (streams/pipeline stages) get EOF (0) once buffered data is drained. Also set automatically for a thread's stdout pipe when it exits |
 | 330 | `monitor_modes` | monitor_id, buf_ptr, buf_len | mode_count | List supported display modes. Each mode: 16 bytes [width:u32, height:u32, refresh_hz_100:u32, flags:u32]. flags bit 0=preferred, bit 1=interlaced |
 
 ## Hardware Virtualization (VT-x / AMD-V)
