@@ -25,6 +25,8 @@ mod threads;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, register_plugin, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod registry;
+#[cfg(target_arch = "x86_64")]
+mod appv;
 mod resources;
 mod rpc;
 mod security;
@@ -200,6 +202,7 @@ struct WxeProcessState {
     environment_w: u64,
     image_path: String,
     app_dir: String,
+    package_dirs: Option<Vec<String>>,
     modules: Vec<WxeProcessModule>,
     ui: ui::Desktop,
     open_files: Vec<Option<sharing::Open>>,
@@ -255,6 +258,7 @@ pub fn register_process(init: WxeProcessInit) {
         environment_w: init.environment_w,
         image_path: init.image_path,
         app_dir: init.app_dir,
+        package_dirs: None,
         ui,
         open_files: Vec::new(),
         pool: small_heap::Pool::default(),
@@ -1179,6 +1183,15 @@ fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
 }
 
 #[cfg(target_arch = "x86_64")]
+fn package_or_local(pd: u64, app: &str, name: &str) -> String {
+    let path = alloc::format!("{app}/{name}");
+    if matches!(crate::fs::vfs::lstat(&path), Err(crate::fs::vfs::FsError::NotFound)) {
+        return appv::find(pd, app, name).unwrap_or(path);
+    }
+    path
+}
+
+#[cfg(target_arch = "x86_64")]
 fn load_plugin(name: &str, callback: u64) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
         return None;
@@ -1200,7 +1213,7 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
         if crate::fs::vfs::stat(&system).is_ok() {
             system
         } else if !app_dir.is_empty() {
-            alloc::format!("{}/{}", app_dir, dll)
+            package_or_local(pd, &app_dir, &dll)
         } else {
             return None;
         }
@@ -1231,7 +1244,7 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
                 let child = if crate::fs::vfs::stat(&system).is_ok() {
                     system
                 } else if !app_dir.is_empty() && dep != "ntdll.dll" {
-                    alloc::format!("{}/{}", app_dir, dep)
+                    package_or_local(pd, &app_dir, &dep)
                 } else {
                     return None;
                 };
