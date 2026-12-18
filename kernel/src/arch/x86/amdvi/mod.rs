@@ -73,6 +73,19 @@ impl<'a> Controller<'a> {
     /// legacy DMA. Firmware/SMM, ATS, peer DMA and interrupt remapping must
     /// not be in use. All requesters must be drained before changing CTRL.
     pub unsafe fn take(boot: &BootInfo, scope: &'a Scope) -> Result<Self> {
+        Self::inspect(boot, scope)
+    }
+
+    /// Check the matching capability and read hardware state without any
+    /// writes. Drop the transient exclusion guard before returning.
+    /// # Safety
+    /// The caller verified the boot map and the complete MMIO aperture.
+    pub unsafe fn observe(boot: &BootInfo, scope: &'a Scope) -> Result<u32> {
+        let controller = Self::inspect(boot, scope)?;
+        Ok(controller.limit.trailing_zeros())
+    }
+
+    unsafe fn inspect(boot: &BootInfo, scope: &'a Scope) -> Result<Self> {
         let u = scope.unit;
         let bits = cpuid(0x80000008, 0).0 & 255;
         if !(32..=52).contains(&bits)

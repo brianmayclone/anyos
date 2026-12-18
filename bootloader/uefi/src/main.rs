@@ -21,6 +21,9 @@ extern crate alloc;
 
 #[path = "../../../kernel/src/boot_info/smbios.rs"]
 mod smbios;
+#[path = "../../../kernel/src/boot_info/pci.rs"]
+mod inventory;
+mod pci;
 
 use core::{arch::asm, fmt::Write, time::Duration};
 use uefi::boot::{self, AllocateType, MemoryType};
@@ -152,6 +155,7 @@ struct BootInfo {
 }
 
 const _: () = assert!(core::mem::offset_of!(BootInfo, installed_memory_kib) == 248);
+const _: () = assert!(core::mem::size_of::<BootInfo>() == inventory::OFFSET);
 
 struct KernelImage {
     phys_start: u64,
@@ -378,6 +382,15 @@ fn main() -> Status {
 
     // -- Step 3: Fill BootInfo (before ExitBootServices) ----------------------
     let installed_memory_kib = find_installed_memory();
+    let mut pci_inventory = None;
+    if BOOT_ENTRIES[selected_entry].params.split(u8::is_ascii_whitespace)
+        .any(|arg| matches!(arg, b"gpu=amd" | b"gpu=nvidia"))
+    {
+        pci_inventory = pci::capture(gop_pci);
+        if pci_inventory.is_none() {
+            serial_print("[UEFI] PCI handoff unavailable\n");
+        }
+    }
     let boot_info = unsafe { &mut *(BOOT_INFO_ADDR as *mut BootInfo) };
     boot_info.magic = BOOT_INFO_MAGIC;
     boot_info.memory_map_addr = MEMORY_MAP_ADDR as u32;
@@ -463,6 +476,12 @@ fn main() -> Status {
     unsafe {
         let bi = &mut *(BOOT_INFO_ADDR as *mut BootInfo);
         bi.memory_map_count = e820_count;
+        if let Some(mut list) = pci_inventory {
+            list.seal();
+            let addr = BOOT_INFO_ADDR as usize + inventory::OFFSET;
+            (addr as *mut inventory::Inventory).write(list);
+            bi._padding = inventory::TAG;
+        }
     }
 
     serial_print("[UEFI] E820 entries: ");
@@ -488,7 +507,10 @@ fn main() -> Status {
 #[repr(C)]
 #[uefi::proto::unsafe_protocol("4cf5b200-68b8-4ca5-9eec-b23e3f50029a")]
 struct PciIo {
-    unused: [usize; 14],
+    unused: [usize; 6],
+    read: unsafe extern "efiapi" fn(*const Self, u32, u32, usize, *mut u32) -> Status,
+    write_and_mapping: [usize; 6],
+    flush: unsafe extern "efiapi" fn(*const Self) -> Status,
     get_location: unsafe extern "efiapi" fn(
         *const Self, *mut usize, *mut usize, *mut usize, *mut usize,
     ) -> Status,
@@ -510,7 +532,10 @@ fn gop_location(gop: Handle) -> Option<[u8; 3]> {
     let pci = unsafe {
         boot::open_protocol::<PciIo>(params(handle), boot::OpenProtocolAttributes::GetProtocol).ok()?
     };
-    let io = pci.get()?;
+    pci_location(pci.get()?)
+}
+
+fn pci_location(io: &PciIo) -> Option<[u8; 3]> {
     let (mut segment, mut bus, mut slot, mut function) = (usize::MAX, usize::MAX, usize::MAX, usize::MAX);
     let status = unsafe { (io.get_location)(io, &mut segment, &mut bus, &mut slot, &mut function) };
     if status != Status::SUCCESS || segment != 0 || bus > 255 || slot > 31 || function > 7 {

@@ -8,7 +8,7 @@ use crate::{
         amdvi::{self, isolation, Result, Scope},
         cpuid::cpuid,
     },
-    boot_info::BootInfo,
+    boot_info::{pci as firmware, BootInfo},
     drivers::{
         framebuffer,
         pci::{self, PciDevice},
@@ -186,6 +186,58 @@ fn scope(acpi: &AcpiInfo) -> Result<&Scope> {
         .as_ref()
         .map_err(|e| *e)
 }
+/// The bootstrap processor still owns the original low handoff page.
+/// An old loader, incomplete list or any changed identity fails closed.
+fn inventory(boot: &BootInfo) -> Result<firmware::Status> {
+    if boot.boot_mode != 1
+        || boot._padding != firmware::TAG
+        || boot as *const BootInfo as usize != 0x9000
+    {
+        return Err("no PCI handoff record");
+    }
+    let (b, d, f) = boot.gop_owner().ok_or("no GOP owner")?;
+    let owner = u16::from_be_bytes([b, (d << 3) | f]);
+    // SAFETY: the tagged loader appends this bounded structure within
+    // the same identity-mapped, reserved 4 KiB page as the boot block.
+    let record = unsafe { &*((0x9000 + firmware::OFFSET) as *const firmware::Inventory) };
+    let devices = pci::devices();
+    record.compare(owner, devices.len(), |bdf| {
+        if !devices.iter().any(|p| id(p) == bdf) {
+            return Err("firmware PCI requester missing");
+        }
+        firmware::Function::sample(bdf, false, |off| Some(cfg(bdf, off)))
+    })
+}
+
+/// Before binding native PCI drivers, establish the firmware-to-kernel
+/// inventory match. Neither a boot option nor a flush proves SMM release.
+pub(crate) fn early(boot: &BootInfo, acpi: Option<&AcpiInfo>) {
+    if !matches!(
+        boot_layout::mode(&boot.boot_params),
+        Mode::Amd | Mode::Nvidia
+    ) {
+        return;
+    }
+    let observed = inventory(boot);
+    crate::serial_println!("[gpu-pci] UEFI inventory {:?}", observed);
+    if !observed.as_ref().is_ok_and(|s| s.drained()) {
+        crate::serial_println!("[gpu-pci] firmware DMA handoff withheld");
+    }
+    let Some(acpi) = acpi else {
+        return;
+    };
+    if acpi.dmar.is_some() || acpi.ivrs.is_none() || observed.is_err() {
+        return;
+    }
+    let result = scope(acpi).and_then(|scope| {
+        if !memory(boot)?.mmio(scope.unit.registers, 16384) {
+            return Err("invalid aperture");
+        }
+        unsafe { amdvi::Controller::observe(boot, scope) }
+    });
+    crate::serial_println!("[gpu-pci] AMD-Vi read-only address bits {:?}", result);
+}
+
 /// Read-only diagnostics for an explicitly selected physical boot adapter.
 pub(super) fn diagnose(boot: &BootInfo, acpi: &AcpiInfo, p: &PciDevice) {
     if !selected(boot, p) || acpi.ivrs.is_none() {
@@ -227,6 +279,9 @@ impl Lease {
     /// access and satisfied Controller::take's memory and ownership contract.
     /// Keep all peers in the returned isolation group reserved until reset.
     pub unsafe fn take(boot: &BootInfo, acpi: &AcpiInfo, p: &PciDevice) -> Result<Self> {
+        if !inventory(boot)?.drained() {
+            return Err("firmware did not drain PCI DMA");
+        }
         let bytes = match (p.vendor_id, p.device_id) {
             (0x1002, 0x13c0) => crate::drivers::gpu::amd_fb::compute::gfx1036::queue::BYTES as u64,
             (0x10de, 0x2b85) => 512 << 20,

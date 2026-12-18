@@ -37,6 +37,35 @@ independent display owner, power and firmware sequence and native queues.
    to retain published payload pins. An ambiguous timeout or fault requires
    holding them through reset. Control pages stay live until platform reset.
 
+## Firmware handoff checks
+
+For `gpu=amd` and `gpu=nvidia`, the UEFI loader enumerates up to 192
+segment-zero PCI functions through EFI_PCI_IO_PROTOCOL. It calls Flush,
+reads the Command register and PCIe Transactions Pending status, and
+records the PCI address, identity, class and revision. It never writes
+configuration space or disconnects a firmware driver. Only a successful
+ExitBootServices seals the inventory at offset 256 of the existing boot
+page. Tag 0xd2 preserves the preceding installed-memory field. The checksum
+detects accidental corruption. It carries no authorization.
+
+Before PCI drivers bind, anyOS compares the entire inventory and GOP owner
+against its independent PCI scan. A missing record, changed requester,
+unsuccessful firmware flush, enabled endpoint bus mastering or pending
+transaction at either sample prevents GPU admission. A bridge's forwarding
+bit alone does not count as an active endpoint. A complete inventory also
+allows a read-only check of the matching AMD-Vi registers. The kernel
+repeats the inventory checks inside `Lease::take`. Platform ownership,
+including exclusion of firmware and SMM access, remains mandatory.
+
+Run `rustc --edition 2021 --test tests/pci_handoff.rs -o build/pci-handoff`
+and `build/pci-handoff`. For Q35 with AMD-Vi and the standard VGA, add
+`--pci-handoff armed` to `tests/graphics/gpu_boot.py --mode amd` or
+`--mode nvidia` on firmware that leaves endpoint DMA enabled. With an
+older loader, use `--pci-handoff absent`. For a normal boot, use
+`--mode normal --pci-handoff off`. Standard VGA must reach the desktop
+without claiming a GPU engine. The EDU tests below use a separate virtual
+test device with test-only ownership. They do not authorize a physical GPU.
+
 ## Physical GPU admission
 
 The [GPU lease](../kernel/src/drivers/gpu/video/handoff.rs) matches the

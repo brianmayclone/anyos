@@ -8,6 +8,10 @@
 #[path = "boot_info/smbios.rs"]
 mod smbios;
 
+#[cfg(target_arch = "x86_64")]
+#[path = "boot_info/pci.rs"]
+pub(crate) mod pci;
+
 #[cfg(all(test, target_arch = "x86_64"))]
 #[path = "boot_info/tests.rs"]
 mod tests;
@@ -31,7 +35,7 @@ pub fn installed_memory_kib() -> Option<u64> {
 pub(crate) unsafe fn capture_installed_memory(address: u64) {
     let info = &*(address as *const BootInfo);
     let value = match (info.validate(), info.boot_mode, info._padding) {
-        (true, 1, smbios::MEMORY_TAG) => {
+        (true, 1, smbios::MEMORY_TAG | pci::TAG) => {
             let kib = ((address as *const BootInfo).add(1) as *const u64).read_unaligned();
             (kib <= smbios::MAX_CAPACITY_KIB).then_some(kib)
         }
