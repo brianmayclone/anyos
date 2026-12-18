@@ -277,6 +277,7 @@ EXPORTS
  RegCloseKey@4
  RegDeleteValueW@8
  RegDeleteTreeW@8
+ RegDeleteKeyA@8
  RegDeleteKeyW@8
  RegDeleteKeyExW@16
 DEF

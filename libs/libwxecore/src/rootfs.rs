@@ -287,6 +287,7 @@ advapi32.dll!RegQueryValueExA=forward:wxegdi.dll!RegQueryValueExA
 advapi32.dll!RegSetValueExA=forward:wxegdi.dll!RegSetValueExA
 advapi32.dll!RegSetValueExW=forward:wxegdi.dll!RegSetValueExW
 advapi32.dll!RegDeleteTreeW=forward:wxegdi.dll!RegDeleteTreeW
+advapi32.dll!RegDeleteKeyA=forward:wxegdi.dll!RegDeleteKeyA
 advapi32.dll!RegDeleteKeyW=forward:wxegdi.dll!RegDeleteKeyW
 advapi32.dll!RegDeleteKeyExW=forward:wxegdi.dll!RegDeleteKeyExW
 advapi32.dll!RegDeleteValueW=forward:wxegdi.dll!RegDeleteValueW

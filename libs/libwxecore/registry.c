@@ -955,6 +955,11 @@ static int from_ansi(const char *text, Unit *out) {
     return !text || MultiByteToWideChar(0, 0, text, -1, out, MAX_PATH_UNITS);
 }
 
+long API(RegDeleteKeyA, 8) RegDeleteKeyA(Handle key, const char *name) {
+    Unit path[MAX_PATH_UNITS];
+    return from_ansi(name, path) ? RegDeleteKeyW(key, name ? path : NULL) : TOO_LONG;
+}
+
 long API(RegSetValueExA, 24)
     RegSetValueExA(Handle key, const char *name, unsigned reserved, unsigned kind,
                    const void *data, unsigned bytes) {
