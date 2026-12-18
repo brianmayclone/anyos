@@ -264,6 +264,7 @@ EXPORTS
  RegOpenKeyExW@20
  RegOpenKeyExA@20
  RegOpenKeyA@12
+ RegCreateKeyExA@36
  RegCreateKeyExW@36
  RegQueryValueExW@24
  RegGetValueW@28
@@ -271,6 +272,7 @@ EXPORTS
  RegQueryValueExA@24
  RegDeleteValueA@8
  RegEnumValueA@32
+ RegSetValueExA@24
  RegSetValueExW@24
  RegCloseKey@4
  RegDeleteValueW@8

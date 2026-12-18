@@ -9,8 +9,11 @@ REGIMPORT RegGetValueW(TestKey, const uint16_t *, const uint16_t *, unsigned, un
 REGIMPORT RegOpenKeyExA(TestKey, const char *, unsigned, unsigned, TestKey *);
 REGIMPORT RegOpenKeyA(TestKey, const char *, TestKey *);
 REGIMPORT RegOpenKeyExW(TestKey, const uint16_t *, unsigned, unsigned, TestKey *);
+REGIMPORT RegCreateKeyExA(TestKey, const char *, unsigned, char *, unsigned,
+                          unsigned, void *, TestKey *, unsigned *);
 REGIMPORT RegCreateKeyExW(TestKey, const uint16_t *, unsigned, uint16_t *, unsigned,
                           unsigned, void *, TestKey *, unsigned *);
+REGIMPORT RegSetValueExA(TestKey, const char *, unsigned, unsigned, const void *, unsigned);
 REGIMPORT RegSetValueExW(TestKey, const uint16_t *, unsigned, unsigned, const void *, unsigned);
 REGIMPORT RegDeleteValueW(TestKey, const uint16_t *);
 REGIMPORT RegCloseKey(TestKey);
@@ -159,6 +162,19 @@ static int test_inventory(void) {
         RegSetValueExW(key, NULL, 0, 3, NULL, 0) ||
         RegSetValueExW(key, name, 0, 1, L"anyOS", 12))
         return 129;
+    uint16_t multi[5];
+    unsigned bytes_multi = sizeof(multi), type_multi = 0;
+    if (RegSetValueExA(key, "List", 0, 7, "a\0b\0", 5) ||
+        RegGetValueW(key, NULL, L"List", 0, &type_multi, multi, &bytes_multi) ||
+        type_multi != 7 || bytes_multi != 10 || multi[0] != 'a' || multi[1] ||
+        multi[2] != 'b' || multi[3] || multi[4] || RegDeleteValueW(key, L"List") ||
+        RegSetValueExA(key, NULL, 0, 3, NULL, 1) != 87)
+        return 137;
+    unsigned created = 0;
+    if (RegCreateKeyExA(key, "sub.key", 0, NULL, 0, 1, NULL, &sub, &created) ||
+        created != 2 || RegCloseKey(sub) ||
+        RegCreateKeyExA(key, "invalid", 1, NULL, 0, 1, NULL, &sub, NULL) != 87)
+        return 136;
     if (RegQueryInfoKeyW(key, cls, &n, NULL, &children, &longest, &max_class,
                          &values, &max_name, &max_data, NULL, time) ||
         n || cls[0] || cls[1] != 43 || children != 1 || longest != 7 || max_class ||

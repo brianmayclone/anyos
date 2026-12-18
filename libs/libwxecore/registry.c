@@ -941,6 +941,45 @@ static int from_ansi(const char *text, Unit *out) {
     return !text || MultiByteToWideChar(0, 0, text, -1, out, MAX_PATH_UNITS);
 }
 
+long API(RegSetValueExA, 24)
+    RegSetValueExA(Handle key, const char *name, unsigned reserved, unsigned kind,
+                   const void *data, unsigned bytes) {
+    Unit label[MAX_PATH_UNITS];
+    if (reserved || bytes > LIMIT || (bytes && !data))
+        return INVALID;
+    if (!from_ansi(name, label))
+        return TOO_LONG;
+    const Unit *value = name ? label : NULL;
+    if (!bytes || (kind != 1 && kind != 2 && kind != 7))
+        return RegSetValueExW(key, value, 0, kind, data, bytes);
+
+    // Explicit lengths preserve embedded NULs in REG_MULTI_SZ.
+    int n = MultiByteToWideChar(0, 0, data, bytes, NULL, 0);
+    if (n <= 0 || (unsigned)n > LIMIT / sizeof(Unit))
+        return INVALID;
+    Unit *wide = HeapAlloc(GetProcessHeap(), 0, n * sizeof(Unit));
+    if (!wide)
+        return 8;
+    long err = INVALID;
+    if (MultiByteToWideChar(0, 0, data, bytes, wide, n) == n)
+        err = RegSetValueExW(key, value, 0, kind, wide, n * sizeof(Unit));
+    HeapFree(GetProcessHeap(), 0, wide);
+    return err;
+}
+
+long API(RegCreateKeyExA, 36)
+    RegCreateKeyExA(Handle key, const char *name, unsigned reserved, char *cls, unsigned options,
+                    unsigned access, void *security, Handle *out, unsigned *disp) {
+    Unit path[MAX_PATH_UNITS];
+    if (reserved)
+        return INVALID;
+    if (cls && *cls)
+        return UNSUPPORTED;
+    if (!from_ansi(name, path))
+        return TOO_LONG;
+    return RegCreateKeyExW(key, name ? path : NULL, 0, NULL, options, access, security, out, disp);
+}
+
 long API(RegOpenKeyExA, 20)
     RegOpenKeyExA(Handle key, const char *name, unsigned options, unsigned access, Handle *out) {
     Unit path[MAX_PATH_UNITS];
