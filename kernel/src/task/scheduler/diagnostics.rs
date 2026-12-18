@@ -4,6 +4,14 @@ use super::{get_cpu_id, SCHEDULER};
 use crate::task::thread::ThreadState;
 use alloc::vec::Vec;
 
+/// Count live tasks without building the bounded, name-bearing ps snapshot.
+pub(crate) fn live_task_count() -> usize {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().map_or(0, |sched| sched.threads.iter().filter(|thread| {
+        thread.tid != 0 && !thread.is_idle && thread.state != ThreadState::Terminated
+    }).count())
+}
+
 /// Snapshot of a thread's state for the `ps` / sysinfo syscall.
 pub struct ThreadInfo {
     pub tid: u32,

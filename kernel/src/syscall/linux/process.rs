@@ -1586,30 +1586,38 @@ fn ns_to_ticks(ns: u128, hz: u128) -> u128 {
 }
 
 pub(super) fn linux_sysinfo(info_ptr: u64) -> u64 {
-    if info_ptr == 0 || !handlers::helpers::is_user_range_accessible(info_ptr, 112) {
+    // Linux struct sysinfo uses ABI-sized longs, except for procs (u16)
+    // and mem_unit (u32). Both structs include explicit trailing padding.
+    let (width, size) = if compat32() { (4, 64) } else { (8, 112) };
+    if width == 4 && info_ptr > (1u64 << 32) - size as u64 {
         return linux_err(EFAULT);
     }
+    let mut info = [0u8; 112];
+    let hz = crate::arch::hal::timer_frequency_hz().max(1) as u64;
+    let uptime = crate::arch::hal::timer_current_ticks64().div_ceil(hz);
     let swap = crate::memory::swap::stats();
-    unsafe {
-        core::ptr::write_bytes(info_ptr as *mut u8, 0, 112);
-        write_u64(info_ptr, 0, crate::arch::hal::timer_current_ticks() as u64);
-        write_u64(info_ptr, 8, 1);
-        write_u64(info_ptr, 16, 1);
-        write_u64(info_ptr, 24, 1);
-        write_u64(info_ptr, 32, crate::memory::physical::total_frames() as u64);
-        write_u64(
-            info_ptr,
-            40,
-            crate::memory::physical::free_frame_count() as u64,
-        );
-        write_u64(info_ptr, 48, 0);
-        write_u64(info_ptr, 56, crate::fs::blockcache::buffer_frames() as u64);
-        write_u64(info_ptr, 64, swap.total_pages);
-        write_u64(info_ptr, 72, swap.free_pages);
-        write_u16(info_ptr, 80, 1);
-        write_u32(info_ptr, 104, crate::memory::FRAME_SIZE as u32);
+    // Counts are in frames, as on x86-64, so i386 can report RAM above
+    // 4 GiB. Keep unaccounted load averages, shmem and highmem zeroed.
+    for (slot, value) in [
+        (0, uptime),
+        (4, crate::memory::physical::total_frames() as u64),
+        (5, crate::memory::physical::free_frame_count() as u64),
+        (7, crate::fs::blockcache::buffer_frames() as u64),
+        (8, swap.total_pages),
+        (9, swap.free_pages),
+    ] {
+        let value = if width == 4 { value.min(u32::MAX as u64) } else { value };
+        let offset = slot * width;
+        info[offset..offset + width].copy_from_slice(&value.to_le_bytes()[..width]);
     }
-    0
+    let tasks = crate::task::scheduler::live_task_count().min(u16::MAX as usize) as u16;
+    info[10 * width..10 * width + 2].copy_from_slice(&tasks.to_le_bytes());
+    info[13 * width..13 * width + 4].copy_from_slice(&(crate::memory::FRAME_SIZE as u32).to_le_bytes());
+    if handlers::helpers::copy_to_user_bytes(info_ptr, &info[..size], size) {
+        0
+    } else {
+        linux_err(EFAULT)
+    }
 }
 
 pub(super) fn linux_getgroups(size: i32, list_ptr: u64) -> u64 {

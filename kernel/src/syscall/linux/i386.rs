@@ -137,6 +137,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         }
         94 => LINUX_SYS_FCHMOD,
         114 => return waitpid(a as i32, b, c, d),
+        116 => LINUX_SYS_SYSINFO,
         117 => return ipc(a, b, c, d, e, f),
         118 => LINUX_SYS_FSYNC,
         120 => LINUX_SYS_CLONE,

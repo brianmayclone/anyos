@@ -34,6 +34,7 @@ def prepare(root, opt, glibc):
                                    ("linux_auxv.c", "aux64", "aux32"),
                                    ("linux_close_range.c", "close64", "close32"),
                                    ("linux_schedule.c", "sched64", "sched32"),
+                                   ("linux_sysinfo.c", "info64", "info32"),
                                    ("linux_futex_time.c", "ftime64", "ftime32"),
                                    ("linux_semctl.c", "sem64", "sem32"),
                                    ("linux_ptmx.c", "ptmx64", "ptmx32"),
@@ -75,6 +76,10 @@ def main():
                   program + " ppoll readiness, timeout or mask probe failed")
         print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
         if args.glibc:
+            for program in ("info32", "info64"):
+                check(b"LXE_SYSINFO_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " sysinfo layout, uptime or memory accounting failed")
+            print("PASS sysinfo, /proc/meminfo and read-only buffer checks on both ABIs")
             for program in ("ftime32", "ftime64"):
                 check(b"LXE_FUTEX_TIME_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " absolute futex timeout precision failed")
