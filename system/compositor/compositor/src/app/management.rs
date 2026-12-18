@@ -645,10 +645,13 @@ fn load_profile(uid: u16) {
         .unwrap_or("en");
     anyos_std::env::set("LANG", lang);
     let _ = migrate("accent", "/System/compositor/themes/current_style");
+    let glass_mode = profile.read_i64("glassy_mode").unwrap_or(0).clamp(0, 2) as u32;
+    let blur = profile.read_i64("glassy_blur").unwrap_or(25).clamp(10, 60) as u32;
     let path = migrate("wallpaper", "/System/users/wallpapers");
     let path = path.as_deref().unwrap_or("/media/wallpapers/bridge.png");
     acquire_lock();
     let desktop = unsafe { desktop_ref() };
+    desktop.compositor.set_glass_policy(Some(glass_mode), Some(blur));
     if &desktop.wallpaper_path[..desktop.wallpaper_path_len] != path.as_bytes() {
         desktop.apply_wallpaper(path);
     }

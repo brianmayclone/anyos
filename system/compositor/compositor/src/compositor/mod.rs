@@ -14,6 +14,10 @@ mod rect;
 mod scanout;
 #[cfg(not(test))]
 mod scene;
+#[cfg(not(test))]
+mod glass;
+#[cfg(not(test))]
+mod glassy_cpu;
 use scanout::copy_rotated_to_fb;
 pub mod vram_alloc;
 
@@ -125,6 +129,8 @@ unsafe impl Send for Output {}
 
 pub struct Compositor {
     #[cfg(not(test))]
+    pub(crate) glass: glass::Glass,
+    #[cfg(not(test))]
     gpu_scene: scene::Scene,
     /// Framebuffer pointer (MMIO VRAM mapped at 0x20000000)
     pub(crate) fb_ptr: *mut u32,
@@ -212,6 +218,8 @@ impl Compositor {
         let mut primary = Output::primary_view(fb_ptr, logical_w, logical_h, pitch);
         primary.rotation = rotation;
         Compositor {
+            #[cfg(not(test))]
+            glass: glass::Glass::new(),
             #[cfg(not(test))]
             gpu_scene: scene::Scene::new(),
             fb_ptr,
@@ -887,6 +895,8 @@ impl Compositor {
             has_shadow: false,
             rounded_frame: false,
             dirty: true,
+            #[cfg(not(test))]
+            glass: None,
             blur_behind: false,
             blur_radius: 0,
             blur_cache: None,
@@ -924,6 +934,8 @@ impl Compositor {
             has_shadow: false,
             rounded_frame: false,
             dirty: true,
+            #[cfg(not(test))]
+            glass: None,
             blur_behind: false,
             blur_radius: 0,
             blur_cache: None,
@@ -963,6 +975,8 @@ impl Compositor {
             has_shadow: false,
             rounded_frame: false,
             dirty: true,
+            #[cfg(not(test))]
+            glass: None,
             blur_behind: false,
             blur_radius: 0,
             blur_cache: None,
@@ -1015,6 +1029,8 @@ impl Compositor {
             has_shadow: false,
             rounded_frame: false,
             dirty: true,
+            #[cfg(not(test))]
+            glass: None,
             blur_behind: false,
             blur_radius: 0,
             blur_cache: None,
@@ -1206,7 +1222,7 @@ impl Compositor {
         }
         self.damage.push(affected);
         for layer in &mut self.layers[first..] {
-            if layer.visible && layer.blur_behind && layer.blur_radius != 0 {
+            if layer.visible && layer.backdrop_radius() != 0 {
                 let bounds = layer.bounds().clip_to_screen(self.fb_width, self.fb_height);
                 if affected.intersect(&bounds).is_some() {
                     layer.blur_cache = None;

@@ -37,15 +37,15 @@ impl Compositor {
             let mut expanded = false;
             for rect in &mut self.damage {
                 for layer in &self.layers {
-                    if !layer.visible || !layer.blur_behind || layer.blur_radius == 0 {
+                    if !layer.visible || layer.backdrop_radius() == 0 {
                         continue;
                     }
                     if layer.blur_cache.as_ref().is_some_and(|cache| {
-                        cache.generation == self.blur_generation && cache.radius == layer.blur_radius
+                        cache.generation == self.blur_generation && cache.radius == layer.backdrop_radius()
                     }) {
                         continue;
                     }
-                    let area = layer.bounds().clip_to_screen(self.fb_width, self.fb_height);
+                    let area = layer.backdrop_bounds().clip_to_screen(self.fb_width, self.fb_height);
                     if !rect.fully_contains(&area) && rect.intersect(&area).is_some() {
                         *rect = rect.union(&area);
                         expanded = true;
@@ -106,6 +106,8 @@ impl Compositor {
     pub fn compose(&mut self) -> bool {
         #[cfg(not(test))]
         self.gpu_scene.begin();
+        #[cfg(not(test))]
+        self.update_glass();
         self.collect_dirty_damage();
 
         if self.damage.is_empty() {
@@ -249,10 +251,9 @@ impl Compositor {
             }
 
             // Blur the back buffer behind this layer (frosted glass effect)
-            let blur_behind = self.layers[li].blur_behind;
-            let blur_radius = self.layers[li].blur_radius;
-            if blur_behind && blur_radius > 0 {
-                let lb = self.layers[li].bounds();
+            let blur_radius = self.layers[li].backdrop_radius();
+            if blur_radius > 0 {
+                let lb = self.layers[li].backdrop_bounds();
                 if let Some(blur_area) = rect.intersect(&lb) {
                     self.apply_blur_behind(rect, li, lb, blur_area, blur_radius);
                 }
@@ -322,6 +323,12 @@ impl Compositor {
             }
         }
 
+        // A failed hardware draw must not blur a Dock that requested
+        // no blur at all. Never paint a cropped rectangular substitute.
+        if !self.layers[layer_idx].blur_behind {
+            return;
+        }
+
         // Fallback for partial first paints or changing below-content.
         let saved = self.layers[layer_idx].save_outside(&self.back_buffer, self.fb_width,
             blur_area, blur_area.x, blur_area.y);
@@ -347,7 +354,7 @@ impl Compositor {
         let Some(cache) = self.layers[layer_idx].blur_cache.as_ref() else {
             return false;
         };
-        if cache.generation != generation || cache.radius != self.layers[layer_idx].blur_radius {
+        if cache.generation != generation || cache.radius != self.layers[layer_idx].backdrop_radius() {
             return false;
         }
         let cache_rect = Rect::new(cache.x, cache.y, cache.width, cache.height);
@@ -423,15 +430,7 @@ impl Compositor {
         );
         self.blur_temp = blur_temp;
 
-        self.layers[layer_idx].blur_cache = Some(BlurCache {
-            pixels,
-            x: area.x,
-            y: area.y,
-            width: area.width,
-            height: area.height,
-            radius,
-            generation: self.blur_generation,
-        });
+        self.publish_backdrop(layer_idx, area, radius, pixels);
     }
 
     fn rebuild_blur_cache_downsampled(&mut self, layer_idx: usize, area: Rect, radius: u32) {
@@ -517,6 +516,22 @@ impl Compositor {
             }
         }
 
+        self.publish_backdrop(layer_idx, area, radius, pixels);
+    }
+
+    /// Refract at output resolution even if the diffuse input used a
+    /// downsampled blur. The source scene is still intact at this point.
+    fn publish_backdrop(
+        &mut self, layer_idx: usize, area: Rect, radius: u32, pixels: alloc::vec::Vec<u32>,
+    ) {
+        #[cfg(not(test))]
+        let mut pixels = pixels;
+        #[cfg(not(test))]
+        if self.layers[layer_idx].glass.as_ref().is_some_and(|r| r.active.is_some())
+            && !self.draw_glass(layer_idx, area, &mut pixels)
+        {
+            return;
+        }
         self.layers[layer_idx].blur_cache = Some(BlurCache {
             pixels,
             x: area.x,

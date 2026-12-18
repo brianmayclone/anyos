@@ -71,6 +71,8 @@ pub struct Layer {
     pub(crate) rounded_frame: bool,
     pub dirty: bool,
     /// Blur the back buffer behind this layer before compositing.
+    #[cfg(not(test))]
+    pub(super) glass: Option<super::glass::Request>,
     pub blur_behind: bool,
     pub blur_radius: u32,
     /// Cached blur-behind output. Reused while lower scene content is unchanged.
@@ -146,6 +148,22 @@ impl Layer {
             }
         }
         true
+    }
+
+    pub(super) fn backdrop_radius(&self) -> u32 {
+        #[cfg(not(test))]
+        if self.glass.as_ref().is_some_and(|r| r.active.is_some()) {
+            return 8;
+        }
+        if self.blur_behind { self.blur_radius } else { 0 }
+    }
+
+    pub(super) fn backdrop_bounds(&self) -> Rect {
+        #[cfg(not(test))]
+        if let Some(area) = self.glass.as_ref().and_then(|r| r.active) {
+            return area;
+        }
+        self.bounds()
     }
 
     pub fn bounds(&self) -> Rect {

@@ -378,6 +378,7 @@ struct AnyuiLib {
     save_file_fn: extern "C" fn(*mut u8, u32, *const u8, u32) -> u32,
     create_folder_fn: extern "C" fn(*mut u8, u32) -> u32,
     // Blur-behind
+    set_glass: Option<extern "C" fn(u32, u32, u32)>,
     set_blur_behind: extern "C" fn(u32, u32),
     // Focus management
     set_focus: extern "C" fn(u32),
@@ -753,6 +754,7 @@ pub fn init() -> bool {
             save_file_fn: resolve(&handle, "anyui_save_file"),
             create_folder_fn: resolve(&handle, "anyui_create_folder"),
             // Blur-behind
+            set_glass: resolve_optional(&handle, "anyui_set_glass"),
             set_blur_behind: resolve(&handle, "anyui_set_blur_behind"),
             // Focus management
             set_focus: resolve(&handle, "anyui_set_focus"),
@@ -1693,6 +1695,22 @@ pub fn kill_timer(timer_id: u32) {
 /// radius=0 disables, radius>0 enables with the given blur kernel radius.
 pub fn set_blur_behind(window: &impl Widget, radius: u32) {
     (lib().set_blur_behind)(window.id(), radius);
+}
+
+/// Opt into the compositor's hardware lens. A zero width and height track
+/// the whole window across resizes. Radius zero clears the request.
+/// The normal tint and optional blur remain the independent fallback.
+pub fn set_glass(window: &impl Widget, x: i32, y: i32, width: u32, height: u32, radius: u32) {
+    if let Some(send) = lib().set_glass {
+        if x < 0 || y < 0 || (x as u32 | y as u32 | width | height) > 0x3fff {
+            send(window.id(), 0, 0);
+            return;
+        }
+        let radius = radius.min(255);
+        let xy = x as u32 | ((y as u32) << 14) | ((radius & 15) << 28);
+        let wh = width | (height << 14) | ((radius >> 4) << 28);
+        send(window.id(), xy, wh);
+    }
 }
 
 // ── Screen size API ─────────────────────────────────────────────────

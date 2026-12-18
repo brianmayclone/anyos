@@ -72,7 +72,7 @@ pub fn is_light() -> bool {
 
 #[inline(always)]
 pub fn dock_bg() -> u32 {
-    if is_light() { 0xDCF5F7FF } else { 0xCC192139 }
+    if is_light() { 0x50F5F7FF } else { 0x48192139 }
 }
 
 pub const EDGE_GAP: i32 = 10;

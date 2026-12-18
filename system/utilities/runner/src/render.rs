@@ -91,9 +91,9 @@ pub fn draw(
     }
     let light = ui::theme::is_light();
     let (tint, edge, secondary, key, selection) = if light {
-        (0xcdf9f9ff, 0xeaffffff, 0xff484957, 0xd1dadce5, 0xff1562c5)
+        (0x66f9f9ff, 0xeaffffff, 0xff484957, 0xd1dadce5, 0xff1562c5)
     } else {
-        (0xb91d202a, 0xc5828591, 0xffd0d1db, 0xb05b606c, 0xff185fb9)
+        (0x681d202a, 0xc5828591, 0xffd0d1db, 0xb05b606c, 0xff185fb9)
     };
     let text = ink();
     let pixels = unsafe { core::slice::from_raw_parts_mut(buf, (stride * h) as usize) };

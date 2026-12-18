@@ -85,6 +85,7 @@ fn unscale_cursor_coord(v: i32) -> i32 {
 
 struct DockApp {
     win: anyui::Window,
+    last_glass: core::cell::Cell<(i32, i32, u32, u32, u32)>,
     canvas: anyui::Canvas,
     trigger_win: anyui::Window,
     trigger_canvas: anyui::Canvas,
@@ -503,6 +504,7 @@ fn main() {
             mag_start_time: 0,
             kb_focus: false,
             kb_selected: 0,
+            last_glass: core::cell::Cell::default(),
             last_window_poll: 0,
             auto_hide_hot: false,
             slide_progress: initial_slide,
@@ -524,6 +526,8 @@ fn main() {
     {
         let a = app();
         let rs = RenderState {
+            window: &a.win,
+            last_glass: &a.last_glass,
             hover_idx: a.hovered_idx,
             bounce_items: &a.bounce_items,
             now: anyos_std::sys::uptime(),
@@ -798,6 +802,8 @@ fn tick() {
         };
 
         let rs = RenderState {
+            window: &a.win,
+            last_glass: &a.last_glass,
             hover_idx: a.hovered_idx,
             bounce_items: &a.bounce_items,
             now,

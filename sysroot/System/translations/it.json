@@ -1,4 +1,12 @@
 {
+  "Automatic": "Automatico",
+  "Off": "Disattivato",
+  "On": "Attivato",
+  "Blur": "Sfocatura",
+  "Minimal": "Minima",
+  "Little": "Leggera",
+  "Medium": "Media",
+  "Much": "Forte",
   " wants access to:": " vuole accedere a:",
   "(No message body)": "(Nessun corpo del messaggio)",
   "(none)": "(nessuno)",

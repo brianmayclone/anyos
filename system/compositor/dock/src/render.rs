@@ -17,6 +17,8 @@ pub struct DragInfo {
 
 /// Render state passed from main loop to renderer each frame.
 pub struct RenderState<'a> {
+    pub window: &'a libanyui_client::Window,
+    pub last_glass: &'a core::cell::Cell<(i32, i32, u32, u32, u32)>,
     pub hover_idx: Option<usize>,
     pub bounce_items: &'a [(usize, u32)],
     pub now: u32,
@@ -197,6 +199,14 @@ pub fn render_dock(fb: &mut Framebuffer, items: &[DockItem], screen_w: u32, scre
     }
 }
 
+// Only the pill is glass. Keep the tooltip area and shadow clear.
+fn glass(rs: &RenderState, x: i32, y: i32, w: u32, h: u32, radius: i32) {
+    let rect = (x, y, w, h, radius as u32);
+    if rs.last_glass.replace(rect) != rect {
+        libanyui_client::set_glass(rs.window, x, y, w, h, radius as u32);
+    }
+}
+
 fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32, rs: &RenderState) {
     let geom = geometry();
     let item_count = items.len();
@@ -236,8 +246,8 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
     // Border radius based on effective icon size
     let border_radius = ((icon_size * 2 / 5) as i32).clamp(10, 28);
 
+    glass(rs, dock_x, dock_y, total_w, pill_h, border_radius);
     draw_shadow(fb, dock_x, dock_y, total_w, pill_h, border_radius, 2, 10, 32);
-    fb.fill_rounded_rect(dock_x - 1, dock_y - 1, total_w + 2, pill_h + 2, border_radius + 1, 0x46FFFFFF);
     fb.fill_rounded_rect(dock_x, dock_y, total_w, pill_h, border_radius, dock_bg());
 
     // Top highlight line
@@ -424,8 +434,8 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
     let border_radius = ((icon_size * 2 / 5) as i32).clamp(10, 28);
 
     // Shadow + pill background (constant width)
+    glass(rs, dock_x, dock_y, pill_w, total_h, border_radius);
     draw_shadow(fb, dock_x, dock_y, pill_w, total_h, border_radius, 1, 10, 32);
-    fb.fill_rounded_rect(dock_x - 1, dock_y - 1, pill_w + 2, total_h + 2, border_radius + 1, 0x46FFFFFF);
     fb.fill_rounded_rect(dock_x, dock_y, pill_w, total_h, border_radius, dock_bg());
 
     // Side highlight line

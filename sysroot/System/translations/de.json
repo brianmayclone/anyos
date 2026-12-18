@@ -1,4 +1,12 @@
 {
+  "Automatic": "Automatisch",
+  "Off": "Aus",
+  "On": "Ein",
+  "Blur": "Unschärfe",
+  "Minimal": "Minimal",
+  "Little": "Wenig",
+  "Medium": "Mittel",
+  "Much": "Viel",
   "Clock": "Uhr",
   "World clocks": "Weltzeit",
   "mm:ss or minutes": "mm:ss oder Minuten",

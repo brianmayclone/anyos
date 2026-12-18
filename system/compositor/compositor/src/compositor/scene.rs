@@ -27,7 +27,7 @@ struct Texture {
 }
 
 pub(super) struct Scene {
-    device: Option<Device2d>,
+    pub(super) device: Option<Device2d>,
     mesh: Option<(u32, Vec<[f32; 4]>)>,
     frame_us: Option<u32>,
     textures: Vec<Texture>,
@@ -105,6 +105,11 @@ impl Scene {
                     return false;
                 }
                 budget = budget.saturating_add(n);
+            }
+            // The lens uses the same device, but requires a complete capture
+            // of lower layers first. Do not bypass its rounded coverage.
+            if layer.glass.as_ref().is_some_and(|r| r.active.is_some()) {
+                return false;
             }
             if layer.blur_behind && layer.blur_radius > 0 {
                 budget = budget.saturating_add(n);
@@ -438,6 +443,7 @@ impl Compositor {
             .is_none()
         {
             anyos_std::println!("compositor: GPU draw failed, reverting to CPU");
+            self.glass.program_reset();
             scene.device = None;
             scene.textures.clear();
             scene.mesh = None;

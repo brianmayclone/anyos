@@ -413,6 +413,7 @@ impl Desktop {
         } else {
             self.mouse_y = new_y;
         }
+        self.compositor.glass.pointer = (self.mouse_x, self.mouse_y);
 
         if self.approval.is_some() {
             self.move_desktop_cursor();

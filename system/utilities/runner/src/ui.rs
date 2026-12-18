@@ -38,6 +38,7 @@ pub fn build() {
     );
     win.set_color(0x00_000000);
     ui::set_blur_behind(&win, BLUR_RADIUS);
+    ui::set_glass(&win, 0, 0, 0, 0, 20);
 
     let canvas = ui::Canvas::new(width, limit);
     canvas.set_position(0, 0);
