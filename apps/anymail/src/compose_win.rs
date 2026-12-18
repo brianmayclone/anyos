@@ -420,6 +420,33 @@ fn warn(text: &str) {
     anyui::MessageBox::show(anyui::MessageBoxType::Warning, text, Some("OK"));
 }
 
+/// Local storage accounts cannot send: offer to keep the message as a draft.
+fn local_send_dialog(ui: &Ui, state: &Shared) {
+    let colors = tc();
+    let ui = *ui;
+    let win = anyui::Window::new(t("Cannot send"), -1, -1, 460, 150);
+    win.set_color(colors.window_bg);
+    win.set_modal(&ui.win);
+    let msg = anyui::Label::new(t("This is a local storage account and cannot send mail. Save the message as a draft instead?"));
+    msg.set_position(16, 16);
+    msg.set_size(428, 50);
+    msg.set_text_color(colors.text);
+    win.add(&msg);
+    let no = style::Pill::new(&win, 246, 90, 90, 32, t("Cancel"), style::Kind::Secondary);
+    let yes = style::Pill::new(&win, 346, 90, 98, 32, t("Save draft"), style::Kind::Primary);
+    let w = win.clone();
+    no.on_click(move |_| w.destroy());
+    let w = win.clone();
+    let state = state.clone();
+    yes.on_click(move |_| {
+        w.destroy();
+        save_draft(&ui, &state, false);
+        state.borrow_mut().done = true;
+        ui.win.destroy();
+    });
+    win.on_close(|_| {});
+}
+
 fn send(ui: &Ui, state: &Shared) {
     let (account_idx, total_attach) = {
         let st = state.borrow();
@@ -434,7 +461,7 @@ fn send(ui: &Ui, state: &Shared) {
         None => return,
     };
     if account.is_local() {
-        set_status(t("Local storage accounts cannot send mail."));
+        local_send_dialog(ui, state);
         return;
     }
     let to = address_list(&ui.to);
@@ -593,6 +620,103 @@ struct Work {
 
 /// Dialog to manage the signatures of `account_idx` (create, rename, edit,
 /// delete, choose the default); calls `on_saved` after saving.
+/// Address book picker: filter the contacts, select one and add it to `field`.
+fn address_book_dialog(owner: &anyui::Window, field: anyui::AutoCompleteTextField, title: &str) {
+    let colors = tc();
+    let contacts: Vec<(String, String)> = app()
+        .address_book
+        .contacts
+        .iter()
+        .filter(|c| !c.email.is_empty())
+        .map(|c| {
+            let label = if c.name.is_empty() {
+                c.email.clone()
+            } else {
+                format!("{} <{}>", c.name, c.email)
+            };
+            (label.replace('|', " "), label)
+        })
+        .collect();
+
+    let win = anyui::Window::new(&format!("{}: {}", t("Address book"), title), -1, -1, 460, 440);
+    win.set_color(colors.window_bg);
+    win.set_modal(owner);
+
+    let filter = anyui::TextField::new();
+    filter.set_position(16, 12);
+    filter.set_size(428, 26);
+    filter.set_placeholder(t("Search contacts"));
+    win.add(&filter);
+
+    let list = anyui::ListBox::new("");
+    list.set_position(16, 46);
+    list.set_size(428, 296);
+    win.add(&list);
+
+    let hint = anyui::Label::new("");
+    hint.set_position(16, 350);
+    hint.set_size(428, 20);
+    hint.set_text_color(colors.text_secondary);
+    win.add(&hint);
+
+    let close = style::Pill::new(&win, 246, 382, 90, 32, t("Close"), style::Kind::Secondary);
+    let add = style::Pill::new(&win, 346, 382, 98, 32, t("Add"), style::Kind::Primary);
+
+    // Indices into `contacts` currently shown in the list.
+    let shown: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+    let refill = {
+        let shown = shown.clone();
+        let contacts = contacts.clone();
+        move || {
+            let q = field_text(&filter).to_lowercase();
+            let mut idx = shown.borrow_mut();
+            idx.clear();
+            let mut items: Vec<&str> = Vec::new();
+            for (i, (shown_label, full)) in contacts.iter().enumerate() {
+                if q.is_empty() || full.to_lowercase().contains(q.as_str()) {
+                    idx.push(i);
+                    items.push(shown_label.as_str());
+                }
+            }
+            list.set_items(&items.join("|"));
+            if !items.is_empty() {
+                list.set_selected_index(0);
+            }
+            hint.set_text(&if contacts.is_empty() {
+                String::from(t("The address book is empty."))
+            } else {
+                format!("{} / {}", items.len(), contacts.len())
+            });
+        }
+    };
+    refill();
+    {
+        let refill = refill.clone();
+        filter.on_text_changed(move |_| refill());
+    }
+    {
+        let shown = shown.clone();
+        let contacts = contacts.clone();
+        add.on_click(move |_| {
+            let sel = list.selected_index() as usize;
+            let Some(&i) = shown.borrow().get(sel) else { return };
+            let entry = &contacts[i].1;
+            let cur = field_text(&field);
+            let cur = cur.trim().trim_end_matches(|c| c == ',' || c == ';').trim();
+            let new = if cur.is_empty() {
+                entry.clone()
+            } else {
+                format!("{}, {}", cur, entry)
+            };
+            field.set_text(&new);
+        });
+    }
+    let w = win.clone();
+    close.on_click(move |_| w.destroy());
+    win.on_close(|_| {});
+    filter.focus();
+}
+
 fn signature_dialog(owner: &anyui::Window, account_idx: usize, on_saved: impl FnMut() + 'static) {
     let a = app();
     let account = match a.config.accounts.get(account_idx) {
@@ -1067,7 +1191,8 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
 
     let suggestions = crate::build_contact_suggestions(&a.address_book);
     let mk_addr = |label: &str, y: i32, text: &str| {
-        mk_label(label, y);
+        // The caption doubles as the address book button.
+        let pill = style::Pill::new(&header, 8, y + 1, 64, 24, &format!("{}...", label), style::Kind::Secondary);
         let f = anyui::AutoCompleteTextField::new();
         f.set_position(76, y);
         f.set_size(field_w, 26);
@@ -1075,11 +1200,11 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         f.set_placeholder(t("recipient@example.com"));
         f.set_suggestions(&suggestions);
         header.add(&f);
-        f
+        (f, pill)
     };
-    let to = mk_addr(t("To"), 34, &to_str);
-    let cc = mk_addr(t("Cc"), 62, &cc_str);
-    let bcc = mk_addr(t("Bcc"), 90, &bcc_str);
+    let (to, to_pick) = mk_addr(t("To"), 34, &to_str);
+    let (cc, cc_pick) = mk_addr(t("Cc"), 62, &cc_str);
+    let (bcc, bcc_pick) = mk_addr(t("Bcc"), 90, &bcc_str);
     mk_label(t("Subject"), 118);
     let subject_field = anyui::TextField::new();
     subject_field.set_position(76, 118);
@@ -1197,6 +1322,14 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     refresh_attachments(&ui, &state.borrow());
 
     // ── Callbacks ────────────────────────────────────────────────────
+    for (pill, field, title) in [
+        (to_pick, to, t("To")),
+        (cc_pick, cc, t("Cc")),
+        (bcc_pick, bcc, t("Bcc")),
+    ] {
+        let owner = ui.win.clone();
+        pill.on_click(move |_| address_book_dialog(&owner, field, title));
+    }
     {
         let state = state.clone();
         tb.send.on_click(move |_| send(&ui, &state));
