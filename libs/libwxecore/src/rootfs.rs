@@ -15,6 +15,7 @@ shell32.dll
 shlwapi.dll
 ole32.dll
 oleaut32.dll
+oleacc.dll
 combase.dll
 api-ms-win-core-winrt-l1-1-0.dll
 api-ms-win-core-winrt-string-l1-1-0.dll
@@ -113,6 +114,7 @@ ole32.dll!CoRegisterClassObject=forward:wxegdi.dll!CoRegisterClassObject
 ole32.dll!CoRevokeClassObject=forward:wxegdi.dll!CoRevokeClassObject
 ole32.dll!CoGetClassObject=forward:wxegdi.dll!CoGetClassObject
 ole32.dll!CoCreateInstance=forward:wxegdi.dll!CoCreateInstance
+oleacc.dll!AccessibleObjectFromWindow=forward:wxegdi.dll!AccessibleObjectFromWindow
 ole32.dll!CoCreateGuid=win32:guid:create
 ole32.dll!CoInitializeEx=forward:wxegdi.dll!CoInitializeEx
 ole32.dll!CoInitialize=forward:wxegdi.dll!CoInitialize
@@ -1299,8 +1301,10 @@ user32.dll!RegisterClassExA=forward:wxegdi.dll!RegisterClassExA
 user32.dll!RegisterClassExW=forward:wxegdi.dll!RegisterClassExW
 user32.dll!UnregisterClassA=wxe-ui:class:unregister-a
 user32.dll!UnregisterClassW=wxe-ui:class:unregister-w
-user32.dll!CreateWindowExA=anyui:window:create-a
-user32.dll!CreateWindowExW=anyui:window:create-w
+user32.dll!WxeCreateWindowExA=anyui:window:create-a
+user32.dll!WxeCreateWindowExW=anyui:window:create-w
+user32.dll!CreateWindowExA=forward:wxegdi.dll!CreateWindowExA
+user32.dll!CreateWindowExW=forward:wxegdi.dll!CreateWindowExW
 user32.dll!WxeDestroyWindow=anyui:window:destroy
 user32.dll!DestroyWindow=forward:wxegdi.dll!DestroyWindow
 user32.dll!DefWindowProcA=forward:wxegdi.dll!DefWindowProcA
@@ -1522,6 +1526,7 @@ const BASE_DLLS: &[&str] = &[
     "iphlpapi.dll",
     "urlmon.dll",
     "wininet.dll",
+    "oleacc.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

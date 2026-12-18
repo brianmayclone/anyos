@@ -322,32 +322,8 @@ int WIN(SendMessageW, 16) SendMessageW(u32 hwnd, u32 msg, u32 w, u32 l) {
         return proc(hwnd, msg, w, l);
     return wxe_call(0x12a, hwnd, msg, w, l);
 }
-// Native link events carry only a child HWND and an index. Build the
-// transient NMLINK record on the owning PE thread for synchronous WM_NOTIFY.
 u32 __stdcall GetWindowLongW(u32, int);
-void wxe_link_click(u32 parent, u32 child, u32 index) {
-    if (!child || GetParent(child) != parent)
-        return;
-    typedef struct {
-        u32 from, id, code;
-        struct {
-            u32 mask, index, state, state_mask;
-            u16 name[48], url[2084];
-        } item;
-    } LinkEvent;
-    LinkEvent *event = malloc(sizeof *event);
-    if (!event)
-        return;
-    event->from = child;
-    event->id = GetWindowLongW(child, -12);
-    event->code = (u32)-2; // NM_CLICK
-    event->item.mask = 15;
-    event->item.index = index;
-    event->item.state_mask = 7;
-    if (SendMessageW(child, 0x703, 0, U(&event->item)) && (event->item.state & 2))
-        SendMessageW(parent, 0x4e, event->id, U(event));
-    free(event);
-}
+#include "link_notify.h"
 int WIN(SendDlgItemMessageW, 20) SendDlgItemMessageW(u32 hwnd, int id, u32 msg, u32 w, u32 l) {
     return SendMessageW(GetDlgItem(hwnd, id), msg, w, l);
 }

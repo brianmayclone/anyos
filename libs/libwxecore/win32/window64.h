@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Win64 class dispatch and window data live in the PE process. The kernel
 // continues to route messages to the same entry point after subclassing.
+#include "accprop.h"
 typedef uintptr_t (*WindowProc64)(uintptr_t, u32, uintptr_t, uintptr_t);
 extern uintptr_t wxe_class_info(uintptr_t, u32 *, uintptr_t *);
 extern void wxe_bind_icon(uintptr_t, uintptr_t);
@@ -10,6 +11,7 @@ typedef struct {
     uintptr_t h, proc, instance, parent, id, user;
     u32 style, extended, tid, serial, size;
     unsigned char *extra;
+    Annotation *annotations;
 } Window64;
 static Window64 bindings[WINDOWS];
 static u32 next_serial;
@@ -21,10 +23,24 @@ static Window64 *binding(uintptr_t h) {
     return NULL;
 }
 static void release_binding(Window64 *b) {
+    wxe_acc_destroy(b->annotations);
     if (b->extra)
         free(b->extra);
     *b = (Window64){0};
 }
+
+Annotation **wxe_acc_lock(u32 hwnd, u32 *serial) {
+    enter();
+    Window64 *b = hwnd ? binding(hwnd) : NULL;
+    if (!b || (*serial && *serial != b->serial)) {
+        leave();
+        return NULL;
+    }
+    *serial = b->serial;
+    return &b->annotations;
+}
+
+void wxe_acc_unlock(void) { leave(); }
 
 static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintptr_t value) {
     enter();
@@ -60,7 +76,7 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     case -8: field = &b->parent; break;
     case -6: field = &b->instance; break;
     case -4:
-        if (bytes == sizeof(uintptr_t))
+        if (b->proc && bytes == sizeof(uintptr_t))
             field = &b->proc;
         break;
     }
@@ -100,7 +116,10 @@ WINDOW_ACCESSORS(W)
 #undef WINDOW_ACCESSORS
 
 int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
-    return h && WxeWindowOwner(h) != 0;
+    enter();
+    int valid = h && raw_owner(h) != 0;
+    leave();
+    return valid;
 }
 
 // CREATE_PROC passes a stack-local CREATESTRUCT. Establish the binding
@@ -169,6 +188,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         b = binding(h);
         if (b && b->serial == serial) {
             raw_destroy(h);
+            release_children(h);
             release_binding(b);
         }
         leave();

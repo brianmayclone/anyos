@@ -222,6 +222,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
         return 0;
     enter();
     raw_destroy(h);
+    release_children(h);
     leave();
     return 1;
 }

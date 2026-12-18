@@ -7,8 +7,11 @@
 
 extern void *malloc(size_t);
 extern void free(void *);
-void *__stdcall CoTaskMemAlloc(u32);
+void *__stdcall CoTaskMemAlloc(size_t);
 u32 __stdcall GetCurrentProcessId(void);
+#ifdef _M_X64
+#define WIN(name, bytes) __declspec(dllexport)
+#endif
 
 enum {
     POINTER = 0x80004003u, INVALID = 0x80070057u, UNSUPPORTED = 0x80004001u,
@@ -103,17 +106,17 @@ u32 wxe_acc_factory(const u8 *iid, void **out) {
     return make(factory_vt, (Identity){0}, iid, out);
 }
 
-static u32 identify(Identity *id, u32 hwnd, u32 obj, u32 child) {
+static u32 identify(Identity *id, uintptr_t hwnd, u32 obj, u32 child) {
     // OBJID_WINDOW and OBJID_CLIENT, including simple positive child IDs.
-    if ((obj != 0 && obj != (u32)-4) || child > INT32_MAX)
+    if (!hwnd || (uintptr_t)(u32)hwnd != hwnd || (obj != 0 && obj != (u32)-4) || child > INT32_MAX)
         return INVALID;
-    *id = (Identity){GetCurrentProcessId(), hwnd, 0, obj, child};
-    if (!wxe_acc_lock(hwnd, &id->generation))
+    *id = (Identity){GetCurrentProcessId(), (u32)hwnd, 0, obj, child};
+    if (!wxe_acc_lock(id->hwnd, &id->generation))
         return INVALID;
     wxe_acc_unlock();
     return 0;
 }
-static u32 __stdcall compose(Object *o, u32 hwnd, u32 obj, u32 child, void **out, u32 *length) {
+static u32 __stdcall compose(Object *o, uintptr_t hwnd, u32 obj, u32 child, void **out, u32 *length) {
     (void)o;
     if (!out || !length)
         return POINTER;
@@ -139,7 +142,7 @@ static u32 decode(Identity *id, const void *bytes, u32 length) {
         return INVALID;
     return 0;
 }
-static u32 __stdcall decompose(Object *o, const void *bytes, u32 length, u32 *h, u32 *obj, u32 *child) {
+static u32 __stdcall decompose(Object *o, const void *bytes, u32 length, uintptr_t *h, u32 *obj, u32 *child) {
     (void)o;
     Identity id;
     if (!h || !obj || !child || decode(&id, bytes, length))
@@ -216,12 +219,12 @@ static u32 __stdcall set_value(Object *o, const void *bytes, u32 len, Guid prop,
     Identity id;
     return decode(&id, bytes, len) ? INVALID : store(id, prop, v);
 }
-static u32 __stdcall set_hwnd(Object *o, u32 h, u32 obj, u32 child, Guid prop, Variant v) {
+static u32 __stdcall set_hwnd(Object *o, uintptr_t h, u32 obj, u32 child, Guid prop, Variant v) {
     (void)o;
     Identity id;
     return identify(&id, h, obj, child) ? INVALID : store(id, prop, v);
 }
-static u32 __stdcall set_text(Object *o, u32 h, u32 obj, u32 child, Guid prop, u16 *s) {
+static u32 __stdcall set_text(Object *o, uintptr_t h, u32 obj, u32 child, Guid prop, u16 *s) {
     (void)o;
     Identity id;
     if (!s || identify(&id, h, obj, child))
@@ -262,14 +265,14 @@ static u32 __stdcall clear_value(Object *o, const void *bytes, u32 len, const Gu
     Identity id;
     return decode(&id, bytes, len) ? INVALID : clear(id, props, n);
 }
-static u32 __stdcall clear_hwnd(Object *o, u32 h, u32 obj, u32 child, const Guid *props, int n) {
+static u32 __stdcall clear_hwnd(Object *o, uintptr_t h, u32 obj, u32 child, const Guid *props, int n) {
     (void)o;
     Identity id;
     return identify(&id, h, obj, child) ? INVALID : clear(id, props, n);
 }
 
 u32 WIN(AccessibleObjectFromWindow, 16)
-AccessibleObjectFromWindow(u32 hwnd, u32 obj, const u8 *iid, void **out) {
+AccessibleObjectFromWindow(uintptr_t hwnd, u32 obj, const u8 *iid, void **out) {
     if (!out)
         return POINTER;
     *out = NULL;

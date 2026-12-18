@@ -3,9 +3,8 @@
 // a COM activation service. Cross-process activation and proxying fail closed.
 #include <stddef.h>
 #include <stdint.h>
-#ifdef _M_IX86
-#include "win32/runtime.h"
 #include "win32/accprop.h"
+#ifdef _M_IX86
 #define API __stdcall
 uint32_t API GetCurrentThreadId(void);
 static int principal(uint32_t *value) { return wxe_call(0x2aa, U(value), 0, 0, 0) == 1; }
@@ -135,10 +134,8 @@ static const Guid dom_document = {{0x90, 0xbf, 0x33, 0x29, 0x36, 0x7b, 0xd2, 0x1
 static const Guid dom_document60 = {{0x05, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 uint32_t wxe_xml_factory(const uint8_t *, void **);
-#ifdef _M_IX86
 static const Guid acc_props = {{0x0b, 0x35, 0xf8, 0xb5, 0x48, 0x05, 0xb1, 0x48,
                                 0xa6, 0xee, 0x88, 0xbd, 0, 0xb4, 0xa5, 0xe7}};
-#endif
 
 static int equal_id(const Guid *a, const Guid *b) {
     for (unsigned i = 0; i < 16; ++i)
@@ -290,10 +287,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     if (!match && hr == (uint32_t)CLASS_NOT_REG &&
         (equal_id(id, &dom_document) || equal_id(id, &dom_document60)))
         return wxe_xml_factory(iid->bytes, out);
-#ifdef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
-#endif
     if (!match)
         return hr;
     Object *object = match->object;

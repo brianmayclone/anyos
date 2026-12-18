@@ -152,6 +152,7 @@ int test_visible_window_data(void) { return test_window_data(1); }
 IMPORT int ShowWindow(uintptr_t, int);
 IMPORT uintptr_t GetStdHandle(unsigned);
 IMPORT int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
+#include "windows_link64.h"
 int test_raw_window(void) {
     static const uintptr_t wc[10] = {80, (uintptr_t)window_proc, 0, 0, 0, 0, 0, 0, (uintptr_t)L"WXE64Raw", 0};
     uint16_t atom = RegisterClassExW(wc);

@@ -282,7 +282,7 @@ fn control(surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
         "button" => BUTTON,
         "msctls_statusbar32" => STATUS,
         "msctls_progress32" => PROGRESS,
-        "syslink" if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 => SYSLINK,
+        "syslink" => SYSLINK,
         _ => return None,
     };
     let text = if regs.r8 == 0 {

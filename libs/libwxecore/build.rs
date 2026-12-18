@@ -81,9 +81,9 @@ fn build_graphics() {
             "kernel32",
             "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap WxeHeapSize WxeRpc WxeService GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeRandomStrong WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
-        ("user32", "GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled SendMessageW TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets GetDpiForSystem GetSystemMetrics GetDC GetClientRect RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeWindowIcon WxeNotifyIcon"),
+        ("user32", "WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled SendMessageW TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets GetDpiForSystem GetSystemMetrics GetDC GetClientRect RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeWindowIcon WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
-        ("ole32", "CoCreateGuid"),
+        ("ole32", "CoCreateGuid CoTaskMemAlloc"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
         ("ucrtbase", "_errno memcpy memset malloc realloc free"),
     ] {
@@ -172,6 +172,7 @@ fn build_graphics() {
         "packages",
         "format",
         "com",
+        "accprop",
         "xml_parser",
         "xml_dom",
         "automation",
@@ -185,7 +186,7 @@ fn build_graphics() {
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "math" | "strtod" | "random" | "heap_size" | "rpc" | "ndr"
-            | "xml_parser" | "xml_dom" | "automation" | "window_class" => {
+            | "xml_parser" | "xml_dom" | "automation" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

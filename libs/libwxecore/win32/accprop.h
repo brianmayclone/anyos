@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#ifdef _M_IX86
 #include "runtime.h"
+#else
+#include <stddef.h>
+#include <stdint.h>
+typedef uint32_t u32;
+typedef uint16_t u16;
+typedef uint8_t u8;
+#endif
 
 typedef struct Annotation Annotation;
 // A successful lookup holds the window table lock. A zero generation

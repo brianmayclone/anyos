@@ -59,6 +59,7 @@ static void at_child_exit(void) { ExitProcess(88); }
 int run_service_probe(void);
 int test_notify_click(void);
 int test_visible_window_data(void);
+int test_link_window(int);
 int test_raw_window(void);
 void mainCRTStartup(void) {
   const Unit *mode = _get_wide_winmain_command_line();
@@ -70,6 +71,10 @@ void mainCRTStartup(void) {
     ExitProcess(test_notify_click() ? 77 : 78);
   if (mode && CompareStringOrdinal(mode, -1, L"wdata", -1, 0) == 2)
     ExitProcess(test_visible_window_data() ? 75 : 76);
+  if (mode && CompareStringOrdinal(mode, -1, L"link", -1, 0) == 2)
+    ExitProcess(test_link_window(1));
+  if (mode && CompareStringOrdinal(mode, -1, L"labels", -1, 0) == 2)
+    ExitProcess(test_link_window(0));
   if (mode && CompareStringOrdinal(mode, -1, L"lraw", -1, 0) == 2)
     ExitProcess(test_raw_window());
   if (mode && CompareStringOrdinal(mode, -1, L"crt", -1, 0) == 2) {

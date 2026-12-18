@@ -140,8 +140,8 @@ def stage(args, work):
             commands[:0] = ["xml.exe", "xml64.exe"]
         if args.msaa_probe:
             probe = Path(__file__).with_name("build-pe-msaa.sh")
-            run("bash", probe, office / "msaa.exe")
-            commands.insert(0, "msaa.exe")
+            run("bash", probe, office / "msaa.exe", office / "msaa64.exe")
+            commands[:0] = ["msaa.exe", "msaa64.exe"]
 
         if args.odt:
             shutil.copyfile(args.odt, office / "odt.exe")
@@ -331,7 +331,7 @@ def main():
     parser.add_argument("--trust-crls", type=Path,
                         help="Directory with current signed DER lists: " + ", ".join(TRUST_CRLS))
     parser.add_argument("--msaa-probe", action="store_true",
-                        help="Check PE32 MSAA annotation and window identity, optionally without Office media")
+                        help="Check PE32 and PE32+ MSAA annotation and window identity, optionally without Office media")
     parser.add_argument("--xml-probe", action="store_true",
                         help="Check PE32 and PE32+ XMLDOM activation, local file loading and queries")
     parser.add_argument("--output", type=Path, required=True, help="new directory for diagnostic logs")

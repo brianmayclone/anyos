@@ -115,13 +115,16 @@ static u32 raw_owner(uintptr_t h) {
     return o ? o->tid : 0;
 }
 #else
-static u32 raw_owner(uintptr_t h) { return WxeWindowOwner(h); }
+static u32 raw_owner(uintptr_t h);
+static void release_children(uintptr_t h);
+static void discard(u32 tid, uintptr_t h);
 #endif
 
 #include "raw_input.h"
 #ifdef _M_X64
 #include "window64.h"
 #include "dialog64.h"
+#include "controls64.h"
 #endif
 
 #ifdef _M_IX86
@@ -353,7 +356,9 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t h, u32 *
     u32 tid = owner ? owner->tid : 0;
     leave();
 #else
-    u32 tid = WxeWindowOwner(h);
+    enter();
+    u32 tid = raw_owner(h);
+    leave();
 #endif
     if (!tid)
         return fail(1400);
@@ -421,17 +426,17 @@ static int poll_native(uintptr_t painting) {
     uint64_t event[6];
 #ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), 0, 0, 0);
-    if (status == 1 && event[1] == 0x4e) {
-        extern void wxe_link_click(u32, u32, u32);
-        enter();
-        --reserved;
-        leave();
-        wxe_link_click((u32)event[0], (u32)event[3], (u32)event[2]);
-        return POLL_STAGED;
-    }
 #else
     int status = WxeTryMessage(event);
 #endif
+    if (status == 1 && event[1] == 0x4e) {
+        extern void wxe_link_click(uintptr_t, uintptr_t, u32);
+        enter();
+        --reserved;
+        leave();
+        wxe_link_click((uintptr_t)event[0], (uintptr_t)event[3], (u32)event[2]);
+        return POLL_STAGED;
+    }
     enter();
     --reserved;
     if (status < 0 || status == 2) {
