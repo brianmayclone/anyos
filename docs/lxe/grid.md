@@ -163,7 +163,10 @@ to the application. The test used Mesa 25.0.7 from Bookworm backports
 and a standard LXE user on AMD-backed VirGL.
 
 Resolve selected OpenCL, initialized the player and scopes and displayed
-the project manager. The New Project dialog opened, but confirming it
-triggered a [Fusion OpenGL upload fault](https://github.com/brianmayclone/anyos/issues/551).
+the project manager. After [increasing the VirGL command capacity](https://github.com/brianmayclone/anyos/issues/567),
+the guest accepted a 34,680-word submission during project creation
+and Fusion uploaded its 32-byte buffer successfully. A subsequent run
+reported [invalid shared transfer ranges](https://github.com/brianmayclone/anyos/issues/579)
+before Resolve aborted. Whether those errors cause the abort is still under investigation.
 DVIP still reports missing `cl_khr_byte_addressable_store`. Media processing
 and export remain unverified. See [the application report](https://github.com/brianmayclone/anyos/issues/488).
