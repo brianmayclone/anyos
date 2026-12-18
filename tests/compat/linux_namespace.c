@@ -259,6 +259,44 @@ static int mount_attributes(void) {
     return 0;
 }
 
+static int mount_capacity_child(void) {
+    CHECK(!unshare(CLONE_NEWNS));
+    char name[64];
+    int count = 0;
+    for (; count < 512; ++count) {
+        snprintf(name, sizeof name, "/newroot/slot-%d", count);
+        CHECK(!mkdir(name, 0700));
+        if (mount("/oldroot/tmp", name, NULL, MS_BIND, NULL)) break;
+    }
+    // Include the existing pivot roots and proc mounts in the quota.
+    CHECK(count > 128 && count < 512 && errno == ENOMEM);
+    CHECK(!umount2("/newroot/slot-0", MNT_DETACH));
+    CHECK(!mount("/oldroot/tmp", name, NULL, MS_BIND, NULL));
+    // procfs children under disk roots must never collide with bind IDs.
+    int fd = open("/proc/self/mountinfo", O_RDONLY);
+    CHECK(fd >= 0);
+    static char lines[128 * 1024];
+    size_t off = 0;
+    ssize_t n;
+    while ((n = read(fd, lines + off, sizeof lines - off - 1)) > 0) off += n;
+    CHECK(!n && off < sizeof lines - 1 && !close(fd));
+    unsigned char seen[2048] = {0};
+    int mounts = 0;
+    for (char *line = strtok(lines, "\n"); line; line = strtok(NULL, "\n")) {
+        unsigned long id = strtoul(line, NULL, 10);
+        CHECK(id && id < sizeof seen && !seen[id]);
+        seen[id] = 1;
+        if (strstr(line, " /newroot/slot-")) ++mounts;
+    }
+    CHECK(mounts == count && !rmdir("/newroot/slot-0"));
+    while (count) {
+        snprintf(name, sizeof name, "/newroot/slot-%d", count--);
+        CHECK(!umount2(name, MNT_DETACH) && !rmdir(name));
+    }
+    puts("MOUNT CAPACITY PASS");
+    return 0;
+}
+
 static int file_bind_child(const char *covered) {
     CHECK(!unshare(CLONE_NEWNS));
     char source[128], src[64], dst[64];
@@ -505,6 +543,10 @@ static int pivot_child(const char *covered) {
     CHECK(pid >= 0);
     if (!pid) _exit(recursive_bind_child(covered));
     int status;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(mount_capacity_child());
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     pid = fork();
     CHECK(pid >= 0);

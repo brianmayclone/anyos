@@ -26,7 +26,9 @@ const MS_SLAVE: u64 = 1 << 19;
 const MS_SHARED: u64 = 1 << 20;
 const PROPAGATION: u64 = MS_UNBINDABLE | MS_PRIVATE | MS_SLAVE | MS_SHARED;
 const MNT_DETACH: u64 = 2;
-const MAX_BINDS: usize = 64;
+// Container runtimes bind individual configuration files, libraries,
+// and sockets. Keep an explicit per-namespace bound for recursive copies.
+pub(super) const MAX_BINDS: usize = 512;
 
 // The initial LXE root and its implicit procfs start at mount zero.
 // Copies of the namespace preserve ids, but each new bind gets its own.

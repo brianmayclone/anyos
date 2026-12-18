@@ -1401,7 +1401,9 @@ fn private_mounts(info: bool) -> Option<String> {
                 let _ = writeln!(out, "/dev/root {} rootfs {} 0 0", target, opts);
             }
             if source == "/" {
-                show_proc(&mut out, i + 128, id, &format!("{}/proc", target.trim_end_matches('/')));
+                // Synthetic proc children must not reuse a regular bind ID.
+                show_proc(&mut out, i + 3 + mounts::MAX_BINDS, id,
+                    &format!("{}/proc", target.trim_end_matches('/')));
             }
         }
     }
