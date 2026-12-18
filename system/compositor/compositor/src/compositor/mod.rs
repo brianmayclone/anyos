@@ -776,9 +776,7 @@ impl Compositor {
                         3,
                         &mut self.blur_temp,
                     );
-                    for (index, color) in saved {
-                        self.outputs[oi].back_buffer[index] = color;
-                    }
+                    saved.restore(&mut self.outputs[oi].back_buffer);
                 }
 
                 // Source row of pixels = SHM-backed for shm layers,

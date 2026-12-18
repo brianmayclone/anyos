@@ -87,6 +87,24 @@ pub struct Layer {
     pub dpi_aware: bool,
 }
 
+/// Only store an offset per run. A transparent margin can span thousands
+/// of pixels on a large output. Keep one color per pixel and no more.
+pub(super) struct SavedMargins {
+    runs: Vec<core::ops::Range<usize>>,
+    colors: Vec<u32>,
+}
+
+impl SavedMargins {
+    pub(super) fn restore(self, bb: &mut [u32]) {
+        let mut colors = self.colors.as_slice();
+        for run in self.runs {
+            let (src, rest) = colors.split_at(run.len());
+            bb[run].copy_from_slice(src);
+            colors = rest;
+        }
+    }
+}
+
 impl Layer {
     /// Get the pixel slice for compositing. Uses SHM if available, else owned Vec.
     pub fn pixel_slice(&self) -> &[u32] {
@@ -155,17 +173,21 @@ impl Layer {
     /// In-place blur must leave uncovered pixels (including shadows) intact.
     /// area is in desktop coordinates; offsets refer to the current output.
     pub(super) fn save_outside(&self, bb: &[u32], stride: u32, area: Rect,
-                               bx: i32, by: i32) -> Vec<(usize, u32)> {
-        let mut saved = Vec::new();
+                               bx: i32, by: i32) -> SavedMargins {
+        let mut saved = SavedMargins { runs: Vec::new(), colors: Vec::new() };
         for row in 0..area.height {
             let (l, r) = self.surface_span((area.y - self.y) as u32 + row);
             let base = (by as usize + row as usize) * stride as usize + bx as usize;
             let x = (area.x - self.x) as u32;
             let left = l.saturating_sub(x).min(area.width);
             let right = r.saturating_sub(x).min(area.width);
-            for col in (0..left).chain(right..area.width) {
-                let index = base + col as usize;
-                saved.push((index, bb[index]));
+            for margin in [0..left, right..area.width] {
+                if margin.is_empty() {
+                    continue;
+                }
+                let run = base + margin.start as usize..base + margin.end as usize;
+                saved.colors.extend_from_slice(&bb[run.clone()]);
+                saved.runs.push(run);
             }
         }
         saved

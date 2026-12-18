@@ -339,9 +339,7 @@ impl Compositor {
             &mut blur_temp,
         );
         self.blur_temp = blur_temp;
-        for (index, color) in saved {
-            self.back_buffer[index] = color;
-        }
+        saved.restore(&mut self.back_buffer);
     }
 
     fn copy_blur_cache_to_bb(&mut self, layer_idx: usize, area: Rect) -> bool {
