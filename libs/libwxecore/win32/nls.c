@@ -516,6 +516,24 @@ static const Properties *properties(u16 code) {
     return ranges + lo;
 }
 
+#ifdef _M_IX86
+// USER32 encodes a single UTF-16 unit directly in the low word. Otherwise
+// the argument is a mutable string and the original address is returned.
+static u16 map_unit(u16 c, int upper) {
+    const Properties *p = properties(c);
+    return c + (upper ? p->upper : p->lower);
+}
+static u16 *map_user_string(u16 *s, int upper) {
+    if (U(s) <= UINT16_MAX)
+        return PTR(map_unit((u16)U(s), upper));
+    for (u16 *p = s; *p; ++p)
+        *p = map_unit(*p, upper);
+    return s;
+}
+u16 *WIN(CharUpperW, 4) CharUpperW(u16 *s) { return map_user_string(s, 1); }
+u16 *WIN(CharLowerW, 4) CharLowerW(u16 *s) { return map_user_string(s, 0); }
+#endif
+
 CRT int ___lc_collate_cp_func(void) { return 0; } // MSVCRT C locale
 int WIN(AreFileApisANSI, 0) AreFileApisANSI(void) { return 1; }
 

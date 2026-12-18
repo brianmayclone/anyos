@@ -55,6 +55,8 @@ u32 WIN(GetModuleFileNameA, 12) GetModuleFileNameA(u32 mod, char *out, u32 n) {
 u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
     return wxe_call(0x223, mod, U(out), n, 0);
 }
+// Win32 keeps its native handle limit. Only DOS used this request to resize it.
+u32 WIN(SetHandleCount, 4) SetHandleCount(u32 requested) { return requested; }
 u32 WIN(GetStdHandle, 4) GetStdHandle(int id) {
     if (id >= -12 && id <= -10)
         return DWORD(process_block() + 0x2018 + (-10 - id) * 4);
@@ -1347,6 +1349,51 @@ u32 WIN(CreateFileW, 28)
 int WIN(GetFileSizeEx, 8) GetFileSizeEx(u32 h, int64_t *size) { return wxe_call(0x109, h, U(size), 0, 0); }
 u32 WIN(GetDriveTypeW, 4) GetDriveTypeW(const u16 *root) { return wxe_call(0x2b1, U(root), 1, 0, 0); }
 u32 WIN(GetDriveTypeA, 4) GetDriveTypeA(const char *root) { return wxe_call(0x2b1, U(root), 0, 0, 0); }
+u32 WIN(GetLogicalDrives, 0) GetLogicalDrives(void) {
+    char root[] = "A:\\";
+    u32 mask = 0;
+    for (unsigned i = 0; i < 26; ++i) {
+        root[0] = 'A' + i;
+        // DRIVE_UNKNOWN can still be a mapped virtual filesystem.
+        if (GetDriveTypeA(root) != 1)
+            mask |= 1u << i;
+    }
+    return mask;
+}
+
+static u32 drive_strings(u32 cap, void *out, int wide) {
+    u32 mask = GetLogicalDrives(), count = 0;
+    char roots[26 * 4 + 1];
+    for (unsigned i = 0; i < 26; ++i) {
+        if (mask & (1u << i)) {
+            roots[count++] = 'A' + i;
+            roots[count++] = ':';
+            roots[count++] = '\\';
+            roots[count++] = 0;
+        }
+    }
+    roots[count] = 0;
+    // Success excludes the last terminator. Buffer sizing includes it.
+    if (cap <= count)
+        return count + 1;
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    for (u32 i = 0; i <= count; ++i) {
+        if (wide)
+            ((u16 *)out)[i] = roots[i];
+        else
+            ((char *)out)[i] = roots[i];
+    }
+    return count;
+}
+u32 WIN(GetLogicalDriveStringsW, 8) GetLogicalDriveStringsW(u32 cap, u16 *out) {
+    return drive_strings(cap, out, 1);
+}
+u32 WIN(GetLogicalDriveStringsA, 8) GetLogicalDriveStringsA(u32 cap, char *out) {
+    return drive_strings(cap, out, 0);
+}
 int WIN(GetDiskFreeSpaceA, 20)
     GetDiskFreeSpaceA(const char *dir, u32 *sectors, u32 *bytes, u32 *free_count, u32 *total) {
     return wxe_call8(0x02d0, U(dir), U(sectors), U(bytes), U(free_count), U(total), 0, 0, 0);

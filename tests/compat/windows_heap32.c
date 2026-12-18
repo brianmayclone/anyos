@@ -2,6 +2,12 @@
 #include <stdint.h>
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
+API U SetHandleCount(U);
+API uint16_t *CharUpperW(uint16_t *);
+API uint16_t *CharLowerW(uint16_t *);
+API U GetLogicalDrives(void);
+API U GetLogicalDriveStringsA(U, char *);
+API U GetLogicalDriveStringsW(U, uint16_t *);
 API U GetProcessHeap(void);
 API U InterlockedIncrement(volatile U *);
 API U InterlockedDecrement(volatile U *);
@@ -57,5 +63,33 @@ void mainCRTStartup(void) {
         InterlockedDecrement(&count) != UINT32_MAX || count != UINT32_MAX ||
         InterlockedExchange(&count, 123) != UINT32_MAX || count != 123)
         ExitProcess(13);
+    if (SetHandleCount(256) != 256)
+        ExitProcess(14);
+    char roots[105];
+    uint16_t wide[105];
+    wide[0] = 123;
+    U n = GetLogicalDriveStringsW(0, 0), mask = GetLogicalDrives();
+    if (!(mask & 4) || n < 5 || n > 105 || n % 4 != 1 ||
+        GetLogicalDriveStringsW(n - 1, wide) != n || wide[0] != 123)
+        ExitProcess(15);
+    if (GetLogicalDriveStringsA(n, roots) != n - 1 || GetLogicalDriveStringsW(n, wide) != n - 1 ||
+        roots[n - 1] || wide[n - 1])
+        ExitProcess(16);
+    for (U i = 0; i < n; ++i)
+        if (roots[i] != wide[i])
+            ExitProcess(17);
+    for (U i = 0; i < n - 1; i += 4) {
+        if (roots[i] < 'A' || roots[i] > 'Z' || roots[i + 1] != ':' ||
+            roots[i + 2] != 0x5C || roots[i + 3])
+            ExitProcess(18);
+        mask ^= 1u << (roots[i] - 'A');
+    }
+    if (mask)
+        ExitProcess(19);
+    uint16_t word[] = {'z', 0x00fc, 0, 'k'};
+    if (CharUpperW(word) != word || word[0] != 'Z' || word[1] != 0x00dc || word[3] != 'k' ||
+        CharLowerW(word) != word || word[0] != 'z' || word[1] != 0x00fc ||
+        (U)CharUpperW((uint16_t *)'c') != 'C' || (U)CharLowerW((uint16_t *)'X') != 'x')
+        ExitProcess(20);
     ExitProcess(0);
 }
