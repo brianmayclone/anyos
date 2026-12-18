@@ -12,6 +12,7 @@ impl DisplayList {
             opacity_stack: Vec::new(),
             rotation_stack: Vec::new(),
             cull_y_range: None,
+            selection: None,
         }
     }
 
@@ -211,6 +212,12 @@ impl DisplayList {
             } else {
                 (cmd.x, draw_y, cmd.w, cmd.h)
             };
+
+            if self.selection.is_some() && matches!(cmd.kind, DrawKind::Text { .. }) {
+                self.paint_selection_highlight(
+                    cmd, buf, stride, buf_h, tile_y_start, (cx, cy, cw, ch),
+                );
+            }
 
             // Filtering a transparent scratch layer would lose the backdrop.
             if let DrawKind::BackdropBlur { radius, radii } = cmd.kind {

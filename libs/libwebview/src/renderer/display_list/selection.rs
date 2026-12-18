@@ -1,0 +1,246 @@
+// Text selection: geometric mapping between document points and the glyph
+// runs of the display list. A selection is stored as two document-space
+// points (anchor and focus), so it stays valid when the list is rebuilt.
+
+/// Selection highlight (translucent so glyphs and backgrounds stay legible).
+const SELECTION_COLOR: u32 = 0x804A90E2;
+
+/// Two document-space points; `anchor` is where the drag started.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TextSelection {
+    pub(crate) ax: i32,
+    pub(crate) ay: i32,
+    pub(crate) fx: i32,
+    pub(crate) fy: i32,
+}
+
+impl TextSelection {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ax == self.fx && self.ay == self.fy
+    }
+
+    /// Points ordered in reading order: (start, end).
+    fn ordered(&self) -> ((i32, i32), (i32, i32)) {
+        let a = (self.ax, self.ay);
+        let f = (self.fx, self.fy);
+        // A text line is a horizontal band; compare by band first.
+        if f.1 < a.1 || (f.1 == a.1 && f.0 < a.0) { (f, a) } else { (a, f) }
+    }
+
+    pub(crate) fn y_extent(&self) -> (i32, i32) {
+        (self.ay.min(self.fy), self.ay.max(self.fy))
+    }
+}
+
+/// Which side of the selection a point constrains.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Start,
+    End,
+}
+
+impl DisplayList {
+    /// Width of the first `chars` characters of a text run in document pixels.
+    fn run_prefix_width(kind: &DrawKind, text: &str, byte_end: usize) -> i32 {
+        let DrawKind::Text { font_id, font_size, scale_x_percent, .. } = kind else { return 0 };
+        let prefix = &text[..byte_end];
+        if crate::is_ahem_font_id(*font_id) {
+            return prefix.chars().count() as i32 * (*font_size).max(1) as i32;
+        }
+        let (w, _) = libfont_client::measure(*font_id, *font_size, prefix);
+        let mut w = w as i32;
+        if *scale_x_percent != 100 {
+            w = w * *scale_x_percent / 100;
+        }
+        w
+    }
+
+    /// Byte offset in `text` of the character boundary nearest to `rel_x`.
+    fn run_offset_at(cmd: &DrawCmd, text: &str, rel_x: i32) -> usize {
+        if rel_x <= 0 || text.is_empty() {
+            return 0;
+        }
+        if rel_x >= cmd.src_w {
+            return text.len();
+        }
+        let bounds: Vec<usize> = text
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain(core::iter::once(text.len()))
+            .collect();
+        // Largest boundary whose prefix still ends before the point.
+        let (mut lo, mut hi) = (0usize, bounds.len() - 1);
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if Self::run_prefix_width(&cmd.kind, text, bounds[mid]) <= rel_x {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if lo + 1 < bounds.len() {
+            let left = Self::run_prefix_width(&cmd.kind, text, bounds[lo]);
+            let right = Self::run_prefix_width(&cmd.kind, text, bounds[lo + 1]);
+            if rel_x - left > right - rel_x {
+                return bounds[lo + 1];
+            }
+        }
+        bounds[lo]
+    }
+
+    /// Byte offset in this run that `point` maps to for the given edge.
+    /// Returns `None` when the run lies entirely outside the selection on
+    /// that side (before the start / after the end).
+    fn run_edge_offset(cmd: &DrawCmd, text: &str, point: (i32, i32), edge: Edge) -> Option<usize> {
+        let top = cmd.src_y;
+        let bottom = cmd.src_y + cmd.src_h;
+        if point.1 < top {
+            // Point is above the run: run follows the start / is past the end.
+            return match edge {
+                Edge::Start => Some(0),
+                Edge::End => None,
+            };
+        }
+        if point.1 >= bottom {
+            return match edge {
+                Edge::Start => None,
+                Edge::End => Some(text.len()),
+            };
+        }
+        Some(Self::run_offset_at(cmd, text, point.0 - cmd.src_x))
+    }
+
+    /// Selected byte range of a text command, if any.
+    fn selected_range(cmd: &DrawCmd, sel: &TextSelection) -> Option<(usize, usize)> {
+        let DrawKind::Text { text, .. } = &cmd.kind else { return None };
+        if cmd.rotation.is_some() || text.is_empty() || cmd.src_h <= 0 {
+            return None;
+        }
+        let (start, end) = sel.ordered();
+        let s = Self::run_edge_offset(cmd, text, start, Edge::Start)?;
+        let e = Self::run_edge_offset(cmd, text, end, Edge::End)?;
+        (s < e).then_some((s, e))
+    }
+
+    /// Paint the selection highlight beneath a text command.
+    fn paint_selection_highlight(
+        &self,
+        cmd: &DrawCmd,
+        buf: *mut u32,
+        stride: u32,
+        buf_h: u32,
+        tile_y_start: i32,
+        clip: (i32, i32, i32, i32),
+    ) {
+        let Some(sel) = self.selection.as_ref() else { return };
+        let Some((s, e)) = Self::selected_range(cmd, sel) else { return };
+        let DrawKind::Text { text, .. } = &cmd.kind else { return };
+        let x0 = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, s);
+        let x1 = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, e);
+        // Intersect with the command clip (already in tile coordinates).
+        let (cx, cy, cw, ch) = clip;
+        let rx0 = x0.max(cx);
+        let rx1 = x1.min(cx + cw);
+        let ry0 = (cmd.src_y - tile_y_start).max(cy);
+        let ry1 = (cmd.src_y + cmd.src_h - tile_y_start).min(cy + ch);
+        if rx1 > rx0 && ry1 > ry0 {
+            super::raster::fill_rect_buf(buf, stride, buf_h, rx0, ry0, rx1 - rx0, ry1 - ry0, SELECTION_COLOR);
+        }
+    }
+
+    /// Selected text in reading order. Runs on the same line are joined
+    /// directly (with a space across a visible gap), lines with `\n`.
+    pub(crate) fn selected_text(&self, sel: &TextSelection) -> String {
+        // (line top, left x, right x, text)
+        let mut runs: Vec<(i32, i32, i32, String)> = Vec::new();
+        for cmd in &self.cmds {
+            let Some((s, e)) = Self::selected_range(cmd, sel) else { continue };
+            let DrawKind::Text { text, .. } = &cmd.kind else { continue };
+            let left = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, s);
+            let right = cmd.src_x + Self::run_prefix_width(&cmd.kind, text, e);
+            runs.push((cmd.src_y, left, right, String::from(&text[s..e])));
+        }
+        runs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut out = String::new();
+        let mut prev: Option<(i32, i32)> = None; // (y, right x)
+        for (y, left, right, text) in &runs {
+            match prev {
+                Some((py, pr)) if (y - py).abs() < 6 => {
+                    if *left > pr + 2 && !out.ends_with(' ') && !text.starts_with(' ') {
+                        out.push(' ');
+                    }
+                }
+                Some(_) => {
+                    while out.ends_with(' ') {
+                        out.pop();
+                    }
+                    out.push('\n');
+                }
+                None => {}
+            }
+            out.push_str(text);
+            prev = Some((*y, *right));
+        }
+        out
+    }
+
+    /// Topmost text run under the point.
+    fn run_at(&self, x: i32, y: i32) -> Option<&DrawCmd> {
+        self.cmds.iter().rev().find(|c| {
+            matches!(&c.kind, DrawKind::Text { text, .. } if !text.is_empty())
+                && c.rotation.is_none()
+                && y >= c.src_y
+                && y < c.src_y + c.src_h
+                && x >= c.src_x
+                && x <= c.src_x + c.src_w
+        })
+    }
+
+    /// Selection covering the word under the point.
+    pub(crate) fn word_selection_at(&self, x: i32, y: i32) -> Option<TextSelection> {
+        let cmd = self.run_at(x, y)?;
+        let DrawKind::Text { text, .. } = &cmd.kind else { return None };
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let off = Self::run_offset_at(cmd, text, x - cmd.src_x);
+        let before: Vec<(usize, char)> = text[..off].char_indices().collect();
+        let mut start = off;
+        for &(i, c) in before.iter().rev() {
+            if is_word(c) { start = i } else { break }
+        }
+        let mut end = off;
+        for (i, c) in text[off..].char_indices() {
+            if is_word(c) { end = off + i + c.len_utf8() } else { break }
+        }
+        if start == end {
+            // On whitespace/punctuation: select just that character.
+            let c = text[off..].chars().next().or_else(|| text[..off].chars().next_back())?;
+            if off < text.len() { end = off + c.len_utf8() } else { start = off - c.len_utf8() }
+        }
+        let mid = cmd.src_y + cmd.src_h / 2;
+        Some(TextSelection {
+            ax: cmd.src_x + Self::run_prefix_width(&cmd.kind, text, start),
+            ay: mid,
+            fx: cmd.src_x + Self::run_prefix_width(&cmd.kind, text, end),
+            fy: mid,
+        })
+    }
+
+    /// Selection covering the whole text line under the point.
+    pub(crate) fn line_selection_at(&self, x: i32, y: i32) -> Option<TextSelection> {
+        let hit = self.run_at(x, y)?;
+        let mid = hit.src_y + hit.src_h / 2;
+        let mut lo = i32::MAX;
+        let mut hi = i32::MIN;
+        for c in &self.cmds {
+            if matches!(&c.kind, DrawKind::Text { text, .. } if !text.is_empty())
+                && c.rotation.is_none()
+                && mid >= c.src_y
+                && mid < c.src_y + c.src_h
+            {
+                lo = lo.min(c.src_x);
+                hi = hi.max(c.src_x + c.src_w);
+            }
+        }
+        (lo < hi).then_some(TextSelection { ax: lo - 1, ay: mid, fx: hi + 1, fy: mid })
+    }
+}

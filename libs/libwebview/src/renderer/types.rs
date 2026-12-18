@@ -1,6 +1,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::display_list::TextSelection;
 use crate::layout::FormFieldKind;
 use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal};
 
@@ -198,6 +199,8 @@ pub(crate) struct DisplayList {
     pub(super) max_h: i32,
     /// Optional document-space Y cull range for fast initial paints.
     pub(super) cull_y_range: Option<(i32, i32)>,
+    /// Active text selection (copied in from the renderer before painting).
+    pub(super) selection: Option<TextSelection>,
 }
 
 #[derive(Clone, Copy)]

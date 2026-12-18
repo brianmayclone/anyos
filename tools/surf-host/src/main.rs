@@ -2448,6 +2448,9 @@ fn main() {
                 if wv.handle_mouse_move_at_viewport(mx, my, scroll_y) {
                     needs_redraw = true;
                 }
+                if window.get_mouse_down(MouseButton::Left) && wv.has_selection() {
+                    needs_redraw = true;
+                }
             } else if wv.set_hovered_node(None) {
                 needs_redraw = true;
             }
@@ -2455,9 +2458,37 @@ fn main() {
 
         let mouse_down = window.get_mouse_down(MouseButton::Left);
         let clicked = !mouse_down && mouse_was_down; // released = click
+        let pressed = mouse_down && !mouse_was_down;
         mouse_was_down = mouse_down;
 
-        if clicked {
+        // Text selection: press starts (or multi-click selects word/line),
+        // release ends the drag and tells us whether to suppress the click.
+        let mut selected_by_drag = false;
+        if pressed || clicked {
+            if let Some((mx, my)) = window.get_mouse_pos(MouseMode::Discard) {
+                let activate =
+                    wv.handle_mouse_button_at_viewport(mx as i32, my as i32, scroll_y, pressed);
+                selected_by_drag = clicked && !activate;
+                needs_redraw = true;
+            }
+        }
+
+        // Ctrl+C copies the selection, Ctrl+A selects everything.
+        if focused_control.is_none()
+            && (window.is_key_down(Key::LeftCtrl) || window.is_key_down(Key::RightCtrl))
+        {
+            if window.is_key_pressed(Key::C, KeyRepeat::No) {
+                if let Some(text) = wv.selected_text() {
+                    copy_to_clipboard(&text);
+                }
+            }
+            if window.is_key_pressed(Key::A, KeyRepeat::No) {
+                wv.select_all();
+                needs_redraw = true;
+            }
+        }
+
+        if clicked && !selected_by_drag {
             if let Some((mx, my)) = window.get_mouse_pos(MouseMode::Discard) {
                 let mx = mx as i32;
                 let my = my as i32;
@@ -2787,6 +2818,23 @@ fn url_encode(s: &str) -> String {
 }
 
 // ── Screenshot ───────────────────────────────────────────────────────────────
+
+/// Copy text to the system clipboard via xclip or wl-copy.
+fn copy_to_clipboard(text: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    for (bin, args) in [("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..])] {
+        if let Ok(mut child) = Command::new(bin).args(args).stdin(Stdio::piped()).spawn() {
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            drop(child.stdin.take());
+            let _ = child.wait();
+            return;
+        }
+    }
+    eprintln!("[surf-host] no clipboard tool (wl-copy/xclip) found");
+}
 
 fn save_screenshot(fb: &[u32], width: u32, height: u32, path: &str) {
     let mut rgba = vec![0u8; (width * height * 4) as usize];

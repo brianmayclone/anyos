@@ -19,6 +19,16 @@ pub(crate) fn receive(control: u32, down: bool) {
     let shortcut = char::from_u32(event.keycode)
         .unwrap_or_default()
         .to_ascii_uppercase();
+    if event.ctrl() && !event.shift() && shortcut == 'C' {
+        if let Some(text) = tab.webview.selected_text() {
+            ui::clipboard_set(&text);
+            return;
+        }
+    }
+    if event.ctrl() && !event.shift() && shortcut == 'A' {
+        tab.webview.select_all();
+        return;
+    }
     if event.ctrl()
         && (matches!(shortcut, 'B' | 'D' | 'L' | 'R' | 'T' | 'W')
             || event.shift() && matches!(shortcut, 'I' | 'J'))

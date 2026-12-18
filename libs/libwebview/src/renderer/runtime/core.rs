@@ -86,7 +86,57 @@ impl Renderer {
             display_list_y_range: None,
             controls_walk_pending: false,
             headless: false,
+            selection: None,
         }
+    }
+
+    pub fn selection(&self) -> Option<TextSelection> {
+        self.selection
+    }
+
+    /// Replace the selection and invalidate the tile rows it touched
+    /// before or after the change. Returns true when anything changed.
+    pub(crate) fn set_selection(&mut self, sel: Option<TextSelection>) -> bool {
+        let sel = sel.filter(|s| !s.is_empty());
+        if sel == self.selection {
+            return false;
+        }
+        let mut lo = i32::MAX;
+        let mut hi = i32::MIN;
+        for s in [self.selection, sel].into_iter().flatten() {
+            let (a, b) = s.y_extent();
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+        self.selection = sel;
+        if lo <= hi {
+            // Include the line height on both ends of the range.
+            self.invalidate_y_range(lo - 64, hi - lo + 128);
+        }
+        true
+    }
+
+    pub fn set_selection_points(&mut self, p: TextSelectionPoints) -> bool {
+        self.set_selection(Some(TextSelection { ax: p.ax, ay: p.ay, fx: p.fx, fy: p.fy }))
+    }
+
+    /// Select the word (`count == 2`) or line (`count >= 3`) at a point.
+    pub fn select_unit_at(&mut self, x: i32, doc_y: i32, count: u32) -> bool {
+        let sel = if count >= 3 {
+            self.display_list.line_selection_at(x, doc_y)
+        } else {
+            self.display_list.word_selection_at(x, doc_y)
+        };
+        match sel {
+            Some(s) => self.set_selection(Some(s)),
+            None => false,
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let sel = self.selection?;
+        let text = self.display_list.selected_text(&sel);
+        (!text.is_empty()).then_some(text)
     }
 
     /// Switch this renderer into headless mode (see `Renderer::headless`).

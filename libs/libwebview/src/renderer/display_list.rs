@@ -4,3 +4,4 @@ include!("display_list/flatten.rs");
 include!("display_list/paint.rs");
 include!("display_list/controls.rs");
 include!("display_list/geometry.rs");
+include!("display_list/selection.rs");

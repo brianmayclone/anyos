@@ -18,6 +18,7 @@ impl Renderer {
         let pixel_count = (doc_w as usize) * (TILE_HEIGHT as usize);
         let mut buf = self.tile_cache.take_buf(pixel_count, clear_color);
 
+        self.display_list.selection = self.selection;
         self.display_list.rasterize_tile(
             images,
             buf.as_mut_ptr(),

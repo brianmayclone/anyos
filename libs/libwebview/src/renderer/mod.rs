@@ -35,6 +35,15 @@ pub use cache::{
 pub use raster::parse_color_value;
 pub use types::{FormControl, HitKind};
 
+/// Public selection endpoints (document coordinates).
+#[derive(Clone, Copy)]
+pub struct TextSelectionPoints {
+    pub ax: i32,
+    pub ay: i32,
+    pub fx: i32,
+    pub fy: i32,
+}
+
 use raster::{parse_date_value, parse_time_value, rasterize_draw_cmd, rasterize_masked_cmd};
 use raster_utils::{
     alpha_blend, darken_color, interpolate_gradient_color, lighten_color, resolve_axis_origin,
@@ -47,6 +56,7 @@ use tile::{
     MAX_TILE_CANVAS_CREATES_PER_IDLE_PRERENDER_TICK, MAX_TILE_CANVAS_CREATES_PER_IDLE_TICK,
     MAX_TILE_CANVAS_CREATES_PER_SCROLL_TICK, TILE_HEIGHT,
 };
+use display_list::TextSelection;
 use types::{
     DisplayList, DrawCmd, DrawKind, DrawRotation, HitRegion, MaskLayer, RoundedClip, StickyContext,
 };
@@ -98,6 +108,8 @@ pub(crate) struct Renderer {
     /// touch compositor controls (canvases, form controls). Required when a
     /// WebView runs off the UI thread (e.g. iframe snapshot rendering).
     headless: bool,
+    /// Active mouse text selection in document coordinates.
+    selection: Option<TextSelection>,
 }
 
 include!("runtime/core.rs");

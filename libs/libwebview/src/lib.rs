@@ -22,6 +22,8 @@ mod frame_time;
 #[cfg(all(test, feature = "host"))]
 mod scroll_tests;
 #[cfg(all(test, feature = "host"))]
+mod selection_tests;
+#[cfg(all(test, feature = "host"))]
 mod layout_metrics_tests;
 
 // ═══════════════════════════════════════════════════════════
@@ -485,6 +487,10 @@ pub struct WebView {
     scroll_view: ui::ScrollView,
     content_view: ui::View,
     renderer: renderer::Renderer,
+    /// Mouse selection drag: (anchor doc x, anchor doc y, moved past threshold).
+    selection_drag: Option<(i32, i32, bool)>,
+    /// Last press for multi-click detection: (uptime ms, x, doc y, count).
+    last_press: (u32, i32, i32, u32),
     dom_val: Option<dom::Dom>,
     /// Browser default stylesheet — parsed once in `new()`, reused on every relayout.
     default_sheet: css::Stylesheet,
@@ -656,6 +662,8 @@ impl WebView {
             layout_root: None,
             last_render_scroll_y: 0,
             bg_color_cached: 0xFFFFFFFF,
+            selection_drag: None,
+            last_press: (0, 0, 0, 0),
             pending_tiles: false,
             deferred_full_layout_pending: false,
             deferred_layout_budget_px: 0,
@@ -2750,6 +2758,82 @@ impl WebView {
         self.relayout();
     }
 
+    // ── Text selection ───────────────────────────────────────────────────────
+
+    /// Currently selected text, if any.
+    pub fn selected_text(&self) -> Option<String> {
+        self.renderer.selected_text()
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.renderer.selection().is_some()
+    }
+
+    /// Drop the current selection and repaint the affected tiles.
+    pub fn clear_selection(&mut self) {
+        self.selection_drag = None;
+        if self.renderer.set_selection(None) {
+            self.repaint_from_cached_layout();
+        }
+    }
+
+    /// Select the whole document.
+    pub fn select_all(&mut self) {
+        let h = self.total_height_val.max(1);
+        let w = self.viewport_width.max(1);
+        let sel = renderer::TextSelectionPoints { ax: 0, ay: 0, fx: w, fy: h };
+        if self.renderer.set_selection_points(sel) {
+            self.repaint_from_cached_layout();
+        }
+    }
+
+    fn selection_press(&mut self, x: i32, doc_y: i32) {
+        let now = anyos_std::sys::uptime_ms();
+        let (t, lx, ly, n) = self.last_press;
+        let count = if n > 0 && now.wrapping_sub(t) < 500 && (x - lx).abs() <= 5 && (doc_y - ly).abs() <= 5 {
+            if n >= 3 { 1 } else { n + 1 }
+        } else {
+            1
+        };
+        self.last_press = (now, x, doc_y, count);
+        // Third element: true once the gesture already produced a selection.
+        self.selection_drag = Some((x, doc_y, false));
+        let changed = if count >= 2 {
+            let ok = self.renderer.select_unit_at(x, doc_y, count);
+            if ok {
+                self.selection_drag = Some((x, doc_y, true));
+            }
+            ok
+        } else {
+            self.renderer.set_selection(None)
+        };
+        if changed {
+            self.repaint_from_cached_layout();
+        }
+    }
+
+    /// Extend the drag selection to the pointer. Returns true if a
+    /// selection drag is in progress.
+    fn selection_drag_to(&mut self, x: i32, doc_y: i32) -> bool {
+        let Some((ax, ay, _)) = self.selection_drag else { return false };
+        if (x - ax).abs() < 4 && (doc_y - ay).abs() < 4 {
+            return true;
+        }
+        self.selection_drag = Some((ax, ay, true));
+        let sel = renderer::TextSelectionPoints { ax, ay, fx: x, fy: doc_y };
+        if self.renderer.set_selection_points(sel) {
+            self.repaint_from_cached_layout();
+        }
+        true
+    }
+
+    /// Finish a drag. Returns true when the gesture selected text
+    /// (so it must not also activate a link or button).
+    fn selection_release(&mut self) -> bool {
+        let moved = self.selection_drag.take().is_some_and(|(_, _, m)| m);
+        moved && self.renderer.selection().is_some()
+    }
+
     // ── Viewport-coordinate hit-test helpers (for host/surf-host) ────────────
 
     /// Find the link URL at viewport position (vx, vy) given a scroll offset.
@@ -2837,6 +2921,7 @@ impl WebView {
     }
 
     pub fn handle_mouse_move_at_viewport(&mut self, x: i32, y: i32, scroll: i32) -> bool {
+        self.selection_drag_to(x, scroll + y);
         let hit = self.hit_test_node_viewport(x, y, scroll);
         self.dispatch_mouse_input(hit, x, y, scroll, None)
     }
@@ -2862,7 +2947,12 @@ impl WebView {
         down: bool,
     ) -> bool {
         let target = self.mouse_target(self.hit_test_node_viewport(x, y, scroll));
-        let clicked = !down && target.is_some() && self.selector_state.active_node == target;
+        let mut clicked = !down && target.is_some() && self.selector_state.active_node == target;
+        if down {
+            self.selection_press(x, scroll + y);
+        } else if self.selection_release() {
+            clicked = false;
+        }
         let active = if down { target } else { None };
         if self.selector_state.active_node != active || self.selector_state.hovered_node != target {
             self.selector_state.active_node = active;
