@@ -1065,26 +1065,35 @@ fn nt_protect_virtual_memory(
         return STATUS_ACCESS_VIOLATION;
     };
     let old_protect_ptr = stack_arg(regs, 5).unwrap_or(0);
-    // MinGW temporarily makes read-only data writable for pseudo-relocations.
-    // Restrict changes to non-executable pages in one registered image.
+    // PE images have private frames. Allow a caller to change write access
+    // within a single image, preserving the execute bit of every page.
     #[cfg(target_arch = "x86_64")]
     if let Some((_, limit)) = image_region(addr) {
         let start = addr & !(PAGE_SIZE - 1);
-        let end = align_up(addr.saturating_add(size), PAGE_SIZE);
-        if size == 0 || end > limit || !matches!(new_protect as u32, 2 | 4) {
+        if size == 0 || size > limit - addr {
             return STATUS_INVALID_PARAMETER;
         }
+        let end = align_up(addr + size, PAGE_SIZE);
+        let (prot, executable) = match new_protect {
+            0x02 => (1, false),
+            0x04 => (3, false),
+            0x20 => (5, true),
+            0x40 => (7, true),
+            _ => return STATUS_INVALID_PARAMETER,
+        };
         let old = image_protection(start);
-        if !(start..end)
-            .step_by(PAGE_SIZE as usize)
-            .all(|p| matches!(image_protection(p), 2 | 4))
-        {
+        if !(start..end).step_by(PAGE_SIZE as usize).all(|p| {
+            match image_protection(p) {
+                0x02 | 0x04 => !executable,
+                0x20 | 0x40 => executable,
+                _ => false,
+            }
+        }) {
             return STATUS_ACCESS_DENIED;
         }
         if !write_user_u32(old_protect_ptr, old) {
             return STATUS_ACCESS_VIOLATION;
         }
-        let prot = if new_protect as u32 == 4 { 3 } else { 1 };
         if !crate::memory::virtual_mem::protect_user_pages(start, end, prot) {
             return STATUS_ACCESS_DENIED;
         }

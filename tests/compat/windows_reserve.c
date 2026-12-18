@@ -6,6 +6,7 @@ typedef struct { void *base, *allocation; U initial, pad; H size; U state, prote
 #define API __declspec(dllimport)
 API void *VirtualAlloc(void *, H, U, U);
 API int VirtualFree(void *, H, U);
+API int VirtualProtect(void *, H, U, U *);
 API H VirtualQuery(void *, Info *, H);
 API __declspec(noreturn) void ExitProcess(U);
 
@@ -30,5 +31,18 @@ void mainCRTStartup(void) {
         !VirtualFree(p, 0, 0x8000) || VirtualFree(p, 0, 0x8000) ||
         VirtualAlloc(p, 4096, 0x1000, 4))
         ExitProcess(5);
+    // Change only write access on a private code page. Do not modify code.
+    void *code = (void *)mainCRTStartup;
+    static U data;
+    U old;
+    if (!VirtualProtect(code, 1, 0x40, &old) || old != 0x20 ||
+        !VirtualQuery(code, &info, sizeof info) || info.protection != 0x40)
+        ExitProcess(6);
+    if (!VirtualProtect(code, 1, 0x20, &old) || old != 0x40 ||
+        !VirtualQuery(code, &info, sizeof info) || info.protection != 0x20)
+        ExitProcess(7);
+    if (VirtualProtect(&data, 1, 0x40, &old) || VirtualProtect(code, ~(H)0, 0x40, &old) ||
+        !VirtualQuery(&data, &info, sizeof info) || info.protection != 4)
+        ExitProcess(8);
     ExitProcess(0);
 }
