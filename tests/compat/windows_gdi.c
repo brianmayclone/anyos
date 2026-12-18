@@ -14,6 +14,17 @@ unsigned GetDpiForSystem(void) { return 144; }
 unsigned WxePrimaryInsets(void) { return insets; }
 #include "../../libs/libwxecore/system_parameters.h"
 
+// Only ASCII faces are used by this host raster fixture. The guest probe
+// exercises the actual Windows code page converter.
+int WideCharToMultiByte(unsigned page, unsigned flags, const uint16_t *src, int n,
+                        char *dst, int cap, const char *fallback, int *used) {
+  assert(!page && !flags && !fallback && !used && (!dst || cap >= n));
+  for (int i = 0; dst && i < n; ++i) {
+    assert(src[i] < 128);
+    dst[i] = (char)src[i];
+  }
+  return n;
+}
 static unsigned frames;
 Handle GetProcessHeap(void) { return 1; }
 void *HeapAlloc(Handle heap, unsigned flags, size_t bytes) {
@@ -124,6 +135,18 @@ int main(void) {
   info.depth = 32;
   Handle dib = CreateDIBSection(0, &info, 0, &bits, 0, 0);
   assert(dib && bits);
+  DibInfo desc;
+  assert(GetObjectW(small, sizeof(desc), &desc) == 32 && !desc.bitmap.bits &&
+         desc.bitmap.width == 3 && desc.bitmap.height == 2 && desc.bitmap.stride == 12);
+  assert(GetObjectA(dib, 32, &desc) == 32 && desc.bitmap.bits == bits);
+  assert(GetObjectW(dib, sizeof(desc), &desc) == 104 && desc.info.bytes == 24 &&
+         desc.bitmap.bits == bits && !desc.offset && !desc.section);
+  Handle pen = CreatePen(2, 1, 0x3498ab);
+  unsigned fields[4];
+  assert(GetObjectW(pen, 16, fields) == 16 && fields[0] == 2 && fields[1] == 1 &&
+         fields[3] == 0x3498ab && DeleteObject(pen) && !GetObjectW(pen, 0, NULL));
+  assert(GetObjectA(red, 16, fields) == 16 && fields[1] == 255);
+  assert(GetObjectW(GetStockObject(5), 16, fields) == 16 && fields[0] == 1);
   Handle b0 = SelectObject(b, dib);
   info.depth = 24;
   assert(SetDIBits(b, dib, 0, 2, data, &info, 0) == 2);

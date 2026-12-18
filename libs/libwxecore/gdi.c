@@ -60,6 +60,11 @@ typedef struct {
   Color color;
   int style, width, height, weight;
   uint8_t italic, underline, strikeout, charset;
+  // Keep the requested font separately from the metrics used to paint it.
+  int requested_height;
+  uint8_t output, clip, quality, pitch;
+  uint16_t face[32];
+  Header dib;
   Image image;
 } Object;
 typedef struct {
@@ -461,8 +466,14 @@ EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
     return 0;
   Handle result =
       bitmap(h->width, h->height < 0 ? -h->height : h->height, h->height > 0);
-  if (result)
-    *out = object(result)->image.bits;
+  if (result) {
+    Object *o = object(result);
+    o->dib = *h;
+    o->dib.size = sizeof(Header);
+    o->dib.height = o->image.h;
+    o->dib.bytes = o->image.w * o->image.h * 4;
+    *out = o->image.bits;
+  }
   return result;
 }
 static int transfer(Handle bm, unsigned start, unsigned count, void *data,
@@ -823,7 +834,7 @@ EXPORT Handle CreateFontW(int height, int width, int escapement, int orientation
                           unsigned italic, unsigned underline, unsigned strike, unsigned charset,
                           unsigned output, unsigned clip, unsigned quality, unsigned pitch,
                           const uint16_t *face) {
-  (void)output; (void)clip; (void)quality; (void)pitch; (void)face;
+
   if (height < -256 || height > 256 || width < 0 || width > 256 || escapement || orientation)
     return 0;
   Object *o = make(FONT);
@@ -836,6 +847,13 @@ EXPORT Handle CreateFontW(int height, int width, int escapement, int orientation
   o->underline = underline;
   o->strikeout = strike;
   o->charset = charset;
+  o->requested_height = height;
+  o->output = output;
+  o->clip = clip;
+  o->quality = quality;
+  o->pitch = pitch;
+  for (int i = 0; face && i < 31 && face[i]; ++i)
+    o->face[i] = face[i];
   return o->id;
 }
 int wxe_font_height(Handle id) {
@@ -859,6 +877,128 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   return 1;
 }
 IMPORT void SetLastError(unsigned);
+IMPORT int WideCharToMultiByte(unsigned, unsigned, const uint16_t *, int,
+                               char *, int, const char *, int *);
+
+typedef struct {
+  int type, width, height, stride;
+  uint16_t planes, depth;
+  void *bits;
+} LogicalBitmap;
+typedef struct {
+  LogicalBitmap bitmap;
+  Header info;
+  unsigned masks[3];
+  Handle section;
+  unsigned offset;
+} DibInfo;
+typedef struct {
+  int height, width, escapement, orientation, weight;
+  uint8_t italic, underline, strikeout, charset, output, clip, quality, pitch;
+  uint16_t face[32];
+} LogicalFont;
+_Static_assert(sizeof(LogicalFont) == 92 && sizeof(LogicalBitmap) == 32 &&
+               sizeof(DibInfo) == 104, "Win64 GDI object ABI");
+
+static int get_object(Handle id, int size, void *out, int wide) {
+  Object *o = object(id);
+  if (!o) {
+    SetLastError(6);
+    return 0;
+  }
+  union {
+    LogicalFont font;
+    struct { unsigned style, color; Handle hatch; } brush;
+    struct { unsigned style; int x, y; unsigned color; } pen;
+    DibInfo dib;
+  } result;
+  __builtin_memset(&result, 0, sizeof(result));
+  int bytes;
+  switch (o->kind) {
+  case PEN:
+    bytes = sizeof(result.pen);
+    result.pen.style = o->style;
+    result.pen.x = o->width;
+    result.pen.color = swap_rb(o->color);
+    break;
+  case BRUSH:
+    bytes = sizeof(result.brush);
+    result.brush.style = o->style == 5 ? 1 : 0; // BS_NULL vs PS_NULL
+    result.brush.color = swap_rb(o->color);
+    break;
+  case BITMAP: {
+    LogicalBitmap *b = &result.dib.bitmap;
+    int mono = o == &objects[DEFAULT_BITMAP];
+    b->width = mono ? 1 : o->image.w;
+    b->height = mono ? 1 : o->image.h;
+    b->planes = 1;
+    b->depth = mono ? 1 : 32;
+    b->stride = mono ? 2 : b->width * 4;
+    bytes = sizeof(*b);
+    if (o->dib.size) {
+      b->bits = o->image.bits;
+      if (out && size >= (int)sizeof(DibInfo)) {
+        result.dib.info = o->dib;
+        bytes = sizeof(DibInfo);
+      }
+    }
+    break;
+  }
+  case FONT: {
+    LogicalFont *f = &result.font;
+    bytes = wide ? sizeof(*f) : 60;
+    if (!out)
+      return bytes;
+    const uint16_t *name = o->face;
+    if (o < objects + STOCK) {
+      name = o == &objects[DEFAULT_FONT] ? u"System" : u"Segoe UI";
+      f->height = 16;
+      f->weight = 400;
+      f->width = 8;
+    } else {
+      f->height = o->requested_height;
+      f->width = o->width;
+      f->weight = o->weight;
+      f->italic = o->italic;
+      f->underline = o->underline;
+      f->strikeout = o->strikeout;
+      f->charset = o->charset;
+      f->output = o->output;
+      f->clip = o->clip;
+      f->quality = o->quality;
+      f->pitch = o->pitch;
+    }
+    if (wide) {
+      for (int i = 0; name[i]; ++i)
+        f->face[i] = name[i];
+    } else {
+      // Limit the encoded face to 31 bytes without splitting a character.
+      int n = 0;
+      while (name[n]) ++n;
+      while (n && WideCharToMultiByte(0, 0, name, n, NULL, 0, NULL, NULL) > 31) {
+        --n;
+        if (n && name[n] >= 0xdc00 && name[n] <= 0xdfff)
+          --n;
+      }
+      if (n && !WideCharToMultiByte(0, 0, name, n, (char *)f->face, 31, NULL, NULL))
+        return 0;
+    }
+    break;
+  }
+  default:
+    return 0;
+  }
+  if (out) {
+    if (size < bytes) {
+      SetLastError(122);
+      return 0;
+    }
+    __builtin_memcpy(out, &result, bytes);
+  }
+  return bytes;
+}
+EXPORT int GetObjectW(Handle id, int size, void *out) { return get_object(id, size, out, 1); }
+EXPORT int GetObjectA(Handle id, int size, void *out) { return get_object(id, size, out, 0); }
 #ifndef WXE_HOST_TEST
 typedef uint8_t u8;
 typedef uint16_t u16;

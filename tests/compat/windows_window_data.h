@@ -63,6 +63,16 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
     uintptr_t dc = get_dc(h);
     uintptr_t face = font(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, L"Segoe UI");
     uintptr_t old = select(dc, face);
+    int (*query_w)(uintptr_t, int, void *) = GetProcAddress(gdi, "GetObjectW");
+    int (*query_a)(uintptr_t, int, void *) = GetProcAddress(gdi, "GetObjectA");
+    unsigned data[24];
+    data[0] = 123;
+    data[23] = 456;
+    if (!query_w || !query_a || query_w(old, 0, 0) != 92 || query_a(old, 0, 0) != 60 ||
+        query_w(face, 91, data) || data[0] != 123 || query_w(face, sizeof(data), data) != 92 ||
+        (int)data[0] != -16 || data[4] != 400 || data[7] != 0x00650053 || data[23] != 456 ||
+        query_a(face, sizeof(data), data) != 60 || data[7] != 0x6f676553 || query_w(0, 0, 0))
+        return 0;
     int tm[15], box[4] = {0, 0, 180, 60};
     int line = draw(dc, L"Hall", -1, box, 0x420);
     int ok = dc && face && old && metrics(dc, tm) && tm[0] == 16 &&
