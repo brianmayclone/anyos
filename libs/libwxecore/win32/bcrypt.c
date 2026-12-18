@@ -66,7 +66,8 @@ u32 WIN(BCryptOpenAlgorithmProvider, 16)
     for (u32 i = 0; i < 32; i++) {
         if (algorithms[i].id)
             continue;
-        uintptr_t h = 0x52000000u | ((++generation & 0x3ffffu) << 5) | i;
+        // Leave the PE32 kernel handle range (0x52000000..0x52000fff) clear.
+        uintptr_t h = 0x52400000u | ((++generation & 0x1ffffu) << 5) | i;
         algorithms[i] = (Algorithm){h, kind, flags};
         unlock();
         *out = h;
