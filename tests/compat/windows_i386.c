@@ -957,7 +957,7 @@ static int error_info_test(void) {
 API u32 CreateWaitableTimerW(void *, int, const uint16_t *);
 API int SetWaitableTimerEx(u32, const int64_t *, int, void *, void *, void *, u32);
 API int CancelWaitableTimer(u32);
-CRT u32 _clearfp(void);
+#include "windows_ucrt_util.h"
 CRT int64_t _time64(int64_t *);
 CRT int *_errno(void);
 CRT int _localtime64_s(int *, const int64_t *);
@@ -1835,7 +1835,7 @@ int mainCRTStartup(void) {
     if (!winsock_test())
         return 36;
     _clearfp();
-    if (_clearfp() || !timer_test())
+    if (!test_crt_util() || _clearfp() || !timer_test())
         return 76;
     if (!test_once_callback())
         return 188;

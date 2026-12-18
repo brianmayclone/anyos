@@ -297,6 +297,10 @@ llvm-dlltool -m i386 -k -d "$work/http.def" -l "$work/http.lib"
 cat > "$work/ucrtbase.def" <<'DEF'
 LIBRARY ucrtbase.dll
 EXPORTS
+ strerror
+ strerror_s
+ qsort
+ _statusfp
  _time64
  _localtime64_s
  _gmtime64_s

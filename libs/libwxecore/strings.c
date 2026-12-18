@@ -353,3 +353,98 @@ EXPORT int wcscpy_s(Unit *out, size_t cap, const Unit *src) {
     return copy_bounded(out, cap, src, SIZE_MAX-1, 1);
 }
 #endif
+
+static uint32_t fp_status(int clear) {
+    static const uint32_t em[6] = {0x10, 0x80000, 8, 4, 2, 1};
+    uint16_t sw;
+    uint32_t mx;
+    __asm__ volatile("fnstsw %0" : "=am"(sw));
+    __asm__ volatile("stmxcsr %0" : "=m"(mx));
+    uint32_t status = 0;
+    for (unsigned i = 0; i < 6; i++)
+        if ((sw | mx) & (1u << i))
+            status |= em[i];
+    if (sw & 64)
+        status |= (sw & 512) ? 0x20000 : 0x40000;
+    if (clear) {
+        mx &= ~63u;
+        __asm__ volatile("fnclex; ldmxcsr %0" ::"m"(mx));
+    }
+    return status;
+}
+EXPORT uint32_t _clearfp(void) { return fp_status(1); }
+EXPORT uint32_t _statusfp(void) { return fp_status(0); }
+
+// C-locale error text. Lookup returns a stable, read-only message. The
+// secure variant copies at most capacity-1 bytes, including on truncation.
+static const char *error_message(int err) {
+    static const char *const errors[] = {
+        [0] = "No error", [1] = "Operation not permitted", [2] = "No such file or directory",
+        [3] = "No such process", [4] = "Interrupted function call", [5] = "Input/output error",
+        [6] = "No such device or address", [7] = "Arg list too long", [8] = "Exec format error",
+        [9] = "Bad file descriptor", [10] = "No child processes", [11] = "Resource temporarily unavailable",
+        [12] = "Not enough space", [13] = "Permission denied", [14] = "Bad address",
+        [16] = "Device or resource busy", [17] = "File exists", [18] = "Improper link",
+        [19] = "No such device", [20] = "Not a directory", [21] = "Is a directory",
+        [22] = "Invalid argument", [23] = "Too many open files in system", [24] = "Too many open files",
+        [25] = "Inappropriate I/O control operation", [27] = "File too large", [28] = "No space left on device",
+        [29] = "Invalid seek", [30] = "Read-only file system", [31] = "Too many links",
+        [32] = "Broken pipe", [33] = "Domain error", [34] = "Result too large",
+        [36] = "Resource deadlock avoided", [38] = "Filename too long", [39] = "No locks available",
+        [40] = "Function not implemented", [41] = "Directory not empty", [42] = "Illegal byte sequence",
+        [80] = "Result too large",
+    };
+    return (unsigned)err < sizeof errors / sizeof *errors && errors[err] ? errors[err] : "Unknown error";
+}
+typedef char *ErrorText;
+EXPORT ErrorText strerror(int err) { return (char *)error_message(err); }
+EXPORT int strerror_s(char *out, size_t capacity, int err) {
+    if (!out || !capacity)
+        return *_errno() = 22;
+    const char *s = error_message(err);
+    size_t i = 0;
+    while (i + 1 < capacity && s[i]) {
+        out[i] = s[i];
+        ++i;
+    }
+    out[i] = 0;
+    return 0;
+}
+
+typedef int (__cdecl *Compare)(const void *, const void *);
+static void swap_items(unsigned char *a, unsigned char *b, size_t width) {
+    for (size_t i = 0; i < width; ++i) {
+        unsigned char tmp = a[i];
+        a[i] = b[i];
+        b[i] = tmp;
+    }
+}
+static void sift(unsigned char *p, size_t root, size_t n, size_t width, Compare cmp) {
+    while (root < n / 2) {
+        size_t child = 2 * root + 1;
+        if (child + 1 < n && cmp(p + child * width, p + (child + 1) * width) < 0)
+            ++child;
+        if (cmp(p + root * width, p + child * width) >= 0)
+            break;
+        swap_items(p + root * width, p + child * width, width);
+        root = child;
+    }
+}
+
+// Bounded stack, including already ordered input or many duplicate keys.
+// All comparisons run in the calling PE using that architecture's C ABI.
+EXPORT void qsort(void *base, size_t count, size_t width, Compare cmp) {
+    if (!cmp || !width || (!base && count) || count > SIZE_MAX / width ||
+        (count && (uintptr_t)base > UINTPTR_MAX - (count * width - 1))) {
+        *_errno() = 22;
+        return;
+    }
+    unsigned char *p = base;
+    for (size_t i = count / 2; i > 0; --i)
+        sift(p, i - 1, count, width, cmp);
+    while (count > 1) {
+        --count;
+        swap_items(p, p + count * width, width);
+        sift(p, 0, count, width, cmp);
+    }
+}

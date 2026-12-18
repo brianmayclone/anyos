@@ -1,0 +1,36 @@
+// Exercise actual callback and size_t widths on PE32 and PE32+.
+__declspec(dllimport) void qsort(void *, size_t, size_t, int (__cdecl *)(const void *, const void *));
+__declspec(dllimport) char *strerror(int);
+__declspec(dllimport) int strerror_s(char *, size_t, int);
+__declspec(dllimport) unsigned _statusfp(void);
+__declspec(dllimport) unsigned _clearfp(void);
+__declspec(dllimport) int64_t _time64(int64_t *);
+__declspec(dllimport) int *_errno(void);
+
+static int __cdecl compare_key(const void *a, const void *b) {
+    return *(const unsigned char *)a - *(const unsigned char *)b;
+}
+static int test_crt_util(void) {
+    unsigned char v[][3] = {{8,1,18},{2,2,12},{2,3,12},{1,4,11},{4,5,14},{9,6,19},{0,7,10}};
+    qsort(v, sizeof(v)/3, 3, compare_key);
+    for (unsigned i = 0; i < sizeof(v)/3; ++i)
+        if ((i && v[i-1][0] > v[i][0]) || v[i][2] != 10 + v[i][0])
+            return 0;
+    *_errno() = 0;
+    qsort(v, (size_t)-1, 3, compare_key);
+    if (*_errno() != 22)
+        return 0;
+    char out[5] = {0,0,0,0,'!'};
+    if (strerror_s(out, 4, 22) || out[0] != 'I' || out[2] != 'v' || out[3] || out[4] != '!' ||
+        strerror_s(out, 0, 0) != 22 || strerror(2)[0] != 'N' || strerror(-1)[0] != 'U')
+        return 0;
+    int64_t t;
+    if (_time64(&t) <= 0 || _time64(0) < t)
+        return 0;
+    _clearfp();
+    unsigned mx;
+    __asm__ volatile("stmxcsr %0" : "=m"(mx));
+    mx |= 4;
+    __asm__ volatile("ldmxcsr %0" : : "m"(mx));
+    return (_statusfp() & 8) && (_clearfp() & 8) && !_statusfp();
+}

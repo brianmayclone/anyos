@@ -58,8 +58,7 @@ static uint64_t split(uint64_t n, u32 divisor, u32 *remainder) {
 #endif
 }
 
-#ifdef _M_IX86
-CRT int64_t _time64(int64_t *out) {
+__declspec(dllexport) int64_t _time64(int64_t *out) {
     int64_t ticks;
     u32 remainder;
     GetSystemTimeAsFileTime(&ticks);
@@ -70,7 +69,6 @@ CRT int64_t _time64(int64_t *out) {
         *out = seconds;
     return seconds;
 }
-#endif
 int WIN(FileTimeToSystemTime, 8) FileTimeToSystemTime(const int64_t *file, Calendar *out) {
     if (!file || !out || *file < 0)
         return invalid();
@@ -99,8 +97,7 @@ typedef struct {
     int sec, min, hour, mday, mon, year, wday, yday, isdst;
 } CrtTime;
 
-#ifdef _M_IX86
-CRT int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
+__declspec(dllexport) int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
     if (!out)
         return *_errno() = 22;
     if (!seconds || *seconds < 0 || *seconds > 32535215999LL) {
@@ -116,11 +113,10 @@ CRT int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
     *out = (CrtTime){t.second, t.minute, t.hour, t.day, t.month - 1, t.year - 1900, t.weekday, yday, 0};
     return 0;
 }
-CRT int _localtime64_s(CrtTime *out, const int64_t *seconds) {
+__declspec(dllexport) int _localtime64_s(CrtTime *out, const int64_t *seconds) {
     // Same UTC zone as GetLocalTime and GetTimeZoneInformation below.
     return _gmtime64_s(out, seconds);
 }
-#endif
 
 void WIN(GetSystemTime, 4) GetSystemTime(Calendar *out) {
     int64_t ticks = 0;

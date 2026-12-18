@@ -1453,27 +1453,6 @@ int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *all
 
 // Snapshot both status words before clearing sticky exception flags.
 // Keep rounding, precision, exception masks and denormal modes unchanged.
-static u32 fp_status(int clear) {
-    static const u32 em[6] = {0x10, 0x80000, 8, 4, 2, 1};
-    u16 sw;
-    u32 mx;
-    __asm__ volatile("fnstsw %0" : "=am"(sw));
-    __asm__ volatile("stmxcsr %0" : "=m"(mx));
-    u32 status = 0;
-    for (unsigned i = 0; i < 6; i++)
-        if ((sw | mx) & (1u << i))
-            status |= em[i];
-    if (sw & 64)
-        status |= (sw & 512) ? 0x20000 : 0x40000;
-    if (clear) {
-        mx &= ~63u;
-        __asm__ volatile("fnclex; ldmxcsr %0" ::"m"(mx));
-    }
-    return status;
-}
-CRT u32 _clearfp(void) { return fp_status(1); }
-CRT u32 _statusfp(void) { return fp_status(0); }
-
 u32 WIN(K32GetModuleFileNameExW, 16) K32GetModuleFileNameExW(u32 process, u32 module, u16 *out, u32 cap) {
     if (process != GetCurrentProcess()) {
         SetLastError(6);
