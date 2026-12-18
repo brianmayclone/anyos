@@ -415,6 +415,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:visible" => raw_syscall_stub(libwxeui::IS_VISIBLE),
         "anyui:window:focus" => raw_syscall_stub(libwxeui::SET_FOCUS),
         "anyui:window:get-focus" => raw_syscall_stub(libwxeui::GET_FOCUS),
+        "anyui:window:allow-foreground" => raw_syscall_stub(libwxeui::ALLOW_FOREGROUND),
         "anyui:window:raise" => raw_syscall_stub(libwxeui::BRING_TO_TOP),
         "anyui:window:next-tab" => raw_syscall_stub(libwxeui::NEXT_DLG_TAB),
         "anyui:window:enable" => raw_syscall_stub(libwxeui::ENABLE_WINDOW),

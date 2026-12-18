@@ -291,6 +291,9 @@ u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
         active->focus = hwnd;
     return old;
 }
+int WIN(AllowSetForegroundWindow, 4) AllowSetForegroundWindow(u32 pid) {
+    return wxe_call(0x158, pid, 0, 0, 0);
+}
 int WIN(BringWindowToTop, 4) BringWindowToTop(u32 hwnd) {
     if (hwnd && wxe_call(0x151, hwnd, 0, 0, 0))
         return 1;

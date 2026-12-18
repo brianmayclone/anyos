@@ -183,6 +183,7 @@ struct WxeProcessModule {
 }
 
 struct WxeProcessState {
+    identity: Option<(u32, u16)>,
     pd: u64,
     peb_base: u64,
     teb_base: u64,
@@ -210,6 +211,12 @@ struct WxeProcessState {
 
 static WXE_PROCESSES: Spinlock<Vec<WxeProcessState>> = Spinlock::new(Vec::new());
 
+pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16) {
+    if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+        process.identity = Some((pid, uid));
+    }
+}
+
 pub fn register_process(init: WxeProcessInit) {
     let mut modules = Vec::new();
     for module in init.modules.into_iter().take(MAX_WXE_MODULES_PER_PROCESS) {
@@ -224,6 +231,7 @@ pub fn register_process(init: WxeProcessInit) {
     let mut table = WXE_PROCESSES.lock();
     table.retain(|proc| proc.pd != init.pd);
     table.push(WxeProcessState {
+        identity: None,
         pd: init.pd,
         peb_base: init.peb_base,
         teb_base: init.teb_base,

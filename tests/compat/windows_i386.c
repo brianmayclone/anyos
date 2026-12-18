@@ -758,7 +758,9 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
                 EndDialog(h, 48);
                 return 0;
             }
-            if (!check || !BringWindowToTop(h) || !BringWindowToTop(label) ||
+            int (__stdcall *allow)(u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "AllowSetForegroundWindow");
+            if (!allow || allow(0) || GetLastError() != 87 || !allow(0xffffffffu) ||
+                !allow(GetCurrentProcessId()) || !check || !BringWindowToTop(h) || !BringWindowToTop(label) ||
                 BringWindowToTop(0xdeadbeef) || GetLastError() != 1400 ||
                 !SetForegroundWindow(h) || SetForegroundWindow(label) || GetLastError() != 1400 ||
                 !paint_test(h) || GetWindowLongW(h, 4) != (u32)on_dialog ||

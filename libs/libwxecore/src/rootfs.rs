@@ -1324,6 +1324,7 @@ user32.dll!wsprintfW=crt:leaf
 user32.dll!IsWindowVisible=anyui:window:visible
 user32.dll!SetFocus=anyui:window:focus
 user32.dll!GetFocus=anyui:window:get-focus
+user32.dll!AllowSetForegroundWindow=anyui:window:allow-foreground
 user32.dll!WxeRaiseWindow=anyui:window:raise
 user32.dll!BringWindowToTop=forward:wxegdi.dll!BringWindowToTop
 user32.dll!SetForegroundWindow=forward:wxegdi.dll!SetForegroundWindow

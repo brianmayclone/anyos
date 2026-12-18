@@ -97,6 +97,10 @@ static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
         return 0;
     if (!visible)
         return 1;
+    int (*allow)(unsigned) = GetProcAddress(user, "AllowSetForegroundWindow");
+    if (!allow || allow(0) || GetLastError() != 87 || allow(0xfffffffeu) ||
+        !allow(0xffffffffu) || !allow(GetCurrentProcessId()))
+        return 0;
     if (!test_window_text(user, h))
         return 0;
     unsigned (*color)(int) = GetProcAddress(user, "GetSysColor");

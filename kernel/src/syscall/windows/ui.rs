@@ -41,6 +41,8 @@ pub(super) struct WindowState {
 // its own native event producer, input state and synchronous command slot.
 #[derive(Default)]
 pub(super) struct Desktop {
+    last_input: bool,
+    foreground_grant: bool,
     windows: Vec<WindowState>,
     trays: Vec<WindowState>,
     colors: Option<(u32, [u32; SYSTEM_COLOR_COUNT])>,
@@ -52,6 +54,45 @@ pub(super) struct Desktop {
 fn desktop<R>(pd: u64, f: impl FnOnce(&mut Desktop) -> R) -> Option<R> {
     let mut table = WXE_PROCESSES.lock();
     Some(f(&mut table.iter_mut().find(|p| p.pd == pd)?.ui))
+}
+
+// Track input and foreground delegation within one user's WXE processes.
+// The compositor still owns activation. A grant never authorizes a caller
+// to address another process's window or map its surface.
+fn foreground(pd: u64, grant: Option<u32>) -> Result<(), u32> {
+    let mut processes = WXE_PROCESSES.lock();
+    let caller = processes.iter().find(|p| p.pd == pd).ok_or(5u32)?;
+    let (_, uid) = caller.identity.ok_or(5u32)?;
+    let same_user = |p: &WxeProcessState| p.identity.is_some_and(|(_, user)| user == uid);
+    if !caller.ui.last_input && !caller.ui.foreground_grant
+        && processes.iter().any(|p| same_user(p) && p.ui.last_input)
+    {
+        return Err(5);
+    }
+    if let Some(target) = grant {
+        if target != u32::MAX && !processes.iter().any(|p| p.identity == Some((target, uid))) {
+            return Err(87);
+        }
+        for p in processes.iter_mut().filter(|p| same_user(p)) {
+            p.ui.foreground_grant = target == u32::MAX || p.identity == Some((target, uid));
+        }
+    }
+    Ok(())
+}
+
+fn record_input(pd: u64) {
+    let mut processes = WXE_PROCESSES.lock();
+    let Some((_, uid)) = processes.iter().find(|p| p.pd == pd).and_then(|p| p.identity) else {
+        return;
+    };
+    for p in processes.iter_mut() {
+        if p.identity.is_some_and(|(_, user)| user == uid) {
+            p.ui.last_input = p.pd == pd;
+            if p.pd != pd {
+                p.ui.foreground_grant = false;
+            }
+        }
+    }
 }
 
 fn snapshot(pd: u64) -> Option<(WindowState, Option<WindowState>)> {
@@ -905,6 +946,9 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
         }
         let surface = unsafe { &*(s.address as *const Surface) };
         if let Some((message, w, l)) = surface.pop() {
+            if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+                record_input(pd);
+            }
             if message == WM_KEYDOWN {
                 // Check *at dequeue*. The user may already have pressed
                 // Ctrl+S while a long document was still streaming. Never
@@ -1058,6 +1102,16 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
+    if nr == ALLOW_FOREGROUND {
+        if let Err(code) = foreground(pd, Some(regs.r10 as u32)) {
+            write_user_u32(last_error_address(), code);
+            return 0;
+        }
+        return 1;
+    }
+    if nr == BRING_TO_TOP && foreground(pd, None).is_err() {
+        return 0;
+    }
     let Some((mut s, tray)) = snapshot(pd) else { return 0 };
     if matches!(nr, REGISTER_CLIPBOARD_FORMAT_W | CLIPBOARD_FORMAT_NAME_W) {
         return formats::dispatch(nr, regs);
