@@ -251,8 +251,46 @@ pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: boo
     }
 }
 
-fn counter_ready(id: u32, events: i16) -> (i16, u64) {
+// A readiness probe must not consume the inner queue, disarm one-shot
+// watches or advance edge state. Only wait() commits these transitions.
+fn readiness(w: &Watch, depth: u8) -> (bool, u32, u64, u32, u32) {
+    let valid = scheduler::current_fd_get(w.fd).is_some_and(|e| e.kind == w.kind);
+    let (revents, writes, reads) = if !valid {
+        (0, 0, 0)
+    } else if let FdKind::LinuxEvent { id } = w.kind {
+        let (ready, writes) = object_ready(id, w.mask as i16, depth);
+        (ready, writes, 0)
+    } else {
+        io::fd_readiness(w.kind, w.mask as i16)
+    };
+    let ready = revents as u32 & w.mask;
+    let events = if w.mask & EDGE != 0 {
+        let mut previous = w.last;
+        if writes != w.writes {
+            previous &= !1; // EPOLLIN
+        }
+        if reads != w.reads {
+            previous &= !4; // EPOLLOUT
+        }
+        ready & !previous
+    } else {
+        ready
+    };
+    (valid, ready, writes, reads, events)
+}
+
+fn object_ready(id: u32, events: i16, depth: u8) -> (i16, u64) {
     match lookup(id).as_deref() {
+        Some(Object::Epoll(list)) if depth < 2 && events & 1 != 0 => {
+            let watches = list.lock().clone();
+            for w in watches.iter().filter(|w| !w.disabled) {
+                let (_, _, writes, _, pending) = readiness(w, depth + 1);
+                if pending != 0 {
+                    return (1, writes);
+                }
+            }
+            (0, 0)
+        }
         Some(Object::Inotify(notify)) => notify.ready(events),
         Some(Object::Timer(timer)) => timer.ready(events),
         Some(Object::Signal(signal)) => signal.ready(events),
@@ -269,7 +307,7 @@ fn counter_ready(id: u32, events: i16) -> (i16, u64) {
 }
 
 pub(super) fn poll(id: u32, events: i16) -> i16 {
-    counter_ready(id, events).0
+    object_ready(id, events, 0).0
 }
 
 fn epoll(fd: u32) -> Result<Arc<Object>, i32> {
@@ -304,11 +342,6 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
     ) {
         return linux_err(EPERM);
     }
-    if let FdKind::LinuxEvent { id } = kind {
-        if matches!(lookup(id).as_deref(), Some(Object::Epoll(_))) {
-            return linux_err(ELOOP);
-        }
-    }
     let mut watch = Watch {
         fd,
         kind,
@@ -326,6 +359,39 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
         watch.mask = u32::from_le_bytes(b[0..4].try_into().unwrap()) | 0x18;
         watch.data.copy_from_slice(&b[4..12]);
     }
+    // Support one nested event loop. Serialize only graph additions,
+    // from validation through insertion. Reject chains in either order,
+    // including dup aliases and cycles spanning shared descriptors.
+    let mut graph = None;
+    if let FdKind::LinuxEvent { id } = kind {
+        if let Some(child) = lookup(id) {
+            if let Object::Epoll(children) = &*child {
+                if Arc::ptr_eq(&obj, &child) {
+                    return linux_err(EINVAL);
+                }
+                if op == 1 {
+                    let table = HANDLES.lock();
+                    let nested = children.lock().iter().any(|w| match w.kind {
+                        FdKind::LinuxEvent { id } => table.iter().any(|h|
+                            h.id == id && matches!(&*h.object, Object::Epoll(_))),
+                        _ => false,
+                    });
+                    let Some(parent) = table.iter().find(|h| Arc::ptr_eq(&h.object, &obj)) else {
+                        return linux_err(EBADF);
+                    };
+                    if nested || table.iter().any(|h| match &*h.object {
+                        Object::Epoll(watches) => watches.lock().iter().any(|w|
+                            w.kind == FdKind::LinuxEvent { id: parent.id }),
+                        _ => false,
+                    }) {
+                        return linux_err(ELOOP);
+                    }
+                    graph = Some(table);
+                }
+            }
+        }
+    }
+    let _graph = graph;
     let mut entries = list.lock();
     entries.retain(|w| w.fd != fd || w.kind == kind);
     let at = entries.iter().position(|w| w.fd == fd);
@@ -373,28 +439,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
             if w.disabled {
                 continue;
             }
-            let valid = scheduler::current_fd_get(w.fd).is_some_and(|e| e.kind == w.kind);
-            let (revents, writes, reads) = if !valid {
-                (0, 0, 0)
-            } else if let FdKind::LinuxEvent { id } = w.kind {
-                let (ready, writes) = counter_ready(id, w.mask as i16);
-                (ready, writes, 0)
-            } else {
-                io::fd_readiness(w.kind, w.mask as i16)
-            };
-            let ready = revents as u32 & w.mask;
-            let events = if w.mask & EDGE != 0 {
-                let mut previous = w.last;
-                if writes != w.writes {
-                    previous &= !1; // EPOLLIN
-                }
-                if reads != w.reads {
-                    previous &= !4; // EPOLLOUT
-                }
-                ready & !previous
-            } else {
-                ready
-            };
+            let (valid, ready, writes, reads, events) = readiness(w, 0);
             if valid && ready == w.last && events == 0 {
                 continue;
             }

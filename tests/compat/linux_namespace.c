@@ -1668,6 +1668,32 @@ static int threaded_memory(void) {
     return 0;
 }
 
+static int nested_epoll(void) {
+    int outer = epoll_create1(0), inner = epoll_create1(0), pair[2];
+    CHECK(outer >= 0 && inner >= 0 && !pipe(pair));
+    int alias = dup(outer);
+    struct epoll_event event = {.events = EPOLLIN, .data.u64 = 10}, out;
+    CHECK(alias >= 0 && epoll_ctl(outer, EPOLL_CTL_ADD, alias, &event) == -1 && errno == EINVAL);
+    CHECK(!epoll_ctl(outer, EPOLL_CTL_ADD, inner, &event));
+    CHECK(epoll_ctl(inner, EPOLL_CTL_ADD, alias, &event) == -1 && errno == ELOOP);
+    event.events |= EPOLLONESHOT;
+    event.data.u64 = 20;
+    CHECK(!epoll_ctl(inner, EPOLL_CTL_ADD, pair[0], &event));
+    struct pollfd watch = { .fd = outer, .events = POLLIN };
+    CHECK(!poll(&watch, 1, 0) && write(pair[1], "x", 1) == 1);
+    CHECK(poll(&watch, 1, 0) == 1 && watch.revents == POLLIN);
+    CHECK(epoll_wait(outer, &out, 1, 100) == 1 && out.data.u64 == 10);
+    CHECK(epoll_wait(inner, &out, 1, 100) == 1 && out.data.u64 == 20);
+    CHECK(!poll(&watch, 1, 0) && !epoll_wait(outer, &out, 1, 0));
+    CHECK(!epoll_ctl(inner, EPOLL_CTL_MOD, pair[0], &event));
+    CHECK(epoll_wait(outer, &out, 1, 100) == 1);
+    CHECK(!epoll_ctl(outer, EPOLL_CTL_DEL, inner, NULL));
+    CHECK(!poll(&watch, 1, 0));
+    CHECK(!close(alias) && !close(outer) && !close(inner) && !close(pair[0]) && !close(pair[1]));
+    puts("NESTED EPOLL PASS");
+    return 0;
+}
+
 // Producers may refill a queue before the next epoll_wait. Merely
 // comparing its current readiness to the last sample drops that edge.
 static int edge_notifications(void) {
@@ -3388,6 +3414,7 @@ int main(int argc, char **argv) {
     CHECK(stat("/proc/self/task", &before) == 0 && getpid() != 1);
     puts("PID AND SHARED ROOT PASS");
     CHECK(observe_exit() == 0);
+    CHECK(nested_epoll() == 0);
     CHECK(edge_notifications() == 0);
     CHECK(udp_route() == 0);
     CHECK(unix_shutdown() == 0);
