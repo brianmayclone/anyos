@@ -1230,6 +1230,8 @@ int WIN(SetProcessDPIAware, 0) SetProcessDPIAware(void) { return wxe_call(0x141,
 int WIN(IsProcessDPIAware, 0) IsProcessDPIAware(void) { return wxe_call(0x143, 0, 0, 0, 0); }
 u32 WIN(GetDpiForSystem, 0) GetDpiForSystem(void) { return wxe_call(0x13e, 0, 0, 0, 0); }
 u32 WIN(GetDpiForWindow, 4) GetDpiForWindow(u32 window) { return wxe_call(0x13f, window, 0, 0, 0); }
+// Same effective double-click interval as libanyui and PE32+.
+u32 WIN(GetDoubleClickTime, 0) GetDoubleClickTime(void) { return 400; }
 int WIN(GetSystemMetrics, 4) GetSystemMetrics(int index) { return wxe_call(0x11a, index, 0, 0, 0); }
 int WIN(GetSystemMetricsForDpi, 8) GetSystemMetricsForDpi(int index, u32 dpi) {
     return wxe_call(0x140, index, dpi, 0, 0);

@@ -466,6 +466,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:parent" => raw_syscall_stub(libwxeui::GET_PARENT),
         "wxe-ui:display:insets" => raw_syscall_stub(libwxeui::PRIMARY_INSETS),
         "wxe-ui:display:color" => raw_syscall_stub(libwxeui::SYSTEM_COLOR),
+        // Match the effective DOUBLE_CLICK_MS in libanyui's event loop.
+        "anyui:profile:double-click-time" => return_u32(400),
         "anyui:profile:system-metrics" => raw_syscall_stub(libwxeui::METRICS),
         "anyui:profile:dpi-metrics" => raw_syscall_stub(libwxeui::DPI_METRICS),
         "anyui:profile:system-dpi" => raw_syscall_stub(libwxeui::SYSTEM_DPI),
