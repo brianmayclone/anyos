@@ -65,13 +65,15 @@ def verify(path, kind):
           f"unexpected {kind} SHA-256, see docs/wxe/office.md")
 
 
-def stage_payload(source, office):
+def stage_payload(source, office, *, only=None):
     """Allow only the pin list for the x64 en-US data set on this medium."""
     manifest = Path(__file__).with_name("office_x64.sha256")
     for line in manifest.read_text(encoding="ascii").splitlines():
         expected, relative = line.split("  ")
         check(re.fullmatch(r"Office/Data/(?:16\.0\.17928\.20148/)?[A-Za-z0-9][A-Za-z0-9._-]*",
                            relative), "invalid Office media path")
+        if only is not None and relative != only:
+            continue
         src, dst = source / relative, office / relative
         check(src.is_file() and src.resolve().is_relative_to(source.resolve()),
               f"missing or external media file {relative}")
@@ -83,6 +85,9 @@ def stage_payload(source, office):
                 digest.update(chunk)
                 out.write(chunk)
         check(digest.hexdigest() == expected, f"unexpected x64 media SHA-256 for {relative}")
+        if only is not None:
+            return
+    check(only is None, "missing Office probe file in x64 media manifest")
 
 
 def trust_crls(directory, sources=TRUST_CRLS):
@@ -156,6 +161,10 @@ def stage(args, work):
             commands.extend(["odt.exe", "setup.exe /configure odt.xml"])
         if args.retail_root:
             stage_retail(args.retail_root, profile)
+            # Test catalog metadata without copying gigabytes of stream data.
+            catalog = "Office/Data/16.0.17928.20148/stream.x64.x-none.dat.cat"
+            if args.crypto_probe and not payload and (args.retail_root / catalog).exists():
+                stage_payload(args.retail_root, office, only=catalog)
             if getattr(args, "trust_root", None):
                 # Private guest only. Never change host or system trust.
                 folder = drive / "Windows" / "WXETrust"

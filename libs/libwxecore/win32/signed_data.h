@@ -11,7 +11,7 @@ typedef struct {
 } Bytes;
 
 typedef struct {
-    Bytes encoded, certificates, signers;
+    Bytes encoded, certificates, signers, content_id, content;
     uint32_t certificate_count, signer_count;
 } SignedData;
 
@@ -156,6 +156,8 @@ static int signed_data(Bytes input, int embedded, SignedData *out) {
             return 0;
     if (!der(&fields, 0x30, &content, NULL) || !oid(&content, &id))
         return 0;
+    out->content_id = id;
+    out->content = content;
     if (embedded) {
         if (!equals_oid(id, spc_indirect, sizeof spc_indirect) || !der(&content, 0xa0, &wrapper, NULL) ||
             content.n || !der(&wrapper, 0x30, &content, NULL) || wrapper.n)

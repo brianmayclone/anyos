@@ -358,6 +358,8 @@ static int check_versions(int odt, int retail) {
 
 #endif
 
+#include "windows_catalog_attrs.h"
+
 static int run(void) {
     int retail = GetFileAttributesW(L"C:/Users/Default/Office/Setup32.exe") != UINT32_MAX;
     int odt = !retail || GetFileAttributesW(L"C:/Users/Default/odt/odt.exe") != UINT32_MAX;
@@ -392,7 +394,9 @@ static int run(void) {
     Blob malformed = {sizeof indefinite, indefinite};
     if (CryptQueryObject(2, &malformed, 1 << 8, 2, 0, NULL, NULL, NULL, NULL, &msg, NULL) || msg)
         return 120;
-    int code = test_opus();
+    int code = test_catalog_attrs();
+    if (!code)
+        code = test_opus();
     if (!code && odt)
         code = check_signed(L"C:/Users/Default/odt/odt.exe", NULL);
     if (!code && odt)

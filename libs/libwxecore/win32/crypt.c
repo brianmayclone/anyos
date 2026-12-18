@@ -186,6 +186,8 @@ static u32 load_file(const u16 *path, Blob *blob) {
     return code;
 }
 
+#include "catalog.h"
+
 static int save(Object *obj, const SignedData *info, int embedded) {
     if (info->encoded.n > ENCODED_LIMIT)
         return error(223);
