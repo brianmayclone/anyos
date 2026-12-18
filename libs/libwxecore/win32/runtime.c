@@ -1353,18 +1353,27 @@ int WIN(CreateDirectoryW, 8) CreateDirectoryW(const u16 *path, const u32 *attrs)
 u32 WIN(GetTempFileNameW, 16) GetTempFileNameW(const u16 *dir, const u16 *prefix, u32 id, u16 *out) {
     return wxe_call(0x299, U(dir), U(prefix), id, U(out));
 }
-u32 WIN(CreateFileW, 28)
-    CreateFileW(const u16 *name, u32 access, u32 share, const u32 *attrs, u32 mode, u32 flags, u32 source) {
+static u32 open_file(u32 service, const void *name, u32 access, u32 share, const u32 *attrs,
+                     u32 mode, u32 flags, u32 source) {
     if ((attrs && (attrs[0] < 12 || attrs[1])) || source || (flags & 0x40000000)) {
         SetLastError(50);
         return UINT32_MAX;
     }
-    u32 h = wxe_call8(0x106, U(name), access, share, 0, mode, flags, 0, 0);
+    u32 h = wxe_call8(service, U(name), access, share, 0, mode, flags, 0, 0);
     if (h != UINT32_MAX && !SetHandleInformation(h, 1, attrs && attrs[2] ? 1 : 0)) {
         wxe_call(3, h, 0, 0, 0);
         return UINT32_MAX;
     }
     return h;
+}
+u32 WIN(CreateFileW, 28)
+    CreateFileW(const u16 *name, u32 access, u32 share, const u32 *attrs, u32 mode, u32 flags, u32 source) {
+    return open_file(0x106, name, access, share, attrs, mode, flags, source);
+}
+u32 WIN(CreateFileA, 28)
+    CreateFileA(const char *name, u32 access, u32 share, const u32 *attrs, u32 mode, u32 flags, u32 source) {
+    // WXE's ACP is UTF-8, matching the kernel's narrow path decoder.
+    return open_file(0x105, name, access, share, attrs, mode, flags, source);
 }
 int WIN(GetFileSizeEx, 8) GetFileSizeEx(u32 h, int64_t *size) { return wxe_call(0x109, h, U(size), 0, 0); }
 u32 WIN(GetDriveTypeW, 4) GetDriveTypeW(const u16 *root) { return wxe_call(0x2b1, U(root), 1, 0, 0); }

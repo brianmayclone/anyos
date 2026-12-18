@@ -2,6 +2,9 @@
 #include <stdint.h>
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
+API U CreateFileA(const char *, U, U, void *, U, U, U);
+API U GetLastError(void);
+API int DeleteFileW(const uint16_t *);
 API U CreateFileW(const uint16_t *, U, U, void *, U, U, U);
 API int SetFilePointerEx(U, int64_t, int64_t *, U);
 API int GetFileSizeEx(U, int64_t *);
@@ -42,5 +45,18 @@ void mainCRTStartup(void) {
     if (!CloseHandle(h) || !ReadFile(out.handle, &c, 1, &read, 0) ||
         read != 1 || c != 'Z' || !CloseHandle(out.handle))
         ExitProcess(7);
+    // WXE uses UTF-8 for its ANSI code page. Both APIs share handles and paths.
+    h = CreateFileA("seek-\xc3\xbc.tmp", 0x40000000u, 0, 0, 1, 0, 0);
+    if (h == UINT32_MAX)
+        ExitProcess(8);
+    if (CreateFileW(L"seek-\u00fc.tmp", 0x80000000u, 7, 0, 3, 0, 0) != UINT32_MAX ||
+        GetLastError() != 32 || !CloseHandle(h))
+        ExitProcess(9);
+    h = CreateFileW(L"seek-\u00fc.tmp", 0x80000000u, 7, 0, 3, 0, 0);
+    if (h == UINT32_MAX || !CloseHandle(h) || !DeleteFileW(L"seek-\u00fc.tmp"))
+        ExitProcess(10);
+    if (CreateFileA("seek-\xc3\xbc.tmp", 0x80000000u, 7, 0, 3, 0, 0) != UINT32_MAX ||
+        GetLastError() != 2)
+        ExitProcess(11);
     ExitProcess(0);
 }
