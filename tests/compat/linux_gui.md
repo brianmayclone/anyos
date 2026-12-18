@@ -222,6 +222,21 @@ The client reported network connectivity and initialized its WebUI transport.
 After about 145 seconds it reported an [unresponsive web helper](https://github.com/brianmayclone/anyos/issues/249).
 The test kept the sandbox enabled.
 
+In a later run, Steam and the Chromium helper reopened both 26,214,416-byte
+channels on the [same physical pages](https://github.com/brianmayclone/anyos/issues/252).
+The [POSIX shared memory limit](https://github.com/brianmayclone/anyos/issues/257)
+is one eighth of RAM per LXE root, capped at 256 MiB. All roots together can
+use up to one quarter of RAM, capped at 512 MiB. Ordinary tmpfs mounts
+have a separate budget. Both glibc ABIs now report semaphore
+[waiter counts](https://github.com/brianmayclone/anyos/issues/259) and
+[operator PIDs](https://github.com/brianmayclone/anyos/issues/262).
+
+The client reached `BrowserReady` and the Chromium helper wrote its
+JavaScript cache. The two local WebSocket services then rejected the
+[WebUI connection](https://github.com/brianmayclone/anyos/issues/267).
+A separate [intermittent wait](https://github.com/brianmayclone/anyos/issues/270)
+can still occur before the second channel opens.
+
 The RandR test needs `libxrandr-dev` and `libx11-dev` on the build host.
 A fresh guest installs `libxrandr2`. The unprivileged Debian Xlib client
 checks the current private root, primary output, CRTC and mode. The test

@@ -14,13 +14,13 @@ with external networking disabled. Each test used the built-in WXE loader.
 
 | Component | PE architecture | Result |
 | --- | --- | --- |
-| ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
+| ODT self-extractor | i386 | Launched a second PE32 process. The initial test returned `0xffffffff` after requesting `DeactivateActCtx`. That run predates [activation context support](https://github.com/brianmayclone/anyos/issues/258) |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | With the local x64 data set, read the XML through MSXML 6, opened a preparation window and started the signed 64-bit Click-to-Run executable. The launcher was waiting at 60 seconds |
-| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. Its child verified the signed bootstrap and version cabinet, read the product metadata and launched Click-to-Run. A diagnostic run returned 17000 and exposed a missing RPC endpoint. The newer worker creates the endpoint and reaches authentication setup |
+| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. Its child verified the signed bootstrap and version cabinet, read the product metadata and launched Click-to-Run. The worker created its local RPC endpoint, read the task configuration and loaded the Office UI library |
 | `InspectorOfficeGadget.exe` from `i320.cab` | i386 managed PE | A separate launch stopped at `mscoree.dll!_CorExeMain` with code 127 |
 | Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
-| `OfficeClickToRun.exe` | AMD64 | Executed its original C++ handlers, including a rethrow, and started worker threads. Several workers exited normally. The main process remained live during the deployment test |
+| `OfficeClickToRun.exe` | AMD64 | Executed its original C++ handlers, including a rethrow. The worker saved its installation settings and queued the `INSTALL` scenario. The `PROMPTUSER` task loaded `C2RUI.dll` |
 | `IntegratedOffice.exe` | AMD64 | Launched the adjacent `OfficeC2RClient.exe`. In a follow-up run the parent returned 3 and the client continued independently until its C++ exception |
 
 The retail probe passed the [window storage fault #110](https://github.com/brianmayclone/anyos/issues/110),
@@ -91,9 +91,24 @@ registry value. With the new [local RPC implementation](https://github.com/brian
 the worker registers the endpoint, starts its local server and enters
 installation mode. With [Win64 MSXML 6](https://github.com/brianmayclone/anyos/issues/243)
 the original installer reaches task creation. Both deployment paths
-reported worker exit 17001 during [scenario selection](https://github.com/brianmayclone/anyos/issues/247).
-Installing the service, completing deployment, activation and interactive
-use of Word and Excel remain open.
+previously reported worker exit 17001 during scenario selection.
+
+After the [XML attribute](https://github.com/brianmayclone/anyos/issues/250)
+and [C++ cast](https://github.com/brianmayclone/anyos/issues/247) fixes, the
+worker recognized its scenario. [Shared file descriptors](https://github.com/brianmayclone/anyos/issues/256)
+let worker threads persist the installation settings. When the prompt task
+loaded the signed UI library, existing workers needed its
+[thread-local storage](https://github.com/brianmayclone/anyos/issues/255).
+The loader now initializes these slots and rolls them back when an
+initialization routine rejects a library.
+
+The installer subsequently queried embedded manifests, display settings
+and window bounds. It reached foreground input registration and loaded
+the original icon resource and the system arrow cursor. The next checks
+cover [window state and callbacks](https://github.com/brianmayclone/anyos/issues/269).
+Reaching the prompt task does not establish that the prompt was usable.
+Service installation, deployment, activation and interactive use of Word
+and Excel remain open.
 
 ### Local RPC checks
 
@@ -217,9 +232,11 @@ python3 tests/compat/windows_office.py \
 The PE32 preparation and error windows use separate GDI surfaces.
 The four-cabinet test displayed the installer’s own error 30015-2031 (6)
 using the native font engine, with a working SysLink control in the
-separate UI probe. The `i386.exe lraw` fixture tests foreground
-`WM_INPUT` with a press and release on its client area. It accepts no
-background device registrations.
+separate UI probe. The `i386.exe lraw` and `hello.exe lraw` fixtures test
+foreground `WM_INPUT`. Press and release the left mouse button in the
+client area. The probes check the packet size, header, button transitions
+and token lifetime. They return 90 and 74 on success. Background device
+registrations remain unsupported.
 
 Add `--inspector-probe` to extract the package inspector with
 `cabextract` and run it independently on a fresh snapshot. The
@@ -239,8 +256,9 @@ the following options.
 
 The [ODT configuration mode](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/overview-office-deployment-tool)
 uses a local XML file with a visible UI and automatic license acceptance
-disabled. The runner supplies no account, license key or Office content
-stream. It reports launcher errors and Windows process exit codes
+disabled. The runner supplies no account or license key. Only the optional
+`--odt-payload` mode stages Office content streams from local media.
+It reports launcher errors and Windows process exit codes
 separately. A missing import, unhandled PE32 exception or guest thread
 crash fails the check even if the primary process exits successfully.
 Optional lookups after an exception no longer obscure the last preceding

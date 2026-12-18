@@ -149,9 +149,10 @@ complete. The updated runtime passes its sandbox checks with
 container and launches the original 64-bit Steam executable. The SDL
 updater opens, verifies its files and closes. LXE exposes the current
 display through [RandR](https://github.com/brianmayclone/anyos/issues/204).
-Steam now opens its animated loading screen and launches Chromium
-helper processes. The [web helper times out](https://github.com/brianmayclone/anyos/issues/249)
-before sign-in. Gameplay remains unverified.
+Steam opens its animated loading screen. The Chromium helper reaches
+`BrowserReady` and starts the WebUI. The client then reports a
+[local connection error](https://github.com/brianmayclone/anyos/issues/267).
+Sign-in and gameplay remain unverified.
 
 | Steam installation verification · LXE | Steam client startup · LXE |
 |:---:|:---:|
@@ -189,9 +190,9 @@ build reports its version. [Windows desktop support is in progress](https://gith
 in progress. The original [32-bit setup](docs/wxe/pe32.md) verifies
 the signed bootstrap and version cabinet, extracts the setup files and
 starts the 64-bit Click-to-Run process. That process runs its own C++
-exception handlers, writes diagnostic files and creates its local RPC
-endpoint. In a separate anyOS test, a real PE32 process sent Unicode
-arguments to a Win64 server and received the computed results. [Installation, Word and Excel](https://github.com/brianmayclone/anyos/issues/38)
+exception handlers and creates its local RPC endpoint. With local x64
+media it saves installation settings, queues the install task and loads
+the original Office UI library. [Installation, Word and Excel](https://github.com/brianmayclone/anyos/issues/38)
 remain unverified.
 
 | GIMP 2.10.34 · LXE | Vulkan cube · LXE |
