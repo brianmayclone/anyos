@@ -1070,6 +1070,10 @@ pub(super) fn route(path: &str) -> Route {
     }
 }
 
+pub(crate) fn native_path(path: &str) -> bool {
+    matches!(route(path), Route::Native)
+}
+
 pub(crate) fn volume(path: &str) -> Option<(Arc<Volume>, String)> {
     if let Route::Ram(volume, relative) = route(path) {
         Some((volume, relative))

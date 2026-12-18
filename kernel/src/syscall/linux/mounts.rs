@@ -345,7 +345,7 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
             rebase(local, &bind.target, source),
         ));
     }
-    if !pivoted(&table) {
+    if !pivoted(&table) && !matches!(bind.entry, Some(BindEntry::PinnedFile { .. })) {
         return None;
     }
     let source = rebase(local, &bind.target, &bind.source);
@@ -356,7 +356,7 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     let readonly = bind.flags & MS_RDONLY != 0;
     let backing = rebase(&source, "/", &root);
     let file = match &bind.entry {
-        Some(BindEntry::File(pin)) => {
+        Some(BindEntry::File(pin) | BindEntry::PinnedFile { source: pin, .. }) => {
             if local != bind.target.as_ref() || pin.path() != backing {
                 return Some(tmpfs::Route::Hidden);
             }
@@ -392,7 +392,12 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
     };
     let table = ns.bindings.lock();
     if !pivoted(&table) {
-        return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. }))) {
+        if let Some(pin) = pin.as_ref() {
+            let alias = table.iter().find(|b| Arc::ptr_eq(&b.pin, pin)
+                && matches!(b.entry, Some(BindEntry::PinnedFile { .. })) && b.source.as_ref() == local)?;
+            return Some(rebase(&alias.target, "/", &root));
+        }
+        return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. }))) {
             None
         } else {
             Some(path)
@@ -589,7 +594,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         .any(|b| linux_path_under_rootfs(&old, &b.target)
             || (b.ram.is_none() && !core::ptr::eq(b, entry)
                 && !(disk_root && disk_ancestor(b, &new))
-                && !(matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. })) && linux_path_under_rootfs(&new, &b.target))))
+                && !(matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. })) && linux_path_under_rootfs(&new, &b.target))))
     {
         return Err(EBUSY);
     }
@@ -1157,7 +1162,8 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
     }
     let target = bind_path(target)?;
     let mut table = ns.bindings.lock();
-    if !pivoted(&table) {
+    if !pivoted(&table) && !covering(&table, &target)
+        .is_some_and(|b| matches!(b.entry, Some(BindEntry::PinnedFile { .. }))) {
         return Err(EOPNOTSUPP);
     }
     let entry = table
@@ -1309,6 +1315,9 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         let target = bind_path(target)?;
         if source != target && pivoted(&ns.bindings.lock()) {
             return bind_subtree(&ns, &source, &target, flags & MS_REC != 0);
+        }
+        if source != target && source != dev_shm::PATH && flags & MS_REC != 0 {
+            return files::bind_before_pivot(&ns, &source, &target);
         }
         if source == target || source == dev_shm::PATH {
             if source != target && overlap(&source, &target) { return Err(EINVAL); }

@@ -2221,8 +2221,10 @@ static int launch_tmpfs(void) {
 }
 
 static int proc_container(void) {
-    char dir[] = "/tmp/pid-proc-XXXXXX";
+    char dir[] = "/tmp/pid-proc-XXXXXX", source[] = "/tmp/config-XXXXXX";
     CHECK(mkdtemp(dir));
+    int config = mkstemp(source);
+    CHECK(config >= 0 && write(config, "cfg", 3) == 3 && !close(config));
     int status;
     long pid = syscall(SYS_clone, CLONE_NEWNS | CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0);
     CHECK(pid >= 0);
@@ -2239,6 +2241,16 @@ static int proc_container(void) {
         CHECK(mount("proc", link, "proc", 0, NULL) < 0 && errno == EOPNOTSUPP);
         CHECK(!mount("proc", link, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL));
         CHECK(!close(target));
+        target = open("config", O_CREAT | O_WRONLY, 0600);
+        CHECK(target >= 0 && write(target, "old", 3) == 3 && !close(target));
+        target = open("config", O_PATH);
+        CHECK(target >= 0);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", target);
+        CHECK(!mount(source, link, NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!mount(NULL, link, NULL, MS_PRIVATE | MS_REC, NULL));
+        CHECK(!mount(NULL, link, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL));
+        CHECK(!close(target));
+        CHECK(unlink(source) < 0 && unlink("config") < 0);
         CHECK(!mkdir("sys", 0700));
         CHECK(!mount("sysfs", "sys", "sysfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL));
         CHECK(!access("sys/devices/system/cpu/online", R_OK));
@@ -2307,6 +2319,15 @@ static int proc_container(void) {
         CHECK(!access("/dev/shm/private", F_OK) && !umount("/dev/shm"));
         CHECK(!access("/dev/shm/covered", F_OK) && access("/dev/shm/private", F_OK) < 0);
         puts("NESTED SHM PASS");
+        int data = open("/config", O_RDONLY);
+        char value[3];
+        CHECK(data >= 0 && read(data, value, 3) == 3 && !memcmp(value, "cfg", 3) && !close(data));
+        CHECK(open("/config", O_WRONLY) < 0 && errno == EROFS);
+        CHECK(!umount("/config"));
+        data = open("/config", O_RDONLY);
+        CHECK(data >= 0 && read(data, value, 3) == 3 && !memcmp(value, "old", 3) && !close(data));
+        CHECK(!unlink("/config"));
+        puts("PINNED CONFIG PASS");
         CHECK(open("/sys/devices/system/cpu/online", O_WRONLY) < 0 && errno == EROFS);
         CHECK(!umount2("/sys", MNT_DETACH));
         CHECK(!umount2("/proc", MNT_DETACH));
@@ -2323,6 +2344,7 @@ static int proc_container(void) {
     CHECK(!rmdir(path));
     snprintf(path, sizeof path, "%s/sys", dir);
     CHECK(!rmdir(path) && !rmdir(dir));
+    CHECK(!unlink(source));
     puts("PRIVATE PROC MOUNT PASS");
     return 0;
 }

@@ -11,11 +11,8 @@ pub(super) fn change(ns: &Arc<MountNamespace>, target: u64, flags: u64) -> Resul
     if mode == MS_UNBINDABLE {
         return Err(EOPNOTSUPP);
     }
-    let raw = handlers::helpers::read_user_str_safe(target).ok_or(EFAULT)?;
-    if raw.is_empty() {
-        return Err(ENOENT);
-    }
-    let path = linux_absolute_path(raw);
+    // Resolve the held target exactly as the preceding bind operation.
+    let path = mount_path(target)?;
     let implicit = path == "/" || path == "/proc";
     if !implicit && !ns.bindings.lock().iter().any(|b| *b.target == path) {
         require_directory(&path)?;

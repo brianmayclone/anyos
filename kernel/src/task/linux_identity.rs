@@ -81,6 +81,10 @@ pub(crate) enum BindEntry {
     },
     Socket(Arc<crate::syscall::linux::SocketNode>),
     File(Arc<crate::fs::vfs::file_bind::Pin>),
+    PinnedFile {
+        source: Arc<crate::fs::vfs::file_bind::Pin>,
+        _covered: Arc<crate::fs::vfs::file_bind::Pin>,
+    },
     /// Keep a disk directory hidden by tmpfs from being renamed or
     /// replaced through another alias before the final detach.
     CoveredDirectory { _pin: Arc<crate::fs::vfs::file_bind::Pin> },
