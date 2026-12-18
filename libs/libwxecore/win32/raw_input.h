@@ -1,22 +1,34 @@
 // SPDX-License-Identifier: MIT
-// Included by messages.c under _M_IX86. Only native foreground events
+// Included by messages.c on both ABIs. Only native foreground events
 // enter this path. Posted messages are never interpreted as device data.
 typedef struct {
     u16 page, usage;
-    u32 flags, target;
+    u32 flags;
+    uintptr_t target;
 } RawDevice;
 typedef struct {
-    u32 type, size, device, param;
+    u32 type, size;
+    uintptr_t device, param;
     union {
         struct { u32 flags, buttons, state; int x, y; u32 extra; } mouse;
         struct { u16 scan, flags, reserved, vk; u32 message, extra; } key;
     };
 } RawInput;
-_Static_assert(sizeof(RawDevice) == 12 && sizeof(RawInput) == 40, "PE32 raw input ABI");
+enum { RAW_HEADER = offsetof(RawInput, mouse) };
+_Static_assert(sizeof(RawDevice) == 8 + sizeof(uintptr_t), "RAWINPUTDEVICE ABI");
+_Static_assert(RAW_HEADER == 8 + 2 * sizeof(uintptr_t), "RAWINPUTHEADER ABI");
+_Static_assert(sizeof(RawInput) == RAW_HEADER + 24, "RAWINPUT ABI");
+
+typedef struct {
+    uintptr_t h;
+    u32 tid, position;
+} RawPointer;
+static RawPointer raw_pointers[WINDOWS];
 
 static RawDevice registration[2];
 typedef struct {
-    u32 token, tid, target, removed;
+    uintptr_t target;
+    u32 token, tid, removed;
     RawInput input;
 } RawSlot;
 static RawSlot raw_slots[1024];
@@ -39,7 +51,7 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
             leave();
             return fail(50);
         }
-        if (d.target && !find_window(d.target)) {
+        if (d.target && !raw_owner(d.target)) {
             leave();
             return fail(1400);
         }
@@ -75,12 +87,12 @@ u32 WIN(GetRegisteredRawInputDevices, 12) GetRegisteredRawInputDevices(RawDevice
     return n;
 }
 
-static RawSlot *raw_slot(u32 token) {
+static RawSlot *raw_slot(uintptr_t token) {
     RawSlot *s = &raw_slots[token & 1023];
     return token && s->token == token && s->tid == me() ? s : NULL;
 }
-u32 WIN(GetRawInputData, 20) GetRawInputData(u32 token, u32 cmd, void *out, u32 *count, u32 header) {
-    if (!count || header != 16 || (cmd != 0x10000003 && cmd != 0x10000005)) {
+u32 WIN(GetRawInputData, 20) GetRawInputData(uintptr_t token, u32 cmd, void *out, u32 *count, u32 header) {
+    if (!count || header != RAW_HEADER || (cmd != 0x10000003 && cmd != 0x10000005)) {
         fail(87);
         return UINT32_MAX;
     }
@@ -93,7 +105,7 @@ u32 WIN(GetRawInputData, 20) GetRawInputData(u32 token, u32 cmd, void *out, u32 
     }
     RawInput input = slot->input;
     leave();
-    u32 n = cmd == 0x10000005 ? 16 : input.size;
+    u32 n = cmd == 0x10000005 ? RAW_HEADER : input.size;
     if (!out || *count < n) {
         *count = n;
         if (!out)
@@ -106,14 +118,17 @@ u32 WIN(GetRawInputData, 20) GetRawInputData(u32 token, u32 cmd, void *out, u32 
     return n;
 }
 
-void wxe_finish_input(u32 h, u32 token) {
+void wxe_finish_input(uintptr_t h, uintptr_t token) {
     enter();
     RawSlot *s = raw_slot(token);
     if (s && s->target == h && s->removed)
         *s = (RawSlot){0};
     leave();
 }
-static void raw_destroy(u32 h) {
+static void raw_destroy(uintptr_t h) {
+    for (unsigned i = 0; i < WINDOWS; ++i)
+        if (raw_pointers[i].h == h)
+            raw_pointers[i] = (RawPointer){0};
     for (unsigned i = 0; i < 2; ++i)
         if (registration[i].target == h)
             registration[i] = (RawDevice){0};
@@ -124,7 +139,7 @@ static void raw_destroy(u32 h) {
 
 // Called with the queue lock held. Reserve a slot only for WM_INPUT, and
 // retire a previously consumed packet if DefWindowProc was not called.
-static void raw_removed(u32 token) {
+static void raw_removed(uintptr_t token) {
     RawSlot *s = raw_slot(token);
     if (s) {
         for (unsigned i = 0; i < 1024; ++i)
@@ -133,16 +148,19 @@ static void raw_removed(u32 token) {
         s->removed = 1;
     }
 }
-static void raw_event(u32 h, u32 msg, u32 w, u32 l) {
+static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l) {
     int key = msg == 0x100 || msg == 0x101;
     if (!key && (msg < 0x200 || msg > 0x205 || msg == 0x203))
         return;
     RawDevice reg = registration[key];
-    Owner *source = find_window(h);
-    Owner *target = reg.target ? find_window(reg.target) : source;
-    if (!source || !target || !reg.usage || count + reserved + 2 > LIMIT)
+    if (!reg.usage || count + reserved + 2 > LIMIT)
         return;
-    RawInput input = {.type = key, .size = key ? 32 : 40, .device = key ? 2 : 1};
+    u32 source_tid = raw_owner(h);
+    uintptr_t target = reg.target ? reg.target : h;
+    u32 tid = reg.target ? raw_owner(target) : source_tid;
+    if (!source_tid || !tid)
+        return;
+    RawInput input = {.type = key, .size = RAW_HEADER + (key ? 16 : 24), .device = key ? 2 : 1};
     if (key) {
         // anyUI reports virtual keys. A zero MakeCode denotes no scan code.
         input.key.vk = w;
@@ -151,21 +169,71 @@ static void raw_event(u32 h, u32 msg, u32 w, u32 l) {
     } else {
         static const u32 button[] = {0, 1, 2, 0, 4, 8};
         input.mouse.buttons = button[msg - 0x200];
-        if (source->have_pointer) {
-            input.mouse.x = (int16_t)l - (int16_t)source->last_pointer;
-            input.mouse.y = (int16_t)(l >> 16) - (int16_t)(source->last_pointer >> 16);
+        RawPointer *free_slot = NULL;
+        for (unsigned i = 0; i < WINDOWS; ++i) {
+            RawPointer *p = raw_pointers + i;
+            if (p->h == h) {
+                input.mouse.x = (int16_t)l - (int16_t)p->position;
+                input.mouse.y = (int16_t)(l >> 16) - (int16_t)(p->position >> 16);
+                free_slot = p;
+                break;
+            }
+            if (!p->h && !free_slot)
+                free_slot = p;
         }
-        source->last_pointer = l;
-        source->have_pointer = 1;
+        if (free_slot)
+            *free_slot = (RawPointer){h, source_tid, l};
     }
     for (u32 i = 0; i < 1024; ++i) {
         u32 token = 0x70000000 | (++raw_serial & 0x0fffffff);
         RawSlot *s = &raw_slots[token & 1023];
         if (s->token)
             continue;
-        *s = (RawSlot){.token = token, .tid = target->tid, .target = target->h, .input = input};
-        queue[count++] = (Message){.tid = target->tid, .category = 0x400,
-            .data = {.h = target->h, .msg = 0xff, .l = token, .ticks = GetTickCount()}};
+        *s = (RawSlot){.token = token, .tid = tid, .target = target, .input = input};
+        queue[count++] = (Message){.tid = tid, .category = 0x400,
+            .data = {.h = target, .msg = 0xff, .l = token, .ticks = GetTickCount()}};
         return;
     }
 }
+
+#ifdef _M_X64
+static void raw_release_thread(u32 tid) {
+    for (unsigned i = 0; i < WINDOWS; ++i)
+        if (raw_pointers[i].tid == tid)
+            raw_pointers[i] = (RawPointer){0};
+    for (unsigned i = 0; i < 1024; ++i)
+        if (raw_slots[i].tid == tid)
+            raw_slots[i] = (RawSlot){0};
+    for (unsigned i = 0; i < 2; ++i) {
+        uintptr_t h = registration[i].target;
+        if (h) {
+            u32 owner = raw_owner(h);
+            if (!owner || owner == tid)
+                registration[i] = (RawDevice){0};
+        }
+    }
+}
+
+// The native destroy thunk invokes the application's WM_DESTROY procedure.
+// Never run an application callback under the message queue lock.
+DISPATCH_IMPORT int WxeDestroyWindow(uintptr_t);
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
+    if (!WxeDestroyWindow(h))
+        return 0;
+    enter();
+    raw_destroy(h);
+    leave();
+    return 1;
+}
+uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
+    (void)w;
+    if (msg == 0xff)
+        wxe_finish_input(h, l);
+    if (msg == 0x10)
+        DestroyWindow(h);
+    return 0;
+}
+uintptr_t WIN(DefWindowProcA, 16) DefWindowProcA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
+    return DefWindowProcW(h, msg, w, l);
+}
+#endif

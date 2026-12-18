@@ -415,19 +415,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:profile:display-caps" => raw_syscall_stub(libwxeui::DISPLAY_CAPS),
         "anyui:window:show" => raw_syscall_stub(libwxeui::SHOW),
         "anyui:window:destroy" => destroy_window_stub(),
-        "wxe-ui:window:defproc-a" | "wxe-ui:window:defproc-w" => {
-            // DefWindowProc handles WM_CLOSE by destroying the window. Keep
-            // WM_DESTROY callbacks in user mode just like DestroyWindow.
-            let mut code = vec![
-                0x83, 0xfa, 0x10, 0x75, 13, // cmp edx,WM_CLOSE / jne return zero
-                0x48, 0x83, 0xec, 0x28, // sub rsp,40
-                0xe8, 7, 0, 0, 0, // call destroy
-                0x48, 0x83, 0xc4, 0x28, // add rsp,40
-                0x31, 0xc0, 0xc3, // xor eax,eax / ret
-            ];
-            code.extend_from_slice(&destroy_window_stub());
-            code
-        }
         "anyui:window:invalidate" => raw_syscall_stub(libwxeui::INVALIDATE),
         "anyui:window:key-state" => raw_syscall_stub(libwxeui::KEY_STATE),
         "anyui:window:cursor-pos" => raw_syscall_stub(libwxeui::CURSOR_POS),

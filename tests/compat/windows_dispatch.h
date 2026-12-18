@@ -146,6 +146,37 @@ static uintptr_t window_proc(uintptr_t h, unsigned message, uintptr_t w, uintptr
     (void)h;
     return message == 0x401 ? w + l : message == 0x81;
 }
+#include "windows_raw_input.h"
+IMPORT int ShowWindow(uintptr_t, int);
+IMPORT uintptr_t GetStdHandle(unsigned);
+IMPORT int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
+int test_raw_window(void) {
+    static const uintptr_t wc[10] = {80, (uintptr_t)window_proc, 0, 0, 0, 0, 0, 0, (uintptr_t)L"WXE64Raw", 0};
+    uint16_t atom = RegisterClassExW(wc);
+    uintptr_t h = CreateWindowExW(0, atom, L"Raw input", 0x90000000, 0, 0, 360, 140, 0, 0, 0, NULL);
+    if (!atom || !h || !raw_registration_test(h, 1))
+        return 71;
+    ShowWindow(h, 5);
+    unsigned n;
+    WriteFile(GetStdHandle(-11), "WXE_RAW_READY\n", 14, &n, NULL);
+    for (unsigned i = 0; i < 8000 && raw_buttons != 3; ++i) {
+        ProbeMessage msg;
+        if (PeekMessageW(&msg, 0, 0, 0, 1)) {
+            if (msg.message == 0xff) {
+                if (msg.h != h || !raw_message_test(h, msg.l))
+                    return 72;
+            } else {
+                DispatchMessageW(&msg);
+            }
+        } else {
+            Sleep(5);
+        }
+    }
+    if (raw_buttons != 3 || !DestroyWindow(h) ||
+        GetRegisteredRawInputDevices(NULL, &n, sizeof(ProbeRawDevice)) || n)
+        return 73;
+    return 74;
+}
 static unsigned message_worker(void *arg) {
     return !PostThreadMessageW(*(unsigned *)arg, 0x402, test_key, test_overlapped);
 }
@@ -155,7 +186,7 @@ static void test_messages(void) {
     uintptr_t hwnd = CreateWindowExW(0, atom, L"worker", 0, 0, 0, 0, 0, UINTPTR_MAX - 2, 0, 0, NULL);
     unsigned pid, self = GetCurrentThreadId();
     if (!atom || !hwnd || GetWindowThreadProcessId(hwnd, &pid) != self || pid != GetCurrentProcessId() ||
-        !PostMessageW(hwnd, 0x401, test_key, 7) || MsgWaitForMultipleObjects(0, NULL, 0, 0, 1) != 258 ||
+        !raw_registration_test(hwnd, 0) || !PostMessageW(hwnd, 0x401, test_key, 7) || MsgWaitForMultipleObjects(0, NULL, 0, 0, 1) != 258 ||
         MsgWaitForMultipleObjectsEx(0, NULL, 0, 8, 0))
         ExitProcess(192);
     ProbeMessage msg;

@@ -30,7 +30,7 @@ typedef struct {
     u32 h, tid, root, user, dialog_user, dialog_result;
     WindowInfo info;
     u8 *extra;
-    u32 generation, last_pointer, have_pointer;
+    u32 generation;
     Annotation *annotations;
 } Owner;
 static u32 generation;
@@ -110,7 +110,17 @@ static Owner *find_window(u32 h) {
     return NULL;
 }
 
+static u32 raw_owner(uintptr_t h) {
+    Owner *o = find_window(h);
+    return o ? o->tid : 0;
+}
+#else
+static u32 raw_owner(uintptr_t h) { return WxeWindowOwner(h); }
+#endif
+
 #include "raw_input.h"
+
+#ifdef _M_IX86
 
 Annotation **wxe_acc_lock(u32 hwnd, u32 *serial) {
     enter();
@@ -319,6 +329,7 @@ void release_queue(void) {
 static void release_queue(void *token) {
     u32 tid = (u32)(uintptr_t)token;
     enter();
+    raw_release_thread(tid);
 #endif
     for (unsigned i = 0; i < THREADS; i++)
         if (threads[i] == tid)
@@ -425,9 +436,7 @@ static int poll_native(uintptr_t painting) {
         leave();
         return POLL_PAINT;
     }
-#ifdef _M_IX86
     raw_event(event[0], msg, event[2], event[3]);
-#endif
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16
                    : msg >= 0x100 && msg <= 0x109 ? 1
@@ -530,10 +539,8 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
         *out = m->data;
         m->seen = 1;
         if (flags & 1) {
-#ifdef _M_IX86
             if (m->category == 0x400)
                 raw_removed(m->data.l);
-#endif
             remove_event(i);
         }
         leave();
