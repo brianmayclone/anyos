@@ -93,6 +93,7 @@ Spalte summiert die zehn gemessenen Runden einschließlich Vorbereitung.
 | 130 mit schnellerer Suche in der Prototypkette und parallelen Builds | 1,26 ± 0,087 | 434,333 |
 | 131 mit korrigierten CSS-Drehungen, maximiertem Fenster und parallelen GPU-Tests | 1,24 ± 0,061 | 430,635 |
 | 133 mit korrigierter CSS-Kaskade und verschachtelten Flex-Zeilen, maximiertes Fenster | 1,89 ± 0,045 | 285,623 |
+| 134 mit optimierten JS-Vergleichen und korrigierten Eingabefeldern, maximiertes Fenster | 2,04 ± 0,056 | 278,625 |
 
 Lauf 133 auf Stand `78e731a59` lief mit serieller Protokollierung ohne
 weitere Testgäste und ohne Bildschirmaufnahme. Die Prüfung bestätigte 200
@@ -103,6 +104,14 @@ Allein das Abhaken der Preact-Liste dauerte im Median 1.570 ms.
 Die Unterschiede in der Systemlast erlauben keine isolierte Aussage zur
 Wirkung der Layoutänderungen. Das [Zwischenziel von 5 bis 7 Punkten](https://github.com/brianmayclone/anyos/issues/517)
 bleibt offen.
+
+Lauf 134 mit Surf und libwebview auf Stand `5c7515ea1` lief ohne weitere
+Testgäste. Die Prüfung bestätigte 200 Frames und 580 vollständige
+Aktionspaare. TodoMVC-Preact-Complex-DOM benötigte im Median 3180,5 ms,
+davon 1349,5 ms zum Abhaken der Liste. Bei React-Stockcharts-SVG stieg
+der asynchrone Anteil der Render-Aktion von 25 ms in Runde 1 auf
+469 ms in Runde 10. Bereits in Lauf 133 stieg er von 27 auf 498 ms.
+Die Ursache ist offen.
 
 Ein ergänzender Host-Test mit dem Preact-Bundle von Speedometer 3.1
 verglich vier Laufpaare in wechselnder Reihenfolge. Nach dem Anlegen von
