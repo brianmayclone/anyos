@@ -32,13 +32,25 @@ test "$pull" = 0 && test "$run" = 0
 def main():
     cli = parser()
     cli.description = __doc__
-    cli.add_argument("--hello-world", action="store_true",
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--podman-offline", action="store_true",
+                      help="run the previously pulled image in a prepared guest using private loopback")
+    mode.add_argument("--hello-world", action="store_true",
                      help="also test both local runtimes with the official Docker Hub image")
     args = cli.parse_args()
+    if args.podman_offline and not args.image:
+        cli.error("--podman-offline requires --image with Podman and the official image already installed")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     disk = args.image or stage(args, prepare)
     with boot(args, disk, install=not args.image, online=args.hello_world) as guest:
+        tool = "lxe run /usr/bin/podman --storage-driver vfs"
+        offline = tool + " run --pull never --rm --network none docker.io/library/hello-world"
+        if args.podman_offline:
+            out = guest.command(offline, 240)
+            check(b"Hello from Docker!" in out, "missing Podman container greeting")
+            print("Podman local image passed with --network none")
+            return
         if not args.image:
             check(b"bootstrap complete" in guest.command("lxe setup", 1800), "LXE setup failed")
             guest.command("lxe apt install -y podman docker.io", 1200)
@@ -51,7 +63,6 @@ def main():
         ]:
             out = guest.command(f"lxe run /usr/{binary} --version")
             check(re.search(marker, out), f"missing version from {binary}")
-        tool = "lxe run /usr/bin/podman --storage-driver vfs"
         check(b"REPOSITORY" in guest.command(tool + " images"), "Podman image store unavailable")
         if not args.hello_world:
             print("CLI and image listing passed. Container execution remains unverified.")
@@ -61,7 +72,8 @@ def main():
             ("docker pull/run", "lxe run /bin/sh /opt/docker-test.sh"),
             ("podman pull", tool + " pull docker.io/library/hello-world"),
             ("podman images", tool + " images"),
-            ("podman run", tool + " run --pull never --rm docker.io/library/hello-world"),
+            ("podman run offline", offline),
+            ("podman run default", tool + " run --pull never --rm docker.io/library/hello-world"),
         ]:
             print(command, flush=True)
             guest.enter(command)

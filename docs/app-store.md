@@ -85,22 +85,29 @@ Some registry requests stalled during repeated guest tests.
 ```sh
 lxe run /usr/bin/podman --storage-driver=vfs pull docker.io/library/hello-world
 lxe run /usr/bin/podman --storage-driver=vfs images
+lxe run /usr/bin/podman --storage-driver=vfs run --pull never --rm --network none docker.io/library/hello-world
 lxe run /usr/bin/podman --storage-driver=vfs run --pull never --rm docker.io/library/hello-world
 ```
 
-LXE now enforces a per-launch [cgroup v1 devices controller](https://github.com/brianmayclone/anyos/issues/384).
+The first run uses private loopback. It printed **Hello from Docker!** and
+exited with code 0 in a fresh anyOS guest using the saved image. The final
+command exercises the default CNI network separately.
+
+LXE enforces per-launch cgroup v1 [devices](https://github.com/brianmayclone/anyos/issues/384)
+and [pids](https://github.com/brianmayclone/anyos/issues/467) policies.
 A separate Podman run with `--network none` creates
 [UTS and IPC namespaces](https://github.com/brianmayclone/anyos/issues/393).
 The runtime mounts private [proc and sysfs views](https://github.com/brianmayclone/anyos/issues/429),
 [devpts](https://github.com/brianmayclone/anyos/issues/430) and
 [POSIX message queues](https://github.com/brianmayclone/anyos/issues/434). After [binding the hosts file](https://github.com/brianmayclone/anyos/issues/441)
 and [shared memory](https://github.com/brianmayclone/anyos/issues/448), crun mounts
-[read-only views of both controllers](https://github.com/brianmayclone/anyos/issues/454).
+[read-only controller views](https://github.com/brianmayclone/anyos/issues/454).
 The runtime creates six [private character devices](https://github.com/brianmayclone/anyos/issues/453)
 and verifies [ownership through open descriptors](https://github.com/brianmayclone/anyos/issues/461).
 It generates a seccomp profile, protects [the sysctl subtree](https://github.com/brianmayclone/anyos/issues/464)
-and switches to the container root. Podman exits with 126 at
-[PR_SET_KEEPCAPS](https://github.com/brianmayclone/anyos/issues/469).
+and switches to the container root. After the [capability transition](https://github.com/brianmayclone/anyos/issues/469),
+Podman [connects to conmon](https://github.com/brianmayclone/anyos/issues/476)
+and starts the image.
 
 Separate [seccomp tests](https://github.com/brianmayclone/anyos/issues/463) verify
 classic BPF filter enforcement on x86-64 and i386. The implemented actions are
@@ -117,14 +124,17 @@ The [read-only cgroup bind](https://github.com/brianmayclone/anyos/issues/436) s
 Docker mounted POSIX message queues and [private shared memory](https://github.com/brianmayclone/anyos/issues/444).
 After [binding the generated configuration files](https://github.com/brianmayclone/anyos/issues/441),
 runc created the six devices and completed a [multithreaded root switch](https://github.com/brianmayclone/anyos/issues/459).
-The furthest diagnostic run exited with 125 when runc tried to
-[mask the firmware path](https://github.com/brianmayclone/anyos/issues/468).
+After [checking the firmware path](https://github.com/brianmayclone/anyos/issues/468),
+the furthest diagnostic run exited with 125 while runc tried to
+[load the seccomp filter](https://github.com/brianmayclone/anyos/issues/477).
 Some retries encountered an earlier [shim connection failure](https://github.com/brianmayclone/anyos/issues/465).
-Neither run reached the greeting.
+Docker Engine has yet to reach the greeting.
 
 The [guest test](../tests/compat/linux_containers.py) installs both packages in a
 fresh anyOS image. Add `--hello-world` to test both engines against Docker Hub.
 The test requires successful pulls and the greeting from each local container.
+To repeat only the successful local Podman run, use `--podman-offline` with
+`--image` pointing to a guest disk containing Podman and the saved image.
 Track progress in [#349](https://github.com/brianmayclone/anyos/issues/349).
 
 
