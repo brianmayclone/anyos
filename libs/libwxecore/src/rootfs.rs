@@ -1530,6 +1530,7 @@ user32.dll!GetMonitorInfoW=forward:wxegdi.dll!GetMonitorInfoW
 user32.dll!MonitorFromPoint=forward:wxegdi.dll!MonitorFromPoint
 user32.dll!MonitorFromWindow=forward:wxegdi.dll!MonitorFromWindow
 user32.dll!InvalidateRect=anyui:window:invalidate
+user32.dll!GetAsyncKeyState=anyui:window:async-key-state
 user32.dll!GetKeyState=anyui:window:key-state
 user32.dll!GetCursorPos=anyui:window:cursor-pos
 user32.dll!WxeSetCursorVisible=wxe-ui:window:cursor-visible

@@ -1276,7 +1276,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         return done as u64;
     }
-    if nr == GET_FOREGROUND {
+    if matches!(nr, GET_FOREGROUND | ASYNC_KEY_STATE) {
         // Only the calling process owns these HWNDs. Never disclose a
         // foreign surface, and never infer activation from creation order.
         return desktop(pd, |d| {
@@ -1290,7 +1290,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 (surface.foreground.load(Ordering::Acquire) != 0
                     && surface.closed.load(Ordering::Acquire) == 0
                     && surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0)
-                    .then_some(w.shm as u64)
+                    .then(|| if nr == ASYNC_KEY_STATE {
+                        surface.keys.take(regs.r10 as u32) as u64
+                    } else {
+                        w.shm as u64
+                    })
             }).unwrap_or(0)
         }).unwrap_or(0);
     }

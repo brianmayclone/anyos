@@ -95,7 +95,8 @@ pub const CONTROL_PIXELS: u32 = 0x0160;
 pub const TOP_WINDOW: u32 = 0x0161;
 pub const RELATED_WINDOW: u32 = 0x0162;
 pub const GET_FOREGROUND: u32 = 0x0163;
-pub const LAST_SERVICE: u32 = GET_FOREGROUND;
+pub const ASYNC_KEY_STATE: u32 = 0x0164;
+pub const LAST_SERVICE: u32 = ASYNC_KEY_STATE;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;
@@ -251,6 +252,7 @@ pub struct Surface {
     pub move_pending: AtomicU32,
     /// Written by the native window host on compositor focus transitions.
     pub foreground: AtomicU32,
+    pub keys: AsyncKeys,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 
@@ -267,6 +269,54 @@ pub fn surface_size(w: u32, h: u32) -> Option<usize> {
         return None;
     }
     Some(PIXELS + (w * h * 4) as usize)
+}
+
+/// Only updated by the native host of this surface. A single atomic byte
+/// keeps the held bit and the consumable press edge consistent on release.
+#[repr(transparent)]
+pub struct AsyncKeys([AtomicU8; 256]);
+
+impl AsyncKeys {
+    pub fn update(&self, vk: u32, down: bool) {
+        let Some(key) = self.0.get(vk as usize) else { return };
+        if down {
+            key.fetch_update(Ordering::AcqRel, Ordering::Acquire, |v|
+                (v & 2 == 0).then_some(3)).ok();
+        } else {
+            key.fetch_and(1, Ordering::AcqRel);
+        }
+    }
+
+    pub fn take(&self, vk: u32) -> u16 {
+        let Some(key) = self.0.get(vk as usize) else { return 0 };
+        let bits = key.fetch_and(2, Ordering::AcqRel) as u16;
+        ((bits & 2) << 14) | (bits & 1)
+    }
+
+    pub fn clear(&self) {
+        for key in &self.0 {
+            key.store(0, Ordering::Release);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn asynchronous_state_consumes_only_press_edges() {
+    let keys = AsyncKeys(core::array::from_fn(|_| AtomicU8::new(0)));
+    keys.update(65, true);
+    assert_eq!(keys.take(65), 0x8001);
+    keys.update(65, true);
+    assert_eq!(keys.take(65), 0x8000);
+    keys.update(65, false);
+    assert_eq!(keys.take(65), 0);
+    keys.update(1, true);
+    keys.update(1, false);
+    assert_eq!(keys.take(1), 1);
+    keys.update(255, true);
+    keys.clear();
+    assert_eq!(keys.take(255), 0);
+    assert_eq!(keys.take(256), 0);
 }
 
 impl Surface {

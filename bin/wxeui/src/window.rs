@@ -49,7 +49,10 @@ pub fn run(args: &str) {
         flags,
     );
     win.on_focus(move |_| surface.foreground.store(1, Ordering::Release));
-    win.on_blur(move |_| surface.foreground.store(0, Ordering::Release));
+    win.on_blur(move |_| {
+        surface.foreground.store(0, Ordering::Release);
+        surface.keys.clear();
+    });
     let canvas = ui::Canvas::new(lw, lh);
     if scale != 100 && !canvas.set_pixel_size(width.max(1), height.max(1)) {
         surface.closed.store(1, Ordering::Release);
@@ -72,11 +75,14 @@ pub fn run(args: &str) {
             2 => WM_RBUTTONDOWN,
             _ => return,
         };
+        surface.keys.update(button, true);
         BUTTON.store(button, Ordering::Relaxed);
         surface.push(message, button, xy(x, y));
     });
     canvas.on_mouse_up(move |x, y, _| {
-        let message = match BUTTON.swap(0, Ordering::Relaxed) {
+        let button = BUTTON.swap(0, Ordering::Relaxed);
+        surface.keys.update(button, false);
+        let message = match button {
             1 => WM_LBUTTONUP,
             2 => WM_RBUTTONUP,
             _ => return,
@@ -87,6 +93,9 @@ pub fn run(args: &str) {
         surface.push(WM_MOUSEMOVE, BUTTON.load(Ordering::Relaxed), xy(x, y))
     });
     let key_event = move |k: &ui::KeyEvent, down: bool| {
+        surface.keys.update(0x10, k.shift());
+        surface.keys.update(0x11, k.ctrl());
+        surface.keys.update(0x12, k.alt());
         let vk = match k.keycode {
             ui::KEY_BACKSPACE => 8,
             ui::KEY_TAB => 9,
@@ -105,6 +114,7 @@ pub fn run(args: &str) {
             _ if k.char_code <= 127 => (k.char_code as u8).to_ascii_uppercase() as u32,
             _ => return,
         };
+        surface.keys.update(vk, down);
         // Preserve the translated character until TranslateMessage. The
         // kernel publishes the normal Win32 repeat count in MSG.lParam.
         let ch = match vk {

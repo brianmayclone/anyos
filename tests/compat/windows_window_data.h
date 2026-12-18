@@ -181,6 +181,12 @@ static int test_window_data(int visible) {
     int (*write32)(uintptr_t, int, int) = GetProcAddress(user, "SetWindowLongW");
     if (!read_field || !write_field || !read32 || !write32 || !call_previous || !valid_window)
         return 0;
+    uintptr_t (*foreground)(void) = GetProcAddress(user, "GetForegroundWindow");
+    short (*key_state)(int) = GetProcAddress(user, "GetAsyncKeyState");
+    unsigned (*double_click)(void) = GetProcAddress(user, "GetDoubleClickTime");
+    if (!foreground || !key_state || !double_click || !double_click() ||
+        foreground() || key_state(65) || key_state(-1))
+        return 0;
     uintptr_t (*field)(uintptr_t, int) = GetProcAddress(user, "GetClassLongPtrW");
     unsigned (*field32)(uintptr_t, int) = GetProcAddress(user, "GetClassLongW");
     if (!field || !field32 || field(0, -32) || GetLastError() != 1400)
@@ -199,6 +205,14 @@ static int test_window_data(int visible) {
             field(h, -26) != 3 || field(h, -20) != 8 || field(h, -18) != 9 ||
             field(h, 1) || GetLastError() != 1413 || field32(h, 5) || GetLastError() != 1413)
             return 0;
+        if (visible) {
+            for (unsigned attempt = 0; attempt < 100 && foreground() != h; attempt++)
+                Sleep(10);
+            if (foreground() != h || key_state(256))
+                return 0;
+        } else if (foreground()) {
+            return 0;
+        }
         if (data_events != 3 || read_field(h, -4) != (uintptr_t)subclass_proc ||
             read_field(h, -8) != parent || read_field(h, -16) != style ||
             read_field(h, 1) != field_value || write_field(h, 2, 0) || GetLastError() != 1413 ||
@@ -208,7 +222,7 @@ static int test_window_data(int visible) {
             return 0;
         ProbeMessage msg;
         if (!PeekMessageW(&msg, h, 0x402, 0x402, 1) || DispatchMessageW(&msg) != field_value ||
-            !DestroyWindow(h) || data_events != 15 || valid_window(h) ||
+            !DestroyWindow(h) || foreground() || data_events != 15 || valid_window(h) ||
             read_field(h, -21) || GetLastError() != 1400)
             return 0;
         // A destroyed top-level window must not terminate the UI thread.

@@ -330,6 +330,7 @@ int WIN(SetForegroundWindow, 4) SetForegroundWindow(u32 hwnd) {
     return BringWindowToTop(hwnd);
 }
 u32 WIN(GetWindow, 8) GetWindow(u32 hwnd, u32 cmd) { return wxe_call(0x162, hwnd, cmd, 0, 0); }
+short WIN(GetAsyncKeyState, 4) GetAsyncKeyState(int vk) { return (short)wxe_call(0x164, vk, 0, 0, 0); }
 u32 WIN(GetForegroundWindow, 0) GetForegroundWindow(void) { return wxe_call(0x163, 0, 0, 0, 0); }
 u32 WIN(GetTopWindow, 4) GetTopWindow(u32 hwnd) { return wxe_call(0x161, hwnd, 0, 0, 0); }
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) { return wxe_call(0x12c, hwnd, 0, 0, 0); }
