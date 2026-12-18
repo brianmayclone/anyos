@@ -382,13 +382,19 @@ pub(crate) fn set_current_network_namespace(next: Option<NetworkRef>) -> Option<
     core::mem::replace(&mut sched.threads[idx].linux_identity.network, next)
 }
 
-pub(crate) fn set_linux_identity(tid: u32, state: crate::task::linux_identity::LinuxIdentity) {
+pub(crate) fn set_linux_identity(tid: u32, mut state: crate::task::linux_identity::LinuxIdentity) {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
         if let Some(idx) = sched.find_idx(tid) {
             if let Some(ns) = &state.pids {
                 let _ = ns.init.compare_exchange(0, tid, core::sync::atomic::Ordering::Release,
                     core::sync::atomic::Ordering::Relaxed);
+            }
+            // Credential and namespace changes must not restore a stale
+            // membership when a supervisor concurrently moves this task.
+            let old = &sched.threads[idx].linux_identity.devices;
+            if old.as_ref().zip(state.devices.as_ref()).is_some_and(|(a,b)| a.same_tree(b)) {
+                state.devices = old.clone();
             }
             let previous = core::mem::replace(&mut sched.threads[idx].linux_identity, state);
             drop(guard);

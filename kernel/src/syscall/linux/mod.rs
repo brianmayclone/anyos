@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 mod abi;
 mod event;
+mod devices;
 mod fb;
 mod fifo;
 mod fs;
@@ -623,7 +624,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_FCHDIR => linux_fchdir(a1 as u32),
         LINUX_SYS_RENAME => linux_rename(a1, a2),
         LINUX_SYS_MKDIR => linux_mkdir(a1, a2),
-        LINUX_SYS_MKNOD => fifo::mknodat(LINUX_AT_FDCWD, a1, a2),
+        LINUX_SYS_MKNOD => fifo::mknodat(LINUX_AT_FDCWD, a1, a2, a3),
         LINUX_SYS_RMDIR => linux_rmdir_path(a1),
         LINUX_SYS_CREAT => linux_creat(a1, a2),
         LINUX_SYS_LINK => linux_link(a1, a2),
@@ -739,7 +740,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_TGKILL => linux_tgkill(linux_i32_arg(a1), linux_i32_arg(a2), a3),
         LINUX_SYS_UTIMES => linux_futimesat(LINUX_AT_FDCWD, a1, a2),
         LINUX_SYS_MKDIRAT => linux_mkdirat(linux_i32_arg(a1), a2, a3),
-        LINUX_SYS_MKNODAT => fifo::mknodat(linux_i32_arg(a1), a2, a3),
+        LINUX_SYS_MKNODAT => fifo::mknodat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FCHOWNAT => {
             linux_fchownat(linux_i32_arg(a1), a2, linux_u32_arg(a3), linux_u32_arg(a4))
         }

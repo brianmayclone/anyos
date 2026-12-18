@@ -165,6 +165,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
 
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = lookup_path!(path);
+    if !devices::may_open(&mounts::pseudo(&abs), linux_flags) { return linux_err(EPERM); }
     if let Some(result) = ptmx::open(&mounts::pseudo(&abs), linux_flags) {
         return result;
     }
@@ -200,6 +201,11 @@ pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> 
 }
 
 fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u64) -> u64 {
+    if path.contains(devices::MOUNT) {
+        if let Some((file, id)) = devices::lookup(&mounts::pseudo(&linux_strip_rootfs(path))) {
+            return devices::open(file, id, linux_flags);
+        }
+    }
     const LINUX_O_DIRECTORY: u64 = 0o200000;
     const LINUX_O_EXCL: u64 = 0o200;
     const LINUX_O_NOFOLLOW: u64 = 0o400000;
@@ -236,6 +242,9 @@ fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u
             return linux_err(errno);
         }
     };
+    if resolved_path.contains("/dev/") && !devices::may_open(&linux_strip_rootfs(&resolved_path), linux_flags) {
+        return linux_err(EPERM);
+    }
     if nofollow
         && matches!(
             crate::fs::vfs::lstat(&resolved_path),
@@ -1147,6 +1156,7 @@ pub(super) fn linux_mkdirat(dirfd: i32, path_ptr: u64, mode: u64) -> u64 {
 }
 
 fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
+    if let Some(result) = devices::change_dir(path, true) { return result; }
     // Follow links in the parent directory. Even a dangling link at the
     // final component occupies the name and must cause EEXIST.
     let resolved = match linux_resolve_translated_path(path, false, true) {
@@ -1196,6 +1206,9 @@ pub(super) fn linux_unlinkat(dirfd: i32, path_ptr: u64, flags: u64) -> u64 {
 }
 
 pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
+    if remove_dir {
+        if let Some(result) = devices::change_dir(path, false) { return result; }
+    }
     if mounts::readonly(path) { return linux_err(30); }
     if mounts::busy(path) {
         return linux_err(EBUSY);
@@ -1896,6 +1909,7 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
 }
 
 fn virtual_statfs(file: u16, ptr: u64) -> u64 {
+    if devices::mounted(file) { return write_statfs(ptr, 0x27e0_eb, 60, 0, 0); }
     if namespace_type(file).is_some() {
         return write_statfs(ptr, 0x6E73_6673, 0, 0, 0);
     }

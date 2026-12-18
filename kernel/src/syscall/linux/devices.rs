@@ -1,0 +1,433 @@
+//! Linux cgroup v1 interface to the native per-launch device controller.
+//! Directory handles carry a non-reused kernel ID. No policy is stored in
+//! the rootfs, and removing a group invalidates outstanding control files.
+use super::*;
+use crate::{
+    fs::{
+        fd_table::{FdFlags, FdKind},
+        vfs::tmpfs,
+    },
+    task::{
+        device_groups::{Error, Membership, Selector},
+        scheduler,
+    },
+};
+use alloc::format;
+use core::fmt::Write;
+
+pub(super) const MOUNT: &str = "/sys/fs/cgroup";
+const ROOT: &str = "/sys/fs/cgroup/devices";
+pub(super) const DIR: u16 = 0x400;
+const PROCS: u16 = DIR + 1;
+const TASKS: u16 = DIR + 2;
+const ALLOW: u16 = DIR + 3;
+const DENY: u16 = DIR + 4;
+const LIST: u16 = DIR + 5;
+pub(super) const MEMBERSHIP: u16 = DIR + 6;
+pub(super) const CONTROLLERS: u16 = DIR + 7;
+const FILES: [(&str, u16); 5] = [
+    ("cgroup.procs", PROCS),
+    ("tasks", TASKS),
+    ("devices.allow", ALLOW),
+    ("devices.deny", DENY),
+    ("devices.list", LIST),
+];
+
+fn current() -> Option<Membership> {
+    scheduler::current_linux_identity().devices
+}
+
+fn admin() -> bool {
+    let identity = scheduler::current_linux_identity();
+    !identity.sealed()
+        && identity.scope.is_none()
+        && scheduler::current_thread_uid() == 0
+        && identity.devices.is_some_and(|m| m.group.root())
+}
+
+pub(super) fn mounted(file: u16) -> bool {
+    (DIR..=LIST).contains(&(file & !(PROC_WRITEONLY | PROC_WRITABLE)))
+}
+
+pub(super) fn route(local: &str) -> Option<tmpfs::Route> {
+    if !linux_path_under_rootfs(MOUNT, local) {
+        return None;
+    }
+    let Some(volume) = current()?.mount() else {
+        return Some(tmpfs::Route::Hidden);
+    };
+    let suffix = &local[MOUNT.len()..];
+    Some(tmpfs::Route::Ram(
+        volume,
+        String::from(if suffix.is_empty() { "/" } else { suffix }),
+    ))
+}
+
+pub(super) fn show(out: &mut String, info: bool) {
+    let Some(vol) = current().and_then(|m| m.mount()) else {
+        return;
+    };
+    let dev = vol.quota.dev;
+    if info {
+        let _ = writeln!(
+            out,
+            "45000 1 {}:{} / {MOUNT} ro,nosuid,nodev,noexec - tmpfs tmpfs ro",
+            dev >> 8,
+            dev & 255
+        );
+        let _ = writeln!(
+            out,
+            "45001 45000 0:60 / {ROOT} rw,nosuid,nodev,noexec - cgroup cgroup rw,devices"
+        );
+    } else {
+        let _ = writeln!(out, "tmpfs {MOUNT} tmpfs ro,nosuid,nodev,noexec 0 0");
+        let _ = writeln!(
+            out,
+            "cgroup {ROOT} cgroup rw,nosuid,nodev,noexec,devices 0 0"
+        );
+    }
+}
+
+fn local(path: &str) -> Option<&str> {
+    if !linux_path_under_rootfs(ROOT, path) {
+        return None;
+    }
+    Some(if path == ROOT {
+        "/"
+    } else {
+        &path[ROOT.len()..]
+    })
+}
+
+pub(super) fn lookup(path: &str) -> Option<(u16, u32)> {
+    let path = local(path)?;
+    let m = current()?;
+    if let Some((parent, name)) = path.rsplit_once('/') {
+        if let Some((_, file)) = FILES.iter().find(|(n, _)| *n == name) {
+            let group = m.find(if parent.is_empty() { "/" } else { parent })?;
+            return Some((*file, group.id));
+        }
+    }
+    Some((DIR, m.find(path)?.id))
+}
+
+pub(super) fn path(file: u16, id: u32) -> Option<String> {
+    let group = current()?.by_id(id)?;
+    let mut name = format!("{ROOT}{}", group.path.trim_end_matches('/'));
+    if file != DIR {
+        name.push('/');
+        name.push_str(FILES.iter().find(|(_, f)| *f == file)?.0);
+    }
+    Some(name)
+}
+
+pub(super) fn entries(id: u32) -> Vec<(String, u16, u32)> {
+    let Some(m) = current() else {
+        return Vec::new();
+    };
+    if m.by_id(id).is_none() {
+        return Vec::new();
+    }
+    let mut entries = Vec::new();
+    for (name, file) in FILES {
+        entries.push((String::from(name), file, id));
+    }
+    for child in m.children(id) {
+        if let Some((_, name)) = child.path.rsplit_once('/') {
+            entries.push((String::from(name), DIR, child.id));
+        }
+    }
+    entries
+}
+
+fn errno(e: Error) -> i32 {
+    match e {
+        Error::Missing => ENOENT,
+        Error::Exists => EEXIST,
+        Error::Busy => EBUSY,
+        Error::Denied => EPERM,
+        Error::Full => 28,
+        Error::Unsupported => EOPNOTSUPP,
+    }
+}
+
+pub(super) fn change_dir(native: &str, create: bool) -> Option<u64> {
+    if !native.contains(MOUNT) {
+        return None;
+    }
+    let name = linux_strip_rootfs(native);
+    let visible = mounts::pseudo(&name);
+    let rel = local(&visible)?;
+    if !admin() {
+        return Some(linux_err(EPERM));
+    }
+    if rel
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| FILES.iter().any(|(n, _)| *n == name))
+    {
+        return Some(linux_err(if create { EEXIST } else { ENOTDIR }));
+    }
+    if rel
+        .bytes()
+        .any(|b| b.is_ascii_control() || matches!(b, b' ' | b'\\' | b':'))
+    {
+        return Some(linux_err(EINVAL));
+    }
+    let m = current()?;
+    let result = if create { m.create(rel) } else { m.remove(rel) };
+    Some(result.map_or_else(|e| linux_err(errno(e)), |_| 0))
+}
+
+pub(super) fn access(file: u16, mask: u64) -> u64 {
+    if (mask & 1 != 0 && file != DIR)
+        || (mask & 2 != 0 && (file == LIST || !admin()))
+        || (mask & 4 != 0 && matches!(file, ALLOW | DENY))
+    {
+        linux_err(EACCES)
+    } else {
+        0
+    }
+}
+
+pub(super) fn open(file: u16, id: u32, flags: u64) -> u64 {
+    if flags & 0o200000 != 0 && file != DIR {
+        return linux_err(ENOTDIR);
+    }
+    let write = flags & 3 != 0 && flags & opath::O_PATH == 0;
+    if write && file == DIR {
+        return linux_err(EISDIR);
+    }
+    if flags & 3 == 3
+        || (write && (file == LIST || !admin()))
+        || (!write && flags & opath::O_PATH == 0 && matches!(file, ALLOW | DENY))
+    {
+        return linux_err(EACCES);
+    }
+    let mut file = file;
+    if write {
+        file |= PROC_WRITABLE;
+    }
+    if flags & 3 == 1 || flags & opath::O_PATH != 0 {
+        file |= PROC_WRITEONLY;
+    }
+    let kind = FdKind::LinuxProc {
+        file,
+        pid: id,
+        mount: 0,
+        position: 0,
+    };
+    let bits = FdFlags {
+        cloexec: flags & 0o2000000 != 0,
+        nonblock: flags & 0o4000 != 0,
+    };
+    scheduler::current_fd_alloc_flags(kind, bits).map_or_else(|| linux_err(EMFILE), u64::from)
+}
+
+pub(super) fn stat(file: u16, id: u32, ptr: u64, extended: bool) -> u64 {
+    let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    let mode = match file {
+        DIR => 0o755,
+        ALLOW | DENY => 0o200,
+        LIST => 0o444,
+        _ => 0o644,
+    };
+    let writer = if extended {
+        write_linux_statx
+    } else {
+        write_linux_stat
+    };
+    writer(
+        ptr,
+        60,
+        ((id as u64) << 16) | file as u64,
+        (file == DIR) as u32,
+        0,
+        0,
+        0,
+        mode,
+        0,
+    );
+    0
+}
+
+pub(super) fn content(file: u16, id: u32) -> Vec<u8> {
+    let Some(m) = current() else {
+        return Vec::new();
+    };
+    let mut out = String::new();
+    match file {
+        CONTROLLERS => {
+            let _ = writeln!(
+                out,
+                "#subsys_name\thierarchy\tnum_cgroups\tenabled\ndevices\t1\t{}\t1",
+                m.count()
+            );
+        }
+        MEMBERSHIP => {
+            if let Some(target) = scheduler::device_membership(id) {
+                let _ = writeln!(out, "1:devices:{}", target.group.path);
+            }
+        }
+        PROCS | TASKS if m.by_id(id).is_some() => {
+            for tid in scheduler::device_members(id, file == TASKS) {
+                let pid = scheduler::linux_pid_visible(tid);
+                if pid != 0 {
+                    let _ = writeln!(out, "{pid}");
+                }
+            }
+        }
+        LIST => {
+            let Some(group) = m.by_id(id) else {
+                return Vec::new();
+            };
+            let policy = group.policy();
+            if policy.default_allow {
+                out.push_str("a *:* rwm\n");
+            } else {
+                for (rule, bits) in policy.exceptions {
+                    out.push_str(if rule.block { "b " } else { "c " });
+                    for (n, sep) in [(rule.major, ':'), (rule.minor, ' ')] {
+                        if let Some(n) = n {
+                            let _ = write!(out, "{n}");
+                        } else {
+                            out.push('*');
+                        }
+                        out.push(sep);
+                    }
+                    for (mask, letter) in [(1, 'r'), (2, 'w'), (4, 'm')] {
+                        if bits & mask != 0 {
+                            out.push(letter);
+                        }
+                    }
+                    out.push('\n');
+                }
+            }
+        }
+        _ => {}
+    }
+    out.into_bytes()
+}
+
+fn rule(text: &str) -> Result<(Option<Selector>, u8), i32> {
+    if text == "a" || text == "a *:* rwm" {
+        return Ok((None, 7));
+    }
+    let mut fields = text.split_ascii_whitespace();
+    let block = match fields.next() {
+        Some("c") => false,
+        Some("b") => true,
+        _ => return Err(EINVAL),
+    };
+    let (major, minor) = fields
+        .next()
+        .and_then(|s| s.split_once(':'))
+        .ok_or(EINVAL)?;
+    let number = |name: &str| {
+        if name == "*" {
+            Ok(None)
+        } else {
+            name.parse::<u32>().map(Some).map_err(|_| EINVAL)
+        }
+    };
+    let selector = Selector {
+        block,
+        major: number(major)?,
+        minor: number(minor)?,
+    };
+    let mut bits = 0;
+    for c in fields.next().ok_or(EINVAL)?.bytes() {
+        bits |= match c {
+            b'r' => 1,
+            b'w' => 2,
+            b'm' => 4,
+            _ => return Err(EINVAL),
+        };
+    }
+    if fields.next().is_some() || bits == 0 {
+        return Err(EINVAL);
+    }
+    Ok((Some(selector), bits))
+}
+
+pub(super) fn write(file: u16, id: u32, ptr: u64, len: u64) -> u64 {
+    fn apply(file: u16, id: u32, ptr: u64, len: u64) -> Result<(), i32> {
+        if !admin() {
+            return Err(EPERM);
+        }
+        if !(1..=4096).contains(&len) {
+            return Err(EINVAL);
+        }
+        let bytes = handlers::helpers::copy_user_bytes(ptr, len as usize, 4096).ok_or(EFAULT)?;
+        let text = core::str::from_utf8(&bytes).map_err(|_| EINVAL)?.trim();
+        let mut m = current().ok_or(EPERM)?;
+        match file {
+            ALLOW | DENY => {
+                let (rule, bits) = rule(text)?;
+                m.configure(id, file == ALLOW, rule, bits).map_err(errno)
+            }
+            PROCS | TASKS => {
+                let pid = text.parse::<u32>().map_err(|_| EINVAL)?;
+                let tid = if pid == 0 {
+                    scheduler::current_tid()
+                } else {
+                    scheduler::linux_pid_native(pid).ok_or(ESRCH)?
+                };
+                m.group = m.by_id(id).ok_or(ENOENT)?;
+                if !scheduler::move_device_group(tid, m, file == TASKS) {
+                    return Err(ESRCH);
+                }
+                Ok(())
+            }
+            _ => Err(EBADF),
+        }
+    }
+    apply(file, id, ptr, len).map_or_else(linux_err, |_| len)
+}
+
+/// Device numbers use the Linux ABI presented by LXE. Check before
+/// allocating a PTY, opening a virtual device or creating a special node.
+pub(super) fn allowed(block: bool, major: u32, minor: u32, mask: u8) -> bool {
+    current().is_some_and(|m| {
+        m.group.permits(
+            Selector {
+                block,
+                major: Some(major),
+                minor: Some(minor),
+            },
+            mask,
+        )
+    })
+}
+
+pub(super) fn may_open(path: &str, flags: u64) -> bool {
+    if flags & opath::O_PATH != 0 || !path.starts_with("/dev/") {
+        return true;
+    }
+    let mask = match flags & 3 {
+        0 => 1,
+        1 => 2,
+        _ => 3,
+    };
+    let (block, major, minor) = match path {
+        "/dev/null" => (false, 1, 3),
+        "/dev/zero" => (false, 1, 5),
+        "/dev/random" => (false, 1, 8),
+        "/dev/urandom" => (false, 1, 9),
+        "/dev/tty" => (false, 5, 0),
+        "/dev/console" => (false, 5, 1),
+        "/dev/ptmx" | "/dev/pts/ptmx" => (false, 5, 2),
+        "/dev/fb0" | "/dev/fb/0" => (false, 29, 0),
+        "/dev/loop-control" => (false, 10, 237),
+        _ if path.starts_with("/dev/pts/") => match path[9..].parse() {
+            Ok(id) => (false, 136, id),
+            Err(_) => return true,
+        },
+        _ if path.starts_with("/dev/loop") => match path[9..].parse() {
+            Ok(id) => (true, 7, id),
+            Err(_) => return true,
+        },
+        _ => return true,
+    };
+    allowed(block, major, minor, mask)
+}

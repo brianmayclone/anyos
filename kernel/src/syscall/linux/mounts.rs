@@ -306,12 +306,12 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
         return Some(tmpfs::Route::Hidden);
     }
     let Some(ns) = current() else {
-        return dev_shm::route(&root, local);
+        return devices::route(local).or_else(|| dev_shm::route(&root, local));
     };
     let table = ns.bindings.lock();
     let Some(bind) = covering(&table, local) else {
         drop(table);
-        return dev_shm::route(&root, local);
+        return devices::route(local).or_else(|| dev_shm::route(&root, local));
     };
     if local.contains('\0') && (bind.ram.is_none() || !linux_path_under_rootfs(STACK, &bind.target))
     {

@@ -1,0 +1,275 @@
+//! Kernel device-access groups. Each launch owns a hierarchy inherited
+//! across fork and exec. Holding a group also pins all of its ancestors.
+use crate::{fs::vfs::tmpfs, sync::spinlock::Spinlock};
+use alloc::{string::String, sync::Arc, vec::Vec};
+use core::sync::atomic::{AtomicU32, Ordering};
+
+static NEXT: AtomicU32 = AtomicU32::new(1);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Selector {
+    pub block: bool,
+    pub major: Option<u32>,
+    pub minor: Option<u32>,
+}
+
+impl Selector {
+    fn covers(self, other: Self) -> bool {
+        self.block == other.block
+            && (self.major.is_none() || self.major == other.major)
+            && (self.minor.is_none() || self.minor == other.minor)
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        self.block == other.block
+            && (self.major.is_none() || other.major.is_none() || self.major == other.major)
+            && (self.minor.is_none() || other.minor.is_none() || self.minor == other.minor)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Policy {
+    pub default_allow: bool,
+    pub exceptions: Vec<(Selector, u8)>,
+}
+
+impl Policy {
+    fn permits(&self, device: Selector, mask: u8) -> bool {
+        let mut matched = 0;
+        for &(rule, bits) in &self.exceptions {
+            if if self.default_allow {
+                rule.overlaps(device)
+            } else {
+                rule.covers(device)
+            } {
+                matched |= bits;
+            }
+        }
+        if self.default_allow {
+            matched & mask == 0
+        } else {
+            matched & mask == mask
+        }
+    }
+
+    /// Reject requests requiring a wildcard to be split into ranges.
+    /// Never widen a grant beyond the requested devices.
+    fn apply(&mut self, allow: bool, rule: Option<Selector>, bits: u8) -> Result<(), Error> {
+        let Some(rule) = rule else {
+            self.default_allow = allow;
+            self.exceptions.clear();
+            return Ok(());
+        };
+        if self.default_allow != allow {
+            if let Some((_, old)) = self.exceptions.iter_mut().find(|(r, _)| *r == rule) {
+                *old |= bits;
+            } else {
+                if self.exceptions.len() >= 256 {
+                    return Err(Error::Full);
+                }
+                self.exceptions.push((rule, bits));
+            }
+        } else {
+            if self
+                .exceptions
+                .iter()
+                .any(|&(r, b)| b & bits != 0 && r.overlaps(rule) && !rule.covers(r))
+            {
+                return Err(Error::Unsupported);
+            }
+            for (r, old) in &mut self.exceptions {
+                if rule.covers(*r) {
+                    *old &= !bits;
+                }
+            }
+            self.exceptions.retain(|&(_, old)| old != 0);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Error {
+    Missing,
+    Exists,
+    Busy,
+    Denied,
+    Full,
+    Unsupported,
+}
+
+pub(crate) struct Group {
+    pub id: u32,
+    pub path: String,
+    parent: Option<Arc<Group>>,
+    policy: Spinlock<Policy>,
+}
+
+impl Group {
+    pub fn root(&self) -> bool {
+        self.parent.is_none()
+    }
+
+    pub fn policy(&self) -> Policy {
+        self.policy.lock().clone()
+    }
+
+    pub fn permits(&self, device: Selector, mask: u8) -> bool {
+        let mut next = Some(self);
+        while let Some(group) = next {
+            if !group.policy.lock().permits(device, mask) {
+                return false;
+            }
+            next = group.parent.as_deref();
+        }
+        true
+    }
+}
+
+struct Hierarchy {
+    groups: Spinlock<Vec<Arc<Group>>>,
+    mount: Spinlock<Option<Arc<tmpfs::Volume>>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Membership {
+    pub group: Arc<Group>,
+    tree: Arc<Hierarchy>,
+}
+
+impl core::fmt::Debug for Membership {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Devices").field(&self.group.id).finish()
+    }
+}
+
+fn next_id() -> Option<u32> {
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .ok()
+}
+
+impl Membership {
+    pub fn new() -> Option<Self> {
+        let group = Arc::new(Group {
+            id: next_id()?,
+            path: String::from("/"),
+            parent: None,
+            policy: Spinlock::new(Policy {
+                default_allow: true,
+                exceptions: Vec::new(),
+            }),
+        });
+        let tree = Arc::new(Hierarchy {
+            groups: Spinlock::new(alloc::vec![group.clone()]),
+            mount: Spinlock::new(None),
+        });
+        Some(Self { group, tree })
+    }
+
+    pub fn count(&self) -> usize {
+        self.tree.groups.lock().len()
+    }
+
+    pub fn same_tree(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.tree, &other.tree)
+    }
+
+    pub fn mount(&self) -> Option<Arc<tmpfs::Volume>> {
+        if let Some(mount) = self.tree.mount.lock().clone() {
+            return Some(mount);
+        }
+        let mount = tmpfs::Volume::cgroup_root().ok()?;
+        Some(self.tree.mount.lock().get_or_insert(mount).clone())
+    }
+
+    pub fn find(&self, path: &str) -> Option<Arc<Group>> {
+        self.tree
+            .groups
+            .lock()
+            .iter()
+            .find(|g| g.path == path)
+            .cloned()
+    }
+
+    pub fn by_id(&self, id: u32) -> Option<Arc<Group>> {
+        self.tree.groups.lock().iter().find(|g| g.id == id).cloned()
+    }
+
+    pub fn children(&self, id: u32) -> Vec<Arc<Group>> {
+        self.tree
+            .groups
+            .lock()
+            .iter()
+            .filter(|g| g.parent.as_ref().is_some_and(|p| p.id == id))
+            .cloned()
+            .collect()
+    }
+
+    pub fn create(&self, path: &str) -> Result<(), Error> {
+        let mut groups = self.tree.groups.lock();
+        if groups.iter().any(|g| g.path == path) {
+            return Err(Error::Exists);
+        }
+        if groups.len() >= 256 || path.len() > 1024 || path.matches('/').count() > 32 {
+            return Err(Error::Full);
+        }
+        let parent = &path[..path.rfind('/').ok_or(Error::Missing)?.max(1)];
+        let parent = groups
+            .iter()
+            .find(|g| g.path == parent)
+            .ok_or(Error::Missing)?
+            .clone();
+        groups.push(Arc::new(Group {
+            id: next_id().ok_or(Error::Full)?,
+            path: String::from(path),
+            policy: Spinlock::new(parent.policy()),
+            parent: Some(parent),
+        }));
+        Ok(())
+    }
+
+    pub fn remove(&self, path: &str) -> Result<(), Error> {
+        let mut groups = self.tree.groups.lock();
+        let pos = groups
+            .iter()
+            .position(|g| g.path == path)
+            .ok_or(Error::Missing)?;
+        if groups[pos].root() || Arc::strong_count(&groups[pos]) != 1 {
+            return Err(Error::Busy);
+        }
+        groups.swap_remove(pos);
+        Ok(())
+    }
+
+    pub fn configure(
+        &self,
+        id: u32,
+        allow: bool,
+        selector: Option<Selector>,
+        bits: u8,
+    ) -> Result<(), Error> {
+        let groups = self.tree.groups.lock();
+        let group = groups.iter().find(|g| g.id == id).ok_or(Error::Missing)?;
+        if let Some(parent) = &group.parent {
+            if allow
+                && !match selector {
+                    Some(rule) => parent.permits(rule, bits),
+                    None => [false, true].iter().all(|block| {
+                        parent.permits(
+                            Selector {
+                                block: *block,
+                                major: None,
+                                minor: None,
+                            },
+                            7,
+                        )
+                    }),
+                }
+            {
+                return Err(Error::Denied);
+            }
+        }
+        let result = group.policy.lock().apply(allow, selector, bits);
+        result
+    }
+}

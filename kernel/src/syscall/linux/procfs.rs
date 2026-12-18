@@ -79,6 +79,7 @@ struct ProcDirEntry {
 }
 
 pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: u64) -> u64 {
+    if devices::mounted(file) { return devices::open(file, pid, linux_flags); }
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
@@ -455,6 +456,8 @@ fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
     if let Some(file) = loopdev::number(path) { return Some((file, loopdev::namespace()?)); }
     let path = trim_proc_path(path);
+    if path.starts_with(devices::MOUNT) { return devices::lookup(path); }
+    if path == "/proc/cgroups" { return Some((devices::CONTROLLERS, 0)); }
     if path.starts_with("/dev/fd/") {
         // Share numeric validation and the caller's own descriptor table.
         return linux_proc_self_node(&path["/dev/".len()..]);
@@ -544,13 +547,13 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
         // A path rooted at an ordinary directory may cross into a proc
         // mount, for example openat(old_root_fd, "proc", O_PATH). Only
         // redirect paths visible in the caller's current mount namespace.
-        if mounts::current().is_none() && !raw_path.split('/').any(|name| name == "proc") {
+        if mounts::current().is_none() && !raw_path.split('/').any(|name| matches!(name, "proc" | "devices" | "cgroup")) {
             return None;
         }
         let tid = crate::task::scheduler::current_tid();
         let base = proc_directory_path(tid, dirfd as u32).ok()?;
         let path = crate::fs::path::normalize(&format!("{base}/{raw_path}"));
-        if !linux_path_under_rootfs("/proc", &mounts::pseudo(&path)) {
+        if !linux_path_under_rootfs("/proc", &mounts::pseudo(&path)) && !path.starts_with(devices::MOUNT) {
             return None;
         }
         return Some(linux_lookup_path(&path));
@@ -574,6 +577,7 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 /// Keep access probes consistent with procfs open and stat. In particular
 /// /proc/sys is a non-writable directory, including for namespace root.
 pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
+    if devices::mounted(file) { return devices::access(file, mode); }
     if loopdev::is_device(file) { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
     if mode & 2 != 0 && !mapping && !proc_is_link(file) {
@@ -586,6 +590,7 @@ pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
 }
 
 pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
+    if devices::mounted(file) { return devices::path(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid); }
     if loopdev::is_device(file) { return Some(loopdev::path(file)); }
     match file {
         LINUX_PROC_ROOT_DIR => Some(String::from("/proc")),
@@ -624,6 +629,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
 }
 
 pub(super) fn linux_proc_is_dir(file: u16) -> bool {
+    if devices::mounted(file) { return file & !(PROC_WRITABLE | PROC_WRITEONLY) == devices::DIR; }
     matches!(
         file,
         LINUX_PROC_ROOT_DIR
@@ -641,6 +647,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
 }
 
 pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
+    if devices::mounted(file) || matches!(file, devices::CONTROLLERS | devices::MEMBERSHIP) { return 0; }
     if loopdev::is_device(file) { return loopdev::len(file, pid); }
     if file == LINUX_PROC_PID_ROOT_LINK {
         return 1;
@@ -708,6 +715,9 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
 }
 
 pub(super) fn linux_proc_content(file: u16, pid: u32) -> Vec<u8> {
+    if devices::mounted(file) || matches!(file, devices::CONTROLLERS | devices::MEMBERSHIP) {
+        return devices::content(file, pid);
+    }
     match file {
         LINUX_PROC_NET_TCP => socket::proc_net::tcp_table(false),
         LINUX_PROC_NET_TCP6 => socket::proc_net::tcp_table(true),
@@ -716,7 +726,6 @@ nodev\trootfs\n\
 nodev\tbdev\n\
 nodev\tproc\n\
 nodev\tcgroup\n\
-nodev\tcgroup2\n\
 nodev\tdevtmpfs\n\
 nodev\tdevpts\n\
 nodev\tsquashfs\n\
@@ -809,6 +818,7 @@ fn proc_is_link(file: u16) -> bool {
 }
 
 pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
+    if devices::mounted(file) { return devices::stat(file, pid, stat_ptr, false); }
     if loopdev::is_device(file) { return loopdev::stat(file, stat_ptr, false); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == LINUX_PROC_PID_SOCKET_TARGET {
@@ -873,6 +883,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
 }
 
 pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64 {
+    if devices::mounted(file) { return devices::stat(file, pid, statx_ptr, true); }
     if loopdev::is_device(file) { return loopdev::stat(file, statx_ptr, true); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == LINUX_PROC_PID_SOCKET_TARGET {
@@ -1058,6 +1069,7 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "status" => Some((LINUX_PROC_PID_STATUS, pid)),
         "exe" => Some((LINUX_PROC_PID_EXE, pid)),
         "root" if same_address_space(pid) => Some((LINUX_PROC_PID_ROOT_LINK, pid)),
+        "cgroup" if crate::task::scheduler::device_membership(pid).is_some() => Some((devices::MEMBERSHIP, pid)),
         "cmdline" => Some((LINUX_PROC_PID_CMDLINE, pid)),
         "comm" => Some((LINUX_PROC_PID_COMM, pid)),
         "statm" => Some((LINUX_PROC_PID_STATM, pid)),
@@ -1122,11 +1134,18 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         DT_DIR,
     );
     match file {
+        devices::DIR => {
+            for (name, kind, id) in devices::entries(pid) {
+                let ty = if kind == devices::DIR { DT_DIR } else { DT_REG };
+                push_dirent(&mut entries, &name, proc_inode(kind, id), ty);
+            }
+        }
         LINUX_PROC_NET => {
             push_dirent(&mut entries, "tcp", proc_inode(LINUX_PROC_NET_TCP, 0), DT_REG);
             push_dirent(&mut entries, "tcp6", proc_inode(LINUX_PROC_NET_TCP6, 0), DT_REG);
         }
         LINUX_PROC_ROOT_DIR => {
+            push_dirent(&mut entries, "cgroups", proc_inode(devices::CONTROLLERS, 0), DT_REG);
             push_dirent(&mut entries, "net", proc_inode(LINUX_PROC_NET, 0), DT_DIR);
             push_dirent(
                 &mut entries,
@@ -1631,6 +1650,7 @@ fn private_mounts(info: bool) -> Option<String> {
             out.push_str("/dev/root / rootfs rw,relatime 0 0\n");
         }
         show_proc(&mut out, 2, 1, "/proc");
+        devices::show(&mut out, info);
         show_initial_shm(&mut out, 3 + 2 * mounts::MAX_BINDS, info);
     }
     for (i, bind) in entries.iter().enumerate() {
@@ -1728,6 +1748,7 @@ fn linux_proc_mounts() -> String {
         }
     }
     out.push_str("proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n");
+    devices::show(&mut out, false);
     show_initial_shm(&mut out, 0, false);
     out
 }
@@ -1766,6 +1787,7 @@ fn linux_proc_mountinfo() -> String {
         "{} 1 0:2 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw",
         id
     );
+    devices::show(&mut out, true);
     show_initial_shm(&mut out, id as usize + 1, true);
     out
 }

@@ -193,7 +193,16 @@ fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
     Ok(())
 }
 
-pub(super) fn mknodat(dirfd: i32, ptr: u64, mode: u64) -> u64 {
+pub(super) fn mknodat(dirfd: i32, ptr: u64, mode: u64, dev: u64) -> u64 {
+    let kind = mode & 0o170000;
+    if matches!(kind, 0o020000 | 0o060000) {
+        let dev = dev as u32;
+        let major = (dev >> 8) & 0xfff;
+        let minor = (dev & 255) | ((dev >> 12) & 0xfff00);
+        if !devices::allowed(kind == 0o060000, major, minor, 4) {
+            return linux_err(EPERM);
+        }
+    }
     create(dirfd, ptr, mode).map_or_else(linux_err, |_| 0)
 }
 

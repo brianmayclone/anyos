@@ -14,6 +14,7 @@ pub mod dll;
 pub mod env;
 pub mod loader;
 pub mod linux_identity;
+pub(crate) mod device_groups;
 pub mod permissions;
 pub mod process;
 pub mod scheduler;

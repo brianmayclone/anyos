@@ -88,6 +88,14 @@ lxe run /usr/bin/podman --storage-driver=vfs images
 lxe run /usr/bin/podman --storage-driver=vfs run --pull never --rm docker.io/library/hello-world
 ```
 
+LXE now enforces a per-launch [cgroup v1 devices controller](https://github.com/brianmayclone/anyos/issues/384).
+A separate Podman run with `--network none` reaches `crun`, where
+[UTS and IPC namespace creation](https://github.com/brianmayclone/anyos/issues/393)
+still fails. In a separate diagnostic run past the version check, Docker
+recognized the devices controller and then stopped while reading
+[IPv4 forwarding state](https://github.com/brianmayclone/anyos/issues/394).
+Neither run reached the greeting.
+
 The [guest test](../tests/compat/linux_containers.py) installs both packages in a
 fresh anyOS image. Add `--hello-world` to test both engines against Docker Hub.
 The test requires successful pulls and the greeting from each local container.

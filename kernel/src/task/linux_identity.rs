@@ -204,6 +204,7 @@ pub struct LinuxIdentity {
     pub pids: Option<Arc<PidNamespace>>,
     /// Shared by native anyOS and LXE callers. None is the initial stack.
     pub network: Option<Arc<crate::net::namespace::NetworkNamespace>>,
+    pub(crate) devices: Option<super::device_groups::Membership>,
     pub(crate) mounts: Option<Arc<MountNamespace>>,
     pub root: Option<Arc<FsRoot>>,
     pub effective: u64,
@@ -220,6 +221,7 @@ impl LinuxIdentity {
             scope: None,
             pids: None,
             network: None,
+            devices: None,
             mounts: None,
             root: None,
             effective: 0,
@@ -231,6 +233,7 @@ impl LinuxIdentity {
     }
 
     pub fn init_fs(&mut self) {
+        if self.devices.is_none() { self.devices = super::device_groups::Membership::new(); }
         self.umask.get_or_insert_with(|| Arc::new(AtomicU16::new(0o022)));
         // A fresh LXE launch owns a private table, shared with threads
         // and fork descendants. Keep ordinary programs on the fast path
@@ -283,6 +286,7 @@ impl LinuxIdentity {
             umask: Some(Arc::new(AtomicU16::new(self.umask()))),
             pids: self.pids.clone(),
             network: self.network.clone(),
+            devices: self.devices.clone(),
             mounts: self.mounts.clone(),
             root: Some(FsRoot::new(self.sealed())),
             scope: Some(Arc::new(UserNamespace {

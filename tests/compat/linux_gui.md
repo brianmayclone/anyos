@@ -64,6 +64,12 @@ run used Debian's unprivileged `lsof` to identify a parent's loopback
 connection after `fork` and `exec` with all TCP descriptors marked
 close-on-exec.
 
+The [device controller test](linux_devices.c) runs as root in a fresh LXE
+guest before bootstrap. It checks cgroup v1 discovery, child device policy
+across fork and exec, denied node creation, protection against wider grants
+and cleanup. The parent keeps its own access to the same devices. The
+hierarchy belongs to one LXE launch and covers only the devices controller.
+
 The [descriptor test](linux_close_range.c) exercises growth up to 1024
 slots on both ABIs. It fills the child's table, checks `EMFILE` for
 `dup` and `open`, verifies that a failed create left no file in

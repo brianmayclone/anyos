@@ -489,6 +489,15 @@ impl Volume {
         Self::allocate(mode, bytes, nodes, noexec, Backing::Private)
     }
 
+    /// A v1 hierarchy mounts controller filesystems on an actual tmpfs.
+    /// No ordinary file may masquerade as an unsupported controller.
+    pub(crate) fn cgroup_root() -> Result<Arc<Self>, FsError> {
+        let mut root = Self::new(encode_mode(0o755, true), PAGE, 2, true)?;
+        root.mkdir("/devices", Some(encode_mode(0o755, true)))?;
+        Arc::get_mut(&mut root).ok_or(FsError::Busy)?.readonly = true;
+        Ok(root)
+    }
+
     /// The shared-memory filesystem is owned by root even when the first
     /// process to access it is unprivileged. Its sticky bit protects peers.
     #[cfg(target_arch = "x86_64")]
@@ -981,7 +990,7 @@ pub(super) fn route(path: &str) -> Route {
     if let Some(route) = crate::syscall::windows::registry::route(path) {
         return route;
     }
-    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") {
+    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") || path.contains("/sys/fs/cgroup") {
         if let Some(route) = crate::syscall::linux::private_mount(path) {
             return route;
         }

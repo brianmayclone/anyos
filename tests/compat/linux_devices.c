@@ -1,0 +1,128 @@
+// Device cgroup regression for an isolated root LXE launch.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/sysmacros.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define CHECK(test) do { if (!(test)) { \
+    dprintf(2, "DEVICES FAIL line=%d errno=%d\n", __LINE__, errno); return 1; \
+} } while (0)
+#define ROOT "/sys/fs/cgroup/devices"
+#define CHILD ROOT "/device-test"
+
+static int has(const char *file, const char *needle) {
+    char text[8192];
+    int fd = open(file, O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, text, sizeof(text)-1);
+    close(fd);
+    if (n < 0) return 0;
+    text[n] = 0;
+    return strstr(text, needle) != NULL;
+}
+
+static int put(const char *path, const char *data) {
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, data, strlen(data));
+    int err = errno;
+    close(fd);
+    errno = err;
+    return n == (ssize_t)strlen(data) ? 0 : -1;
+}
+
+static int restricted(void) {
+    CHECK(has("/proc/self/cgroup", "1:devices:/device-test\n"));
+    int allowed = open("/dev/null", O_WRONLY);
+    CHECK(allowed >= 0 && !close(allowed));
+    CHECK(open("/dev/null", O_RDONLY) == -1 && errno == EPERM);
+    CHECK(open("/dev/urandom", O_RDONLY) == -1 && errno == EPERM);
+    CHECK(open("/dev/zero", O_RDONLY) == -1 && errno == EPERM);
+    CHECK(open("/dev/ptmx", O_RDWR) == -1 && errno == EPERM);
+    CHECK(mknod("/tmp/denied-device", S_IFCHR | 0600, makedev(1,9)) == -1 && errno == EPERM);
+    CHECK(put(CHILD "/devices.allow", "a") < 0);
+    CHECK(put(ROOT "/cgroup.procs", "0") < 0);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "after-exec")) return restricted();
+    struct statfs fs;
+    CHECK(!statfs("/sys/fs/cgroup", &fs) && fs.f_type == 0x01021994);
+    CHECK(!statfs(ROOT, &fs) && fs.f_type == 0x27e0eb);
+    CHECK(has("/proc/self/mountinfo", " - cgroup cgroup rw,devices"));
+    CHECK(has("/proc/cgroups", "devices\t1\t1\t1"));
+    CHECK(has("/proc/self/cgroup", "1:devices:/\n"));
+    CHECK(!mkdir(CHILD, 0755));
+    CHECK(!put(CHILD "/devices.deny", "a\n"));
+    CHECK(!put(CHILD "/devices.allow", "c 1:3 w\n"));
+    CHECK(put(CHILD "/devices.allow", "c 1:3 xyz") < 0 && errno == EINVAL);
+    CHECK(has(CHILD "/devices.list", "c 1:3 w"));
+    CHECK(!mkdir(CHILD "/nested", 0755));
+    CHECK(put(CHILD "/nested/devices.allow", "c 1:3 rw") < 0 && errno == EPERM);
+    CHECK(!rmdir(CHILD "/nested"));
+    int inherited = open(CHILD "/devices.allow", O_WRONLY);
+    CHECK(inherited >= 0);
+    int status;
+    int pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!put(CHILD "/cgroup.procs", "0"));
+        CHECK(write(inherited, "a", 1) == -1 && errno == EPERM);
+        CHECK(!restricted());
+        int child = fork();
+        CHECK(child >= 0);
+        if (!child) {
+            execl("/proc/self/exe", "test", "after-exec", (char *)NULL);
+            _exit(2);
+        }
+        CHECK(waitpid(child, &status, 0) == child && !status);
+        _exit(0);
+    }
+    CHECK(!close(inherited));
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    int fd = open("/dev/urandom", O_RDONLY);
+    CHECK(fd >= 0 && !close(fd));
+    CHECK(has("/proc/self/cgroup", "1:devices:/\n"));
+    // A runtime assigns a stopped worker through its PID before allowing
+    // the worker to access devices. It can later restore the worker.
+    int start[2], done[2];
+    CHECK(!pipe(start) && !pipe(done));
+    pid = fork();
+    CHECK(pid >= 0);
+    char token = 'x';
+    if (!pid) {
+        close(start[1]);
+        close(done[0]);
+        CHECK(read(start[0], &token, 1) == 1 && !restricted());
+        CHECK(write(done[1], &token, 1) == 1);
+        CHECK(read(start[0], &token, 1) == 1);
+        CHECK(has("/proc/self/cgroup", "1:devices:/\n"));
+        CHECK(open("/dev/urandom", O_RDONLY) >= 0);
+        _exit(0);
+    }
+    close(start[0]);
+    close(done[1]);
+    char member[32];
+    snprintf(member, sizeof member, "%d\n", pid);
+    CHECK(!put(CHILD "/cgroup.procs", member));
+    CHECK(has(CHILD "/tasks", member));
+    CHECK(rmdir(CHILD) == -1 && errno == EBUSY);
+    CHECK(write(start[1], &token, 1) == 1 && read(done[0], &token, 1) == 1);
+    CHECK(!put(ROOT "/cgroup.procs", member));
+    CHECK(write(start[1], &token, 1) == 1);
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    close(start[1]);
+    close(done[0]);
+    CHECK(!rmdir(CHILD));
+    CHECK(!mkdir(CHILD, 0755) && has(CHILD "/devices.list", "a *:* rwm"));
+    CHECK(!rmdir(CHILD));
+    puts("LXE_DEVICES_OK");
+    return 0;
+}

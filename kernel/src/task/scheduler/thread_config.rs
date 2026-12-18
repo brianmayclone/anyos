@@ -873,3 +873,46 @@ pub fn current_thread_pty_id() -> u32 {
     }
     0
 }
+
+/// Only report processes in this launch's controller tree. Never take
+/// hierarchy or policy locks while holding the scheduler lock.
+pub(crate) fn device_membership(tid: u32) -> Option<crate::task::device_groups::Membership> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let me = sched.threads[sched.current_idx(get_cpu_id())?].linux_identity.devices.as_ref()?;
+    let target = sched.threads[sched.find_idx(tid)?].linux_identity.devices.as_ref()?;
+    me.same_tree(target).then(|| target.clone())
+}
+
+pub(crate) fn device_members(id: u32, tasks: bool) -> alloc::vec::Vec<u32> {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return alloc::vec::Vec::new() };
+    sched.threads.iter().enumerate().filter(|(i, t)| {
+        t.state != crate::task::thread::ThreadState::Terminated
+            && t.linux_identity.devices.as_ref().is_some_and(|m| m.group.id == id)
+            && (tasks || leader_tid(sched, *i) == t.tid)
+    }).map(|(_, t)| t.tid).collect()
+}
+
+pub(crate) fn move_device_group(tid: u32, dst: crate::task::device_groups::Membership, task: bool) -> bool {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return false };
+    let Some(caller) = sched.current_idx(get_cpu_id()) else { return false };
+    let me = &sched.threads[caller];
+    if me.uid != 0 || me.linux_identity.sealed() || me.linux_identity.scope.is_some()
+        || !me.linux_identity.devices.as_ref().is_some_and(|m| m.same_tree(&dst) && m.group.root())
+    {
+        return false;
+    }
+    let Some(i) = sched.find_idx(tid) else { return false };
+    let Some(pd) = sched.threads[i].page_directory else { return false };
+    if !sched.threads[i].linux_identity.devices.as_ref().is_some_and(|m| m.same_tree(&dst)) {
+        return false;
+    }
+    for t in &mut sched.threads {
+        if t.page_directory == Some(pd) && (!task || t.tid == tid) && t.abi.is_linux() {
+            t.linux_identity.devices = Some(dst.clone());
+        }
+    }
+    true
+}

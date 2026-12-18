@@ -484,7 +484,9 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     if let crate::fs::fd_table::FdKind::LinuxPath { .. } = entry.kind { return linux_err(EBADF); }
     if let crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } = entry.kind {
         if file & PROC_WRITABLE == 0 { return linux_err(EBADF); }
-        return namespace::write_map(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid, buf_ptr, len);
+        let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+        if devices::mounted(file) { return devices::write(file, pid, buf_ptr, len); }
+        return namespace::write_map(file, pid, buf_ptr, len);
     }
     if let crate::fs::fd_table::FdKind::PipeWrite { pipe_id } | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } = entry.kind {
         if len > crate::ipc::anon_pipe::PIPE_BUF_SIZE as u64 && crate::ipc::anon_pipe::packet_mode(pipe_id) {
