@@ -2231,6 +2231,44 @@ static int object_namespaces(void) {
     return 0;
 }
 
+static const char oom_path[] = "/proc/self/oom_score_adj";
+
+static int check_score(const char *path, const char *want) {
+    char text[16] = {0};
+    int fd = open(path, O_RDONLY);
+    CHECK(fd >= 0 && read(fd, text, sizeof text - 1) == (ssize_t)strlen(want));
+    CHECK(!strcmp(text, want) && !close(fd));
+    return 0;
+}
+
+static int oom_scores(void) {
+    CHECK(!check_score(oom_path, "0\n"));
+    CHECK(write_file(oom_path, "-1001") == -1 && errno == EINVAL);
+    CHECK(write_file(oom_path, "1001") == -1 && errno == EINVAL);
+    CHECK(write_file(oom_path, "1x") == -1 && errno == EINVAL);
+    CHECK(write_file(oom_path, "-12\n") == 4);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        char path[64];
+        snprintf(path, sizeof path, "/proc/%d/oom_score_adj", getppid());
+        CHECK(!check_score(path, "-12\n") && !check_score(oom_path, "-12\n"));
+        CHECK(write_file(oom_path, "4") == 1);
+        CHECK(!check_score(path, "-12\n"));
+        int fd = open(oom_path, O_WRONLY);
+        CHECK(fd >= 0 && !setuid(1000));
+        CHECK(write(fd, "3", 1) == -1 && errno == EPERM);
+        CHECK(write(fd, "5", 1) == 1 && !close(fd));
+        execl("/proc/self/exe", "testns", "oom-exec", NULL);
+        _exit(1);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    CHECK(!check_score(oom_path, "-12\n") && write_file(oom_path, "0") == 1);
+    puts("OOM ADJUSTMENT PASS");
+    return 0;
+}
+
 static int capability_exec(void) {
     struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
     struct __user_cap_data_struct cap[2] = {};
@@ -2287,6 +2325,8 @@ static int capability_bounds(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
     if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
+    if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
+    CHECK(!oom_scores());
     CHECK(!capability_bounds());
     CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);

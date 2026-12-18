@@ -1283,7 +1283,9 @@ pub(crate) fn sys_fork_scoped(
             scheduler::set_thread_user_gs_base(child_tid, snap.user_gs_base);
         }
         scheduler::set_thread_linux_clear_child_tid(child_tid, clear_child_tidptr);
-        scheduler::set_linux_identity(child_tid, identity.unwrap_or_else(|| snap.linux_identity.forked()));
+        let mut child_identity = identity.unwrap_or_else(|| snap.linux_identity.forked());
+        child_identity.copy_oom_score();
+        scheduler::set_linux_identity(child_tid, child_identity);
     }
 
     // Pipes

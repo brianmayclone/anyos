@@ -2,7 +2,7 @@
 //! authoritative outside this scope. Only single-ID self mappings are allowed.
 use alloc::{sync::{Arc, Weak}, vec::Vec};
 use crate::sync::spinlock::Spinlock;
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, AtomicU32, Ordering};
 
 const MAPPED_UID: u32 = 1;
 const MAPPED_GID: u32 = 2;
@@ -15,11 +15,12 @@ pub const CAP_SETUID: u64 = 1 << 7;
 // Only applies to creation of nested namespaces, never to native privileges.
 pub const CAP_SYS_ADMIN: u64 = 1 << 21;
 pub const CAP_SYS_CHROOT: u64 = 1 << 18;
+pub const CAP_SYS_RESOURCE: u64 = 1 << 24;
 pub const CAP_NET_ADMIN: u64 = 1 << 12;
 pub const CAP_SETPCAP: u64 = 1 << 8;
 pub const CAP_SETFCAP: u64 = 1 << 31;
 // Only advertise bits checked by LXE. SYS_CHROOT is local to user namespaces.
-const ROOT_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP | CAP_NET_ADMIN;
+const ROOT_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP | CAP_NET_ADMIN | CAP_SYS_RESOURCE;
 const LOCAL_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SYS_CHROOT;
 const SUPPORTED_CAPS: u64 = ROOT_CAPS | LOCAL_CAPS;
 pub const CAP_LAST: u32 = 63 - SUPPORTED_CAPS.leading_zeros();
@@ -209,6 +210,8 @@ pub struct LinuxIdentity {
     // Linux threads share the creation mask. A separate fork takes a
     // snapshot, while exec keeps the process's current value.
     umask: Option<Arc<AtomicU16>>,
+    /// Shared by all tasks using this address space, independently of CLONE_FS.
+    pub(crate) oom_adj: Option<Arc<AtomicI16>>,
     pub scope: Option<Arc<UserNamespace>>,
     pub pids: Option<Arc<PidNamespace>>,
     /// Shared by native anyOS and LXE callers. None is the initial stack.
@@ -232,6 +235,7 @@ impl LinuxIdentity {
     pub const fn initial() -> Self {
         Self {
             umask: None,
+            oom_adj: None,
             scope: None,
             pids: None,
             network: None,
@@ -252,6 +256,7 @@ impl LinuxIdentity {
     }
 
     pub fn init_fs(&mut self) {
+        self.oom_adj.get_or_insert_with(|| Arc::new(AtomicI16::new(0)));
         if self.devices.is_none() { self.devices = super::device_groups::Membership::new(); }
         self.umask.get_or_insert_with(|| Arc::new(AtomicU16::new(0o022)));
         // A fresh LXE launch owns a private table, shared with threads
@@ -303,6 +308,7 @@ impl LinuxIdentity {
             .ok()?;
         Some(Self {
             umask: Some(Arc::new(AtomicU16::new(self.umask()))),
+            oom_adj: self.oom_adj.clone(),
             pids: self.pids.clone(),
             network: self.network.clone(),
             uts: self.uts.clone(),
@@ -332,6 +338,14 @@ impl LinuxIdentity {
         self.root
             .as_ref()
             .is_some_and(|s| s.0.load(Ordering::Acquire))
+    }
+
+    pub fn oom_score_adj(&self) -> i16 {
+        self.oom_adj.as_ref().map_or(0, |adj| adj.load(Ordering::Acquire))
+    }
+
+    pub fn copy_oom_score(&mut self) {
+        self.oom_adj = Some(Arc::new(AtomicI16::new(self.oom_score_adj())));
     }
 
     pub fn forked(&self) -> Self {

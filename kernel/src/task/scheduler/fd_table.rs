@@ -125,6 +125,28 @@ fn linux_socket_view(caller: &Thread, target: &Thread) -> bool {
         && a.sealed() == b.sealed() && caller.linux_rootfs == target.linux_rootfs
 }
 
+/// Validate credentials and namespace membership again on every access.
+/// A descriptor inherited from another process does not confer authority.
+pub(crate) fn linux_oom_adjustment(tid: u32, change: Option<i16>) -> Option<i16> {
+    use crate::task::linux_identity::CAP_SYS_RESOURCE;
+    use core::sync::atomic::Ordering;
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let caller = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let target = &sched.threads[sched.find_idx(tid)?];
+    if !linux_socket_view(caller, target) { return None; }
+    let id = &caller.linux_identity;
+    let adj = target.linux_identity.oom_adj.as_ref()?;
+    let old = adj.load(Ordering::Acquire);
+    if let Some(value) = change {
+        if !(-1000..=1000).contains(&value) { return None; }
+        if value < old && (caller.uid != 0 || id.scope.is_some() || id.sealed()
+            || id.root_effective & CAP_SYS_RESOURCE == 0) { return None; }
+        adj.store(value, Ordering::Release);
+    }
+    Some(old)
+}
+
 /// One pass for /proc/net/tcp{,6}. Threads usually share the same table.
 /// No socket lock may be held across this scheduler snapshot.
 pub(crate) fn linux_visible_socket_ids() -> [bool; 256] {

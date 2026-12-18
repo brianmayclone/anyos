@@ -28,6 +28,21 @@ const SYS_NET_DIR: u16 = 145;
 const SYS_IPV4_DIR: u16 = 146;
 pub(super) const IP_FORWARD: u16 = 147;
 const FIFO_TARGET: u16 = 163;
+pub(super) const OOM_ADJ: u16 = 165;
+
+pub(super) fn write_oom(tid: u32, ptr: u64, len: u64) -> u64 {
+    if !(1..=16).contains(&len) { return linux_err(EINVAL); }
+    let Some(value) = handlers::helpers::copy_user_bytes(ptr, len as usize, 16) else {
+        return linux_err(EFAULT);
+    };
+    let Some(score) = core::str::from_utf8(value.trim_ascii()).ok()
+        .and_then(|text| text.parse::<i16>().ok())
+        .filter(|score| (-1000..=1000).contains(score)) else { return linux_err(EINVAL); };
+    if crate::task::scheduler::linux_oom_adjustment(tid, Some(score)).is_none() {
+        return linux_err(EPERM);
+    }
+    len
+}
 
 fn can_route() -> bool {
     netns::current_id() == 0 && netns::authorized()
@@ -113,7 +128,15 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
-    if file == IP_FORWARD {
+    if file == OOM_ADJ {
+        if linux_flags & 3 == 3 { return linux_err(EINVAL); }
+        if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
+        if linux_flags & 0o200000 != 0 { return linux_err(ENOTDIR); }
+        if linux_flags & opath::O_PATH != 0 { return linux_err(EOPNOTSUPP); }
+        if crate::task::scheduler::linux_oom_adjustment(pid, None).is_none() {
+            return linux_err(EACCES);
+        }
+    } else if file == IP_FORWARD {
         // sysctl accepts O_CREAT | O_TRUNC on an existing entry.
         if (linux_flags & 3 != 0 && !can_route()) || linux_flags & 3 == 3 {
             return linux_err(EACCES);
@@ -632,6 +655,7 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 /// Keep access probes consistent with procfs open and stat. In particular
 /// /proc/sys is a non-writable directory, including for namespace root.
 pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
+    if file == OOM_ADJ { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
     if file == IP_FORWARD {
         return if mode & 1 == 0 && (mode & 2 == 0 || can_route()) { 0 } else { linux_err(EACCES) };
     }
@@ -672,6 +696,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_SYS_DIR => Some(String::from("/proc/sys")),
         SYS_NET_DIR => Some(String::from("/proc/sys/net")),
         SYS_IPV4_DIR => Some(String::from("/proc/sys/net/ipv4")),
+        OOM_ADJ => Some(format!("/proc/{}/oom_score_adj", crate::task::scheduler::linux_pid_translate(pid, false)?)),
         IP_FORWARD => Some(String::from("/proc/sys/net/ipv4/ip_forward")),
         LINUX_PROC_SYS_KERNEL_DIR => Some(String::from("/proc/sys/kernel")),
         LINUX_PROC_RANDOM_DIR => Some(String::from("/proc/sys/kernel/random")),
@@ -831,6 +856,8 @@ fuseblk\n"
         LINUX_PROC_MOUNTINFO => linux_proc_mountinfo().into_bytes(),
         LINUX_PROC_PARTITIONS => linux_proc_partitions().into_bytes(),
         LINUX_PROC_LOGINUID => b"4294967295\n".to_vec(),
+        OOM_ADJ => crate::task::scheduler::linux_oom_adjustment(pid, None)
+            .map(|score| format!("{score}\n").into_bytes()).unwrap_or_default(),
         LINUX_PROC_PID_STAT => linux_proc_pid_stat(pid).into_bytes(),
         LINUX_PROC_PID_STATUS | LINUX_PROC_STATUS => linux_proc_pid_status(pid).into_bytes(),
         LINUX_PROC_PID_CMDLINE => linux_proc_pid_cmdline(pid),
@@ -936,7 +963,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
             0o555
         } else if is_link {
             0o777
-        } else if file == IP_FORWARD && netns::current_id() == 0 {
+        } else if file == OOM_ADJ || (file == IP_FORWARD && netns::current_id() == 0) {
             0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
@@ -1008,7 +1035,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
             0o555
         } else if is_link {
             0o777
-        } else if file == IP_FORWARD && netns::current_id() == 0 {
+        } else if file == OOM_ADJ || (file == IP_FORWARD && netns::current_id() == 0) {
             0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
@@ -1150,6 +1177,8 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "" => Some((LINUX_PROC_PID_DIR, pid)),
         "stat" => Some((LINUX_PROC_PID_STAT, pid)),
         "status" => Some((LINUX_PROC_PID_STATUS, pid)),
+        "oom_score_adj" if crate::task::scheduler::linux_oom_adjustment(pid, None).is_some()
+            => Some((OOM_ADJ, pid)),
         "exe" => Some((LINUX_PROC_PID_EXE, pid)),
         "root" if same_address_space(pid) => Some((LINUX_PROC_PID_ROOT_LINK, pid)),
         "cgroup" if crate::task::scheduler::device_membership(pid).is_some() => Some((devices::MEMBERSHIP, pid)),
@@ -1389,6 +1418,9 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 proc_inode(LINUX_PROC_PID_STATUS, target_pid),
                 DT_REG,
             );
+            if crate::task::scheduler::linux_oom_adjustment(target_pid, None).is_some() {
+                push_dirent(&mut entries, "oom_score_adj", proc_inode(OOM_ADJ, target_pid), DT_REG);
+            }
             push_dirent(&mut entries, "exe", proc_inode(LINUX_PROC_PID_EXE, target_pid), DT_LNK);
             if same_address_space(target_pid) {
                 push_dirent(&mut entries, "root", proc_inode(LINUX_PROC_PID_ROOT_LINK, target_pid), DT_LNK);
