@@ -81,7 +81,7 @@ impl Function {
             flags,
         })
     }
-    fn armed(self) -> bool {
+    pub(crate) fn armed(self) -> bool {
         self.flags & PENDING != 0 || self.flags & (MASTER | BRIDGE) == MASTER
     }
 }

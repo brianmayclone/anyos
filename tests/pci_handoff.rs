@@ -94,3 +94,127 @@ fn capacity_is_bounded_by_boot_page() {
     }
     assert!(t.push(device(192, 0, true)).is_err());
 }
+
+mod boot_info {
+    pub mod pci {
+        pub use crate::receipt::Function;
+    }
+}
+#[path = "../kernel/src/arch/x86/amdvi/stop.rs"]
+mod stop;
+
+use std::{cell::Cell, rc::Rc};
+
+struct Mock {
+    expected: Function,
+    live: u32,
+    pci: Rc<Cell<u16>>,
+    stopped: bool,
+    busy: bool,
+    reject: bool,
+    count: Cell<u8>,
+}
+impl Mock {
+    fn new(id: u16) -> Self {
+        let expected = device(id, 7, false);
+        Self {
+            expected,
+            live: expected.id,
+            pci: Rc::new(Cell::new(0x407)),
+            stopped: false,
+            busy: false,
+            reject: false,
+            count: Cell::new(0),
+        }
+    }
+}
+
+impl stop::Owner for Mock {
+    fn identity(&self) -> Function {
+        self.expected
+    }
+    fn read(&self, off: u8) -> Option<u32> {
+        Some(match off {
+            0 => self.live,
+            4 => 0x10_0000 | u32::from(self.pci.get()),
+            8 => self.expected.class_rev,
+            12 => u32::from(self.expected.header) << 16,
+            0x34 => 0x40,
+            0x40 => 0x20010,
+            0x48 if self.pci.get() & 4 == 0 && self.count.get() != 0 => {
+                self.count.set(self.count.get() - 1);
+                1 << 21
+            }
+            0x48 => 0,
+            _ => return None,
+        })
+    }
+    fn stop(&mut self) -> Result<(), &'static str> {
+        self.stopped = true;
+        Ok(())
+    }
+    fn quiet(&self) -> bool {
+        self.stopped && !self.busy
+    }
+    fn command(&mut self, value: u16) {
+        assert!(self.stopped);
+        assert_eq!(value, 0x403);
+        if !self.reject {
+            self.pci.set(value);
+        }
+    }
+}
+
+#[test]
+fn no_stop_on_stale_or_unrelated_owner() {
+    for peer in [8, 9, 16] {
+        let mut group = [Mock::new(8), Mock::new(peer)];
+        if peer == 9 {
+            group[1].live ^= 0x10000;
+        }
+        assert!(unsafe { stop::group(&mut group, || true) }.is_err());
+        assert!(group.iter().all(|d| !d.stopped && d.pci.get() == 0x407));
+    }
+}
+
+#[test]
+fn no_master_changes_before_every_engine_stops() {
+    let mut group = [Mock::new(8), Mock::new(9)];
+    group[1].busy = true;
+    assert!(unsafe { stop::group(&mut group, || true) }.is_err());
+    assert!(group.iter().all(|d| d.stopped && d.pci.get() == 0x407));
+}
+
+#[test]
+fn failed_readback_or_timeout_never_rearms_stopped_endpoints() {
+    for reject in [false, true] {
+        let mut group = [Mock::new(8), Mock::new(9)];
+        group[1].reject = reject;
+        group[1].count.set(3);
+        assert!(unsafe { stop::group(&mut group, || true) }.is_err());
+        assert_eq!(group[0].pci.get(), 0x403);
+        assert_eq!(group[1].pci.get(), if reject { 0x407 } else { 0x403 });
+    }
+}
+
+#[test]
+fn waits_for_pending_and_rechecks_after_handoff() {
+    let mut group = [Mock::new(8), Mock::new(9)];
+    group[0].count.set(2);
+    let command = group[1].pci.clone();
+    let mut polls = 0;
+    let stopped = unsafe {
+        stop::group(&mut group, || {
+            polls += 1;
+            polls > 3
+        })
+    }
+    .unwrap();
+    assert_eq!(polls, 2);
+    assert!(stopped.verify().is_ok());
+    command.set(0x407);
+    assert_eq!(stopped.verify(), Err("DMA requester rearmed"));
+    command.set(0x403);
+    drop(stopped);
+    assert!(group.iter().all(|d| d.stopped && d.pci.get() == 0x403));
+}

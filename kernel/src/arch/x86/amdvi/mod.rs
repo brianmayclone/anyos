@@ -5,6 +5,7 @@
 #[path = "../../../../../tests/amdvi_guest.rs"]
 pub(crate) mod edu;
 pub(crate) mod isolation;
+pub(crate) mod stop;
 mod ivrs;
 mod layout;
 use super::{cpuid::cpuid, pit};
@@ -56,7 +57,9 @@ fn config(bdf: u16, off: u8) -> u32 {
     pci::pci_config_read32((bdf >> 8) as u8, (bdf >> 3) as u8 & 31, bdf as u8 & 7, off)
 }
 fn idle(id: u16, identity: u32, revision: u8) -> bool {
-    config(id, 0) == identity && config(id, 8) as u8 == revision && config(id, 4) & 4 == 0
+    crate::boot_info::pci::Function::sample(id, false, |offset| Some(config(id, offset)))
+        .is_ok_and(|f| f.id == identity && f.class_rev as u8 == revision
+            && f.header & 127 == 0 && !f.armed())
 }
 
 pub(crate) struct Controller<'a> {

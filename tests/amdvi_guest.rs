@@ -1,6 +1,39 @@
 //! Test-only guest probe. Include from a private kernel build only, after
 //! PCI scan and before drivers. Never run on hardware or with passthrough.
 use super::*;
+use crate::boot_info::pci::Function;
+
+/// Each synthetic device has only one DMA engine. Before the test submits
+/// the first request its RUN bit must already be clear.
+struct EduOwner(Function, Registers);
+impl stop::Owner for EduOwner {
+    fn identity(&self) -> Function {
+        self.0
+    }
+    fn read(&self, offset: u8) -> Option<u32> {
+        Some(config(self.0.bdf, offset))
+    }
+    fn quiet(&self) -> bool {
+        unsafe { self.1.read(0x98) & 1 == 0 }
+    }
+    fn stop(&mut self) -> Result<()> {
+        if self.quiet() {
+            Ok(())
+        } else {
+            Err("unexpected EDU DMA")
+        }
+    }
+    fn command(&mut self, command: u16) {
+        let id = self.0.bdf;
+        pci::pci_config_write32(
+            (id >> 8) as u8,
+            (id >> 3) as u8 & 31,
+            id as u8 & 7,
+            4,
+            u32::from(command),
+        );
+    }
+}
 
 pub(crate) unsafe fn run(boot: &BootInfo, scope: &Scope) -> Result<()> {
     if cpuid(1, 0).2 & (1 << 31) == 0 {
@@ -29,9 +62,6 @@ pub(crate) unsafe fn run(boot: &BootInfo, scope: &Scope) -> Result<()> {
             if on { cmd | 4 } else { cmd & !4 },
         )
     };
-    master(false);
-    let unit = Controller::take(boot, scope)?;
-    let mut d = unit.claim(&dev, 1 << 29, 47, 4096)?;
     let peer = pci::devices().into_iter().find(|p| {
         p.vendor_id == 0x1234
             && p.device_id == 0x11e8
@@ -39,15 +69,42 @@ pub(crate) unsafe fn run(boot: &BootInfo, scope: &Scope) -> Result<()> {
             && p.device == dev.device
             && p.function == 1
     });
-    if let Some(peer) = &peer {
-        pci::pci_config_write32(peer.bus, peer.device, 1, 4, config(id | 1, 4) & 0xfffb);
-        if config(id | 1, 4) & 4 != 0 || !scope.covers(id | 1) {
-            return Err("unavailable EDU peer");
+    let mut group = alloc::vec::Vec::new();
+    for p in core::iter::once(&dev).chain(peer.as_ref()) {
+        let bdf = id | p.function as u16;
+        let f = Function::sample(bdf, false, |off| Some(config(bdf, off)))?;
+        if !scope.covers(bdf)
+            || f.id != 0x11e81234
+            || config(bdf, 4) & 2 == 0
+            || p.bars[0] == 0
+            || p.bars[0] & 4095 != 0
+        {
+            return Err("unavailable EDU endpoint");
         }
+        let regs = if p.function == 0 {
+            Registers(edu.0)
+        } else {
+            Registers(
+                virtual_mem::map_mmio(PhysAddr::new(p.bars[0] as u64), 1)
+                    .ok_or("EDU peer mapping failed")?
+                    .as_u64() as usize,
+            )
+        };
+        group.push(EduOwner(f, regs));
+    }
+    let n = group.len();
+    let t = pit::rdtsc();
+    let stopped = stop::group(&mut group, || pit::rdtsc().wrapping_sub(t) > pit::tsc_hz())?;
+    let unit = Controller::take(boot, scope)?;
+    let mut d = unit.claim(&dev, 1 << 29, 47, 4096)?;
+    stopped.verify()?;
+    crate::serial_println!("[amd-vi] {} EDU owners stopped before handoff", n);
+    if peer.is_some() {
         d.block_peers(2)?;
         crate::serial_println!("[amd-vi] isolated EDU sibling");
     }
     d.handoff()?;
+    stopped.verify()?;
     if !d.blocked() || d.commit().is_ok() {
         return Err("empty domain admitted");
     }

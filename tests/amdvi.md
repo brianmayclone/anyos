@@ -66,6 +66,23 @@ older loader, use `--pci-handoff absent`. For a normal boot, use
 without claiming a GPU engine. The EDU tests below use a separate virtual
 test device with test-only ownership. They do not authorize a physical GPU.
 
+### Coordinated device stop
+
+After firmware release, a platform owner can pass the complete ordered set
+of owned endpoint functions in one PCI slot to `amdvi::stop::group`. The
+helper validates each identity before changing state. Each owner must stop
+submissions and drain its own engines. Once every owner confirms idle,
+the helper clears bus mastering, reads back PCI Command and waits for
+pending PCIe transactions with a caller-provided deadline. Keep the owners
+borrowed through handoff and call `Stopped::verify` on both sides. A failed
+stop leaves the group reserved. Keep all DMA pins and never automatically
+restart partially stopped functions.
+
+The EDU guest checks both DMA engines before their first submission and
+exercises this sequence with two functions. Physical GPU engine shutdown,
+sibling ownership and firmware release still require platform-specific
+integration. The ordinary boot path only observes devices.
+
 ## Physical GPU admission
 
 The [GPU lease](../kernel/src/drivers/gpu/video/handoff.rs) matches the

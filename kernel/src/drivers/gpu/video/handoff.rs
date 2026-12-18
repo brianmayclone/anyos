@@ -252,11 +252,10 @@ pub(super) fn diagnose(boot: &BootInfo, acpi: &AcpiInfo, p: &PciDevice) {
 
 fn drained() -> Result<()> {
     for d in pci::devices() {
-        // A bridge's BME controls forwarding for downstream endpoints.
-        if d.header_type & 127 == 1 && d.class_code == 6 && d.subclass == 4 {
-            continue;
-        }
-        if cfg(id(&d), 4) & 4 != 0 {
+        let f = firmware::Function::sample(id(&d), false, |off| Some(cfg(id(&d), off)))?;
+        if f.id != u32::from(d.vendor_id) | (u32::from(d.device_id) << 16)
+            || f.header != d.header_type || f.class_rev as u8 != d.revision_id || f.armed()
+        {
             return Err("controller still has active DMA");
         }
     }
