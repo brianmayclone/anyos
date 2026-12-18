@@ -1095,6 +1095,8 @@ pub extern "C" fn anyui_set_orientation(id: ControlId, orientation: u32) {
                         sv.orientation = new_orient;
                         sv.sync_divider();
                         sv.base.mark_dirty();
+                        // The panes change size: children must be laid out again.
+                        mark_needs_layout();
                     }
                 }
             }
@@ -1169,6 +1171,8 @@ pub extern "C" fn anyui_set_split_ratio(id: ControlId, ratio: u32) {
                 sv.sync_divider();
                 sv.base.state = r;
                 sv.base.mark_dirty();
+                // The panes change size: children must be laid out again.
+                mark_needs_layout();
             }
         }
     }
