@@ -2,6 +2,41 @@
 
 use super::{clamp_priority, get_cpu_id, SCHEDULER};
 
+pub(crate) enum LinuxSchedule {
+    Query,
+    SetParameters,
+    SetBatch(bool),
+}
+
+pub(crate) enum LinuxScheduleError {
+    Missing,
+    Denied,
+}
+
+/// Check the owner and change the wake policy under the same scheduler
+/// lock. Policy changes never alter a thread's native priority.
+pub(crate) fn linux_schedule(tid: u32, op: LinuxSchedule) -> Result<bool, LinuxScheduleError> {
+    use LinuxScheduleError::{Denied, Missing};
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut().ok_or(Missing)?;
+    let me = sched.current_idx(get_cpu_id()).ok_or(Missing)?;
+    let uid = sched.threads[me].uid;
+    let idx = sched.find_idx(tid).ok_or(Missing)?;
+    let target = &mut sched.threads[idx];
+    if !target.abi.is_linux() || target.state == crate::task::thread::ThreadState::Terminated {
+        return Err(Missing);
+    }
+    if !matches!(op, LinuxSchedule::Query)
+        && uid != 0 && uid != target.uid && uid != target.linux_real_uid
+    {
+        return Err(Denied);
+    }
+    if let LinuxSchedule::SetBatch(value) = op {
+        target.batch = value;
+    }
+    Ok(target.batch)
+}
+
 pub(crate) fn thread_priority(tid: u32) -> Option<u8> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;

@@ -76,6 +76,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_runqueue_state_invariants,
         },
         TestCase {
+            name: "batch_wake_policy",
+            run: test_batch_wake_policy,
+        },
+        TestCase {
             name: "wake_thread_no_duplicate_ready_tid",
             run: test_wake_no_duplicate,
         },
@@ -279,6 +283,13 @@ fn test_runqueue_state_invariants(ctx: &mut TestContext) {
     ctx.expect_true(
         scheduler::kunit_runqueue_state_invariants_hold(),
         "only Ready threads are queued, and only once",
+    );
+}
+
+fn test_batch_wake_policy(ctx: &mut TestContext) {
+    ctx.expect_true(
+        scheduler::kunit_batch_wake_policy(),
+        "batch workers wake idle CPUs and leave running tasks uninterrupted",
     );
 }
 

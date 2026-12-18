@@ -223,6 +223,9 @@ pub struct Thread {
     pub context: CpuContext,
     pub kernel_stack: PageAlignedStack,
     pub priority: u8,
+    /// Batch workers keep their normal priority but do not preempt a
+    /// running task immediately when they wake from a blocking operation.
+    pub(crate) batch: bool,
     pub name: [u8; 32],
     pub exit_code: Option<u32>,
     /// Thread blocked in `waitpid`/`waitpid_any` waiting for this thread's state change.
@@ -511,6 +514,7 @@ impl Thread {
             context,
             kernel_stack: stack,
             priority,
+            batch: false,
             name: name_buf,
             exit_code: None,
             exit_waiter_tid: None,

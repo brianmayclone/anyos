@@ -60,6 +60,7 @@ pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
         if abi.is_linux() && sched.threads[idx].linux_job.pgid == 0 {
             let parent = sched.threads[idx].parent_tid;
             let leader = if parent == 0 { tid } else { parent };
+            sched.threads[idx].batch = sched.find_idx(parent).is_some_and(|p| sched.threads[p].batch);
             let mut job = sched.find_idx(parent).map(|p| sched.threads[p].linux_job)
                 .filter(|job| job.pgid != 0)
                 .unwrap_or(LinuxJob { pgid: leader, sid: leader, ..LinuxJob::default() });

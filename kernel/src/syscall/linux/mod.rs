@@ -26,6 +26,7 @@ mod opath;
 pub(crate) use opath::{path_incref, path_decref};
 mod process;
 mod procfs;
+mod scheduling;
 mod shared_mmap;
 mod socket;
 pub(crate) use socket::unix::SocketNode;
@@ -233,6 +234,10 @@ const LINUX_SYS_STATFS: u64 = 137;
 const LINUX_SYS_FSTATFS: u64 = 138;
 const LINUX_SYS_GETPRIORITY: u64 = 140;
 const LINUX_SYS_SETPRIORITY: u64 = 141;
+const LINUX_SYS_SCHED_SETPARAM: u64 = 142;
+const LINUX_SYS_SCHED_GETPARAM: u64 = 143;
+const LINUX_SYS_SCHED_SETSCHEDULER: u64 = 144;
+const LINUX_SYS_SCHED_GETSCHEDULER: u64 = 145;
 const LINUX_SYS_SYNC: u64 = 162;
 const LINUX_SYS_PRCTL: u64 = 157;
 const LINUX_SYS_CHROOT: u64 = 161;
@@ -653,6 +658,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_FSTATFS => linux_fstatfs(a1 as u32, a2),
         LINUX_SYS_GETPRIORITY => linux_getpriority(a1, linux_i32_arg(a2)),
         LINUX_SYS_SETPRIORITY => linux_setpriority(a1, linux_i32_arg(a2), linux_i32_arg(a3)),
+        LINUX_SYS_SCHED_SETPARAM => scheduling::set(linux_i32_arg(a1), None, a2),
+        LINUX_SYS_SCHED_GETPARAM => scheduling::get(linux_i32_arg(a1), Some(a2)),
+        LINUX_SYS_SCHED_SETSCHEDULER => scheduling::set(linux_i32_arg(a1), Some(linux_i32_arg(a2)), a3),
+        LINUX_SYS_SCHED_GETSCHEDULER => scheduling::get(linux_i32_arg(a1), None),
         LINUX_SYS_SYNC => linux_sync(),
         LINUX_SYS_PRCTL => linux_prctl(a1, a2),
         LINUX_SYS_SETRLIMIT => linux_setrlimit(a1, a2),
@@ -846,6 +855,10 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_SETRESGID => "setresgid",
         LINUX_SYS_GETPRIORITY => "getpriority",
         LINUX_SYS_SETPRIORITY => "setpriority",
+        LINUX_SYS_SCHED_SETPARAM => "sched_setparam",
+        LINUX_SYS_SCHED_GETPARAM => "sched_getparam",
+        LINUX_SYS_SCHED_SETSCHEDULER => "sched_setscheduler",
+        LINUX_SYS_SCHED_GETSCHEDULER => "sched_getscheduler",
         LINUX_SYS_GETPPID => "getppid",
         LINUX_SYS_ARCH_PRCTL => "arch_prctl",
         LINUX_SYS_GETTID => "gettid",

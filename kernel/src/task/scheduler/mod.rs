@@ -1336,7 +1336,9 @@ impl Scheduler {
                 self.threads[idx].state.set(ThreadState::Ready);
                 self.threads[idx].wake_at_tick = None;
                 self.adopt_affinity_if_movable(idx, target_cpu);
-                if target_cpu != cpu && self.per_cpu[target_cpu].run_queue.is_empty() {
+                if target_cpu != cpu && self.per_cpu[target_cpu].run_queue.is_empty()
+                    && (!self.threads[idx].batch || !self.running_work(target_cpu))
+                {
                     record_pending_kick(cpu, Some(target_cpu));
                 }
                 self.per_cpu[target_cpu].run_queue.enqueue(tid, pri);
@@ -1364,14 +1366,15 @@ impl Scheduler {
     #[inline]
     fn effective_cpu_load(&self, cpu: usize) -> usize {
         // All callers already bounded cpu by num_cpus().
-        let mut load = self.per_cpu[cpu].run_queue.total_count();
-        if let Some(idx) = self.current_idx(cpu) {
+        self.per_cpu[cpu].run_queue.total_count() + self.running_work(cpu) as usize
+    }
+
+    #[inline]
+    fn running_work(&self, cpu: usize) -> bool {
+        self.current_idx(cpu).is_some_and(|idx| {
             let t = &self.threads[idx];
-            if !t.is_idle && self.idle_tid[cpu] != t.tid && t.state == ThreadState::Running {
-                load += 1;
-            }
-        }
-        load
+            !t.is_idle && self.idle_tid[cpu] != t.tid && t.state == ThreadState::Running
+        })
     }
 
     /// Keep a thread near its previous CPU (or the spawning CPU for a
@@ -1838,7 +1841,11 @@ impl Scheduler {
                 let target = self.ready_cpu_for_thread(idx);
                 self.adopt_affinity_if_movable(idx, target);
                 let current_cpu = get_cpu_id();
-                let needs_kick = target != current_cpu || self.per_cpu[target].run_queue.is_empty();
+                // Batch workers join the same fair rotation at their current
+                // priority. Wake idle CPUs promptly, but let a busy CPU reach
+                // its next scheduling point without a reschedule interrupt.
+                let needs_kick = (target != current_cpu || self.per_cpu[target].run_queue.is_empty())
+                    && (!self.threads[idx].batch || !self.running_work(target));
                 self.per_cpu[target]
                     .run_queue
                     .enqueue(tid, self.threads[idx].priority);
@@ -2127,6 +2134,32 @@ pub fn kunit_runqueue_state_invariants_hold() -> bool {
         && kunit_count_tid_in_runqueues(&sched, blocked_tid) == 0
         && kunit_count_tid_in_runqueues(&sched, running_tid) == 0
         && kunit_count_tid_in_runqueues(&sched, terminated_tid) == 0
+}
+
+#[cfg(feature = "kunit")]
+pub fn kunit_batch_wake_policy() -> bool {
+    for (batch, busy) in [(true, true), (true, false), (false, true)] {
+        let mut sched = Scheduler::new();
+        let running = kunit_make_pinned_user_thread(ThreadState::Running, 0, 0);
+        let running_tid = running.tid;
+        if !busy {
+            sched.idle_tid[0] = running_tid;
+        }
+        sched.threads.push(running);
+        sched.per_cpu[0].current_tid = Some(running_tid);
+        sched.per_cpu[0].current_idx = sched.find_idx(running_tid);
+        let mut worker = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+        worker.batch = batch;
+        let tid = worker.tid;
+        sched.threads.push(worker);
+        let kick = sched.wake_thread_inner(tid);
+        if kick.is_some() != (!batch || !busy)
+            || kunit_count_tid_in_runqueues(&sched, tid) != 1
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(feature = "kunit")]
