@@ -5,6 +5,7 @@
 DISPATCH_IMPORT uintptr_t __stdcall GetProcessHeap(void);
 DISPATCH_IMPORT int *_errno(void);
 #ifdef _M_IX86
+u32 wxe_private_size(u32 handle, const void *p);
 static size_t WxeHeapSize(const void *p) { return wxe_call(0x203, U(p), 0, 0, 0); }
 #else
 DISPATCH_IMPORT size_t WxeHeapSize(const void *);
@@ -21,6 +22,13 @@ CRT size_t _msize(void *p) {
 }
 
 size_t WIN(HeapSize, 12) HeapSize(uintptr_t heap, u32 flags, const void *p) {
+#ifdef _M_IX86
+    if (heap != GetProcessHeap() && !(flags & ~1u)) {
+        u32 n = wxe_private_size(heap, p);
+        if (n)
+            return n;
+    }
+#endif
     if (heap == GetProcessHeap() && !(flags & ~1u)) {
         size_t size = WxeHeapSize(p);
         if (size)

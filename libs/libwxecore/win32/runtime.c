@@ -142,6 +142,15 @@ void WIN(Sleep, 4) Sleep(u32 ms) {
     int64_t interval = -(int64_t)ms * 10000;
     wxe_call(6, 0, U(&interval), 0, 0);
 }
+u32 WIN(InterlockedIncrement, 4) InterlockedIncrement(volatile u32 *value) {
+    return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST);
+}
+u32 WIN(InterlockedDecrement, 4) InterlockedDecrement(volatile u32 *value) {
+    return __atomic_sub_fetch(value, 1, __ATOMIC_SEQ_CST);
+}
+u32 WIN(InterlockedExchange, 8) InterlockedExchange(volatile u32 *value, u32 next) {
+    return __atomic_exchange_n(value, next, __ATOMIC_SEQ_CST);
+}
 int WIN(IsDebuggerPresent, 0) IsDebuggerPresent(void) { return *(u8 *)PTR(DWORD(teb() + 0x30) + 2); }
 int WIN(IsWow64Process, 8) IsWow64Process(u32 handle, int *out) {
     if (handle != UINT32_MAX || !out) {
@@ -160,19 +169,50 @@ CRT void *calloc(size_t n, size_t width) {
 }
 CRT void *realloc(void *p, size_t n) { return PTR(wxe_call(0x202, U(p), n, 0, 0)); }
 u32 WIN(GetProcessHeap, 0) GetProcessHeap(void) { return DWORD(DWORD(teb() + 0x30) + 0x18); }
+#include "private_heap.h"
+int WIN(HeapSetInformation, 16) HeapSetInformation(u32 heap, u32 cls, const u32 *info, u32 len) {
+    if (heap && heap != GetProcessHeap()) {
+        lock_heaps();
+        PrivateHeap *h = *find_heap(heap);
+        int compatible = h && !h->flags && h->maximum == UINT32_MAX;
+        unlock_heaps();
+        if (!h || (cls == 0 && !compatible)) {
+            SetLastError(h ? 87 : 6);
+            return 0;
+        }
+    }
+    if (cls == 0) { // HeapCompatibilityInformation
+        // The WXE process heap already pools small allocations by size class.
+        if (heap && info && len == sizeof *info && *info == 2)
+            return 1;
+    } else if (cls == 1 && !info && !len) {
+        // The allocator does not yet enforce process-wide termination on corruption.
+        SetLastError(50);
+        return 0;
+    }
+    SetLastError(87);
+    return 0;
+}
 void *WIN(HeapAlloc, 12) HeapAlloc(u32 heap, u32 flags, u32 n) {
-    if (heap != GetProcessHeap() || (flags & ~9u)) {
+    if (flags & ~9u) {
         SetLastError(87);
         return NULL;
     }
-    return malloc(n);
+    return heap == GetProcessHeap() ? malloc(n) : private_resize(heap, NULL, n, flags);
 }
 int WIN(HeapFree, 12) HeapFree(u32 heap, u32 flags, void *p) {
-    if (heap != GetProcessHeap() || (flags & ~1u)) {
+    if (flags & ~1u) {
         SetLastError(87);
         return 0;
     }
-    free(p);
+    if (heap != GetProcessHeap())
+        return private_free(heap, p);
+    // The small-block free service also consumes invalid interior pointers
+    // without freeing a slot. Require an exact allocation base first.
+    if (p && (!wxe_call(0x203, U(p), 0, 0, 0) || !wxe_call(0x201, U(p), 0, 0, 0))) {
+        SetLastError(87);
+        return 0;
+    }
     return 1;
 }
 
@@ -1209,10 +1249,12 @@ int WIN(LoadStringW, 16) LoadStringW(u32 module, u32 id, u16 *out, int cap) {
 
 size_t __stdcall HeapSize(uintptr_t, u32, const void *);
 void *WIN(HeapReAlloc, 16) HeapReAlloc(u32 heap, u32 flags, void *p, u32 n) {
-    if (heap != GetProcessHeap() || !p || (flags & ~25u)) {
+    if (!p || (flags & ~25u)) {
         SetLastError(87);
         return NULL;
     }
+    if (heap != GetProcessHeap())
+        return private_resize(heap, p, n, flags);
     u32 old = HeapSize(heap, 0, p);
     if (old == UINT32_MAX)
         return NULL;
