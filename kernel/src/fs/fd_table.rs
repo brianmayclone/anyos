@@ -169,22 +169,6 @@ impl FdTable {
         }
     }
 
-    /// Duplicate old_fd to new_fd. The caller must handle closing new_fd first
-    /// if it was open, and incrementing refcounts on the underlying resource.
-    /// Returns true on success, false if old_fd is invalid.
-    pub fn dup2(&mut self, old_fd: u32, new_fd: u32) -> bool {
-        if self.get(old_fd).is_none() || !self.ensure_slot(new_fd as usize) {
-            return false;
-        }
-        // Copy kind, but dup2 clears CLOEXEC on the new FD per POSIX
-        self.entries[new_fd as usize].kind = self.entries[old_fd as usize].kind;
-        self.entries[new_fd as usize].flags = FdFlags {
-            cloexec: false,
-            nonblock: self.entries[old_fd as usize].flags.nonblock,
-        };
-        true
-    }
-
     /// Set or clear the CLOEXEC flag on an FD.
     pub fn set_cloexec(&mut self, fd: u32, cloexec: bool) {
         if (fd as usize) < self.entries.len() {

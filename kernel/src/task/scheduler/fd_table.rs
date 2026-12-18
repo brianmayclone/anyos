@@ -194,15 +194,84 @@ pub fn thread_fd_get(tid: u32, fd: u32) -> Option<FdEntry> {
     entry
 }
 
-/// Duplicate old_fd to new_fd in the current thread's FD table.
-/// Caller must handle closing new_fd first and incrementing refcounts.
-pub fn current_fd_dup2(old_fd: u32, new_fd: u32) -> bool {
-    with_current_fd_table(|t| t.dup2(old_fd, new_fd)).unwrap_or(false)
+#[derive(Clone, Copy)]
+pub(crate) enum DupTarget {
+    Exact(u32),
+    AtLeast(u32),
 }
 
-/// Allocate the lowest FD >= min_fd in the current thread's FD table.
-pub fn current_fd_alloc_above(min_fd: u32, kind: FdKind) -> Option<u32> {
-    with_current_fd_table(|t| t.alloc_above(min_fd, kind)).flatten()
+pub(crate) enum DupError {
+    BadFd,
+    Full,
+}
+
+/// Publish a complete descriptor in a single critical section. A concurrent
+/// fork or F_GETFD sees the old entry or the replacement with its final flags.
+/// Never take a backing-resource lock while holding the table spinlock.
+pub(crate) fn current_fd_duplicate(
+    src: u32,
+    dest: DupTarget,
+    cloexec: bool,
+) -> Result<u32, DupError> {
+    use super::release_fd_kind;
+    use DupError::{BadFd, Full};
+    use DupTarget::{AtLeast, Exact};
+    if let Exact(fd) = dest {
+        if src == fd {
+            return current_fd_get(src).map(|_| fd).ok_or(BadFd);
+        }
+        if fd as usize >= crate::fs::fd_table::MAX_FDS {
+            return Err(BadFd);
+        }
+    }
+
+    loop {
+        let kind = current_fd_get(src).ok_or(BadFd)?.kind;
+        if !try_retain_fd_kind(kind) {
+            if current_fd_get(src).is_some_and(|entry| entry.kind != kind) {
+                continue;
+            }
+            return Err(BadFd);
+        }
+        // A competing close or dup2 may have changed the source while
+        // acquiring its reference. Retry only when a new source appeared.
+        let result = with_current_fd_table(|table| {
+            let Some(mut entry) = table.get(src).copied() else {
+                return Some(Err(BadFd));
+            };
+            if entry.kind != kind {
+                return None;
+            }
+            entry.flags.cloexec = cloexec;
+            let (fd, replaced) = match dest {
+                Exact(fd) => {
+                    if !table.ensure_slot(fd as usize) {
+                        return Some(Err(Full));
+                    }
+                    (fd, table.close(fd).unwrap_or(FdKind::None))
+                }
+                AtLeast(min) => {
+                    let Some(fd) = table.alloc_above(min, kind) else {
+                        return Some(Err(Full));
+                    };
+                    (fd, FdKind::None)
+                }
+            };
+            table.entries[fd as usize] = entry;
+            Some(Ok((fd, replaced)))
+        }).unwrap_or(Some(Err(BadFd)));
+        match result {
+            Some(Ok((fd, replaced))) => {
+                release_fd_kind(&replaced);
+                return Ok(fd);
+            }
+            Some(Err(error)) => {
+                release_fd_kind(&kind);
+                return Err(error);
+            }
+            None => release_fd_kind(&kind),
+        }
+    }
 }
 
 /// Allocate an FD at a specific slot in the current thread's FD table.

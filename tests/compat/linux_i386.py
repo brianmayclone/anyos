@@ -44,6 +44,7 @@ def prepare(root, opt, glibc):
                                    ("linux_close_range.c", "close64", "close32"),
                                    ("linux_fork_fd.c", "forkfd64", "forkfd32"),
                                    ("linux_schedule.c", "sched64", "sched32"),
+                                   ("linux_dup.c", "dup64", "dup32"),
                                    ("linux_sysinfo.c", "info64", "info32"),
                                    ("linux_futex_time.c", "ftime64", "ftime32"),
                                    ("linux_semctl.c", "sem64", "sem32"),
@@ -86,6 +87,10 @@ def main():
                   program + " ppoll readiness, timeout or mask probe failed")
         print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
         if args.glibc:
+            for program in ("dup32", "dup64"):
+                check(b"LXE_DUP_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " non-atomic descriptor replacement or incorrect flags")
+            print("PASS dup, dup2, dup3 and F_DUPFD_CLOEXEC on shared descriptor tables")
             for program in ("info32", "info64"):
                 check(b"LXE_SYSINFO_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " sysinfo layout, uptime or memory accounting failed")

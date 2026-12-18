@@ -1,4 +1,5 @@
 use super::*;
+use crate::task::scheduler::{current_fd_duplicate, DupError, DupTarget};
 use alloc::vec::Vec;
 mod packet_pipe;
 
@@ -123,41 +124,37 @@ pub(super) fn linux_close_range(first: u32, last: u32, flags: u32) -> u64 {
     0
 }
 
+fn duplicate(fd: u32, target: DupTarget, cloexec: bool) -> u64 {
+    match current_fd_duplicate(fd, target, cloexec) {
+        Ok(fd) => fd as u64,
+        Err(DupError::BadFd) => linux_err(EBADF),
+        Err(DupError::Full) => linux_err(EMFILE),
+    }
+}
+
 pub(super) fn linux_dup(fd: u64) -> u64 {
     if fd > i32::MAX as u64 {
         return linux_err(EBADF);
     }
-    match handlers::sys_dup(fd as u32) {
-        u32::MAX if crate::task::scheduler::current_fd_get(fd as u32).is_some() => linux_err(EMFILE),
-        u32::MAX => linux_err(EBADF),
-        ret => ret as u64,
-    }
+    duplicate(fd as u32, DupTarget::AtLeast(0), false)
 }
 
 pub(super) fn linux_dup2(old_fd: u64, new_fd: u64) -> u64 {
     if old_fd > i32::MAX as u64 || new_fd > i32::MAX as u64 {
         return linux_err(EBADF);
     }
-    match handlers::sys_dup2(old_fd as u32, new_fd as u32) {
-        u32::MAX => linux_err(EBADF),
-        ret => ret as u64,
-    }
+    duplicate(old_fd as u32, DupTarget::Exact(new_fd as u32), false)
 }
 
 pub(super) fn linux_dup3(old_fd: u64, new_fd: u64, flags: u64) -> u64 {
     const O_CLOEXEC: u64 = 0o2000000;
-
-    if (flags & !O_CLOEXEC) != 0 {
+    if flags & !O_CLOEXEC != 0 || old_fd == new_fd {
         return linux_err(EINVAL);
     }
-    if old_fd == new_fd {
-        return linux_err(EINVAL);
+    if old_fd > i32::MAX as u64 || new_fd > i32::MAX as u64 {
+        return linux_err(EBADF);
     }
-    let ret = linux_dup2(old_fd, new_fd);
-    if (ret as i64) >= 0 && (flags & O_CLOEXEC) != 0 {
-        crate::task::scheduler::current_fd_set_cloexec(ret as u32, true);
-    }
-    ret
+    duplicate(old_fd as u32, DupTarget::Exact(new_fd as u32), flags & O_CLOEXEC != 0)
 }
 
 pub(super) fn linux_memfd_create(name: u64, flags: u32) -> u64 {
@@ -197,10 +194,7 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
         0 | 1030 => { // F_DUPFD, F_DUPFD_CLOEXEC
             if crate::task::scheduler::current_fd_get(fd).is_none() { return linux_err(EBADF); }
             if arg as u32 >= crate::fs::fd_table::MAX_FDS as u32 { return linux_err(EINVAL); }
-            match handlers::sys_fcntl(fd, cmd, arg as u32) {
-                u32::MAX => linux_err(EMFILE),
-                value => value as u64,
-            }
+            duplicate(fd, DupTarget::AtLeast(arg as u32), cmd == 1030)
         }
         F_GETFL => linux_fcntl_getfl(fd),
         #[cfg(target_arch = "x86_64")]

@@ -821,63 +821,14 @@ pub fn sys_pipe2(pipefd_ptr: u64, flags: u32) -> u32 {
 /// sys_dup - Duplicate a file descriptor, returning the lowest available FD.
 /// Returns the new FD, or u32::MAX on error.
 pub fn sys_dup(old_fd: u32) -> u32 {
-    let entry = match crate::task::scheduler::current_fd_get(old_fd) {
-        Some(e) => e,
-        None => return u32::MAX,
-    };
-
-    let kind = entry.kind;
-
-    // Allocate new FD with same kind
-    let new_fd = match crate::task::scheduler::current_fd_alloc(kind) {
-        Some(fd) => fd,
-        None => return u32::MAX,
-    };
-
-    // Incref the underlying resource
-    incref_fd_kind(kind);
-    if entry.flags.nonblock {
-        crate::task::scheduler::current_fd_set_nonblock(new_fd, true);
-    }
-
-    new_fd
+    use crate::task::scheduler::{current_fd_duplicate, DupTarget};
+    current_fd_duplicate(old_fd, DupTarget::AtLeast(0), false).unwrap_or(u32::MAX)
 }
 
-/// sys_dup2 - Duplicate old_fd to new_fd. If new_fd is open, close it first.
-/// Returns new_fd on success, u32::MAX on error.
+/// sys_dup2 - Atomically replace new_fd, preserving a valid self-duplication.
 pub fn sys_dup2(old_fd: u32, new_fd: u32) -> u32 {
-    if old_fd == new_fd {
-        // POSIX: if old_fd == new_fd and old_fd is valid, return new_fd
-        return match crate::task::scheduler::current_fd_get(old_fd) {
-            Some(_) => new_fd,
-            None => u32::MAX,
-        };
-    }
-
-    let entry = match crate::task::scheduler::current_fd_get(old_fd) {
-        Some(e) => e,
-        None => return u32::MAX,
-    };
-
-    let kind = entry.kind;
-
-    // Close new_fd if it's currently open
-    if let Some(old_kind) = crate::task::scheduler::current_fd_close(new_fd) {
-        decref_fd_kind(old_kind);
-    }
-
-    // Place old_fd's resource at new_fd
-    if !crate::task::scheduler::current_fd_alloc_at(new_fd, kind) {
-        return u32::MAX;
-    }
-
-    // Incref the underlying resource
-    incref_fd_kind(kind);
-    if entry.flags.nonblock {
-        crate::task::scheduler::current_fd_set_nonblock(new_fd, true);
-    }
-
-    new_fd
+    use crate::task::scheduler::{current_fd_duplicate, DupTarget};
+    current_fd_duplicate(old_fd, DupTarget::Exact(new_fd), false).unwrap_or(u32::MAX)
 }
 
 /// sys_fcntl - File control operations.
@@ -894,28 +845,9 @@ pub fn sys_fcntl(fd: u32, cmd: u32, arg: u32) -> u32 {
 
     match cmd {
         F_DUPFD | F_DUPFD_CLOEXEC => {
-            let entry = match crate::task::scheduler::current_fd_get(fd) {
-                Some(e) => e,
-                None => return u32::MAX,
-            };
-            let kind = entry.kind;
-
-            // Allocate lowest FD >= arg
-            let new_fd = match crate::task::scheduler::current_fd_alloc_above(arg, kind) {
-                Some(fd) => fd,
-                None => return u32::MAX,
-            };
-
-            incref_fd_kind(kind);
-            if entry.flags.nonblock {
-                crate::task::scheduler::current_fd_set_nonblock(new_fd, true);
-            }
-
-            if cmd == F_DUPFD_CLOEXEC {
-                crate::task::scheduler::current_fd_set_cloexec(new_fd, true);
-            }
-
-            new_fd
+            use crate::task::scheduler::{current_fd_duplicate, DupTarget};
+            current_fd_duplicate(fd, DupTarget::AtLeast(arg), cmd == F_DUPFD_CLOEXEC)
+                .unwrap_or(u32::MAX)
         }
         F_GETFD => match crate::task::scheduler::current_fd_get(fd) {
             Some(e) => {
@@ -956,45 +888,5 @@ pub fn sys_fcntl(fd: u32, cmd: u32, arg: u32) -> u32 {
             0
         }
         _ => u32::MAX,
-    }
-}
-
-/// Increment the reference count for an FdKind resource.
-fn incref_fd_kind(kind: crate::fs::fd_table::FdKind) {
-    use crate::fs::fd_table::FdKind;
-    match kind {
-        FdKind::File { global_id } => crate::fs::vfs::incref(global_id),
-        FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
-        FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
-        FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::incref_duplex(pipe_id),
-        FdKind::UnixPty { end } => { end.incref(); }
-        FdKind::LinuxPath { id } => crate::syscall::linux::path_incref(id),
-        FdKind::LinuxEvent { id } => crate::syscall::linux::event_incref(id),
-        FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_incref(socket_id),
-        FdKind::Tty
-        | FdKind::PtySlave { .. }
-        | FdKind::LinuxProc { .. }
-        | FdKind::LinuxFramebuffer { .. }
-        | FdKind::None => {}
-    }
-}
-
-/// Decrement the reference count for an FdKind resource.
-fn decref_fd_kind(kind: crate::fs::fd_table::FdKind) {
-    use crate::fs::fd_table::FdKind;
-    match kind {
-        FdKind::File { global_id } => crate::fs::vfs::decref(global_id),
-        FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::decref_read(pipe_id),
-        FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::decref_write(pipe_id),
-        FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::decref_duplex(pipe_id),
-        FdKind::UnixPty { end } => { end.decref(); }
-        FdKind::LinuxPath { id } => crate::syscall::linux::path_decref(id),
-        FdKind::LinuxEvent { id } => crate::syscall::linux::event_decref(id),
-        FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_decref(socket_id),
-        FdKind::Tty
-        | FdKind::PtySlave { .. }
-        | FdKind::LinuxProc { .. }
-        | FdKind::LinuxFramebuffer { .. }
-        | FdKind::None => {}
     }
 }
