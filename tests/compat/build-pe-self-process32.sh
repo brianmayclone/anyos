@@ -3,9 +3,9 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetCurrentProcessId@0 GetLastError@0 ExitProcess@4 OpenProcess@12 \
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetComputerNameW@8 GetCurrentProcessId@0 GetLastError@0 ExitProcess@4 OpenProcess@12 \
     GetProcessId@4 GetExitCodeProcess@8 DuplicateHandle@28 WaitForSingleObject@8 CloseHandle@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS OpenProcessToken@12 >"$work/advapi32.def"
+printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS OpenProcessToken@12 LookupAccountSidW@28 GetUserNameW@8 GetTokenInformation@20 >"$work/advapi32.def"
 for module in kernel32 advapi32; do
     llvm-dlltool -m i386 -k -d "$work/$module.def" -l "$work/$module.lib"
 done

@@ -390,6 +390,73 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
 
 #ifdef _M_IX86
 #include "../identity.h"
+
+// Resolve only identities that WXE can establish locally. Reporting a
+// well-known SID's name does not make the caller a member of that group.
+int WIN(LookupAccountSidW, 28)
+LookupAccountSidW(const u16 *system, const u8 *id, u16 *name, u32 *name_len,
+                  u16 *domain, u32 *domain_len, u32 *use) {
+    if (!name_len || !domain_len || !use)
+        return error(87);
+    if (!id || id[0] != 1 || id[1] > 15)
+        return error(1337);
+    if (system && *system && !(system[0] == '.' && !system[1]))
+        return error(50);
+    u32 identity, local[4];
+    if (!WxeCurrentPrincipal(&identity))
+        return error(5);
+    sid(local, 22, 1, identity & 65535);
+    const u16 *account = NULL, *authority = NULL;
+    u16 user[257], host[257];
+    u32 type;
+    if (EqualSid(id, (const u8 *)local)) {
+        u32 n = 257, m = 257;
+        if (!GetUserNameW(user, &n) || !GetComputerNameW(host, &m))
+            return 0;
+        account = user;
+        authority = host;
+        type = 1; // SidTypeUser
+    } else {
+        static const struct {
+            u32 sid[4];
+            const u16 *account, *authority;
+            u32 type;
+        } names[] = {
+            {{0x101, 1u << 24, 0, 0}, L"Everyone", L"", 5},
+            {{0x101, 5u << 24, 18, 0}, L"SYSTEM", L"NT AUTHORITY", 5},
+            {{0x201, 5u << 24, 32, 544}, L"Administrators", L"BUILTIN", 4},
+            {{0x201, 5u << 24, 32, 545}, L"Users", L"BUILTIN", 4},
+        };
+        for (u32 i = 0; i < sizeof names / sizeof names[0]; ++i) {
+            if (EqualSid(id, (const u8 *)names[i].sid)) {
+                account = names[i].account;
+                authority = names[i].authority;
+                type = names[i].type;
+                break;
+            }
+        }
+        if (!account)
+            return error(1332); // ERROR_NONE_MAPPED
+    }
+    u32 n = 0, m = 0;
+    while (account[n])
+        ++n;
+    while (authority[m])
+        ++m;
+    if (!name || !domain || *name_len <= n || *domain_len <= m) {
+        *name_len = n + 1;
+        *domain_len = m + 1;
+        return error(122);
+    }
+    for (u32 i = 0; i <= n; ++i)
+        name[i] = account[i];
+    for (u32 i = 0; i <= m; ++i)
+        domain[i] = authority[i];
+    *name_len = n;
+    *domain_len = m;
+    *use = type;
+    return 1;
+}
 #endif
 
 // Binary SID, ACL and security descriptor builders for both Windows ABIs.
