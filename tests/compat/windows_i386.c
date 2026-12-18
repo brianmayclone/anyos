@@ -1562,6 +1562,7 @@ static int list_test(void) {
            InterlockedFlushSList(&head) == &a && !QueryDepthSList(&head) && !InterlockedPopEntrySList(&head);
 }
 #include "windows_copyfile.h"
+#include "windows_thread_files.h"
 #include "windows_ucrt_strings.h"
 #include "windows_sddl.h"
 #include "windows_named_events.h"
@@ -1944,6 +1945,9 @@ int mainCRTStartup(void) {
     int heap_size_error = test_heap_size();
     if (heap_size_error)
         return heap_size_error;
+    int thread_file_error = test_thread_files();
+    if (thread_file_error)
+        return 410 + thread_file_error;
     int rpc_error = test_rpc();
     if (rpc_error)
         return rpc_error;

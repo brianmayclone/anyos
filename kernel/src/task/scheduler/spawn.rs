@@ -124,6 +124,7 @@ pub(crate) fn prepare_thread_in_current_process(
         parent_pcid,
         parent_mmap_next,
         parent_fd_table,
+        share_files,
     ) = {
         crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_CREATE_THREAD);
         let guard = SCHEDULER.lock();
@@ -145,7 +146,16 @@ pub(crate) fn prepare_thread_in_current_process(
             Some(pd) => pd,
             None => return 0,
         };
-        let fd_table = thread.fd_table.lock().clone();
+        // WXE file handles are process-wide. Its sharing reservations are
+        // keyed by (process, fd), so even a short-lived duplicate fd in a
+        // worker can cause CloseHandle to release another thread's file.
+        use crate::task::abi::AbiPersonality::{WindowsI386, WindowsX86_64};
+        let share_files = matches!(thread.abi, WindowsI386 | WindowsX86_64);
+        let fd_table = if share_files {
+            thread.fd_table.clone()
+        } else {
+            alloc::sync::Arc::new(crate::sync::spinlock::Spinlock::new(thread.fd_table.lock().clone()))
+        };
         (
             pd,
             thread.brk,
@@ -158,6 +168,7 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.pcid,
             thread.mmap_next,
             fd_table,
+            share_files,
         )
     };
 
@@ -198,8 +209,7 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.uid = parent_uid;
             thread.gid = parent_gid;
             thread.mmap_next = parent_mmap_next;
-            thread.fd_table =
-                alloc::sync::Arc::new(crate::sync::spinlock::Spinlock::new(parent_fd_table.clone()));
+            thread.fd_table = parent_fd_table.clone();
             true
         } else {
             false
@@ -209,7 +219,10 @@ pub(crate) fn prepare_thread_in_current_process(
         super::kill_thread(tid);
         return 0;
     }
-    incref_fd_table(&parent_fd_table);
+    if !share_files {
+        let snapshot = parent_fd_table.lock().clone();
+        incref_fd_table(&snapshot);
+    }
 
     if !crate::task::loader::store_pending_thread(tid, entry_rip, user_rsp, user_lr) {
         crate::serial_println!(

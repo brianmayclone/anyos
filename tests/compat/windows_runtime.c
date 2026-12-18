@@ -48,6 +48,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_nested_worker.h"
 #include "windows_wcsftime.h"
 #include "windows_copyfile.h"
+#include "windows_thread_files.h"
 #include "windows_ucrt_strings.h"
 #include "windows_ucrt_format.h"
 #include "windows_ucrt_util.h"
@@ -350,6 +351,9 @@ void test_runtime(void) {
     int heap_size_error = test_heap_size();
     if (heap_size_error)
         ExitProcess(heap_size_error);
+    int thread_file_error = test_thread_files();
+    if (thread_file_error)
+        ExitProcess(410 + thread_file_error);
     int rpc_error = test_rpc();
     if (rpc_error)
         ExitProcess(rpc_error);
