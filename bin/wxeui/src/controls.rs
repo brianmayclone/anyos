@@ -41,6 +41,7 @@ pub struct Controls {
     control_base: u32,
     focus: u32,
     buf: Vec<u8>,
+    fonts_ready: bool,
     icon: Option<crate::dock_icon::Published>,
 }
 
@@ -54,6 +55,7 @@ impl Controls {
             control_base,
             focus: 0,
             buf: vec![0; TEXT_CAP],
+            fonts_ready: false,
             icon: crate::artwork::fallback(),
         }
     }
@@ -148,6 +150,12 @@ impl Controls {
         if op == WINDOW_CURSOR && target == self.parent && a <= 1 {
             win.set_cursor_visible(a != 0);
             return Some(1);
+        }
+        if op == DRAW_TEXT && target == self.parent {
+            if !self.fonts_ready {
+                self.fonts_ready = libfont_client::init();
+            }
+            return self.fonts_ready.then(|| crate::draw_text::execute(cmd, &mut self.buf))?;
         }
         if op == BRING_TO_TOP {
             // A PE can only address this host's window or one of its controls.

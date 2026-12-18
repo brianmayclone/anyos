@@ -7,6 +7,7 @@ use core::sync::atomic::Ordering;
 use libwxeui::display::DisplayMetrics;
 use libwxeui::*;
 
+mod draw_text;
 mod filename;
 mod file_dialog;
 mod formats;
@@ -1266,6 +1267,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             1
         }
         PROCEDURE => s.procedure,
+        DRAW_TEXT if arg == s.shm as u64 => draw_text::run(surface, s.shm, regs).unwrap_or(0),
         BLIT if arg == s.shm as u64 => blit(s, regs, surface).unwrap_or(0),
         DESTROY if arg == s.shm as u64 => {
             if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {

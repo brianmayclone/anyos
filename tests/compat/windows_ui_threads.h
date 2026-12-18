@@ -2,6 +2,8 @@
 API u32 GetWindowThreadProcessId(u32, u32 *);
 API int GetClientRect(u32, int *);
 API int SetWindowPos(u32, u32, int, int, int, int, u32);
+API int DrawTextW(u32, const uint16_t *, int, int *, u32);
+API int SetBkMode(u32, int);
 API int MoveWindow(u32, int, int, int, int, int);
 
 static struct {
@@ -43,6 +45,21 @@ static u32 __stdcall surface_worker(void *arg) {
     return DestroyWindow(h) ? 0 : 5;
 }
 
+static int ui_draw_test(u32 dc) {
+    int a[4] = {5, 6}, b[4] = {5, 6};
+    const uint16_t word[4] = {'H', 'a', 'l', 'l'};
+    int line = DrawTextW(dc, word, 4, a, 0x420);
+    if (line <= 0 || a[3] != 6 + line || a[2] <= 5 || DrawTextW(dc, L"Hall", -1, b, 0x420) != line ||
+        b[2] != a[2] || DrawTextW(dc, 0, 4, b, 0x420) || DrawTextW(dc, word, -2, b, 0x420))
+        return 0;
+    if (DrawTextW(dc, L"Hall Hall", -1, a, 0x410) != 2 * line || a[3] != 6 + 2 * line ||
+        DrawTextW(dc, L"Hall\r\nHall", -1, b, 0x400) != 2 * line)
+        return 0;
+    int box[4] = {-2, 35, 285, 105};
+    return DrawTextW(dc, L"Grüße && Text", -1, box, 0x25) == (70 - line) / 2 + line &&
+           SetBkMode(dc, 1) == 2 && DrawTextW(dc, L"Right", 5, box, 0x2a) == 70;
+}
+
 static int ui_threads_test(void) {
     u32 wc[12] = {48, 0, (u32)surface_proc, 0, 0, loaded, 0, 0, 0, 0, (u32)L"SurfaceProbe", 0};
     ui_threads.atom = RegisterClassExW(wc);
@@ -75,6 +92,8 @@ static int ui_threads_test(void) {
         !Rectangle(dc, 30, 50, 80, 109) ||
         !ReleaseDC(h, dc) || !(dc = GetDC(h)))
         return 88;
+    if (!ui_draw_test(dc))
+        return 89;
     if (!SetEvent(ui_threads.proceed) || WaitForSingleObject(thread, 5000) ||
         !GetExitCodeThread(thread, &code) || code)
         return 85;

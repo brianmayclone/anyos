@@ -71,7 +71,10 @@ pub const WINDOW_ICON: u32 = 0x014e;
 pub const WINDOW_CLASS_ATOM: u32 = 0x014f;
 pub const WINDOW_CURSOR: u32 = 0x0150;
 pub const BRING_TO_TOP: u32 = 0x0151;
-pub const LAST_SERVICE: u32 = BRING_TO_TOP;
+/// args: format, font size, rect width/height, first scanline, row count.
+/// Reply: measured width, height, bottom offset and a bounded coverage mask.
+pub const DRAW_TEXT: u32 = 0x0152;
+pub const LAST_SERVICE: u32 = DRAW_TEXT;
 pub mod display;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;

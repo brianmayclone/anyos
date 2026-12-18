@@ -652,3 +652,92 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
     wxe_dc_dirty();
     return 1;
 }
+
+// DRAW_TEXT returns one byte per pixel, in bands no larger than the UI
+// transport. The host never sees a PE pixel pointer or the selected DC.
+typedef struct {
+    u32 flags, size, width, height, top, rows, mask;
+    u32 measured, extent, bottom;
+} TextRequest;
+_Static_assert(sizeof(TextRequest) == 40, "WXE draw text request");
+
+static u32 blend_text(u32 dst, u32 src, u32 coverage) {
+    if (coverage == 1)
+        return dst;
+    if (coverage == 255)
+        return src;
+    u32 color = 0xff000000;
+    for (unsigned shift = 0; shift <= 16; shift += 8) {
+        u32 value = ((src >> shift) & 255) * coverage + ((dst >> shift) & 255) * (255 - coverage);
+        color |= ((value + 127) / 255) << shift;
+    }
+    return color;
+}
+
+int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags) {
+    Context *d = context(dc);
+    TextMetrics m;
+    if (!d || !metrics(dc, &m))
+        return 0;
+    if (!s || !r || n < -1 || n > 4096 || !limited(r->left) || !limited(r->right) ||
+        !limited(r->top) || !limited(r->bottom)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (n == -1) {
+        for (n = 0; n <= 4096 && s[n]; ++n) {}
+        if (n > 4096) {
+            SetLastError(87);
+            return 0;
+        }
+    }
+    int w = max_i(0, r->right - r->left), h = max_i(0, r->bottom - r->top);
+    if (!n || w > 8192 || h > 8192)
+        return 0;
+    TextRequest req = {.flags = flags, .size = m.height, .width = w, .height = h};
+    if (flags & 0x400) {
+        if (!wxe_call(0x152, d->surface, U(s), n, U(&req)))
+            return 0;
+        r->right = r->left + req.measured;
+        r->bottom = r->top + req.extent;
+        return req.extent;
+    }
+    int stride, height;
+    u32 *pixels = wxe_dc_pixels(dc, &stride, &height);
+    if (!w || !h || !pixels)
+        return 0;
+    int rows = min_i(65536 / w, h);
+    u8 *mask = malloc(rows * w);
+    if (!mask) {
+        SetLastError(8);
+        return 0;
+    }
+    req.mask = U(mask);
+    u32 fg = opaque_color(d->text), bg = opaque_color(d->background);
+    int left = max_i(-r->left, 0), right = min_i(w, stride - r->left);
+    for (int top = 0; top < h; top += rows) {
+        req.top = top;
+        req.rows = min_i(rows, h - top);
+        if (!wxe_call(0x152, d->surface, U(s), n, U(&req))) {
+            free(mask);
+            return 0;
+        }
+        for (int y = 0; y < (int)req.rows; ++y) {
+            int py = r->top + top + y;
+            if (py < 0 || py >= height)
+                continue;
+            for (int x = left; x < right; ++x) {
+                unsigned a = mask[y * w + x];
+                if (a) {
+                    u32 *out = pixels + (py * stride + r->left + x);
+                    *out = blend_text(d->opaque == 2 ? bg : *out, fg, a);
+                }
+            }
+        }
+        wxe_dc_dirty();
+        if (top + rows >= (int)req.bottom)
+            break;
+    }
+    free(mask);
+    return req.bottom;
+}

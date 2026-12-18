@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libfont_client = { path = "../../libs/libfont_client" }
 anyos_std = { path = "../../libs/stdlib" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libwxeui = { path = "../../libs/libwxeui" }
