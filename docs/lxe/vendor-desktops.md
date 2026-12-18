@@ -28,7 +28,11 @@ lxe desktop-install chatgpt /Downloads/chatgpt.deb
 
 ## Compatibility
 
-**Visual Studio Code** is available in Discover under Development. On a fresh guest, LXE verified the local Microsoft archive and installed the Debian dependencies. Finder received the `com.microsoft.VSCode.desktop` launcher and a 128-pixel icon from the package. The original `code --version` CLI reported 1.151.0 x64 as a non-root Linux user and exited successfully. Electron starts its isolated child process with [private network and PID namespaces](https://github.com/brianmayclone/anyos/issues/648). Mesa resolved the missing OpenGL library. No editor window appeared in the startup test. Track [issue #639](https://github.com/brianmayclone/anyos/issues/639) for launch and editing tests.
+**Visual Studio Code** is available in Discover under Development. On a fresh guest, LXE verified the local Microsoft archive and installed the Debian dependencies. Finder received the `com.microsoft.VSCode.desktop` launcher and a 128-pixel icon from the package. The original `code --version` CLI reported 1.151.0 x64 as a non-root Linux user and exited successfully.
+
+The registered desktop entry starts Electron with [private network and PID namespaces](https://github.com/brianmayclone/anyos/issues/648) for its sandboxed child. In the guest, `lxe desktop-run com.microsoft.VSCode.desktop` opened the workbench. **Ctrl+N** created a text editor, **Ctrl+S** opened the Save As dialog and the file was written to the Linux home directory.
+
+**Known limitations** include slow startup, a shell environment timeout and a shared process failure during a longer session. Extensions and the integrated terminal have not been verified. Follow [issue #639](https://github.com/brianmayclone/anyos/issues/639) for current test results.
 
 [Anthropic includes Debian 12](https://support.claude.com/en/articles/10065433-install-claude-desktop) in its supported Linux versions. [OpenAI lists Debian 13](https://help.openai.com/en/articles/6825453-chatgpt-release-notes) for the Linux preview. LXE currently uses Debian 12. Neither vendor lists anyOS as a supported platform.
 
