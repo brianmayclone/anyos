@@ -75,10 +75,23 @@ impl Control for SplitView {
             Orientation::Horizontal => {
                 let div = (w as u64 * self.split_ratio as u64 / 100) as i32;
                 crate::draw::fill_rect(surface, x + div, y, 1, h, tc.separator);
+                if self.resizable {
+                    // Grip dots so the divider is recognisable as draggable.
+                    let cy = y + h as i32 / 2;
+                    for k in -1..=1 {
+                        crate::draw::fill_rect(surface, x + div - 1, cy + k * 6, 3, 3, tc.text_disabled);
+                    }
+                }
             }
             Orientation::Vertical => {
                 let div = (h as u64 * self.split_ratio as u64 / 100) as i32;
                 crate::draw::fill_rect(surface, x, y + div, w, 1, tc.separator);
+                if self.resizable {
+                    let cx = x + w as i32 / 2;
+                    for k in -1..=1 {
+                        crate::draw::fill_rect(surface, cx + k * 6, y + div - 1, 3, 3, tc.text_disabled);
+                    }
+                }
             }
         }
     }
@@ -98,7 +111,7 @@ impl Control for SplitView {
             Orientation::Horizontal => lx,
             Orientation::Vertical => ly,
         };
-        (pos - div).abs() <= 4
+        (pos - div).abs() <= 6
     }
 
     fn cursor_at(&self, lx: i32, ly: i32) -> u32 {
@@ -192,7 +205,7 @@ impl Control for SplitView {
             Orientation::Horizontal => lx,
             Orientation::Vertical => ly,
         };
-        if (pos - div).abs() <= 4 {
+        if (pos - div).abs() <= 6 {
             self.divider_pos = div; // sync for drag tracking
             self.dragging = true;
             EventResponse::CONSUMED

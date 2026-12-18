@@ -103,6 +103,17 @@ impl DataGrid {
         (lib().datagrid_set_column_width)(self.ctrl.id, col_index, width);
     }
 
+    /// Current width of the column with logical index `col_index`.
+    pub fn column_width(&self, col_index: u32) -> u32 {
+        (lib().datagrid_get_column_width)(self.ctrl.id, col_index)
+    }
+
+    /// Logical column index shown at display position `pos` (after the user
+    /// dragged headers around); -1 if `pos` is out of range.
+    pub fn display_column(&self, pos: u32) -> i32 {
+        (lib().datagrid_get_display_column)(self.ctrl.id, pos)
+    }
+
     /// Set the sort comparison type for a column.
     /// Use SORT_STRING (0) for lexicographic or SORT_NUMERIC (1) for numeric.
     pub fn set_column_sort_type(&self, col_index: u32, sort_type: u32) {

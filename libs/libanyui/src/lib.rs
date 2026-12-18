@@ -2102,6 +2102,29 @@ pub extern "C" fn anyui_datagrid_get_column_count(id: ControlId) -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn anyui_datagrid_get_column_width(id: ControlId, col_index: u32) -> u32 {
+    let st = state();
+    if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
+        if let Some(dg) = as_data_grid_ref(ctrl) {
+            return dg.column_width(col_index as usize);
+        }
+    }
+    0
+}
+
+/// Logical column index shown at display position `pos` (-1 if none).
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_get_display_column(id: ControlId, pos: u32) -> i32 {
+    let st = state();
+    if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
+        if let Some(dg) = as_data_grid_ref(ctrl) {
+            return dg.display_column(pos as usize);
+        }
+    }
+    -1
+}
+
+#[no_mangle]
 pub extern "C" fn anyui_datagrid_set_column_width(id: ControlId, col_index: u32, width: u32) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {

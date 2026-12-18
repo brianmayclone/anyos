@@ -149,6 +149,8 @@ anyui_marshal_set_text
     anyui_datagrid_set_columns
     anyui_datagrid_get_column_count
     anyui_datagrid_set_column_width
+    anyui_datagrid_get_column_width
+    anyui_datagrid_get_display_column
     anyui_datagrid_set_column_sort_type
     anyui_datagrid_set_data
     anyui_datagrid_set_cell

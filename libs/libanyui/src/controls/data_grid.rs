@@ -241,6 +241,16 @@ impl DataGrid {
         self.base.mark_dirty();
     }
 
+    /// Width of the column with logical index `col_index` (0 if out of range).
+    pub fn column_width(&self, col_index: usize) -> u32 {
+        self.columns.get(col_index).map_or(0, |c| c.width)
+    }
+
+    /// Logical column index shown at display position `pos` (-1 if out of range).
+    pub fn display_column(&self, pos: usize) -> i32 {
+        self.display_order.get(pos).map_or(-1, |&l| l as i32)
+    }
+
     pub fn column_count(&self) -> usize {
         self.columns.len()
     }
@@ -868,7 +878,7 @@ impl DataGrid {
         let mut col_x = -self.scroll_x;
         for (i, &logical) in self.display_order.iter().enumerate() {
             col_x += self.columns[logical].width as i32;
-            if (lx - col_x).abs() <= 4 {
+            if (lx - col_x).abs() <= 6 {
                 return Some((i, col_x));
             }
         }
@@ -1446,6 +1456,14 @@ impl Control for DataGrid {
 
     fn is_interactive(&self) -> bool {
         true
+    }
+
+    fn cursor_at(&self, lx: i32, ly: i32) -> u32 {
+        if ly >= 0 && ly < self.header_height as i32 && self.column_edge_at_x(lx).is_some() {
+            1 // ResizeEW
+        } else {
+            0
+        }
     }
 
     fn handle_mouse_down(&mut self, lx: i32, ly: i32, button: u32) -> EventResponse {

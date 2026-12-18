@@ -164,6 +164,18 @@ impl RichTextEditor {
 
     // ── Metrics ──────────────────────────────────────────────────────
 
+    /// Perceived brightness (0..255) of an 0xAARRGGBB color.
+    fn luma(c: u32) -> i32 {
+        let (r, g, b) = (((c >> 16) & 0xFF) as i32, ((c >> 8) & 0xFF) as i32, (c & 0xFF) as i32);
+        (r * 299 + g * 587 + b * 114) / 1000
+    }
+
+    /// False when `fg` would be (nearly) invisible on `bg`, e.g. the black
+    /// text of a mail written for a white page shown on the dark editor.
+    fn legible_on(fg: u32, bg: u32) -> bool {
+        (Self::luma(fg) - Self::luma(bg)).abs() >= 64
+    }
+
     fn style_px(&self, st: &Style) -> u16 {
         let logical = if st.size == 0 {
             self.base_size()
@@ -1585,7 +1597,7 @@ impl Control for RichTextEditor {
                 let fid = Self::style_font(&st);
                 let (rw, _) = crate::draw::measure_text_ex(buf.as_bytes(), fid, px);
                 let ry = ly + (line.h - Self::line_height_px(px));
-                let color = if st.color != 0 {
+                let color = if st.color != 0 && Self::legible_on(st.color, bg) {
                     st.color
                 } else if st.link != 0 {
                     tc.accent
