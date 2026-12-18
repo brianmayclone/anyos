@@ -68,6 +68,13 @@ struct AppState {
     install: Option<process::Thread>,
     installing: String,
     removing: bool,
+    log_dialog: Option<LogDialog>,
+}
+
+struct LogDialog {
+    win: anyui::Window,
+    area: anyui::TextArea,
+    version: u32,
 }
 
 anyos_std::global_app_state!(AppState);
@@ -320,13 +327,55 @@ fn show_progress(state: &AppState) {
     };
     state
         .status
-        .set_text(&format!("{}  ·  {}{suffix}", t(phase), target));
+        .set_text(&format!("{}  ·  {}{suffix}  ·  {}", t(phase), target, t("Details")));
     state
         .progress
         .set_position((ui::SIDE + 24 + offset) as i32, h.max(500) as i32 - 18);
     state.progress.set_size(bar_width, 10);
     state.progress.set_state(fill);
     state.progress.set_visible(true);
+}
+
+fn show_log() {
+    let state = app();
+    if let Some(d) = &state.log_dialog {
+        d.win.move_to(-1, -1);
+        return;
+    }
+    let (version, text) = lxe::log_snapshot();
+    if text.is_empty() {
+        return;
+    }
+    let win = anyui::Window::new(t("Installation details"), -1, -1, 640, 420);
+    win.set_modal(&state.win);
+    let area = anyui::TextArea::new();
+    area.set_position(12, 12);
+    area.set_size(616, 360);
+    area.set_read_only(true);
+    area.set_font(4);
+    area.set_font_size(12);
+    area.set_text(&text);
+    win.add(&area);
+    let close = anyui::Button::new(t("Close"));
+    close.set_position(528, 380);
+    close.set_size(100, 28);
+    win.add(&close);
+    let w = win.clone();
+    close.on_click(move |_| w.destroy());
+    win.on_close(|_| app().log_dialog = None);
+    state.log_dialog = Some(LogDialog { win, area, version });
+}
+
+fn sync_log() {
+    let state = app();
+    if let Some(d) = state.log_dialog.as_mut() {
+        if d.version != lxe::log_version() {
+            let (version, text) = lxe::log_snapshot();
+            d.version = version;
+            d.area.set_text(&text);
+            d.area.set_cursor(text.len() as u32);
+        }
+    }
 }
 
 fn refresh() {
@@ -342,6 +391,7 @@ fn refresh() {
 }
 
 fn poll() {
+    sync_log();
     let state = app();
     if let Some(worker) = state.install.as_mut() {
         if worker.try_join().is_none() {
@@ -358,7 +408,7 @@ fn poll() {
         state.reload();
         state
             .status
-            .set_text(&format!("{}  ·  {message}", state.installing));
+            .set_text(&format!("{}  ·  {message}  ·  {}", state.installing, t("Details")));
         return;
     }
     // Never change a selected package while the user is confirming it.
@@ -412,6 +462,7 @@ fn main() {
     let status = anyui::Label::new("");
     status.set_text_color(tc.text_secondary);
     status.set_font_size(12);
+    status.on_click(|_| show_log());
     win.add(&status);
     let progress = anyui::ProgressBar::new(0);
     progress.set_visible(false);
@@ -441,6 +492,7 @@ fn main() {
             install: None,
             installing: String::new(),
             removing: false,
+            log_dialog: None,
         });
     }
     app().reload();

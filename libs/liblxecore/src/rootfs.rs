@@ -936,7 +936,11 @@ pub(crate) fn ensure_dir(path: &str) {
     if fs::stat(path, &mut stat_buf) == 0 {
         return;
     }
-    let _ = fs::mkdir(path);
+    if fs::mkdir(path) != 0 && fs::stat(path, &mut stat_buf) != 0 {
+        // Callers cannot react to this, but without a trace the failure only
+        // shows up later as "failed to extract" for every file below it.
+        println!("lxe: mkdir '{}' failed", path);
+    }
 }
 
 pub(crate) fn ensure_dir_recursive(path: &str) {

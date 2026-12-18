@@ -7,8 +7,9 @@ use crate::{
 use alloc::{boxed::Box, format, string::String};
 use anyos_std::{fs, ipc, process};
 use core::{
+    cell::UnsafeCell,
     ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
 };
 use liblxecore::{config::LxeConfig, readiness, runtime};
 
@@ -77,7 +78,105 @@ fn take<T>(slot: &AtomicPtr<T>) -> Option<Box<T>> {
     (!p.is_null()).then(|| unsafe { Box::from_raw(p) })
 }
 
+/// Install log shared between the worker thread and the UI thread.
+struct Log(UnsafeCell<String>, AtomicBool);
+unsafe impl Sync for Log {}
+static LOG: Log = Log(UnsafeCell::new(String::new()), AtomicBool::new(false));
+static LOG_VERSION: AtomicU32 = AtomicU32::new(0);
+const LOG_MAX: usize = 64 * 1024;
+
+fn with_log<R>(f: impl FnOnce(&mut String) -> R) -> R {
+    while LOG
+        .1
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        process::yield_cpu();
+    }
+    let r = f(unsafe { &mut *LOG.0.get() });
+    LOG.1.store(false, Ordering::Release);
+    r
+}
+
+/// Append text to the install log, dropping ANSI escapes and carriage returns.
+fn log(text: &str) {
+    with_log(|log| {
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\x1b' => {
+                    if chars.peek() == Some(&'[') {
+                        chars.next();
+                        while let Some(&n) = chars.peek() {
+                            chars.next();
+                            if ('@'..='~').contains(&n) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                '\r' => {}
+                c => log.push(c),
+            }
+        }
+        if log.len() > LOG_MAX {
+            let mut cut = log.len() - LOG_MAX / 2;
+            while !log.is_char_boundary(cut) {
+                cut += 1;
+            }
+            log.drain(..cut);
+        }
+    });
+    LOG_VERSION.fetch_add(1, Ordering::Release);
+}
+
+fn log_line(text: &str) {
+    log(text);
+    log("\n");
+}
+
+/// Copy of the current log and a version number that changes with every write.
+pub fn log_snapshot() -> (u32, String) {
+    (LOG_VERSION.load(Ordering::Acquire), with_log(|l| l.clone()))
+}
+
+pub fn log_version() -> u32 {
+    LOG_VERSION.load(Ordering::Acquire)
+}
+
+/// Collects pipe output line by line; machine-readable progress records are
+/// not user-facing and stay out of the log.
+struct LineLog(alloc::vec::Vec<u8>);
+
+impl LineLog {
+    fn feed(&mut self, data: &[u8]) {
+        for &b in data {
+            if b == b'\n' {
+                self.flush();
+            } else if self.0.len() < 4096 {
+                self.0.push(b);
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        if !self.0.is_empty() && !self.0.starts_with(b"LXE-PROGRESS ") {
+            log_line(&String::from_utf8_lossy(&self.0));
+        }
+        self.0.clear();
+    }
+}
+
 pub fn start(request: Job) -> Option<process::Thread> {
+    with_log(|l| l.clear());
+    match &request {
+        Job::Linux(r) => log_line(&format!("Installing {}", r.app.name)),
+        Job::Native { package, remove, .. } => log_line(&format!(
+            "{} {}",
+            if *remove { "Removing" } else { "Installing" },
+            package.name
+        )),
+    }
     SETUP.store(
         matches!(&request, Job::Linux(r) if r.setup),
         Ordering::Release,
@@ -108,6 +207,10 @@ fn worker() {
             upgrade,
         } => native(&package, remove, upgrade),
     };
+    match &result {
+        Ok(()) => log_line("Done."),
+        Err(e) => log_line(&format!("ERROR: {e}")),
+    }
     RESULT.store(Box::into_raw(Box::new(result)), Ordering::Release);
 }
 
@@ -155,9 +258,11 @@ fn run(command: &str) -> Result {
     } else {
         0
     };
+    log_line(&format!("$ {command}"));
     let code = if pipe == 0 || pipe == u32::MAX {
         let tid = process::spawn("/System/bin/lxe", command);
         if tid == u32::MAX {
+            log_line("Could not start /System/bin/lxe.");
             return Err("Could not start LXE.");
         }
         process::waitpid(tid)
@@ -166,14 +271,17 @@ fn run(command: &str) -> Result {
         let tid = process::spawn_piped("/System/bin/lxe", &args, pipe);
         if tid == u32::MAX {
             ipc::pipe_close(pipe);
+            log_line("Could not start /System/bin/lxe.");
             return Err("Could not start LXE.");
         }
         let mut decoder = progress::Decoder::new();
+        let mut lines = LineLog(alloc::vec::Vec::new());
         let mut data = [0; 2048];
         let status = loop {
             let n = ipc::pipe_read(pipe, &mut data);
             if n > 0 && n != u32::MAX {
                 decoder.feed(&data[..n as usize]);
+                lines.feed(&data[..n as usize]);
                 continue;
             }
             let status = process::try_waitpid(tid);
@@ -182,10 +290,12 @@ fn run(command: &str) -> Result {
             }
             process::sleep(25);
         };
+        lines.flush();
         ipc::pipe_close(pipe);
         status
     };
     if code != 0 {
+        log_line(&format!("lxe exited with code {code}"));
         return Err("LXE could not complete installation. Check the network and available space.");
     }
     Ok(())
@@ -216,6 +326,7 @@ fn install(request: &Install) -> Result {
             .ok_or("Invalid Debian package name.")?)?,
     }
     if !installed(&cfg, &request.app.id) {
+        log_line("Expected files are missing after installation.");
         return Err("LXE could not verify the installed files.");
     }
     Ok(())
