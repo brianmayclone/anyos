@@ -7,6 +7,7 @@ use libmcp::{Client, Registry};
 const ROOT: &str = "mcp/providers";
 struct Binding {
     path: String,
+    builtin: bool,
     tool: Value,
 }
 pub struct Providers {
@@ -87,9 +88,41 @@ impl Providers {
                 }
                 providers.entries.push(Binding {
                     path: path.clone(),
+                    builtin: false,
                     tool: tool.clone(),
                 });
             }
+        }
+        // The system catalog has fixed code and arguments. Only the enabled
+        // flag is a configurable value, never a path or a command line.
+        for bundle in libconf_schema::bundles::catalog() {
+            let key = format!("{}/{}", libconf_schema::bundles::NAMESPACE, bundle.tool);
+            if !items
+                .iter()
+                .any(|item| item.path == key && item.value == Some(ConfValue::Bool(true)))
+                || providers
+                    .entries
+                    .iter()
+                    .any(|b| b.tool["name"].as_str() == Some(bundle.tool))
+                || !super::bundles::installed(&bundle)
+            {
+                continue;
+            }
+            let tool = libmcp::object([
+                ("name", libmcp::string(bundle.tool)),
+                ("description", libmcp::string(bundle.description)),
+                ("inputSchema", libmcp::no_arguments()),
+            ]);
+            let len = tool.to_json_string().len() + 1;
+            if len > budget || providers.entries.len() >= 128 {
+                break;
+            }
+            budget -= len;
+            providers.entries.push(Binding {
+                path: String::from("/System/bin/ai"),
+                builtin: true,
+                tool,
+            });
         }
         providers
     }
@@ -104,7 +137,12 @@ impl Providers {
         }) {
             return Err("Provider configuration changed");
         }
-        let mut client = Client::spawn(&binding.path, "")?;
+        let command = if binding.builtin {
+            format!("mcp --bundle {name}")
+        } else {
+            String::new()
+        };
+        let mut client = Client::spawn(&binding.path, &command)?;
         let reply = client.call(name, args.clone())?;
         if active_session()? != self.session {
             return Err("Desktop session changed");

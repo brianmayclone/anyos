@@ -594,6 +594,9 @@ fn wait_for_wave(
 }
 
 fn cmd_start_all_parallel() {
+    if libconf_schema::bundles::register().is_err() {
+        anyos_std::println!("svc: Built-in MCP views unavailable");
+    }
     // Publish the built-in app's metadata before desktop discovery. The
     // private per-user adapter runs only on a central MCP request.
     const MAIL: &libconf_schema::RegistryManifest<'static> =

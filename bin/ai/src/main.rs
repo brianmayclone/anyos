@@ -106,6 +106,9 @@ fn serve(args: &str) -> Result<()> {
     if args.is_empty() {
         return managed::serve();
     }
+    if let Some(name) = args.strip_prefix("--bundle ") {
+        return desktop::bundles::serve(name);
+    }
     if args == "--managed" {
         return managed::worker();
     }
@@ -332,6 +335,7 @@ fn run(args: &str) -> Result<()> {
     let rest = rest.trim();
     match action {
         "mcp" => return serve(rest),
+        "selftest" if rest=="--bundles"=>return desktop::bundles::selftest(),
         "selftest" if matches!(rest, "--registry" | "--registry-low") => {
             let mut peer = libmcp::Client::spawn("/System/bin/ai", "mcp --desktop")?;
             let catalog = peer.list()?;

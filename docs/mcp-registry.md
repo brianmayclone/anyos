@@ -89,3 +89,34 @@ The source repository contains no Qwen weights.
 Run the guest test a second time with `--low-memory` on a model-equipped
 image. Its 1 GiB guest should handle Contacts requests without spawning
 the inference worker.
+
+## Built-in application views
+
+The [built-in catalog](../libs/libconf_schema/src/bundles.tsv) maps each
+remaining system bundle to a fixed, read-only view. Run
+`python3 tests/ai/bundle_inventory.py build --require-all` after CMake
+configuration to check the selected image, including apps with independent
+descriptors. This checks coverage and identity, not live tool behavior.
+
+At startup, svc registers one system preference per tool under
+`mcp/providers/bundles/<tool>`. Discovery also checks the installed
+Info.conf identity. Each invocation starts a private
+`ai mcp --bundle <tool>` child with the same parent check as Contacts.
+The name comes from the fixed catalog. No shell, path, process identifier,
+input value or keyboard command is accepted from a tool caller.
+
+The views report whether the app is running and resource usage for the
+signed-in user's matching processes. Each app has its own set of semantic
+control roles. If available, the response includes matching window and
+control identifiers, enabled flags and numeric selection or progress
+states. Protected controls, typed text and titles are excluded. Calculator
+also exposes its numeric display. Clock and Calendar read system time,
+and system and disk utilities expose relevant system counters. A missing
+accessibility channel or a bounded partial scan is reported as partial.
+System applications cannot be launched through these views. Only dedicated
+providers such as Contacts and anyMail access application data stores.
+
+Run `ai selftest --bundles` in a fresh desktop session to invoke each
+installed view through the central server. The test verifies tool identity,
+the shape of the response and rejection of an unexpected PID override.
+It does not launch every application to populate the views.

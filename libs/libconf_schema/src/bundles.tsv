@@ -1,0 +1,54 @@
+terminal	com.anyos.terminal	/Applications/Terminal.app	terminal_sessions	TabBar,TabView,Terminal	Terminal sessions, tabs and process I/O
+shell	com.anyos.shell	/Applications/Shell.app	shell_sessions	TabBar,TabView,Terminal	Shell sessions and process I/O
+taskmanager	com.anyos.activity-monitor	/Applications/Management/Activity Monitor.app	taskmanager_activity	DataGrid,ListView	Activity views and system load
+settings	com.anyos.settings	/Applications/Settings.app	settings_preferences	Switch,CheckBox,SegmentedControl	Visible preference switches and grouped selections
+finder	com.anyos.finder	/Applications/Finder.app	finder_navigation	TabBar,TreeView,ListView,IconView	Finder navigation, file views and tabs
+diskutil	com.anyos.diskutil	/Applications/Disk Utility.app	diskutil_volumes	TreeView,DataGrid,ListView	Volume selection and device count
+eventviewer	com.anyos.eventviewer	/Applications/Event Viewer.app	eventviewer_events	DataGrid,TreeView,ListView	Event sources and log view selections
+anybout	com.anyos.about	/Applications/About anyOS.app	anybout_system	Label	System memory, uptime and processor count
+anytrace	com.anyos.trace	/Applications/anyTrace.app	anytrace_traces	TreeView,DataGrid,ProgressBar	Trace views and capture progress
+notepad	com.anyos.notepad	/Applications/Notepad.app	notepad_documents	TabBar,TextArea,TextEditor	Editor views and open tab selections
+imgview	com.anyos.image-viewer	/Applications/Image Viewer.app	imgview_images	ImageView,Canvas,Slider	Image surfaces and zoom controls
+videoplayer	com.anyos.video-player	/Applications/Video Player.app	videoplayer_playback	VideoView,Canvas,Slider	Playback surfaces and timeline controls
+diagnostics	com.anyos.diagnostics	/Applications/Management/Diagnostics.app	diagnostics_checks	ProgressBar,DataGrid,ListView	Diagnostic check progress and system load
+calc	com.anyos.calculator	/Applications/Calculator.app	calc_display	Label,Button	Calculator display and arithmetic keys
+fontviewer	com.anyos.font-viewer	/Applications/Font Viewer.app	fontviewer_fonts	ListView,ComboBox,Slider	Font family selections and preview sizes
+clock	com.anyos.clock	/Applications/Clock.app	clock_time	Canvas,Label	Current system clock time and clock surfaces
+screenshot	com.anyos.screenshot	/Applications/Screenshot.app	screenshot_capture	RadioButton,SegmentedControl,CheckBox	Capture mode and options
+surf	com.anyos.surf	/Applications/Surf.app	surf_tabs	TabBar,WebView,ProgressBar	Browser tabs and loading progress
+demo_anyui	com.anyos.demo_anyui	/Applications/anyUI Demo.app	demoanyui_widgets	CheckBox,Switch,RadioButton,Slider	Interactive demonstration widget states
+anycode	com.anyos.code	/Applications/anyOS Code.app	anycode_editors	TabBar,TextEditor,TreeView	Editor tabs and project tree selection
+paint	com.anyos.paint	/Applications/Paint.app	paint_tools	ToolBar,Slider,Canvas	Drawing surfaces and brush size controls
+minesweeper	com.anyos.minesweeper	/Applications/Minesweeper.app	minesweeper_board	Canvas,Button	Game boards and available tile controls
+webmanager	com.anyos.webmanager	/Applications/Web Manager.app	webmanager_sites	DataGrid,Switch,ListView	Site list selection and service switches
+diff	com.anyos.diff	/Applications/Diff.app	diff_comparison	TextEditor,TextArea,TabBar	Comparison panes and active tabs
+mdview	com.anyos.mdview	/Applications/Markdown Viewer.app	mdview_preview	TextArea,WebView,Canvas	Rendered document surfaces and editor selection
+clipman	com.anyos.clipman	/Applications/Clipboard Manager.app	clipman_history	ListView,DataGrid,CheckBox	History selection and options without clipboard contents
+calendar	com.anyos.calendar	/Applications/Calendar.app	calendar_date	Calendar,SegmentedControl,Canvas	Today and calendar view modes
+vnc-settings	com.anyos.vnc-settings	/Applications/VNC Settings.app	vncsettings_options	CheckBox,Switch	Remote display switches without login details
+ftp-settings	com.anyos.ftp-settings	/Applications/FTP Settings.app	ftpsettings_options	CheckBox,Switch,DataGrid	Transfer service switches and share list selection
+mousetest	com.anyos.mousetest	/Applications/Mouse Test.app	mousetest_devices	Canvas,CheckBox	Pointer test surfaces and display options
+anybench	com.anyos.anybench	/Applications/anyBench.app	anybench_progress	ProgressBar,DataGrid	Benchmark progress and result table state
+gldemo	com.anyos.gldemo	/Applications/GL Demo.app	gldemo_scene	Canvas,Slider,Switch	Scene surfaces and animation controls
+forger	com.anyos.forger	/Applications/Forger.app	forger_scene	Canvas,Slider,Switch	Scene surfaces and game settings
+iconview	com.anyos.iconview	/Applications/Icon Browser.app	iconview_icons	IconView,ListView,GridView	Icon palette and selection
+store	com.anyos.store	/Applications/App Store.app	store_catalog	ListView,ProgressBar,SegmentedControl	Store catalog navigation and installation progress
+vmmanager	com.anyos.vmmanager	/Applications/VM Manager.app	vmmanager_machines	DataGrid,ListView,TreeView	Virtual machine list selection and resource usage
+avmmanager	com.anyos.avm	/Applications/AVM.app	avmmanager_machines	DataGrid,ListView,TreeView	Virtualization views and resource usage
+aslmanager	com.anyos.aslmanager	/Applications/ASL Manager.app	aslmanager_services	Switch,ProgressBar,CheckBox	Subsystem switches and setup progress
+aslconsole	com.anyos.aslconsole	/Applications/ASL Console.app	aslconsole_sessions	TabBar,Terminal	ASL session tabs and process I/O
+anyzilla	com.anyos.anyzilla	/Applications/anyzilla.app	anyzilla_transfers	ListView,DataGrid,ProgressBar	Transfer queue selections and progress
+amiconsole	com.anyos.amiconsole	/Applications/Management/AMI Console.app	amiconsole_sessions	TabBar,Terminal	AMI console sessions and process I/O
+backuprestore	com.anyos.backuprestore	/Applications/Management/Backup & Restore.app	backuprestore_progress	ProgressBar,CheckBox	Backup progress and selected restore options
+configexplorer	com.anyos.configexplorer	/Applications/Management/Config Explorer.app	configexplorer_navigation	TreeView,DataGrid	Configuration tree and table selections without values
+servicemanager	com.anyos.servicemanager	/Applications/Management/Service Manager.app	servicemanager_services	DataGrid,Switch,ListView	Service list and enabled switches
+lxemanager	com.anyos.lxemanager	/Applications/Management/LXE Manager.app	lxemanager_setup	ProgressBar,Switch,CheckBox	Linux setup progress and switches
+lxeshell	com.anyos.lxeshell	/Applications/Management/LXE Shell.app	lxeshell_sessions	TabBar,Terminal	Linux shell sessions and process I/O
+assistant	com.anyos.assistant	/Applications/Assistant.app	assistant_conversations	ListView,TabBar,ProgressBar	Conversation navigation and generation progress without messages
+notifications	com.anyos.notifications	/Applications/Notifications.app	notifications_history	ListView,Switch	Notification selection and switches without message contents
+installer	com.anyos.installer	/Applications/Installer.app	installer_progress	ProgressBar,RadioButton,CheckBox	Installer progress and selected options
+keyboard	com.anyos.keyboard	/Applications/Keyboard.app	keyboard_layout	ComboBox,SegmentedControl,Switch	Layout selection and switches without keystrokes
+updater	com.anyos.updater	/Applications/Software Update.app	updater_progress	ProgressBar,CheckBox,DataGrid	Update progress and package selection
+diskusage	com.anyos.diskusage	/Applications/Disk Usage.app	diskusage_usage	TreeView,DataGrid,ProgressBar	Disk analysis progress and filesystem views
+runner	com.anyos.runner	/System/Runner.app	runner_task	Button,Canvas	Quick Search task and confirmation availability without query content
+crashdialog	com.anyos.crashdialog	/System/CrashDialog.app	crashdialog_report	Button	Crash report presentation and available detail controls without report contents

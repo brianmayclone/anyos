@@ -5,6 +5,7 @@ use super::{int, object, string, Result, Tool, Value};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{ipc, println, process, sys};
 
+pub(crate) mod bundles;
 mod registry;
 mod request;
 use request::{eligible, id, invoke_body, keys};

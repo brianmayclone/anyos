@@ -7,7 +7,23 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def builtins():
+    """Parse the same fixed read-only adapter metadata as svc and ai."""
+    table = ROOT / 'libs/libconf_schema/src/bundles.tsv'
+    catalog = {}
+    for row in table.read_text(encoding='utf-8').splitlines():
+        cargo, identity, path, key, roles, description = row.split('\t')
+        prefix = cargo.replace('-', '').replace('_', '')
+        if (cargo in catalog or not key.startswith(prefix + '_')
+                or not re.fullmatch('[a-z0-9]{1,48}(_[a-z0-9]+)+', key)
+                or not description or not re.fullmatch('[A-Za-z0-9,]+', roles)):
+            raise ValueError(f'Invalid bundled MCP view: {row}')
+        catalog[cargo] = (identity, path, key)
+    return catalog
+
+
 def inventory(build):
+    adapters = builtins()
     ids, bundles, names, tools = set(), set(), set(), set()
     rows = (build / 'mcp-bundles.tsv').read_text(encoding='utf-8').splitlines()
     if not rows:
@@ -24,7 +40,13 @@ def inventory(build):
         names.add(name)
         manifest = folder / 'mcp.json'
         entry = dict(name=name, app_id=app_id, source=source, bundle=bundle, tools=[])
-        if manifest.is_file():
+        if name in adapters:
+            expected_id, expected_path, key = adapters[name]
+            if (expected_id, expected_path) != (app_id, bundle) or key in tools or manifest.is_file():
+                raise ValueError(f'Stale or duplicate built-in MCP view: {name}')
+            tools.add(key)
+            entry.update(daemon='ai mcp --bundle', tools=[key])
+        elif manifest.is_file():
             spec = json.loads(manifest.read_text(encoding='utf-8'))
             daemon = spec['daemon']
             if not re.fullmatch('[a-z0-9]{1,48}', daemon) or not daemon.endswith('mcpd'):
