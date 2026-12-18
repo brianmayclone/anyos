@@ -36,6 +36,7 @@ static int child(void *arg) {
     struct stat st;
     CHECK(!fstat(meta, &st) && st.st_size == 598);
     CHECK(!fstatfs(meta, &fs) && fs.f_type == 0x73717368);
+    CHECK(futimens(meta, NULL) < 0 && errno == EROFS);
     CHECK(open(yaml, O_WRONLY | O_TRUNC) < 0);
     CHECK(open("/mnt/test", O_CREAT | O_WRONLY, 0600) < 0);
     CHECK(chmod(yaml, 0777) < 0);

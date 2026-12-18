@@ -73,6 +73,14 @@ int main(void) {
     CHECK(!utimensat(AT_FDCWD, "/mnt/file", old, 0) && !fstat(file, &st) && st.st_atime == 100);
     CHECK(pread(file, &byte, 1, 0) == 1 && byte == 'a');
     CHECK(!fstat(file, &st) && st.st_atime > 100 && st.st_mtime == 200);
+    CHECK(!futimens(file, old) && !fstat(file, &st) && st.st_atime == 100);
+    CHECK(!unlink("/mnt/file"));
+    int replacement = open("/mnt/file", O_CREAT | O_EXCL | O_RDWR, 0600);
+    CHECK(replacement >= 0);
+    const struct timespec later[2] = {{300, 0}, {400, 0}};
+    CHECK(!futimens(file, later) && !fstat(file, &st) && st.st_mtime == 400);
+    CHECK(!fstat(replacement, &st) && st.st_mtime != 400);
+    CHECK(!close(replacement));
     CHECK(!close(file) && !umount("/mnt"));
     dprintf(1, "FDINFO_OK\n");
     return 0;
