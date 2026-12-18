@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Win64 control and GDI invariants on the stock 100% anyOS desktop.
+
+Requires Pillow. The independently runnable visual.exe uses only Win32 imports.
+No Windows golden images, fonts or theme-specific RGB values are assumed.
+"""
+import argparse
+import fcntl
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+from PIL import Image, ImageChops
+from linux_gui import boot
+from run import check, stage_image
+
+HERE = Path(__file__).resolve().parent
+
+
+def stage(root, disk, args):
+    build = args.build
+    shutil.copytree(build / "sysroot", root, symlinks=True)
+    subprocess.run([HERE / "build-pe-visual.sh", args.output / "visual.exe"], check=True)
+    shutil.copyfile(args.output / "visual.exe", root / "System/bin/visual.exe")
+    with (args.output / "stage.log").open("w") as log:
+        subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
+                        build / "bootx64.efi", "--kernel",
+                        build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
+                        "--output", disk, "--image-size", "2048", "--sysroot", root],
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
+
+
+def inspect_pixels(path):
+    frame = Image.open(path).convert("RGB")
+    # Match the two corner markers instead of assuming desktop placement.
+    marker = (23, 76, 182)
+    points = [(x, y) for y in range(frame.height - 379) for x in range(frame.width - 639)
+              if frame.getpixel((x, y)) == marker and frame.getpixel((x + 639, y + 379)) == marker]
+    check(len(points) == 1, "could not locate unobscured client area")
+    x, y = points[0]
+    image = frame.crop((x, y, x + 640, y + 380))
+    image.save(path.with_name("client.png"))
+    normal, default, disabled, pressed = (image.getpixel((left + 10, 48))
+                                           for left in (24, 176, 328, 480))
+    check(normal != default and normal != pressed, "missing default or pressed push button state")
+
+    def ink(region):
+        return sum(n for n, shade in image.crop(region).convert("L").getcolors() if shade < 144)
+
+    check(ink((46, 94, 144, 128)) > 25, "checkbox caption is unreadable")
+    check(ink((176, 94, 196, 128)) > 60 and ink((260, 94, 300, 128)) == 0,
+          "radio button rendered as a rectangular push button")
+    check(ink((328, 94, 456, 128)) > 25, "static text is unreadable")
+    check(disabled != (255, 255, 255), "disabled control disappeared")
+    heights = []
+    for top in (168, 244):
+        left, right = (image.crop((x, top, x + 212, top + 48)) for x in (24, 252))
+        check(not ImageChops.difference(left, right).getbbox(), "DrawTextW and TextOutW differ")
+        bounds = ImageChops.invert(left).getbbox()
+        check(bounds and bounds[2] > 45, "empty text or missing glyphs")
+        heights.append(bounds[3] - bounds[1])
+        check(ink((480, top, 552, top + 48)) > 45 and ink((552, top, 622, top + 48)) == 0,
+              "text missing or extending beyond its clipping rectangle")
+    check(heights[1] > heights[0], "selected larger font did not increase rendered height")
+
+
+def verify(guest):
+    guest.command("wxe setup")
+    guest.enter("wxe run /system/bin/visual.exe")
+    out = guest.wait(rb"VISUAL(?: [0-9]+){16} READY|wxe run: process", 60)
+    match = re.search(rb"VISUAL((?: [0-9]+){16}) READY", out)
+    check(match, "visual application failed before reporting metrics")
+    guest.screenshot("sample")
+    result = guest.wait(guest.done, 60)
+    check(re.search(rb"wxe run: process [0-9]+ exited with 0\b", result), "probe did not exit normally")
+    values = list(map(int, match[1].split()))
+    print("Win64 DPI, button states and text measurements", values)
+    check(values[:3] == [96, 96, 1] and values[3] & 4, "DPI, checkbox or pushed state incorrect")
+    for start in (4, 10):
+        height, narrow, wide, extent, box_width, box_height = values[start:start + 6]
+        check(height > 0 and 0 < narrow < wide == box_width and extent == box_height,
+              "proportional text extents disagree with DrawTextW")
+    check(values[10] > values[4] and values[12] > values[6], "font size ignored by metrics")
+    inspect_pixels(guest.log.with_name("verify-sample.png"))
+    print("PASS Win64 control and text pixels")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, default=Path("build"))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--host-gpu", help="optional shared GPU adapter")
+    args = parser.parse_args()
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(dir=args.output) as work:
+        with (args.build / ".guest-verify.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            disk = stage_image(Path(work), stage, args)
+        with boot(args, disk, fresh=True) as guest:
+            verify(guest)
+
+
+if __name__ == "__main__":
+    main()

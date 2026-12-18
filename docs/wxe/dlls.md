@@ -148,6 +148,26 @@ copy-on-write views remain unsupported.
 The CRT descriptor bridge includes `_open_osfhandle`,
 `_get_osfhandle`, `_fstat64` and `_close` for the regular files GLib opens.
 
+## Win64 text and native controls
+
+The [visual probe](../../tests/compat/windows_visual.c) draws UTF-16 samples
+through both `DrawTextW` and `TextOutW` and reports control state, DPI and text
+extents. Build a standalone `visual.exe` with
+`tests/compat/build-pe-visual.sh visual.exe`. To test a built anyOS image
+with Pillow installed, use a fresh output directory.
+
+```sh
+python3 tests/compat/windows_visual.py --output build/visual-check
+```
+
+The test captures the stock 96-DPI desktop and checks client pixels,
+clipping, relative glyph widths, default and pressed buttons, and the
+contrast of labels beside native checkboxes and radio buttons. These are
+consistency checks. A pixel match with a specific Windows theme or font
+has not been verified. The native Win64 text mask handles up to 4096
+UTF-16 units on a thread with an active window. ANSI text and windowless
+DCs still use bitmap fallback.
+
 ## Direct3D 11
 
 WXE provides a subset of the Win64 Direct3D 11 API.

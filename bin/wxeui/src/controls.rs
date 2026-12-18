@@ -33,6 +33,39 @@ struct Child {
     read_only: bool,
     progress: (i32, i32, i32),
     label_color: u32,
+    button_type: u32,
+    pushed: bool,
+    caption: Option<String>,
+}
+
+impl Child {
+    fn transparent(&self) -> bool {
+        matches!(self.kind, STATIC | SYSLINK) || (self.kind == BUTTON && matches!(self.button_type, 3 | 9))
+    }
+}
+
+// Single '&' marks the accelerator. '&&' is one visible ampersand.
+// Keep the original text for GetWindowText, including mnemonic markers.
+fn caption(text: &str) -> String {
+    let mut result = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '&' && chars.next_if_eq(&'&').is_none() {
+            continue;
+        }
+        result.push(c);
+    }
+    result
+}
+
+fn button_color(style: u32, pushed: bool) -> u32 {
+    let theme = ui::theme::colors();
+    match (style, pushed) {
+        (1, true) => theme.accent_hover,
+        (1, false) => theme.accent,
+        (_, true) => theme.control_pressed,
+        _ => 0,
+    }
 }
 
 pub struct Controls {
@@ -77,7 +110,7 @@ impl Controls {
         }
         let native = brightness(ui::theme::colors().text);
         for ch in &mut self.children {
-            if !matches!(ch.kind, STATIC | SYSLINK) || ch.parent != self.parent || !ch.enabled {
+            if !ch.transparent() || ch.parent != self.parent || !ch.enabled {
                 continue;
             }
             let (x, y) = ch.ctrl.get_position();
@@ -277,6 +310,11 @@ impl Controls {
             let mut edit = None;
             let modified = Rc::new(Cell::new(false));
             let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;
+            let button_type = (a >> 16) & 15;
+            let source = (kind == BUTTON || (kind == STATIC && (a >> 16) & 0x80 == 0))
+                .then(|| String::from(text));
+            let display = source.as_deref().map(caption);
+            let text = display.as_deref().unwrap_or(text);
             let ctrl = match kind {
                 REBAR | SYSLINK | CUSTOM_CHILD => **ui::View::new(),
                 COMBO => {
@@ -304,13 +342,19 @@ impl Controls {
                     *label
                 }
                 PROGRESS => *ui::ProgressBar::new(0),
-                BUTTON if (a >> 16) & 15 == 3 => {
+                BUTTON if button_type == 9 => {
+                    let radio = ui::RadioButton::new(text);
+                    radio.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
+                    *radio
+                }
+                BUTTON if button_type == 3 => {
                     let check = ui::Checkbox::new(text);
                     check.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
                     *check
                 }
                 BUTTON => {
                     let button = ui::Button::new(text);
+                    button.set_color(button_color(button_type, false));
                     button.on_click(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
                     *button
                 }
@@ -347,8 +391,11 @@ impl Controls {
             if !enabled {
                 ctrl.set_enabled(false);
             }
-            self.labels_changed |= matches!(kind, STATIC | SYSLINK);
+            self.labels_changed |= matches!(kind, STATIC | SYSLINK | BUTTON);
             self.children.push(Child {
+                button_type,
+                pushed: false,
+                caption: source,
                 links,
                 parent: target,
                 kind,
@@ -451,7 +498,12 @@ impl Controls {
                     links.set_label_color(child.label_color);
                     links.render(ctrl, target, surface);
                 } else {
-                    ctrl.set_text(text);
+                    if let Some(source) = &mut child.caption {
+                        *source = String::from(text);
+                        ctrl.set_text(&caption(text));
+                    } else {
+                        ctrl.set_text(text);
+                    }
                 }
                 child.modified.set(false);
                 if child.incomplete {
@@ -461,6 +513,9 @@ impl Controls {
                 }
             }
             GET_TEXT_W => {
+                if let Some(source) = &child.caption {
+                    return Some(cmd.set_text(source) as u32);
+                }
                 if let Some(links) = &child.links {
                     return Some(cmd.set_text(&links.source) as u32);
                 }
@@ -490,13 +545,22 @@ impl Controls {
             ENABLE_WINDOW => {
                 let was_disabled = !child.enabled;
                 child.enabled = a != 0;
-                self.labels_changed |= matches!(child.kind, STATIC | SYSLINK);
+                self.labels_changed |= child.transparent();
                 ctrl.set_enabled(child.enabled);
                 return Some(was_disabled as u32);
             }
             SEND_W if child.kind == BUTTON => match a {
-                0xf0 => return Some(ctrl.get_state()),
-                0xf1 if b < 3 => {
+                0xf0 => return Some(if child.transparent() { ctrl.get_state() } else { 0 }),
+                0xf2 => {
+                    let state = if child.transparent() { ctrl.get_state() } else { 0 };
+                    return Some(state | ((child.pushed as u32) << 2) | (((self.focus == target) as u32) << 3));
+                }
+                0xf3 if matches!(child.button_type, 0 | 1) => {
+                    child.pushed = b != 0;
+                    ctrl.set_color(button_color(child.button_type, child.pushed));
+                    return Some(0);
+                }
+                0xf1 if child.transparent() && b < 2 => {
                     ctrl.set_state(b);
                     return Some(0);
                 }
@@ -595,7 +659,7 @@ impl Controls {
                 return Some(core::mem::replace(&mut self.focus, target));
             }
             SET_POS => {
-                self.labels_changed |= matches!(child.kind, STATIC | SYSLINK);
+                self.labels_changed |= child.transparent();
                 if e & 2 == 0 {
                     ctrl.set_position(pos(a), pos(b));
                 }

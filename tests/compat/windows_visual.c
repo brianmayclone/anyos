@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT
+// Freestanding Win64 visual probe. Only documented Win32 imports, no test DLLs.
+#include <stdint.h>
+typedef uintptr_t H;
+typedef const uint16_t *Text;
+typedef unsigned U;
+#define API __declspec(dllimport)
+API void ExitProcess(U);
+API H GetModuleHandleW(Text);
+API H GetStdHandle(int);
+API int WriteFile(H, const char *, U, U *, void *);
+API void Sleep(U);
+API uint16_t RegisterClassExW(const H *);
+API H CreateWindowExW(U, Text, Text, U, int, int, int, int, H, H, H, void *);
+API H DefWindowProcW(H, U, H, H);
+API int DestroyWindow(H);
+API int ShowWindow(H, int);
+API H GetDC(H);
+API int ReleaseDC(H, H);
+API U GetDpiForWindow(H);
+API int SetProcessDPIAware(void);
+API int FillRect(H, const int *, H);
+API int DrawTextW(H, Text, int, int *, U);
+API H SendMessageW(H, U, H, H);
+API int PeekMessageW(void *, H, U, U, U);
+API H DispatchMessageW(const void *);
+API H CreateSolidBrush(U);
+API int DeleteObject(H);
+API H CreateFontW(int, int, int, int, int, U, U, U, U, U, U, U, U, Text);
+API H SelectObject(H, H);
+API int SetBkMode(H, int);
+API U SetTextColor(H, U);
+API int TextOutW(H, int, int, Text, int);
+API int GetTextExtentPoint32W(H, Text, int, int *);
+API int GetTextMetricsW(H, int *);
+API int GetDeviceCaps(H, int);
+
+static H root, instance;
+static char output[256] = "VISUAL";
+static U count = 6;
+static void number(U value) {
+    char text[11];
+    U i = sizeof text;
+    do {
+        text[--i] = '0' + value % 10;
+        value /= 10;
+    } while (value);
+    text[--i] = ' ';
+    while (i < sizeof text)
+        output[count++] = text[i++];
+}
+static H child(Text cls, Text name, U style, int x, int y, int width, H id) {
+    H h = CreateWindowExW(0, cls, name, 0x50000000 | style, x, y, width, 34, root, id, instance, 0);
+    if (!h)
+        ExitProcess(101);
+    return h;
+}
+static void fill(H dc, int x, int y, int w, int h, U color) {
+    int r[] = {x, y, x + w, y + h};
+    H brush = CreateSolidBrush(color);
+    if (!FillRect(dc, r, brush) || !DeleteObject(brush))
+        ExitProcess(102);
+}
+static void sample(H dc, int y, int size) {
+    static const uint16_t phrase[] = L"Grüße ÄÖÜ";
+    H font = CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, L"Segoe UI");
+    H old = SelectObject(dc, font);
+    int narrow[2], wide[2], metrics[15], box[] = {0, 0, 250, 50};
+    if (!old || !GetTextMetricsW(dc, metrics) ||
+        !GetTextExtentPoint32W(dc, L"iiii", 4, narrow) ||
+        !GetTextExtentPoint32W(dc, L"WWWW", 4, wide) ||
+        !DrawTextW(dc, L"WWWW", 4, box, 0xc20))
+        ExitProcess(103);
+    number(metrics[0]);
+    number(narrow[0]);
+    number(wide[0]);
+    number(wide[1]);
+    number(box[2]);
+    number(box[3]);
+    int draw[] = {24, y, 246, y + 48};
+    int clip[] = {480, y, 552, y + 48};
+    if (!DrawTextW(dc, phrase, 9, draw, 0x820) ||
+        !TextOutW(dc, 252, y, phrase, 9) ||
+        !DrawTextW(dc, L"WWWWWWWWWW", 10, clip, 0x820))
+        ExitProcess(104);
+    SelectObject(dc, old);
+    DeleteObject(font);
+}
+void mainCRTStartup(void) {
+    SetProcessDPIAware();
+    instance = GetModuleHandleW(0);
+    H wc[10] = {80, (H)DefWindowProcW, 0, instance, 0, 0, 0, 0, (H)L"VisualProbe", 0};
+    if (!RegisterClassExW(wc))
+        ExitProcess(100);
+    root = CreateWindowExW(0, L"VisualProbe", L"Visual probe", 0x92000000, 120, 110,
+                           640, 380, 0, 0, instance, 0);
+    if (!root)
+        ExitProcess(100);
+    ShowWindow(root, 5);
+    child(L"BUTTON", L"&Öffnen", 0, 24, 34, 128, 1);
+    child(L"BUTTON", L"Speichern", 1, 176, 34, 128, 2);
+    child(L"BUTTON", L"Gesperrt", 0x08000000, 328, 34, 128, 3);
+    H pushed = child(L"BUTTON", L"Gedrückt", 0, 480, 34, 128, 4);
+    SendMessageW(pushed, 0xf3, 1, 0);
+    H check = child(L"BUTTON", L"Größe", 3, 24, 94, 146, 5);
+    SendMessageW(check, 0xf1, 1, 0);
+    child(L"BUTTON", L"Auswahl", 9, 176, 94, 128, 6);
+    child(L"STATIC", L"ÄÖÜ ß", 0, 328, 94, 128, 7);
+    child(L"EDIT", L"Grüße", 0, 480, 94, 128, 8);
+    H dc = GetDC(root);
+    fill(dc, 0, 0, 640, 380, 0xffffff);
+    fill(dc, 0, 0, 16, 16, 0xb64c17);
+    fill(dc, 624, 364, 16, 16, 0xb64c17);
+    SetBkMode(dc, 1);
+    SetTextColor(dc, 0x101010);
+
+    number(GetDpiForWindow(root));
+    number(GetDeviceCaps(dc, 88));
+    number((U)SendMessageW(check, 0xf0, 0, 0));
+    number((U)SendMessageW(pushed, 0xf2, 0, 0));
+    sample(dc, 168, 16);
+    sample(dc, 244, 28);
+    ReleaseDC(root, dc);
+    U written;
+    __builtin_memcpy(output + count, " READY\n", 7);
+    WriteFile(GetStdHandle(-11), output, count + 7, &written, 0);
+    for (U i = 0; i < 500; ++i) {
+        H message[6];
+        if (PeekMessageW(message, 0, 0, 0, 1))
+            DispatchMessageW(message);
+        Sleep(10);
+    }
+    DestroyWindow(root);
+    ExitProcess(0);
+}

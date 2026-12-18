@@ -875,6 +875,20 @@ EXPORT int DrawTextA(Handle id, const char *s, int n, Rect *r, unsigned flags) {
   return r ? textout(id, 0, 0, s, 0, n, r, flags) : 0;
 }
 EXPORT int TextOutW(Handle id, int x, int y, const uint16_t *s, int n) {
+#ifndef WXE_HOST_TEST
+  // TextOut has no formatting or mnemonic interpretation. Size its mask
+  // with the same font and line layout used by GetTextExtentPoint32W.
+  if (s && n > 0 && n <= 4096 && limited(x) && limited(y)) {
+    Handle surface = GetDC(0);
+    if (surface && surface != UINT32_MAX) {
+      Rect line = {x, y, x, y};
+      if (!DrawTextW(id, s, n, &line, 0xc20))
+        return 0;
+      line.right = min_i(line.right, x + 8192);
+      return DrawTextW(id, s, n, &line, 0x820) != 0;
+    }
+  }
+#endif
   return n >= 0 && textout(id, x, y, s, 1, n, NULL, 0);
 }
 EXPORT int TextOutA(Handle id, int x, int y, const char *s, int n) {
@@ -883,9 +897,21 @@ EXPORT int TextOutA(Handle id, int x, int y, const char *s, int n) {
 EXPORT int GetTextExtentPoint32W(Handle id, const void *s, int len, Point *p) {
   if (!context(id) || !p || len < 0 || len > 65535 || !s)
     return 0;
+#ifndef WXE_HOST_TEST
+  if (len > 0 && len <= 4096) {
+    Rect line = {0};
+    if (!DrawTextW(id, s, len, &line, 0xc20))
+      return 0;
+    *p = (Point){line.right, line.bottom};
+    return 1;
+  }
+#endif
   *p = (Point){len * 8, 16};
   return 1;
 }
 EXPORT int GetTextExtentPoint32A(Handle id, const void *s, int len, Point *p) {
-  return GetTextExtentPoint32W(id, s, len, p);
+  if (!context(id) || !p || len < 0 || len > 65535 || !s)
+    return 0;
+  *p = (Point){len * 8, 16};
+  return 1;
 }
