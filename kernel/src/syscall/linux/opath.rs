@@ -171,7 +171,7 @@ pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
 
 pub(super) fn fifo_info(id: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
     match &get(id)?.stat {
-        PathStat::Fifo(info) => Some(*info),
+        PathStat::Fifo(info) => Some(info.clone()),
         _ => None,
     }
 }
@@ -323,7 +323,7 @@ pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
     let stat = match &file.stat {
         PathStat::Vfs(stat) => stat,
         PathStat::Fifo(info) => {
-            fifo::stat(*info, ptr, extended);
+            fifo::stat(info.clone(), ptr, extended);
             return 0;
         }
         PathStat::Socket(node) => {

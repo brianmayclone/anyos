@@ -1537,8 +1537,12 @@ pub(super) fn linux_fchown(fd: u32, uid: u32, gid: u32) -> u64 {
     let preserve = uid == u32::MAX && gid == u32::MAX;
     let global_id = match entry.kind {
         FdKind::File { global_id } => global_id,
-        FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } | FdKind::PipeReadWrite { .. }
-        | FdKind::LinuxSocket { .. } | FdKind::Tty | FdKind::PtySlave { .. }
+        FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id } => {
+            if preserve { return 0; }
+            return crate::ipc::anon_pipe::fifo_info(pipe_id)
+                .map_or_else(|| linux_err(EOPNOTSUPP), |info| fifo::chown(info, uid, gid));
+        }
+        FdKind::LinuxSocket { .. } | FdKind::Tty | FdKind::PtySlave { .. }
         | FdKind::UnixPty { .. } => return if preserve { 0 } else { linux_err(EOPNOTSUPP) },
         _ => return linux_err(EBADF),
     };
@@ -1565,6 +1569,10 @@ pub(super) fn linux_fchownat(dirfd: i32, path_ptr: u64, uid: u32, gid: u32) -> u
 }
 
 pub(super) fn linux_chown_translated(path: &str, uid: u32, gid: u32) -> u64 {
+    if let Some(info) = fifo::metadata(path) {
+        if mounts::readonly(path) { return linux_err(30); }
+        return fifo::chown(info, uid, gid);
+    }
     if let Some(result) = socket::unix::chown(path, uid, gid) {
         return result;
     }

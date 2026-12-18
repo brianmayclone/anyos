@@ -52,11 +52,10 @@ pub struct PacketInfo {
 const MAX_PACKETS: usize = 512;
 
 /// Named pipes retain their inode metadata even after the name is unlinked.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct FifoInfo {
     pub ino: u32,
-    pub uid: u32,
-    pub gid: u32,
+    pub owner: Arc<Spinlock<(u32, u32)>>,
     pub mode: u32,
 }
 
@@ -71,6 +70,7 @@ struct Fifo {
 /// it alive until both ends of this direction have been closed.
 enum Endpoint {
     Fifo(Fifo),
+    Anonymous(FifoInfo),
     Destination(Arc<[u8]>),
 }
 
@@ -117,8 +117,9 @@ pub fn create() -> u32 {
 /// Linux packet pipes keep one length per write. A read consumes a single
 /// record, including any bytes beyond the reader's buffer. Reuse the
 /// bounded packet queue without enabling Unix socket ancillary data.
-pub(crate) fn create_packet_pipe() -> u32 {
-    allocate(true, false, 16 * PIPE_BUF_SIZE, None)
+pub(crate) fn create_linux_pipe(packet: bool, info: FifoInfo) -> u32 {
+    let capacity = if packet { 16 * PIPE_BUF_SIZE } else { PIPE_BUF_SIZE };
+    allocate(packet, false, capacity, Some(Box::new(Endpoint::Anonymous(info))))
 }
 
 pub(crate) fn packet_mode(id: u32) -> bool {
@@ -139,7 +140,7 @@ pub(crate) fn destination(id: u32) -> Option<Arc<[u8]>> {
     let mut guard = PIPES.lock();
     match find_pipe(&mut guard, id)?.endpoint.as_deref()? {
         Endpoint::Destination(address) => Some(address.clone()),
-        Endpoint::Fifo(_) => None,
+        Endpoint::Fifo(_) | Endpoint::Anonymous(_) => None,
     }
 }
 
@@ -302,7 +303,8 @@ pub(crate) fn wait_fifo_peer(id: u32, read: bool, epoch: u32) -> bool {
 pub(crate) fn fifo_info(id: u32) -> Option<FifoInfo> {
     let mut guard = PIPES.lock();
     match find_pipe(&mut guard, id)?.endpoint.as_deref()? {
-        Endpoint::Fifo(fifo) => Some(fifo.info),
+        Endpoint::Fifo(fifo) => Some(fifo.info.clone()),
+        Endpoint::Anonymous(info) => Some(info.clone()),
         Endpoint::Destination(_) => None,
     }
 }

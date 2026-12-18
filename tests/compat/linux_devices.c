@@ -156,7 +156,8 @@ int main(int argc, char **argv) {
     int channel[2];
     CHECK(!pipe(channel));
     CHECK(!fchown(channel[0], -1, -1) && !fchown(channel[1], -1, -1));
-    CHECK(fchown(channel[0], 123, 123) == -1 && errno == EOPNOTSUPP);
+    CHECK(!fchown(channel[0], 123, 123));
+    CHECK(!fstat(channel[1], &after) && after.st_uid == 123 && after.st_gid == 123);
     CHECK(!close(channel[0]) && !close(channel[1]));
     struct statfs fs;
     int parent = open("/sys/fs", O_PATH | O_DIRECTORY | O_CLOEXEC);

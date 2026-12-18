@@ -2231,6 +2231,53 @@ static int object_namespaces(void) {
     return 0;
 }
 
+static int pipe_owners(void) {
+    for (int packet = 0; packet < 2; packet++) {
+        int fds[2];
+        CHECK(!pipe2(fds, packet ? O_DIRECT : 0));
+        int copy = dup(fds[1]);
+        struct stat left, right;
+        CHECK(copy >= 0 && !close(fds[1]));
+        CHECK(!fstat(copy, &left) && S_ISFIFO(left.st_mode) && (left.st_mode & 0777) == 0600);
+        CHECK(!fchown(copy, 0, 0));
+        CHECK(fchown(copy, 65536, 0) < 0 && errno == EINVAL);
+        CHECK(!fchown(copy, 1010, 1011));
+        CHECK(!fstat(fds[0], &right) && left.st_ino == right.st_ino);
+        CHECK(right.st_uid == 1010 && right.st_gid == 1011);
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            CHECK(!fchown(fds[0], -1, 2020));
+            CHECK(!setuid(1000));
+            CHECK(fchown(copy, 1000, -1) == -1 && errno == EPERM);
+            _exit(0);
+        }
+        int status;
+        CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+        CHECK(!fstat(copy, &right) && right.st_uid == 1010 && right.st_gid == 2020);
+        CHECK(!close(fds[0]) && !close(copy));
+    }
+    char path[64];
+    snprintf(path, sizeof(path), "/tmp/owner-%d", getpid());
+    CHECK(!mkfifo(path, 0600));
+    int meta = open(path, O_PATH);
+    int end = open(path, O_RDWR | O_NONBLOCK);
+    struct stat s;
+    CHECK(meta >= 0 && end >= 0);
+    CHECK(!chown(path, 1030, 1031));
+    CHECK(!fstat(meta, &s) && s.st_uid == 1030 && s.st_gid == 1031);
+    CHECK(!fstat(end, &s) && s.st_uid == 1030 && s.st_gid == 1031);
+    CHECK(!fchown(end, -1, 2021));
+    CHECK(!stat(path, &s) && s.st_uid == 1030 && s.st_gid == 2021);
+    CHECK(!unlink(path) && !mkfifo(path, 0600));
+    CHECK(!fchown(end, 3030, -1));
+    CHECK(!fstat(meta, &s) && s.st_uid == 3030 && s.st_gid == 2021);
+    CHECK(!stat(path, &s) && s.st_uid == 0 && s.st_gid == 0);
+    CHECK(!close(end) && !close(meta) && !unlink(path));
+    puts("PIPE OWNERS PASS");
+    return 0;
+}
+
 static const char oom_path[] = "/proc/self/oom_score_adj";
 
 static int check_score(const char *path, const char *want) {
@@ -2326,6 +2373,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
     if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
     if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
+    CHECK(!pipe_owners());
     CHECK(!oom_scores());
     CHECK(!capability_bounds());
     CHECK(!object_namespaces());

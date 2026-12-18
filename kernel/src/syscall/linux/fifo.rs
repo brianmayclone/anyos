@@ -22,6 +22,15 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 const MAX_NAMES: usize = 256;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static NEXT_INO: AtomicU32 = AtomicU32::new(0x7000_0000);
+
+pub(super) fn anonymous_info() -> Option<FifoInfo> {
+    let ino = NEXT_INO.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |i| i.checked_add(1)).ok()?;
+    Some(FifoInfo {
+        ino,
+        owner: Arc::new(Spinlock::new((current_linux_id(true), current_linux_id(false)))),
+        mode: 0o600,
+    })
+}
 static NAMES: Spinlock<Vec<Name>> = Spinlock::new(Vec::new());
 
 struct Name {
@@ -71,7 +80,29 @@ fn lookup(path: &str) -> Option<Key<'_>> {
 
 pub(super) fn metadata(path: &str) -> Option<FifoInfo> {
     let key = lookup(path)?;
-    NAMES.lock().iter().find(|n| key.matches(n)).map(|n| n.info)
+    NAMES.lock().iter().find(|n| key.matches(n)).map(|n| n.info.clone())
+}
+
+/// Metadata is attached to the inode, including while unlinked. Acquire
+/// the owner lock only after all scheduler and namespace lookups.
+pub(super) fn chown(info: FifoInfo, uid: u32, gid: u32) -> u64 {
+    use crate::task::{linux_identity::CAP_CHOWN, scheduler};
+    if [uid, gid].iter().any(|&v| v != u32::MAX && v > u16::MAX as u32) {
+        return linux_err(EINVAL);
+    }
+    let identity = scheduler::current_linux_identity();
+    if identity.scope.is_some() { return linux_err(EPERM); }
+    let caller = current_linux_id(true);
+    let group = current_linux_id(false);
+    let privileged = caller == 0 && identity.root_effective & CAP_CHOWN != 0;
+    let mut ids = info.owner.lock();
+    let owner = if uid == u32::MAX { ids.0 } else { uid };
+    let next_group = if gid == u32::MAX { ids.1 } else { gid };
+    if !privileged && (caller != ids.0 || owner != caller || (next_group != ids.1 && next_group != group)) {
+        return linux_err(EPERM);
+    }
+    *ids = (owner, next_group);
+    0
 }
 
 pub(super) fn busy(path: &str) -> bool {
@@ -84,10 +115,11 @@ pub(super) fn busy(path: &str) -> bool {
         .any(|n| key.same_volume(n) && linux_path_under_rootfs(&key.path, &n.path))
 }
 
-fn allowed(info: FifoInfo, uid: u32, gid: u32, required: u32) -> bool {
-    let shift = if uid == info.uid {
+fn allowed(info: &FifoInfo, uid: u32, gid: u32, required: u32) -> bool {
+    let (owner, group) = *info.owner.lock();
+    let shift = if uid == owner {
         6
-    } else if gid == info.gid {
+    } else if gid == group {
         3
     } else {
         0
@@ -98,7 +130,7 @@ fn allowed(info: FifoInfo, uid: u32, gid: u32, required: u32) -> bool {
 pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
     let info = metadata(path)?;
     let ok = allowed(
-        info,
+        &info,
         current_linux_id(true),
         current_linux_id(false),
         mode as u32,
@@ -107,6 +139,7 @@ pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
 }
 
 pub(super) fn stat(info: FifoInfo, ptr: u64, extended: bool) {
+    let (uid, gid) = *info.owner.lock();
     if extended {
         write_linux_statx(
             ptr,
@@ -114,8 +147,8 @@ pub(super) fn stat(info: FifoInfo, ptr: u64, extended: bool) {
             info.ino as u64,
             4,
             0,
-            info.uid,
-            info.gid,
+            uid,
+            gid,
             info.mode,
             0,
         );
@@ -126,8 +159,8 @@ pub(super) fn stat(info: FifoInfo, ptr: u64, extended: bool) {
             info.ino as u64,
             4,
             0,
-            info.uid,
-            info.gid,
+            uid,
+            gid,
             info.mode,
             0,
         );
@@ -173,8 +206,7 @@ fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
         .map_err(|_| 28)?;
     let info = FifoInfo {
         ino,
-        uid,
-        gid,
+        owner: Arc::new(Spinlock::new((uid, gid))),
         mode: (mode as u32 & 0o777) & !(mask as u32),
     };
     names.push(Name {
@@ -218,7 +250,7 @@ pub(super) fn unlink(path: &str, directory: bool) -> Option<u64> {
     if directory {
         return Some(linux_err(ENOTDIR));
     }
-    if uid != 0 && uid != names[i].info.uid {
+    if uid != 0 && uid != names[i].info.owner.lock().0 {
         return Some(linux_err(EPERM));
     }
     names.swap_remove(i);
@@ -256,11 +288,11 @@ pub(super) fn open_checked(path: &str, flags: u64, expected_ino: Option<u32>) ->
         2 => (true, true, 6),
         _ => return Some(linux_err(EOPNOTSUPP)),
     };
-    if !allowed(name.info, uid, gid, required) {
+    if !allowed(&name.info, uid, gid, required) {
         return Some(linux_err(EACCES));
     }
     let nonblock = flags & 0o4000 != 0;
-    let (pipe_id, wait) = match anon_pipe::open_fifo(name.pipe, name.info, read, write, nonblock) {
+    let (pipe_id, wait) = match anon_pipe::open_fifo(name.pipe, name.info.clone(), read, write, nonblock) {
         Ok(opened) => opened,
         Err(FifoError::NoReader) => return Some(linux_err(6)), // ENXIO
         Err(FifoError::Full) => return Some(linux_err(23)),    // ENFILE

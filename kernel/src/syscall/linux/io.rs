@@ -526,11 +526,8 @@ pub(super) fn linux_pipe2(pipefd_ptr: u64, linux_flags: u64) -> u64 {
     if !handlers::helpers::is_user_range_writable(pipefd_ptr, 8) {
         return linux_err(EFAULT);
     }
-    let pipe_id = if linux_flags & packet_pipe::DIRECT != 0 {
-        anon_pipe::create_packet_pipe()
-    } else {
-        anon_pipe::create()
-    };
+    let Some(info) = fifo::anonymous_info() else { return linux_err(28); };
+    let pipe_id = anon_pipe::create_linux_pipe(linux_flags & packet_pipe::DIRECT != 0, info);
     if pipe_id == 0 {
         return linux_err(23); // ENFILE
     }
