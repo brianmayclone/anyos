@@ -177,6 +177,10 @@ pub struct WxeProcessInit {
 
 #[derive(Clone)]
 struct WxeProcessModule {
+    // Mappings stay resident while the loader cannot safely detach dynamic
+    // dependency trees. Track explicit references separately from that pin.
+    explicit_refs: u32,
+    pinned: bool,
     path: String,
     size: u32,
     name: String,
@@ -224,6 +228,8 @@ pub fn register_process(init: WxeProcessInit) {
     let mut modules = Vec::new();
     for module in init.modules.into_iter().take(MAX_WXE_MODULES_PER_PROCESS) {
         modules.push(WxeProcessModule {
+            explicit_refs: 0,
+            pinned: true,
             name: normalize_module_name(&module.name),
             path: module.name,
             size: module.size,
@@ -417,6 +423,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a4);
         }
         WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
+        0x02fe => return release_module(a1),
         WXE_PRIV_CREATE_FILE_A => return wxe_create_file(regs, a1, a2, false),
         WXE_PRIV_CREATE_FILE_W => return wxe_create_file(regs, a1, a2, true),
         #[cfg(target_arch = "x86_64")]
@@ -1086,12 +1093,45 @@ fn module_handle_ex(flags: u32, target: u64, out: u64, wide: bool) -> u64 {
             }))
             .map_or(0, |m| m.base)
     };
-    (write_user_u64(out, base) && base != 0) as u64
+    if !write_user_u64(out, base) || base == 0 {
+        return 0;
+    }
+    (flags & UNCHANGED_REFCOUNT != 0 || retain_module(base, flags & PIN != 0)) as u64
+}
+
+fn retain_module(base: u64, pin: bool) -> bool {
+    let Some(pd) = current_process_pd() else { return false };
+    let mut table = WXE_PROCESSES.lock();
+    let Some(module) = table.iter_mut().find(|p| p.pd == pd)
+        .and_then(|p| p.modules.iter_mut().find(|m| m.base == base && !m.name.is_empty()))
+    else { return false };
+    module.pinned |= pin;
+    module.explicit_refs = module.explicit_refs.saturating_add(1);
+    true
+}
+
+fn release_module(base: u64) -> u64 {
+    if let Some(pd) = current_process_pd() {
+        let mut table = WXE_PROCESSES.lock();
+        if let Some(module) = table.iter_mut().find(|p| p.pd == pd)
+            .and_then(|p| p.modules.iter_mut().find(|m| m.base == base && !m.name.is_empty()))
+        {
+            if module.explicit_refs > 0 {
+                module.explicit_refs -= 1;
+                return 1;
+            }
+            if module.pinned {
+                return 1;
+            }
+        }
+    }
+    write_user_u32(last_error_address(), 6);
+    0
 }
 
 fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
     let base = wxe_get_module_handle(name_ptr, wide);
-    if base != 0 {
+    if base != 0 && retain_module(base, false) {
         return base;
     }
     #[cfg(target_arch = "x86_64")]
@@ -1100,7 +1140,7 @@ fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
         let _guard = loader.lock();
         // A concurrent load may have installed the module while we waited.
         let base = wxe_get_module_handle(name_ptr, wide);
-        if base != 0 {
+        if base != 0 && retain_module(base, false) {
             return base;
         }
         if let Some(base) = load_plugin(&name, callback) {
@@ -1177,6 +1217,8 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
             let mut table = WXE_PROCESSES.lock();
             let process = table.iter_mut().find(|p| p.pd == pd)?;
             process.modules.push(WxeProcessModule {
+                explicit_refs: u32::from(pending.len() == 1),
+                pinned: pending.len() > 1,
                 path: module.name,
                 size: module.size,
                 base,
@@ -2016,6 +2058,8 @@ pub(crate) fn register_leaf_module(module: WxeProcessModuleInit) -> Option<()> {
         return None;
     }
     process.modules.push(WxeProcessModule {
+        explicit_refs: 0,
+        pinned: true,
         path: module.name,
         size: module.size,
         base: module.base,

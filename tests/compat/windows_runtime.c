@@ -266,6 +266,13 @@ static void test_apartments(void) {
 }
 
 #include "windows_threadpool.h"
+static unsigned release_worker(void *arg) {
+    void (*release_exit)(uintptr_t, unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "FreeLibraryAndExitThread");
+    if (release_exit) release_exit((uintptr_t)arg, 0x1234);
+    return 0;
+}
+
 void test_runtime(void) {
     if (!test_threadpool()) ExitProcess(585);
     uintptr_t userenv = LoadLibraryA("userenv.dll");
@@ -292,6 +299,16 @@ void test_runtime(void) {
         user_chars != 17 || !profile_dir(profile_token, user_dir, &user_chars) ||
         user_dir[9] != 'D' || user_dir[16] || !CloseHandle(profile_token))
         ExitProcess(587);
+    int (*release)(uintptr_t) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "FreeLibrary");
+    if (!release || release(userenv + 1) || GetLastError() != 6 ||
+        LoadLibraryA("userenv.dll") != userenv)
+        ExitProcess(596);
+    unsigned release_id, result_code;
+    uintptr_t worker = CreateThread(NULL, 0, release_worker, (void *)userenv, 0, &release_id);
+    if (!worker || WaitForSingleObject(worker, 5000) || !GetExitCodeThread(worker, &result_code)
+        || result_code != 0x1234 || !CloseHandle(worker) || !profile_type(&flags_out) ||
+        !release(userenv))
+        ExitProcess(597);
     if (!test_nested_worker()) ExitProcess(199);
     if (!test_wcsftime()) ExitProcess(200);
     if (!test_timer_queue()) ExitProcess(198);
