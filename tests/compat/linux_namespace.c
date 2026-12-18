@@ -479,6 +479,59 @@ static int readonly_bind_child(const char *covered) {
     return 0;
 }
 
+static int readonly_tmpfs_child(void) {
+    CHECK(!unshare(CLONE_NEWNS));
+    const char *path = "/newroot/cache";
+    CHECK(!mkdir(path, 0700) && !mount("tmpfs", path, "tmpfs", 0, NULL));
+    int parent = open(path, O_PATH | O_DIRECTORY);
+    CHECK(parent >= 0 && !mkdirat(parent, "nested", 0700));
+    CHECK(!mkdirat(parent, "alias", 0700));
+    CHECK(!mount("tmpfs", "/newroot/cache/nested", "tmpfs", MS_NOEXEC, NULL));
+    int write_fd = openat(parent, "nested/item", O_CREAT | O_WRONLY, 0600);
+    CHECK(write_fd >= 0 && write(write_fd, "X", 1) == 1);
+    int read_fd = openat(parent, "nested/item", O_RDONLY);
+    CHECK(read_fd >= 0);
+    int duplicate = dup(write_fd);
+    CHECK(duplicate >= 0 && !close(write_fd));
+    struct mount_attr attr = {.attr_set = MOUNT_ATTR_RDONLY};
+    int flags = AT_EMPTY_PATH | AT_RECURSIVE;
+    CHECK(syscall(SYS_mount_setattr, parent, "", flags, &attr, sizeof attr) < 0 && errno == EBUSY);
+    // The failed recursive operation must leave even the first mount writable.
+    struct statfs fs;
+    CHECK(!fstatfs(parent, &fs) && !(fs.f_flags & 1) && !close(duplicate));
+    CHECK(!syscall(SYS_mount_setattr, parent, "", flags, &attr, sizeof attr));
+    CHECK(!fstatfs(parent, &fs) && (fs.f_flags & 7) == 7);
+    CHECK(!fstatfs(read_fd, &fs) && (fs.f_flags & 15) == 15);
+    CHECK(!statfs("/newroot/cache/nested", &fs) && (fs.f_flags & 15) == 15);
+    const char *alias = "/newroot/cache/alias";
+    CHECK(!mount(alias, alias, NULL, MS_BIND, NULL));
+    CHECK(!statfs(alias, &fs) && (fs.f_flags & 7) == 7);
+    CHECK(access(alias, W_OK) < 0 && errno == EROFS);
+    CHECK(mkdirat(parent, "alias/new", 0755) < 0 && errno == EROFS);
+    CHECK(mkdirat(parent, "other", 0700) < 0 && errno == EROFS);
+    CHECK(symlinkat("nested", parent, "link") < 0 && errno == EROFS);
+    CHECK(openat(parent, "nested/item", O_WRONLY) < 0 && errno == EROFS);
+    CHECK(openat(parent, "new", O_CREAT | O_TRUNC | O_RDWR, 0600) < 0 && errno == EROFS);
+    CHECK(unlinkat(parent, "nested/item", 0) < 0 && errno == EROFS);
+    CHECK(renameat(parent, "nested/item", parent, "nested/renamed") < 0 && errno == EROFS);
+    CHECK(fchmod(read_fd, 0700) < 0 && errno == EROFS);
+    CHECK(truncate("/newroot/cache/nested/item", 0) < 0 && errno == EROFS);
+    CHECK(access("/newroot/cache/nested/item", W_OK) < 0 && errno == EROFS);
+    attr.attr_set = 0;
+    attr.attr_clr = MOUNT_ATTR_RDONLY;
+    CHECK(syscall(SYS_mount_setattr, parent, "", flags, &attr, sizeof attr) < 0 && errno == EPERM);
+    int info = open("/proc/self/mountinfo", O_RDONLY);
+    char lines[4096] = {0};
+    CHECK(info >= 0 && read(info, lines, sizeof lines - 1) > 0 && !close(info));
+    CHECK(strstr(lines, " /newroot/cache ro,nosuid,nodev"));
+    CHECK(strstr(lines, " /newroot/cache/nested ro,nosuid,nodev,noexec"));
+    CHECK(!close(parent) && !umount2(path, MNT_DETACH) && !rmdir(path));
+    char value;
+    CHECK(read(read_fd, &value, 1) == 1 && value == 'X' && !close(read_fd));
+    puts("READONLY TMPFS PASS");
+    return 0;
+}
+
 static int ram_file_bind_child(void) {
     CHECK(!unshare(CLONE_NEWNS));
     char tmp[] = "/payload-XXXXXX", src[64], dst[64], data[8] = {0};
@@ -665,6 +718,10 @@ static int pivot_child(const char *covered) {
     pid = fork();
     CHECK(pid >= 0);
     if (!pid) _exit(readonly_bind_child(covered));
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) _exit(readonly_tmpfs_child());
     CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     pid = fork();
     CHECK(pid >= 0);

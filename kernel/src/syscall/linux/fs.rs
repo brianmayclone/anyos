@@ -1833,13 +1833,16 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
         Some(FdKind::LinuxProc { file, .. }) => return virtual_statfs(file, buf_ptr),
         Some(FdKind::LinuxPath { id }) => {
             if let Some((node, readonly)) = opath::ram(id) {
+                let readonly = readonly || opath::attached_path(id, false).is_ok_and(|path| mounts::readonly(&path));
                 return ram_statfs(buf_ptr, &node.quota, readonly);
             }
             opath::attached_path(id, false)
         }
         Some(FdKind::File { global_id }) => {
             if let Some(file) = tmpfs::get(global_id) {
-                return ram_statfs(buf_ptr, &file.node.quota, file.node.readonly());
+                let readonly = file.node.readonly()
+                    || crate::fs::vfs::get_fd_path(global_id).is_ok_and(|path| mounts::readonly(&path));
+                return ram_statfs(buf_ptr, &file.node.quota, readonly);
             }
             #[cfg(target_arch = "x86_64")]
             if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {

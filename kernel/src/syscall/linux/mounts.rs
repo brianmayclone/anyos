@@ -690,7 +690,7 @@ fn mount_ram(
             mount_id: next_mount_id()?,
             source: Arc::from(source),
             target: Arc::from(target),
-            flags: MS_NOSUID | MS_NODEV,
+            flags: MS_NOSUID | MS_NODEV | if volume.readonly { MS_RDONLY } else { 0 },
             ram: Some(volume),
             entry,
         },
@@ -836,7 +836,7 @@ fn set_flags(entry: &mut DirectoryBind, flags: u64) {
     if let Some(volume) = entry.ram.as_mut() {
         // A copied namespace shares the inode and quota, not later
         // changes to the access flags of another namespace's mount.
-        if volume.file_only() && flags & MS_RDONLY != 0 {
+        if flags & MS_RDONLY != 0 {
             Arc::make_mut(volume).readonly = true;
         }
     }
@@ -860,7 +860,7 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
         .iter_mut()
         .rfind(|b| *b.target == target)
         .ok_or(EINVAL)?;
-    if entry.ram.as_ref().is_some_and(|ram| !ram.file_only()) || entry.source.as_ref() == "/proc" {
+    if entry.ram.is_none() && entry.source.as_ref() == "/proc" {
         return Err(EOPNOTSUPP);
     }
     let next = flags & (MS_RDONLY | MS_NOSUID | MS_NODEV);
@@ -906,7 +906,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         if source == target {
             let path = format!("{}{}", current_linux_rootfs(), source);
             if let Some((ram, rel)) = tmpfs::volume(&path) {
-                return mount_ram(&ns, target, ram, &rel);
+                return mount_ram(&ns, target, ram.bind_view(), &rel);
             }
         }
     }
@@ -1084,14 +1084,14 @@ fn update_attributes(dir: i32, path: u64, flags: u64, attr: u64, size: u64) -> R
         {
             continue;
         }
-        let fixed = if let Some(ram) = entry.ram.as_ref().filter(|ram| !ram.file_only()) {
-            Some(MS_NOSUID | MS_NODEV | if ram.quota.noexec { MS_NOEXEC } else { 0 })
-        } else if entry.source.as_ref() == "/proc" {
-            Some(MS_NOSUID | MS_NODEV | MS_NOEXEC)
+        let procfs = entry.ram.is_none() && entry.source.as_ref() == "/proc";
+        let old = if procfs {
+            MS_NOSUID | MS_NODEV | MS_NOEXEC
+        } else if entry.ram.as_ref().is_some_and(|v| v.quota.noexec) {
+            entry.flags | MS_NOEXEC
         } else {
-            None
+            entry.flags
         };
-        let old = fixed.unwrap_or(entry.flags);
         let next = (old & !clear) | set;
         if old & !next != 0 {
             return Err(EPERM);
@@ -1099,11 +1099,11 @@ fn update_attributes(dir: i32, path: u64, flags: u64, attr: u64, size: u64) -> R
         if old == next {
             continue;
         }
-        // Procfs and tmpfs have fixed restrictions. The original LXE
-        // root also includes a synthetic procfs with no separate entry.
-        if fixed.is_some()
-            || next & MS_NOEXEC != 0
-            || (recursive && entry.source.as_ref() == "/" && next & MS_RDONLY != 0)
+        // Procfs has fixed restrictions. A recursive change on the original
+        // disk root would also include its implicit procfs child.
+        if procfs
+            || (next ^ old) & MS_NOEXEC != 0
+            || (recursive && entry.ram.is_none() && entry.source.as_ref() == "/" && next & MS_RDONLY != 0)
         {
             return Err(EOPNOTSUPP);
         }

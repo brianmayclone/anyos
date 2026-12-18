@@ -380,7 +380,8 @@ impl Tree {
 pub(crate) struct Volume {
     pub quota: Arc<Quota>,
     tree: Arc<Mutex<Tree>>,
-    writers: Option<Arc<AtomicUsize>>,
+    writers: Arc<AtomicUsize>,
+    file_only: bool,
     pub readonly: bool,
 }
 
@@ -412,7 +413,8 @@ impl Volume {
     pub fn from_root(root: Arc<Node>) -> Arc<Self> {
         Arc::new(Self {
             quota: root.quota.clone(),
-            writers: (root.kind == FileType::Regular).then(|| Arc::new(AtomicUsize::new(0))),
+            writers: Arc::new(AtomicUsize::new(0)),
+            file_only: root.kind == FileType::Regular,
             readonly: false,
             tree: Arc::new(Mutex::new(Tree {
                 entries: alloc::vec![Entry {
@@ -433,13 +435,20 @@ impl Volume {
     }
 
     pub fn file_only(&self) -> bool {
-        self.writers.is_some()
+        self.file_only
+    }
+
+    /// A bind of a directory sees the same tree and restrictions. Its
+    /// writer count covers only descriptions opened via this new mount.
+    pub fn bind_view(&self) -> Arc<Self> {
+        Arc::new(Self {
+            writers: Arc::new(AtomicUsize::new(0)),
+            ..self.clone()
+        })
     }
 
     pub fn has_writers(&self) -> bool {
-        self.writers
-            .as_ref()
-            .is_some_and(|count| count.load(Ordering::Acquire) != 0)
+        self.writers.load(Ordering::Acquire) != 0
     }
 
     pub fn node(&self, path: &str) -> Result<Arc<Node>, FsError> {
@@ -456,11 +465,9 @@ impl Volume {
         if self.readonly && (flags.write || flags.truncate || flags.create) {
             return Err(FsError::ReadOnly);
         }
-        let writer = if flags.write || flags.truncate {
-            self.writers.as_ref().map(|count| {
-                count.fetch_add(1, Ordering::AcqRel);
-                Writer(count.clone())
-            })
+        let writer = if flags.write || flags.truncate || flags.create {
+            self.writers.fetch_add(1, Ordering::AcqRel);
+            Some(Writer(self.writers.clone()))
         } else {
             None
         };
@@ -522,7 +529,7 @@ impl Volume {
             ofd_locks: Vec::new(),
             tmpfs: Some(Arc::new(Handle {
                 node: Pin::new(node, self.readonly),
-                _writer: writer,
+                _writer: writer.filter(|_| flags.write),
                 flags,
                 position: Mutex::new(position),
             })),
@@ -539,6 +546,13 @@ impl Volume {
     }
 
     pub(super) fn mkdir(&self, path: &str, mode: Option<u16>) -> Result<(), FsError> {
+        if self.readonly {
+            return Err(if self.node(path).is_ok() {
+                FsError::AlreadyExists
+            } else {
+                FsError::ReadOnly
+            });
+        }
         self.tree.lock().create(
             path,
             FileType::Directory,
@@ -549,6 +563,9 @@ impl Volume {
     }
 
     pub(super) fn symlink(&self, path: &str, target: &str) -> Result<(), FsError> {
+        if self.readonly {
+            return Err(FsError::ReadOnly);
+        }
         if target.is_empty() || target.len() > 4096 {
             return Err(FsError::InvalidPath);
         }
@@ -589,6 +606,9 @@ impl Volume {
     }
 
     pub(super) fn delete(&self, path: &str) -> Result<(), FsError> {
+        if self.readonly {
+            return Err(FsError::ReadOnly);
+        }
         let mut tree = self.tree.lock();
         let (dir, name) = tree.parent(path)?;
         let index = tree.find(dir.ino, name).ok_or(FsError::NotFound)?;
@@ -599,6 +619,9 @@ impl Volume {
     }
 
     pub(super) fn rename(&self, old: &str, new: &str) -> Result<(), FsError> {
+        if self.readonly {
+            return Err(FsError::ReadOnly);
+        }
         let mut tree = self.tree.lock();
         let (from, old_name) = tree.parent(old)?;
         let (to, new_name) = tree.parent(new)?;
