@@ -5,7 +5,7 @@ use alloc::{format, string::String, vec::Vec};
 pub(crate) struct Package {
     pub name: &'static str,
     pub version: &'static str,
-    repository: &'static str,
+    directory: &'static str,
     pub size: u32,
     pub installed_kib: u64,
     checksum: &'static str,
@@ -22,7 +22,9 @@ const PACKAGES: &[Package] = &[
     Package {
         name: "code",
         version: "1.151.0-1797318014",
-        repository: "https://packages.microsoft.com/repos/code",
+        // Pinned target of update.code.visualstudio.com/1.151.0/linux-deb-x64/stable.
+        // Verify against the signed Microsoft APT metadata as before.
+        directory: "https://vscode.download.prss.microsoft.com/dbazure/download/stable/b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97",
         size: 263091182,
         installed_kib: 978900,
         checksum: "052130651145c4e2d1fb95b56af56712cdba64059d3fba89025f3feb8b08cfd4",
@@ -44,7 +46,7 @@ const PACKAGES: &[Package] = &[
         icon: "claude-desktop",
         resource: "resources/app.asar",
         version: "19.28495.1",
-        repository: "https://downloads.claude.ai/claude-desktop/apt/stable",
+        directory: "https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop",
         size: 200155364,
         installed_kib: 695323,
         checksum: "ee0369ee509df6869a6181ea3cf25d0815a8fb802899ab5951b262e468f5b011",
@@ -61,7 +63,7 @@ const PACKAGES: &[Package] = &[
         icon: "chatgpt",
         resource: "resources/app.asar",
         version: "26.1212.42035",
-        repository: "https://persistent.oaistatic.com/codex-app-prod/linux/deb",
+        directory: "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt",
         size: 534551950,
         installed_kib: 1611163,
         checksum: "fd244a5d0ca4da1b451b78ef310871e44960d15e5c05b4ba12a6adfc081c964f",
@@ -84,12 +86,8 @@ pub(crate) fn lookup(name: &str) -> Option<&'static Package> {
 impl Package {
     pub fn url(&self) -> String {
         format!(
-            "{}/pool/main/{}/{}/{}_{}_amd64.deb",
-            self.repository,
-            &self.name[..1],
-            self.name,
-            self.name,
-            self.version
+            "{}/{}_{}_amd64.deb",
+            self.directory, self.name, self.version
         )
     }
 
@@ -185,6 +183,27 @@ mod tests {
                     "{expected}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn vendor_download_locations() {
+        let code = lookup("code").unwrap();
+        let url = code.url();
+        let release = url
+            .strip_prefix("https://vscode.download.prss.microsoft.com/dbazure/download/stable/")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        assert_eq!(release.0.len(), 40);
+        assert!(release.0.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(release.1, format!("code_{}_amd64.deb", code.version));
+        for id in ["claude-desktop", "chatgpt"] {
+            let app = lookup(id).unwrap();
+            assert!(app.url().ends_with(&format!(
+                "/pool/main/c/{id}/{id}_{}_amd64.deb",
+                app.version
+            )));
         }
     }
 
