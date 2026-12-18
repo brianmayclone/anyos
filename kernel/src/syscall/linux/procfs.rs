@@ -598,7 +598,6 @@ msdos\n\
 exfat\n\
 iso9660\n\
 udf\n\
-squashfs\n\
 fuseblk\n"
             .to_vec(),
         LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS => namespace::map_content(file, pid),
