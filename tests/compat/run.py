@@ -151,8 +151,11 @@ class Guest:
         self.wait(rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
         time.sleep(3.5)
         self.key("alt-r")
-        self.wait(rb"580x64|spawn: ./System/Runner.app.")
-        time.sleep(.7)
+        # Runner scans the installed applications before creating its input
+        # field. On a busy guest that takes seconds. Wait for the first frame
+        # and tolerate interleaved kernel output on the shared serial port.
+        self.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b")
+        time.sleep(.2)
         self.enter("terminal")
         result = self.wait(rb"spawn: '/Applications/Terminal.app' -> T\d+ ")
         tid = re.search(rb"-> T(\d+) $", result)[1]
