@@ -1746,6 +1746,8 @@ fn private_mounts(info: bool) -> Option<String> {
         let source = bind.source.replace(' ', "\\040");
         let shared = if info && bind.shared != 0 {
             format!(" shared:{}", bind.shared)
+        } else if info && bind.master != 0 {
+            format!(" master:{}", bind.master)
         } else {
             String::new()
         };

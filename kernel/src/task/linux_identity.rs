@@ -77,6 +77,8 @@ pub(crate) struct DirectoryBind {
     pub mount_id: u32,
     /// Nonzero for shared mounts, stable when a namespace is copied.
     pub shared: u32,
+    /// A slave receives mount events from this group without sending any back.
+    pub master: u32,
     pub source: Arc<str>,
     pub target: Arc<str>,
     pub flags: u64,
@@ -359,7 +361,7 @@ impl LinuxIdentity {
             .unwrap_or_else(|| Arc::new(Spinlock::new(Vec::new())));
         let mut members = family.lock();
         let bindings = self.mounts.as_ref().map(|ns| ns.bindings.lock().clone()).unwrap_or_default();
-        let shared = bindings.iter().any(|entry| entry.shared != 0);
+        let shared = bindings.iter().any(|entry| entry.shared != 0 || entry.master != 0);
         // Crossing user scopes needs a one-way slave relationship. Never
         // allow a less privileged child to mount back into its parent.
         if shared && self.mounts.as_ref().is_some_and(|ns| ns.owner != owner) {

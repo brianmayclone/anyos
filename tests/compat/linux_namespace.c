@@ -1950,6 +1950,40 @@ static int shared_mounts(void) {
         if (step < 2) CHECK(!access(path, F_OK));
     }
     CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+
+    int sync[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, sync));
+    pid_t slave = fork();
+    CHECK(slave >= 0);
+    char token = 's';
+    if (!slave) {
+        close(sync[0]);
+        CHECK(!unshare(CLONE_NEWNS));
+        CHECK(!mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL));
+        int mounts = open("/proc/self/mountinfo", O_RDONLY);
+        char view[4096] = {};
+        CHECK(mounts >= 0 && read(mounts, view, sizeof view - 1) > 0 && !close(mounts));
+        CHECK(strstr(view, " master:"));
+        CHECK(write(sync[1], &token, 1) == 1 && read(sync[1], &token, 1) == 1);
+        CHECK(!access(path, F_OK));
+        CHECK(write(sync[1], &token, 1) == 1 && read(sync[1], &token, 1) == 1);
+        CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+        CHECK(!mount("tmpfs", child, "tmpfs", MS_NODEV, "size=4096"));
+        CHECK(!mkdir(path, 0700));
+        CHECK(write(sync[1], &token, 1) == 1 && read(sync[1], &token, 1) == 1);
+        CHECK(!umount2(child, MNT_DETACH));
+        _exit(0);
+    }
+    close(sync[1]);
+    CHECK(read(sync[0], &token, 1) == 1);
+    CHECK(!mount("tmpfs", child, "tmpfs", MS_NODEV, "size=4096"));
+    CHECK(!mkdir(path, 0700));
+    CHECK(write(sync[0], &token, 1) == 1 && read(sync[0], &token, 1) == 1);
+    CHECK(!umount2(child, MNT_DETACH));
+    CHECK(write(sync[0], &token, 1) == 1 && read(sync[0], &token, 1) == 1);
+    CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+    CHECK(write(sync[0], &token, 1) == 1 && !close(sync[0]));
+    CHECK(waitpid(slave, &status, 0) == slave && !status);
     CHECK(!umount(dir) && !rmdir(child) && !rmdir(dir));
     puts("SHARED MOUNTS PASS");
     return 0;

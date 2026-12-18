@@ -519,7 +519,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     }
     let shm = dev_shm::initial(&current_linux_rootfs())?;
     let mut table = ns.bindings.lock();
-    if pivoted(&table) || table.iter().any(|b| b.shared != 0) {
+    if pivoted(&table) || table.iter().any(|b| b.shared != 0 || b.master != 0) {
         return Err(EOPNOTSUPP);
     }
     let entry = covering(&table, &new).ok_or(EINVAL)?;
@@ -550,6 +550,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
             shared: 0,
+            master: 0,
             target: Arc::from(dev_shm::PATH),
             source: Arc::from("/"),
             flags: MS_NOSUID | MS_NODEV,
@@ -568,6 +569,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         pin: Arc::new(()),
         mount_id: 0,
         shared: 0,
+        master: 0,
         source: Arc::from("/"),
         target: Arc::from(dest),
         flags: 0,
@@ -606,6 +608,7 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
+        master: 0,
         source: Arc::from("/proc"),
         target: Arc::from(target),
         flags: 0,
@@ -717,6 +720,7 @@ fn mount_ram(
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
             shared: 0,
+            master: 0,
             source: Arc::from(source),
             target: Arc::from(target),
             flags: MS_NOSUID | MS_NODEV | if volume.readonly { MS_RDONLY } else { 0 },
@@ -817,6 +821,7 @@ fn bind_subtree(
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
+        master: 0,
         target: Arc::from(target),
         source: Arc::from(backing),
         flags: root.flags | inherited,
@@ -841,6 +846,7 @@ fn bind_subtree(
                 pin: Arc::new(()),
                 mount_id: next_mount_id()?,
                 shared: 0,
+                master: 0,
                 target: Arc::from(name),
                 ..b.clone()
             });
@@ -1012,6 +1018,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                     pin: Arc::new(()),
                     mount_id: next_mount_id()?,
                     shared: 0,
+                    master: 0,
                     source: Arc::from(source),
                     target: Arc::from(target),
                     flags: 0,
@@ -1047,6 +1054,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
+        master: 0,
         source: Arc::from(source),
         target: Arc::from(target),
         flags: 0,
