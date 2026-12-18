@@ -318,6 +318,8 @@ pub struct Thread {
     /// Immutable application identity assigned by the executable loader.
     /// Bundle processes use Info.conf `id`; children inherit it.
     pub app_id: [u8; 64],
+    /// Loader-derived system image identity, independent of title and Info.conf.
+    pub system_image: u32,
     /// User ID — 0 = root, >=1000 for regular users.
     /// For Linux ABI threads this is the effective UID.
     pub uid: u16,
@@ -564,6 +566,7 @@ impl Thread {
             },
             capabilities: 0,
             app_id: [0; 64],
+            system_image: 0,
             uid: 0,
             gid: 0,
             linux_identity: crate::task::linux_identity::LinuxIdentity::initial(),

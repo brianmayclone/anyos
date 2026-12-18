@@ -57,12 +57,22 @@ static int check(void) {
     unsigned long long ino = inode(base, "pipe");
     if (!ino || !syscall(mknodat_nr, base, "pipe", fifo | 0600, 0) || *__errno_location() != eexist)
         return 3;
+    int meta = open(path, 010000000 | 0400000); // O_PATH | O_NOFOLLOW
+    if (meta < 0 || inode(meta, "") != ino)
+        return 18;
+    int held = dup(meta);
+    if (held < 0 || close(meta) || inode(held, "") != ino)
+        return 19;
+    char link[64];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", held);
+    if (inode(-100, link) != ino)
+        return 21;
     if (open(path, 1 | nonblock) != -1 || *__errno_location() != enxio)
         return 4;
-    int r = open(path, nonblock);
+    int r = open(link, nonblock);
     if (r < 0 || inode(r, "") != ino || ready(r, in) || read(r, &c, 1))
         return 5;
-    int w = open(path, 1 | nonblock);
+    int w = open(link, 1 | nonblock);
     if (w < 0 || ready(w, out) != out || read(r, &c, 1) != -1 || *__errno_location() != eagain)
         return 6;
     if (unlink(path) || open(path, nonblock) != -1 || *__errno_location() != enoent)
@@ -71,6 +81,8 @@ static int check(void) {
         inode(-100, path) == ino || inode(w, "") != ino || open(path, 1 | nonblock) != -1 ||
         *__errno_location() != enxio)
         return 8;
+    if (inode(held, "") != ino || inode(-100, link) != ino || open(link, nonblock) != -1 || *__errno_location() != enoent || close(held))
+        return 20;
     int copy = dup(w);
     if (copy < 0 || close(w) || write(copy, "Q", 1) != 1 || ready(r, in) != in || close(copy))
         return 9;

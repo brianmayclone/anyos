@@ -1236,6 +1236,31 @@ impl ExFatFs {
     // Allocation bitmap
     // =================================================================
 
+    /// Read the optional UTF-16 volume label from the root directory.
+    pub(crate) fn volume_label(&self) -> Result<Vec<u16>, FsError> {
+        let mut cluster = self.root_cluster;
+        let mut buf = vec![0; self.cluster_size() as usize];
+        // Limit a corrupt FAT cycle to the exFAT directory size limit.
+        for _ in 0..self.cluster_count.min((256 << 20) / self.cluster_size()) {
+            self.read_cluster(cluster, &mut buf)?;
+            for entry in buf.chunks_exact(32) {
+                match entry[0] {
+                    0 => return Ok(Vec::new()),
+                    0x83 => {
+                        let count = entry[1] as usize;
+                        if count > 11 { return Err(FsError::IoError); }
+                        return Ok(entry[2..2 + 2 * count].chunks_exact(2)
+                            .map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect());
+                    }
+                    _ => {}
+                }
+            }
+            let Some(next) = self.next_cluster(cluster) else { return Ok(Vec::new()); };
+            cluster = next;
+        }
+        Err(FsError::IoError)
+    }
+
     /// Scan the root directory for the Allocation Bitmap entry and cache it.
     fn load_bitmap(&mut self) -> Result<(), FsError> {
         let cs = self.cluster_size() as usize;

@@ -372,6 +372,7 @@ pub const SYS_REGISTER_DISPLAY_OWNER: u32 = 705;
 pub const SYS_DISPLAY_GET_ROTATION: u32 = 706;
 pub const SYS_DISPLAY_MODES: u32 = 707;
 pub const SYS_DESKTOP_SESSION: u32 = 708;
+pub const SYS_AUTHORIZE: u32 = 709;
 
 /// Register frame pushed by `syscall_fast.asm`.
 ///

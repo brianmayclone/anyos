@@ -638,10 +638,11 @@ impl Control for TextArea {
             return EventResponse::CONSUMED;
         }
 
-        // Bubble unhandled shortcuts to the window. Ctrl+S must not
-        // replace a selection with a literal "s" before the app can save.
+        // Let the window handle shortcuts such as Ctrl+S and Alt+S before
+        // inserting a literal "s". Preserve Ctrl+Alt keyboard layout input.
         const MOD_ALT: u32 = 4;
-        if ctrl && modifiers & MOD_ALT == 0 && (0x20..0x7f).contains(&char_code) {
+        let alt = modifiers & MOD_ALT != 0;
+        if ctrl != alt && (0x20..0x7f).contains(&char_code) {
             return EventResponse::IGNORED;
         }
 

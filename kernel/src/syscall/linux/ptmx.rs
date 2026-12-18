@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::fs::fd_table::{FdEntry, FdFlags, FdKind};
-use crate::ipc::pty::{Endpoint, EndpointError};
+use crate::ipc::pty::{Endpoint, EndpointError, Instance};
 use crate::task::scheduler;
+use alloc::format;
 
 fn errno(e: EndpointError) -> i32 {
     match e {
@@ -15,18 +16,62 @@ fn errno(e: EndpointError) -> i32 {
     }
 }
 
-fn node(path: &str) -> Option<(bool, u32)> {
-    if matches!(path, "/dev/ptmx" | "/dev/pts/ptmx") {
-        return Some((true, 0));
-    }
-    let number = path.strip_prefix("/dev/pts/")?;
-    if number.starts_with('0') || !number.as_bytes().iter().all(u8::is_ascii_digit) {
+fn node(path: &str) -> Option<(Instance, bool, u32)> {
+    let name = path.rsplit('/').next()?;
+    if name != "ptmx" && (name.is_empty() || !name.as_bytes().iter().all(u8::is_ascii_digit)) {
         return None;
     }
-    Some((false, number.parse().ok()?))
+    let abs = linux_strip_rootfs(path);
+    let native = format!("{}{}", current_linux_rootfs(), abs);
+    let instance = if let Some((ram, relative)) = crate::fs::vfs::tmpfs::volume(&native) {
+        if let Some(instance) = ram.quota.devpts {
+            if relative.strip_prefix('/')? != name {
+                return None;
+            }
+            instance
+        } else if ram.quota.devtmpfs && abs == "/dev/ptmx" {
+            let pts = format!("{}/dev/pts", current_linux_rootfs());
+            crate::fs::vfs::tmpfs::volume(&pts)
+                .and_then(|(v, _)| v.quota.devpts)
+                .unwrap_or(Instance::DEFAULT)
+        } else if ram.quota.devtmpfs && abs.starts_with("/dev/pts/") {
+            Instance::DEFAULT
+        } else {
+            return None;
+        }
+    } else {
+        let visible = mounts::pseudo(&abs);
+        if visible != "/dev/ptmx" && visible.strip_prefix("/dev/pts/") != Some(name) {
+            return None;
+        }
+        Instance::DEFAULT
+    };
+    if name == "ptmx" {
+        return Some((instance, true, 0));
+    }
+    if name.len() > 1 && name.starts_with('0') {
+        return None;
+    }
+    Some((
+        instance,
+        false,
+        instance.lookup(name.parse().ok()?).unwrap_or(u32::MAX),
+    ))
 }
 
-fn install(master: bool, id: u32, flags: u64) -> u64 {
+fn permits(uid: u16, gid: u16, mode: u16, want: u16) -> bool {
+    let me = scheduler::current_thread_uid();
+    let shift = if me == uid {
+        6
+    } else if scheduler::current_thread_gid() == gid {
+        3
+    } else {
+        0
+    };
+    me == 0 || (mode >> shift) & want == want
+}
+
+fn install(instance: Instance, master: bool, id: u32, flags: u64) -> u64 {
     let access = (flags & 3) as u8;
     if access == 3 {
         return linux_err(EINVAL);
@@ -41,10 +86,33 @@ fn install(master: bool, id: u32, flags: u64) -> u64 {
         return linux_err(EEXIST);
     }
     let uid = scheduler::current_thread_uid();
+    let gid = scheduler::current_thread_gid();
+    let mask = match access {
+        0 => 1,
+        1 => 2,
+        _ => 3,
+    };
     let result = if master {
-        Endpoint::create(uid, scheduler::current_thread_gid(), access)
+        if !devices::allowed(false, 5, 2, mask) {
+            return linux_err(EPERM);
+        }
+        let want = match access {
+            0 => 4,
+            1 => 2,
+            _ => 6,
+        };
+        if !permits(0, 0, instance.ptmxmode, want) {
+            return linux_err(EACCES);
+        }
+        Endpoint::create(instance, uid, gid, access)
     } else {
-        Endpoint::open(id, uid, access)
+        let Some((_, _, _, number)) = Endpoint::owner(id, true) else {
+            return linux_err(ENOENT);
+        };
+        if !devices::allowed(false, 136, number, mask) {
+            return linux_err(EPERM);
+        }
+        Endpoint::open(id, uid, gid, access)
     };
     let end = match result {
         Ok(end) => end,
@@ -67,47 +135,51 @@ fn install(master: bool, id: u32, flags: u64) -> u64 {
 }
 
 pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
-    let (master, id) = node(path)?;
-    Some(install(master, id, flags))
-}
-
-fn owner(master: bool, id: u32, by_path: bool) -> Option<(u16, u16)> {
-    if master {
-        Some((0, 0))
-    } else {
-        Endpoint::owner(id, by_path)
+    let (instance, master, id) = node(path)?;
+    if mounts::disk_flags(path) & mounts::MS_NODEV as u32 != 0 {
+        return Some(linux_err(EACCES));
     }
+    Some(install(instance, master, id, flags))
 }
 
 pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
-    if !path.contains("/dev/pt") {
-        return None;
-    }
-    let (master, id) = node(&mounts::pseudo(&linux_strip_rootfs(path)))?;
-    let Some((uid, _)) = owner(master, id, true) else {
-        return Some(linux_err(ENOENT));
+    let (instance, master, id) = node(path)?;
+    let (uid, gid, bits) = if master {
+        (0, 0, instance.ptmxmode)
+    } else {
+        let Some((uid, gid, _, _)) = Endpoint::owner(id, true) else {
+            return Some(linux_err(ENOENT));
+        };
+        (uid, gid, instance.mode)
     };
-    let me = scheduler::current_thread_uid();
-    Some(
-        if mode & 1 != 0 || (!master && mode != 0 && me != 0 && me != uid) {
-            linux_err(EACCES)
-        } else {
-            0
-        },
-    )
+    Some(if mode & 1 == 0 && permits(uid, gid, bits, mode as u16) {
+        0
+    } else {
+        linux_err(EACCES)
+    })
 }
 
 pub(super) fn stat_path(path: &str, ptr: u64, extended: bool) -> Option<u64> {
-    if !path.contains("/dev/pt") {
-        return None;
-    }
-    let (master, id) = node(&mounts::pseudo(&linux_strip_rootfs(path)))?;
-    Some(stat(master, id, true, ptr, extended))
+    let (instance, master, id) = node(path)?;
+    Some(stat_node(master, id, Some(instance), ptr, extended))
 }
 
-pub(super) fn stat(master: bool, id: u32, by_path: bool, ptr: u64, extended: bool) -> u64 {
-    let Some((uid, gid)) = owner(master, id, by_path) else {
-        return linux_err(ENOENT);
+pub(super) fn stat(master: bool, id: u32, ptr: u64, extended: bool) -> u64 {
+    stat_node(master, id, None, ptr, extended)
+}
+
+fn stat_node(master: bool, id: u32, path: Option<Instance>, ptr: u64, extended: bool) -> u64 {
+    let (uid, gid, instance, number) = if let (true, Some(mount)) = (master, path) {
+        (0, 0, mount, 0)
+    } else {
+        let Some((uid, gid, instance, n)) = Endpoint::owner(id, path.is_some()) else {
+            return linux_err(ENOENT);
+        };
+        if master {
+            (0, 0, instance, 0)
+        } else {
+            (uid, gid, instance, n)
+        }
     };
     let size = if extended {
         256
@@ -120,18 +192,38 @@ pub(super) fn stat(master: bool, id: u32, by_path: bool, ptr: u64, extended: boo
         return linux_err(EFAULT);
     }
     let (major, minor, mode, ino) = if master {
-        (5, 2, 0o666, 2)
+        (5, 2, instance.ptmxmode as u32, 2)
     } else {
-        (136, id, 0o600, 3 + id as u64)
+        (136, number, instance.mode as u32, 3 + number as u64)
     };
     if extended {
-        write_linux_statx(ptr, 0, ino, 2, 0, uid as u32, gid as u32, mode, 0);
+        write_linux_statx(
+            ptr,
+            instance.dev as u64,
+            ino,
+            2,
+            0,
+            uid as u32,
+            gid as u32,
+            mode,
+            0,
+        );
         unsafe {
             write_u32(ptr, 128, major);
             write_u32(ptr, 132, minor);
         }
     } else {
-        write_linux_stat(ptr, 0, ino, 2, 0, uid as u32, gid as u32, mode, 0);
+        write_linux_stat(
+            ptr,
+            instance.dev as u64,
+            ino,
+            2,
+            0,
+            uid as u32,
+            gid as u32,
+            mode,
+            0,
+        );
         let device = (major as u64) << 8 | (minor as u64 & 255) | ((minor as u64 & !255) << 12);
         unsafe {
             write_u64(ptr, if compat32() { 32 } else { 40 }, device);
@@ -208,8 +300,8 @@ pub(super) fn ioctl(fd: u32, req: u64, arg: u64) -> Option<u64> {
         return None;
     };
     let value = match req {
-        0x80045430 if end.master => end.id,                 // TIOCGPTN
-        0x80045439 if end.master => end.lock(None)? as u32, // TIOCGPTLCK
+        0x80045430 if end.master => Endpoint::owner(end.id, false)?.3, // TIOCGPTN
+        0x80045439 if end.master => end.lock(None)? as u32,            // TIOCGPTLCK
         0x40045431 if end.master => {
             let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
                 return Some(linux_err(EFAULT));
@@ -220,8 +312,15 @@ pub(super) fn ioctl(fd: u32, req: u64, arg: u64) -> Option<u64> {
                 linux_err(EBADF)
             });
         }
-        0x5441 if end.master => return Some(install(false, end.id, arg)), // TIOCGPTPEER
-        0x541b => end.status()?.0 as u32,                                 // FIONREAD
+        0x5441 if end.master => {
+            return Some(install(
+                Endpoint::owner(end.id, false)?.2,
+                false,
+                end.id,
+                arg,
+            ))
+        } // TIOCGPTPEER
+        0x541b => end.status()?.0 as u32, // FIONREAD
         0x540f | 0x5410 | 0x540e => return Some(linux_err(ENOTTY)), // no controlling process group
         0x5401 | 0x802c542a | 0x5413 => {
             let n = match req {

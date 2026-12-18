@@ -6289,7 +6289,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
     // Returns false if the session wants to exit (shell "exit" command)
 
     // Ctrl+C: cancel foreground process, password prompt, or clear input
-    if (mods & MOD_CTRL) != 0 && char_val == 'c' as u32 {
+    if (mods & MOD_CTRL) != 0 && matches!(char_val, 0x43 | 0x63) {
         if let Some(fp) = sess.fg_proc.take() {
             if fp.stdin_pipe != 0 {
                 ipc::pipe_close(fp.stdin_pipe);
@@ -6341,7 +6341,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
         return true;
     }
 
-    if (mods & MOD_CTRL) != 0 && char_val == 'v' as u32 {
+    if (mods & MOD_CTRL) != 0 && matches!(char_val, 0x56 | 0x76) {
         let mut clip_buf = [0u8; 4096];
         let clip_len = anyui::clipboard_get(&mut clip_buf);
         if clip_len > 0 {
@@ -8861,6 +8861,26 @@ fn main() {
                     return;
                 }
                 _ => {}
+            }
+        }
+
+        // A modifier alone must leave the selection intact for Ctrl+C.
+        if matches!(key_code, 0x1D | 0x2A | 0x36 | 0x38) && char_val == 0 {
+            return;
+        }
+        if ke.ctrl() && matches!(char_val, 0x43 | 0x63) {
+            if let Some(sess) = a.active_session_mut() {
+                if let Some(sel) = &sess.selection {
+                    let text = extract_selected_text(&sess.buf, sel);
+                    if !text.is_empty() {
+                        anyui::clipboard_set(&text);
+                        return;
+                    }
+                }
+            }
+            // Ctrl+Shift+C is copy only. Plain Ctrl+C interrupts below.
+            if ke.shift() {
+                return;
             }
         }
 

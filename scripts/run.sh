@@ -101,7 +101,7 @@
 #                   keyboard goes through `virtio-keyboard-pci`.
 #   --clipboard   Enable clipboard sync only (no SPICE display).
 #                   Adds virtio-serial + chardev for vdagent, but keeps the normal
-#                   GTK/SDL display. Requires QEMU 6.1+ with -chardev qemu-vdagent.
+#                   GTK display. Requires GTK clipboard support and qemu-vdagent.
 #
 # ── VMware Workstation ────────────────────────────────────────────────────────
 #   --vmware-ws   Start VMware Workstation VM named 'anyos' and stream COM1 serial.
@@ -510,6 +510,16 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+if { [ "$CLIPBOARD_MODE" = true ] && { [ "$SPICE_MODE" = true ] || [ "$SPICE_APP_MODE" = true ]; }; } ||
+   { [ "$SPICE_MODE" = true ] && [ "$SPICE_APP_MODE" = true ]; }; then
+    echo "Error: choose only one of --clipboard, --spice or --spice-app" >&2
+    exit 1
+fi
+if [ "$CLIPBOARD_MODE" = true ] && { [ "$HEADLESS" = true ] || [ "$DISPLAYS" -gt 1 ] || [ "$ARM64_MODE" = true ] || [ "$VMWARE_WS" = true ]; }; then
+    echo "Error: --clipboard requires one graphical x86-64 QEMU display" >&2
+    exit 1
+fi
 
 if [ "$EXPECT_RES" = true ]; then
     echo "Error: --res requires a WIDTHxHEIGHT argument (e.g. --res 1280x1024)"
@@ -1249,7 +1259,7 @@ if [ "$SPICE_MODE" = true ]; then
     SPICE_FLAGS="-spice port=5930,disable-ticketing=on,addr=127.0.0.1,agent-mouse=off -device virtio-mouse-pci -device virtio-serial -chardev spicevmc,id=vdagent,debug=0,name=vdagent -device virtserialport,chardev=vdagent,name=com.redhat.spice.0"
     SPICE_LABEL=", spice: port 5930 (clipboard, optional remote-viewer)"
     echo "SPICE server on port 5930 (GTK display stays active for input)."
-    echo "  Optional external viewer: remote-viewer spice://localhost:5930"
+    echo "  Connect for clipboard sharing: remote-viewer spice://127.0.0.1:5930"
 elif [ "$SPICE_APP_MODE" = true ]; then
     # Built-in SPICE viewer (`-display spice-app`) is the only display.
     # spice-app does NOT forward input to the emulated PS/2 / vmmouse
@@ -1279,8 +1289,19 @@ elif [ "$SPICE_APP_MODE" = true ]; then
     echo "  Mouse: vdagent VD_AGENT_MOUSE_STATE (multi-monitor direct-click)."
     echo "  Keyboard: virtio-keyboard-pci."
 elif [ "$CLIPBOARD_MODE" = true ]; then
-    # Clipboard sync only (GTK display stays). Uses QEMU's built-in qemu-vdagent chardev
-    # which bridges the host clipboard into the virtio-serial channel without SPICE.
+    if ! "$QEMU_BIN" -chardev help 2>&1 | grep -qw qemu-vdagent; then
+        echo "Error: this QEMU lacks qemu-vdagent. Try --spice with remote-viewer." >&2
+        exit 1
+    fi
+    # qemu-vdagent exposes the channel even when the GTK frontend lacks
+    # clipboard support. Newer builds also require an explicit display flag.
+    if [[ "$DISPLAY_FLAGS" == "-display gtk"* ]]; then
+        if "$QEMU_BIN" -display gtk,clipboard=on -version >/dev/null 2>&1; then
+            DISPLAY_FLAGS="${DISPLAY_FLAGS},clipboard=on"
+        else
+            echo "GTK clipboard depends on QEMU build options. If unavailable, use --spice with remote-viewer." >&2
+        fi
+    fi
     SPICE_FLAGS="-device virtio-serial -chardev qemu-vdagent,id=vdagent,clipboard=on -device virtserialport,chardev=vdagent,name=com.redhat.spice.0"
     SPICE_LABEL=", clipboard: vdagent (host sync)"
 fi

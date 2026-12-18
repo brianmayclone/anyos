@@ -82,6 +82,7 @@ pub(super) fn send_ipv4_in(stack: &NetworkNamespace, dst: Ipv4Addr, protocol: u8
     let is_loopback = dst.0[0] == 127 || (dst == cfg.ip && cfg.ip != Ipv4Addr::ZERO);
 
     if is_loopback {
+        if !stack.loopback_up() { return false; }
         let src_ip = if dst.0[0] == 127 {
             Ipv4Addr([127, 0, 0, 1])
         } else {

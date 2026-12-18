@@ -78,6 +78,8 @@ pub const STYLE_RADIUS: u32 = 8;
 pub const STYLE_ACCENT: u32 = 9;
 pub const STYLE_FILTER_STRENGTH: u32 = 10;
 pub const STYLE_FILTER_QUALITY: u32 = 11;
+/// One-based UTF-8 byte position of a caption's access key. Zero hides the cue.
+pub const STYLE_MNEMONIC: u32 = 12;
 
 // ── Orientation constants ───────────────────────────────────────────
 

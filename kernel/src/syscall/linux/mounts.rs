@@ -54,8 +54,8 @@ pub(super) fn proc_alias(mount: u32, path: String) -> Option<String> {
         return (mount == 0).then_some(path);
     };
     let table = ns.bindings.lock();
-    if !pivoted(&table) {
-        return (mount == 0 && covering(&table, &path).is_none()).then_some(path);
+    if !pivoted(&table) && mount == 0 {
+        return covering(&table, &path).is_none().then_some(path);
     }
     let bind = table
         .iter()
@@ -160,6 +160,11 @@ fn descriptor_target(fd: u32) -> Result<String, i32> {
     let native = match scheduler::current_fd_get(fd).ok_or(EBADF)?.kind {
         crate::fs::fd_table::FdKind::LinuxPath { id } => opath::attached_path(id, false)?,
         crate::fs::fd_table::FdKind::File { .. } => linux_fd_path(fd)?,
+        crate::fs::fd_table::FdKind::LinuxProc { file, pid, mount, .. }
+            if file & !(PROC_WRITEONLY | PROC_WRITABLE) == devices::DIR && mount != 0 => {
+                let source = devices::path(devices::DIR, pid).ok_or(ENOENT)?;
+                return proc_alias(mount, source).ok_or(ENOENT);
+            }
         // A procfs O_PATH descriptor belongs to LXE's synthetic
         // proc mount. It has no backing directory in the native VFS.
         crate::fs::fd_table::FdKind::LinuxProc {
@@ -313,11 +318,17 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
         drop(table);
         return devices::route(local).or_else(|| dev_shm::route(&root, local));
     };
+    if bind.ram.as_ref().is_some_and(|ram| ram.quota.devtmpfs)
+        && bind.target.as_ref() == "/dev" && linux_path_under_rootfs(dev_shm::PATH, local)
+    {
+        drop(table);
+        return dev_shm::route(&root, local);
+    }
     if local.contains('\0') && (bind.ram.is_none() || !linux_path_under_rootfs(STACK, &bind.target))
     {
         return Some(tmpfs::Route::Hidden);
     }
-    if matches!(bind.entry, Some(BindEntry::Network { .. })) {
+    if matches!(bind.entry, Some(BindEntry::Network { .. } | BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. })) {
         return Some(tmpfs::Route::Hidden);
     }
     if let Some(BindEntry::Socket(node)) = &bind.entry {
@@ -381,7 +392,7 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
     };
     let table = ns.bindings.lock();
     if !pivoted(&table) {
-        return if covering(&table, local).is_some_and(|b| b.ram.is_some()) {
+        return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. }))) {
             None
         } else {
             Some(path)
@@ -410,10 +421,36 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
 /// Synthetic /proc and /dev nodes follow the visible mount, too. Do not
 /// make them reappear just because a tmpfs directory has the same name.
 pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
-    let Some(ns) = current() else {
+    if !MountNamespace::active() { return Cow::Borrowed(path); }
+    let identity = scheduler::current_linux_identity();
+    let Some(ns) = identity.mounts.filter(|ns| ns.enabled()) else {
         return Cow::Borrowed(path);
     };
+    let pids = identity.pids;
     let table = ns.bindings.lock();
+    if let Some(bind) = covering(&table, path) {
+        if let Some(BindEntry::Mqueue { owner }) = &bind.entry {
+            if path.contains('\0') || !identity.ipc.as_ref().is_some_and(|ns| Arc::ptr_eq(ns,owner)) {
+                return Cow::Borrowed("");
+            }
+            return Cow::Owned(rebase(path, &bind.target, mqueue::PREFIX));
+        }
+        if let Some(BindEntry::Cgroup { group, service, .. }) = &bind.entry {
+            let Some(membership) = identity.devices else { return Cow::Borrowed(""); };
+            let member = if *service { membership.service } else { membership.devices };
+            if !member.by_id(group.id).is_some_and(|g| Arc::ptr_eq(&g, group)) {
+                return Cow::Borrowed("");
+            }
+            return Cow::Owned(rebase(path, &bind.target, &bind.source));
+        }
+        if let Some(BindEntry::Proc { owner, .. }) = &bind.entry {
+            // Do not display another PID namespace through a shared mount tree.
+            if path.contains('\0') || !pids.as_ref().is_some_and(|p| Arc::ptr_eq(p, owner)) {
+                return Cow::Borrowed("");
+            }
+            return Cow::Owned(rebase(path, &bind.target, "/proc"));
+        }
+    }
     if !pivoted(&table) {
         return Cow::Borrowed(path);
     }
@@ -550,7 +587,9 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     if table
         .iter()
         .any(|b| linux_path_under_rootfs(&old, &b.target)
-            || (b.ram.is_none() && !core::ptr::eq(b, entry) && !(disk_root && disk_ancestor(b, &new))))
+            || (b.ram.is_none() && !core::ptr::eq(b, entry)
+                && !(disk_root && disk_ancestor(b, &new))
+                && !(matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. })) && linux_path_under_rootfs(&new, &b.target))))
     {
         return Err(EBUSY);
     }
@@ -592,6 +631,162 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
 
 pub(super) fn pivot_root(new_root: u64, put_old: u64) -> u64 {
     pivot(new_root, put_old).map_or_else(linux_err, |_| 0)
+}
+
+/// Keep the queue namespace alive while any copy of its mount exists.
+fn mount_mqueue(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Result<(), i32> {
+    let required = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+    if flags & required != required
+        || flags & !(required | MS_RELATIME | MS_SILENT) != 0
+        || (data != 0
+            && !handlers::helpers::read_user_str_safe(data)
+                .ok_or(EFAULT)?
+                .is_empty())
+    {
+        return Err(EOPNOTSUPP);
+    }
+    let identity = scheduler::current_linux_identity();
+    if identity.scope.is_some() {
+        return Err(EPERM);
+    }
+    let owner = identity.ipc.ok_or(EPERM)?;
+    let target = mount_path(target)?;
+    if target != "/dev/mqueue"
+        && ["/dev", "/proc", "/sys"]
+            .iter()
+            .any(|r| linux_path_under_rootfs(r, &target))
+    {
+        return Err(EPERM);
+    }
+    require_directory(&target)?;
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS {
+        return Err(ENOMEM);
+    }
+    if table
+        .iter()
+        .any(|b| linux_path_under_rootfs(&target, &b.target))
+        || !covering(&table, &target).is_some_and(|parent| {
+            parent.shared == 0
+                && parent.master == 0
+                && parent.ram.as_ref().is_some_and(|v| !v.readonly)
+        })
+    {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from(mqueue::PREFIX),
+        target: Arc::from(target),
+        flags: required,
+        ram: None,
+        entry: Some(BindEntry::Mqueue { owner }),
+    });
+    Ok(())
+}
+
+/// A private Unix98 multiplexer within a private in-memory device tree.
+/// The underlying tmpfs remains pinned by its parent mount.
+fn mount_devpts(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Result<(), i32> {
+    use crate::ipc::pty::Instance;
+    let required = MS_NOSUID | MS_NOEXEC;
+    if flags & required != required || flags & !(required | MS_SILENT | MS_RELATIME) != 0 || data == 0 {
+        return Err(EOPNOTSUPP);
+    }
+    if scheduler::current_linux_identity().scope.is_some() || scheduler::current_thread_uid() != 0 {
+        return Err(EPERM);
+    }
+    let mut opts = Instance { ptmxmode: 0, ..Instance::DEFAULT };
+    let mut private = false;
+    for option in handlers::helpers::read_user_str_safe(data).ok_or(EFAULT)?.split(',') {
+        if option == "newinstance" {
+            private = true;
+        } else if let Some(gid) = option.strip_prefix("gid=") {
+            opts.gid = Some(gid.parse().map_err(|_| EINVAL)?);
+        } else {
+            let (key, value) = option.split_once('=').ok_or(EINVAL)?;
+            let mode = u16::from_str_radix(value, 8).map_err(|_| EINVAL)?;
+            if mode & !0o777 != 0 { return Err(EINVAL); }
+            match key {
+                "mode" => opts.mode = mode,
+                "ptmxmode" => opts.ptmxmode = mode,
+                _ => return Err(EOPNOTSUPP),
+            }
+        }
+    }
+    if !private { return Err(EOPNOTSUPP); }
+    let target = mount_path(target)?;
+    if target != "/dev/pts" && ["/dev", "/sys", "/proc"].iter().any(|r| linux_path_under_rootfs(r, &target)) {
+        return Err(EPERM);
+    }
+    require_directory(&target)?;
+    let ram = tmpfs::Volume::devpts(opts).map_err(fs_errno)?;
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
+        || !covering(&table, &target).is_some_and(|parent| {
+            parent.shared == 0 && parent.master == 0 && parent.ram.as_ref().is_some_and(|v| !v.readonly)
+        }) {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from("/"),
+        target: Arc::from(target),
+        flags: required,
+        ram: Some(ram),
+        entry: None,
+    });
+    Ok(())
+}
+
+/// Attach the caller's PID view or the immutable system hardware tree
+/// under a pinned disk root. Never propagate the view into a peer.
+fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs: bool) -> Result<(), i32> {
+    let required = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+    let allowed = required | MS_SILENT | MS_RELATIME | if sysfs { MS_RDONLY } else { 0 };
+    if flags & required != required || flags & !allowed != 0
+        || (data != 0 && !handlers::helpers::read_user_str_safe(data).ok_or(EFAULT)?.is_empty()) {
+        return Err(EOPNOTSUPP);
+    }
+    let identity = scheduler::current_linux_identity();
+    let owner = identity.pids.ok_or(EPERM)?;
+    if identity.scope.is_some() { return Err(EPERM); }
+    let target = bind_path(target)?;
+    let path = canonical(&target)?;
+    let pin = crate::fs::vfs::file_bind::pin(path).map_err(fs_errno)?;
+    require_directory(&target)?;
+    let (source, ram, entry) = if sysfs {
+        let volume = tmpfs::sysfs::volume().map_err(fs_errno)?;
+        ("/", Some(volume.bind_view()), BindEntry::CoveredDirectory { _pin: pin })
+    } else {
+        ("/proc", None, BindEntry::Proc { owner, _pin: pin })
+    };
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if pivoted(&table) || table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
+        || !covering(&table, &target).is_some_and(|b| disk_ancestor(b, &target) && b.master == 0)
+    {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from(source),
+        target: Arc::from(target),
+        flags: required | if sysfs { MS_RDONLY } else { 0 },
+        ram,
+        entry: Some(entry),
+    });
+    Ok(())
 }
 
 /// A proc bind references LXE's existing synthetic procfs. It does not
@@ -638,7 +833,7 @@ fn quantity(value: &str) -> Result<usize, i32> {
         .filter(|&n| n > 0).ok_or(EINVAL)
 }
 
-fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
+fn options(data: u64, flags: u64, devtmpfs: bool) -> Result<Arc<tmpfs::Volume>, i32> {
     const MS_STRICTATIME: u64 = 1 << 24;
     if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_STRICTATIME) != 0 {
         return Err(EOPNOTSUPP);
@@ -686,6 +881,7 @@ fn options(data: u64, flags: u64) -> Result<Arc<tmpfs::Volume>, i32> {
         nodes,
         flags & MS_NOEXEC != 0,
         flags & MS_STRICTATIME != 0,
+        devtmpfs,
     )
     .map_err(fs_errno)
 }
@@ -703,6 +899,7 @@ fn mount_ram(
     // A private disk alias is resolved at VFS dispatch after pivot_root.
     // Pin the covered directory before validation, including for mutations
     // through the original tree or an unrelated namespace.
+    let parent_ram = tmpfs::volume(&path).map(|(volume, _)| volume);
     let covered = if matches!(private_mount(&path), Some(tmpfs::Route::Disk { .. })) {
         Some(files::pin_path(
             &target,
@@ -717,10 +914,24 @@ fn mount_ram(
     if table.len() == MAX_BINDS {
         return Err(ENOMEM);
     }
+    // A private memory mount already covers this part of the pinned disk
+    // tree. Only allow a separate noexec tmpfs inside the same parent that
+    // passed directory validation. Sysfs exposes only its controller root.
+    let nested_tmpfs = source == "/" && !volume.readonly && volume.quota.noexec
+        && !volume.quota.devtmpfs && !volume.file_only()
+        && covering(&table, &target).is_some_and(|b| {
+            b.shared == 0 && b.master == 0 && b.source.as_ref() == "/"
+                && b.ram.as_ref().is_some_and(|v| {
+                    parent_ram.as_ref().is_some_and(|parent| Arc::ptr_eq(parent, v))
+                        && ((!v.readonly && !v.file_only())
+                            || (v.quota.sysfs && target.strip_prefix(b.target.as_ref()) == Some("/fs/cgroup")))
+                })
+        });
     let pivoted = pivoted(&table);
     if table.iter().any(|b| {
         linux_path_under_rootfs(&target, &b.target)
             || (!pivoted
+                && !nested_tmpfs
                 && b.ram.is_none()
                 && (overlap(&target, &b.source) || overlap(&target, &b.target)))
     }) {
@@ -743,7 +954,10 @@ fn mount_ram(
             master: 0,
             source: Arc::from(source),
             target: Arc::from(target),
-            flags: MS_NOSUID | MS_NODEV | if volume.readonly { MS_RDONLY } else { 0 },
+            flags: MS_NOSUID
+                | (if volume.quota.devtmpfs { 0 } else { MS_NODEV })
+                | (if volume.readonly { MS_RDONLY } else { 0 })
+                | (if nested_tmpfs { MS_NOEXEC } else { 0 }),
             ram: Some(volume),
             entry,
         },
@@ -880,7 +1094,10 @@ fn bind_subtree(
 /// After pivot it is represented in the regular mount table.
 pub(super) fn initial_shm() -> Option<Arc<tmpfs::Volume>> {
     if let Some(ns) = current() {
-        if covering(&ns.bindings.lock(), dev_shm::PATH).is_some() { return None; }
+        if covering(&ns.bindings.lock(), dev_shm::PATH).is_some_and(|b|
+            b.target.as_ref() != "/dev" || !b.ram.as_ref().is_some_and(|v| v.quota.devtmpfs)) {
+            return None;
+        }
     }
     dev_shm::initial(&current_linux_rootfs()).ok().flatten()
 }
@@ -915,6 +1132,24 @@ fn set_flags(entry: &mut DirectoryBind, flags: u64) {
 /// Only allow tightening a mount. Read-only applies to the selected
 /// mount, leaving separate writable bindings of the same volume intact.
 fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
+    if flags & !(MS_REC | MS_SILENT) == (MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
+        // OCI runtimes repeat the restrictions via the original covered
+        // directory FD. Only accept that exact node or its visible mount.
+        let raw = handlers::helpers::read_user_str_safe(target).ok_or(EFAULT)?;
+        let held = raw.strip_prefix("/proc/self/fd/").and_then(|fd| fd.parse().ok())
+            .and_then(scheduler::current_fd_get).and_then(|entry| match entry.kind {
+                crate::fs::fd_table::FdKind::LinuxPath { id } => opath::ram(id).map(|p| p.0),
+                _ => None,
+            });
+        let path = mount_path(target).ok();
+        let table = ns.bindings.lock();
+        return table.iter().any(|b| {
+            let Some(BindEntry::Cgroup { covered, .. }) = &b.entry else { return false; };
+            b.flags == (MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC)
+                && (held.as_ref().is_some_and(|pin| Arc::ptr_eq(pin, covered))
+                    || path.as_deref() == Some(b.target.as_ref()))
+        }).then_some(()).ok_or(EOPNOTSUPP);
+    }
     if flags & !(MS_BIND | MS_REMOUNT | MS_SILENT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_RELATIME)
         != 0
     {
@@ -943,6 +1178,39 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
     Ok(())
 }
 
+/// Bind an existing controller subtree as a read-only synthetic mount,
+/// retaining its object identity across a subsequent pivot_root.
+fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Result<(), i32> {
+    if scheduler::current_linux_identity().scope.is_some() || pseudo(&source) != source {
+        return Err(EPERM);
+    }
+    let (group, service) = devices::pin(&source).ok_or(EPERM)?;
+    require_directory(&target)?;
+    let covered = tmpfs::node(&canonical(&target)?).ok_or(ENOENT)?;
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    let Some(parent) = covering(&table, &target) else { return Err(EPERM); };
+    if parent.shared != 0 || parent.master != 0 || !parent.target.ends_with("/fs/cgroup")
+        || target.strip_prefix(parent.target.as_ref()) != Some(if service { "/systemd" } else { "/devices" })
+        || !parent.ram.as_ref().is_some_and(|ram| !ram.readonly && ram.quota.noexec)
+        || table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
+    {
+        return Err(EPERM);
+    }
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from(source),
+        target: Arc::from(target),
+        flags: MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY,
+        ram: None,
+        entry: Some(BindEntry::Cgroup { group, service, covered }),
+    });
+    Ok(())
+}
+
 fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(), i32> {
     let flags = if flags & 0xffff0000 == 0xc0ed0000 {
         flags & 0xffff
@@ -950,6 +1218,12 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         flags
     };
     let ns = writable()?;
+    if flags & !(MS_REC | MS_SILENT) == (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
+        let path = mount_path(source)?;
+        if linux_path_under_rootfs(devices::MOUNT, &path) {
+            return bind_controller(&ns, path, bind_path(target)?);
+        }
+    }
     // A bind takes precedence over propagation changes. For an nsfs
     // file, sharing is inherited from the target's parent mount.
     if flags & (MS_BIND | MS_SHARED) == MS_BIND | MS_SHARED
@@ -968,6 +1242,29 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     }
     if flags & MS_BIND == 0 && fs != 0 {
         let name = handlers::helpers::read_user_str_safe(fs).ok_or(EFAULT)?;
+        if name == "mqueue" {
+            return mount_mqueue(&ns, target, flags, data);
+        }
+        if name == "devpts" {
+            return mount_devpts(&ns, target, flags, data);
+        }
+        if matches!(name, "proc" | "sysfs") {
+            return mount_virtual(&ns, target, flags, data, name == "sysfs");
+        }
+        if name == "devtmpfs" {
+            // Device endpoints remain controlled by the original LXE
+            // launch. Never grant a new user namespace device authority.
+            if scheduler::current_linux_identity().scope.is_some()
+                || scheduler::current_thread_uid() != 0 || mount_path(target)? != "/dev"
+                || pivoted(&ns.bindings.lock())
+            {
+                return Err(EPERM);
+            }
+            if flags & MS_NODEV != 0 { return Err(EOPNOTSUPP); }
+            let mut volume = options(data, flags | MS_NOEXEC, true)?;
+            tmpfs::Volume::populate_dev(&mut volume).map_err(fs_errno)?;
+            return mount_ram(&ns, String::from("/dev"), volume, "/");
+        }
         if name == "squashfs" {
             let allowed = MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_RELATIME | MS_SILENT;
             if flags & !allowed != 0
@@ -997,7 +1294,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
             return mount_ram(&ns, target, volume, "/");
         }
         if name == "tmpfs" {
-            return mount_ram(&ns, bind_path(target)?, options(data, flags)?, "/");
+            return mount_ram(&ns, bind_path(target)?, options(data, flags, false)?, "/");
         }
     }
     if flags & MS_BIND != 0 && flags & !(MS_BIND | MS_REC | MS_SILENT) == 0 {
@@ -1098,7 +1395,34 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
         return linux_err(EINVAL);
     }
     let cwd = linux_absolute_path(".");
-    let path = if (cwd == STACK || cwd == "/")
+    let path = if handlers::helpers::read_user_str_safe(target) == Some("/proc")
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/proc"
+            && matches!(b.entry, Some(BindEntry::Proc { .. })))
+    {
+        String::from("/proc")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/sys")
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/sys"
+            && b.ram.as_ref().is_some_and(|ram| ram.quota.sysfs))
+    {
+        String::from("/sys")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/dev/mqueue")
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev/mqueue"
+            && matches!(b.entry, Some(BindEntry::Mqueue { .. })))
+    {
+        String::from("/dev/mqueue")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/dev/pts")
+        && scheduler::current_linux_identity().scope.is_none()
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev/pts"
+            && b.ram.as_ref().is_some_and(|ram| ram.quota.devpts.is_some()))
+    {
+        String::from("/dev/pts")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/dev")
+        && scheduler::current_linux_identity().scope.is_none()
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev"
+            && b.ram.as_ref().is_some_and(|ram| ram.quota.devtmpfs))
+    {
+        String::from("/dev")
+    } else if (cwd == STACK || cwd == "/")
         && handlers::helpers::read_user_str_safe(target) == Some(".")
         && ns
             .bindings

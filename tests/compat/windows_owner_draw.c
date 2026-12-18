@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+// PE32 and PE32+ owner-drawn buttons. Captions are accessibility text, not their artwork.
+#include <stdint.h>
+#include <stddef.h>
+typedef unsigned U;
+typedef uintptr_t H;
+typedef const uint16_t *Text;
+#define API(type) __declspec(dllimport) type __stdcall
+API(void) ExitProcess(U);
+API(H) GetModuleHandleW(Text);
+API(H) GetStdHandle(int);
+API(int) WriteFile(H, const char *, U, U *, void *);
+API(void) Sleep(U);
+API(uint16_t) RegisterClassExW(const H *);
+API(H) CreateWindowExW(U, Text, Text, U, int, int, int, int, H, H, H, void *);
+API(H) DefWindowProcW(H, U, H, H);
+API(int) DestroyWindow(H);
+API(int) ShowWindow(H, int);
+API(int) GetWindowRect(H, int *);
+API(int) SetWindowPos(H, H, int, int, int, int, U);
+API(int) MoveWindow(H, int, int, int, int, int);
+API(int) UpdateWindow(H);
+API(H) GetDC(H);
+API(int) ReleaseDC(H, H);
+API(int) GetTextMetricsW(H, int *);
+API(int) GetTextExtentPoint32W(H, Text, int, int *);
+API(int) InvalidateRect(H, const int *, int);
+API(int) GetWindowTextW(H, uint16_t *, int);
+API(int) PeekMessageW(void *, H, U, U, U);
+API(H) DispatchMessageW(const void *);
+API(H) CreateSolidBrush(U);
+API(int) DeleteObject(H);
+API(H) SelectObject(H, H);
+API(int) DrawTextExW(H, Text, int, int *, U, U *);
+API(int) Rectangle(H, int, int, int, int);
+
+static H buttons[2];
+static U painted, clicked;
+static void print(const char *text, U n) {
+    U written;
+    WriteFile(GetStdHandle(-11), text, n, &written, NULL);
+}
+static H __stdcall proc(H hwnd, U m, H w, H l) {
+    if (m == 0x111 && w == 43 && l == buttons[1])
+        clicked++;
+    if (m != 0x2b)
+        return DefWindowProcW(hwnd, m, w, l);
+    struct Draw {
+        U type, id, item, action, state;
+        H window, dc;
+        int left, top, right, bottom;
+        H data;
+    } *item = (struct Draw *)l;
+    if (!item || w < 42 || w > 43 || item->type != 4 || item->id != w ||
+        !(item->action & 1) || item->left || item->top || item->window != buttons[w-42])
+        ExitProcess(32);
+    U width = item->right, height = item->bottom;
+    H dc = item->dc;
+    H brush = CreateSolidBrush(w == 42 ? 0x40b8fc : 0x8233a1);
+    H old = SelectObject(dc, brush);
+    if (!old || !Rectangle(dc, 0, 0, width, height))
+        ExitProcess(33);
+    SelectObject(dc, old);
+    DeleteObject(brush);
+    if (width == 16 && height == 16 && w == 42)
+        painted |= 1;
+    if (width == 280 && height == 72 && w == 43)
+        painted |= 2;
+    return 1;
+}
+
+void mainCRTStartup(void) {
+    H module = GetModuleHandleW(NULL);
+#ifdef _M_X64
+    H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"OwnerProbe", 0};
+#else
+    H wc[12] = {48, 0, (H)proc, 0, 0, module, 0, 0, 0, 0, (H)L"OwnerProbe", 0};
+#endif
+    if (!RegisterClassExW(wc)) ExitProcess(1);
+    H root = CreateWindowExW(0, L"OwnerProbe", L"Owner probe", 0x92000000, 120, 110, 340, 0,
+                             0, 0, module, NULL);
+    if (!root) ExitProcess(2);
+    H dc = GetDC(root);
+    int metrics[16], extent[2];
+    if (!dc || !GetTextMetricsW(dc, metrics) || metrics[0] <= 0 ||
+        !GetTextExtentPoint32W(dc, L"Sample", 6, extent) || extent[0] <= 0 || extent[1] <= 0)
+        ExitProcess(6);
+    if (!ReleaseDC(root, dc) || !MoveWindow(root, 120, 110, 340, 170, 1))
+        ExitProcess(7);
+    dc = GetDC(root);
+    if (!dc || !Rectangle(dc, 0, 0, 340, 170) || !ReleaseDC(root, dc))
+        ExitProcess(8);
+    dc = GetDC(root);
+    U params[5] = {20, 0, 3, 5, 0};
+    int rect[4] = {0, 0, 300, 30};
+    int plain[4] = {0, 0, 300, 30};
+    if (!DrawTextExW(dc, L"Sample", -1, plain, 0xc20, NULL) ||
+        !DrawTextExW(dc, L"Sample", -1, rect, 0xc20, params) || params[4] != 6 ||
+        rect[2] != plain[2] + 8 || !ReleaseDC(root, dc))
+        ExitProcess(9);
+    ShowWindow(root, 5);
+    buttons[0] = CreateWindowExW(0, L"BUTTON", L"Small", 0x5003000b, 302, 12, 16, 16, root, 42, module, NULL);
+    buttons[1] = CreateWindowExW(0, L"Button", L"Custom", 0x5000000b, 24, 54, 75, 12, root, 43, module, NULL);
+    uint16_t title[12];
+    if (!buttons[0] || !buttons[1] || !MoveWindow(buttons[1], 24, 54, 280, 72, 1)
+        || GetWindowTextW(buttons[0], title, 12) != 5 || title[0] != 'S')
+        ExitProcess(3);
+    InvalidateRect(root, NULL, 0);
+    UpdateWindow(root);
+    for (U i = 0; i < 500 && !clicked; i++) {
+        H msg[7];
+        while (PeekMessageW(msg, 0, 0, 0, 1))
+            DispatchMessageW(msg);
+        if (i == 4) {
+            if (painted != 3) ExitProcess(4);
+            print("DRAW READY\n", 11);
+        }
+        Sleep(25);
+    }
+    int bounds[4];
+    if (!GetWindowRect(buttons[1], bounds) || bounds[0] != 144 || bounds[1] != 164 ||
+        bounds[2] != 424 || bounds[3] != 236)
+        ExitProcess(12);
+    if (!ShowWindow(root, 0) || ShowWindow(root, 0) ||
+        !SetWindowPos(root, 0, -42, 133, 0, 0, 5) || !GetWindowRect(root, bounds) ||
+        bounds[0] != -42 || bounds[1] != 133 || bounds[2] != 298 || bounds[3] != 303)
+        ExitProcess(10);
+    Sleep(400);
+    print("DRAW HIDDEN\n", 12);
+    Sleep(1200);
+    if (!SetWindowPos(root, 0, 90, 90, 0, 0, 5) || ShowWindow(root, 5) || !ShowWindow(root, 5))
+        ExitProcess(11);
+    Sleep(400);
+    print("DRAW RESTORED\n", 14);
+    Sleep(1200);
+    DestroyWindow(root);
+    ExitProcess(clicked == 1 ? 0 : 5);
+}

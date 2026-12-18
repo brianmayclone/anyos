@@ -631,7 +631,7 @@ fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) -> bool
     let lease = match daemon::acquire_write(config, "init") {
         Ok(lease) => lease,
         Err(err) => {
-            log_fatal!("lxe init: lxed unavailable: {}", err);
+            log_fatal!("lxe init: {}", err);
             return false;
         }
     };
@@ -661,8 +661,8 @@ fn repair(config: &mut LxeConfig) {
     let lease = match daemon::acquire_write(config, "repair") {
         Ok(lease) => lease,
         Err(err) => {
-            log_fatal!("lxe repair: lxed unavailable: {}", err);
-            return;
+            log_fatal!("lxe repair: {}", err);
+            process::exit(1);
         }
     };
     ensure_rootfs_layout(config);
@@ -695,8 +695,8 @@ fn pkg(config: &mut LxeConfig, args: &[&str], verbose: bool) {
                 let lease = match daemon::acquire_write(config, "pkg") {
                     Ok(lease) => lease,
                     Err(err) => {
-                        log_fatal!("lxe pkg: lxed unavailable: {}", err);
-                        return;
+                        log_fatal!("lxe pkg: {}", err);
+                        process::exit(1);
                     }
                 };
                 ensure_rootfs_layout(config);
@@ -748,8 +748,8 @@ fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
     let lease = match daemon::acquire_write(config, "apt") {
         Ok(lease) => lease,
         Err(err) => {
-            log_fatal!("lxe apt: lxed unavailable: {}", err);
-            return;
+            log_fatal!("lxe apt: {}", err);
+            process::exit(1);
         }
     };
     ensure_rootfs_layout(config);
@@ -1097,15 +1097,16 @@ fn run_ldconfig(config: &LxeConfig) -> bool {
 }
 
 fn ldconfig(config: &mut LxeConfig) {
-    let lease = match daemon::acquire_run(config, "ldconfig") {
+    let lease = match daemon::acquire_write(config, "ldconfig") {
         Ok(lease) => lease,
         Err(err) => {
-            log_fatal!("lxe ldconfig: lxed unavailable: {}", err);
-            return;
+            log_fatal!("lxe ldconfig: {}", err);
+            process::exit(1);
         }
     };
-    run_ldconfig(config);
+    let ok = run_ldconfig(config);
     lease.release();
+    if !ok { process::exit(1); }
 }
 
 fn run_linux_process(config: &LxeConfig, label: &str, path: &str, args: &str) -> Option<u32> {

@@ -18,30 +18,34 @@ pub(super) fn publish(to: &SystemColors) {
     {
         return;
     }
+    // Classic Win32 clients do not opt into a dark client area simply by
+    // running on a dark desktop. Their fixed black glyphs (including stock
+    // pens) must contrast with COLOR_WINDOW and COLOR_BTNFACE. Keep the
+    // desktop's accent, selection, menu and non-client chrome colors.
     let colors = [
         t.scrollbar_track, // COLOR_SCROLLBAR
         t.window_bg,       // COLOR_BACKGROUND
         t.toolbar_bg,      // COLOR_ACTIVECAPTION
         t.tab_inactive_bg,
         t.card_bg,  // COLOR_MENU
-        t.input_bg, // COLOR_WINDOW
+        0xffffffff, // COLOR_WINDOW
         t.input_border,
         t.text, // COLOR_MENUTEXT
-        t.text, // COLOR_WINDOWTEXT
+        0xff000000, // COLOR_WINDOWTEXT
         t.text, // COLOR_CAPTIONTEXT
         t.input_focus,
         t.input_border,
         t.window_bg, // COLOR_APPWORKSPACE
         t.selection,
         t.check_mark,
-        t.control_bg, // COLOR_BTNFACE
-        t.control_pressed,
-        t.text_disabled,
-        t.text,
+        0xfff0f0f0, // COLOR_BTNFACE
+        0xffa0a0a0, // COLOR_BTNSHADOW
+        0xff6d6d6d, // COLOR_GRAYTEXT
+        0xff000000, // COLOR_BTNTEXT
         t.text_secondary,
-        theme::lighten(t.control_bg, 48),
-        theme::darken(t.control_pressed, 40),
-        t.control_hover,
+        0xffffffff, // COLOR_BTNHIGHLIGHT
+        0xff696969, // COLOR_3DDKSHADOW
+        0xffe3e3e3, // COLOR_3DLIGHT
         t.text, // COLOR_INFOTEXT
         t.card_bg,
         0,        // Not a defined index.

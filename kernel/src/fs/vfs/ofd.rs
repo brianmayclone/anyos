@@ -26,6 +26,40 @@ pub(crate) enum Op {
     Unlock,
 }
 
+/// Use the same serial as open-file identity. Release the VFS lock before
+/// reading the optional volume label from the root directory.
+pub(crate) fn exfat_volume(root: &str, with_label: bool) -> Result<(u32, Vec<u16>), FsError> {
+    let driver = {
+        let vfs = vfs_lock();
+        let state = vfs.as_ref().ok_or(FsError::NotFound)?;
+        if root == "/" {
+            state.exfat_fs.clone()
+        } else {
+            state.mounted_exfat.iter().find(|(path, _)| path == root)
+                .map(|(_, driver)| Arc::clone(driver))
+        }.ok_or(FsError::NotFound)?
+    };
+    let label = if with_label { driver.lock_inner().volume_label()? } else { Vec::new() };
+    Ok((driver.volume_serial, label))
+}
+
+/// Size and allocation unit for an open exFAT object, including empty
+/// files without a first cluster. Obtain them under the same VFS lock.
+pub(crate) fn exfat_sizes(slot: FileDescriptor) -> Option<(u64, u64, bool, bool)> {
+    let vfs = vfs_lock();
+    let state = vfs.as_ref()?;
+    let file = state.open_files.get(slot as usize)?.as_ref()?;
+    let cluster = match file.fs_id {
+        3 => state.exfat_fs.as_ref()?.cluster_bytes(),
+        6 => state.mounted_exfat_handle_for_path(&file.path)?.cluster_bytes(),
+        _ => return None,
+    } as u64;
+    let directory = file.file_type == crate::fs::file::FileType::Directory;
+    let size = if directory { 0 } else { file.size };
+    let allocated = size.checked_next_multiple_of(cluster)?;
+    Some((size, allocated, directory, file.path_retired))
+}
+
 /// An allocated exFAT file has a first cluster unique on its live volume.
 /// Do not substitute a descriptor slot or a pathname for an unallocated file.
 pub(crate) fn exfat_identity(slot: FileDescriptor) -> Option<(u32, u32)> {

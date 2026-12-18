@@ -254,6 +254,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         }
         "win32:file:disk-clusters-a" => priv_syscall_stub(0x02d0),
         "win32:file:disk-clusters-w" => priv_syscall_stub(0x02d1),
+        "win32:file:volume-w" => priv_syscall_stub(0x02d4),
         "win32:file:disk-space-w" => priv_syscall_stub(0x02a9),
         "win32:file:full-path-w" => priv_syscall_stub(0x0293),
         "win32:file:long-path-w" => priv_syscall_stub(0x0294),
@@ -409,6 +410,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:class:lookup-w" => raw_syscall_stub(libwxeui::LOOKUP_CLASS_W),
         "wxe-ui:class:atom" => raw_syscall_stub(libwxeui::WINDOW_CLASS_ATOM),
         "wxe-ui:tray:notify" => raw_syscall_stub(libwxeui::NOTIFY_ICON),
+        "wxe-ui:control:pixels" => raw_syscall_stub(libwxeui::CONTROL_PIXELS),
+        "wxe-ui:control:font" => raw_syscall_stub(libwxeui::FONT_SIZE),
         "wxe-ui:window:icon" => raw_syscall_stub(libwxeui::WINDOW_ICON),
         "wxe-ui:class:unregister-a" => raw_syscall_stub(libwxeui::UNREGISTER_A),
         "wxe-ui:class:unregister-w" => raw_syscall_stub(libwxeui::UNREGISTER_W),

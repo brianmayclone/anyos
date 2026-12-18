@@ -91,12 +91,20 @@ lxe run /usr/bin/podman --storage-driver=vfs run --pull never --rm docker.io/lib
 LXE now enforces a per-launch [cgroup v1 devices controller](https://github.com/brianmayclone/anyos/issues/384).
 A separate Podman run with `--network none` creates
 [UTS and IPC namespaces](https://github.com/brianmayclone/anyos/issues/393).
-The runtime then stops at [capability discovery](https://github.com/brianmayclone/anyos/issues/404).
+The runtime mounts private [proc and sysfs views](https://github.com/brianmayclone/anyos/issues/429),
+[devpts](https://github.com/brianmayclone/anyos/issues/430) and
+[POSIX message queues](https://github.com/brianmayclone/anyos/issues/434). It exits with 126
+while [binding the generated hosts file](https://github.com/brianmayclone/anyos/issues/441).
+
 In a disposable diagnostic run past the version check, Docker enabled
 [IPv4 forwarding](https://github.com/brianmayclone/anyos/issues/402) and
-started the local API. It downloaded the layer and checked its checksum,
-but [switching to the layer root](https://github.com/brianmayclone/anyos/issues/408)
-failed during registration. The image was unavailable for a local run.
+started the local API. Docker downloaded and [registered the image](https://github.com/brianmayclone/anyos/issues/408)
+with exit code 0. A separate local run passed the [FIFO identity checks](https://github.com/brianmayclone/anyos/issues/411)
+and [PID handoff](https://github.com/brianmayclone/anyos/issues/425). After [identifying the child’s standard input](https://github.com/brianmayclone/anyos/issues/431),
+runc mounted devpts and [tmpfs below sysfs](https://github.com/brianmayclone/anyos/issues/435).
+The [read-only cgroup bind](https://github.com/brianmayclone/anyos/issues/436) succeeded.
+Docker mounted POSIX message queues and [private shared memory](https://github.com/brianmayclone/anyos/issues/444).
+It exited with 125 while [binding the generated resolver configuration](https://github.com/brianmayclone/anyos/issues/441).
 Neither run reached the greeting.
 
 The [guest test](../tests/compat/linux_containers.py) installs both packages in a

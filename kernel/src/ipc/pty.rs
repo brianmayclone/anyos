@@ -44,7 +44,7 @@ impl Termios {
 
 mod multiplexer;
 pub use multiplexer::Endpoint;
-pub(crate) use multiplexer::Error as EndpointError;
+pub(crate) use multiplexer::{Error as EndpointError, Instance};
 
 struct Pty {
     id: u32,

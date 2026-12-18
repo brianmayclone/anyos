@@ -19,6 +19,10 @@ fn mount_number(path: &str, procfs: bool) -> Option<usize> {
             .filter(|(_, b)| b.target.as_ref() == "/" || linux_path_under_rootfs(&b.target, path))
             .max_by_key(|(_, b)| b.target.len())
         {
+            if bind.target.as_ref() == "/dev" && bind.ram.as_ref().is_some_and(|v| v.quota.devtmpfs)
+                && linux_path_under_rootfs("/dev/shm", path) {
+                return Some(3 + 2 * mounts::MAX_BINDS);
+            }
             if procfs && bind.source.as_ref() == "/" {
                 return Some(i + 3 + mounts::MAX_BINDS);
             }
@@ -118,6 +122,8 @@ pub(super) fn content(packed: u32) -> Option<String> {
         45002
     } else if linux_path_under_rootfs(devices::MOUNT, &path) {
         45000
+    } else if linux_path_under_rootfs("/sys", &path) {
+        44999
     } else {
         mount_number(&path, procfs)?
     };

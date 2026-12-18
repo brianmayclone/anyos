@@ -116,7 +116,7 @@ pub(super) fn lookup(id: u32) -> Result<Option<Network>, i32> {
 
 pub(super) fn authorized() -> bool {
     let identity = scheduler::current_linux_identity();
-    identity.scope.is_none() && !identity.sealed() && scheduler::current_thread_uid() == 0
+    identity.scope.is_none() && identity.may_admin_mounts(scheduler::current_thread_uid() as u32)
 }
 
 pub(super) fn create() -> Result<Network, i32> {

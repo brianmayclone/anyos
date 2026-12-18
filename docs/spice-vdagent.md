@@ -109,10 +109,9 @@ Schleife eingehende SPICE-Nachrichten verarbeitet.
 | `CLIPBOARD_GRAB` | Host → Gast | Host hat neue Daten — wir fordern an |
 | `CLIPBOARD_REQUEST` | Host → Gast | Host will unsere Daten — Compositor-Clipboard senden |
 | `CLIPBOARD` | beide | Eigentliche UTF-8-Daten |
-| `CLIPBOARD_RELEASE` | Host → Gast | Host hat Clipboard freigegeben |
 
 Lokal überwacht ein 500-ms-Polling-Loop das Compositor-Clipboard und sendet
-bei Änderung `CLIPBOARD_GRAB` an den Host. Der Intervall ist konfigurierbar.
+bei Änderung `CLIPBOARD_GRAB` an den Host. Das Intervall ist konfigurierbar.
 
 ## Konfiguration via confd
 
@@ -126,7 +125,7 @@ Alle Werte unter `services/vdagent/config` (System-Scope):
 | `clipboard_poll_ms` | int | `500` | Compositor-Clipboard-Polling-Intervall (50–60000) |
 | `idle_sleep_ms` | int | `50` | Hauptschleifen-Schlaf wenn idle (1–5000) |
 | `log_level` | string | `info` | `error` \| `warn` \| `info` \| `debug` \| `trace` |
-| `max_clipboard_bytes` | int | `65536` | Sanity-Cap für Clipboard-Payloads (256–4 MiB) |
+| `max_clipboard_bytes` | int | `65536` | Obergrenze in Byte, maximal 64 KiB im Compositor |
 
 ### Beispiele
 
@@ -148,36 +147,60 @@ svc restart vdagent
 
 ## QEMU-Setup
 
-Aus `scripts/run.sh`:
+Innerhalb von anyOS funktionieren **Strg+C** und **Strg+V** ohne zusätzliche Startoption.
+Im Terminal kopiert **Strg+C** eine vorhandene Markierung. Ohne Markierung bricht es
+die Eingabe oder den Vordergrundprozess ab. **Strg+Umschalt+C** kopiert nur,
+**Strg+V** und **Strg+Umschalt+V** fügen ein.
+
+Die gemeinsame Zwischenablage mit dem Host ist optional. Bei aktivierter Freigabe
+kann der Gast kopierten Text vom Host lesen und die Zwischenablage des Hosts ändern.
+Nur mit vertrauenswürdigen Gästen verwenden. Nach einem Update muss die VM mit
+dem neuen Systemabbild starten, damit der aktualisierte Gastdienst läuft.
+
+### SPICE mit externem Viewer
+
+Für diesen Weg braucht QEMU SPICE-Unterstützung und der Host `remote-viewer`
+(aus `virt-viewer`). Einige Distributionen liefern die QEMU-Module als separates
+Paket `qemu-system-modules-spice` aus.
 
 ```bash
-# Voller SPICE-Display + Clipboard
-./scripts/run.sh --spice
-# entspricht:
-qemu-system-x86_64 ... \
-  -spice port=5930,disable-ticketing=on \
-  -device virtio-serial \
-  -chardev spicevmc,id=vdagent,debug=0,name=vdagent \
-  -device virtserialport,chardev=vdagent,name=com.redhat.spice.0
-# Verbinden: remote-viewer spice://localhost:5930
-
-# SPICE-Only Modus (built-in viewer als einziges Display)
-./scripts/run.sh --spice-app
-# entspricht zusätzlich:
-qemu-system-x86_64 ... \
-  -spice port=5930,disable-ticketing=on \
-  -device virtio-keyboard-pci \
-  -display spice-app
-# Maus läuft über das vdagent-Protokoll (VD_AGENT_MOUSE_STATE), absolute
-# Koordinaten direkt vom SPICE-Client; vdagent ruft CMD_INJECT_POINTER auf.
-# Tastatur ist nicht Teil des vdagent-Protokolls und läuft ausschliesslich
-# über virtio-keyboard-pci (Linux-Keycodes → PS/2 Set 1 in
-# kernel/src/drivers/virtio/input.rs).
-
-# Nur Clipboard-Sync (GTK-Display bleibt). QEMU 6.1+
-./scripts/run.sh --clipboard
-# nutzt -chardev qemu-vdagent,clipboard=on
+./scripts/run.sh --kvm --spice
+# In einem zweiten Terminal
+remote-viewer spice://127.0.0.1:5930
 ```
+
+```powershell
+.\scripts\run.ps1 -Uefi -Spice
+# In einem zweiten Terminal
+remote-viewer spice://127.0.0.1:5930
+```
+
+Der Viewer muss verbunden bleiben. Der SPICE-Server lauscht ohne Passwort auf
+dem Loopback-Interface. Auf gemeinsam genutzten Hosts können sich auch andere
+lokale Benutzer verbinden. Unter Linux ist alternativ `--spice-app` mit einem
+passend konfigurierten Viewer möglich.
+
+### Direkt im GTK-Fenster
+
+```bash
+./scripts/run.sh --kvm --clipboard
+```
+
+```powershell
+.\scripts\run.ps1 -Uefi -Clipboard
+```
+
+Dafür muss QEMU sowohl `qemu-vdagent` als auch die Zwischenablage im GTK-Frontend
+unterstützen. Die Skripte schalten die GTK-Option `clipboard=on` bei Verfügbarkeit
+ein. Bei älteren Builds hängt der GTK-Support von der Kompilierung ab. Falls nur
+die Gast-Zwischenablage funktioniert, den SPICE-Weg verwenden.
+
+### Funktion prüfen
+
+1. Nach dem Login auf dem Host einen kurzen Testtext kopieren.
+2. Im Gast mit **Alt+R** den Runner öffnen und mit **Strg+V** einfügen.
+3. Einen anderen Text im Runner eingeben, mit **Strg+A** und **Strg+C** kopieren.
+4. Nach etwa einer Sekunde auf dem Host in einen leeren Texteditor einfügen.
 
 ## Diagnose
 

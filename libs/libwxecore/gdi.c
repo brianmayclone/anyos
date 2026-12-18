@@ -207,15 +207,19 @@ static Context *context(Handle id) {
     if (!__atomic_compare_exchange_n(&slot->owner, &empty, UINTPTR_MAX, 0,
                                      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
       continue;
-    if (!allocate(&slot->bitmap.image, r.right, r.bottom, 0)) {
+    // A window can start with an empty client rect while its owner measures
+    // text for layout. Selecting a font must not require a drawable bitmap.
+    if (r.right && r.bottom && !allocate(&slot->bitmap.image, r.right, r.bottom, 0)) {
       __atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
       return NULL;
     }
     slot->bitmap.kind = BITMAP;
     initialize(&slot->dc, id, &slot->bitmap);
     slot->dc.window = 1;
-    Color bg = canvas_background(id, &slot->dc);
-    fill(&slot->bitmap.image, 0, 0, r.right, r.bottom, bg);
+    if (slot->bitmap.image.bits) {
+      Color bg = canvas_background(id, &slot->dc);
+      fill(&slot->bitmap.image, 0, 0, r.right, r.bottom, bg);
+    }
     __atomic_store_n(&slot->owner, id, __ATOMIC_RELEASE);
     return &slot->dc;
   }
@@ -227,6 +231,14 @@ static Image *image(Context *d) {
   if (d->screen)
     return image(context(GetDC(0)));
   Image *im = &d->selected[BITMAP]->image;
+  if (!im->bits && d->window) {
+    // Allocate on the first draw after SetWindowPos gives the client area
+    // a size. Retain all selections made on the metrics-only DC.
+    Rect r;
+    if (!GetClientRect(d->id, &r) || !allocate(im, r.right, r.bottom, 0))
+      return NULL;
+    fill(im, 0, 0, r.right, r.bottom, canvas_background(d->id, d));
+  }
   return im->bits ? im : NULL;
 }
 static void changed(Context *d) {
@@ -826,6 +838,11 @@ EXPORT Handle CreateFontW(int height, int width, int escapement, int orientation
   o->charset = charset;
   return o->id;
 }
+int wxe_font_height(Handle id) {
+  Object *o = object(id);
+  if (!id) return 13;
+  return o && o->kind == FONT ? (o->height ? o->height : 16) : 0;
+}
 EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   Context *d = context(id);
   if (!d || !m)
@@ -841,11 +858,11 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
                      .struck = o->strikeout, .family = 0x30, .charset = o->charset};
   return 1;
 }
+IMPORT void SetLastError(unsigned);
 #ifndef WXE_HOST_TEST
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
-IMPORT void SetLastError(unsigned);
 IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
 IMPORT void *malloc(size_t);
 IMPORT void free(void *);
@@ -871,6 +888,8 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
 #endif
   return r ? textout(id, 0, 0, s, 1, n, r, flags) : 0;
 }
+#define DRAW_EX EXPORT int
+#include "gdi_draw_ex.h"
 EXPORT int DrawTextA(Handle id, const char *s, int n, Rect *r, unsigned flags) {
   return r ? textout(id, 0, 0, s, 0, n, r, flags) : 0;
 }

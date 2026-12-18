@@ -1,0 +1,21 @@
+# LXE first-login installation
+
+Run `python3 tests/compat/lxe_welcome.py build/anyos-uefi.img` against a newly
+built UEFI image with no saved login, Debian package cache or installed LXE
+base. The test needs QEMU with KVM, OVMF, the standard 1024×768 desktop with
+the German keyboard layout and access to Debian mirrors. Use `--ovmf` to
+select another firmware file. All guest writes go to a disposable snapshot.
+
+The test selects the stock account with UID 1000 and waits for the compositor
+to report that identity. It clicks **Install LXE** on the first-login offer,
+confirms the system action using the disposable image’s default passwordless
+admin account, checks the package output through GCC and Make, clicks **Done**, then opens
+Terminal and runs `apt --version` and `gcc --version` inside LXE. Keep the
+serial log and screenshots in the local output directory under `build`.
+
+A root-only test misses permission regressions. On the affected build the
+downloads succeeded, but the normal account could not create the first
+package's documentation directory under `/usr/share/doc`. Native chmod had
+interpreted Debian mode 0755 as an anyOS permission mask. Also check that
+the case-only alias `pam.7.gz` resolves to the actual `PAM.7.gz` payload on
+exFAT. The alias must not replace the file with a self-referencing link.

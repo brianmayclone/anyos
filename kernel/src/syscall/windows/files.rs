@@ -217,20 +217,37 @@ fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
     data
 }
 
-pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
-    let id = regular_file(map_fd_handle(handle)?)?;
-    let (kind, size, _, modified) = crate::fs::vfs::fstat(id).ok()?;
-    let mut data = [0u8; 52]; // BY_HANDLE_FILE_INFORMATION
-    let attr = if kind == crate::fs::file::FileType::Directory {
+// FILE_BASIC_INFO and BY_HANDLE_FILE_INFORMATION must refer to the open
+// object even after rename or replacement. Never re-open its old path.
+fn handle_basic(id: u32) -> Option<([u8; 40], u64)> {
+    let (kind, size, _, times, mode) = crate::fs::vfs::fstat_with_metadata(id).ok()?;
+    let mut basic = [0u8; 40];
+    // VFS does not supply independent creation and metadata-change times.
+    for (offset, seconds, nanos) in [(8, times.atime, 0), (16, times.mtime, times.mtime_nsec)] {
+        if seconds != 0 || nanos != 0 {
+            let ticks = (seconds as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ
+                + u64::from(nanos / 100);
+            basic[offset..offset + 8].copy_from_slice(&ticks.to_le_bytes());
+        }
+    }
+    let mut attrs = if kind == crate::fs::file::FileType::Directory {
         FILE_ATTRIBUTE_DIRECTORY
     } else {
         FILE_ATTRIBUTE_NORMAL
     };
-    data[..4].copy_from_slice(&attr.to_le_bytes());
-    if modified != 0 {
-        let ticks = (modified as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ;
-        data[20..28].copy_from_slice(&ticks.to_le_bytes());
+    if read_only(mode) {
+        attrs = (attrs & !FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_READONLY;
     }
+    basic[32..36].copy_from_slice(&attrs.to_le_bytes());
+    Some((basic, size))
+}
+
+pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
+    let id = regular_file(map_fd_handle(handle)?)?;
+    let (basic, size) = handle_basic(id)?;
+    let mut data = [0u8; 52]; // BY_HANDLE_FILE_INFORMATION
+    data[..4].copy_from_slice(&basic[32..36]);
+    data[4..28].copy_from_slice(&basic[..24]);
     data[32..36].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
     data[36..40].copy_from_slice(&(size as u32).to_le_bytes());
     data[40..44].copy_from_slice(&1u32.to_le_bytes());
@@ -242,6 +259,27 @@ pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
 }
 
 pub(super) fn handle_info_ex(handle: u64, class: u32, out: u64, bytes: u32) -> Result<u64, u32> {
+    if class == 0 { // FileBasicInfo
+        if bytes < 40 { return Err(24); }
+        let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+        let (data, _) = handle_basic(id).ok_or(6u32)?;
+        if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
+        return Ok(1);
+    }
+    if class == 1 { // FileStandardInfo
+        if bytes < 24 { return Err(24); }
+        let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+        let (size, allocated, directory, retired) =
+            crate::fs::vfs::ofd::exfat_sizes(id).ok_or(50u32)?;
+        let mut data = [0u8; 24];
+        data[..8].copy_from_slice(&allocated.to_le_bytes());
+        data[8..16].copy_from_slice(&size.to_le_bytes());
+        data[16..20].copy_from_slice(&u32::from(!retired).to_le_bytes());
+        data[20] = retired as u8;
+        data[21] = directory as u8;
+        if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
+        return Ok(1);
+    }
     if class != 18 { return Err(87); } // FileIdInfo
     if bytes < 24 { return Err(24); } // ERROR_BAD_LENGTH
     let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
@@ -266,8 +304,26 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
         return Err(5);
     }
     let mut entries = crate::fs::vfs::read_dir(dir).map_err(directory_error)?;
+    // exFAT stores no dot entries. Enumerate them for a mapped DOS
+    // subdirectory, including empty ones, but never above a drive root.
+    if dir.len() > WXE_DRIVE_C_ROOT.len()
+        && dir.get(..WXE_DRIVE_C_ROOT.len()).is_some_and(|s| s.eq_ignore_ascii_case(WXE_DRIVE_C_ROOT))
+        && dir.as_bytes()[WXE_DRIVE_C_ROOT.len()] == b'/'
+    {
+        for name in [".", ".."] {
+            if matches_name(pattern, name) && !entries.iter().any(|e| e.name == name) {
+                entries.push(crate::fs::file::DirEntry {
+                    name: String::from(name),
+                    file_type: crate::fs::file::FileType::Directory,
+                    size: 0,
+                    is_symlink: false,
+                    uid, gid, mode,
+                });
+            }
+        }
+    }
     entries.retain(|entry| matches_name(pattern, &entry.name));
-    if entries.len() > 4096 {
+    if entries.len() > 4098 {
         return Err(8);
     }
     entries.shrink_to_fit();
@@ -809,6 +865,34 @@ pub(super) fn drive_type(dir: u64, wide: bool) -> u64 {
         }
         _ => 0, // A virtual filesystem need not have a known medium.
     }
+}
+
+/// Win64 GetVolumeInformationW. Lengths count UTF-16 units including the NUL.
+pub(super) fn volume_information(regs: &SyscallRegs, dir: u64, name: u64,
+    name_len: u32, serial: u64) -> Result<u64, u32> {
+    let max_component = stack_arg(regs, 5).ok_or(87u32)?;
+    let flags = stack_arg(regs, 6).ok_or(87u32)?;
+    let fs = stack_arg(regs, 7).ok_or(87u32)?;
+    let fs_len = stack_arg(regs, 8).ok_or(87u32)? as u32;
+    let (root, kind, _) = volume(dir, true)?;
+    if kind != "exfat" { return Err(50); }
+    let (id, label) = crate::fs::vfs::ofd::exfat_volume(&root, name != 0).map_err(file_error)?;
+    let format = "exFAT".encode_utf16().collect::<Vec<_>>();
+    if (name != 0 && name_len as usize <= label.len()) ||
+       (fs != 0 && fs_len as usize <= format.len()) {
+        return Err(234); // ERROR_MORE_DATA
+    }
+    for (ptr, text) in [(name, label), (fs, format)] {
+        if ptr == 0 { continue; }
+        let data: Vec<u8> = text.into_iter().chain(core::iter::once(0))
+            .flat_map(u16::to_le_bytes).collect();
+        if !helpers::copy_to_user_bytes(ptr, &data, data.len()) { return Err(998); }
+    }
+    // Case-preserved names and Unicode on disk. No hard links or NTFS ACLs.
+    for (ptr, value) in [(serial, id), (max_component, 255), (flags, 0x2 | 0x4)] {
+        if ptr != 0 && !write_user_u32(ptr, value) { return Err(998); }
+    }
+    Ok(1)
 }
 
 /// GetDiskFreeSpaceA/W report cluster counts, unlike GetDiskFreeSpaceExW.

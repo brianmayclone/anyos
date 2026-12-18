@@ -3,7 +3,9 @@
 //! re-open a namesake on the covered volume. Both kinds of references keep
 //! the quota alive. No directory entries are added to the global mount table.
 use super::*;
+use crate::ipc::pty::Instance;
 pub(crate) mod squashfs;
+pub(crate) mod sysfs;
 use crate::{fs::permissions::posix, task::scheduler};
 use core::sync::atomic::AtomicUsize;
 
@@ -45,9 +47,11 @@ fn charge(counter: &AtomicUsize, add: usize, limit: usize) -> Result<(), FsError
 }
 
 enum Backing {
-    Private { strict_atime: bool },
+    Private { strict_atime: bool, devtmpfs: bool },
     SharedMemory,
     SquashFs,
+    Sysfs,
+    Devpts(Instance),
 }
 
 pub(crate) struct Quota {
@@ -57,6 +61,9 @@ pub(crate) struct Quota {
     pub noexec: bool,
     pub strict_atime: bool,
     pub squashfs: bool,
+    pub sysfs: bool,
+    pub devpts: Option<Instance>,
+    pub devtmpfs: bool,
     shared_memory: bool,
     open: AtomicUsize,
     pages: AtomicUsize,
@@ -81,7 +88,7 @@ impl Quota {
     }
 
     pub fn busy(&self) -> bool {
-        self.open.load(Ordering::Acquire) != 0
+        self.open.load(Ordering::Acquire) != 0 || self.devpts.is_some_and(Instance::busy)
     }
 
     pub fn free_pages(&self) -> usize {
@@ -261,8 +268,8 @@ impl Node {
             quota: quota.clone(),
             ino,
             kind,
-            uid: if quota.shared_memory && ino == 1 { 0 } else { scheduler::current_thread_uid() },
-            gid: if quota.shared_memory && ino == 1 { 0 } else { scheduler::current_thread_gid() },
+            uid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_uid() },
+            gid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_gid() },
             link: link.map(String::from),
             data: Mutex::new(Data {
                 // Every mappable regular file owns its physical frames from
@@ -294,7 +301,7 @@ impl Node {
     }
 
     pub(super) fn check(&self, needed: u16) -> Result<(), FsError> {
-        if self.quota.squashfs && self.kind == FileType::Device {
+        if self.kind == FileType::Device {
             return Err(FsError::PermissionDenied);
         }
         let uid = scheduler::current_thread_uid();
@@ -315,6 +322,7 @@ impl Node {
 
     fn may_remove(&self, victim: &Node) -> Result<(), FsError> {
         let uid = scheduler::current_thread_uid();
+        if victim.kind == FileType::Device { return Err(FsError::PermissionDenied); }
         if self.data.lock().mode & STICKY != 0 && uid != 0 && uid != self.uid && uid != victim.uid {
             return Err(FsError::PermissionDenied);
         }
@@ -322,7 +330,7 @@ impl Node {
     }
 
     pub fn chmod(&self, mode: u16) -> Result<(), FsError> {
-        if self.quota.squashfs {
+        if self.quota.squashfs || self.quota.sysfs {
             return Err(FsError::ReadOnly);
         }
         let uid = scheduler::current_thread_uid();
@@ -338,7 +346,7 @@ impl Node {
         change: TimeUpdate,
         checked: (u16, u16, u16),
     ) -> Result<FileTimes, FsError> {
-        if self.quota.squashfs {
+        if self.quota.squashfs || self.quota.sysfs {
             return Err(FsError::ReadOnly);
         }
         let mut data = self.data.lock();
@@ -356,7 +364,7 @@ impl Node {
     }
 
     pub fn truncate(&self, len: u64) -> Result<(), FsError> {
-        if self.quota.squashfs {
+        if self.quota.squashfs || self.quota.sysfs {
             return Err(FsError::ReadOnly);
         }
         if self.kind == FileType::Directory {
@@ -487,13 +495,38 @@ pub(crate) struct Volume {
 
 impl Volume {
     pub fn new(mode: u16, bytes: usize, nodes: usize, noexec: bool) -> Result<Arc<Self>, FsError> {
-        Self::private(mode, bytes, nodes, noexec, false)
+        Self::private(mode, bytes, nodes, noexec, false, false)
     }
 
-    pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool)
+    pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool, devtmpfs: bool)
         -> Result<Arc<Self>, FsError>
     {
-        Self::allocate(mode, bytes, nodes, noexec, Backing::Private { strict_atime })
+        Self::allocate(mode, bytes, nodes, noexec, Backing::Private { strict_atime, devtmpfs })
+    }
+
+    pub(crate) fn devpts(opts: Instance) -> Result<Arc<Self>, FsError> {
+        let volume = Self::allocate(encode_mode(0o755, true), PAGE, 2, true, Backing::Devpts(opts))?;
+        volume.tree.lock().create("/ptmx", FileType::Device, encode_mode(opts.ptmxmode, false), None)?;
+        Ok(volume)
+    }
+
+    /// Populate a fresh private /dev. The directory entries describe
+    /// existing LXE endpoints. A raw tmpfs open of a device must fail,
+    /// never read an empty file or bypass the LXE controller.
+    pub(crate) fn populate_dev(volume: &mut Arc<Self>) -> Result<(), FsError> {
+        let volume = Arc::get_mut(volume).ok_or(FsError::Busy)?;
+        let mut tree = volume.tree.lock();
+        for path in ["/shm", "/pts"] {
+            tree.create(path, FileType::Directory, encode_mode(0o755, true), None)?;
+        }
+        for path in ["/null", "/zero", "/console", "/tty", "/urandom", "/ptmx", "/pts/ptmx"] {
+            tree.create(path, FileType::Device, encode_mode(0o666, false), None)?;
+        }
+        for (alias, target) in [("/fd", "/proc/self/fd"), ("/stdin", "/proc/self/fd/0"),
+            ("/stdout", "/proc/self/fd/1"), ("/stderr", "/proc/self/fd/2")] {
+            tree.create(alias, FileType::Regular, encode_mode(0o777, false), Some(target))?;
+        }
+        Ok(())
     }
 
     /// A v1 hierarchy mounts controller filesystems on an actual tmpfs.
@@ -521,7 +554,7 @@ impl Volume {
         let squashfs = matches!(backing, Backing::SquashFs);
         let noexec = noexec || squashfs;
         let (max, max_nodes) = match backing {
-            Backing::Private { .. } => (MAX_BYTES, MAX_NODES),
+            Backing::Private { .. } | Backing::Sysfs | Backing::Devpts(_) => (MAX_BYTES, MAX_NODES),
             Backing::SharedMemory => (SHM_MAX_PAGES * PAGE, MAX_NODES),
             Backing::SquashFs => (squashfs::MAX_VOLUME, squashfs::MAX_ENTRIES),
         };
@@ -538,9 +571,15 @@ impl Volume {
             max_pages: bytes.div_ceil(PAGE),
             max_nodes: nodes,
             noexec,
-            strict_atime: matches!(backing, Backing::Private { strict_atime: true }),
+            strict_atime: matches!(backing, Backing::Private { strict_atime: true, .. }),
+            devtmpfs: matches!(backing, Backing::Private { devtmpfs: true, .. }),
             shared_memory,
             squashfs,
+            sysfs: matches!(backing, Backing::Sysfs),
+            devpts: match backing {
+                Backing::Devpts(opts) => Some(Instance { dev: 0x4000 + id, ..opts }),
+                _ => None,
+            },
             open: AtomicUsize::new(0),
             pages: AtomicUsize::new(0),
             nodes: AtomicUsize::new(0),
@@ -556,7 +595,7 @@ impl Volume {
             quota: root.quota.clone(),
             writers: Arc::new(AtomicUsize::new(0)),
             file_only: root.kind == FileType::Regular,
-            readonly: root.quota.squashfs,
+            readonly: root.quota.squashfs || root.quota.sysfs || root.quota.devpts.is_some(),
             loop_lease: None,
             tree: Arc::new(Mutex::new(Tree {
                 entries: alloc::vec![Entry {
@@ -746,6 +785,19 @@ impl Volume {
                 gid: st.gid,
                 mode: st.mode,
             });
+        }
+        if let Some(instance) = self.quota.devpts {
+            for (number, uid, gid) in instance.entries() {
+                out.push(DirEntry {
+                    name: alloc::format!("{}", number),
+                    file_type: FileType::Device,
+                    size: 0,
+                    is_symlink: false,
+                    uid,
+                    gid,
+                    mode: encode_mode(instance.mode, false),
+                });
+            }
         }
         Ok(out)
     }
@@ -1006,7 +1058,7 @@ pub(super) fn route(path: &str) -> Route {
     if let Some(route) = crate::syscall::windows::registry::route(path) {
         return route;
     }
-    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") || path.contains("/sys/fs/cgroup") {
+    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") || path.contains("/sys/") || path.ends_with("/sys") {
         if let Some(route) = crate::syscall::linux::private_mount(path) {
             return route;
         }

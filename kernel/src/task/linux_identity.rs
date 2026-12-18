@@ -2,7 +2,7 @@
 //! authoritative outside this scope. Only single-ID self mappings are allowed.
 use alloc::{sync::{Arc, Weak}, vec::Vec};
 use crate::sync::spinlock::Spinlock;
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, AtomicU32, Ordering};
 
 const MAPPED_UID: u32 = 1;
 const MAPPED_GID: u32 = 2;
@@ -10,12 +10,21 @@ const DENY_GROUPS: u32 = 4;
 /// UID/GID presented for unmapped namespace credentials, also exposed in
 /// procfs so applications can distinguish them from mapped identities.
 pub(crate) const OVERFLOW: u16 = 65534;
+pub const CAP_CHOWN: u64 = 1;
 pub const CAP_SETGID: u64 = 1 << 6;
 pub const CAP_SETUID: u64 = 1 << 7;
 // Only applies to creation of nested namespaces, never to native privileges.
 pub const CAP_SYS_ADMIN: u64 = 1 << 21;
 pub const CAP_SYS_CHROOT: u64 = 1 << 18;
+pub const CAP_SYS_RESOURCE: u64 = 1 << 24;
+pub const CAP_NET_ADMIN: u64 = 1 << 12;
+pub const CAP_SETPCAP: u64 = 1 << 8;
+pub const CAP_SETFCAP: u64 = 1 << 31;
+// Only advertise bits checked by LXE. SYS_CHROOT is local to user namespaces.
+const ROOT_CAPS: u64 = CAP_CHOWN | CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP | CAP_NET_ADMIN | CAP_SYS_RESOURCE;
 const LOCAL_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SYS_CHROOT;
+const SUPPORTED_CAPS: u64 = ROOT_CAPS | LOCAL_CAPS;
+pub const CAP_LAST: u32 = 63 - SUPPORTED_CAPS.leading_zeros();
 
 // The empty read-only root is shared only by CLONE_FS siblings. A global
 // count keeps the hot path free of scheduler locks in ordinary LXE boots.
@@ -56,6 +65,16 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 /// Objects retained across unlink and reuse for namespace-local mounts.
 #[derive(Clone)]
 pub(crate) enum BindEntry {
+    Mqueue { owner: Arc<crate::syscall::linux::objects::Ipc> },
+    Cgroup {
+        group: Arc<super::device_groups::Group>,
+        service: bool,
+        covered: Arc<crate::fs::vfs::tmpfs::Node>,
+    },
+    Proc {
+        owner: Arc<PidNamespace>,
+        _pin: Arc<crate::fs::vfs::file_bind::Pin>,
+    },
     Network {
         handle: Arc<crate::syscall::linux::netns::Binding>,
         _pin: Arc<crate::fs::vfs::file_bind::Pin>,
@@ -202,8 +221,13 @@ pub struct LinuxIdentity {
     // Linux threads share the creation mask. A separate fork takes a
     // snapshot, while exec keeps the process's current value.
     umask: Option<Arc<AtomicU16>>,
+    /// Shared by all tasks using this address space, independently of CLONE_FS.
+    pub(crate) oom_adj: Option<Arc<AtomicI16>>,
     pub scope: Option<Arc<UserNamespace>>,
     pub pids: Option<Arc<PidNamespace>>,
+    /// unshare(CLONE_NEWPID) selects the namespace for future processes.
+    /// The caller retains its own namespace until exit.
+    pub child_pids: Option<Arc<PidNamespace>>,
     /// Shared by native anyOS and LXE callers. None is the initial stack.
     pub network: Option<Arc<crate::net::namespace::NetworkNamespace>>,
     pub(crate) uts: Option<Arc<crate::syscall::linux::objects::Uts>>,
@@ -211,6 +235,9 @@ pub struct LinuxIdentity {
     pub(crate) devices: Option<super::device_groups::Membership>,
     pub(crate) mounts: Option<Arc<MountNamespace>>,
     pub root: Option<Arc<FsRoot>>,
+    pub bounding: u64,
+    pub root_effective: u64,
+    pub root_permitted: u64,
     pub effective: u64,
     pub permitted: u64,
     pub no_new_privs: bool,
@@ -222,14 +249,19 @@ impl LinuxIdentity {
     pub const fn initial() -> Self {
         Self {
             umask: None,
+            oom_adj: None,
             scope: None,
             pids: None,
+            child_pids: None,
             network: None,
             uts: None,
             ipc: None,
             devices: None,
             mounts: None,
             root: None,
+            bounding: SUPPORTED_CAPS,
+            root_effective: ROOT_CAPS,
+            root_permitted: ROOT_CAPS,
             effective: 0,
             permitted: 0,
             no_new_privs: false,
@@ -239,6 +271,7 @@ impl LinuxIdentity {
     }
 
     pub fn init_fs(&mut self) {
+        self.oom_adj.get_or_insert_with(|| Arc::new(AtomicI16::new(0)));
         if self.devices.is_none() { self.devices = super::device_groups::Membership::new(); }
         self.umask.get_or_insert_with(|| Arc::new(AtomicU16::new(0o022)));
         // A fresh LXE launch owns a private table, shared with threads
@@ -290,7 +323,9 @@ impl LinuxIdentity {
             .ok()?;
         Some(Self {
             umask: Some(Arc::new(AtomicU16::new(self.umask()))),
+            oom_adj: self.oom_adj.clone(),
             pids: self.pids.clone(),
+            child_pids: self.child_pids.clone(),
             network: self.network.clone(),
             uts: self.uts.clone(),
             ipc: self.ipc.clone(),
@@ -304,8 +339,11 @@ impl LinuxIdentity {
                 depth,
                 state: AtomicU32::new(state),
             })),
-            effective: LOCAL_CAPS,
-            permitted: LOCAL_CAPS,
+            bounding: self.bounding,
+            root_effective: 0,
+            root_permitted: 0,
+            effective: LOCAL_CAPS & self.bounding,
+            permitted: LOCAL_CAPS & self.bounding,
             no_new_privs: self.no_new_privs,
             dumpable: self.dumpable,
             groups_empty: self.groups_empty,
@@ -318,6 +356,14 @@ impl LinuxIdentity {
             .is_some_and(|s| s.0.load(Ordering::Acquire))
     }
 
+    pub fn oom_score_adj(&self) -> i16 {
+        self.oom_adj.as_ref().map_or(0, |adj| adj.load(Ordering::Acquire))
+    }
+
+    pub fn copy_oom_score(&mut self) {
+        self.oom_adj = Some(Arc::new(AtomicI16::new(self.oom_score_adj())));
+    }
+
     pub fn forked(&self) -> Self {
         let mut copy = self.clone();
         copy.umask = Some(Arc::new(AtomicU16::new(self.umask())));
@@ -325,6 +371,13 @@ impl LinuxIdentity {
             copy.root = Some(FsRoot::new(self.sealed()));
         }
         copy
+    }
+
+    pub fn unshare_pids(&mut self, euid: u32) -> bool {
+        let own = self.pids.clone();
+        if !self.nest_pids(euid) { return false; }
+        self.child_pids = core::mem::replace(&mut self.pids, own);
+        true
     }
 
     pub fn nest_pids(&mut self, euid: u32) -> bool {
@@ -344,7 +397,7 @@ impl LinuxIdentity {
     /// the initial filesystem view are outside this permission.
     pub fn may_admin_mounts(&self, euid: u32) -> bool {
         !self.sealed() && match self.scope {
-            None => euid == 0,
+            None => euid == 0 && self.root_effective & CAP_SYS_ADMIN != 0,
             Some(_) => self.effective & CAP_SYS_ADMIN != 0,
         }
     }
@@ -396,6 +449,10 @@ impl LinuxIdentity {
     }
 
     pub fn exec(&mut self) {
+        // A bounding-set drop is inherited immediately. Only exec removes
+        // the corresponding active authority from an existing root task.
+        self.root_permitted &= self.bounding;
+        self.root_effective &= self.root_permitted;
         self.permitted = 0;
         self.effective = 0;
         self.dumpable = true;

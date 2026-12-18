@@ -29,6 +29,7 @@ extern void free(void *);
 typedef struct {
     u32 h, tid, root, user, dialog_user, dialog_result;
     WindowInfo info;
+    int owner_button, drawing;
     u8 *extra;
     u32 generation;
     Annotation *annotations;
@@ -470,6 +471,62 @@ static void remove_event(u32 i) {
 }
 
 #ifdef _M_IX86
+#include "button.h"
+int __stdcall ReleaseDC(u32, u32);
+void wxe_owner_button(u32 h) {
+    enter();
+    Owner *o = find_window(h);
+    if (o && o->tid == me())
+        o->owner_button = 1;
+    leave();
+}
+
+// Never hold the queue lock over a host command or application callback.
+// A callback may repaint the parent or destroy and replace a child HWND.
+void wxe_draw_buttons(u32 parent, u32 only) {
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        enter();
+        Owner *child = &owners[i];
+        if (!child->owner_button || child->info.parent != parent || child->tid != me() ||
+            child->drawing || (only && child->h != only)) {
+            leave();
+            continue;
+        }
+        Owner *root = find_window(parent);
+        int (__stdcall *proc)(u32,u32,u32,u32) = root ? PTR(root->info.proc) : NULL;
+        DrawItem item = {.type = 4, .id = child->info.id, .action = 1, .hwnd = child->h};
+        u32 serial = child->generation;
+        child->drawing = 1;
+        leave();
+
+        u32 *pixels = NULL;
+        if (proc && wxe_call(0x11d, item.hwnd, U(item.rect), 0, 0)) {
+            u32 w = item.rect[2], h = item.rect[3];
+            if (w && h && w <= 4096 && h <= 4096 && w * h <= 1024 * 1024)
+                pixels = calloc(w * h, sizeof(u32));
+            if (pixels && (item.dc = wxe_button_dc(parent, pixels, w, h))) {
+                u32 state = wxe_call(0x12a, item.hwnd, 0xf2, 0, 0);
+                if (state & 4) item.state |= 1;    // ODS_SELECTED
+                if (state & 8) item.state |= 16;   // ODS_FOCUS
+                if (!wxe_call(0x148, item.hwnd, 0, 0, 0)) item.state |= 4;
+                int handled = proc(parent, 0x2b, item.id, U(&item));
+                ReleaseDC(parent, item.dc);
+                enter();
+                int alive = child->generation == serial;
+                leave();
+                if (alive && handled)
+                    wxe_call(0x160, item.hwnd, w, h, U(pixels));
+            }
+        }
+        if (pixels)
+            free(pixels);
+        enter();
+        if (child->generation == serial)
+            child->drawing = 0;
+        leave();
+    }
+}
+
 // Only consume native QS_PAINT events. A posted WM_PAINT, a pending
 // WM_QUIT and all input must remain available to the message loop.
 static int native_paint(u32 h, int remove) {
@@ -523,6 +580,7 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
             return status == POLL_IDLE ? 1 : fail(1816);
     }
     proc(h, 15, 0, 0);
+    wxe_draw_buttons(h, 0);
     return 1;
 }
 #endif

@@ -210,6 +210,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         269 => return linux_fstatfs(a as u32, c),
         270 => LINUX_SYS_TGKILL,
         271 => LINUX_SYS_UTIMES,
+        nr @ 277..=282 => return mqueue::syscall(nr as u64 - 37, a, b, c, d, e, true),
+        nr @ 418..=419 => return mqueue::syscall(nr as u64 - 176, a, b, c, d, e, false),
         284 => LINUX_SYS_WAITID,
         295 => LINUX_SYS_OPENAT,
         296 => LINUX_SYS_MKDIRAT,

@@ -26,11 +26,39 @@ static int file_ids(const uint16_t *src, const uint16_t *dst) {
     uintptr_t b = CreateFileW(src, 0x80000000u, 1, 0, 3, 0, 0);
     uintptr_t c = CreateFileW(dst, 0x80000000u, 1, 0, 3, 0, 0);
     uint64_t x[3] = {99}, y[3], z[3];
-    unsigned info[13];
-    int ok = query && legacy && !query(a,18,x,23) && GetLastError() == 24 && x[0] == 99 &&
+    int (*volume)(const uint16_t *, uint16_t *, unsigned, unsigned *, unsigned *,
+                  unsigned *, uint16_t *, unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetVolumeInformationW");
+    int ok = 0;
+    uint64_t standard[4];
+    standard[3] = 123;
+    unsigned basic[11];
+    basic[0] = 99;
+    basic[10] = 123;
+    unsigned info[13], serial, repeated, limit, flags;
+    uint16_t label[12], format[7] = {'?',0,0,0,0,'?', '!'};
+    if (!volume || volume(L"Q:\\", NULL, 0, NULL, NULL, NULL, NULL, 0) ||
+        volume(L"C:\\", NULL, 0, NULL, NULL, NULL, format, 5) ||
+        GetLastError() != 234 || format[0] != '?' ||
+        !volume(L"C:\\", label, 12, &serial, &limit, &flags, format, 6) ||
+        !volume(L"\\\\?\\C:\\", NULL, 0, &repeated, NULL, NULL, NULL, 0) ||
+        serial != repeated || limit != 255 || (flags & 6) != 6 ||
+        format[0] != 'e' || format[1] != 'x' || format[2] != 'F' ||
+        format[3] != 'A' || format[4] != 'T' || format[5] || format[6] != '!')
+        goto failed;
+
+    ok = query && legacy && !query(a,18,x,23) && GetLastError() == 24 && x[0] == 99 &&
         query(a,18,x,24) && query(b,18,y,24) && query(c,18,z,24) &&
-        x[0] == y[0] && x[0] == z[0] && x[1] && x[1] == y[1] && x[1] != z[1] &&
-        !x[2] && !y[2] && !z[2] && legacy(a,info) && info[7] == x[0] && info[12] == x[1];
+        serial == x[0] && x[0] == y[0] && x[0] == z[0] && x[1] && x[1] == y[1] && x[1] != z[1] &&
+        !x[2] && !y[2] && !z[2] && legacy(a,info) && info[7] == x[0] && info[12] == x[1] &&
+        !query(a, 1, standard, 23) && GetLastError() == 24 &&
+        query(a, 1, standard, 24) && standard[3] == 123 && standard[2] == 1 &&
+        standard[1] == 65536 + 23 && standard[0] >= standard[1] &&
+        !query(a, 0, basic, 39) && GetLastError() == 24 && basic[0] == 99 &&
+        query(a, 0, basic, 40) && basic[10] == 123 && basic[8] == info[0] &&
+        basic[2] == info[3] && basic[3] == info[4] &&
+        basic[4] == info[5] && basic[5] == info[6];
+failed:
     if (a != UINTPTR_MAX) CloseHandle(a);
     if (b != UINTPTR_MAX) CloseHandle(b);
     if (c != UINTPTR_MAX) CloseHandle(c);
@@ -60,12 +88,39 @@ done:
     return CloseHandle(h) && ok;
 }
 
+static int empty_directory(const uint16_t *dir) {
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    uintptr_t (__stdcall *first)(const uint16_t *, void *) = GetProcAddress(module, "FindFirstFileW");
+    int (__stdcall *next)(uintptr_t, void *) = GetProcAddress(module, "FindNextFileW");
+    uint16_t pattern[263];
+    unsigned n = 0, seen = 0, record[148];
+    while (n < 260 && dir[n]) { pattern[n] = dir[n]; ++n; }
+    pattern[n++] = '\\';
+    pattern[n++] = '*';
+    pattern[n] = 0;
+    if (!first || !next) return 0;
+    uintptr_t h = first(pattern, record);
+    if (h == UINTPTR_MAX) return 0;
+    do {
+        const uint16_t *name = (const uint16_t *)(record + 11);
+        unsigned bit = name[0] != '.' ? 0 : !name[1] ? 1 :
+                       name[1] == '.' && !name[2] ? 2 : 0;
+        if (!(record[0] & 16) || !bit || (seen & bit)) {
+            FindClose(h);
+            return 0;
+        }
+        seen |= bit;
+    } while (next(h, record));
+    unsigned error = GetLastError();
+    return FindClose(h) && seen == 3 && error == 18;
+}
+
 static int test_remove_directory(void) {
     uint16_t base[260], dir[260], file[260];
     if (!GetTempPathW(260, base) || !GetTempFileNameW(base, L"DIR", 0, dir))
         return 0;
     if (RemoveDirectoryW(dir) || GetLastError() != 267 || !DeleteFileW(dir) ||
-        !CreateDirectoryW(dir, 0) || !GetTempFileNameW(dir, L"SUB", 0, file))
+        !CreateDirectoryW(dir, 0) || !empty_directory(dir) || !GetTempFileNameW(dir, L"SUB", 0, file))
         return 0;
     return !RemoveDirectoryW(dir) && GetLastError() == 145 && copy_contents(file, 0) &&
            DeleteFileW(file) && RemoveDirectoryW(dir) &&
@@ -100,6 +155,19 @@ static int test_copy_file(void) {
     if (CopyFileW(src, dst, 1) || GetLastError() != 80 || !copy_contents(dst, 0) ||
         CopyFileW(src, src, 0) || !copy_contents(src, sizeof payload))
         goto cleanup;
+#ifndef _M_IX86
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    int (*link)(const uint16_t *, const uint16_t *, void *) =
+        GetProcAddress(module, "CreateHardLinkW");
+    int (*copy)(const uint16_t *, const uint16_t *, void *, void *, int *, unsigned) =
+        GetProcAddress(module, "CopyFileExW");
+    int cancel = 1;
+    if (!link || !copy || link(dst, src, NULL) || GetLastError() != 50 ||
+        copy(src, dst, NULL, NULL, &cancel, 0) || GetLastError() != 1235 ||
+        !copy_contents(dst, 0) || !copy(src, dst, NULL, NULL, NULL, 0) ||
+        !copy_contents(dst, sizeof payload))
+        goto cleanup;
+#endif
     code = 216;
     if (!CopyFileW(src, dst, 0) || !copy_contents(dst, sizeof payload) ||
 #ifndef _M_IX86

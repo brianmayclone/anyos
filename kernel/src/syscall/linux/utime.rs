@@ -128,13 +128,31 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
     if values.iter().all(|v| v.1 == OMIT) {
         return 0;
     }
-    let path = match target(dirfd, path, flags) {
-        Ok(p) => p,
-        Err(e) => return linux_err(e),
-    };
-    let st = match vfs::lstat(&path) {
-        Ok(st) => st,
-        Err(e) => return linux_fs_err(e),
+    // futimens uses a NULL path. A tmpfs handle can outlive its name,
+    // so the inode must be the authority even after unlink or replacement.
+    let ram = if path == 0 && flags == 0 && dirfd >= 0 {
+        match crate::task::scheduler::current_fd_get(dirfd as u32).map(|e| e.kind) {
+            Some(FdKind::File { global_id }) => vfs::tmpfs::get(global_id).map(|h| (global_id, h)),
+            _ => None,
+        }
+    } else { None };
+    let (path, st) = if let Some((id, handle)) = &ram {
+        let visible = vfs::get_fd_path(*id).ok().filter(|name| {
+            vfs::tmpfs::node(name).is_some_and(|node| alloc::sync::Arc::ptr_eq(&node, &handle.node))
+        });
+        if handle.node.readonly() || visible.as_deref().is_some_and(mounts::readonly) {
+            return linux_err(30);
+        }
+        (visible, handle.node.stat())
+    } else {
+        let name = match target(dirfd, path, flags) {
+            Ok(p) => p,
+            Err(e) => return linux_err(e),
+        };
+        match vfs::lstat(&name) {
+            Ok(st) => (Some(name), st),
+            Err(e) => return linux_fs_err(e),
+        }
     };
     let uid = crate::task::scheduler::current_thread_uid();
     if uid != 0 && uid != st.uid {
@@ -164,8 +182,15 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
         atime: fields[0].map(|(s, _)| s),
         mtime: fields[1],
     };
-    match vfs::set_times(&path, change, (st.uid, st.gid, st.mode)) {
+    let checked = (st.uid, st.gid, st.mode);
+    let result = match (&ram, path.as_deref()) {
+        (Some((_, handle)), _) => handle.node.set_times(change, checked),
+        (None, Some(name)) => vfs::set_times(name, change, checked),
+        (None, None) => return linux_err(EBADF),
+    };
+    match result {
         Ok(times) => {
+            let Some(path) = path else { return 0; };
             opath::update_times(&path, times);
             let event = match (change.atime, change.mtime) {
                 (Some(_), Some(_)) => inotify::ATTRIB,

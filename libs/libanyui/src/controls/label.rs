@@ -104,6 +104,12 @@ impl Control for Label {
             };
 
             crate::draw::draw_text_ex(surface, tx, line_y, text_color, line, fid, fs);
+            if b.style.mnemonic != 0 {
+                super::chrome::draw_mnemonic(
+                    &surface.with_clip(x, y, w, h), &self.text_base, line, start,
+                    tx, line_y, text_color, fs,
+                );
+            }
             line_y += line_h;
             line_idx += 1;
 

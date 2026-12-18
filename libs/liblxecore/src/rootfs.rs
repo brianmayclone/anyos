@@ -424,7 +424,7 @@ fn ensure_linux_dpkg_helper_modes(rootfs: &str) {
     ] {
         let path = linux_path_in_rootfs(rootfs, linux_path);
         if path_exists_no_follow(&path) {
-            let _ = fs::chmod(&path, 0o755);
+            let _ = fs::chmod(&path, crate::posix::encode(0o755, false));
         }
     }
 }
@@ -469,7 +469,7 @@ fn ensure_rootfs_file(rootfs: &str, linux_path: &str, data: &[u8], mode: u16) {
     }
     ensure_parent_dirs(&path);
     if write_bytes_atomic(&path, data) {
-        let _ = fs::chmod(&path, mode);
+        let _ = fs::chmod(&path, crate::posix::encode(mode, false));
     }
 }
 
@@ -484,7 +484,7 @@ fn ensure_rootfs_line(rootfs: &str, linux_path: &str, key: &str, line: &str, mod
     }
     body.push_str(line);
     if write_bytes_atomic(&path, body.as_bytes()) {
-        let _ = fs::chmod(&path, mode);
+        let _ = fs::chmod(&path, crate::posix::encode(mode, false));
     }
 }
 

@@ -220,6 +220,11 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
         }
         36..=38 => linux_ofd_lock(fd, cmd, arg),
         F_SETFL => {
+            if let Some(crate::fs::fd_table::FdKind::LinuxProc { file: mqueue::FD, pid, .. }) =
+                crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind)
+            {
+                return mqueue::flags(pid, Some(arg));
+            }
             if handlers::sys_fcntl(fd, cmd, arg as u32) == u32::MAX {
                 return linux_err(EBADF);
             }
@@ -361,6 +366,7 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
 
     let mut flags = if entry.flags.nonblock { O_NONBLOCK } else { 0 };
     flags |= match entry.kind {
+        crate::fs::fd_table::FdKind::LinuxProc { file: mqueue::FD, pid, .. } => return mqueue::flags(pid, None),
         crate::fs::fd_table::FdKind::UnixPty { end } => end.access as u64,
         crate::fs::fd_table::FdKind::LinuxPath { id } => return opath::flags(id),
         crate::fs::fd_table::FdKind::File { global_id } => {
@@ -485,6 +491,8 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     if let crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } = entry.kind {
         if file & PROC_WRITABLE == 0 { return linux_err(EBADF); }
         let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+        if file == procfs::PING_RANGE { return procfs::write_ping(pid, buf_ptr, len); }
+        if file == procfs::OOM_ADJ { return procfs::write_oom(pid, buf_ptr, len); }
         if file == IP_FORWARD { return procfs::write_forwarding(buf_ptr, len); }
         if devices::mounted(file) { return devices::write(file, pid, buf_ptr, len); }
         return namespace::write_map(file, pid, buf_ptr, len);
@@ -525,11 +533,8 @@ pub(super) fn linux_pipe2(pipefd_ptr: u64, linux_flags: u64) -> u64 {
     if !handlers::helpers::is_user_range_writable(pipefd_ptr, 8) {
         return linux_err(EFAULT);
     }
-    let pipe_id = if linux_flags & packet_pipe::DIRECT != 0 {
-        anon_pipe::create_packet_pipe()
-    } else {
-        anon_pipe::create()
-    };
+    let Some(info) = fifo::anonymous_info() else { return linux_err(28); };
+    let pipe_id = anon_pipe::create_linux_pipe(linux_flags & packet_pipe::DIRECT != 0, info);
     if pipe_id == 0 {
         return linux_err(23); // ENFILE
     }
@@ -1390,6 +1395,7 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
     const POLLHUP: i16 = 0x0010;
 
     let ready = match kind {
+        crate::fs::fd_table::FdKind::LinuxProc { file: mqueue::FD, pid, .. } => mqueue::poll(pid, events),
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             return socket::socket_readiness(socket_id, events);
         }
@@ -1485,6 +1491,9 @@ pub(super) fn ms_to_ticks(ms: u64) -> u32 {
 
 pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
     if let Some(result) = loopdev::ioctl(fd, request, arg) { return result; }
+    if matches!(request, 0x8913 | 0x8914) {
+        return socket::interface_flags(fd, request == 0x8914, arg);
+    }
     if request == 0xb703 { // NS_GET_NSTYPE
         return match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
             Some(crate::fs::fd_table::FdKind::LinuxProc { file, .. }) => {

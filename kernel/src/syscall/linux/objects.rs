@@ -35,7 +35,7 @@ impl core::fmt::Debug for Uts {
 }
 
 #[derive(Debug)]
-pub(crate) struct Ipc(u32);
+pub(crate) struct Ipc(u32, pub(super) mqueue::Set);
 impl Drop for Ipc {
     fn drop(&mut self) {
         ipc::release_namespace(self.0);
@@ -90,7 +90,7 @@ pub(super) fn create(id: &mut LinuxIdentity, flags: u64) -> Result<(), i32> {
         }));
     }
     if flags & NEWIPC != 0 {
-        id.ipc = Some(Arc::new(Ipc(next()?)));
+        id.ipc = Some(Arc::new(Ipc(next()?, mqueue::Set::new())));
     }
     Ok(())
 }

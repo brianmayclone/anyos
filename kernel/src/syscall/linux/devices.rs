@@ -61,9 +61,8 @@ pub(super) fn dev(id: u32) -> u32 {
 
 fn admin() -> bool {
     let identity = scheduler::current_linux_identity();
-    !identity.sealed()
-        && identity.scope.is_none()
-        && scheduler::current_thread_uid() == 0
+    identity.scope.is_none()
+        && identity.may_admin_mounts(scheduler::current_thread_uid() as u32)
         && identity.devices.is_some_and(|m| m.devices.group.root())
 }
 
@@ -72,8 +71,18 @@ pub(super) fn mounted(file: u16) -> bool {
 }
 
 pub(super) fn route(local: &str) -> Option<tmpfs::Route> {
-    if !linux_path_under_rootfs(MOUNT, local) {
+    if !linux_path_under_rootfs("/sys", local) {
         return None;
+    }
+    if !linux_path_under_rootfs(MOUNT, local) {
+        let Ok(volume) = tmpfs::sysfs::volume() else {
+            return Some(tmpfs::Route::Hidden);
+        };
+        let suffix = &local["/sys".len()..];
+        return Some(tmpfs::Route::Ram(
+            volume,
+            String::from(if suffix.is_empty() { "/" } else { suffix }),
+        ));
     }
     let Some(volume) = current()?.mount() else {
         return Some(tmpfs::Route::Hidden);
@@ -86,6 +95,19 @@ pub(super) fn route(local: &str) -> Option<tmpfs::Route> {
 }
 
 pub(super) fn show(out: &mut String, info: bool) {
+    if let Ok(sys) = tmpfs::sysfs::volume() {
+        let dev = sys.quota.dev;
+        if info {
+            let _ = writeln!(
+                out,
+                "44999 1 {}:{} / /sys ro,nosuid,nodev,noexec - sysfs sysfs ro",
+                dev >> 8,
+                dev & 255
+            );
+        } else {
+            out.push_str("sysfs /sys sysfs ro,nosuid,nodev,noexec 0 0\n");
+        }
+    }
     let Some(vol) = current().and_then(|m| m.mount()) else {
         return;
     };
@@ -93,7 +115,7 @@ pub(super) fn show(out: &mut String, info: bool) {
     if info {
         let _ = writeln!(
             out,
-            "45000 1 {}:{} / {MOUNT} ro,nosuid,nodev,noexec - tmpfs tmpfs ro",
+            "45000 44999 {}:{} / {MOUNT} ro,nosuid,nodev,noexec - tmpfs tmpfs ro",
             dev >> 8,
             dev & 255
         );
@@ -140,6 +162,14 @@ fn local(path: &str) -> Option<(bool, &str)> {
             &path[ROOT.len()..]
         },
     ))
+}
+
+/// Only the caller's own launch and membership can supply a private
+/// controller root. The mount pin prevents removal and path reuse.
+pub(super) fn pin(path: &str) -> Option<(alloc::sync::Arc<crate::task::device_groups::Group>, bool)> {
+    let (service, relative) = local(path)?;
+    let member = hierarchy(service)?;
+    (relative == member.group.path).then_some((member.group, service))
 }
 
 pub(super) fn lookup(path: &str) -> Option<(u16, u32)> {
@@ -210,6 +240,7 @@ pub(super) fn change_dir(native: &str, create: bool) -> Option<u64> {
     let name = linux_strip_rootfs(native);
     let visible = mounts::pseudo(&name);
     let (service, rel) = local(&visible)?;
+    if visible != name || mounts::readonly(native) { return Some(linux_err(30)); }
     if !admin() {
         return Some(linux_err(EPERM));
     }
@@ -242,7 +273,14 @@ pub(super) fn access(file: u16, mask: u64) -> u64 {
     }
 }
 
-pub(super) fn open(file: u16, id: u32, flags: u64) -> u64 {
+pub(super) fn open(abs: &str, file: u16, id: u32, flags: u64) -> u64 {
+    let mount = mounts::proc_mount_id(abs);
+    if path(file, id).and_then(|path| mounts::proc_alias(mount, path)).as_deref() != Some(abs) {
+        return linux_err(ENOENT);
+    }
+    if mount != 0 && flags & opath::O_PATH == 0 && flags & (3 | 0o1000) != 0 {
+        return linux_err(30); // EROFS
+    }
     if flags & 0o200000 != 0 && file != DIR {
         return linux_err(ENOTDIR);
     }
@@ -266,7 +304,7 @@ pub(super) fn open(file: u16, id: u32, flags: u64) -> u64 {
     let kind = FdKind::LinuxProc {
         file,
         pid: id,
-        mount: 0,
+        mount,
         position: 0,
     };
     let bits = FdFlags {

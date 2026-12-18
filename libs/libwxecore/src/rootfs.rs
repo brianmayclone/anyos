@@ -24,6 +24,7 @@ rstrtmgr.dll
 wtsapi32.dll
 crypt32.dll
 wintrust.dll
+api-ms-win-core-path-l1-1-0.dll
 combase.dll
 api-ms-win-core-winrt-l1-1-0.dll
 api-ms-win-core-winrt-string-l1-1-0.dll
@@ -77,6 +78,7 @@ api-ms-win-core-namedpipe-l1-1-0.dll
 const DLL_ROUTES: &str = "\
 # WXE DLL route manifest v3
 # format: dll!export=route
+api-ms-win-core-path-l1-1-0.dll!PathCchCanonicalize=forward:wxegdi.dll!PathCchCanonicalize
 api-ms-win-core-winrt-l1-1-0.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoUninitialize=forward:wxegdi.dll!RoUninitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
@@ -857,6 +859,7 @@ kernelbase.dll!GetDriveTypeA=win32:file:drive-a
 kernelbase.dll!GetDriveTypeW=win32:file:drive-w
 kernelbase.dll!GetDiskFreeSpaceA=win32:file:disk-clusters-a
 kernelbase.dll!GetDiskFreeSpaceW=win32:file:disk-clusters-w
+kernelbase.dll!GetVolumeInformationW=win32:file:volume-w
 kernelbase.dll!GetDiskFreeSpaceExW=win32:file:disk-space-w
 kernelbase.dll!FormatMessageA=forward:wxegdi.dll!FormatMessageA
 kernelbase.dll!FormatMessageW=forward:wxegdi.dll!FormatMessageW
@@ -877,6 +880,8 @@ kernelbase.dll!SetEndOfFile=win32:file:end
 kernelbase.dll!FindNextFileW=win32:file:find-next-w
 kernelbase.dll!FindFirstFileW=win32:file:find-first-w
 kernelbase.dll!FindFirstFileExW=forward:wxegdi.dll!FindFirstFileExW
+kernelbase.dll!CopyFileExW=forward:wxegdi.dll!CopyFileExW
+kernelbase.dll!CreateHardLinkW=forward:wxegdi.dll!CreateHardLinkW
 kernelbase.dll!CopyFileW=forward:wxegdi.dll!CopyFileW
 kernelbase.dll!FindClose=win32:file:find-close
 kernelbase.dll!MultiByteToWideChar=win32:text:to-wide
@@ -1072,6 +1077,7 @@ kernel32.dll!GetDriveTypeA=forward:kernelbase.dll!GetDriveTypeA
 kernel32.dll!GetDriveTypeW=forward:kernelbase.dll!GetDriveTypeW
 kernel32.dll!GetDiskFreeSpaceA=forward:kernelbase.dll!GetDiskFreeSpaceA
 kernel32.dll!GetDiskFreeSpaceW=forward:kernelbase.dll!GetDiskFreeSpaceW
+kernel32.dll!GetVolumeInformationW=forward:kernelbase.dll!GetVolumeInformationW
 kernel32.dll!GetDiskFreeSpaceExW=forward:kernelbase.dll!GetDiskFreeSpaceExW
 kernel32.dll!FormatMessageA=forward:kernelbase.dll!FormatMessageA
 kernel32.dll!FormatMessageW=forward:kernelbase.dll!FormatMessageW
@@ -1092,6 +1098,8 @@ kernel32.dll!SetEndOfFile=forward:kernelbase.dll!SetEndOfFile
 kernel32.dll!FindNextFileW=forward:kernelbase.dll!FindNextFileW
 kernel32.dll!FindFirstFileW=forward:kernelbase.dll!FindFirstFileW
 kernel32.dll!FindFirstFileExW=forward:kernelbase.dll!FindFirstFileExW
+kernel32.dll!CopyFileExW=forward:kernelbase.dll!CopyFileExW
+kernel32.dll!CreateHardLinkW=forward:kernelbase.dll!CreateHardLinkW
 kernel32.dll!CopyFileW=forward:kernelbase.dll!CopyFileW
 kernel32.dll!FindClose=forward:kernelbase.dll!FindClose
 kernel32.dll!MultiByteToWideChar=forward:kernelbase.dll!MultiByteToWideChar
@@ -1492,6 +1500,7 @@ user32.dll!WxeGpuFill=anyui:gpu:fill
 user32.dll!GetClassInfoExW=forward:wxegdi.dll!GetClassInfoExW
 user32.dll!WxeWindowClassAtom=wxe-ui:class:atom
 user32.dll!WxeWindowIcon=wxe-ui:window:icon
+user32.dll!WxeControlPixels=wxe-ui:control:pixels
 user32.dll!WxeNotifyIcon=wxe-ui:tray:notify
 user32.dll!RegisterClassA=forward:wxegdi.dll!RegisterClassA
 user32.dll!RegisterClassW=forward:wxegdi.dll!RegisterClassW
@@ -1541,8 +1550,11 @@ user32.dll!MsgWaitForMultipleObjectsEx=forward:wxegdi.dll!MsgWaitForMultipleObje
 user32.dll!TranslateMessage=wxe-ui:message:translate
 user32.dll!DispatchMessageA=anyui:message:dispatch-a
 user32.dll!DispatchMessageW=anyui:message:dispatch-w
-user32.dll!SendMessageA=wxe-ui:message:send-a
-user32.dll!SendMessageW=wxe-ui:message:send-w
+user32.dll!WxeSendMessageA=wxe-ui:message:send-a
+user32.dll!SendMessageA=forward:wxegdi.dll!SendMessageA
+user32.dll!WxeSendMessageW=wxe-ui:message:send-w
+user32.dll!SendMessageW=forward:wxegdi.dll!SendMessageW
+user32.dll!WxeControlFont=wxe-ui:control:font
 user32.dll!SetTimer=wxe-ui:timer:set
 user32.dll!KillTimer=wxe-ui:timer:kill
 user32.dll!BeginPaint=forward:wxegdi.dll!BeginPaint
@@ -1550,6 +1562,7 @@ user32.dll!EndPaint=forward:wxegdi.dll!EndPaint
 user32.dll!FillRect=forward:wxegdi.dll!FillRect
 user32.dll!FrameRect=forward:wxegdi.dll!FrameRect
 user32.dll!DrawTextW=forward:wxegdi.dll!DrawTextW
+user32.dll!DrawTextExW=forward:wxegdi.dll!DrawTextExW
 user32.dll!DrawTextA=forward:wxegdi.dll!DrawTextA
 msimg32.dll!AlphaBlend=forward:wxegdi.dll!AlphaBlend
 gdi32.dll!StretchBlt=forward:wxegdi.dll!StretchBlt
@@ -1738,6 +1751,7 @@ const BASE_DLLS: &[&str] = &[
     "wtsapi32.dll",
     "crypt32.dll",
     "wintrust.dll",
+    "api-ms-win-core-path-l1-1-0.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

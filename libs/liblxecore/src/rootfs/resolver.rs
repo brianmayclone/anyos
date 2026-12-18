@@ -52,7 +52,7 @@ pub(crate) fn refresh(rootfs: &str) {
     };
     if let Some(body) = replacement(previous.as_deref(), server) {
         if write_bytes_atomic(&path, body.as_bytes()) {
-            let _ = fs::chmod(&path, 0o644);
+            let _ = fs::chmod(&path, crate::posix::encode(0o644, false));
         }
     }
 }

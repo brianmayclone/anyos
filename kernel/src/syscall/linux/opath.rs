@@ -23,6 +23,7 @@ struct Entry {
 enum PathStat {
     Vfs(crate::fs::vfs::StatResult),
     Socket(Arc<SocketNode>),
+    Fifo(crate::ipc::anon_pipe::FifoInfo),
 }
 
 impl PathStat {
@@ -74,9 +75,10 @@ pub(crate) fn path_decref(id: u32) {
 
 pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
     let path = linux_resolve_translated_path(path, flags & O_NOFOLLOW == 0, false)?;
-    let (stat, times) = match socket::unix::node(&path) {
-        Some(node) => (PathStat::Socket(node), Default::default()),
-        None => {
+    let (stat, times) = match (socket::unix::node(&path), fifo::metadata(&path)) {
+        (Some(node), _) => (PathStat::Socket(node), Default::default()),
+        (None, Some(info)) => (PathStat::Fifo(info), Default::default()),
+        (None, None) => {
             let st = crate::fs::vfs::lstat(&path).map_err(fs_errno)?;
             let times = st.times;
             (PathStat::Vfs(st), times)
@@ -148,6 +150,10 @@ pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
     let path = f.path.clone();
     let file = f.file.clone();
     drop(files);
+    if let PathStat::Fifo(info) = &file.stat {
+        return fifo::metadata(&path).filter(|live| live.ino == info.ino)
+            .map(|_| path).ok_or(ENOENT);
+    }
     if let PathStat::Socket(node) = &file.stat {
         return socket::unix::node(&path)
             .filter(|visible| Arc::ptr_eq(visible, node))
@@ -161,6 +167,25 @@ pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
         None if tmpfs::volume(&path).is_some() => Err(ENOENT),
         _ => Ok(path),
     }
+}
+
+pub(super) fn fifo_info(id: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
+    match &get(id)?.stat {
+        PathStat::Fifo(info) => Some(info.clone()),
+        _ => None,
+    }
+}
+
+/// Reopen only this named FIFO. A metadata descriptor must never act
+/// as a reader, writer, or reference to a later object at the same name.
+pub(super) fn reopen_fifo(id: u32, flags: u64) -> Option<u64> {
+    let info = fifo_info(id)?;
+    let path = match attached_path(id, false) {
+        Ok(path) if linux_path_under_rootfs(&current_linux_rootfs(), &path) => path,
+        Ok(_) => return Some(linux_err(EACCES)),
+        Err(errno) => return Some(linux_err(errno)),
+    };
+    Some(fifo::open_checked(&path, flags, Some(info.ino)).unwrap_or_else(|| linux_err(ENOENT)))
 }
 
 pub(super) fn ram(id: u32) -> Option<(Arc<tmpfs::Node>, bool)> {
@@ -297,6 +322,10 @@ pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
     let times = live.as_ref().map_or(times, |st| st.times);
     let stat = match &file.stat {
         PathStat::Vfs(stat) => stat,
+        PathStat::Fifo(info) => {
+            fifo::stat(info.clone(), ptr, extended);
+            return 0;
+        }
         PathStat::Socket(node) => {
             let (ino, uid, gid, mode) = node.metadata();
             let write = if extended {

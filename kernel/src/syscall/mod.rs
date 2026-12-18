@@ -330,6 +330,7 @@ pub(crate) fn dispatch_inner(
         SYS_DISPLAY_GET_ROTATION => handlers::sys_display_get_rotation(arg1 as u32),
         SYS_DISPLAY_MODES => handlers::sys_display_modes(arg1 as u32, arg2, arg3 as u32),
         SYS_DESKTOP_SESSION => handlers::sys_desktop_session(arg1 as u32),
+        SYS_AUTHORIZE => handlers::authorization::dispatch(arg1 as u32, arg2 as u32, arg3),
 
         // Audio
         SYS_AUDIO_WRITE => handlers::sys_audio_write(arg1, arg2 as u32),

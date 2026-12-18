@@ -62,7 +62,8 @@ const EADDRINUSE: i32 = 98;
 /// for an ARP reply from 0.0.0.0 leaves nonblocking resolvers retrying
 /// indefinitely because the same socket polls writable.
 fn udp_has_route(dst: Ipv4Addr) -> bool {
-    if dst.0[0] == 127 || dst == Ipv4Addr::BROADCAST || dst.is_multicast() {
+    if dst.0[0] == 127 { return crate::net::namespace::current().loopback_up(); }
+    if dst == Ipv4Addr::BROADCAST || dst.is_multicast() {
         return true;
     }
     let cfg = crate::net::namespace::current().config();
@@ -83,6 +84,7 @@ enum LinuxSocketKind {
 
 #[derive(Clone, Copy)]
 enum LinuxSocketState {
+    Echo { id: u16, peer: Option<Ipv4Addr> },
     Route(route::Route),
     UnixBound { token: u32 },
     UnixPair { rx: u32, tx: u32, packet: bool, peer: unix::Peer },
@@ -172,6 +174,16 @@ static LINUX_SOCKETS: Spinlock<[LinuxSocketEntry; MAX_LINUX_SOCKETS]> =
 
 pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
     let sock_type = type_ & SOCK_TYPE_MASK;
+    if (domain, sock_type, protocol) == (AF_INET, SOCK_DGRAM, 1) {
+        let stack = crate::net::namespace::current();
+        let Some(id) = stack.open_echo(current_linux_id(false)) else { return linux_err(EACCES); };
+        let Some(socket) = socket_alloc(LinuxSocketKind::InetDatagram, 1) else {
+            stack.close_echo(id);
+            return linux_err(ENOMEM);
+        };
+        socket_set_state(socket, LinuxSocketState::Echo { id, peer: None });
+        return publish_socket(socket, type_);
+    }
     let kind = match (domain, sock_type) {
         (AF_INET, SOCK_STREAM) if protocol == 0 || protocol == IPPROTO_TCP => {
             LinuxSocketKind::InetStream
@@ -229,6 +241,16 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
         Some(entry) => entry,
         None => return linux_err(EBADF),
     };
+    if let LinuxSocketState::Echo { id, .. } = entry.state {
+        let (ip, _) = match read_sockaddr_in(addr_ptr, addr_len) {
+            Ok(v) => v,
+            Err(e) => return linux_err(e),
+        };
+        if ip.0[0] != 127 || !udp_has_route(ip) { return linux_err(ENETUNREACH); }
+        return if socket_set_state(socket_id, LinuxSocketState::Echo { id, peer: Some(ip) }) {
+            0
+        } else { linux_err(EBADF) };
+    }
     match entry.kind {
         LinuxSocketKind::InetStream => {
             let (remote_ip, remote_port) = match read_sockaddr_in(addr_ptr, addr_len) {
@@ -415,6 +437,7 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
         Some(entry) => entry,
         None => return linux_err(EBADF),
     };
+    if matches!(entry.state, LinuxSocketState::Echo { .. }) { return linux_err(EOPNOTSUPP); }
     match entry.kind {
         LinuxSocketKind::InetStream => {
             let (ip, port) = match read_sockaddr_in(addr_ptr, addr_len) {
@@ -654,6 +677,26 @@ pub(super) fn linux_sendto(
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::Echo { id, peer } => {
+            let dst = if addr_ptr == 0 {
+                let Some(ip) = peer else { return linux_err(ENOTCONN); };
+                ip
+            } else {
+                match read_sockaddr_in(addr_ptr, addr_len) {
+                    Ok((ip, _)) => ip,
+                    Err(e) => return linux_err(e),
+                }
+            };
+            if dst.0[0] != 127 || !udp_has_route(dst) { return linux_err(ENETUNREACH); }
+            if !(8..=1480).contains(&len) { return linux_err(EINVAL); }
+            let Some(mut bytes) = handlers::helpers::copy_user_bytes(buf_ptr, len as usize, 1480) else {
+                return linux_err(EFAULT);
+            };
+            if !crate::net::namespace::current().send_echo(id, dst, &mut bytes) {
+                return linux_err(EINVAL);
+            }
+            len
+        }
         LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => linux_err(EOPNOTSUPP),
         LinuxSocketState::Route(_) => route::send(socket_id, buf_ptr, len, addr_ptr, addr_len),
         LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
@@ -750,6 +793,26 @@ pub(super) fn linux_recvfrom(
         return ipv4_errors::receive(socket_id, addr_ptr, addrlen_ptr, None).unwrap_or_else(linux_err);
     }
     match entry.state {
+        LinuxSocketState::Echo { id, .. } => {
+            let stack = crate::net::namespace::current();
+            let (src, bytes) = loop {
+                if let Some(reply) = stack.receive_echo(id, flags & 2 != 0) { break reply; }
+                if fd_nonblock(fd) || flags & 0x40 != 0 { return linux_err(EAGAIN); }
+                if !socket_entry(socket_id).is_some_and(|e| e.stream_key == entry.stream_key) {
+                    return linux_err(EBADF);
+                }
+                crate::net::wait_for_poll_progress();
+            };
+            let n = bytes.len().min(len as usize);
+            if n > 0 && !handlers::helpers::copy_to_user_bytes(buf_ptr, &bytes[..n], n) {
+                return linux_err(EFAULT);
+            }
+            if addr_ptr != 0 {
+                let result = write_sockaddr_in(addr_ptr, addrlen_ptr, src, 0);
+                if result != 0 { return result; }
+            }
+            if flags & 0x20 != 0 { bytes.len() as u64 } else { n as u64 }
+        }
         LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => {
             uevent::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None)
         }
@@ -844,7 +907,7 @@ pub(super) fn linux_sendmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
             return rights::send(fd, tx, &msg, flags, packet).unwrap_or_else(linux_err);
         }
     }
-    if entry.kind == LinuxSocketKind::Route {
+    if matches!(entry.state, LinuxSocketState::Echo { .. } | LinuxSocketState::Route(_)) {
         if msg.count != 1 { return linux_err(EOPNOTSUPP); }
         return match msg.vector(0) {
             Ok((base, len)) => linux_sendto(fd, base, len, flags, msg.name, msg.namelen),
@@ -995,6 +1058,7 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         };
     }
     let port = match entry.state {
+        LinuxSocketState::Echo { id, .. } => id,
         LinuxSocketState::Route(r) => return route::write_addr(addr_ptr, addrlen_ptr, r.port, r.groups),
         LinuxSocketState::Udp { local_port, .. } | LinuxSocketState::UdpV6 { local_port, .. } => local_port,
         _ if matches!(entry.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) =>
@@ -1395,6 +1459,7 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::Echo { .. } => linux_recvfrom(fd, buf_ptr, len, flags, 0, 0),
         LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd)),
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
@@ -1471,6 +1536,7 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::Echo { .. } => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
         LinuxSocketState::Route(_) => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
         LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd)),
         LinuxSocketState::TcpConnected { tcp_id, .. }
@@ -1579,6 +1645,10 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
     };
 
     let ready = match entry.state {
+        LinuxSocketState::Echo { id, .. } => {
+            let available = crate::net::namespace::current().echo_available(id);
+            events & if available > 0 { POLLIN | POLLOUT } else { POLLOUT }
+        }
         LinuxSocketState::Route(r) => {
             let (readable, epoch) = r.readiness(entry.protocol);
             return (events & if readable { POLLIN | POLLOUT } else { POLLOUT }, epoch, 0);
@@ -1983,6 +2053,7 @@ fn socket_update_udp_remote_v6(socket_id: u32, remote_ip: Ipv6Addr, remote_port:
 
 fn close_socket_state(state: LinuxSocketState) {
     match state {
+        LinuxSocketState::Echo { id, .. } => crate::net::namespace::current().close_echo(id),
         LinuxSocketState::UnixBound { token } => unix::release(token),
         LinuxSocketState::UnixPair { rx, tx, .. } => {
             anon_pipe::decref_read(rx);
@@ -2011,6 +2082,41 @@ fn close_socket_state(state: LinuxSocketState) {
         }
         _ => {}
     }
+}
+
+fn set_loopback(up: bool) -> Result<(), i32> {
+    use crate::task::{linux_identity::CAP_NET_ADMIN, scheduler};
+    let identity = scheduler::current_linux_identity();
+    if identity.scope.is_some() || identity.sealed() || current_linux_id(true) != 0
+        || identity.root_effective & CAP_NET_ADMIN == 0 {
+        return Err(EPERM);
+    }
+    if !crate::net::namespace::current().set_loopback_up(up) { return Err(EPERM); }
+    Ok(())
+}
+
+pub(super) fn interface_flags(fd: u32, write: bool, arg: u64) -> u64 {
+    const UP: u16 = 1;
+    const LOOPBACK: u16 = 8;
+    const RUNNING: u16 = 64;
+    let id = match fd_socket_id(fd) {
+        Ok(id) => id,
+        Err(errno) => return linux_err(errno),
+    };
+    let Some(entry) = socket_entry(id) else { return linux_err(EBADF); };
+    if entry.network != netns::current_id() { return linux_err(EPERM); }
+    // ifr_name and ifr_flags share the same offsets in both ABIs.
+    let Some(req) = handlers::helpers::copy_user_bytes(arg, 18, 18) else {
+        return linux_err(EFAULT);
+    };
+    if !req.starts_with(b"lo\0") { return linux_err(ENODEV); }
+    if write {
+        let flags = u16::from_ne_bytes([req[16], req[17]]);
+        if flags & !(UP | LOOPBACK | RUNNING) != 0 { return linux_err(EOPNOTSUPP); }
+        return set_loopback(flags & UP != 0).map_or_else(linux_err, |_| 0);
+    }
+    let flags = LOOPBACK | if crate::net::namespace::current().loopback_up() { UP | RUNNING } else { 0 };
+    if handlers::helpers::copy_to_user_bytes(arg + 16, &flags.to_ne_bytes(), 2) { 0 } else { linux_err(EFAULT) }
 }
 
 fn fd_socket_id(fd: u32) -> Result<u32, i32> {

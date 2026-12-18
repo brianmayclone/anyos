@@ -5,6 +5,7 @@
 //! unchanged from `syscall/mod.rs`.
 
 mod debug;
+pub(crate) mod authorization;
 mod device;
 mod disk;
 mod display;

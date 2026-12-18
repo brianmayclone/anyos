@@ -11,6 +11,7 @@ mod fdinfo;
 const LINUX_PROC_SELF_LINK: u16 = 130;
 const LINUX_PROC_SYS_KERNEL_DIR: u16 = 131;
 const LINUX_PROC_OVERFLOWUID: u16 = 132;
+const CAP_LAST_CAP: u16 = 164;
 const LINUX_PROC_OVERFLOWGID: u16 = 133;
 const LINUX_PROC_NS_MNT: u16 = 134;
 const LINUX_DEV_FD_LINK: u16 = 135;
@@ -26,6 +27,50 @@ const LINUX_PROC_PID_EXE_TARGET: u16 = 144;
 const SYS_NET_DIR: u16 = 145;
 const SYS_IPV4_DIR: u16 = 146;
 pub(super) const IP_FORWARD: u16 = 147;
+const FIFO_TARGET: u16 = 163;
+pub(super) const OOM_ADJ: u16 = 165;
+
+pub(super) fn write_oom(tid: u32, ptr: u64, len: u64) -> u64 {
+    if !(1..=16).contains(&len) { return linux_err(EINVAL); }
+    let Some(value) = handlers::helpers::copy_user_bytes(ptr, len as usize, 16) else {
+        return linux_err(EFAULT);
+    };
+    // Some procfs clients include the C terminator in the write count.
+    // Embedded NULs and trailing non-numeric data remain invalid.
+    let value = value.strip_suffix(&[0]).unwrap_or(&value);
+    let Some(score) = core::str::from_utf8(value.trim_ascii()).ok()
+        .and_then(|text| text.parse::<i16>().ok())
+        .filter(|score| (-1000..=1000).contains(score)) else { return linux_err(EINVAL); };
+    if crate::task::scheduler::linux_oom_adjustment(tid, Some(score)).is_none() {
+        return linux_err(EPERM);
+    }
+    len
+}
+
+pub(super) const PING_RANGE: u16 = 166;
+
+fn can_set_ping() -> bool {
+    use crate::task::{linux_identity::CAP_NET_ADMIN, scheduler};
+    let identity = scheduler::current_linux_identity();
+    identity.network.is_some() && identity.scope.is_none() && !identity.sealed()
+        && current_linux_id(true) == 0 && identity.root_effective & CAP_NET_ADMIN != 0
+}
+
+pub(super) fn write_ping(net: u32, ptr: u64, len: u64) -> u64 {
+    if !can_set_ping() || net != netns::current_id() { return linux_err(EPERM); }
+    if !(1..=64).contains(&len) { return linux_err(EINVAL); }
+    let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, len as usize, 64) else {
+        return linux_err(EFAULT);
+    };
+    let Ok(value) = core::str::from_utf8(&bytes) else { return linux_err(EINVAL); };
+    let mut ids = value.split_ascii_whitespace().map(|s| s.parse::<u32>());
+    let (Some(Ok(first)), Some(Ok(last)), None) = (ids.next(), ids.next(), ids.next()) else {
+        return linux_err(EINVAL);
+    };
+    if first == u32::MAX || last == u32::MAX { return linux_err(EINVAL); }
+    crate::net::namespace::current().set_ping_groups(first, last);
+    len
+}
 
 fn can_route() -> bool {
     netns::current_id() == 0 && netns::authorized()
@@ -107,13 +152,23 @@ struct ProcDirEntry {
 }
 
 pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: u64) -> u64 {
-    if devices::mounted(file) { return devices::open(file, pid, linux_flags); }
+    if matches!(file, mqueue::ENTRY | mqueue::DIR) { return mqueue::open_entry(abs, file, pid, linux_flags); }
+    if devices::mounted(file) { return devices::open(abs, file, pid, linux_flags); }
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
-    if file == IP_FORWARD {
+    if file == OOM_ADJ {
+        if linux_flags & 3 == 3 { return linux_err(EINVAL); }
+        if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
+        if linux_flags & 0o200000 != 0 { return linux_err(ENOTDIR); }
+        if linux_flags & opath::O_PATH != 0 { return linux_err(EOPNOTSUPP); }
+        if crate::task::scheduler::linux_oom_adjustment(pid, None).is_none() {
+            return linux_err(EACCES);
+        }
+    } else if matches!(file, IP_FORWARD | PING_RANGE) {
         // sysctl accepts O_CREAT | O_TRUNC on an existing entry.
-        if (linux_flags & 3 != 0 && !can_route()) || linux_flags & 3 == 3 {
+        let allowed = if file == PING_RANGE { can_set_ping() } else { can_route() };
+        if (linux_flags & 3 != 0 && !allowed) || linux_flags & 3 == 3 {
             return linux_err(EACCES);
         }
         if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
@@ -283,6 +338,9 @@ pub(super) fn linux_open_proc_fd_entry(
     // A data open through an O_PATH handle needs a real, independent
     // description. Duplicating the handle breaks both read and readdir.
     if let FdKind::LinuxPath { id } = entry.kind {
+        if linux_flags & opath::O_PATH == 0 {
+            if let Some(result) = opath::reopen_fifo(id, linux_flags) { return Some(result); }
+        }
         if linux_flags & (opath::O_PATH | 3) == 0 {
             let native = match opath::attached_path(id, linux_flags & 0o200000 != 0) {
                 Ok(native) => native,
@@ -361,6 +419,7 @@ pub(super) fn linux_copy_proc_content(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
+    if file == mqueue::FD && !mqueue::readable(pid) { return linux_err(EBADF); }
     if loopdev::is_device(file) { return loopdev::read(file, pid, offset, buf_ptr, len); }
     if file & PROC_WRITEONLY != 0 || matches!(file, LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_EXE) {
         return linux_err(EBADF);
@@ -495,6 +554,7 @@ fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
     if let Some(file) = loopdev::number(path) { return Some((file, loopdev::namespace()?)); }
     let path = trim_proc_path(path);
+    if path.starts_with(mqueue::PREFIX) { return mqueue::lookup(path); }
     if path.starts_with(devices::MOUNT) { return devices::lookup(path); }
     if path == "/proc/cgroups" { return Some((devices::CONTROLLERS, 0)); }
     if path.starts_with("/dev/fd/") {
@@ -528,10 +588,12 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "sys" => Some((LINUX_PROC_SYS_DIR, 0)),
         "sys/net" => Some((SYS_NET_DIR, 0)),
         "sys/net/ipv4" => Some((SYS_IPV4_DIR, 0)),
+        "sys/net/ipv4/ping_group_range" => Some((PING_RANGE, netns::current_id())),
         "sys/net/ipv4/ip_forward" => Some((IP_FORWARD, 0)),
         "sys/kernel" => Some((LINUX_PROC_SYS_KERNEL_DIR, 0)),
         "sys/kernel/random" => Some((LINUX_PROC_RANDOM_DIR, 0)),
         "sys/kernel/random/boot_id" => Some((LINUX_PROC_BOOT_ID, 0)),
+        "sys/kernel/cap_last_cap" => Some((CAP_LAST_CAP, 0)),
         "sys/kernel/overflowuid" => Some((LINUX_PROC_OVERFLOWUID, 0)),
         "sys/kernel/overflowgid" => Some((LINUX_PROC_OVERFLOWGID, 0)),
         "sys/fs/inotify/max_user_watches" => Some((LINUX_PROC_WATCHES, 0)),
@@ -568,6 +630,9 @@ pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u
     match visible_proc_node(path) {
         Some((LINUX_PROC_PID_EXE, pid)) if !nofollow => Some((LINUX_PROC_PID_EXE_TARGET, pid)),
         Some((LINUX_PROC_PID_ROOT_LINK, pid)) if !nofollow => Some((LINUX_PROC_PID_ROOT_TARGET, pid)),
+        Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && proc_fifo_info(packed).is_some() => {
+            Some((FIFO_TARGET, packed))
+        }
         Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && proc_socket_inode(packed).is_some() => {
             Some((LINUX_PROC_PID_SOCKET_TARGET, packed))
         }
@@ -595,7 +660,11 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
         let tid = crate::task::scheduler::current_tid();
         let base = proc_directory_path(tid, dirfd as u32).ok()?;
         let path = crate::fs::path::normalize(&format!("{base}/{raw_path}"));
-        if !linux_path_under_rootfs("/proc", &mounts::pseudo(&path)) && !path.starts_with(devices::MOUNT) {
+        // The cgroup root is a real tmpfs directory. Only its controller
+        // children are synthetic, so preserve normal dirfd lookup at the root.
+        let visible = mounts::pseudo(&path);
+        if !linux_path_under_rootfs("/proc", &visible) && !visible.starts_with(mqueue::PREFIX)
+            && (visible == devices::MOUNT || !linux_path_under_rootfs(devices::MOUNT, &visible)) {
             return None;
         }
         return Some(linux_lookup_path(&path));
@@ -618,7 +687,15 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 
 /// Keep access probes consistent with procfs open and stat. In particular
 /// /proc/sys is a non-writable directory, including for namespace root.
-pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
+pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
+    if matches!(file, mqueue::ENTRY | mqueue::DIR) { return mqueue::access(path, mode); }
+    if devices::mounted(file) && mode & 2 != 0 && mounts::proc_mount_id(path) != 0 {
+        return linux_err(30); // EROFS
+    }
+    if file == OOM_ADJ { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
+    if file == PING_RANGE {
+        return if mode & 1 == 0 && (mode & 2 == 0 || can_set_ping()) { 0 } else { linux_err(EACCES) };
+    }
     if file == IP_FORWARD {
         return if mode & 1 == 0 && (mode & 2 == 0 || can_route()) { 0 } else { linux_err(EACCES) };
     }
@@ -635,6 +712,7 @@ pub(super) fn proc_access(file: u16, mode: u64) -> u64 {
 }
 
 pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
+    if matches!(file, mqueue::FD | mqueue::DIR) { return mqueue::path(file, pid); }
     if devices::mounted(file) { return devices::path(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid); }
     if loopdev::is_device(file) { return Some(loopdev::path(file)); }
     match file {
@@ -659,6 +737,8 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_SYS_DIR => Some(String::from("/proc/sys")),
         SYS_NET_DIR => Some(String::from("/proc/sys/net")),
         SYS_IPV4_DIR => Some(String::from("/proc/sys/net/ipv4")),
+        OOM_ADJ => Some(format!("/proc/{}/oom_score_adj", crate::task::scheduler::linux_pid_translate(pid, false)?)),
+        PING_RANGE => Some(String::from("/proc/sys/net/ipv4/ping_group_range")),
         IP_FORWARD => Some(String::from("/proc/sys/net/ipv4/ip_forward")),
         LINUX_PROC_SYS_KERNEL_DIR => Some(String::from("/proc/sys/kernel")),
         LINUX_PROC_RANDOM_DIR => Some(String::from("/proc/sys/kernel/random")),
@@ -678,6 +758,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
 }
 
 pub(super) fn linux_proc_is_dir(file: u16) -> bool {
+    if file == mqueue::DIR { return true; }
     if devices::mounted(file) { return file & !(PROC_WRITABLE | PROC_WRITEONLY) == devices::DIR; }
     matches!(
         file,
@@ -768,6 +849,7 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
 }
 
 pub(super) fn linux_proc_content(file: u16, pid: u32) -> Vec<u8> {
+    if file == mqueue::FD { return mqueue::status(pid); }
     if devices::mounted(file) || matches!(file, devices::CONTROLLERS | devices::MEMBERSHIP) {
         return devices::content(file, pid);
     }
@@ -801,6 +883,10 @@ fuseblk\n"
             .to_vec(),
         LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS => namespace::map_content(file, pid),
         LINUX_PROC_WATCHES => format!("{}\n", inotify::MAX_WATCHES).into_bytes(),
+        PING_RANGE if pid == netns::current_id() => {
+            let (lo, hi) = crate::net::namespace::current().ping_groups();
+            format!("{lo}\t{hi}\n").into_bytes()
+        }
         IP_FORWARD => alloc::vec![b'0' + u8::from(crate::net::namespace::current().ipv4_forwarding()), b'\n'],
         LINUX_PROC_BOOT_ID => {
             let mut line = String::with_capacity(37);
@@ -818,6 +904,8 @@ fuseblk\n"
         LINUX_PROC_MOUNTINFO => linux_proc_mountinfo().into_bytes(),
         LINUX_PROC_PARTITIONS => linux_proc_partitions().into_bytes(),
         LINUX_PROC_LOGINUID => b"4294967295\n".to_vec(),
+        OOM_ADJ => crate::task::scheduler::linux_oom_adjustment(pid, None)
+            .map(|score| format!("{score}\n").into_bytes()).unwrap_or_default(),
         LINUX_PROC_PID_STAT => linux_proc_pid_stat(pid).into_bytes(),
         LINUX_PROC_PID_STATUS | LINUX_PROC_STATUS => linux_proc_pid_status(pid).into_bytes(),
         LINUX_PROC_PID_CMDLINE => linux_proc_pid_cmdline(pid),
@@ -832,6 +920,7 @@ fuseblk\n"
         LINUX_PROC_AUXV => linux_proc_auxv(pid),
         LINUX_PROC_PID_STATM => linux_proc_pid_statm(pid).into_bytes(),
         LINUX_PROC_FIPS_ENABLED => b"0\n".to_vec(),
+        CAP_LAST_CAP => format!("{}\n", crate::task::linux_identity::CAP_LAST).into_bytes(),
         LINUX_PROC_OVERFLOWUID | LINUX_PROC_OVERFLOWGID => {
             format!("{}\n", crate::task::linux_identity::OVERFLOW).into_bytes()
         }
@@ -873,9 +962,15 @@ fn proc_is_link(file: u16) -> bool {
 }
 
 pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
+    if matches!(file, mqueue::FD | mqueue::ENTRY | mqueue::DIR) { return mqueue::stat(file, pid, stat_ptr, false); }
     if devices::mounted(file) { return devices::stat(file, pid, stat_ptr, false); }
     if loopdev::is_device(file) { return loopdev::stat(file, stat_ptr, false); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    if file == FIFO_TARGET {
+        let Some(info) = proc_fifo_info(pid) else { return linux_err(ENOENT); };
+        fifo::stat(info, stat_ptr, false);
+        return 0;
+    }
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(stat_ptr, ino, false));
     }
@@ -917,7 +1012,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
             0o555
         } else if is_link {
             0o777
-        } else if file == IP_FORWARD && netns::current_id() == 0 {
+        } else if file == OOM_ADJ || (file == PING_RANGE && pid != 0) || (file == IP_FORWARD && netns::current_id() == 0) {
             0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
@@ -940,9 +1035,15 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
 }
 
 pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64 {
+    if matches!(file, mqueue::FD | mqueue::ENTRY | mqueue::DIR) { return mqueue::stat(file, pid, statx_ptr, true); }
     if devices::mounted(file) { return devices::stat(file, pid, statx_ptr, true); }
     if loopdev::is_device(file) { return loopdev::stat(file, statx_ptr, true); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    if file == FIFO_TARGET {
+        let Some(info) = proc_fifo_info(pid) else { return linux_err(ENOENT); };
+        fifo::stat(info, statx_ptr, true);
+        return 0;
+    }
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(statx_ptr, ino, true));
     }
@@ -984,7 +1085,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
             0o555
         } else if is_link {
             0o777
-        } else if file == IP_FORWARD && netns::current_id() == 0 {
+        } else if file == OOM_ADJ || (file == PING_RANGE && pid != 0) || (file == IP_FORWARD && netns::current_id() == 0) {
             0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
@@ -1126,6 +1227,8 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "" => Some((LINUX_PROC_PID_DIR, pid)),
         "stat" => Some((LINUX_PROC_PID_STAT, pid)),
         "status" => Some((LINUX_PROC_PID_STATUS, pid)),
+        "oom_score_adj" if crate::task::scheduler::linux_oom_adjustment(pid, None).is_some()
+            => Some((OOM_ADJ, pid)),
         "exe" => Some((LINUX_PROC_PID_EXE, pid)),
         "root" if same_address_space(pid) => Some((LINUX_PROC_PID_ROOT_LINK, pid)),
         "cgroup" if crate::task::scheduler::device_membership(pid).is_some() => Some((devices::MEMBERSHIP, pid)),
@@ -1185,7 +1288,9 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
                 return None;
             }
             let fd = fd_tail.parse::<u32>().ok()?;
-            if crate::task::scheduler::linux_proc_fd_visible(pid, Some(fd)) {
+            if crate::task::scheduler::linux_proc_fd_visible(pid, Some(fd))
+                || child_stdio_link(pid, fd).is_some()
+            {
                 pack_proc_fd(pid, fd).map(|packed| (LINUX_PROC_PID_FD_ENTRY, packed))
             } else {
                 None
@@ -1204,6 +1309,11 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         DT_DIR,
     );
     match file {
+        mqueue::DIR => {
+            for (name, id) in mqueue::entries(pid) {
+                push_dirent(&mut entries,&name, 1 + id as u64, DT_REG);
+            }
+        }
         devices::DIR => {
             for (name, kind, id) in devices::entries(pid) {
                 let ty = if kind == devices::DIR { DT_DIR } else { DT_REG };
@@ -1289,7 +1399,10 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
             }
         }
         SYS_NET_DIR => push_dirent(&mut entries, "ipv4", proc_inode(SYS_IPV4_DIR, 0), DT_DIR),
-        SYS_IPV4_DIR => push_dirent(&mut entries, "ip_forward", proc_inode(IP_FORWARD, 0), DT_REG),
+        SYS_IPV4_DIR => {
+            push_dirent(&mut entries, "ip_forward", proc_inode(IP_FORWARD, 0), DT_REG);
+            push_dirent(&mut entries, "ping_group_range", proc_inode(PING_RANGE, netns::current_id()), DT_REG);
+        }
         LINUX_PROC_SYS_DIR => {
             push_dirent(&mut entries, "net", proc_inode(SYS_NET_DIR, 0), DT_DIR);
             push_dirent(
@@ -1307,6 +1420,7 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         }
         LINUX_PROC_SYS_KERNEL_DIR => {
             push_dirent(&mut entries, "random", proc_inode(LINUX_PROC_RANDOM_DIR, 0), DT_DIR);
+            push_dirent(&mut entries, "cap_last_cap", proc_inode(CAP_LAST_CAP, 0), DT_REG);
             push_dirent(&mut entries, "overflowuid", proc_inode(LINUX_PROC_OVERFLOWUID, 0), DT_REG);
             push_dirent(&mut entries, "overflowgid", proc_inode(LINUX_PROC_OVERFLOWGID, 0), DT_REG);
         }
@@ -1364,6 +1478,9 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 proc_inode(LINUX_PROC_PID_STATUS, target_pid),
                 DT_REG,
             );
+            if crate::task::scheduler::linux_oom_adjustment(target_pid, None).is_some() {
+                push_dirent(&mut entries, "oom_score_adj", proc_inode(OOM_ADJ, target_pid), DT_REG);
+            }
             push_dirent(&mut entries, "exe", proc_inode(LINUX_PROC_PID_EXE, target_pid), DT_LNK);
             if same_address_space(target_pid) {
                 push_dirent(&mut entries, "root", proc_inode(LINUX_PROC_PID_ROOT_LINK, target_pid), DT_LNK);
@@ -1703,11 +1820,11 @@ fn linux_proc_loadavg() -> String {
     )
 }
 
-fn show_initial_shm(out: &mut String, id: usize, info: bool) {
+fn show_initial_shm(out: &mut String, id: usize, parent: usize, info: bool) {
     let Some(ram) = mounts::initial_shm() else { return };
     let q = &ram.quota;
     if info {
-        let _ = writeln!(out, "{} 1 {}:{} / /dev/shm rw,nosuid,nodev,relatime - tmpfs tmpfs rw,size={}k,nr_inodes={}",
+        let _ = writeln!(out, "{} {parent} {}:{} / /dev/shm rw,nosuid,nodev,relatime - tmpfs tmpfs rw,size={}k,nr_inodes={}",
             id, q.dev >> 8, q.dev & 255, q.max_pages * 4, q.max_nodes);
     } else {
         let _ = writeln!(out, "tmpfs /dev/shm tmpfs rw,nosuid,nodev,relatime,size={}k,nr_inodes={} 0 0",
@@ -1737,7 +1854,9 @@ fn private_mounts(info: bool) -> Option<String> {
         }
         show_proc(&mut out, 2, 1, "/proc");
         devices::show(&mut out, info);
-        show_initial_shm(&mut out, 3 + 2 * mounts::MAX_BINDS, info);
+        let parent = entries.iter().position(|b| b.target.as_ref() == "/dev"
+            && b.ram.as_ref().is_some_and(|v| v.quota.devtmpfs)).map_or(1, |i| i + 3);
+        show_initial_shm(&mut out, 3 + 2 * mounts::MAX_BINDS, parent, info);
     }
     for (i, bind) in entries.iter().enumerate() {
         if bind.target.starts_with(mounts::STACK)
@@ -1757,7 +1876,21 @@ fn private_mounts(info: bool) -> Option<String> {
                 .filter(|(_, other)| other.target != bind.target && linux_path_under_rootfs(&other.target, &bind.target))
                 .max_by_key(|(_, other)| other.target.len()).map_or(1, |(j, _)| j + 3)
         };
-        if let Some(crate::task::linux_identity::BindEntry::Network { handle, .. }) = &bind.entry {
+        if let Some(crate::task::linux_identity::BindEntry::Mqueue { .. }) = &bind.entry {
+            if info {
+                let _ = writeln!(out,"{} {} 0:62 / {} rw,nosuid,nodev,noexec - mqueue mqueue rw",id,parent,target);
+            } else {
+                let _ = writeln!(out,"mqueue {} mqueue rw,nosuid,nodev,noexec 0 0",target);
+            }
+        } else if let Some(crate::task::linux_identity::BindEntry::Cgroup { group, service, .. }) = &bind.entry {
+            let name = if *service { "name=systemd" } else { "devices" };
+            if info {
+                let _ = writeln!(out, "{} {} 0:{} {} {} ro,nosuid,nodev,noexec - cgroup cgroup ro,{}",
+                    id, parent, if *service { 61 } else { 60 }, group.path, target, name);
+            } else {
+                let _ = writeln!(out, "cgroup {} cgroup ro,nosuid,nodev,noexec,{} 0 0", target, name);
+            }
+        } else if let Some(crate::task::linux_identity::BindEntry::Network { handle, .. }) = &bind.entry {
             if info {
                 let _ = writeln!(out, "{} {} 0:4 net:[{}] {} rw,nosuid,nodev,noexec{} - nsfs nsfs rw",
                     id, parent, proc_inode(LINUX_PROC_NS_NET, handle.id), target, shared);
@@ -1766,6 +1899,35 @@ fn private_mounts(info: bool) -> Option<String> {
             }
         } else if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
+            if let Some(pts) = q.devpts {
+                let mut options = format!("rw,mode={:o},ptmxmode={:o}", pts.mode, pts.ptmxmode);
+                if let Some(gid) = pts.gid { let _ = write!(options, ",gid={}", gid); }
+                if info {
+                    let _ = writeln!(out, "{} {} {}:{} / {} rw,nosuid,noexec{} - devpts devpts {}",
+                        id, parent, q.dev >> 8, q.dev & 255, target, shared, options);
+                } else {
+                    let _ = writeln!(out, "devpts {} devpts {},nosuid,noexec 0 0", target, options);
+                }
+                continue;
+            }
+            if q.sysfs {
+                if info {
+                    let _ = writeln!(out, "{} {} {}:{} / {} ro,nosuid,nodev,noexec{} - sysfs sysfs ro",
+                        id, parent, q.dev >> 8, q.dev & 255, target, shared);
+                } else {
+                    let _ = writeln!(out, "sysfs {} sysfs ro,nosuid,nodev,noexec 0 0", target);
+                }
+                continue;
+            }
+            if ram.quota.devtmpfs {
+                if info {
+                    let _ = writeln!(out, "{} {} {}:{} / {} rw,nosuid,noexec{} - devtmpfs devtmpfs rw,size={}k,nr_inodes={}",
+                        id, parent, q.dev >> 8, q.dev & 255, target, shared, q.max_pages * 4, q.max_nodes);
+                } else {
+                    let _ = writeln!(out, "devtmpfs {} devtmpfs rw,nosuid,noexec,size={}k,nr_inodes={} 0 0", target, q.max_pages * 4, q.max_nodes);
+                }
+                continue;
+            }
             if q.squashfs {
                 let device = ram.loop_lease.as_ref().map_or_else(|| String::from("none"), |lease| lease.source());
                 if info {
@@ -1838,7 +2000,7 @@ fn linux_proc_mounts() -> String {
     }
     out.push_str("proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n");
     devices::show(&mut out, false);
-    show_initial_shm(&mut out, 0, false);
+    show_initial_shm(&mut out, 0, 1, false);
     out
 }
 
@@ -1877,7 +2039,7 @@ fn linux_proc_mountinfo() -> String {
         id
     );
     devices::show(&mut out, true);
-    show_initial_shm(&mut out, id as usize + 1, true);
+    show_initial_shm(&mut out, id as usize + 1, 1, true);
     out
 }
 
@@ -2008,6 +2170,20 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
 
 const LINUX_PROC_PID_SOCKET_TARGET: u16 = 141;
 
+fn proc_fifo_info(packed: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
+    use crate::{fs::fd_table::FdKind, ipc::anon_pipe, task::scheduler};
+    let (pid, fd) = unpack_proc_fd(packed);
+    if !scheduler::linux_owns_fds(pid) { return None; }
+    let kind = scheduler::thread_fd_get(pid, fd)?.kind;
+    let info = match kind {
+        FdKind::LinuxPath { id } => opath::fifo_info(id)?,
+        FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id }
+        | FdKind::PipeReadWrite { pipe_id } => anon_pipe::fifo_info(pipe_id)?,
+        _ => return None,
+    };
+    (scheduler::thread_fd_get(pid, fd)?.kind == kind).then_some(info)
+}
+
 /// Never hold the socket lock across a scheduler lookup. A concurrent
 /// close can recycle both the FD and the socket slot. Check the unique
 /// inode on either side of the final access check to reject slot reuse.
@@ -2020,9 +2196,27 @@ fn proc_socket_inode(packed: u32) -> Option<u64> {
         && socket::inode(id) == Some(ino)).then_some(ino)
 }
 
+/// Keep foreign filenames private. A closed stdin in an OCI runtime is
+/// normally the native null device. Revalidate after dropping the VFS lock.
+fn child_stdio_link(pid: u32, fd: u32) -> Option<String> {
+    use crate::fs::fd_table::FdKind;
+    use crate::task::scheduler::linux_child_stdio;
+    let kind = linux_child_stdio(pid, fd)?;
+    match kind {
+        FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id }
+        | FdKind::PipeReadWrite { pipe_id } => Some(format!("pipe:[{}]", pipe_id)),
+        FdKind::File { global_id } if crate::fs::vfs::get_fd_path(global_id).ok()?.as_str() == "/dev/null"
+            && linux_child_stdio(pid, fd)? == kind => Some(String::from("/dev/null")),
+        _ => None,
+    }
+}
+
 fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
     let (pid, fd) = unpack_proc_fd(packed);
     if !crate::task::scheduler::linux_owns_fds(pid) {
+        if let Some(link) = child_stdio_link(pid, fd) {
+            return Some(link);
+        }
         return proc_socket_inode(packed).map(|ino| format!("socket:[{}]", ino));
     }
     let entry = crate::task::scheduler::thread_fd_get(pid, fd)?;
@@ -2047,7 +2241,7 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id }
         | crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => Some(format!("pipe:[{}]", pipe_id)),
         crate::fs::fd_table::FdKind::UnixPty { end } => {
-            Some(if end.master { String::from("/dev/pts/ptmx") } else { format!("/dev/pts/{}", end.id) })
+            Some(if end.master { String::from("/dev/pts/ptmx") } else { format!("/dev/pts/{}", crate::ipc::pty::Endpoint::owner(end.id, false)?.3) })
         }
         crate::fs::fd_table::FdKind::Tty | crate::fs::fd_table::FdKind::PtySlave { .. } => {
             Some(String::from("/dev/tty"))
@@ -2057,6 +2251,9 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
             if file == objects::IPC { return Some(format!("ipc:[{}]", proc_inode(file, pid))); }
             if file == LINUX_PROC_NS_NET {
                 return Some(format!("net:[{}]", proc_inode(file, pid)));
+            }
+            if file == mqueue::FD && mount == 0 {
+                return mqueue::path(file, pid).map(|p| String::from(&p[mqueue::PREFIX.len()..]));
             }
             let path = linux_proc_fd_path(file, pid).unwrap_or_else(|| String::from("/proc"));
             mounts::proc_alias(mount, path)

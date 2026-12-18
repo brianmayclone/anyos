@@ -2,7 +2,8 @@
 //! the window host handles compositor objects and input. Only numbers and
 //! pixels cross this boundary, never host handles or pointers.
 #![no_std]
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+pub mod mnemonic;
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 pub const REGISTER: u32 = 0x0110;
 pub const CREATE_A: u32 = 0x0111;
@@ -88,13 +89,18 @@ pub const SESSION_UNREGISTER_EX: u32 = 0x015c;
 pub const LOOKUP_CLASS_W: u32 = 0x015d;
 pub const POINTER_REGISTER: u32 = 0x015e;
 pub const GPU_FILL: u32 = 0x015f;
-pub const LAST_SERVICE: u32 = GPU_FILL;
+/// Top-down BGRA rows from a private owner-draw DC. Arguments: width, height,
+/// first scanline, row count. The receiving control owns its pixel store.
+pub const CONTROL_PIXELS: u32 = 0x0160;
+pub const LAST_SERVICE: u32 = CONTROL_PIXELS;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
 pub const WM_PAINT: u32 = 15;
+pub const WM_SHOWWINDOW: u32 = 0x18;
+pub const WS_VISIBLE: u32 = 0x10000000;
 pub const WM_KEYDOWN: u32 = 0x100;
 pub const WM_KEYUP: u32 = 0x101;
 pub const WM_MOUSEMOVE: u32 = 0x200;
@@ -110,6 +116,7 @@ pub const CREATE_CONTROL: u32 = 1;
 pub const CHILD_TABSTOP: u32 = 1 << 8;
 pub const CHILD_DISABLED: u32 = 1 << 9;
 pub const CHILD_HIDDEN: u32 = 1 << 10;
+pub const CHILD_GROUP: u32 = 1 << 11;
 pub const CONTROL_KIND: u32 = 2;
 pub const REBAR_CONFIG: u32 = 3;
 pub const REBAR_INSERT: u32 = 4;
@@ -233,8 +240,12 @@ pub struct Surface {
     /// Only a tray host routes events to several HWNDs on a single queue.
     targets: [AtomicU32; CAPACITY as usize],
     pub palette: SystemColors,
-    /// Original CreateWindowEx style, sampled only when creating the native host.
+    /// CreateWindowEx style, with WS_VISIBLE updated by ShowWindow/SetWindowPos.
     pub window_style: AtomicU32,
+    /// Signed x/y in Win32 desktop coordinates. Never expose the compositor's
+    /// temporary off-screen location while hidden.
+    pub window_position: AtomicU64,
+    pub move_pending: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 

@@ -172,6 +172,20 @@ pub fn set_thread_app_id(tid: u32, app_id: &str) {
     }
 }
 
+/// System identity comes only from the native loader. Worker threads copy it.
+pub fn set_system_image(tid: u32, image: u32) {
+    let mut guard = SCHEDULER.lock();
+    if let Some(thread) = guard.as_mut().and_then(|s| s.threads.iter_mut().find(|t| t.tid == tid)) {
+        thread.system_image = image;
+    }
+}
+
+pub fn current_system_image() -> u32 {
+    let guard = SCHEDULER.lock();
+    let Some(s) = guard.as_ref() else { return 0; };
+    s.current_idx(get_cpu_id()).map(|i| s.threads[i].system_image).unwrap_or(0)
+}
+
 /// Return kernel-owned application identity and UID for a live thread.
 pub fn thread_app_identity(tid: u32) -> Option<([u8; 64], u16, crate::task::capabilities::CapSet)> {
     let guard = SCHEDULER.lock();

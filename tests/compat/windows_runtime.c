@@ -330,6 +330,15 @@ void test_runtime(void) {
         ExitProcess(582);
     if (!test_dos_paths() || !test_parameters() || !test_ime())
         ExitProcess(251);
+    uintptr_t paths = LoadLibraryA("api-ms-win-core-path-l1-1-0.dll");
+    long (*canonical)(Unit *, size_t, const Unit *) = GetProcAddress(paths, "PathCchCanonicalize");
+    Unit canonical_path[260];
+    if (!canonical || canonical(canonical_path, 260, L"C:\\a\\..\\.\\b...") ||
+        canonical_path[0] != 'C' || canonical_path[1] != ':' || canonical_path[2] != '\\' ||
+        canonical_path[3] != 'b' || canonical_path[4] ||
+        canonical(canonical_path, 260, L"..\\..") || canonical_path[0] != '\\' || canonical_path[1] ||
+        (unsigned)canonical(canonical_path, 2, L"abc") != 0x8007007au || canonical_path[0])
+        ExitProcess(584);
     test_shell_paths();
     if (!known_folder_test()) ExitProcess(187);
     int deletion = test_registry_delete();

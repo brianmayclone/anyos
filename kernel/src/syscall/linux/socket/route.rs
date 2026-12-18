@@ -232,14 +232,11 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     if single && len >= 32 {
         match kind {
             RTM_GETLINK if loopback_query(&buf, word(20)) => {}
-            // Private stacks have an always-up loopback. Only this
-            // idempotent request can succeed. Never acknowledge a link
-            // creation, a down transition or a physical interface change.
+            // Only bring up an existing private loopback. Link creation
+            // and physical interface changes use different operations.
             RTM_NEWLINK if len == 32 && word(20) == LO && word(24) == IF_UP
                 && word(28) == IF_UP && netns::current_id() != 0 => {
-                if !netns::authorized() {
-                    return linux_err(EPERM);
-                }
+                if let Err(errno) = super::set_loopback(true) { return linux_err(errno); }
                 if flags == 1 {
                     return len;
                 }
@@ -460,7 +457,9 @@ impl Dump {
         self.link(
             LO,
             772,
-            IF_LOOPBACK | IF_UP | IF_RUNNING | IF_LOWER_UP,
+            IF_LOOPBACK | if crate::net::namespace::current().loopback_up() {
+                IF_UP | IF_RUNNING | IF_LOWER_UP
+            } else { 0 },
             b"lo\0",
             MacAddr::ZERO,
         );

@@ -435,6 +435,11 @@ pub(crate) fn management_loop(
             *dock_spawned = true;
         }
 
+        let pending = anyos_std::authorization::Prompt::pending();
+        acquire_lock();
+        let changed = unsafe { desktop_ref() }.poll_authorization(pending);
+        release_lock();
+        if changed { signal_render(); }
         let event_count = ipc::input_poll(&mut events_buf) as usize;
         if event_count > 0 {
             mgmt_input += 1;

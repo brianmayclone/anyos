@@ -68,7 +68,13 @@ The [device controller test](linux_devices.c) runs as root in a fresh LXE
 guest before bootstrap. It checks cgroup v1 discovery, child device policy
 across fork and exec, denied node creation, protection against wider grants
 and cleanup. The parent keeps its own access to the same devices. The
-hierarchy belongs to one LXE launch and covers only the devices controller.
+launch owns two independent hierarchies. The devices controller enforces
+access rules. The named `systemd` hierarchy tracks process and task
+membership. The test moves processes through an `init.scope`, checks that
+membership is inherited and confirms that device restrictions remain in
+effect. It also checks relative lookup of the cgroup root, CPU lists on
+read-only sysfs, and private devtmpfs mounting with real terminal and
+zero-device I/O while preserving the shared memory tree.
 
 The [descriptor test](linux_close_range.c) exercises growth up to 1024
 slots on both ABIs. It fills the child's table, checks `EMFILE` for

@@ -171,6 +171,7 @@ pub(crate) const SYS_REGISTER_DISPLAY_OWNER: u32 = 705;
 pub(crate) const SYS_DISPLAY_GET_ROTATION: u32 = 706;
 pub(crate) const SYS_DISPLAY_MODES: u32 = 707;
 pub(crate) const SYS_DESKTOP_SESSION: u32 = 708;
+pub(crate) const SYS_AUTHORIZE: u32 = 709;
 
 // Screen capture
 pub(crate) const SYS_CAPTURE_SCREEN: u32 = 161;

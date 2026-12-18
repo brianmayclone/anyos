@@ -16,6 +16,8 @@ typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
     int opaque, painting;
+    u32 *button;
+    u32 width, height;
 } Context;
 static Context contexts[32];
 static u32 dc_serial, dc_lock;
@@ -67,13 +69,25 @@ u32 WIN(GetDC, 4) GetDC(u32 owner) {
     SetLastError(8);
     return 0;
 }
+// Owner drawing has local coordinates and independent clipping. Retain the
+// parent surface ID for font measurement and GDI+ device capability queries.
+u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height) {
+    u32 dc = GetDC(parent);
+    Context *d = context(dc);
+    if (!d)
+        return 0;
+    d->button = pixels;
+    d->width = width;
+    d->height = height;
+    return dc;
+}
 int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
     Context *d = context(handle);
     if (!d || d->owner != owner || d->painting) {
         SetLastError(6);
         return 0;
     }
-    int ok = GdiFlush();
+    int ok = d->button || GdiFlush();
     enter_dc();
     *d = (Context){0};
     leave_dc();
@@ -425,6 +439,11 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
     Context *d = context(handle);
     if (!d || d->surface == UINT32_MAX)
         return NULL;
+    if (d->button) {
+        *width = d->width;
+        *height = d->height;
+        return d->button;
+    }
     if (!canvas.pixels) {
         u32 rect[4];
         if (!wxe_call(0x11d, d->surface, U(rect), 0, 0))
@@ -454,10 +473,12 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
 }
 int wxe_dc_valid(u32 handle, const u32 *bits, u32 width, u32 height) {
     Context *d = context(handle);
+    if (d && d->button)
+        return bits == d->button && width == d->width && height == d->height;
     return d && bits && bits == canvas.pixels && canvas.window == d->surface &&
            width == canvas.width && height == canvas.height;
 }
-void wxe_dc_dirty(void) { canvas.dirty = 1; }
+void wxe_dc_dirty(void) { if (canvas.pixels) canvas.dirty = 1; }
 int WIN(GdiFlush, 0) GdiFlush(void) {
     if (!canvas.dirty)
         return 1;
@@ -689,3 +710,6 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
         wxe_dc_dirty();
     return result;
 }
+
+#define DRAW_EX int WIN(DrawTextExW, 24)
+#include "../gdi_draw_ex.h"

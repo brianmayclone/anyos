@@ -159,6 +159,7 @@ pub fn render_thread_entry() {
                     desktop.frame_budget.sample(gpu_us, frame_ms, transformed);
                 }
                 let has_animations = desktop.tick_transition() | desktop.tick_animations();
+                desktop.raise_authorization();
                 desktop.update_clock();
                 // NOTE: process_deferred_wallpaper() is intentionally NOT called here.
                 // Wallpaper loading (file I/O + libimage decode) must not run under the

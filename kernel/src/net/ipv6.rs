@@ -94,6 +94,7 @@ pub(super) fn send_ipv6_in(stack: &NetworkNamespace, dst: Ipv6Addr, next_header:
         || (dst == cfg.ipv6_addr && !cfg.ipv6_addr.is_unspecified());
 
     if is_loopback {
+        if !stack.loopback_up() { return false; }
         let lo_src = if dst.is_loopback() {
             Ipv6Addr::LOOPBACK
         } else {

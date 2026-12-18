@@ -287,7 +287,11 @@ impl super::Scheduler {
             return None;
         }
         let mut running = 0u64;
-        let mut wake = 0u64;
+        let mut wake = if group_code.is_some() {
+            self.adopt_linux_worker_children(pd)
+        } else {
+            0
+        };
         for idx in 0..self.threads.len() {
             let t = &self.threads[idx];
             if t.tid == owner || t.page_directory != Some(pd) || t.is_idle

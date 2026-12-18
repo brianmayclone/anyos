@@ -152,7 +152,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
         return 0;
     }
     if let Some((file, _)) = linux_proc_node(&abs) {
-        return proc_access(file, mode);
+        return proc_access(&abs, file, mode);
     }
     let path = linux_translate_path(&abs);
     if let Some(ret) = ptmx::access(&path, mode) { return ret; }
@@ -166,7 +166,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = lookup_path!(path);
     if !devices::may_open(&mounts::pseudo(&abs), linux_flags) { return linux_err(EPERM); }
-    if let Some(result) = ptmx::open(&mounts::pseudo(&abs), linux_flags) {
+    if let Some(result) = ptmx::open(&abs, linux_flags) {
         return result;
     }
     if mounts::pseudo(&abs) == "/dev/tty" {
@@ -203,7 +203,7 @@ pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> 
 fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u64) -> u64 {
     if path.contains(devices::MOUNT) {
         if let Some((file, id)) = devices::lookup(&mounts::pseudo(&linux_strip_rootfs(path))) {
-            return devices::open(file, id, linux_flags);
+            return devices::open(&linux_strip_rootfs(path), file, id, linux_flags);
         }
     }
     const LINUX_O_DIRECTORY: u64 = 0o200000;
@@ -525,7 +525,7 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                 }
                 0
             }
-            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, false, stat_ptr, false),
+            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, stat_ptr, false),
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 write_linux_stat(stat_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
                 0
@@ -646,7 +646,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                 }
                 0
             }
-            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, false, statx_ptr, true),
+            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, statx_ptr, true),
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 write_linux_statx(statx_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
                 0
@@ -1187,33 +1187,43 @@ pub(super) fn linux_unlink_path(path_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_rmdir_path(path_ptr: u64) -> u64 {
-    let path = match linux_translate_user_path(path_ptr).and_then(namespace_entry) {
+    let path = match linux_translate_user_path(path_ptr) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    linux_unlink_translated(&path, true)
+    unlink_entry(path, true)
 }
 
 pub(super) fn linux_unlinkat(dirfd: i32, path_ptr: u64, flags: u64) -> u64 {
     if (flags & !LINUX_AT_REMOVEDIR) != 0 {
         return linux_err(EINVAL);
     }
-    let path = match linux_translate_at_path(dirfd, path_ptr).and_then(namespace_entry) {
+    let path = match linux_translate_at_path(dirfd, path_ptr) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    linux_unlink_translated(&path, (flags & LINUX_AT_REMOVEDIR) != 0)
+    unlink_entry(path, flags & LINUX_AT_REMOVEDIR != 0)
+}
+
+// Controller groups are virtual. Their ancestors are not ordinary
+// directories in the underlying tmpfs, even in a private namespace.
+fn unlink_entry(path: String, remove_dir: bool) -> u64 {
+    if remove_dir {
+        if let Some(result) = devices::change_dir(&path, false) { return result; }
+    }
+    match namespace_entry(path) {
+        Ok(path) => linux_unlink_translated(&path, remove_dir),
+        Err(errno) => linux_err(errno),
+    }
 }
 
 pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
-    if remove_dir {
-        if let Some(result) = devices::change_dir(path, false) { return result; }
-    }
     if mounts::readonly(path) { return linux_err(30); }
     if mounts::busy(path) {
         return linux_err(EBUSY);
     }
     if !remove_dir {
+        if let Some(result) = mqueue::unlink_path(path) { return result; }
         if let Some(result) = socket::unix::unlink(path) { return result; }
     }
     if linux_is_protected_rootfs_path(path) {
@@ -1528,8 +1538,12 @@ pub(super) fn linux_fchown(fd: u32, uid: u32, gid: u32) -> u64 {
     let preserve = uid == u32::MAX && gid == u32::MAX;
     let global_id = match entry.kind {
         FdKind::File { global_id } => global_id,
-        FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } | FdKind::PipeReadWrite { .. }
-        | FdKind::LinuxSocket { .. } | FdKind::Tty | FdKind::PtySlave { .. }
+        FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id } => {
+            if preserve { return 0; }
+            return crate::ipc::anon_pipe::fifo_info(pipe_id)
+                .map_or_else(|| linux_err(EOPNOTSUPP), |info| fifo::chown(info, uid, gid));
+        }
+        FdKind::LinuxSocket { .. } | FdKind::Tty | FdKind::PtySlave { .. }
         | FdKind::UnixPty { .. } => return if preserve { 0 } else { linux_err(EOPNOTSUPP) },
         _ => return linux_err(EBADF),
     };
@@ -1556,6 +1570,10 @@ pub(super) fn linux_fchownat(dirfd: i32, path_ptr: u64, uid: u32, gid: u32) -> u
 }
 
 pub(super) fn linux_chown_translated(path: &str, uid: u32, gid: u32) -> u64 {
+    if let Some(info) = fifo::metadata(path) {
+        if mounts::readonly(path) { return linux_err(30); }
+        return fifo::chown(info, uid, gid);
+    }
     if let Some(result) = socket::unix::chown(path, uid, gid) {
         return result;
     }
@@ -1608,12 +1626,12 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
         let abs = lookup_path!(&raw_path);
         if let Some((file, _)) = linux_proc_node(&abs) {
-            return proc_access(file, mode);
+            return proc_access(&abs, file, mode);
         }
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         return match result {
             Ok(abs) => linux_proc_node(&abs)
-                .map_or_else(|| linux_err(ENOENT), |(file, _)| proc_access(file, mode)),
+                .map_or_else(|| linux_err(ENOENT), |(file, _)| proc_access(&abs, file, mode)),
             Err(errno) => linux_err(errno),
         };
     }
@@ -1931,6 +1949,7 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
 }
 
 fn virtual_statfs(file: u16, id: u32, ptr: u64) -> u64 {
+    if matches!(file, mqueue::DIR | mqueue::FD | mqueue::ENTRY) { return write_statfs(ptr, 0x19800202, 62, 0, 0); }
     if devices::mounted(file) { return write_statfs(ptr, 0x27e0_eb, devices::dev(id), 0, 0); }
     if namespace_type(file).is_some() {
         return write_statfs(ptr, 0x6E73_6673, 0, 0, 0);
@@ -1940,6 +1959,12 @@ fn virtual_statfs(file: u16, id: u32, ptr: u64) -> u64 {
 }
 
 fn ram_statfs(ptr: u64, quota: &tmpfs::Quota, readonly: bool) -> u64 {
+    if quota.devpts.is_some() {
+        return write_statfs_info(ptr, 0x1cd1, quota.dev, 0, 0, None, 2 | 8);
+    }
+    if quota.sysfs {
+        return write_statfs_info(ptr, 0x6265_6572, quota.dev, 0, 0, None, 1 | 2 | 4 | 8);
+    }
     if quota.squashfs {
         let used = (quota.max_pages - quota.free_pages()) * tmpfs::PAGE;
         return write_statfs_info(ptr, 0x7371_7368, quota.dev, used as u64, 0, Some(quota), 1);
@@ -2015,12 +2040,28 @@ fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, r
             };
             write_u64(ptr, counts + 24, nodes as u64);
             write_u64(ptr, counts + 32, free as u64);
-            flags |= 2 | 4; // ST_NOSUID | ST_NODEV
+            flags |= 2; // ST_NOSUID
+            if !quota.devtmpfs { flags |= 4; } // ST_NODEV
             if quota.noexec { flags |= 8; }
         }
         write_u32(ptr, fsid + 8 + width * 2, flags);
     }
     0
+}
+
+// Authorize the operation before asking the filesystem. LXE filesystems
+// still cannot store or load executable capability attributes.
+fn check_xattr_write(name_ptr: u64) -> Result<(), i32> {
+    let name = handlers::helpers::read_user_str_safe(name_ptr).ok_or(EFAULT)?;
+    if name == "security.capability" {
+        use crate::task::{linux_identity::CAP_SETFCAP, scheduler};
+        let identity = scheduler::current_linux_identity();
+        if identity.scope.is_some() || current_linux_id(true) != 0
+            || identity.root_effective & CAP_SETFCAP == 0 {
+            return Err(EPERM);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn linux_setxattr(
@@ -2035,8 +2076,8 @@ pub(super) fn linux_setxattr(
         Ok(()) => {}
         Err(errno) => return linux_err(errno),
     }
-    if name_ptr == 0 || super::handlers::helpers::read_user_str_safe(name_ptr).is_none() {
-        return linux_err(EFAULT);
+    if let Err(errno) = check_xattr_write(name_ptr) {
+        return linux_err(errno);
     }
     linux_err(EOPNOTSUPP)
 }
@@ -2051,8 +2092,8 @@ pub(super) fn linux_fsetxattr(
     if crate::task::scheduler::current_fd_get(fd).is_none() {
         return linux_err(EBADF);
     }
-    if name_ptr == 0 || super::handlers::helpers::read_user_str_safe(name_ptr).is_none() {
-        return linux_err(EFAULT);
+    if let Err(errno) = check_xattr_write(name_ptr) {
+        return linux_err(errno);
     }
     linux_err(EOPNOTSUPP)
 }
@@ -2110,8 +2151,8 @@ pub(super) fn linux_removexattr(path_ptr: u64, name_ptr: u64, nofollow: bool) ->
         Ok(()) => {}
         Err(errno) => return linux_err(errno),
     }
-    if name_ptr == 0 || super::handlers::helpers::read_user_str_safe(name_ptr).is_none() {
-        return linux_err(EFAULT);
+    if let Err(errno) = check_xattr_write(name_ptr) {
+        return linux_err(errno);
     }
     linux_err(ENODATA)
 }
@@ -2120,8 +2161,8 @@ pub(super) fn linux_fremovexattr(fd: u32, name_ptr: u64) -> u64 {
     if crate::task::scheduler::current_fd_get(fd).is_none() {
         return linux_err(EBADF);
     }
-    if name_ptr == 0 || super::handlers::helpers::read_user_str_safe(name_ptr).is_none() {
-        return linux_err(EFAULT);
+    if let Err(errno) = check_xattr_write(name_ptr) {
+        return linux_err(errno);
     }
     linux_err(ENODATA)
 }

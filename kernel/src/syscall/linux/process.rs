@@ -154,8 +154,22 @@ pub(super) fn linux_clone(
     // namespace support, reject these flags before selecting any clone path.
     // CLONE_NEWNS and CLONE_NEWCGROUP through CLONE_NEWNET.
     const NAMESPACE_FLAGS: u64 = 0x0002_0000 | 0x7e00_0000;
+    const CLONE_PARENT: u64 = 0x8000;
     let new_user = flags & namespace::CLONE_NEWUSER != 0;
     let new_pid = flags & namespace::CLONE_NEWPID != 0;
+    let clone_parent = if flags & CLONE_PARENT != 0 {
+        use crate::task::scheduler;
+        let parent = scheduler::current_parent_tid();
+        if new_pid || parent == 0 || !scheduler::thread_exists(parent)
+            || scheduler::current_linux_identity().is_init(scheduler::linux_process_id()) {
+            return linux_err(EINVAL);
+        }
+        Some(parent)
+    } else { None };
+    if (new_pid || flags & CLONE_THREAD != 0)
+        && crate::task::scheduler::current_linux_identity().child_pids.is_some() {
+        return linux_err(EINVAL);
+    }
     let new_network = flags & netns::CLONE_NEWNET != 0;
     let new_mounts = flags & namespace::CLONE_NEWNS != 0;
     const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID | namespace::CLONE_NEWNS | netns::CLONE_NEWNET | objects::FLAGS;
@@ -227,7 +241,7 @@ pub(super) fn linux_clone(
             if tls >= 0x0000_8000_0000_0000 { return linux_err(EINVAL); }
             Some(tls)
         } else { None };
-        let tid = handlers::sys_fork_scoped(&child, 0, 0, Some(id), child_tls);
+        let tid = handlers::sys_fork_scoped(&child, 0, 0, Some(id), child_tls, None);
         return if tid == u32::MAX { linux_err(ENOMEM) } else { tid as u64 };
     }
     if (flags & (CLONE_VM | CLONE_THREAD | CLONE_SETTLS)) != 0 {
@@ -389,7 +403,7 @@ pub(super) fn linux_clone(
             if new_mounts && !id.copy_mounts(current_linux_id(true)) { return linux_err(EPERM); }
             Some(id)
         } else { None };
-        handlers::sys_fork_scoped(&child_regs, child_tidptr, clear_child_tidptr, identity, None)
+        handlers::sys_fork_scoped(&child_regs, child_tidptr, clear_child_tidptr, identity, None, clone_parent)
     };
     #[cfg(not(target_arch = "x86_64"))]
     let child_tid = handlers::sys_fork(regs);
@@ -1657,10 +1671,17 @@ pub(super) fn linux_getgroups(size: i32, list_ptr: u64) -> u64 {
     1
 }
 
+fn may_set_ids(uid: bool) -> bool {
+    use crate::task::linux_identity::{CAP_SETGID, CAP_SETUID};
+    let identity = crate::task::scheduler::current_linux_identity();
+    let bit = if uid { CAP_SETUID } else { CAP_SETGID };
+    identity.scope.is_none() && current_linux_id(true) == 0 && identity.root_effective & bit != 0
+}
+
 pub(super) fn linux_setgroups(size: i32, _list_ptr: u64) -> u64 {
     use crate::task::scheduler;
     let mut id = scheduler::current_linux_identity();
-    if id.scope.is_some() || current_linux_id(true) != 0 {
+    if !may_set_ids(false) {
         return linux_err(EPERM);
     }
     if !(0..=1024).contains(&size) {
@@ -1690,7 +1711,7 @@ pub(super) fn linux_setres_id(real: u32, effective: u32, saved: u32, uid: bool) 
 
     if [real, effective, saved].iter().all(|v| *v == u32::MAX) { return 0; }
     let (old_real, old_effective, old_saved, _old_fs) = current_linux_ids(uid);
-    let privileged = old_effective == 0;
+    let privileged = may_set_ids(uid);
     if !privileged {
         for value in [real, effective, saved] {
             if value != u32::MAX
@@ -1737,7 +1758,7 @@ pub(super) fn linux_setfs_id(id: u32, uid: bool) -> u64 {
     if id > u16::MAX as u32 {
         return old as u64;
     }
-    if effective == 0 || id == real || id == effective || id == saved || id == old {
+    if may_set_ids(uid) || id == real || id == effective || id == saved || id == old {
         set_current_linux_ids(uid, None, None, None, Some(id as u16));
         return old as u64;
     }
@@ -1765,7 +1786,7 @@ pub(super) fn linux_set_root_or_current(id: u32, uid: bool) -> u64 {
         return linux_err(EINVAL);
     }
     let (real, effective, saved, _fs) = current_linux_ids(uid);
-    if effective == 0 {
+    if may_set_ids(uid) {
         return set_current_linux_ids(
             uid,
             Some(id as u16),
@@ -1823,6 +1844,7 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
             }
             0
         }
+        23 | 24 => namespace::bounding(arg2, option == 24),
         3 => crate::task::scheduler::current_linux_identity().dumpable as u64,
         4 if arg2 <= 1 => {
             let mut id = crate::task::scheduler::current_linux_identity();

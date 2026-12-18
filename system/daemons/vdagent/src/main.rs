@@ -13,7 +13,7 @@
 //! QEMU must be started with SPICE and virtio-serial:
 //! ```
 //! qemu-system-x86_64 ... \
-//!   -spice port=5930,disable-ticketing=on \
+//!   -spice port=5930,addr=127.0.0.1,disable-ticketing=on \
 //!   -device virtio-serial \
 //!   -chardev spicevmc,id=vdagent,debug=0,name=vdagent \
 //!   -device virtserialport,chardev=vdagent,name=com.redhat.spice.0
@@ -65,8 +65,8 @@ macro_rules! vd_debug { ($($a:tt)*) => { vd_log!(LogLevel::Debug, "DEBUG", $($a)
 /// VDAgent protocol version.
 const VD_AGENT_PROTOCOL: u32 = 1;
 
-/// VDI port numbers.
-const _VDP_CLIENT_PORT: u32 = 1;
+/// SPICE forwards agent messages to the viewer only on the client port.
+const VDP_CLIENT_PORT: u32 = 1;
 const VDP_SERVER_PORT: u32 = 2;
 
 /// VDAgent message types.
@@ -77,7 +77,6 @@ const VD_AGENT_CLIPBOARD: u32 = 4;
 const VD_AGENT_ANNOUNCE_CAPABILITIES: u32 = 6;
 const VD_AGENT_CLIPBOARD_GRAB: u32 = 7;
 const VD_AGENT_CLIPBOARD_REQUEST: u32 = 8;
-const VD_AGENT_CLIPBOARD_RELEASE: u32 = 9;
 
 /// Clipboard data types.
 const VD_AGENT_CLIPBOARD_UTF8_TEXT: u32 = 1;
@@ -125,8 +124,8 @@ const CMD_GET_CLIPBOARD: u32 = 0x1012;
 const CMD_REGISTER_SUB: u32 = 0x100C;
 const CMD_INJECT_POINTER: u32 = 0x1023;
 const RESP_CLIPBOARD_DATA: u32 = 0x2010;
-/// Hard upper bound regardless of config (sanity ceiling).
-const MAX_CLIPBOARD_SIZE: usize = 4 * 1024 * 1024;
+/// The compositor accepts at most 64 KiB.
+const MAX_CLIPBOARD_SIZE: usize = 65536;
 
 // ── Wire Format Structures ───────────────────────────────────────────────────
 
@@ -176,6 +175,9 @@ fn get_compositor_clipboard(comp_chan: u32, reply_chan: u32, sub_id: u32, buf: &
     for _ in 0..50 {
         while ipc::evt_chan_poll(reply_chan, sub_id, &mut response) {
             if response[0] == RESP_CLIPBOARD_DATA && response[4] == tid {
+                if response[3] != 0 {
+                    return 0;
+                } // Only share text.
                 let comp_shm_id = response[1];
                 let result_len = response[2] as usize;
                 let copy_len = result_len.min(buf.len());
@@ -205,67 +207,42 @@ fn get_compositor_clipboard(comp_chan: u32, reply_chan: u32, sub_id: u32, buf: &
 
 // ── VDAgent Message Construction ─────────────────────────────────────────────
 
-/// Build a complete VDI chunk + VDAgent message with the given payload.
-/// Write a fully built VDI chunk (chunk header + VDAgent message) to the
-/// virtio-serial port, with a debug-level hex dump of the first 32 bytes
-/// so the outbound wire stream is visible alongside the inbound dump.
-fn write_chunk(fd: u32, msg: &[u8]) {
-    if matches!(
-        unsafe { CURRENT_LOG_LEVEL },
-        LogLevel::Debug | LogLevel::Trace
-    ) {
-        let dump_len = msg.len().min(32);
-        let mut hex = String::new();
-        for b in &msg[..dump_len] {
-            let _ = core::fmt::write(&mut hex, format_args!("{:02x} ", b));
+/// A VDAgent message may span multiple 2 KiB VDI chunks. Never log the payload.
+fn send_message(fd: u32, msg_type: u32, payload: &[u8]) {
+    let mut msg = Vec::with_capacity(VD_AGENT_MSG_HDR_SIZE + payload.len());
+    msg.extend_from_slice(&VD_AGENT_PROTOCOL.to_le_bytes());
+    msg.extend_from_slice(&msg_type.to_le_bytes());
+    msg.extend_from_slice(&0u64.to_le_bytes());
+    msg.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    msg.extend_from_slice(payload);
+
+    let mut chunk = Vec::with_capacity(VDI_CHUNK_HDR_SIZE + 2048);
+    for part in msg.chunks(2048) {
+        chunk.clear();
+        chunk.extend_from_slice(&VDP_CLIENT_PORT.to_le_bytes());
+        chunk.extend_from_slice(&(part.len() as u32).to_le_bytes());
+        chunk.extend_from_slice(part);
+        let mut pending = chunk.as_slice();
+        while !pending.is_empty() {
+            let n = fs::write(fd, pending) as usize;
+            if n == 0 || n > pending.len() {
+                vd_warn!("virtio-serial write failed (message type {})", msg_type);
+                return;
+            }
+            pending = &pending[n..];
         }
-        vd_debug!(
-            "wire OUT: {}B {}{}",
-            msg.len(),
-            hex,
-            if msg.len() > dump_len { "..." } else { "" }
-        );
     }
-    fs::write(fd, msg);
-}
-
-fn build_message(msg_type: u32, payload: &[u8]) -> Vec<u8> {
-    let agent_size = VD_AGENT_MSG_HDR_SIZE + payload.len();
-    let total = VDI_CHUNK_HDR_SIZE + agent_size;
-    let mut buf = Vec::with_capacity(total);
-
-    // VDI chunk header
-    buf.extend_from_slice(&VDP_SERVER_PORT.to_le_bytes());
-    buf.extend_from_slice(&(agent_size as u32).to_le_bytes());
-
-    // VDAgent message header
-    buf.extend_from_slice(&VD_AGENT_PROTOCOL.to_le_bytes());
-    buf.extend_from_slice(&msg_type.to_le_bytes());
-    buf.extend_from_slice(&0u64.to_le_bytes()); // opaque
-    buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-
-    // Payload
-    buf.extend_from_slice(payload);
-    buf
 }
 
 /// Send an ANNOUNCE_CAPABILITIES message to the host.
-fn send_capabilities(fd: u32) {
-    // Capabilities bitmap: request=1, then capability bits.
+fn send_capabilities(fd: u32, request: bool) {
     // Bit layout: u32 request flag, then u32[] capability words.
     let mut payload = Vec::with_capacity(8);
-    // request = 1 (we are announcing, not replying)
-    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&(request as u32).to_le_bytes());
     // Capability word 0: clipboard + input. MOUSE_STATE / MONITORS_CONFIG must
     // be advertised before the SPICE host will route mouse events through the
     // vdagent channel — without these bits the host falls back to delivering
     // pointer events via the SPICE inputs channel (vmmouse / virtio-mouse-pci).
-    // Note: deliberately NOT advertising VD_AGENT_CAP_CLIPBOARD_SELECTION.
-    // QEMU's spice-server (8.2) often only offers BY_DEMAND (cap0=0x35077 in
-    // tests). If we claim SELECTION, the host expects a selection-byte prefix
-    // on every clipboard message (PRIMARY/CLIPBOARD) — but our send_clipboard_*
-    // helpers emit the simpler BY_DEMAND format without that prefix, so QEMU
-    // silently drops them. Advertising only BY_DEMAND aligns wire format.
     let cap_word: u32 = (1 << VD_AGENT_CAP_MOUSE_STATE)
         | (1 << VD_AGENT_CAP_MONITORS_CONFIG)
         | (1 << VD_AGENT_CAP_REPLY)
@@ -274,74 +251,74 @@ fn send_capabilities(fd: u32) {
         | (1 << VD_AGENT_CAP_MAX_CLIPBOARD);
     payload.extend_from_slice(&cap_word.to_le_bytes());
 
-    let msg = build_message(VD_AGENT_ANNOUNCE_CAPABILITIES, &payload);
-    write_chunk(fd, &msg);
+    send_message(fd, VD_AGENT_ANNOUNCE_CAPABILITIES, &payload);
 }
 
-/// Send ANNOUNCE_CAPABILITIES with request=0 — used when the host's own
-/// announce arrived with request=1 and is waiting for our reply.
-fn send_capabilities_reply(fd: u32) {
-    let mut payload = Vec::with_capacity(8);
-    payload.extend_from_slice(&0u32.to_le_bytes()); // request=0 (reply)
-    let cap_word: u32 = (1 << VD_AGENT_CAP_MOUSE_STATE)
-        | (1 << VD_AGENT_CAP_MONITORS_CONFIG)
-        | (1 << VD_AGENT_CAP_REPLY)
-        | (1 << VD_AGENT_CAP_CLIPBOARD_BY_DEMAND)
-        | (1 << VD_AGENT_CAP_CLIPBOARD_SELECTION)
-        | (1 << VD_AGENT_CAP_MAX_CLIPBOARD);
-    payload.extend_from_slice(&cap_word.to_le_bytes());
-    let msg = build_message(VD_AGENT_ANNOUNCE_CAPABILITIES, &payload);
-    write_chunk(fd, &msg);
+struct Clipboard {
+    selection: bool,
+    advertised: bool,
+    last: Vec<u8>,
+    limit: usize,
 }
 
-// VDAgent selection IDs (when CLIPBOARD_SELECTION cap is active).
-const VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD: u8 = 0;
-#[allow(dead_code)]
-const VD_AGENT_CLIPBOARD_SELECTION_PRIMARY: u8 = 1;
-#[allow(dead_code)]
-const VD_AGENT_CLIPBOARD_SELECTION_SECONDARY: u8 = 2;
+impl Clipboard {
+    fn send(&self, fd: u32, kind: u32, data: &[u8]) {
+        let mut payload = Vec::with_capacity(8 + data.len());
+        if self.selection {
+            payload.extend_from_slice(&[0; 4]);
+        }
+        payload.extend_from_slice(&VD_AGENT_CLIPBOARD_UTF8_TEXT.to_le_bytes());
+        payload.extend_from_slice(data);
+        send_message(fd, kind, &payload);
+    }
 
-/// 4-byte selection prefix used when CLIPBOARD_SELECTION is negotiated:
-/// [u8 selection][u8 reserved[3]].
-fn selection_prefix(sel: u8) -> [u8; 4] {
-    [sel, 0, 0, 0]
+    fn receive(&mut self, fd: u32, comp_chan: u32, kind: u32, payload: &[u8]) {
+        // X11 PRIMARY changes on selection alone. It must not replace CLIPBOARD.
+        let payload = if self.selection {
+            if payload.len() < 4 || payload[0] != 0 {
+                return;
+            }
+            &payload[4..]
+        } else {
+            payload
+        };
+        if kind == VD_AGENT_CLIPBOARD_GRAB {
+            if payload
+                .chunks_exact(4)
+                .any(|t| read_u32_le(t, 0) == VD_AGENT_CLIPBOARD_UTF8_TEXT)
+            {
+                vd_debug!("host grabbed clipboard");
+                self.advertised = false;
+                self.send(fd, VD_AGENT_CLIPBOARD_REQUEST, &[]);
+            }
+        } else if read_u32_le(payload, 0) == VD_AGENT_CLIPBOARD_UTF8_TEXT {
+            if kind == VD_AGENT_CLIPBOARD_REQUEST {
+                // Return the text we advertised, never a later unrelated selection.
+                if self.advertised {
+                    self.send(fd, VD_AGENT_CLIPBOARD, &self.last);
+                }
+            } else {
+                let text = &payload[4..];
+                if !text.is_empty()
+                    && text.len() <= self.limit
+                    && core::str::from_utf8(text).is_ok()
+                {
+                    vd_debug!("received clipboard data ({} bytes) <- host", text.len());
+                    set_compositor_clipboard(comp_chan, text);
+                    // Do not grab the host clipboard back on the next compositor poll.
+                    self.last.clear();
+                    self.last.extend_from_slice(text);
+                }
+            }
+        }
+    }
 }
 
-/// Send a CLIPBOARD_GRAB to tell the host we have new clipboard data.
-fn send_clipboard_grab(fd: u32) {
-    let mut payload = Vec::with_capacity(8);
-    payload.extend_from_slice(&selection_prefix(VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD));
-    payload.extend_from_slice(&VD_AGENT_CLIPBOARD_UTF8_TEXT.to_le_bytes());
-    let msg = build_message(VD_AGENT_CLIPBOARD_GRAB, &payload);
-    write_chunk(fd, &msg);
-}
-
-/// Send clipboard data to the host.
-fn send_clipboard_data(fd: u32, data: &[u8]) {
-    let mut payload = Vec::with_capacity(8 + data.len());
-    payload.extend_from_slice(&selection_prefix(VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD));
-    payload.extend_from_slice(&VD_AGENT_CLIPBOARD_UTF8_TEXT.to_le_bytes());
-    payload.extend_from_slice(data);
-    let msg = build_message(VD_AGENT_CLIPBOARD, &payload);
-    write_chunk(fd, &msg);
-}
-
-/// Send a CLIPBOARD_RELEASE to release clipboard ownership.
-#[allow(dead_code)]
-fn send_clipboard_release(fd: u32) {
-    let msg = build_message(VD_AGENT_CLIPBOARD_RELEASE, &[]);
-    write_chunk(fd, &msg);
-}
-
-/// Acknowledge a request from the host. SPICE expects a `VD_AGENT_REPLY` after
-/// `VD_AGENT_MONITORS_CONFIG` and similar configuration messages so it knows
-/// the agent is alive and the request was consumed.
 fn send_reply(fd: u32, reply_to: u32, error: u32) {
     let mut payload = Vec::with_capacity(8);
     payload.extend_from_slice(&reply_to.to_le_bytes());
     payload.extend_from_slice(&error.to_le_bytes());
-    let msg = build_message(VD_AGENT_REPLY, &payload);
-    write_chunk(fd, &msg);
+    send_message(fd, VD_AGENT_REPLY, &payload);
 }
 
 /// Inject an absolute-positioned pointer event. We shift the SPICE button
@@ -370,22 +347,6 @@ fn read_u32_le(buf: &[u8], offset: usize) -> u32 {
         buf[offset + 1],
         buf[offset + 2],
         buf[offset + 3],
-    ])
-}
-
-fn read_u64_le(buf: &[u8], offset: usize) -> u64 {
-    if offset + 8 > buf.len() {
-        return 0;
-    }
-    u64::from_le_bytes([
-        buf[offset],
-        buf[offset + 1],
-        buf[offset + 2],
-        buf[offset + 3],
-        buf[offset + 4],
-        buf[offset + 5],
-        buf[offset + 6],
-        buf[offset + 7],
     ])
 }
 
@@ -571,11 +532,9 @@ fn handle_monitors_config(payload: &[u8]) {
 fn handle_agent_message(
     fd: u32,
     comp_chan: u32,
-    reply_chan: u32,
-    sub_id: u32,
     msg_type: u32,
     payload: &[u8],
-    host_has_clipboard: &mut bool,
+    clipboard: &mut Clipboard,
     last_pointer: &mut PointerState,
 ) {
     match msg_type {
@@ -604,56 +563,15 @@ fn handle_agent_message(
                 has_clip_demand,
                 has_clip_sel
             );
+            clipboard.selection = has_clip_sel;
             if request == 1 {
-                send_capabilities_reply(fd);
+                send_capabilities(fd, false);
                 vd_debug!("sent caps reply");
             }
         }
 
-        VD_AGENT_CLIPBOARD_GRAB => {
-            // With CLIPBOARD_SELECTION negotiated, payload starts with
-            // [u8 selection][u8 reserved[3]], then list of u32 types.
-            *host_has_clipboard = true;
-            vd_debug!("host grabbed clipboard (payload={}B)", payload.len());
-
-            // Reply with CLIPBOARD_REQUEST (UTF8_TEXT) — same selection prefix.
-            let mut req_payload = Vec::with_capacity(8);
-            req_payload
-                .extend_from_slice(&selection_prefix(VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD));
-            req_payload.extend_from_slice(&VD_AGENT_CLIPBOARD_UTF8_TEXT.to_le_bytes());
-            let msg = build_message(VD_AGENT_CLIPBOARD_REQUEST, &req_payload);
-            write_chunk(fd, &msg);
-        }
-
-        VD_AGENT_CLIPBOARD_REQUEST => {
-            vd_debug!("host requests clipboard data");
-            let mut clip_buf = [0u8; 4096];
-            let clip_len = get_compositor_clipboard(comp_chan, reply_chan, sub_id, &mut clip_buf);
-            if clip_len > 0 {
-                send_clipboard_data(fd, &clip_buf[..clip_len]);
-            } else {
-                send_clipboard_data(fd, &[]);
-            }
-        }
-
-        VD_AGENT_CLIPBOARD => {
-            // With CLIPBOARD_SELECTION negotiated, payload starts with the
-            // 4-byte selection prefix, then [u32 type][data...].
-            if payload.len() >= 8 {
-                let _selection = payload[0];
-                let _clip_type = read_u32_le(payload, 4);
-                let data = &payload[8..];
-                if !data.is_empty() {
-                    vd_debug!("received clipboard data ({} bytes) <- host", data.len());
-                    set_compositor_clipboard(comp_chan, data);
-                }
-            }
-            *host_has_clipboard = false;
-        }
-
-        VD_AGENT_CLIPBOARD_RELEASE => {
-            *host_has_clipboard = false;
-            vd_debug!("host released clipboard");
+        VD_AGENT_CLIPBOARD_GRAB | VD_AGENT_CLIPBOARD_REQUEST | VD_AGENT_CLIPBOARD => {
+            clipboard.receive(fd, comp_chan, msg_type, payload);
         }
 
         VD_AGENT_MOUSE_STATE => {
@@ -798,7 +716,7 @@ fn open_port(cfg: &VdAgentConfig) -> (u32, String) {
         v
     };
     for path in candidates.iter() {
-        let fd = fs::open(path.as_str(), 2 /* O_RDWR */);
+        let fd = fs::open(path.as_str(), fs::O_WRITE);
         if fd != u32::MAX {
             return (fd, path.clone());
         }
@@ -875,7 +793,7 @@ fn main() {
     vd_debug!("connected to compositor");
 
     // Announce our capabilities to the host.
-    send_capabilities(fd);
+    send_capabilities(fd, true);
     vd_debug!("announced capabilities");
     if let Some(lifecycle) = lifecycle.as_mut() {
         let _ = lifecycle.notify_ready();
@@ -883,7 +801,12 @@ fn main() {
     }
 
     // State
-    let mut host_has_clipboard = false;
+    let mut clipboard = Clipboard {
+        selection: false,
+        advertised: false,
+        last: Vec::new(),
+        limit: cfg.max_clipboard_bytes.min(MAX_CLIPBOARD_SIZE),
+    };
     let mut last_pointer = PointerState {
         x: 0,
         y: 0,
@@ -894,19 +817,18 @@ fn main() {
     // fire a GRAB on the first poll. If we did, spice-gtk would mark the
     // guest as the clipboard owner before any user action, and host->guest
     // sync would be blocked until the agent observed an explicit RELEASE.
-    let mut last_clipboard: Vec<u8> = Vec::new();
-    {
-        let mut buf = [0u8; 4096];
-        let len = get_compositor_clipboard(comp_chan, reply_chan, sub_id, &mut buf) as usize;
-        if len > 0 && len <= buf.len() {
-            last_clipboard.extend_from_slice(&buf[..len]);
-            vd_debug!("startup baseline clipboard: {} bytes", len);
-        }
+    let mut clip_buf = alloc::vec![0u8; MAX_CLIPBOARD_SIZE];
+    let len = get_compositor_clipboard(comp_chan, reply_chan, sub_id, &mut clip_buf);
+    if len <= clipboard.limit {
+        clipboard.last.extend_from_slice(&clip_buf[..len]);
     }
     let mut last_clipboard_check: u32 = 0;
 
     // Reassembly buffer for partial VDI chunk reads.
     let mut reassembly_buf: Vec<u8> = Vec::new();
+    // Server pointer messages may arrive between client clipboard chunks.
+    let mut client = Vec::new();
+    let mut server = Vec::new();
 
     loop {
         // ── Read from virtio-serial (non-blocking) ───────────────────────
@@ -914,23 +836,6 @@ fn main() {
         let n = fs::read(fd, &mut read_buf);
         if n > 0 && n != u32::MAX {
             let n = n as usize;
-            // Wire dump (debug-only): first 32 bytes of every inbound read.
-            if matches!(
-                unsafe { CURRENT_LOG_LEVEL },
-                LogLevel::Debug | LogLevel::Trace
-            ) {
-                let dump_len = n.min(32);
-                let mut hex = String::new();
-                for b in &read_buf[..dump_len] {
-                    let _ = core::fmt::write(&mut hex, format_args!("{:02x} ", b));
-                }
-                vd_debug!(
-                    "wire IN: {}B {}{}",
-                    n,
-                    hex,
-                    if n > dump_len { "..." } else { "" }
-                );
-            }
             reassembly_buf.extend_from_slice(&read_buf[..n]);
 
             // Process complete messages from the reassembly buffer.
@@ -939,43 +844,47 @@ fn main() {
                     break; // Need more data for chunk header.
                 }
 
-                let _chunk_port = read_u32_le(&reassembly_buf, 0);
                 let chunk_size = read_u32_le(&reassembly_buf, 4) as usize;
-
-                let total_needed = VDI_CHUNK_HDR_SIZE + chunk_size;
-                if reassembly_buf.len() < total_needed {
-                    break; // Need more data for full chunk.
+                if chunk_size > MAX_CLIPBOARD_SIZE + 64 {
+                    vd_error!("invalid VDI chunk size");
+                    return;
                 }
-
-                // We have a complete chunk. Parse the VDAgent message inside.
-                let chunk_data = &reassembly_buf[VDI_CHUNK_HDR_SIZE..total_needed];
-
-                if chunk_size >= VD_AGENT_MSG_HDR_SIZE {
-                    let _protocol = read_u32_le(chunk_data, 0);
-                    let msg_type = read_u32_le(chunk_data, 4);
-                    let _opaque = read_u64_le(chunk_data, 8);
-                    let msg_size = read_u32_le(chunk_data, 16) as usize;
-
-                    let payload_start = VD_AGENT_MSG_HDR_SIZE;
-                    let payload_end =
-                        payload_start + msg_size.min(chunk_size - VD_AGENT_MSG_HDR_SIZE);
-                    let payload = &chunk_data[payload_start..payload_end];
-
+                let end = VDI_CHUNK_HDR_SIZE + chunk_size;
+                if reassembly_buf.len() < end {
+                    break;
+                }
+                let message = match read_u32_le(&reassembly_buf, 0) {
+                    VDP_CLIENT_PORT => &mut client,
+                    VDP_SERVER_PORT => &mut server,
+                    _ => {
+                        reassembly_buf.drain(..end);
+                        continue;
+                    }
+                };
+                message.extend_from_slice(&reassembly_buf[VDI_CHUNK_HDR_SIZE..end]);
+                reassembly_buf.drain(..end);
+                while message.len() >= VD_AGENT_MSG_HDR_SIZE {
+                    let msg_size = read_u32_le(message, 16) as usize;
+                    if read_u32_le(message, 0) != VD_AGENT_PROTOCOL
+                        || msg_size > 4 * 1024 * 1024 + 8
+                    {
+                        vd_error!("invalid VDAgent message header");
+                        return;
+                    }
+                    let end = VD_AGENT_MSG_HDR_SIZE + msg_size;
+                    if message.len() < end {
+                        break;
+                    }
                     handle_agent_message(
                         fd,
                         comp_chan,
-                        reply_chan,
-                        sub_id,
-                        msg_type,
-                        payload,
-                        &mut host_has_clipboard,
+                        read_u32_le(message, 4),
+                        &message[VD_AGENT_MSG_HDR_SIZE..end],
+                        &mut clipboard,
                         &mut last_pointer,
                     );
+                    message.drain(..end);
                 }
-
-                // Remove processed chunk from reassembly buffer.
-                let remaining = reassembly_buf[total_needed..].to_vec();
-                reassembly_buf = remaining;
             }
         }
 
@@ -984,18 +893,19 @@ fn main() {
         if now.wrapping_sub(last_clipboard_check) >= cfg.clipboard_poll_ms {
             last_clipboard_check = now;
 
-            let mut clip_buf = [0u8; 4096];
             let clip_len = get_compositor_clipboard(comp_chan, reply_chan, sub_id, &mut clip_buf);
-            if clip_len > 0 {
+            if clip_len > 0 && clip_len <= clipboard.limit {
                 let clip_data = &clip_buf[..clip_len];
-                if clip_data != last_clipboard.as_slice() {
-                    last_clipboard.clear();
-                    last_clipboard.extend_from_slice(clip_data);
+                if clip_data != clipboard.last.as_slice() && core::str::from_utf8(clip_data).is_ok()
+                {
+                    clipboard.last.clear();
+                    clipboard.last.extend_from_slice(clip_data);
                     vd_debug!(
                         "local clipboard changed ({} bytes) -> host",
                         clip_data.len()
                     );
-                    send_clipboard_grab(fd);
+                    clipboard.advertised = true;
+                    clipboard.send(fd, VD_AGENT_CLIPBOARD_GRAB, &[]);
                 }
             }
         }
