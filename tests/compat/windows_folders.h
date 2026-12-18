@@ -17,6 +17,21 @@ static int user_environment_test(void) {
     Token token = GetProcAddress(GetModuleHandleA("advapi32.dll"), "OpenProcessToken");
     if (!load || !unload || !token || !close)
         return 0;
+    uintptr_t slc = load("slc.dll");
+    unsigned (__stdcall *dword)(const uint16_t *, unsigned *) =
+        GetProcAddress(slc, "SLGetWindowsInformationDWORD");
+    unsigned (__stdcall *info)(const uint16_t *, unsigned *, unsigned *, void **) =
+        GetProcAddress(slc, "SLGetWindowsInformation");
+    unsigned (__stdcall *connect)(uintptr_t *) = GetProcAddress(slc, "SLOpen");
+    unsigned value = 42, size = 1;
+    void *data = &size;
+    uintptr_t context = 1;
+    if (!slc || !dword || !info || !connect || dword(0, &value) != 0x80070057u ||
+        dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
+        info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
+        connect(0) != 0x80070057u || connect(&context) != 0x80070424u || context ||
+        !unload(slc))
+        return 0;
     uintptr_t env = load("userenv.dll"), h;
     Expand expand = GetProcAddress(env, "ExpandEnvironmentStringsForUserW");
     uint16_t out[128];

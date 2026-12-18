@@ -709,7 +709,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "gdiplus.dll") ||
          equals(name, "shlwapi.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
-         equals(name, "userenv.dll") ||
+         equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
         return U(&__ImageBase);
     if ((search & 0x200) && prefer_system)

@@ -147,6 +147,7 @@ fn build_graphics() {
         "math",
         "strtod",
         "random",
+        "licensing",
         "memory_status",
         "heap_size",
         "rpc",
@@ -211,7 +212,7 @@ fn build_graphics() {
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "rstrtmgr" | "msdelta" | "bcrypt"
-            | "math" | "strtod" | "random" | "memory_status" | "heap_size" | "rpc" | "ndr"
+            | "math" | "strtod" | "random" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr"
             | "xml_parser" | "xml_dom" | "automation" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
             }
