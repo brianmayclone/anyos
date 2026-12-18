@@ -76,7 +76,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetModuleHandleExA GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "GetModuleHandleExA GetModuleHandleW WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollChild WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect RegisterWindowMessageW WxeWindowOwner WxeTryMessage WxePostQuit"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
@@ -131,6 +131,7 @@ fn build_graphics() {
         "find",
         "calendar",
         "version",
+        "resource",
         "pipes",
         "children",
         "http",
@@ -159,7 +160,7 @@ fn build_graphics() {
     ] {
         let file = match source {
             "completion" | "timer" | "timer_queue" | "messages" | "token" | "nls" | "find" | "calendar" | "version"
-            | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format" => {
+            | "resource" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

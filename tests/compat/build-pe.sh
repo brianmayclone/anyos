@@ -109,6 +109,11 @@ EXPORTS
  GetSystemWindowsDirectoryA
  GetSystemWow64DirectoryA
  GetModuleHandleA
+ FindResourceW
+ FindResourceA
+ LoadResource
+ SizeofResource
+ LockResource
  K32GetModuleFileNameExA
  K32GetModuleFileNameExW
  QueryFullProcessImageNameA

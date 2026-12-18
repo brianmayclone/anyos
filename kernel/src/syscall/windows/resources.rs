@@ -61,7 +61,7 @@ fn named_entry(root: u64, size: u64, off: u64, name: &str) -> Option<u32> {
     None
 }
 
-fn resource(base: u64, kind: u32, name: u32, named: Option<&str>) -> Option<(u64, u64)> {
+fn resource(base: u64, kind: u64, name: u32, named: Option<&str>) -> Option<(u64, u64)> {
     let base = if base == 0 {
         wxe_get_module_handle(0, true)
     } else {
@@ -92,11 +92,11 @@ fn resource(base: u64, kind: u32, name: u32, named: Option<&str>) -> Option<(u64
     let root = base + rva;
     let mut off = 0;
     let named_kind = if kind > 65535 {
-        Some(read_user_utf16_z(kind as u64, 256)?)
+        Some(read_user_utf16_z(kind, 256)?)
     } else {
         None
     };
-    for (id, label) in [(kind, named_kind.as_deref()), (name, named)] {
+    for (id, label) in [(kind as u32, named_kind.as_deref()), (name, named)] {
         let child = if let Some(label) = label {
             named_entry(root, size, off, label)?
         } else {
@@ -121,7 +121,7 @@ fn resource(base: u64, kind: u32, name: u32, named: Option<&str>) -> Option<(u64
 
 /// Expose a bounded view of a resource in the calling process's mapped
 /// module. Template decoding and callbacks stay in the PE runtime.
-pub(super) fn find(base: u64, kind: u32, key: u64, size: u64) -> Option<u64> {
+pub(super) fn find(base: u64, kind: u64, key: u64, size: u64) -> Option<u64> {
     let name = if key > 65535 {
         Some(read_user_utf16_z(key, 256)?)
     } else {

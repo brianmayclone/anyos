@@ -104,6 +104,7 @@ static int test_mutex_access(void) {
     return 0;
 }
 #include "windows_process.h"
+#include "windows_resources64.h"
 #include "windows_version.h"
 #include "windows_children.h"
 #include "windows_nls.h"
@@ -228,6 +229,7 @@ void test_runtime(void) {
     test_messages();
     test_process();
     test_file_version();
+    test_resources64();
     int copy_error = test_copy_file();
     if (copy_error)
         ExitProcess(copy_error);
