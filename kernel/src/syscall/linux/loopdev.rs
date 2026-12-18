@@ -282,7 +282,11 @@ fn attach(file: u16, ns: u32, fd: u32, name: [u8; 64]) -> Result<u64, i32> {
         return Err(EBADF);
     }
     let (ty, size, _, _) = vfs::fstat(global_id).map_err(fs_errno)?;
-    if ty != FileType::Regular || size == 0 || size > 16 << 20 || size % 512 != 0 {
+    if ty != FileType::Regular
+        || size == 0
+        || size > vfs::tmpfs::squashfs::MAX_VOLUME as u64
+        || size % 512 != 0
+    {
         return Err(EINVAL);
     }
     let backing = Arc::new(Backing {

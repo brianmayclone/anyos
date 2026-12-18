@@ -37,6 +37,9 @@ struct Image<F> {
     fragments: u64,
     fragment_count: u32,
     metadata_budget: usize,
+    // Traversing a directory often reads hundreds of inodes in the same
+    // compressed block. Keep one block per region, never the whole table.
+    cache: [Option<(u64, u64, Vec<u8>)>; 2],
 }
 
 /// Read a relative path into memory, up to limit bytes. The callback must fill
@@ -122,6 +125,7 @@ fn lookup<F: FnMut(u64, &mut [u8]) -> bool>(
         fragments: qword(&sb, 80)?,
         fragment_count: dword(&sb, 16)?,
         metadata_budget: 1024,
+        cache: [None, None],
     };
     let mut inode = qword(&sb, 32)?;
     if path.is_empty() {
@@ -177,22 +181,33 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
         }
         let mut out = Vec::with_capacity(len);
         while out.len() < len {
-            self.metadata_budget = self.metadata_budget.checked_sub(1).ok_or(INVALID)?;
-            let header = word(&self.raw(pos, 2)?, 0)?;
-            let n = (header & 0x7fff) as usize;
-            pos += 2;
-            let next = pos.checked_add(n as u64).ok_or(INVALID)?;
-            if next > end {
+            let region = usize::from(pos >= self.directories);
+            if !self.cache[region]
+                .as_ref()
+                .is_some_and(|(key, _, _)| *key == pos)
+            {
+                self.metadata_budget = self.metadata_budget.checked_sub(1).ok_or(INVALID)?;
+                let header = word(&self.raw(pos, 2)?, 0)?;
+                let n = (header & 0x7fff) as usize;
+                let start = pos.checked_add(2).ok_or(INVALID)?;
+                let next = start.checked_add(n as u64).ok_or(INVALID)?;
+                if next > end {
+                    return Err(INVALID);
+                }
+                let block = self.decode(start, n, header & 0x8000 != 0, META)?;
+                self.cache[region] = Some((pos, next, block));
+            }
+            let (_, next, block) = self.cache[region].as_ref().ok_or(INVALID)?;
+            if *next > end {
                 return Err(INVALID);
             }
-            let block = self.decode(pos, n, header & 0x8000 != 0, META)?;
             if off >= block.len() {
                 return Err(INVALID);
             }
             let take = (len - out.len()).min(block.len() - off);
             out.extend_from_slice(&block[off..off + take]);
             off = 0;
-            pos = next;
+            pos = *next;
         }
         Ok(out)
     }
@@ -270,6 +285,10 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
     }
 
     fn file(&mut self, inode: u64, limit: usize) -> Result<Vec<u8>> {
+        self.window(inode, limit, 0, limit)
+    }
+
+    fn window(&mut self, inode: u64, limit: usize, begin: usize, count: usize) -> Result<Vec<u8>> {
         let node = self.inode(inode, 32)?;
         let (header, mut pos, size, frag, off) = match word(&node, 0)? {
             2 => (
@@ -301,24 +320,42 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
             size / self.block
         };
         let node = self.inode(inode, header + blocks * 4)?;
+        let end = begin.saturating_add(count).min(size);
         let mut out = Vec::new();
-        out.try_reserve_exact(size)
+        if begin >= end {
+            return Ok(out);
+        }
+        out.try_reserve_exact(end - begin)
             .map_err(|_| "insufficient memory for file")?;
         for i in 0..blocks {
+            let at = i * self.block;
+            if at >= end {
+                break;
+            }
             let desc = dword(&node, header + 4 * i)?;
-            let expected = (size - out.len()).min(self.block);
-            if desc == 0 {
-                out.resize(out.len() + expected, 0);
-            } else {
-                let block = self.data(pos, desc)?;
-                if block.len() != expected {
-                    return Err(INVALID);
+            let expected = (size - at).min(self.block);
+            if begin < at + expected {
+                let first = begin.saturating_sub(at);
+                let last = (end - at).min(expected);
+                if desc == 0 {
+                    out.resize(out.len() + last - first, 0);
+                } else {
+                    let block = self.data(pos, desc)?;
+                    if block.len() != expected {
+                        return Err(INVALID);
+                    }
+                    out.extend_from_slice(&block[first..last]);
                 }
-                out.extend_from_slice(&block);
-                pos += (desc & 0x00ff_ffff) as u64;
+            }
+            pos = pos
+                .checked_add((desc & 0x00ff_ffff) as u64)
+                .ok_or(INVALID)?;
+            if desc >> 25 != 0 || pos > self.inodes {
+                return Err(INVALID);
             }
         }
-        if out.len() < size {
+        let at = blocks * self.block;
+        if at < end {
             if frag >= self.fragment_count {
                 return Err(INVALID);
             }
@@ -332,51 +369,104 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
             let block = self.data(qword(&entry, 0)?, dword(&entry, 8)?)?;
             let tail = block
                 .get(off as usize..)
-                .and_then(|b| b.get(..size - out.len()))
+                .and_then(|b| b.get(..size - at))
                 .ok_or(INVALID)?;
-            out.extend_from_slice(tail);
+            out.extend_from_slice(&tail[begin.saturating_sub(at)..end - at]);
         }
         Ok(out)
     }
 }
 
-/// Visit a bounded, link-free filesystem in parent-first order. The index
-/// of the root is 0. No callbacks for children of a rejected node are made.
-/// Callers must discard the entire partial tree on error.
-pub fn walk(
+/// A validated directory record. Parent indices refer to earlier callbacks.
+pub struct Record<'a> {
+    pub parent: usize,
+    pub name: &'a str,
+    pub mode: u16,
+    pub mtime: u32,
+    pub inode: u64,
+    pub kind: Kind,
+    pub size: usize,
+    pub link: Option<&'a str>,
+}
+
+/// Read only data blocks that intersect the requested interval. The inode
+/// reference is from walk() on the same immutable image.
+pub fn read_range(
+    read: impl FnMut(u64, &mut [u8]) -> bool,
+    size: u64,
+    inode: u64,
+    limit: usize,
+    begin: usize,
+    count: usize,
+) -> Result<Vec<u8>> {
+    let (mut image, _) = lookup(read, size, "")?;
+    image.window(inode, limit, begin, count)
+}
+
+/// Visit a bounded filesystem in parent-first order. The root has index
+/// zero. Link values are metadata only. Never traverse them here.
+pub fn walk_index(
     read: impl FnMut(u64, &mut [u8]) -> bool,
     size: u64,
     nodes: usize,
     file_limit: usize,
-    mut emit: impl FnMut(usize, &str, u16, u32, Option<&[u8]>) -> Result<()>,
+    mut emit: impl FnMut(Record<'_>) -> Result<()>,
 ) -> Result<()> {
     let (mut image, root) = lookup(read, size, "")?;
     if nodes == 0 || !matches!(image.codec, 1 | 3 | 4) {
         return Err(INVALID);
     }
+    image.metadata_budget = nodes.min(65536);
     let mut queue = vec![(0, Vec::new(), root, Kind::Directory, 0)];
     let mut index = 0;
+    let mut strings = 4 << 20;
     while index < queue.len() {
         let (parent, name, inode, kind, depth) = &queue[index];
         let (inode, depth) = (*inode, *depth);
         let header = image.inode(inode, 16)?;
-        let content = match (*kind, word(&header, 0)?) {
-            (Kind::Directory, 1 | 8) => None,
-            (Kind::File, 2 | 9) => Some(image.file(inode, file_limit)?),
-            _ => return Err("unsupported SquashFS inode type"),
-        };
-        emit(
-            *parent,
-            core::str::from_utf8(name).map_err(|_| INVALID)?,
-            word(&header, 2)?,
-            dword(&header, 8)?,
-            content.as_deref(),
-        )?;
-        if content.is_none() {
-            image.visit(inode, |name, kind, child| {
-                if queue.len() >= nodes || depth >= 32 || name.len() > 255 {
+        let mut target = None;
+        let size = match (*kind, word(&header, 0)?) {
+            (Kind::Directory, 1 | 8) | (Kind::Special, 4 | 5 | 11 | 12) => 0,
+            (Kind::File, 2) => dword(&image.inode(inode, 32)?, 28)? as u64,
+            (Kind::File, 9) => qword(&image.inode(inode, 32)?, 24)?,
+            (Kind::Link, 3 | 10) => {
+                let n = dword(&image.inode(inode, 24)?, 20)? as usize;
+                if !(1..=4095).contains(&n) || n > strings {
                     return Err(INVALID);
                 }
+                strings -= n;
+                let link = image.inode(inode, 24 + n)?;
+                if link[24..].contains(&0) {
+                    return Err(INVALID);
+                }
+                target = Some(link);
+                n as u64
+            }
+            _ => return Err("unsupported SquashFS inode type"),
+        };
+        if size > file_limit as u64 {
+            return Err(INVALID);
+        }
+        emit(Record {
+            parent: *parent,
+            name: core::str::from_utf8(name).map_err(|_| INVALID)?,
+            mode: word(&header, 2)?,
+            mtime: dword(&header, 8)?,
+            kind: *kind,
+            inode,
+            size: size as usize,
+            link: target
+                .as_ref()
+                .map(|b| core::str::from_utf8(&b[24..]))
+                .transpose()
+                .map_err(|_| INVALID)?,
+        })?;
+        if *kind == Kind::Directory {
+            image.visit(inode, |name, kind, child| {
+                if queue.len() >= nodes || depth >= 32 || name.len() > 255 || name.len() > strings {
+                    return Err(INVALID);
+                }
+                strings -= name.len();
                 queue.push((index, name.to_vec(), child, kind, depth + 1));
                 Ok(false)
             })?;

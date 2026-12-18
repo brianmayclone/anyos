@@ -63,6 +63,14 @@ pub(crate) struct Quota {
 }
 
 impl Quota {
+    fn inode_pool(&self) -> (&'static AtomicUsize, usize) {
+        if self.squashfs {
+            (&squashfs::INODES, 2 * squashfs::MAX_ENTRIES)
+        } else {
+            (&NODES, GLOBAL_NODES)
+        }
+    }
+
     fn pool(&self) -> (&'static AtomicUsize, usize) {
         if self.shared_memory {
             (&SHM_PAGES, self.max_pages * 2)
@@ -92,6 +100,7 @@ impl Quota {
 }
 
 enum Storage {
+    Squash(Arc<squashfs::Snapshot>, u64),
     Bytes(Vec<Vec<u8>>),
     #[cfg(target_arch = "x86_64")]
     Shared(shm::Object),
@@ -108,6 +117,7 @@ impl Storage {
 
     fn resize(&mut self, len: usize) -> Result<(), FsError> {
         let pages = match self {
+            Self::Squash(..) => return Err(FsError::ReadOnly),
             Self::Bytes(pages) => pages,
             #[cfg(target_arch = "x86_64")]
             Self::Shared(object) => return object.resize(len as u64),
@@ -191,6 +201,7 @@ impl Data {
 
     fn read(&self, start: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         let pages = match &self.storage {
+            Storage::Squash(image, inode) => return image.read(*inode, start, buf),
             Storage::Bytes(pages) => pages,
             #[cfg(target_arch = "x86_64")]
             Storage::Shared(object) => {
@@ -223,9 +234,11 @@ pub(crate) struct Node {
 
 impl Drop for Node {
     fn drop(&mut self) {
-        self.quota.release(self.data.lock().len.div_ceil(PAGE));
+        if !self.quota.squashfs {
+            self.quota.release(self.data.lock().len.div_ceil(PAGE));
+        }
         self.quota.nodes.fetch_sub(1, Ordering::Release);
-        NODES.fetch_sub(1, Ordering::Release);
+        self.quota.inode_pool().0.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -238,7 +251,8 @@ impl Node {
         link: Option<&str>,
     ) -> Result<Arc<Self>, FsError> {
         charge(&quota.nodes, 1, quota.max_nodes)?;
-        if let Err(e) = charge(&NODES, 1, GLOBAL_NODES) {
+        let (counter, limit) = quota.inode_pool();
+        if let Err(e) = charge(counter, 1, limit) {
             quota.nodes.fetch_sub(1, Ordering::Release);
             return Err(e);
         }
@@ -279,6 +293,9 @@ impl Node {
     }
 
     pub(super) fn check(&self, needed: u16) -> Result<(), FsError> {
+        if self.quota.squashfs && self.kind == FileType::Device {
+            return Err(FsError::PermissionDenied);
+        }
         let uid = scheduler::current_thread_uid();
         let shift = if self.uid == uid {
             6
@@ -382,6 +399,11 @@ struct Tree {
 
 impl Tree {
     fn find(&self, parent: u32, name: &str) -> Option<usize> {
+        if self.entries[0].node.quota.squashfs {
+            return self.entries.binary_search_by(|e| {
+                e.parent.cmp(&parent).then_with(|| e.name.as_str().cmp(name))
+            }).ok();
+        }
         self.entries
             .iter()
             .position(|e| e.parent == parent && e.name == name)
@@ -481,8 +503,12 @@ impl Volume {
         let shared_memory = matches!(backing, Backing::SharedMemory);
         let squashfs = matches!(backing, Backing::SquashFs);
         let noexec = noexec || squashfs;
-        let max = if shared_memory { SHM_MAX_PAGES * PAGE } else { MAX_BYTES };
-        if !(1..=max).contains(&bytes) || !(1..=MAX_NODES).contains(&nodes) {
+        let (max, max_nodes) = match backing {
+            Backing::Private => (MAX_BYTES, MAX_NODES),
+            Backing::SharedMemory => (SHM_MAX_PAGES * PAGE, MAX_NODES),
+            Backing::SquashFs => (squashfs::MAX_VOLUME, squashfs::MAX_ENTRIES),
+        };
+        if !(1..=max).contains(&bytes) || !(1..=max_nodes).contains(&nodes) {
             return Err(FsError::InvalidPath);
         }
         let id = NEXT_DEVICE
@@ -852,6 +878,7 @@ impl Handle {
             data.resize(&self.node.quota, end as u64)?;
         }
         match &mut data.storage {
+            Storage::Squash(..) => return Err(FsError::ReadOnly),
             Storage::Bytes(pages) => {
                 let mut done = 0;
                 while done < buf.len() {
@@ -904,7 +931,7 @@ impl Handle {
 }
 
 pub(crate) fn get(fd: u32) -> Option<Arc<Handle>> {
-    if NODES.load(Ordering::Acquire) == 0 {
+    if NODES.load(Ordering::Acquire) == 0 && squashfs::INODES.load(Ordering::Acquire) == 0 {
         return None;
     }
     let vfs = vfs_lock();

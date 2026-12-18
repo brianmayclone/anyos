@@ -1,6 +1,5 @@
-//! Eager, immutable SquashFS 4.0 views. A successful mount is independent
-//! of later writes to the original regular file. Build privately, charge the
-//! same global page/inode pools as tmpfs and publish only a complete tree.
+//! Immutable SquashFS 4.0 views. Index bounded directory metadata at mount,
+//! then decode only the requested blocks from the compressed snapshot.
 use super::*;
 use core::sync::atomic::AtomicBool;
 
@@ -21,9 +20,86 @@ mod zlib;
 use xz::xz_decompress_with_limit as unxz_bounded;
 use zlib::zlib_decompress_with_limit as inflate_bounded;
 
-const MAX_FILE: usize = 4 << 20;
-const MAX_VOLUME: usize = 16 << 20;
-const MAX_ENTRIES: usize = 256;
+pub(crate) const MAX_VOLUME: usize = 128 << 20;
+pub(super) const MAX_ENTRIES: usize = 16_384;
+const MAX_FILE: usize = 32 << 20;
+const CHUNK: usize = 256 << 10;
+static RESIDENT: AtomicUsize = AtomicUsize::new(0);
+pub(super) static INODES: AtomicUsize = AtomicUsize::new(0);
+
+/// Keep only the immutable compressed data resident. Split it into chunks
+/// to avoid a single large kernel heap request. Reading a file after lazy
+/// detach never depends on reopening an image or holding the VFS lock.
+pub(super) struct Snapshot {
+    chunks: Vec<Vec<u8>>,
+    size: usize,
+}
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        RESIDENT.fetch_sub(self.size, Ordering::Release);
+    }
+}
+
+impl Snapshot {
+    fn load(fd: FileDescriptor, size: usize) -> Result<Arc<Self>, FsError> {
+        let ram = crate::memory::physical::total_frames().saturating_mul(PAGE);
+        charge(&RESIDENT, size, MAX_VOLUME.min(ram / 8))?;
+        let mut image = Snapshot {
+            chunks: Vec::new(),
+            size,
+        };
+        let mut pos = 0;
+        while pos < size {
+            let count = (size - pos).min(CHUNK);
+            let mut chunk = Vec::new();
+            chunk
+                .try_reserve_exact(count)
+                .map_err(|_| FsError::NoSpace)?;
+            chunk.resize(count, 0);
+            let mut done = 0;
+            while done < count {
+                let read = read_at(fd, (pos + done) as u64, &mut chunk[done..])?;
+                if read == 0 {
+                    return Err(FsError::IoError);
+                }
+                done += read;
+            }
+            image.chunks.push(chunk);
+            pos += count;
+        }
+        Ok(Arc::new(image))
+    }
+
+    fn copy(&self, offset: u64, buf: &mut [u8]) -> bool {
+        if offset > self.size as u64 || buf.len() > self.size - offset as usize {
+            return false;
+        }
+        let mut done = 0;
+        while done < buf.len() {
+            let pos = offset as usize + done;
+            let block = &self.chunks[pos / CHUNK][pos % CHUNK..];
+            let n = (buf.len() - done).min(block.len());
+            buf[done..done + n].copy_from_slice(&block[..n]);
+            done += n;
+        }
+        true
+    }
+
+    pub(super) fn read(&self, inode: u64, start: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        let bytes = parser::read_range(
+            |off, b| self.copy(off, b),
+            self.size as u64,
+            inode,
+            MAX_FILE,
+            start as usize,
+            buf.len(),
+        )
+        .map_err(|_| FsError::IoError)?;
+        buf[..bytes.len()].copy_from_slice(&bytes);
+        Ok(bytes.len())
+    }
+}
 
 // Bound temporary codec buffers independently of the resident inode pool.
 // A concurrent request gets EBUSY. Never hold a lock across source I/O.
@@ -54,47 +130,45 @@ pub(crate) fn load_fd(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
     if kind != FileType::Regular || size > MAX_VOLUME as u64 {
         return Err(FsError::InvalidPath);
     }
-    let volume = Volume::allocate(0, MAX_VOLUME, MAX_ENTRIES, true, Backing::SquashFs)?;
-    let mut budget = 32 << 20;
-    let read = |offset, buf: &mut [u8]| {
-        if buf.len() > budget {
-            return false;
-        }
-        budget -= buf.len();
-        matches!(read_at(fd, offset, buf), Ok(n) if n == buf.len())
-    };
+    let image = Snapshot::load(fd, size as usize)?;
+    let volume = Volume::allocate(0, size as usize, MAX_ENTRIES, true, Backing::SquashFs)?;
+    volume
+        .quota
+        .pages
+        .store(volume.quota.max_pages, Ordering::Release);
     let mut failure = FsError::InvalidPath;
-    parser::walk(
-        read,
+    parser::walk_index(
+        |off, b| image.copy(off, b),
         size,
         MAX_ENTRIES,
         MAX_FILE,
-        |parent, name, mode, mtime, content| {
-            let directory = content.is_none();
-            let kind = if directory {
-                FileType::Directory
-            } else {
-                FileType::Regular
+        |item| {
+            let directory = item.kind == parser::Kind::Directory;
+            // Keep device entries inert. No image-selected major/minor can
+            // ever reach devfs. Links are resolved by the caller's own VFS.
+            let (kind, bits) = match item.kind {
+                parser::Kind::Directory => (FileType::Directory, item.mode & 0o555),
+                parser::Kind::File | parser::Kind::Link => (FileType::Regular, item.mode & 0o444),
+                parser::Kind::Special => (FileType::Device, 0),
             };
-            // Mount-owner credentials. Never import setid bits or grant execute
-            // access to programs supplied by a package.
-            let mode = encode_mode(mode & if directory { 0o555 } else { 0o444 }, directory);
+            let mode = encode_mode(bits, directory);
             let mut tree = volume.tree.lock();
-            let node = if name.is_empty() {
+            let node = if item.name.is_empty() {
                 tree.entries[0].node.clone()
             } else {
-                let parent_ino = tree.entries[parent].node.ino;
-                if tree.find(parent_ino, name).is_some() {
-                    return Err("duplicate entry");
-                }
-                let node = Node::new(&volume.quota, tree.next, kind, mode, None).map_err(|e| {
-                    failure = e;
-                    "inode quota exceeded"
-                })?;
+                let parent = tree.entries[item.parent].node.ino;
+                let node =
+                    Node::new(&volume.quota, tree.next, kind, mode, item.link).map_err(|e| {
+                        failure = e;
+                        "inode quota exceeded"
+                    })?;
                 tree.next += 1;
+                tree.entries
+                    .try_reserve(1)
+                    .map_err(|_| "insufficient memory")?;
                 tree.entries.push(Entry {
-                    parent: parent_ino,
-                    name: String::from(name),
+                    parent,
+                    name: String::from(item.name),
                     node: node.clone(),
                 });
                 node
@@ -102,28 +176,30 @@ pub(crate) fn load_fd(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
             drop(tree);
             let mut data = node.data.lock();
             data.mode = mode;
-            data.times.mtime = mtime;
+            data.times.mtime = item.mtime;
             data.times.mtime_nsec = 0;
-            if let Some(bytes) = content {
-                data.resize(&volume.quota, bytes.len() as u64)
-                    .map_err(|e| {
-                        failure = e;
-                        "page quota exceeded"
-                    })?;
-                match &mut data.storage {
-                    Storage::Bytes(pages) => {
-                        for (page, block) in pages.iter_mut().zip(bytes.chunks(PAGE)) {
-                            page[..block.len()].copy_from_slice(block);
-                        }
-                    }
-                    #[cfg(target_arch = "x86_64")]
-                    Storage::Shared(_) => return Err("unexpected shared pages"),
-                }
+            if item.kind == parser::Kind::File {
+                data.storage = Storage::Squash(image.clone(), item.inode);
+                data.len = item.size;
             }
             Ok(())
         },
     )
     .map_err(|_| failure)?;
+    // The tree is private until this point. Only now can we change the
+    // order of entries. The root (parent 0) remains the first entry.
+    {
+        let mut tree = volume.tree.lock();
+        tree.entries
+            .sort_unstable_by(|a, b| a.parent.cmp(&b.parent).then_with(|| a.name.cmp(&b.name)));
+        if tree
+            .entries
+            .windows(2)
+            .any(|p| p[0].parent == p[1].parent && p[0].name == p[1].name)
+        {
+            return Err(FsError::InvalidPath);
+        }
+    }
     Ok(volume)
 }
 

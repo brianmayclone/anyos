@@ -60,7 +60,7 @@ An offline x86-64 anyOS guest read the original `hello-world` revision 29
 archive via `info` and `ls`. Both `lxe snap install` and `lxe snap run`
 still exit with status 1.
 
-The native kernel can now mount a small SquashFS 4.0 **regular file**.
+The native kernel can mount a SquashFS 4.0 image in a **regular file**.
 As root, use an existing empty directory immediately under `/mnt` and
 an absolute image path.
 
@@ -77,19 +77,23 @@ LXE lists this service as `nodev squashfs` in `/proc/filesystems`.
 The direct syscall needs no loop device. For programs like Debian
 util-linux, a privileged LXE process can use `/dev/loop-control` and
 `/dev/loop0` through `/dev/loop7` inside its own mount namespace.
-Only sector-aligned whole regular files up to 16 MiB are accepted. Devices
+Only sector-aligned whole regular files up to 128 MiB are accepted. Devices
 are read-only and detach after the last open descriptor and mount close.
 They do not expose physical drives. Offset mappings, encryption, direct
 I/O and partition scans are unsupported.
 
-The kernel decodes the image into an immutable memory-backed tree before
-publishing the mount. File owners are mapped to the mounting user. Both
-interfaces force read-only, noexec, nodev and nosuid access. Images
-containing symbolic links or special files are rejected. The limits are
-16 MiB for the image, 16 MiB of resident file pages, 4 MiB per file,
-256 entries including the root and 32 directory levels. Decoder work and
-global memory are bounded separately. This covers small inspection mounts.
-Large bases and general-purpose application images need further work.
+The kernel snapshots the compressed image into memory, indexes directory
+records and decodes file data blocks on demand. Mounts are immutable under
+later changes to the image file. File owners are mapped to the mounting
+user. Both interfaces force read-only, noexec, nodev and nosuid access.
+Symbolic links retain their text. The kernel refuses to open device
+entries supplied by an image.
+
+Compressed images share a global memory budget of 128 MiB or one eighth
+of RAM, whichever is smaller. Each mount supports up to 16,384 directory
+entries, 32 directory levels, 4 MiB of name and link strings, and 32 MiB
+per uncompressed file. All mounts together can hold 32,768 entries.
+These limits cover the amd64 `core` revision 17292 base in the tested VM.
 
 The [guest regression](../../tests/compat/linux_squashfs.c) takes the
 unmodified revision 29 archive at `/opt/hello.snap`, the static test
@@ -104,6 +108,10 @@ full build, using a local copy of the public amd64 sample.
 python3 tests/compat/linux_squashfs.py --build build --output build/squashfs-test --sample hello-world_29.snap
 ```
 
+Add `--core core_17292.snap` to test an original amd64 base image in
+the same guest. This optional probe checks link resolution, denied device
+access and reads across compressed block boundaries after lazy detach.
+
 With the normal LXE `/sys/fs/cgroup` directory in place, Debian Bookworm
 `snapd` 2.57.6 started in a separate guest and the original `snap` client
 connected over `/run/snapd.socket`. Debian util-linux 2.38.1 successfully
@@ -114,6 +122,9 @@ available, the original Debian `unsquashfs` completed its checks.
 `snap install --no-wait` queued a change. The queue entry alone does not
 confirm installation. The daemon reported devmode and `snap list` showed
 no installed applications. No confined Snap launch was verified.
+The signed core base reached the mount task. Its request for
+`systemctl daemon-reload` failed because the guest lacks systemd as PID 1
+and the corresponding bus connection.
 
 The [signal tests](../../tests/compat/signalfd.c) cover synchronous waits
 on the same per-thread queue as `signalfd`, including sender identity,
