@@ -1759,7 +1759,7 @@ pub(super) fn linux_check_access(st: &crate::fs::vfs::StatResult, mode: u64) -> 
 
     let shift = if uid == st.uid {
         6
-    } else if gid == st.gid {
+    } else if gid == st.gid || crate::task::scheduler::linux_group_member(st.gid as u32).unwrap_or(false) {
         3
     } else {
         0

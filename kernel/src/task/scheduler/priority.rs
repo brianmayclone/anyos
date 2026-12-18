@@ -374,6 +374,19 @@ pub fn set_process_identity(tid: u32, uid: u16, gid: u16) {
     }
 }
 
+/// An explicit setgroups replaces native account membership. Keep the
+/// shared scheduler path allocation-free and compare underlying IDs.
+pub(crate) fn linux_group_member(gid: u32) -> Option<bool> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let task = &sched.threads[sched.current_idx(get_cpu_id())?];
+    if !task.abi.is_linux() {
+        return None;
+    }
+    let groups = task.linux_identity.groups.as_deref()?;
+    Some(u16::try_from(gid).is_ok_and(|g| groups.binary_search(&g).is_ok()))
+}
+
 pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIdentity {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref().expect("LXE syscall outside scheduler");

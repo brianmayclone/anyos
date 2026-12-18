@@ -121,7 +121,7 @@ impl SocketNode {
         }
         let shift = if owner == uid {
             6
-        } else if group == gid {
+        } else if group == gid || crate::task::scheduler::linux_group_member(group).unwrap_or(false) {
             3
         } else {
             0

@@ -119,7 +119,7 @@ fn allowed(info: &FifoInfo, uid: u32, gid: u32, required: u32) -> bool {
     let (owner, group) = *info.owner.lock();
     let shift = if uid == owner {
         6
-    } else if gid == group {
+    } else if gid == group || crate::task::scheduler::linux_group_member(group).unwrap_or(false) {
         3
     } else {
         0

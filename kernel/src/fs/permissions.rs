@@ -38,7 +38,10 @@ pub fn check_permission(file_uid: u16, file_gid: u16, mode: u16, needed: u16) ->
     }
 
     // Check group bits (bits 4-7)
-    if thread_gid == file_gid || crate::task::users::is_member(thread_uid, file_gid) {
+    if thread_gid == file_gid
+        || crate::task::scheduler::linux_group_member(file_gid as u32)
+            .unwrap_or_else(|| crate::task::users::is_member(thread_uid, file_gid))
+    {
         let group_perms = (mode >> 4) & 0xF;
         return group_perms & needed == needed;
     }

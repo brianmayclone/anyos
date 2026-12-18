@@ -81,10 +81,11 @@ impl super::Scheduler {
         None
     }
 
-    /// Before exit_group severs the pthread ancestry, let a registered
-    /// subreaper adopt processes forked by workers. Their original task
-    /// still sends the parent-death signal. With no eligible reaper the
-    /// normal LXE lifetime boundary continues to apply.
+    /// Before exit_group severs the pthread ancestry, transfer worker-
+    /// forked processes to the same adopter a leader-forked child gets.
+    /// The original task still sends the parent-death signal. Otherwise
+    /// an exiting worker can cascade-kill a detached child if the leader
+    /// happens to finish first.
     pub(super) fn adopt_linux_worker_children(&mut self, pd: crate::memory::address::PhysAddr) -> u64 {
         let mut kicks = 0;
         let mut reaper = None;
@@ -105,7 +106,14 @@ impl super::Scheduler {
                     t.page_directory == Some(pd) && !t.pd_shared && t.abi.is_linux()
                         && t.state != ThreadState::Terminated && !t.linux_retire_requested
                 })?;
-                self.linux_subreaper_ancestor(leader)
+                self.linux_subreaper_ancestor(leader).or_else(|| {
+                    let adopter = self.find_idx(self.linux_adopter(leader)?)?;
+                    let target = &self.threads[adopter];
+                    (target.page_directory != Some(pd)
+                        && target.linux_identity.pids.as_deref().map(core::ptr::from_ref)
+                            == self.threads[leader].linux_identity.pids.as_deref().map(core::ptr::from_ref))
+                        .then_some(adopter)
+                })
             }) else { break; };
             kicks |= self.notify_linux_children(worker, None, Some(target));
         }

@@ -242,7 +242,7 @@ pub fn exit_linux_group(code: u32) {
 impl super::Scheduler {
     /// Keep a normal Linux orphan inside the LXE lifetime boundary. A PID
     /// namespace cannot outlive its init, nor can a guest outlive its host.
-    fn linux_adopter(&self, parent: usize) -> Option<u32> {
+    pub(super) fn linux_adopter(&self, parent: usize) -> Option<u32> {
         let exiting = &self.threads[parent];
         if !exiting.abi.is_linux() || exiting.linux_identity.is_init(exiting.tid) {
             return None;

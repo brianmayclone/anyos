@@ -2099,9 +2099,9 @@ static void *worker_exit_group(void *arg) {
     _exit(pid > 0 && write(fds[1], &pid, sizeof pid) == sizeof pid ? 0 : 1);
 }
 
-static int worker_adoption(void) {
+static int worker_adoption(int subreaper) {
     int gate[2], ready[2], status;
-    CHECK(!prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0));
+    CHECK(!prctl(PR_SET_CHILD_SUBREAPER, subreaper, 0, 0, 0));
     CHECK(!pipe(gate) && !pipe(ready));
     pid_t pid = fork(), child;
     CHECK(pid >= 0);
@@ -2927,10 +2927,98 @@ static int capability_bounds(void) {
     return 0;
 }
 
+static int groups_exec(void) {
+    gid_t out[3];
+    CHECK(getgroups(0, NULL) == 3);
+    CHECK(getgroups(2, out) == -1 && errno == EINVAL);
+    CHECK(getgroups(3, out) == 3);
+    CHECK(out[0] == 1234 && out[1] == 4321 && out[2] == 4321);
+    return 0;
+}
+
+static int supplementary_groups(void) {
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        gid_t groups[] = {4321, 1234, 4321}, invalid[] = {1111, 65536};
+        CHECK(!setgroups(3, groups) && !groups_exec());
+        CHECK(setgroups(2, invalid) == -1 && errno == EINVAL);
+        CHECK(syscall(SYS_setgroups, 2, NULL) == -1 && errno == EFAULT);
+        CHECK(!groups_exec());
+        pid_t exec_child = fork();
+        CHECK(exec_child >= 0);
+        if (!exec_child) {
+            execl("/proc/self/exe", "testns", "groups-exec", NULL);
+            _exit(1);
+        }
+        CHECK(waitpid(exec_child, &status, 0) == exec_child && !status);
+        char name[64];
+        snprintf(name, sizeof(name), "/tmp/group-%d", getpid());
+        umask(0);
+        CHECK(!mkfifo(name, 0640) && !chown(name, 0, 1234));
+        for (int clear = 0; clear <= 1; ++clear) {
+            pid_t reader = fork();
+            CHECK(reader >= 0);
+            if (!reader) {
+                if (clear) CHECK(!setgroups(0, NULL));
+                CHECK(!setgid(1000) && !setuid(1000));
+                CHECK(setgroups(3, groups) == -1 && errno == EPERM);
+                int fd = open(name, O_RDONLY | O_NONBLOCK);
+                if (clear) CHECK(fd == -1 && errno == EACCES);
+                else CHECK(fd >= 0 && !close(fd));
+                _exit(0);
+            }
+            CHECK(waitpid(reader, &status, 0) == reader && !status);
+        }
+        CHECK(!unlink(name) && !groups_exec());
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    puts("SUPPLEMENTARY GROUPS PASS");
+    return 0;
+}
+
 static int filter_exec(void) {
     CHECK(prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == 2);
     CHECK(syscall(SYS_getppid) == -1 && errno == EACCES);
     CHECK(syscall(SYS_getuid) == -1 && errno == EPERM);
+    return 0;
+}
+
+/* Like a runtime exporting a policy, use one blocking write across
+   PIPE_BUF. Truncation makes the forward jump out of bounds. */
+static int seccomp_pipe(void) {
+    enum { count = 640 };
+    struct sock_filter code[count], received[count];
+    for (int i = 0; i < count; ++i)
+        code[i] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+    code[0] = (struct sock_filter)BPF_STMT(BPF_JMP | BPF_JA, count - 5);
+    code[count-4] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0);
+    code[count-3] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getegid, 0, 1);
+    code[count-2] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES);
+    int fds[2], status;
+    CHECK(!pipe(fds));
+    pid_t writer = fork();
+    CHECK(writer >= 0);
+    if (!writer) {
+        close(fds[0]);
+        _exit(write(fds[1], code, sizeof code) == sizeof code ? 0 : 1);
+    }
+    CHECK(!close(fds[1]));
+    size_t off = 0;
+    while (off < sizeof received) {
+        ssize_t n = read(fds[0], (char *)received + off, sizeof received - off);
+        CHECK(n > 0);
+        off += n;
+    }
+    CHECK(!close(fds[0]) && waitpid(writer, &status, 0) == writer && !status);
+    CHECK(!memcmp(code, received, sizeof code));
+    struct sock_fprog prog = { 512, received };
+    CHECK(syscall(SYS_seccomp, 1, 0, &prog) < 0 && errno == EINVAL);
+    prog.len = count;
+    CHECK(!syscall(SYS_seccomp, 1, 0, &prog));
+    CHECK(syscall(SYS_getegid) == -1 && errno == EACCES);
     return 0;
 }
 
@@ -2955,6 +3043,7 @@ static int seccomp_filter(void) {
         struct sock_fprog prog = { sizeof code / sizeof code[0], code };
         CHECK(!prctl(PR_GET_SECCOMP, 0, 0, 0, 0));
         CHECK(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
+        CHECK(!seccomp_pipe());
         code[1].jt = 32;
         CHECK(syscall(SYS_seccomp, 1, 0, &prog) < 0 && errno == EINVAL);
         code[1].jt = 1;
@@ -2981,6 +3070,7 @@ static int seccomp_filter(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
+    if (argc == 2 && !strcmp(argv[1], "groups-exec")) return groups_exec();
     if (argc == 2 && !strcmp(argv[1], "filter-exec")) return filter_exec();
     if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
     if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
@@ -3000,6 +3090,7 @@ int main(int argc, char **argv) {
     CHECK(!oom_scores());
     CHECK(!capability_keep());
     CHECK(!capability_bounds());
+    CHECK(!supplementary_groups());
     CHECK(!seccomp_filter());
     CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);
@@ -3007,7 +3098,8 @@ int main(int argc, char **argv) {
     CHECK(launch_tmpfs() == 0);
     CHECK(shared_mounts() == 0);
     CHECK(worker_ppid() == 0);
-    CHECK(worker_adoption() == 0);
+    CHECK(worker_adoption(0) == 0);
+    CHECK(worker_adoption(1) == 0);
     CHECK(disk_root() == 0);
     CHECK(nested_disk_root() == 0);
     CHECK(threaded_disk_root() == 0);

@@ -249,7 +249,9 @@ pub struct LinuxIdentity {
     pub no_new_privs: bool,
     pub filters: Option<Arc<crate::syscall::linux::seccomp::Filters>>,
     pub dumpable: bool,
-    pub groups_empty: bool,
+    /// Sorted native GIDs, shared immutably across fork and exec. None
+    /// keeps the launcher's groups. An explicit empty list drops them.
+    pub groups: Option<Arc<[u16]>>,
 }
 
 impl LinuxIdentity {
@@ -275,7 +277,7 @@ impl LinuxIdentity {
             no_new_privs: false,
             filters: None,
             dumpable: true,
-            groups_empty: false,
+            groups: None,
         }
     }
 
@@ -357,7 +359,7 @@ impl LinuxIdentity {
             no_new_privs: self.no_new_privs,
             filters: self.filters.clone(),
             dumpable: self.dumpable,
-            groups_empty: self.groups_empty,
+            groups: self.groups.clone(),
         })
     }
 
