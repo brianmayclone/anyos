@@ -94,8 +94,14 @@ impl Links {
         width: u32,
         mut emit: impl FnMut(&str, Option<usize>, u32, u32, u32, u32),
     ) -> (u32, u32) {
-        let measure = |s: &str| ui::measure_text(s, 0, self.font as u16);
-        let line = measure("Ag").1.max(self.font) + 3;
+        // Label and LinkLabel rasterize at the desktop scale, even for
+        // DPI-virtualized PEs. Glyph hinting changes the advances at that
+        // size. Accumulate in physical pixels, rounding only completed spans.
+        let scale = ui::theme::get_scale_factor().clamp(100, 300);
+        let size = dpi::scale_size(self.font, scale) as u16;
+        let measure = |s: &str| ui::measure_text(s, 0, size);
+        let logical = |pixels: u32| (pixels as u64 * 100).div_ceil(scale as u64) as u32;
+        let line = logical(measure("Ag").1).max(self.font) + 3;
         let (mut x, mut y, mut widest) = (0u32, 0u32, 0u32);
         for (text, link) in &self.parts {
             for (i, row) in text.split('\n').enumerate() {
@@ -109,9 +115,9 @@ impl Links {
                 let mut length = 0;
                 for word in row.split_inclusive(char::is_whitespace) {
                     let advance = measure(word).0;
-                    if x + length + advance > width && x + length > 0 {
+                    if x + logical(length + advance) > width && (x != 0 || length != 0) {
                         if offset > start {
-                            emit(&row[start..offset], *link, x, y, length, line);
+                            emit(&row[start..offset], *link, x, y, logical(length), line);
                         }
                         start = offset;
                         x = 0;
@@ -120,11 +126,11 @@ impl Links {
                     }
                     length += advance;
                     offset += word.len();
-                    widest = widest.max(x + length);
+                    widest = widest.max(x + logical(length));
                 }
                 if offset > start {
-                    emit(&row[start..], *link, x, y, length, line);
-                    x += length;
+                    emit(&row[start..], *link, x, y, logical(length), line);
+                    x += logical(length);
                 }
             }
         }
