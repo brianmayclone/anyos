@@ -89,7 +89,7 @@ class SharedGuest(Guest):
 
 @contextmanager
 def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
-         boot_keys=("v",), fresh=False, cpus=4, standard_user=False):
+         boot_keys=("v",), fresh=False, cpus=4, standard_user=False, scratch_partition=None):
     log = args.output / ("install.log" if install else "verify.log")
     gpu = getattr(args, "host_gpu", None) if not install else None
     with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock:
@@ -124,7 +124,16 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
             cmd[cmd.index("-netdev") + 1] += f",hostfwd=tcp:127.0.0.1:{rdp_port}-:3389"
         if qmp:
             cmd += ["-qmp", f"unix:{qmp},server=on,wait=off"]
-        if not install:
+        if scratch_partition is not None:
+            # Only boot disposable sibling images created by a test. Keep both
+            # across a cold restart without changing default snapshot behavior.
+            check(not install and not online and not rdp_port and
+                  disk.resolve().parent == scratch_partition.resolve().parent and
+                  disk.is_file() and scratch_partition.is_file() and
+                  disk.resolve() != scratch_partition.resolve(), "invalid scratch images")
+            cmd += ["-drive", f"if=none,id=extra,format=raw,file={scratch_partition}",
+                    "-device", "ide-hd,drive=extra,bus=ahci0.1"]
+        elif not install:
             cmd.append("-snapshot")
         with subprocess.Popen(cmd) as proc:
             try:
