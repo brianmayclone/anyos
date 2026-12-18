@@ -379,8 +379,11 @@ python3 tests/compat/windows_office.py \
 
 To reproduce the German deployment, replace `--retail-root ... --odt-payload`
 with `--odt-de-root /path/to/deployment` and supply both roots and the CRLs.
-For a longer deployment run, pass `--installer-timeout 620`. The default
-limit is 60 seconds per invocation, including any retail child wait.
+Full ODT deployments with `--odt-payload` or `--odt-de-root` get 1800
+seconds for the configure command. Other invocations get 60 seconds.
+Pass `--installer-timeout SECONDS` to override either default. The launcher
+and its observed Click-to-Run workers share the same deadline. A pending
+worker at timeout is inconclusive, even when the launcher returned zero.
 Place the files listed in the [German manifest](../../tests/compat/office_x64_de.sha256)
 under that directory with the indicated relative paths. The harness
 copies the verified version descriptor to the unversioned v64.cab alias
