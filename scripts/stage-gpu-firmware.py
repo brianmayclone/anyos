@@ -14,6 +14,10 @@ FILES = {
         ("amdgpu/vcn_3_1_2.bin", 572368,
          "3d873655b03ebf722d37c831bb718ac325677eab4f2b1783b667d7823c043a8c"),
     ],
+    "amd-compute": [
+        ("amdgpu/gc_10_3_6_mec.bin", 268592,
+         "350c480c7b6653b0b5c7b947798095aee81842fe4045df2d8c2d363cad4f441c"),
+    ],
     "nvidia": [
         ("nvidia/gb202/gsp/bootloader-570.144.bin", 200812,
          "d40b48e431d1707dc77af3605db358ed7a32ebfc2830eb74de2eddb4d3025071"),
@@ -47,10 +51,11 @@ def verified(source, size, sha):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("/lib/firmware"))
-    parser.add_argument("--vendor", choices=[*FILES, "both"], default="both")
+    parser.add_argument("--vendor", choices=[*FILES, "both"], default="both",
+                        help="both stages both video drivers. AMD compute firmware is opt-in.")
     parser.add_argument("--sysroot", type=Path, required=True, help="private mkimage overlay")
     args = parser.parse_args()
-    vendors = FILES if args.vendor == "both" else [args.vendor]
+    vendors = ["amd", "nvidia"] if args.vendor == "both" else [args.vendor]
     root = args.sysroot.resolve()
     root.mkdir(exist_ok=True, parents=True)
     drivers = root / "System/Drivers"

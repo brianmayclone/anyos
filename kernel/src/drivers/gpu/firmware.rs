@@ -136,6 +136,14 @@ impl GpuDriver for FirmwareGpu {
         self.queue.info()
     }
 
+    fn attach_glass(&mut self, engine: Box<dyn super::native::GlassEngine>) -> bool {
+        self.queue.attach_glass(engine)
+    }
+
+    fn render_glass(&mut self, job: &libgpu_abi::glass::Job, scene: &[u32], frost: &mut [u32]) -> bool {
+        self.queue.render_glass(job, scene, frost)
+    }
+
     fn attach_compute(&mut self, engine: Box<dyn Engine>) -> bool {
         self.queue.attach(engine)
     }

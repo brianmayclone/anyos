@@ -1,5 +1,5 @@
 /* Optional shared Linux CUDA validation of the assembled anyOS shader.
- * Launch exactly two tiny grids. No device management or context reset.
+ * Launch small validation grids. No device management or context reset.
  * This exercises the CUDA driver, not the anyOS GPFIFO or firmware path.
  */
 #include <cuda.h>
@@ -66,9 +66,12 @@ out:
     return pass;
 }
 
+#include "nvidia_glass.h"
+
 int main(int argc, char **argv) {
-    if (argc != 3 || strcmp(argv[1], "--shared") != 0) {
-        fprintf(stderr, "usage: nvidia_cuda --shared gemv.cubin\n");
+    int glass = argc == 3 && !strcmp(argv[1], "--shared-glass");
+    if (argc != 3 || (!glass && strcmp(argv[1], "--shared") != 0)) {
+        fprintf(stderr, "usage: nvidia_cuda --shared gemv.cubin | --shared-glass glass.cubin\n");
         return 2;
     }
     CUdevice gpu;
@@ -96,9 +99,14 @@ int main(int argc, char **argv) {
     CHECK(cuCtxPushCurrent(ctx));
     pushed = 1;
     CHECK(cuModuleLoad(&mod, argv[2]));
-    CHECK(cuModuleGetFunction(&fn, mod, "gemv"));
+    CHECK(cuModuleGetFunction(&fn, mod, glass ? "glass" : "gemv"));
     CHECK(cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING));
-    CHECK(cuMemAlloc(&buf, 1280));
+    CHECK(cuMemAlloc(&buf, glass ? 12 * 641 * 97 + 8 : 1280));
+    if (glass) {
+        if (lens(fn, stream, buf, 32, 32) && lens(fn, stream, buf, 641, 97) &&
+            lens(fn, stream, buf, 533, 79)) status = 0;
+        goto out;
+    }
     if (project(fn, stream, buf, 1) && project(fn, stream, buf, 2)) status = 0;
 out:
     if (buf && !ok(cuMemFree(buf), "cuMemFree")) status = 1;

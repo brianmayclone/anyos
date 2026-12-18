@@ -17,6 +17,12 @@ pub struct Adapter {
 /// A vendor driver may publish an engine only after validating the operations
 /// against hardware, including DMA completion and error recovery. All transfers
 /// must finish before returning. Drop must retire all outstanding device work.
+pub trait GlassEngine: Send {
+    fn adapter(&self) -> Adapter;
+    fn render(&mut self, width: u32, height: u32, scene: &[u32], frost: &mut [u32],
+              params: &[u32; 12]) -> bool;
+}
+
 pub trait Engine: Send {
     fn adapter(&self) -> Adapter;
     fn caps(&self) -> u32;
@@ -41,6 +47,7 @@ pub(super) struct Queue {
     adapter: Adapter,
     buffers: Vec<Buffer>,
     engine: Option<Box<dyn Engine>>,
+    glass: Option<Box<dyn GlassEngine>>,
     last_id: u32,
 }
 
@@ -50,6 +57,7 @@ impl Queue {
             adapter,
             buffers: Vec::new(),
             engine: None,
+            glass: None,
             last_id: 0,
         }
     }
@@ -65,8 +73,32 @@ impl Queue {
         true
     }
 
+    pub fn attach_glass(&mut self, engine: Box<dyn GlassEngine>) -> bool {
+        if self.glass.is_some() || self.adapter != engine.adapter() {
+            return false;
+        }
+        self.glass = Some(engine);
+        true
+    }
+
+    pub fn render_glass(&mut self, job: &libgpu_abi::glass::Job, scene: &[u32], frost: &mut [u32]) -> bool {
+        if self.adapter.pci_id != job.pci_id || self.adapter.location != job.location
+            || scene.len() != (job.width * job.height) as usize || frost.len() != scene.len() {
+            return false;
+        }
+        let Some(engine) = self.glass.as_mut() else { return false };
+        if engine.render(job.width, job.height, scene, frost, &job.params) {
+            return true;
+        }
+        // A failed submission cannot be reused until the vendor has
+        // recovered the queue and passed its hardware probe again.
+        self.glass = None;
+        false
+    }
+
     pub fn caps(&self) -> u32 {
-        self.engine.as_ref().map_or(0, |e| e.caps() & NATIVE_OPS)
+        let glass = if self.glass.is_some() { libgpu_abi::GPU_COMPUTE_GLASS } else { 0 };
+        glass | self.engine.as_ref().map_or(0, |e| e.caps() & NATIVE_OPS)
     }
 
     pub fn grid(&mut self, job: libgpu_abi::Grid<'_>, data: &mut [u8]) -> bool {
@@ -82,8 +114,8 @@ impl Queue {
             pci_id: self.adapter.pci_id,
             location: self.adapter.location,
             caps,
-            max_upload_bytes: if caps == 0 { 0 } else { MAX_COMPUTE_UPLOAD },
-            process_budget_bytes: if caps == 0 { 0 } else { PROCESS_BUDGET },
+            max_upload_bytes: if caps & NATIVE_OPS == 0 { 0 } else { MAX_COMPUTE_UPLOAD },
+            process_budget_bytes: if caps & NATIVE_OPS == 0 { 0 } else { PROCESS_BUDGET },
         }
     }
 

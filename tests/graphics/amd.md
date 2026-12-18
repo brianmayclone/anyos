@@ -154,6 +154,30 @@ bis zum Abbau des Geräts reserviert halten. Die Queue meldet dann keine
 Compute-Funktionen mehr. Bevor der Treiber sie überhaupt freigibt, müssen
 beide Projektionen und ein Test mit 64 Integerwerten exakte Ergebnisse liefern.
 
+## Glassy und GFX 10.3.6
+
+Der Treiber lädt den [Glassy-Shader](../../drivers/gpu/amd/glass.cl) auf
+eine eigene AQL-Queue. Vor der Freigabe prüft er das zurückgelesene
+32 × 32-Bild. Die Hintergrundszene bleibt während des gesamten Auftrags
+als schreibgeschützte Fläche verfügbar. Damit kann die Brechung auch
+über eine Kachelgrenze hinweg auf die richtigen Pixel zugreifen.
+Eine Kachel enthält bis zu 131.056 Pixel und 16 Parameterwörter.
+Der Test mit 513 × 370 Pixeln prüft den Übergang zur zweiten Kachel
+und die letzte unvollständige Wave.
+
+Für Granite Ridge prüft der vorhandene Discovery-Pfad die GC-Version
+und protokolliert die GOP-Zuordnung der PCI-Funktion. Die optionale
+[MEC-Prüfung](../../drivers/gpu/amd/gfx1036.rs) liest die lokale
+Firmware, validiert Header, Größe und SHA-256 und trennt Mikrocode und
+Sprungtabelle. Das Staging erfolgt in einem privaten Sysroot.
+
+```sh
+python3 scripts/stage-gpu-firmware.py --vendor amd-compute --sysroot build/private-amd
+```
+
+Dieser Schritt startet die Firmware noch nicht. Die PSP-Authentifizierung,
+die Speicherabbildungen der GPU und die Aktivierung der Queue stehen aus.
+
 ## Vorbereitung von GFX11-Geräten
 
 [gfx11.rs](../../drivers/gpu/amd/gfx11.rs) bereitet Daten für einen
@@ -181,7 +205,7 @@ inaktiven Gerätekontext vor. Freigabe und Hardwarestart bleiben getrennt.
 
 ## Offline-Tests ohne physische GPU
 
-LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die vier Binärdateien.
+LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die sechs Binärdateien.
 `--check` vergleicht den Build bytegenau. Andere LLVM-Versionen können
 abweichende Maschinencodes erzeugen. Das reguläre System benötigt keinen
 OpenCL-Compiler. Alle Tests laufen ohne Zugriff auf Grafikgeräte.
@@ -204,6 +228,8 @@ Binärdateien. Es wird keine Firmware in das anyOS-Abbild kopiert.
 
 ```sh
 export ANYOS_AMD_FIRMWARE="$d"
+export ANYOS_AMD_MEC="$d/gc_10_3_6_mec.bin"
+zstd -qd -c /lib/firmware/amdgpu/gc_10_3_6_mec.bin.zst >"$ANYOS_AMD_MEC"
 for fw in mec me pfp; do
     name="gc_11_0_0_${fw}.bin"
     zstd -qd -c "/lib/firmware/amdgpu/$name.zst" >"$d/$name"
@@ -211,7 +237,7 @@ done
 "$d/amd-isa" --include-ignored --nocapture --test-threads=1
 ```
 
-Alle 15 Tests einschließlich der Firmwareprüfung bestanden. Das [Testgerät](amd_aql.rs)
+Alle 24 Tests einschließlich beider Firmwareprüfungen bestanden. Das [Testgerät](amd_aql.rs)
 bildet nur Speicher, Ringkonsument, Doorbell und Signale in Prozessspeicher
 nach. [Remu](https://github.com/Qazalin/remu) führt die echten GFX1100-
 Instruktionen aus dem vom AQL-Paket adressierten Kernel aus. 80 Aufträge

@@ -479,6 +479,39 @@ fn activate(
     }
 }
 
+/// Use only the IP table already read by the adapter owner. A successful
+/// firmware preflight does not set video flags or expose a shader queue.
+fn check_compute(p: &PciDevice, table: &[u8]) {
+    use super::compute::gfx1036::{mec, MEC_BYTES, MEC_PATH};
+    use crate::crypto::sha256::sha256_hex;
+    let owner = crate::drivers::framebuffer::info().and_then(|fb| fb.gop_owner);
+    let primary = owner.map(|bdf| bdf == (p.bus, p.device, p.function));
+    crate::serial_println!(
+        "AMD AQL {:02x}:{:02x}.{} GOP owner={:?}, queue unavailable",
+        p.bus,
+        p.device,
+        p.function,
+        primary
+    );
+    if discovery::granite_ridge(table).is_err() {
+        crate::serial_println!("AMD AQL: unverified GC 10.3.6 layout");
+        return;
+    }
+    let Ok(bytes) = read(MEC_PATH, MEC_BYTES) else {
+        return;
+    };
+    match mec(&bytes, sha256_hex) {
+        Ok(fw) => crate::serial_println!(
+            "AMD AQL: GC 10.3.6 MEC v{} feature={} code={} jump={} bytes, PSP load pending",
+            fw.version,
+            fw.feature,
+            fw.instructions.len(),
+            fw.jump_table.len()
+        ),
+        Err(e) => crate::serial_println!("AMD AQL: rejected MEC ({:?})", e),
+    }
+}
+
 fn probe_chip(
     p: &PciDevice,
     active: bool,
@@ -511,6 +544,7 @@ fn probe_chip(
         chip.base_dw,
         chip.decode_disabled
     );
+    check_compute(p, &table);
     *flags |= CHIP_OK;
     if !active {
         return Ok(());

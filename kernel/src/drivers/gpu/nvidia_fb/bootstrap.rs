@@ -273,8 +273,18 @@ pub(crate) fn probe_gsp(device: &PciDevice, chip_verified: bool, active: bool) -
     {
         return UNSUPPORTED;
     }
-    if !active {
-        return firmware(false, None, None);
+    let owner = crate::drivers::framebuffer::info().and_then(|fb| fb.gop_owner);
+    let primary = owner == Some((device.bus, device.device, device.function));
+    crate::serial_println!(
+        "NVIDIA: GB202 {:02x}:{:02x}.{} GOP owner={:?}, primary={}, Glassy needs private C96F/CEC0, {} bytes workspace, no channel",
+        device.bus, device.device, device.function, owner, primary,
+        super::compute::glass::GLASS_WORKSPACE_SIZE
+    );
+    if !active || !primary {
+        if active {
+            crate::serial_println!("NVIDIA: no FSP commands, unconfirmed primary GPU");
+        }
+        return firmware(active, None, None) | if active { UNSUPPORTED } else { 0 };
     }
     // The FSP query needs neither driver blobs nor bus mastering.
     let mut size = None;

@@ -5,9 +5,10 @@
 | Ausführung | Beobachtung |
 |---|---|
 | Linux-Host, geteilte GeForce RTX 5090 | Der CUDA-Treiber führte den neuen Shader aus. FP32 mit 5 × 33 und Q8_0 mit 5 × 64 ergaben je fünf exakte CPU-Vergleichswerte. Alle sechs Randwächter blieben unverändert. |
-| CPU-Test der anyOS-Warteschlange | 18 aufgezeichnete Starts, 141 korrekte Zeilen bei Interpretation der disassemblierten Instruktionen. Fünf Rust-Tests bestanden. |
+| CPU-Test der anyOS-Warteschlange | 18 aufgezeichnete Starts, 141 korrekte Zeilen bei Interpretation der disassemblierten Instruktionen. Elf Rust-Tests einschließlich Glassy bestanden. |
 | Original-Firmware GB202 570.144 auf der Festplatte | Elf Offline-Tests bestanden. Sie prüfen unter anderem SHA-256, Radix3, Startparameter, Speicherfreigabe und FSP-Protokollfehler mit synthetischen Adressen und Registerantworten. |
-| Nativer NVIDIA-Treiber in anyOS | Firmware-Framebuffer. Die Initialisierung eines eigenen Kanals durch GSP-RM fehlt. Der Treiber meldet deshalb keine Compute-Fähigkeiten. |
+| Glassy, geteilte GeForce RTX 5090 unter Linux | Der SM120-Shader bestand die Pixelprobe und zehn weitere Bilder mit zwei ungeraden Fenstergrößen. |
+| Nativer NVIDIA-Treiber in anyOS | Firmware-Framebuffer. Für den Kanalaufbau fehlt ein aktiver GSP-RM mit privatem Grafikadressraum. Der Treiber meldet deshalb beim Start keine Shaderfähigkeit. |
 
 Die Messung auf der RTX verwendete den normalen CUDA-Treiber des Hosts im
 vorhandenen Modus 0. Sie liefert keine FPS- oder Durchsatzaussage. Weder
@@ -39,7 +40,38 @@ Der [Anschluss an den Kernel](../../kernel/src/drivers/gpu/nvidia_fb.rs)
 setzt eine reservierte **Warteschlange** voraus. Andere Kontexte können die
 GPU gleichzeitig verwenden. Vor der Freigabe über Syscall 520 müssen
 Gerät und Funktion übereinstimmen und zwei Projektionen richtige Werte liefern.
-Der vorhandene Kernel hat bislang keinen Anbieter für `ChannelLease`.
+Für GEMV fehlt noch die Bereitstellung eines aktiven Kanals mit Gewichtsspeicher.
+
+## Glassy auf GB202
+
+[Der Übersetzer](nvidia_glass.py) übernimmt die optischen Berechnungen aus
+[glass.frag](../../system/compositor/compositor/src/glass.frag) und verwendet
+[glass.cu](../../drivers/gpu/nvidia/glass.cu) für die bilineare Abtastung und
+den Zugriff auf drei getrennte ARGB-Flächen. Der vorübersetzte Shader für
+SM 12.0 umfasst 14.464 Byte und verwendet 40 Register. Jede Gruppe mit
+128 Threads berechnet bis zu 128 Pixel. Die letzte Gruppe prüft die Bildgrenze.
+Die beiden Eingaben, das Ergebnis und der Programmcode liegen in einem
+privaten Arbeitsbereich des Grafikkanals. Der Treiber übernimmt das Ergebnis
+erst nach dem passenden Abschlusswort und der Prüfung aller Alphawerte.
+
+[Der Kanalaufbau](../../drivers/gpu/nvidia/channel.rs) setzt einen laufenden
+R570.144-Ressourcenmanager mit einem eigenen Client, einer leeren Grafikgruppe
+und fest gebundenem Speicher voraus. Er prüft die gemeldeten Klassen, fordert
+den [C96F-Kanal](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/common/sdk/nvidia/inc/alloc/alloc_channel.h)
+und das CEC0-Objekt an, liest das
+[Übermittlungstoken](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/common/sdk/nvidia/inc/ctrl/ctrlc36f.h)
+und aktiviert die [Kanalgruppe](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/common/sdk/nvidia/inc/ctrl/ctrla06c.h).
+Der Treiber gibt die Objekte in umgekehrter Reihenfolge frei. Bei einem
+unklaren Abschluss muss der Besitzer die Speicherbereiche bis zum
+nachgewiesenen DMA-Stillstand sperren.
+
+Vor der Übergabe an den Compositor muss der [Treiber](../../drivers/gpu/nvidia/glass.rs)
+auf seinem eigenen Kanal die 32 × 32 große Pixelprobe bestehen. Im separaten
+CUDA-Test betrug der Blauwert in der Mitte 132, oben 83 und unten 203.
+Bei 641 × 97 sowie 533 × 79 Pixeln änderten sich die erwarteten Farbkanäle
+mit Zeigerposition, Bewegung, Erscheinungsbild und Linsenstärke. Die
+Wächterpixel beiderseits des Ziels blieben unverändert. Die Ausführung mit
+dem anyOS-Treiber auf der physischen Karte steht noch aus.
 
 ## Geräteinitialisierung
 
@@ -55,7 +87,7 @@ optional aus einer lokalen Installation. Das Repository enthält keine dieser Da
 |---|---|
 | Ohne `gpu=` | Liest bei bestätigtem Chip Firmwareheader und FMC-CRC. `IMAGE_OK` allein bestätigt diese Erkennung. Sie liest weniger als 2 KiB der großen RM-Datei. |
 | `gpu=stage` | Prüft und kopiert die vollständige Firmware in Kernel-Speicher. Funktioniert auch ohne PCI-Gerät. Die GPU erhält keine Adressen. Das Bootprotokoll meldet `GPU-STAGE nvidia` und prüft die Freigabe der Seiten. |
-| `gpu=nvidia` | Erlaubt bei genau einem passenden und bestätigten Gerät die FSP-Abfrage. Die vollständige Speicherprüfung läuft auch bei fehlgeschlagener Abfrage. |
+| `gpu=nvidia` | Erlaubt die FSP-Abfrage bei genau einem passenden, bestätigten Gerät mit zugehörigem GOP-Framebuffer. Die vollständige Speicherprüfung läuft auch bei fehlgeschlagener Abfrage. |
 
 ### FSP und Zustand des GSP
 
@@ -187,4 +219,25 @@ ptxas -arch=sm_120 -O3 -v drivers/gpu/nvidia/gemv.ptx -o "$d/gemv.cubin"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I/usr/local/cuda/include \
   tests/graphics/nvidia_cuda.c -o "$d/nvidia_cuda" -lcuda
 "$d/nvidia_cuda" --shared "$d/gemv.cubin"
+```
+
+
+### Glassy reproduzieren
+
+Der Offline-Vergleich benötigt NVCC 13.3.73. Er prüft auch die Lage der
+Parameter, die Registerzahl und den Verzicht auf externe Datenreferenzen.
+Nach Änderungen an `glass.frag` erzeugt `--regenerate` die neue Binärdatei.
+Bei einer geänderten Größe oder Registerbelegung müssen auch die Annahmen
+in `glass.rs` und der Test der QMD-Felder geprüft werden.
+
+```sh
+python3 tests/graphics/nvidia_glass.py --nvcc /usr/local/cuda/bin/nvcc --cubin "$d/glass.cubin"
+```
+
+Der optionale Test mit demselben Linux-Prüfprogramm wie für GEMV setzt eine
+SM-12.0-Karte im gemeinsamen Modus voraus. Die elf Bilder verwenden
+zusammen einen wiederverwendeten Gerätepuffer von weniger als 1 MiB.
+
+```sh
+"$d/nvidia_cuda" --shared-glass "$d/glass.cubin"
 ```

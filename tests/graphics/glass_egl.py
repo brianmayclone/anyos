@@ -89,13 +89,14 @@ def render():
         gl.glTexImage2D(0x0DE1, 0, 0x1908, W, H, 0, 0x1908, 0x1401, ramp * H)
         gl.glUniform1i(gl.glGetUniformLocation(program, name), slot)
 
-    def draw(px, dark, amount, motion):
-        for name, vec in [(b"surface", (W, H, 20, dark)), (b"light", (px, 0, amount, motion)),
+    def draw(px, dark, amount, motion, h=H, radius=20, py=0):
+        gl.glViewport(0, 0, W, h)
+        for name, vec in [(b"surface", (W, h, radius, dark)), (b"light", (px, py, amount, motion)),
                           (b"material", (0.20, 0, 0, 0))]:
             gl.glUniform4fv(gl.glGetUniformLocation(program, name), 1, (c_float * 4)(*vec))
         gl.glDrawArrays(5, 0, 4)
-        buf = create_string_buffer(W * H * 4)
-        gl.glReadPixels(0, 0, W, H, 0x1908, 0x1401, buf)
+        buf = create_string_buffer(W * h * 4)
+        gl.glReadPixels(0, 0, W, h, 0x1908, 0x1401, buf)
         assert not gl.glGetError()
         return buf.raw
 
@@ -112,6 +113,21 @@ def render():
         delta = sum(abs(a - b) > 2 for a, b in zip(day, other))
         print(label, "changed channels", delta)
         assert delta > 30
+
+    # Along a straight edge the same ramp should bend further in a larger
+    # pane, even if its corner radius is smaller. Keep lighting symmetric.
+    def edge(h, radius):
+        frame = draw(W / 2, 1, 1, 0, h, radius, h / 2)
+        row = W * (h // 2) * 4
+        return frame[row + 4], frame[row + 48]
+
+    small = edge(48, 5)
+    large = edge(96, 5)
+    rounded = edge(96, 20)
+    print("straight-edge ramp", small, large, rounded)
+    assert large[0] > small[0] + 8
+    assert large[1] > small[1] + 3
+    assert all(abs(a - b) <= 1 for a, b in zip(rounded, large))
 
 
 W, H = 256, 96

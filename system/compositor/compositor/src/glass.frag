@@ -13,16 +13,26 @@ void main() {
     vec2 size = surface.xy;
     vec2 pos = uv * size;
     vec2 p = pos - size * 0.5;
+    // Window geometry sets the silhouette. The short side of the glass
+    // controls both the lens width and its optical thickness independently
+    // of the corner radius. Cap both for large panes.
+    vec2 inset = size * 0.5 - abs(p);
+    float band = min(76.0, 0.375 * min(size.x, size.y));
+    float inner = min(inset.x, inset.y);
     float r = surface.z;
-    vec2 corner = max(abs(p) - size * 0.5 + r, vec2(0.0));
+    vec2 corner = max(vec2(r) - inset, vec2(0.0));
     float radial = sqrt(corner.x * corner.x + corner.y * corner.y + 0.0001);
-    float depth = max(r - radial, 0.0);
-    vec2 normal = corner * clamp(p, -1.0, 1.0) / radial;
+    float depth = max(r - radial, 0.0) + max(inner - r, 0.0);
+    // Widen normals toward the interior so a tight corner never cuts
+    // the refraction off at the client radius or exposes a diagonal seam.
+    float curve = r + max(band - r, 0.0) * clamp(inner / band, 0.0, 1.0);
+    vec2 slope = max(vec2(curve) - inset, vec2(0.0));
+    vec2 normal = slope * clamp(p, -1.0, 1.0) / sqrt(slope.x*slope.x + slope.y*slope.y + 0.0001);
 
     // Normal to the quartic profile s^4 + z^4 = 1. Its centre is
     // tangent to the flat interior. Trace the refracted view ray into the
     // actual desktop using Snell's law, with an air/glass ratio of 1/1.49.
-    float s = clamp(1.0 - depth / r, 0.0, 1.0);
+    float s = clamp(1.0 - depth / band, 0.0, 1.0);
     float z = sqrt(sqrt(max(1.0 - s*s*s*s, 0.000001)));
     float a = s*s*s;
     float b = z*z*z;
@@ -33,12 +43,16 @@ void main() {
     float ct = sqrt(1.0 - st*st);
     float shift = (si*ct - ci*st) / (ci*ct + si*st);
     float bend = si*si * light.z;
-    vec2 delta = normal * (shift * r * (1.34 + 0.24 * light.w) * light.z) / size;
+    float thickness = band * (1.34 + 0.28 * clamp((band - 12.0) / 12.0, 0.0, 1.0) + 0.24 * light.w);
+    vec2 delta = normal * (shift * thickness * light.z) / size;
 
     // Spectral spread follows the refracted ray and vanishes on the flat.
-    float red = texture2D(scene, uv - delta * 0.974).r;
+    float spread = min(0.108, 3.8 / band);
+    vec2 redUV = uv - delta * (1.0 - spread);
+    vec2 blueUV = uv - delta * (1.0 + spread);
+    float red = texture2D(scene, redUV).r;
     float green = texture2D(scene, uv - delta).g;
-    float blue = texture2D(scene, uv - delta * 1.026).b;
+    float blue = texture2D(scene, blueUV).b;
     vec3 sharp = vec3(red, green, blue);
     vec3 soft = texture2D(frost, uv).rgb;
     float luma = dot(soft, vec3(0.2126, 0.7152, 0.0722));

@@ -1,6 +1,7 @@
 //! Single-producer AMD AQL dispatch on a provisioned, isolated compute queue.
 //! AQL is a hardware packet interface. Firmware scanout does not create queues.
 //! See tests/graphics/amd.md for the queue contract and offline ISA tests.
+pub mod gfx1036;
 pub mod gfx11;
 use super::native::{Adapter, Engine, Resident};
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
@@ -365,25 +366,7 @@ pub(super) fn verified(adapter: Adapter, lease: Box<dyn AqlLease>) -> Option<Box
     code.extend_from_slice(gemv);
     code.resize(offset, 0);
     code.extend_from_slice(grid);
-    let program = lease.upload(&code, Access::Program)?;
-    if !b.distinct(program.va(), code.len(), 256) {
-        return None;
-    }
-    // SAFETY: idle, private, validated lease. Initialize a user signal
-    // (kind = 1) with zero mailbox, timestamps and reserved fields.
-    unsafe {
-        write_bytes(b.workspace as *mut u8, 0, 64);
-        write_volatile(b.workspace as *mut u64, 1);
-    }
-    let mut device = Device(Arc::new(Queue {
-        b,
-        program,
-        program_size: code.len(),
-        grid_offset: offset as u64,
-        lease,
-        busy: AtomicBool::new(false),
-        lost: AtomicBool::new(false),
-    }));
+    let mut device = Device(Arc::new(upload_program(lease, &code, offset)?));
     let one = 0x3f800000u32.to_le_bytes();
     let two = 0x40000000u32.to_le_bytes();
     let minus_one = 0xbf800000u32.to_le_bytes();
@@ -415,3 +398,28 @@ pub(super) fn verified(adapter: Adapter, lease: Box<dyn AqlLease>) -> Option<Box
     }
     Some(Box::new(device))
 }
+
+fn upload_program(lease: Box<dyn AqlLease>, code: &[u8], offset: usize) -> Option<Queue> {
+    let b = lease.binding();
+    let program = lease.upload(code, Access::Program)?;
+    if !b.distinct(program.va(), code.len(), 256) {
+        return None;
+    }
+    // SAFETY: idle, private, validated lease. Initialize a user signal
+    // (kind = 1) with zero mailbox, timestamps and reserved fields.
+    unsafe {
+        write_bytes(b.workspace as *mut u8, 0, 64);
+        write_volatile(b.workspace as *mut u64, 1);
+    }
+    Some(Queue {
+        b,
+        program,
+        program_size: code.len(),
+        grid_offset: offset as u64,
+        lease,
+        busy: AtomicBool::new(false),
+        lost: AtomicBool::new(false),
+    })
+}
+
+pub(crate) mod glass;

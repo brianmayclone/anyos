@@ -1661,6 +1661,38 @@ pub fn sys_gpu_compute(op: u32, handle: u64, x: u64, out: u64, shape: u64) -> u3
     let caps = with_gpu(|g| g.compute_caps()).unwrap_or(0);
     if op == GPU_COMPUTE_QUERY { return caps; }
     if op & caps == 0 { return u32::MAX; }
+    if op == GPU_COMPUTE_GLASS {
+        if !is_compositor() { return u32::MAX; }
+        let Some(header) = copy_user_bytes(handle, glass::WORDS * 4, glass::WORDS * 4)
+        else { return u32::MAX; };
+        let mut words = [0; glass::WORDS];
+        for (dst, src) in words.iter_mut().zip(header.chunks_exact(4)) {
+            *dst = u32::from_le_bytes(src.try_into().unwrap());
+        }
+        let Some(job) = glass::Job::parse(&words, shape as usize) else { return u32::MAX };
+        let pixels = shape as usize;
+        let bytes = pixels * 4;
+        if !is_user_range_accessible(x, bytes as u64)
+            || !super::helpers::is_user_range_writable(out, bytes as u64) {
+            return u32::MAX;
+        }
+        // Aligned private snapshots. No client pointers or executable code
+        // enter a driver, and no user mapping is touched with GPU.lock held.
+        let mut planes = alloc::vec::Vec::<u32>::new();
+        if planes.try_reserve_exact(2 * pixels).is_err() { return u32::MAX; }
+        unsafe {
+            let dst = planes.as_mut_ptr();
+            core::ptr::copy_nonoverlapping(x as *const u8, dst.cast::<u8>(), bytes);
+            core::ptr::copy_nonoverlapping(out as *const u8, dst.add(pixels).cast::<u8>(), bytes);
+            planes.set_len(2 * pixels);
+        }
+        let (scene, frost) = planes.split_at_mut(pixels);
+        if with_gpu(|g| g.render_glass(&job, scene, frost)) != Some(true) {
+            return u32::MAX;
+        }
+        let result = unsafe { core::slice::from_raw_parts(frost.as_ptr().cast::<u8>(), bytes) };
+        return if copy_to_user_bytes(out, result, glass::MAX_PIXELS * 4) { 0 } else { u32::MAX };
+    }
     if op == GPU_COMPUTE_GRID {
         if x > grid::MAX_WORDS as u64 { return u32::MAX; }
         let Some(bytes) = copy_user_bytes(handle, x as usize * 4, grid::MAX_WORDS * 4)
