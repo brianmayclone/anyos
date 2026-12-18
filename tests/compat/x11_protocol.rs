@@ -1671,3 +1671,35 @@ fn splash_fit_keeps_aspect_ratio_and_never_enlarges() {
     assert_eq!(protocol::fit_splash((800, 900), (1024, 675)), (600, 675));
     assert_eq!(protocol::fit_splash((1110, 490), (0, 0)), (1110, 490));
 }
+
+#[test]
+fn managed_dialog_reflows_inside_work_area_without_scaling_other_windows() {
+    let mut state = State::default();
+    state.set_desktop((1024, 768), (0, 25, 1024, 661));
+    let transient = intern(&mut state, b"WM_TRANSIENT_FOR", true);
+    let kind = intern(&mut state, b"_NET_WM_WINDOW_TYPE", true);
+    let dialog = intern(&mut state, b"_NET_WM_WINDOW_TYPE_DIALOG", true);
+    let splash = intern(&mut state, b"_NET_WM_WINDOW_TYPE_SPLASH", true);
+    let motif = intern(&mut state, b"_MOTIF_WM_HINTS", false);
+    let install = |state: &mut State, atom, ty, values: &[u32]| {
+        let bytes: Vec<u8> = values.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let mut request = property(0, &bytes);
+        put32(&mut request, 8, atom);
+        put32(&mut request, 12, ty);
+        request[16] = 32;
+        put32(&mut request, 20, values.len() as u32);
+        state.handle(2, &request).unwrap();
+    };
+    let fit = |state: &State, w, h| state.fit_dialog(7, (w, h), (1024, 661), 28);
+    assert_eq!(fit(&state, 1200, 900), (1200, 900));
+    install(&mut state, transient, 33, &[8]);
+    assert_eq!(fit(&state, 1200, 900), (1024, 633));
+    install(&mut state, kind, 4, &[splash]);
+    assert_eq!(fit(&state, 1200, 900), (1200, 900));
+    install(&mut state, kind, 4, &[dialog]);
+    assert_eq!(fit(&state, 1200, 500), (1024, 500));
+    assert_eq!(fit(&state, 640, 800), (640, 633));
+    assert_eq!(fit(&state, 480, 320), (480, 320));
+    install(&mut state, motif, motif, &[2, 0, 0, 0, 0]);
+    assert_eq!(fit(&state, 640, 800), (640, 661));
+}

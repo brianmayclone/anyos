@@ -675,17 +675,52 @@ impl Display {
         self.expose(fd, xid)
     }
 
+    fn client_size(&self, xid: u32, size: (u32, u32)) -> (u32, u32) {
+        if !self.tree.get(xid).is_ok_and(|s| s.parent == ROOT && !s.override_redirect) {
+            return size;
+        }
+        let (_, _, w, h) = self.desktop.area;
+        // Match compositor::desktop::window::title_bar_height in device pixels.
+        self.state.fit_dialog(xid, size, (w, h), dpi::scale_size(28, self.desktop.scale))
+    }
+
+    fn configure_notify(&self, fd: u32, xid: u32) -> Result<()> {
+        let s = self.tree.get(xid)?;
+        if s.events & (1 << 17) != 0 {
+            let mut event = packet(22);
+            put32(&mut event, 4, xid);
+            put32(&mut event, 8, xid);
+            put16(&mut event, 16, s.x as u16);
+            put16(&mut event, 18, s.y as u16);
+            put16(&mut event, 20, s.w);
+            put16(&mut event, 22, s.h);
+            send(fd, &event)?;
+        }
+        let seq = SEQUENCE.load(Ordering::Relaxed);
+        send(fd, &self.present_events.configure(seq, xid, s))
+    }
+
     fn map(&mut self, fd: u32, xid: u32) -> Result<()> {
         if self.tree.roots.contains(&xid) {
             self.tree.select_top(xid);
         }
-        let s = self.tree.get_mut(xid)?;
+        let s = self.tree.get(xid)?;
         if s.mapped {
             return Ok(());
         }
         if s.parent == 0 {
             return Err("cannot map pixmap");
         }
+        // GTK may publish its dialog type after CreateWindow. Negotiate
+        // the drawable before opening the native view so GTK lays out the
+        // controls at the new size instead of stretching or clipping pixels.
+        let requested = (s.w as u32, s.h as u32);
+        let (w, h) = self.client_size(xid, requested);
+        if (w, h) != requested {
+            self.tree.resize(xid, w, h)?;
+            self.configure_notify(fd, xid)?;
+        }
+        let s = self.tree.get_mut(xid)?;
         s.mapped = true;
         let activate = !s.override_redirect;
         s.clear(0, 0, s.w, s.h);
@@ -1017,6 +1052,8 @@ impl Display {
                 let y = value(mask, &b[12..], 2)?.map_or(s.y, |v| v as i16 as i32);
                 let w = value(mask, &b[12..], 4)?.unwrap_or(s.w as u32);
                 let h = value(mask, &b[12..], 8)?.unwrap_or(s.h as u32);
+                let requested = (w, h);
+                let (w, h) = self.client_size(xid, requested);
                 let resized = (w, h) != (s.w as u32, s.h as u32);
                 let moved = (x, y) != (s.x, s.y);
                 if resized {
@@ -1031,19 +1068,8 @@ impl Display {
                 let s = self.tree.get_mut(xid)?;
                 s.x = x;
                 s.y = y;
-                if (resized || moved) && s.events & (1 << 17) != 0 {
-                    let mut event = packet(22);
-                    put32(&mut event, 4, xid);
-                    put32(&mut event, 8, xid);
-                    put16(&mut event, 16, x as u16);
-                    put16(&mut event, 18, y as u16);
-                    put16(&mut event, 20, w as u16);
-                    put16(&mut event, 22, h as u16);
-                    send(fd, &event)?;
-                }
-                if resized || moved {
-                    let seq = SEQUENCE.load(Ordering::Relaxed);
-                    send(fd, &self.present_events.configure(seq, xid, s))?;
+                if resized || moved || requested != (w, h) {
+                    self.configure_notify(fd, xid)?;
                 }
                 if resized {
                     self.expose(fd, xid)?;

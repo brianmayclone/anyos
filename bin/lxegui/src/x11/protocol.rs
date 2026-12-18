@@ -847,6 +847,7 @@ impl State {
         };
         let window_type = self.intern(b"_NET_WM_WINDOW_TYPE");
         let splash = self.intern(b"_NET_WM_WINDOW_TYPE_SPLASH");
+        let dialog = self.intern(b"_NET_WM_WINDOW_TYPE_DIALOG");
         let mut set = |name: &[u8], kind, values: &[u32]| {
             let atom = self.intern(name);
             self.properties.insert(
@@ -862,6 +863,7 @@ impl State {
         let supported = [
             window_type,
             splash,
+            dialog,
             set(b"_NET_NUMBER_OF_DESKTOPS", CARDINAL, &[1]),
             set(b"_NET_CURRENT_DESKTOP", CARDINAL, &[0]),
             set(b"_NET_DESKTOP_VIEWPORT", CARDINAL, &[0, 0]),
@@ -913,6 +915,31 @@ impl State {
             }
         }
         self.is_splash(window)
+    }
+
+    /// Transient windows without an explicit EWMH type default to dialog.
+    /// Menus, splashes and fullscreen normal windows retain their geometry.
+    fn is_dialog(&self, window: u32) -> bool {
+        if let Some(p) = self.atom(b"_NET_WM_WINDOW_TYPE")
+            .and_then(|kind| self.properties.get(&(window, kind)))
+        {
+            return p.kind == 4 && p.format == 32 && p.bytes.len() >= 4
+                && self.atom(b"_NET_WM_WINDOW_TYPE_DIALOG") == Some(id(&p.bytes, 0));
+        }
+        self.atom(b"WM_TRANSIENT_FOR")
+            .and_then(|kind| self.properties.get(&(window, kind)))
+            .is_some_and(|p| p.kind == 33 && p.format == 32 && p.bytes.len() == 4
+                && id(&p.bytes, 0) != 0)
+    }
+
+    pub(super) fn fit_dialog(
+        &self, window: u32, size: (u32, u32), area: (u32, u32), title: u32,
+    ) -> (u32, u32) {
+        if area.0 == 0 || area.1 == 0 || !self.is_dialog(window) {
+            return size;
+        }
+        let chrome = if self.borderless(window) { 0 } else { title };
+        (size.0.min(area.0), size.1.min(area.1.saturating_sub(chrome).max(1)))
     }
 
     pub(super) fn is_splash(&self, window: u32) -> bool {
