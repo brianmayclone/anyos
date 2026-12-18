@@ -814,7 +814,9 @@ fn main() {
 
     let home = home_dir();
     let default_base_dir = storage::maildir::normalize_path(&format!("{}/.anymail", home));
-    let stored_ref = storage::schema::schema().read_external_ref("state/mail_store_ref");
+    let stored_ref = storage::schema::schema()
+        .read_external_ref("state/mail_store_ref")
+        .filter(|path| !path.is_empty());
     let base_dir = storage::maildir::prepare_base_dir(stored_ref.as_deref(), &default_base_dir)
         .unwrap_or_else(|| String::from("/tmp/.anymail"));
     applog::init(&base_dir);
@@ -847,7 +849,7 @@ fn main() {
         String::new()
     };
     for account in &config.accounts {
-        if !maildir::ensure_dirs(&base_dir, &account.id) && storage_notice.is_empty() {
+        if !maildir::ensure_dirs(&base_dir, &account.id) {
             storage_notice = format!("Mail storage validation failed under {}", base_dir);
         }
     }
@@ -1263,6 +1265,9 @@ fn main() {
     populate_folder_tree();
     if selected_local.is_some() {
         anyos_std::println!("anyMail: local profile visible");
+        if storage_notice.is_empty() {
+            anyos_std::println!("anyMail: local storage validated");
+        }
     }
 
     // ── Wire up events ─────────────────────────────────────────────────

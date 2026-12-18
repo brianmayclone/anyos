@@ -851,7 +851,11 @@ add_gpu_driver(virgl ${CMAKE_SOURCE_DIR}/drivers/gpu/virgl)
 
 add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui ${_TITLE_ACTIONS})
 add_shared_lib(libfont ${CMAKE_SOURCE_DIR}/libs/libfont)
-add_shared_lib(libdb ${CMAKE_SOURCE_DIR}/libs/libdb)
+# libdb links these syscall wrappers statically, including error decoding.
+file(GLOB_RECURSE _DB_SYSCALL_DEPS CONFIGURE_DEPENDS
+  "${CMAKE_SOURCE_DIR}/libs/libsyscall/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libsyscall/Cargo.toml")
+add_shared_lib(libdb ${CMAKE_SOURCE_DIR}/libs/libdb ${_DB_SYSCALL_DEPS})
 add_shared_lib_from_manifest(
   libzip
   ${CMAKE_SOURCE_DIR}/libs/libzip_so

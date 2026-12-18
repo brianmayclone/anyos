@@ -615,62 +615,17 @@ fn open_db(base: &str, account_id: &str) -> Option<Database> {
             return None;
         }
     }
-    let db = match Database::open(&path) {
-        Some(db) => db,
-        None => {
-            // The index is only a cache of the server state. A file left behind
-            // by an earlier failed run may be unreadable: remove it and retry.
-            let mut st = [0u32; 7];
-            let existed = anyos_std::fs::stat(&path, &mut st) == 0;
-            crate::applog::warn(
-                "",
-                &alloc::format!(
-                    "Index: open failed, file {}, retrying | {}",
-                    if existed { "damaged" } else { "missing" },
-                    path
-                ),
-            );
-            if existed {
-                let _ = anyos_std::fs::unlink(&path);
-            }
-            match Database::open(&path) {
-                Some(db) => db,
-                None => {
-                    // Find out whether the app itself can create files there,
-                    // to tell a libdb problem from a file system problem.
-                    let parent_ok = parent_dir(&path).map(path_exists).unwrap_or(false);
-                    let plain = anyos_std::fs::write_bytes(&path, b"x").is_ok();
-                    if plain {
-                        let _ = anyos_std::fs::unlink(&path);
-                    }
-                    let fd = anyos_std::fs::open(
-                        &path,
-                        anyos_std::fs::O_WRITE | anyos_std::fs::O_CREATE | anyos_std::fs::O_TRUNC,
-                    );
-                    let fd_ok = fd != u32::MAX;
-                    if fd_ok {
-                        anyos_std::fs::close(fd);
-                        let _ = anyos_std::fs::unlink(&path);
-                    }
-                    crate::applog::error(
-                        "",
-                        &alloc::format!(
-                            "Index: {} [{}] | dir={} write={} create={} | {}",
-                            if plain || fd_ok { "libdb fails, fs ok" } else { "fs refuses file" },
-                            Database::last_open_error(),
-                            parent_ok,
-                            if plain { "ok" } else { "FAIL" },
-                            if fd_ok { "ok" } else { "FAIL" },
-                            path
-                        ),
-                    );
-                    return None;
-                }
-            }
-        }
+    // A transient open error is not evidence of corruption. Local accounts
+    // may have no remote copy, so never unlink or truncate an existing index.
+    let Some(db) = Database::open(&path) else {
+        let reason = Database::last_open_error();
+        crate::applog::error("", &alloc::format!("Mail index: open failed: {}", reason));
+        anyos_std::println!("anyMail: index open failed: {}", reason);
+        return None;
     };
     if let Err(e) = create_schema(&db) {
         crate::applog::error("", &alloc::format!("Mail index: schema setup failed: {}", e));
+        return None;
     }
     Some(db)
 }
