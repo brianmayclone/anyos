@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "runtime.h"
+#include <stddef.h>
+#include <stdint.h>
+typedef uint32_t u32;
+typedef uint16_t u16;
+typedef uint8_t u8;
 
 enum {
     XML_ELEMENT = 1, XML_ATTRIBUTE = 2, XML_TEXT = 3, XML_CDATA = 4,

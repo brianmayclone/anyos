@@ -41,7 +41,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run([HERE / "build-pe.sh", root / "System/bin/hello.exe"], check=True)
     subprocess.run([HERE / "build-pe32.sh", root / "System/bin/i386.exe"], check=True)
     if xml_probe:
-        subprocess.run([HERE / "build-pe-xml.sh", root / "System/bin/xml.exe"], check=True)
+        subprocess.run([HERE / "build-pe-xml.sh", root / "System/bin/xml.exe",
+                        root / "System/bin/xml64.exe"], check=True)
     opt = root / "System/var/lxe/rootfs/opt"
     opt.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
@@ -444,10 +445,11 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 elif not reboot:
                     check(b"generated WXE PE DLL" in guest.command("wxe init"), "wxe init")
                     if args.xml_probe:
-                        xml = guest.command("wxe run /system/bin/xml.exe")
-                        check(re.search(rb"wxe run: process \d+ exited with 0\b", xml),
-                              "PE32 XMLDOM activation, local file loading or DOM query failed")
-                        print("WXE32_XML_OK", flush=True)
+                        for bits, exe in [(32, "xml.exe"), (64, "xml64.exe")]:
+                            xml = guest.command("wxe run /system/bin/" + exe)
+                            check(re.search(rb"wxe run: process \d+ exited with 0\b", xml),
+                                  f"WXE{bits} XMLDOM activation, local file loading or DOM query failed")
+                            print(f"WXE{bits}_XML_OK", flush=True)
                     check(guest.windows() != guest.windows(), "Windows PIDs did not change")
                     guest.bootstrap()
                 else:
@@ -538,7 +540,7 @@ if __name__ == "__main__":
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--tcg", action="store_true", help="run without KVM")
     parser.add_argument("--tools", action="store_true", help="also install and run Node.js, gh, rustc and cargo")
-    parser.add_argument("--xml-probe", action="store_true", help="also run the offline PE32 XMLDOM test")
+    parser.add_argument("--xml-probe", action="store_true", help="also run the offline PE32 and PE32+ XMLDOM tests")
     parser.add_argument("--pressure", action="store_true",
                         help="offline 768 MiB guest for native and Linux paging, CoW and event tests")
     parser.add_argument("--swap-recovery", action="store_true",

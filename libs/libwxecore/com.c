@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// COM activation is process-private. WXE has no SCM, SSPI packages or RPC
-// transports. Cross-process activation and proxying must fail closed.
+// COM activation is process-private. Local RPC transport does not provide
+// a COM activation service. Cross-process activation and proxying fail closed.
 #include <stddef.h>
 #include <stdint.h>
 #ifdef _M_IX86
@@ -128,16 +128,16 @@ typedef struct {
 static Registration classes[MAX_CLASSES];
 static uint32_t sequence;
 
-#ifdef _M_IX86
-// The built-in factory is linked only into the PE32 runtime. Applications
-// may still override the ProgID or register their own apartment-local class.
+// Applications can override a built-in ProgID or register their own
+// apartment-local class.
 static const Guid dom_document = {{0x90, 0xbf, 0x33, 0x29, 0x36, 0x7b, 0xd2, 0x11,
                                    0xb2, 0x0e, 0, 0xc0, 0x4f, 0x98, 0x3e, 0x60}};
 static const Guid dom_document60 = {{0x05, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
+uint32_t wxe_xml_factory(const uint8_t *, void **);
+#ifdef _M_IX86
 static const Guid acc_props = {{0x0b, 0x35, 0xf8, 0xb5, 0x48, 0x05, 0xb1, 0x48,
                                 0xa6, 0xee, 0x88, 0xbd, 0, 0xb4, 0xa5, 0xe7}};
-uint32_t wxe_xml_factory(const uint8_t *, void **);
 #endif
 
 static int equal_id(const Guid *a, const Guid *b) {
@@ -287,10 +287,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     if (match)
         ++match->readers;
     leave();
-#ifdef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG &&
         (equal_id(id, &dom_document) || equal_id(id, &dom_document60)))
         return wxe_xml_factory(iid->bytes, out);
+#ifdef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
 #endif
@@ -414,7 +414,6 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
         text[38] = 0;
         return parse_class(text, out);
     }
-#ifdef _M_IX86
     static const struct {
         const char *name;
         const Guid *id;
@@ -432,7 +431,6 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
             return 0;
         }
     }
-#endif
     // There is no OLE 1 registration service in WXE.
     return CLASS_NOT_REG;
 }

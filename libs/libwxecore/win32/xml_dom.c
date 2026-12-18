@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Read-only PE32 Microsoft.XMLDOM. Loaded nodes and collections keep an
+// Read-only Microsoft.XMLDOM. Loaded nodes and collections keep an
 // immutable tree alive across subsequent calls to load or loadXML.
 #include "automation.h"
 #include "xml_parser.h"
@@ -7,11 +7,11 @@
 extern void *malloc(size_t);
 extern void free(void *);
 u32 __stdcall GetCurrentThreadId(void);
-u32 __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, u32);
-int __stdcall GetFileSizeEx(u32, int64_t *);
-int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
-u32 __stdcall GetFileType(u32);
-int __stdcall CloseHandle(u32);
+uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, uintptr_t);
+int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
+int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+u32 __stdcall GetFileType(uintptr_t);
+int __stdcall CloseHandle(uintptr_t);
 
 enum {
     POINTER = 0x80004003u, INVALID = 0x80070057u, UNSUPPORTED = 0x80004001u,
@@ -135,7 +135,7 @@ static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **
     return hr;
 }
 static u32 __stdcall lock_server(Object *factory, int lock) {
-    // The PE32 core is resident. Keep a separate count of explicit pins.
+    // The WXE core is resident. Keep a separate count of explicit pins.
     if (lock) {
         __atomic_add_fetch(&factory->count, 1, __ATOMIC_RELAXED);
         return 0;
@@ -170,8 +170,8 @@ static XmlTree *read_local(Object *o, const u16 *path) {
         return NULL;
     }
     o->error = (XmlError){.code = 0x80004005, .reason = L"Cannot read local XML file"};
-    u32 file = CreateFileW(path, 0x80000000, 1, NULL, 3, 0, 0);
-    if (file == UINT32_MAX)
+    uintptr_t file = CreateFileW(path, 0x80000000, 1, NULL, 3, 0, 0);
+    if (file == UINTPTR_MAX)
         return NULL;
     XmlTree *tree = NULL;
     int64_t size;

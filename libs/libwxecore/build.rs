@@ -82,7 +82,7 @@ fn build_graphics() {
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("ole32", "CoCreateGuid"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
-        ("ucrtbase", "_errno memcpy memset"),
+        ("ucrtbase", "_errno memcpy memset malloc realloc free"),
     ] {
         let def = format!("{dll}.def");
         let lib = format!("{dll}.lib");
@@ -161,6 +161,9 @@ fn build_graphics() {
         "packages",
         "format",
         "com",
+        "xml_parser",
+        "xml_dom",
+        "automation",
         "secur32",
         "locale",
         "ws2_32",
@@ -169,7 +172,8 @@ fn build_graphics() {
         let file = match source {
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "calendar" | "version"
             | "resource" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
-            | "math" | "strtod" | "random" | "heap_size" | "rpc" | "ndr" => {
+            | "math" | "strtod" | "random" | "heap_size" | "rpc" | "ndr"
+            | "xml_parser" | "xml_dom" | "automation" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),
@@ -200,11 +204,13 @@ fn build_graphics() {
             "locale" => "/base:0x232000000",
             "ws2_32" => "/base:0x233000000",
             "msi" => "/base:0x234000000",
+            "automation" => "/base:0x235000000",
             _ => {
                 link.arg(obj);
                 continue;
             }
         };
+        let source = if source == "automation" { "oleaut32" } else { source };
         let mut dll = Command::new(&linker);
         dll.current_dir(&dir).args([
             "/dll",
@@ -219,11 +225,16 @@ fn build_graphics() {
         if matches!(source, "secur32" | "locale") {
             dll.arg("kernel32.lib");
         }
-        if matches!(source, "ws2_32" | "msi") {
+        if matches!(source, "ws2_32" | "msi" | "oleaut32") {
             println!("cargo:rerun-if-changed={source}.def");
             let def = std::fs::canonicalize(format!("{source}.def")).unwrap();
-            dll.arg(format!("/def:{}", def.display()))
-                .arg("kernel32.lib");
+            dll.arg(format!("/def:{}", def.display()));
+            if source == "oleaut32" {
+                dll.arg("ucrtbase.lib");
+                link.arg("oleaut32.lib");
+            } else {
+                dll.arg("kernel32.lib");
+            }
         }
         assert!(dll.status().expect("linking WXE runtime library").success());
     }

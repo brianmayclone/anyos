@@ -136,8 +136,8 @@ def stage(args, work):
             commands.insert(0, "checkcrypt.exe")
         if args.xml_probe:
             probe = Path(__file__).with_name("build-pe-xml.sh")
-            run("bash", probe, office / "xml.exe")
-            commands.insert(0, "xml.exe")
+            run("bash", probe, office / "xml.exe", office / "xml64.exe")
+            commands[:0] = ["xml.exe", "xml64.exe"]
         if args.msaa_probe:
             probe = Path(__file__).with_name("build-pe-msaa.sh")
             run("bash", probe, office / "msaa.exe")
@@ -329,14 +329,14 @@ def main():
     parser.add_argument("--msaa-probe", action="store_true",
                         help="Check PE32 MSAA annotation and window identity, optionally without Office media")
     parser.add_argument("--xml-probe", action="store_true",
-                        help="Check PE32 XMLDOM activation, local file loading and queries first")
+                        help="Check PE32 and PE32+ XMLDOM activation, local file loading and queries")
     parser.add_argument("--output", type=Path, required=True, help="new directory for diagnostic logs")
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     args = parser.parse_args()
-    if not (args.odt or args.retail_root or args.msaa_probe):
-        parser.error("provide --odt, --retail-root or --msaa-probe")
+    if not (args.odt or args.retail_root or args.msaa_probe or args.xml_probe):
+        parser.error("provide --odt, --retail-root, --msaa-probe or --xml-probe")
     if args.cabinet_probe and not args.retail_root:
         parser.error("--cabinet-probe requires --retail-root")
     if args.trust_root and not args.retail_root:

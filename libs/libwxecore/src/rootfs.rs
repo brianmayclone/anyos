@@ -14,6 +14,7 @@ advapi32.dll
 shell32.dll
 shlwapi.dll
 ole32.dll
+oleaut32.dll
 combase.dll
 api-ms-win-core-winrt-l1-1-0.dll
 api-ms-win-core-winrt-string-l1-1-0.dll
@@ -1394,6 +1395,7 @@ const BASE_DLLS: &[&str] = &[
     "shell32.dll",
     "shlwapi.dll",
     "ole32.dll",
+    "oleaut32.dll",
     "combase.dll",
     "api-ms-win-core-winrt-l1-1-0.dll",
     "api-ms-win-core-winrt-string-l1-1-0.dll",
@@ -1571,6 +1573,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll")).to_vec()
         } else if *dll == "secur32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/secur32.dll")).to_vec()
+        } else if *dll == "oleaut32.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/oleaut32.dll")).to_vec()
         } else if *dll == "ws2_32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()
         } else if *dll == "msi.dll" {

@@ -18,8 +18,10 @@ typedef struct {
         W *s;
         Bool b;
         Dom *object;
+        struct { void *record, *info; } record;
     };
 } Value;
+_Static_assert(sizeof(Value) == (sizeof(void *) == 8 ? 24 : 16), "VARIANT size");
 typedef struct {
     Value *args;
     int *named;
@@ -44,10 +46,12 @@ IMPORT void __stdcall VariantInit(Value *);
 IMPORT U __stdcall VariantClear(Value *);
 IMPORT U __stdcall GetTempPathW(U, W *);
 IMPORT U __stdcall GetTempFileNameW(const W *, const W *, U, W *);
-IMPORT U __stdcall CreateFileW(const W *, U, U, const U *, U, U, U);
-IMPORT int __stdcall WriteFile(U, const void *, U, U *, void *);
-IMPORT int __stdcall CloseHandle(U);
+IMPORT uintptr_t __stdcall CreateFileW(const W *, U, U, const U *, U, U, uintptr_t);
+IMPORT int __stdcall WriteFile(uintptr_t, const void *, U, U *, void *);
+IMPORT int __stdcall CloseHandle(uintptr_t);
 IMPORT int __stdcall DeleteFileW(const W *);
+IMPORT U __stdcall GetErrorInfo(U, void **);
+IMPORT __declspec(noreturn) void __stdcall ExitProcess(U);
 
 #define SLOT(o, i, ...) ((U(__stdcall *)(Dom *, ##__VA_ARGS__))((o)->vt[(i)]))
 static U release(Dom *o) { return SLOT(o, 2)(o); }
@@ -89,9 +93,10 @@ static int file_test(Dom *o, const void *data, U n, const W *expected) {
     W dir[260], path[260];
     if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"XML", 0, path))
         return 0;
-    U f = CreateFileW(path, 0x40000000, 0, NULL, 3, 0, 0), done;
-    int ok = f != UINT32_MAX && WriteFile(f, data, n, &done, NULL) && done == n;
-    if (f != UINT32_MAX)
+    U done;
+    uintptr_t f = CreateFileW(path, 0x40000000, 0, NULL, 3, 0, 0);
+    int ok = f != UINTPTR_MAX && WriteFile(f, data, n, &done, NULL) && done == n;
+    if (f != UINTPTR_MAX)
         CloseHandle(f);
     if (ok)
         ok = load_is(o, path, expected != NULL) && (!expected || string_is(o, 26, expected));
@@ -274,7 +279,7 @@ static int exercise(Dom *o) {
     return clone_test(o);
 }
 
-int mainCRTStartup(void) {
+static int run(void) {
     static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
     static const U factory[4] = {1, 0, 0xc0, 0x46000000};
     U cls[4];
@@ -284,6 +289,9 @@ int mainCRTStartup(void) {
         return 1;
     if (CoCreateInstance(cls, NULL, 1, doc, &obj) != 0x800401f0 || obj || CoInitializeEx(NULL, 2))
         return 2;
+    void *info = (void *)1;
+    if (GetErrorInfo(0, &info) != 1 || info)
+        return 42;
     if (CoGetClassObject(cls, 1, NULL, factory, &obj) || !obj)
         return 3;
     release(obj);
@@ -348,3 +356,5 @@ int mainCRTStartup(void) {
     CoUninitialize();
     return result;
 }
+
+void mainCRTStartup(void) { ExitProcess(run()); }
