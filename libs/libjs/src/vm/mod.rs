@@ -1257,8 +1257,11 @@ impl Vm {
                 return self.stack.pop().unwrap_or(JsValue::Undefined);
             }
 
-            // Process pending exceptions (e.g. from generator.throw()).
-            if let Some(exc) = self.pending_exception.take() {
+            // Check the tag before taking the value. Unconditionally taking
+            // the option moves and clears a JsValue at every dispatch even
+            // when no exception was scheduled (e.g. by generator.throw()).
+            if self.pending_exception.is_some() {
+                let exc = self.pending_exception.take().unwrap();
                 if !self.handle_exception(exc) {
                     return JsValue::Undefined;
                 }

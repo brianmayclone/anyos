@@ -478,3 +478,23 @@ fn literal_accessors_keep_creation_order_and_their_other_half() {
         "z,a,b,middle,end:9:5",
     );
 }
+
+#[test]
+fn pending_generator_throw_precedes_resumed_code() {
+    check(
+        r#"
+        let resumed = false;
+        function* values() {
+            yield 1;
+            resumed = true;
+        }
+        const marker = {};
+        const iter = values();
+        let same = false;
+        const first = iter.next().value;
+        try { iter.throw(marker); } catch (e) { same = e === marker; }
+        [first, resumed, same, 2 + 3].join(':');
+    "#,
+        "1:false:true:5",
+    );
+}
