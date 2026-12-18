@@ -110,3 +110,49 @@ __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
     release(f);
     return hr;
 }
+
+// Device discovery for applications that choose a software UI when D3D is
+// unavailable. A software Direct2D render target cannot back a D3D context.
+static Hr probe_device(void *adapter, int hardware) {
+    // WXE currently has no external, WARP, reference or software D3D device.
+    if (adapter || !hardware) return UNSUPPORTED;
+    Factory *f = NULL;
+    Hr status = CreateDXGIFactory1(&factory1, (void **)&f);
+    if (status) return status;
+    void *candidate = NULL;
+    status = enumerate(f, 0, &candidate);
+    release(f);
+    return status && status != (Hr)NOT_FOUND ? status : UNSUPPORTED;
+}
+
+__declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintptr_t module,
+    unsigned flags, const unsigned *levels, unsigned count, unsigned sdk,
+    void **device, unsigned *selected, void **context) {
+    (void)flags;
+    if (device) *device = NULL;
+    if (context) *context = NULL;
+    if (selected) *selected = 0;
+    if (sdk != 7 || (!device && !selected && !context) || (!levels != !count) ||
+        driver > 5 || (adapter && driver != 0) || (!adapter && driver == 0) ||
+        ((driver == 4) != (module != 0)))
+        return 0x80070057;
+    return probe_device(adapter, driver == 1);
+}
+
+// D3D10.1 has its own driver enumeration. Unlike D3D11, HARDWARE is 0,
+// SOFTWARE is 3 and the caller requests a single feature level.
+__declspec(dllexport) Hr D3D10CreateDevice1(void *adapter, unsigned driver, uintptr_t module,
+    unsigned flags, unsigned level, unsigned sdk, void **device) {
+    enum { HARDWARE = 0, SOFTWARE = 3, WARP = 5, SDK_VERSION = 0x20, KNOWN_FLAGS = 0x6bf };
+    if (device) *device = NULL;
+    if (!device || sdk != SDK_VERSION || (flags & ~KNOWN_FLAGS) ||
+        (driver > SOFTWARE && driver != WARP) || (adapter && driver != HARDWARE) ||
+        ((driver == SOFTWARE) != (module != 0)))
+        return 0x80070057;
+    switch (level) {
+    case 0x9100: case 0x9200: case 0x9300: case 0xa000: case 0xa100:
+        return probe_device(adapter, driver == HARDWARE);
+    default:
+        return 0x80070057;
+    }
+}

@@ -16,6 +16,36 @@ static int test_dxgi(void) {
     static const unsigned factory1[] = {0x770aae78,0x4dbaf26f,0x3c2529a8,0x87b3d183};
     static const unsigned unknown[] = {0,0,0xc0,0x46000000};
     static const unsigned invalid[] = {0x770aae78,0x4dbaf26f,0x3c2529a8,0};
+    uintptr_t d3d = LoadLibraryA("d3d11.dll");
+    unsigned (*create)(void *, unsigned, uintptr_t, unsigned, const unsigned *, unsigned,
+                       unsigned, void **, unsigned *, void **) = GetProcAddress(d3d, "D3D11CreateDevice");
+    void *device = (void *)1, *context = (void *)1;
+    unsigned level = 1;
+    if (!d3d || !create || create(NULL, 1, 0, 0, NULL, 0, 7, NULL, NULL, NULL) != 0x80070057 ||
+        create(NULL, 1, 0, 0, NULL, 0, 7, &device, &level, &context) != 0x887a0004 ||
+        device || context || level ||
+        create(NULL, 5, 0, 0, NULL, 0, 7, NULL, &level, NULL) != 0x887a0004 ||
+        create(NULL, 1, 0, 0, NULL, 0, 0, NULL, &level, NULL) != 0x80070057)
+        return 0;
+    uintptr_t d3d10 = LoadLibraryA("d3d10_1.dll");
+    unsigned (*create10)(void *, unsigned, uintptr_t, unsigned, unsigned, unsigned, void **) =
+        GetProcAddress(d3d10, "D3D10CreateDevice1");
+    device = (void *)1;
+    if (!d3d10 || !create10 ||
+        create10(NULL, 0, 0, 0x20, 0xa100, 32, &device) != 0x887a0004 || device ||
+        create10(NULL, 5, 0, 0, 0x9100, 32, &device) != 0x887a0004 || device ||
+        create10(NULL, 3, d3d10, 0, 0xa000, 32, &device) != 0x887a0004 || device ||
+        create10(NULL, 0, 0, 0, 0xa000, 32, NULL) != 0x80070057 ||
+        create10(NULL, 4, 0, 0, 0xa000, 32, &device) != 0x80070057 ||
+        create10(NULL, 3, 0, 0, 0xa000, 32, &device) != 0x80070057 ||
+        create10(NULL, 0, d3d10, 0, 0xa000, 32, &device) != 0x80070057 ||
+        create10((void *)1, 5, 0, 0, 0xa000, 32, &device) != 0x80070057 ||
+        create10(NULL, 0, 0, 0, 0xb000, 32, &device) != 0x80070057 ||
+        create10(NULL, 0, 0, ~0u, 0xa000, 32, &device) != 0x80070057)
+        return 0;
+    device = (void *)1;
+    if (create10(NULL, 0, 0, 0, 0xa000, 7, &device) != 0x80070057 || device)
+        return 0;
     uintptr_t dll = LoadLibraryA("dxgi.dll");
     unsigned (*make)(const void *, D2Object **) = GetProcAddress(dll, "CreateDXGIFactory1");
     D2Object *f = (void *)1, *copy;

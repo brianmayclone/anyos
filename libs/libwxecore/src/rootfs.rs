@@ -39,6 +39,8 @@ comdlg32.dll
 secur32.dll
 d2d1.dll
 dxgi.dll
+d3d11.dll
+d3d10_1.dll
 dwrite.dll
 dwmapi.dll
 gdiplus.dll
@@ -288,6 +290,8 @@ msvcrt.dll!memchr=crt:leaf
 msvcrt.dll!memset=ucrt:memset
 # Direct2D software targets use the native WXE GDI surfaces.
 d2d1.dll!D2D1CreateFactory=forward:wxegdi.dll!D2D1CreateFactory
+d3d11.dll!D3D11CreateDevice=forward:wxegdi.dll!D3D11CreateDevice
+d3d10_1.dll!D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1
 dxgi.dll!CreateDXGIFactory1=forward:wxegdi.dll!CreateDXGIFactory1
 d2d1.dll!D2D1MakeRotateMatrix=crt:leaf
 dwrite.dll!DWriteCreateFactory=crt:leaf
@@ -1669,6 +1673,8 @@ const BASE_DLLS: &[&str] = &[
     "secur32.dll",
     "d2d1.dll",
     "dxgi.dll",
+    "d3d11.dll",
+    "d3d10_1.dll",
     "dwrite.dll",
     "dwmapi.dll",
     "gdiplus.dll",
