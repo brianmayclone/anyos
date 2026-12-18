@@ -540,6 +540,10 @@ static int declaration(Parser *s) {
             if (!((s->encoding == STRING || s->encoding == UTF8) &&
                   declaration_value(s, "encoding", "utf-8", 1)) &&
                 !(s->encoding != UTF8 && declaration_value(s, "encoding", "utf-16", 1)) &&
+                // Windows "unicode" denotes little-endian UTF-16. Never
+                // use the alias to override a conflicting byte encoding.
+                !((s->encoding == STRING || s->encoding == UTF16LE) &&
+                  declaration_value(s, "encoding", "unicode", 1)) &&
                 !(s->encoding == UTF16LE && declaration_value(s, "encoding", "utf-16le", 1)) &&
                 !(s->encoding == UTF16BE && declaration_value(s, "encoding", "utf-16be", 1)))
                 return 0;
@@ -562,7 +566,8 @@ enum XmlOutput xml_output_encoding(const XmlTree *tree) {
     if (declaration_value(&s, "encoding", "utf-16be", 1))
         return XML_OUT_UTF16BE;
     if (declaration_value(&s, "encoding", "utf-16", 1) ||
-        declaration_value(&s, "encoding", "utf-16le", 1))
+        declaration_value(&s, "encoding", "utf-16le", 1) ||
+        declaration_value(&s, "encoding", "unicode", 1))
         return XML_OUT_UTF16LE;
     return XML_OUT_UTF8;
 }

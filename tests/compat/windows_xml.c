@@ -331,6 +331,10 @@ static int save_test(Dom *doc) {
         result.type || !load_is(doc, path, 1) || !string_is(doc, 34, utf16) ||
         !string_is(doc, 26, L"\x00fc&\xd83d\xde42"))
         return 74;
+    const W unicode[] = L"<?xml version='1.0' encoding='UniCode'?><r>\x00fc</r>";
+    if (!parse_is(doc, unicode, 1) || save(doc, dest) || !load_is(doc, path, 1) ||
+        !string_is(doc, 34, unicode))
+        return 90;
     // The surrogate pair straddles the writer's first UTF-8 conversion.
     W *wide = SysAllocStringLen(NULL, 32773);
     if (!wide)
@@ -545,6 +549,15 @@ static int exercise(Dom *o) {
     static const char utf8[] = "\xef\xbb\xbf<t>caf\xc3\xa9 &#x1f642;</t>";
     static const W utf16[] = L"\ufeff<t>Gr\u00fc\u00dfe</t>";
     static const unsigned char be[] = {254,255,0,'<',0,'x',0,'>',0,'1',0,'<',0,'/',0,'x',0,'>'};
+    static const W alias[] = L"\xfeff<?xml version='1.0' encoding='unicode'?><r>\x00fc</r>";
+    static const char mismatch[] = "<?xml version='1.0' encoding='unicode'?><r>utf8</r>";
+    unsigned char reversed[sizeof(alias) - 2];
+    for (U i = 0; i < sizeof(reversed); ++i)
+        reversed[i] = ((const unsigned char *)alias)[i ^ 1];
+    if (!file_test(o, alias, sizeof(alias) - 2, L"\x00fc") ||
+        !file_test(o, mismatch, sizeof(mismatch) - 1, NULL) ||
+        !file_test(o, reversed, sizeof(reversed), NULL))
+        return 91;
     if (!file_test(o, utf8, sizeof(utf8) - 1, L"caf\u00e9 \U0001f642") ||
         !file_test(o, utf16, sizeof(utf16) - 2, L"Gr\u00fc\u00dfe") ||
         !file_test(o, be, sizeof(be), L"1") || !file_test(o, "<t>\xc0\x80</t>", 9, NULL))
