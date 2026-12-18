@@ -80,11 +80,16 @@ static int rpc_identity(uintptr_t binding) {
     if (sid(L"S-1-5-7unexpected", &copy) || copy ||
         !sid(L"S-1-0x123456789abc-4294967295", &copy) || !text(copy, &string))
         return 0;
+    int (__stdcall *ansi)(const void *, char **) = GetProcAddress(module, "ConvertSidToStringSidA");
+    char *narrow = (char *)1;
+    if (!ansi || ansi(NULL, &narrow) || narrow || GetLastError() != 1337 ||
+        ansi(copy, NULL) || GetLastError() != 87 || !ansi(copy, &narrow) || !narrow)
+        return 0;
     static const uint16_t wide[] = L"S-1-0x123456789abc-4294967295";
     for (unsigned i = 0; i < sizeof wide / 2; ++i)
-        if (string[i] != wide[i])
+        if (string[i] != wide[i] || narrow[i] != wide[i])
             return 0;
-    return !LocalFree(copy) && !LocalFree(string);
+    return !LocalFree(narrow) && !LocalFree(copy) && !LocalFree(string);
 }
 
 static volatile unsigned rpc_checks;

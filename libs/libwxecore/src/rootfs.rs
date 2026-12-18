@@ -1384,6 +1384,7 @@ advapi32.dll!MakeSelfRelativeSD=forward:wxegdi.dll!MakeSelfRelativeSD
 advapi32.dll!AllocateAndInitializeSid=forward:wxegdi.dll!AllocateAndInitializeSid
 advapi32.dll!EqualSid=forward:wxegdi.dll!EqualSid
 advapi32.dll!ConvertStringSidToSidW=forward:wxegdi.dll!ConvertStringSidToSidW
+advapi32.dll!ConvertSidToStringSidA=forward:wxegdi.dll!ConvertSidToStringSidA
 advapi32.dll!ConvertSidToStringSidW=forward:wxegdi.dll!ConvertSidToStringSidW
 advapi32.dll!FreeSid=forward:wxegdi.dll!FreeSid
 advapi32.dll!OpenThreadToken=forward:wxegdi.dll!OpenThreadToken

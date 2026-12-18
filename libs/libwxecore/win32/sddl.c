@@ -374,3 +374,21 @@ int WIN(ConvertSidToStringSidW, 8) ConvertSidToStringSidW(const Sid *sid, u16 **
     *out = result;
     return 1;
 }
+
+int WIN(ConvertSidToStringSidA, 8) ConvertSidToStringSidA(const Sid *sid, char **out) {
+    if (!out)
+        return fail(INVALID_PARAMETER);
+    *out = NULL;
+    u16 *wide;
+    if (!ConvertSidToStringSidW(sid, &wide))
+        return 0;
+    // A numeric SID contains only ASCII. Compact in place, retaining
+    // the original allocation and its LocalFree ownership.
+    char *text = (char *)wide;
+    unsigned i = 0;
+    do {
+        text[i] = (char)wide[i];
+    } while (text[i++]);
+    *out = text;
+    return 1;
+}
