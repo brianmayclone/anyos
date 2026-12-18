@@ -394,6 +394,8 @@ EXPORTS
  wmemcpy_s
  strcpy_s
  strcspn
+ strspn
+ _wsplitpath_s
 DEF
 cat > "$work/rpc.def" <<'DEF'
 LIBRARY rpcrt4.dll

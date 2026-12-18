@@ -4,6 +4,8 @@ IMPORT unsigned GetModuleFileNameW(uintptr_t, Unit *, unsigned);
 IMPORT uintptr_t GetModuleHandleA(const char *);
 IMPORT unsigned K32GetModuleFileNameExA(uintptr_t, uintptr_t, char *, unsigned);
 IMPORT unsigned K32GetModuleFileNameExW(uintptr_t, uintptr_t, Unit *, unsigned);
+IMPORT unsigned K32GetProcessImageFileNameA(uintptr_t, char *, unsigned);
+IMPORT unsigned K32GetProcessImageFileNameW(uintptr_t, Unit *, unsigned);
 IMPORT int QueryFullProcessImageNameA(uintptr_t, unsigned, char *, unsigned *);
 IMPORT int QueryFullProcessImageNameW(uintptr_t, unsigned, Unit *, unsigned *);
 IMPORT int GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
@@ -37,6 +39,32 @@ static unsigned pointer_worker(void *arg) {
     return DecodePointer(values[1]) != values[0] || EncodePointer(values[0]) != values[1];
 }
 
+static int test_device_name(uintptr_t self, const Unit *path, unsigned n) {
+    Unit wide[320];
+    char ansi[320];
+    const Unit *prefix = path[0] == '/' ? L"\\Device\\AnyOSRoot" : L"\\Device\\HarddiskVolume1";
+    unsigned skip = path[0] == '/' ? 0 : 2;
+    unsigned p = (unsigned)wcsnlen(prefix, 64), len = p + n - skip;
+    if (len >= 320 || K32GetProcessImageFileNameW(self, wide, len + 1) != len ||
+        K32GetProcessImageFileNameA(self, ansi, len + 1) != len)
+        return 0;
+    for (unsigned i = 0; i <= len; ++i) {
+        Unit c = i < p ? prefix[i] : path[i - p + skip];
+        if (wide[i] != (c == '/' ? '\\' : c) || wide[i] != (unsigned char)ansi[i])
+            return 0;
+    }
+    unsigned size = len + 1;
+    if (!QueryFullProcessImageNameW(self, 1, wide, &size) || size != len ||
+        wcsncmp(wide, prefix, p) || wide[len])
+        return 0;
+    wide[len] = '?';
+    return !K32GetProcessImageFileNameW(self, wide, len) && GetLastError() == 122 &&
+           wide[len] == '?' && !K32GetProcessImageFileNameA(self, ansi, 1) &&
+           GetLastError() == 122 && !K32GetProcessImageFileNameW(0, wide, 320) &&
+           GetLastError() == 6 && !K32GetProcessImageFileNameA(self, NULL, 320) &&
+           GetLastError() == 87;
+}
+
 static void test_process(void) {
     test_identity();
     unsigned pid = GetCurrentProcessId(), session = UINT32_MAX;
@@ -66,7 +94,8 @@ static void test_process(void) {
         K32GetModuleFileNameExW(0xffffffff, 0, wide, 260) || GetLastError() != 6 ||
         K32GetModuleFileNameExW(self, 1, wide, 260) || GetLastError() != 6 ||
         K32GetModuleFileNameExA(self, 0, NULL, 260) || GetLastError() != 87 ||
-        QueryFullProcessImageNameW(self, 1, wide, &size) || GetLastError() != 50)
+        QueryFullProcessImageNameW(self, 2, wide, &size) || GetLastError() != 87 ||
+        !test_device_name(self, path, n))
         ExitProcess(183);
     GetSystemInfo(info);
     if (!GetProcessAffinityMask(self, &allowed, &active) || !active || active != info[3] ||

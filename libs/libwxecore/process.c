@@ -36,12 +36,58 @@ EXPORT unsigned K32GetModuleFileNameExA(uintptr_t process, uintptr_t module, cha
     return module_path(process, module, out, cap, 0);
 }
 
+// The loader reports an absolute DOS path for images inside WXE's sole
+// C: volume and an absolute anyOS path for binaries launched outside it.
+// Keep the two device namespaces distinct and preserve the executable name.
+static unsigned device_path(uintptr_t process, void *out, unsigned cap, int wide) {
+    unsigned n = module_path(process, 0, out, cap, wide);
+    if (!n)
+        return 0;
+    uint16_t *w = out;
+    unsigned char *a = out;
+    unsigned first = wide ? w[0] : a[0];
+    unsigned skip = 0;
+    const char *device = "\\Device\\AnyOSRoot";
+    if (first != '/') {
+        if (n < 3 || (first != 'C' && first != 'c') ||
+            (wide ? w[1] : a[1]) != ':' || (wide ? w[2] : a[2]) != '\\')
+            return reject(n >= cap ? 122 : 161);
+        device = "\\Device\\HarddiskVolume1";
+        skip = 2;
+    }
+    unsigned prefix = 0;
+    while (device[prefix]) ++prefix;
+    if (prefix >= cap || n - skip >= cap - prefix) {
+        if (wide) w[0] = 0;
+        else a[0] = 0;
+        return reject(122);
+    }
+    // Shift the suffix, including the terminator, backwards in place.
+    for (unsigned i = n + 1; i > skip; ) {
+        --i;
+        unsigned j = i - skip + prefix;
+        if (wide) w[j] = w[i] == '/' ? '\\' : w[i];
+        else a[j] = a[i] == '/' ? '\\' : a[i];
+    }
+    for (unsigned i = 0; i < prefix; ++i) {
+        if (wide) w[i] = device[i];
+        else a[i] = device[i];
+    }
+    return prefix + n - skip;
+}
+
+EXPORT unsigned K32GetProcessImageFileNameW(uintptr_t process, uint16_t *out, unsigned cap) {
+    return device_path(process, out, cap, 1);
+}
+EXPORT unsigned K32GetProcessImageFileNameA(uintptr_t process, char *out, unsigned cap) {
+    return device_path(process, out, cap, 0);
+}
+
 static int image_path(uintptr_t process, unsigned flags, void *out, unsigned *size, int wide) {
     if (!size || !out || flags > 1)
         return reject(87);
-    if (flags)
-        return reject(50); // No NT device namespace for PROCESS_NAME_NATIVE.
-    unsigned count = module_path(process, 0, out, *size, wide);
+    unsigned count = flags ? device_path(process, out, *size, wide)
+                           : module_path(process, 0, out, *size, wide);
     if (!count || count >= *size)
         return 0;
     *size = count;

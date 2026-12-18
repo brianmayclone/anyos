@@ -18,8 +18,40 @@ __declspec(dllimport) int _strnicmp(const char *, const char *, size_t);
 __declspec(dllimport) int wmemcpy_s(uint16_t *, size_t, const uint16_t *, size_t);
 __declspec(dllimport) int strcpy_s(char *, size_t, const char *);
 __declspec(dllimport) size_t strcspn(const char *, const char *);
+__declspec(dllimport) size_t strspn(const char *, const char *);
+__declspec(dllimport) int *_errno(void);
+__declspec(dllimport) int _wsplitpath_s(const uint16_t *, uint16_t *, size_t, uint16_t *, size_t,
+                                       uint16_t *, size_t, uint16_t *, size_t);
+
+static int split_components(void) {
+    uint16_t drive[3], dir[16], name[16], ext[5];
+    const uint16_t *path = L"C:\\1.2/abc\\file.\u00e4.dat";
+    if (_wsplitpath_s(path, drive, 3, dir, 16, name, 16, ext, 5) ||
+        wcsncmp(drive, L"C:", 3) || wcsncmp(dir, L"\\1.2/abc\\", 16) ||
+        wcsncmp(name, L"file.\u00e4", 16) || wcsncmp(ext, L".dat", 5))
+        return 0;
+    if (_wsplitpath_s(L"\\Device\\Test\\bin.exe", NULL, 0, NULL, 0, name, 4, NULL, 0) ||
+        wcsncmp(name, L"bin", 4) ||
+        _wsplitpath_s(L"foo.bar/baz", drive, 3, dir, 16, name, 16, ext, 5) ||
+        *drive || wcsncmp(dir, L"foo.bar/", 16) || wcsncmp(name, L"baz", 16) || *ext)
+        return 0;
+    // A missing terminator slot must clear every requested component.
+    *drive = *dir = *name = *ext = '?';
+    *_errno() = 0;
+    if (_wsplitpath_s(path, drive, 3, dir, 16, name, 16, ext, 4) != 34 ||
+        *_errno() != 34 || *drive || *dir || *name || *ext)
+        return 0;
+    *name = '?';
+    return _wsplitpath_s(path, NULL, 3, NULL, 0, name, 16, NULL, 0) == 22 &&
+           *_errno() == 22 && !*name &&
+           _wsplitpath_s(path, NULL, 0, dir, 0, NULL, 0, NULL, 0) == 22 &&
+           _wsplitpath_s(NULL, NULL, 0, NULL, 0, NULL, 0, NULL, 0) == 22;
+}
 
 static int test_crt_strings(void) {
+    if (strspn("ab\xff" "c", "\xff" "ba") != 3 || strspn("a", "") ||
+        strspn("", "a") || strspn("abab", "ba") != 4 || !split_components())
+        return 225;
     if (towlower('C') != 'c' || towlower(0xffff) != 0xffff || towupper('z') != 'Z' ||
         !iswalpha('C') || iswalpha(':') || !iswspace('\t') || iswspace(0) ||
         !isxdigit('F') || isxdigit('g'))

@@ -294,18 +294,70 @@ EXPORT int wmemcpy_s(Unit *dst, size_t cap, const Unit *src, size_t count) {
     return 0;
 }
 
-EXPORT size_t strcspn(const char *text, const char *reject) {
+static size_t string_span(const char *text, const char *set, int accept) {
     uint32_t mask[8] = {0};
-    for (const uint8_t *p = (const uint8_t *)reject; *p; ++p)
+    for (const uint8_t *p = (const uint8_t *)set; *p; ++p)
         mask[*p >> 5] |= 1u << (*p & 31);
     size_t i = 0;
     while (text[i]) {
         unsigned c = (uint8_t)text[i];
-        if (mask[c >> 5] & (1u << (c & 31)))
+        if (!!(mask[c >> 5] & (1u << (c & 31))) != accept)
             break;
         ++i;
     }
     return i;
+}
+EXPORT size_t strcspn(const char *text, const char *reject) {
+    return string_span(text, reject, 0);
+}
+EXPORT size_t strspn(const char *text, const char *accept) {
+    return string_span(text, accept, 1);
+}
+
+// UCRT measures all capacities in UTF-16 code units, including the NUL.
+// Validate the full split before returning any components to the caller.
+EXPORT int _wsplitpath_s(const Unit *path, Unit *drive, size_t drive_n,
+                         Unit *dir, size_t dir_n, Unit *name, size_t name_n,
+                         Unit *ext, size_t ext_n) {
+    Unit *out[] = {drive, dir, name, ext};
+    size_t cap[] = {drive_n, dir_n, name_n, ext_n};
+    int error = 22;
+    for (unsigned i = 0; i < 4; ++i)
+        if (!!out[i] != !!cap[i])
+            goto fail;
+    if (!path)
+        goto fail;
+
+    size_t start = path[0] && path[1] == ':' ? 2 : 0;
+    size_t file = start, dot = SIZE_MAX, end = start;
+    for (; path[end]; ++end) {
+        if (path[end] == '/' || path[end] == '\\') {
+            file = end + 1;
+            dot = SIZE_MAX;
+        } else if (path[end] == '.') {
+            dot = end;
+        }
+    }
+    size_t part[] = {0, start, file, dot == SIZE_MAX ? end : dot, end};
+    for (unsigned i = 0; i < 4; ++i)
+        if (out[i] && part[i + 1] - part[i] >= cap[i]) {
+            error = 34;
+            goto fail;
+        }
+    for (unsigned i = 0; i < 4; ++i) {
+        if (!out[i])
+            continue;
+        size_t n = part[i + 1] - part[i];
+        for (size_t j = 0; j < n; ++j)
+            out[i][j] = path[part[i] + j];
+        out[i][n] = 0;
+    }
+    return 0;
+fail:
+    for (unsigned i = 0; i < 4; ++i)
+        if (out[i] && cap[i])
+            out[i][0] = 0;
+    return *_errno() = error;
 }
 
 EXPORT size_t wcsnlen(const Unit *s, size_t max) {
