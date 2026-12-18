@@ -231,6 +231,7 @@ fn link(
                     66 => exports.get("MsiGetProductCodeW"),
                     137 => exports.get("MsiSetExternalUIW"),
                     173 => exports.get("MsiGetComponentPathW"),
+                    195 => exports.get("MsiGetFileVersionW"),
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
                     _ => None,
                 }
