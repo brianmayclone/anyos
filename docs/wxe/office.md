@@ -55,7 +55,13 @@ finds the shared Office modules. Both programs now continue past the
 [partial memory commit](https://github.com/brianmayclone/anyos/issues/632)
 and [image protection](https://github.com/brianmayclone/anyos/issues/638)
 failures. They reach [registry initialization](https://github.com/brianmayclone/anyos/issues/652).
-These tests do not establish that the package is installed or activated.
+
+WXE now reads the [UI language from the Office package](https://github.com/brianmayclone/anyos/issues/664).
+With a fresh user profile, Excel loads the German XLINTL32.dll and Word
+loads the German MSOINTL.dll. After the [system information fix](https://github.com/brianmayclone/anyos/issues/674),
+Excel exits with status 0 before opening an editor. Word still encounters
+[a separate fault](https://github.com/brianmayclone/anyos/issues/677).
+Neither launch test completes installation or activation.
 
 ### Deployment inventory
 
