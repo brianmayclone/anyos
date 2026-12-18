@@ -218,6 +218,10 @@ static int test_window_data(int visible) {
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
         uintptr_t (*root)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
         if (!test_properties(h, 0)) return 0;
+        int (*touch)(uintptr_t, unsigned) = GetProcAddress(user, "RegisterTouchHitTestingWindow");
+        if (!touch || touch(0, 1) || GetLastError() != 1400 || touch(h, 3) || GetLastError() != 87 ||
+            !touch(h, 1) || !touch(h, 2) || !touch(h, 0))
+            return 0;
         if (!root || root(0, 2) || GetLastError() != 1400 || root(h, 0) || GetLastError() != 87 ||
             root(h, 2) != h || root(h, 3) != h)
             return 0;

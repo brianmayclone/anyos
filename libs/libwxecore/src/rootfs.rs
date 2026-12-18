@@ -1612,6 +1612,7 @@ user32.dll!SetPropA=forward:wxegdi.dll!SetPropA
 user32.dll!SetPropW=forward:wxegdi.dll!SetPropW
 user32.dll!RemovePropA=forward:wxegdi.dll!RemovePropA
 user32.dll!RemovePropW=forward:wxegdi.dll!RemovePropW
+user32.dll!RegisterTouchHitTestingWindow=forward:wxegdi.dll!RegisterTouchHitTestingWindow
 user32.dll!GetAncestor=forward:wxegdi.dll!GetAncestor
 user32.dll!GetParent=anyui:window:parent
 user32.dll!SystemParametersInfoW=forward:wxegdi.dll!SystemParametersInfoW

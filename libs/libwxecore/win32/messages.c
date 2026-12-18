@@ -33,6 +33,7 @@ typedef struct {
     u8 *extra;
     u32 serial;
     struct WindowProperty *properties;
+    u32 touch_policy;
     Annotation *annotations;
 } Owner;
 static u32 generation;
@@ -331,6 +332,44 @@ u32 WIN(SetWindowLongA, 12) SetWindowLongA(u32 h, int index, u32 value) {
 #endif
 #include "window_props.h"
 
+enum { TOUCH_DEFAULT, TOUCH_CLIENT, TOUCH_NONE };
+int WIN(RegisterTouchHitTestingWindow, 8) RegisterTouchHitTestingWindow(uintptr_t hwnd, u32 policy) {
+    if (policy > TOUCH_NONE)
+        return fail(87);
+    enter();
+#ifdef _M_IX86
+    Owner *window = find_window(hwnd);
+#else
+    Window64 *window = hwnd ? binding(hwnd) : NULL;
+#endif
+    if (window)
+        window->touch_policy = policy;
+    leave();
+    return window ? 1 : fail(1400);
+}
+
+// Called under the queue lock for native WM_TOUCHHITTESTING only. DEFAULT
+// allows registered descendants, NONE excludes the entire subtree. Never
+// derive a touch hit test from a mouse event.
+static int permits_touch_test(uintptr_t hwnd) {
+    for (unsigned depth = 0; hwnd && depth < WINDOWS; ++depth) {
+#ifdef _M_IX86
+        const Owner *window = find_window(hwnd);
+        if (!window) return 0;
+        uintptr_t parent = window->info.style & 0x40000000u ? window->info.parent : 0;
+#else
+        const Window64 *window = binding(hwnd);
+        if (!window) return 0;
+        uintptr_t parent = window->child_of;
+#endif
+        if (window->touch_policy == TOUCH_NONE || (!depth && window->touch_policy != TOUCH_CLIENT))
+            return 0;
+        if (!parent) return 1;
+        hwnd = parent;
+    }
+    return 0;
+}
+
 // Take one snapshot under the message queue lock. GA_PARENT excludes
 // owners, GA_ROOT walks only WS_CHILD parents, GA_ROOTOWNER also follows
 // owners of top-level windows. No callback or anyUI IPC while locked.
@@ -515,6 +554,10 @@ static int poll_native(uintptr_t painting) {
         return status < 0 ? POLL_ERROR : POLL_IDLE;
     }
     u32 msg = event[1];
+    if (msg == 0x024d && !permits_touch_test((uintptr_t)event[0])) {
+        leave();
+        return POLL_STAGED;
+    }
     if (painting && event[0] == painting && msg == 15) {
         leave();
         return POLL_PAINT;

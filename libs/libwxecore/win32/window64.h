@@ -13,6 +13,7 @@ typedef struct {
     int owner_button, drawing;
     unsigned char *extra;
     struct WindowProperty *properties;
+    u32 touch_policy;
     Annotation *annotations;
 } Window64;
 static Window64 bindings[WINDOWS];

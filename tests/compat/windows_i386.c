@@ -1374,9 +1374,12 @@ static int window_test(void) {
     u32 (__stdcall *ancestor)(u32, u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "GetAncestor");
     u32 popup = CreateWindowExW(0, atom, L"owned", 0x80000000u, 0, 0, 0, 0, h, 0, loaded, 0);
     if (!test_properties(h, popup)) return 0;
+    int (__stdcall *touch)(u32, u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "RegisterTouchHitTestingWindow");
+    if (!touch || !touch(popup, 1) || !touch(popup, 2) || !touch(popup, 0) || touch(h, 3) || GetLastError() != 87)
+        return 0;
     if (!ancestor || !popup || ancestor(h, 2) != h || ancestor(popup, 1) != 1 ||
         ancestor(popup, 2) != popup || ancestor(popup, 3) != h || !DestroyWindow(popup) ||
-        ancestor(popup, 2) || GetLastError() != 1400)
+        ancestor(popup, 2) || GetLastError() != 1400 || touch(popup, 1) || GetLastError() != 1400)
         return 0;
     u32 peer = CreateWindowExW(0, wc[10], L"peer", 0, 0, 0, 0, 0, ~2u, 0, loaded, 0);
     u32 wts = LoadLibraryExA("wtsapi32.dll", 0, 0x800);
