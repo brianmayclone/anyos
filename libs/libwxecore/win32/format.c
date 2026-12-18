@@ -51,32 +51,35 @@ static u32 int_digit(u32 ch) {
     ch |= 32;
     return ch >= 'a' && ch <= 'z' ? ch - 'a' + 10 : 36;
 }
-static uint64_t parse_integer(const void *src, u32 *end, int base, int wide, int bits, int sign) {
+static u32 read_unit(const void *src, int wide, u32 index, u32 count) {
+    return index < count ? unit(src, wide, index) : 0;
+}
+static uint64_t parse_integer(const void *src, u32 *end, int base, int wide, int bits, int sign, u32 count) {
     *end = 0;
     if (!src || base < 0 || base == 1 || base > 36) {
         *_errno() = 22;
         return 0;
     }
     u32 i = 0, c;
-    while ((c = unit(src, wide, i)) == ' ' || (c >= 9 && c <= 13))
+    while ((c = read_unit(src, wide, i, count)) == ' ' || (c >= 9 && c <= 13))
         ++i;
     int negative = c == '-';
     if (negative || c == '+')
         ++i;
-    if ((!base || base == 16) && unit(src, wide, i) == '0' &&
-        (unit(src, wide, i + 1) | 32) == 'x' && int_digit(unit(src, wide, i + 2)) < 16) {
+    if ((!base || base == 16) && read_unit(src, wide, i, count) == '0' &&
+        (read_unit(src, wide, i + 1, count) | 32) == 'x' && int_digit(read_unit(src, wide, i + 2, count)) < 16) {
         i += 2;
         base = 16;
     }
     if (!base)
-        base = unit(src, wide, i) == '0' ? 8 : 10;
+        base = read_unit(src, wide, i, count) == '0' ? 8 : 10;
     uint64_t limit = bits == 32 ? UINT32_MAX : UINT64_MAX;
     if (sign)
         limit = (limit >> 1) + negative;
     uint64_t cutoff = limit, value = 0;
     u32 last = quotient(&cutoff, (u32)base);
     int overflow = 0;
-    for (; (c = int_digit(unit(src, wide, i))) < (u32)base; ++i) {
+    for (; (c = int_digit(read_unit(src, wide, i, count))) < (u32)base; ++i) {
         if (value > cutoff || (value == cutoff && c > last))
             overflow = 1;
         if (!overflow)
@@ -95,7 +98,7 @@ static uint64_t parse_integer(const void *src, u32 *end, int base, int wide, int
 #define PARSE_INTEGER(name, type, ch, sign)                                             \
     CRT type name(const ch *s, ch **end, int base) {                                   \
         u32 count;                                                                       \
-        uint64_t n = parse_integer(s, &count, base, sizeof(ch) == 2, sizeof(type) * 8, sign); \
+        uint64_t n = parse_integer(s, &count, base, sizeof(ch) == 2, sizeof(type) * 8, sign, UINT32_MAX); \
         if (end)                                                                         \
             *end = s ? (ch *)s + count : NULL;                                           \
         return (type)n;                                                                  \
@@ -676,4 +679,177 @@ u32 WIN(FormatMessageA, 28)
     if (flags & ALLOCATE)
         *(char **)dst = result;
     return bytes - 1;
+}
+
+// PE32 scanf arguments are pointers, plus unsigned capacities following
+// character destinations for the secure CRT. Input need not end in a NUL.
+static int scan_space(unsigned char c) { return c == ' ' || (c >= 9 && c <= 13); }
+static int scan_set(const char *begin, const char *end, unsigned char c) {
+    int invert = *begin == '^';
+    begin += invert;
+    while (begin < end) {
+        unsigned char lo = *begin++, hi = lo;
+        if (end - begin >= 2 && *begin == '-') {
+            hi = begin[1];
+            begin += 2;
+        }
+        if ((lo <= c && c <= hi) || (hi <= c && c <= lo))
+            return !invert;
+    }
+    return invert;
+}
+static void scan_store(void *ptr, uint64_t value, int bytes) {
+    // Includes unaligned destinations in packed Windows structures.
+    for (int j = 0; j < bytes; ++j) {
+        ((u8 *)ptr)[j] = value;
+        value >>= 8;
+    }
+}
+CRT int __stdio_common_vsscanf(uint64_t options, const char *src, size_t count,
+                               const char *fmt, void *locale, const u32 *args) {
+    int assignments = 0, matched = 0;
+    u32 pos = 0;
+    if (!src || !fmt || locale || (options & ~UINT64_C(7)))
+        goto invalid;
+    while (*fmt) {
+        char c = *fmt++;
+        if (scan_space(c)) {
+            while (pos < count && scan_space(src[pos]))
+                ++pos;
+            continue;
+        }
+        if (c != '%' || *fmt == '%') {
+            if (c == '%')
+                ++fmt;
+            if (pos == count || !src[pos])
+                goto eof;
+            if (src[pos] != c)
+                break;
+            ++pos;
+            continue;
+        }
+        int skip = *fmt == '*';
+        fmt += skip;
+        u32 width = 0;
+        int limited = *fmt >= '0' && *fmt <= '9';
+        while (*fmt >= '0' && *fmt <= '9') {
+            unsigned digit = *fmt++ - '0';
+            if (width > (INT32_MAX - digit) / 10)
+                goto invalid;
+            width = width * 10 + digit;
+        }
+        if (limited && !width)
+            goto invalid;
+        int bytes = 4, wide = 0;
+        if (*fmt == 'h') {
+            ++fmt;
+            bytes = *fmt == 'h' ? 1 : 2;
+            fmt += bytes == 1;
+        } else if (*fmt == 'l') {
+            ++fmt;
+            wide = 1;
+            if (*fmt == 'l') {
+                ++fmt;
+                bytes = 8;
+            }
+        } else if (*fmt == 'I') {
+            ++fmt;
+            if (fmt[0] == '6' && fmt[1] == '4') {
+                bytes = 8;
+                fmt += 2;
+            } else if (fmt[0] == '3' && fmt[1] == '2')
+                fmt += 2;
+        } else if (*fmt == 'z' || *fmt == 't' || *fmt == 'j') {
+            if (*fmt++ == 'j')
+                bytes = 8;
+        }
+        c = *fmt++;
+        if (!c)
+            goto invalid;
+        const char *set = NULL, *end = NULL;
+        if (c == '[') {
+            set = fmt;
+            fmt += *fmt == '^';
+            fmt += *fmt == ']';
+            while (*fmt && *fmt != ']')
+                ++fmt;
+            if (!*fmt)
+                goto invalid;
+            end = fmt++;
+        }
+        if (c != 'c' && c != '[' && c != 'n')
+            while (pos < count && scan_space(src[pos]))
+                ++pos;
+        if (c != 'n' && (pos == count || !src[pos]))
+            goto eof;
+        u32 available = count - pos;
+        if (limited && width < available)
+            available = width;
+        void *dst = NULL;
+        if (!skip) {
+            if (!args || !*args)
+                goto invalid;
+            dst = PTR(*args++);
+        }
+        if (c == 'n') {
+            if (dst)
+                scan_store(dst, pos, bytes);
+            continue;
+        }
+        u32 n = 0;
+        if (c == 's' || c == 'c' || c == '[') {
+            if (wide)
+                goto invalid;
+            if (c == 'c' && !limited)
+                width = 1;
+            while (n < available && src[pos + n]) {
+                u8 ch = src[pos + n];
+                if ((c == 's' && scan_space(ch)) || (set && !scan_set(set, end, ch)) ||
+                    (c == 'c' && n == width))
+                    break;
+                ++n;
+            }
+            if (c == 'c' && n != width)
+                goto eof;
+            if (!n)
+                break;
+            if (dst) {
+                u32 cap = options & 1 ? *args++ : UINT32_MAX;
+                if (!cap || n > cap || (n == cap && c != 'c')) {
+                    if (cap && c != 'c')
+                        *(char *)dst = 0;
+                    *_errno() = 34;
+                    break;
+                }
+                for (u32 j = 0; j < n; ++j)
+                    ((char *)dst)[j] = src[pos + j];
+                if (c != 'c')
+                    ((char *)dst)[n] = 0;
+            }
+        } else {
+            int base;
+            switch (c) {
+            case 'i': base = 0; break;
+            case 'u': case 'd': base = 10; break;
+            case 'o': base = 8; break;
+            case 'x': case 'X': case 'p': base = 16; break;
+            default: goto invalid;
+            }
+            uint64_t value = parse_integer(src + pos, &n, base, 0, bytes == 8 ? 64 : 32,
+                                           c == 'd' || c == 'i', available);
+            if (!n)
+                break;
+            if (dst)
+                scan_store(dst, value, bytes);
+        }
+        pos += n;
+        matched = 1;
+        assignments += !skip;
+    }
+    return assignments;
+eof:
+    return matched ? assignments : -1;
+invalid:
+    *_errno() = 22;
+    return matched ? assignments : -1;
 }

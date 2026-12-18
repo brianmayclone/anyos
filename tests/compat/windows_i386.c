@@ -30,6 +30,31 @@ API int DeleteFileW(const uint16_t *);
 API int MoveFileExW(const uint16_t *, const uint16_t *, u32);
 API u32 CreateFileW(const uint16_t *, u32, u32, void *, u32, u32, u32);
 API int GetFileSizeEx(u32, uint64_t *);
+__declspec(dllimport) int __stdio_common_vsscanf(uint64_t, const char *, u32, const char *, void *,
+                                               const u32 *);
+static int test_scan(void) {
+    u32 a = 0, b = 0, end = 0;
+    int64_t number = 0;
+    char tag[5];
+    tag[4] = '!';
+    u32 args[] = {(u32)&a, (u32)&b, (u32)&number, (u32)tag, (u32)&end};
+    if (__stdio_common_vsscanf(0, " 12.34.-5678901234 ab9:!", ~0u, "%2u.%hu.%I64d %3[a-z0-9]%n",
+                               0, args) != 4 || a != 12 || b != 34 || number != -5678901234LL ||
+        tag[0] != 'a' || tag[2] != '9' || tag[3] || tag[4] != '!' || end != 22)
+        return 0;
+    static const char raw[] = {'0','x','A','F','F'};
+    if (__stdio_common_vsscanf(0, raw, 4, "%i", 0, args) != 1 || a != 175 ||
+        __stdio_common_vsscanf(0, "x", 1, "%d", 0, args) || a != 175 ||
+        __stdio_common_vsscanf(0, "1", 0, "%d", 0, args) != -1 ||
+        __stdio_common_vsscanf(0, "10.5", 4, "%*d.%u", 0, args) != 1 || a != 5)
+        return 0;
+    u32 secure[] = {(u32)tag, 4, (u32)&a};
+    return __stdio_common_vsscanf(1, "abcd", 4, "%s", 0, secure) == 0 && !tag[0] && tag[4] == '!' &&
+           __stdio_common_vsscanf(1, "abc:77", 6, "%[^:]:%u", 0, secure) == 2 && a == 77 &&
+           tag[0] == 'a' && tag[2] == 'c' && !tag[3] && tag[4] == '!' &&
+           __stdio_common_vsscanf(1, "abc", 3, "%[ab", 0, secure) == -1;
+}
+
 __declspec(dllimport) int __stdio_common_vsprintf_s(uint64_t, char *, u32, const char *, void *, const u32 *);
 __declspec(dllimport) int __stdio_common_vsnprintf_s(uint64_t, char *, u32, u32, const char *, void *,
                                                      const u32 *);
@@ -1797,6 +1822,8 @@ int mainCRTStartup(void) {
         return 191;
     if (!test_nested_worker())
         return 199;
+    if (!test_scan())
+        return 201;
     if (!test_wcsftime())
         return 200;
     if (!test_timer_queue())

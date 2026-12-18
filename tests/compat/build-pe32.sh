@@ -311,6 +311,7 @@ EXPORTS
  __p___argc
  __p___argv
  __p___wargv
+ __stdio_common_vsscanf
  __stdio_common_vsprintf_s
  __stdio_common_vsnprintf_s
  __stdio_common_vswprintf_s
