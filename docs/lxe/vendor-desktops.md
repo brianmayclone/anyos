@@ -28,7 +28,7 @@ lxe desktop-install chatgpt /Downloads/chatgpt.deb
 
 ## Compatibility
 
-**Visual Studio Code** is available in Discover under Development. On a fresh guest, LXE verified the local Microsoft archive and installed the Debian dependencies. Finder received the `com.microsoft.VSCode.desktop` launcher and a 128-pixel icon from the package. The editor exits before opening a window during Electron startup. Track [issue #639](https://github.com/brianmayclone/anyos/issues/639) for launch and editing tests.
+**Visual Studio Code** is available in Discover under Development. On a fresh guest, LXE verified the local Microsoft archive and installed the Debian dependencies. Finder received the `com.microsoft.VSCode.desktop` launcher and a 128-pixel icon from the package. Electron starts its isolated child process with [private network and PID namespaces](https://github.com/brianmayclone/anyos/issues/648). Mesa resolved the missing OpenGL library. No editor window appeared in the startup test. Track [issue #639](https://github.com/brianmayclone/anyos/issues/639) for launch and editing tests.
 
 [Anthropic includes Debian 12](https://support.claude.com/en/articles/10065433-install-claude-desktop) in its supported Linux versions. [OpenAI lists Debian 13](https://help.openai.com/en/articles/6825453-chatgpt-release-notes) for the Linux preview. LXE currently uses Debian 12. Neither vendor lists anyOS as a supported platform.
 

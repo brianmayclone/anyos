@@ -9,7 +9,7 @@ limited	thunderbird	Thunderbird	office	Account setup opens. Sending and receivin
 tested	vulkan-tools	Vulkan Tools	graphics	Vulkan device information and rotating cube demo.	vkcube,vulkaninfo,vulkan
 limited	geekbench	Geekbench 7	utils	CLI benchmark. CPU tested. GPU support varies.	geekbench7,geekbench-7.1.2
 tested	mosaic	Mosaic Studio	graphics	Import the Linux build of the anyOS pixel editor.	mosaic-studio
-limited	code	Visual Studio Code	dev	Microsoft editor for Linux. Installs but exits before opening a window.	vscode,vs-code,visual-studio-code,com.microsoft.VSCode
+limited	code	Visual Studio Code	dev	Microsoft editor for Linux. Installation tested. No editor window observed.	vscode,vs-code,visual-studio-code,com.microsoft.VSCode
 limited	nodejs	Node.js	dev	JavaScript runtime. Command-line smoke test.	node
 limited	gh	GitHub CLI	dev	GitHub command-line client. Smoke test.	github-cli
 limited	rustc	Rust compiler	dev	Command-line Rust compiler. Smoke test.	rust

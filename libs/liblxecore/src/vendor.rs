@@ -35,7 +35,8 @@ const PACKAGES: &[Package] = &[
         dependencies: "libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libc6 libcairo2 \
             libcups2 libcurl3-gnutls libdbus-1-3 libexpat1 libgbm1 libglib2.0-0 libgtk-3-0 \
             libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 \
-            libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxkbfile1 libxrandr2 xdg-utils",
+            libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxkbfile1 libxrandr2 xdg-utils \
+            libgl1 libglx-mesa0 libgl1-mesa-dri libsecret-1-0 fonts-dejavu-core",
     },
     Package {
         name: "claude-desktop",
