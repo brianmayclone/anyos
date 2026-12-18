@@ -416,3 +416,37 @@ fn large_create_object_packet_needs_the_negotiated_dma_payload() {
     .unwrap();
     assert_eq!(sizes, [13811, 19621, 1248]);
 }
+
+#[test]
+fn shared_rectangle_bounded_by_last_texel_not_trailing_padding() {
+    // Right half of a 16x2 RGBA texture. The mapping ends at the last pixel.
+    assert_eq!(shared_rows(128, 32, 128, 8, 2, 4), Some((64, 32, 96)));
+    assert_eq!(shared_rows(128, 0, 128, 16, 2, 4), Some((64, 64, 128)));
+    assert_eq!(shared_rows(128, 33, 128, 8, 2, 4), None);
+    assert_eq!(shared_rows(128, u32::MAX, 128, 8, 2, 4), None);
+    assert_eq!(shared_rows(128, 0, 128, u32::MAX, 2, 4), None);
+    assert_eq!(shared_rows(128, 0, 128, 17, 2, 4), None);
+    assert_eq!(shared_rows(128, 0, 128, 8, 0, 4), None);
+    assert_eq!(shared_rows(128, 0, 128, 8, 3, 4), None);
+}
+
+#[test]
+fn shared_display_reads_use_the_packed_mapping_stride() {
+    let size = display_read_size(1345, 4, [0, 0], 760, 0, 4134400).unwrap();
+    assert_eq!(size, 4088800);
+    assert_eq!(
+        shared_rows(size, 0, size, 1345, 760, 4),
+        Some((5380, 5380, size))
+    );
+    // A sub-box touching the bottom right corner still uses the full pitch.
+    let offset = 758 * 5380 + 1300 * 4;
+    let cropped = display_read_size(1345, 4, [1300, 758], 2, offset, 10880).unwrap();
+    assert_eq!(
+        shared_rows(size, offset, cropped, 45, 2, 4),
+        Some((5380, 180, 5560))
+    );
+    assert_eq!(shared_rows(size - 1, offset, cropped, 45, 2, 4), None);
+    assert_eq!(display_read_size(1345, 4, [0, 0], 760, 1, 4134400), None);
+    assert_eq!(display_read_size(1345, 4, [0, 0], 760, 0, 4134401), None);
+    assert_eq!(display_read_size(u32::MAX, 4, [0, 0], 760, 0, 0), None);
+}

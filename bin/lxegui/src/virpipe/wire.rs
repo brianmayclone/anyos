@@ -271,6 +271,50 @@ pub fn relocate(
     Ok(())
 }
 
+/// Mesa vtest GET2 reports the 64-byte-aligned display-target stride,
+/// then copies from the tightly packed shared mapping to that target.
+/// Recognize only the exact scanout layout and expected box offset.
+pub fn display_read_size(
+    width: u32,
+    texel: u32,
+    origin: [u32; 2],
+    height: u32,
+    offset: u32,
+    reported: u32,
+) -> Option<u32> {
+    let pitch = width.checked_mul(texel)?;
+    let aligned = pitch.checked_add(63)? & !63;
+    let expected = origin[1]
+        .checked_mul(pitch)?
+        .checked_add(origin[0].checked_mul(texel)?)?;
+    if expected != offset || reported != aligned.checked_mul(height)? {
+        return None;
+    }
+    pitch.checked_mul(height)
+}
+
+/// Vtest sends pitch * height, but the mapping starts at the first
+/// requested texel. The final row has no trailing padding requirement.
+pub fn shared_rows(
+    capacity: u32,
+    offset: u32,
+    size: u32,
+    width: u32,
+    height: u32,
+    texel: u32,
+) -> Option<(u32, u32, u32)> {
+    if height == 0 || size as usize > MAX_TRANSFER || size % height != 0 {
+        return None;
+    }
+    let pitch = size / height;
+    let row = width.checked_mul(texel)?;
+    if row == 0 || row > pitch || (height == 1 && row != pitch) {
+        return None;
+    }
+    let span = size - pitch + row;
+    (offset.checked_add(span)? <= capacity).then_some((pitch, row, span))
+}
+
 /// Resolve a transfer at the requested mip level. Each dimension clamps
 /// independently to one texel. Array and cube layers do not shrink.
 pub fn transfer_fits(

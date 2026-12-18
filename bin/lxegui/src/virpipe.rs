@@ -408,21 +408,26 @@ impl Client {
         let [id, level, x, y, z, w, h, d, size, offset] = *words else {
             return Err("short shared transfer");
         };
-        let (fd, capacity) = self
-            .resources
-            .get(&id)
-            .and_then(|res| res.shared)
-            .ok_or("missing shared buffer")?;
-        if h == 0 || size == 0 || size % h != 0 || size > capacity || offset > capacity - size {
-            return Err("invalid shared range");
-        }
-        let args = [id, level, size / h, 0, x, y, z, w, h, d, size];
+        let res = self.resources.get(&id).ok_or("unknown shared resource")?;
+        let (fd, capacity) = res.shared.ok_or("missing shared buffer")?;
+        let texel = gpu::virgl_texel_bytes(res.target, res.format)
+            .ok_or("unsupported VirGL transfer format")?;
+        let size = if op == GET2 && res.bind & ((1 << 7) | (1 << 18)) != 0
+            && level == 0 && z == 0 && d == 1 && h > 1
+        {
+            display_read_size(res.w, texel, [x, y], h, offset, size).unwrap_or(size)
+        } else {
+            size
+        };
+        let (pitch, row_bytes, span) =
+            shared_rows(capacity, offset, size, w, h, texel).ok_or("invalid shared range")?;
+        let args = [id, level, pitch, 0, x, y, z, w, h, d, size];
         if fs::lseek(fd, offset as i32, 0) != offset {
             return Err("shared buffer seek failed");
         }
         if op == PUT2 {
             let mut data = vec![0; size as usize];
-            if fs::read(fd, &mut data) != size {
+            if fs::read(fd, &mut data[..span as usize]) != span {
                 return Err("shared upload failed");
             }
             self.transfer(PUT, &args, &data)?;
@@ -433,8 +438,23 @@ impl Client {
             } else {
                 &mut self.front
             };
-            if bytes.len() != size as usize || fs::write(fd, bytes) != size {
-                return Err("shared download failed");
+            if bytes.len() != size as usize {
+                return Err("unexpected shared download size");
+            }
+            if pitch == row_bytes {
+                if fs::write(fd, bytes) != size {
+                    return Err("shared download failed");
+                }
+            } else {
+                // A cropped read must not overwrite neighbouring texels.
+                for (y, row) in bytes.chunks_exact(pitch as usize).enumerate() {
+                    let pos = offset + y as u32 * pitch;
+                    if fs::lseek(fd, pos as i32, 0) != pos
+                        || fs::write(fd, &row[..row_bytes as usize]) != row_bytes
+                    {
+                        return Err("shared row download failed");
+                    }
+                }
             }
             bytes.clear();
         }
