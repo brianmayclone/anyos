@@ -166,6 +166,7 @@ fn fmc(file: &dyn File) -> Result<Fmc> {
 }
 
 pub struct Bootloader {
+    pub app_version: u32,
     pub image: Part,
     pub manifest: Part,
     pub data: Part,
@@ -197,6 +198,7 @@ fn boot(file: &dyn File) -> Result<Bootloader> {
         return Err(Error::Descriptor);
     }
     Ok(Bootloader {
+        app_version: word(&h, 52),
         image,
         manifest,
         data,

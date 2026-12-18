@@ -2,6 +2,10 @@
 //! rings, page framing and VRPC v3. This is the runtime interface after the
 //! GPU owner has started GSP-RM and processed its initialization events.
 extern crate alloc;
+#[path = "context.rs"]
+pub mod context;
+#[path = "memory.rs"]
+pub mod memory;
 use super::{put, read, Error};
 use alloc::vec::Vec;
 
@@ -284,6 +288,105 @@ impl<T: Ring> Transport<T> {
         }
     }
 
+    /// Consume GSP_INIT_DONE before the first RM client allocation. Firmware
+    /// initializes its queue earlier, so a valid header alone is insufficient.
+    /// The two asynchronous boot commands already used tx sequence 0 and 1.
+    pub fn wait_for_init(&mut self) -> Result<(), Error> {
+        if self.poisoned {
+            return Err(Error::Closed);
+        }
+        let mut seq = self.ring.acquire()?;
+        let result = (|| {
+            let cmd = header(&mut self.ring, Side::Command)?;
+            let status = header(&mut self.ring, Side::Status)?;
+            if seq.tx != 2
+                || seq.rx != 0
+                || cmd.write != 2
+                || cmd.read != 0
+                || status.write >= status.count
+                || status.read >= cmd.count
+            {
+                return Err(Error::Device);
+            }
+            let deadline = self.ring.now_us().saturating_add(5_000_000);
+            let mut tail = cmd.read;
+            loop {
+                let end = self.receive(status.count, &mut tail, &mut seq, deadline)?;
+                let op = read(&self.buffer, 60);
+                if op <= 0x1000 {
+                    return Err(Error::Device);
+                }
+                if op != 0x1001 {
+                    self.ring.event(op, &self.buffer[PAYLOAD..end])?;
+                }
+                self.ring.write(32, &tail.to_le_bytes())?;
+                if op == 0x1001 {
+                    return Ok(());
+                }
+            }
+        })();
+        if result.is_ok() {
+            self.ring.release(seq);
+        } else {
+            self.poisoned = true;
+            self.ring.quarantine();
+        }
+        result
+    }
+
+    fn receive(
+        &mut self,
+        count: u32,
+        tail: &mut u32,
+        seq: &mut Counters,
+        deadline: u64,
+    ) -> Result<usize, Error> {
+        loop {
+            if self.ring.now_us() >= deadline {
+                return Err(Error::Timeout);
+            }
+            let head = pointer(&mut self.ring, 16, count)?;
+            let avail = (head + count - *tail) % count;
+            if avail == 0 {
+                self.ring.wait(deadline)?;
+                continue;
+            }
+            let b = &mut self.buffer;
+            self.ring
+                .read(Side::Status, (*tail as usize + 1) * PAGE, &mut b[..PAGE])?;
+            let n = read(b, 40);
+            let rpc_len = read(b, 56) as usize;
+            if n == 0
+                || n > MAX_PAGES as u32
+                || n > avail
+                || rpc_len < HEADER
+                || rpc_len > b.len() - ELEMENT
+                || (rpc_len + ELEMENT).div_ceil(PAGE) != n as usize
+                || read(b, 48) != V3
+                || read(b, 52) != VRPC
+                || read(b, 36) != seq.rx
+            {
+                return Err(Error::Device);
+            }
+            for i in 1..n {
+                let slot = (*tail + i) % count;
+                let start = i as usize * PAGE;
+                self.ring.read(
+                    Side::Status,
+                    (slot as usize + 1) * PAGE,
+                    &mut b[start..start + PAGE],
+                )?;
+            }
+            let end = ELEMENT + rpc_len;
+            if checksum(&b[..((end + 7) & !7)]) != 0 {
+                return Err(Error::Device);
+            }
+            *tail = (*tail + n) % count;
+            seq.rx = seq.rx.wrapping_add(1);
+            return Ok(end);
+        }
+    }
+
     fn exchange(
         &mut self,
         function: u32,
@@ -315,8 +418,11 @@ impl<T: Ring> Transport<T> {
         for (i, &id) in ids.iter().enumerate() {
             put(buf, PAYLOAD + 4 * i, id);
         }
+        // Legacy R570 memory operations have neither the object wrapper's
+        // parameter length nor a common status field.
+        let wrapped = matches!(function, ALLOC | CONTROL);
         let code = PAYLOAD + ids.len() * 4;
-        if function != FREE {
+        if wrapped {
             put(buf, code + 4, data.len() as u32);
         }
         buf[PAYLOAD + fixed..len].copy_from_slice(data);
@@ -345,47 +451,8 @@ impl<T: Ring> Transport<T> {
 
         let mut tail = cmd.read;
         loop {
-            if self.ring.now_us() >= deadline {
-                return Err(Error::Timeout);
-            }
-            let head = pointer(&mut self.ring, 16, status.count)?;
-            let avail = (head + status.count - tail) % status.count;
-            if avail == 0 {
-                self.ring.wait(deadline)?;
-                continue;
-            }
-            let b = &mut self.buffer;
-            self.ring
-                .read(Side::Status, (tail as usize + 1) * PAGE, &mut b[..PAGE])?;
-            let n = read(b, 40);
-            let rpc_len = read(b, 56) as usize;
-            if n == 0
-                || n > MAX_PAGES as u32
-                || n > avail
-                || rpc_len < HEADER
-                || rpc_len > b.len() - ELEMENT
-                || (rpc_len + ELEMENT).div_ceil(PAGE) != n as usize
-                || read(b, 48) != V3
-                || read(b, 52) != VRPC
-                || read(b, 36) != seq.rx
-            {
-                return Err(Error::Device);
-            }
-            for i in 1..n {
-                let slot = (tail + i) % status.count;
-                let start = i as usize * PAGE;
-                self.ring.read(
-                    Side::Status,
-                    (slot as usize + 1) * PAGE,
-                    &mut b[start..start + PAGE],
-                )?;
-            }
-            let end = ELEMENT + rpc_len;
-            if checksum(&b[..((end + 7) & !7)]) != 0 {
-                return Err(Error::Device);
-            }
-            tail = (tail + n) % status.count;
-            seq.rx = seq.rx.wrapping_add(1);
+            let end = self.receive(status.count, &mut tail, seq, deadline)?;
+            let b = &self.buffer;
             let op = read(b, 60);
             if op >= 0x1000 {
                 self.ring.event(op, &b[PAYLOAD..end])?;
@@ -407,7 +474,13 @@ impl<T: Ring> Transport<T> {
             let result = Status {
                 result: read(b, 64),
                 private: read(b, 68),
-                rm: read(b, code),
+                rm: match function {
+                    memory::IMPORT => 0,
+                    memory::MAP if end == PAYLOAD + 56 => read(b, PAYLOAD + 48),
+                    memory::UNMAP if end == PAYLOAD + 40 => read(b, PAYLOAD + 32),
+                    memory::MAP | memory::UNMAP => return Err(Error::Device),
+                    _ => read(b, code),
+                },
             };
             if result.result == u32::MAX || result.rm == u32::MAX {
                 // PENDING cannot establish that an allocation failed or
@@ -415,9 +488,7 @@ impl<T: Ring> Transport<T> {
                 return Err(Error::Device);
             }
             let success = result.result == 0 && result.rm == 0;
-            if success
-                && (end != len || (function != FREE && read(b, code + 4) as usize != data.len()))
-            {
+            if success && (end != len || (wrapped && read(b, code + 4) as usize != data.len())) {
                 return Err(Error::Device);
             }
             self.ring.write(32, &tail.to_le_bytes())?;

@@ -1,7 +1,7 @@
 //! GB202 FSP secure-boot completion and synchronous, single-packet NVDM.
 //! Register offsets are byte offsets in BAR0. GB202 selects GH100's EMEM
 //! transport and GB100's capability query in NVIDIA's 570.144 HAL.
-//! Only the query is published here. No clock, reset or DMA command.
+//! Only the isolated boot lease can authorize a COT command.
 pub const BOOT: usize = 0xad00bc;
 pub const EMEMC: usize = 0x8f2ac0;
 pub const EMEMD: usize = 0x8f2ac4;
@@ -78,6 +78,17 @@ fn cursor(io: &mut impl Registers, expected: u32) -> Result<(), Error> {
 /// Query NVDM_TYPE_CLOCK_BOOST (0x20) via NVDM_TYPE_CAPS_QUERY (0x16).
 /// The response carries the status of the *query*. No boost RPC is issued.
 pub fn query_clock_capability(io: &mut impl Registers) -> Result<bool, Error> {
+    match exchange(io, 0x16, &[0xc0000000, 0x1610de7e, 0x20]) {
+        Ok(()) => Ok(true),
+        Err(Error::Rejected(0xa0)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn exchange(io: &mut impl Registers, op: u32, packet: &[u32]) -> Result<(), Error> {
+    if !(3..=256).contains(&packet.len()) {
+        return Err(Error::Protocol);
+    }
     if sample(io, BOOT)? != 0xff {
         return Err(Error::Busy);
     }
@@ -90,11 +101,12 @@ pub fn query_clock_capability(io: &mut impl Registers) -> Result<bool, Error> {
     idle(io)?;
     io.write(EMEMC, 1 << 24); // auto-increment on write, offset zero
     cursor(io, 0)?;
-    for v in [0xc0000000, 0x1610de7e, 0x20] {
+    for &v in packet {
         io.write(EMEMD, v);
     }
-    cursor(io, 12)?;
-    io.write(CMD_TAIL, 8); // last dword, not the next free byte
+    let bytes = 4 * packet.len() as u32;
+    cursor(io, bytes)?;
+    io.write(CMD_TAIL, bytes - 4); // last dword, not the next free byte
     io.write(CMD_HEAD, 0);
     for _ in 0..1000 {
         let (head, tail) = pointers(io, MSG_HEAD, MSG_TAIL)?;
@@ -113,7 +125,7 @@ pub fn query_clock_capability(io: &mut impl Registers) -> Result<bool, Error> {
             *v = io.read(EMEMD);
         }
         cursor(io, tail + 4)?;
-        if reply[0] & 0xf0000000 != 0xc0000000 || reply[1] != 0x1510de7e || reply[3] != 0x16 {
+        if reply[0] & 0xf0000000 != 0xc0000000 || reply[1] != 0x1510de7e || reply[3] != op {
             // Do not acknowledge an unrelated command.
             return Err(Error::Protocol);
         }
@@ -125,8 +137,7 @@ pub fn query_clock_capability(io: &mut impl Registers) -> Result<bool, Error> {
             return Err(Error::Pointer);
         }
         return match reply[4] {
-            0 => Ok(true),
-            0xa0 => Ok(false), // FSP_ERR_IFS_ERR_NOT_SUPPORTED
+            0 => Ok(()),
             code => Err(Error::Rejected(code)),
         };
     }
@@ -198,4 +209,64 @@ pub fn fb_mib(io: &mut impl Registers) -> Result<u32, Error> {
         return Err(Error::Inaccessible);
     }
     Ok(size)
+}
+
+pub const GSP_APP_VERSION: usize = 0x110080;
+pub const GSP_MAILBOX0: usize = 0x110040;
+pub const GSP_MAILBOX1: usize = 0x110044;
+
+/// Submit the signed FMC chain and wait for the GSP to leave lockdown.
+/// This only acknowledges FMC. RM must independently initialize its MSGQ.
+///
+/// # Safety
+/// Caller owns the RM port, all firmware memory and the upper FB carveout.
+/// Every referenced IOVA remains pinned until confirmed DMA shutdown, even
+/// on timeout or a malformed response. There is no automatic retry.
+pub(crate) unsafe fn start_fmc(
+    io: &mut impl Registers,
+    cot: &[u8; 868],
+    version: u32,
+) -> Result<(), Error> {
+    let mut packet = [0u32; 217];
+    for (word, bytes) in packet.iter_mut().zip(cot.chunks_exact(4)) {
+        *word = u32::from_le_bytes(bytes.try_into().unwrap());
+    }
+    let entry = u64::from(packet[215]) | (u64::from(packet[216]) << 32);
+    if packet[..3] != [0xc0000000, 0x1410de7e, 2 | (860 << 16)]
+        || entry == 0
+        || entry & 4095 != 0
+        || entry >= 1 << 47
+    {
+        return Err(Error::Protocol);
+    }
+    if !matches!(state(io)?, State::Reset | State::Inactive) {
+        return Err(Error::Busy);
+    }
+    exchange(io, 0x14, &packet)?;
+    for _ in 0..5000 {
+        let low = io.read(GSP_MAILBOX0);
+        if low & 0xffffff00 != 0xbadf4100 {
+            if low != 0 {
+                let high = sample(io, GSP_MAILBOX1)?;
+                if (u64::from(low) | (u64::from(high) << 32)) != entry {
+                    return Err(Error::Rejected(low));
+                }
+            } else {
+                let cfg = io.read(GSP_HWCFG2);
+                if cfg != 0 && cfg != u32::MAX && cfg >> 16 != 0xbadf && cfg & (3 << 12) == 0 {
+                    // Publish RM_RISCV_UCODE_DESC.appVersion after FMC unlock.
+                    io.write(GSP_APP_VERSION, version);
+                    for _ in 0..500 {
+                        if sample(io, GSP_CPUCTL)? & (1 << 7) != 0 {
+                            return Ok(());
+                        }
+                        io.wait_ms();
+                    }
+                    return Err(Error::Timeout);
+                }
+            }
+        }
+        io.wait_ms();
+    }
+    Err(Error::Timeout)
 }

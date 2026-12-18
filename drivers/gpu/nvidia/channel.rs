@@ -19,6 +19,10 @@ const C96F: u32 = 0xc96f;
 const CEC0: u32 = 0xcec0;
 
 pub(crate) trait Client {
+    fn accepts(&self, _ids: Objects) -> bool {
+        true
+    }
+    fn abandon(&self) {}
     fn control(&mut self, object: u32, op: u32, data: &mut [u8]) -> bool;
     fn alloc(&mut self, parent: u32, object: u32, class: u32, data: &mut [u8]) -> bool;
     fn free(&mut self, object: u32) -> bool;
@@ -33,6 +37,30 @@ impl<T: rpc::Ring> Client for rpc::Transport<T> {
     }
     fn free(&mut self, object: u32) -> bool {
         self.free(object).is_ok()
+    }
+}
+
+impl<T: rpc::Ring> Client for rpc::context::Graphics<T> {
+    fn accepts(&self, ids: Objects) -> bool {
+        let h = self.handles();
+        (h.device, h.group, h.share, h.vaspace) == (ids.device, ids.group, ids.context, ids.vaspace)
+            && [ids.userd, ids.notifier, ids.channel, ids.compute]
+                .into_iter()
+                .all(|id| self.unused(id))
+    }
+    fn abandon(&self) {
+        self.quarantine();
+    }
+    fn control(&mut self, object: u32, op: u32, data: &mut [u8]) -> bool {
+        self.client()
+            .is_some_and(|rm| rm.control(object, op, data).is_ok())
+    }
+    fn alloc(&mut self, parent: u32, object: u32, class: u32, data: &mut [u8]) -> bool {
+        self.client()
+            .is_some_and(|rm| rm.alloc(parent, object, class, data).is_ok())
+    }
+    fn free(&mut self, object: u32) -> bool {
+        self.client().is_some_and(|rm| rm.free(object).is_ok())
     }
 }
 
@@ -106,6 +134,7 @@ pub(crate) fn open_glass<O: Owner>(
             .any(|(i, h)| *h == 0 || handles[..i].contains(h))
         || !matches!(ids.usermode_class, 0xc661 | 0xc761)
         || owner.faulted()
+        || !owner.rm().accepts(ids)
         || ring & 4095 != 0
     {
         return None;
@@ -207,7 +236,9 @@ unsafe impl<O: Owner> ChannelLease for Channel<O> {
 
 impl<O: Owner> Drop for Channel<O> {
     fn drop(&mut self) {
-        if self.lost.load(Ordering::Acquire) {
+        if self.lost.load(Ordering::Acquire) || self.owner.faulted() {
+            self.owner.rm().abandon();
+            self.quarantine();
             return;
         }
         let rm = self.owner.rm();
@@ -215,6 +246,7 @@ impl<O: Owner> Drop for Channel<O> {
             || (self.stage >= 2 && !rm.free(self.ids.compute))
             || !rm.free(self.ids.channel)
         {
+            rm.abandon();
             self.quarantine();
         }
     }

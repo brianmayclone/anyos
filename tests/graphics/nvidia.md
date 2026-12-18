@@ -6,7 +6,8 @@
 |---|---|
 | Linux-Host, geteilte GeForce RTX 5090 | Der CUDA-Treiber führte den neuen Shader aus. FP32 mit 5 × 33 und Q8_0 mit 5 × 64 ergaben je fünf exakte CPU-Vergleichswerte. Alle sechs Randwächter blieben unverändert. |
 | CPU-Test der anyOS-Warteschlange | 18 aufgezeichnete Starts, 141 korrekte Zeilen bei Interpretation der disassemblierten Instruktionen. Elf Rust-Tests einschließlich Glassy bestanden. |
-| Original-Firmware GB202 570.144 auf der Festplatte | Elf Offline-Tests bestanden. Sie prüfen unter anderem SHA-256, Radix3, Startparameter, Speicherfreigabe und FSP-Protokollfehler mit synthetischen Adressen und Registerantworten. |
+| Original-Firmware GB202 570.144 auf der Festplatte | 14 Offline-Tests bestanden. Sie prüfen unter anderem SHA-256, Radix3, Startparameter, Speicherfreigabe und FSP-Protokollfehler mit synthetischen Adressen und Registerantworten. |
+| R570.144 und NVENC im Speichermodell | 15 Tests bestanden. Dazu gehören die Erzeugung und Freigabe privater Grafikobjekte, das Binden von Pufferadressen und der Umgang mit abgewiesenen oder abweichenden Zuordnungen. |
 | Glassy, geteilte GeForce RTX 5090 unter Linux | Der SM120-Shader bestand die Pixelprobe und zehn weitere Bilder mit zwei ungeraden Fenstergrößen. |
 | Nativer NVIDIA-Treiber in anyOS | Firmware-Framebuffer. Für den Kanalaufbau fehlt ein aktiver GSP-RM mit privatem Grafikadressraum. Der Treiber meldet deshalb beim Start keine Shaderfähigkeit. |
 
@@ -140,8 +141,8 @@ Die [MSGQ-Hüllen](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm
 tragen die Folgenummern 0 und 1. In beiden VRPC-Köpfen bleibt die
 Folgenummer null. Ohne zugehöriges PCI-Gerät bleiben die Nachrichten aus.
 
-Das 868 Byte lange [COT-Paket](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/inc/kernel/gpu/fsp/kern_fsp_cot_payload.h)
-bleibt im Arbeitsspeicher. Die GPU erhält weder das Paket noch DMA-Adressen.
+Bei der Startdiagnose bleibt das 868 Byte lange [COT-Paket](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/inc/kernel/gpu/fsp/kern_fsp_cot_payload.h)
+im Arbeitsspeicher. Die GPU erhält weder das Paket noch DMA-Adressen.
 Bei Erfolg meldet der Kernel `DMA_STAGED` und gibt alle 15.826 Seiten wieder frei.
 
 ### Voraussetzungen für den Start
@@ -154,19 +155,79 @@ bestimmt die endgültige WPR2-Platzierung. Selbst wenn `FSP_READY` und
 `DMA_STAGED` vorliegen, meldet der Treiber `UNSUPPORTED`, solange die
 folgenden Voraussetzungen fehlen.
 
-1. Den benötigten VRAM einschließlich Ausrichtung und Firmware-Reserven
-   gegen den aktiven Scanout und andere Belegungen abgrenzen. DMA-Adressen
-   in der Domäne des Geräts bestätigen, die Seiten dauerhaft binden und
-   Fehlerfälle bis zum nachgewiesenen DMA-Stillstand absichern.
-2. Die vorbereiteten Startbefehle und das COT-Paket an die GPU übergeben,
-   Signaturprüfung und Start des GSP abwarten. Die Antwortwarteschlange,
-   Ereignisse und Benachrichtigungen müssen funktionieren.
-3. Über RM einen Client, Geräte- und Untergeräteobjekte, einen privaten
-   GPU-Adressraum, eine Kanalgruppe sowie die benötigten Engine-Klassen
-   zuweisen. USERD, Übermittlungstoken und Fehlerbehandlung an den Kanal binden.
-4. Eine `ChannelLease` mit gesicherter Speicherlebensdauer an
-   `nvidia_fb::attach_compute` übergeben. Für NVENC ist zusätzlich das
-   GB202-spezifische Format der H.264-Aufträge erforderlich.
+### Vom Speicherplan zum privaten Grafikclient
+
+Die [Adressübersetzung](../../drivers/gpu/nvidia/stage/address.rs)
+verteilt die 15.826 Seiten aus 982 physischen Bereichen auf einen
+zusammenhängenden, 4 KiB ausgerichteten Geräteadressbereich unterhalb
+von 2⁴⁷. Sie ersetzt die Adressen in den Radix3-Tabellen, den Protokoll-
+und Warteschlangenlisten sowie den Firmwareargumenten. Schreibrechte benötigen
+nur die drei Protokollbereiche, die WPR-Daten und der gemeinsame Queue-Bereich.
+Die Startdiagnose prüft die Übersetzung, verwirft den Plan und gibt die Seiten frei.
+
+Der [Startpfad](../../drivers/gpu/nvidia/stage/boot.rs) benötigt zusätzlich
+exklusiven Zugriff auf die PCI-Funktion. Die belegten VRAM-Bereiche einschließlich
+Scanout müssen aus dem Displaytreiber stammen. Eine BAR1-Adresse reicht dafür
+nicht aus. Der Treiber schließt Überschneidungen mit den oberen 256 MiB aus.
+Er übergibt das COT-Paket erst nach der Reservierung, der Einrichtung aller
+Gerätezuordnungen und der Synchronisation des IOMMU-TLB. Falls der Besitzer
+das Ende der DMA-Zugriffe nicht bestätigen kann, bleiben die Seiten gesperrt.
+
+Der [Kernelanschluss](../../kernel/src/drivers/gpu/nvidia_fb/runtime.rs)
+prüft die Mailbox, schreibt nach der Freigabe die
+[Version des Bootloaders](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/gsp.c)
+und wartet auf den RISC-V-Kern sowie eine gültige Antwortwarteschlange.
+Erst das [Ereignis GSP_INIT_DONE](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/inc/kernel/vgpu/rpc_global_enums.h)
+erlaubt dem [privaten Grafikclient](../../drivers/gpu/nvidia/encode/context.rs)
+die Zuweisung von Geräte- und Untergeräteobjekten, GPU-Adressraum,
+Kanalgruppe A06C und Kontext 9067. Bei Ablehnung einer Zuweisung werden
+erfolgreich erzeugte Objekte in umgekehrter Reihenfolge freigegeben.
+Bei unklarem Gerätezustand bleibt der Kontext bis zur Wiederherstellung gesperrt.
+
+### Speicher für Glassy
+
+Der [Kanal](../../drivers/gpu/nvidia/channel.rs) erhält einen privaten
+[Speicherplan](../../drivers/gpu/nvidia/stage/graphics.rs). Die GPU sieht
+für jedes Objekt einen zusammenhängenden IOVA-Bereich. Der Treiber berechnet
+die Größe des lokalen Speichers aus der reservierten TPC-Kapazität und
+prüft die tatsächliche Topologie über `NV2080_CTRL_CMD_GR_GET_INFO_V2`.
+Jeder TPC erhält 1.769.472 Byte. Die physische Belegung erfolgt in Blöcken
+bis 256 KiB. Der CPU-seitig beschreibbare Shader-Arbeitsbereich benötigt
+derzeit einen zusammenhängenden physischen Bereich.
+
+| Privates Objekt | Größe | Zugriff der GPU |
+|---|---:|---|
+| GPFIFO | 4 KiB, 512 Einträge | Nur lesbar ab 4 GiB im Grafikadressraum |
+| USERD | 4 KiB | Über RM-Handle am Kanal |
+| Fehlerbenachrichtigung | 4 KiB | Über RM-Handle am Kanal |
+| Shader, QMD, Texturen und Ausgabe | Nach maximaler Pixelzahl | Ab 8 GiB im Grafikadressraum |
+| Lokaler Speicher | Nach TPC-Kapazität | Ab 12 GiB im Grafikadressraum |
+
+Die [Speicherbefehle](../../drivers/gpu/nvidia/encode/memory.rs) verwenden
+[R570 ALLOC_MEMORY und MAP_MEMORY_DMA](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/vgpu/rpc.c).
+Die Zuordnung muss genau die angeforderte virtuelle Adresse zurückgeben.
+Bei einer abweichenden Adresse oder einer fehlgeschlagenen Freigabe bleiben
+Kontext und Seiten bis zur sicheren Wiederherstellung gesperrt.
+
+Die [GB202-Doorbell](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/common/inc/swref/published/blackwell/gb202/dev_vm.h)
+liegt im Registerfenster der virtuellen Funktion bei Offset `0x30090`.
+Der Treiber unterstützt hier nur die
+[physische Funktion](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/gpu/arch/turing/kern_gpu_tu102.c)
+mit dem [vollen BAR0-Offset](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/common/inc/swref/published/turing/tu102/dev_vm.h)
+von `0xb80000`. Er verwendet das RM-Token für den eigenen Kanal.
+SR-IOV-Gäste benötigen eine andere Zuordnung und sind ausgeschlossen.
+
+### Offen für Bare Metal
+
+1. Der Kernel benötigt noch einen Besitzer für die NVIDIA-Gerätedomäne.
+   Dieser muss PCI-ID, Bus, Gerät, Funktion, Revision und GOP-Zuordnung
+   prüfen, den VRAM reservieren, beide IOVA-Bereiche einrichten und bei
+   DMA-Fehlern die Freigabe bis zum sicheren Stillstand verhindern.
+2. Erst mit dieser Instanz kann der Geräteverwalter `start_glass` aufrufen.
+   Der Aufruf bindet die Speicherobjekte, beantragt C96F und CEC0 und
+   übergibt den Kanal an die Pixelprobe. Der Ablauf muss auf einer dedizierten
+   Karte geprüft werden. Für NVENC ist zusätzlich das GB202-spezifische
+   Format der H.264-Aufträge erforderlich.
 
 Kein Offline-Test meldet `GSP_READY`. Ein nativer Start auf der RTX 5090
 und ein damit kodiertes Bild stehen aus.

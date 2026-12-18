@@ -8,6 +8,9 @@ use libgpu_abi::encode::{
     UNSUPPORTED,
 };
 
+#[path = "runtime.rs"]
+pub(crate) mod runtime;
+
 impl gsp::File for File {
     fn size(&self) -> usize {
         self.size
@@ -16,6 +19,9 @@ impl gsp::File for File {
         self.read_exact(offset, dst).ok_or(gsp::Error::Read)
     }
 }
+
+// SAFETY: Pages owns physical frames with a stable direct mapping.
+unsafe impl stage::boot::PinnedMemory for Pages {}
 
 impl stage::Memory for Pages {
     fn new(count: usize) -> Option<Self> {
@@ -32,12 +38,16 @@ impl stage::Memory for Pages {
     }
 }
 
+fn files() -> Option<(File, File, File)> {
+    Some((
+        File::open("/System/Drivers/nvidia/gb202/gsp/fmc-570.144.bin")?,
+        File::open("/System/Drivers/nvidia/gb202/gsp/bootloader-570.144.bin")?,
+        File::open("/System/Drivers/nvidia/gb202/gsp/gsp-570.144.bin")?,
+    ))
+}
+
 fn firmware(stage: bool, fb_mib: Option<u32>, boot_device: Option<stage::BootDevice>) -> u32 {
-    let (Some(fmc), Some(boot), Some(rm)) = (
-        File::open("/System/Drivers/nvidia/gb202/gsp/fmc-570.144.bin"),
-        File::open("/System/Drivers/nvidia/gb202/gsp/bootloader-570.144.bin"),
-        File::open("/System/Drivers/nvidia/gb202/gsp/gsp-570.144.bin"),
-    ) else {
+    let Some((fmc, boot, rm)) = files() else {
         return FIRMWARE_MISSING;
     };
     let bundle = match gsp::inspect(&fmc, &boot, &rm) {
@@ -77,7 +87,26 @@ fn firmware(stage: bool, fb_mib: Option<u32>, boot_device: Option<stage::BootDev
                 "NVIDIA: GB202 DMA staged, {} pages, {} image chunks, COT={} bytes, no DMA published, releasing buffers",
                 s.pages(),s.image.len(),s.cot.len());
             crate::serial_println!("NVIDIA: 3 SHA-256 digests OK, minimum FB footprint={} bytes, ACR placement unknown, no approved WPR2/scanout reservation",s.minimum_fb_bytes);
-            result
+            // Exercise the same physical-to-IOVA conversion on the offline
+            // stage. No translation unit is activated by a dry run.
+            match s.relocate(stage::address::Span {
+                start: 1 << 32,
+                bytes: 256 << 20,
+            }) {
+                Ok(plan) => {
+                    crate::serial_println!(
+                        "NVIDIA: IOVA layout {} runs, {} bytes, {} pages, unpublished",
+                        plan.runs.len(),
+                        plan.extent.bytes,
+                        plan.stage.pages()
+                    );
+                    result
+                }
+                Err(e) => {
+                    crate::serial_println!("NVIDIA: invalid GSP DMA layout ({:?})", e);
+                    (result & !DMA_STAGED) | FAULT
+                }
+            }
         }
         Err(e) => {
             crate::serial_println!("NVIDIA: GB202 staging failed ({:?})", e);
@@ -154,7 +183,7 @@ impl fsp::Registers for Port {
         let base = match offset {
             fsp::BOOT => self.boot,
             fsp::FB_MIB => self.fb,
-            fsp::GSP_HWCFG2 | fsp::GSP_ENGINE => self.gsp,
+            fsp::GSP_HWCFG2 | fsp::GSP_ENGINE | fsp::GSP_MAILBOX0 | fsp::GSP_MAILBOX1 => self.gsp,
             fsp::GSP_CPUCTL => self.riscv,
             fsp::WPR2_LO | fsp::WPR2_HI => self.pf,
             fsp::EMEMC
@@ -187,16 +216,10 @@ impl fsp::Registers for Port {
     }
 }
 
-/// Check the secure boot performed by the GPU itself. The opt-in permits
-/// only the synchronous EMEM capabilities exchange on the RM port.
-fn handshake(
-    device: &PciDevice,
-    fb_mib: &mut Option<u32>,
-    pci: &mut Option<stage::BootDevice>,
-) -> u32 {
+fn map_port(device: &PciDevice) -> Option<Port> {
     let cycles_per_ms = pit::tsc_hz() / 1000;
     if cycles_per_ms == 0 {
-        return UNSUPPORTED;
+        return None;
     }
     let (Some(boot), Some(emem), Some(pf), Some(gsp), Some(riscv), Some(fb)) = (
         page(device, 0, fsp::BOOT & !4095),
@@ -207,9 +230,9 @@ fn handshake(
         page(device, 0, fsp::FB_MIB & !4095),
     ) else {
         crate::serial_println!("NVIDIA: GB202 BAR0 register window unavailable");
-        return libgpu_abi::encode::MMIO_UNAVAILABLE;
+        return None;
     };
-    let mut regs = Port {
+    Some(Port {
         pf,
         gsp,
         riscv,
@@ -217,6 +240,18 @@ fn handshake(
         boot,
         emem,
         cycles_per_ms,
+    })
+}
+
+/// Check the secure boot performed by the GPU itself. The opt-in permits
+/// only the synchronous EMEM capabilities exchange on the RM port.
+fn handshake(
+    device: &PciDevice,
+    fb_mib: &mut Option<u32>,
+    pci: &mut Option<stage::BootDevice>,
+) -> u32 {
+    let Some(mut regs) = map_port(device) else {
+        return libgpu_abi::encode::MMIO_UNAVAILABLE;
     };
     let status = |err| match err {
         fsp::Error::Timeout => TIMEOUT,
