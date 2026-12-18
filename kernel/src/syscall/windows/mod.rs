@@ -484,13 +484,13 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
         WXE_PRIV_GET_ENV_VAR_W => return crt::wxe_get_env_var_w(a1, a2, a3),
         WXE_PRIV_SET_ENV_VAR_W => return crt::wxe_set_env_var_w(a1, a2),
-        handles::CREATE_MUTEX | handles::CREATE_MUTEX_W | handles::CREATE_MUTEX_EX..=handles::OPEN_MUTEX_W => {
-            return handles::mutex(nr, a1, a2, a3, a4);
+        handles::CREATE_MUTEX | handles::CREATE_MUTEX_W | handles::CREATE_MUTEX_EX..=handles::OPEN_MUTEX_W
+        | handles::CREATE_EVENT | handles::CREATE_EVENT_W..=handles::OPEN_EVENT_W => {
+            return handles::sync_object(nr, a1, a2, a3, a4);
         }
         handles::RELEASE_MUTEX => return handles::release_mutex(a1),
         handles::CREATE_SEMAPHORE => return handles::create_semaphore(a2 as i32, a3 as i32, a4),
         handles::RELEASE_SEMAPHORE => return handles::release_semaphore(a1, a2 as i32, a3),
-        handles::CREATE_EVENT => return handles::create_event(a2, a3, a4),
         handles::SET_EVENT | handles::RESET_EVENT => {
             return handles::set_event(a1, nr == handles::SET_EVENT)
         }

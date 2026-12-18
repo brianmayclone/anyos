@@ -19,7 +19,6 @@ IMPORT void SetLastError(unsigned);
 IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT int RtlGetVersion(unsigned *);
 IMPORT int QueryPerformanceCounter(uint64_t *);
-IMPORT uintptr_t CreateEventW(const void *, int, int, const Unit *);
 
 // Registered window messages and clipboard formats share anyOS USER
 // atoms. Decode ANSI names before interning them in the kernel.
@@ -32,25 +31,6 @@ EXPORT unsigned RegisterWindowMessageA(const char *name) {
     return 0;
   }
   return RegisterWindowMessageW(text);
-}
-
-// WXE anonymous events support waiting and changing the signal state.
-// Do not grant a handle with broader permissions than the caller requested.
-EXPORT uintptr_t CreateEventExW(const void *attrs, const Unit *name,
-                               unsigned flags, unsigned access) {
-  const unsigned wait_modify = 0x100002;
-  const unsigned all = 0x1f0003;
-  if ((flags & ~3u) || (access & ~all)) {
-    SetLastError(87);
-    return 0;
-  }
-  if (attrs || name || (access & wait_modify) != wait_modify) {
-    SetLastError(50); // ERROR_NOT_SUPPORTED
-    return 0;
-  }
-  uintptr_t event = CreateEventW(NULL, flags & 1, (flags >> 1) & 1, NULL);
-  if (!event) SetLastError(8);
-  return event;
 }
 
 // Keep the Win32 profile consistent with the NT version and the PEB.

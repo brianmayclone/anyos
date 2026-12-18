@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+// Include after the common SDDL probe for TestSecurityAttributes.
+#pragma once
+#define EVENT_API __declspec(dllimport) uintptr_t __stdcall
+EVENT_API CreateEventW(void *, int, int, const uint16_t *);
+EVENT_API CreateEventA(void *, int, int, const char *);
+EVENT_API CreateEventExA(void *, const char *, unsigned, unsigned);
+EVENT_API OpenEventA(unsigned, int, const char *);
+EVENT_API OpenEventW(unsigned, int, const uint16_t *);
+#undef EVENT_API
+
+static int test_named_events(void) {
+    static const uint16_t name[] = L"WxeRestrictedEvent";
+    const unsigned sync = 0x100000, change = 2, full = 0x1f0003;
+    if (OpenEventW(sync, 0, name) || GetLastError() != 2 ||
+        OpenEventW(sync, 1, name) || GetLastError() != 50 ||
+        CreateEventExA(NULL, "Global\\", 0, full) || GetLastError() != 123)
+        return 2321;
+
+    TestSecurityAttributes sa;
+    sa.length = sizeof sa;
+    sa.inherit = 0;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(D;;0x2;;;WD)(A;OI;GX;;;WD)", 1, &sa.descriptor, NULL))
+        return 2322;
+    uintptr_t owner = CreateEventExW(&sa, name, 1, full);
+    if (!owner || LocalFree(sa.descriptor) ||
+        CreateMutexW(NULL, 0, name) || GetLastError() != 6 ||
+        CreateEventA(NULL, 0, 1, "WxeRestrictedEvent") || GetLastError() != 5 ||
+        OpenEventW(change, 0, name) || GetLastError() != 5)
+        return 2323;
+    // Reopening a manual event with different flags must not change its
+    // signal state or reset mode. Wait-only handles cannot change either.
+    uintptr_t reader = OpenEventA(sync, 0, "Local\\WxeRestrictedEvent");
+    uintptr_t copy = CreateEventExA(NULL, "WxeRestrictedEvent", 2, sync);
+    if (!reader || !copy || GetLastError() != 183 ||
+        WaitForSingleObject(copy, 0) != 258 || SetEvent(reader) || GetLastError() != 5 ||
+        !SetEvent(owner) || WaitForSingleObject(reader, 0) || WaitForSingleObject(copy, 0) ||
+        ResetEvent(copy) || GetLastError() != 5 || !ResetEvent(owner) ||
+        WaitForSingleObject(reader, 0) != 258)
+        return 2324;
+#ifdef _WIN64
+    uintptr_t self = GetCurrentProcess(), reduced = 0, out = 0;
+    if (!DuplicateHandle(self, owner, self, &reduced, change, 0, 0) ||
+        DuplicateHandle(self, reduced, self, &out, sync, 0, 0) || GetLastError() != 5 ||
+        !SetEvent(reduced) || WaitForSingleObject(reader, 0) ||
+        WaitForSingleObject(reduced, 0) != UINT32_MAX || GetLastError() != 5 || !CloseHandle(reduced))
+        return 2325;
+#endif
+    if (!CloseHandle(owner) || !CloseHandle(copy) || !CloseHandle(reader) ||
+        OpenEventW(sync, 0, name) || GetLastError() != 2)
+        return 2326;
+
+    owner = CreateMutexW(NULL, 0, name);
+    if (!owner || CreateEventW(NULL, 0, 0, name) || GetLastError() != 6 || !CloseHandle(owner))
+        return 2327;
+    owner = CreateEventW(NULL, 0, 1, name);
+    reader = OpenEventW(sync, 0, name);
+    uintptr_t writer = OpenEventA(change, 0, "WxeRestrictedEvent");
+    if (!owner || !writer || !reader || WaitForSingleObject(reader, 0) ||
+        WaitForSingleObject(owner, 0) != 258 || !SetEvent(writer) ||
+        WaitForSingleObject(writer, 0) != UINT32_MAX || GetLastError() != 5 ||
+        WaitForSingleObject(reader, 0) || !CloseHandle(owner) || !CloseHandle(reader) || !CloseHandle(writer))
+        return 2328;
+    return 0;
+}

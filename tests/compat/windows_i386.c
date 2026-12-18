@@ -1541,6 +1541,7 @@ static int list_test(void) {
 #include "windows_copyfile.h"
 #include "windows_ucrt_strings.h"
 #include "windows_sddl.h"
+#include "windows_named_events.h"
 #include "windows_ucrt_files.h"
 
 static int file_test(void) {
@@ -1904,6 +1905,9 @@ int mainCRTStartup(void) {
     int sddl_error = test_sddl();
     if (sddl_error)
         return sddl_error;
+    int named_event_error = test_named_events();
+    if (named_event_error)
+        return named_event_error;
     int file_error = shared_stream_test();
     if (file_error)
         return file_error;

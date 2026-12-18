@@ -1,10 +1,15 @@
 //! Process-local handles used during Win32 runtime initialization.
 use super::*;
-use super::security::{MutexPolicy, MUTEX_ALL_ACCESS, SYNCHRONIZE};
+use super::security::{Kind, Policy, EVENT_MODIFY_STATE, SYNCHRONIZE};
 use alloc::sync::{Arc, Weak};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 pub(super) const CREATE_EVENT: u32 = 0x0270;
+pub(super) const CREATE_EVENT_W: u32 = 0x02bc;
+pub(super) const CREATE_EVENT_EX: u32 = 0x02bd;
+pub(super) const CREATE_EVENT_EX_W: u32 = 0x02be;
+pub(super) const OPEN_EVENT: u32 = 0x02bf;
+pub(super) const OPEN_EVENT_W: u32 = 0x02c0;
 pub(super) const SET_EVENT: u32 = 0x0271;
 pub(super) const RESET_EVENT: u32 = 0x0272;
 pub(super) const DUPLICATE: u32 = 0x0273;
@@ -123,7 +128,12 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     if flags & 1 != 0 {
         close(obj);
     }
-    if let Object::Mutex { access, .. } = &mut copy {
+    let restricted = match &mut copy {
+        Object::Mutex { access, .. } => Some((access, Kind::Mutex)),
+        Object::Event { access, .. } => Some((access, Kind::Event)),
+        _ => None,
+    };
+    if let Some((access, kind)) = restricted {
         if flags as u32 & !3 != 0 {
             return fail(87);
         }
@@ -131,7 +141,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             return fail(50); // No inheritable handles.
         }
         if flags & 2 == 0 { // DUPLICATE_SAME_ACCESS
-            let Some(desired) = stack_arg(regs, 5).and_then(|n| mutex_access(n as u32)) else {
+            let Some(desired) = stack_arg(regs, 5).and_then(|n| kind.access(n as u32)) else {
                 return fail(87);
             };
             if desired & !*access != 0 {
@@ -148,22 +158,11 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     1
 }
 
-pub(super) fn create_event(manual: u64, initial: u64, name: u64) -> u64 {
-    if name != 0 {
-        return 0; // No named object namespace yet.
-    }
-    open(Object::Event {
-        manual: manual as u32 != 0,
-        signal: Arc::new(AtomicBool::new(initial as u32 != 0)),
-        access: 0x1f0003,
-    })
-}
-
 pub(super) fn completion_event(handle: u64) -> Result<Arc<AtomicBool>, u32> {
     let Some(Object::Event { signal, access, .. }) = lookup(handle) else {
         return Err(6);
     };
-    if access & 2 == 0 { // EVENT_MODIFY_STATE
+    if access & EVENT_MODIFY_STATE == 0 {
         return Err(5);
     }
     Ok(signal)
@@ -190,73 +189,109 @@ pub(super) const RELEASE_MUTEX: u32 = 0x028a;
 pub(super) const CREATE_SEMAPHORE: u32 = 0x028b;
 pub(super) const RELEASE_SEMAPHORE: u32 = 0x028c;
 
-// A named mutex lives until the last process closes its handle. Scope
-// the namespace by the anyOS user and keep only weak references here.
-struct NamedMutex {
+// A mutex and an event cannot occupy the same name. Neither the name
+// nor the retained descriptor keeps an object alive after the last close.
+enum WeakObject {
+    Mutex(Weak<AtomicU64>),
+    Event(bool, Weak<AtomicBool>),
+}
+
+impl WeakObject {
+    fn live(&self) -> bool {
+        match self {
+            Self::Mutex(state) => state.strong_count() != 0,
+            Self::Event(_, signal) => signal.strong_count() != 0,
+        }
+    }
+
+    fn upgrade(&self, access: u32) -> Option<(Kind, Object)> {
+        Some(match self {
+            Self::Mutex(state) => (Kind::Mutex, Object::Mutex { state: state.upgrade()?, access }),
+            Self::Event(manual, signal) => (Kind::Event, Object::Event {
+                manual: *manual, signal: signal.upgrade()?, access,
+            }),
+        })
+    }
+}
+
+struct NamedObject {
     uid: u16,
     name: String,
-    state: Weak<AtomicU64>,
-    policy: MutexPolicy,
+    state: WeakObject,
+    policy: Policy,
 }
-static MUTEXES: Spinlock<Vec<NamedMutex>> = Spinlock::new(Vec::new());
+static NAMES: Spinlock<Vec<NamedObject>> = Spinlock::new(Vec::new());
 
 fn fail(error: u32) -> u64 {
     write_user_u32(last_error_address(), error);
     0
 }
 
-fn mutex_access(access: u32) -> Option<u32> {
-    let access = security::mutex_mask(access);
-    (access & !MUTEX_ALL_ACCESS == 0).then_some(access)
-}
-
-// Keep rights on the handle. Creating a second handle for a named object
-// shares the owner and recursion depth, never another handle's rights.
-pub(super) fn mutex(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
-    let wide = matches!(nr, CREATE_MUTEX_W | CREATE_MUTEX_EX_W | OPEN_MUTEX_W);
-    let opening = matches!(nr, OPEN_MUTEX | OPEN_MUTEX_W);
+// Both ABIs share the object namespace and rights checks. The manual/reset
+// mode or initial owner is only applied at creation, never on a reopen.
+pub(super) fn sync_object(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+    let kind = match nr {
+        CREATE_EVENT | CREATE_EVENT_W..=OPEN_EVENT_W => Kind::Event,
+        _ => Kind::Mutex,
+    };
+    let wide = matches!(nr, CREATE_MUTEX_W | CREATE_MUTEX_EX_W | OPEN_MUTEX_W |
+        CREATE_EVENT_W | CREATE_EVENT_EX_W | OPEN_EVENT_W);
+    let opening = matches!(nr, OPEN_MUTEX | OPEN_MUTEX_W | OPEN_EVENT | OPEN_EVENT_W);
     let mut descriptor = 0;
-    let (ptr, initial, desired) = if opening {
+    let (ptr, flags, desired) = if opening {
         if a2 as u32 != 0 {
             return fail(50); // Inheritance is not implemented.
         }
         if a3 == 0 {
             return fail(87);
         }
-        (a3, false, a1 as u32)
+        (a3, 0, a1 as u32)
     } else {
         descriptor = match security::descriptor_pointer(a1) {
             Ok(ptr) => ptr,
             Err(error) => return fail(error),
         };
-        if matches!(nr, CREATE_MUTEX_EX | CREATE_MUTEX_EX_W) {
-            if a3 as u32 & !1 != 0 {
-                return fail(87);
+        match nr {
+            CREATE_MUTEX | CREATE_MUTEX_W => (a3, (a2 as u32 != 0) as u32, kind.all()),
+            CREATE_EVENT | CREATE_EVENT_W => {
+                let flags = (a2 as u32 != 0) as u32 | (((a3 as u32 != 0) as u32) << 1);
+                (a4, flags, kind.all())
             }
-            (a2, a3 as u32 != 0, a4 as u32)
-        } else {
-            (a3, a2 as u32 != 0, MUTEX_ALL_ACCESS)
+            _ => (a2, a3 as u32, a4 as u32),
         }
     };
-    let Some(access) = mutex_access(desired) else {
+    let Some(access) = kind.access(desired) else {
         return fail(87);
     };
-    let state = if !initial {
-        0
-    } else {
+    if flags > (if kind == Kind::Mutex { 1 } else { 3 }) {
+        return fail(87);
+    }
+    let initial_owner = if kind == Kind::Mutex && flags == 1 {
         (u64::from(crate::task::scheduler::current_tid()) << 32) | 1
+    } else {
+        0
     };
-    // Keep user-memory access outside the name table lock. A descriptor
-    // error only matters for new objects, never for a reopened mutex.
-    let policy = MutexPolicy::capture(descriptor);
+    let create = || match kind {
+        Kind::Mutex => {
+            let state = Arc::new(AtomicU64::new(initial_owner));
+            let weak = WeakObject::Mutex(Arc::downgrade(&state));
+            (Object::Mutex { state, access }, weak)
+        }
+        Kind::Event => {
+            let manual = flags & 1 != 0;
+            let signal = Arc::new(AtomicBool::new(flags & 2 != 0));
+            let weak = WeakObject::Event(manual, Arc::downgrade(&signal));
+            (Object::Event { manual, signal, access }, weak)
+        }
+    };
+    // Capture user memory outside the name table lock. A descriptor error
+    // only matters for a new object, never for a reopened one.
+    let policy = Policy::capture(descriptor, kind);
     if ptr == 0 {
         if let Err(error) = policy {
             return fail(error);
         }
-        let handle = open(Object::Mutex {
-            state: Arc::new(AtomicU64::new(state)),
-            access,
-        });
+        let handle = open(create().0);
         return if handle == 0 { fail(8) } else { handle };
     }
     let Some(mut name) = read_wxe_string(ptr, wide) else {
@@ -278,13 +313,17 @@ pub(super) fn mutex(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     }
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
-    let mut names = MUTEXES.lock();
-    names.retain(|entry| entry.state.strong_count() != 0);
+    let mut names = NAMES.lock();
+    names.retain(|entry| entry.state.live());
     let existing = names
         .iter()
         .find(|m| m.uid == uid && m.name == name)
-        .and_then(|m| Some((m.state.upgrade()?, &m.policy)));
-    let (mutex, error) = if let Some((existing, policy)) = existing {
+        .and_then(|m| Some((m.state.upgrade(access)?, &m.policy)));
+    let (object, error) = if let Some(((actual, existing), policy)) = existing {
+        if kind != actual {
+            drop(names);
+            return fail(6);
+        }
         if !policy.permits(uid, gid, access) {
             drop(names);
             return fail(5);
@@ -302,17 +341,17 @@ pub(super) fn mutex(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
                 return fail(error);
             }
         };
-        let mutex = Arc::new(AtomicU64::new(state));
-        names.push(NamedMutex {
+        let (object, state) = create();
+        names.push(NamedObject {
             uid,
             name,
-            state: Arc::downgrade(&mutex),
+            state,
             policy,
         });
-        (mutex, 0)
+        (object, 0)
     };
     drop(names);
-    let handle = open(Object::Mutex { state: mutex, access });
+    let handle = open(object);
     write_user_u32(
         last_error_address(),
         if handle == 0 { 8 } else { error },
@@ -374,7 +413,8 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }
-    if matches!(&object, Object::Mutex { access, .. } if access & SYNCHRONIZE == 0) {
+    if matches!(&object, Object::Mutex { access, .. } | Object::Event { access, .. }
+        if access & SYNCHRONIZE == 0) {
         write_user_u32(last_error_address(), 5);
         return FAILED;
     }

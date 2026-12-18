@@ -54,6 +54,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_ucrt_numbers.h"
 #include "windows_winrt.h"
 #include "windows_sddl.h"
+#include "windows_named_events.h"
 IMPORT unsigned CoInitializeEx(void *, unsigned);
 IMPORT unsigned CoInitialize(void *);
 IMPORT unsigned CoGetApartmentType(int *, int *);
@@ -330,9 +331,11 @@ void test_runtime(void) {
     if (!event || !SetEvent(event) || WaitForSingleObject(event, 0) ||
         WaitForSingleObject(event, 0) != 258 || !CloseHandle(event) ||
         CreateEventExW(NULL, NULL, 4, 0x1f0003) || GetLastError() != 87 ||
-        CreateEventExW(NULL, NULL, 0, 0x100000) || GetLastError() != 50 ||
-        CreateEventExW(NULL, L"named", 0, 0x1f0003) || GetLastError() != 50)
+        CreateEventExW(NULL, NULL, 0, 4) || GetLastError() != 87)
         ExitProcess(81);
+    int named_event_error = test_named_events();
+    if (named_event_error)
+        ExitProcess(named_event_error);
     // The vtable is outside the data argument passed to VCRUNTIME.
     static struct {
         const char *cached;

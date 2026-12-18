@@ -131,6 +131,10 @@ EXPORTS
  GetProcAddress
  CreateEventW
  CreateEventExW
+ CreateEventExA
+ CreateEventA
+ OpenEventA
+ OpenEventW
  SetEvent
  ResetEvent
  WaitForSingleObject

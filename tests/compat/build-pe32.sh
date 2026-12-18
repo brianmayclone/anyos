@@ -92,6 +92,11 @@ EXPORTS
  WaitForSingleObject@8
  WaitForMultipleObjects@16
  CreateEventExW@16
+ CreateEventExA@16
+ CreateEventW@16
+ CreateEventA@16
+ OpenEventA@12
+ OpenEventW@12
  CreateThread@24
  ResumeThread@4
  GetExitCodeThread@8

@@ -1,4 +1,4 @@
-//! Security attributes for WXE mutexes. Keep the existing per-uid object
+//! Security attributes for WXE mutexes and events. Keep the existing per-uid object
 //! namespace. A DACL can further restrict opens, never expand that namespace.
 
 use super::{read_user_u16, read_user_u32, read_user_u64};
@@ -10,25 +10,48 @@ const INVALID_DESCRIPTOR: u32 = 1338;
 const NOT_SUPPORTED: u32 = 50;
 const READ_CONTROL: u32 = 0x20000;
 const WRITE_DAC: u32 = 0x40000;
-pub(super) const MUTEX_ALL_ACCESS: u32 = 0x1f0001;
 pub(super) const SYNCHRONIZE: u32 = 0x100000;
+pub(super) const EVENT_MODIFY_STATE: u32 = 2;
 
-// Map generic bits before comparing requests, ACEs and per-handle rights.
-pub(super) fn mutex_mask(bits: u32) -> u32 {
-    let mut mask = bits & 0x0fff_ffff;
-    if bits & 0x1000_0000 != 0 {
-        mask |= MUTEX_ALL_ACCESS;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Mutex,
+    Event,
+}
+
+impl Kind {
+    pub(super) fn all(self) -> u32 {
+        match self {
+            Self::Mutex => 0x1f0001,
+            Self::Event => 0x1f0003,
+        }
     }
-    if bits & 0x2000_0000 != 0 {
-        mask |= READ_CONTROL | SYNCHRONIZE;
+
+    pub(super) fn access(self, requested: u32) -> Option<u32> {
+        let mask = self.map(requested);
+        (mask & !self.all() == 0).then_some(mask)
     }
-    if bits & 0x4000_0000 != 0 {
-        mask |= READ_CONTROL;
+
+    // Map generic bits before comparing requests, ACEs and per-handle rights.
+    fn map(self, bits: u32) -> u32 {
+        let mut mask = bits & 0x0fff_ffff;
+        if bits & 0x1000_0000 != 0 {
+            mask |= self.all();
+        }
+        if bits & 0x2000_0000 != 0 {
+            mask |= READ_CONTROL | SYNCHRONIZE;
+        }
+        if bits & 0x4000_0000 != 0 {
+            mask |= READ_CONTROL;
+            if self == Self::Event {
+                mask |= EVENT_MODIFY_STATE;
+            }
+        }
+        if bits & 0x8000_0000 != 0 {
+            mask |= READ_CONTROL | 1;
+        }
+        mask
     }
-    if bits & 0x8000_0000 != 0 {
-        mask |= READ_CONTROL | 1;
-    }
-    mask
 }
 
 /// Validate the ABI of SECURITY_ATTRIBUTES separately from its descriptor.
@@ -105,16 +128,16 @@ struct Rule {
 }
 
 #[derive(Default)]
-pub(super) struct MutexPolicy {
+pub(super) struct Policy {
     // None is absent/null. Some(empty) contains no grant.
     rules: Option<Vec<Rule>>,
     owner_rights: bool,
 }
 
-impl MutexPolicy {
+impl Policy {
     /// Copy the self-relative ACL out of the caller before publishing the
     /// name. Never retain a user address or trust the size across copies.
-    pub(super) fn capture(sd: u64) -> Result<Self, u32> {
+    pub(super) fn capture(sd: u64, kind: Kind) -> Result<Self, u32> {
         if sd == 0 {
             return Ok(Self::default());
         }
@@ -172,7 +195,7 @@ impl MutexPolicy {
                 owner_rights |= matches!(trustee, Trustee::OwnerRights);
                 rules.push(Rule {
                     trustee,
-                    mask: mutex_mask(mask),
+                    mask: kind.map(mask),
                     deny: ace[0] == 1,
                 });
             }

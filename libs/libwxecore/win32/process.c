@@ -45,28 +45,26 @@ static u32 fail(u32 error) {
     return 0;
 }
 static int local_access(const u32 *attrs) { return !attrs || (*attrs == 12 && !attrs[1] && !attrs[2]); }
-static u32 event(const u32 *attrs, const void *name, u32 flags, u32 access) {
-    if ((flags & ~3u) || (access & ~0x1f0003u))
-        return fail(87);
-    if (!local_access(attrs) || name || (access & 0x100002) != 0x100002)
-        return fail(50);
-    u32 h = wxe_call(0x270, 0, flags & 1, flags >> 1, 0);
-    return h ? h : fail(8);
-}
 u32 WIN(CreateEventExW, 16) CreateEventExW(const u32 *attrs, const u16 *name, u32 flags, u32 access) {
-    return event(attrs, name, flags, access);
+    return wxe_call(0x2be, U(attrs), U(name), flags, access);
 }
 u32 WIN(CreateEventExA, 16) CreateEventExA(const u32 *attrs, const char *name, u32 flags, u32 access) {
-    return event(attrs, name, flags, access);
+    return wxe_call(0x2bd, U(attrs), U(name), flags, access);
 }
 u32 WIN(CreateEventW, 16) CreateEventW(const u32 *attrs, int manual, int initial, const u16 *name) {
-    return event(attrs, name, !!manual | (!!initial << 1), 0x1f0003);
+    return wxe_call(0x2bc, U(attrs), manual, initial, U(name));
 }
 u32 WIN(CreateEventA, 16) CreateEventA(const u32 *attrs, int manual, int initial, const char *name) {
-    return event(attrs, name, !!manual | (!!initial << 1), 0x1f0003);
+    return wxe_call(0x270, U(attrs), manual, initial, U(name));
 }
-int WIN(SetEvent, 4) SetEvent(u32 h) { return wxe_call(0x271, h, 0, 0, 0) ? 1 : fail(6); }
-int WIN(ResetEvent, 4) ResetEvent(u32 h) { return wxe_call(0x272, h, 0, 0, 0) ? 1 : fail(6); }
+u32 WIN(OpenEventA, 12) OpenEventA(u32 access, int inherit, const char *name) {
+    return wxe_call(0x2bf, access, inherit, U(name), 0);
+}
+u32 WIN(OpenEventW, 12) OpenEventW(u32 access, int inherit, const u16 *name) {
+    return wxe_call(0x2c0, access, inherit, U(name), 0);
+}
+int WIN(SetEvent, 4) SetEvent(u32 h) { return wxe_call(0x271, h, 0, 0, 0); }
+int WIN(ResetEvent, 4) ResetEvent(u32 h) { return wxe_call(0x272, h, 0, 0, 0); }
 static u32 mutex(const u32 *attrs, const void *name, u32 flags, u32 access, int wide) {
     return wxe_call(wide ? 0x2b6 : 0x2b5, U(attrs), U(name), flags, access);
 }
