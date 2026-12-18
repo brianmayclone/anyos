@@ -102,6 +102,11 @@ static WRITES: AtomicU64 = AtomicU64::new(0);
 static RESIDENT: AtomicUsize = AtomicUsize::new(0);
 static RECLAIM_CURSOR: AtomicUsize = AtomicUsize::new(0);
 
+/// Include invalidated lines until reclaim actually releases their storage.
+pub(super) fn resident_frames() -> usize {
+    RESIDENT.load(Ordering::Relaxed) * FRAMES
+}
+
 /// No reservations at boot. At most one eighth of RAM, capped at 512 MiB.
 /// Low-memory machines keep their frames for applications.
 fn ways() -> usize {
@@ -298,6 +303,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     }
     let mut out = alloc::vec![0u8; 2 * BYTES];
     let free = physical::free_frame_count();
+    let buffers = resident_frames();
     for _ in 0..2 {
         let n = read(DISK, BASE, &mut out, |buf| {
             buf[..BYTES].fill(42);
@@ -306,6 +312,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         });
         ctx.expect_eq(n, Ok(2 * BYTES), "successful backing read");
     }
+    ctx.expect_eq(resident_frames(), buffers + 2 * FRAMES, "two resident cache runs");
     out.fill(0);
     let shifted = BASE + SECTORS - 1;
     ctx.expect_true(
@@ -334,6 +341,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         "racing fill cannot republish stale bytes",
     );
     ctx.expect_true(reclaim() && reclaim(), "cold cache runs reclaimable");
+    ctx.expect_eq(resident_frames(), buffers, "reclaimed buffers removed from accounting");
     ctx.expect_eq(
         physical::free_frame_count(),
         free,

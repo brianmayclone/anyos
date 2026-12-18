@@ -14,6 +14,19 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod large_reads;
 
+/// Physical pages held by the reclaimable block buffers. The fixed sector
+/// cache below is kernel heap storage and cannot be returned to the VM.
+pub(crate) fn buffer_frames() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        large_reads::resident_frames()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
+}
+
 /// Number of cached sectors. 16384 × 512 = 8 MiB cache.
 const CACHE_SECTORS: usize = 16384;
 

@@ -1573,7 +1573,7 @@ pub(super) fn linux_sysinfo(info_ptr: u64) -> u64 {
             crate::memory::physical::free_frame_count() as u64,
         );
         write_u64(info_ptr, 48, 0);
-        write_u64(info_ptr, 56, 0);
+        write_u64(info_ptr, 56, crate::fs::blockcache::buffer_frames() as u64);
         write_u64(info_ptr, 64, swap.total_pages);
         write_u64(info_ptr, 72, swap.free_pages);
         write_u16(info_ptr, 80, 1);

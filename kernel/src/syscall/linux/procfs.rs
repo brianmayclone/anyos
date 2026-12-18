@@ -615,6 +615,9 @@ fn linux_proc_meminfo() -> String {
     let free_kb = (crate::memory::physical::free_frame_count() as u64
         * crate::memory::FRAME_SIZE as u64)
         / 1024;
+    let buffers_kb = crate::fs::blockcache::buffer_frames() as u64
+        * crate::memory::FRAME_SIZE as u64 / 1024;
+    let available_kb = (free_kb + buffers_kb).min(total_kb);
     let swap = crate::memory::swap::stats();
     let swap_total_kb = swap.total_pages * crate::memory::FRAME_SIZE as u64 / 1024;
     let swap_free_kb = swap.free_pages * crate::memory::FRAME_SIZE as u64 / 1024;
@@ -623,14 +626,14 @@ fn linux_proc_meminfo() -> String {
         "MemTotal:        {:>8} kB\n\
 MemFree:         {:>8} kB\n\
 MemAvailable:   {:>8} kB\n\
-Buffers:               0 kB\n\
+Buffers:        {:>8} kB\n\
 Cached:                0 kB\n\
 SwapCached:            0 kB\n\
 Active:                0 kB\n\
 Inactive:              0 kB\n\
 SwapTotal:      {:>8} kB\n\
 SwapFree:       {:>8} kB\n",
-        total_kb, free_kb, free_kb, swap_total_kb, swap_free_kb
+        total_kb, free_kb, available_kb, buffers_kb, swap_total_kb, swap_free_kb
     )
 }
 

@@ -41,9 +41,22 @@ static int private_files(void) {
     unsigned char *b = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE, ro, 0);
     CHECK(b != MAP_FAILED && b != a);
     CHECK(sysinfo(&after) == 0);
-    long cost = ((long)before.freeram - (long)after.freeram) * before.mem_unit;
-    printf("private second map cost %ld KiB\n", cost / 1024);
-    CHECK(cost < full / 2);
+    // On larger systems the second read admits the file to the clean
+    // block cache. Distinguish those reclaimable buffers from mapped pages.
+    CHECK(before.mem_unit && after.mem_unit == before.mem_unit);
+    long delta = ((long)before.freeram - (long)after.freeram) * before.mem_unit;
+    long buffers = ((long)after.bufferram - (long)before.bufferram) * before.mem_unit;
+    printf("private second map cost %ld KiB, block buffers %+ld KiB\n",
+           (delta - buffers) / 1024, buffers / 1024);
+    CHECK(delta - buffers < full / 2);
+    // Repeat with a warm cache and enforce the raw free-memory limit too.
+    CHECK(sysinfo(&before) == 0);
+    unsigned char *c = mmap(NULL, len, PROT_READ, MAP_PRIVATE, ro, 0);
+    CHECK(c != MAP_FAILED && c != b && c != a && !memcmp(c, a, len));
+    CHECK(sysinfo(&after) == 0);
+    delta = ((long)before.freeram - (long)after.freeram) * before.mem_unit;
+    printf("private warm map cost %ld KiB\n", delta / 1024);
+    CHECK(delta < full / 2 && !munmap(c, len));
     CHECK(!memcmp(a, b, len) && b[full + 3] == 0);
     b[page] = 'B';
     CHECK(a[page] == 1 && b[page] == 'B');
