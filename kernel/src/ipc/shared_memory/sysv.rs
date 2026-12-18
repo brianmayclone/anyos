@@ -5,6 +5,7 @@ use super::*;
 
 pub(super) struct Segment {
     pub(super) removed: bool,
+    ns: u32,
     uid: u32,
     mode: u32,
     key: u32,
@@ -12,19 +13,19 @@ pub(super) struct Segment {
 }
 
 impl Segment {
-    pub(super) fn can_map(&self, uid: u32, read_only: bool) -> bool {
-        self.uid == uid && self.mode & 0o400 != 0 && (read_only || self.mode & 0o200 != 0)
+    pub(super) fn can_map(&self, ns: u32, uid: u32, read_only: bool) -> bool {
+        self.ns == ns && self.uid == uid && self.mode & 0o400 != 0 && (read_only || self.mode & 0o200 != 0)
     }
 }
 
-pub(crate) fn get(uid: u32, key: u32, bytes: usize, flags: u32) -> Result<u32, i32> {
+pub(crate) fn get(ns: u32, uid: u32, key: u32, bytes: usize, flags: u32) -> Result<u32, i32> {
     const LIMIT: usize = 64 * 1024 * 1024;
     let lookup = |regions: &[SharedRegion]| -> Result<Option<u32>, i32> {
         let mut total = 0;
         let mut count = 0;
         for r in regions {
             let Some(s) = &r.sysv else { continue };
-            if key != 0 && !s.removed && s.key == key && s.uid == uid {
+            if s.ns == ns && key != 0 && !s.removed && s.key == key && s.uid == uid {
                 if flags & 0o3000 == 0o3000 {
                     return Err(17);
                 } // EEXIST
@@ -70,6 +71,7 @@ pub(crate) fn get(uid: u32, key: u32, bytes: usize, flags: u32) -> Result<u32, i
         owner_pd: None,
         owner_tid: 0,
         sysv: Some(Segment {
+            ns,
             uid,
             key,
             mode: flags & 0o777,
@@ -81,7 +83,7 @@ pub(crate) fn get(uid: u32, key: u32, bytes: usize, flags: u32) -> Result<u32, i
     Ok(id)
 }
 
-pub(crate) fn attach(uid: u32, id: u32, read_only: bool) -> Result<u64, i32> {
+pub(crate) fn attach(ns: u32, uid: u32, id: u32, read_only: bool) -> Result<u64, i32> {
     {
         let regions = SHARED_REGIONS.lock();
         let seg = regions
@@ -89,11 +91,12 @@ pub(crate) fn attach(uid: u32, id: u32, read_only: bool) -> Result<u64, i32> {
             .find(|r| r.id == id)
             .and_then(|r| r.sysv.as_ref())
             .ok_or(22)?;
-        if !seg.can_map(uid, read_only) {
+        if seg.ns != ns { return Err(22); }
+        if !seg.can_map(ns, uid, read_only) {
             return Err(13);
         }
     }
-    let addr = map_region(id, None, Some((uid, read_only)));
+    let addr = map_region(id, None, Some((ns, uid, read_only)));
     if addr == 0 {
         Err(12)
     } else {
@@ -113,10 +116,11 @@ pub(crate) fn detach(addr: u64) -> bool {
     id.is_some_and(|id| unmap(id, Some((addr, u64::MAX))))
 }
 
-pub(crate) fn remove(uid: u32, id: u32) -> Result<(), i32> {
+pub(crate) fn remove(ns: u32, uid: u32, id: u32) -> Result<(), i32> {
     let mut regions = SHARED_REGIONS.lock();
     let idx = regions.iter().position(|r| r.id == id).ok_or(22)?;
     let seg = regions[idx].sysv.as_mut().ok_or(22)?;
+    if seg.ns != ns { return Err(22); }
     if seg.uid != uid {
         return Err(1);
     }
@@ -125,4 +129,23 @@ pub(crate) fn remove(uid: u32, id: u32) -> Result<(), i32> {
     drop(regions);
     drop(dead);
     Ok(())
+}
+
+/// Namespace destruction is equivalent to IPC_RMID. Existing mappings
+/// survive until their last detach, including mappings inherited by fork.
+pub(crate) fn release_namespace(ns: u32) {
+    let mut retired = Vec::new();
+    let mut regions = SHARED_REGIONS.lock();
+    for index in (0..regions.len()).rev() {
+        if let Some(seg) = regions[index].sysv.as_mut() {
+            if seg.ns == ns {
+                seg.removed = true;
+                if let Some(region) = take_unused(&mut regions, index) {
+                    retired.push(region);
+                }
+            }
+        }
+    }
+    drop(regions);
+    drop(retired);
 }

@@ -158,14 +158,14 @@ pub(super) fn linux_clone(
     let new_pid = flags & namespace::CLONE_NEWPID != 0;
     let new_network = flags & netns::CLONE_NEWNET != 0;
     let new_mounts = flags & namespace::CLONE_NEWNS != 0;
-    const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID | namespace::CLONE_NEWNS | netns::CLONE_NEWNET;
+    const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID | namespace::CLONE_NEWNS | netns::CLONE_NEWNET | objects::FLAGS;
     #[cfg(not(target_arch = "x86_64"))]
-    if new_user || new_pid || new_mounts || new_network { return linux_err(EINVAL); }
+    if flags & IMPLEMENTED_NS != 0 { return linux_err(EINVAL); }
     if flags & (NAMESPACE_FLAGS & !IMPLEMENTED_NS) != 0 {
         crate::serial_verbose_println!("lxe linux clone: unsupported namespaces flags={:#x}", flags);
         return linux_err(EINVAL);
     }
-    if (new_user || new_pid || new_mounts || new_network) && flags & !(IMPLEMENTED_NS | CSIGNAL | CLONE_CHILD_SETTID
+    if (flags & IMPLEMENTED_NS != 0) && flags & !(IMPLEMENTED_NS | CSIGNAL | CLONE_CHILD_SETTID
         | CLONE_CHILD_CLEARTID | CLONE_PARENT_SETTID) != 0 {
         return linux_err(EINVAL);
     }
@@ -371,20 +371,21 @@ pub(super) fn linux_clone(
 
     #[cfg(target_arch = "x86_64")]
     let child_tid = {
-        let identity = if new_user || new_pid || new_mounts || new_network {
+        let identity = if flags & IMPLEMENTED_NS != 0 {
             let mut id = if new_user {
                 match namespace::child_identity() {
                     Ok(id) => id,
                     Err(errno) => return linux_err(errno),
                 }
             } else { crate::task::scheduler::current_linux_identity().forked() };
+            if let Err(errno) = objects::create(&mut id, flags) { return linux_err(errno); }
             if new_network {
                 id.network = match netns::create() {
                     Ok(network) => Some(network),
                     Err(errno) => return linux_err(errno),
                 };
             }
-            if new_pid && !id.nest_pids() { return linux_err(EPERM); }
+            if new_pid && !id.nest_pids(current_linux_id(true)) { return linux_err(EPERM); }
             if new_mounts && !id.copy_mounts(current_linux_id(true)) { return linux_err(EPERM); }
             Some(id)
         } else { None };
@@ -1241,18 +1242,19 @@ pub(super) fn linux_times(tms_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_uname(buf_ptr: u64) -> u64 {
-    if buf_ptr == 0 {
+    if buf_ptr == 0 || !handlers::helpers::is_user_range_writable(buf_ptr, 65 * 6) {
         return linux_err(EFAULT);
     }
     unsafe {
         core::ptr::write_bytes(buf_ptr as *mut u8, 0, 65 * 6);
     }
     write_linux_uts_field(buf_ptr, 0, b"Linux");
-    write_linux_uts_field(buf_ptr, 1, b"anyos");
+    let names = objects::names();
+    write_linux_uts_field(buf_ptr, 1, &names[0]);
     write_linux_uts_field(buf_ptr, 2, b"3.2.0-lxe");
     write_linux_uts_field(buf_ptr, 3, b"#1 anyOS lxe Linux ABI");
     write_linux_uts_field(buf_ptr, 4, b"x86_64");
-    write_linux_uts_field(buf_ptr, 5, b"anyos");
+    write_linux_uts_field(buf_ptr, 5, &names[1]);
     0
 }
 

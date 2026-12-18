@@ -443,6 +443,11 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   and received `EACCES` when overwriting the protected payload.
   Direct `fchmod` of an `O_PATH` descriptor returns `EBADF`. A held
   symlink or deleted name cannot be used to change a replacement.
+  The combined mount, network, PID, UTS and IPC clone runs a private
+  hostname and domain alongside separate System V memory and semaphores.
+  It checks duplicate keys, denied cross-namespace ID lookups, namespace
+  handles across unshare and setns, fork, exec and 260 teardown cycles.
+  LXE still lacks System V message queues.
   Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.

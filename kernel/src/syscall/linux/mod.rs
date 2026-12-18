@@ -29,6 +29,7 @@ pub(crate) use opath::{path_incref, path_decref, try_path_incref};
 mod process;
 mod procfs;
 pub(crate) mod netns;
+pub(crate) mod objects;
 mod ptmx;
 mod robust;
 pub(crate) use robust::release_current as release_robust_list;
@@ -61,7 +62,9 @@ pub(crate) use socket::{native_unix, socket_decref, socket_incref, try_socket_in
 /// Synthetic file descriptions can pin either a namespace or a private
 /// loop device. Dup, fork, exec and final close must use the same dispatch.
 pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
-    if loopdev::is_device(file) {
+    if matches!(file, objects::UTS | objects::IPC) {
+        objects::retain(file, id)
+    } else if loopdev::is_device(file) {
         loopdev::retain(file, id)
     } else {
         netns::retain(file, id)
@@ -69,7 +72,9 @@ pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
 }
 
 pub(crate) fn release_proc_fd(file: u16, id: u32) {
-    if loopdev::is_device(file) {
+    if matches!(file, objects::UTS | objects::IPC) {
+        objects::release(file, id);
+    } else if loopdev::is_device(file) {
         loopdev::release(file, id);
     } else {
         netns::release(file, id);
@@ -192,6 +197,8 @@ const LINUX_SYS_EXIT: u64 = 60;
 const LINUX_SYS_WAIT4: u64 = 61;
 const LINUX_SYS_KILL: u64 = 62;
 const LINUX_SYS_UNAME: u64 = 63;
+const LINUX_SYS_SETHOSTNAME: u64 = 170;
+const LINUX_SYS_SETDOMAINNAME: u64 = 171;
 const LINUX_SYS_SEMGET: u64 = 64;
 const LINUX_SYS_SEMOP: u64 = 65;
 const LINUX_SYS_SEMTIMEDOP: u64 = 220;
@@ -587,7 +594,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SETSOCKOPT => linux_setsockopt(a1 as u32, a2, a3, a4, a5),
         LINUX_SYS_GETSOCKOPT => linux_getsockopt(a1 as u32, a2, a3, a4, a5),
         LINUX_SYS_CLONE => linux_clone(regs, a1, a2, a3, a4, a5),
-        LINUX_SYS_SETNS => netns::setns(a1 as u32, a2).map_or_else(linux_err, |_| 0),
+        LINUX_SYS_SETNS => objects::setns(a1 as u32, a2).map_or_else(linux_err, |_| 0),
         LINUX_SYS_UNSHARE => namespace::unshare(a1),
         LINUX_SYS_CHROOT => namespace::chroot(a1),
         LINUX_SYS_PIVOT_ROOT => mounts::pivot_root(a1, a2),
@@ -600,6 +607,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_EXECVE => linux_execve(a1, a2, a3),
         LINUX_SYS_EXECVEAT => linux_execveat(linux_i32_arg(a1), a2, a3, a4, linux_u32_arg(a5) as u64),
         LINUX_SYS_UNAME => linux_uname(a1),
+        LINUX_SYS_SETHOSTNAME => objects::set_name(a1, a2, false),
+        LINUX_SYS_SETDOMAINNAME => objects::set_name(a1, a2, true),
         LINUX_SYS_WAITID => linux_waitid(a1, a2, a3, a4, a5),
         LINUX_SYS_WAIT4 => linux_wait4(regs.rip, linux_i32_arg(a1) as i64, a2, a3, a4),
         LINUX_SYS_KILL => linux_kill(linux_i32_arg(a1) as i64, a2),

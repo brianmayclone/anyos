@@ -28,6 +28,9 @@
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
+#include <sys/utsname.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
 #include <unistd.h>
 
 #define CHECK(test) do { if (!(test)) { \
@@ -2016,7 +2019,97 @@ static int private_worker_mount(void) {
     return 0;
 }
 
-int main(void) {
+static int check_ipc_exec(void) {
+    struct utsname ns;
+    CHECK(!uname(&ns));
+    CHECK(!strcmp(ns.nodename, "lxe-child") && !strcmp(ns.domainname, "private"));
+    int sem = semget(7189, 0, 0);
+    CHECK(sem >= 0 && semctl(sem, 0, GETVAL) == 71);
+    int id = shmget(7189, 0, 0);
+    CHECK(id >= 0);
+    int *data = shmat(id, NULL, 0);
+    CHECK(data != (void *)-1 && *data == 71);
+    CHECK(!shmdt(data));
+    return 0;
+}
+
+static int object_namespaces(void) {
+    const int flags = IPC_CREAT | IPC_EXCL | 0600;
+    int original_uts = open("/proc/self/ns/uts", O_RDONLY);
+    int original_ipc = open("/proc/self/ns/ipc", O_RDONLY);
+    CHECK(original_uts >= 0 && original_ipc >= 0);
+    struct utsname previous, ns;
+    CHECK(!uname(&previous));
+    int sem = semget(7189, 1, flags);
+    int id = shmget(7189, 4096, flags);
+    CHECK(sem >= 0 && id >= 0);
+    CHECK(!semctl(sem, 0, SETVAL, 35));
+    int status;
+    long pid = syscall(SYS_clone, CLONE_NEWNET | CLONE_NEWNS | CLONE_NEWPID |
+        CLONE_NEWUTS | CLONE_NEWIPC | SIGCHLD, 0, 0, 0, 0);
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(getpid() == 1);
+        CHECK(!uname(&ns) && !strcmp(ns.nodename, previous.nodename));
+        CHECK(!sethostname("lxe-child", 9) && !setdomainname("private", 7));
+        CHECK(semget(7189, 0, 0) < 0 && errno == ENOENT);
+        CHECK(shmget(7189, 0, 0) < 0 && errno == ENOENT);
+        CHECK(semctl(sem, 0, GETVAL) < 0 && errno == EINVAL);
+        CHECK(shmat(id, NULL, 0) == (void *)-1 && errno == EINVAL);
+        CHECK(shmctl(id, IPC_RMID, NULL) < 0 && errno == EINVAL);
+        int own = semget(7189, 1, flags);
+        int mem = shmget(7189, 4096, flags);
+        CHECK(own >= 0 && mem >= 0 && !semctl(own, 0, SETVAL, 71));
+        int *data = shmat(mem, NULL, 0);
+        CHECK(data != (void *)-1);
+        *data = 71;
+        int uts = open("/proc/self/ns/uts", O_RDONLY);
+        int ipc = open("/proc/self/ns/ipc", O_RDONLY);
+        CHECK(uts >= 0 && ipc >= 0);
+        int saved = dup(ipc);
+        CHECK(saved >= 0 && !close(ipc));
+        CHECK(!unshare(CLONE_NEWUTS | CLONE_NEWIPC));
+        CHECK(!sethostname("other", 5));
+        CHECK(semget(7189, 0, 0) < 0 && errno == ENOENT);
+        CHECK(*data == 71 && !shmdt(data));
+        CHECK(setns(saved, CLONE_NEWUTS) < 0 && errno == EINVAL);
+        CHECK(!setns(saved, 0) && !setns(uts, CLONE_NEWUTS));
+        CHECK(!close(saved) && !close(uts));
+        CHECK(!check_ipc_exec());
+        int worker = fork();
+        CHECK(worker >= 0);
+        if (!worker) {
+            execl("/proc/self/exe", "testns", "ipc-exec", (char *)NULL);
+            _exit(2);
+        }
+        CHECK(waitpid(worker, &status, 0) == worker && !status);
+        CHECK(!setns(original_uts, CLONE_NEWUTS) && !setns(original_ipc, CLONE_NEWIPC));
+        CHECK(semctl(sem, 0, GETVAL) == 35);
+        CHECK(!uname(&ns) && !strcmp(ns.nodename, previous.nodename));
+        // Exceed the shared limit to catch leaked namespace references.
+        for (int i = 0; i < 260; ++i) {
+            CHECK(!unshare(CLONE_NEWIPC));
+            CHECK(semget(7189, 1, flags) >= 0 && shmget(7189, 4096, flags) >= 0);
+        }
+        CHECK(!setuid(1000));
+        CHECK(setns(original_ipc, CLONE_NEWIPC) < 0 && errno == EPERM);
+        CHECK(unshare(CLONE_NEWUTS) < 0 && errno == EPERM);
+        CHECK(sethostname("outer", 5) < 0 && errno == EPERM);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(!uname(&ns) && !strcmp(ns.nodename, previous.nodename));
+    CHECK(!strcmp(ns.domainname, previous.domainname));
+    CHECK(semctl(sem, 0, GETVAL) == 35);
+    CHECK(!semctl(sem, 0, IPC_RMID) && !shmctl(id, IPC_RMID, NULL));
+    CHECK(!close(original_uts) && !close(original_ipc));
+    puts("UTS IPC PASS");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
+    CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);
     CHECK(network_mount() == 0);
     CHECK(launch_tmpfs() == 0);

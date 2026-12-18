@@ -204,6 +204,8 @@ pub struct LinuxIdentity {
     pub pids: Option<Arc<PidNamespace>>,
     /// Shared by native anyOS and LXE callers. None is the initial stack.
     pub network: Option<Arc<crate::net::namespace::NetworkNamespace>>,
+    pub(crate) uts: Option<Arc<crate::syscall::linux::objects::Uts>>,
+    pub(crate) ipc: Option<Arc<crate::syscall::linux::objects::Ipc>>,
     pub(crate) devices: Option<super::device_groups::Membership>,
     pub(crate) mounts: Option<Arc<MountNamespace>>,
     pub root: Option<Arc<FsRoot>>,
@@ -221,6 +223,8 @@ impl LinuxIdentity {
             scope: None,
             pids: None,
             network: None,
+            uts: None,
+            ipc: None,
             devices: None,
             mounts: None,
             root: None,
@@ -286,6 +290,8 @@ impl LinuxIdentity {
             umask: Some(Arc::new(AtomicU16::new(self.umask()))),
             pids: self.pids.clone(),
             network: self.network.clone(),
+            uts: self.uts.clone(),
+            ipc: self.ipc.clone(),
             devices: self.devices.clone(),
             mounts: self.mounts.clone(),
             root: Some(FsRoot::new(self.sealed())),
@@ -319,9 +325,9 @@ impl LinuxIdentity {
         copy
     }
 
-    pub fn nest_pids(&mut self) -> bool {
+    pub fn nest_pids(&mut self, euid: u32) -> bool {
         let depth = self.pids.as_ref().map_or(1, |ns| ns.depth + 1);
-        if depth > 32 || self.effective & CAP_SYS_ADMIN == 0 {
+        if depth > 32 || !self.may_admin_mounts(euid) {
             return false;
         }
         self.pids = Some(Arc::new(PidNamespace {

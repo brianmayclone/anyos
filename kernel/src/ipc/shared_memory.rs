@@ -206,7 +206,7 @@ pub fn map_transfer(region_id: u32, owner_tid: u32, bytes: usize) -> u64 {
     )
 }
 
-fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32, bool)>) -> u64 {
+fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32, u32, bool)>) -> u64 {
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
         return 0;
     };
@@ -220,7 +220,7 @@ fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32
     #[cfg(target_arch = "x86_64")]
     match (regions[idx].sysv.as_ref(), linux) {
         (None, None) => {}
-        (Some(seg), Some((uid, read_only))) if seg.can_map(uid, read_only) => {}
+        (Some(seg), Some((ns, uid, read_only))) if seg.can_map(ns, uid, read_only) => {}
         _ => return 0,
     }
     if transfer
@@ -247,7 +247,7 @@ fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32
     };
     let pages = regions[idx].physical_frames.0.len();
     #[cfg(target_arch = "x86_64")]
-    let flags = (if matches!(linux, Some((_, true))) {
+    let flags = (if matches!(linux, Some((_, _, true))) {
         0x05
     } else {
         0x07

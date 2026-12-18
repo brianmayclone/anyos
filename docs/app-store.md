@@ -89,11 +89,12 @@ lxe run /usr/bin/podman --storage-driver=vfs run --pull never --rm docker.io/lib
 ```
 
 LXE now enforces a per-launch [cgroup v1 devices controller](https://github.com/brianmayclone/anyos/issues/384).
-A separate Podman run with `--network none` reaches `crun`, where
-[UTS and IPC namespace creation](https://github.com/brianmayclone/anyos/issues/393)
-still fails. In a separate diagnostic run past the version check, Docker
-recognized the devices controller and then stopped while reading
-[IPv4 forwarding state](https://github.com/brianmayclone/anyos/issues/394).
+A separate Podman run with `--network none` creates
+[UTS and IPC namespaces](https://github.com/brianmayclone/anyos/issues/393).
+The runtime then fails to [change standard input ownership](https://github.com/brianmayclone/anyos/issues/400).
+In a diagnostic run past the version check, Docker recognized the devices
+controller and read the [IPv4 forwarding state](https://github.com/brianmayclone/anyos/issues/394).
+It stopped when it tried to enable forwarding, which requires native routing.
 Neither run reached the greeting.
 
 The [guest test](../tests/compat/linux_containers.py) installs both packages in a

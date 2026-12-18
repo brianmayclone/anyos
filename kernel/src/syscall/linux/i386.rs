@@ -141,6 +141,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         117 => return ipc(a, b, c, d, e, f),
         118 => LINUX_SYS_FSYNC,
         120 => LINUX_SYS_CLONE,
+        74 => LINUX_SYS_SETHOSTNAME,
+        121 => LINUX_SYS_SETDOMAINNAME,
         122 => LINUX_SYS_UNAME,
         125 => LINUX_SYS_MPROTECT,
         126 => return linux_sigprocmask(a, b, c, 4),
@@ -237,6 +239,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
             LINUX_SYS_UTIMENSAT
         }
         310 => LINUX_SYS_UNSHARE,
+        346 => LINUX_SYS_SETNS,
         321 => LINUX_SYS_SIGNALFD,
         322 => LINUX_SYS_TIMERFD_CREATE,
         323 => LINUX_SYS_EVENTFD,

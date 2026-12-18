@@ -10,6 +10,7 @@ use crate::{
 #[cfg(target_arch = "x86_64")]
 pub(super) fn linux_shmget(key: u64, size: u64, flags: u64) -> u64 {
     sysv::get(
+        objects::current(objects::IPC),
         current_linux_id(true),
         key as u32,
         size as usize,
@@ -25,6 +26,7 @@ pub(super) fn linux_shmat(shmid: u64, addr: u64, flags: u64) -> u64 {
         return linux_err(EINVAL);
     }
     sysv::attach(
+        objects::current(objects::IPC),
         current_linux_id(true),
         shmid as u32,
         flags & SHM_RDONLY != 0,
@@ -37,7 +39,7 @@ pub(super) fn linux_shmctl(shmid: u64, cmd: u64, _buf: u64) -> u64 {
     if cmd != 0 {
         return linux_err(EINVAL);
     }
-    sysv::remove(current_linux_id(true), shmid as u32).map_or_else(linux_err, |_| 0)
+    sysv::remove(objects::current(objects::IPC), current_linux_id(true), shmid as u32).map_or_else(linux_err, |_| 0)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -99,6 +101,7 @@ struct SemUndo {
 }
 
 struct SemSet {
+    ns: u32,
     id: u32,
     key: u32,
     uid: u16,
@@ -129,13 +132,18 @@ impl SemSet {
 static SETS: Spinlock<Vec<SemSet>> = Spinlock::new(Vec::new());
 static NEXT_SEM: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
 
+pub(super) fn release_namespace(ns: u32) {
+    SETS.lock().retain(|set| set.ns != ns);
+}
+
 pub(super) fn linux_semget(key: u64, nsems: u64, flags: u64) -> u64 {
     // Namespace display IDs can collapse distinct unmapped users to 65534.
+    let ns = objects::current(objects::IPC);
     let (key, flags, uid) = (key as u32, flags as u32, scheduler::current_thread_uid());
     let mut sets = SETS.lock();
     if let Some(set) = sets
         .iter()
-        .find(|s| key != 0 && s.key == key && s.uid == uid)
+        .find(|s| s.ns == ns && key != 0 && s.key == key && s.uid == uid)
     {
         if flags & IPC_CREAT != 0 && flags & IPC_EXCL != 0 {
             return linux_err(EEXIST);
@@ -159,6 +167,7 @@ pub(super) fn linux_semget(key: u64, nsems: u64, flags: u64) -> u64 {
     }
     let id = NEXT_SEM.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     sets.push(SemSet {
+        ns,
         id,
         uid,
         key,
@@ -249,6 +258,7 @@ pub(super) fn linux_semop(id: u64, ptr: u64, count: u64, timeout: u64) -> u64 {
         return linux_err(EINVAL);
     };
     let uid = scheduler::current_thread_uid();
+    let ns = objects::current(objects::IPC);
     let pid = SemPid::current();
     let tid = scheduler::current_tid();
     let mut missing = EINVAL;
@@ -262,7 +272,7 @@ pub(super) fn linux_semop(id: u64, ptr: u64, count: u64, timeout: u64) -> u64 {
         let interrupted = scheduler::current_signal_interrupts_io();
         {
             let mut sets = SETS.lock();
-            let Some(set) = sets.iter_mut().find(|s| s.id == id as u32 && s.uid == uid) else {
+            let Some(set) = sets.iter_mut().find(|s| s.ns == ns && s.id == id as u32 && s.uid == uid) else {
                 return linux_err(missing);
             };
             set.unqueue(tid);
@@ -295,9 +305,10 @@ pub(crate) fn cancel_semaphore_wait(tid: u32) {
 
 pub(super) fn linux_semctl(id: u64, num: u64, cmd: u64, arg: u64) -> u64 {
     let uid = scheduler::current_thread_uid();
+    let ns = objects::current(objects::IPC);
     let pid = SemPid::current();
     let mut sets = SETS.lock();
-    let Some(index) = sets.iter().position(|s| s.id == id as u32 && s.uid == uid) else {
+    let Some(index) = sets.iter().position(|s| s.ns == ns && s.id == id as u32 && s.uid == uid) else {
         return linux_err(EINVAL);
     };
     if cmd == 0 {

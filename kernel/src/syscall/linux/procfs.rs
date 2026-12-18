@@ -32,6 +32,8 @@ pub(super) fn namespace_type(file: u16) -> Option<u64> {
         LINUX_PROC_NS_PID => Some(namespace::CLONE_NEWPID),
         LINUX_PROC_NS_USER => Some(namespace::CLONE_NEWUSER),
         LINUX_PROC_NS_NET => Some(netns::CLONE_NEWNET),
+        objects::UTS => Some(objects::NEWUTS),
+        objects::IPC => Some(objects::NEWIPC),
         _ => None,
     }
 }
@@ -94,6 +96,9 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     let file = if flags & 1 != 0 {
         file | PROC_WRITABLE | if linux_flags & 3 == 1 { PROC_WRITEONLY } else { 0 }
     } else { file };
+    if matches!(file, objects::UTS | objects::IPC) && !objects::pin(file, pid) {
+        return linux_err(ENOENT);
+    }
     if file == LINUX_PROC_NS_NET {
         if let Err(errno) = netns::acquire(pid) {
             return linux_err(errno);
@@ -699,6 +704,8 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
     if file == LINUX_PROC_PID_ROOT_LINK {
         return Some(Ok(String::from("/")));
     }
+    if file == objects::UTS { return Some(Ok(format!("uts:[{}]", proc_inode(file, pid)))); }
+    if file == objects::IPC { return Some(Ok(format!("ipc:[{}]", proc_inode(file, pid)))); }
     if file == LINUX_PROC_NS_NET {
         return Some(Ok(format!("net:[{}]", proc_inode(file, pid))));
     }
@@ -1088,6 +1095,10 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "auxv" if same_address_space(pid) => Some((LINUX_PROC_AUXV, pid)),
         "task" => Some((LINUX_PROC_TASK, pid)),
         "ns" => Some((LINUX_PROC_PID_NS, pid)),
+        "ns/uts" | "ns/ipc" if pid == crate::task::scheduler::current_tid() => {
+            let file = if tail == "ns/uts" { objects::UTS } else { objects::IPC };
+            Some((file, objects::current(file)))
+        }
         "ns/net" if pid == crate::task::scheduler::current_tid() => {
             Some((LINUX_PROC_NS_NET, netns::current_id()))
         }
@@ -1269,6 +1280,8 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         }
         LINUX_PROC_PID_NS if pid == crate::task::scheduler::current_tid() => {
             let mnt = crate::task::scheduler::current_linux_identity().mounts.map_or(0, |ns| ns.id);
+            push_dirent(&mut entries, "uts", proc_inode(objects::UTS, objects::current(objects::UTS)), DT_LNK);
+            push_dirent(&mut entries, "ipc", proc_inode(objects::IPC, objects::current(objects::IPC)), DT_LNK);
             push_dirent(&mut entries, "net", proc_inode(LINUX_PROC_NS_NET, netns::current_id()), DT_LNK);
             push_dirent(&mut entries, "mnt", proc_inode(LINUX_PROC_NS_MNT, mnt), DT_LNK);
             let id = crate::task::scheduler::current_linux_identity().scope.as_ref().map_or(0, |s| s.id);
@@ -1978,6 +1991,8 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
             Some(String::from("/dev/tty"))
         }
         crate::fs::fd_table::FdKind::LinuxProc { file, pid, mount, .. } => {
+            if file == objects::UTS { return Some(format!("uts:[{}]", proc_inode(file, pid))); }
+            if file == objects::IPC { return Some(format!("ipc:[{}]", proc_inode(file, pid))); }
             if file == LINUX_PROC_NS_NET {
                 return Some(format!("net:[{}]", proc_inode(file, pid)));
             }

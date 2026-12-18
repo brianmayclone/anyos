@@ -405,7 +405,7 @@ pub fn exit_current(mut code: u32) {
             guard.as_mut().and_then(|sched| {
                 let idx = sched.find_idx(tid)?;
                 let identity = &mut sched.threads[idx].linux_identity;
-                Some((identity.mounts.take(), identity.devices.take()))
+                Some((identity.mounts.take(), identity.devices.take(), identity.ipc.take(), identity.uts.take()))
             })
         };
         drop(pins);
