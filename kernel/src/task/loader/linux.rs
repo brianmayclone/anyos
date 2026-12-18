@@ -32,6 +32,23 @@ const I386_MAIN_DYN_BASE: u64 = 0x5655_0000;
 pub(super) const I386_INTERP_BASE: u64 = 0xe000_0000;
 const I386_STACK_TOP: u64 = 0xffff_f000;
 
+#[cfg(target_arch = "x86_64")]
+fn map_i386_sigreturn(
+    pd: crate::memory::address::PhysAddr,
+) -> Result<u32, &'static str> {
+    use crate::syscall::handlers::{I386_SIGRETURN_CODE, I386_SIGRETURN_PAGE};
+    const _: () = assert!(I386_SIGRETURN_PAGE == I386_STACK_TOP);
+    let addr = VirtAddr::new(I386_SIGRETURN_PAGE);
+    let mapped = virtual_mem::map_pages_range_in_pd(
+        pd, addr, 1, PAGE_USER | PAGE_WRITABLE | virtual_mem::page_nx_flag(), true,
+    )?;
+    copy_to_user_pd(pd, I386_SIGRETURN_PAGE, &I386_SIGRETURN_CODE);
+    if !virtual_mem::set_page_flags_in_pd(pd, addr, PAGE_USER) {
+        return Err("lxe: failed to protect i386 signal trampoline");
+    }
+    Ok(mapped)
+}
+
 struct LinuxElfInfo {
     i386: bool,
     entry: u64,
@@ -469,7 +486,18 @@ fn load_linux_image_into_pd(
 
     let mut linux_elf = inspect_linux_elf(image)?;
     let compat = linux_elf.i386;
-    let mut total_user_pages = if compat { 0 } else { map_linux_sigreturn_trampoline(pd_phys)? };
+    let mut total_user_pages = if compat {
+        #[cfg(target_arch = "x86_64")]
+        {
+            maps.insert(I386_STACK_TOP, PAGE_SIZE, 5, false, 0,
+                        Some(alloc::sync::Arc::from("[sigreturn]")));
+            map_i386_sigreturn(pd_phys)?
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        return Err("lxe: i386 compatibility mode unavailable");
+    } else {
+        map_linux_sigreturn_trampoline(pd_phys)?
+    };
     let stack_aslr_offset = random_page_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE;
     let aslr_stack_top = (if compat { I386_STACK_TOP } else { USER_STACK_TOP }) - stack_aslr_offset;
     let stack_bottom = aslr_stack_top - USER_STACK_PAGES * PAGE_SIZE;

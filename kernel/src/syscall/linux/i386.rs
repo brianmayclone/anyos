@@ -15,10 +15,12 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     // Linux I/O and waits, like their SYSCALL counterparts, can sleep.
     unsafe { core::arch::asm!("sti", options(nostack)) };
     scheduler::stop_retired_user_thread();
-    frame.rax = dispatch32(frame) as u32 as u64;
-    // INT 0x80 has its own return path. Honor pending default actions
-    // (including parent-death termination) before resuming compatibility mode.
-    handlers::deliver_pending_signal_default();
+    frame.rax = match frame.rax as u32 {
+        119 => handlers::linux_sigreturn32(frame, false),
+        173 => handlers::linux_sigreturn32(frame, true),
+        _ => dispatch32(frame),
+    } as u32 as u64;
+    handlers::deliver_pending_signal_linux32(frame);
     crate::memory::virtual_mem::finish_cow_writes();
     scheduler::stop_retired_user_thread();
     unsafe { core::arch::asm!("cli", options(nostack)) };
@@ -140,6 +142,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         120 => LINUX_SYS_CLONE,
         122 => LINUX_SYS_UNAME,
         125 => LINUX_SYS_MPROTECT,
+        126 => return linux_sigprocmask(a, b, c, 4),
         132 => LINUX_SYS_GETPGID,
         140 => return llseek(a as u32, b << 32 | c, d, e),
         143 => LINUX_SYS_FLOCK,
@@ -155,14 +158,17 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         162 => return linux_clock_nanosleep(0, 0, a, b, true),
         168 => LINUX_SYS_POLL,
         172 => LINUX_SYS_PRCTL,
+        174 => LINUX_SYS_RT_SIGACTION,
         175 => LINUX_SYS_RT_SIGPROCMASK,
         176 => LINUX_SYS_RT_SIGPENDING,
+        179 => LINUX_SYS_RT_SIGSUSPEND,
         180 | 181 => {
             // i386 passes the signed 64-bit offset in esi (low), edi (high).
             args[3] = d | (e << 32);
             if number == 180 { LINUX_SYS_PREAD64 } else { LINUX_SYS_PWRITE64 }
         }
         183 => LINUX_SYS_GETCWD,
+        186 => LINUX_SYS_SIGALTSTACK,
         191 => return getrlimit(a, b),
         192 => return linux_mmap(a, b, c, d, e as u32, f << 12),
         193 | 194 => {
@@ -263,6 +269,9 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         372 => LINUX_SYS_RECVMSG,
         373 => LINUX_SYS_SHUTDOWN,
         383 => LINUX_SYS_STATX,
+        // Share the explicit ENOSYS response until the scheduler can honor
+        // Linux restartable critical sections on both architectures.
+        386 => LINUX_SYS_RSEQ,
         393 => LINUX_SYS_SEMGET,
         // Scalar commands only. IPC_STAT needs separate compat layouts.
         394 if matches!(c & !0x100, 0 | 11 | 12 | 14..=16) => return linux_semctl(a, b, c & !0x100, d),

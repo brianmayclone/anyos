@@ -34,9 +34,9 @@ static long call(long n, long a, long b, long c, long d, long e) {
     return n;
 }
 
-#ifndef __i386__
 static volatile int signal_seen;
 static void handle(int sig) { signal_seen = sig; }
+#ifndef __i386__
 __attribute__((naked)) static void restore(void) {
     __asm__ volatile("mov $15,%rax; syscall");
 }
@@ -116,18 +116,26 @@ static int probe(long nr, int wide) {
     t = (union Timeout){.wide.sec = -1};
     CHECK(RUN(nr,0,0,&t,0,0) == -EINVAL);
 
-#ifndef __i386__
     // Queue SIGUSR1 while blocked. Only ppoll unmasks it, and sigreturn
     // must reinstate the original mask after running the handler.
-    struct { void (*fn)(int); long flags; void (*restorer)(void); Mask mask; }
-        action = {handle, 0x04000000, restore, 0};
-    CHECK(RUN(13,10,&action,0,8,0) == 0);
-    long pid = RUN(39,0,0,0,0,0);
-    CHECK(RUN(62,pid,10,0,0,0) == 0 && !signal_seen);
+    signal_seen = 0;
+    struct { void (*fn)(int); long flags; void (*restorer)(void); Mask mask; } action =
+#ifdef __i386__
+        {handle, 0, 0, 0}; // Request the kernel's legacy sigreturn trampoline.
+    enum { ACTION = 174, PID = 20, KILL = 37 };
+#else
+        {handle, 0x04000000, restore, 0};
+    enum { ACTION = 13, PID = 39, KILL = 62 };
+#endif
+    CHECK(RUN(ACTION,10,&action,0,8,0) == 0);
+    long pid = RUN(PID,0,0,0,0,0);
+    CHECK(RUN(KILL,pid,10,0,0,0) == 0 && !signal_seen);
     t = (union Timeout){.wide.sec = 2};
     CHECK(RUN(nr,0,0,&t,&empty,8) == -EINTR && signal_seen == 10);
-    CHECK(t.wide.sec >= 0 && t.wide.sec <= 2 && (t.wide.sec || t.wide.ns));
-#endif
+    if (wide)
+        CHECK(t.wide.sec >= 0 && t.wide.sec <= 2 && (t.wide.sec || t.wide.ns));
+    else
+        CHECK(t.native.sec >= 0 && t.native.sec <= 2 && (t.native.sec || t.native.ns));
     CHECK(RUN(SIGMASK,2,&old,&current,8,0) == 0 && current == blocked);
     return 0;
 }

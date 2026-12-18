@@ -15,10 +15,10 @@ enum { create = 01000, excl = 02000, nowait = 04000, undo = 010000,
 #define ERRNO (*__errno_location())
 #define CHECK(e) do { if (!(e)) { printf("SEMCTL FAIL line=%d errno=%d\n", __LINE__, ERRNO); return 1; } } while (0)
 
-#ifndef __i386__
 extern void (*signal(int, void (*)(int)))(int);
 static volatile int caught;
 static void handle(int sig) { caught = sig; }
+#ifndef __i386__
 extern int clone(int (*)(void *), void *, int, void *, ...);
 static unsigned char stack[65536] __attribute__((aligned(16)));
 static int init_process(void *arg) {
@@ -111,7 +111,7 @@ static int check(void) {
     CHECK(child > 1 && waitpid(child, &status, 0) == child && !status);
     CHECK(semctl(id, 0, last_pid) == child);
 
-    // LXE currently supports the rt_sigaction handler ABI on x86-64.
+#endif
     child = fork();
     CHECK(child >= 0);
     if (!child) {
@@ -121,7 +121,6 @@ static int check(void) {
     CHECK(reaches(id, 1, getncnt, 1));
     CHECK(!kill(child, 10) && waitpid(child, &status, 0) == child && !status);
     CHECK(!semctl(id, 1, getncnt));
-#endif
 
     child = fork();
     CHECK(child >= 0);

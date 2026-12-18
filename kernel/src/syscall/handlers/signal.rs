@@ -134,6 +134,12 @@ pub fn deliver_pending_signal_default() {
 }
 
 const LINUX_RT_SIGFRAME_MAGIC: u64 = 0x5349_4746_524d_3634;
+#[cfg(target_arch = "x86_64")]
+mod i386;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use i386::{
+    deliver_pending_signal_linux32, linux_sigreturn32, I386_SIGRETURN_CODE, I386_SIGRETURN_PAGE,
+};
 const LINUX_SIGINFO_SIZE: u64 = 128;
 const LINUX_RT_SIGFRAME_PRETCODE_OFFSET: u64 = 0;
 const LINUX_UCONTEXT_OFFSET: u64 = LINUX_RT_SIGFRAME_PRETCODE_OFFSET + 8;
@@ -215,15 +221,18 @@ unsafe fn write_ucontext(
 }
 
 #[cfg(target_arch = "x86_64")]
-fn transfer_fpstate(frame_base: u64, restore: bool) {
+fn transfer_fpstate(address: u64, restore: bool, mut legacy: Option<&mut [u8]>) {
     use crate::{arch::hal, task::thread::FxState};
 
     // Never pass a user pointer or an unchecked state header to XRSTOR.
     let mut state = FxState::new_default();
-    let fp = (frame_base + LINUX_FPSTATE_OFFSET) as *mut u8;
+    let fp = address as *mut u8;
     if restore {
         unsafe {
             core::ptr::copy_nonoverlapping(fp, state.data.as_mut_ptr(), state.data.len());
+        }
+        if let Some(prefix) = legacy.as_deref() {
+            i386::import_i387(prefix, &mut state.data);
         }
         // Only x87, SSE and AVX are enabled in XCR0. Require standard
         // (non-compacted) layout and mask reserved MXCSR bits.
@@ -247,6 +256,9 @@ fn transfer_fpstate(frame_base: u64, restore: bool) {
     }
     hal::restore_interrupt_state(flags);
     if !restore {
+        if let Some(prefix) = legacy.as_deref_mut() {
+            i386::export_i387(prefix, &state.data);
+        }
         unsafe {
             core::ptr::copy_nonoverlapping(state.data.as_ptr(), fp, state.data.len());
         }
@@ -264,6 +276,9 @@ pub fn deliver_linux_page_fault(
         ipc::signal::SIGSEGV,
         task::{abi::AbiPersonality, scheduler},
     };
+    if frame.cs == 0x1b && scheduler::current_thread_abi() == AbiPersonality::LinuxI386 {
+        return i386::page_fault(frame, addr);
+    }
     if frame.cs != 0x2b || scheduler::current_thread_abi() != AbiPersonality::LinuxX86_64 {
         return false;
     }
@@ -318,17 +333,15 @@ pub fn deliver_linux_page_fault(
     true
 }
 
-/// Deliver one pending Linux x86_64 signal using the same user-visible
-/// rt_sigframe as synchronous exceptions.
-pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, result: u64) -> u64 {
+type LinuxAction = (u64, u64, u64, u64);
+
+fn next_linux_handler() -> Option<(u32, LinuxAction, u32, u32)> {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
 
-    let Some((sig, active_mask, old_blocked)) = crate::task::scheduler::linux_signal_for_return() else {
-        return result;
-    };
+    let (sig, active_mask, old_blocked) = crate::task::scheduler::linux_signal_for_return()?;
 
     let action = crate::task::scheduler::current_signal_action(sig);
-    let (handler, _, restorer, _) = action;
+    let handler = action.0;
 
     if handler == SIG_DFL {
         if SignalState::default_is_terminate(sig) {
@@ -337,11 +350,19 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
         if SignalState::default_is_stop(sig) {
             crate::task::scheduler::stop_current_thread(sig);
         }
-        return result;
+        return None;
     }
     if handler == SIG_IGN {
-        return result;
+        return None;
     }
+    Some((sig, action, active_mask, old_blocked))
+}
+
+/// Deliver one pending Linux x86_64 signal using the same user-visible
+/// rt_sigframe as synchronous exceptions.
+pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, result: u64) -> u64 {
+    let Some((sig, action, active_mask, old_blocked)) = next_linux_handler() else { return result };
+    let (handler, _, restorer, _) = action;
     if restorer == 0 {
         crate::serial_verbose_println!(
             "lxe linux signal: cannot deliver sig={} handler={:#x} without restorer",
@@ -415,7 +436,7 @@ fn install_linux_signal(
         }
         #[cfg(target_arch = "x86_64")]
         {
-            transfer_fpstate(frame_base, false);
+            transfer_fpstate(frame_base + LINUX_FPSTATE_OFFSET, false, None);
             write_ucontext_greg(uc, 23, frame_base + LINUX_FPSTATE_OFFSET);
         }
         *((frame_base + LINUX_RT_SIGFRAME_MAGIC_OFFSET) as *mut u64) = LINUX_RT_SIGFRAME_MAGIC;
@@ -509,7 +530,7 @@ pub fn linux_rt_sigreturn(regs: &mut super::super::SyscallRegs) -> u64 {
     regs.rip = rip;
     regs.rflags = (get(17) & 0x250dd5) | 0x202;
     #[cfg(target_arch = "x86_64")]
-    transfer_fpstate(frame_base, true);
+    transfer_fpstate(frame_base + LINUX_FPSTATE_OFFSET, true, None);
 
     crate::serial_verbose_println!(
         "lxe linux rt_sigreturn: ok tid={} restore rax={:#x} rip={:#x} rsp={:#x} rbp={:#x} blocked={:#x}",

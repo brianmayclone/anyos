@@ -996,9 +996,9 @@ pub(super) fn masked_wait(mask: u64, len: u64, wait: impl FnOnce() -> u64) -> u6
     let new = linux_signal_mask(unsafe { read_u64(mask, 0) });
     let old = scheduler::current_signal_set_blocked(new);
     let result = wait();
-    // Only the x86-64 signal return path consumes a deferred mask. INT 0x80
-    // must restore it here even when a pending signal interrupts the wait.
-    if result == linux_err(EINTR) && !compat32() {
+    // Both Linux return paths first dequeue under the temporary mask and
+    // then save the pre-wait mask in the signal frame.
+    if result == linux_err(EINTR) {
         scheduler::restore_mask_after_linux_wait(old);
     } else {
         scheduler::current_signal_set_blocked(old);
@@ -1020,23 +1020,28 @@ pub(super) fn linux_rt_sigsuspend(mask: u64, sigsetsize: u64) -> u64 {
 
 pub(super) fn linux_sigaltstack(ss: u64, old_ss: u64, rsp: u64) -> u64 {
     use crate::task::scheduler::current_altstack;
+    let word = if compat32() { 4 } else { 8 };
+    if word == 4 && ss.max(old_ss) > (1u64 << 32) - 12 {
+        return linux_err(EFAULT);
+    }
     let (base, size) = current_altstack(None);
     let active = rsp.wrapping_sub(base) < size;
     let replacement = if ss == 0 {
         None
     } else {
-        let Some(stack) = handlers::helpers::copy_user_bytes(ss, 24, 24) else {
+        let Some(stack) = handlers::helpers::copy_user_bytes(ss, 3 * word, 24) else {
             return linux_err(EFAULT);
         };
         if active {
             return linux_err(EPERM);
         }
-        let addr = u64::from_le_bytes(stack[..8].try_into().unwrap());
-        let flags = u32::from_le_bytes(stack[8..12].try_into().unwrap());
-        let len = u64::from_le_bytes(stack[16..].try_into().unwrap());
+        let addr = signal_word(&stack, word);
+        let flags = u32::from_le_bytes(stack[word..word + 4].try_into().unwrap());
+        let len = signal_word(&stack[2 * word..], word);
         match flags {
             2 => Some((0, 0)), // SS_DISABLE
             0 if len < 2048 => return linux_err(ENOMEM),
+            0 if word == 4 && addr + len > 1u64 << 32 => return linux_err(EFAULT),
             0 if handlers::helpers::is_user_range_accessible(addr, len) => Some((addr, len)),
             0 => return linux_err(EFAULT),
             _ => return linux_err(EINVAL),
@@ -1044,10 +1049,10 @@ pub(super) fn linux_sigaltstack(ss: u64, old_ss: u64, rsp: u64) -> u64 {
     };
     if old_ss != 0 {
         let mut old = [0u8; 24];
-        old[..8].copy_from_slice(&base.to_le_bytes());
-        old[8] = if size == 0 { 2 } else { active as u8 };
-        old[16..].copy_from_slice(&size.to_le_bytes());
-        if !handlers::helpers::copy_to_user_bytes(old_ss, &old, 24) {
+        old[..word].copy_from_slice(&base.to_le_bytes()[..word]);
+        old[word] = if size == 0 { 2 } else { active as u8 };
+        old[2 * word..3 * word].copy_from_slice(&size.to_le_bytes()[..word]);
+        if !handlers::helpers::copy_to_user_bytes(old_ss, &old[..3 * word], 24) {
             return linux_err(EFAULT);
         }
     }
@@ -1261,6 +1266,12 @@ fn internal_signal_mask(mask: u32) -> u64 {
     linux
 }
 
+fn signal_word(bytes: &[u8], width: usize) -> u64 {
+    let mut word = [0; 8];
+    word[..width].copy_from_slice(&bytes[..width]);
+    u64::from_le_bytes(word)
+}
+
 pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u64) -> u64 {
     use crate::ipc::signal::{SIGKILL, SIGSTOP};
 
@@ -1270,30 +1281,43 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
     if sig == 0 || sig > 64 || sig == SIGKILL as u64 || sig == SIGSTOP as u64 {
         return linux_err(EINVAL);
     }
-    if act != 0 && !handlers::helpers::is_user_range_accessible(act, 32) {
+    // Both ABIs have three machine words and an eight-byte kernel mask.
+    // Snapshot input before oldact, which may alias it.
+    let word = if compat32() { 4 } else { 8 };
+    let size = 3 * word + 8;
+    if word == 4 && act.max(oldact) > (1u64 << 32) - size as u64 {
         return linux_err(EFAULT);
     }
-    if oldact != 0 && !handlers::helpers::is_user_range_accessible(oldact, 32) {
-        return linux_err(EFAULT);
-    }
+    let new = if act == 0 {
+        None
+    } else {
+        let Some(input) = handlers::helpers::copy_user_bytes(act, size, 32) else {
+            return linux_err(EFAULT);
+        };
+        Some((
+            signal_word(&input, word),
+            signal_word(&input[word..], word),
+            signal_word(&input[2 * word..], word),
+            signal_word(&input[3 * word..], 8),
+        ))
+    };
 
     let sig = sig as u32;
     let (old_handler, old_flags, old_restorer, old_mask) =
         crate::task::scheduler::current_signal_action(sig);
     if oldact != 0 {
-        unsafe {
-            write_u64(oldact, 0, old_handler);
-            write_u64(oldact, 8, old_flags);
-            write_u64(oldact, 16, old_restorer);
-            write_u64(oldact, 24, internal_signal_mask(old_mask as u32) | (old_mask & !0xffff_ffff));
+        let mut old = [0; 32];
+        for (i, value) in [old_handler, old_flags, old_restorer].into_iter().enumerate() {
+            old[i * word..(i + 1) * word].copy_from_slice(&value.to_le_bytes()[..word]);
+        }
+        let mask = internal_signal_mask(old_mask as u32) | (old_mask & !0xffff_ffff);
+        old[3 * word..size].copy_from_slice(&mask.to_le_bytes());
+        if !handlers::helpers::copy_to_user_bytes(oldact, &old[..size], 32) {
+            return linux_err(EFAULT);
         }
     }
 
-    if act != 0 {
-        let handler = unsafe { read_u64(act, 0) };
-        let flags = unsafe { read_u64(act, 8) };
-        let restorer = unsafe { read_u64(act, 16) };
-        let raw_mask = unsafe { read_u64(act, 24) };
+    if let Some((handler, flags, restorer, raw_mask)) = new {
         let mask = linux_signal_mask(raw_mask);
         crate::task::scheduler::current_signal_set_action(
             sig,
@@ -1319,31 +1343,37 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
 }
 
 pub(super) fn linux_rt_sigprocmask(how: u64, set: u64, oldset: u64, sigsetsize: u64) -> u64 {
+    if sigsetsize != 8 { return linux_err(EINVAL); }
+    linux_sigprocmask(how, set, oldset, 8)
+}
+
+pub(super) fn linux_sigprocmask(how: u64, set: u64, oldset: u64, width: usize) -> u64 {
     const SIG_BLOCK: u64 = 0;
     const SIG_UNBLOCK: u64 = 1;
     const SIG_SETMASK: u64 = 2;
 
-    if sigsetsize != 8 {
-        return linux_err(EINVAL);
-    }
-    if set != 0 && !handlers::helpers::is_user_range_accessible(set, 8) {
-        return linux_err(EFAULT);
-    }
-    if oldset != 0 && !handlers::helpers::is_user_range_accessible(oldset, 8) {
+    if compat32() && set.max(oldset) > (1u64 << 32) - width as u64 {
         return linux_err(EFAULT);
     }
     if set != 0 && how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK {
         return linux_err(EINVAL);
     }
 
-    let old_mask = crate::task::scheduler::current_signal_get_blocked();
-    if oldset != 0 {
-        unsafe {
-            write_u64(oldset, 0, internal_signal_mask(old_mask));
+    let mut mask = [0; 8];
+    if set != 0 {
+        if !handlers::helpers::is_user_range_accessible(set, width as u64) {
+            return linux_err(EFAULT);
         }
+        unsafe { core::ptr::copy_nonoverlapping(set as *const u8, mask.as_mut_ptr(), width) };
+    }
+    let old_mask = crate::task::scheduler::current_signal_get_blocked();
+    if oldset != 0 && !handlers::helpers::copy_to_user_bytes(
+        oldset, &internal_signal_mask(old_mask).to_le_bytes()[..width], 8,
+    ) {
+        return linux_err(EFAULT);
     }
     if set != 0 {
-        let set_mask = linux_signal_mask(unsafe { read_u64(set, 0) });
+        let set_mask = linux_signal_mask(u64::from_le_bytes(mask));
         let new_mask = match how {
             SIG_BLOCK => old_mask | set_mask,
             SIG_UNBLOCK => old_mask & !set_mask,
