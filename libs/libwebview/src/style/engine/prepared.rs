@@ -123,6 +123,7 @@ impl AttrRecalcFeatures {
 
 #[derive(Clone)]
 pub struct PreparedStylesheets {
+    has_utility_css: bool,
     rules: Vec<(Rule, usize)>,
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
@@ -194,7 +195,27 @@ impl PreparedStylesheets {
             }
         }
 
+        // Include inactive media rules: an authored responsive class must
+        // stay inactive outside its breakpoint. Unrelated CSS may arrive
+        // before the utility sheet, so its presence alone is insufficient.
+        let has_utility_css = stylesheets.iter().any(|sheet| {
+            sheet.rules.iter().chain(sheet.media_rules.iter().flat_map(|m| m.rules.iter()))
+                .any(|rule| rule.selectors.iter().filter_map(leaf_simple).any(|leaf| {
+                    leaf.classes.iter().any(|class| {
+                        let name = class.rsplit(':').next().unwrap_or(class);
+                        tailwind_display_utility(name).is_some()
+                            || tailwind_max_width_value(name).is_some()
+                            || name.starts_with("fb-col-")
+                            || name.split_once('-').is_some_and(|(key, value)| {
+                                matches!(key, "p" | "px" | "py" | "pt" | "pr" | "pb" | "pl"
+                                    | "m" | "mx" | "my" | "mt" | "mr" | "mb" | "ml" | "w" | "h" | "gap")
+                                    && tailwind_spacing_value(Some(value)).is_some()
+                            })
+                    })
+                }))
+        });
         Self {
+            has_utility_css,
             rules,
             rule_index,
             pseudo_index,

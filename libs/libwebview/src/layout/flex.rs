@@ -933,6 +933,18 @@ pub fn layout_flex(
             };
             let clamped = if is_row {
                 let mut s = final_size;
+                // Keep unbreakable controls in nested rows from painting
+                // over adjacent items. Scrollable rows and explicit minima
+                // retain the author's shrink behavior.
+                if s < items[i].main_base
+                    && st.min_width_auto
+                    && st.overflow_x == crate::style::OverflowVal::Visible
+                    && st.width.is_none() && st.width_pct.is_none()
+                    && matches!(st.display, Display::Flex | Display::InlineFlex)
+                {
+                    let min = super::measure_min_content(dom, styles, pseudo, items[i].node_id, images, viewport_w);
+                    s = s.max(min.saturating_add(main_margins));
+                }
                 if st.min_width > 0 {
                     s = s.max(st.min_width + main_margins);
                 }
@@ -1174,7 +1186,7 @@ pub fn layout_flex(
         };
 
         // Position items along main axis.
-        let used_main: i32 = main_sizes.iter().sum::<i32>() + total_gaps;
+        let used_main = main_sizes.iter().copied().fold(total_gaps, i32::saturating_add);
         // If main_size is 0 (content-sized container), use the actual content size.
         let effective_main = if main_size > 0 { main_size } else { used_main };
         let remaining = effective_main - used_main;
@@ -1337,7 +1349,11 @@ pub fn layout_flex(
                 child_box.x = bw + parent.padding.left + cross_offset + child_box.margin.left;
             }
 
-            running_main += auto_before + item_main + auto_after + gap;
+            running_main = running_main
+                .saturating_add(auto_before)
+                .saturating_add(item_main)
+                .saturating_add(auto_after)
+                .saturating_add(gap);
         }
 
         // Move items into parent.

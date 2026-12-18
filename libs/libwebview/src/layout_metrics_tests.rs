@@ -683,3 +683,75 @@ fn class_and_id_case_are_preserved_in_leaf_and_ancestor_selectors() {
     );
     assert_eq!(rect(&view, "Item"), (10, 5, 120, 20));
 }
+
+#[test]
+fn authored_utilities_own_dimensions_and_breakpoints() {
+    for (width, expected) in [(390, 390), (980, 980), (1365, 1020)] {
+        let mut view = WebView::new_headless(width, 500);
+        view.set_html_no_js(
+            r#"<style>
+                body { margin: 0 }
+                .px-8 { padding: 0 8px }
+                @media (min-width: 1000px) {
+                    .lg\:max-w-lg { max-width: 1020px }
+                }
+            </style>
+            <body><div class="lg:max-w-lg" id="row"><div class="px-8">
+              <div id="inner" style="height:16px"></div>
+            </div></div></body>"#,
+        );
+        assert_eq!(rect(&view, "row").2, expected);
+        assert_eq!(rect(&view, "inner"), (8, 0, expected - 16, 16));
+    }
+}
+
+#[test]
+fn unrelated_sheet_keeps_missing_utility_hints_below_inline_style() {
+    let mut view = WebView::new_headless(800, 500);
+    view.set_html_no_js(
+        r#"<style>.unrelated { color: red }</style>
+        <body><div class="max-w-lg h-8" style="height:17px" id="row"></div></body>"#,
+    );
+    let (_, _, w, h) = rect(&view, "row");
+    assert_eq!((w, h), (512, 17));
+}
+
+#[test]
+fn nested_flex_items_keep_unbreakable_labels_unless_min_width_is_reset() {
+    let mut view = WebView::new_headless(800, 500);
+    view.set_html_no_js(
+        r#"<style>
+          nav { display:flex; width:130px }
+          a { display:flex }
+          span { white-space:nowrap }
+        </style>
+        <body>
+          <nav><a id="wide"><span>Long menu item</span></a><a id="next"><span>More information</span></a></nav>
+          <nav><a id="reset" style="min-width:0"><span>Long menu item</span></a><a style="min-width:0"><span>More information</span></a></nav>
+        </body>"#,
+    );
+    let (x, _, w, _) = rect(&view, "wide");
+    assert!(w > 80);
+    assert!(rect(&view, "next").0 >= x + w);
+    assert!(rect(&view, "reset").2 < w);
+}
+
+#[test]
+fn nested_row_counts_only_in_flow_flex_items_and_their_gaps() {
+    let mut view = WebView::new_headless(800, 500);
+    view.set_html_no_js(
+        r#"<style>
+          nav { display:flex; width:130px }
+          div { display:flex; column-gap:10px }
+          span { width:48px; height:12px }
+        </style>
+        <body><nav>
+          <div id="wide"><span></span><span style="display:none"></span><span></span>
+            <span style="position:absolute"></span><span style="position:fixed"></span>
+          </div><div id="next"><span></span><span></span></div>
+        </nav></body>"#,
+    );
+    let (x, _, w, _) = rect(&view, "wide");
+    assert_eq!(w, 106);
+    assert_eq!(rect(&view, "next").0, x + w);
+}

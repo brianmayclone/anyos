@@ -3270,6 +3270,9 @@ fn measure_min_content(
         if is_inside_svg(dom, node_id) {
             return 0;
         }
+        if st.white_space == crate::style::WhiteSpace::Nowrap {
+            return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
+        }
         // Find the longest word (non-breaking run).
         let fs = st.font_size.max(1);
         let bold = matches!(st.font_weight, crate::style::FontWeight::Bold);
@@ -3294,15 +3297,37 @@ fn measure_min_content(
         return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
     }
 
-    // Recurse into children.
-    let mut max_child_w = 0i32;
+    // A single flex line has to accommodate its in-flow items together.
+    let row = matches!(st.display, Display::Flex | Display::InlineFlex)
+        && matches!(
+            st.flex_direction,
+            crate::style::FlexDirection::Row | crate::style::FlexDirection::RowReverse
+        )
+        && st.flex_wrap == crate::style::FlexWrap::Nowrap;
+    let mut width = 0i32;
+    let mut first = true;
     for &cid in &dom.nodes[node_id].children {
+        let child = &styles[cid];
+        if child.display == Display::None
+            || matches!(child.position, Position::Absolute | Position::Fixed)
+            || matches!(&dom.nodes[cid].node_type, NodeType::Text(t) if t.trim().is_empty())
+        {
+            continue;
+        }
         let cw = measure_min_content(dom, styles, pseudo, cid, images, viewport_w);
-        if cw > max_child_w {
-            max_child_w = cw;
+        if row {
+            if !first {
+                width = width.saturating_add(st.column_gap);
+            }
+            width = width.saturating_add(cw)
+                .saturating_add(child.margin_left)
+                .saturating_add(child.margin_right);
+            first = false;
+        } else {
+            width = width.max(cw);
         }
     }
-    max_child_w + pad_border
+    width.saturating_add(pad_border)
 }
 
 /// Compute shrink-to-fit width for a float element.
