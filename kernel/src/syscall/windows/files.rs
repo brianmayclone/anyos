@@ -615,7 +615,7 @@ pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<
         if unique == 0 {
             edit_path(&path, true)?;
             match open_wxe_file_handle(&path, GENERIC_WRITE, CREATE_NEW, 0, false) {
-                Ok(fd) => { sharing::close(fd as u32); }
+                Ok((fd, _)) => { sharing::close(fd as u32); }
                 Err(STATUS_OBJECT_NAME_COLLISION) => continue,
                 Err(STATUS_OBJECT_NAME_NOT_FOUND) => return Err(3),
                 Err(_) => return Err(5),

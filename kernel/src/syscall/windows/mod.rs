@@ -1219,7 +1219,12 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     }
     let overlapped = stack_arg(regs, 6).unwrap_or(0) & 0x4000_0000 != 0;
     match open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32, overlapped) {
-        Ok(handle) => handle,
+        Ok((handle, info)) => {
+            if matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS) {
+                write_user_u32(last_error_address(), if info == FILE_CREATED { 0 } else { 183 });
+            }
+            handle
+        }
         Err(status) => {
             let error = match status {
                 STATUS_OBJECT_NAME_NOT_FOUND => 2,
@@ -1300,15 +1305,15 @@ fn nt_open_path(
     if !valid(file_handle_ptr, 8) || !valid(io_status, 16) {
         return STATUS_ACCESS_VIOLATION;
     }
-    let status = match open_wxe_file_handle(path, desired_access, creation, share, false) {
-        Ok(handle) if write_user_u64(file_handle_ptr, handle) => STATUS_SUCCESS,
-        Ok(handle) => {
+    let (status, info) = match open_wxe_file_handle(path, desired_access, creation, share, false) {
+        Ok((handle, info)) if write_user_u64(file_handle_ptr, handle) => (STATUS_SUCCESS, info),
+        Ok((handle, _)) => {
             nt_close(handle);
-            STATUS_ACCESS_VIOLATION
+            (STATUS_ACCESS_VIOLATION, 0)
         }
-        Err(status) => status,
+        Err(status) => (status, 0),
     };
-    write_io_status(io_status, status, (status == STATUS_SUCCESS) as u64);
+    write_io_status(io_status, status, info);
     status
 }
 
@@ -1367,14 +1372,18 @@ fn nt_query_information_file(
     STATUS_SUCCESS
 }
 
+const FILE_OPENED: u64 = 1;
+const FILE_CREATED: u64 = 2;
+const FILE_OVERWRITTEN: u64 = 3;
+
 fn open_wxe_file_handle(
     path: &str, desired_access: u64, creation: u64, share: u32, overlapped: bool,
-) -> Result<u64, u32> {
+) -> Result<(u64, u64), u32> {
     if is_console_input_name(path) {
-        return Ok(STD_INPUT_HANDLE);
+        return Ok((STD_INPUT_HANDLE, FILE_OPENED));
     }
     if is_console_output_name(path) {
-        return Ok(STD_OUTPUT_HANDLE);
+        return Ok((STD_OUTPUT_HANDLE, FILE_OPENED));
     }
     let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
     let reservation = sharing::Reservation::acquire(&native, desired_access, share)?;
@@ -1400,8 +1409,27 @@ fn open_wxe_file_handle(
         sync: false,
     };
 
-    let global_id = crate::fs::vfs::open(&native, flags).map_err(|e| match e {
-        crate::fs::vfs::FsError::NotFound => STATUS_OBJECT_NAME_NOT_FOUND,
+    // Try the existing-file operation directly, avoiding a separate stat
+    // and a second path walk for the common case of opening an existing file.
+    use crate::fs::vfs::{self, FsError};
+    let mut info = match creation {
+        CREATE_NEW => FILE_CREATED,
+        CREATE_ALWAYS | TRUNCATE_EXISTING => FILE_OVERWRITTEN,
+        _ => FILE_OPENED,
+    };
+    let global_id = if matches!(creation, OPEN_ALWAYS | CREATE_ALWAYS) {
+        let existing = crate::fs::file::FileFlags { create: false, ..flags };
+        match vfs::open(&native, existing) {
+            Err(FsError::NotFound) => {
+                info = FILE_CREATED;
+                vfs::open(&native, flags)
+            }
+            result => result,
+        }
+    } else {
+        vfs::open(&native, flags)
+    }.map_err(|e| match e {
+        FsError::NotFound => STATUS_OBJECT_NAME_NOT_FOUND,
         _ => STATUS_ACCESS_DENIED,
     })?;
     match crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::File { global_id })
@@ -1413,7 +1441,7 @@ fn open_wxe_file_handle(
             crate::fs::vfs::decref(global_id);
             Err(STATUS_NO_MEMORY)
         }
-    }
+    }.map(|handle| (handle, info))
 }
 
 fn read_object_attributes_path(object_attributes: u64) -> Option<String> {

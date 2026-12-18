@@ -36,11 +36,44 @@ static void test_ranges(Unit *path) {
         ExitProcess(211);
 }
 
+IMPORT void SetLastError(unsigned);
+static void test_file_dispositions(Unit *path) {
+    for (unsigned mode = 2; mode <= 4; mode += 2) {
+        if (!DeleteFileW(path)) ExitProcess(212);
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            SetLastError(999);
+            uintptr_t h = CreateFileW(path, 0xc0000000, 3, NULL, mode, 0, 0);
+            if (h == UINTPTR_MAX || GetLastError() != (pass ? 183u : 0u) || !CloseHandle(h))
+                ExitProcess(213);
+        }
+    }
+    if (CreateFileW(path, 0xc0000000, 3, NULL, 1, 0, 0) != UINTPTR_MAX ||
+        GetLastError() != 80) ExitProcess(214);
+
+    unsigned (*create)(uintptr_t *, unsigned, void *, uintptr_t *, void *, unsigned,
+                       unsigned, unsigned, unsigned, void *, unsigned) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtCreateFile");
+    unsigned n = 0;
+    while (path[n]) ++n;
+    struct { uint16_t len, cap; Unit *ptr; } name = {n*2, n*2+2, path};
+    volatile uintptr_t attr[6];
+    attr[0] = sizeof attr; attr[2] = (uintptr_t)&name;
+    attr[1] = attr[3] = attr[4] = attr[5] = 0;
+    if (!create || !DeleteFileW(path)) ExitProcess(215);
+    for (unsigned i = 0; i < 3; ++i) {
+        uintptr_t h, io[2];
+        unsigned expected[] = {2,1,3};
+        if (create(&h,0xc0000000,(void *)attr,io,NULL,0,3,i == 2 ? 5 : 3,0,NULL,0) ||
+            io[0] || io[1] != expected[i] || !CloseHandle(h)) ExitProcess(216+i);
+    }
+}
+
 static void test_disk_completion(void) {
     Unit dir[260], path[260];
     unsigned n = 123;
     if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"OVL", 0, path))
         ExitProcess(201);
+    test_file_dispositions(path);
     test_ranges(path);
     uintptr_t h = CreateFileW(path, 0xc0000000, 1, NULL, 2, 0x40100000, 0);
     uintptr_t event = CreateEventExW(NULL, NULL, 0, 0x1f0003);
