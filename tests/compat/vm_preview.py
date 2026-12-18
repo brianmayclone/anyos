@@ -23,9 +23,13 @@ def start(guest):
         folder = log.relative_to(Path(__file__).resolve().parents[2] / "build").parent
     except ValueError:
         return
-    safe = lambda part: re.sub(r"[^a-zA-Z0-9._ -]", "", part)[:48]
-    details = dict(name=safe(folder.name) or "Desktop", group=safe(folder.parts[0]) if folder.parts else "anyOS")
+    details = labels(folder)
     threading.Thread(target=publish, args=(guest, root, details), daemon=True).start()
+
+
+def labels(folder):
+    safe = lambda part: re.sub(r"[^a-zA-Z0-9._ -]", "", part)[:48]
+    return dict(name=safe(folder.name) or "Desktop", group=safe(folder.parts[0]) if folder.parts else "anyOS")
 
 
 def publish(guest, root, details):
@@ -57,3 +61,53 @@ def publish(guest, root, details):
         temp.unlink(missing_ok=True)
         status.unlink(missing_ok=True)
         frame.unlink(missing_ok=True)
+
+
+def standalone_monitor(command):
+    """Add a private, independent HMP channel before launching a test guest.
+
+    Pass the returned callback the Popen object and the guest's serial log.
+    The dashboard only receives frames. It has no access to the channel.
+    """
+    import socket
+    import tempfile
+
+    root = runtime()
+    if not (root / "enabled").is_file() or os.getenv("ANYOS_VM_PREVIEW") == "0":
+        return lambda process, log: None
+    try:
+        work = tempfile.TemporaryDirectory(dir=root)
+    except OSError:
+        return lambda process, log: None
+    path = str(Path(work.name) / "preview")
+    if len(os.fsencode(path)) >= 108 or "," in path:
+        work.cleanup()
+        return lambda process, log: None
+    command.extend(["-monitor", f"unix:{path},server=on,wait=off"])
+
+    def attach(process, log):
+        def worker():
+            if __package__:
+                from .run import Guest
+            else:
+                from run import Guest
+            with work, socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(4)
+                for _ in range(150):
+                    if process.poll() is not None:
+                        return
+                    try:
+                        sock.connect(path)
+                        break
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        time.sleep(.1)
+                else:
+                    return
+                try:
+                    guest = Guest(process, sock, Path(log), False)
+                    folder = guest.log.resolve().relative_to(Path(__file__).resolve().parents[2] / "build").parent
+                    publish(guest, root, labels(folder))
+                except (OSError, RuntimeError, ValueError):
+                    pass
+        threading.Thread(target=worker, daemon=True).start()
+    return attach
