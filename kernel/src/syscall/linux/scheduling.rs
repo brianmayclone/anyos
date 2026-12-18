@@ -6,6 +6,15 @@ use crate::task::scheduler::{self, LinuxSchedule, LinuxScheduleError};
 const OTHER: i32 = 0;
 const BATCH: i32 = 3;
 
+// Querying the Linux priority range does not grant real-time scheduling.
+pub(super) fn priority_bound(policy: i32, maximum: bool) -> u64 {
+    match policy {
+        1 | 2 => if maximum { 99 } else { 1 }, // FIFO, RR
+        OTHER | BATCH | 5 | 6 | 7 => 0, // also IDLE, DEADLINE, EXT
+        _ => linux_err(EINVAL),
+    }
+}
+
 fn target(pid: i32) -> Result<u32, i32> {
     match pid {
         0 => Ok(scheduler::current_tid()),

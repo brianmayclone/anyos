@@ -279,6 +279,8 @@ const LINUX_SYS_SCHED_SETPARAM: u64 = 142;
 const LINUX_SYS_SCHED_GETPARAM: u64 = 143;
 const LINUX_SYS_SCHED_SETSCHEDULER: u64 = 144;
 const LINUX_SYS_SCHED_GETSCHEDULER: u64 = 145;
+const LINUX_SYS_SCHED_GET_PRIORITY_MAX: u64 = 146;
+const LINUX_SYS_SCHED_GET_PRIORITY_MIN: u64 = 147;
 const LINUX_SYS_SYNC: u64 = 162;
 const LINUX_SYS_SECCOMP: u64 = 317;
 const LINUX_SYS_PRCTL: u64 = 157;
@@ -725,6 +727,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SCHED_GETPARAM => scheduling::get(linux_i32_arg(a1), Some(a2)),
         LINUX_SYS_SCHED_SETSCHEDULER => scheduling::set(linux_i32_arg(a1), Some(linux_i32_arg(a2)), a3),
         LINUX_SYS_SCHED_GETSCHEDULER => scheduling::get(linux_i32_arg(a1), None),
+        LINUX_SYS_SCHED_GET_PRIORITY_MAX => scheduling::priority_bound(linux_i32_arg(a1), true),
+        LINUX_SYS_SCHED_GET_PRIORITY_MIN => scheduling::priority_bound(linux_i32_arg(a1), false),
         LINUX_SYS_SYNC => linux_sync(),
         LINUX_SYS_SECCOMP => seccomp::syscall(a1, a2, a3),
         LINUX_SYS_PRCTL if a1 == 21 => seccomp::mode(),
@@ -932,6 +936,8 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_SCHED_GETPARAM => "sched_getparam",
         LINUX_SYS_SCHED_SETSCHEDULER => "sched_setscheduler",
         LINUX_SYS_SCHED_GETSCHEDULER => "sched_getscheduler",
+        LINUX_SYS_SCHED_GET_PRIORITY_MAX => "sched_get_priority_max",
+        LINUX_SYS_SCHED_GET_PRIORITY_MIN => "sched_get_priority_min",
         LINUX_SYS_GETPPID => "getppid",
         LINUX_SYS_ARCH_PRCTL => "arch_prctl",
         LINUX_SYS_GETTID => "gettid",

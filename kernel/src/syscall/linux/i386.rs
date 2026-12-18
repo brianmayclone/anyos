@@ -160,6 +160,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         156 => LINUX_SYS_SCHED_SETSCHEDULER,
         157 => LINUX_SYS_SCHED_GETSCHEDULER,
         158 => LINUX_SYS_SCHED_YIELD,
+        159 => LINUX_SYS_SCHED_GET_PRIORITY_MAX,
+        160 => LINUX_SYS_SCHED_GET_PRIORITY_MIN,
         162 => return linux_clock_nanosleep(0, 0, a, b, true),
         168 => LINUX_SYS_POLL,
         172 => LINUX_SYS_PRCTL,
