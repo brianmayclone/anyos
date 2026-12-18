@@ -545,6 +545,15 @@ endfunction()
 
 # .app bundles (placed in /Applications/{DISPLAY_NAME}.app/ or a subfolder)
 # Uses mkappbundle for validated bundling with ELF auto-conversion via anyelf.
+# Record the configured bundles rather than scanning a possibly stale sysroot.
+# Keep the host paths out of the inventory, including for out-of-tree builds.
+function(record_mcp_bundle NAME SRC_DIR APP_DIR)
+  file(RELATIVE_PATH _source "${CMAKE_SOURCE_DIR}" "${SRC_DIR}")
+  file(RELATIVE_PATH _bundle "${SYSROOT_DIR}" "${APP_DIR}")
+  set_property(GLOBAL APPEND_STRING PROPERTY ANYOS_MCP_BUNDLES
+    "${NAME}\t${_source}\t/${_bundle}\n")
+endfunction()
+
 function(add_app_in_folder NAME SRC_DIR DISPLAY_NAME SUBDIR)
   if("${SUBDIR}" STREQUAL "")
     set(APP_DIR "${SYSROOT_DIR}/Applications/${DISPLAY_NAME}.app")
@@ -552,6 +561,7 @@ function(add_app_in_folder NAME SRC_DIR DISPLAY_NAME SUBDIR)
     set(APP_DIR "${SYSROOT_DIR}/Applications/${SUBDIR}/${DISPLAY_NAME}.app")
   endif()
   get_filename_component(APP_PARENT "${APP_DIR}" DIRECTORY)
+  record_mcp_bundle("${NAME}" "${SRC_DIR}" "${APP_DIR}")
   set(ELF "${USER_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/${NAME}.elf")
   # Collect mkappbundle arguments and dependencies
   set(_BUNDLE_ARGS
@@ -600,6 +610,7 @@ endfunction()
 # System .app bundles (placed in /System/{DISPLAY_NAME}.app/ — no capability prompts)
 function(add_system_app NAME SRC_DIR DISPLAY_NAME)
   set(APP_DIR "${SYSROOT_DIR}/System/${DISPLAY_NAME}.app")
+  record_mcp_bundle("${NAME}" "${SRC_DIR}" "${APP_DIR}")
   set(ELF "${USER_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/${NAME}.elf")
   set(_BUNDLE_ARGS
     -i "${SRC_DIR}/Info.conf"
@@ -1723,3 +1734,8 @@ if(EXISTS "${ANYOS_USERS_CONF}")
   )
   set(PROVISION_DEPS ${SYSROOT_DIR}/System/users/.provisioned)
 endif()
+
+# CrashDialog is installed directly instead of using mkappbundle.
+record_mcp_bundle(crashdialog "${CRASHDIALOG_SRC_DIR}" "${SYSROOT_DIR}/System/CrashDialog.app")
+get_property(_mcp_bundles GLOBAL PROPERTY ANYOS_MCP_BUNDLES)
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/mcp-bundles.tsv" CONTENT "${_mcp_bundles}")

@@ -47,6 +47,19 @@ installed. The address book itself continues to run as `contactsd`.
 Run `python3 tests/ai/mcp_registry.py` against a newly built image to test
 discovery, authorization and dispatch in a disposable guest.
 
+## Bundle inventory
+
+CMake generates `mcp-bundles.tsv` in the build directory for the selected
+architecture. Each line contains a target name, a source directory relative
+to the repository and the installed bundle path, separated by tabs. The
+inventory includes system applications and nested Management bundles.
+
+Run `python3 tests/ai/bundle_inventory.py build` after configuring CMake.
+Use `--json` for the individual application IDs and tool names, or
+`--require-all` to fail when an application has no descriptor. The audit
+checks source metadata. Verify central discovery, authorization and actual
+execution separately in a guest.
+
 ## Local inference
 
 Both `ai mcp` and `ai mcp --desktop` automatically load Qwen2.5 0.5B

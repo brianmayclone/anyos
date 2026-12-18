@@ -1,0 +1,63 @@
+"""Audit the configured anyOS bundle and MCP descriptor inventory offline."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def inventory(build):
+    ids, bundles, names, tools = set(), set(), set(), set()
+    rows = (build / 'mcp-bundles.tsv').read_text(encoding='utf-8').splitlines()
+    if not rows:
+        raise ValueError('Empty bundle inventory')
+    for row in rows:
+        name, source, bundle = row.split('\t')
+        folder = ROOT / source
+        info = (folder / 'Info.conf').read_text(encoding='utf-8')
+        app_id = next((s[3:].strip() for s in info.splitlines() if s.startswith('id=')), '')
+        if not app_id or app_id in ids or bundle in bundles or name in names:
+            raise ValueError(f'Invalid or duplicate app identity: {row}')
+        ids.add(app_id)
+        bundles.add(bundle)
+        names.add(name)
+        manifest = folder / 'mcp.json'
+        entry = dict(name=name, app_id=app_id, source=source, bundle=bundle, tools=[])
+        if manifest.is_file():
+            spec = json.loads(manifest.read_text(encoding='utf-8'))
+            daemon = spec['daemon']
+            if not re.fullmatch('[a-z0-9]{1,48}', daemon) or not daemon.endswith('mcpd'):
+                raise ValueError(f'{name}: invalid daemon')
+            entry['daemon'] = daemon
+            for tool in spec['tools']:
+                key = tool['name']
+                if key in tools or not re.fullmatch('[a-z0-9]{1,48}(_[a-z0-9]+)+', key):
+                    raise ValueError(f'{name}: duplicate or invalid tool {key}')
+                if len(key.split('_', 1)[1]) > 48 or not tool['description'].strip() or tool['inputSchema']['type'] != 'object':
+                    raise ValueError(f'{name}: invalid descriptor {key}')
+                tools.add(key)
+                entry['tools'].append(key)
+            if not entry['tools']:
+                raise ValueError(f'{name}: empty descriptor')
+        yield entry
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('build', type=Path, help='CMake build directory')
+    parser.add_argument('--json', action='store_true')
+    parser.add_argument('--require-all', action='store_true', help='fail on bundles without a descriptor')
+    args = parser.parse_args()
+    apps = list(inventory(args.build))
+    missing = [app['name'] for app in apps if not app['tools']]
+    if args.json:
+        print(json.dumps(apps, indent=2))
+    else:
+        print(f'{len(apps)} bundles, {len(apps) - len(missing)} with descriptors')
+        print('Missing descriptors:', ', '.join(missing) or 'none')
+    return int(args.require_all and bool(missing))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
