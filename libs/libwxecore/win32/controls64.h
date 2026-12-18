@@ -2,6 +2,63 @@
 // anyUI owns the widgets. The PE process keeps pointer-sized control IDs
 // and accessibility properties for the lifetime of the corresponding HWND.
 #include "link_notify.h"
+#include "button.h"
+DISPATCH_IMPORT int WxeControlPixels(uintptr_t, u32, u32, const u32 *);
+DISPATCH_IMPORT int InvalidateRect(uintptr_t, const void *, int);
+DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
+uintptr_t CreateCompatibleDC(uintptr_t);
+uintptr_t CreateCompatibleBitmap(uintptr_t, int, int);
+uintptr_t SelectObject(uintptr_t, uintptr_t);
+int DeleteDC(uintptr_t);
+int DeleteObject(uintptr_t);
+u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
+
+// Keep drawing in the requesting PE. Only a completed button bitmap crosses
+// the native control boundary. The owner may destroy or replace controls.
+static void draw_buttons(uintptr_t parent, u32 serial) {
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        enter();
+        Window64 *b = bindings + i;
+        if (!b->owner_button || b->drawing || b->parent != parent || b->tid != me()) {
+            leave();
+            continue;
+        }
+        DrawItem item = {.type = 4, .id = (u32)b->id, .action = 1, .hwnd = b->h};
+        u32 generation = b->serial;
+        b->drawing = 1;
+        leave();
+
+        if (GetClientRect(item.hwnd, item.rect)) {
+            u32 w = item.rect[2], h = item.rect[3];
+            if (w && h && w <= 4096 && h <= 4096 && w * h <= 1024 * 1024)
+                item.dc = CreateCompatibleDC(0);
+            uintptr_t bitmap = item.dc ? CreateCompatibleBitmap(item.dc, w, h) : 0;
+            uintptr_t old = bitmap ? SelectObject(item.dc, bitmap) : 0;
+            if (old) {
+                u32 state = SendMessageW(item.hwnd, 0xf2, 0, 0);
+                if (state & 4) item.state |= 1;
+                if (state & 8) item.state |= 16;
+                if (!IsWindowEnabled(item.hwnd)) item.state |= 4;
+                int handled = call_bound(parent, serial, 0x2b, item.id, (uintptr_t)&item) != 0;
+                enter();
+                int alive = b->serial == generation;
+                leave();
+                int width, height, pitch;
+                u32 *pixels = wxe_dc_pixels(item.dc, &width, &height, &pitch);
+                if (alive && handled && pixels && (u32)width == w && (u32)height == h && pitch == width)
+                    WxeControlPixels(item.hwnd, w, h, pixels);
+                SelectObject(item.dc, old);
+            }
+            if (item.dc) DeleteDC(item.dc);
+            if (bitmap) DeleteObject(bitmap);
+        }
+        enter();
+        if (b->serial == generation)
+            b->drawing = 0;
+        leave();
+    }
+}
+
 
 DISPATCH_IMPORT int WxeRaiseWindow(uintptr_t);
 int WIN(BringWindowToTop, 4) BringWindowToTop(uintptr_t h) {
@@ -41,7 +98,7 @@ static void release_children(uintptr_t h) {
 }
 
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
-                                  uintptr_t module, u32 style, u32 extended) {
+                                  uintptr_t module, u32 style, u32 extended, int owner_button) {
     if (!h || !(style & 0x40000000))
         return h;
     enter();
@@ -55,11 +112,15 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
         if (!++next_serial)
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
-                        .style = style, .extended = extended, .tid = me(), .serial = next_serial};
+                        .style = style, .extended = extended, .tid = me(), .serial = next_serial,
+                        .owner_button = owner_button};
     }
     leave();
-    if (b)
+    if (b) {
+        if (owner_button)
+            InvalidateRect(parent, NULL, 0);
         return h;
+    }
     WxeDestroyWindow(h);
     return fail(8);
 }
@@ -72,7 +133,8 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
             uintptr_t module, void *parameter) { \
         uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, parent, \
                                            id, module, parameter); \
-        return remember_control(h, parent, id, module, style, ex); \
+        return remember_control(h, parent, id, module, style, ex, \
+            h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W')); \
     }
 CREATE_CONTROL(A)
 CREATE_CONTROL(W)

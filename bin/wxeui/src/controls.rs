@@ -34,6 +34,7 @@ struct Child {
     progress: (i32, i32, i32),
     label_color: u32,
     button_type: u32,
+    face: Option<ui::ImageView>,
     pushed: bool,
     caption: Option<String>,
     keys: Vec<char>,
@@ -73,6 +74,7 @@ pub struct Controls {
     control_base: u32,
     focus: u32,
     buf: Vec<u8>,
+    button_pixels: Vec<u32>,
     fonts_ready: bool,
     labels_changed: bool,
     icon: Option<crate::dock_icon::Published>,
@@ -88,6 +90,7 @@ impl Controls {
             control_base,
             focus: 0,
             buf: vec![0; TEXT_CAP],
+            button_pixels: Vec::new(),
             fonts_ready: false,
             labels_changed: false,
             icon: crate::artwork::fallback(),
@@ -443,6 +446,7 @@ impl Controls {
             self.labels_changed |= matches!(kind, STATIC | SYSLINK | BUTTON);
             self.children.push(Child {
                 button_type,
+                face: None,
                 pushed: false,
                 caption: source,
                 keys,
@@ -535,6 +539,41 @@ impl Controls {
         let child = &mut self.children[idx];
         let ctrl = child.ctrl;
         match op {
+            CONTROL_PIXELS if child.kind == BUTTON && child.button_type == 11 => {
+                // Commit only complete frames. The native button remains the input
+                // target and fallback if its parent declines WM_DRAWITEM.
+                let bytes = cmd.read_bytes(&mut self.buf)?;
+                let count = a.checked_mul(b)? as usize;
+                if count == 0 || count > 1024 * 1024 || c.checked_add(d)? > b
+                    || bytes.len() != (a.checked_mul(d)? as usize) * 4
+                {
+                    return None;
+                }
+                let pixels = &mut self.button_pixels;
+                if c == 0 {
+                    pixels.clear();
+                    pixels.try_reserve(count).ok()?;
+                }
+                if pixels.len() != (a * c) as usize {
+                    return None;
+                }
+                pixels.extend(bytes.chunks_exact(4).map(|p| {
+                    u32::from_le_bytes([p[0], p[1], p[2], 255])
+                }));
+                if pixels.len() == count {
+                    let (w, h) = ctrl.get_size();
+                    let face = child.face.get_or_insert_with(|| {
+                        let view = ui::ImageView::new(w, h);
+                        view.set_scale_mode(ui::SCALE_STRETCH);
+                        ctrl.add_child(view.id());
+                        view
+                    });
+                    face.set_size(w, h);
+                    face.set_pixels(pixels, a, b);
+                    pixels.clear();
+                }
+                return Some(1);
+            }
             EDIT_LOAD_FAILED | SET_TEXT_W => {
                 let text = cmd.read_text(&mut self.buf)?;
                 if op == EDIT_LOAD_FAILED || (child.edit.is_some() && text.len() >= TEXT_CAP) {

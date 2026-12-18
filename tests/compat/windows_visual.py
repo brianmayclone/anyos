@@ -14,6 +14,7 @@ import tempfile
 
 from PIL import Image, ImageChops
 from linux_gui import boot
+from qmp_mouse import pointer
 from run import check, stage_image
 
 HERE = Path(__file__).resolve().parent
@@ -22,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 def stage(root, disk, args):
     build = args.build
     shutil.copytree(build / "sysroot", root, symlinks=True)
-    subprocess.run([HERE / "build-pe-visual.sh", args.output / "visual.exe"], check=True)
+    subprocess.run([HERE / "build-pe-visual.sh", args.output / "visual.exe", root / "System/bin"], check=True)
     shutil.copyfile(args.output / "visual.exe", root / "System/bin/visual.exe")
     with (args.output / "stage.log").open("w") as log:
         subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
@@ -108,6 +109,33 @@ def verify(guest):
     print("PASS Win64 control and text pixels, Alt access keys and focus")
 
 
+def owner_draw(guest, qmp):
+    for abi in ("x86", "x64"):
+        name = "owner" + abi
+        guest.enter(f"wxe run /system/bin/{name}.exe")
+        output = guest.wait(rb"DRAW READY|wxe run: process", 45)
+        check(b"DRAW READY" in output, f"{abi} metrics or owner-draw callback failed")
+        with pointer(guest, qmp) as mouse:
+            mouse((0, 0))
+        guest.screenshot(name)
+        image = Image.open(guest.log.with_name(f"verify-{name}.png")).convert("RGB")
+        # A one-pixel black pen bounds both solid interiors. The large button
+        # crosses a transport boundary. Require a contiguous final image.
+        for color, w, h in (((252, 184, 64), 14, 14), ((161, 51, 130), 278, 70)):
+            xy = next(((x, y) for y in range(image.height) for x in range(image.width)
+                       if image.getpixel((x, y)) == color), None)
+            check(xy, f"missing {abi} owner-drawn button")
+            x, y = xy
+            check(image.crop((x, y, x + w, y + h)).getcolors() == [(w * h, color)],
+                  f"{abi} button bitmap clipped or overwritten")
+        with pointer(guest, qmp) as mouse:
+            mouse((x + 30, y + 24), "down", "up")
+        result = guest.wait(guest.done, 30)
+        check(re.search(rb"wxe run: process [0-9]+ exited with 0\b", result),
+              f"{abi} native button activation failed")
+        print(f"PASS {abi} metrics before layout, owner drawing, resize and native click")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=Path("build"))
@@ -122,8 +150,11 @@ def main():
         with (args.build / ".guest-verify.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             disk = stage_image(Path(work), stage, args)
-        with boot(args, disk, fresh=True) as guest:
-            verify(guest)
+        with tempfile.TemporaryDirectory() as sockets:
+            qmp = str(Path(sockets) / "qmp")
+            with boot(args, disk, fresh=True, qmp=qmp) as guest:
+                verify(guest)
+                owner_draw(guest, qmp)
 
 
 if __name__ == "__main__":

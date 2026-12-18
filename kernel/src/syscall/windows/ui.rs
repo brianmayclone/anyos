@@ -557,6 +557,26 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
         |op, args: &[u32], text: &str| request(surface, target, op, args, text).map(u64::from);
     match nr {
         WINDOW_CLASS_ATOM if target == s.shm => Some(s.class_atom),
+        CONTROL_PIXELS if target.wrapping_sub(s.control_base) < CONTROL_LIMIT => {
+            // Validate and transfer bounded strips, even for wide HiDPI controls.
+            // No PE object or DC handle is ever dereferenced by the UI host.
+            if !(1..=4096).contains(&a) || !(1..=4096).contains(&b) || a * b > 1024 * 1024 {
+                return None;
+            }
+            let stride = a as usize * 4;
+            let mut first = 0;
+            while first < b as usize {
+                let rows = (TEXT_CAP / stride).min(b as usize - first);
+                let src = c.checked_add((first * stride) as u64)?;
+                let pixels = helpers::copy_user_bytes(src, rows * stride, TEXT_CAP)?;
+                let args = [a as u32, b as u32, first as u32, rows as u32];
+                if request_bytes(surface, target, nr, &args, &pixels)? == 0 {
+                    return None;
+                }
+                first += rows;
+            }
+            Some(1)
+        }
         WINDOW_ICON if target == s.shm => {
             if a == 0 && b == 0 && c == 0 {
                 return send(nr, &[0, 0], "");

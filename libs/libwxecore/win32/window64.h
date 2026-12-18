@@ -10,6 +10,7 @@ extern void free(void *);
 typedef struct {
     uintptr_t h, proc, instance, parent, id, user, child_of;
     u32 style, extended, tid, serial, size;
+    int owner_button, drawing;
     unsigned char *extra;
     Annotation *annotations;
 } Window64;
@@ -165,6 +166,8 @@ static uintptr_t call_bound(uintptr_t h, u32 serial, u32 m, uintptr_t w, uintptr
     return proc ? proc(h, m, w, l) : 0;
 }
 
+static void draw_buttons(uintptr_t parent, u32 serial);
+
 uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -180,6 +183,8 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         return 0;
     int accepted = !creating || call_bound(h, serial, 0x81, 0, l);
     uintptr_t result = accepted ? call_bound(h, serial, m, w, l) : UINTPTR_MAX;
+    if (m == 15)
+        draw_buttons(h, serial);
     int cancelled = creating && (u32)result == UINT32_MAX;
     if (cancelled || (m == 2 && !WxeWindowOwner(h))) {
         if (cancelled && accepted)

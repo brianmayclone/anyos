@@ -202,6 +202,7 @@ u16 WIN(RegisterClassW, 4) RegisterClassW(const u32 *wc) { return register_class
 u16 WIN(RegisterClassA, 4) RegisterClassA(const u32 *wc) { return register_class(wc, 0, 0); }
 
 static DialogProc window_proc(u32 h) { return PTR(wxe_call(0x12d, h, 0, 0, 0)); }
+#include "button.h"
 static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx, u32 cy,
                          u32 parent, u32 menu, u32 instance, u32 arg) {
     u32 h =
@@ -228,6 +229,10 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
             wxe_call(0x147, h, 0, 0, 0);
         if (!(style & 0x10000000))
             wxe_call(0x117, h, 0, 0, 0);
+        if ((style & 15) == 11 && is_button(cls, wide)) {
+            wxe_owner_button(h);
+            wxe_call(0x13a, parent, 0, 0, 0);
+        }
         return h; // native child control
     }
     if (index < 128 && wxe_call(0x14f, h, 0, 0, 0))
@@ -493,6 +498,8 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         if (dialog_key(window, msg))
             continue;
         int handled = forward(window, event, w, l);
+        if (event == 15 && !s->done)
+            wxe_draw_buttons(window, 0);
         if (!handled && !s->done) {
             if (event == 0x10) {
                 if (!forward(window, 0x111, 2, GetDlgItem(window, 2)) && !s->done)
@@ -584,7 +591,10 @@ int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
     if (!msg)
         return 0;
     DialogProc proc = window_proc(msg[0]);
-    return proc ? proc(msg[0], msg[1], msg[2], msg[3]) : 0;
+    int result = proc ? proc(msg[0], msg[1], msg[2], msg[3]) : 0;
+    if (proc && msg[1] == 15)
+        wxe_draw_buttons(msg[0], 0);
+    return result;
 }
 int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
     if (!msg || msg[1] != 0x100)
