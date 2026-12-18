@@ -1551,3 +1551,45 @@ fn managed_window_decoration_hints_at_map_time() {
     assert!(!install(motif, motif, &[2, 0, 1, 0, 0]));
     assert!(!state.borderless(8));
 }
+
+#[test]
+fn glx_argb_config_round_trips_through_context_and_pbuffer() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let mut send = |b: &[u8]| gl.handle(1, 0x200000, b, &mut tree, || false);
+    let list = send(&req(glx::OPCODE, 21, 8)).unwrap();
+    assert_eq!(id(&list, 8), 2);
+    let second = 32 + 8 * id(&list, 12) as usize;
+    assert_eq!(id(&list, 36), VISUAL);
+    assert_eq!(id(&list, second + 4), protocol::ARGB_VISUAL);
+    let config = id(&list, second + 12);
+    assert_ne!(config, id(&list, 44));
+    let mut ctx = req(glx::OPCODE, 24, 28);
+    put32(&mut ctx, 4, 0x200007);
+    put32(&mut ctx, 8, config);
+    put32(&mut ctx, 16, 0x8014);
+    ctx[24] = 1;
+    assert!(send(&ctx).is_none());
+    let mut query = req(glx::OPCODE, 25, 8);
+    put32(&mut query, 4, 0x200007);
+    let result = send(&query).unwrap();
+    assert_eq!(id(&result, 44), protocol::ARGB_VISUAL);
+    assert_eq!(id(&result, 60), config);
+    let mut pb = req(glx::OPCODE, 27, 36);
+    for (i, v) in [config, 0x200001, 2, 0x8041, 8, 0x8040, 4].into_iter().enumerate() {
+        put32(&mut pb, 8 + 4 * i, v);
+    }
+    assert!(send(&pb).is_none());
+    query[1] = 29;
+    put32(&mut query, 4, 0x200001);
+    assert_eq!(id(&send(&query).unwrap(), 36), config);
+    assert_eq!(tree.get(0x200001).unwrap().depth, 32);
+}
+
+#[test]
+fn splash_fit_keeps_aspect_ratio_and_never_enlarges() {
+    assert_eq!(protocol::fit_splash((1110, 490), (1600, 800)), (1110, 490));
+    assert_eq!(protocol::fit_splash((1110, 490), (1024, 661)), (1024, 452));
+    assert_eq!(protocol::fit_splash((800, 900), (1024, 675)), (600, 675));
+    assert_eq!(protocol::fit_splash((1110, 490), (0, 0)), (1110, 490));
+}

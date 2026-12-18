@@ -140,9 +140,16 @@ cat "$d/transform.log"
 
 ## Implementation and limits
 
-* [The server](../../bin/lxegui/src/x11/glx.rs) exposes a TrueColor
-  visual and one double-buffered configuration, tracks contexts and
-  drawable IDs per connection, and supports offscreen pbuffers.
+* [The server](../../bin/lxegui/src/x11/glx.rs) exposes two double-buffered
+  TrueColor framebuffer configurations. RGB24 is the default. ARGB32
+  preserves transparency for clients drawing their own window edges.
+  The server tracks context and drawable IDs per connection and supports
+  offscreen pbuffers for both formats. At map time, LXE honors explicit
+  Motif decoration flags and the EWMH splash type. Managed borderless
+  windows can take focus. Override-redirect popups do not take focus.
+  LXE fits oversized managed borderless ARGB windows and splash screens
+  to the work area, keeping the original X11 pixel buffer and mapping
+  pointer coordinates back to that buffer.
   The X11 root publishes the desktop geometry separately from
   [the usable work area](https://specifications.freedesktop.org/wm/latest/ar01s03.html).
 * [Indirect rendering](../../bin/lxegui/src/x11/indirect.rs) requires

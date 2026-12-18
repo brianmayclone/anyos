@@ -137,6 +137,7 @@ fn keycode(key: &ui::KeyEvent) -> Option<u8> {
 type Events = Rc<RefCell<Vec<(u8, u8, i32, i32, u16)>>>;
 
 struct View {
+    display_size: Cell<(u32, u32)>,
     window: ui::Window,
     canvas: ui::Canvas,
     inputs: Events,
@@ -237,17 +238,34 @@ impl Display {
         Ok(())
     }
 
+    fn display_size(&self, xid: u32, w: u32, h: u32) -> (u32, u32) {
+        // Some toolkits only set Motif decorations on an ARGB splash.
+        // Leave fullscreen clients and override-redirect popups untouched.
+        let (sw, sh) = self.desktop.screen;
+        if (w > sw || h > sh) && self.tree.get(xid).is_ok_and(|s| {
+            !s.override_redirect && self.state.borderless(xid)
+                && (s.depth == 32 || self.state.is_splash(xid))
+        }) {
+            let (_, _, aw, ah) = self.desktop.area;
+            return protocol::fit_splash((w, h), (aw, ah));
+        }
+        (w, h)
+    }
+
     fn resize_window(&mut self, xid: u32, w: u32, h: u32) -> Result<()> {
         if let Some(View {
             window: win,
             canvas,
+            display_size,
             ..
         }) = self.views.get(&xid)
         {
-            let (lw, lh) = self.desktop.logical(w, h);
+            let (cw, ch) = self.display_size(xid, w, h);
+            let (lw, lh) = self.desktop.logical(cw, ch);
             if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
                 return Err("device pixel canvas unavailable");
             }
+            display_size.set((cw, ch));
             win.resize(lw, lh);
             canvas.set_size(lw, lh);
             self.dirty = true;
@@ -261,7 +279,8 @@ impl Display {
         let xid = self.tree.top;
         let inputs = Events::default();
         let title = String::from_utf8_lossy(self.state.title(xid).unwrap_or(b"Linux"));
-        let (lw, lh) = self.desktop.logical(w, h);
+        let (cw, ch) = self.display_size(xid, w, h);
+        let (lw, lh) = self.desktop.logical(cw, ch);
         let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
         // Override-redirect windows include tooltips and completion lists.
         // Mapping one must not take the keyboard away from the editor.
@@ -276,6 +295,9 @@ impl Display {
             (-1, -1)
         };
         let win = ui::Window::new_with_flags(&title, x, y, lw, lh, flags);
+        if surface.depth == 32 && flags & ui::WIN_FLAG_BORDERLESS != 0 {
+            win.set_color(0);
+        }
         let canvas = ui::Canvas::new(lw, lh);
         if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
             win.destroy();
@@ -380,6 +402,7 @@ impl Display {
             xid,
             View {
                 window: win,
+                display_size: Cell::new((cw, ch)),
                 canvas,
                 inputs,
                 locked,
@@ -485,10 +508,17 @@ impl Display {
                 } else if kind < 4 || view.locked.get() {
                     (self.pointer.0 - main.x, self.pointer.1 - main.y)
                 } else {
-                    (
-                        dpi::edge(x, self.desktop.scale) + self.pointer_offset.0,
-                        dpi::edge(y, self.desktop.scale) + self.pointer_offset.1,
-                    )
+                    let (w, h) = (main.w as u32, main.h as u32);
+                    let (cw, ch) = view.display_size.get();
+                    let coord = |v, src: u32, dst: u32| {
+                        let pos = dpi::edge(v, self.desktop.scale);
+                        if src == dst {
+                            pos
+                        } else {
+                            (pos as i64 * src as i64 / dst.max(1) as i64) as i32
+                        }
+                    };
+                    (coord(x, w, cw) + self.pointer_offset.0, coord(y, h, ch) + self.pointer_offset.1)
                 };
                 // X11 reports the button state immediately before this event.
                 let state = state | self.pointer.2;

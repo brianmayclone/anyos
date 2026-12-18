@@ -912,6 +912,10 @@ impl State {
                 }
             }
         }
+        self.is_splash(window)
+    }
+
+    pub(super) fn is_splash(&self, window: u32) -> bool {
         let Some(kind) = self.atom(b"_NET_WM_WINDOW_TYPE") else { return false };
         let Some(p) = self.properties.get(&(window, kind)) else { return false };
         p.kind == 4 && p.format == 32 && p.bytes.len() >= 4
@@ -1314,4 +1318,22 @@ fn keysyms(code: usize) -> (u32, u32) {
         _ => 0,
     };
     (sym, 0)
+}
+
+/// Keep the client drawable intact. Only scale the native splash canvas
+/// when its original dimensions exceed the available desktop.
+pub(super) fn fit_splash(size: (u32, u32), area: (u32, u32)) -> (u32, u32) {
+    let (w, h) = size;
+    let (aw, ah) = area;
+    if aw == 0 || ah == 0 || (w <= aw && h <= ah) {
+        return size;
+    }
+    let scale = |v: u32, limit: u32, original: u32| {
+        ((v as u64 * limit as u64 + original as u64 / 2) / original as u64).max(1) as u32
+    };
+    if w as u64 * ah as u64 >= h as u64 * aw as u64 {
+        (aw, scale(h, aw, w))
+    } else {
+        (scale(w, ah, h), ah)
+    }
 }
