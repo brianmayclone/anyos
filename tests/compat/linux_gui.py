@@ -89,7 +89,7 @@ class SharedGuest(Guest):
 
 @contextmanager
 def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
-         boot_keys=("v",), fresh=False, cpus=4):
+         boot_keys=("v",), fresh=False, cpus=4, standard_user=False):
     log = args.output / ("install.log" if install else "verify.log")
     gpu = getattr(args, "host_gpu", None) if not install else None
     with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock:
@@ -139,11 +139,11 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                     with ram.open("rb") as backing:
                         guest.ram = backing
                         guest.framebuffer = None
-                        guest.login(not fresh, boot_keys=boot_keys)
+                        guest.login(not fresh, boot_keys=boot_keys, standard_user=standard_user)
                         yield guest
                 else:
                     guest = Guest(proc, sock, log, False)
-                    guest.login(not (install or fresh), boot_keys=boot_keys)
+                    guest.login(not (install or fresh), boot_keys=boot_keys, standard_user=standard_user)
                     yield guest
             finally:
                 proc.terminate()

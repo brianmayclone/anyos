@@ -147,7 +147,7 @@ class Guest:
         # first presentation for older images or interleaved COM1 messages.
         self.wait(rb"login: ui ready|first_present tid=[\s\S]{0,256}?\d+ win=\d+ size=1024x768", timeout)
 
-    def login(self, reboot, *, boot_keys=("v",)):
+    def login(self, reboot, *, boot_keys=("v",), standard_user=False):
         self.wait(rb"\[UEFI\] Framebuffer:")
         time.sleep(1)
         for key in boot_keys:
@@ -155,12 +155,23 @@ class Guest:
         self.wait_login_ready()
         time.sleep(.6)
         if not reboot:
+            if standard_user:
+                # The first Down focuses root, the second selects UID 1000.
+                self.key("down")
+                self.key("down")
             self.key("right")
             time.sleep(.5)
         self.key("ret")
-        self.wait(rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
+        if standard_user:
+            self.wait(rb"authentication complete, uid=1000\b")
+        else:
+            self.wait(rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
         self.start_preview()
         time.sleep(3.5)
+        if not standard_user:
+            self.open_terminal()
+
+    def open_terminal(self):
         self.key("alt-r")
         # Runner scans the installed applications before creating its input
         # field. On a busy guest that takes seconds. Wait for the first frame

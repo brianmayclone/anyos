@@ -1727,13 +1727,35 @@ pub(crate) fn install_deb(
 fn apply_tar_metadata(reader: &libzip_client::TarReader, index: u32, path: &str) {
     let mode = reader.entry_mode(index) as u16;
     if mode != 0 {
-        let _ = fs::chmod(path, mode);
+        let directory = reader.entry_is_dir(index) || reader.entry_typeflag(index) as u8 == b'5';
+        let _ = fs::chmod(path, crate::posix::encode(mode, directory));
     }
     let uid = reader.entry_uid(index) as u16;
     let gid = reader.entry_gid(index) as u16;
     if uid != 0 || gid != 0 {
         let _ = fs::chown(path, uid, gid);
     }
+}
+
+// Debian ships aliases such as pam.7.gz -> PAM.7.gz. On a case-folding
+// volume both names already address the same file. Removing the destination
+// would delete the payload and replace it with a symlink to itself.
+fn folded_alias_exists(dest: &str, target: &str) -> bool {
+    let Some((parent, name)) = dest.rsplit_once('/') else { return false };
+    if name == target || !name.eq_ignore_ascii_case(target) || !path_exists_no_follow(dest) {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(parent) else { return false };
+    let mut found = false;
+    for entry in entries {
+        if entry.name == name {
+            return false;
+        }
+        if entry.name == target && entry.is_file() && !entry.is_symlink {
+            found = true;
+        }
+    }
+    found
 }
 
 fn install_package_link(
@@ -1747,6 +1769,9 @@ fn install_package_link(
     }
     ensure_parent_dirs(&link.dest);
     if link.symlink {
+        if symlink_points_to(&link.dest, &link.target) || folded_alias_exists(&link.dest, &link.target) {
+            return true;
+        }
         if verbose {
             println!("lxe pkg: linking {} -> {}", link.rel, link.target);
         }
