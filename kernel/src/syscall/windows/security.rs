@@ -1,4 +1,4 @@
-//! Security attributes for WXE mutexes, events, services and RPC ports. Keep the per-uid object
+//! Security attributes for WXE synchronization objects, services and RPC ports. Keep the per-uid object
 //! namespace. A DACL can further restrict opens, never expand that namespace.
 
 use super::{read_user_u16, read_user_u32, read_user_u64};
@@ -12,11 +12,13 @@ const READ_CONTROL: u32 = 0x20000;
 const WRITE_DAC: u32 = 0x40000;
 pub(super) const SYNCHRONIZE: u32 = 0x100000;
 pub(super) const EVENT_MODIFY_STATE: u32 = 2;
+pub(super) const SEMAPHORE_MODIFY_STATE: u32 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Mutex,
     Event,
+    Semaphore,
     Port,
     Service,
     Thread,
@@ -26,7 +28,7 @@ impl Kind {
     pub(super) fn all(self) -> u32 {
         match self {
             Self::Mutex => 0x1f0001,
-            Self::Event => 0x1f0003,
+            Self::Event | Self::Semaphore => 0x1f0003,
             Self::Port => 0x1f0001,
             Self::Service => 0xf01ff,
             Self::Thread => 0x1fffff,
@@ -70,7 +72,9 @@ impl Kind {
         }
         if bits & 0x4000_0000 != 0 {
             mask |= READ_CONTROL;
-            if matches!(self, Self::Event | Self::Service) {
+            if self == Self::Semaphore {
+                mask |= SEMAPHORE_MODIFY_STATE;
+            } else if matches!(self, Self::Event | Self::Service) {
                 mask |= EVENT_MODIFY_STATE;
             }
         }

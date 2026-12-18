@@ -127,6 +127,10 @@ EXPORTS
  OpenMutexA@12
  ReleaseMutex@4
  CreateSemaphoreW@16
+ CreateSemaphoreExW@24
+ CreateSemaphoreExA@24
+ OpenSemaphoreA@12
+ OpenSemaphoreW@12
  ReleaseSemaphore@12
  CreateIoCompletionPort@16
  GetQueuedCompletionStatus@20

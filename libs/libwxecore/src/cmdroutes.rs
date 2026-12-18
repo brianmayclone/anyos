@@ -91,7 +91,9 @@ const IMPL: &[(&str, &str)] = &[
     ("GetCPInfo", "stub:one"),
     // ---- sync primitives that must report success (single-threaded no-ops) ----
     ("InitializeCriticalSectionEx", "stub:one"),
-    ("CreateSemaphoreExW", "stub:one"),
+    ("CreateSemaphoreExW", "win32:semaphore:create-ex-w"),
+    ("OpenSemaphoreW", "win32:semaphore:open-w"),
+    ("ReleaseSemaphore", "win32:semaphore:release"),
     ("CreateMutexExW", "win32:mutex:create-ex-w"),
     ("ReleaseMutex", "win32:mutex:release"),
     // ---- UCRT (api-ms-win-crt-*, the `_o_` thunks plus plain mem*) ----

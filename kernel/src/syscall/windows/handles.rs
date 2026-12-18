@@ -1,6 +1,6 @@
 //! Process-local handles used during Win32 runtime initialization.
 use super::*;
-use super::security::{Kind, Policy, EVENT_MODIFY_STATE, SYNCHRONIZE};
+use super::security::{Kind, Policy, EVENT_MODIFY_STATE, SEMAPHORE_MODIFY_STATE, SYNCHRONIZE};
 use alloc::sync::{Arc, Weak};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -54,6 +54,7 @@ pub(super) enum Object {
     Semaphore {
         count: Arc<AtomicU32>,
         max: u32,
+        access: u32,
     },
     Event {
         manual: bool,
@@ -131,6 +132,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         Object::Thread { access, .. } => Some((access, Kind::Thread)),
         Object::Mutex { access, .. } => Some((access, Kind::Mutex)),
         Object::Event { access, .. } => Some((access, Kind::Event)),
+        Object::Semaphore { access, .. } => Some((access, Kind::Semaphore)),
         _ => None,
     };
     if let Some((access, kind)) = restricted {
@@ -188,12 +190,18 @@ pub(super) const OPEN_MUTEX_W: u32 = 0x02b8;
 pub(super) const RELEASE_MUTEX: u32 = 0x028a;
 pub(super) const CREATE_SEMAPHORE: u32 = 0x028b;
 pub(super) const RELEASE_SEMAPHORE: u32 = 0x028c;
+pub(super) const CREATE_SEMAPHORE_W: u32 = 0x02cb;
+pub(super) const CREATE_SEMAPHORE_EX: u32 = 0x02cc;
+pub(super) const CREATE_SEMAPHORE_EX_W: u32 = 0x02cd;
+pub(super) const OPEN_SEMAPHORE: u32 = 0x02ce;
+pub(super) const OPEN_SEMAPHORE_W: u32 = 0x02cf;
 
-// A mutex and an event cannot occupy the same name. Neither the name
+// Mutexes, semaphores and events share one namespace. Neither the name
 // nor the retained descriptor keeps an object alive after the last close.
 enum WeakObject {
     Mutex(Weak<AtomicU64>),
     Event(bool, Weak<AtomicBool>),
+    Semaphore(u32, Weak<AtomicU32>),
 }
 
 impl WeakObject {
@@ -201,6 +209,7 @@ impl WeakObject {
         match self {
             Self::Mutex(state) => state.strong_count() != 0,
             Self::Event(_, signal) => signal.strong_count() != 0,
+            Self::Semaphore(_, count) => count.strong_count() != 0,
         }
     }
 
@@ -209,6 +218,9 @@ impl WeakObject {
             Self::Mutex(state) => (Kind::Mutex, Object::Mutex { state: state.upgrade()?, access }),
             Self::Event(manual, signal) => (Kind::Event, Object::Event {
                 manual: *manual, signal: signal.upgrade()?, access,
+            }),
+            Self::Semaphore(max, count) => (Kind::Semaphore, Object::Semaphore {
+                max: *max, count: count.upgrade()?, access,
             }),
         })
     }
@@ -227,16 +239,34 @@ fn fail(error: u32) -> u64 {
     0
 }
 
-// Both ABIs share the object namespace and rights checks. The manual/reset
-// mode or initial owner is only applied at creation, never on a reopen.
-pub(super) fn sync_object(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+// The PE32 gate carries four arguments. The wrapper packs the last three
+// CreateSemaphoreEx fields into one user array. PE32+ uses its normal stack.
+fn semaphore_options(regs: &SyscallRegs, arg: u64) -> Option<(u64, u32, u32)> {
+    if crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386
+    {
+        let name = read_user_u32(arg)?;
+        let flags = read_user_u32(arg.checked_add(4)?)?;
+        let access = read_user_u32(arg.checked_add(8)?)?;
+        Some((u64::from(name), flags, access))
+    } else {
+        Some((arg, stack_arg(regs, 5)? as u32, stack_arg(regs, 6)? as u32))
+    }
+}
+
+// Both ABIs share the object namespace and rights checks. The initial
+// owner, count, maximum or reset mode never changes on a reopen.
+pub(super) fn sync_object(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let kind = match nr {
         CREATE_EVENT | CREATE_EVENT_W..=OPEN_EVENT_W => Kind::Event,
+        CREATE_SEMAPHORE | CREATE_SEMAPHORE_W..=OPEN_SEMAPHORE_W => Kind::Semaphore,
         _ => Kind::Mutex,
     };
     let wide = matches!(nr, CREATE_MUTEX_W | CREATE_MUTEX_EX_W | OPEN_MUTEX_W |
-        CREATE_EVENT_W | CREATE_EVENT_EX_W | OPEN_EVENT_W);
-    let opening = matches!(nr, OPEN_MUTEX | OPEN_MUTEX_W | OPEN_EVENT | OPEN_EVENT_W);
+        CREATE_EVENT_W | CREATE_EVENT_EX_W | OPEN_EVENT_W |
+        CREATE_SEMAPHORE_W | CREATE_SEMAPHORE_EX_W | OPEN_SEMAPHORE_W);
+    let opening = matches!(nr, OPEN_MUTEX | OPEN_MUTEX_W | OPEN_EVENT | OPEN_EVENT_W |
+        OPEN_SEMAPHORE | OPEN_SEMAPHORE_W);
     let mut descriptor = 0;
     let (ptr, flags, desired) = if opening {
         if a2 as u32 != 0 {
@@ -253,6 +283,11 @@ pub(super) fn sync_object(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
         };
         match nr {
             CREATE_MUTEX | CREATE_MUTEX_W => (a3, (a2 as u32 != 0) as u32, kind.all()),
+            CREATE_SEMAPHORE | CREATE_SEMAPHORE_W => (a4, 0, kind.all()),
+            CREATE_SEMAPHORE_EX | CREATE_SEMAPHORE_EX_W => match semaphore_options(regs, a4) {
+                Some(options) => options,
+                None => return fail(87),
+            },
             CREATE_EVENT | CREATE_EVENT_W => {
                 let flags = (a2 as u32 != 0) as u32 | (((a3 as u32 != 0) as u32) << 1);
                 (a4, flags, kind.all())
@@ -263,7 +298,12 @@ pub(super) fn sync_object(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let Some(access) = kind.access(desired) else {
         return fail(87);
     };
-    if flags > (if kind == Kind::Mutex { 1 } else { 3 }) {
+    if kind == Kind::Semaphore && !opening {
+        let (initial, maximum) = (a2 as i32, a3 as i32);
+        if flags != 0 || initial < 0 || maximum <= 0 || initial > maximum {
+            return fail(87);
+        }
+    } else if flags > (if kind == Kind::Mutex { 1 } else { 3 }) {
         return fail(87);
     }
     let initial_owner = if kind == Kind::Mutex && flags == 1 {
@@ -272,7 +312,13 @@ pub(super) fn sync_object(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
         0
     };
     let create = || match kind {
-        Kind::Port | Kind::Service | Kind::Thread => unreachable!("sync_object only creates mutexes and events"),
+        Kind::Port | Kind::Service | Kind::Thread => unreachable!("not a synchronization object"),
+        Kind::Semaphore => {
+            let count = Arc::new(AtomicU32::new(a2 as u32));
+            let max = a3 as u32;
+            let weak = WeakObject::Semaphore(max, Arc::downgrade(&count));
+            (Object::Semaphore { count, max, access }, weak)
+        }
         Kind::Mutex => {
             let state = Arc::new(AtomicU64::new(initial_owner));
             let weak = WeakObject::Mutex(Arc::downgrade(&state));
@@ -378,29 +424,28 @@ pub(super) fn release_mutex(handle: u64) -> u64 {
     if released { 1 } else { fail(288) }
 }
 
-pub(super) fn create_semaphore(initial: i32, maximum: i32, name: u64) -> u64 {
-    if name != 0 || initial < 0 || maximum <= 0 || initial > maximum {
-        return 0;
-    }
-    open(Object::Semaphore {
-        count: Arc::new(AtomicU32::new(initial as u32)),
-        max: maximum as u32,
-    })
-}
-
 pub(super) fn release_semaphore(handle: u64, amount: i32, previous: u64) -> u64 {
     if amount <= 0 {
-        return 0;
+        return fail(87);
     }
-    let Some(Object::Semaphore { count, max }) = lookup(handle) else {
-        return 0;
+    let Some(Object::Semaphore { count, max, access }) = lookup(handle) else {
+        return fail(6);
     };
+    if access & SEMAPHORE_MODIFY_STATE == 0 {
+        return fail(5);
+    }
+    if previous != 0 && !crate::syscall::handlers::helpers::is_user_range_writable(previous, 4) {
+        return fail(998);
+    }
     let Ok(old) = count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
         n.checked_add(amount as u32).filter(|&v| v <= max)
     }) else {
-        return 0;
+        return fail(298); // ERROR_TOO_MANY_POSTS
     };
-    (previous == 0 || write_user_u32(previous, old)) as u64
+    if previous != 0 && !write_user_u32(previous, old) {
+        return fail(998);
+    }
+    1
 }
 
 pub(super) fn wait(handle: u64, ms: u32) -> u64 {
@@ -414,7 +459,8 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }
-    if matches!(&object, Object::Thread { access, .. } | Object::Mutex { access, .. } | Object::Event { access, .. }
+    if matches!(&object, Object::Thread { access, .. } | Object::Mutex { access, .. }
+        | Object::Semaphore { access, .. } | Object::Event { access, .. }
         if access & SYNCHRONIZE == 0) {
         write_user_u32(last_error_address(), 5);
         return FAILED;

@@ -1708,6 +1708,8 @@ int mainCRTStartup(void) {
             return ndr_child();
         if (av[1][0] == 'k')
             return atom_cross(ATOM_READ) ? 80 : 81;
+        if (av[1][0] == 'x')
+            return semaphore_child() ? 80 : 81;
         if (av[1][0] == 'p') {
             // These must never appear in the six-byte stdout/stderr pipe.
             OutputDebugStringA("WXE32_DEBUG_A\n");

@@ -38,13 +38,7 @@ u32 WIN(WaitForSingleObjectEx, 12) WaitForSingleObjectEx(u32 h, u32 ms, int aler
     return WaitForSingleObject(h, ms);
 }
 
-// Kernel WXE objects are shared with Win64. Reject unsupported security
-// descriptors and inheritance before allocating a handle.
-static u32 fail(u32 error) {
-    SetLastError(error);
-    return 0;
-}
-static int local_access(const u32 *attrs) { return !attrs || (*attrs == 12 && !attrs[1] && !attrs[2]); }
+// Kernel WXE objects share the Win64 namespace, access checks and errors.
 u32 WIN(CreateEventExW, 16) CreateEventExW(const u32 *attrs, const u16 *name, u32 flags, u32 access) {
     return wxe_call(0x2be, U(attrs), U(name), flags, access);
 }
@@ -87,24 +81,30 @@ u32 WIN(OpenMutexW, 12) OpenMutexW(u32 access, int inherit, const u16 *name) {
     return wxe_call(0x2b8, access, inherit, U(name), 0);
 }
 int WIN(ReleaseMutex, 4) ReleaseMutex(u32 h) { return wxe_call(0x28a, h, 0, 0, 0); }
-static u32 semaphore(const u32 *attrs, int initial, int max, const void *name) {
-    if (initial < 0 || initial > max || max <= 0)
-        return fail(87);
-    if (!local_access(attrs) || name)
-        return fail(50);
-    u32 h = wxe_call(0x28b, 0, initial, max, 0);
-    return h ? h : fail(8);
-}
 u32 WIN(CreateSemaphoreA, 16) CreateSemaphoreA(const u32 *attrs, int initial, int max, const char *name) {
-    return semaphore(attrs, initial, max, name);
+    return wxe_call(0x28b, U(attrs), initial, max, U(name));
 }
 u32 WIN(CreateSemaphoreW, 16) CreateSemaphoreW(const u32 *attrs, int initial, int max, const u16 *name) {
-    return semaphore(attrs, initial, max, name);
+    return wxe_call(0x2cb, U(attrs), initial, max, U(name));
+}
+u32 WIN(CreateSemaphoreExA, 24)
+CreateSemaphoreExA(const u32 *attrs, int initial, int max, const char *name, u32 flags, u32 access) {
+    const u32 options[] = {U(name), flags, access};
+    return wxe_call(0x2cc, U(attrs), initial, max, U(options));
+}
+u32 WIN(CreateSemaphoreExW, 24)
+CreateSemaphoreExW(const u32 *attrs, int initial, int max, const u16 *name, u32 flags, u32 access) {
+    const u32 options[] = {U(name), flags, access};
+    return wxe_call(0x2cd, U(attrs), initial, max, U(options));
+}
+u32 WIN(OpenSemaphoreA, 12) OpenSemaphoreA(u32 access, int inherit, const char *name) {
+    return wxe_call(0x2ce, access, inherit, U(name), 0);
+}
+u32 WIN(OpenSemaphoreW, 12) OpenSemaphoreW(u32 access, int inherit, const u16 *name) {
+    return wxe_call(0x2cf, access, inherit, U(name), 0);
 }
 int WIN(ReleaseSemaphore, 12) ReleaseSemaphore(u32 h, int count, int *prev) {
-    if (count <= 0)
-        return fail(87);
-    return wxe_call(0x28c, h, count, U(prev), 0) ? 1 : fail(298);
+    return wxe_call(0x28c, h, count, U(prev), 0);
 }
 u32 WIN(WaitForMultipleObjectsEx, 20)
     WaitForMultipleObjectsEx(u32 count, const u32 *handles, int all, u32 ms, int alertable) {

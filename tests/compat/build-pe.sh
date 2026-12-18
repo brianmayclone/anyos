@@ -184,6 +184,10 @@ EXPORTS
  OpenMutexW
  ReleaseMutex
  CreateSemaphoreW
+ CreateSemaphoreExW
+ CreateSemaphoreExA
+ OpenSemaphoreA
+ OpenSemaphoreW
  ReleaseSemaphore
  TlsAlloc
  TlsSetValue
