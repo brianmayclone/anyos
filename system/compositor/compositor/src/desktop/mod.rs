@@ -195,6 +195,8 @@ pub struct Desktop {
     pub(crate) clipboard_data: Vec<u8>,
     /// Clipboard format: 0 = text/plain, 1 = text/uri-list.
     pub(crate) clipboard_format: u32,
+    /// HTML companion of the text clipboard (format 2); cleared by every text set.
+    pub(crate) clipboard_html: Vec<u8>,
     /// Compositor-owned SHM for clipboard reads (persistent, avoids race conditions).
     pub(crate) clipboard_shm_id: u32,
     pub(crate) clipboard_shm_addr: u32,
@@ -332,6 +334,7 @@ impl Desktop {
             wallpaper_path_len: 0,
             clipboard_data: Vec::new(),
             clipboard_format: 0,
+            clipboard_html: Vec::new(),
             clipboard_shm_id: 0,
             clipboard_shm_addr: 0,
             clipboard_shm_cap: 0,

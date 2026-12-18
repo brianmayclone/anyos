@@ -323,6 +323,14 @@ pub struct LibcompositorExports {
 
     /// Return the compositor's acknowledgement, including tray-capacity errors.
     pub try_add_status_icon: extern "C" fn(channel_id: u32, icon_id: u32, pixels: *const u32) -> u32,
+
+    /// Set the HTML companion of the text clipboard (call after `set_clipboard`).
+    /// Any later `set_clipboard` discards it. Up to 16 MiB.
+    pub set_clipboard_html: extern "C" fn(channel_id: u32, data_ptr: *const u8, data_len: u32),
+
+    /// Get the HTML companion. Returns its full length (0 = none); at most
+    /// `out_cap` bytes are written.
+    pub get_clipboard_html: extern "C" fn(channel_id: u32, sub_id: u32, out_ptr: *mut u8, out_cap: u32) -> u32,
 }
 
 #[link_section = ".exports"]
@@ -363,6 +371,8 @@ pub static LIBCOMPOSITOR_EXPORTS: LibcompositorExports = LibcompositorExports {
     exit_fullscreen: export_exit_fullscreen,
     set_menubar_visible: export_set_menubar_visible,
     try_add_status_icon: export_try_add_status_icon,
+    set_clipboard_html: export_set_clipboard_html,
+    get_clipboard_html: export_get_clipboard_html,
 };
 
 // ── Export Implementations ───────────────────────────────────────────────────
@@ -797,8 +807,13 @@ extern "C" fn export_set_blur_behind(channel_id: u32, window_id: u32, radius: u3
     syscall::evt_chan_emit(channel_id, &cmd);
 }
 
-extern "C" fn export_set_clipboard(channel_id: u32, data_ptr: *const u8, data_len: u32, format: u32) {
-    if data_ptr.is_null() || data_len == 0 || data_len > 65536 {
+/// Clipboard format of the HTML companion.
+const CLIP_FORMAT_HTML: u32 = 2;
+const CLIP_MAX_TEXT: u32 = 65536;
+const CLIP_MAX_HTML: u32 = 16 * 1024 * 1024;
+
+fn clipboard_send(channel_id: u32, data_ptr: *const u8, data_len: u32, format: u32, max: u32) {
+    if data_ptr.is_null() || data_len == 0 || data_len > max {
         return;
     }
 
@@ -820,17 +835,32 @@ extern "C" fn export_set_clipboard(channel_id: u32, data_ptr: *const u8, data_le
     let cmd: [u32; 5] = [CMD_SET_CLIPBOARD, shm_id, data_len, format, 0];
     syscall::evt_chan_emit(channel_id, &cmd);
 
-    syscall::sleep(32);
+    // Large payloads need longer for the compositor to copy them out.
+    syscall::sleep(if data_len > 1_000_000 { 200 } else { 32 });
     syscall::shm_unmap(shm_id);
     syscall::shm_destroy(shm_id);
 }
 
-extern "C" fn export_get_clipboard(
+extern "C" fn export_set_clipboard(channel_id: u32, data_ptr: *const u8, data_len: u32, format: u32) {
+    // Format 2 is reserved for the HTML companion (see set_clipboard_html).
+    if format == CLIP_FORMAT_HTML {
+        return;
+    }
+    clipboard_send(channel_id, data_ptr, data_len, format, CLIP_MAX_TEXT);
+}
+
+extern "C" fn export_set_clipboard_html(channel_id: u32, data_ptr: *const u8, data_len: u32) {
+    clipboard_send(channel_id, data_ptr, data_len, CLIP_FORMAT_HTML, CLIP_MAX_HTML);
+}
+
+/// Fetch clipboard item `want` (0 = text, 2 = HTML companion).
+fn clipboard_fetch(
     channel_id: u32,
     sub_id: u32,
     out_ptr: *mut u8,
     out_cap: u32,
     out_format: *mut u32,
+    want: u32,
 ) -> u32 {
     if out_ptr.is_null() || out_cap == 0 {
         return 0;
@@ -838,12 +868,12 @@ extern "C" fn export_get_clipboard(
 
     let tid = syscall::get_tid();
     // Send request — shm_id field is 0 (compositor provides its own SHM).
-    let cmd: [u32; 5] = [CMD_GET_CLIPBOARD, 0, out_cap, tid, 0];
+    let cmd: [u32; 5] = [CMD_GET_CLIPBOARD, 0, out_cap, tid, want];
     syscall::evt_chan_emit(channel_id, &cmd);
 
     // Poll for RESP_CLIPBOARD_DATA
     let mut response = [0u32; 5];
-    for _ in 0..50 {
+    for _ in 0..if want == 0 { 50 } else { 200 } {
         while poll_response(sub_id, &mut response) {
             if response[0] == RESP_CLIPBOARD_DATA && response[4] == tid {
                 let comp_shm_id = response[1];
@@ -877,6 +907,25 @@ extern "C" fn export_get_clipboard(
 
     // Timeout
     0
+}
+
+extern "C" fn export_get_clipboard(
+    channel_id: u32,
+    sub_id: u32,
+    out_ptr: *mut u8,
+    out_cap: u32,
+    out_format: *mut u32,
+) -> u32 {
+    clipboard_fetch(channel_id, sub_id, out_ptr, out_cap, out_format, 0)
+}
+
+extern "C" fn export_get_clipboard_html(
+    channel_id: u32,
+    sub_id: u32,
+    out_ptr: *mut u8,
+    out_cap: u32,
+) -> u32 {
+    clipboard_fetch(channel_id, sub_id, out_ptr, out_cap, core::ptr::null_mut(), CLIP_FORMAT_HTML)
 }
 
 extern "C" fn export_create_vram_window(

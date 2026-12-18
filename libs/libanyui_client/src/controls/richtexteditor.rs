@@ -165,6 +165,84 @@ impl RichTextEditor {
         (lib().richtext_char_count)(self.ctrl.id)
     }
 
+    /// Content as HTML with images embedded as `data:` URIs (for storage).
+    pub fn html_embedded(&self) -> String {
+        let id = self.ctrl.id;
+        self.read(|p, n| (lib().richtext_get_html_embedded)(id, p, n))
+    }
+
+    /// Insert an inline image from PNG/JPEG/GIF file bytes at the caret.
+    /// Returns false for unsupported or too large images.
+    pub fn insert_image(&self, data: &[u8]) -> bool {
+        (lib().richtext_insert_image)(self.ctrl.id, data.as_ptr(), data.len() as u32) != 0
+    }
+
+    /// Make an image available to `cid:<cid>` references of the next `set_html`.
+    pub fn add_resource(&self, cid: &str, data: &[u8]) -> bool {
+        (lib().richtext_add_resource)(
+            self.ctrl.id,
+            cid.as_ptr(),
+            cid.len() as u32,
+            data.as_ptr(),
+            data.len() as u32,
+        ) != 0
+    }
+
+    /// Images referenced by the text as `(content id, mime type, file bytes)`.
+    /// Their `<img src="cid:...">` references appear in `html()`.
+    pub fn images(&self) -> alloc::vec::Vec<(String, String, alloc::vec::Vec<u8>)> {
+        let id = self.ctrl.id;
+        let n = (lib().richtext_image_count)(id);
+        let mut out = alloc::vec::Vec::new();
+        for i in 0..n {
+            let cid = self.read(|p, c| (lib().richtext_image_info)(id, i, 0, p, c));
+            let mime = self.read(|p, c| (lib().richtext_image_info)(id, i, 1, p, c));
+            let len = (lib().richtext_image_info)(id, i, 2, core::ptr::null_mut(), 0) as usize;
+            let mut data = vec![0u8; len];
+            if len > 0 {
+                (lib().richtext_image_info)(id, i, 2, data.as_mut_ptr(), len as u32);
+            }
+            out.push((cid, mime, data));
+        }
+        out
+    }
+
+    /// Select the next (or previous) occurrence of `text`; false if none.
+    pub fn find(&self, text: &str, match_case: bool, backwards: bool) -> bool {
+        let flags = match_case as u32 | (backwards as u32) << 1;
+        (lib().richtext_find)(self.ctrl.id, text.as_ptr(), text.len() as u32, flags) != 0
+    }
+
+    pub fn count_matches(&self, text: &str, match_case: bool) -> u32 {
+        (lib().richtext_count)(self.ctrl.id, text.as_ptr(), text.len() as u32, match_case as u32)
+    }
+
+    /// Replace the selected match (then select the next); returns 1 if replaced.
+    pub fn replace_current(&self, text: &str, with: &str, match_case: bool) -> u32 {
+        (lib().richtext_replace)(
+            self.ctrl.id,
+            text.as_ptr(),
+            text.len() as u32,
+            with.as_ptr(),
+            with.len() as u32,
+            match_case as u32,
+            0,
+        )
+    }
+
+    /// Replace every occurrence; returns the count.
+    pub fn replace_all(&self, text: &str, with: &str, match_case: bool) -> u32 {
+        (lib().richtext_replace)(
+            self.ctrl.id,
+            text.as_ptr(),
+            text.len() as u32,
+            with.as_ptr(),
+            with.len() as u32,
+            match_case as u32,
+            1,
+        )
+    }
+
     pub fn on_text_changed(&self, mut f: impl FnMut(&TextChangedEvent) + 'static) {
         let (thunk, ud) = events::register(move |id, _| f(&TextChangedEvent { id }));
         (lib().on_change_fn)(self.ctrl.id, thunk, ud);

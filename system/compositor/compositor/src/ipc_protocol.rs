@@ -181,6 +181,12 @@ pub const CMD_SET_CLIPBOARD: u32 = 0x1011;
 /// compositor-owned shm_id. App maps that SHM, copies the data, and unmaps.
 pub const CMD_GET_CLIPBOARD: u32 = 0x1012;
 
+/// Clipboard format of the HTML companion item. Set with CMD_SET_CLIPBOARD
+/// (format 2, after the text) and fetched with CMD_GET_CLIPBOARD where
+/// cmd[4] = 2 (the response then reports the full length even if it exceeds
+/// the requested capacity). Any text set clears it.
+pub const CLIPBOARD_FORMAT_HTML: u32 = 2;
+
 // ── App → Compositor: Notification Commands ──────────────────────────────
 
 /// Show a notification banner.

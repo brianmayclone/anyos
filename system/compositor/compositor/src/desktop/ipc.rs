@@ -624,7 +624,10 @@ impl Desktop {
                 let shm_id = cmd[1];
                 let len = cmd[2] as usize;
                 let format = cmd[3];
-                if shm_id == 0 || len == 0 || len > 65536 {
+                // Format 2 = HTML companion of the current text (up to 16 MiB).
+                let is_html = format == proto::CLIPBOARD_FORMAT_HTML;
+                let max = if is_html { 16 * 1024 * 1024 } else { 65536 };
+                if shm_id == 0 || len == 0 || len > max {
                     anyos_std::println!("[clipboard] SET rejected: shm={} len={}", shm_id, len);
                     return None;
                 }
@@ -634,13 +637,15 @@ impl Desktop {
                     return None;
                 }
                 let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, len) };
-                self.clipboard_data = data.to_vec();
-                self.clipboard_format = format;
+                if is_html {
+                    self.clipboard_html = data.to_vec();
+                } else {
+                    self.clipboard_data = data.to_vec();
+                    self.clipboard_format = format;
+                    // A new text invalidates the companion of the old one.
+                    self.clipboard_html = Vec::new();
+                }
                 anyos_std::ipc::shm_unmap(shm_id);
-                let preview_len = len.min(40);
-                let preview =
-                    core::str::from_utf8(&self.clipboard_data[..preview_len]).unwrap_or("(binary)");
-                anyos_std::println!("[clipboard] SET ok: {} bytes, preview='{}'", len, preview);
                 None
             }
             proto::CMD_GET_CLIPBOARD => {
@@ -648,12 +653,15 @@ impl Desktop {
                 let _legacy_shm = cmd[1];
                 let capacity = cmd[2] as usize;
                 let requester_tid = cmd[3];
+                let want_html = cmd[4] == proto::CLIPBOARD_FORMAT_HTML;
                 let target = self.get_ipc_target_for_tid(requester_tid);
 
-                let copy_len =
-                    self.clipboard_data
-                        .len()
-                        .min(if capacity > 0 { capacity } else { 65536 });
+                let (src_ptr, src_len, src_format) = if want_html {
+                    (self.clipboard_html.as_ptr(), self.clipboard_html.len(), proto::CLIPBOARD_FORMAT_HTML)
+                } else {
+                    (self.clipboard_data.as_ptr(), self.clipboard_data.len(), self.clipboard_format)
+                };
+                let copy_len = src_len.min(if capacity > 0 { capacity } else { 65536 });
                 if copy_len == 0 {
                     return Some((
                         target,
@@ -661,7 +669,7 @@ impl Desktop {
                             proto::RESP_CLIPBOARD_DATA,
                             0,
                             0,
-                            self.clipboard_format,
+                            src_format,
                             requester_tid,
                         ],
                     ));
@@ -705,18 +713,21 @@ impl Desktop {
                 // Copy clipboard data into compositor-owned SHM.
                 unsafe {
                     core::ptr::copy_nonoverlapping(
-                        self.clipboard_data.as_ptr(),
+                        src_ptr,
                         self.clipboard_shm_addr as *mut u8,
                         copy_len,
                     );
                 }
+                // The companion reports its full length so the client can
+                // size a buffer; text keeps the historical capped length.
+                let reported = if want_html { src_len as u32 } else { copy_len as u32 };
                 Some((
                     target,
                     [
                         proto::RESP_CLIPBOARD_DATA,
                         self.clipboard_shm_id,
-                        copy_len as u32,
-                        self.clipboard_format,
+                        reported,
+                        src_format,
                         requester_tid,
                     ],
                 ))

@@ -51,6 +51,7 @@ pub mod table_view;
 pub mod tag;
 pub mod text_editor;
 pub mod rich_text_doc;
+pub mod rich_text_img;
 pub mod rich_text_editor;
 pub mod textarea;
 pub mod textfield;

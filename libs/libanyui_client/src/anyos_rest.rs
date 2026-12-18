@@ -241,6 +241,14 @@ struct AnyuiLib {
     richtext_char_count: extern "C" fn(u32) -> u32,
     richtext_set_signature: extern "C" fn(u32, *const u8, u32, u32),
     richtext_has_signature: extern "C" fn(u32) -> u32,
+    richtext_get_html_embedded: extern "C" fn(u32, *mut u8, u32) -> u32,
+    richtext_insert_image: extern "C" fn(u32, *const u8, u32) -> u32,
+    richtext_add_resource: extern "C" fn(u32, *const u8, u32, *const u8, u32) -> u32,
+    richtext_image_count: extern "C" fn(u32) -> u32,
+    richtext_image_info: extern "C" fn(u32, u32, u32, *mut u8, u32) -> u32,
+    richtext_find: extern "C" fn(u32, *const u8, u32, u32) -> u32,
+    richtext_count: extern "C" fn(u32, *const u8, u32, u32) -> u32,
+    richtext_replace: extern "C" fn(u32, *const u8, u32, *const u8, u32, u32, u32) -> u32,
     // AutoCompleteTextField
     autocomplete_set_suggestions: extern "C" fn(u32, *const u8, u32),
     // ComboBox
@@ -397,6 +405,8 @@ struct AnyuiLib {
     // Clipboard
     clipboard_set: extern "C" fn(*const u8, u32),
     clipboard_get: extern "C" fn(*mut u8, u32) -> u32,
+    clipboard_set_html: extern "C" fn(*const u8, u32),
+    clipboard_get_html: extern "C" fn(*mut u8, u32) -> u32,
     // Size/Position query
     get_size: extern "C" fn(u32, *mut u32, *mut u32),
     get_position: extern "C" fn(u32, *mut i32, *mut i32),
@@ -594,6 +604,14 @@ pub fn init() -> bool {
             richtext_char_count: resolve(&handle, "anyui_richtext_char_count"),
             richtext_set_signature: resolve(&handle, "anyui_richtext_set_signature"),
             richtext_has_signature: resolve(&handle, "anyui_richtext_has_signature"),
+            richtext_get_html_embedded: resolve(&handle, "anyui_richtext_get_html_embedded"),
+            richtext_insert_image: resolve(&handle, "anyui_richtext_insert_image"),
+            richtext_add_resource: resolve(&handle, "anyui_richtext_add_resource"),
+            richtext_image_count: resolve(&handle, "anyui_richtext_image_count"),
+            richtext_image_info: resolve(&handle, "anyui_richtext_image_info"),
+            richtext_find: resolve(&handle, "anyui_richtext_find"),
+            richtext_count: resolve(&handle, "anyui_richtext_count"),
+            richtext_replace: resolve(&handle, "anyui_richtext_replace"),
             // AutoCompleteTextField
             autocomplete_set_suggestions: resolve(&handle, "anyui_autocomplete_set_suggestions"),
             // ComboBox
@@ -761,6 +779,8 @@ pub fn init() -> bool {
             // Clipboard
             clipboard_set: resolve(&handle, "anyui_clipboard_set"),
             clipboard_get: resolve(&handle, "anyui_clipboard_get"),
+            clipboard_set_html: resolve(&handle, "anyui_clipboard_set_html"),
+            clipboard_get_html: resolve(&handle, "anyui_clipboard_get_html"),
             // Size/Position query
             get_size: resolve(&handle, "anyui_get_size"),
             get_position: resolve(&handle, "anyui_get_position"),
@@ -2003,6 +2023,25 @@ pub fn clipboard_set(text: &str) {
 /// Copy a byte slice to the system clipboard.
 pub fn clipboard_set_bytes(data: &[u8]) {
     (lib().clipboard_set)(data.as_ptr(), data.len() as u32);
+}
+
+/// Attach an HTML version to the text just copied with [`clipboard_set`].
+/// Rich text editors paste it formatted; other apps keep seeing the text.
+/// Images may be embedded as `data:` URIs (up to 16 MB).
+pub fn clipboard_set_html(html: &str) {
+    (lib().clipboard_set_html)(html.as_ptr(), html.len() as u32);
+}
+
+/// HTML version of the current clipboard text, if its source provided one.
+pub fn clipboard_get_html() -> Option<alloc::string::String> {
+    let need = (lib().clipboard_get_html)(core::ptr::null_mut(), 0) as usize;
+    if need == 0 {
+        return None;
+    }
+    let mut buf = alloc::vec![0u8; need];
+    let got = (lib().clipboard_get_html)(buf.as_mut_ptr(), need as u32) as usize;
+    buf.truncate(got.min(need));
+    Some(alloc::string::String::from_utf8_lossy(&buf).into_owned())
 }
 
 /// Get text from the system clipboard into a buffer.

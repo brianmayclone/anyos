@@ -97,6 +97,14 @@ EXPORTS
     anyui_richtext_char_count
     anyui_richtext_set_signature
     anyui_richtext_has_signature
+    anyui_richtext_get_html_embedded
+    anyui_richtext_insert_image
+    anyui_richtext_add_resource
+    anyui_richtext_image_count
+    anyui_richtext_image_info
+    anyui_richtext_find
+    anyui_richtext_count
+    anyui_richtext_replace
 anyui_autocomplete_set_suggestions
 anyui_combobox_set_items
 anyui_combobox_set_placeholder
@@ -217,6 +225,8 @@ anyui_marshal_set_text
     anyui_get_key_info
     anyui_clipboard_set
     anyui_clipboard_get
+    anyui_clipboard_set_html
+    anyui_clipboard_get_html
     anyui_get_size
     anyui_get_position
     anyui_get_abs_position

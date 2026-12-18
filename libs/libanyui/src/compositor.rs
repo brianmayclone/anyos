@@ -130,6 +130,13 @@ struct LibcompositorExports {
     exit_fullscreen: extern "C" fn(channel_id: u32, window_id: u32),
 
     set_menubar_visible: extern "C" fn(channel_id: u32, visible: u32),
+
+    try_add_status_icon: usize,
+
+    set_clipboard_html: extern "C" fn(channel_id: u32, data_ptr: *const u8, data_len: u32),
+
+    get_clipboard_html:
+        extern "C" fn(channel_id: u32, sub_id: u32, out_ptr: *mut u8, out_cap: u32) -> u32,
 }
 
 fn exports() -> &'static LibcompositorExports {
@@ -349,7 +356,7 @@ pub fn clipboard_set(text: &[u8]) {
 /// Get text from the system clipboard. Returns None if empty.
 pub fn clipboard_get() -> Option<alloc::vec::Vec<u8>> {
     let st = crate::state();
-    let mut buf = [0u8; 4096];
+    let mut buf = alloc::vec![0u8; 65536];
     let mut format: u32 = 0;
     let len = (exports().get_clipboard)(
         st.channel_id,
@@ -361,8 +368,32 @@ pub fn clipboard_get() -> Option<alloc::vec::Vec<u8>> {
     if len == 0 {
         return None;
     }
-    let actual = (len as usize).min(buf.len());
-    Some(buf[..actual].to_vec())
+    buf.truncate((len as usize).min(buf.len()));
+    Some(buf)
+}
+
+/// Attach an HTML version to the text just set with [`clipboard_set`].
+pub fn clipboard_set_html(html: &[u8]) {
+    let st = crate::state();
+    (exports().set_clipboard_html)(st.channel_id, html.as_ptr(), html.len() as u32);
+}
+
+/// HTML version of the current clipboard text, if the source provided one.
+pub fn clipboard_get_html() -> Option<alloc::vec::Vec<u8>> {
+    let st = crate::state();
+    // Learn the size first (one byte), then fetch everything.
+    let mut probe = [0u8; 1];
+    let total = (exports().get_clipboard_html)(st.channel_id, st.sub_id, probe.as_mut_ptr(), 1) as usize;
+    if total == 0 || total > 16 * 1024 * 1024 {
+        return None;
+    }
+    let mut buf = alloc::vec![0u8; total];
+    let got = (exports().get_clipboard_html)(st.channel_id, st.sub_id, buf.as_mut_ptr(), total as u32) as usize;
+    if got == 0 {
+        return None;
+    }
+    buf.truncate(got.min(total));
+    Some(buf)
 }
 
 // ── Surface helpers ──────────────────────────────────────────────────

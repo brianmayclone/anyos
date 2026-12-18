@@ -3,11 +3,13 @@
 //! per-paragraph formatting (alignment, bullet/numbered lists, quote levels,
 //! indentation). Exports to HTML and plain text.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 use super::rich_text_doc::*;
+use super::rich_text_img::decode_image;
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 
 // Property ids for set_prop / get_prop.
@@ -90,6 +92,27 @@ pub struct RichTextEditor {
     last_kind: EditKind,
 }
 
+/// True if clipboard text is clearly an HTML document or fragment.
+fn looks_like_html(s: &str) -> bool {
+    let t = s.trim();
+    if !t.starts_with('<') || !t.ends_with('>') {
+        return false;
+    }
+    let head: String = t.chars().take(40).collect::<String>().to_ascii_lowercase();
+    if head.starts_with("<!doctype html")
+        || head.starts_with("<html")
+        || head.starts_with("<!--startfragment")
+        || head.starts_with("<body")
+        || head.starts_with("<meta")
+    {
+        return true;
+    }
+    let low = t.to_ascii_lowercase();
+    ["</p>", "</div>", "</span>", "</b>", "</a>", "</li>", "</td>", "<br>", "<br/>", "<img "]
+        .iter()
+        .any(|m| low.contains(m))
+}
+
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -162,6 +185,21 @@ impl RichTextEditor {
         }
     }
 
+    /// Physical display size of inline image `id`.
+    fn img_dims(&self, id: u16) -> (i32, i32) {
+        let img = match self.doc.image(id) {
+            Some(i) => i,
+            None => return (0, 0),
+        };
+        let max_w = (self.text_base.base.w as i32 - 40).max(40);
+        let (mut w, mut h) = (img.dw as i32, img.dh as i32);
+        if w > max_w {
+            h = (h * max_w / w).max(1);
+            w = max_w;
+        }
+        (crate::theme::scale_i32(w.max(1)), crate::theme::scale_i32(h.max(1)))
+    }
+
     fn line_height_px(px: u16) -> i32 {
         px as i32 * 5 / 4 + 1
     }
@@ -181,9 +219,16 @@ impl RichTextEditor {
             while j < b && self.doc.styles[j] == st {
                 j += 1;
             }
+            if st.image != 0 {
+                total += self.img_dims(st.image).0 * (j - i) as i32;
+                i = j;
+                continue;
+            }
             buf.clear();
             for c in &self.doc.chars[i..j] {
-                buf.push(*c);
+                if *c != OBJ_CHAR {
+                    buf.push(*c);
+                }
             }
             let (w, _) =
                 crate::draw::measure_text_ex(buf.as_bytes(), Self::style_font(&st), self.style_px(&st));
@@ -285,10 +330,14 @@ impl RichTextEditor {
                         vis_end -= 1;
                     }
                     let mut max_px = 0u16;
+                    let mut img_h = 0i32;
                     for st in &self.doc.styles[line_start..line_end] {
                         max_px = max_px.max(self.style_px(st));
+                        if st.image != 0 {
+                            img_h = img_h.max(self.img_dims(st.image).1 + s(2));
+                        }
                     }
-                    let h = Self::line_height_px(max_px);
+                    let h = Self::line_height_px(max_px).max(img_h);
                     let mut x = left;
                     if attr.align != 0 {
                         let vw = self.measure(line_start, vis_end);
@@ -459,7 +508,7 @@ impl RichTextEditor {
 
     fn selected_text(&self) -> String {
         let (a, b) = self.sel_range();
-        self.doc.chars[a..b].iter().collect()
+        self.doc.chars[a..b].iter().filter(|&&c| c != OBJ_CHAR).collect()
     }
 
     fn move_cursor(&mut self, pos: usize, extend: bool) {
@@ -475,6 +524,11 @@ impl RichTextEditor {
 
     /// The insertion style follows the character before the caret.
     fn sync_cur_style(&mut self) {
+        self.sync_cur_style_inner();
+        self.cur_style.image = 0;
+    }
+
+    fn sync_cur_style_inner(&mut self) {
         if self.has_selection() {
             let (a, _) = self.sel_range();
             if a < self.doc.styles.len() {
@@ -625,6 +679,7 @@ impl RichTextEditor {
                         self.insert_at_cursor(' ');
                     }
                 }
+                OBJ_CHAR => {}
                 c => self.insert_at_cursor(c),
             }
         }
@@ -632,7 +687,72 @@ impl RichTextEditor {
         self.after_edit();
     }
 
+    /// Insert a rich fragment (copied from an editor or parsed from HTML).
+    fn insert_doc(&mut self, frag: &Doc) {
+        if frag.chars.is_empty() || self.doc.chars.len() + frag.chars.len() >= MAX_CHARS {
+            return;
+        }
+        self.snapshot(EditKind::None);
+        self.delete_selection();
+        let n = self.doc.splice_doc(self.cursor, frag);
+        self.cursor += n;
+        self.anchor = self.cursor;
+        self.pref_x = None;
+        self.after_edit();
+    }
+
+    /// Insert an inline image from an encoded PNG/JPEG/GIF file.
+    pub(crate) fn insert_image(&mut self, data: &[u8]) -> bool {
+        if self.read_only || data.len() > 12 * 1024 * 1024 {
+            return false;
+        }
+        let img = match decode_image(data.to_vec(), None) {
+            Some(i) => Rc::new(i),
+            None => return false,
+        };
+        self.snapshot(EditKind::None);
+        self.delete_selection();
+        let id = self.doc.import_image(&img);
+        if id == 0 {
+            return false;
+        }
+        let pos = self.cursor;
+        self.doc.chars.insert(pos, OBJ_CHAR);
+        self.doc.styles.insert(pos, Style { image: id, ..Style::DEFAULT });
+        self.cursor = pos + 1;
+        self.anchor = self.cursor;
+        self.pref_x = None;
+        self.after_edit();
+        true
+    }
+
+    /// Make an image available to `cid:` references of later `set_html` calls.
+    pub(crate) fn add_resource(&mut self, cid: &str, data: &[u8]) -> bool {
+        match decode_image(data.to_vec(), Some(cid)) {
+            Some(img) => {
+                self.doc.resources.retain(|r| r.cid != img.cid);
+                self.doc.resources.push(Rc::new(img));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Images still used by the text: `(content id, mime, data)`.
+    pub(crate) fn used_image(&self, n: usize) -> Option<Rc<crate::controls::rich_text_img::ImageData>> {
+        let ids = self.doc.used_images();
+        let id = *ids.get(n)?;
+        self.doc.image(id).cloned()
+    }
+
+    pub(crate) fn used_image_count(&self) -> usize {
+        self.doc.used_images().len()
+    }
+
     fn type_char(&mut self, ch: char) {
+        if ch == OBJ_CHAR {
+            return;
+        }
         self.snapshot(EditKind::Typing);
         self.delete_selection();
         self.insert_at_cursor(ch);
@@ -923,7 +1043,10 @@ impl RichTextEditor {
         if self.has_selection() {
             let (a, b) = self.sel_range();
             for st in &mut self.doc.styles[a..b] {
-                *st = Style::DEFAULT;
+                *st = Style {
+                    image: st.image,
+                    ..Style::DEFAULT
+                };
             }
         }
         self.cur_style = Style::DEFAULT;
@@ -940,12 +1063,23 @@ impl RichTextEditor {
     // ── Clipboard ────────────────────────────────────────────────────
 
     fn copy(&self) -> bool {
-        if self.has_selection() {
-            crate::compositor::clipboard_set(self.selected_text().as_bytes());
-            true
-        } else {
-            false
+        if !self.has_selection() {
+            return false;
         }
+        let (a, b) = self.sel_range();
+        let mut plain = self.selected_text();
+        if plain.is_empty() {
+            // Only images selected: the text item must not be empty.
+            plain.push(' ');
+        }
+        crate::compositor::clipboard_set(plain.as_bytes());
+        // The formatted version (images as data: URIs) travels as the HTML
+        // companion of the text, so other editors can paste it formatted.
+        let html = self.doc.slice(a, b).to_html_ex(self.base_size(), true);
+        if html.len() <= 16 * 1024 * 1024 {
+            crate::compositor::clipboard_set_html(html.as_bytes());
+        }
+        true
     }
 
     fn cut(&mut self) -> bool {
@@ -959,18 +1093,200 @@ impl RichTextEditor {
         true
     }
 
-    fn paste(&mut self) -> bool {
+    /// Paste: the HTML companion of the clipboard text if there is one,
+    /// parsed HTML if the text itself is an HTML document, otherwise plain
+    /// text (`plain_only` forces the latter).
+    fn paste_ex(&mut self, plain_only: bool) -> bool {
         if self.read_only {
             return false;
         }
-        if let Some(clip) = crate::compositor::clipboard_get() {
-            let s = String::from_utf8_lossy(&clip).into_owned();
-            if !s.is_empty() {
-                self.insert_text(&s);
+        if !plain_only {
+            if let Some(h) = crate::compositor::clipboard_get_html() {
+                let mut frag = Doc::new();
+                frag.set_html(&String::from_utf8_lossy(&h));
+                if !frag.chars.is_empty() {
+                    self.insert_doc(&frag);
+                    return true;
+                }
+            }
+        }
+        let s = match crate::compositor::clipboard_get() {
+            Some(clip) => String::from_utf8_lossy(&clip).into_owned(),
+            None => String::new(),
+        };
+        if !plain_only && looks_like_html(&s) {
+            let mut frag = Doc::new();
+            frag.set_html(&s);
+            if !frag.chars.is_empty() {
+                self.insert_doc(&frag);
                 return true;
             }
         }
+        if !s.is_empty() {
+            self.insert_text(&s);
+            return true;
+        }
         false
+    }
+
+    fn paste(&mut self) -> bool {
+        self.paste_ex(false)
+    }
+
+    // ── Find / replace ───────────────────────────────────────────────
+
+    fn fold(c: char, case: bool) -> char {
+        if case {
+            c
+        } else {
+            c.to_lowercase().next().unwrap_or(c)
+        }
+    }
+
+    fn match_at(&self, nd: &[char], pos: usize, case: bool) -> bool {
+        if pos + nd.len() > self.doc.chars.len() {
+            return false;
+        }
+        nd.iter()
+            .enumerate()
+            .all(|(k, &c)| Self::fold(self.doc.chars[pos + k], case) == Self::fold(c, case))
+    }
+
+    fn needle(text: &str) -> Vec<char> {
+        text.chars().filter(|&c| c != '\n' && c != '\r').collect()
+    }
+
+    /// First match at or after `from` (forward) or ending at/before `end`
+    /// (backward), wrapping around the document.
+    fn find_pos(&self, nd: &[char], from: usize, back: bool, case: bool) -> Option<usize> {
+        let n = self.doc.chars.len();
+        let l = nd.len();
+        if l == 0 || l > n {
+            return None;
+        }
+        if !back {
+            let from = from.min(n - l + 1);
+            for p in (from..=n - l).chain(0..from) {
+                if self.match_at(nd, p, case) {
+                    return Some(p);
+                }
+            }
+            return None;
+        }
+        let upper = if from >= l { Some((from - l).min(n - l)) } else { None };
+        if let Some(u) = upper {
+            for p in (0..=u).rev() {
+                if self.match_at(nd, p, case) {
+                    return Some(p);
+                }
+            }
+        }
+        let lo = upper.map(|u| u + 1).unwrap_or(0);
+        for p in (lo..=n - l).rev() {
+            if self.match_at(nd, p, case) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    /// Select the next/previous occurrence. `flags`: 1 = match case, 2 = backwards.
+    pub(crate) fn find(&mut self, text: &str, flags: u32) -> bool {
+        let nd = Self::needle(text);
+        let (sa, sb) = self.sel_range();
+        let back = flags & 2 != 0;
+        let from = if back { sa } else { sb };
+        match self.find_pos(&nd, from, back, flags & 1 != 0) {
+            Some(p) => {
+                self.anchor = p;
+                self.cursor = p + nd.len();
+                self.last_kind = EditKind::None;
+                self.pref_x = None;
+                self.sync_cur_style();
+                self.ensure_cursor_visible();
+                self.text_base.base.mark_dirty();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn count_matches(&self, text: &str, flags: u32) -> usize {
+        let nd = Self::needle(text);
+        let case = flags & 1 != 0;
+        let n = self.doc.chars.len();
+        if nd.is_empty() || nd.len() > n {
+            return 0;
+        }
+        let mut count = 0;
+        let mut p = 0;
+        while p + nd.len() <= n {
+            if self.match_at(&nd, p, case) {
+                count += 1;
+                p += nd.len();
+            } else {
+                p += 1;
+            }
+        }
+        count
+    }
+
+    fn replace_range(&mut self, a: usize, b: usize, repl: &[char]) {
+        let mut st = self.doc.styles[a];
+        st.image = 0;
+        self.doc.chars.splice(a..b, repl.iter().copied());
+        self.doc.styles.splice(a..b, core::iter::repeat(st).take(repl.len()));
+    }
+
+    /// Replace the current match (and select the next one), or all matches.
+    /// Returns the number of replacements.
+    pub(crate) fn replace(&mut self, text: &str, with: &str, flags: u32, all: bool) -> usize {
+        if self.read_only {
+            return 0;
+        }
+        let nd = Self::needle(text);
+        if nd.is_empty() {
+            return 0;
+        }
+        let repl = Self::needle(with);
+        let case = flags & 1 != 0;
+        if all {
+            let mut count = 0usize;
+            let mut p = 0usize;
+            let mut first = true;
+            while p + nd.len() <= self.doc.chars.len() {
+                if self.match_at(&nd, p, case) {
+                    if first {
+                        self.snapshot(EditKind::None);
+                        first = false;
+                    }
+                    self.replace_range(p, p + nd.len(), &repl);
+                    p += repl.len();
+                    count += 1;
+                } else {
+                    p += 1;
+                }
+            }
+            if count > 0 {
+                let n = self.doc.chars.len();
+                self.cursor = self.cursor.min(n);
+                self.anchor = self.cursor;
+                self.after_edit();
+            }
+            return count;
+        }
+        let (a, b) = self.sel_range();
+        let mut done = 0;
+        if b - a == nd.len() && self.match_at(&nd, a, case) {
+            self.snapshot(EditKind::None);
+            self.replace_range(a, b, &repl);
+            self.cursor = a + repl.len();
+            self.anchor = self.cursor;
+            self.touch();
+            done = 1;
+        }
+        self.find(text, flags & 1);
+        done
     }
 
     // ── Public document API ──────────────────────────────────────────
@@ -999,6 +1315,11 @@ impl RichTextEditor {
 
     pub(crate) fn to_html(&self) -> String {
         self.doc.to_html(self.base_size())
+    }
+
+    /// HTML with images embedded as `data:` URIs (drafts, signatures).
+    pub(crate) fn to_html_embedded(&self) -> String {
+        self.doc.to_html_ex(self.base_size(), true)
     }
 
     pub(crate) fn to_plain(&self, wrap: usize) -> String {
@@ -1240,9 +1561,25 @@ impl Control for RichTextEditor {
                 while j < line.end && self.doc.styles[j] == st {
                     j += 1;
                 }
+                if st.image != 0 {
+                    if let Some(img) = self.doc.image(st.image) {
+                        let (iw, ih) = self.img_dims(st.image);
+                        for _ in i..j {
+                            let iy = ly + line.h - ih - s(1);
+                            img.with_scaled(iw as u32, ih as u32, |px| {
+                                crate::draw::blit_argb(&clipped, x + cx, iy, iw as u32, ih as u32, px);
+                            });
+                            cx += iw;
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
                 buf.clear();
                 for c in &self.doc.chars[i..j] {
-                    buf.push(*c);
+                    if *c != OBJ_CHAR {
+                        buf.push(*c);
+                    }
                 }
                 let px = self.style_px(&st);
                 let fid = Self::style_font(&st);
@@ -1411,7 +1748,7 @@ impl Control for RichTextEditor {
                     };
                 }
                 x if x == b'v' as u32 => {
-                    return if self.paste() {
+                    return if self.paste_ex(shift) {
                         EventResponse::CHANGED
                     } else {
                         EventResponse::CONSUMED

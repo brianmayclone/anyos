@@ -1,0 +1,199 @@
+//! Inline image support for the `RichTextEditor`: image storage, Base64 and
+//! decoding/scaling helpers.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+/// Largest decoded image accepted (pixels).
+const MAX_PIXELS: u64 = 16_000_000;
+/// Decoded pixel data is downscaled to fit this box (memory).
+const MAX_DECODED_SIDE: u32 = 1600;
+/// Default display width limit (logical px) for newly inserted images.
+const MAX_DISPLAY_W: u32 = 600;
+
+/// One inline image: the original encoded file (sent as-is) plus decoded
+/// pixels for display.
+pub struct ImageData {
+    pub mime: String,
+    pub cid: String,
+    /// Original encoded bytes (PNG/JPEG/GIF).
+    pub data: Vec<u8>,
+    /// Display size in logical pixels (also exported as width/height).
+    pub dw: u32,
+    pub dh: u32,
+    /// Decoded pixel buffer size.
+    pub pw: u32,
+    pub ph: u32,
+    pub pixels: Vec<u32>,
+    /// Last scaled copy `(w, h, pixels)`.
+    pub cache: RefCell<Option<(u32, u32, Vec<u32>)>>,
+}
+
+impl ImageData {
+    /// Run `f` with the pixels scaled to `w`×`h`.
+    pub fn with_scaled<R>(&self, w: u32, h: u32, f: impl FnOnce(&[u32]) -> R) -> R {
+        if w == self.pw && h == self.ph {
+            return f(&self.pixels);
+        }
+        let mut cache = self.cache.borrow_mut();
+        let fresh = match &*cache {
+            Some((cw, ch, _)) => *cw == w && *ch == h,
+            None => false,
+        };
+        if !fresh {
+            *cache = Some((w, h, resize(&self.pixels, self.pw, self.ph, w, h)));
+        }
+        match &*cache {
+            Some((_, _, px)) => f(px),
+            None => f(&[]),
+        }
+    }
+}
+
+/// Scale ARGB pixels (box filter when shrinking, nearest when enlarging).
+pub fn resize(src: &[u32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u32> {
+    if dw == 0 || dh == 0 || sw == 0 || sh == 0 || src.len() < (sw as usize) * (sh as usize) {
+        return vec![0; (dw as usize) * (dh as usize)];
+    }
+    let mut out = vec![0u32; (dw as usize) * (dh as usize)];
+    for y in 0..dh as u64 {
+        let sy0 = (y * sh as u64 / dh as u64) as u32;
+        let sy1 = (((y + 1) * sh as u64 / dh as u64) as u32).max(sy0 + 1).min(sh);
+        for x in 0..dw as u64 {
+            let sx0 = (x * sw as u64 / dw as u64) as u32;
+            let sx1 = (((x + 1) * sw as u64 / dw as u64) as u32).max(sx0 + 1).min(sw);
+            let (mut a, mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32, 0u32);
+            for yy in sy0..sy1 {
+                let row = (yy * sw) as usize;
+                for xx in sx0..sx1 {
+                    let p = src[row + xx as usize];
+                    a += p >> 24;
+                    r += (p >> 16) & 0xFF;
+                    g += (p >> 8) & 0xFF;
+                    b += p & 0xFF;
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                out[(y as usize) * (dw as usize) + x as usize] =
+                    ((a / n) << 24) | ((r / n) << 16) | ((g / n) << 8) | (b / n);
+            }
+        }
+    }
+    out
+}
+
+/// MIME type from the file signature (formats every mail client displays).
+pub fn sniff_mime(data: &[u8]) -> Option<&'static str> {
+    if data.len() > 8 && data[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        Some("image/png")
+    } else if data.len() > 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
+        Some("image/jpeg")
+    } else if data.len() > 6 && &data[..4] == b"GIF8" {
+        Some("image/gif")
+    } else {
+        None
+    }
+}
+
+fn content_id(data: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in data {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("img{:016x}@anymail", h)
+}
+
+/// Decode a PNG/JPEG/GIF file. `cid` overrides the generated content id.
+#[cfg(not(host_test))]
+pub fn decode_image(data: Vec<u8>, cid: Option<&str>) -> Option<ImageData> {
+    let mime = sniff_mime(&data)?;
+    let info = libimage_client::probe(&data)?;
+    let (w, h) = (info.width, info.height);
+    if w == 0 || h == 0 || (w as u64) * (h as u64) > MAX_PIXELS {
+        return None;
+    }
+    let mut px = vec![0u32; (w as usize) * (h as usize)];
+    let mut scratch = vec![0u8; info.scratch_needed as usize];
+    libimage_client::decode(&data, &mut px, &mut scratch).ok()?;
+    drop(scratch);
+    let (mut pw, mut ph) = (w, h);
+    if w > MAX_DECODED_SIDE || h > MAX_DECODED_SIDE {
+        let f = (MAX_DECODED_SIDE as u64 * 1000) / w.max(h) as u64;
+        pw = ((w as u64 * f / 1000) as u32).max(1);
+        ph = ((h as u64 * f / 1000) as u32).max(1);
+        px = resize(&px, w, h, pw, ph);
+    }
+    let (mut dw, mut dh) = (w, h);
+    if dw > MAX_DISPLAY_W {
+        dh = ((dh as u64 * MAX_DISPLAY_W as u64) / dw as u64).max(1) as u32;
+        dw = MAX_DISPLAY_W;
+    }
+    Some(ImageData {
+        mime: String::from(mime),
+        cid: match cid {
+            Some(c) if !c.is_empty() => String::from(c),
+            _ => content_id(&data),
+        },
+        data,
+        dw,
+        dh,
+        pw,
+        ph,
+        pixels: px,
+        cache: RefCell::new(None),
+    })
+}
+
+#[cfg(host_test)]
+pub fn decode_image(_data: Vec<u8>, _cid: Option<&str>) -> Option<ImageData> {
+    None
+}
+
+// ── Base64 ───────────────────────────────────────────────────────────
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn b64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
+        out.push(B64[(n >> 18) as usize & 63] as char);
+        out.push(B64[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}

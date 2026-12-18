@@ -1231,6 +1231,12 @@ pub fn clipboard_get(_buf: &mut [u8]) -> u32 {
     0
 }
 pub fn clipboard_set(_text: &str) {}
+
+pub fn clipboard_set_html(_html: &str) {}
+
+pub fn clipboard_get_html() -> Option<alloc::string::String> {
+    None
+}
 pub fn set_menubar_visible(_visible: bool) {}
 
 pub fn get_key_info() -> KeyEvent {

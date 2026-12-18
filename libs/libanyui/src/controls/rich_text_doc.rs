@@ -3,8 +3,14 @@
 //! HTML (the subset an email composer needs).
 
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+
+use super::rich_text_img::{b64_decode, b64_encode, decode_image, ImageData};
+
+/// Placeholder character of an inline image.
+pub const OBJ_CHAR: char = '\u{FFFC}';
 
 pub const F_BOLD: u8 = 1;
 pub const F_ITALIC: u8 = 2;
@@ -24,6 +30,8 @@ pub struct Style {
     pub size: u8,
     /// 1-based index into `Doc::links`, 0 = no link.
     pub link: u16,
+    /// 1-based index into `Doc::images` (only on `OBJ_CHAR`), 0 = none.
+    pub image: u16,
     /// 0xAARRGGBB, 0 = default text color.
     pub color: u32,
 }
@@ -34,6 +42,7 @@ impl Style {
         font: 0,
         size: 0,
         link: 0,
+        image: 0,
         color: 0,
     };
 }
@@ -75,6 +84,10 @@ pub struct Doc {
     /// One entry per paragraph (`newlines + 1`).
     pub paras: Vec<Para>,
     pub links: Vec<String>,
+    /// Images referenced by `Style::image`.
+    pub images: Vec<Rc<ImageData>>,
+    /// Images available to `cid:` references on HTML import.
+    pub resources: Vec<Rc<ImageData>>,
 }
 
 impl Doc {
@@ -84,6 +97,8 @@ impl Doc {
             styles: Vec::new(),
             paras: alloc::vec![Para::DEFAULT],
             links: Vec::new(),
+            images: Vec::new(),
+            resources: Vec::new(),
         }
     }
 
@@ -93,6 +108,7 @@ impl Doc {
         self.paras.clear();
         self.paras.push(Para::DEFAULT);
         self.links.clear();
+        self.images.clear();
     }
 
     /// Index of the paragraph containing char position `pos`.
@@ -136,6 +152,99 @@ impl Doc {
             return "";
         }
         self.links.get(id as usize - 1).map(|s| s.as_str()).unwrap_or("")
+    }
+
+    // ── Images ───────────────────────────────────────────────────────
+
+    pub fn image(&self, id: u16) -> Option<&Rc<ImageData>> {
+        if id == 0 {
+            return None;
+        }
+        self.images.get(id as usize - 1)
+    }
+
+    /// Register `img` (shared, deduplicated by content id); returns its id.
+    pub fn import_image(&mut self, img: &Rc<ImageData>) -> u16 {
+        if let Some(i) = self.images.iter().position(|x| x.cid == img.cid) {
+            return (i + 1) as u16;
+        }
+        if self.images.len() >= 60000 {
+            return 0;
+        }
+        self.images.push(img.clone());
+        self.images.len() as u16
+    }
+
+    /// Image ids that are still referenced by the text, in document order.
+    pub fn used_images(&self) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        for (c, st) in self.chars.iter().zip(self.styles.iter()) {
+            if *c == OBJ_CHAR && st.image != 0 && !out.contains(&st.image) {
+                out.push(st.image);
+            }
+        }
+        out
+    }
+
+    /// Copy of the range `[a, b)` as a stand-alone document.
+    pub fn slice(&self, a: usize, b: usize) -> Doc {
+        let b = b.min(self.chars.len());
+        let a = a.min(b);
+        let mut d = Doc::new();
+        d.chars = self.chars[a..b].to_vec();
+        d.styles = self.styles[a..b].to_vec();
+        let pa = self.para_index(a);
+        let nl = self.chars[a..b].iter().filter(|&&c| c == '\n').count();
+        let end = (pa + nl + 1).min(self.paras.len());
+        d.paras = self.paras[pa.min(end.saturating_sub(1))..end].to_vec();
+        if d.paras.is_empty() {
+            d.paras.push(Para::DEFAULT);
+        }
+        d.links = self.links.clone();
+        d.images = self.images.clone();
+        d
+    }
+
+    /// Insert `frag` at `pos`; returns the number of chars inserted.
+    pub fn splice_doc(&mut self, pos: usize, frag: &Doc) -> usize {
+        let pos = pos.min(self.chars.len());
+        if frag.chars.is_empty() {
+            return 0;
+        }
+        let pi = self.para_index(pos);
+        let (ps, pe) = self.para_range(pi);
+        let cur_blank = ps == pe && self.paras[pi].is_plain();
+        let mut styles: Vec<Style> = Vec::with_capacity(frag.styles.len());
+        for st in &frag.styles {
+            let mut s = *st;
+            if s.link != 0 {
+                let url = String::from(frag.link_url(s.link));
+                s.link = self.link_id(&url);
+            }
+            if s.image != 0 {
+                s.image = match frag.image(s.image) {
+                    Some(img) => {
+                        let img = img.clone();
+                        self.import_image(&img)
+                    }
+                    None => 0,
+                };
+            }
+            styles.push(s);
+        }
+        let n = frag.chars.len();
+        self.chars.splice(pos..pos, frag.chars.iter().copied());
+        self.styles.splice(pos..pos, styles);
+        let nl = frag.chars.iter().filter(|&&c| c == '\n').count();
+        let sig = self.paras[pi].sig;
+        if cur_blank && !frag.paras[0].is_plain() {
+            self.paras[pi] = Para { sig, ..frag.paras[0] };
+        }
+        for k in 1..=nl {
+            let p = frag.paras[k.min(frag.paras.len() - 1)];
+            self.paras.insert(pi + k, Para { sig, ..p });
+        }
+        n
     }
 
     // ── Signature ────────────────────────────────────────────────────
@@ -190,6 +299,15 @@ impl Doc {
                 if st.link != 0 {
                     let url = String::from(sig.link_url(st.link));
                     st.link = self.link_id(&url);
+                }
+                if st.image != 0 {
+                    st.image = match sig.image(st.image) {
+                        Some(img) => {
+                            let img = img.clone();
+                            self.import_image(&img)
+                        }
+                        None => 0,
+                    };
                 }
                 self.push(sig.chars[k], st);
             }
@@ -288,7 +406,7 @@ impl Doc {
                 prefix.push_str(&m);
             }
             prev_list = p.list;
-            let text: String = self.chars[s..e].iter().collect();
+            let text: String = self.chars[s..e].iter().filter(|&&c| c != OBJ_CHAR).collect();
             if wrap == 0 {
                 out.push_str(&prefix);
                 out.push_str(&text);
@@ -331,6 +449,11 @@ impl Doc {
 
     /// Serialize as an HTML fragment (no `<html>`/`<body>`).
     pub fn to_html(&self, base_size: u16) -> String {
+        self.to_html_ex(base_size, false)
+    }
+
+    /// Like `to_html`; `embed` writes images as `data:` URIs (otherwise `cid:`).
+    pub fn to_html_ex(&self, base_size: u16, embed: bool) -> String {
         let mut out = String::new();
         let mut open_list: u8 = 0;
         let mut in_sig = false;
@@ -386,7 +509,7 @@ impl Doc {
                     out.push_str("<br>");
                 }
             } else {
-                self.html_runs(s, e, base_size, &mut out);
+                self.html_runs(s, e, base_size, embed, &mut out);
             }
             out.push_str(if p.list != 0 { "</li>" } else { "</div>" });
             for _ in 0..p.quote {
@@ -403,7 +526,7 @@ impl Doc {
         out
     }
 
-    fn html_runs(&self, s: usize, e: usize, base_size: u16, out: &mut String) {
+    fn html_runs(&self, s: usize, e: usize, base_size: u16, embed: bool, out: &mut String) {
         let mut i = s;
         while i < e {
             let st = self.styles[i];
@@ -450,7 +573,24 @@ impl Doc {
             }
             for k in i..j {
                 let c = self.chars[k];
-                if c == ' ' {
+                if c == OBJ_CHAR {
+                    if let Some(img) = self.image(st.image) {
+                        out.push_str("<img src=\"");
+                        if embed {
+                            out.push_str("data:");
+                            out.push_str(&img.mime);
+                            out.push_str(";base64,");
+                            out.push_str(&b64_encode(&img.data));
+                        } else {
+                            out.push_str("cid:");
+                            out.push_str(&img.cid);
+                        }
+                        out.push_str(&format!(
+                            "\" width=\"{}\" height=\"{}\" alt=\"\">",
+                            img.dw, img.dh
+                        ));
+                    }
+                } else if c == ' ' {
                     let prev_space = k > s && self.chars[k - 1] == ' ';
                     let next_none = k + 1 >= e;
                     if k == s || prev_space || next_none {
@@ -578,7 +718,7 @@ impl Importer {
                     doc.end_para(self.style);
                     let p = self.para_attr();
                     doc.set_last_para(p);
-                } else if ch != '\r' {
+                } else if ch != '\r' && ch != OBJ_CHAR {
                     doc.push(if ch == '\t' { ' ' } else { ch }, self.style);
                 }
                 continue;
@@ -590,7 +730,7 @@ impl Importer {
                 self.ensure_started(doc);
                 doc.push(' ', self.style);
                 self.last_space = true;
-            } else if ch == '\u{200b}' || ch == '\u{feff}' {
+            } else if ch == '\u{200b}' || ch == '\u{feff}' || ch == OBJ_CHAR {
                 continue;
             } else {
                 self.ensure_started(doc);
@@ -635,9 +775,36 @@ impl Importer {
                 push_frame = false;
             }
             "img" => {
-                let alt = attr_value(attrs, "alt").unwrap_or_default();
-                if !alt.is_empty() {
-                    self.text(doc, &format!("[{}]", alt));
+                let src = attr_value(attrs, "src").unwrap_or_default();
+                let img = if let Some(rest) = src.strip_prefix("data:") {
+                    rest.split_once(',').and_then(|(meta, body)| {
+                        if meta.contains("base64") {
+                            b64_decode(body).and_then(|d| decode_image(d, None))
+                        } else {
+                            None
+                        }
+                    }).map(Rc::new)
+                } else if let Some(cid) = src.strip_prefix("cid:") {
+                    let cid = cid.trim().trim_start_matches('<').trim_end_matches('>');
+                    doc.resources.iter().find(|r| r.cid == cid).cloned()
+                } else {
+                    None
+                };
+                match img {
+                    Some(img) => {
+                        let id = doc.import_image(&img);
+                        if id != 0 {
+                            self.ensure_started(doc);
+                            doc.push(OBJ_CHAR, Style { image: id, ..self.style });
+                            self.last_space = false;
+                        }
+                    }
+                    None => {
+                        let alt = attr_value(attrs, "alt").unwrap_or_default();
+                        if !alt.is_empty() {
+                            self.text(doc, &format!("[{}]", alt));
+                        }
+                    }
                 }
                 push_frame = false;
             }
