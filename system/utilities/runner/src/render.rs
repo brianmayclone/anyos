@@ -89,13 +89,7 @@ pub fn draw(
     if buf.is_null() || stride < w || canvas.get_height() < h {
         return;
     }
-    let light = ui::theme::is_light();
-    let glassy = ui::theme::glassy_active();
-    let (tint, edge, secondary, key, selection) = if light {
-        (if glassy { 0x66f9f9ff } else { 0xcdf9f9ff }, 0xeaffffff, 0xff484957, 0xd1dadce5, 0xff1562c5)
-    } else {
-        (if glassy { 0x681d202a } else { 0xb91d202a }, 0xc5828591, 0xffd0d1db, 0xb05b606c, 0xff185fb9)
-    };
+    let (tint, edge, secondary, key, selection) = palette();
     let text = ink();
     let pixels = unsafe { core::slice::from_raw_parts_mut(buf, (stride * h) as usize) };
     pixels.fill(0);
@@ -274,13 +268,53 @@ fn coverage(f: impl Fn(u32, u32) -> bool) -> u32 {
     n
 }
 
-pub fn card(canvas:&ui::Canvas,w:u32,h:u32,color:u32) {
+pub fn palette()->(u32,u32,u32,u32,u32){
+    let light = ui::theme::is_light();
+    let glassy = ui::theme::glassy_active();
+    if light {
+        (if glassy { 0x66f9f9ff } else { 0xcdf9f9ff }, 0xeaffffff, 0xff484957, 0xd1dadce5, 0xff1562c5)
+    } else {
+        (if glassy { 0x681d202a } else { 0xb91d202a }, 0xc5828591, 0xffd0d1db, 0xb05b606c, 0xff185fb9)
+    }
+}
+
+pub fn card(canvas:&ui::Canvas,w:u32,h:u32,markers:&[(u32,u8)]) {
     let stride=canvas.get_stride();
     let buf=canvas.get_buffer();
     if buf.is_null() || stride<w || canvas.get_height()<h{return;}
     let pixels=unsafe{core::slice::from_raw_parts_mut(buf,(stride*h) as usize)};
     pixels.fill(0);
     let mut panel=Panel{pixels,stride};
-    panel.round(0,0,w,h,20,0x748c9caf);
-    panel.round(1,1,w-2,h-2,19,color);
+    let (tint,edge,secondary,_,_)=palette();
+    panel.round(0,0,w,h,20,edge);
+    panel.round(1,1,w-2,h-2,19,tint);
+    let light=ui::theme::is_light();
+    let accent=if light {0xff1762ce}else{0xff85c4ff};
+    let success=if light {0xff187758}else{0xff6be1b9};
+    // Antialias the fourteen-pixel status badges directly against the tint.
+    for &(y,status) in markers {
+        let color=match status {1=>accent,2=>success,_=>secondary};
+        for j in 0..16 {
+            for i in 0..16 {
+                let n=coverage(|sx,sy|{
+                    let a=(8*i+sx) as i32-64;
+                    let b=(8*j+sy) as i32-64;
+                    let d=a*a+b*b;
+                    match status {
+                        1=>d<=26*26 || (46*46..=58*58).contains(&d),
+                        2=>d<=58*58,
+                        _=>(43*43..=52*52).contains(&d),
+                    }
+                });
+                panel.over(17+i,y+j,(color&0xffffff)|((255*n/16)<<24));
+            }
+        }
+    }
+    for &(y,status) in markers {
+        if status==2 {
+            let y=y as i32+8;
+            canvas.draw_thick_line(22,y,24,y+2,if light{0xffffffff}else{0xff154037},2);
+            canvas.draw_thick_line(24,y+2,28,y-2,if light{0xffffffff}else{0xff154037},2);
+        }
+    }
 }
