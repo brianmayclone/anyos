@@ -5,7 +5,7 @@ use anyos_std::fs;
 
 pub(super) const IO: &str =
     "WXE could not update the application folder. Check access and disk space.";
-pub(super) const UNSUPPORTED:&str="WXE cannot install this MSI yet. This package is invalid or requires unsupported Windows Installer features.";
+pub(crate) const UNSUPPORTED:&str="WXE cannot install this MSI yet. This package is invalid or requires unsupported Windows Installer features.";
 pub(crate) const CHANGED: &str =
     "The installed files differ from this package. No files have been removed.";
 pub(crate) const CANCEL: &str = "Cancelled";
@@ -63,41 +63,104 @@ pub(crate) fn transaction(
     remove: bool,
     mut progress: impl FnMut(usize) -> bool,
 ) -> Result<(), &'static str> {
+    // Build the entire tree before touching disk. Prefix conflicts and
+    // case aliases must not create ambiguous paths on exFAT.
+    use alloc::collections::BTreeMap;
+    let mut folders = BTreeMap::new();
+    let mut entries: BTreeMap<_, (alloc::string::String, bool)> = BTreeMap::new();
+    folders.insert(alloc::string::String::from(dir), 0usize);
+    for (name, _) in files {
+        if dir.len() + 1 + name.len() > 255 {
+            return Err(UNSUPPORTED);
+        }
+        let mut parent = alloc::string::String::from(dir);
+        let mut parts = name.split('/').peekable();
+        while let Some(part) = parts.next() {
+            let folder = parts.peek().is_some();
+            if !super::safe(part) && !(name == RECEIPT && part == RECEIPT) {
+                return Err(UNSUPPORTED);
+            }
+            let path = format!("{parent}/{part}");
+            let key = path.to_ascii_lowercase();
+            if let Some((existing, is_dir)) = entries.get(&key) {
+                if !folder || !*is_dir || existing != &path {
+                    return Err(UNSUPPORTED);
+                }
+            } else {
+                entries.insert(key, (path.clone(), folder));
+                *folders.get_mut(&parent).ok_or(UNSUPPORTED)? += 1;
+                if folder {
+                    folders.insert(path.clone(), 0);
+                }
+            }
+            parent = path;
+        }
+    }
+    let mut changed_dirs = Vec::new();
     if remove {
-        if check(dir, 1).is_none() || fs::read_dir(dir).map_err(|_| CHANGED)?.count() != files.len()
-        {
-            return Err(CHANGED);
+        for (path, count) in &folders {
+            if check(path, 1).is_none()
+                || fs::read_dir(path).map_err(|_| CHANGED)?.count() != *count
+            {
+                return Err(CHANGED);
+            }
         }
         for (name, data) in files {
             if read(&format!("{dir}/{name}"), data.len()).as_deref() != Some(data) {
                 return Err(CHANGED);
             }
         }
-    } else if check(dir, 1).is_some() || fs::mkdir(dir) != 0 {
+    } else if check(dir, 1).is_some() {
         return Err("Choose a package with a new, writable application directory.");
     }
-    let mut error = IO;
     let mut done = 0;
-    for (name, data) in files {
-        if !progress(done) {
-            error = CANCEL;
-            break;
+    let result = (|| {
+        if !remove {
+            // Ordered paths put each parent before its descendants.
+            for path in folders.keys() {
+                if fs::mkdir(path) != 0 {
+                    return Err(IO);
+                }
+                changed_dirs.push(path);
+                if check(path, 1).is_none() {
+                    return Err(IO);
+                }
+            }
         }
-        let path = format!("{dir}/{name}");
-        let ok = if remove {
-            fs::unlink(&path) == 0
-        } else {
-            write(&path, data)
-        };
-        if !ok {
-            break;
+        for (name, data) in files {
+            if !progress(done) {
+                return Err(CANCEL);
+            }
+            let path = format!("{dir}/{name}");
+            let ok = if remove {
+                fs::unlink(&path) == 0
+            } else {
+                write(&path, data)
+            };
+            if !ok {
+                return Err(IO);
+            }
+            done += 1;
         }
-        done += 1;
-    }
-    if done == files.len() && (!remove || fs::unlink(dir) == 0) {
-        return Ok(());
+        if remove {
+            for path in folders.keys().rev() {
+                if fs::unlink(path) != 0 {
+                    return Err(IO);
+                }
+                changed_dirs.push(path);
+            }
+        }
+        Ok(())
+    })();
+    if result.is_ok() {
+        return result;
     }
     let mut restored = true;
+    if remove {
+        for path in changed_dirs.iter().rev() {
+            restored &= fs::mkdir(path) == 0;
+        }
+    }
     for (name, data) in files[..done].iter().rev() {
         let path = format!("{dir}/{name}");
         restored &= if remove {
@@ -107,11 +170,13 @@ pub(crate) fn transaction(
         };
     }
     if !remove {
-        restored &= fs::unlink(dir) == 0
+        for path in changed_dirs.iter().rev() {
+            restored &= fs::unlink(path) == 0;
+        }
     }
-    Err(if restored {
-        error
+    if restored {
+        result
     } else {
-        "WXE could not fully roll back the file changes. Inspect the application folder."
-    })
+        Err("WXE could not fully roll back the file changes. Inspect the application folder.")
+    }
 }

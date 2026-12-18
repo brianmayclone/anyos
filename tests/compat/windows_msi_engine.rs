@@ -73,3 +73,61 @@ fn preview_database() {
     })
     .unwrap();
 }
+
+#[test]
+fn nested_removal_and_cancellation() {
+    use msi::transaction::{transaction, CANCEL, CHANGED, UNSUPPORTED};
+    let root = std::env::temp_dir().join(format!("msi-nested-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("app");
+    let dir = path.to_str().unwrap();
+    let files = vec![
+        ("Assets/Local/test.txt".into(), b"one".to_vec()),
+        ("readme".into(), b"two".to_vec()),
+    ];
+    for conflict in [
+        "Assets",
+        "assets/test.txt",
+        "Assets/Local/Test.txt",
+        "../test.txt",
+    ] {
+        let mut bad = files.clone();
+        bad.push((conflict.into(), Vec::new()));
+        assert_eq!(transaction(dir, &bad, false, |_| true), Err(UNSUPPORTED));
+        assert!(!path.exists());
+    }
+    assert_eq!(transaction(dir, &files, false, |i| i == 0), Err(CANCEL));
+    assert!(!path.exists());
+    transaction(dir, &files, false, |_| true).unwrap();
+    let nested = path.join("Assets/Local/test.txt");
+    assert_eq!(transaction(dir, &files, true, |i| i == 0), Err(CANCEL));
+    assert_eq!(std::fs::read(&nested).unwrap(), b"one");
+    std::fs::write(&nested, b"edit").unwrap();
+    assert_eq!(transaction(dir, &files, true, |_| true), Err(CHANGED));
+    std::fs::write(&nested, b"one").unwrap();
+    let extra = path.join("Assets/extra");
+    std::fs::write(&extra, b"user").unwrap();
+    assert_eq!(transaction(dir, &files, true, |_| true), Err(CHANGED));
+    std::fs::remove_file(extra).unwrap();
+    transaction(dir, &files, true, |_| true).unwrap();
+    assert!(!path.exists());
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+#[ignore = "Set WXE_TEST_NESTED_MSI to the package generated from windows_msi_nested.wxs"]
+fn nested_package() {
+    let data = std::fs::read(std::env::var("WXE_TEST_NESTED_MSI").unwrap()).unwrap();
+    let package = msi::parse(&data).unwrap();
+    assert_eq!(package.directory, "MsiNested");
+    assert_eq!(package.files.len(), 2);
+    assert!(package
+        .files
+        .iter()
+        .any(|(path, _)| path == "Assets/Local/second.txt"));
+    assert!(package.files.iter().any(|(path, _)| path == "hello.txt"));
+    let mut invalid = data.clone();
+    let start = invalid.windows(6).position(|w| w == b"Assets").unwrap();
+    invalid[start..start + 6].copy_from_slice(b"../dir");
+    assert!(msi::parse(&invalid).is_none());
+}

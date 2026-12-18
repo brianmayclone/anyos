@@ -140,6 +140,94 @@ fn strings(db: &Streams) -> Option<Vec<&str>> {
     data.is_empty().then_some(out)
 }
 
+/// Resolve each file-only component into a single new application tree.
+/// The MSI Directory identifiers are references, never filesystem names.
+fn targets<'a>(
+    db: &Streams,
+    pool: &[&'a str],
+) -> Option<(String, BTreeMap<&'a str, (String, &'a str)>)> {
+    let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
+    let feature = db.get("!Feature")?;
+    let links = db.get("!FeatureComponents")?;
+    let comp = db.get("!Component")?;
+    let count = comp.len() / 12;
+    if !(1..=512).contains(&count)
+        || comp.len() != count * 12
+        || feature.len() != 16
+        || word(feature, 2)? != 0
+        || word(feature, 10)? != 0x8001
+        || word(feature, 14)? != 0x8000
+        || links.len() != count * 4
+    {
+        return None;
+    }
+    let mut members = BTreeMap::new();
+    for row in 0..count {
+        if word(links, 2 * row)? != word(feature, 0)?
+            || members
+                .insert(text(links, 2 * (count + row))?, ())
+                .is_some()
+        {
+            return None;
+        }
+    }
+    let dirs = db.get("!Directory")?;
+    let rows = dirs.len() / 6;
+    if rows > 1024 || rows * 6 != dirs.len() {
+        return None;
+    }
+    let mut tree = BTreeMap::new();
+    for r in 0..rows {
+        let id = text(dirs, 2 * r)?;
+        let parent = text(dirs, 2 * (rows + r))?;
+        let name = text(dirs, 2 * (2 * rows + r))?;
+        if id.is_empty() || tree.insert(id, (parent, name)).is_some() {
+            return None;
+        }
+    }
+    if tree.get("TARGETDIR") != Some(&("", "SourceDir"))
+        || tree.get("ProgramFilesFolder") != Some(&("TARGETDIR", "."))
+    {
+        return None;
+    }
+    let mut root = None;
+    let mut paths = BTreeMap::new();
+    for r in 0..count {
+        let id = text(comp, 2 * r)?;
+        members.remove(id)?;
+        if id.is_empty()
+            || word(comp, 2 * (3 * count + r))? != 0x8000
+            || word(comp, 2 * (4 * count + r))? != 0
+        {
+            return None;
+        }
+        let key = text(comp, 2 * (5 * count + r))?;
+        let mut dir = text(comp, 2 * (2 * count + r))?;
+        let mut parts = Vec::new();
+        for _ in 0..16 {
+            if dir == "ProgramFilesFolder" {
+                break;
+            }
+            let &(parent, name) = tree.get(dir)?;
+            if !safe(name) {
+                return None;
+            }
+            parts.push(name);
+            dir = parent;
+        }
+        if dir != "ProgramFilesFolder" {
+            return None;
+        }
+        let base = parts.pop()?;
+        if *root.get_or_insert(base) != base {
+            return None;
+        }
+        parts.reverse();
+        paths.insert(id, (parts.join("/"), key));
+    }
+    Some((root?.into(), paths))
+}
+
 fn plan(db: &Streams) -> Option<Package> {
     for (key, value) in db {
         if !value.is_empty()
@@ -211,34 +299,8 @@ fn plan(db: &Streams) -> Option<Package> {
     if !install {
         return None;
     }
-    let feature = db.get("!Feature")?;
-    let links = db.get("!FeatureComponents")?;
-    let comp = db.get("!Component")?;
-    if feature.len() != 16
-        || word(feature, 10)? != 0x8001
-        || word(feature, 14)? != 0x8000
-        || links.len() != 4
-        || comp.len() != 12
-        || word(links, 0)? != word(feature, 0)?
-        || word(links, 2)? != word(comp, 0)?
-        || word(comp, 6)? != 0x8000
-        || word(comp, 8)? != 0
-    {
-        return None;
-    }
-    let dirs = db.get("!Directory")?;
-    if dirs.len() % 6 != 0 {
-        return None;
-    }
-    let rows = dirs.len() / 6;
-    let row = (0..rows).find(|&r| word(dirs, 2 * r) == word(comp, 4))?;
-    if text(dirs, 2 * (rows + row))? != "ProgramFilesFolder" {
-        return None;
-    }
-    let directory = text(dirs, 2 * (2 * rows + row))?;
-    if !safe(directory) {
-        return None;
-    }
+    let (directory, paths) = targets(db, &pool)?;
+    let mut missing = paths.clone();
     let media = db.get("!Media")?;
     if !matches!(media.len(), 12 | 14) || word(media, 0)? != 0x8001 {
         return None;
@@ -277,9 +339,19 @@ fn plan(db: &Streams) -> Option<Package> {
         *visited = true;
         let id = text(table, 2 * r)?;
         let file = text(table, 4 * rows + 2 * r)?;
+        let owner = text(table, 2 * rows + 2 * r)?;
+        let (subdir, key) = paths.get(owner)?;
+        if key.is_empty() || *key == id {
+            missing.remove(owner);
+        }
+        let path = if subdir.is_empty() {
+            String::from(file)
+        } else {
+            alloc::format!("{subdir}/{file}")
+        };
         if !safe(file)
-            || files.iter().any(|(s, _)| s.eq_ignore_ascii_case(file))
-            || word(table, 2 * rows + 2 * r)? != word(comp, 0)?
+            || path.len() > 220
+            || files.iter().any(|(s, _)| s.eq_ignore_ascii_case(&path))
             || !matches!(
                 word(table, 14 * rows + 2 * r)?,
                 0 | 0x8000 | 0x8200 | 0xc000 | 0xc200
@@ -303,11 +375,14 @@ fn plan(db: &Streams) -> Option<Package> {
                 }
             }
         }
-        files.push((file.into(), bytes));
+        files.push((path, bytes));
+    }
+    if !missing.is_empty() {
+        return None;
     }
     Some(Package {
         name: name.into(),
-        directory: directory.into(),
+        directory,
         files,
     })
 }

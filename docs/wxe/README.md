@@ -53,20 +53,29 @@ Use the original MSI for installation and removal. The CLI accepts
 native anyOS paths, including spaces, and runs without a dialog.
 
 ```text
+wxe msi /inspect /check/Package Demo.MsI
 wxe msi /i /check/Package Demo.MsI
 wxe msi /x /check/Package Demo.MsI
 ```
 
 [WXE's native installer](https://github.com/brianmayclone/anyos/issues/577)
-accepts a limited class of file-only packages. It reads a CFB v3
-database up to 6 MiB, with one level-one feature, one unconditional
-component and one new directory under `C:\Program Files (x86)`.
-The cabinet must be embedded and contain one folder, up to 512 files
+accepts file-only packages with one level-one feature and up to 512
+[unconditional components](https://github.com/brianmayclone/anyos/issues/602).
+The [nested sample](../../tests/compat/windows_msi_nested.wxs) places
+the second component under `Assets/Local`. All files must share a new
+application directory under `C:\Program Files (x86)`.
+The installation database must fit within 6 MiB. Its embedded cabinet
+must contain one cabinet folder, up to 512 files
 and up to 8 MiB of stored or MSZIP-compressed content after extraction.
 Use short ASCII names of at most 54 characters. External media,
-registry writes, shortcuts, custom actions, upgrades and
-[multiple components](https://github.com/brianmayclone/anyos/issues/602)
-are outside this subset.
+registry writes, shortcuts, custom actions and upgrades remain unsupported.
+
+The read-only `/inspect` command accepts a larger subset of CFB v3 and v4
+databases up to 16 MiB. It previews component conditions using the
+[Windows 10 Installer version](https://learn.microsoft.com/en-us/troubleshoot/windows-client/application-management/versionnt-value-for-windows-10-server)
+and literal property assignments before costing. Unknown expressions
+appear as `undetermined`. A true condition alone does not establish
+installability. The preview never runs custom action code.
 
 WXE verifies each file after writing it and records the package SHA-256
 in a local `.wxe-msi` receipt. The receipt identifies the package for
