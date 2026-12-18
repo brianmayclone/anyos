@@ -24,7 +24,9 @@ make_imports version GetFileVersionInfoSizeA@8 GetFileVersionInfoSizeW@8 GetFile
     GetFileVersionInfoSizeExA@12 GetFileVersionInfoExW@20 GetFileVersionInfoExA@20
 make_imports crypt32 CryptQueryObject@44 CertCloseStore@8 CryptMsgClose@4 CryptMsgGetParam@20 \
     CryptMsgOpenToDecode@24 CryptMsgUpdate@16 CryptDecodeObject@28 CertNameToStrW@20
+make_imports wintrust WinVerifyTrust@12
 clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_crypt.c" -o "$tmp/probe.obj"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \
-    "$tmp/probe.obj" "$tmp/kernel32.lib" "$tmp/ole32.lib" "$tmp/crypt32.lib" "$tmp/advapi32.lib" "$tmp/version.lib"
+    "$tmp/probe.obj" "$tmp/kernel32.lib" "$tmp/ole32.lib" "$tmp/crypt32.lib" "$tmp/advapi32.lib" "$tmp/version.lib" \
+    "$tmp/wintrust.lib"

@@ -193,7 +193,7 @@ static int signed_data(Bytes input, int embedded, SignedData *out) {
     return out->signer_count != 0;
 }
 
-static int pe_signed_data(Bytes image, SignedData *out) {
+static inline int pe_signed_data(Bytes image, SignedData *out) {
     if (image.n < 64 || le16(image.p) != 0x5a4d)
         return 0;
     uint32_t pe = le32(image.p + 60);

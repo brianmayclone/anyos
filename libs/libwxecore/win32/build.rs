@@ -33,6 +33,36 @@ pub fn build() {
                 .arg(dir.join(format!("{unit}32.obj"))),
         );
     }
+    // Compile the existing BearSSL verification primitives for the PE's
+    // own ABI. No host library, TLS transport or private-key operation.
+    let bear = "../../third_party/bearssl";
+    println!("cargo:rerun-if-changed={bear}/inc");
+    println!("cargo:rerun-if-changed={bear}/src");
+    let mut verification = Vec::new();
+    for unit in [
+        "hash/sha2small", "codec/ccopy", "codec/dec32be", "codec/enc32be",
+        "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
+        "int/i31_decode", "int/i31_decmod", "int/i31_encode", "int/i31_ninv31",
+        "int/i31_modpow2", "int/i31_montmul", "int/i31_tmont", "int/i31_fmont",
+        "int/i31_muladd", "int/i31_bitlen", "int/i31_sub", "int/i31_add",
+        "int/i32_div32", "x509/x509_decoder",
+    ] {
+        let name = format!("bear_{}32.obj", unit.replace('/', "_"));
+        run(
+            Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+                .args([
+                    "--target=i686-pc-windows-msvc", "-Os", "-ffreestanding", "-fno-builtin",
+                    "-fno-stack-protector", "-ffunction-sections", "-fdata-sections",
+                    "-idirafter", "../libc64/include", "-c",
+                ])
+                .arg(format!("-I{bear}/inc"))
+                .arg(format!("-I{bear}/src"))
+                .arg(format!("{bear}/src/{unit}.c"))
+                .arg("-o")
+                .arg(dir.join(&name)),
+        );
+        verification.push(name);
+    }
     for unit in [
         "runtime",
         "exception",
@@ -70,6 +100,8 @@ pub fn build() {
         "adapter",
         "urls",
         "crypt",
+        "authenticode",
+        "wintrust",
         "once",
         "apartment",
         "com",
@@ -96,6 +128,8 @@ pub fn build() {
                 ])
                 .arg("-I")
                 .arg(&dir)
+                .arg(format!("-I{bear}/inc"))
+                .args(["-idirafter", "../libc64/include"])
                 .arg(
                     if matches!(
                         unit,
@@ -180,6 +214,8 @@ pub fn build() {
                 "adapter32.obj",
                 "urls32.obj",
                 "crypt32.obj",
+                "authenticode32.obj",
+                "wintrust32.obj",
                 "once32.obj",
                 "/export:InitOnceBeginInitialize=_InitOnceBeginInitialize@16",
                 "/export:InitOnceComplete=_InitOnceComplete@12",
@@ -210,6 +246,7 @@ pub fn build() {
                 "services32.obj",
                 "registry32.obj",
                 "gate32.obj",
-            ]),
+            ])
+            .args(verification),
     );
 }

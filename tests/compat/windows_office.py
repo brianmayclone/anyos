@@ -15,6 +15,7 @@ from run import check
 # Keep the reproduction tied to known vendor media. No downloads, account
 # interaction, automatic license acceptance or Windows binaries in the tree.
 HASHES = {
+    "msroot2010": "df545bf919a2439c36983b54cdfc903dfa4f37d3996d8d84b4c31eec6f3c163e",
     "odt": "28bc762075c758b5ef841fe94487565168deeed59f78ded5d5dfdfb08a9e827a",
     "setup.exe": "daea2a1c2beef16e88dded58916b9c4d816ff247e76ee5ebb41c3810fee16be1",
     "dvd": "904975153a6b622162103b4793b1de0d1cc4ec9507e783e6b6025e7658be7b20",
@@ -112,6 +113,14 @@ def stage(args, work):
             commands.extend(["odt.exe", "setup.exe /configure odt.xml"])
         if args.retail_root:
             stage_retail(args.retail_root, profile)
+            if getattr(args, "trust_root", None):
+                # Private guest only. Never change host or system trust.
+                folder = drive / "Windows" / "WXETrust"
+                check(folder.resolve() == folder, "unexpected link in trust material path")
+                folder.mkdir(parents=True, exist_ok=False)
+                root_cert = folder / "msroot2010.crt"
+                shutil.copyfile(args.trust_root, root_cert)
+                verify(root_cert, "msroot2010")
             if getattr(args, "odt_local", False):
                 stage_retail(args.retail_root, office, cabinets_only=True)
                 verify(office / "setup.exe", "setup.exe")
@@ -238,6 +247,8 @@ def main():
     parser.add_argument("--i640", type=Path, help="Office/Data/16.0.17928.20148/i640.cab")
     parser.add_argument("--crypto-probe", action="store_true",
                         help="Check PE32 COM, registry, file versions and embedded signature metadata first")
+    parser.add_argument("--trust-root", type=Path,
+                        help="Provision pinned Microsoft Root CA 2010 DER in the private retail guest")
     parser.add_argument("--msaa-probe", action="store_true",
                         help="Check PE32 MSAA annotation and window identity, optionally without Office media")
     parser.add_argument("--xml-probe", action="store_true",
@@ -251,6 +262,8 @@ def main():
         parser.error("provide --odt, --retail-root or --msaa-probe")
     if args.cabinet_probe and not args.retail_root:
         parser.error("--cabinet-probe requires --retail-root")
+    if args.trust_root and not args.retail_root:
+        parser.error("--trust-root requires --retail-root")
     if args.odt_local and not (args.odt and args.retail_root):
         parser.error("--odt-local requires --odt and --retail-root")
     if args.inspector_probe and not args.retail_root:

@@ -44,6 +44,7 @@ API int CryptMsgGetParam(U, U, U, void *, U *);
 API U CryptMsgOpenToDecode(U, U, U, U, void *, void *);
 API int CryptMsgUpdate(U, const Byte *, U, int);
 API int CryptDecodeObject(U, const char *, const Byte *, U, U, void *, U *);
+API U WinVerifyTrust(U, const void *, void *);
 API U CertNameToStrW(U, const Blob *, U, W *, U);
 API U CoInitializeEx(void *, U);
 API U CoGetApartmentType(int *, int *);
@@ -132,6 +133,17 @@ static int check_nested(Attributes attrs, const W *expected) {
             break;
     }
     return HeapFree(heap, 0, out) ? 0 : 149;
+}
+
+static int trust_status(const W *path, U expected) {
+    const U policy[4] = {0x00aac56b, 0x11d0cd44, 0xc000c28c, 0xee95c24f};
+    U file[4] = {16, (U)path, 0, 0};
+    U data[13] = {52, 0, 0, 2, 0, 1, (U)file, 1, 0, 0, 0x40, 0, 0};
+    if (WinVerifyTrust(0, NULL, data) != 0x800b0002 || WinVerifyTrust(0, policy, data) != expected ||
+        data[8])
+        return 0;
+    data[7] = 2;
+    return !WinVerifyTrust(UINT32_MAX, policy, data);
 }
 
 static int check_signed(const W *path, const W *expected) {
@@ -318,6 +330,20 @@ int mainCRTStartup(void) {
     if (!code && retail)
         code = check_signed(L"C:/Users/Default/Office/Setup64.exe",
                             L"_culture_en-us_platform_x64_productreleaseid_O365ProPlusRetail");
+    if (!code && retail) {
+        // Verification must fail closed even when both signatures and
+        // chains are valid but current revocation evidence is unavailable.
+        U expected = GetFileAttributesW(L"C:/Windows/WXETrust/msroot2010.crt") == UINT32_MAX
+                         ? 0x800b0109 : 0x80092013;
+        if (!trust_status(L"C:/Users/Default/odt/checkcrypt.exe", 0x800b0100))
+            return 163;
+        if (!trust_status(L"C:/Users/Default/Office/Setup32.exe", expected) ||
+            !trust_status(L"C:/Users/Default/Office/Setup64.exe", expected))
+            return 164;
+        if (!trust_status(L"C:/Users/Default/Office/Data/v32.cab", expected) ||
+            !trust_status(L"C:/Users/Default/Office/Data/v64.cab", expected))
+            return 165;
+    }
     if (!code && GetFileAttributesW(L"C:/Users/Default/odt/setup64.exe") != UINT32_MAX)
         code = check_signed(L"C:/Users/Default/odt/setup64.exe", NULL);
     return code;

@@ -585,7 +585,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
          equals(name, "ole32.dll") || equals(name, "oleaut32.dll") || equals(name, "oleacc.dll") ||
          equals(name, "setupapi.dll") ||
-         equals(name, "msi.dll") || equals(name, "cabinet.dll") ||
+         equals(name, "msi.dll") || equals(name, "cabinet.dll") || equals(name, "wintrust.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-l1-1-0.dll") ||
