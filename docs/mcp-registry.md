@@ -23,6 +23,25 @@ after a failed exchange. Standard MCP frame limits and the 60-second
 response deadline apply. No external socket or background adapter is
 installed. The address book itself continues to run as `contactsd`.
 
+## anyMail
+
+[Quick Search](runner-tasks.md) uses four tools from the
+[anyMail descriptor](../apps/anymail/mcp.json). System MCP starts
+`mailmcpd` on demand in the signed-in user's session.
+
+| Tool | Input | Result |
+|---|---|---|
+| `mail_create_local` | Email address | Creates a local profile after confirmation. No provider connection or outgoing mail. |
+| `mail_show_account` | Email address | Opens the saved profile in anyMail. |
+| `mail_recent` | Limit from 1 to 20 | Returns locally cached inbox previews and message IDs. Quick Search requests up to ten. |
+| `mail_show_message` | ID returned by `mail_recent` | Opens the selected cached original in anyMail. |
+
+The desktop picks the message ID from the selected row. Model output can
+select a preview sentence by number. Treat all email content as untrusted
+data and keep it out of tool instructions.
+
+[![Quick Search displays a two-line inbox request](../assets/screenshots/anyos-mcp-search.png)](runner-tasks.md)
+
 ## Registering another application
 
 1. Ship a native adapter under `/System/bin` with a lowercase ASCII

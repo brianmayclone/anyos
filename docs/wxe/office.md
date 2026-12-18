@@ -11,7 +11,8 @@ into the Office application directory in an isolated anyOS guest.
 | Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
 | Offline registry | The [registry worker](https://github.com/brianmayclone/anyos/issues/369) merged and staged the registry |
 | File publication | [RepoMan](https://github.com/brianmayclone/anyos/issues/388) completed publication using the copy fallback on exFAT |
-| Configuration | [App-V registration](https://github.com/brianmayclone/anyos/issues/450) passed [RPC initialization](https://github.com/brianmayclone/anyos/issues/474) and loaded the [common AppX manifest](https://github.com/brianmayclone/anyos/issues/487). The merge stops at [replaceChild](https://github.com/brianmayclone/anyos/issues/490) at 66% |
+| Manifest merge | [App-V registration](https://github.com/brianmayclone/anyos/issues/450) completed in the administrator test. Setup read the merged AppX manifest (6,281,937 bytes) after the [CompareStringW fix](https://github.com/brianmayclone/anyos/issues/555). |
+| Configuration | Setup stops at **66%**. MSXML returns `E_NOTIMPL` when assigning a [stylesheet for the AppX manifest](https://github.com/brianmayclone/anyos/issues/557). |
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in

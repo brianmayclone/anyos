@@ -11,6 +11,7 @@
 | Run Linux software | [LXE setup](lxe/README.md) · [App guides](lxe/cli.md) · [OpenGL](lxe/glx.md) |
 | Open a Windows executable | [WXE](wxe/README.md) · [Office setup status](wxe/office.md) |
 | Start a guest OS | [AVM control center](avm-control-center.md) · [Boot profiles and hardware](avm.md) |
+| Run a task from Quick Search | [Local tasks and anyMail](runner-tasks.md) · [System MCP tools and app registration](mcp-registry.md) |
 | Work with local AI | [Assistant and System MCP](ai-inferenz.md) · [Inference engine](../libs/libinfer/README.md) |
 | Connect remotely | [Remote Desktop](rdp.md) |
 | Check hardware support | [Notebook hardware](notebook-hardware.md) · [GPU initialization](gpu-initialisierung.md) |

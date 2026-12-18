@@ -4,7 +4,7 @@
 
 ## anyOS - your choice - your freedom!
 
-[Download anyOS](https://github.com/brianmayclone/anyos/releases/latest) · [Take the tour](#one-desktop-three-app-formats) · [Performance](#performance) · [Check compatibility](#app-compatibility) · [Documentation](docs/README.md)
+[Download anyOS](https://github.com/brianmayclone/anyos/releases/latest) · [Take the tour](#one-desktop-three-app-formats) · [System MCP](#local-ai-and-system-mcp) · [Performance](#performance) · [Check compatibility](#app-compatibility) · [Documentation](docs/README.md)
 
 </div>
 
@@ -93,22 +93,50 @@ disk and network use change as you work. Pause the graphs to inspect a spike.
 |:---:|:---:|
 | [![Editing a JavaScript color palette in AnyCode Studio](assets/screenshots/anyos-studio.png)](assets/screenshots/anyos-studio.png) | [![CPU, memory, disk and network graphs in Activity Monitor](assets/screenshots/anyos-activity.png)](assets/screenshots/anyos-activity.png) |
 
-### Local AI and desktop automation
+## Local AI and System MCP
 
-Press **Alt+R** to run a [local task](docs/runner-tasks.md). Type
-**Terminal öffnen** to open Terminal, or ask Quick Search to create a
-local anyMail profile and show the inbox. Review the address before
-confirming. A compact panel shows progress and lets you cancel.
+Press **Alt+R**. Type **Terminal** to find the app, or **Terminal öffnen**
+to ask anyOS to open it. Choose **Mit lokaler Intelligenz ausführen** to
+run the task. Long requests wrap as you type. If the task is unclear,
+choose **Bearbeiten** to return to your original text.
 
-**Assistant** runs supported GGUF models on the device. Try the included
-English story model or use [System MCP](docs/mcp-registry.md) with local
-Qwen2.5 0.5B Instruct and on-demand Contacts queries. System MCP skips
-automatic model loading on low-memory systems.
+For a guided example, enter **Mailkonto verwalten**. Pick an action,
+enter the address and review the steps under **Verlauf**. You can cancel
+before anyOS creates the local profile.
 
-**System MCP** lets an agent interact with controls by window, role and name.
-The opt-in [desktop test](docs/ai-inferenz.md#fenster-über-system-mcp-bedienen)
-finds the Calculator buttons, enters 7 + 5 and reads 12 from the display.
-The system rejects references to controls that are no longer current.
+| Choose an action | Review the steps before confirming |
+|:---:|:---:|
+| [![Quick Search asks whether to create or display a profile](assets/screenshots/anyos-mcp-choice.png)](assets/screenshots/anyos-mcp-choice.png) | [![Task history and confirmation for a local demo profile](assets/screenshots/anyos-mcp-history.png)](assets/screenshots/anyos-mcp-history.png) |
+
+### From a question to the original email
+
+Try **Zeige mir meine neuesten und wichtigsten Mails als Zusammenfassung**.
+Quick Search uses up to ten inbox previews already stored in anyMail.
+Choose **Wichtigste** to put flagged and high-priority messages first,
+or **Neueste** to sort by date. Select a message to preview it, then
+choose **In anyMail** to read the original.
+
+| Ask in Quick Search | Preview a message | Open the original in anyMail |
+|:---:|:---:|:---:|
+| [![Quick Search wraps the inbox request over two lines](assets/screenshots/anyos-mcp-search.png)](assets/screenshots/anyos-mcp-search.png) | [![Quick Search previews a project approval request](assets/screenshots/anyos-mcp-preview.png)](assets/screenshots/anyos-mcp-preview.png) | [![The same request open in the anyMail demo inbox](assets/screenshots/anyos-mcp-source.png)](assets/screenshots/anyos-mcp-source.png) |
+
+These captures use sample messages. A [new local profile](docs/runner-tasks.md#try-it-with-anymail)
+starts empty. Connecting a mail provider is a separate step.
+
+### How it works
+
+The desktop routes requests through **System MCP** (Model Context Protocol).
+Apps register the tools they provide. Built-in read-only views report which
+apps are running and expose selected controls for the current user. When you select a message, the system
+starts the anyMail service on demand and asks it to open that message.
+The local model picks a sentence from each preview. Message text cannot
+issue commands.
+
+**LibInfer** runs Qwen2.5 0.5B Instruct on the device. Automatic loading
+requires 1,536 MiB of free memory. You can turn it off in **Settings →
+General → Local model for System MCP**.
+
+[Try local tasks](docs/runner-tasks.md) · [Explore System MCP](docs/mcp-registry.md) · [Control Calculator by role and name](docs/ai-inferenz.md#fenster-über-system-mcp-bedienen)
 
 ## Performance
 
@@ -122,6 +150,7 @@ Both use the anyOS graphics stack to access a shared GPU through VirGL.
 
 | Measured in anyOS | Workload | Test environment |
 |---|---|---|
+| [**2.04 ± 0.056 points**](assets/screenshots/anyos-surf-speedometer.png) | [Speedometer 3.1 in Surf](docs/revision-x86_64.md#speedometer-31), ten iterations | KVM, 4 vCPUs, 4 GiB RAM, no other test guests |
 | **61.8 FPS** on average | [Forger](tests/graphics/virgl.md) at 800×600, 932 frames over 15.08 seconds after warm-up | Radeon Granite Ridge, VirGL, KVM, 4 vCPUs, 2 GiB RAM |
 | **34.35 tokens/s** with GPU and CPU, **8.85 tokens/s** on CPU alone | [Qwen2.5-Coder 1.5B Q8_0](docs/ai-inferenz.md#wiederholte-anfragen-auf-der-rtx-5090), three warm responses of 24 tokens each, including prompt processing | GeForce RTX 5090, VirGL, KVM, 4 vCPUs, 8 GiB RAM |
 
