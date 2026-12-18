@@ -153,6 +153,10 @@ static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
                                       80, 5, 70, 25, h, 12, 0, NULL);
     uintptr_t cancel = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"Cancel", 0x50010000,
                                         155, 5, 70, 25, h, 2, 0, NULL);
+    uintptr_t (*ancestor)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
+    if (!ancestor || ancestor(ok, 1) != h || ancestor(ok, 2) != h ||
+        ancestor(ok, 3) != h || ancestor(h, 1) != 1)
+        return 0;
     if (!ok || !skip || !cancel || !raise(ok) || foreground(ok) ||
         next(h, 0, 0) != ok || next(h, 0, 1) != cancel ||
         next(h, ok, 0) != cancel || next(h, cancel, 0) != ok)
@@ -201,6 +205,10 @@ static int test_window_data(int visible) {
     for (unsigned i = 0; i < 2; ++i) {
         data_events = 0;
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
+        uintptr_t (*root)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
+        if (!root || root(0, 2) || GetLastError() != 1400 || root(h, 0) || GetLastError() != 87 ||
+            root(h, 2) != h || root(h, 3) != h)
+            return 0;
         if (!h || field(h, -32) != atom || field(h, -24) != (uintptr_t)data_proc ||
             field(h, -26) != 3 || field(h, -20) != 8 || field(h, -18) != 9 ||
             field(h, 1) || GetLastError() != 1413 || field32(h, 5) || GetLastError() != 1413)

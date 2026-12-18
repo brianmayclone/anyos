@@ -326,6 +326,43 @@ u32 WIN(SetWindowLongA, 12) SetWindowLongA(u32 h, int index, u32 value) {
     return window_long(h, index, 1, value);
 }
 #endif
+// Take one snapshot under the message queue lock. GA_PARENT excludes
+// owners, GA_ROOT walks only WS_CHILD parents, GA_ROOTOWNER also follows
+// owners of top-level windows. No callback or anyUI IPC while locked.
+uintptr_t WIN(GetAncestor, 8) GetAncestor(uintptr_t hwnd, u32 kind) {
+    if (kind < 1 || kind > 3)
+        return fail(87);
+    uintptr_t result = 0;
+    enter();
+    for (unsigned depth = 0; hwnd && depth < WINDOWS; ++depth) {
+#ifdef _M_IX86
+        const Owner *window = find_window(hwnd);
+        if (!window) break;
+        uintptr_t parent = window->info.parent;
+        u32 style = window->info.style;
+#else
+        const Window64 *window = binding(hwnd);
+        if (!window) break;
+        uintptr_t parent = window->parent;
+        u32 style = window->style;
+#endif
+        int child = (style & 0x40000000u) != 0;
+        int message_only = parent == UINTPTR_MAX - 2;
+        if (kind == 1) {
+            // WXE exposes the desktop through the pseudo-handle 1.
+            result = child || message_only ? parent : 1;
+            break;
+        }
+        if (!parent || parent == 1 || message_only || (!child && kind == 2)) {
+            result = hwnd;
+            break;
+        }
+        hwnd = parent;
+    }
+    leave();
+    return result ? result : fail(1400);
+}
+
 static void discard(u32 tid, uintptr_t h) {
     u32 keep = 0;
     for (u32 i = 0; i < count; i++)

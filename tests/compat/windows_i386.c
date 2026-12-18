@@ -1370,6 +1370,12 @@ static int window_test(void) {
         field(h, -16) != loaded || field(h, -18) != 9 || field(h, 0) || GetLastError() != 1413 ||
         !tray_lifecycle(h, LoadIconW(loaded, L"APPICON"), 0))
         return 0;
+    u32 (__stdcall *ancestor)(u32, u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "GetAncestor");
+    u32 popup = CreateWindowExW(0, atom, L"owned", 0x80000000u, 0, 0, 0, 0, h, 0, loaded, 0);
+    if (!ancestor || !popup || ancestor(h, 2) != h || ancestor(popup, 1) != 1 ||
+        ancestor(popup, 2) != popup || ancestor(popup, 3) != h || !DestroyWindow(popup) ||
+        ancestor(popup, 2) || GetLastError() != 1400)
+        return 0;
     u32 peer = CreateWindowExW(0, wc[10], L"peer", 0, 0, 0, 0, 0, ~2u, 0, loaded, 0);
     u32 wts = LoadLibraryExA("wtsapi32.dll", 0, 0x800);
     int (__stdcall *watch)(u32, u32) = GetProcAddress(wts, "WTSRegisterSessionNotification");

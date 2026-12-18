@@ -1599,6 +1599,7 @@ user32.dll!GetTopWindow=anyui:window:top
 user32.dll!GetDlgItem=anyui:window:child
 user32.dll!SetWindowPos=anyui:window:position
 user32.dll!MoveWindow=anyui:window:move
+user32.dll!GetAncestor=forward:wxegdi.dll!GetAncestor
 user32.dll!GetParent=anyui:window:parent
 user32.dll!SystemParametersInfoW=forward:wxegdi.dll!SystemParametersInfoW
 user32.dll!SystemParametersInfoA=forward:wxegdi.dll!SystemParametersInfoA
