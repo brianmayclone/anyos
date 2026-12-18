@@ -379,6 +379,35 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
     0
 }
 
+/// Synchronous Linux x86-64 SYS_SECCOMP. RIP already points beyond
+/// SYSCALL and the saved RAX holds the denied call number.
+pub(crate) fn deliver_linux_seccomp_trap(
+    regs: &mut super::super::SyscallRegs,
+    syscall: u32,
+    data: u16,
+) -> bool {
+    use crate::task::scheduler;
+    const SIGSYS: u32 = 31;
+    let blocked = scheduler::current_signal_get_blocked();
+    let action = scheduler::current_signal_action(SIGSYS);
+    let ip = regs.rip;
+    if blocked & (1 << SIGSYS) != 0 || action.0 <= 1 || action.2 == 0
+        || !install_linux_signal(regs, syscall as u64, SIGSYS, action, blocked, blocked, None)
+    {
+        return false;
+    }
+    // install_linux_signal validated and initialized the whole frame.
+    let info = regs.rsi;
+    unsafe {
+        *((info + 4) as *mut u32) = data as u32;
+        *((info + 8) as *mut u32) = 1; // SYS_SECCOMP
+        *((info + 16) as *mut u64) = ip;
+        *((info + 24) as *mut u32) = syscall;
+        *((info + 28) as *mut u32) = 0xc000003e; // AUDIT_ARCH_X86_64
+    }
+    true
+}
+
 fn install_linux_signal(
     regs: &mut super::super::SyscallRegs,
     result: u64,

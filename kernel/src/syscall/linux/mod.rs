@@ -430,7 +430,7 @@ fn linux_u32_arg(value: u64) -> u32 {
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     let args = [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9];
-    if let Some(result) = seccomp::check(regs.rax as u32, regs.rip, args, false) {
+    if let Some(result) = seccomp::check(regs.rax as u32, regs.rip, args, Some(regs)) {
         return result;
     }
     dispatch_checked(regs)

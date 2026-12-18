@@ -7,6 +7,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 const KILL_PROCESS: u32 = 0x80000000;
 const KILL_THREAD: u32 = 0;
+const TRAP: u32 = 0x30000;
 const ERRNO: u32 = 0x50000;
 const ALLOW: u32 = 0x7fff0000;
 const ACTION: u32 = 0xffff0000;
@@ -166,6 +167,7 @@ pub(super) fn syscall(op: u64, flags: u64, ptr: u64) -> u64 {
         };
         return match u32::from_le_bytes(data[..].try_into().unwrap()) {
             KILL_PROCESS | KILL_THREAD | ERRNO | ALLOW => 0,
+            TRAP if !compat32() => 0,
             _ => linux_err(EOPNOTSUPP),
         };
     }
@@ -195,7 +197,8 @@ pub(super) fn syscall(op: u64, flags: u64, ptr: u64) -> u64 {
     0
 }
 
-pub(super) fn check(nr: u32, ip: u64, args: [u64; 6], i386: bool) -> Option<u64> {
+pub(super) fn check(nr: u32, ip: u64, args: [u64; 6], regs: Option<&mut SyscallRegs>) -> Option<u64> {
+    let i386 = regs.is_none();
     if ACTIVE.load(Ordering::Acquire) == 0 {
         return None;
     }
@@ -213,7 +216,9 @@ pub(super) fn check(nr: u32, ip: u64, args: [u64; 6], i386: bool) -> Option<u64>
     let mut result = ALLOW;
     for code in filters.programs.iter().rev() {
         let mut action = evaluate(code, &data);
-        if !matches!(action & ACTION, ALLOW | KILL_THREAD | KILL_PROCESS | ERRNO) {
+        if !matches!(action & ACTION, ALLOW | KILL_THREAD | KILL_PROCESS | ERRNO)
+            && (i386 || action & ACTION != TRAP)
+        {
             action = KILL_PROCESS;
         }
         if ((action & ACTION) as i32) < ((result & ACTION) as i32) {
@@ -224,6 +229,14 @@ pub(super) fn check(nr: u32, ip: u64, args: [u64; 6], i386: bool) -> Option<u64>
         ALLOW => None,
         ERRNO => Some(linux_err((result & 0xffff).min(4095) as i32)),
         action => {
+            // TRAP consumes the syscall even when a handler is present.
+            // No handler, a blocked signal or an invalid frame fails closed.
+            if action == TRAP && regs.is_some_and(|frame|
+                handlers::deliver_linux_seccomp_trap(frame, nr, result as u16))
+            {
+                return Some(0);
+            }
+            let action = if action == TRAP { KILL_PROCESS } else { action };
             let code = scheduler::LINUX_SECCOMP_EXIT;
             if action == KILL_PROCESS {
                 scheduler::exit_linux_group(code);

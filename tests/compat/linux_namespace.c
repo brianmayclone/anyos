@@ -14,6 +14,8 @@
 #include <mqueue.h>
 #include <time.h>
 #include <sched.h>
+#include <signal.h>
+#include <ucontext.h>
 #include <poll.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -3265,6 +3267,47 @@ static int seccomp_pipe(void) {
     return 0;
 }
 
+static volatile sig_atomic_t trapped;
+static void handle_trap(int sig, siginfo_t *info, void *frame) {
+    ucontext_t *uc = frame;
+    if (sig == SIGSYS && info->si_code == 1 && info->si_errno == 42 &&
+        info->si_arch == AUDIT_ARCH_X86_64 && info->si_syscall == SYS_close &&
+        (uintptr_t)info->si_call_addr == (uintptr_t)uc->uc_mcontext.gregs[REG_RIP] &&
+        uc->uc_mcontext.gregs[REG_RAX] == SYS_close)
+        trapped++;
+    uc->uc_mcontext.gregs[REG_RAX] = -EACCES;
+}
+
+static int seccomp_trap(void) {
+    for (int handled = 0; handled < 2; ++handled) {
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            struct sigaction action = {.sa_sigaction = handle_trap, .sa_flags = SA_SIGINFO};
+            if (handled) CHECK(!sigaction(SIGSYS, &action, NULL));
+            int fd = open("/dev/null", O_RDONLY);
+            CHECK(fd >= 0);
+            struct sock_filter code[] = {
+                BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+                BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_close, 0, 1),
+                BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP | 42),
+                BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+            };
+            struct sock_fprog prog = { sizeof code / sizeof code[0], code };
+            CHECK(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
+            CHECK(!syscall(SYS_seccomp, 1, 0, &prog));
+            CHECK(close(fd) == -1 && errno == EACCES && trapped == 1);
+            CHECK(fcntl(fd, F_GETFD) >= 0);
+            _exit(0);
+        }
+        int status;
+        CHECK(waitpid(pid, &status, 0) == pid);
+        CHECK(handled ? !status : WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS);
+    }
+    puts("SECCOMP TRAP PASS");
+    return 0;
+}
+
 static int seccomp_filter(void) {
     int status;
     pid_t pid = fork();
@@ -3385,6 +3428,7 @@ int main(int argc, char **argv) {
     CHECK(!capability_bounds());
     CHECK(!supplementary_groups());
     CHECK(!seccomp_filter());
+    CHECK(!seccomp_trap());
     CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);
     CHECK(network_mount() == 0);

@@ -17,7 +17,7 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     scheduler::stop_retired_user_thread();
     let args = [frame.rbx, frame.rcx, frame.rdx, frame.rsi, frame.rdi, frame.rbp]
         .map(|r| r as u32 as u64);
-    frame.rax = seccomp::check(frame.rax as u32, frame.rip, args, true).unwrap_or_else(|| match frame.rax as u32 {
+    frame.rax = seccomp::check(frame.rax as u32, frame.rip, args, None).unwrap_or_else(|| match frame.rax as u32 {
         119 => handlers::linux_sigreturn32(frame, false),
         173 => handlers::linux_sigreturn32(frame, true),
         _ => dispatch32(frame),
