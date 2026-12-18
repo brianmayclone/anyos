@@ -7,6 +7,7 @@
 //! `super::dispatch`. Being a child module, this file can use the parent's
 //! private helpers directly.
 
+use super::small_heap;
 use super::{
     align_up, current_process_pd, dos_path_to_native, is_syscall_error, map_fd_handle,
     read_user_cstr_owned, read_user_u16, read_user_u64, read_user_utf16_z, stack_arg,
@@ -21,13 +22,23 @@ use alloc::vec::Vec;
 const WXE_HEAP_HEADER: u64 = 16;
 const WXE_HEAP_MAX_BLOCK: u64 = 0x4000_0000; // 1 GiB sanity cap
 
-/// HeapAlloc/malloc/calloc backend: page-granular allocation with a 16-byte
-/// header `[total_mapped, user_size]`. mmap returns zeroed pages, so the result
-/// is also valid for calloc.
+/// Keep large blocks page-backed with a [mapped length, requested size]
+/// header. Smaller allocations share pages with other slots of the same size.
 pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
     let req = if size == 0 { 1 } else { size };
     if req > WXE_HEAP_MAX_BLOCK {
         return 0;
+    }
+    if req <= small_heap::MAX {
+        if let Some(ptr) = small_heap::take(req, None) {
+            // Reused slots must provide the same zeroing as a fresh mapping.
+            if !crate::syscall::handlers::helpers::is_user_range_writable(ptr, req) {
+                wxe_heap_free(ptr);
+                return 0;
+            }
+            unsafe { core::ptr::write_bytes(ptr as *mut u8, 0, req as usize) };
+            return ptr;
+        }
     }
     let total = align_up(req + WXE_HEAP_HEADER, PAGE_SIZE);
     let base = if is_pe32() {
@@ -40,6 +51,13 @@ pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
     if base == u64::MAX || base == 0 {
         return 0;
     }
+    if req <= small_heap::MAX {
+        if let Some(ptr) = small_heap::take(req, Some(base)) {
+            return ptr;
+        }
+        unmap(base, total);
+        return 0;
+    }
     unsafe {
         write_u64_raw(base, 0, total);
         write_u64_raw(base, 8, req);
@@ -47,21 +65,31 @@ pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
     base + WXE_HEAP_HEADER
 }
 
+fn unmap(base: u64, total: u64) {
+    if is_pe32() {
+        if base <= u32::MAX as u64 {
+            let _ = crate::syscall::handlers::sys_munmap(base as u32, total as u32);
+        }
+    } else {
+        let _ = crate::syscall::handlers::sys_munmap_u64(base, total);
+    }
+}
+
 pub(super) fn wxe_heap_free(ptr: u64) -> u64 {
     if ptr == 0 {
         return 1;
     }
-    let base = ptr - WXE_HEAP_HEADER;
-    let total = read_user_u64(base).unwrap_or(0);
-    if total >= WXE_HEAP_HEADER && total <= WXE_HEAP_MAX_BLOCK + PAGE_SIZE {
-        if is_pe32() {
-            if base <= u32::MAX as u64 {
-                let _ = crate::syscall::handlers::sys_munmap(base as u32, total as u32);
-            }
-        } else {
-            let _ = crate::syscall::handlers::sys_munmap_u64(base, total);
+    if let Some(empty) = small_heap::release(ptr) {
+        if empty {
+            unmap(ptr & !(PAGE_SIZE - 1), PAGE_SIZE);
         }
+        return 1;
     }
+    let size = large_size(ptr);
+    if size == 0 {
+        return 0;
+    }
+    unmap(ptr - WXE_HEAP_HEADER, align_up(size + WXE_HEAP_HEADER, PAGE_SIZE));
     1
 }
 
@@ -69,8 +97,10 @@ pub(super) fn wxe_heap_realloc(ptr: u64, size: u64) -> u64 {
     if ptr == 0 {
         return wxe_heap_alloc(size);
     }
-    let base = ptr - WXE_HEAP_HEADER;
-    let old_size = read_user_u64(base + 8).unwrap_or(0);
+    let old_size = wxe_heap_size(ptr);
+    if old_size == 0 {
+        return 0;
+    }
     let new_ptr = wxe_heap_alloc(size);
     if new_ptr == 0 {
         return 0;
@@ -89,7 +119,11 @@ pub(super) fn wxe_heap_realloc(ptr: u64, size: u64) -> u64 {
 }
 
 pub(super) fn wxe_heap_size(ptr: u64) -> u64 {
-    // Both ABIs return a pointer exactly one header past a page boundary.
+    small_heap::size(ptr).unwrap_or_else(|| large_size(ptr))
+}
+
+fn large_size(ptr: u64) -> u64 {
+    // Large allocations start one header past a page boundary.
     // The header lives in user memory. Reject an inconsistent size or
     // mapping instead of exposing arbitrary preceding data as a length.
     let Some(base) = ptr.checked_sub(WXE_HEAP_HEADER) else {

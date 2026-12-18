@@ -31,6 +31,7 @@ mod security;
 #[cfg(target_arch = "x86_64")]
 mod services;
 mod sharing;
+mod small_heap;
 mod ui;
 
 const STATUS_SUCCESS: u32 = 0x0000_0000;
@@ -198,6 +199,7 @@ struct WxeProcessState {
     modules: Vec<WxeProcessModule>,
     ui: ui::Desktop,
     open_files: Vec<Option<sharing::Open>>,
+    pool: small_heap::Pool,
     classes: Vec<ui::Class>,
     helper_windows: Vec<Option<ui::HelperWindow>>,
     handles: handles::Handles,
@@ -247,6 +249,7 @@ pub fn register_process(init: WxeProcessInit) {
         app_dir: init.app_dir,
         ui: ui::Desktop::default(),
         open_files: Vec::new(),
+        pool: small_heap::Pool::default(),
         classes: Vec::new(),
         helper_windows: Vec::new(),
         handles: handles::Handles::default(),
@@ -283,6 +286,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         nr,
         WXE_PRIV_HEAP_ALLOC..=WXE_PRIV_HEAP_SIZE
             | WXE_PRIV_MEMCPY..=WXE_PRIV_MEMCMP
+            | handles::FLS_GET // Per-allocation CRT lookups can dominate manifest imports.
             | WXE_PRIV_UNRESOLVED_STUB
             | WXE_NT_QUERY_PERFORMANCE_COUNTER
             | WXE_NT_QUERY_SYSTEM_TIME

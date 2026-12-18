@@ -32,6 +32,33 @@ static int test_heap_size(void) {
     if (!block || HeapSize(heap, 0, block) != 8195 || _msize(block) != 8195 ||
         !HeapFree(heap, 0, block))
         return 2334;
+    // More live allocations than fit on one page. Release alternate
+    // slots and verify their reuse cannot corrupt a live neighbor.
+    unsigned char *slots[257];
+    unsigned shared = 0;
+    for (unsigned i = 0; i < 257; ++i) {
+        slots[i] = HeapAlloc(heap, 8, 113);
+        if (!slots[i] || ((uintptr_t)slots[i] & 15) || HeapSize(heap, 0, slots[i]) != 113)
+            return 2336;
+        if (i && (uintptr_t)slots[i] / 4096 == (uintptr_t)slots[i-1] / 4096)
+            ++shared;
+        slots[i][112] = (unsigned char)(i + 1);
+    }
+    if (!shared)
+        return 2337;
+    for (unsigned i = 0; i < 257; i += 2)
+        HeapFree(heap, 0, slots[i]);
+    for (unsigned i = 0; i < 257; i += 2) {
+        slots[i] = HeapAlloc(heap, 8, 125);
+        if (!slots[i] || slots[i][112] || _msize(slots[i]) != 125)
+            return 2338;
+    }
+    for (unsigned i = 0; i < 257; ++i) {
+        if ((i & 1) && slots[i][112] != (unsigned char)(i + 1))
+            return 2339;
+        if (!HeapFree(heap, 0, slots[i]))
+            return 2340;
+    }
     *_errno() = 0;
     if (_msize(NULL) != SIZE_MAX || *_errno() != 22)
         return 2335;
