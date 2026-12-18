@@ -443,6 +443,58 @@ AddAccessAllowedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
     ++acl->count;
     return 1;
 }
+#ifdef _M_IX86
+typedef struct {
+    u32 permissions, mode, inheritance;
+    void *multiple;
+    u32 operation, form, type;
+    const u8 *sid;
+} ExplicitAccess;
+_Static_assert(sizeof(ExplicitAccess) == 32, "PE32 EXPLICIT_ACCESS_W");
+
+// Construct a new discretionary ACL in caller memory. No principal lookup
+// or mutation of native file permissions takes place here.
+u32 WIN(SetEntriesInAclW, 16)
+SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, WxeAcl **result) {
+    if (!result) return 87;
+    *result = NULL;
+    if (old) return 50; // Merging with an existing ACL is not implemented.
+    if (!entries || !count || count > (65535 - sizeof(WxeAcl)) / 16) return 87;
+    u32 bytes = sizeof(WxeAcl);
+    for (u32 i = 0; i < count; ++i) {
+        const ExplicitAccess *e = &entries[i];
+        if (e->multiple || e->operation || e->form || e->mode < 1 || e->mode > 3)
+            return 50;
+        if (e->inheritance & ~0x1fu) return 87;
+        if (!IsValidSid(e->sid)) return 1337;
+        bytes += 8 + GetLengthSid(e->sid);
+        if (bytes > 65535) return 1344;
+    }
+    WxeAcl *acl = malloc(bytes);
+    if (!acl) return 8;
+    if (!InitializeAcl(acl, bytes, 2)) {
+        free(acl);
+        return 87;
+    }
+    // Deny entries precede grants. Preserve input order within each group.
+    for (int deny = 1; deny >= 0; --deny) {
+        for (u32 i = 0; i < count; ++i) {
+            const ExplicitAccess *e = &entries[i];
+            if ((e->mode == 3) != deny) continue;
+            u8 *ace = acl_position(acl, acl->count);
+            if (!ace || !AddAccessAllowedAce(acl, 2, e->permissions, e->sid)) {
+                free(acl);
+                return 1336;
+            }
+            ace[0] = (u8)deny;
+            ace[1] = (u8)e->inheritance;
+        }
+    }
+    *result = acl;
+    return 0;
+}
+#endif
+
 int WIN(GetAce, 12) GetAce(WxeAcl *acl, u32 index, void **out) {
     if (!out || !acl || index >= acl->count) return error(87);
     u8 *ace = acl_position(acl, index);

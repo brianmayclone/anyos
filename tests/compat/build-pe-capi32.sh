@@ -3,8 +3,8 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetLastError@0 ExitProcess@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS CryptAcquireContextW@20 CryptGenRandom@12 CryptReleaseContext@8 InitializeSecurityDescriptor@8 GetSecurityDescriptorControl@12 SetSecurityDescriptorDacl@16 InitializeAcl@12 MakeSelfRelativeSD@12 >"$work/advapi32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetLastError@0 ExitProcess@4 LocalFree@4 >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS CryptAcquireContextW@20 CryptGenRandom@12 CryptReleaseContext@8 InitializeSecurityDescriptor@8 GetSecurityDescriptorControl@12 SetSecurityDescriptorDacl@16 InitializeAcl@12 MakeSelfRelativeSD@12 SetEntriesInAclW@16 >"$work/advapi32.def"
 for dll in kernel32 advapi32; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done

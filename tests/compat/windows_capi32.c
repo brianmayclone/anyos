@@ -14,7 +14,19 @@ API int SetSecurityDescriptorDacl(void *, int, void *, int);
 API int InitializeAcl(void *, U, U);
 API int MakeSelfRelativeSD(void *, U *, U *);
 
+API U SetEntriesInAclW(U, const void *, void *, U **);
+API void *LocalFree(void *);
+
 void mainCRTStartup(void) {
+    U sid[3] = {0x101, 0x01000000, 0}, *list = 0;
+    U entries[2][8] = {{1, 1, 3, 0, 0, 0, 5, (U)sid}, {2, 3, 0, 0, 0, 0, 5, (U)sid}};
+    if (SetEntriesInAclW(2, entries, 0, &list) || !list || list[0] != 0x300002 ||
+        list[1] != 2 || list[2] != 0x140001 || list[3] != 2 || list[4] != sid[0] ||
+        list[7] != 0x140300 || list[8] != 1 || LocalFree(list))
+        ExitProcess(9);
+    entries[0][5] = 1;
+    if (SetEntriesInAclW(1, entries, 0, &list) != 50 || list)
+        ExitProcess(10);
     U sd[6] = {0, 0, 0, 0, 0, 0xabcdef01}, acl[2], relative[7], revision, size = sizeof relative;
     uint16_t control = 0;
     if (InitializeSecurityDescriptor(sd, 2) || GetLastError() != 1305 ||
