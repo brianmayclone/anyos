@@ -21,6 +21,7 @@ pub(crate) fn system_image(path: &str) -> u32 {
         "/System/bin/lxe" if caller == 2 => 2,
         "/System/bin/lxe" => 4,
         "/System/bin/wxe" => 5,
+        "/System/bin/ai" => 6,
         _ => IMAGES
             .iter()
             .find(|(file, _)| *file == path)
@@ -61,7 +62,9 @@ fn classify(path: &str) -> Option<u32> {
     if var.eq_ignore_ascii_case("bin") {
         return match parts.next() {
             None => Some(SYSTEM_PARENT),
-            Some(name) if name.eq_ignore_ascii_case("lxe") || name.eq_ignore_ascii_case("wxe") => {
+            Some(name) if name.eq_ignore_ascii_case("lxe") || name.eq_ignore_ascii_case("wxe")
+                || name.eq_ignore_ascii_case("ai")
+                || name.as_bytes().last_chunk::<4>().is_some_and(|s| s.eq_ignore_ascii_case(b"mcpd")) => {
                 Some(SYSTEM_PARENT)
             }
             _ => None,

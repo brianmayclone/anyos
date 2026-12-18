@@ -18,6 +18,24 @@ pub fn profile(client: &str) -> ServiceSchema<'_> {
     ServiceSchema::new(client, &PROFILE)
 }
 
+/// Shared per-user policy for the built-in MCP model.
+pub fn mcp_model(client: &str) -> ServiceSchema<'_> {
+    const POLICY: RegistryManifest<'static> = manifest("mcp/model", RegistryScope::User,
+        1, &[], &[default_bool("enabled", true)], &[]);
+    ServiceSchema::new(client, &POLICY)
+}
+
+/// One system-owned namespace per application. Updates migrate the descriptor
+/// without changing an administrator's enabled flag.
+pub const fn mcp_provider(
+    namespace: &'static str,
+    version: u32,
+    defaults: &'static [DefaultEntry<'static>],
+    migrations: &'static [MigrationStep<'static>],
+) -> RegistryManifest<'static> {
+    manifest(namespace, RegistryScope::System, version, &[], defaults, migrations)
+}
+
 pub const fn default_string(path: &'static str, value: &'static str) -> DefaultEntry<'static> {
     DefaultEntry {
         path,

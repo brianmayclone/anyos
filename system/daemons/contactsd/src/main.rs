@@ -45,6 +45,14 @@ fn main() {
     }
     let _ = libhttp_client::init();
     preload();
+    // Discovery reads this metadata without starting the MCP adapter.
+    const CATALOG: &libconf_schema::RegistryManifest<'static> =
+        &libconf_schema::mcp_provider("mcp/providers/contacts", 1,
+            &[libconf_schema::default_bool("enabled", true),
+              libconf_schema::default_string("descriptor", include_str!("../../../../apps/contacts/mcp.json"))], &[]);
+    if libconf_schema::ServiceSchema::new("contactsd", CATALOG).register().is_err() {
+        anyos_std::println!("contactsd: MCP registration unavailable");
+    }
     match anyos_std::process::Thread::spawn_with_stack(sync::worker, 256 * 1024, "contactsd-sync") {
         Ok(t) => core::mem::forget(t),
         Err(_) => anyos_std::println!("contactsd: sync thread unavailable"),

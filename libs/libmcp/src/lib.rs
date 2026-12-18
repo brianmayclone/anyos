@@ -72,7 +72,14 @@ enum State {
     Negotiating,
     Ready,
 }
+/// Optional, connection-scoped handlers. Metadata discovery must not start providers.
+pub trait Registry {
+    fn list(&self) -> Vec<Value>;
+    fn call(&self, name: &str, args: &Value) -> Option<Result<String, &'static str>>;
+}
+
 pub struct Server<'a> {
+    registry: Option<&'a dyn Registry>,
     name: &'a str,
     tools: &'a [Tool<'a>],
     state: State,
@@ -93,12 +100,17 @@ fn error(id: Value, code: i64, msg: &str) -> Value {
 impl<'a> Server<'a> {
     pub fn new(name: &'a str, tools: &'a [Tool<'a>]) -> Self {
         Self {
+            registry: None,
             name,
             tools,
             state: State::New,
             line: Vec::new(),
             oversized: false,
         }
+    }
+    pub fn with_registry(mut self, registry: &'a dyn Registry) -> Self {
+        self.registry = Some(registry);
+        self
     }
     pub fn list(&self) -> Value {
         Value::Array(
@@ -111,6 +123,17 @@ impl<'a> Server<'a> {
                         ("inputSchema", (t.schema)()),
                     ])
                 })
+                .chain(
+                    self.registry
+                        .into_iter()
+                        .flat_map(|r| r.list())
+                        .filter(|item| {
+                            !self
+                                .tools
+                                .iter()
+                                .any(|t| Some(t.name) == item["name"].as_str())
+                        }),
+                )
                 .collect(),
         )
     }
@@ -163,19 +186,19 @@ impl<'a> Server<'a> {
             _ if self.state != State::Ready => return Some(error(id, -32002, "Not initialized")),
             "tools/list" => object([("tools", self.list())]),
             "tools/call" => {
-                let Some(t) = self
-                    .tools
-                    .iter()
-                    .find(|t| Some(t.name) == params["name"].as_str())
-                else {
-                    return Some(error(id, -32602, "Unknown tool"));
-                };
+                let name = params["name"].as_str().unwrap_or("");
                 let empty = Value::new_object();
                 let args = params.as_object()?.get("arguments").unwrap_or(&empty);
                 if !args.is_object() {
                     return Some(error(id, -32602, "Invalid arguments"));
                 }
-                let result = (t.call)(args);
+                let result = if let Some(t) = self.tools.iter().find(|t| t.name == name) {
+                    (t.call)(args)
+                } else if let Some(result) = self.registry.and_then(|r| r.call(name, args)) {
+                    result
+                } else {
+                    return Some(error(id, -32602, "Unknown tool"));
+                };
                 let failed = result.is_err();
                 let text = result.unwrap_or_else(String::from);
                 object([
@@ -229,9 +252,88 @@ impl<'a> Server<'a> {
     }
 }
 
+#[cfg(not(feature = "host"))]
+pub fn serve_stdio(mut server: Server<'_>) -> Result<(), &'static str> {
+    use anyos_std::fs;
+
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = fs::read(0, &mut buf);
+        if n == 0 || n == u32::MAX {
+            return Ok(());
+        }
+        let mut failed = false;
+        server.feed(buf.get(..n as usize).ok_or("stdin failed")?, |mut data| {
+            while !data.is_empty() {
+                let n = fs::write(1, data) as usize;
+                if n == 0 || n > data.len() {
+                    failed = true;
+                    break;
+                }
+                data = &data[n..];
+            }
+        });
+        if failed {
+            return Err("stdout failed");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn application_routes_are_lazy_and_cannot_replace_builtins() {
+        struct Apps(core::cell::Cell<u32>);
+        impl Registry for Apps {
+            fn list(&self) -> Vec<Value> {
+                vec![
+                    object([("name", string("clock"))]),
+                    object([("name", string("contacts_search"))]),
+                ]
+            }
+            fn call(&self, name: &str, _: &Value) -> Option<Result<String, &'static str>> {
+                if name != "contacts_search" {
+                    return None;
+                }
+                self.0.set(self.0.get() + 1);
+                Some(Ok("[]".into()))
+            }
+        }
+        let apps = Apps(core::cell::Cell::new(0));
+        let tools = [Tool {
+            name: "clock",
+            description: "Time",
+            schema: no_arguments,
+            call: &|_| Ok("clock".into()),
+        }];
+        let mut server = Server::new("test", &tools).with_registry(&apps);
+        assert_eq!(server.list().as_array().unwrap().len(), 2);
+        let request = |name| {
+            object([
+                ("jsonrpc", string("2.0")),
+                ("id", int(1)),
+                ("method", string("tools/call")),
+                ("params", object([("name", string(name))])),
+            ])
+        };
+        assert_eq!(
+            server.dispatch(request("contacts_search")).unwrap()["error"]["code"].as_i64(),
+            Some(-32002)
+        );
+        server.state = State::Ready;
+        assert_eq!(
+            server.dispatch(request("clock")).unwrap()["result"]["content"][0]["text"].as_str(),
+            Some("clock")
+        );
+        assert_eq!(apps.0.get(), 0);
+        assert_eq!(
+            server.dispatch(request("contacts_search")).unwrap()["result"]["content"][0]["text"]
+                .as_str(),
+            Some("[]")
+        );
+        assert_eq!(apps.0.get(), 1);
+    }
     #[test]
     fn fragmented_and_batched() {
         let tools = [Tool {

@@ -1050,6 +1050,12 @@ fn load_and_run_with_args_abi_stdio(
     };
 
     let load_path = actual_path;
+    if crate::task::scheduler::current_system_image() == 6
+        && load_path.starts_with("/System/bin/") && load_path.ends_with("mcpd")
+        && !crate::fs::vfs::tmpfs::native_path(load_path)
+    {
+        return Err("MCP providers require native system binaries");
+    }
 
     // Permission check: caller must have read permission on the binary
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(load_path) {

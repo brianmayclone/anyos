@@ -213,6 +213,17 @@ fn build_preferences_card(panel: &ui::View) {
 
     layout::build_separator(&card);
 
+    let policy = libconf_schema::mcp_model("settings");
+    let _ = policy.register();
+    let model_row = layout::build_setting_row(&card, i18n::t("Local model for System MCP"), false);
+    let model_toggle = layout::add_toggle_to_row(&model_row, policy.read_bool("enabled").unwrap_or(false));
+    model_toggle.on_checked_changed(move |e| {
+        if libconf_schema::mcp_model("settings").write_bool("enabled", e.checked).is_err() {
+            ui::Control::from_id(e.id).set_state(u32::from(!e.checked));
+        }
+    });
+    layout::build_separator(&card);
+
     // Sound toggle (UI only)
     let sound_row = layout::build_setting_row(&card, i18n::t("Sound"), false);
     layout::add_toggle_to_row(&sound_row, true);

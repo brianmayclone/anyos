@@ -5,6 +5,7 @@ edition = "2021"
 build = "build.rs"
 
 [dependencies]
+libconf_schema = { path = "../../../libs/libconf_schema" }
 anyos_std = { path = "../../../libs/stdlib" }
 libvcard = { path = "../../../libs/libvcard" }
 libhttp_client = { path = "../../../libs/libhttp_client" }

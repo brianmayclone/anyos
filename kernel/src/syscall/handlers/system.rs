@@ -227,6 +227,7 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             threads.len() as u32
         }
         2 => crate::arch::hal::cpu_count() as u32,
+        10 => crate::task::scheduler::has_system_mcp_parent() as u32,
         9 => {
             if buf_ptr == 0 || buf_size < 72 { return u32::MAX; }
             let Some(request) = copy_user_bytes(buf_ptr, 4, 4) else { return u32::MAX };

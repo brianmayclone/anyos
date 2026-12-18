@@ -96,7 +96,9 @@ disk and network use change as you work. Pause the graphs to inspect a spike.
 ### Local AI and desktop automation
 
 **Assistant** runs supported GGUF models on the device. Try the included
-English story model or load a separate model like the Qwen example below.
+English story model or use [System MCP](docs/mcp-registry.md) with local
+Qwen2.5 0.5B Instruct and on-demand Contacts queries. System MCP skips
+automatic model loading on low-memory systems.
 
 **System MCP** lets an agent interact with controls by window, role and name.
 The opt-in [desktop test](docs/ai-inferenz.md#fenster-über-system-mcp-bedienen)
@@ -169,5 +171,6 @@ specific operations for each app.
 
 anyOS is distributed under the [MIT License](LICENSE). Third-party software
 and model data retain their own licenses, including
-[FFmpeg](third_party/ffmpeg/COPYING.LGPLv2.1) and
+[FFmpeg](third_party/ffmpeg/COPYING.LGPLv2.1),
+[Qwen2.5](sysroot/System/Library/Models/Qwen-NOTICE.txt) and
 [TinyStories](sysroot/System/Library/Models/README.txt).

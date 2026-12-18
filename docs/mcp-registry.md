@@ -1,0 +1,78 @@
+# System MCP application registry
+
+Run `ai tools --desktop` to inspect the catalog, or connect a local MCP
+client to `/System/bin/ai mcp --desktop` in the active user's session.
+All desktop and application requests use this one stdio endpoint.
+The plain `ai mcp` mode intentionally keeps personal and desktop tools
+out of inference-only connections.
+
+## Contacts
+
+The address-book service registers the
+[Contacts descriptor](../apps/contacts/mcp.json) in confd. Listing tools
+reads metadata only. The first call to `contacts_search` with
+`{"query":"Example","limit":5}` starts a private `contactmcpd` process.
+Use `contacts_get` with `{"id":"…"}` to retrieve a single summary.
+Results contain the identifier, display name, primary email and primary
+phone. The adapter sends no notes, photos, sync credentials or UID overrides.
+
+Each call uses a fresh pair of pipes and a separate process running as the
+caller. Concurrent clients do not share requests or a contact cache. The
+adapter exits on EOF. The client closes its pipes and reaps a slow child
+after a failed exchange. Standard MCP frame limits and the 60-second
+response deadline apply. No external socket or background adapter is
+installed. The address book itself continues to run as `contactsd`.
+
+## Registering another application
+
+1. Ship a native adapter under `/System/bin` with a lowercase ASCII
+   alphanumeric name ending in `mcpd`. Implement the tool handlers with
+   libmcp. Validate arguments and the caller's session in the adapter.
+   Check `SYS_SYSINFO(10) == 1` before serving. This verifies a direct,
+   same-UID parent whose kernel image is the native system AI executable.
+2. Have the trusted installer or system service register a versioned
+   `libconf_schema::mcp_provider` manifest in the system hive. Use namespace
+   `mcp/providers/<app>`, boolean `enabled` and string `descriptor`.
+   The descriptor is a JSON object with `daemon` and a `tools` array of MCP
+   descriptors. Tool names have the form `<app>_<action>`. Each name part
+   accepts 1–48 lowercase ASCII letters or digits. Include `description`
+   and an object-valued `inputSchema` with type `object`. A changed
+   descriptor needs a versioned string migration. Preserve `enabled`.
+3. Reconnect for additions. Each invocation rechecks the registration and
+   session. An administrator may disable a provider by clearing its
+   `enabled` flag. No user-writable executable paths, arguments or aliases
+   are accepted. Built-in tool names have precedence. The catalog accepts
+   up to 64 registered tools and must fit the MCP frame budget.
+
+Run `python3 tests/ai/mcp_registry.py` against a newly built image to test
+discovery, authorization and dispatch in a disposable guest.
+
+## Local inference
+
+Both `ai mcp` and `ai mcp --desktop` automatically load Qwen2.5 0.5B
+Instruct Q8_0 through LibInfer in a private child. To opt out, turn off
+**Settings → General → Local model for System MCP**. The preference is
+per user. A connection starts the worker only if the model exists,
+the policy is available and at least 1,536 MiB of physical memory are
+free. The worker checks free memory twice per second and leaves below
+384 MiB. It also stops on a desktop session change or within a policy
+poll (three seconds plus confd response time) after disabling the model.
+The MCP server remains available for non-model tools. Reconnect after
+enabling the model or freeing memory. Explicit operator-selected GGUF
+paths remain independent of this automatic loading policy.
+
+Only `complete_offline` submits a prompt to the model. Contact data and
+desktop responses do not automatically enter the prompt. No external
+inference service is involved.
+
+Full image builds fetch the [official Qwen GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74d5343926648285ec7e67)
+(675,710,816 bytes). The build checks the [pinned digest](../sysroot/System/Library/Models/Qwen-NOTICE.txt)
+before staging the file. The unmodified model is distributed separately
+under [Apache 2.0](../sysroot/System/Library/Models/Qwen-LICENSE.txt).
+Offline builds can use `-DANYOS_MCP_MODEL_FILE=/path/to/qwen2.5-0.5b-instruct-q8_0.gguf`.
+Use `-DANYOS_MCP_MODEL=OFF` for a smaller image without those weights.
+The source repository contains no Qwen weights.
+
+Run the guest test a second time with `--low-memory` on a model-equipped
+image. Its 1 GiB guest should handle Contacts requests without spawning
+the inference worker.

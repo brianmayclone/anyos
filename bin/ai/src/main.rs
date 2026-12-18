@@ -2,12 +2,13 @@
 #![no_std]
 #![no_main]
 use alloc::{string::String, vec};
-use anyos_std::{fs, json::Value, println, process, sys};
+use anyos_std::{json::Value, println, process, sys};
 use libai::{Profile, Provider, Result, DEMO};
 use libmcp::{int, no_arguments, object, string, Server, Tool};
 anyos_std::entry!(main);
 
 mod desktop;
+mod managed;
 
 fn empty(v: &Value) -> Result<()> {
     if v.as_object().is_some_and(|o| o.is_empty()) {
@@ -102,6 +103,12 @@ fn completion_args(args: &Value) -> Result<(&str, usize)> {
 }
 
 fn serve(args: &str) -> Result<()> {
+    if args.is_empty() {
+        return managed::serve();
+    }
+    if args == "--managed" {
+        return managed::worker();
+    }
     if args == "--desktop" {
         return desktop::serve();
     }
@@ -111,7 +118,6 @@ fn serve(args: &str) -> Result<()> {
     let path = match option {
         "--gpu" | "--cpu" if tail.trim().is_empty() => return Err("Specify a GGUF path"),
         "--gpu" | "--cpu" => tail.trim(),
-        "" => DEMO,
         _ => args,
     };
     let data = libai::load_model(path)?;
@@ -150,28 +156,7 @@ fn serve(args: &str) -> Result<()> {
 }
 
 fn serve_tools(tools: &[Tool]) -> Result<()> {
-    let mut server = Server::new("anyOS", tools);
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = fs::read(0, &mut buf);
-        if n == 0 || n == u32::MAX {
-            return Ok(());
-        }
-        let mut failed = false;
-        server.feed(buf.get(..n as usize).ok_or("stdin failed")?, |mut data| {
-            while !data.is_empty() {
-                let n = fs::write(1, data) as usize;
-                if n == 0 || n > data.len() {
-                    failed = true;
-                    break;
-                }
-                data = &data[n..];
-            }
-        });
-        if failed {
-            return Err("stdout failed");
-        }
-    }
+    libmcp::serve_stdio(Server::new("anyOS", tools))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -347,6 +332,46 @@ fn run(args: &str) -> Result<()> {
     let rest = rest.trim();
     match action {
         "mcp" => return serve(rest),
+        "selftest" if matches!(rest, "--registry" | "--registry-low") => {
+            let mut peer = libmcp::Client::spawn("/System/bin/ai", "mcp --desktop")?;
+            let catalog = peer.list()?;
+            for tool in ["contacts_search", "contacts_get"] {
+                if !catalog["tools"]
+                    .as_array()
+                    .is_some_and(|tools| tools.iter().any(|t| t["name"].as_str() == Some(tool)))
+                {
+                    return Err("Missing contact registration");
+                }
+            }
+            println!("ai: PASS registry discovery");
+            let reply = peer.call(
+                "contacts_search",
+                object([("query", string("mcp-probe-8f5a193c"))]),
+            )?;
+            if reply["isError"].as_bool() != Some(false) {
+                return Err("Contact lookup failed");
+            }
+            let bad = peer.call("contacts_get", object([("uid", int(0))]))?;
+            if bad["isError"].as_bool() != Some(true) {
+                return Err("Unexpected Contacts result");
+            }
+            println!("ai: PASS registry dispatch");
+            if anyos_std::fs::stat(managed::PATH, &mut [0; 7]) == 0 {
+                let answer = peer.call(
+                    "complete_offline",
+                    object([("prompt", string("What is 1+1?")), ("max_tokens", int(4))]),
+                )?;
+                let low = rest == "--registry-low";
+                if answer["isError"].as_bool() != Some(low) {
+                    return Err("Unexpected model availability");
+                }
+                if low {
+                    println!("ai: PASS low-memory MCP without model");
+                } else {
+                    println!("ai: PASS managed LibInfer request");
+                }
+            }
+        }
         "tools" if rest == "--desktop" => println!("{}", desktop::list()),
         "tools" => println!("{}", Server::new("anyOS", TOOLS).list().to_json_string()),
         "devices" => println!("{}", devices()?),
@@ -484,7 +509,7 @@ fn selftest() -> Result<()> {
         return Err("Profile roundtrip failed");
     }
     println!("ai: {} devices={}", libai::system_info(), devices()?);
-    let mut client = libmcp::Client::spawn("/System/bin/ai", "mcp")?;
+    let mut client = libmcp::Client::spawn("/System/bin/ai", &alloc::format!("mcp {DEMO}"))?;
     let list = client.list()?;
     if list["tools"].as_array().map(|t| t.len()) != Some(TOOLS.len()) {
         return Err("MCP tools/list failed");

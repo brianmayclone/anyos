@@ -55,7 +55,7 @@ auf dem gemischten Pfad. Für diesen Stand liegen keine Warmzeiten vor.
 ## Ausprobieren
 
 Das [x86-64-Abbild](revision-x86_64.md#bauen-und-starten) enthält Assistant,
-das Programm `ai` und ein kleines englisches Modell. Im anyOS-Terminal
+das Programm `ai`, ein kleines englisches Modell und standardmäßig Qwen2.5 für System-MCP. Im anyOS-Terminal
 öffnet `ai` die Oberfläche. Ohne Einrichtung funktionieren auch diese Befehle.
 
 ```text
@@ -147,7 +147,7 @@ Unterstützt werden die [Initialisierung](https://modelcontextprotocol.io/specif
 `ping`, [tools/list und tools/call](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
 `ai tools` zeigt die Werkzeuge. `ai mcp` startet den Server mit dem
-Beispielmodell. `ai mcp /Pfad/zum/Modell.gguf` hält das ausgewählte Modell
+[mitgelieferten Qwen-Modell](mcp-registry.md#local-inference), sofern es aktiviert ist und ausreichend RAM frei ist. `ai mcp /Pfad/zum/Modell.gguf` hält das ausgewählte Modell
 für die Lebensdauer der Verbindung im Speicher. Jede Anfrage beginnt mit
 einem leeren KV-Cache. Die Voreinstellung misst CPU und GPU je Matrixform
 und Gruppengröße. Mit `ai mcp --cpu /q.gguf` bleibt die Inferenz auf der
@@ -177,9 +177,9 @@ keine Werkzeuge selbstständig aus.
 Der normale Aufruf `ai mcp` gibt keinen Desktopzugriff. Für einen
 vertrauenswürdigen lokalen Agenten startet
 `libmcp::Client::spawn("/System/bin/ai", "mcp --desktop")` den
-[Desktop-Server](../bin/ai/src/desktop.rs) über stdio. Dieser Modus lädt
-kein Sprachmodell. `ai tools --desktop` zeigt die Eingabeschemata.
-Zusätzlich zu `system_info` und `unmatched_pci` gibt es drei Werkzeuge.
+[Desktop-Server](../bin/ai/src/desktop.rs) über stdio. `ai tools --desktop` zeigt die Eingabeschemata ohne Modellstart.
+Neben den drei Standardwerkzeugen und den über die [Registry](mcp-registry.md)
+angemeldeten App-Funktionen gibt es drei Werkzeuge für die Fensterbedienung.
 
 | Werkzeug | Beispiel für `arguments` | Ergebnis |
 |---|---|---|

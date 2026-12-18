@@ -451,7 +451,7 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/build.rs"
 )
 
-list(APPEND _WS_RS ${_GPU_API} ${_TITLE_ACTIONS} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
+list(APPEND _WS_RS "${CMAKE_SOURCE_DIR}/apps/contacts/mcp.json" ${_GPU_API} ${_TITLE_ACTIONS} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
 set(WORKSPACE_STAMP "${USER_TARGET_DIR}/.workspace-stamp")
 
 # Optional features for workspace build
@@ -1047,6 +1047,7 @@ add_rust_user_program(sudo)
 add_rust_user_program(echoserver)
 add_rust_user_program(wifi)
 add_rust_user_program(ai)
+include("${CMAKE_SOURCE_DIR}/cmake/McpModel.cmake")
 add_rust_user_program_as(anymail-mcp anymailmcp)
 file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/Library/Models")
 foreach(_model_asset stories260K.gguf README.txt)
@@ -1294,6 +1295,7 @@ endif()
 add_rust_user_program(confd)
 add_rust_user_program(keyringd)
 add_rust_user_program(contactsd)
+add_rust_user_program(contactmcpd)
 add_rust_user_program(searchd)
 add_rust_user_program(dnsd)
 add_rust_user_program(networkd)

@@ -32,6 +32,13 @@ Examples:
 - `user/shell/theme`
 - `user/apps/finder/sidebar_width`
 
+## System MCP
+
+The [application registry](mcp-registry.md) uses versioned system manifests
+at `system/mcp/providers/<app>`. Only the system installer or a system
+service writes these records. The local model preference lives separately
+at `user/mcp/model/enabled` and defaults to true.
+
 ## Current Protocol Surface
 
 The daemon currently supports:

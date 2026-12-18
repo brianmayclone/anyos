@@ -180,6 +180,16 @@ pub fn set_system_image(tid: u32, image: u32) {
     }
 }
 
+/// Only a same-UID direct child of the system MCP binary may serve its private pipes.
+pub fn has_system_mcp_parent() -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(s) = guard.as_ref() else { return false; };
+    let Some(i) = s.current_idx(get_cpu_id()) else { return false; };
+    let child = &s.threads[i];
+    s.threads.iter().any(|t| t.tid == child.parent_tid && t.uid == child.uid && t.system_image == 6
+        && t.state != crate::task::thread::ThreadState::Terminated)
+}
+
 pub fn current_system_image() -> u32 {
     let guard = SCHEDULER.lock();
     let Some(s) = guard.as_ref() else { return 0; };

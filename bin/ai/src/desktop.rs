@@ -5,6 +5,7 @@ use super::{int, object, string, Result, Tool, Value};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{ipc, println, process, sys};
 
+mod registry;
 mod request;
 use request::{eligible, id, invoke_body, keys};
 
@@ -23,12 +24,33 @@ fn active_session() -> Result<u32> {
 }
 
 pub fn serve() -> Result<()> {
-    with_tools(active_session()?, super::serve_tools)
+    let session = active_session()?;
+    let providers = registry::Providers::load(session);
+    let model = super::managed::Managed::start();
+    let generate = |v: &Value| {
+        if active_session()? != session {
+            return Err("Desktop session changed");
+        }
+        model.generate(v)
+    };
+    with_tools(session, |tools| {
+        let mut all = tools.to_vec();
+        all.push(Tool {
+            call: &generate,
+            ..super::TOOLS[2]
+        });
+        libmcp::serve_stdio(libmcp::Server::new("anyOS", &all).with_registry(&providers))
+    })
 }
 
 pub fn list() -> String {
     with_tools(0, |tools| {
-        libmcp::Server::new("anyOS", tools).list().to_json_string()
+        let mut all = tools.to_vec();
+        all.push(super::TOOLS[2]);
+        libmcp::Server::new("anyOS", &all)
+            .with_registry(&registry::Providers::load(0))
+            .list()
+            .to_json_string()
     })
 }
 
