@@ -88,6 +88,11 @@ int main(void) {
     assert(!create(a, CL_MEM_COPY_HOST_PTR, 4, NULL, &rc) && rc == CL_INVALID_HOST_PTR);
     cl_mem m = create(a, CL_MEM_COPY_HOST_PTR, 4, input, &rc);
     assert(m && rc == CL_SUCCESS);
+    cl_uint alignment_bits = 0;
+    assert(ops.clGetDeviceInfo(&device, CL_DEVICE_MEM_BASE_ADDR_ALIGN,
+                               sizeof(alignment_bits), &alignment_bits, NULL) == CL_SUCCESS);
+    assert(alignment_bits == _Alignof(max_align_t) * CHAR_BIT);
+    assert((uintptr_t)m->data % (alignment_bits / CHAR_BIT) == 0);
 #ifdef GRID_GLX
     assert(!import_gl(a, CL_MEM_READ_WRITE, 1, &rc) && rc == CL_INVALID_CONTEXT);
     assert(gl_info(m, NULL, NULL) == CL_INVALID_GL_OBJECT);

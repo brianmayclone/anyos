@@ -99,6 +99,7 @@ static cl_int device_info(cl_device_id id, cl_device_info key, size_t n, void *p
     case CL_DEVICE_MAX_WORK_ITEM_DIMENSIONS: RESULT(cl_uint, 1);
     case CL_DEVICE_MAX_WORK_ITEM_SIZES: case CL_DEVICE_MAX_WORK_GROUP_SIZE: RESULT(size_t, 256);
     case CL_DEVICE_MAX_MEM_ALLOC_SIZE: RESULT(cl_ulong, 16u << 20);
+    case CL_DEVICE_MEM_BASE_ADDR_ALIGN: RESULT(cl_uint, _Alignof(max_align_t) * CHAR_BIT);
     case CL_DEVICE_ADDRESS_BITS: RESULT(cl_uint, 32);
     case CL_DEVICE_QUEUE_PROPERTIES: RESULT(cl_command_queue_properties, 0);
     case CL_DEVICE_EXECUTION_CAPABILITIES: RESULT(cl_device_exec_capabilities, CL_EXEC_KERNEL);

@@ -8,6 +8,8 @@
 #include "../opencl.h"
 #include <CL/cl_icd.h>
 #include <pthread.h>
+#include <limits.h>
+#include <stddef.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,7 +37,9 @@ struct _cl_mem {
     cl_GLuint gl_name;
     cl_mem next;
     int owned;
-    unsigned char data[];
+    // calloc provides fundamental alignment. Keep the payload aligned
+    // independently of the size and ordering of the ICD metadata.
+    _Alignas(max_align_t) unsigned char data[];
 };
 struct _cl_program {
     struct header h;
