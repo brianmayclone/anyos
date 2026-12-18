@@ -2169,6 +2169,17 @@ static int proc_container(void) {
         CHECK(!mkdir("sys", 0700));
         CHECK(!mount("sysfs", "sys", "sysfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL));
         CHECK(!access("sys/devices/system/cpu/online", R_OK));
+        target = open("sys/fs/cgroup", O_PATH | O_DIRECTORY);
+        CHECK(target >= 0);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", target);
+        unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+        CHECK(mount("tmpfs", "sys/devices", "tmpfs", flags, "mode=755") < 0);
+        CHECK(!mount("tmpfs", link, "tmpfs", flags, "mode=755") && !close(target));
+        CHECK(!mkdir("sys/fs/cgroup/test", 0755));
+        CHECK(!umount("sys/fs/cgroup") && access("sys/fs/cgroup/test", F_OK) < 0);
+        CHECK(mkdir("sys/fs/cgroup/test", 0755) < 0 && errno == EROFS);
+        CHECK(!mount("tmpfs", "sys/fs/cgroup", "tmpfs", flags, "mode=755"));
+        CHECK(!mkdir("sys/fs/cgroup/test", 0755));
         CHECK(access("proc/secret", F_OK) == -1 && errno == ENOENT);
         int fd = open("proc", O_RDONLY | O_DIRECTORY);
         CHECK(fd >= 0 && !faccessat(fd, "1/status", F_OK, 0));
@@ -2180,6 +2191,9 @@ static int proc_container(void) {
         struct statfs fs;
         CHECK(!statfs("/sys", &fs) && fs.f_type == 0x62656572 && (fs.f_flags & 15) == 15);
         CHECK(!access("/sys/devices/system/cpu/online", R_OK));
+        CHECK(!access("/sys/fs/cgroup/test", F_OK));
+        CHECK(access("/sys/fs/cgroup/devices/devices.list", F_OK) < 0);
+        puts("PRIVATE CGROUP TMPFS PASS");
         CHECK(open("/sys/devices/system/cpu/online", O_WRONLY) < 0 && errno == EROFS);
         CHECK(!umount2("/sys", MNT_DETACH));
         CHECK(!umount2("/proc", MNT_DETACH));
