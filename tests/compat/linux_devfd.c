@@ -16,6 +16,7 @@ extern int getpid(void);
 extern int mkdir(const char *, unsigned);
 extern int rmdir(const char *);
 extern int unlink(const char *);
+extern int symlink(const char *, const char *);
 extern int snprintf(char *, __SIZE_TYPE__, const char *, ...);
 extern int *__errno_location(void);
 extern void exit(int) __attribute__((noreturn));
@@ -56,12 +57,27 @@ static int directory_suffix(int flags) {
     int file = open(name, 0xc2, 0600);
     if (file < 0 || write(file, "Q", 1) != 1)
         return 12;
+    // A data open through an O_PATH file has an independent offset.
+    int handle = open(name, 0x200000);
+    snprintf(name, sizeof name, "/proc/self/fd/%d", handle);
+    int data = open(name, 0x80000);
+    char c;
+    if (handle < 0 || data < 0 || open(name, 0x10000) >= 0 || *__errno_location() != 20 ||
+        close(handle) || read(data, &c, 1) != 1 || c != 'Q' ||
+        fcntl(data, 1) != 1 || close(data))
+        return 18;
+    char link[96];
+    snprintf(link, sizeof link, "%s/lib/held-link", base);
+    if (symlink("item", link) || (handle = open(link, 0x220000)) < 0)
+        return 19;
+    snprintf(name, sizeof name, "/proc/self/fd/%d", handle);
+    if (open(name, 0) >= 0 || *__errno_location() != 40 || close(handle) || unlink(link))
+        return 20;
     snprintf(name, sizeof name, "/proc/self/fd/%d/child", file);
     if (open(name, 0) >= 0 || *__errno_location() != 20 || close(file))
         return 13;
     int proc = open("/proc/self/fd", 0x10000);
     snprintf(name, sizeof name, "%d/lib/item", dir);
-    char c;
     int item = openat(proc, name, 0);
     if (proc < 0 || item < 0 || read(item, &c, 1) != 1 || c != 'Q' || close(item) || close(proc))
         return 14;

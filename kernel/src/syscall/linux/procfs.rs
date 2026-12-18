@@ -124,20 +124,21 @@ pub(super) fn linux_open_proc_fd_entry(
     if flags & (4 | 8) != 0 && !(output && linux_flags & 3 == 1) {
         return Some(linux_err(EACCES));
     }
-    // Reopening an O_PATH directory for reading needs a real directory
-    // description. Duplicating the metadata-only handle breaks readdir.
+    // A data open through an O_PATH handle needs a real, independent
+    // description. Duplicating the handle breaks both read and readdir.
     if let FdKind::LinuxPath { id } = entry.kind {
         if linux_flags & (opath::O_PATH | 3) == 0 {
-            match opath::directory(id) {
-                Ok(native) => {
-                    if !linux_path_under_rootfs(&current_linux_rootfs(), &native) {
-                        return Some(linux_err(EACCES));
-                    }
-                    return Some(linux_open_linux_path(&linux_strip_rootfs(&native), linux_flags, 0));
-                }
-                Err(ENOTDIR) if linux_flags & 0o200000 == 0 => {}
+            let native = match opath::attached_path(id, linux_flags & 0o200000 != 0) {
+                Ok(native) => native,
                 Err(errno) => return Some(linux_err(errno)),
+            };
+            if !linux_path_under_rootfs(&current_linux_rootfs(), &native) {
+                return Some(linux_err(EACCES));
             }
+            // A followed link was resolved when the handle was opened.
+            // Never follow a final symlink held with O_PATH | O_NOFOLLOW.
+            let path = linux_strip_rootfs(&native);
+            return Some(linux_open_linux_path(&path, linux_flags | O_NOFOLLOW, 0));
         }
     }
     procfd_incref_kind(entry.kind);
