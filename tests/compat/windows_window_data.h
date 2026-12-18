@@ -181,7 +181,11 @@ static int test_window_data(int visible) {
     int (*write32)(uintptr_t, int, int) = GetProcAddress(user, "SetWindowLongW");
     if (!read_field || !write_field || !read32 || !write32 || !call_previous || !valid_window)
         return 0;
-    static const uintptr_t cls[10] = {80, (uintptr_t)data_proc, 9ull << 32, 0, 0, 0, 0, 0,
+    uintptr_t (*field)(uintptr_t, int) = GetProcAddress(user, "GetClassLongPtrW");
+    unsigned (*field32)(uintptr_t, int) = GetProcAddress(user, "GetClassLongW");
+    if (!field || !field32 || field(0, -32) || GetLastError() != 1400)
+        return 0;
+    static const uintptr_t cls[10] = {80 | (3ull << 32), (uintptr_t)data_proc, (9ull << 32) | 8, 0, 0, 0, 0, 0,
                                       (uintptr_t)L"WXE64Storage", 0};
     uint16_t atom = RegisterClassExW(cls);
     if (!atom)
@@ -191,7 +195,11 @@ static int test_window_data(int visible) {
     for (unsigned i = 0; i < 2; ++i) {
         data_events = 0;
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
-        if (!h || data_events != 3 || read_field(h, -4) != (uintptr_t)subclass_proc ||
+        if (!h || field(h, -32) != atom || field(h, -24) != (uintptr_t)data_proc ||
+            field(h, -26) != 3 || field(h, -20) != 8 || field(h, -18) != 9 ||
+            field(h, 1) || GetLastError() != 1413 || field32(h, 5) || GetLastError() != 1413)
+            return 0;
+        if (data_events != 3 || read_field(h, -4) != (uintptr_t)subclass_proc ||
             read_field(h, -8) != parent || read_field(h, -16) != style ||
             read_field(h, 1) != field_value || write_field(h, 2, 0) || GetLastError() != 1413 ||
             write32(h, 5, 0x23456789) != 0x12345678 || read32(h, 5) != 0x23456789 ||

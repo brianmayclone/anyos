@@ -1365,7 +1365,10 @@ static int window_test(void) {
     if (!atom || RegisterClassExW(wc) || GetLastError() != 1410)
         return 0;
     u32 h = CreateWindowExW(0x80, atom, L"worker", 0, 0, 0, 0, 0, ~2u, 0, loaded, 199);
-    if (!h || !tray_lifecycle(h, LoadIconW(loaded, L"APPICON"), 0))
+    u32 (__stdcall *field)(u32, int) = GetProcAddress(GetModuleHandleA("user32.dll"), "GetClassLongW");
+    if (!field || !h || field(h, -32) != atom || field(h, -24) != (u32)window_proc ||
+        field(h, -16) != loaded || field(h, -18) != 9 || field(h, 0) || GetLastError() != 1413 ||
+        !tray_lifecycle(h, LoadIconW(loaded, L"APPICON"), 0))
         return 0;
     u32 peer = CreateWindowExW(0, wc[10], L"peer", 0, 0, 0, 0, 0, ~2u, 0, loaded, 0);
     u32 wts = LoadLibraryExA("wtsapi32.dll", 0, 0x800);

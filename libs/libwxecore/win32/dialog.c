@@ -141,15 +141,10 @@ static int parse(Reader r, Template *t) {
 static Session *active;
 static Session modeless;
 static u32 class_atom;
-static u32 class_icons[128];
-static u32 class_extra[128];
-static u32 class_background[128];
-static u32 class_lock;
-static void lock_classes(void) {
-    while (__atomic_exchange_n(&class_lock, 1, __ATOMIC_ACQUIRE))
-        Sleep(0);
-}
-static void unlock_classes(void) { __atomic_store_n(&class_lock, 0, __ATOMIC_RELEASE); }
+#include "class_storage.h"
+_Static_assert(sizeof(Extended) == 48, "WNDCLASSEXW");
+static u32 WxeWindowClassAtom(u32 h, int kind) { return wxe_call(0x14f, h, kind, 0, 0); }
+#include "class_fields.h"
 extern void bind_class_icon(u32 window, u32 icon);
 extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);
 static const u16 name[] = L"WXE32Dialog";
@@ -164,7 +159,15 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
         return 0;
     }
     wc += extended;
-    if (!wc[1] || !wc[9] || wc[3] > 65535) {
+    if (!wc[1] || !wc[9] || wc[2] > 65535 || wc[3] > 65535) {
+        SetLastError(87);
+        return 0;
+    }
+    Class item = {0};
+    item.wc.size = sizeof(Extended);
+    __builtin_memcpy(&item.wc.style, wc, 10 * sizeof(u32));
+    if (extended) item.wc.small_icon = wc[10];
+    if (item.wc.menu >= 65536 && !copy_name(item.menu, item.wc.menu, wide)) {
         SetLastError(87);
         return 0;
     }
@@ -175,25 +178,22 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
     native[8] = wc[9];
     // A concurrent CreateWindow by name can see the new atom as soon
     // as the service returns. Publish all its local metadata together.
-    lock_classes();
+    lock();
     u32 atom = wxe_call(wide ? 0x11b : 0x110, U(native), 0, 0, 0);
     if (!atom)
         SetLastError(1410);
-    if (atom - 0xc000 < 128) {
-        class_icons[atom - 0xc000] = wc[5] ? wc[5] : (extended ? wc[10] : 0);
-        class_extra[atom - 0xc000] = wc[3];
-        class_background[atom - 0xc000] = wc[7];
-    }
-    unlock_classes();
+    if (atom - FIRST_ATOM < COUNT)
+        classes[atom - FIRST_ATOM] = item;
+    unlock();
     return atom;
 }
 u32 wxe_class_background(u32 hwnd) {
     u32 index = wxe_call(0x14f, hwnd, 1, 0, 0) - 0xc000;
     if (index >= 128)
         return 0;
-    lock_classes();
-    u32 background = class_background[index];
-    unlock_classes();
+    lock();
+    u32 background = classes[index].wc.background;
+    unlock();
     return background;
 }
 u16 WIN(RegisterClassExW, 4) RegisterClassExW(const u32 *wc) { return register_class(wc, 1, 1); }
@@ -215,10 +215,10 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0};
     u32 icon = 0;
     if (index < 128) {
-        lock_classes();
-        binding.extra_size = class_extra[index];
-        icon = class_icons[index];
-        unlock_classes();
+        lock();
+        binding.extra_size = classes[index].wc.window_extra;
+        icon = classes[index].wc.icon ? classes[index].wc.icon : classes[index].wc.small_icon;
+        unlock();
     }
     if (!bind_window(h, binding)) {
         wxe_call(0x119, h, 0, 0, 0);

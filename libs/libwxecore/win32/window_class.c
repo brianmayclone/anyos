@@ -3,48 +3,17 @@
 // wxe_class_proc so it can acquire its own WNDPROC and window bytes.
 #include "dispatcher.h"
 
-typedef uintptr_t Handle;
-typedef struct {
-    u32 size, style;
-    Handle proc;
-    int class_extra, window_extra;
-    Handle instance, icon, cursor, background, menu, name, small_icon;
-} Extended;
+DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+#include "class_storage.h"
 _Static_assert(sizeof(Extended) == 80 && offsetof(Extended, name) == 64, "WNDCLASSEXW");
 
 DISPATCH_IMPORT u16 WxeRegisterClassA(const Extended *);
 DISPATCH_IMPORT u16 WxeRegisterClassW(const Extended *);
 DISPATCH_IMPORT u16 WxeLookupClassW(const u16 *);
-DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT u32 WxeWindowClassAtom(Handle, int);
 extern Handle wxe_class_proc(Handle, u32, Handle, Handle);
 
-enum { FIRST_ATOM = 0xc000, COUNT = 128 };
-typedef struct {
-    Extended wc;
-    u16 name[256], menu[256];
-} Class;
-static Class classes[COUNT];
-static u32 busy;
-
-static void lock(void) {
-    while (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE))
-        Sleep(0);
-}
-static void unlock(void) {
-    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
-}
-
-// Class names and menu resource names may originate in a temporary
-// registration buffer. Store stable UTF-16 copies in the class slot.
-static int copy_name(u16 *to, Handle value, int wide) {
-    if (!wide)
-        return MultiByteToWideChar(0, 0, (const char *)value, -1, to, 256) > 0;
-    const u16 *from = (const u16 *)value;
-    for (unsigned i = 0; i < 256; ++i)
-        if (!(to[i] = from[i])) return 1;
-    return 0;
-}
+#include "class_fields.h"
 
 static u16 register_class(const void *p, int wide, int extended) {
     if (!p || (extended && *(const u32 *)p != sizeof(Extended))) {
