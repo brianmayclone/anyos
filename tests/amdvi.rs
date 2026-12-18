@@ -144,3 +144,19 @@ fn invalidate_then_complete() {
     );
     assert_eq!((CMD, EVENT, FENCE), (512, 513, 514));
 }
+
+#[test]
+fn peer_entries_deny_dma_without_changing_other_slots() {
+    let d = Layout::new(0x100, 4096, 47, 4096).unwrap();
+    let mut m = vec![0; d.pages * 512];
+    d.init(&mut m, CONTROL).unwrap();
+    let main = m[4 * 0x100];
+    let other = m[4 * 0x108];
+    assert!(d.block_peers(&mut m, 1).is_err());
+    d.block_peers(&mut m, 0x82).unwrap();
+    assert_eq!(m[4 * 0x100], main);
+    assert_eq!(m[4 * 0x101], 1);
+    assert_eq!(m[4 * 0x102], other);
+    assert_eq!(m[4 * 0x107], 1);
+    assert_eq!(m[4 * 0x108], other);
+}

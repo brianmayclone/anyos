@@ -53,6 +53,8 @@ pub struct AcpiInfo {
     pub isos: Vec<IsoInfo>,
     /// PCIe ECAM segments (from MCFG table). Empty if no MCFG found.
     pub mcfg_segments: Vec<McfgSegment>,
+    /// Complete, unambiguous single-segment table for a DMA owner.
+    pub(crate) mcfg_trusted: bool,
     /// Validated VT-d register location or the reason this DMAR cannot be used.
     pub(crate) dmar: Option<super::vtd::Result<super::vtd::Unit>>,
     pub(crate) ivrs: Option<super::amdvi::Result<super::amdvi::Scope>>,
@@ -182,6 +184,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
 
     let mut acpi_info: Option<AcpiInfo> = None;
     let mut mcfg_segments: Vec<McfgSegment> = Vec::new();
+    let mut mcfg_trusted = None;
     let mut srat = Vec::new();
     let mut slit = Vec::new();
     let mut dmar = None;
@@ -200,7 +203,9 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         let table_len = unsafe { core::ptr::addr_of!((*table).length).read_unaligned() };
         let capacity = ACPI_MAP_PAGES * 4096 - (table_phys as usize & 4095);
         if !(header_size as usize..=capacity).contains(&(table_len as usize)) {
-            if &table_sig == b"DMAR" {
+            if &table_sig == b"MCFG" {
+                mcfg_trusted = Some(false);
+            } else if &table_sig == b"DMAR" {
                 dmar = Some(Err("invalid DMAR length"));
             } else if &table_sig == b"IVRS" {
                 ivrs = Some(Err("invalid IVRS length"));
@@ -263,7 +268,17 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
                 table_len
             );
             let mcfg_virt = acpi_map(table_phys, table_len);
-            mcfg_segments = parse_mcfg(mcfg_virt, table_len);
+            let bytes = unsafe {
+                core::slice::from_raw_parts(mcfg_virt as *const u8, table_len as usize)
+            };
+            mcfg_trusted = Some(mcfg_trusted.is_none()
+                && bytes.len() == 60
+                && bytes.iter().fold(0u8, |n, b| n.wrapping_add(*b)) == 0
+                && bytes[36..44] == [0; 8]
+                && bytes[56..60] == [0; 4]);
+            if table_len >= 44 {
+                mcfg_segments = parse_mcfg(mcfg_virt, table_len);
+            }
         }
 
         acpi_unmap(ACPI_MAP_PAGES);
@@ -274,6 +289,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     // Attach MCFG segments to acpi_info
     if let Some(ref mut info) = acpi_info {
         info.mcfg_segments = mcfg_segments;
+        info.mcfg_trusted = mcfg_trusted == Some(true);
         if let Some(result) = dmar {
             crate::serial_verbose_println!("  ACPI: DMAR {:?}", result);
         }
@@ -487,7 +503,8 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
         processors,
         io_apics,
         isos,
-        mcfg_segments: Vec::new(), // Populated by caller from MCFG table
+        mcfg_segments: Vec::new(),
+        mcfg_trusted: false, // Populated by caller from MCFG table
         dmar: None,
         ivrs: None,
         vfct: None,

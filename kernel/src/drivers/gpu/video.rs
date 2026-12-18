@@ -12,6 +12,8 @@ pub(crate) mod boot_layout;
 #[cfg(not(test))]
 pub(crate) mod dma;
 #[cfg(not(test))]
+pub(crate) mod handoff;
+#[cfg(not(test))]
 pub(crate) use crate::drivers::firmware as file;
 #[path = "../../../../drivers/gpu/nvidia/encode.rs"]
 pub(crate) mod nvenc;

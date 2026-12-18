@@ -65,7 +65,7 @@ fn stage(name: &str, prepare: fn() -> u32) -> u32 {
     result
 }
 
-pub(crate) fn init(boot: &BootInfo, vfct: crate::arch::x86::acpi::Vfct) {
+pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi::AcpiInfo>) {
     if !boot.validate() {
         return;
     }
@@ -106,7 +106,7 @@ pub(crate) fn init(boot: &BootInfo, vfct: crate::arch::x86::acpi::Vfct) {
     }
     *WINDOW.lock() = Some(Window {
         map,
-        vfct,
+        vfct: acpi.as_deref_mut().and_then(|a| a.vfct.take()),
         owner: None,
         pages: Vec::new(),
     });
@@ -123,6 +123,11 @@ pub(crate) fn init(boot: &BootInfo, vfct: crate::arch::x86::acpi::Vfct) {
             continue;
         }
         let active = requested && count == 1;
+        if active {
+            if let Some(info) = acpi.as_deref() {
+                super::handoff::diagnose(boot, info, p);
+            }
+        }
         if let Some(window) = WINDOW.lock().as_mut() {
             window.owner = Some((i.pci_id, i.location));
         }

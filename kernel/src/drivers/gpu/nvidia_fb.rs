@@ -23,12 +23,12 @@ mod fsp;
 
 #[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "../../../../drivers/gpu/nvidia/stage.rs"]
-mod stage;
+pub(crate) mod stage;
 
 #[cfg(all(target_arch = "x86_64", not(test)))]
 mod bootstrap;
 #[cfg(all(target_arch = "x86_64", not(test)))]
-pub(crate) use bootstrap::{probe_gsp, stage_gsp};
+pub(crate) use bootstrap::{probe_gsp, runtime, stage_gsp};
 
 /// Only the GPU resource manager may hand us a live, isolated channel.
 /// A firmware scanout alone cannot be used to discover any of its mappings.

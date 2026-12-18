@@ -4,6 +4,7 @@
 #[cfg(feature = "amdvi-guest-test")]
 #[path = "../../../../../tests/amdvi_guest.rs"]
 pub(crate) mod edu;
+pub(crate) mod isolation;
 mod ivrs;
 mod layout;
 use super::{cpuid::cpuid, pit};
@@ -22,6 +23,14 @@ const STATUS: usize = 0x2020;
 const START: u64 = 1 | 4 | (1 << 10) | (1 << 12);
 static OWNED: AtomicBool = AtomicBool::new(false);
 
+// Reversible up to the first register write. Once published, even a
+// timeout or successful payload retirement leaves this controller in use.
+struct Permit;
+impl Drop for Permit {
+    fn drop(&mut self) {
+        OWNED.store(false, Ordering::Release);
+    }
+}
 struct Registers(usize);
 impl Registers {
     fn read(&self, off: usize) -> u64 {
@@ -52,6 +61,7 @@ fn idle(id: u16, identity: u32, revision: u8) -> bool {
 
 pub(crate) struct Controller<'a> {
     scope: &'a Scope,
+    permit: Permit,
     registers: Registers,
     limit: u64,
 }
@@ -92,6 +102,7 @@ impl<'a> Controller<'a> {
         {
             return Err("AMD-Vi already claimed");
         }
+        let permit = Permit;
         let addr = virtual_mem::map_mmio(PhysAddr::new(u.registers), 3).ok_or("cannot map IVHD")?;
         for off in [0, 4096, 8192] {
             if virtual_mem::virt_to_phys(VirtAddr::new(addr.as_u64() + off))
@@ -106,6 +117,7 @@ impl<'a> Controller<'a> {
         }
         Ok(Self {
             scope,
+            permit,
             registers,
             limit: 1 << bits.min(pa_bits),
         })
@@ -128,6 +140,7 @@ impl<'a> Controller<'a> {
         let layout = Layout::new(id, bytes, bits, align)?;
         let p = physical::alloc_contiguous(layout.pages).ok_or("no control pages")?;
         let mut d = Domain {
+            permit: Some(self.permit),
             regs: self.registers,
             layout,
             phys: p.as_u64(),
@@ -137,6 +150,8 @@ impl<'a> Controller<'a> {
             limit: self.limit,
             state: State::Prepared,
             mapped: false,
+            translation: 0,
+            peers: 0,
         };
         if d.phys + layout.pages as u64 * PAGE > self.limit.min(physmap::limit()) {
             return Err("control address width");
@@ -150,11 +165,13 @@ impl<'a> Controller<'a> {
 #[derive(PartialEq, Eq)]
 enum State {
     Prepared,
+    Blocked,
     Quarantined,
     Active,
     Retired,
 }
 pub(crate) struct Domain {
+    permit: Option<Permit>,
     regs: Registers,
     layout: Layout,
     phys: u64,
@@ -164,6 +181,8 @@ pub(crate) struct Domain {
     limit: u64,
     state: State,
     mapped: bool,
+    translation: u64,
+    peers: u8,
 }
 impl Domain {
     fn memory(&mut self) -> &mut [u64] {
@@ -177,12 +196,21 @@ impl Domain {
     /// Map only exclusively pinned, coherent RAM. Keep all pins through
     /// successful retirement or a separately confirmed platform reset.
     pub unsafe fn map_at(&mut self, phys: u64, iova: u64, len: u64, writable: bool) -> Result<()> {
-        if self.state != State::Prepared || phys.checked_add(len).is_none_or(|v| v > self.limit) {
+        if self.state != State::Blocked
+            || self.failed()
+            || phys.checked_add(len).is_none_or(|v| v > self.limit)
+        {
             return Err("unavailable DMA range");
         }
         let control = self.phys;
+        // The controller can already write the ring and event pages. Only
+        // borrow leaves, which remain unreachable until DTE publication.
+        let leaves = core::slice::from_raw_parts_mut(
+            (self.ptr + layout::LEAF * 4096) as *mut u64,
+            (self.layout.pages - layout::LEAF) * 512,
+        );
         self.layout
-            .map(self.memory(), control, phys, iova, len, writable)?;
+            .map_leaves(leaves, control, phys, iova, len, writable)?;
         self.mapped = true;
         Ok(())
     }
@@ -191,8 +219,23 @@ impl Domain {
             || self.regs.read(0x2018) != 0
             || self.regs.read(CTRL) & START != START
     }
+    pub fn failed(&self) -> bool {
+        self.state == State::Quarantined
+            || (matches!(self.state, State::Blocked | State::Active) && self.error())
+    }
+    pub fn blocked(&self) -> bool {
+        self.state == State::Blocked
+    }
+    pub fn block_peers(&mut self, mask: u8) -> Result<()> {
+        if self.state != State::Prepared || self.peers != 0 {
+            return Err("already published");
+        }
+        self.layout.block_peers(self.memory(), mask)?;
+        self.peers = mask;
+        Ok(())
+    }
     pub fn faulted(&mut self) -> bool {
-        if self.state == State::Active && self.error() {
+        if self.failed() {
             self.quarantine();
         }
         self.state == State::Quarantined
@@ -204,7 +247,22 @@ impl Domain {
         self.phys + page as u64 * PAGE
     }
     fn flush(&self, cookie: u64) -> Result<()> {
-        let tail = (cookie - 1) * 48;
+        let prefix = u64::from(self.peers.count_ones()) * 16;
+        let tail = prefix + (cookie - 1) * 48;
+        if cookie == 1 {
+            // A companion cannot retain a cached identity DTE. Its
+            // invalidation is ordered before the first completion word.
+            let mut slot = (self.ptr + CMD * 4096) as *mut u64;
+            for f in 1..8 {
+                if self.peers & (1 << f) != 0 {
+                    unsafe {
+                        slot.write_volatile((2 << 60) | u64::from(self.layout.id | f));
+                        slot.add(1).write_volatile(0);
+                        slot = slot.add(2);
+                    }
+                }
+            }
+        }
         let cmd = layout::commands(self.layout.id, self.addr(FENCE), cookie);
         unsafe {
             let buf = (self.ptr + CMD * 4096 + tail as usize) as *mut u64;
@@ -235,14 +293,17 @@ impl Domain {
     /// # Safety
     /// Maintain the platform-wide handoff and requester quiescence through
     /// completion. Any failure after publication requires retaining all pins.
-    pub unsafe fn commit(&mut self) -> Result<()> {
+    pub unsafe fn handoff(&mut self) -> Result<()> {
         if self.state != State::Prepared
-            || !self.mapped
             || !self.regs.available()
             || !idle(self.layout.id, self.identity, self.revision)
         {
             return Err("AMD-Vi not ready");
         }
+        let dte = self.layout.id as usize * 4;
+        self.translation = self.memory()[dte];
+        self.memory()[dte] = 1;
+        core::mem::forget(self.permit.take());
         self.quarantine();
         fence(Ordering::SeqCst);
         let r = &self.regs;
@@ -258,6 +319,24 @@ impl Domain {
         }
         r.write(CTRL, START);
         self.flush(1)?;
+        self.state = State::Blocked;
+        Ok(())
+    }
+    /// # Safety
+    /// The requester is still quiescent and its isolation group is held.
+    /// No other DTE is changed. Other independent drivers can now be active.
+    pub unsafe fn commit(&mut self) -> Result<()> {
+        if self.state != State::Blocked
+            || !self.mapped
+            || self.faulted()
+            || !idle(self.layout.id, self.identity, self.revision)
+        {
+            return Err("DMA publication not ready");
+        }
+        self.quarantine();
+        fence(Ordering::SeqCst);
+        ((self.ptr + self.layout.id as usize * 32) as *mut u64).write_volatile(self.translation);
+        self.flush(2)?;
         self.state = State::Active;
         Ok(())
     }
@@ -274,7 +353,7 @@ impl Domain {
         }
         self.quarantine();
         ((self.ptr + self.layout.id as usize * 32) as *mut u64).write_volatile(1);
-        self.flush(2)?;
+        self.flush(3)?;
         self.state = State::Retired;
         Ok(())
     }
