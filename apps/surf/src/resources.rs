@@ -1806,6 +1806,7 @@ pub(crate) fn queue_inline_svgs(
     let mut skipped_cached = 0u32;
     let mut sprite_urls = Vec::new();
 
+    let mut local = libwebview::inline_svg::LocalSvgRoots::new(dom);
     for (node_id, node) in dom.nodes.iter().enumerate() {
         if let libwebview::dom::NodeType::Element {
             tag: libwebview::dom::Tag::Svg,
@@ -1822,6 +1823,7 @@ pub(crate) fn queue_inline_svgs(
                 }
             };
 
+            let inner = local.prepare(node_id, inner);
             let svg = reconstruct_inline_svg(attrs, &inner);
             let svg = apply_svg_inherited_color(
                 svg,
@@ -1875,6 +1877,7 @@ pub(crate) fn reraster_inline_svgs_with_sprite(
     };
     let mut count = 0u32;
 
+    let mut local = libwebview::inline_svg::LocalSvgRoots::new(dom);
     for (node_id, node) in dom.nodes.iter().enumerate() {
         if let libwebview::dom::NodeType::Element {
             tag: libwebview::dom::Tag::Svg,
@@ -1885,6 +1888,7 @@ pub(crate) fn reraster_inline_svgs_with_sprite(
             let Some(inner) = inline_svg_inner_markup(dom, node_id) else {
                 continue;
             };
+            let inner = local.prepare(node_id, inner);
             let svg = reconstruct_inline_svg(attrs, &inner);
             // Sprite content (e.g. fill="var(--primary-color)") would survive
             // through apply_svg_inherited_color if we ran it first, so expand

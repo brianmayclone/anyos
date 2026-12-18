@@ -91,6 +91,92 @@ fn substitute_css_vars(svg: String, replacement: &str) -> String {
     out
 }
 
+/// A document may place the target of an SVG use element in a sibling
+/// SVG root. Each rasterizer sees only a single root, so give it a local
+/// symbol for each referenced root before decoding. Build the index only
+/// if the document uses fragment references.
+pub struct LocalSvgRoots<'a> {
+    dom: &'a crate::dom::Dom,
+    roots: Option<alloc::collections::BTreeMap<&'a str, usize>>,
+}
+
+impl<'a> LocalSvgRoots<'a> {
+    pub fn new(dom: &'a crate::dom::Dom) -> Self {
+        Self { dom, roots: None }
+    }
+
+    pub fn prepare(&mut self, node: usize, mut inner: String) -> String {
+        use crate::dom::{NodeType, Tag};
+        if !inner.contains("<use") {
+            return inner;
+        }
+        let dom = self.dom;
+        let mut imported = alloc::collections::BTreeSet::new();
+        let mut defs = String::new();
+        let mut pos = 0;
+        while let Some(at) = inner[pos..].find("<use") {
+            pos += at + 4;
+            if !inner.as_bytes().get(pos).is_some_and(u8::is_ascii_whitespace) {
+                continue;
+            }
+            // Reuse the attribute parser for quoted values and whitespace.
+            let (attrs, _) = crate::html::parse_attrs(inner.as_bytes(), &mut pos);
+            let Some(id) = attrs.iter()
+                .find(|(k, _)| k == "href" || k == "xlink:href")
+                .and_then(|(_, value)| value.strip_prefix('#'))
+                .filter(|s| !s.is_empty())
+            else { continue };
+            let roots = self.roots.get_or_insert_with(|| {
+                let mut roots = alloc::collections::BTreeMap::new();
+                for i in 0..dom.nodes.len() {
+                    if dom.tag(i) == Some(Tag::Svg) {
+                        if let Some(key) = dom.attr(i, "id") {
+                            roots.entry(key).or_insert(i);
+                        }
+                    }
+                }
+                roots
+            });
+            let Some(&target) = roots.get(id) else { continue };
+            if node == target || !imported.insert(target) {
+                continue;
+            }
+            // Only import the original raw SVG body. Do not follow a second
+            // reference or assemble recursive definitions.
+            let [child] = dom.get(target).children.as_slice() else { continue };
+            let NodeType::Text(body) = &dom.get(*child).node_type else { continue };
+            if body.contains("<use") || defs.len().saturating_add(body.len()) > 256 * 1024 {
+                continue;
+            }
+            defs.push_str("<symbol");
+            for key in ["id", "fill", "stroke", "style", "viewBox"] {
+                if let Some(v) = dom.attr(target, key) {
+                    defs.push(' ');
+                    defs.push_str(key);
+                    defs.push_str("=\"");
+                    for ch in v.chars() {
+                        match ch {
+                            '"' => defs.push_str("&quot;"),
+                            '&' => defs.push_str("&amp;"),
+                            '<' => defs.push_str("&lt;"),
+                            '>' => defs.push_str("&gt;"),
+                            _ => defs.push(ch),
+                        }
+                    }
+                    defs.push('"');
+                }
+            }
+            defs.push('>');
+            defs.push_str(body);
+            defs.push_str("</symbol>");
+        }
+        if !defs.is_empty() {
+            inner.insert_str(0, &defs);
+        }
+        inner
+    }
+}
+
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
@@ -117,5 +203,24 @@ mod tests {
             .find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg))
             .unwrap();
         assert_eq!(raster_target(&view, id), Some((160, 80)));
+    }
+    #[test]
+    fn imports_only_local_sibling_svg_roots_once() {
+        let dom = crate::html::parse(r##"<body>
+            <svg id="icon"><use href="#source"/></svg>
+            <svg id="source" fill="none"><path fill="currentColor" d="M1 1L4 5"/></svg>
+            <svg id="recursive"><use href="#icon"/></svg>
+        </body>"##);
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
+        let mut index = LocalSvgRoots::new(&dom);
+        let uses = r##"<use href = "#source"/><use xlink:href='#source' x="40"/>"##;
+        let svg = index.prepare(id, uses.into());
+        assert_eq!(svg.matches("<symbol").count(), 1);
+        assert!(svg.starts_with(r#"<symbol id="source" fill="none">"#));
+        assert!(svg.contains(r#"<path fill="currentColor""#));
+        assert!(svg.ends_with(uses));
+
+        let other = r##"<use href="#icon"/><use href="x.svg#source"/><use href="#none"/><use href="#recursive"/>"##;
+        assert_eq!(index.prepare(id, other.into()), other);
     }
 }

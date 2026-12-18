@@ -436,7 +436,7 @@ fn read_name(bytes: &[u8], pos: &mut usize) -> String {
 
 /// Parse attributes inside a tag. `pos` should be right after the tag name.
 /// Returns list of (name, value) pairs and whether the tag is self-closing.
-fn parse_attrs(bytes: &[u8], pos: &mut usize) -> (Vec<(String, String)>, bool) {
+pub(crate) fn parse_attrs(bytes: &[u8], pos: &mut usize) -> (Vec<(String, String)>, bool) {
     let mut attrs = Vec::new();
     loop {
         skip_whitespace(bytes, pos);
