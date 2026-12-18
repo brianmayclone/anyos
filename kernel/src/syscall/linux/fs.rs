@@ -14,6 +14,15 @@ fn creation_mode(mode: u64, directory: bool) -> u16 {
     posix::encode(mode as u16 & !mask, directory)
 }
 
+macro_rules! lookup_path {
+    ($raw:expr) => {
+        match linux_lookup_path($raw) {
+            Ok(path) => path,
+            Err(errno) => return linux_err(errno),
+        }
+    }
+}
+
 pub(super) fn linux_open(path_ptr: u64, linux_flags: u64, mode: u64) -> u64 {
     let raw_path = match super::handlers::helpers::read_user_str_safe(path_ptr) {
         Some(path) => path,
@@ -73,7 +82,7 @@ pub(super) fn linux_stat(path_ptr: u64, stat_ptr: u64, nofollow: bool) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let abs = linux_absolute_path(raw_path);
+    let abs = lookup_path!(raw_path);
     if linux_fb_is_path(&abs) {
         return linux_fb_stat(stat_ptr);
     }
@@ -100,7 +109,7 @@ pub(super) fn linux_newfstatat(dirfd: i32, path_ptr: u64, stat_ptr: u64, flags: 
         return linux_fstat(dirfd as u32, stat_ptr);
     }
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
-        let abs = linux_absolute_path(&raw_path);
+        let abs = lookup_path!(&raw_path);
         if linux_fb_is_path(&abs) {
             return linux_fb_stat(stat_ptr);
         }
@@ -138,7 +147,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let abs = linux_absolute_path(raw_path);
+    let abs = lookup_path!(raw_path);
     if linux_fb_is_path(&abs) {
         return 0;
     }
@@ -154,7 +163,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
 }
 
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
-    let abs = linux_absolute_path(path);
+    let abs = lookup_path!(path);
     if mounts::pseudo(&abs) == "/dev/tty" {
         // Existing TTY descriptors survive setsid, the controlling TTY does not.
         if linux_tty_detached() { return linux_err(6); } // ENXIO
@@ -568,7 +577,7 @@ pub(super) fn linux_statx(
     }
 
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
-        let abs = linux_absolute_path(&raw_path);
+        let abs = lookup_path!(&raw_path);
         if linux_fb_is_path(&abs) {
             return linux_fb_statx(statx_ptr);
         }
@@ -726,7 +735,7 @@ pub(super) fn linux_chdir(path_ptr: u64) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let linux_path = linux_absolute_path(raw_path);
+    let linux_path = lookup_path!(raw_path);
     let host_path = if linux_proc_file_id(&linux_path) == Some(LINUX_PROC_PID_ROOT_LINK) {
         current_linux_rootfs()
     } else {
@@ -772,7 +781,7 @@ pub(super) fn linux_readlink(path_ptr: u64, buf_ptr: u64, buf_size: u64) -> u64 
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let abs = linux_absolute_path(raw_path);
+    let abs = lookup_path!(raw_path);
     if let Some(result) = linux_proc_readlink(&abs) {
         return match result {
             Ok(target) => linux_copy_readlink_target(&target, buf_ptr, buf_size),
@@ -803,7 +812,7 @@ pub(super) fn linux_readlinkat(dirfd: i32, path_ptr: u64, buf_ptr: u64, buf_size
         return opath::readlink(dirfd as u32, buf_ptr, buf_size);
     }
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
-        let abs = linux_absolute_path(&raw_path);
+        let abs = lookup_path!(&raw_path);
         if let Some(result) = linux_proc_readlink(&abs) {
             return match result {
                 Ok(target) => linux_copy_readlink_target(&target, buf_ptr, buf_size),
@@ -1517,7 +1526,7 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
         return linux_err(EBADF);
     }
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
-        let abs = linux_absolute_path(&raw_path);
+        let abs = lookup_path!(&raw_path);
         if linux_proc_node(&abs).is_some() {
             return 0;
         }
@@ -1790,7 +1799,7 @@ pub(super) fn linux_statfs(path_ptr: u64, buf_ptr: u64) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let abs = linux_absolute_path(raw_path);
+    let abs = lookup_path!(raw_path);
     if let Some((file, _)) = linux_proc_node(&abs) {
         return virtual_statfs(file, buf_ptr);
     }
@@ -2023,7 +2032,7 @@ fn linux_check_xattr_path(path_ptr: u64, nofollow: bool) -> Result<(), i32> {
     if raw_path.is_empty() {
         return Err(ENOENT);
     }
-    let abs = linux_absolute_path(raw_path);
+    let abs = linux_lookup_path(raw_path)?;
     if linux_proc_file_id(&abs).is_some() {
         return Ok(());
     }

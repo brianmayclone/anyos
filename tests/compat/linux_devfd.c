@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Exercise the numbered pipes used by Bash process substitution on both ABIs.
+// Exercise numbered pipe aliases and procfd directory traversal on both ABIs.
 extern int puts(const char *);
 extern long syscall(long, ...);
 extern int open(const char *, int, ...);
@@ -12,13 +12,18 @@ extern long read(int, void *, __SIZE_TYPE__);
 extern long write(int, const void *, __SIZE_TYPE__);
 extern long readlink(const char *, char *, __SIZE_TYPE__);
 extern int strcmp(const char *, const char *);
+extern int getpid(void);
+extern int mkdir(const char *, unsigned);
+extern int rmdir(const char *);
+extern int unlink(const char *);
+extern int snprintf(char *, __SIZE_TYPE__, const char *, ...);
 extern int *__errno_location(void);
 extern void exit(int) __attribute__((noreturn));
 
 #ifdef __i386__
-enum { statx_nr = 383 };
+enum { statx_nr = 383, getdents64_nr = 220 };
 #else
-enum { statx_nr = 332 };
+enum { statx_nr = 332, getdents64_nr = 217 };
 #endif
 
 static int alias(const char *path, const char *target) {
@@ -29,6 +34,44 @@ static int alias(const char *path, const char *target) {
     return n > 0 && !strcmp(link, target) &&
            !syscall(statx_nr, -100, path, 0x100, 0x7ff, metadata) &&
            (metadata[14] & 0170000) == 0120000 && metadata[20] == n;
+}
+
+static int directory_suffix(int flags) {
+    char base[64], name[96];
+    snprintf(base, sizeof base, "/tmp/procfd-%d", getpid());
+    if (mkdir(base, 0700))
+        return 10;
+    int dir = open(base, flags | 0x10000);
+    snprintf(name, sizeof name, "/proc/self/fd/%d/lib", dir);
+    if (dir < 0 || mkdir(name, 0700))
+        return 11;
+    // Reopen an O_PATH directory for actual enumeration.
+    snprintf(name, sizeof name, "/proc/self/fd/%d", dir);
+    int readable = open(name, 0x10000);
+    char entries[1024];
+    if (readable < 0 || syscall(getdents64_nr, readable, entries, sizeof entries) <= 0 ||
+        close(readable))
+        return 17;
+    snprintf(name, sizeof name, "/dev/fd/%d/lib/item", dir);
+    int file = open(name, 0xc2, 0600);
+    if (file < 0 || write(file, "Q", 1) != 1)
+        return 12;
+    snprintf(name, sizeof name, "/proc/self/fd/%d/child", file);
+    if (open(name, 0) >= 0 || *__errno_location() != 20 || close(file))
+        return 13;
+    int proc = open("/proc/self/fd", 0x10000);
+    snprintf(name, sizeof name, "%d/lib/item", dir);
+    char c;
+    int item = openat(proc, name, 0);
+    if (proc < 0 || item < 0 || read(item, &c, 1) != 1 || c != 'Q' || close(item) || close(proc))
+        return 14;
+    snprintf(name, sizeof name, "/proc/%d/fd/%d/lib/item", getpid(), dir);
+    if (unlink(name))
+        return 15;
+    snprintf(name, sizeof name, "/proc/self/fd/%d/lib", dir);
+    if (rmdir(name) || close(dir) || mkdir(name, 0700) >= 0 || *__errno_location() != 2 || rmdir(base))
+        return 16;
+    return 0;
 }
 
 static int check(void) {
@@ -58,7 +101,8 @@ static int check(void) {
     if (read(input, &c, 1) != 1 || c != 'a' || read(direct, &c, 1) != 1 || c != 'b' ||
         read(input, &c, 1) != 0 || close(input) || close(direct))
         return 8;
-    return 0;
+    int rc = directory_suffix(0);
+    return rc ? rc : directory_suffix(0x200000); // O_PATH
 }
 
 #ifdef __i386__

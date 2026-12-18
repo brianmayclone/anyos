@@ -27,7 +27,7 @@ pub(super) fn linux_translate_user_path(path_ptr: u64) -> Result<String, i32> {
     if path.is_empty() {
         return Err(ENOENT);
     }
-    Ok(linux_translate_path(path))
+    Ok(linux_translate_absolute_path(&linux_lookup_path(path)?))
 }
 
 pub(super) fn linux_translate_at_path(dirfd: i32, path_ptr: u64) -> Result<String, i32> {
@@ -36,7 +36,7 @@ pub(super) fn linux_translate_at_path(dirfd: i32, path_ptr: u64) -> Result<Strin
         return Err(ENOENT);
     }
     if path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
-        return Ok(linux_translate_path(path));
+        return Ok(linux_translate_absolute_path(&linux_lookup_path(path)?));
     }
     let base = match crate::task::scheduler::current_fd_get(dirfd as u32).map(|e| e.kind) {
         Some(crate::fs::fd_table::FdKind::LinuxPath { id }) => opath::directory(id)?,
@@ -59,6 +59,20 @@ pub(super) fn linux_translate_at_path(dirfd: i32, path_ptr: u64) -> Result<Strin
 pub(super) fn linux_translate_path(path: &str) -> String {
     let abs = linux_absolute_path(path);
     linux_translate_absolute_path(&abs)
+}
+
+/// Resolve a directory handle before normalizing the remainder. For
+/// example /proc/self/fd/N/.. traverses the opened directory's parent.
+pub(super) fn linux_lookup_path(path: &str) -> Result<String, i32> {
+    if path.starts_with('/') {
+        let path = follow_proc_root(path);
+        if let Some(resolved) = proc_directory_suffix(path)? {
+            return Ok(resolved);
+        }
+        return Ok(crate::fs::path::normalize(path));
+    }
+    let absolute = linux_absolute_path(path);
+    Ok(proc_directory_suffix(&absolute)?.unwrap_or(absolute))
 }
 
 pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
