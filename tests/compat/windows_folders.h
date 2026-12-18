@@ -32,6 +32,11 @@ static int user_environment_test(void) {
         connect(0) != 0x80070057u || connect(&context) != 0x80070424u || context ||
         !unload(slc))
         return 0;
+    uintptr_t spp = load("sppc.dll");
+    connect = GetProcAddress(spp, "SLOpen");
+    context = 1;
+    if (!spp || !connect || connect(&context) != 0x80070424u || context || !unload(spp))
+        return 0;
     uintptr_t env = load("userenv.dll"), h;
     Expand expand = GetProcAddress(env, "ExpandEnvironmentStringsForUserW");
     uint16_t out[128];
