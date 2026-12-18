@@ -1041,7 +1041,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             .map_or(0, |window| window.owner as u64);
     }
     if nr == TRY_MESSAGE {
-        if s.host == 0 || s.owner != scheduler::current_tid() || s.quit.is_some() {
+        // A dead host delivers WM_CLOSE once. The process queue owns
+        // WM_QUIT, including its exit code and removal by PeekMessage.
+        if s.host == 0 || s.owner != scheduler::current_tid() || s.quit.is_some() || s.close_sent {
             return 2;
         }
         return get_message(pd, s, regs.r10, false);
@@ -1272,19 +1274,15 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             });
             1
         }
-        PROCEDURE => s.procedure,
+        // Thread messages have a null HWND and no window procedure.
+        PROCEDURE if read_user_u64(arg) == Some(s.shm as u64) => s.procedure,
         DRAW_TEXT if arg == s.shm as u64 => draw_text::run(surface, s.shm, regs).unwrap_or(0),
         BLIT if arg == s.shm as u64 => blit(s, regs, surface).unwrap_or(0),
         DESTROY if arg == s.shm as u64 => {
-            if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
-                // PE32 posts WM_QUIT in user space. DestroyWindow must not
-                // require an extra PostQuitMessage to open a replacement.
-                if let Some(old) = detach(pd, s.owner) {
-                    release_surface(old);
-                }
-            } else {
-                surface.closed.store(1, Ordering::Release);
-                state(pd, |s| s.close_sent = true);
+            // DestroyWindow ends this surface's lifetime on either ABI.
+            // The thread may create a replacement during its next callback.
+            if let Some(old) = detach(pd, s.owner) {
+                release_surface(old);
             }
             s.procedure
         }

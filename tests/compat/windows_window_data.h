@@ -53,7 +53,7 @@ static int test_window_data(int visible) {
         return 0;
     unsigned style = visible ? 0x90000000 : 0;
     uintptr_t parent = visible ? 0 : UINTPTR_MAX - 2;
-    for (unsigned i = 0; i < (visible ? 1 : 2); ++i) {
+    for (unsigned i = 0; i < 2; ++i) {
         data_events = 0;
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
         if (!h || data_events != 3 || read_field(h, -4) != (uintptr_t)subclass_proc ||
@@ -67,6 +67,19 @@ static int test_window_data(int visible) {
         if (!PeekMessageW(&msg, h, 0x402, 0x402, 1) || DispatchMessageW(&msg) != field_value ||
             !DestroyWindow(h) || data_events != 15 || valid_window(h) ||
             read_field(h, -21) || GetLastError() != 1400)
+            return 0;
+        // A destroyed top-level window must not terminate the UI thread.
+        if (PeekMessageW(&msg, 0, 0x12, 0x12, 1))
+            return 0;
+    }
+    if (visible) {
+        void (*quit)(int) = GetProcAddress(user, "PostQuitMessage");
+        if (!quit)
+            return 0;
+        quit(27);
+        ProbeMessage msg;
+        if (!PeekMessageW(&msg, 0, 0x12, 0x12, 1) || msg.h || msg.message != 0x12 ||
+            msg.w != 27 || PeekMessageW(&msg, 0, 0x12, 0x12, 1))
             return 0;
     }
     return 1;
