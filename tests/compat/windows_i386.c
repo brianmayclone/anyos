@@ -218,6 +218,7 @@ static int resource_test(void) {
         return 0;
     u32 item = FindResourceW(0, L"PROBE", (const uint16_t *)10);
     if (!item || FindResourceA(0, "PROBE", "#10") != item || SizeofResource(0, item) != 4 ||
+        FindResourceW(0, L"pRoBe", (const uint16_t *)10) != item || FindResourceA(0, "probe", "#10") != item ||
         FindResourceA(0, "UNKNOWN", "#10") || SizeofResource(0, 0xdeadbeef))
         return 0;
     const uint16_t *data = LockResource(LoadResource(0, item));

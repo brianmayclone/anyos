@@ -46,7 +46,12 @@ static void test_resources64(void) {
     uintptr_t p = LoadResource(0, h);
     const Unit *data = LockResource(p);
     if (!h || p <= 0xffffffffu || !data || SizeofResource(module, h) != 4 ||
-        data[0] != 0x1234 || data[1] != 0x5678 || FindResourceA(0, "SAMPLE", "CUSTOMTYPE") != h)
+        data[0] != 0x1234 || data[1] != 0x5678 || FindResourceA(0, "SAMPLE", "CUSTOMTYPE") != h ||
+        FindResourceW(module, L"saMple", L"CustomType") != h || FindResourceA(0, "Sample", "customtype") != h)
+        ExitProcess(172);
+    uintptr_t numeric = FindResourceW(0, (const Unit *)1001, L"CustomType");
+    if (!numeric || SizeofResource(module, numeric) != 2 || FindResourceA(0, "#1001", "CUSTOMTYPE") != numeric ||
+        FindResourceW(0, (const Unit *)1001, L"CustomTypX"))
         ExitProcess(172);
     if (FindResourceW(0, L"#65536", L"CUSTOMTYPE") || GetLastError() != 87 ||
         FindResourceW(0, L"UNKNOWN", L"CUSTOMTYPE") || GetLastError() != 1814 ||

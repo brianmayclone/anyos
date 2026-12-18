@@ -28,6 +28,20 @@ fn entry(root: u64, size: u64, off: u64, wanted: Option<u32>) -> Option<u32> {
     fallback
 }
 
+// PE names are compared case-insensitively, one WCHAR at a time. Preserve
+// surrogate code units and characters whose full uppercase would expand.
+fn resource_upper(unit: u16) -> u16 {
+    let Some(c) = char::from_u32(u32::from(unit)) else {
+        return unit;
+    };
+    let mut upper = c.to_uppercase();
+    let first = upper.next().unwrap_or(c);
+    if upper.next().is_some() {
+        return unit;
+    }
+    u16::try_from(first as u32).unwrap_or(unit)
+}
+
 fn named_entry(root: u64, size: u64, off: u64, name: &str) -> Option<u32> {
     if off + 16 > size {
         return None;
@@ -49,7 +63,8 @@ fn named_entry(root: u64, size: u64, off: u64, name: &str) -> Option<u32> {
         }
         let mut matches = true;
         for (j, unit) in name.encode_utf16().enumerate() {
-            if unit != read_user_u16(root + pos + 2 + 2 * j as u64)? {
+            let actual = read_user_u16(root + pos + 2 + 2 * j as u64)?;
+            if unit != actual && resource_upper(unit) != resource_upper(actual) {
                 matches = false;
                 break;
             }
