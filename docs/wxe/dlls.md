@@ -148,6 +148,15 @@ copy-on-write views remain unsupported.
 The CRT descriptor bridge includes `_open_osfhandle`,
 `_get_osfhandle`, `_fstat64` and `_close` for the regular files GLib opens.
 
+## Win64 CryptoAPI hashing
+
+`advapi32.dll` supports verification-only RSA_AES provider contexts with
+`CryptAcquireContextW` and `CryptReleaseContext`. The provider accepts
+`CALG_SHA_256` for incremental hashing. `CryptGetHashParam` reports the
+algorithm, digest length and final digest. The guest probe checks SHA-256
+of `abc` across two updates, buffer resizing and stale handles. Persistent
+key containers, signing and keyed hashes are outside this subset.
+
 ## `ntdll.dll`
 
 `ntdll.dll` exposes the NT services. Some generated Win32 and CRT exports

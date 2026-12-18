@@ -5,6 +5,12 @@ typedef unsigned short Unit;
 typedef void *HANDLE;
 #define IMPORT __declspec(dllimport)
 
+IMPORT int CryptAcquireContextW(HANDLE *, const Unit *, const Unit *, DWORD, DWORD);
+IMPORT int CryptReleaseContext(HANDLE, DWORD);
+IMPORT int CryptCreateHash(HANDLE, DWORD, HANDLE, DWORD, HANDLE *);
+IMPORT int CryptHashData(HANDLE, const void *, DWORD, DWORD);
+IMPORT int CryptGetHashParam(HANDLE, DWORD, void *, DWORD *, DWORD);
+IMPORT int CryptDestroyHash(HANDLE);
 IMPORT HANDLE GetStdHandle(DWORD);
 IMPORT int WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
 IMPORT int ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
@@ -230,6 +236,29 @@ void mainCRTStartup(void) {
   file = CreateFileA(path, 0x80000000, 0, 0, 3, 0, 0);
   if (!ReadFile(file, &first, 1, &count, 0) || count != 1 || first != 'Y'
       || !CloseHandle(file)) ExitProcess(86);
+
+  HANDLE provider, hash;
+  unsigned char digest[32];
+  static const unsigned char expected_sha256[] = {
+    0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
+    0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad
+  };
+  if (CryptAcquireContextW(&provider, 0, L"unknown", 24, 0xf0000040)
+      || !CryptAcquireContextW(&provider, 0, L"Microsoft Enhanced RSA and AES Cryptographic Provider", 24, 0xf0000040)
+      || !CryptCreateHash(provider, 0x800c, 0, 0, &hash)
+      || !CryptHashData(hash, "a", 1, 0) || !CryptHashData(hash, "bc", 2, 0))
+    ExitProcess(88);
+  count = 0;
+  if (!CryptGetHashParam(hash, 2, 0, &count, 0) || count != 32) ExitProcess(89);
+  count = 31;
+  if (CryptGetHashParam(hash, 2, digest, &count, 0) || GetLastError() != 234
+      || count != 32 || !CryptGetHashParam(hash, 2, digest, &count, 0))
+    ExitProcess(90);
+  for (DWORD i = 0; i < 32; ++i)
+    if (digest[i] != expected_sha256[i]) ExitProcess(91);
+  if (CryptHashData(hash, "z", 1, 0) || !CryptDestroyHash(hash)
+      || CryptDestroyHash(hash) || !CryptReleaseContext(provider, 0))
+    ExitProcess(92);
 
   char message[] = "WXE_OK pid=0000000000\r\n";
   for (int i = sizeof(message) - 4; pid; --i, pid /= 10)

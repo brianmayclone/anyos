@@ -233,3 +233,119 @@ u32 WIN(BCryptGenRandom, 16) BCryptGenRandom(uintptr_t h, void *out, u32 count, 
     }
     return SystemFunction036(out, count) ? 0 : UNSUCCESSFUL;
 }
+
+#ifndef _M_IX86
+// Verification-only CryptoAPI contexts. Keep CAPI tokens independent of CNG
+// and never open or create a persistent key container.
+static uintptr_t providers[32];
+static Hash legacy[64];
+
+static int capi_error(u32 code) {
+    SetLastError(code);
+    return 0;
+}
+
+int WIN(CryptAcquireContextW, 20)
+CryptAcquireContextW(uintptr_t *out, const u16 *container, const u16 *name, u32 type, u32 flags) {
+    if (!out) return capi_error(87);
+    *out = 0;
+    if (type != 24) return capi_error(0x80090014u);
+    if (name && !equal(name, L"Microsoft Enhanced RSA and AES Cryptographic Provider"))
+        return capi_error(0x80090013u);
+    if (container && *container) return capi_error(0x80090016u);
+    if ((flags & ~0x40u) != 0xf0000000u) return capi_error(0x80090009u);
+    lock();
+    for (u32 i = 0; i < 32; i++) {
+        if (providers[i]) continue;
+        uintptr_t h = 0x5c10000000ULL | ((uintptr_t)++generation << 5 & 0x0fffffe0u) | i;
+        providers[i] = h;
+        unlock();
+        *out = h;
+        return 1;
+    }
+    unlock();
+    return capi_error(8);
+}
+
+int WIN(CryptReleaseContext, 8) CryptReleaseContext(uintptr_t h, u32 flags) {
+    if (flags) return capi_error(0x80090009u);
+    lock();
+    int valid = h && providers[h & 31] == h;
+    if (valid) providers[h & 31] = 0;
+    unlock();
+    return valid ? 1 : capi_error(6);
+}
+
+int WIN(CryptCreateHash, 20)
+CryptCreateHash(uintptr_t h, u32 alg, uintptr_t key, u32 flags, uintptr_t *out) {
+    if (!out) return capi_error(87);
+    *out = 0;
+    if (flags) return capi_error(0x80090009u);
+    if (alg != 0x800c) return capi_error(0x80090008u);
+    if (key) return capi_error(0x80090003u);
+    lock();
+    if (!h || providers[h & 31] != h) {
+        unlock();
+        return capi_error(6);
+    }
+    for (u32 i = 0; i < 64; i++) {
+        if (legacy[i].id) continue;
+        uintptr_t id = 0x5c20000000ULL | ((uintptr_t)++generation << 6 & 0x0fffffc0u) | i;
+        legacy[i].id = id;
+        br_sha256_init(&legacy[i].context);
+        unlock();
+        *out = id;
+        return 1;
+    }
+    unlock();
+    return capi_error(8);
+}
+
+int WIN(CryptHashData, 16) CryptHashData(uintptr_t h, const void *data, u32 size, u32 flags) {
+    if (flags) return capi_error(0x80090009u);
+    if (!data && size) return capi_error(87);
+    lock();
+    Hash *hash = &legacy[h & 63];
+    u32 err = !h || hash->id != h ? 6 : hash->done ? 0x8009000cu : 0;
+    if (!err && size) br_sha256_update(&hash->context, data, size);
+    unlock();
+    return err ? capi_error(err) : 1;
+}
+
+int WIN(CryptGetHashParam, 20)
+CryptGetHashParam(uintptr_t h, u32 param, void *out, u32 *length, u32 flags) {
+    if (!length) return capi_error(87);
+    if (flags) return capi_error(0x80090009u);
+    if (param != 1 && param != 2 && param != 4) return capi_error(0x8009000au);
+    u32 size = param == 2 ? 32 : 4;
+    u32 capacity = out ? *length : 0;
+    lock();
+    Hash *hash = &legacy[h & 63];
+    if (!h || hash->id != h) {
+        unlock();
+        return capi_error(6);
+    }
+    uint8_t digest[32];
+    if (param == 2 && out && capacity >= size) {
+        br_sha256_out(&hash->context, digest);
+        hash->done = 1;
+    }
+    unlock();
+    *length = size;
+    if (!out) return 1;
+    if (capacity < size) return capi_error(234);
+    u32 value = param == 1 ? 0x800c : 32;
+    if (param == 2) memcpy(out, digest, size);
+    else memcpy(out, &value, size);
+    return 1;
+}
+
+int WIN(CryptDestroyHash, 4) CryptDestroyHash(uintptr_t h) {
+    lock();
+    Hash *hash = &legacy[h & 63];
+    int valid = h && hash->id == h;
+    if (valid) memset(hash, 0, sizeof *hash);
+    unlock();
+    return valid ? 1 : capi_error(6);
+}
+#endif
