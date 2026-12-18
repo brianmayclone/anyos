@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Read-only service database for WXE. Both PE architectures see the same
+// WXE service database. Both PE architectures see the same
 // machine-wide registry view. No native anyOS service can be controlled.
 #include "win32/dispatcher.h"
 typedef uintptr_t Handle;
@@ -131,8 +131,8 @@ Handle WIN(OpenSCManagerW, 12) OpenSCManagerW(const u16 *machine, const u16 *db,
         return 0;
     return publish(MANAGER, access | 1, NULL);
 }
-static int service_key(const u16 *name, Handle *key) {
-    u16 path[sizeof prefix / 2 + MAX_NAME];
+typedef u16 ServicePath[sizeof prefix / 2 + MAX_NAME];
+static int service_path(const u16 *name, ServicePath path) {
     unsigned n = 0;
     for (; prefix[n]; n++)
         path[n] = prefix[n];
@@ -144,6 +144,12 @@ static int service_key(const u16 *name, Handle *key) {
         path[n++] = name[i];
     }
     path[n] = 0;
+    return 1;
+}
+static int service_key(const u16 *name, Handle *key) {
+    ServicePath path;
+    if (!service_path(name, path))
+        return 0;
     long err = RegOpenKeyExW(0x80000002u, path, 0, 0x101, key);
     return err ? fail(err == 2 ? NO_SERVICE : (u32)err) : 1;
 }
@@ -281,4 +287,84 @@ int WIN(QueryServiceConfigW, 16) QueryServiceConfigW(Handle h, Config *out, u32 
         HeapFree(heap, 0, tmp);
     RegCloseKey(key);
     return ok ? 1 : fail(err);
+}
+
+long __stdcall RegCreateKeyExW(Handle, const u16 *, u32, u16 *, u32, u32, void *, Handle *, u32 *);
+long __stdcall RegSetValueExW(Handle, const u16 *, u32, u32, const void *, u32);
+long __stdcall RegDeleteKeyExW(Handle, const u16 *, u32, u32);
+
+static u32 length(const u16 *s, u32 limit) {
+    u32 n = 0;
+    while (n < limit && s[n])
+        ++n;
+    return n;
+}
+static long text_value(Handle key, const u16 *name, u32 kind, const u16 *s) {
+    return RegSetValueExW(key, name, 0, kind, s, 2 * (length(s, MAX_CONFIG / 2) + 1));
+}
+static long dword(Handle key, const u16 *name, u32 value) {
+    return RegSetValueExW(key, name, 0, 4, &value, sizeof value);
+}
+
+// Install executable WXE services in the existing machine hive. The
+// native anyOS service manager and its accounts are never modified.
+Handle WIN(CreateServiceW, 52)
+CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, u32 type,
+               u32 start, u32 error, const u16 *binary, const u16 *group, u32 *tag,
+               const u16 *dependencies, const u16 *account, const u16 *password) {
+    ServicePath path;
+    if (!lookup(manager, MANAGER, 2, NULL) || !service_path(name, path) ||
+        !access_mask(SERVICE, &access))
+        return 0;
+    if (!binary || !*binary || start < 2 || start > 4 || error > 3)
+        return fail(INVALID);
+    if (type != 16 || tag || (dependencies && *dependencies) || password)
+        return fail(UNSUPPORTED);
+    if (account && *account && !equal(account, L"LocalSystem"))
+        return fail(1057); // ERROR_INVALID_SERVICE_ACCOUNT
+    if (!display || !*display)
+        display = name;
+    if (!group || !*group)
+        group = NULL;
+    u32 title = length(display, 257), load_group = group ? length(group, 257) : 0;
+    u32 chars = length(binary, MAX_CONFIG / 2) + title + load_group + (group ? 3 : 2);
+    if (title > 256 || load_group > 256 || 64 + 2 * chars + sizeof(L"LocalSystem") > MAX_CONFIG)
+        return fail(INVALID);
+
+    Handle key;
+    u32 disposition;
+    long err = RegCreateKeyExW(0x80000002u, path, 0, NULL, 0, 0x103, NULL, &key, &disposition);
+    if (err)
+        return fail(err);
+    if (disposition != 1) {
+        RegCloseKey(key);
+        return fail(1073); // Never overwrite an existing registration.
+    }
+    // Reserve the handle before committing. OpenServiceW requires Type,
+    // so publish it last and roll back only the key created by this call.
+    Handle h = publish(SERVICE, access, name);
+    if (!h)
+        err = GetLastError();
+    if (!err)
+        err = text_value(key, L"ImagePath", 2, binary);
+    if (!err)
+        err = text_value(key, L"DisplayName", 1, display);
+    if (!err)
+        err = text_value(key, L"ObjectName", 1, L"LocalSystem");
+    if (!err && group)
+        err = text_value(key, L"Group", 1, group);
+    if (!err)
+        err = dword(key, L"Start", start);
+    if (!err)
+        err = dword(key, L"ErrorControl", error);
+    if (!err)
+        err = dword(key, L"Type", type);
+    RegCloseKey(key);
+    if (err) {
+        if (h)
+            CloseServiceHandle(h);
+        RegDeleteKeyExW(0x80000002u, path, 0x100, 0);
+        return fail(err);
+    }
+    return h;
 }

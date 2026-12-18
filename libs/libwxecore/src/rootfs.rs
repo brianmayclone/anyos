@@ -174,6 +174,7 @@ ntdll.dll!RtlAllocateHeap=rtl:heap:alloc
 ntdll.dll!RtlFreeHeap=rtl:heap:free
 ntdll.dll!RtlReAllocateHeap=rtl:heap:realloc
 advapi32.dll!OpenSCManagerW=forward:wxegdi.dll!OpenSCManagerW
+advapi32.dll!CreateServiceW=forward:wxegdi.dll!CreateServiceW
 advapi32.dll!OpenServiceW=forward:wxegdi.dll!OpenServiceW
 advapi32.dll!CloseServiceHandle=forward:wxegdi.dll!CloseServiceHandle
 advapi32.dll!QueryServiceStatus=forward:wxegdi.dll!QueryServiceStatus

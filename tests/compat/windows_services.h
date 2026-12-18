@@ -8,7 +8,57 @@ SC_API int CloseServiceHandle(uintptr_t);
 SC_API int QueryServiceStatusEx(uintptr_t, unsigned, unsigned *, unsigned, unsigned *);
 SC_API int QueryServiceStatus(uintptr_t, unsigned *);
 SC_API int QueryServiceConfigW(uintptr_t, void *, unsigned, unsigned *);
+SC_API uintptr_t GetModuleHandleA(const char *);
+SC_API void *GetProcAddress(uintptr_t, const char *);
+SC_API long RegDeleteKeyExW(uintptr_t, const uint16_t *, unsigned, unsigned);
 #undef SC_API
+
+typedef uintptr_t (__stdcall *CreateServiceProc)(
+    uintptr_t, const uint16_t *, const uint16_t *, unsigned, unsigned, unsigned, unsigned,
+    const uint16_t *, const uint16_t *, unsigned *, const uint16_t *, const uint16_t *, const uint16_t *);
+
+static int test_service_install(void) {
+    CreateServiceProc create = GetProcAddress(GetModuleHandleA("advapi32.dll"), "CreateServiceW");
+    static const uint16_t name[] = L"WXE.Service.Test";
+    static const uint16_t key[] = L"SYSTEM\\CurrentControlSet\\Services\\WXE.Service.Test";
+    static const uint16_t path[] = L"\"C:\\Test Files\\Probe.exe\" service";
+    uintptr_t sc = OpenSCManagerW(NULL, NULL, 1);
+    if (!create || !sc || create(sc, name, 0, 1, 16, 2, 1, path, 0, 0, 0, 0, 0) ||
+        GetLastError() != 5 || !CloseServiceHandle(sc))
+        return 561;
+    sc = OpenSCManagerW(NULL, NULL, 3);
+    if (!sc || create(sc, name, 0, 1, 1, 2, 1, path, 0, 0, 0, 0, 0) || GetLastError() != 50 ||
+        create(sc, name, 0, 1, 16, 2, 1, path, 0, 0, 0, L"Other", 0) || GetLastError() != 1057 ||
+        OpenServiceW(sc, name, 1) || GetLastError() != 1060)
+        return 562;
+    uintptr_t h = create(sc, name, L"Trial", 0x20000000, 16, 2, 1, path, L"Group", 0, 0, 0, 0);
+    unsigned need, status[9];
+    if (!h || QueryServiceConfigW(h, NULL, 0, &need) || GetLastError() != 5 ||
+        !CloseServiceHandle(h) ||
+        create(sc, L"wXe.SERVICE.test", NULL, 1, 16, 4, 0, L"wrong", 0, 0, 0, 0, 0) ||
+        GetLastError() != 1073)
+        return 563;
+    h = OpenServiceW(sc, name, 5);
+    struct {
+        unsigned type, start, error;
+        uint16_t *path, *group;
+        unsigned tag;
+        uint16_t *dependencies, *account, *title;
+        uint16_t storage[128];
+    } cfg;
+    if (!h || !QueryServiceStatusEx(h, 0, status, sizeof status, &need) || status[0] != 16 ||
+        status[1] != 1 || status[7] || !QueryServiceConfigW(h, &cfg, sizeof cfg, &need) ||
+        cfg.type != 16 || cfg.start != 2 || cfg.error != 1 || !cfg.path || !cfg.group || !cfg.title ||
+        !cfg.account || cfg.account[0] != 'L' || cfg.group[0] != 'G' || cfg.title[0] != 'T')
+        return 564;
+    for (unsigned i = 0; i < sizeof path / 2; ++i)
+        if (cfg.path[i] != path[i])
+            return 565;
+    if (!CloseServiceHandle(h) || RegDeleteKeyExW(0x80000002u, key, 0x100, 0) ||
+        OpenServiceW(sc, name, 1) || GetLastError() != 1060 || !CloseServiceHandle(sc))
+        return 566;
+    return 0;
+}
 
 static int test_services(void) {
     unsigned status[10], needed = 0;
@@ -75,5 +125,5 @@ static int test_services(void) {
     if (!QueryServiceStatus(read, status) || status[7] != 79 || !CloseServiceHandle(config) ||
         !CloseServiceHandle(read) || QueryServiceStatus(read, status) || GetLastError() != 6)
         return 177;
-    return 0;
+    return test_service_install();
 }
