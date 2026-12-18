@@ -219,6 +219,7 @@ EXPORTS
  EventWriteTransfer@28
  GetUserNameW@8
  OpenProcessToken@12
+ ConvertStringSecurityDescriptorToSecurityDescriptorW@16
  DuplicateToken@12
  CreateWellKnownSid@16
  CheckTokenMembership@12

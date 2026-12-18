@@ -52,6 +52,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_ucrt_format.h"
 #include "windows_ucrt_util.h"
 #include "windows_winrt.h"
+#include "windows_sddl.h"
 IMPORT unsigned CoInitializeEx(void *, unsigned);
 IMPORT unsigned CoInitialize(void *);
 IMPORT unsigned CoGetApartmentType(int *, int *);
@@ -231,6 +232,9 @@ void test_runtime(void) {
     int winrt_error = test_winrt();
     if (winrt_error)
         ExitProcess(winrt_error);
+    int sddl_error = test_sddl();
+    if (sddl_error)
+        ExitProcess(sddl_error);
     test_dispatch();
     test_calendar();
     test_messages();

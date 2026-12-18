@@ -127,6 +127,7 @@ fn build_graphics() {
         "completion",
         "messages",
         "token",
+        "sddl",
         "nls",
         "find",
         "calendar",
@@ -160,7 +161,7 @@ fn build_graphics() {
         "msi",
     ] {
         let file = match source {
-            "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "nls" | "find" | "calendar" | "version"
+            "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "calendar" | "version"
             | "resource" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format" => {
                 format!("win32/{source}.c")
             }

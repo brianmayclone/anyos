@@ -964,6 +964,7 @@ advapi32.dll!FreeSid=forward:wxegdi.dll!FreeSid
 advapi32.dll!OpenThreadToken=forward:wxegdi.dll!OpenThreadToken
 advapi32.dll!RevertToSelf=forward:wxegdi.dll!RevertToSelf
 advapi32.dll!IsValidSid=forward:wxegdi.dll!IsValidSid
+advapi32.dll!ConvertStringSecurityDescriptorToSecurityDescriptorW=forward:wxegdi.dll!ConvertStringSecurityDescriptorToSecurityDescriptorW
 advapi32.dll!GetLengthSid=forward:wxegdi.dll!GetLengthSid
 advapi32.dll!GetSidSubAuthorityCount=forward:wxegdi.dll!GetSidSubAuthorityCount
 advapi32.dll!GetSidSubAuthority=forward:wxegdi.dll!GetSidSubAuthority
