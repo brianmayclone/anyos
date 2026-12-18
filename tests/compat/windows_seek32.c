@@ -6,6 +6,8 @@ API U CreateFileA(const char *, U, U, void *, U, U, U);
 API U GetLastError(void);
 API int DeleteFileW(const uint16_t *);
 API U CreateFileW(const uint16_t *, U, U, void *, U, U, U);
+API int SetEndOfFile(U);
+API int FlushFileBuffers(U);
 API int SetFilePointerEx(U, int64_t, int64_t *, U);
 API int GetFileSizeEx(U, int64_t *);
 API int CloseHandle(U);
@@ -58,5 +60,22 @@ void mainCRTStartup(void) {
     if (CreateFileA("seek-\xc3\xbc.tmp", 0x80000000u, 7, 0, 3, 0, 0) != UINT32_MAX ||
         GetLastError() != 2)
         ExitProcess(11);
+    h = CreateFileW(L"seek-resize.tmp", 0xc0000000u, 7, 0, 1, 0, 0);
+    if (h == UINT32_MAX || !DuplicateHandle(UINT32_MAX, h, UINT32_MAX, &out.handle, 0, 0, 2))
+        ExitProcess(12);
+    if (!SetFilePointerEx(h, 8193, 0, 0) || !SetEndOfFile(out.handle) || !FlushFileBuffers(out.handle) ||
+        !GetFileSizeEx(h, &size) || size != 8193 ||
+        !SetFilePointerEx(out.handle, 0, &pos, 1) || pos != size)
+        ExitProcess(13);
+    if (!SetFilePointerEx(out.handle, 2, 0, 0) || !SetEndOfFile(h) ||
+        !GetFileSizeEx(out.handle, &size) || size != 2 || !CloseHandle(h) ||
+        !CloseHandle(out.handle) || SetEndOfFile(out.handle) || GetLastError() != 6 ||
+        FlushFileBuffers(out.handle) || GetLastError() != 6)
+        ExitProcess(14);
+    h = CreateFileW(L"seek-resize.tmp", 0x80000000u, 7, 0, 3, 0, 0);
+    if (h == UINT32_MAX || SetEndOfFile(h) || GetLastError() != 5 ||
+        FlushFileBuffers(h) || GetLastError() != 5 ||
+        !GetFileSizeEx(h, &size) || size != 2 || !CloseHandle(h) || !DeleteFileW(L"seek-resize.tmp"))
+        ExitProcess(15);
     ExitProcess(0);
 }

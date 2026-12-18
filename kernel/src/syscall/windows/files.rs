@@ -2,7 +2,7 @@
 //! validate the complete destination before copying. Query calls with zero
 //! capacity return the required element count without writing any output.
 use super::*;
-use crate::syscall::handlers::{self, helpers};
+use crate::syscall::handlers::helpers;
 
 // anyOS stores one RMDC nibble per class, including for encoded POSIX
 // modes. The owner modify bit is 0x200, not Unix octal 0200.
@@ -121,9 +121,26 @@ pub(super) fn seek(
     Some(pos as u32 as u64)
 }
 
-pub(super) fn set_end(handle: u64) -> Option<u64> {
-    let (fd, _, pos) = file_position(handle)?;
-    Some((handlers::sys_ftruncate(fd, u32::try_from(pos).ok()?) == 0) as u64)
+pub(super) fn set_end(handle: u64) -> Result<u64, u32> {
+    use crate::fs::vfs;
+    let fd = map_fd_handle(handle).ok_or(6u32)?;
+    let io = sharing::io(fd).ok_or(6u32)?;
+    if !io.can_write {
+        return Err(5);
+    }
+    // DuplicateHandle aliases share the cursor. Keep it stable from the
+    // position lookup through the native resize and reject a reused fd.
+    let _guard = io.position.lock();
+    if !sharing::io(fd).is_some_and(|s| alloc::sync::Arc::ptr_eq(&s, &io)) {
+        return Err(6);
+    }
+    let id = regular_file(fd).ok_or(6u32)?;
+    let (_, size, pos, _) = vfs::fstat(id).map_err(file_error)?;
+    if sharing::ranges::denied(&io, size.min(pos), size.abs_diff(pos), true) {
+        return Err(33); // ERROR_LOCK_VIOLATION
+    }
+    vfs::ftruncate_to(id, pos).map_err(file_error)?;
+    Ok(1)
 }
 
 pub(super) fn file_type(handle: u64) -> Option<u64> {

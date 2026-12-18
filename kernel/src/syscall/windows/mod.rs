@@ -591,7 +591,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return files::crt_descriptor(nr, a1, a2).unwrap_or(u64::MAX);
         }
         WXE_PRIV_GET_FILE_SIZE => return files::file_size(a1, a2, false).unwrap_or(u32::MAX as u64),
-        WXE_PRIV_SET_END_OF_FILE => return files::set_end(a1).unwrap_or(0),
+        WXE_PRIV_SET_END_OF_FILE => return files::set_end(a1).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         files::CRT_FIND_FIRST..=files::CRT_FIND_CLOSE => {
             return files::crt_find(nr, a1, a2).unwrap_or(INVALID_HANDLE_VALUE);
         }

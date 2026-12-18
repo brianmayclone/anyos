@@ -73,9 +73,10 @@ fn change(pd: u64, state: &Arc<FileIo>, range: Range, unlock: bool) -> Result<()
 pub(in crate::syscall::windows) fn denied(
     state: &Arc<FileIo>,
     start: u64,
-    len: u32,
+    len: impl Into<u64>,
     write: bool,
 ) -> bool {
+    let len = len.into();
     if len == 0 || !state.has_ranges() {
         return false;
     }
@@ -89,7 +90,7 @@ pub(in crate::syscall::windows) fn denied(
         !f.ranges.is_empty()
             && Arc::ptr_eq(&f.range_count, &owner.range_count)
             && f.ranges.iter().any(|r| {
-                r.overlaps(start, start.saturating_add(len as u64))
+                r.overlaps(start, start.saturating_add(len))
                     && if r.exclusive { !own(f) } else { write }
             })
     });

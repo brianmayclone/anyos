@@ -4,6 +4,9 @@
 #include "dispatcher.h"
 
 #ifdef _M_IX86
+int WIN(SetEndOfFile, 4) SetEndOfFile(u32 handle) { return wxe_call(0x0261, handle, 0, 0, 0); }
+int WIN(FlushFileBuffers, 4) FlushFileBuffers(u32 handle) { return wxe_call(0x02ca, handle, 0, 0, 0); }
+
 u32 WIN(FindFirstFileW, 8) FindFirstFileW(const u16 *name, void *data) {
     return wxe_call(0x262, U(name), U(data), 0, 0);
 }
