@@ -52,6 +52,8 @@ const MAX_RESULTS: usize = 16;
 struct GlobalState {
     handles: Vec<Option<Database>>,
     results: Vec<Option<ResultSet>>,
+    /// Why the last `libdb_open` failed (readable via `libdb_error(0, ..)`).
+    open_error: alloc::string::String,
 }
 
 static mut STATE: Option<GlobalState> = None;
@@ -62,6 +64,7 @@ fn state() -> &'static mut GlobalState {
             STATE = Some(GlobalState {
                 handles: Vec::new(),
                 results: Vec::new(),
+                open_error: alloc::string::String::new(),
             });
         }
         STATE.as_mut().unwrap()
@@ -134,16 +137,9 @@ pub extern "C" fn libdb_open(path_ptr: *const u8, path_len: u32) -> u32 {
     match Database::open(path) {
         Ok(db) => alloc_handle(db),
         Err(e) => {
-            // Store error for later retrieval
-            let handle = alloc_handle(match Database::open("/dev/null") {
-                Ok(db) => db,
-                Err(_) => return 0,
-            });
-            if handle != 0 {
-                if let Some(db) = get_db(handle) {
-                    db.last_error = e.message();
-                }
-            }
+            // Remember the reason without consuming a handle slot; callers read it
+            // with libdb_error(0, ..).
+            state().open_error = e.message();
             0
         }
     }
@@ -204,6 +200,14 @@ pub extern "C" fn libdb_table_row_count(
 /// Returns number of bytes written to buf, or 0 if no error.
 #[no_mangle]
 pub extern "C" fn libdb_error(handle: u32, buf_ptr: *mut u8, buf_len: u32) -> u32 {
+    if handle == 0 {
+        let bytes = state().open_error.as_bytes();
+        let copy_len = bytes.len().min(buf_len as usize);
+        unsafe {
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), buf_ptr, copy_len);
+        }
+        return copy_len as u32;
+    }
     if let Some(db) = get_db(handle) {
         if db.last_error.is_empty() { return 0; }
         let bytes = db.last_error.as_bytes();

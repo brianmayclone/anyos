@@ -63,6 +63,17 @@ impl Database {
         }
     }
 
+    /// Reason the most recent `open` returned `None`.
+    pub fn last_open_error() -> String {
+        let mut buf = [0u8; 256];
+        let n = (lib().libdb_error)(0, buf.as_mut_ptr(), 256);
+        if n == 0 {
+            String::from("unknown")
+        } else {
+            String::from(core::str::from_utf8(&buf[..n as usize]).unwrap_or("?"))
+        }
+    }
+
     /// Open an ephemeral in-memory database with no backing file.
     pub fn open_in_memory() -> Option<Database> {
         Self::open(":memory:")
