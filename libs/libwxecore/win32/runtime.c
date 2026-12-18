@@ -339,11 +339,17 @@ u32 WIN(CreateThread, 24)
         SetLastError(8);
     return handle;
 }
+u32 WIN(OpenThread, 12) OpenThread(u32 access, int inherit, u32 tid) {
+    return wxe_call(0x2c5, access, inherit, tid, 0);
+}
 u32 WIN(ResumeThread, 4) ResumeThread(u32 h) {
-    u32 result = wxe_call(0x27b, h, 0, 0, 0);
-    if (result == UINT32_MAX)
-        SetLastError(6);
-    return result;
+    return wxe_call(0x27b, h, 0, 0, 0);
+}
+int WIN(GetThreadPriority, 4) GetThreadPriority(u32 h) {
+    return (int)wxe_call(0x27d, h, 0, 0, 0);
+}
+int WIN(SetThreadPriority, 8) SetThreadPriority(u32 h, int relative) {
+    return (int)wxe_call(0x27e, h, relative, 0, 0);
 }
 int WIN(GetExitCodeThread, 8) GetExitCodeThread(u32 h, u32 *out) {
     if (!out) {
@@ -354,10 +360,7 @@ int WIN(GetExitCodeThread, 8) GetExitCodeThread(u32 h, u32 *out) {
         *out = 259;
         return 1;
     }
-    if (wxe_call(0x27c, h, U(out), 0, 0))
-        return 1;
-    SetLastError(6);
-    return 0;
+    return (int)wxe_call(0x27c, h, U(out), 0, 0);
 }
 
 typedef void(__cdecl *Init)(void);
@@ -1040,34 +1043,6 @@ static u32 system_dir(void *out, u32 cap, int wide) {
 }
 u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1); }
 u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0); }
-
-// WXE's virtual drive does not maintain a second namespace of 8.3 aliases.
-// Check the backing object and return its existing name, including for
-// in-place calls. The size query includes the NUL, the copied count does not.
-static u32 short_path(const void *src, void *dst, u32 cap, int wide) {
-    if (!src || (!dst && cap)) {
-        SetLastError(87);
-        return 0;
-    }
-    if ((wide ? GetFileAttributesW(src) : GetFileAttributesA(src)) == UINT32_MAX)
-        return 0;
-    unsigned n = 0;
-    while (wide ? ((const u16 *)src)[n] : ((const u8 *)src)[n])
-        n++;
-    if (cap <= n)
-        return n + 1;
-    unsigned bytes = (n + 1) * (wide ? 2 : 1);
-    if (src != dst)
-        for (unsigned i = 0; i < bytes; i++)
-            ((u8 *)dst)[i] = ((const u8 *)src)[i];
-    return n;
-}
-u32 WIN(GetShortPathNameA, 12) GetShortPathNameA(const char *src, char *out, u32 cap) {
-    return short_path(src, out, cap, 0);
-}
-u32 WIN(GetShortPathNameW, 12) GetShortPathNameW(const u16 *src, u16 *out, u32 cap) {
-    return short_path(src, out, cap, 1);
-}
 
 CRT void *memcpy(void *dst, const void *src, size_t count) {
     for (size_t i = 0; i < count; i++)

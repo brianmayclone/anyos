@@ -13,7 +13,9 @@ make_imports() {
     } > "$tmp/$dll.def"
     llvm-dlltool -m i386 -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 }
-make_imports kernel32 GetCurrentProcessId@0 CreateFileW@28 CloseHandle@4 \
+make_imports kernel32 OpenThread@12 CreateThread@24 GetCurrentThreadId@0 ResumeThread@4 GetExitCodeThread@8 \
+    GetThreadPriority@4 SetThreadPriority@8 WaitForSingleObject@8 GetShortPathNameA@12 GetShortPathNameW@12 \
+    GetCurrentProcessId@0 CreateFileW@28 CloseHandle@4 \
     ExitProcess@4 GetLastError@0 GetFileAttributesW@4 GetProcessHeap@0 HeapAlloc@12 HeapFree@12
 make_imports ole32 CLSIDFromString@8 CLSIDFromProgID@8 CoInitializeEx@8 CoGetApartmentType@8 CoUninitialize@0 \
     CoInitializeSecurity@36 CoQueryAuthenticationServices@8 CoRegisterClassObject@20 \
@@ -46,6 +48,8 @@ if [[ -n ${2:-} ]]; then
         sed -E 's/@[0-9]+$//' "$tmp/$dll.def" > "$tmp/${dll}64.def"
         llvm-dlltool -m i386:x86-64 -d "$tmp/${dll}64.def" -l "$tmp/${dll}64.lib"
     done
+    printf ' DuplicateHandle\n' >> "$tmp/kernel3264.def"
+    llvm-dlltool -m i386:x86-64 -d "$tmp/kernel3264.def" -l "$tmp/kernel3264.lib"
     printf 'LIBRARY ucrtbase.dll\nEXPORTS\n memset\n memcpy\n' > "$tmp/crt64.def"
     llvm-dlltool -m i386:x86-64 -d "$tmp/crt64.def" -l "$tmp/crt64.lib"
     clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \

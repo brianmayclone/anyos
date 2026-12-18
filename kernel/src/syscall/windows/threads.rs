@@ -24,6 +24,10 @@ pub(super) fn disable_thread_calls(base: u64) -> u64 {
     1
 }
 
+pub(super) const OPEN: u32 = 0x02c5;
+const SUSPEND_RESUME: u32 = 0x2;
+const QUERY_LIMITED: u32 = 0x800;
+const SET_LIMITED: u32 = 0x400;
 pub(super) const CREATE: u32 = 0x027a;
 pub(super) const RESUME: u32 = 0x027b;
 pub(super) const EXIT_CODE: u32 = 0x027c;
@@ -362,7 +366,11 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
         storage,
         late_tls: Spinlock::new(Vec::new()),
     });
-    let handle = handles::open(handles::Object::Worker(worker.clone()));
+    let handle = handles::open(handles::Object::Thread {
+        tid,
+        access: security::Kind::Thread.all(),
+        worker: Some(worker.clone()),
+    });
     if handle == 0
         || !wrote_tid
         || (id_out != 0 && !write_user_u32(id_out, tid))
@@ -383,39 +391,76 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
     Some(handle)
 }
 
-pub(super) fn resume(handle: u64) -> u64 {
-    let Some(handles::Object::Worker(worker)) = handles::lookup(handle) else {
-        return u32::MAX as u64;
+fn fail(code: u32, result: u64) -> u64 {
+    write_user_u32(last_error_address(), code);
+    result
+}
+
+// Scope opens to the calling process. Workers are pinned independently of
+// the original CreateThread handle, including during normal termination.
+pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
+    if inherit {
+        return fail(50, 0);
+    }
+    let Some(access) = security::Kind::Thread.access(access) else {
+        return fail(87, 0);
     };
-    if worker.suspended.swap(false, Ordering::AcqRel) {
-        scheduler::wake_thread(worker.tid);
-        1
-    } else {
-        0
+    let Some(pd) = current_process_pd() else { return fail(6, 0) };
+    let worker = {
+        let processes = WXE_PROCESSES.lock();
+        processes.iter().find(|p| p.pd == pd).and_then(|p| {
+            p.workers.running.iter().find(|worker| worker.tid == tid).cloned()
+        })
+    };
+    if tid == 0 || (worker.is_none() && tid != scheduler::process_leader_tid()) {
+        return fail(87, 0);
+    }
+    let handle = handles::open(handles::Object::Thread { tid, access, worker });
+    if handle == 0 { fail(8, 0) } else { handle }
+}
+
+fn resolve(handle: u64, required: u32) -> Result<(u32, Option<Arc<Worker>>), u32> {
+    if handle == NT_CURRENT_THREAD {
+        return Ok((scheduler::current_tid(), current()));
+    }
+    let Some(handles::Object::Thread { tid, access, worker }) = handles::lookup(handle) else {
+        return Err(6);
+    };
+    if access & required == 0 {
+        return Err(5);
+    }
+    Ok((tid, worker))
+}
+
+pub(super) fn resume(handle: u64) -> u64 {
+    match resolve(handle, SUSPEND_RESUME) {
+        Ok((tid, Some(worker))) if worker.suspended.swap(false, Ordering::AcqRel) => {
+            scheduler::wake_thread(tid);
+            1
+        }
+        Ok(_) => 0,
+        Err(code) => fail(code, u32::MAX as u64),
     }
 }
 
 pub(super) fn exit_code(handle: u64, out: u64) -> u64 {
-    let code = match handles::lookup(handle) {
-        Some(handles::Object::Worker(worker)) => worker.status.load(Ordering::Acquire),
-        Some(handles::Object::InitialThread(_)) => STILL_ACTIVE,
-        _ if handle == NT_CURRENT_THREAD => STILL_ACTIVE,
-        _ => return 0,
+    let code = match resolve(handle, QUERY_LIMITED) {
+        Ok((_, Some(worker))) => worker.status.load(Ordering::Acquire),
+        Ok((_, None)) => STILL_ACTIVE,
+        Err(error) => return fail(error, 0),
     };
-    write_user_u32(out, code) as u64
+    if write_user_u32(out, code) { 1 } else { fail(87, 0) }
 }
 
 pub(super) fn priority(op: u32, handle: u64, value: i32) -> u64 {
-    let error = if op == GET_PRIORITY {
-        i32::MAX as u64
+    let (right, error) = if op == GET_PRIORITY {
+        (QUERY_LIMITED, i32::MAX as u64)
     } else {
-        0
+        (SET_LIMITED, 0)
     };
-    let tid = match handles::lookup(handle) {
-        Some(handles::Object::Worker(w)) => w.tid,
-        Some(handles::Object::InitialThread(tid)) => tid,
-        _ if handle == NT_CURRENT_THREAD => scheduler::current_tid(),
-        _ => return error,
+    let tid = match resolve(handle, right) {
+        Ok((tid, _)) => tid,
+        Err(code) => return fail(code, error),
     };
     let Some(priority) = scheduler::thread_priority(tid) else {
         return error;

@@ -363,6 +363,7 @@ static int check_versions(int odt, int retail) {
 #include "windows_bcrypt.h"
 #include "windows_msdelta.h"
 #include "windows_rstrtmgr.h"
+#include "windows_thread_open.h"
 
 static int run(void) {
     int retail = GetFileAttributesW(L"C:/Users/Default/Office/Setup32.exe") != UINT32_MAX;
@@ -407,6 +408,10 @@ static int run(void) {
         code = test_msdelta();
     if (!code)
         code = test_restart_manager();
+    if (!code)
+        code = test_thread_open();
+    if (!code)
+        code = test_short_paths();
     if (!code)
         code = test_opus();
     if (!code && odt)

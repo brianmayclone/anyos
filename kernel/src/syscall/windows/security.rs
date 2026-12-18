@@ -19,6 +19,7 @@ pub(super) enum Kind {
     Event,
     Port,
     Service,
+    Thread,
 }
 
 impl Kind {
@@ -28,6 +29,7 @@ impl Kind {
             Self::Event => 0x1f0003,
             Self::Port => 0x1f0001,
             Self::Service => 0xf01ff,
+            Self::Thread => 0x1fffff,
         }
     }
 
@@ -41,6 +43,20 @@ impl Kind {
         let mut mask = bits & 0x0fff_ffff;
         if bits & 0x1000_0000 != 0 {
             mask |= self.all();
+        }
+        if self == Self::Thread {
+            if bits & 0x8000_0000 != 0 {
+                mask |= READ_CONTROL | 0x48; // GET_CONTEXT | QUERY_INFORMATION
+            }
+            if bits & 0x4000_0000 != 0 {
+                mask |= READ_CONTROL | 0xb7;
+            }
+            if bits & 0x2000_0000 != 0 {
+                mask |= READ_CONTROL | SYNCHRONIZE;
+            }
+            // Full query/set implies the respective limited right.
+            mask |= (mask & 0x60) << 5;
+            return mask;
         }
         if bits & 0x2000_0000 != 0 {
             mask |= if self == Self::Service {

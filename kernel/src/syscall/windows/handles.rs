@@ -40,9 +40,12 @@ const FAILED: u64 = u32::MAX as u64;
 pub(super) enum Object {
     #[cfg(target_arch = "x86_64")]
     Section(Arc<crate::fs::vfs::shm::Object>),
-    #[cfg(target_arch = "x86_64")]
-    Worker(Arc<threads::Worker>),
-    InitialThread(u32),
+    Thread {
+        tid: u32,
+        access: u32,
+        #[cfg(target_arch = "x86_64")]
+        worker: Option<Arc<threads::Worker>>,
+    },
     Process,
     Mutex {
         state: Arc<AtomicU64>,
@@ -109,16 +112,12 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         return 0;
     };
     let mut copy = match obj {
-        NT_CURRENT_THREAD => {
+        NT_CURRENT_THREAD => Object::Thread {
+            tid: crate::task::scheduler::current_tid(),
+            access: Kind::Thread.all(),
             #[cfg(target_arch = "x86_64")]
-            if let Some(worker) = threads::current() {
-                Object::Worker(worker)
-            } else {
-                Object::InitialThread(crate::task::scheduler::current_tid())
-            }
-            #[cfg(not(target_arch = "x86_64"))]
-            Object::InitialThread(crate::task::scheduler::current_tid())
-        }
+            worker: threads::current(),
+        },
         NT_CURRENT_PROCESS => Object::Process,
         _ => match lookup(obj) {
             Some(object) => object,
@@ -129,6 +128,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         close(obj);
     }
     let restricted = match &mut copy {
+        Object::Thread { access, .. } => Some((access, Kind::Thread)),
         Object::Mutex { access, .. } => Some((access, Kind::Mutex)),
         Object::Event { access, .. } => Some((access, Kind::Event)),
         _ => None,
@@ -272,7 +272,7 @@ pub(super) fn sync_object(nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
         0
     };
     let create = || match kind {
-        Kind::Port | Kind::Service => unreachable!("sync_object only creates mutexes and events"),
+        Kind::Port | Kind::Service | Kind::Thread => unreachable!("sync_object only creates mutexes and events"),
         Kind::Mutex => {
             let state = Arc::new(AtomicU64::new(initial_owner));
             let weak = WeakObject::Mutex(Arc::downgrade(&state));
@@ -414,16 +414,15 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }
-    if matches!(&object, Object::Mutex { access, .. } | Object::Event { access, .. }
+    if matches!(&object, Object::Thread { access, .. } | Object::Mutex { access, .. } | Object::Event { access, .. }
         if access & SYNCHRONIZE == 0) {
         write_user_u32(last_error_address(), 5);
         return FAILED;
     }
     let start = sys_uptime_ms();
     loop {
-        #[cfg(target_arch = "x86_64")]
-        if let Object::Worker(worker) = &object {
-            if !crate::task::scheduler::thread_exists(worker.tid) {
+        if let Object::Thread { tid, .. } = &object {
+            if !crate::task::scheduler::thread_exists(*tid) {
                 return 0;
             }
         }

@@ -552,6 +552,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         threads::CREATE => return threads::create(regs).unwrap_or(0),
         #[cfg(target_arch = "x86_64")]
+        threads::OPEN => return threads::open(a1 as u32, a2 as u32 != 0, a3 as u32),
+        #[cfg(target_arch = "x86_64")]
         threads::RESUME => return threads::resume(a1),
         #[cfg(target_arch = "x86_64")]
         threads::EXIT_CODE => return threads::exit_code(a1, a2),

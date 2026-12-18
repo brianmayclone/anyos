@@ -284,6 +284,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:thread:disable-calls" => priv_syscall_stub(0x028d),
         "win32:thread:create" => crt_leaf("CreateThread"),
         "win32:thread:exit" => crt_leaf("ExitThread"),
+        "win32:thread:open" => priv_syscall_stub(0x02c5),
         "win32:thread:resume" => priv_syscall_stub(0x027b),
         "win32:thread:get-priority" => priv_syscall_stub(0x027d),
         "win32:thread:set-priority" => priv_syscall_stub(0x027e),

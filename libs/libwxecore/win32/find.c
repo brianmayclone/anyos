@@ -161,3 +161,32 @@ int WIN(CopyFileW, 12) CopyFileW(const u16 *from, const u16 *to, int exclusive) 
         SetLastError(error);
     return !error;
 }
+
+DISPATCH_IMPORT u32 __stdcall GetFileAttributesA(const char *);
+// WXE's virtual drive does not maintain a second namespace of 8.3 aliases.
+// Check the backing object and return its existing name, including for
+// in-place calls. The size query includes the NUL, the copied count does not.
+static u32 short_path(const void *src, void *dst, u32 cap, int wide) {
+    if (!src || (!dst && cap)) {
+        SetLastError(87);
+        return 0;
+    }
+    if ((wide ? GetFileAttributesW(src) : GetFileAttributesA(src)) == UINT32_MAX)
+        return 0;
+    unsigned n = 0;
+    while (wide ? ((const u16 *)src)[n] : ((const uint8_t *)src)[n])
+        n++;
+    if (cap <= n)
+        return n + 1;
+    unsigned bytes = (n + 1) * (wide ? 2 : 1);
+    if (src != dst)
+        for (unsigned i = 0; i < bytes; i++)
+            ((uint8_t *)dst)[i] = ((const uint8_t *)src)[i];
+    return n;
+}
+u32 WIN(GetShortPathNameA, 12) GetShortPathNameA(const char *src, char *out, u32 cap) {
+    return short_path(src, out, cap, 0);
+}
+u32 WIN(GetShortPathNameW, 12) GetShortPathNameW(const u16 *src, u16 *out, u32 cap) {
+    return short_path(src, out, cap, 1);
+}
