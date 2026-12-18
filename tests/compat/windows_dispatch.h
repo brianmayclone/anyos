@@ -216,6 +216,17 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
                                   -20, 0x8001f, 0x80023, 0x8000f, 0, 0, 0, (void *)test_key);
     ProbeMessage msg;
     int r[4];
+    uintptr_t wts = LoadLibraryA("wtsapi32.dll");
+    int (*watch)(uintptr_t, unsigned) = GetProcAddress(wts, "WTSRegisterSessionNotification");
+    int (*unwatch)(uintptr_t) = GetProcAddress(wts, "WTSUnRegisterSessionNotification");
+    int (*watch_ex)(uintptr_t, uintptr_t, unsigned) = GetProcAddress(wts, "WTSRegisterSessionNotificationEx");
+    int (*unwatch_ex)(uintptr_t, uintptr_t) = GetProcAddress(wts, "WTSUnRegisterSessionNotificationEx");
+    if (!wts || !watch || !unwatch || !watch_ex || !unwatch_ex ||
+        watch(0, 0) || GetLastError() != 1400 || watch(h, 2) || GetLastError() != 87 ||
+        watch(h, 1) || GetLastError() != 50 || watch_ex(1, h, 0) || GetLastError() != 50 ||
+        !watch(h, 0) || !watch(h, 0) || PeekMessageW(&msg, h, 0x2b1, 0x2b1, 1) ||
+        !unwatch_ex(0, h) || unwatch(h) || !watch_ex(0, h, 0))
+        return 0;
     if (!h || helper_events != 3 || !valid_window(h) || !client(h, r) ||
         r[0] || r[1] || r[2] != 0x80023 || r[3] != 0x8000f ||
         !window(h, r) || r[0] != -20 || r[1] != 0x8001f ||
@@ -223,7 +234,7 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
         visible(h) || ShowWindow(h, 5) || visible(h) || dc(h) ||
         !PostMessageW(h, 0x401, test_key, 7) || !PeekMessageW(&msg, h, 0x401, 0x401, 1) ||
         DispatchMessageW(&msg) != test_key + 7 || !DestroyWindow(h) ||
-        helper_events != 15 || valid_window(h))
+        helper_events != 15 || valid_window(h) || unwatch(h) || GetLastError() != 1400)
         return 0;
     return remove_class((const Unit *)(uintptr_t)atom, 0);
 }

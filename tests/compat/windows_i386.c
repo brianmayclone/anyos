@@ -1352,6 +1352,12 @@ static int window_test(void) {
     if (!h || !tray_lifecycle(h, LoadIconW(loaded, L"APPICON"), 0))
         return 0;
     u32 peer = CreateWindowExW(0, wc[10], L"peer", 0, 0, 0, 0, 0, ~2u, 0, loaded, 0);
+    u32 wts = LoadLibraryExA("wtsapi32.dll", 0, 0x800);
+    int (__stdcall *watch)(u32, u32) = GetProcAddress(wts, "WTSRegisterSessionNotification");
+    int (__stdcall *unwatch)(u32) = GetProcAddress(wts, "WTSUnRegisterSessionNotification");
+    if (!wts || !watch || !unwatch || !watch(h, 0) || unwatch(peer) || !unwatch(h) ||
+        unwatch(h) || watch(0, 0) || GetLastError() != 1400)
+        return 0;
     u32 delivery[7] = {peer, 0x401}, quit[7] = {h, 0x12};
     if (IsDialogMessageW(h, 0) || IsDialogMessageW(h, quit) || IsDialogMessageW(h, delivery) ||
         dispatched || !IsDialogMessageW(peer, delivery) || dispatched != 1)

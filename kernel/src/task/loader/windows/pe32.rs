@@ -144,6 +144,7 @@ fn link(
                 | "bcrypt.dll"
                 | "msdelta.dll"
                 | "rstrtmgr.dll"
+                | "wtsapi32.dll"
                 | "crypt32.dll"
                 | "wintrust.dll"
                 | "setupapi.dll"

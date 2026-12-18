@@ -291,6 +291,18 @@ u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
         active->focus = hwnd;
     return old;
 }
+int WIN(WTSRegisterSessionNotification, 8) WTSRegisterSessionNotification(u32 hwnd, u32 flags) {
+    return wxe_call(0x159, hwnd, flags, 0, 0);
+}
+int WIN(WTSUnRegisterSessionNotification, 4) WTSUnRegisterSessionNotification(u32 hwnd) {
+    return wxe_call(0x15a, hwnd, 0, 0, 0);
+}
+int WIN(WTSRegisterSessionNotificationEx, 12) WTSRegisterSessionNotificationEx(u32 server, u32 hwnd, u32 flags) {
+    return wxe_call(0x15b, server, hwnd, flags, 0);
+}
+int WIN(WTSUnRegisterSessionNotificationEx, 8) WTSUnRegisterSessionNotificationEx(u32 server, u32 hwnd) {
+    return wxe_call(0x15c, server, hwnd, 0, 0);
+}
 int WIN(AllowSetForegroundWindow, 4) AllowSetForegroundWindow(u32 pid) {
     return wxe_call(0x158, pid, 0, 0, 0);
 }

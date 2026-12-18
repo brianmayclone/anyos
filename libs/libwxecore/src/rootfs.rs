@@ -21,6 +21,7 @@ netapi32.dll
 bcrypt.dll
 msdelta.dll
 rstrtmgr.dll
+wtsapi32.dll
 crypt32.dll
 wintrust.dll
 combase.dll
@@ -1167,6 +1168,10 @@ bcrypt.dll!BCryptGenRandom=forward:wxegdi.dll!BCryptGenRandom
 msdelta.dll!ApplyDeltaB=forward:wxegdi.dll!ApplyDeltaB
 msdelta.dll!CreateDeltaB=forward:wxegdi.dll!CreateDeltaB
 msdelta.dll!DeltaFree=forward:wxegdi.dll!DeltaFree
+wtsapi32.dll!WTSRegisterSessionNotification=anyui:session:register
+wtsapi32.dll!WTSUnRegisterSessionNotification=anyui:session:unregister
+wtsapi32.dll!WTSRegisterSessionNotificationEx=anyui:session:register-ex
+wtsapi32.dll!WTSUnRegisterSessionNotificationEx=anyui:session:unregister-ex
 rstrtmgr.dll!RmStartSession=forward:wxegdi.dll!RmStartSession
 rstrtmgr.dll!RmRegisterResources=forward:wxegdi.dll!RmRegisterResources
 rstrtmgr.dll!RmGetList=forward:wxegdi.dll!RmGetList
@@ -1676,6 +1681,7 @@ const BASE_DLLS: &[&str] = &[
     "bcrypt.dll",
     "msdelta.dll",
     "rstrtmgr.dll",
+    "wtsapi32.dll",
     "crypt32.dll",
     "wintrust.dll",
 ];

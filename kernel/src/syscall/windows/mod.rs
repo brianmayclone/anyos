@@ -232,6 +232,7 @@ pub fn register_process(init: WxeProcessInit) {
     }
 
     let created_filetime = filetime_now();
+    let ui = ui::Desktop::new();
     let mut table = WXE_PROCESSES.lock();
     table.retain(|proc| proc.pd != init.pd);
     table.push(WxeProcessState {
@@ -247,7 +248,7 @@ pub fn register_process(init: WxeProcessInit) {
         environment_w: init.environment_w,
         image_path: init.image_path,
         app_dir: init.app_dir,
-        ui: ui::Desktop::default(),
+        ui,
         open_files: Vec::new(),
         pool: small_heap::Pool::default(),
         classes: Vec::new(),
