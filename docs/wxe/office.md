@@ -426,7 +426,7 @@ Optional lookups after an exception no longer obscure the last preceding
 lookup. The current result is 1.
 Only private staging and serial logs remain in the output directory.
 
-## Local XML documents in PE32
+## Local XML documents in PE32 and PE32+
 
 [XMLDOM #62](https://github.com/brianmayclone/anyos/issues/62) adds an
 in-process `Microsoft.XMLDOM` class to the i386 and x64 runtimes. Registered ProgIDs
@@ -440,7 +440,20 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   A client can request `IXMLDOMNode` and query the same document for
   `IXMLDOMDocument2`. Its early-bound property methods expose
   `ProhibitDTD=true` and `SelectionLanguage=XPath`. Attempts to enable DTDs
-  or switch query languages fail. Schema validation remains unsupported.
+  or switch query languages fail.
+- [Schema collections #523](https://github.com/brianmayclone/anyos/issues/523)
+  expose `Msxml2.XMLSchemaCache.6.0` and both `IXMLDOMSchemaCollection`
+  interfaces. Add a parsed document or local XSD file under its target
+  namespace. The cache keeps a snapshot across subsequent document loads.
+  Assign it to `document.schemas` for explicit `validate()` calls or enable
+  `validateOnParse` to check subsequent loads. A schema violation returns
+  `S_FALSE` with parse error details.
+  The validator covers a subset of XSD including local named types,
+  required attributes, sequences, unordered groups, boolean values and
+  string length, enumeration and pattern restrictions. Full regular
+  expressions, identity constraints, imported type resolution and schema
+  object introspection remain incomplete. The runtime never downloads
+  schemas or resolves external entities.
 - `Msxml2.FreeThreadedDOMDocument.6.0` supports concurrent in-process use.
   The runtime serializes operations across free-threaded DOMs to protect
   shared trees and cross-document moves. Ordinary documents still require
@@ -464,8 +477,8 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   still unsupported.
 - The reader rejects URLs, UNC paths and DTDs. It decodes the five XML
   predefined entities and numeric character references. It never follows
-  processing instructions. Asynchronous loading, validation and external
-  resolution requests cannot be enabled.
+  processing instructions. Asynchronous loading and external resolution
+  requests cannot be enabled.
 - The DOM supports element, text, attribute and collection access, plus
   simple paths, leading descendant searches, wildcards, attribute tests
   and `text()`. Attribute predicates can compare the result of

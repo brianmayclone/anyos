@@ -145,7 +145,8 @@ static int manifest_size_test(Dom *doc) {
 static U automation(Dom *o, const W *name, int expected, W flags, Value *arg, Value *result) {
     const U iid[4] = {0};
     int id, put = -3;
-    Params args = {arg, flags == 4 ? &put : NULL, arg != NULL, flags == 4};
+    int property = flags == 4 || flags == 8;
+    Params args = {arg, property ? &put : NULL, arg != NULL, property};
     U hr = SLOT(o, 5, const U *, const W **, U, U, int *)(o, iid, &name, 1, 0, &id);
     if (hr || id != expected)
         return hr ? hr : UINT32_MAX;
@@ -682,6 +683,112 @@ static int threaded_test(Dom *ordinary) {
     return 0;
 }
 
+static int validation_is(Dom *doc, U expected) {
+    Dom *error = NULL;
+    U code = 123;
+    U hr = child(doc, 79, &error);
+    if (!error)
+        return 0;
+    int match = hr == expected && !SLOT(error, 7, U *)(error, &code) && !!code == !!expected;
+    release(error);
+    return match;
+}
+
+static int schema_test(Dom *doc) {
+    static const U collection[4] = {0x373984c8, 0x449bb845, 0xac45e791, 0xde6a0383};
+    static const U collection2[4] = {0x50ea08b0, 0x4664dd1b, 0xf4c2509a, 0x9ad74b0f};
+    U cls[4], n = 0;
+    Dom *cache = NULL, *copy = NULL;
+    if (CLSIDFromProgID(L"Msxml2.XMLSchemaCache.6.0", cls) || cls[0] != 0x88d96a07 ||
+        CoCreateInstance(cls, NULL, 1, collection2, (void **)&cache) || !cache ||
+        SLOT(cache, 0, const U *, Dom **)(cache, collection, &copy) || copy != cache)
+        return 101;
+    release(copy);
+    if (CoCreateInstance(cls, NULL, 1, cls, (void **)&copy) || !copy || release(copy))
+        return 102;
+    W *uri = SysAllocString(L"urn:example");
+    Value src = {.type = 9, .object = doc};
+    Bool validate = 0;
+    if (SLOT(cache, 16, Bool *)(cache, &validate) || validate != -1 ||
+        SLOT(cache, 15, Bool)(cache, 0) || SLOT(cache, 16, Bool *)(cache, &validate) ||
+        validate || SLOT(cache, 15, Bool)(cache, -1))
+        return 103;
+    if (!parse_is(doc, L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' "
+                  L"targetNamespace='urn:example'><xs:element name='ok' type='xs:boolean'/>"
+                  L"</xs:schema>", 1) ||
+        SLOT(cache, 7, W *, Value)(cache, uri, src) || SLOT(cache, 14)(cache) ||
+        SLOT(cache, 10, U *)(cache, &n) || n != 1)
+        return 104;
+    W *name = NULL;
+    if (SLOT(cache, 11, U, W **)(cache, 0, &name) || !equal(name, L"urn:example"))
+        return 105;
+    SysFreeString(name);
+    if (!parse_is(doc, L"<schema/>", 1) || !SLOT(cache, 7, W *, Value)(cache, uri, src) ||
+        lookup(cache, 8, L"urn:example", &copy) || !copy)
+        return 106;
+    Dom *root = NULL;
+    if (child(copy, 45, &root) || !root || !string_is(root, 7, L"xs:schema"))
+        return 107;
+    release(root);
+    release(copy);
+    Value ref = {.type = 9, .object = cache}, current = {0};
+    if (SLOT(doc, 78, Value)(doc, ref) || SLOT(doc, 77, Value *)(doc, &current) ||
+        current.type != 9 || current.object != cache || VariantClear(&current))
+        return 108;
+    if (automation(doc, L"schemas", 201, 8, &ref, NULL) ||
+        automation(doc, L"schemas", 201, 2, NULL, &current) || current.type != 9 ||
+        current.object != cache || VariantClear(&current) ||
+        automation(cache, L"length", 6, 2, NULL, &current) || current.type != 3 ||
+        current.bits != 1 || VariantClear(&current))
+        return 114;
+    if (!parse_is(doc, L"<ok xmlns='urn:example'>true</ok>", 1) || !validation_is(doc, 0) ||
+        !parse_is(doc, L"<ok xmlns='urn:example'>invalid</ok>", 1) || !validation_is(doc, 1) ||
+        !parse_is(doc, L"<ok xmlns='urn:other'>true</ok>", 1) || !validation_is(doc, 1))
+        return 110;
+    if (SLOT(doc, 68, Bool)(doc, -1) || !parse_is(doc, L"<ok xmlns='urn:example'>0</ok>", 1) ||
+        !parse_is(doc, L"<ok xmlns='urn:example'>2</ok>", 0) || SLOT(doc, 68, Bool)(doc, 0))
+        return 111;
+    if (!parse_is(doc,
+                  L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' xmlns:t='urn:example' "
+                  L"targetNamespace='urn:example' elementFormDefault='qualified'>"
+                  L"<xs:simpleType name='Key'><xs:restriction base='xs:string'>"
+                  L"<xs:pattern value='[A-Z]{2}-[0-9]{3}'/></xs:restriction></xs:simpleType>"
+                  L"<xs:element name='bag'><xs:complexType><xs:all>"
+                  L"<xs:element name='flag' type='xs:boolean' minOccurs='0'/>"
+                  L"<xs:element name='title' type='xs:string'/></xs:all>"
+                  L"<xs:attribute name='key' type='t:Key' use='required'/>"
+                  L"</xs:complexType></xs:element></xs:schema>", 1) ||
+        SLOT(cache, 7, W *, Value)(cache, uri, src) || SLOT(cache, 10, U *)(cache, &n) || n != 1)
+        return 112;
+    if (!parse_is(doc, L"<bag xmlns='urn:example' key='AB-123'><title/><flag>1</flag></bag>", 1) ||
+        !validation_is(doc, 0) || !parse_is(doc, L"<bag xmlns='urn:example'><title/></bag>", 1) ||
+        !validation_is(doc, 1) || !parse_is(doc, L"<bag xmlns='urn:example' key='AB-123'/>", 1) ||
+        !validation_is(doc, 1) ||
+        !parse_is(doc, L"<bag xmlns='urn:example' key='AB-12x'><title/></bag>", 1) ||
+        !validation_is(doc, 1))
+        return 113;
+    if (automation(doc, L"validate", 202, 1, NULL, &current) != 1 ||
+        current.type != 9 || !current.object || VariantClear(&current))
+        return 115;
+    // A rejected replacement must leave the previous declaration intact.
+    if (!parse_is(doc, L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' "
+                  L"targetNamespace='urn:example'><xs:element name='bag' fixed='v'/>"
+                  L"</xs:schema>", 1) || SLOT(cache, 7, W *, Value)(cache, uri, src) != 0x80004001 ||
+        !parse_is(doc, L"<bag xmlns='urn:example' key='AB-123'><title/></bag>", 1) ||
+        !validation_is(doc, 0))
+        return 116;
+    if (!parse_is(doc, L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' "
+                  L"targetNamespace='urn:example'><xs:element name='bag' minOccurs='3' maxOccurs='1'/>"
+                  L"</xs:schema>", 1) || SLOT(cache, 7, W *, Value)(cache, uri, src) != 0x80070057)
+        return 117;
+    if (SLOT(doc, 78, Value)(doc, ((Value){.type = 1})) ||
+        SLOT(cache, 9, W *)(cache, uri) || lookup(cache, 8, L"urn:example", &copy) != 1 ||
+        copy || SLOT(cache, 10, U *)(cache, &n) || n || release(cache))
+        return 109;
+    SysFreeString(uri);
+    return 0;
+}
+
 static int run(void) {
     static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
     static const U factory[4] = {1, 0, 0xc0, 0x46000000};
@@ -703,6 +810,8 @@ static int run(void) {
         CoCreateInstance(cls, NULL, 1, doc, &obj) || !obj)
         return 4;
     int result = exercise(obj);
+    if (!result)
+        result = schema_test(obj);
     if (release(obj) && !result)
         result = 5;
     if (result)

@@ -22,11 +22,16 @@ enum {
     POINTER = 0x80004003u, INVALID = 0x80070057u, UNSUPPORTED = 0x80004001u,
     NO_INTERFACE = 0x80004002u, OOM = 0x8007000eu, WRONG_THREAD = 0x8001010eu,
     NO_MEMBER = 0x80020003u, BAD_TYPE = 0x80020005u,
-    LIST = 10, MAP = 11, ERROR_INFO = 12, FACTORY = 13
+    LIST = 10, MAP = 11, ERROR_INFO = 12, FACTORY = 13, SCHEMAS = 14
 };
 
 typedef int16_t Bool;
 typedef struct Object Object;
+typedef struct SchemaEntry {
+    struct SchemaEntry *next;
+    XmlSlice uri;
+    XmlTree *tree;
+} SchemaEntry;
 struct Object {
     const void *const *vt;
     u32 refs, kind, thread, index;
@@ -37,13 +42,17 @@ struct Object {
     u32 next_child;
     XmlError *error;
     u32 ready, count, cursor;
-    Bool preserve;
+    Bool preserve, validate;
+    union {
+        Object *schemas;
+        SchemaEntry *entries;
+    };
     u16 *namespaces;
     u32 items[];
 };
 static const void *const document_vt[84], *const element_vt[52], *const attribute_vt[46],
                   *const node_vt[43], *const list_vt[12], *const map_vt[17],
-                  *const error_vt[14], *const factory_vt[5];
+                  *const error_vt[14], *const factory_vt[5], *const schema_vt[19];
 
 // A zero thread ID identifies a free-threaded DOM and its views.
 // Cross-document operations transfer entire view lists. Serialize those
@@ -94,6 +103,15 @@ static u32 __stdcall release(Object *o) {
     DOM_LOCK(o);
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs && o->kind != FACTORY) {
+        if (o->kind == SCHEMAS) {
+            while (o->entries) {
+                SchemaEntry *entry = o->entries;
+                o->entries = entry->next;
+                xml_release(entry->tree);
+                free(entry);
+            }
+        } else if (o->schemas)
+            release(o->schemas);
         SysFreeString(o->namespaces);
         xml_release(o->tree);
         if (o->owner) {
@@ -129,7 +147,13 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
         ok |= guid(iid, dispatch);
         if (o->kind == ERROR_INFO)
             ok |= guid(iid, parse_error);
-        else {
+        else if (o->kind == SCHEMAS) {
+            static const u8 collection[16] = {0xc8,0x84,0x39,0x37,0x45,0xb8,0x9b,0x44,
+                                              0x91,0xe7,0x45,0xac,0x83,0x03,0x6a,0xde};
+            static const u8 collection2[16] = {0xb0,0x08,0xea,0x50,0x1b,0xdd,0x64,0x46,
+                                               0x9a,0x50,0xc2,0xf4,0x0f,0x4b,0xd7,0x9a};
+            ok |= guid(iid, collection) || guid(iid, collection2);
+        } else {
             msxml[0] = 0x80;
             if (o->kind <= XML_DOCUMENT)
                 ok |= guid(iid, msxml);
@@ -169,6 +193,7 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
         *o->error = (XmlError){0};
     }
     switch (kind) {
+    case SCHEMAS: o->vt = schema_vt; o->thread = 0; o->validate = -1; break;
     case XML_DOCUMENT: o->vt = document_vt; break;
     case XML_ELEMENT: o->vt = element_vt; break;
     case XML_ATTRIBUTE: o->vt = attribute_vt; break;
@@ -186,6 +211,10 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     }
     return o;
 }
+static Object schema_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
+u32 wxe_xml_schema_factory(const u8 *iid, void **out) {
+    return query(&schema_factory, iid, out);
+}
 static Object shared_factory = {.vt = factory_vt, .kind = FACTORY, .refs = 1};
 
 static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **out) {
@@ -194,11 +223,19 @@ static u32 __stdcall create(Object *factory, void *outer, const u8 *iid, void **
     *out = NULL;
     if (outer)
         return 0x80040110; // CLASS_E_NOAGGREGATION
-    Object *o = make(NULL, XML_DOCUMENT, 0, 0);
+    Object *o = make(NULL, factory == &schema_factory ? SCHEMAS : XML_DOCUMENT, 0, 0);
     if (!o)
         return OOM;
     if (factory == &shared_factory)
         o->thread = 0;
+    // Some early-bound clients request the coclass GUID at activation.
+    // Keep QueryInterface restricted to the actual interface IDs.
+    static const u8 cache60[16] = {7,0x6a,0xd9,0x88,0x92,0xf1,0xd4,0x11,
+                                   0xa6,0x5f,0,0x40,0x96,0x32,0x51,0xe5};
+    if (o->kind == SCHEMAS && iid && guid(iid, cache60)) {
+        *out = o;
+        return 0;
+    }
     u32 hr = query(o, iid, out);
     release(o);
     return hr;
@@ -337,6 +374,7 @@ done:
     return hr;
 }
 
+static u32 xs_validate(Object *, XmlTree *);
 static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
     if (!ok)
         return POINTER;
@@ -359,6 +397,16 @@ static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
                 o->error->path[0] = 0;
         }
         return o->error->code == (u32)OOM ? (u32)OOM : 1;
+    }
+    if (o->validate && o->schemas) {
+        u32 hr = xs_validate(o->schemas, o->tree);
+        if (hr) {
+            *o->error = (XmlError){.code = hr == 1 ? 0xc00ce014 : hr,
+                                   .reason = L"XML schema validation failed"};
+            xml_release(o->tree);
+            o->tree = NULL;
+            return hr;
+        }
     }
     *ok = -1;
     return 0;
@@ -456,6 +504,7 @@ GETTER(column, u32, o->error->column)
 GETTER(file_pos, u32, o->error->offset)
 GETTER(ready_state, u32, o->ready)
 GETTER(disabled, Bool, 0)
+GETTER(get_validate, Bool, o->validate)
 GETTER(preserve, Bool, o->preserve)
 GETTER(node_type, u32, o->kind)
 GETTER(has_children, Bool, o->tree && o->tree->nodes[o->index].first ? -1 : 0)
@@ -526,14 +575,6 @@ static u32 __stdcall import_node(Object *doc, Object *source, Bool deep, Object 
     if (source->thread != doc->thread)
         return WRONG_THREAD;
     return detached_copy(doc, source, deep, out);
-}
-
-static u32 __stdcall validate_node(Object *doc, Object *node, Object **error) {
-    (void)doc;
-    (void)node;
-    if (error)
-        *error = NULL;
-    return UNSUPPORTED;
 }
 
 static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
@@ -990,10 +1031,7 @@ static int expand_name(XmlSlice *name, XmlSlice *uri, const u16 *bindings) {
     }
     return !prefix.len || declarations(bindings, prefix, uri);
 }
-static int expanded_equal(const XmlNode *nodes, u32 i, XmlSlice name, XmlSlice uri) {
-    XmlSlice local = nodes[i].name, prefix;
-    if (!split_name(&local, &prefix) || !xml_equal(local, name))
-        return 0;
+static int namespace_matches(const XmlNode *nodes, u32 i, XmlSlice prefix, XmlSlice uri) {
     if (xml_equal(prefix, (XmlSlice){L"xml",3}))
         return xml_equal(uri, (XmlSlice){L"http://www.w3.org/XML/1998/namespace",36});
     if (nodes[i].type == XML_ATTRIBUTE) {
@@ -1013,6 +1051,12 @@ static int expanded_equal(const XmlNode *nodes, u32 i, XmlSlice name, XmlSlice u
         }
     }
     return !prefix.len && !uri.len;
+}
+static int expanded_equal(const XmlNode *nodes, u32 i, XmlSlice name, XmlSlice uri) {
+    XmlSlice local = nodes[i].name, prefix;
+    if (!split_name(&local, &prefix) || !xml_equal(local, name))
+        return 0;
+    return namespace_matches(nodes, i, prefix, uri);
 }
 static u32 path_char(XmlSlice *s) {
     u32 ch = *s->p++;
@@ -1193,9 +1237,24 @@ static u32 __stdcall tags(Object *o, const u16 *path, Object **out) {
     return select_path(o, path, out, 0, 1);
 }
 
+#include "xml_schema.h"
+
+static u32 __stdcall validate_node(Object *doc, Object *source, Object **error) {
+    if (!error)
+        return POINTER;
+    *error = NULL;
+    DOM_ACCESS(doc);
+    if (!source)
+        return INVALID;
+    if (source == doc || (source->vt == element_vt && source->owner == doc &&
+                          source->tree == doc->tree && source->index == doc->tree->root))
+        return validate_document(doc, error);
+    return UNSUPPORTED;
+}
+
 // The dual interfaces expose only the implemented operations to scripting
 // clients. Slot numbers below refer to the public MSXML vtables.
-enum { METHOD = 1, GET = 2, PUT = 4, NODES = (1 << (XML_DOCUMENT + 1)) - 1,
+enum { METHOD = 1, GET = 2, PUT = 4, PUTREF = 8, CACHE = 1 << SCHEMAS, NODES = (1 << (XML_DOCUMENT + 1)) - 1,
        DOC = 1 << XML_DOCUMENT, ELEM = 1 << XML_ELEMENT, ATTR = 1 << XML_ATTRIBUTE,
        ITEMS = (1 << LIST) | (1 << MAP), ERR = 1 << ERROR_INFO, DYNAMIC = 0xff };
 typedef struct {
@@ -1236,6 +1295,14 @@ static const Member members[] = {
     {"validateonparse", 65, DOC, GET | PUT, 67, 0, VT_BOOL},
     {"resolveexternals", 66, DOC, GET | PUT, 69, 0, VT_BOOL},
     {"preservewhitespace", 67, DOC, GET | PUT, 71, 0, VT_BOOL},
+    {"schemas", 201, DOC, GET | PUTREF, 77, 0, DYNAMIC},
+    {"validate", 202, DOC, METHOD, 79, 0, VT_DISPATCH},
+    {"add", 3, CACHE, METHOD, 7, DYNAMIC, VT_EMPTY},
+    {"get", 4, CACHE, METHOD, 8, VT_BSTR, VT_DISPATCH},
+    {"remove", 5, CACHE, METHOD, 9, VT_BSTR, VT_EMPTY},
+    {"length", 6, CACHE, GET, 10, 0, VT_I4},
+    {"namespaceuri", 7, CACHE, GET, 11, VT_I4, VT_BSTR},
+    {"addcollection", 8, CACHE, METHOD, 12, VT_DISPATCH, VT_EMPTY},
     {"item", 0, ITEMS, GET, 0, VT_I4, VT_DISPATCH},
     {"length", 74, ITEMS, GET, 0, 0, VT_I4},
     {"nextnode", 76, 1 << LIST, METHOD, 9, 0, VT_DISPATCH},
@@ -1349,15 +1416,29 @@ typedef struct {
 
 static u32 invoke_member(Object *o, const Member *m, int put, Variant *arg, Variant *v) {
     const void *f = o->vt[m->slot];
+    if (m->mask == DOC && m->slot == 77)
+        return put ? put_schemas(o, *arg) : get_schemas(o, v);
+    if (m->mask == CACHE && m->slot == 7)
+        return arg[1].type == VT_BSTR ? schema_add(o, arg[1].string, arg[0]) : (u32)BAD_TYPE;
     if (put) {
         if (arg->type != VT_BOOL)
             return BAD_TYPE;
+        if (m->slot == 67)
+            return put_validate(o, arg->boolean);
         return m->slot == 71 ? put_preserve(o, arg->boolean) : put_disabled(o, arg->boolean);
     }
     if (m->in && m->in != arg->type)
         return BAD_TYPE;
     if (m->out != DYNAMIC)
         v->type = m->out;
+    if (m->mask == CACHE) {
+        if (m->slot == 9)
+            return schema_remove(o, arg->string);
+        if (m->slot == 11)
+            return schema_namespace(o, arg->number, &v->string);
+        if (m->slot == 12)
+            return schema_merge(o, arg->object);
+    }
     switch (m->out) {
     case VT_EMPTY: return m->slot == 66 ? save(o, *arg) : reset(o);
     case VT_I4: {
@@ -1403,20 +1484,22 @@ static u32 __stdcall invoke(Object *o, int id, const u8 *iid, u32 lcid, u16 flag
         return INVALID;
     if (!guid(iid, (u8[16]){0}))
         return 0x80020001;
-    int put = flags == PUT;
+    int put = flags == PUT || flags == PUTREF;
     VariantInit(result);
     for (u32 i = 0; i < sizeof(members) / sizeof(*members); ++i) {
         const Member *m = members + i;
         if (m->id != id || !(m->mask & (1 << o->kind)) || !(m->flags & flags))
             continue;
-        if (params->count != (m->slot == 19 ? 2u : (u32)(put || m->in)))
+        int pair = m->slot == 19 || (m->mask == CACHE && m->slot == 7);
+        if (params->count != (pair ? 2u : (u32)(put || m->in)))
             return 0x8002000e; // DISP_E_BADPARAMCOUNT
         if (params->named_count != (u32)put || (put && (!params->named || *params->named != -3)))
             return 0x80020004; // DISP_E_PARAMNOTFOUND
         Variant v = {0};
         u32 hr = invoke_member(o, m, put, params->args, &v);
         if (hr == (u32)BAD_TYPE && arg_error)
-            *arg_error = m->slot == 19 && params->args[0].type == VT_DISPATCH;
+            *arg_error = pair && (m->slot == 19 ? params->args[0].type == VT_DISPATCH :
+                                                   params->args[1].type != VT_BSTR);
         if (result && !(hr >> 31))
             *result = v;
         else
@@ -1445,6 +1528,10 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
     /* 24 */ clone_node, no1, text, no1, no1, no1, no1, no4, no1, no1, raw_xml, no2, \
     /* 36 */ select_many, select_one, no1, no1, no1, no1, no5
 
+static const void *const schema_vt[] = {
+    DISPATCH, schema_add, schema_get, schema_remove, length, schema_namespace,
+    schema_merge, no1, schema_check, put_validate, get_validate, no2, no2
+};
 static const void *const factory_vt[] = {UNKNOWN, create, lock_server};
 static const void *const node_vt[] = {NODE};
 static const void *const element_vt[] = {
@@ -1455,9 +1542,9 @@ static const void *const document_vt[] = {
     NODE,
     /* 43 */ no1, no1, document_element, no1, no2, no1, no2, no2, no2, no3, no2, no2,
     /* 55 */ tags, no7, no2, load, ready_state, parse_error, no1, disabled, put_disabled,
-    /* 64 */ no0, load_xml, save, disabled, put_disabled, disabled, put_disabled,
+    /* 64 */ no0, load_xml, save, get_validate, put_validate, disabled, put_disabled,
     /* 71 */ preserve, put_preserve, no4, no4, no4,
-    /* 76 */ no1, no1, no4, no1, set_property, get_property,
+    /* 76 */ no1, get_schemas, put_schemas, validate_document, set_property, get_property,
     /* 82 */ validate_node, import_node
 };
 static const void *const list_vt[] = {DISPATCH, item, length, next, reset, no1};
