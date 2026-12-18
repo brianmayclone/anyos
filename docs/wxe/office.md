@@ -45,6 +45,28 @@ queue for deferred lock completion. These locks do not cover non-WXE
 opens or memory mappings. `FlushFileBuffers` on a writable regular file
 calls the native anyOS filesystem synchronization path.
 
+The Win64 shell stream reads the neutral manifest directly from the
+deployment folder. Clones have separate cursors on the same file handle.
+With small WXE heap allocations sharing pages, the 1280 MiB guest
+indexed the neutral and German manifests and grew the operations database
+from 229,376 to 11,792,384 bytes. The earlier SQLite transaction error
+occurred on retry after an allocation failure. Sampling frequent WXE
+service traces let the worker validate 11,086 tasks in 12.4 seconds.
+The original worker now queries [native disk geometry](https://github.com/brianmayclone/anyos/issues/339)
+through `GetDiskFreeSpaceW`. Both PE probes check the cluster counts
+against the byte total from `GetDiskFreeSpaceExW`.
+
+The STREAM task prepared 11,304 ranges across the two data files and
+[extracted package files](https://github.com/brianmayclone/anyos/issues/329)
+under `Microsoft Office/Updates/Download/PackageFiles`. A file in this
+staging area does not establish that the installer has registered Office
+or that Word and Excel can launch.
+
+The separate progress client gets past Direct2D factory creation. Window
+and device-context targets use software rendering. The native guest probes
+verify solid colors, clipping and transforms. DXGI and DirectWrite remain
+unsupported.
+
 ## What ran in anyOS
 
 The test used the [Microsoft Office Deployment Tool](https://www.microsoft.com/en-us/download/details.aspx?id=49117)
@@ -292,6 +314,8 @@ python3 tests/compat/windows_office.py \
 
 To reproduce the German deployment, replace `--retail-root ... --odt-payload`
 with `--odt-de-root /path/to/deployment` and supply both roots and the CRLs.
+For a longer deployment run, pass `--installer-timeout 620`. The default
+limit is 60 seconds per invocation, including any retail child wait.
 Place the files listed in the [German manifest](../../tests/compat/office_x64_de.sha256)
 under that directory with the indicated relative paths. The harness
 copies the verified version descriptor to the unversioned v64.cab alias
@@ -450,7 +474,8 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
 The `exceptions.exe` fixture exercises AMD64 context capture, function
 lookup, virtual unwinding and compiler-generated `__try`, `__finally` and
 `__except` scopes. Its C++ test checks typed scalar catches, cleanup and
-a direct rethrow. Separate runs verify that unhandled software exceptions
+direct and helper rethrows, and a local catch in a noexcept function.
+Separate runs verify that unhandled software exceptions
 keep their code and that resuming a noncontinuable exception fails.
 WXE handles version 1 PE unwind records and direct imports of the
 C language handler or MSVC FH3 for simple values. It can dispatch to a

@@ -8,6 +8,11 @@ from windows_office import RETAIL_LAUNCH, diagnose, process_result
 
 
 class InstallerResult(unittest.TestCase):
+    def test_custom_timeout_keeps_setup_pending(self):
+        result, ok = process_result(b"", True, 620)
+        self.assertFalse(ok)
+        self.assertIn("timeout after 620s", result)
+
     def test_win64_delay_import_is_bound_to_its_own_exception(self):
         prefix = (b"WXE32: unresolved EarlierLookup\n"
                   b"WXE64: unhandled exception 0xc06d007f delay import ")

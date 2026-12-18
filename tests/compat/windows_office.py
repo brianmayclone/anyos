@@ -232,13 +232,13 @@ def stage(args, work):
     return disk, commands
 
 
-def process_result(output, timed_out):
+def process_result(output, timed_out, timeout=60):
     """Keep failures in workers visible even if the primary thread returned zero."""
     started = re.search(rb"wxe run: process \d+ exited with (\d+)", output)
     if not started and not timed_out:
         return None
     status = int(started[1]) if started else None
-    result = "timeout after 60s" if timed_out else f"Windows exit {status}"
+    result = f"timeout after {timeout}s" if timed_out else f"Windows exit {status}"
     missing = re.search(rb"WXE32: missing ([a-zA-Z0-9._!<>@-]{1,512})", output)
     # Keep a separate diagnostic for each worker failure. A later optional
     # lookup must never be attached to a previous delay-load exception.
@@ -300,13 +300,13 @@ def retail_child(output):
     return child[1], rb"lxe exit: tid=" + child[2] + rb" parent=\d+ code=(\d+) "
 
 
-def diagnose(guest, target):
+def diagnose(guest, target, timeout=60):
     guest.enter("wxe run " + (target if target == RETAIL_LAUNCH else "odt/" + target))
     timed_out = False
     begin = guest.offset
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + timeout
     try:
-        output = guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), 60)
+        output = guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), timeout)
         if target == RETAIL_LAUNCH:
             # ShellExecuteEx can release the child and return immediately.
             # A zero exit from the DVD launcher alone proves no installation.
@@ -322,7 +322,7 @@ def diagnose(guest, target):
             log.seek(begin)
             output = log.read()
     time.sleep(.65)
-    outcome = process_result(output, timed_out)
+    outcome = process_result(output, timed_out, timeout)
     if outcome is not None:
         result, success = outcome
         if target == RETAIL_LAUNCH:
@@ -347,6 +347,8 @@ def diagnose(guest, target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--installer-timeout", type=int, default=60,
+                        help="seconds per installer invocation (default 60)")
     parser.add_argument("--odt", type=Path, help="Microsoft ODT 16.0.20527.20150")
     parser.add_argument("--odt-de-root", type=Path,
                         help="Root containing pinned Office/Data x64 de-DE 16.0.18025.20140 files")
@@ -378,6 +380,8 @@ def main():
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     args = parser.parse_args()
+    if args.installer_timeout < 1:
+        parser.error("--installer-timeout must be positive")
     if not (args.odt or args.retail_root or args.msaa_probe or args.xml_probe):
         parser.error("provide --odt, --retail-root, --msaa-probe or --xml-probe")
     if args.cabinet_probe and not args.retail_root:
@@ -414,7 +418,7 @@ def main():
             run_args.output = folder
             with boot(run_args, disk, online=False, fresh=True) as guest:
                 guest.command("wxe setup")
-                results.append(diagnose(guest, target))
+                results.append(diagnose(guest, target, args.installer_timeout))
     print("Installer diagnostics only. Word and Excel were not verified.")
     return 0 if all(results) else 1
 
