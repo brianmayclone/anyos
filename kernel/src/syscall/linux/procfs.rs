@@ -595,7 +595,11 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
         let tid = crate::task::scheduler::current_tid();
         let base = proc_directory_path(tid, dirfd as u32).ok()?;
         let path = crate::fs::path::normalize(&format!("{base}/{raw_path}"));
-        if !linux_path_under_rootfs("/proc", &mounts::pseudo(&path)) && !path.starts_with(devices::MOUNT) {
+        // The cgroup root is a real tmpfs directory. Only its controller
+        // children are synthetic, so preserve normal dirfd lookup at the root.
+        let visible = mounts::pseudo(&path);
+        if !linux_path_under_rootfs("/proc", &visible)
+            && (visible == devices::MOUNT || !linux_path_under_rootfs(devices::MOUNT, &visible)) {
             return None;
         }
         return Some(linux_lookup_path(&path));

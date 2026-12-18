@@ -159,6 +159,13 @@ int main(int argc, char **argv) {
     CHECK(fchown(channel[0], 123, 123) == -1 && errno == EOPNOTSUPP);
     CHECK(!close(channel[0]) && !close(channel[1]));
     struct statfs fs;
+    int parent = open("/sys/fs", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    struct statx root;
+    CHECK(parent >= 0);
+    CHECK(!statx(parent, "cgroup", AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS, &root));
+    CHECK(S_ISDIR(root.stx_mode));
+    CHECK(!fstatat(parent, "cgroup", &after, AT_SYMLINK_NOFOLLOW) && S_ISDIR(after.st_mode));
+    CHECK(!close(parent));
     CHECK(!statfs("/sys/fs/cgroup", &fs) && fs.f_type == 0x01021994);
     CHECK(!statfs(ROOT, &fs) && fs.f_type == 0x27e0eb);
     CHECK(has("/proc/self/mountinfo", " - cgroup cgroup rw,devices"));
