@@ -123,6 +123,59 @@ static int depth_test(Dom *o, U depth, int success) {
     return ok;
 }
 
+static U clone(Dom *source, Bool deep, Dom **out) {
+    return SLOT(source, 24, Bool, Dom **)(source, deep, out);
+}
+
+static int clone_test(Dom *doc) {
+    Dom *source, *deep, *shallow, *other, *temp, *doc_copy, *attr;
+    if (!parse_is(doc, L"<Root><Before/><Entry key='A&gt;B>C'><A>one</A><B>two</B>"
+                       L"</Entry><After/></Root>", 1) ||
+        lookup(doc, 37, L"/Root/Entry", &source) || clone(source, -1, NULL) != 0x80004003 ||
+        clone(source, -1, &deep) || deep == source || clone(source, 0, &shallow) ||
+        clone(doc, -1, &doc_copy) || doc_copy == doc || clone(doc, 0, &other))
+        return 42;
+    release(source);
+    if (child(other, 45, &temp) != 1 || temp || !parse_is(doc, L"<New/>", 1) ||
+        !string_is(doc_copy, 26, L"onetwo") || !parse_is(doc_copy, L"<Other/>", 1) ||
+        !string_is(doc, 34, L"<New/>"))
+        return 43;
+    release(doc_copy);
+    release(other);
+    if (child(deep, 11, &temp) != 1 || temp || child(deep, 15, &temp) != 1 || temp ||
+        child(deep, 16, &temp) != 1 || temp || child(deep, 23, &temp) || temp != doc)
+        return 44;
+    release(temp);
+    if (!string_is(deep, 26, L"onetwo") || child(deep, 13, &other) ||
+        !string_is(other, 34, L"<A>one</A>") || child(other, 16, &temp) ||
+        !string_is(temp, 26, L"two"))
+        return 45;
+    release(deep);
+    release(temp);
+    if (clone(other, 0, &temp) || !string_is(temp, 34, L"<A/>"))
+        return 46;
+    release(temp);
+    if (child(other, 13, &temp) || clone(temp, 0, &attr) || !string_is(attr, 26, L"one"))
+        return 47;
+    release(attr);
+    release(temp);
+    release(other);
+    if (!string_is(shallow, 26, L"") || !string_is(shallow, 34, L"<Entry key='A&gt;B>C'/>") ||
+        child(shallow, 13, &temp) != 1 || temp || lookup(shallow, 37, L"@key", &attr) ||
+        clone(attr, -1, &other) || !string_is(other, 26, L"A>B>C"))
+        return 48;
+    release(other);
+    release(attr);
+    Value arg = {.type = 11, .b = -1}, result;
+    if (automation(shallow, L"cloneNode", 19, 1, &arg, &result) ||
+        result.type != 9 || !result.object || result.object == shallow)
+        return 49;
+    release(shallow);
+    if (!string_is(result.object, 34, L"<Entry key='A&gt;B>C'/>") || VariantClear(&result))
+        return 50;
+    return 0;
+}
+
 static int exercise(Dom *o) {
     static const W config[] = L"<?xml version='1.0' encoding='utf-8'?>\r\n"
         L"<Setup language='de'><!--message--><Item name='A&amp;B'>one</Item>"
@@ -218,7 +271,7 @@ static int exercise(Dom *o) {
         return 30;
     release(entry);
     release(list);
-    return 0;
+    return clone_test(o);
 }
 
 int mainCRTStartup(void) {

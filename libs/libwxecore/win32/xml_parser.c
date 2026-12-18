@@ -26,6 +26,70 @@ void xml_release(XmlTree *tree) {
     }
 }
 
+static XmlSlice copy_slice(u16 **target, XmlSlice src) {
+    XmlSlice result = {*target, src.len};
+    for (u32 i = 0; i < src.len; ++i)
+        *(*target)++ = src.p[i];
+    return result;
+}
+
+// Clone one bounded preorder range. Copy the nested raw XML just once
+// and keep separate decoded text for values containing character entities.
+// The sentinel at zero permits relative queries on a detached subtree.
+XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep) {
+    if (!tree || !index || index >= tree->count)
+        return NULL;
+    const XmlNode *root = tree->nodes + index;
+    u32 count = deep ? root->end - index : 1 + root->attributes;
+    u32 units = 0;
+    for (u32 i = 0; i < count; ++i)
+        units += root[i].name.len + root[i].value.len;
+    XmlSlice raw = root->raw;
+    int empty_element = !deep && root->type == XML_ELEMENT;
+    if (empty_element) {
+        // Find the actual end of the last attribute, even if a quoted
+        // value contains '>'. Preserve the original attribute escaping.
+        XmlSlice last = root[root->attributes].raw;
+        raw.len = root->attributes ? (u32)((last.p + last.len) - raw.p) : 1 + root->name.len;
+    }
+    XmlTree *copy = malloc(sizeof *copy);
+    if (!copy)
+        return NULL;
+    *copy = (XmlTree){.refs = 1, .count = count + 1, .root = root->type == XML_ELEMENT,
+                      .nodes = malloc((count + 1) * sizeof(XmlNode)),
+                      .source = malloc((raw.len + 3) * sizeof(u16)),
+                      .decoded = malloc((units + 1) * sizeof(u16))};
+    if (!copy->nodes || !copy->source || !copy->decoded) {
+        xml_release(copy);
+        return NULL;
+    }
+    u16 *p = copy->source;
+    copy_slice(&p, raw);
+    if (empty_element) {
+        *p++ = '/';
+        *p++ = '>';
+    }
+    *p = 0;
+    copy->nodes[0] = (XmlNode){.type = XML_DOCUMENT, .end = copy->count,
+                              .raw = {copy->source, p - copy->source}};
+    u16 *decoded = copy->decoded;
+    for (u32 i = 0; i < count; ++i) {
+        XmlNode *n = copy->nodes + i + 1;
+        *n = root[i];
+        n->name = copy_slice(&decoded, root[i].name);
+        n->value = copy_slice(&decoded, root[i].value);
+        n->raw.p = copy->source + (root[i].raw.p - raw.p);
+        n->end = i ? n->end - index + 1 : copy->count;
+        n->parent = i ? n->parent - index + 1 : 0;
+        n->prev = i && n->prev ? n->prev - index + 1 : 0;
+        n->next = i && n->next ? n->next - index + 1 : 0;
+        n->first = deep && n->first ? n->first - index + 1 : 0;
+        n->last = deep && n->last ? n->last - index + 1 : 0;
+    }
+    copy->nodes[1].raw = copy->nodes[0].raw;
+    return copy;
+}
+
 int xml_equal(XmlSlice a, XmlSlice b) {
     if (a.len != b.len)
         return 0;

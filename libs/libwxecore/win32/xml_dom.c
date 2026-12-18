@@ -308,6 +308,39 @@ static u32 __stdcall parent(Object *o, Object **out) {
     u32 index = o->tree->nodes[o->index].parent;
     return !index && o->owner->tree == o->tree ? owner(o, out) : node(o, index, out);
 }
+
+static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    if (o->thread != GetCurrentThreadId())
+        return WRONG_THREAD;
+    int document = o->kind == XML_DOCUMENT;
+    Object *copy = make(NULL, o->kind, document ? 0 : 1, 0);
+    if (!copy)
+        return OOM;
+    if (document) {
+        // Document trees are immutable. Loading a new document replaces
+        // only that object's reference and leaves the clone unaffected.
+        copy->preserve = o->preserve;
+        if (deep && o->tree) {
+            copy->ready = o->ready;
+            copy->tree = o->tree;
+            __atomic_add_fetch(&copy->tree->refs, 1, __ATOMIC_RELAXED);
+        }
+    } else {
+        copy->tree = xml_clone_subtree(o->tree, o->index, deep);
+        if (!copy->tree) {
+            release(copy);
+            return OOM;
+        }
+        copy->owner = o->owner;
+        add_ref(copy->owner);
+    }
+    *out = copy;
+    return 0;
+}
+
 #define RELATED(name, field)                                                       \
     static u32 __stdcall name(Object *o, Object **out) {                             \
         if (o->thread != GetCurrentThreadId())                                       \
@@ -603,6 +636,7 @@ static const Member members[] = {
     {"attributes", 12, NODES, GET, 17, 0, VT_DISPATCH},
     {"haschildnodes", 17, NODES, METHOD, 22, 0, VT_BOOL},
     {"ownerdocument", 18, NODES, GET, 23, 0, VT_DISPATCH},
+    {"clonenode", 19, NODES, METHOD, 24, VT_BOOL, VT_DISPATCH},
     {"text", 24, NODES, GET, 26, 0, VT_BSTR},
     {"xml", 27, NODES, GET, 34, 0, VT_BSTR},
     {"selectnodes", 29, NODES, METHOD, 36, VT_BSTR, VT_DISPATCH},
@@ -739,6 +773,8 @@ static u32 invoke_member(Object *o, const Member *m, int put, Variant *arg, Vari
         u32 hr;
         if (m->in == VT_I4)
             hr = item(o, arg->number, &result);
+        else if (m->in == VT_BOOL)
+            hr = clone_node(o, arg->boolean, &result);
         else if (m->in == VT_BSTR)
             hr = ((u32(__stdcall *)(Object *, const u16 *, Object **))f)(o, arg->string, &result);
         else
@@ -797,7 +833,7 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
 #define NODE DISPATCH, \
     /*  7 */ node_name, node_value, no4, node_type, parent, children, first_child, last_child, \
     /* 15 */ previous_sibling, next_sibling, attributes, no6, no3, no2, no2, has_children, owner, \
-    /* 24 */ no2, no1, text, no1, no1, no1, no1, no4, no1, no1, raw_xml, no2, \
+    /* 24 */ clone_node, no1, text, no1, no1, no1, no1, no4, no1, no1, raw_xml, no2, \
     /* 36 */ select_many, select_one, no1, no1, no1, no1, no5
 
 static const void *const factory_vt[] = {UNKNOWN, create, lock_server};
