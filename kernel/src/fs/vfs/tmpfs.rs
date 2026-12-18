@@ -4,6 +4,7 @@
 //! the quota alive. No directory entries are added to the global mount table.
 use super::*;
 pub(crate) mod squashfs;
+pub(crate) mod sysfs;
 use crate::{fs::permissions::posix, task::scheduler};
 use core::sync::atomic::AtomicUsize;
 
@@ -48,6 +49,7 @@ enum Backing {
     Private { strict_atime: bool },
     SharedMemory,
     SquashFs,
+    Sysfs,
 }
 
 pub(crate) struct Quota {
@@ -57,6 +59,7 @@ pub(crate) struct Quota {
     pub noexec: bool,
     pub strict_atime: bool,
     pub squashfs: bool,
+    pub sysfs: bool,
     shared_memory: bool,
     open: AtomicUsize,
     pages: AtomicUsize,
@@ -261,8 +264,8 @@ impl Node {
             quota: quota.clone(),
             ino,
             kind,
-            uid: if quota.shared_memory && ino == 1 { 0 } else { scheduler::current_thread_uid() },
-            gid: if quota.shared_memory && ino == 1 { 0 } else { scheduler::current_thread_gid() },
+            uid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_uid() },
+            gid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_gid() },
             link: link.map(String::from),
             data: Mutex::new(Data {
                 // Every mappable regular file owns its physical frames from
@@ -322,7 +325,7 @@ impl Node {
     }
 
     pub fn chmod(&self, mode: u16) -> Result<(), FsError> {
-        if self.quota.squashfs {
+        if self.quota.squashfs || self.quota.sysfs {
             return Err(FsError::ReadOnly);
         }
         let uid = scheduler::current_thread_uid();
@@ -338,7 +341,7 @@ impl Node {
         change: TimeUpdate,
         checked: (u16, u16, u16),
     ) -> Result<FileTimes, FsError> {
-        if self.quota.squashfs {
+        if self.quota.squashfs || self.quota.sysfs {
             return Err(FsError::ReadOnly);
         }
         let mut data = self.data.lock();
@@ -356,7 +359,7 @@ impl Node {
     }
 
     pub fn truncate(&self, len: u64) -> Result<(), FsError> {
-        if self.quota.squashfs {
+        if self.quota.squashfs || self.quota.sysfs {
             return Err(FsError::ReadOnly);
         }
         if self.kind == FileType::Directory {
@@ -521,7 +524,7 @@ impl Volume {
         let squashfs = matches!(backing, Backing::SquashFs);
         let noexec = noexec || squashfs;
         let (max, max_nodes) = match backing {
-            Backing::Private { .. } => (MAX_BYTES, MAX_NODES),
+            Backing::Private { .. } | Backing::Sysfs => (MAX_BYTES, MAX_NODES),
             Backing::SharedMemory => (SHM_MAX_PAGES * PAGE, MAX_NODES),
             Backing::SquashFs => (squashfs::MAX_VOLUME, squashfs::MAX_ENTRIES),
         };
@@ -541,6 +544,7 @@ impl Volume {
             strict_atime: matches!(backing, Backing::Private { strict_atime: true }),
             shared_memory,
             squashfs,
+            sysfs: matches!(backing, Backing::Sysfs),
             open: AtomicUsize::new(0),
             pages: AtomicUsize::new(0),
             nodes: AtomicUsize::new(0),
@@ -556,7 +560,7 @@ impl Volume {
             quota: root.quota.clone(),
             writers: Arc::new(AtomicUsize::new(0)),
             file_only: root.kind == FileType::Regular,
-            readonly: root.quota.squashfs,
+            readonly: root.quota.squashfs || root.quota.sysfs,
             loop_lease: None,
             tree: Arc::new(Mutex::new(Tree {
                 entries: alloc::vec![Entry {
@@ -1006,7 +1010,7 @@ pub(super) fn route(path: &str) -> Route {
     if let Some(route) = crate::syscall::windows::registry::route(path) {
         return route;
     }
-    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") || path.contains("/sys/fs/cgroup") {
+    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") || path.contains("/sys/") || path.ends_with("/sys") {
         if let Some(route) = crate::syscall::linux::private_mount(path) {
             return route;
         }

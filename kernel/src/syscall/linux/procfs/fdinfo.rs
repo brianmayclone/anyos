@@ -118,6 +118,8 @@ pub(super) fn content(packed: u32) -> Option<String> {
         45002
     } else if linux_path_under_rootfs(devices::MOUNT, &path) {
         45000
+    } else if linux_path_under_rootfs("/sys", &path) {
+        44999
     } else {
         mount_number(&path, procfs)?
     };

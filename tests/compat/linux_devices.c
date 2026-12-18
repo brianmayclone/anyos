@@ -39,6 +39,28 @@ static int put(const char *path, const char *data) {
     return n == (ssize_t)strlen(data) ? 0 : -1;
 }
 
+static int sysfs_cpu(void) {
+    struct statfs fs;
+    CHECK(!statfs("/sys", &fs) && fs.f_type == 0x62656572 && (fs.f_flags & 15) == 15);
+    CHECK(has("/proc/self/mountinfo", " /sys ro,nosuid,nodev,noexec - sysfs sysfs ro"));
+    FILE *cpus = fopen("/proc/stat", "r");
+    CHECK(cpus);
+    char line[256];
+    int count = 0;
+    while (fgets(line, sizeof(line), cpus))
+        if (!strncmp(line, "cpu", 3) && line[3] >= '0' && line[3] <= '9') ++count;
+    CHECK(!fclose(cpus) && count > 0);
+    if (count == 1) strcpy(line, "0\n");
+    else snprintf(line, sizeof(line), "0-%d\n", count - 1);
+    CHECK(has("/sys/devices/system/cpu/online", line));
+    CHECK(has("/sys/devices/system/cpu/present", line));
+    CHECK(has("/sys/devices/system/cpu/possible", line));
+    CHECK(open("/sys/devices/system/cpu/online", O_WRONLY | O_TRUNC) < 0);
+    CHECK(mkdir("/sys/extra", 0755) < 0);
+    CHECK(has("/sys/devices/system/cpu/online", line));
+    return 0;
+}
+
 static int service_groups(void) {
     struct stat dev, service;
     struct statfs fs;
@@ -89,6 +111,7 @@ static int restricted(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "after-exec")) return restricted();
+    CHECK(!sysfs_cpu());
     CHECK(!service_groups());
     // A runtime can ask to keep both fields on inherited streams.
     int device = open("/dev/null", O_RDONLY);

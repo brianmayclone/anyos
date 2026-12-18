@@ -72,8 +72,18 @@ pub(super) fn mounted(file: u16) -> bool {
 }
 
 pub(super) fn route(local: &str) -> Option<tmpfs::Route> {
-    if !linux_path_under_rootfs(MOUNT, local) {
+    if !linux_path_under_rootfs("/sys", local) {
         return None;
+    }
+    if !linux_path_under_rootfs(MOUNT, local) {
+        let Ok(volume) = tmpfs::sysfs::volume() else {
+            return Some(tmpfs::Route::Hidden);
+        };
+        let suffix = &local["/sys".len()..];
+        return Some(tmpfs::Route::Ram(
+            volume,
+            String::from(if suffix.is_empty() { "/" } else { suffix }),
+        ));
     }
     let Some(volume) = current()?.mount() else {
         return Some(tmpfs::Route::Hidden);
@@ -86,6 +96,19 @@ pub(super) fn route(local: &str) -> Option<tmpfs::Route> {
 }
 
 pub(super) fn show(out: &mut String, info: bool) {
+    if let Ok(sys) = tmpfs::sysfs::volume() {
+        let dev = sys.quota.dev;
+        if info {
+            let _ = writeln!(
+                out,
+                "44999 1 {}:{} / /sys ro,nosuid,nodev,noexec - sysfs sysfs ro",
+                dev >> 8,
+                dev & 255
+            );
+        } else {
+            out.push_str("sysfs /sys sysfs ro,nosuid,nodev,noexec 0 0\n");
+        }
+    }
     let Some(vol) = current().and_then(|m| m.mount()) else {
         return;
     };
@@ -93,7 +116,7 @@ pub(super) fn show(out: &mut String, info: bool) {
     if info {
         let _ = writeln!(
             out,
-            "45000 1 {}:{} / {MOUNT} ro,nosuid,nodev,noexec - tmpfs tmpfs ro",
+            "45000 44999 {}:{} / {MOUNT} ro,nosuid,nodev,noexec - tmpfs tmpfs ro",
             dev >> 8,
             dev & 255
         );

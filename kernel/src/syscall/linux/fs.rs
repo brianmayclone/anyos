@@ -1940,6 +1940,9 @@ fn virtual_statfs(file: u16, id: u32, ptr: u64) -> u64 {
 }
 
 fn ram_statfs(ptr: u64, quota: &tmpfs::Quota, readonly: bool) -> u64 {
+    if quota.sysfs {
+        return write_statfs_info(ptr, 0x6265_6572, quota.dev, 0, 0, None, 1 | 2 | 4 | 8);
+    }
     if quota.squashfs {
         let used = (quota.max_pages - quota.free_pages()) * tmpfs::PAGE;
         return write_statfs_info(ptr, 0x7371_7368, quota.dev, used as u64, 0, Some(quota), 1);
