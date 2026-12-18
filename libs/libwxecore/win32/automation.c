@@ -6,18 +6,27 @@
 extern void *malloc(size_t);
 extern void free(void *);
 
+u16 *__stdcall SysAllocStringByteLen(const char *s, u32 bytes) {
+    // An odd byte count needs padding before the aligned wide terminator.
+    if (bytes > UINT32_MAX - 7)
+        return NULL;
+    u32 padded = (bytes + 1) & ~1u;
+    u32 *base = malloc(6 + padded);
+    if (!base)
+        return NULL;
+    *base = bytes;
+    char *data = (char *)(base + 1);
+    for (u32 i = 0; i < bytes; ++i)
+        data[i] = s ? s[i] : 0;
+    if (bytes != padded) data[bytes] = 0;
+    data[padded] = data[padded + 1] = 0;
+    return (u16 *)data;
+}
+
 u16 *__stdcall SysAllocStringLen(const u16 *s, u32 n) {
     if (n > (UINT32_MAX - 6) / 2)
         return NULL;
-    u32 *base = malloc(6 + n * 2);
-    if (!base)
-        return NULL;
-    *base = n * 2;
-    u16 *text = (u16 *)(base + 1);
-    for (u32 i = 0; i < n; ++i)
-        text[i] = s ? s[i] : 0;
-    text[n] = 0;
-    return text;
+    return SysAllocStringByteLen((const char *)s, n * 2);
 }
 
 u16 *__stdcall SysAllocString(const u16 *s) {
@@ -90,18 +99,9 @@ u32 __stdcall VariantCopy(Variant *dest, const Variant *src) {
     Variant copy = *src;
     if (src->type == VT_BSTR && src->string) {
         // Counted BSTRs may contain NULs or have an odd byte length.
-        u32 bytes = SysStringByteLen(src->string);
-        if (bytes > UINT32_MAX - 6)
+        copy.string = SysAllocStringByteLen((const char *)src->string, SysStringByteLen(src->string));
+        if (!copy.string)
             return AUTO_OOM;
-        u32 *base = malloc((size_t)bytes + 6);
-        if (!base)
-            return AUTO_OOM;
-        *base = bytes;
-        uint8_t *data = (uint8_t *)(base + 1);
-        for (u32 i = 0; i < bytes; ++i)
-            data[i] = ((const uint8_t *)src->string)[i];
-        data[bytes] = data[bytes + 1] = 0;
-        copy.string = (u16 *)data;
     } else if ((src->type == VT_UNKNOWN || src->type == VT_DISPATCH) && src->object) {
         typedef u32(__stdcall *AddRef)(void *);
         const AddRef *vt = *(const AddRef **)src->object;

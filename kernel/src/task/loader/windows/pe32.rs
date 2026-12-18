@@ -218,6 +218,7 @@ fn link(
                     8 => exports.get("VariantInit"),
                     9 => exports.get("VariantClear"),
                     149 => exports.get("SysStringByteLen"),
+                    150 => exports.get("SysAllocStringByteLen"),
                     200 => exports.get("GetErrorInfo"),
                     201 => exports.get("SetErrorInfo"),
                     _ => None,

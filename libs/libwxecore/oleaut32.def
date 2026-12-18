@@ -9,5 +9,6 @@ EXPORTS
     VariantCopy @10
     VariantChangeType @12
     SysStringByteLen @149
+    SysAllocStringByteLen @150
     GetErrorInfo=wxegdi.GetErrorInfo @200
     SetErrorInfo=wxegdi.SetErrorInfo @201

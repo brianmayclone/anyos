@@ -278,6 +278,7 @@ pub fn build() {
                 "/export:VariantCopy=_VariantCopy@8,@10",
                 "/export:VariantChangeType=_VariantChangeType@16,@12",
                 "/export:SysStringByteLen=_SysStringByteLen@4,@149",
+                "/export:SysAllocStringByteLen=_SysAllocStringByteLen@8,@150",
                 "/export:GetErrorInfo=_GetErrorInfo@8,@200",
                 "/export:SetErrorInfo=_SetErrorInfo@8,@201",
                 "xml_parser32.obj",
