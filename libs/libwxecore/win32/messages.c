@@ -17,7 +17,7 @@ typedef struct {
 } WinMessage;
 _Static_assert(sizeof(WinMessage) == (sizeof(uintptr_t) == 8 ? 48 : 28), "MSG ABI");
 typedef struct {
-    u32 tid, category, seen;
+    u32 tid, category, seen, hook, sender;
     WinMessage data;
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
@@ -338,6 +338,7 @@ u32 WIN(SetWindowLongA, 12) SetWindowLongA(u32 h, int index, u32 value) {
 #endif
 #include "window_props.h"
 #include "rectangles.h"
+#include "win_events.h"
 
 enum { TOUCH_DEFAULT, TOUCH_CLIENT, TOUCH_NONE };
 int WIN(RegisterTouchHitTestingWindow, 8) RegisterTouchHitTestingWindow(uintptr_t hwnd, u32 policy) {
@@ -461,6 +462,9 @@ static void release_queue(void *token) {
     for (unsigned i = 0; i < THREADS; i++)
         if (threads[i] == tid)
             threads[i] = 0;
+    for (unsigned i = 0; i < 64; ++i)
+        if (hooks[i].owner == tid)
+            hooks[i] = (EventHook){0};
     discard(tid, 0);
     leave();
 }
@@ -707,8 +711,9 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
 static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask, int waiting) {
     u32 tid = me();
     enter();
-    for (u32 i = 0; i < count; i++) {
-        Message *m = queue + i;
+    u32 remaining = count;
+    for (u32 i = 0; i < count && remaining; --remaining) {
+        Message *m = queue + i++;
         if (m->tid != tid)
             continue;
         if (waiting) {
@@ -717,6 +722,14 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
             m->seen = 1;
             leave();
             return 1;
+        }
+        if (m->hook) {
+            Message event = *m;
+            remove_event(i - 1);
+            deliver_event(event);
+            enter();
+            i = 0;
+            continue;
         }
         if (m->data.msg != 0x12) {
             if (h && m->data.h != (h == UINTPTR_MAX ? 0 : h))
@@ -731,7 +744,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
         if (flags & 1) {
             if (m->category == 0x400)
                 raw_removed(m->data.l);
-            remove_event(i);
+            remove_event(i - 1);
         }
         leave();
         return 1;
