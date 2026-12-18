@@ -30,6 +30,7 @@ struct Object {
     XmlError error;
     u32 ready, count, cursor;
     Bool preserve;
+    u16 *namespaces;
     u32 items[];
 };
 static const void *const document_vt[82], *const element_vt[52], *const attribute_vt[46],
@@ -40,6 +41,7 @@ static u32 __stdcall add_ref(Object *o) { return __atomic_add_fetch(&o->refs, 1,
 static u32 __stdcall release(Object *o) {
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs && o->kind != FACTORY) {
+        SysFreeString(o->namespaces);
         xml_release(o->tree);
         if (o->owner)
             release(o->owner);
@@ -323,6 +325,10 @@ static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
         // Document trees are immutable. Loading a new document replaces
         // only that object's reference and leaves the clone unaffected.
         copy->preserve = o->preserve;
+        if (o->namespaces && !(copy->namespaces = SysAllocString(o->namespaces))) {
+            release(copy);
+            return OOM;
+        }
         if (deep && o->tree) {
             copy->ready = o->ready;
             copy->tree = o->tree;
@@ -413,12 +419,6 @@ static u32 __stdcall node_value(Object *o, Variant *out) {
         return WRONG_THREAD;
     return as_variant(o->tree ? o->tree->nodes + o->index : NULL, out);
 }
-static u32 find_attr(const XmlNode *nodes, u32 element, XmlSlice key) {
-    for (u32 i = 1; i <= nodes[element].attributes; ++i)
-        if (xml_equal(nodes[element + i].name, key))
-            return element + i;
-    return 0;
-}
 // Early-bound clients also pass plain NUL-terminated UTF-16 names here.
 // XML names cannot contain NUL. Compare against the parsed name without
 // reading a BSTR length prefix from memory preceding the caller's string.
@@ -499,7 +499,8 @@ static u32 __stdcall attributes(Object *o, Object **out) {
 // suffices, even with repeated names.
 typedef struct {
     u32 kind;
-    XmlSlice name, attr, value, from, to;
+    XmlSlice name, attr, value, from, to, uri, attr_uri;
+    int literal;
 } Step;
 static XmlSlice path_name(const u16 **cursor) {
     const u16 *s = *cursor;
@@ -533,6 +534,85 @@ static int path_literal(const u16 **cursor, XmlSlice *value) {
     value->len = s - value->p;
     *cursor = s + 1;
     return 1;
+}
+// XPath prefixes belong to the query document. Source elements can use a
+// different prefix or a default namespace, including nested redeclarations.
+static int split_name(XmlSlice *local, XmlSlice *prefix) {
+    *prefix = (XmlSlice){0};
+    u32 split = 0;
+    for (u32 i = 0; i < local->len; ++i) {
+        if (local->p[i] != ':')
+            continue;
+        if (!i || split || i + 1 == local->len || !xml_name_start(local->p[i + 1]))
+            return 0;
+        split = i;
+    }
+    if (split) {
+        *prefix = (XmlSlice){local->p, split};
+        local->p += split + 1;
+        local->len -= split + 1;
+    }
+    return 1;
+}
+static int declarations(const u16 *text, XmlSlice wanted, XmlSlice *uri) {
+    if (!text)
+        return !wanted.len;
+    const u16 *s = text;
+    path_spaces(&s);
+    while (*s) {
+        XmlSlice name = path_name(&s), prefix, value;
+        if (!split_name(&name, &prefix))
+            return 0;
+        if (!prefix.len) {
+            if (!xml_equal(name, (XmlSlice){L"xmlns", 5}))
+                return 0;
+            name.len = 0;
+        } else if (!xml_equal(prefix, (XmlSlice){L"xmlns", 5}))
+            return 0;
+        if (!path_token(&s, '=') || !path_literal(&s, &value) || (name.len && !value.len))
+            return 0;
+        if (wanted.len && xml_equal(name, wanted))
+            *uri = value;
+        const u16 *end = s;
+        path_spaces(&s);
+        if (*s && s == end)
+            return 0;
+    }
+    return s == text + SysStringLen(text) && (!wanted.len || uri->len);
+}
+static int expand_name(XmlSlice *name, XmlSlice *uri, const u16 *bindings) {
+    XmlSlice prefix;
+    if (!split_name(name, &prefix))
+        return 0;
+    if (xml_equal(prefix, (XmlSlice){L"xml",3})) {
+        *uri = (XmlSlice){L"http://www.w3.org/XML/1998/namespace",36};
+        return 1;
+    }
+    return !prefix.len || declarations(bindings, prefix, uri);
+}
+static int expanded_equal(const XmlNode *nodes, u32 i, XmlSlice name, XmlSlice uri) {
+    XmlSlice local = nodes[i].name, prefix;
+    if (!split_name(&local, &prefix) || !xml_equal(local, name))
+        return 0;
+    if (xml_equal(prefix, (XmlSlice){L"xml",3}))
+        return xml_equal(uri, (XmlSlice){L"http://www.w3.org/XML/1998/namespace",36});
+    if (nodes[i].type == XML_ATTRIBUTE) {
+        if (!prefix.len)
+            return !uri.len;
+        i = nodes[i].parent;
+    }
+    for (; i; i = nodes[i].parent) {
+        for (u32 k = 1; k <= nodes[i].attributes; ++k) {
+            XmlSlice key = nodes[i+k].name;
+            if (key.len < 5 || !xml_equal((XmlSlice){key.p,5}, (XmlSlice){L"xmlns",5}))
+                continue;
+            if ((!prefix.len && key.len == 5) ||
+                (prefix.len && key.len > 6 && key.p[5] == ':' &&
+                 xml_equal((XmlSlice){key.p+6,key.len-6}, prefix)))
+                return xml_equal(nodes[i+k].value, uri);
+        }
+    }
+    return !prefix.len && !uri.len;
 }
 static u32 path_char(XmlSlice *s) {
     u32 ch = *s->p++;
@@ -615,10 +695,16 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
         const Step *s = &steps[--count];
         const XmlNode *n = nodes + i;
         if (i <= root || (n->type != s->kind && !(s->kind == XML_TEXT && n->type == XML_CDATA)) ||
-            (s->name.len && !xml_equal(s->name, n->name)))
+            (s->name.len && !(s->literal ? xml_equal(s->name, n->name)
+                                         : expanded_equal(nodes, i, s->name, s->uri))))
             return 0;
         if (s->attr.len) {
-            u32 a = find_attr(nodes, i, s->attr);
+            u32 a = 0;
+            for (u32 k = 1; k <= n->attributes; ++k)
+                if (expanded_equal(nodes, i+k, s->attr, s->attr_uri)) {
+                    a = i+k;
+                    break;
+                }
             if (s->from.p) {
                 // An absent attribute converts to the empty XPath string.
                 if (!translated_equal(a ? nodes[a].value : (XmlSlice){0}, s))
@@ -630,10 +716,7 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
     }
     return deep || i == root;
 }
-static u32 select_path(Object *o, const u16 *path, Object **out, int single, int tag_name) {
-    if (!out)
-        return POINTER;
-    *out = NULL;
+static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int tag_name, Step *steps) {
     if (o->thread != GetCurrentThreadId())
         return WRONG_THREAD;
     u32 units = SysStringLen(path);
@@ -652,10 +735,19 @@ static u32 select_path(Object *o, const u16 *path, Object **out, int single, int
             ++s;
         }
     }
-    Step steps[32] = {0};
+    const u16 *bindings = (o->owner ? o->owner : o)->namespaces;
+
     u32 count = 0;
     for (;;) {
-        if (count == 32 || !path_step(&s, &steps[count++]))
+        if (count == 32)
+            return INVALID;
+        steps[count] = (Step){0};
+        if (!path_step(&s, &steps[count++]))
+            return INVALID;
+        Step *step = &steps[count-1];
+        step->literal = tag_name;
+        if (!tag_name && (!expand_name(&step->name, &step->uri, bindings) ||
+                          !expand_name(&step->attr, &step->attr_uri, bindings)))
             return INVALID;
         if (tag_name && (steps[0].kind != XML_ELEMENT || steps[0].attr.len))
             return INVALID;
@@ -680,6 +772,17 @@ static u32 select_path(Object *o, const u16 *path, Object **out, int single, int
     }
     *out = list;
     return single ? 1 : 0;
+}
+static u32 select_path(Object *o, const u16 *path, Object **out, int single, int tag_name) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    Step *steps = malloc(32 * sizeof(Step));
+    if (!steps)
+        return OOM;
+    u32 result = query_steps(o, path, out, single, tag_name, steps);
+    free(steps);
+    return result;
 }
 static u32 __stdcall select_one(Object *o, const u16 *path, Object **out) {
     return select_path(o, path, out, 1, 0);
@@ -774,6 +877,19 @@ static u32 __stdcall set_property(Object *o, const u16 *name, Variant v) {
             return BAD_TYPE;
         return v.boolean ? 0 : (u32)UNSUPPORTED;
     }
+    if (property_name(name, "selectionnamespaces")) {
+        if (v.type != VT_BSTR)
+            return BAD_TYPE;
+        if (SysStringLen(v.string) > 16384 || (SysStringByteLen(v.string) & 1) ||
+            !declarations(v.string, (XmlSlice){0}, NULL))
+            return INVALID;
+        u16 *copy = SysAllocString(v.string ? v.string : L"");
+        if (!copy)
+            return OOM;
+        SysFreeString(o->namespaces);
+        o->namespaces = copy;
+        return 0;
+    }
     if (property_name(name, "selectionlanguage")) {
         if (v.type != VT_BSTR)
             return BAD_TYPE;
@@ -790,6 +906,11 @@ static u32 __stdcall get_property(Object *o, const u16 *name, Variant *v) {
     if (property_name(name, "prohibitdtd")) {
         v->type = VT_BOOL;
         v->boolean = -1;
+    } else if (property_name(name, "selectionnamespaces")) {
+        v->string = SysAllocString(o->namespaces ? o->namespaces : L"");
+        if (!v->string)
+            return OOM;
+        v->type = VT_BSTR;
     } else if (property_name(name, "selectionlanguage")) {
         v->string = SysAllocString(L"XPath");
         if (!v->string)

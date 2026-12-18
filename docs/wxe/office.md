@@ -11,7 +11,7 @@ into the Office application directory in an isolated anyOS guest.
 | Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
 | Offline registry | The [registry worker](https://github.com/brianmayclone/anyos/issues/369) merged and staged the registry |
 | File publication | [RepoMan](https://github.com/brianmayclone/anyos/issues/388) completed publication using the copy fallback on exFAT |
-| Configuration | At 66%, [App-V registration](https://github.com/brianmayclone/anyos/issues/450) started Integrator and later reported a [duplicate RPC endpoint](https://github.com/brianmayclone/anyos/issues/474) |
+| Configuration | [App-V registration](https://github.com/brianmayclone/anyos/issues/450) passed [RPC initialization](https://github.com/brianmayclone/anyos/issues/474) and loaded the [common AppX manifest](https://github.com/brianmayclone/anyos/issues/487). The merge stops at [replaceChild](https://github.com/brianmayclone/anyos/issues/490) at 66% |
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in
@@ -51,6 +51,10 @@ to run work on anyOS threads. The integration worker reaches AppVCatalog,
 which queries the [local profile](https://github.com/brianmayclone/anyos/issues/462)
 through USERENV. The Win64 compatibility test checks profile type, token
 access and the UTF-16 directory buffer size.
+
+The local RPC server can register multiple authentication services before
+listening. Only WINNT and Negotiate can match a local caller. Registering
+Kerberos alone grants no access. Domain authentication remains unsupported.
 
 The x64 service can unwind nested C++ exceptions, inspect dynamic types,
 extract signed cabinets and verify version 2 catalogs. In the 17928.20148
@@ -439,8 +443,8 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   or switch query languages fail. Schema validation remains unsupported.
 - `load` accepts a local file path in a BSTR variant. Files may use
   UTF-8 or UTF-16 with a byte order mark. `loadXML` accepts a counted
-  UTF-16 BSTR. Each input is limited to 1 MiB. The parser allows up to
-  128 nested elements, 128 attributes per element and 16,384 total nodes.
+  UTF-16 BSTR. Each input is limited to 4 MiB. The parser allows up to
+  128 nested elements, 128 attributes per element and 65,536 total nodes.
 - The reader rejects URLs, UNC paths and DTDs. It decodes the five XML
   predefined entities and numeric character references. It never follows
   processing instructions. Asynchronous loading, validation and external
@@ -451,7 +455,12 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   `translate(@name, 'ABC', 'abc')` with a literal. Unsupported XPath
   syntax fails. Parse errors clear the
   current document while retained nodes keep their original data.
-  Mutation, namespace resolution and XSL transformations are unsupported.
+  Mutation and XSL transformations are unsupported.
+- `SelectionNamespaces` maps XPath prefixes to namespace URIs for each
+  document. For example, with `xmlns:p='urn:app'`, the path
+  `/p:Package/p:Item` also matches elements in a default namespace of
+  `urn:app`. The default namespace does not apply to unprefixed attributes.
+  Invalid declarations leave the previous bindings in place.
 
 The optional `python3 tests/compat/run.py --xml-probe` check runs
 `wxe run /system/bin/xml.exe` without Office media. It expects exit 0.

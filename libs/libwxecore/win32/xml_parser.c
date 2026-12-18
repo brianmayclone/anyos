@@ -481,12 +481,23 @@ XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error) {
         return NULL;
     }
     if (encoding == UTF8) {
-        int units = MultiByteToWideChar(65001, 8, (const char *)bytes, n, source, n);
-        if (units <= 0) {
-            free(source);
-            return NULL;
+        // WXE bounds individual conversions. Keep each complete UTF-8
+        // sequence in one call, including four-byte supplementary characters.
+        length = 0;
+        for (u32 start = 0; start < n;) {
+            u32 end = n - start > 262144 ? start + 262144 : n;
+            while (end < n && end > start && (bytes[end] & 0xc0) == 0x80)
+                --end;
+            int units = end == start ? 0 :
+                MultiByteToWideChar(65001, 8, (const char *)bytes + start,
+                                    end - start, source + length, end - start);
+            if (units <= 0) {
+                free(source);
+                return NULL;
+            }
+            length += units;
+            start = end;
         }
-        length = units;
     } else {
         u32 little = encoding == UTF16LE;
         for (u32 i = 0; i < length; ++i)

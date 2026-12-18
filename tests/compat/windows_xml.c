@@ -102,6 +102,43 @@ static int file_test(Dom *o, const void *data, U n, const W *expected) {
         ok = load_is(o, path, expected != NULL) && (!expected || string_is(o, 26, expected));
     return DeleteFileW(path) && ok && load_is(o, path, 0);
 }
+// A wide document stresses both the file and node budgets without deep nesting.
+static int manifest_size_test(Dom *doc) {
+    static const char item[] = "<Item id='abcdefghijklmnopqrstuvwxyz0123456789"
+                               "abcdefghijklmnopqrstuvwxyz0123456789'/>";
+    const U count = 28000, stride = sizeof(item) - 1;
+    const U bytes = count * stride + 23;
+    W *storage = SysAllocStringLen(NULL, (bytes + 1) / 2);
+    if (!storage)
+        return 0;
+    char *buf = (char *)storage;
+    buf[0] = '<'; buf[1] = 'r';
+    for (U i = 2; i < 18; ++i)
+        buf[i] = ' ';
+    buf[18] = '>';
+    for (U i = 0; i < count; ++i)
+        for (U j = 0; j < stride; ++j)
+            buf[19 + i * stride + j] = item[j];
+    for (U j = 0; j < 4; ++j)
+        buf[bytes - 4 + j] = "</r>"[j];
+    // A four-byte UTF-8 character straddles the first conversion boundary.
+    const U boundary = 262144;
+    buf[boundary - 2] = (char)0xf0;
+    buf[boundary - 1] = (char)0x9f;
+    buf[boundary] = (char)0x99;
+    buf[boundary + 1] = (char)0x82;
+    int ok = file_test(doc, buf, bytes, L"");
+    // A valid but excessively wide document must still hit the node limit.
+    buf[2] = '>';
+    for (U i = 0; i < 65536; ++i)
+        for (U j = 0; j < 4; ++j)
+            buf[3 + 4*i + j] = "<x/>"[j];
+    for (U j = 0; j < 4; ++j)
+        buf[3 + 4*65536 + j] = "</r>"[j];
+    ok = ok && file_test(doc, buf, 7 + 4*65536, NULL);
+    SysFreeString(storage);
+    return ok;
+}
 static U automation(Dom *o, const W *name, int expected, W flags, Value *arg, Value *result) {
     const U iid[4] = {0};
     int id, put = -3;
@@ -373,6 +410,34 @@ static int run(void) {
         VariantClear(&val) || VariantClear(&lang))
         return 39;
     SysFreeString(key);
+    key = SysAllocString(L"SelectionNamespaces");
+    const W *ns = L"xmlns:p='urn:app' xmlns:q = 'urn:other'";
+    Value bindings = {.type = 8, .s = SysAllocString(ns)};
+    if (!key || !bindings.s || SLOT(d, 80, W *, Value)(d, key, bindings) ||
+        VariantClear(&bindings) ||
+        !parse_is(d, L"<Package xmlns='urn:app' xmlns:a='urn:other'>"
+                     L"<Item a:id='good'/><Item xmlns='urn:other'/></Package>", 1))
+        return 42;
+    bindings = (Value){.type = 8, .s = SysAllocString(L"xmlns:p='broken")};
+    if (SLOT(d, 80, W *, Value)(d, key, bindings) != 0x80070057 ||
+        VariantClear(&bindings) || SLOT(d, 81, W *, Value *)(d, key, &val) ||
+        val.type != 8 || !equal(val.s, ns) || VariantClear(&val))
+        return 43;
+    Dom *match;
+    if (lookup(d, 37, L"/p:Package/p:Item[@q:id='good']/@q:id", &match) ||
+        !string_is(match, 26, L"good"))
+        return 44;
+    release(match);
+    if (lookup(d, 37, L"//Item", &match) != 1 || lookup(d, 37, L"//q:Item", &match))
+        return 45;
+    release(match);
+    bindings = (Value){.type = 8, .s = SysAllocString(L"")};
+    if (SLOT(d, 80, W *, Value)(d, key, bindings) || VariantClear(&bindings) ||
+        lookup(d, 37, L"//p:Item", &match) != 0x80070057)
+        return 46;
+    SysFreeString(key);
+    if (!manifest_size_test(d))
+        return 47;
     result = exercise(document);
     if (release(document) && !result)
         result = 35;
