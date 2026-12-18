@@ -738,6 +738,10 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             // Class-specific messages share the WM_USER namespace. Validate
             // the target before interpreting lParam as a pointer.
+            0x404 | 0x405 if send(CONTROL_KIND, &[], "")? == PROGRESS as u64 => {
+                // PBM_SETSTEP and PBM_STEPIT take only scalar arguments.
+                send(SEND_W, &[a as u32, b as u32, 0], "")
+            }
             0x404 => {
                 // RB_SETBARINFO, no image list
                 if read_user_u32(c)? != 16 || read_user_u32(c.checked_add(4)?)? != 0 {

@@ -31,7 +31,7 @@ typedef struct {
     WindowInfo info;
     int owner_button, drawing;
     u8 *extra;
-    u32 generation;
+    u32 serial;
     Annotation *annotations;
 } Owner;
 static u32 generation;
@@ -131,14 +131,38 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 
 #ifdef _M_IX86
 
+typedef Owner SendBinding;
+static SendBinding *send_binding(uintptr_t h) { return find_window(h); }
+#include "sent.h"
+
+// Resolve ownership while the window table is locked. The shared send
+// queue checks the serial again before touching the destination window.
+extern int wxe_local_send(u32, u32, u32, u32, int);
+static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
+    enter();
+    Owner *o = find_window(h);
+    u32 serial = o && o->tid != me() ? o->serial : 0;
+    leave();
+    if (serial)
+        return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
+    return wxe_local_send(h, m, w, l, wide);
+}
+
+int WIN(SendMessageW, 16) SendMessageW(u32 h, u32 m, u32 w, u32 l) {
+    return control_message(h, m, w, l, 1);
+}
+int WIN(SendMessageA, 16) SendMessageA(u32 h, u32 m, u32 w, u32 l) {
+    return control_message(h, m, w, l, 0);
+}
+
 Annotation **wxe_acc_lock(u32 hwnd, u32 *serial) {
     enter();
     Owner *o = find_window(hwnd);
-    if (!o || (*serial && *serial != o->generation)) {
+    if (!o || (*serial && *serial != o->serial)) {
         leave();
         return NULL;
     }
-    *serial = o->generation;
+    *serial = o->serial;
     return &o->annotations;
 }
 
@@ -190,7 +214,7 @@ int bind_window(u32 h, WindowInfo info) {
         if (!owners[i].h) {
             if (!++generation)
                 ++generation;
-            owners[i] = (Owner){.generation = generation, .h = h, .tid = me(),
+            owners[i] = (Owner){.serial = generation, .h = h, .tid = me(),
                                 .root = parent ? parent->root : h,
                                 .info = info, .extra = extra};
             leave();
@@ -331,6 +355,7 @@ void unbind_window(u32 h) {
 void release_queue(void) {
     u32 tid = me();
     enter();
+    release_sends(tid);
     for (unsigned i = 0; i < WINDOWS; i++)
         if (owners[i].tid == tid)
             release_owner(&owners[i]);
@@ -496,7 +521,7 @@ void wxe_draw_buttons(u32 parent, u32 only) {
         Owner *root = find_window(parent);
         int (__stdcall *proc)(u32,u32,u32,u32) = root ? PTR(root->info.proc) : NULL;
         DrawItem item = {.type = 4, .id = child->info.id, .action = 1, .hwnd = child->h};
-        u32 serial = child->generation;
+        u32 serial = child->serial;
         child->drawing = 1;
         leave();
 
@@ -513,7 +538,7 @@ void wxe_draw_buttons(u32 parent, u32 only) {
                 int handled = proc(parent, 0x2b, item.id, U(&item));
                 ReleaseDC(parent, item.dc);
                 enter();
-                int alive = child->generation == serial;
+                int alive = child->serial == serial;
                 leave();
                 if (alive && handled)
                     wxe_call(0x160, item.hwnd, w, h, U(pixels));
@@ -522,7 +547,7 @@ void wxe_draw_buttons(u32 parent, u32 only) {
         if (pixels)
             free(pixels);
         enter();
-        if (child->generation == serial)
+        if (child->serial == serial)
             child->drawing = 0;
         leave();
     }
@@ -626,9 +651,7 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
         return fail(87);
     if (!ensure_queue())
         return 0;
-#ifdef _M_X64
     while (dispatch_sent()) {}
-#endif
     if (find(out, h, low, high, flags, flags >> 16, 0))
         return 1;
     poll_native(0);
@@ -668,10 +691,8 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             if (status != 258)
                 return status;
         }
-#ifdef _M_X64
         if ((mask & 0x40) && dispatch_sent()) // QS_SENDMESSAGE
             return n;
-#endif
         if (mask) {
             poll_native(0);
             if (find(NULL, 0, 0, 0, flags, mask, 1))

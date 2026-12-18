@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetCurrentThreadId@0 GetModuleHandleA@4 CreateThread@24 \
+    WaitForSingleObject@8 CloseHandle@4 ExitProcess@4 >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageA@16 SendMessageW@16 GetDlgItem@8 \
+    EndDialog@8 DialogBoxParamW@20 >"$work/user32.def"
+for dll in kernel32 user32; do
+    llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
+done
+cat >"$work/dialog.rc" <<'RC'
+101 DIALOG 0, 0, 140, 42
+STYLE 0x80C80000
+CAPTION "Progress"
+BEGIN
+    CONTROL "", 1000, "msctls_progress32", 0x50800000, 5, 6, 125, 12
+END
+RC
+(cd "$work" && llvm-rc /fo dialog.res dialog.rc)
+clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
+    -c "$(dirname "$0")/windows_sent32.c" -o "$work/sent.obj"
+lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
+    "$work/sent.obj" "$work/dialog.res" "$work/kernel32.lib" "$work/user32.lib"

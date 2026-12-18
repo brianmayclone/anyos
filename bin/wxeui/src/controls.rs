@@ -31,7 +31,7 @@ struct Child {
     enabled: bool,
     tab_stop: bool,
     read_only: bool,
-    progress: (i32, i32, i32),
+    progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
     button_type: u32,
     face: Option<ui::ImageView>,
@@ -467,7 +467,7 @@ impl Controls {
                 enabled,
                 tab_stop: a & CHILD_TABSTOP != 0,
                 read_only,
-                progress: (0, 100, 0),
+                progress: (0, 100, 0, 10),
                 label_color: 0,
             });
             return Some(hwnd);
@@ -660,7 +660,7 @@ impl Controls {
                 _ => return None,
             },
             SEND_W if child.kind == PROGRESS => {
-                let (low, high, pos) = &mut child.progress;
+                let (low, high, pos, step) = &mut child.progress;
                 let old = match a {
                     0x401 | 0x409 => {
                         let range = (*low as u16 as u32) | ((*high as u32) << 16);
@@ -675,6 +675,19 @@ impl Controls {
                         range
                     }
                     0x402 => core::mem::replace(pos, b as i32) as u32,
+                    0x404 => return Some(core::mem::replace(step, b as i32) as u32),
+                    0x405 => {
+                        let old = *pos;
+                        let next = i64::from(old) + i64::from(*step);
+                        *pos = if next > i64::from(*high) {
+                            *low
+                        } else if next < i64::from(*low) {
+                            *high
+                        } else {
+                            next as i32
+                        };
+                        old as u32
+                    }
                     0x403 => {
                         let old = *pos;
                         *pos = old.saturating_add(b as i32);

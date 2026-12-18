@@ -344,7 +344,10 @@ int WIN(MoveWindow, 24) MoveWindow(u32 hwnd, int x, int y, int w, int h, int rep
 }
 int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return wxe_call(0x11d, hwnd, U(rect), 0, 0); }
 int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return wxe_call(0x11e, hwnd, U(rect), 0, 0); }
-int WIN(SendMessageW, 16) SendMessageW(u32 hwnd, u32 msg, u32 w, u32 l) {
+int __stdcall SendMessageW(u32, u32, u32, u32);
+int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
+    if (!wide && (msg == 0xc || msg == 0xd || msg == 0xe))
+        return wxe_call(0x12b, hwnd, msg, w, l);
     if ((msg == 0x7f || msg == 0x80) && active && active->hwnd == hwnd)
         return icon_message(hwnd, msg, w, l);
     if (msg == 0x30 || msg == 0x31)
@@ -378,6 +381,11 @@ int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
     }
     active->result = result;
     active->done = 1;
+    // EndDialog can run during a synchronous send inside GetMessage.
+    // Wake the modal loop even if no posted messages are pending.
+    extern int __stdcall PostMessageW(u32, u32, u32, u32);
+    if (active != &modeless)
+        PostMessageW(hwnd, 0, 0, 0);
     return 1;
 }
 
@@ -492,6 +500,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         // UpdateWindow may already have staged input in the thread queue.
         u32 msg[7];
         int rc = GetMessageW(msg, window, 0, 0);
+        if (s->done) break;
         if (rc <= 0)
             return rc < 0 ? -1 : 2;
         u32 event = (u32)msg[1], w = (u32)msg[2], l = (u32)msg[3];
@@ -603,11 +612,6 @@ int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
     return wxe_call(0x12e, U(wide), 0, 0, 0);
 }
 
-int WIN(SendMessageA, 16) SendMessageA(u32 h, u32 msg, u32 w, u32 l) {
-    if (msg == 0xc || msg == 0xd || msg == 0xe)
-        return wxe_call(0x12b, h, msg, w, l);
-    return SendMessageW(h, msg, w, l);
-}
 int WIN(GetMessageA, 16) GetMessageA(u32 *out, u32 hwnd, u32 low, u32 high) {
     return GetMessageW(out, hwnd, low, high);
 }

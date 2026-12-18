@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT
+// A worker sends a private message to a modal dialog. Only the owner has
+// access to its child controls and the callback calls EndDialog in-place.
+#include <stdint.h>
+typedef uint32_t U;
+#define API __declspec(dllimport) __stdcall
+API U GetCurrentThreadId(void);
+API U GetModuleHandleA(const char *);
+API U CreateThread(void *, U, U(__stdcall *)(void *), void *, U, U *);
+API U WaitForSingleObject(U, U);
+API int CloseHandle(U);
+API __declspec(noreturn) void ExitProcess(U);
+API int DialogBoxParamW(U, const uint16_t *, U, int(__stdcall *)(U, U, U, U), U);
+API int EndDialog(U, int);
+API U GetDlgItem(U, int);
+API int SendMessageW(U, U, U, U);
+API int SendMessageA(U, U, U, U);
+
+static U owner, thread, worker;
+static volatile int result;
+
+static U __stdcall send(void *arg) {
+    U dialog = (U)arg;
+    if (SendMessageA(dialog, 0x401, 15, 0) != 23)
+        ExitProcess(4);
+    result = SendMessageW(dialog, 0x402, 25, 0);
+    return 0;
+}
+
+static int __stdcall callback(U dialog, U msg, U w, U l) {
+    (void)l;
+    if (msg == 0x110) {
+        thread = CreateThread(0, 0, send, (void *)dialog, 0, &worker);
+        if (!thread)
+            ExitProcess(1);
+        return 1;
+    }
+    if (msg == 0x401 || msg == 0x402) {
+        U bar = GetDlgItem(dialog, 1000);
+        if (GetCurrentThreadId() != owner || !bar)
+            ExitProcess(2);
+        if (SendMessageW(bar, 0x402, w, 0) != (msg == 0x401 ? 0 : 15))
+            ExitProcess(3);
+        if (msg == 0x402 && (SendMessageW(bar, 0x404, 5, 0) != 10 ||
+                            SendMessageW(bar, 0x405, 0, 0) != 25 ||
+                            SendMessageW(bar, 0x402, 0, 0) != 30))
+            ExitProcess(7);
+        if (msg == 0x402 && !EndDialog(dialog, 42))
+            ExitProcess(5);
+        return msg == 0x401 ? 23 : 47;
+    }
+    return 0;
+}
+
+void mainCRTStartup(void) {
+    owner = GetCurrentThreadId();
+    int rc = DialogBoxParamW(GetModuleHandleA(0), (const uint16_t *)101, 0, callback, 0);
+    if (rc != 42 || owner == worker || WaitForSingleObject(thread, 3000) || result != 47)
+        ExitProcess(6);
+    CloseHandle(thread);
+    ExitProcess(0);
+}
