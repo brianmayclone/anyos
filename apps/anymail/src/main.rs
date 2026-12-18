@@ -824,7 +824,17 @@ fn main() {
 
     // Load configuration
     let config = MailConfig::load(&config_path);
-    testaccount::ensure_server(&config);
+    let mut args = [0; 256];
+    let requested = anyos_std::process::args(&mut args).trim().strip_prefix("--show-local ");
+    let selected_local = requested
+        .and_then(|index| index.parse::<usize>().ok())
+        .filter(|&i| config.accounts.get(i).is_some_and(|a| a.is_local()));
+    if requested.is_some() && selected_local.is_none() {
+        return;
+    }
+    if selected_local.is_none() {
+        testaccount::ensure_server(&config);
+    }
     let address_book = AddressBook::load(&contacts_path);
     let colors = tc();
     let mut storage_notice = if let Some(old_ref) = stored_ref {
@@ -844,7 +854,8 @@ fn main() {
 
     // ── Window ─────────────────────────────────────────────────────────
     let t = anyos_std::i18n::t;
-    let win = anyui::Window::new("anyMail", -1, -1, 1100, 700);
+    let title = selected_local.map(|i| format!("anyMail – {}", config.accounts[i].email));
+    let win = anyui::Window::new(title.as_deref().unwrap_or("anyMail"), -1, -1, 1100, 700);
     win.set_color(colors.window_bg);
 
     // ── Toolbar (DOCK_TOP) ─────────────────────────────────────────────
@@ -1138,7 +1149,7 @@ fn main() {
             folders: Vec::new(),
             messages: Vec::new(),
             all_messages: Vec::new(),
-            current_account: 0,
+            current_account: selected_local.unwrap_or(0),
             current_folder: String::from("INBOX"),
             selected_msg_idx: None,
             current_full_msg: None,
@@ -1250,6 +1261,9 @@ fn main() {
 
     // ── Populate folder tree ───────────────────────────────────────────
     populate_folder_tree();
+    if selected_local.is_some() {
+        anyos_std::println!("anyMail: local profile visible");
+    }
 
     // ── Wire up events ─────────────────────────────────────────────────
     btn_new.on_click(|_| {
@@ -1484,7 +1498,7 @@ fn main() {
     anyui::set_timer(40, search::tick);
 
     // ── Start periodic mail check timer ──────────────────────────────
-    if has_accounts {
+    if has_accounts && selected_local.is_none() {
         restart_check_timer();
 
         // Initial check if configured (now non-blocking)
