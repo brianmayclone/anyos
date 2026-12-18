@@ -97,7 +97,11 @@ if ($Clean) {
 }
 
 # Always re-run cmake to pick up flag changes (fast if nothing changed)
-& cmake -B $BuildDir -G Ninja $cmakeExtra $ProjectDir 2>$null | Out-Null
+& cmake -B $BuildDir -G Ninja $cmakeExtra $ProjectDir | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "CMake configuration failed!" -ForegroundColor Red
+    exit $LASTEXITCODE
+}
 
 # Suppress Rust warnings — only show errors
 if ($env:RUSTFLAGS) {
@@ -106,9 +110,9 @@ if ($env:RUSTFLAGS) {
     $env:RUSTFLAGS = "-Awarnings"
 }
 
-# Build BIOS image (default target)
+# run.ps1 defaults to anyos.img, while CMake defaults to UEFI.
 Write-Host "Building anyOS (BIOS)..." -ForegroundColor Cyan
-& ninja -C $BuildDir
+& ninja -C $BuildDir bios-image
 if ($LASTEXITCODE -ne 0) {
     Write-Host "BIOS build failed!" -ForegroundColor Red
     exit $LASTEXITCODE
