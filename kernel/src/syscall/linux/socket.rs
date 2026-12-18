@@ -54,6 +54,7 @@ const SO_SNDTIMEO: u64 = 21;
 const TCP_RECV_COPY_CHUNK: usize = 64 * 1024;
 
 const ENETUNREACH: i32 = 101;
+const EADDRINUSE: i32 = 98;
 
 /// Mirror the IPv4 stack's direct destinations. With no default gateway
 /// an off-link datagram cannot be queued. Reporting EAGAIN after waiting
@@ -63,13 +64,9 @@ fn udp_has_route(dst: Ipv4Addr) -> bool {
     if dst.0[0] == 127 || dst == Ipv4Addr::BROADCAST || dst.is_multicast() {
         return true;
     }
-    let cfg = crate::net::config();
+    let cfg = crate::net::namespace::current().config();
     cfg.gateway != Ipv4Addr::ZERO || (cfg.ip != Ipv4Addr::ZERO && cfg.is_local(dst))
 }
-
-const EPHEMERAL_FIRST: u16 = 49152;
-const EPHEMERAL_LAST: u16 = 60999;
-static NEXT_EPHEMERAL: AtomicU32 = AtomicU32::new(EPHEMERAL_FIRST as u32);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LinuxSocketKind {
@@ -140,6 +137,7 @@ struct LinuxSocketEntry {
     in_use: bool,
     refs: u16,
     owner_uid: u16,
+    network: u32,
     passcred: bool,
     stream_key: u64,
     tcp_options: stream::Options,
@@ -154,6 +152,7 @@ impl LinuxSocketEntry {
         in_use: false,
         refs: 0,
         owner_uid: 0,
+        network: 0,
         passcred: false,
         stream_key: 0,
         tcp_options: stream::Options::DEFAULT,
@@ -186,7 +185,7 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
         (AF_INET6, _) => return linux_err(EPROTONOSUPPORT),
         (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == 0 => LinuxSocketKind::Route,
         #[cfg(target_arch = "x86_64")]
-        (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == uevent::PROTOCOL as u64 => LinuxSocketKind::Route,
+        (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == uevent::PROTOCOL as u64 && netns::current_id() == 0 => LinuxSocketKind::Route,
         (AF_UNIX, SOCK_STREAM) if protocol == 0 => LinuxSocketKind::UnixStream,
         (AF_UNIX, _) => return linux_err(EPROTONOSUPPORT),
         _ => return linux_err(EAFNOSUPPORT),
@@ -368,7 +367,6 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
 // bind(port=0) allocates immediately: programs pass getsockname() to
 // child processes before accepting the first local connection.
 fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
-    const EADDRINUSE: i32 = 98;
     let Some(index) = socket_index(socket_id) else {
         return linux_err(EBADF);
     };
@@ -388,7 +386,7 @@ fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
         if !matches!(table[index].state, LinuxSocketState::New) {
             return linux_err(EINVAL);
         }
-        if table.iter().any(|s| s.in_use && matches!(s.state,
+        if table.iter().any(|s| s.in_use && s.network == table[index].network && matches!(s.state,
             LinuxSocketState::TcpBound { local_port, .. } | LinuxSocketState::TcpListener { local_port, .. }
             if local_port == port)) {
             if requested != 0 { break; }
@@ -418,6 +416,9 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if entry.network != 0 && ip.0[0] != 127 && ip != Ipv4Addr::ZERO {
+                return linux_err(99); // EADDRNOTAVAIL
+            }
             bind_tcp(socket_id, IpAddr::V4(ip), port)
         }
         LinuxSocketKind::Inet6Stream => {
@@ -425,16 +426,27 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if entry.network != 0 && !ip.is_unspecified() && ip != Ipv6Addr::LOOPBACK {
+                return linux_err(99); // EADDRNOTAVAIL
+            }
             bind_tcp(socket_id, IpAddr::V6(ip), port)
         }
         LinuxSocketKind::InetDatagram => {
-            let (_ip, port) = match read_sockaddr_in(addr_ptr, addr_len) {
+            let (ip, port) = match read_sockaddr_in(addr_ptr, addr_len) {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !crate::net::udp::bind(port) {
-                return linux_err(EAGAIN);
+            if entry.network != 0 && ip.0[0] != 127 && ip != Ipv4Addr::ZERO {
+                return linux_err(99); // EADDRNOTAVAIL
             }
+            let port = if port == 0 {
+                let Some(port) = crate::net::udp::bind_ephemeral() else { return linux_err(EADDRINUSE) };
+                port
+            } else if crate::net::udp::bind_with_tid(port, 0) {
+                port
+            } else {
+                return linux_err(EADDRINUSE);
+            };
             if !socket_set_state(
                 socket_id,
                 LinuxSocketState::Udp {
@@ -450,13 +462,21 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             0
         }
         LinuxSocketKind::Inet6Datagram => {
-            let (_ip, port) = match read_sockaddr_in6(addr_ptr, addr_len) {
+            let (ip, port) = match read_sockaddr_in6(addr_ptr, addr_len) {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !crate::net::udp::bind(port) {
-                return linux_err(EAGAIN);
+            if entry.network != 0 && !ip.is_unspecified() && ip != Ipv6Addr::LOOPBACK {
+                return linux_err(99); // EADDRNOTAVAIL
             }
+            let port = if port == 0 {
+                let Some(port) = crate::net::udp::bind_ephemeral() else { return linux_err(EADDRINUSE) };
+                port
+            } else if crate::net::udp::bind_with_tid(port, 0) {
+                port
+            } else {
+                return linux_err(EADDRINUSE);
+            };
             if !socket_set_state(
                 socket_id,
                 LinuxSocketState::UdpV6 {
@@ -977,7 +997,7 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         _ => 0,
     };
     if entry.kind == LinuxSocketKind::Inet6Stream || entry.kind == LinuxSocketKind::Inet6Datagram {
-        let cfg = crate::net::config();
+        let cfg = crate::net::namespace::current().config();
         let local_ip = if !cfg.ipv6_addr.is_unspecified() {
             cfg.ipv6_addr
         } else {
@@ -985,7 +1005,7 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         };
         write_sockaddr_in6(addr_ptr, addrlen_ptr, local_ip, port)
     } else {
-        write_sockaddr_in(addr_ptr, addrlen_ptr, crate::net::config().ip, port)
+        write_sockaddr_in(addr_ptr, addrlen_ptr, crate::net::namespace::current().config().ip, port)
     }
 }
 
@@ -1512,7 +1532,7 @@ pub(crate) fn socket_decref(socket_id: u32) {
     let Some(idx) = socket_index(socket_id) else {
         return;
     };
-    let close_state = {
+    let (close_state, network) = {
         let mut table = LINUX_SOCKETS.lock();
         if !table[idx].in_use {
             return;
@@ -1521,11 +1541,20 @@ pub(crate) fn socket_decref(socket_id: u32) {
             table[idx].refs -= 1;
             return;
         }
-        let close_state = table[idx].state;
+        let closing = (table[idx].state, table[idx].network);
         table[idx] = LinuxSocketEntry::EMPTY;
-        close_state
+        closing
     };
-    close_socket_state(close_state);
+    // A close after setns, or a close by a reaper, must never release a
+    // different endpoint with the same port or TCB slot in another stack.
+    if network == netns::current_id() {
+        close_socket_state(close_state);
+    } else if let Ok(binding) = netns::lookup(network) {
+        let previous = crate::task::scheduler::set_current_network_namespace(binding);
+        close_socket_state(close_state);
+        crate::task::scheduler::set_current_network_namespace(previous);
+    }
+    netns::unpin(network);
 }
 
 pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
@@ -1657,6 +1686,7 @@ fn socket_alloc(kind: LinuxSocketKind, protocol: u16) -> Option<u32> {
 
 fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: stream::Options) -> Option<u32> {
     let owner_uid = crate::task::scheduler::current_thread_linux_ids(true).3;
+    let network = netns::pin_current();
     let mut table = LINUX_SOCKETS.lock();
     for (idx, entry) in table.iter_mut().enumerate() {
         if !entry.in_use {
@@ -1664,6 +1694,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                 in_use: true,
                 refs: 1,
                 owner_uid,
+                network,
                 passcred: false,
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
                 tcp_options,
@@ -1694,6 +1725,8 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
             return Some((idx + 1) as u32);
         }
     }
+    drop(table);
+    netns::unpin(network);
     None
 }
 
@@ -1752,8 +1785,13 @@ fn socket_index(socket_id: u32) -> Option<usize> {
 
 fn socket_entry(socket_id: u32) -> Option<LinuxSocketEntry> {
     let idx = socket_index(socket_id)?;
+    let network = netns::current_id();
     let table = LINUX_SOCKETS.lock();
-    if table[idx].in_use {
+    // A connected UNIX pair is already a private channel. Its anonymous
+    // pipes survive setns without resolving any names in the new stack.
+    if table[idx].in_use && (table[idx].network == network
+        || matches!(table[idx].state, LinuxSocketState::UnixPair { .. }))
+    {
         Some(table[idx])
     } else {
         None
@@ -1950,7 +1988,9 @@ fn fd_socket_id(fd: u32) -> Result<u32, i32> {
     // non-socket. ENOTCONN describes a socket without a peer.
     const ENOTSOCK: i32 = 88;
     match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
-        Some(FdKind::LinuxSocket { socket_id }) => Ok(socket_id),
+        Some(FdKind::LinuxSocket { socket_id }) => {
+            socket_entry(socket_id).map(|_| socket_id).ok_or(EBADF)
+        }
         Some(_) => Err(ENOTSOCK),
         None => Err(EBADF),
     }
@@ -1981,7 +2021,7 @@ fn ensure_udp_bound(socket_id: u32) -> Result<u16, i32> {
             return Ok(local_port);
         }
     }
-    let port = bind_ephemeral_udp().ok_or(ENOMEM)?;
+    let port = crate::net::udp::bind_ephemeral().ok_or(ENOMEM)?;
     let Some(idx) = socket_index(socket_id) else {
         crate::net::udp::unbind(port);
         return Err(EBADF);
@@ -2025,18 +2065,6 @@ fn ensure_udp_bound(socket_id: u32) -> Result<u16, i32> {
             Err(EINVAL)
         }
     }
-}
-
-fn bind_ephemeral_udp() -> Option<u16> {
-    let span = (EPHEMERAL_LAST - EPHEMERAL_FIRST + 1) as u32;
-    for _ in 0..span {
-        let raw = NEXT_EPHEMERAL.fetch_add(1, Ordering::Relaxed);
-        let port = EPHEMERAL_FIRST + (raw % span) as u16;
-        if crate::net::udp::bind(port) {
-            return Some(port);
-        }
-    }
-    None
 }
 
 fn read_sockaddr_in(addr_ptr: u64, addr_len: u64) -> Result<(Ipv4Addr, u16), i32> {

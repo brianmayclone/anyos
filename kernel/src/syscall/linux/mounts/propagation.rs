@@ -182,6 +182,58 @@ pub(super) fn mount_tmpfs(
     })())
 }
 
+/// Named nsfs mounts keep the referenced stack alive even after the
+/// creating task switches back. Propagate under shared directory binds.
+pub(super) fn mount_network(ns: &MountNamespace, target: &str, id: u32) -> Result<(), i32> {
+    let parent = shared_parent(&ns.bindings.lock(), target).unwrap_or(0);
+    let path = canonical(target)?;
+    if private_mount(&path).is_some() {
+        return Err(EOPNOTSUPP);
+    }
+    let pin = crate::fs::vfs::file_bind::pin(path).map_err(fs_errno)?;
+    let st = crate::fs::vfs::lstat(&canonical(target)?).map_err(fs_errno)?;
+    if st.is_symlink || st.file_type != crate::fs::file::FileType::Regular {
+        return Err(EINVAL);
+    }
+    let handle = netns::Binding::new(id)?;
+    let shared = if parent == 0 { 0 } else { next_mount_id()? };
+    update(
+        ns,
+        target,
+        parent,
+        |table| {
+            if table.len() == MAX_BINDS {
+                return Err(ENOMEM);
+            }
+            if table
+                .iter()
+                .any(|b| linux_path_under_rootfs(target, &b.target))
+            {
+                return Err(EBUSY);
+            }
+            if let Some(b) = covering(table, target) {
+                if !pinned_directory(b) || b.shared != parent {
+                    return Err(EOPNOTSUPP);
+                }
+            }
+            Ok(DirectoryBind {
+                pin: Arc::new(()),
+                mount_id: next_mount_id()?,
+                shared,
+                source: Arc::from(target),
+                target: Arc::from(target),
+                flags: MS_NOSUID | MS_NODEV | MS_NOEXEC,
+                ram: None,
+                entry: Some(BindEntry::Network {
+                    handle: handle.clone(),
+                    _pin: pin.clone(),
+                }),
+            })
+        },
+        |table, item| table.insert(0, item),
+    )
+}
+
 pub(super) fn unmount(
     ns: &MountNamespace,
     path: &str,

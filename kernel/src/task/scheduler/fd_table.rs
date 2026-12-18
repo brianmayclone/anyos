@@ -27,7 +27,8 @@ pub(crate) fn try_retain_fd_kind(kind: FdKind) -> bool {
         FdKind::LinuxPath { id } => linux::try_path_incref(id),
         FdKind::LinuxEvent { id } => linux::try_event_incref(id),
         FdKind::LinuxSocket { socket_id } => linux::try_socket_incref(socket_id),
-        FdKind::Tty | FdKind::PtySlave { .. } | FdKind::LinuxProc { .. }
+        FdKind::LinuxProc { file, pid, .. } => linux::netns::retain(file, pid),
+        FdKind::Tty | FdKind::PtySlave { .. }
         | FdKind::LinuxFramebuffer { .. } => true,
         FdKind::None => false,
     }

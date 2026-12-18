@@ -34,7 +34,7 @@ class Local(BaseHTTPRequestHandler):
 
 
 def make_disk(args, work, port):
-    root, disk = work / "root", work / "probe.img"
+    root = work / "root"
     shutil.copytree(args.build / "sysroot", root, symlinks=True)
     obj = work / "tcp.o"
     subprocess.run([
@@ -44,6 +44,11 @@ def make_disk(args, work, port):
     ], check=True)
     subprocess.run(["ld.lld", "-T", REPO / "libs/stdlib/link.ld", "--oformat=binary",
                     obj, "-o", root / "System/bin/tcpbench"], check=True)
+    return pack_disk(args, work, root)
+
+
+def pack_disk(args, work, root):
+    disk = work / "probe.img"
     kernel = args.kernel or args.build / "kernel/x86_64-anyos/release/anyos_kernel.elf"
     with (work / "mkimage.log").open("w") as log:
         subprocess.run([
@@ -54,7 +59,7 @@ def make_disk(args, work, port):
     return disk
 
 
-def measure(args, disk):
+def measure(args, disk, command="tcpbench"):
     log = disk.parent / "guest.serial"
     with tempfile.TemporaryDirectory() as tmp:
         path = str(Path(tmp) / "monitor")
@@ -78,20 +83,25 @@ def measure(args, disk):
                 sock.connect(path)
                 guest = Guest(proc, sock, log, False)
                 guest.login(False)
-                return guest.command("tcpbench", timeout=150)
+                return guest.command(command, timeout=150)
             finally:
                 proc.terminate()
                 proc.wait(10)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def guest_parser(description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--build", type=Path, default=REPO / "build")
     parser.add_argument("--kernel", type=Path)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--nic", choices=["virtio-net-pci", "e1000"], default="virtio-net-pci")
     parser.add_argument("--smp", type=int, default=4)
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    return parser
+
+
+def main():
+    parser = guest_parser(__doc__)
     parser.add_argument("--max-gaps", type=int, help="fail if local TCP gap count exceeds this limit")
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix="tcp-download-", dir=args.build))

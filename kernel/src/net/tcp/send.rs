@@ -4,9 +4,9 @@
 //! with dynamic receive window advertisement, and the high-level `send()`
 //! function with sliding window, batched locking, and send buffer tracking.
 
+use crate::net::namespace::{self, NetworkNamespace};
 use super::tcb::*;
 use super::util::is_seq_gte;
-use super::{TCP_CONNECTIONS, TCP_RESETS_SENT, TCP_SEGMENTS_SENT};
 use crate::net::types::{Ipv4Addr, Ipv6Addr};
 use core::sync::atomic::Ordering;
 
@@ -17,6 +17,7 @@ use core::sync::atomic::Ordering;
 /// The `window` parameter is the raw value to place in the TCP header
 /// (already shifted by the caller if window scaling is in use).
 pub(crate) fn send_segment(
+    stack: &NetworkNamespace,
     local_ip: Ipv4Addr,
     local_port: u16,
     remote_ip: Ipv4Addr,
@@ -64,13 +65,14 @@ pub(crate) fn send_segment(
         segment[TCP_HEADER_LEN..tcp_len].copy_from_slice(payload);
     }
 
-    tcp_checksum_and_send(local_ip, remote_ip, &mut segment[..tcp_len], flags)
+    tcp_checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
 /// Build and send a SYN or SYN-ACK segment with TCP options (MSS + Window Scale).
 ///
 /// SYN segments advertise the unscaled window per RFC 7323.
 pub(crate) fn send_syn_segment(
+    stack: &NetworkNamespace,
     local_ip: Ipv4Addr,
     local_port: u16,
     remote_ip: Ipv4Addr,
@@ -125,11 +127,12 @@ pub(crate) fn send_syn_segment(
     segment[26] = 3;
     segment[27] = OUR_WINDOW_SHIFT;
 
-    tcp_checksum_and_send(local_ip, remote_ip, &mut segment[..tcp_len], flags)
+    tcp_checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
 /// Compute TCP checksum and send via IPv4.
 fn tcp_checksum_and_send(
+    stack: &NetworkNamespace,
     local_ip: Ipv4Addr,
     remote_ip: Ipv4Addr,
     segment: &mut [u8],
@@ -165,17 +168,18 @@ fn tcp_checksum_and_send(
     segment[16] = (cksum >> 8) as u8;
     segment[17] = (cksum & 0xFF) as u8;
 
-    TCP_SEGMENTS_SENT.fetch_add(1, Ordering::Relaxed);
+    stack.segments_sent.fetch_add(1, Ordering::Relaxed);
     if flags & RST != 0 {
-        TCP_RESETS_SENT.fetch_add(1, Ordering::Relaxed);
+        stack.resets_sent.fetch_add(1, Ordering::Relaxed);
     }
-    crate::net::ipv4::send_ipv4(remote_ip, crate::net::ipv4::PROTO_TCP, segment)
+    crate::net::ipv4::send_ipv4_in(stack, remote_ip, crate::net::ipv4::PROTO_TCP, segment)
 }
 
 // ── IPv6 segment construction ──────────────────────────────────────
 
 /// Build and send a TCP segment over IPv6 with dynamic window advertisement.
 pub(crate) fn send_segment_v6(
+    stack: &NetworkNamespace,
     local_ip: Ipv6Addr,
     local_port: u16,
     remote_ip: Ipv6Addr,
@@ -213,11 +217,12 @@ pub(crate) fn send_segment_v6(
         segment[TCP_HEADER_LEN..tcp_len].copy_from_slice(payload);
     }
 
-    tcp_checksum_and_send_v6(local_ip, remote_ip, &mut segment[..tcp_len], flags)
+    tcp_checksum_and_send_v6(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
 /// Build and send a SYN or SYN-ACK segment over IPv6 with TCP options.
 pub(crate) fn send_syn_segment_v6(
+    stack: &NetworkNamespace,
     local_ip: Ipv6Addr,
     local_port: u16,
     remote_ip: Ipv6Addr,
@@ -256,11 +261,12 @@ pub(crate) fn send_syn_segment_v6(
     segment[26] = 3;
     segment[27] = OUR_WINDOW_SHIFT;
 
-    tcp_checksum_and_send_v6(local_ip, remote_ip, &mut segment[..tcp_len], flags)
+    tcp_checksum_and_send_v6(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
 /// Compute TCP checksum with IPv6 pseudo-header and send.
 fn tcp_checksum_and_send_v6(
+    stack: &NetworkNamespace,
     local_ip: Ipv6Addr,
     remote_ip: Ipv6Addr,
     segment: &mut [u8],
@@ -294,15 +300,16 @@ fn tcp_checksum_and_send_v6(
     segment[16] = (cksum >> 8) as u8;
     segment[17] = (cksum & 0xFF) as u8;
 
-    TCP_SEGMENTS_SENT.fetch_add(1, Ordering::Relaxed);
+    stack.segments_sent.fetch_add(1, Ordering::Relaxed);
     if flags & RST != 0 {
-        TCP_RESETS_SENT.fetch_add(1, Ordering::Relaxed);
+        stack.resets_sent.fetch_add(1, Ordering::Relaxed);
     }
-    crate::net::ipv6::send_ipv6(remote_ip, crate::net::ipv6::PROTO_TCP, segment)
+    crate::net::ipv6::send_ipv6_in(stack, remote_ip, crate::net::ipv6::PROTO_TCP, segment)
 }
 
 /// Send a TCP segment using the appropriate IP version based on TCB state.
 pub(crate) fn send_segment_auto(
+    stack: &NetworkNamespace,
     tcb: &Tcb,
     seq: u32,
     ack_num: u32,
@@ -311,7 +318,7 @@ pub(crate) fn send_segment_auto(
     payload: &[u8],
 ) -> bool {
     if tcb.is_ipv6 {
-        send_segment_v6(
+        send_segment_v6(stack,
             tcb.local_ip6,
             tcb.local_port,
             tcb.remote_ip6,
@@ -323,7 +330,7 @@ pub(crate) fn send_segment_auto(
             payload,
         )
     } else {
-        send_segment(
+        send_segment(stack,
             tcb.local_ip,
             tcb.local_port,
             tcb.remote_ip,
@@ -344,6 +351,7 @@ pub(crate) fn send_segment_auto(
 /// Uses sliding window with batched locking. Data is appended to the
 /// connection's send buffer for retransmission support.
 pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
+    let stack = &*namespace::current();
     let id = socket_id as usize;
     if id >= MAX_CONNECTIONS || data.is_empty() {
         return if data.is_empty() { 0 } else { u32::MAX };
@@ -351,7 +359,7 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
 
     // Record the base sequence number at the start of our data.
     let send_base_seq = {
-        let conns = TCP_CONNECTIONS.lock();
+        let conns = stack.tcp.lock();
         let table = match conns.as_ref() {
             Some(t) => t,
             None => return u32::MAX,
@@ -372,7 +380,7 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
     loop {
         // ── Single lock acquisition: compute ack_offset, prepare batch ──
         let (ack_offset, batch_count) = {
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             let table = match conns.as_mut() {
                 Some(t) => t,
                 None => return u32::MAX,
@@ -478,7 +486,7 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
         let mut failed_segment = None;
         for i in 0..batch_count {
             let seg = unsafe { batch[i].assume_init_ref() };
-            let ok = send_segment(
+            let ok = send_segment(stack,
                 seg.local_ip,
                 seg.local_port,
                 seg.remote_ip,
@@ -497,7 +505,7 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
 
         if let Some(failed_idx) = failed_segment {
             let seg = unsafe { batch[failed_idx].assume_init_ref() };
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             if let Some(table) = conns.as_mut() {
                 if let Some(tcb) = table[id].as_mut() {
                     if tcb.state == TcpState::Established && is_seq_gte(tcb.snd_nxt, seg.seq) {

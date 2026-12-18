@@ -245,6 +245,7 @@ pub(crate) fn dispatch_inner(
         SYS_SWAPOFF => handlers::sys_swapoff(arg1),
 
         // Networking
+        SYS_NET_CONFIG if (18..=21).contains(&arg1) => linux::netns::native(arg1 as u32, arg2),
         SYS_NET_CONFIG => handlers::sys_net_config(arg1 as u32, arg2),
         SYS_NET_PING => handlers::sys_net_ping(arg1, arg2 as u32, arg3 as u32),
         SYS_NET_DHCP => handlers::sys_net_dhcp(arg1),

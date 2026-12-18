@@ -3,10 +3,10 @@
 //! Implements `recv()`, `recv_available()`, and `accept_data_deferred()`
 //! with proper OOO segment buffering and delayed ACK support.
 
+use crate::net::namespace;
 use super::send::{send_segment, send_segment_v6};
 use super::tcb::*;
 use super::util::{is_seq_gt, is_seq_gte, is_seq_lte};
-use super::TCP_CONNECTIONS;
 
 // ── Out-of-order reassembly ─────────────────────────────────────────
 
@@ -271,6 +271,7 @@ fn drain_ooo(tcb: &mut Tcb) {
 /// Blocks the calling thread until data arrives, the connection closes,
 /// or the timeout expires. Zero CPU usage while waiting.
 pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
+    let stack = &*namespace::current();
     let id = socket_id as usize;
     if id >= MAX_CONNECTIONS || buf.is_empty() {
         return u32::MAX;
@@ -284,7 +285,7 @@ pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
 
     loop {
         {
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             let table = match conns.as_mut() {
                 Some(t) => t,
                 None => return u32::MAX,
@@ -341,10 +342,10 @@ pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
                 // A window update must travel over the same address family.
                 if let Some(ref wu) = window_update {
                     if let Some((src, dst)) = v6 {
-                        send_segment_v6(src, wu.local_port, dst, wu.remote_port,
+                        send_segment_v6(stack, src, wu.local_port, dst, wu.remote_port,
                             wu.seq, wu.ack_num, wu.flags, wu.window, &[]);
                     } else {
-                        send_segment(wu.local_ip, wu.local_port, wu.remote_ip, wu.remote_port,
+                        send_segment(stack, wu.local_ip, wu.local_port, wu.remote_ip, wu.remote_port,
                             wu.seq, wu.ack_num, wu.flags, wu.window, &[]);
                     }
                 }
@@ -381,9 +382,9 @@ pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
             // Race-free publish-state-then-block:
             //
             //   1. Set waiting_tid so the input path knows whom to wake.
-            //   2. Transition to Blocked while still holding TCP_CONNECTIONS.
+            //   2. Transition to Blocked while holding the TCP table lock.
             //
-            // The input path acquires TCP_CONNECTIONS before reading
+            // The input path acquires the same lock before reading
             // waiting_tid and calling try_wake_thread(), so it cannot run
             // between (1) and (2). When we drop the lock and call schedule(),
             // any subsequent wake observes state==Blocked and succeeds.
@@ -408,11 +409,12 @@ pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
 /// Check bytes available to read on a TCP connection.
 /// Returns: >0 = bytes in recv_buf, 0 = no data yet, u32::MAX-1 = EOF/FIN, u32::MAX = error.
 pub fn recv_available(socket_id: u32) -> u32 {
+    let stack = &*namespace::current();
     let id = socket_id as usize;
     if id >= MAX_CONNECTIONS {
         return u32::MAX;
     }
-    let conns = TCP_CONNECTIONS.lock();
+    let conns = stack.tcp.lock();
     let table = match conns.as_ref() {
         Some(t) => t,
         None => return u32::MAX,

@@ -91,6 +91,17 @@ fn writable() -> Result<Arc<MountNamespace>, i32> {
     Ok(ns)
 }
 
+pub(super) fn network_target(path: &str) -> Option<u32> {
+    let ns = current()?;
+    let table = ns.bindings.lock();
+    let b = covering(&table, path)?;
+    if b.target.as_ref() != path { return None; }
+    match &b.entry {
+        Some(BindEntry::Network { handle, .. }) => Some(handle.id),
+        _ => None,
+    }
+}
+
 pub(super) fn translate(path: &str) -> Option<String> {
     let ns = current()?;
     let (source, prefix) = {
@@ -304,6 +315,9 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     };
     if local.contains('\0') && (bind.ram.is_none() || !linux_path_under_rootfs(STACK, &bind.target))
     {
+        return Some(tmpfs::Route::Hidden);
+    }
+    if matches!(bind.entry, Some(BindEntry::Network { .. })) {
         return Some(tmpfs::Route::Hidden);
     }
     if let Some(BindEntry::Socket(node)) = &bind.entry {
@@ -910,6 +924,16 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         flags
     };
     let ns = writable()?;
+    // A bind takes precedence over propagation changes. For an nsfs
+    // file, sharing is inherited from the target's parent mount.
+    if flags & (MS_BIND | MS_SHARED) == MS_BIND | MS_SHARED
+        && flags & !(MS_BIND | MS_SHARED | MS_REC | MS_SILENT) == 0
+    {
+        if let Some((LINUX_PROC_NS_NET, id)) = linux_proc_node(&mount_path(source)?) {
+            return propagation::mount_network(&ns, &bind_path(target)?, id);
+        }
+        return Err(EINVAL);
+    }
     if flags & PROPAGATION != 0 {
         return propagation::change(&ns, target, flags);
     }
@@ -924,6 +948,9 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     }
     if flags & MS_BIND != 0 && flags & !(MS_BIND | MS_REC | MS_SILENT) == 0 {
         let raw_source = mount_path(source)?;
+        if let Some((LINUX_PROC_NS_NET, id)) = linux_proc_node(&raw_source) {
+            return propagation::mount_network(&ns, &bind_path(target)?, id);
+        }
         if pseudo(&raw_source) == "/proc" && pivoted(&ns.bindings.lock()) {
             return bind_proc(&ns, &raw_source, &mount_path(target)?);
         }

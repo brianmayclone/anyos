@@ -6,6 +6,8 @@
 #include <grp.h>
 #include <linux/capability.h>
 #include <linux/futex.h>
+#include <linux/rtnetlink.h>
+#include <net/if.h>
 #include <time.h>
 #include <sched.h>
 #include <poll.h>
@@ -1656,6 +1658,144 @@ static int proc_socket_scopes(void) {
     return 0;
 }
 
+static int network_mount(void) {
+    char dir[] = "/tmp/netns-XXXXXX", path[96];
+    CHECK(mkdtemp(dir));
+    snprintf(path, sizeof(path), "%s/stack", dir);
+    int target = open(path, O_RDONLY | O_CREAT | O_EXCL, 0600);
+    CHECK(target >= 0 && !close(target));
+    CHECK(!mount(dir, dir, NULL, MS_BIND | MS_REC, NULL));
+    CHECK(!mount(NULL, dir, NULL, MS_SHARED | MS_REC, NULL));
+    int original = open("/proc/self/ns/net", O_RDONLY), status;
+    CHECK(original >= 0);
+    int pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWNS | CLONE_NEWNET));
+        char source[80];
+        snprintf(source, sizeof(source), "/proc/%d/task/%ld/ns/net", getpid(), syscall(SYS_gettid));
+        CHECK(!mount(source, path, NULL, MS_BIND | MS_SHARED | MS_REC, NULL));
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    int saved = open(path, O_RDONLY | O_CLOEXEC);
+    struct stat a, b;
+    struct statfs fs;
+    CHECK(saved >= 0 && !fstat(saved, &a) && !fstat(original, &b));
+    CHECK(a.st_ino != b.st_ino);
+    CHECK(!statfs(path, &fs) && fs.f_type == 0x6e736673);
+    CHECK(unlink(path) == -1 && errno == EBUSY);
+    CHECK(!umount2(path, MNT_DETACH));
+    CHECK(!unlink(path) && !umount(dir) && !rmdir(dir));
+    CHECK(!setns(saved, CLONE_NEWNET));
+    CHECK(!stat("/proc/self/ns/net", &b) && a.st_ino == b.st_ino);
+    CHECK(!setns(original, CLONE_NEWNET) && !close(original) && !close(saved));
+    puts("NETWORK MOUNT PASS");
+    return 0;
+}
+
+static int network_loopback(void) {
+    int route = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+    CHECK(route >= 0);
+    struct sockaddr_nl kernel = { .nl_family = AF_NETLINK };
+    struct {
+        struct nlmsghdr h;
+        struct ifinfomsg link;
+    } req = {
+        .h = { .nlmsg_len = sizeof(req), .nlmsg_type = RTM_NEWLINK,
+               .nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK, .nlmsg_seq = 79 },
+        .link = { .ifi_index = 1, .ifi_flags = IFF_UP, .ifi_change = IFF_UP },
+    };
+    CHECK(sendto(route, &req, sizeof(req), 0, (struct sockaddr *)&kernel,
+                 sizeof(kernel)) == sizeof(req));
+    struct { struct nlmsghdr h; struct nlmsgerr ack; } reply;
+    CHECK(recv(route, &reply, sizeof(reply), MSG_DONTWAIT) == sizeof(reply));
+    CHECK(reply.h.nlmsg_type == NLMSG_ERROR && !reply.h.nlmsg_flags);
+    CHECK(reply.h.nlmsg_seq == 79 && !reply.ack.error);
+    CHECK(!memcmp(&reply.ack.msg, &req.h, sizeof(req.h)));
+    req.link.ifi_flags = 0;
+    CHECK(sendto(route, &req, sizeof(req), 0, (struct sockaddr *)&kernel,
+                 sizeof(kernel)) == -1 && errno == EOPNOTSUPP);
+    CHECK(!close(route));
+    return 0;
+}
+
+static int network_stacks(void) {
+    int initial = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
+    int handles[2], udp[2], tcp[2], local[2], control[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, control));
+    CHECK(write(control[0], "C", 1) == 1);
+    struct stat identity[2], original, observed;
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(29663),
+                                .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    struct sockaddr_un abstract = { .sun_family = AF_UNIX, .sun_path = "\0netns-test" };
+    CHECK(initial >= 0 && !fstat(initial, &original));
+    CHECK(setns(initial, CLONE_NEWNS) == -1 && errno == EINVAL);
+    CHECK(setns(-1, CLONE_NEWNET) == -1 && errno == EBADF);
+    for (int i = 0; i < 2; i++) {
+        CHECK(!unshare(CLONE_NEWNET));
+        CHECK(!network_loopback());
+        int handle = open("/proc/self/ns/net", O_RDONLY);
+        CHECK(handle >= 0 && !fstat(handle, identity+i));
+        CHECK(identity[i].st_ino != original.st_ino);
+        handles[i] = dup(handle);
+        CHECK(handles[i] >= 0 && !close(handle));
+        udp[i] = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+        tcp[i] = socket(AF_INET, SOCK_STREAM, 0);
+        local[i] = socket(AF_UNIX, SOCK_STREAM, 0);
+        CHECK(udp[i] >= 0 && !bind(udp[i], (struct sockaddr *)&addr, sizeof(addr)));
+        CHECK(tcp[i] >= 0 && !bind(tcp[i], (struct sockaddr *)&addr, sizeof(addr)));
+        CHECK(!listen(tcp[i], 4));
+        CHECK(local[i] >= 0 && !bind(local[i], (struct sockaddr *)&abstract, sizeof(abstract)));
+        char byte = 'A' + i;
+        CHECK(sendto(udp[i], &byte, 1, 0, (struct sockaddr *)&addr, sizeof(addr)) == 1);
+    }
+    CHECK(identity[0].st_ino != identity[1].st_ino);
+    char token;
+    CHECK(read(control[1], &token, 1) == 1 && token == 'C');
+    CHECK(!close(control[0]) && !close(control[1]));
+    CHECK(!setns(initial, CLONE_NEWNET));
+    for (int i = 0; i < 2; i++) {
+        CHECK(!setns(handles[i], 0));
+        CHECK(!stat("/proc/self/ns/net", &observed) && observed.st_ino == identity[i].st_ino);
+        char byte;
+        CHECK(recv(udp[i], &byte, 1, 0) == 1 && byte == 'A'+i);
+        CHECK(recv(udp[i], &byte, 1, 0) < 0 && errno == EAGAIN);
+        int client = socket(AF_INET, SOCK_STREAM, 0);
+        CHECK(client >= 0 && !connect(client, (struct sockaddr *)&addr, sizeof(addr)));
+        int server = accept(tcp[i], NULL, NULL);
+        CHECK(server >= 0);
+        byte = 'X' + i;
+        CHECK(send(client, &byte, 1, 0) == 1);
+        CHECK(recv(server, &byte, 1, 0) == 1 && byte == 'X'+i);
+        CHECK(!close(server) && !close(client));
+    }
+    // Close foreign descriptors while their slot and port numbers
+    // are also in use in the current stack.
+    CHECK(!close(udp[0]) && !close(tcp[0]) && !close(local[0]));
+    CHECK(sendto(udp[1], "Z", 1, 0, (struct sockaddr *)&addr, sizeof(addr)) == 1);
+    char last;
+    CHECK(recv(udp[1], &last, 1, 0) == 1 && last == 'Z');
+    CHECK(!close(udp[1]) && !close(tcp[1]) && !close(local[1]));
+    CHECK(!setns(initial, 0));
+    int status;
+    long pid = syscall(SYS_clone, CLONE_NEWNET | SIGCHLD, 0, 0, 0, 0);
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!stat("/proc/self/ns/net", &observed) && observed.st_ino != original.st_ino);
+        CHECK(!setns(handles[0], CLONE_NEWNET));
+        CHECK(!stat("/proc/self/ns/net", &observed) && observed.st_ino == identity[0].st_ino);
+        CHECK(!setuid(1000));
+        CHECK(unshare(CLONE_NEWNET) < 0 && errno == EPERM);
+        CHECK(setns(initial, CLONE_NEWNET) < 0 && errno == EPERM);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(!close(initial) && !close(handles[0]) && !close(handles[1]));
+    puts("NETWORK STACKS PASS");
+    return 0;
+}
+
 static int network_handle(void) {
     char name[96], link[96], target[96] = {}, opened[96] = {};
     snprintf(name, sizeof(name), "/proc/%d/task/%ld/ns/net", getpid(), syscall(SYS_gettid));
@@ -1823,6 +1963,8 @@ static int private_worker_mount(void) {
 }
 
 int main(void) {
+    CHECK(network_stacks() == 0);
+    CHECK(network_mount() == 0);
     CHECK(launch_tmpfs() == 0);
     CHECK(shared_mounts() == 0);
     CHECK(worker_ppid() == 0);

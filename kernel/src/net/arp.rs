@@ -100,7 +100,9 @@ pub fn resolve(ip: Ipv4Addr, timeout_ticks: u32) -> Option<MacAddr> {
     let start = crate::arch::hal::timer_current_ticks();
     loop {
         // Poll for incoming packets
-        super::poll();
+        // Resolution also runs from NIC ingress. Poll only hardware
+        // without looking up the interrupted task's network stack.
+        super::poll_rx();
 
         if let Some(mac) = lookup(ip) {
             return Some(mac);

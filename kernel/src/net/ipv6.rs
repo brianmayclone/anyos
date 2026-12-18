@@ -1,6 +1,7 @@
 //! IPv6 packet handling: build and parse IPv6 headers, route outgoing packets.
 //! Performs next-hop resolution via NDP before handing frames to the Ethernet layer.
 
+use crate::net::namespace::{self, NetworkNamespace};
 use super::ethernet;
 use super::types::{Ipv6Addr, MacAddr};
 use alloc::vec::Vec;
@@ -62,9 +63,14 @@ pub fn parse(data: &[u8]) -> Option<Ipv6Packet<'_>> {
     })
 }
 
-/// Build and send an IPv6 packet.
-pub fn send_ipv6(dst: Ipv6Addr, next_header: u8, payload: &[u8]) -> bool {
-    let cfg = super::config();
+/// Only the initial stack owns a link with NDP neighbors.
+pub(super) fn send_ndp(dst: Ipv6Addr, payload: &[u8]) -> bool {
+    send_ipv6_in(&namespace::INITIAL, dst, PROTO_ICMPV6, payload)
+}
+
+pub(super) fn send_ipv6_in(stack: &NetworkNamespace, dst: Ipv6Addr, next_header: u8, payload: &[u8]) -> bool {
+    if stack.id() != 0 && !dst.is_loopback() { return false; }
+    let cfg = stack.config();
 
     // Determine source address
     let src_ip = if dst.is_loopback() {
@@ -94,7 +100,7 @@ pub fn send_ipv6(dst: Ipv6Addr, next_header: u8, payload: &[u8]) -> bool {
             dst
         };
         let packet = build_packet(lo_src, dst, next_header, 64, payload);
-        handle_ipv6(&packet);
+        handle_ipv6_in(stack, &packet);
         return true;
     }
 
@@ -176,13 +182,17 @@ fn build_packet(
 
 /// Handle an incoming IPv6 packet.
 pub fn handle_ipv6(data: &[u8]) {
+    handle_ipv6_in(&namespace::INITIAL, data)
+}
+
+fn handle_ipv6_in(stack: &NetworkNamespace, data: &[u8]) {
     let pkt = match parse(data) {
         Some(p) => p,
         None => return,
     };
 
     // Check if this packet is addressed to us
-    let cfg = super::config();
+    let cfg = stack.config();
     let for_us = pkt.dst.is_multicast()
         || pkt.dst.is_loopback()
         || pkt.dst == cfg.ipv6_link_local
@@ -199,9 +209,9 @@ pub fn handle_ipv6(data: &[u8]) {
     }
 
     match pkt.next_header {
-        PROTO_ICMPV6 => super::icmpv6::handle_icmpv6(&pkt),
-        PROTO_TCP => super::tcp::handle_tcp_v6(&pkt),
-        PROTO_UDP => super::udp::handle_udp_v6(&pkt),
+        PROTO_ICMPV6 => super::icmpv6::handle_icmpv6(stack, &pkt),
+        PROTO_TCP => super::tcp::handle_tcp_v6(stack, &pkt),
+        PROTO_UDP => super::udp::handle_udp_v6(stack, &pkt),
         _ => {}
     }
 }

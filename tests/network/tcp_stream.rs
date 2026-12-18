@@ -35,9 +35,18 @@ mod task {
     }
 }
 mod util {
-    pub fn remove_slot_hash(_: &[Option<crate::Tcb>], _: usize) {}
+    pub fn remove_slot_hash(_: &crate::net::namespace::NetworkNamespace, _: &[Option<crate::Tcb>], _: usize) {}
 }
 mod net {
+    pub mod namespace {
+        pub struct NetworkNamespace {
+            pub(crate) tcp: &'static crate::Connections,
+        }
+        pub fn current() -> &'static NetworkNamespace {
+            static INITIAL: NetworkNamespace = NetworkNamespace { tcp: &crate::TCP_CONNECTIONS };
+            &INITIAL
+        }
+    }
     pub use crate::{checksum, types};
     pub mod ipv4 {
         pub const PROTO_TCP: u8 = 6;
@@ -79,6 +88,7 @@ mod send {
         true
     }
     pub fn send_segment(
+        _: &crate::net::namespace::NetworkNamespace,
         _: types::Ipv4Addr,
         _: u16,
         _: types::Ipv4Addr,
@@ -92,6 +102,7 @@ mod send {
         emit(false, seq, flags, data)
     }
     pub fn send_segment_v6(
+        _: &crate::net::namespace::NetworkNamespace,
         _: types::Ipv6Addr,
         _: u16,
         _: types::Ipv6Addr,
@@ -314,7 +325,7 @@ fn ipv6_payload_mtu_and_wrapped_deque_are_preserved() {
 
 fn tick(time: u32) {
     CLOCK.store(time, Ordering::Relaxed);
-    stream::tick(0, 42);
+    stream::tick(net::namespace::current(), 0, 42);
 }
 
 #[test]

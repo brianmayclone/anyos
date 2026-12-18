@@ -19,7 +19,7 @@ const LINUX_PROC_NET_TCP: u16 = 139;
 const LINUX_PROC_NET_TCP6: u16 = 140;
 const LINUX_PROC_RANDOM_DIR: u16 = 141;
 const LINUX_PROC_BOOT_ID: u16 = 142;
-const LINUX_PROC_NS_NET: u16 = 143;
+pub(super) const LINUX_PROC_NS_NET: u16 = 143;
 
 /// Namespace descriptors refer to nsfs, even when opened through procfs.
 pub(super) fn namespace_type(file: u16) -> Option<u64> {
@@ -27,7 +27,7 @@ pub(super) fn namespace_type(file: u16) -> Option<u64> {
         LINUX_PROC_NS_MNT => Some(namespace::CLONE_NEWNS),
         LINUX_PROC_NS_PID => Some(namespace::CLONE_NEWPID),
         LINUX_PROC_NS_USER => Some(namespace::CLONE_NEWUSER),
-        LINUX_PROC_NS_NET => Some(0x4000_0000), // CLONE_NEWNET
+        LINUX_PROC_NS_NET => Some(netns::CLONE_NEWNET),
         _ => None,
     }
 }
@@ -88,6 +88,11 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     let file = if flags & 1 != 0 {
         file | PROC_WRITABLE | if linux_flags & 3 == 1 { PROC_WRITEONLY } else { 0 }
     } else { file };
+    if file == LINUX_PROC_NS_NET {
+        if let Err(errno) = netns::acquire(pid) {
+            return linux_err(errno);
+        }
+    }
     let fd =
         match crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::LinuxProc {
             file,
@@ -96,7 +101,10 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
             mount: mounts::proc_mount_id(abs),
         }) {
             Some(fd) => fd,
-            None => return linux_err(EMFILE),
+            None => {
+                netns::release(file, pid);
+                return linux_err(EMFILE);
+            }
         };
     if (linux_flags & 0o2000000) != 0 {
         crate::task::scheduler::current_fd_set_cloexec(fd, true);
@@ -380,6 +388,9 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
     }
     if path == "/proc" {
         return Some((LINUX_PROC_ROOT_DIR, 0));
+    }
+    if !path.starts_with("/proc/") {
+        return mounts::network_target(path).map(|id| (LINUX_PROC_NS_NET, id));
     }
     let rest = path.strip_prefix("/proc/")?;
     match rest {
@@ -950,9 +961,9 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "auxv" if same_address_space(pid) => Some((LINUX_PROC_AUXV, pid)),
         "task" => Some((LINUX_PROC_TASK, pid)),
         "ns" => Some((LINUX_PROC_PID_NS, pid)),
-        // LXE currently has a single, shared network stack. Expose its
-        // existing identity without granting CLONE_NEWNET or setns.
-        "ns/net" if pid == crate::task::scheduler::current_tid() => Some((LINUX_PROC_NS_NET, 0)),
+        "ns/net" if pid == crate::task::scheduler::current_tid() => {
+            Some((LINUX_PROC_NS_NET, netns::current_id()))
+        }
         "ns/mnt" if pid == crate::task::scheduler::current_tid() => {
             Some((LINUX_PROC_NS_MNT, crate::task::scheduler::current_linux_identity().mounts.map_or(0, |ns| ns.id)))
         }
@@ -1121,7 +1132,7 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         }
         LINUX_PROC_PID_NS if pid == crate::task::scheduler::current_tid() => {
             let mnt = crate::task::scheduler::current_linux_identity().mounts.map_or(0, |ns| ns.id);
-            push_dirent(&mut entries, "net", proc_inode(LINUX_PROC_NS_NET, 0), DT_LNK);
+            push_dirent(&mut entries, "net", proc_inode(LINUX_PROC_NS_NET, netns::current_id()), DT_LNK);
             push_dirent(&mut entries, "mnt", proc_inode(LINUX_PROC_NS_MNT, mnt), DT_LNK);
             let id = crate::task::scheduler::current_linux_identity().scope.as_ref().map_or(0, |s| s.id);
             push_dirent(&mut entries, "user", proc_inode(LINUX_PROC_NS_USER, id), DT_LNK);
@@ -1521,7 +1532,14 @@ fn private_mounts(info: bool) -> Option<String> {
                 .filter(|(_, other)| other.target != bind.target && linux_path_under_rootfs(&other.target, &bind.target))
                 .max_by_key(|(_, other)| other.target.len()).map_or(1, |(j, _)| j + 3)
         };
-        if let Some(ram) = bind.ram.as_ref() {
+        if let Some(crate::task::linux_identity::BindEntry::Network { handle, .. }) = &bind.entry {
+            if info {
+                let _ = writeln!(out, "{} {} 0:4 net:[{}] {} rw,nosuid,nodev,noexec{} - nsfs nsfs rw",
+                    id, parent, proc_inode(LINUX_PROC_NS_NET, handle.id), target, shared);
+            } else {
+                let _ = writeln!(out, "nsfs {} nsfs rw,nosuid,nodev,noexec 0 0", target);
+            }
+        } else if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
             let exec = if q.noexec { ",noexec" } else { "" };
             let access = if ram.readonly { "ro" } else { "rw" };
@@ -1707,6 +1725,9 @@ fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
             crate::ipc::anon_pipe::incref_duplex(pipe_id)
         }
         crate::fs::fd_table::FdKind::UnixPty { end } => { end.incref(); }
+        crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } => {
+            netns::retain(file, pid);
+        }
         crate::fs::fd_table::FdKind::LinuxPath { id } => {
             crate::syscall::linux::path_incref(id)
         }
@@ -1733,6 +1754,7 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
             crate::ipc::anon_pipe::decref_duplex(pipe_id)
         }
         crate::fs::fd_table::FdKind::UnixPty { end } => { end.decref(); }
+        crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } => netns::release(file, pid),
         crate::fs::fd_table::FdKind::LinuxPath { id } => {
             crate::syscall::linux::path_decref(id)
         }

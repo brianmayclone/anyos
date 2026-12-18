@@ -4,30 +4,30 @@
 //! (active open), data/ACK in ESTABLISHED, FIN handling, and RST.
 //! Implements fast retransmit on 3 duplicate ACKs.
 
+use crate::net::namespace::NetworkNamespace;
 use super::recv::accept_data_deferred;
 use super::send::{send_segment, send_segment_v6, send_syn_segment, send_syn_segment_v6};
 use super::tcb::*;
 use super::util::{
     insert_slot_hash, is_seq_gt, is_seq_gte, is_seq_lte, remove_slot_hash, send_rst,
 };
-use super::{TCP_CONNECTIONS, TCP_SEGMENTS_RECV};
 use crate::net::types::Ipv6Addr;
 use core::sync::atomic::Ordering;
 
 /// Handle an incoming TCP segment. Called from ipv4::handle_ipv4().
-pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
+pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
     let seg = match parse_tcp(pkt) {
         Some(s) => s,
         None => return,
     };
-    TCP_SEGMENTS_RECV.fetch_add(1, Ordering::Relaxed);
+    stack.segments_recv.fetch_add(1, Ordering::Relaxed);
 
     // Process segment under lock, collect deferred sends and wake TIDs.
     let mut wake_tid: u32 = 0;
     let mut wake_listener_tid: u32 = 0;
     let mut pending = None;
     let deferred: Option<DeferredSend> = {
-        let mut conns = TCP_CONNECTIONS.lock();
+        let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
             Some(t) => t,
             None => return,
@@ -36,7 +36,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
         // Find matching connection: O(1) via hash index, O(n) fallback on collision
         let slot_idx = {
             let h = super::conn_hash_4tuple(seg.dst_port, seg.src_port, &seg.src_ip);
-            let hint = unsafe { super::CONN_HASH[h] };
+            let hint = stack.hints[h].load(Ordering::Relaxed);
             if hint != 0xFFFF {
                 let hi = hint as usize;
                 if hi < table.len() {
@@ -127,12 +127,12 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                                 }
                             }
                             if let Some(evict) = oldest_idx {
-                                remove_slot_hash(table, evict);
+                                remove_slot_hash(stack, table, evict);
                                 table[evict] = None;
                             }
                         }
 
-                        let cfg = crate::net::config();
+                        let cfg = stack.config();
                         // Use the actual destination IP from the packet (handles loopback correctly).
                         let local_ip = if seg.dst_ip.0[0] == 127 {
                             seg.dst_ip
@@ -156,7 +156,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                                     tcb.rcv_wnd_shift = OUR_WINDOW_SHIFT;
                                 }
                                 *slot = Some(tcb);
-                                insert_slot_hash(table, i);
+                                insert_slot_hash(stack, table, i);
                                 new_slot = Some(i);
                                 break;
                             }
@@ -174,9 +174,9 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                                     if use_wscale { tcb.snd_wnd_shift } else { 0 });
                                 drop(conns);
                                 if use_wscale {
-                                    send_syn_segment(lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK);
+                                    send_syn_segment(stack, lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK);
                                 } else {
-                                    send_segment(
+                                    send_segment(stack,
                                         lip,
                                         lp,
                                         rip,
@@ -196,7 +196,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                 }
                 // No matching connection and no listener — send RST
                 drop(conns);
-                send_rst(&seg);
+                send_rst(stack, &seg);
                 return;
             }
         };
@@ -210,7 +210,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                 wake_tid = tcb.waiting_tid;
                 tcb.waiting_tid = 0;
             }
-            remove_slot_hash(table, idx);
+            remove_slot_hash(stack, table, idx);
             drop(conns);
             if wake_tid != 0 {
                 crate::task::scheduler::try_wake_thread(wake_tid);
@@ -329,7 +329,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
             .map(|tcb| tcb.state == TcpState::Closed)
             .unwrap_or(false)
         {
-            remove_slot_hash(table, idx);
+            remove_slot_hash(stack, table, idx);
         }
 
         // Collect waiting_tid — wake after lock drop
@@ -362,7 +362,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
 
     // Send deferred segment outside lock
     if let Some(ds) = deferred {
-        send_segment(
+        send_segment(stack,
             ds.local_ip,
             ds.local_port,
             ds.remote_ip,
@@ -375,7 +375,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
         );
     }
     if let Some((id, key)) = pending {
-        super::stream::pump(id, key);
+        super::stream::pump_in(stack, id, key);
     }
 }
 
@@ -517,7 +517,7 @@ fn ack_current(tcb: &Tcb) -> DeferredSend {
 ///
 /// Called when 3 duplicate ACKs are received, indicating a lost segment.
 /// We do not send directly from the input path because handle_tcp holds
-/// TCP_CONNECTIONS here; the actual packet send may touch ARP/driver paths.
+/// the TCP table lock here; the actual packet send may touch ARP/driver paths.
 fn fast_retransmit(tcb: &mut Tcb) {
     if tcb.send_buf.is_empty() {
         return;
@@ -598,12 +598,12 @@ fn handle_syn_received(
 // ── IPv6 TCP input ──────────────────────────────────────────────────
 
 /// Handle an incoming TCP segment over IPv6.
-pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
+pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
     let seg = match parse_tcp_v6(pkt) {
         Some(s) => s,
         None => return,
     };
-    TCP_SEGMENTS_RECV.fetch_add(1, Ordering::Relaxed);
+    stack.segments_recv.fetch_add(1, Ordering::Relaxed);
 
     let src_ip6 = pkt.src;
     let dst_ip6 = pkt.dst;
@@ -612,7 +612,7 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
     let mut wake_listener_tid: u32 = 0;
     let mut pending = None;
     let deferred_v6: Option<(Ipv6Addr, u16, Ipv6Addr, u16, u32, u32, u8, u16)> = {
-        let mut conns = TCP_CONNECTIONS.lock();
+        let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
             Some(t) => t,
             None => return,
@@ -649,7 +649,7 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
                     });
 
                     if let Some(lid) = listener_idx {
-                        let cfg = crate::net::config();
+                        let cfg = stack.config();
                         let local_ip6 = if dst_ip6.is_loopback() {
                             dst_ip6
                         } else if dst_ip6.is_link_local() {
@@ -690,7 +690,7 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
                                 let rp = tcb.remote_port;
                                 drop(conns);
                                 if use_wscale {
-                                    send_syn_segment_v6(
+                                    send_syn_segment_v6(stack,
                                         lip6,
                                         lp,
                                         rip6,
@@ -700,7 +700,7 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
                                         SYN | ACK,
                                     );
                                 } else {
-                                    send_segment_v6(
+                                    send_segment_v6(stack,
                                         lip6,
                                         lp,
                                         rip6,
@@ -729,7 +729,7 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
                 wake_tid = tcb.waiting_tid;
                 tcb.waiting_tid = 0;
             }
-            remove_slot_hash(table, idx);
+            remove_slot_hash(stack, table, idx);
             drop(conns);
             if wake_tid != 0 {
                 crate::task::scheduler::try_wake_thread(wake_tid);
@@ -776,7 +776,7 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
             .map(|tcb| tcb.state == TcpState::Closed)
             .unwrap_or(false)
         {
-            remove_slot_hash(table, idx);
+            remove_slot_hash(stack, table, idx);
         }
 
         // Collect wake TID
@@ -830,10 +830,10 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
     }
 
     if let Some((lip6, lp, rip6, rp, seq, ack, flags, window)) = deferred_v6 {
-        send_segment_v6(lip6, lp, rip6, rp, seq, ack, flags, window, &[]);
+        send_segment_v6(stack, lip6, lp, rip6, rp, seq, ack, flags, window, &[]);
     }
     if let Some((id, key)) = pending {
-        super::stream::pump(id, key);
+        super::stream::pump_in(stack, id, key);
     }
 }
 

@@ -363,6 +363,25 @@ pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIden
     sched.threads[idx].linux_identity.clone()
 }
 
+type NetworkRef = alloc::sync::Arc<crate::net::namespace::NetworkNamespace>;
+
+/// Snapshot the binding before taking any transport or socket lock.
+pub(crate) fn current_network_namespace() -> Option<NetworkRef> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let idx = sched.current_idx(get_cpu_id())?;
+    sched.threads[idx].linux_identity.network.clone()
+}
+
+/// Exchange the current task's network context. Network workers can
+/// temporarily borrow an endpoint's stack and restore their old binding.
+pub(crate) fn set_current_network_namespace(next: Option<NetworkRef>) -> Option<NetworkRef> {
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut()?;
+    let idx = sched.current_idx(get_cpu_id())?;
+    core::mem::replace(&mut sched.threads[idx].linux_identity.network, next)
+}
+
 pub(crate) fn set_linux_identity(tid: u32, state: crate::task::linux_identity::LinuxIdentity) {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
@@ -371,7 +390,9 @@ pub(crate) fn set_linux_identity(tid: u32, state: crate::task::linux_identity::L
                 let _ = ns.init.compare_exchange(0, tid, core::sync::atomic::Ordering::Release,
                     core::sync::atomic::Ordering::Relaxed);
             }
-            sched.threads[idx].linux_identity = state;
+            let previous = core::mem::replace(&mut sched.threads[idx].linux_identity, state);
+            drop(guard);
+            drop(previous);
         }
     }
 }

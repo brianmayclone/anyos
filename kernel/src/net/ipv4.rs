@@ -1,6 +1,7 @@
 //! IPv4 packet handling: build and parse IPv4 headers, route outgoing packets.
 //! Performs next-hop resolution via ARP before handing frames to the Ethernet layer.
 
+use crate::net::namespace::{self, NetworkNamespace};
 use super::checksum;
 use super::ethernet;
 use super::types::{Ipv4Addr, MacAddr};
@@ -73,8 +74,9 @@ pub fn parse(data: &[u8]) -> Option<Ipv4Packet<'_>> {
 }
 
 /// Build and send an IPv4 packet
-pub fn send_ipv4(dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> bool {
-    let cfg = super::config();
+pub(super) fn send_ipv4_in(stack: &NetworkNamespace, dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> bool {
+    if stack.id() != 0 && dst.0[0] != 127 { return false; }
+    let cfg = stack.config();
 
     // Loopback shortcut: 127.x.x.x or own IP — feed directly back into the IP stack.
     let is_loopback = dst.0[0] == 127 || (dst == cfg.ip && cfg.ip != Ipv4Addr::ZERO);
@@ -103,7 +105,7 @@ pub fn send_ipv4(dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> bool {
         let mut packet = alloc::vec::Vec::with_capacity(total_len);
         packet.extend_from_slice(&header);
         packet.extend_from_slice(payload);
-        handle_ipv4(&packet);
+        handle_ipv4_in(stack, &packet);
         return true;
     }
     let total_len = IPV4_HEADER_LEN + payload.len();
@@ -173,7 +175,7 @@ pub fn send_ipv4(dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> bool {
 }
 
 /// Build and send an IPv4 packet with a specific source IP (for DHCP before config)
-pub fn send_ipv4_raw(
+pub(super) fn send_ipv4_raw(
     src_ip: Ipv4Addr,
     dst_ip: Ipv4Addr,
     dst_mac: MacAddr,
@@ -215,15 +217,19 @@ pub fn send_ipv4_raw(
 
 /// Handle an incoming IPv4 packet
 pub fn handle_ipv4(data: &[u8]) {
+    handle_ipv4_in(&namespace::INITIAL, data)
+}
+
+fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8]) {
     let pkt = match parse(data) {
         Some(p) => p,
         None => return,
     };
 
     match pkt.protocol {
-        PROTO_ICMP => super::icmp::handle_icmp(&pkt),
-        PROTO_TCP => super::tcp::handle_tcp(&pkt),
-        PROTO_UDP => super::udp::handle_udp(&pkt),
+        PROTO_ICMP => super::icmp::handle_icmp(stack, &pkt),
+        PROTO_TCP => super::tcp::handle_tcp(stack, &pkt),
+        PROTO_UDP => super::udp::handle_udp(stack, &pkt),
         _ => {}
     }
 }

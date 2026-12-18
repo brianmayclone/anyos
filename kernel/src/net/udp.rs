@@ -2,9 +2,9 @@
 //! Supports port binding, non-blocking and blocking receive, raw sends for DHCP,
 //! per-port options (broadcast, receive timeout), and multicast/broadcast destinations.
 
+use crate::net::namespace::{self, NetworkNamespace};
 use super::ipv4::Ipv4Packet;
 use super::types::{IpAddr, Ipv4Addr, Ipv6Addr};
-use crate::sync::spinlock::Spinlock;
 use alloc::collections::BTreeMap;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -24,7 +24,7 @@ pub struct UdpDatagram {
 }
 
 /// Per-port configuration and receive queue.
-struct PortConfig {
+pub(super) struct PortConfig {
     queue: VecDeque<UdpDatagram>,
     broadcast: bool,
     timeout_ms: u32,
@@ -49,12 +49,9 @@ pub struct UdpBindInfo {
     pub recv_queue_len: u16,
 }
 
-/// Port bindings: port -> config + queue of received datagrams
-static UDP_PORTS: Spinlock<Option<BTreeMap<u16, PortConfig>>> = Spinlock::new(None);
-
 /// Initialize the UDP subsystem. Must be called before binding ports.
 pub fn init() {
-    let mut ports = UDP_PORTS.lock();
+    let mut ports = namespace::INITIAL.udp.lock();
     *ports = Some(BTreeMap::new());
 }
 
@@ -64,9 +61,33 @@ pub fn bind(port: u16) -> bool {
     bind_with_tid(port, tid)
 }
 
+/// Reserve a descriptor-owned port under the port-table lock. Every stack
+/// starts its own sequence even if another stack already uses this port.
+pub fn bind_ephemeral() -> Option<u16> {
+    use alloc::collections::btree_map::Entry;
+    use core::sync::atomic::Ordering;
+    const FIRST: u32 = 49152;
+    const SPAN: u32 = 60999 - FIRST + 1;
+    let stack = namespace::current();
+    let mut ports = stack.udp.lock();
+    let map = ports.as_mut()?;
+    let start = stack.next_udp.load(Ordering::Relaxed);
+    for step in 0..SPAN {
+        let offset = (start + step) % SPAN;
+        let port = (FIRST + offset) as u16;
+        if let Entry::Vacant(slot) = map.entry(port) {
+            slot.insert(PortConfig::new(0));
+            stack.next_udp.store(offset + 1, Ordering::Relaxed);
+            return Some(port);
+        }
+    }
+    None
+}
+
 /// Bind to a UDP port with an explicit owner TID. Used by internal callers.
 pub fn bind_with_tid(port: u16, tid: u32) -> bool {
-    let mut ports = UDP_PORTS.lock();
+    let stack = &*namespace::current();
+    let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if map.contains_key(&port) {
             return false; // already bound
@@ -80,7 +101,8 @@ pub fn bind_with_tid(port: u16, tid: u32) -> bool {
 
 /// Unbind a UDP port
 pub fn unbind(port: u16) {
-    let mut ports = UDP_PORTS.lock();
+    let stack = &*namespace::current();
+    let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         map.remove(&port);
     }
@@ -88,7 +110,11 @@ pub fn unbind(port: u16) {
 
 /// Release all UDP ports owned by a specific thread/process.
 pub fn cleanup_for_thread(tid: u32) {
-    let mut ports = UDP_PORTS.lock();
+    namespace::for_each(|stack| cleanup_in(stack, tid));
+}
+
+fn cleanup_in(stack: &NetworkNamespace, tid: u32) {
+    let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         map.retain(|_, cfg| cfg.owner_tid != tid);
     }
@@ -96,7 +122,8 @@ pub fn cleanup_for_thread(tid: u32) {
 
 /// Set a per-port option. Returns true on success.
 pub fn set_opt(port: u16, opt: u32, val: u32) -> bool {
-    let mut ports = UDP_PORTS.lock();
+    let stack = &*namespace::current();
+    let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if let Some(cfg) = map.get_mut(&port) {
             match opt {
@@ -120,7 +147,8 @@ pub fn set_opt(port: u16, opt: u32, val: u32) -> bool {
 
 /// Get the receive timeout for a bound port (ms). Returns 0 if not bound or non-blocking.
 pub fn get_timeout_ms(port: u16) -> u32 {
-    let ports = UDP_PORTS.lock();
+    let stack = &*namespace::current();
+    let ports = stack.udp.lock();
     if let Some(map) = ports.as_ref() {
         if let Some(cfg) = map.get(&port) {
             return cfg.timeout_ms;
@@ -131,7 +159,8 @@ pub fn get_timeout_ms(port: u16) -> u32 {
 
 /// Check if broadcast is enabled on a port.
 pub fn is_broadcast_enabled(port: u16) -> bool {
-    let ports = UDP_PORTS.lock();
+    let stack = &*namespace::current();
+    let ports = stack.udp.lock();
     if let Some(map) = ports.as_ref() {
         if let Some(cfg) = map.get(&port) {
             return cfg.broadcast;
@@ -143,8 +172,9 @@ pub fn is_broadcast_enabled(port: u16) -> bool {
 /// Send a UDP datagram. For broadcast destinations, the source port must have
 /// SO_BROADCAST enabled (or `force_broadcast` must be true for internal callers).
 pub fn send(dst_ip: Ipv4Addr, src_port: u16, dst_port: u16, data: &[u8]) -> bool {
+    let stack = &*namespace::current();
     // Check broadcast permission
-    if dst_ip == Ipv4Addr::BROADCAST || dst_ip.is_broadcast_for(super::config().mask) {
+    if dst_ip == Ipv4Addr::BROADCAST || dst_ip.is_broadcast_for(stack.config().mask) {
         if !is_broadcast_enabled(src_port) {
             return false;
         }
@@ -154,6 +184,7 @@ pub fn send(dst_ip: Ipv4Addr, src_port: u16, dst_port: u16, data: &[u8]) -> bool
 
 /// Internal send without broadcast permission check (for kernel-internal callers like DHCP).
 pub fn send_unchecked(dst_ip: Ipv4Addr, src_port: u16, dst_port: u16, data: &[u8]) -> bool {
+    let stack = &*namespace::current();
     let total_len = UDP_HEADER_LEN + data.len();
     let mut udp = Vec::with_capacity(total_len);
 
@@ -167,11 +198,11 @@ pub fn send_unchecked(dst_ip: Ipv4Addr, src_port: u16, dst_port: u16, data: &[u8
     udp.push(0); // Checksum (0 = disabled for now)
     udp.extend_from_slice(data);
 
-    super::ipv4::send_ipv4(dst_ip, super::ipv4::PROTO_UDP, &udp)
+    super::ipv4::send_ipv4_in(stack, dst_ip, super::ipv4::PROTO_UDP, &udp)
 }
 
 /// Send a UDP datagram with raw IP (for DHCP before config)
-pub fn send_raw(
+pub(super) fn send_raw(
     src_ip: Ipv4Addr,
     dst_ip: Ipv4Addr,
     dst_mac: super::types::MacAddr,
@@ -197,7 +228,8 @@ pub fn send_raw(
 
 /// Receive a UDP datagram on a bound port (non-blocking)
 pub fn recv(port: u16) -> Option<UdpDatagram> {
-    let mut ports = UDP_PORTS.lock();
+    let stack = &*namespace::current();
+    let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if let Some(cfg) = map.get_mut(&port) {
             return cfg.queue.pop_front();
@@ -208,7 +240,8 @@ pub fn recv(port: u16) -> Option<UdpDatagram> {
 
 /// Return the number of bytes in the first queued datagram for a bound port.
 pub fn recv_available(port: u16) -> u32 {
-    let ports = UDP_PORTS.lock();
+    let stack = &*namespace::current();
+    let ports = stack.udp.lock();
     if let Some(map) = ports.as_ref() {
         if let Some(cfg) = map.get(&port) {
             return cfg
@@ -241,7 +274,7 @@ pub fn recv_timeout(port: u16, timeout_ticks: u32) -> Option<UdpDatagram> {
 }
 
 /// Handle an incoming UDP packet
-pub fn handle_udp(pkt: &Ipv4Packet<'_>) {
+pub fn handle_udp(stack: &NetworkNamespace, pkt: &Ipv4Packet<'_>) {
     let data = pkt.payload;
     if data.len() < UDP_HEADER_LEN {
         return;
@@ -259,13 +292,13 @@ pub fn handle_udp(pkt: &Ipv4Packet<'_>) {
         length
     );
 
-    if (length as usize) > data.len() {
+    if (length as usize) < UDP_HEADER_LEN || (length as usize) > data.len() {
         return;
     }
 
     let payload = &data[UDP_HEADER_LEN..(length as usize)];
 
-    let mut ports = UDP_PORTS.lock();
+    let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if let Some(cfg) = map.get_mut(&dst_port) {
             if cfg.queue.len() < MAX_QUEUE_LEN {
@@ -283,6 +316,7 @@ pub fn handle_udp(pkt: &Ipv4Packet<'_>) {
 
 /// Send a UDP datagram over IPv6.
 pub fn send_v6(dst_ip: Ipv6Addr, src_port: u16, dst_port: u16, data: &[u8]) -> bool {
+    let stack = &*namespace::current();
     let total_len = UDP_HEADER_LEN + data.len();
     let mut udp = Vec::with_capacity(total_len);
 
@@ -298,8 +332,10 @@ pub fn send_v6(dst_ip: Ipv6Addr, src_port: u16, dst_port: u16, data: &[u8]) -> b
     udp.extend_from_slice(data);
 
     // Compute UDP checksum with IPv6 pseudo-header (mandatory per RFC 8200)
-    let cfg = super::config();
-    let src_ip = if dst_ip.is_link_local() || dst_ip.is_multicast() {
+    let cfg = stack.config();
+    let src_ip = if dst_ip.is_loopback() {
+        Ipv6Addr::LOOPBACK
+    } else if dst_ip.is_link_local() || dst_ip.is_multicast() {
         cfg.ipv6_link_local
     } else if !cfg.ipv6_addr.is_unspecified() {
         cfg.ipv6_addr
@@ -331,11 +367,11 @@ pub fn send_v6(dst_ip: Ipv6Addr, src_port: u16, dst_port: u16, data: &[u8]) -> b
     udp[6] = (cksum >> 8) as u8;
     udp[7] = (cksum & 0xFF) as u8;
 
-    super::ipv6::send_ipv6(dst_ip, super::ipv6::PROTO_UDP, &udp)
+    super::ipv6::send_ipv6_in(stack, dst_ip, super::ipv6::PROTO_UDP, &udp)
 }
 
 /// Handle an incoming UDP packet from IPv6.
-pub fn handle_udp_v6(pkt: &super::ipv6::Ipv6Packet<'_>) {
+pub fn handle_udp_v6(stack: &NetworkNamespace, pkt: &super::ipv6::Ipv6Packet<'_>) {
     let data = pkt.payload;
     if data.len() < UDP_HEADER_LEN {
         return;
@@ -345,13 +381,13 @@ pub fn handle_udp_v6(pkt: &super::ipv6::Ipv6Packet<'_>) {
     let dst_port = ((data[2] as u16) << 8) | data[3] as u16;
     let length = ((data[4] as u16) << 8) | data[5] as u16;
 
-    if (length as usize) > data.len() {
+    if (length as usize) < UDP_HEADER_LEN || (length as usize) > data.len() {
         return;
     }
 
     let payload = &data[UDP_HEADER_LEN..(length as usize)];
 
-    let mut ports = UDP_PORTS.lock();
+    let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if let Some(cfg) = map.get_mut(&dst_port) {
             if cfg.queue.len() < MAX_QUEUE_LEN {
@@ -367,8 +403,9 @@ pub fn handle_udp_v6(pkt: &super::ipv6::Ipv6Packet<'_>) {
 
 /// List all bound UDP ports with owner and queue info.
 pub fn list_bindings() -> Vec<UdpBindInfo> {
+    let stack = &*namespace::current();
     let mut result = Vec::new();
-    let ports = UDP_PORTS.lock();
+    let ports = stack.udp.lock();
     if let Some(map) = ports.as_ref() {
         for (&port, cfg) in map.iter() {
             result.push(UdpBindInfo {

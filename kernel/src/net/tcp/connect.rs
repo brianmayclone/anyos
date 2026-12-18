@@ -3,10 +3,10 @@
 //! Implements `connect()`, `listen()`, `accept()`, `close()`,
 //! `close_listener()`, `shutdown_write()`, and `status()`.
 
+use crate::net::namespace;
 use super::send::{send_segment, send_segment_v6, send_syn_segment, send_syn_segment_v6};
 use super::tcb::*;
 use super::util::{alloc_ephemeral_port, insert_slot_hash, remove_slot_hash};
-use super::{TCP_ACTIVE_OPENS, TCP_CONNECTIONS, TCP_PASSIVE_OPENS};
 use crate::net::types::{Ipv4Addr, Ipv6Addr};
 use core::sync::atomic::Ordering;
 
@@ -19,18 +19,19 @@ pub enum ConnectStatus {
 
 /// Active open: connect to a remote host. Returns socket ID or u32::MAX on error.
 pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
-    let cfg = crate::net::config();
+    let stack = &*namespace::current();
+    let cfg = stack.config();
     let local_ip = if remote_ip.0[0] == 127 {
         Ipv4Addr([127, 0, 0, 1])
     } else {
         cfg.ip
     };
-    let local_port = alloc_ephemeral_port();
+    let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();
 
     // Find a free slot and insert TCB
     let slot_id = {
-        let mut conns = TCP_CONNECTIONS.lock();
+        let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
             Some(t) => t,
             None => return u32::MAX,
@@ -44,7 +45,7 @@ pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
                 tcb.owner_tid = tid;
                 *slot = Some(tcb);
-                insert_slot_hash(table, i);
+                insert_slot_hash(stack, table, i);
                 found = Some(i);
                 break;
             }
@@ -57,7 +58,7 @@ pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
 
     // Send SYN (outside lock!)
     let iss = {
-        let conns = TCP_CONNECTIONS.lock();
+        let conns = stack.tcp.lock();
         let table = match conns.as_ref() {
             Some(t) => t,
             None => return u32::MAX,
@@ -74,11 +75,11 @@ pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
         remote_port,
         local_port
     );
-    TCP_ACTIVE_OPENS.fetch_add(1, Ordering::Relaxed);
-    if !send_syn_segment(local_ip, local_port, remote_ip, remote_port, iss, 0, SYN) {
-        let mut conns = TCP_CONNECTIONS.lock();
+    stack.active_opens.fetch_add(1, Ordering::Relaxed);
+    if !send_syn_segment(stack, local_ip, local_port, remote_ip, remote_port, iss, 0, SYN) {
+        let mut conns = stack.tcp.lock();
         if let Some(table) = conns.as_mut() {
-            remove_slot_hash(table, slot_id);
+            remove_slot_hash(stack, table, slot_id);
             table[slot_id] = None;
         }
         return u32::MAX;
@@ -88,8 +89,9 @@ pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
 }
 
 pub fn connect_status(socket_id: u32) -> ConnectStatus {
+    let stack = &*namespace::current();
     let slot_id = socket_id as usize;
-    let mut conns = TCP_CONNECTIONS.lock();
+    let mut conns = stack.tcp.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
         None => return ConnectStatus::Failed,
@@ -104,12 +106,12 @@ pub fn connect_status(socket_id: u32) -> ConnectStatus {
         }
         TcpState::Closed => {
             tcb.waiting_tid = 0;
-            remove_slot_hash(table, slot_id);
+            remove_slot_hash(stack, table, slot_id);
             table[slot_id] = None;
             ConnectStatus::Failed
         }
         _ if tcb.reset_received => {
-            remove_slot_hash(table, slot_id);
+            remove_slot_hash(stack, table, slot_id);
             table[slot_id] = None;
             ConnectStatus::Failed
         }
@@ -119,7 +121,8 @@ pub fn connect_status(socket_id: u32) -> ConnectStatus {
 
 /// Start an IPv6 active open without blocking.
 pub fn connect_start_v6(remote_ip: Ipv6Addr, remote_port: u16) -> u32 {
-    let cfg = crate::net::config();
+    let stack = &*namespace::current();
+    let cfg = stack.config();
     let local_ip6 = if remote_ip.is_loopback() {
         Ipv6Addr::LOOPBACK
     } else if remote_ip.is_link_local() {
@@ -133,11 +136,11 @@ pub fn connect_start_v6(remote_ip: Ipv6Addr, remote_port: u16) -> u32 {
         return u32::MAX;
     }
 
-    let local_port = alloc_ephemeral_port();
+    let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();
 
     let (slot_id, iss) = {
-        let mut conns = TCP_CONNECTIONS.lock();
+        let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
             Some(t) => t,
             None => return u32::MAX,
@@ -162,11 +165,11 @@ pub fn connect_start_v6(remote_ip: Ipv6Addr, remote_port: u16) -> u32 {
         }
     };
 
-    TCP_ACTIVE_OPENS.fetch_add(1, Ordering::Relaxed);
-    if !send_syn_segment_v6(local_ip6, local_port, remote_ip, remote_port, iss, 0, SYN) {
-        let mut conns = TCP_CONNECTIONS.lock();
+    stack.active_opens.fetch_add(1, Ordering::Relaxed);
+    if !send_syn_segment_v6(stack, local_ip6, local_port, remote_ip, remote_port, iss, 0, SYN) {
+        let mut conns = stack.tcp.lock();
         if let Some(table) = conns.as_mut() {
-            remove_slot_hash(table, slot_id as usize);
+            remove_slot_hash(stack, table, slot_id as usize);
             table[slot_id as usize] = None;
         }
         return u32::MAX;
@@ -177,6 +180,7 @@ pub fn connect_start_v6(remote_ip: Ipv6Addr, remote_port: u16) -> u32 {
 
 /// Active open: connect to a remote host. Returns socket ID or u32::MAX on error.
 pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32 {
+    let stack = &*namespace::current();
     let socket_id = connect_start(remote_ip, remote_port);
     if socket_id == u32::MAX {
         return u32::MAX;
@@ -203,7 +207,7 @@ pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32
         }
 
         {
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             let table = match conns.as_mut() {
                 Some(t) => t,
                 None => return u32::MAX,
@@ -218,10 +222,10 @@ pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32
         let now = crate::arch::hal::timer_current_ticks();
         if now.wrapping_sub(start) >= timeout_ticks {
             crate::serial_verbose_println!("TCP: connect timeout");
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             if let Some(table) = conns.as_mut() {
                 let slot_id = socket_id as usize;
-                remove_slot_hash(table, slot_id);
+                remove_slot_hash(stack, table, slot_id);
                 table[slot_id] = None;
             }
             return u32::MAX;
@@ -235,6 +239,7 @@ pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32
 
 /// Active open over IPv6: connect to a remote host.
 pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> u32 {
+    let stack = &*namespace::current();
     let socket_id = connect_start_v6(remote_ip, remote_port);
     if socket_id == u32::MAX {
         return u32::MAX;
@@ -252,7 +257,7 @@ pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> 
         }
 
         {
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             let table = match conns.as_mut() {
                 Some(t) => t,
                 None => return u32::MAX,
@@ -266,9 +271,9 @@ pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> 
 
         let now = crate::arch::hal::timer_current_ticks();
         if now.wrapping_sub(start) >= timeout_ticks {
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             if let Some(table) = conns.as_mut() {
-                remove_slot_hash(table, socket_id as usize);
+                remove_slot_hash(stack, table, socket_id as usize);
                 table[socket_id as usize] = None;
             }
             return u32::MAX;
@@ -286,10 +291,11 @@ pub fn listen(port: u16, backlog: u16) -> u32 {
 /// Choose a port from the same sequence as outgoing connections and skip
 /// existing native listeners and connections. LXE also checks its bound FDs.
 pub(crate) fn available_port() -> Option<u16> {
-    let conns = TCP_CONNECTIONS.lock();
+    let stack = &*namespace::current();
+    let conns = stack.tcp.lock();
     let table = conns.as_ref()?;
     (0..=table.len())
-        .map(|_| alloc_ephemeral_port())
+        .map(|_| alloc_ephemeral_port(stack))
         .find(|port| !table.iter().flatten().any(|tcb| tcb.local_port == *port))
 }
 
@@ -298,9 +304,10 @@ pub(crate) fn listen_on(
     _backlog: u16,
     address: Option<crate::net::types::IpAddr>,
 ) -> u32 {
-    let cfg = crate::net::config();
+    let stack = &*namespace::current();
+    let cfg = stack.config();
     let tid = crate::task::scheduler::current_tid();
-    let mut conns = TCP_CONNECTIONS.lock();
+    let mut conns = stack.tcp.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
         None => return u32::MAX,
@@ -350,8 +357,9 @@ pub(crate) fn listen_on(
 /// Inspect the completed passive opens without consuming one or touching
 /// the listener's waiting thread. Callers perform network polling separately.
 pub(crate) fn listener_readiness(listener_id: u32, ipv6: bool) -> Option<(bool, u32)> {
+    let stack = &*namespace::current();
     let lid = listener_id as usize;
-    let conns = TCP_CONNECTIONS.lock();
+    let conns = stack.tcp.lock();
     let table = conns.as_ref()?;
     let listener = table.get(lid)?.as_ref()?;
     if listener.state != TcpState::Listen {
@@ -364,6 +372,7 @@ pub(crate) fn listener_readiness(listener_id: u32, ipv6: bool) -> Option<(bool, 
 /// Accept a connection from a listening socket.
 /// Blocks until a connection is established or timeout.
 pub fn accept(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv4Addr, u16) {
+    let stack = &*namespace::current();
     let lid = listener_id as usize;
     if lid >= MAX_CONNECTIONS {
         return (u32::MAX, Ipv4Addr([0; 4]), 0);
@@ -377,7 +386,7 @@ pub fn accept(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv4Addr, u16) {
 
     loop {
         {
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             let table = match conns.as_mut() {
                 Some(t) => t,
                 None => return (u32::MAX, Ipv4Addr([0; 4]), 0),
@@ -418,7 +427,7 @@ pub fn accept(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv4Addr, u16) {
                         rip,
                         rport
                     );
-                    TCP_PASSIVE_OPENS.fetch_add(1, Ordering::Relaxed);
+                    stack.passive_opens.fetch_add(1, Ordering::Relaxed);
                     return (i as u32, rip, rport);
                 }
             }
@@ -445,6 +454,7 @@ pub fn accept(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv4Addr, u16) {
 
 /// Accept an IPv6 connection from a listening socket.
 pub fn accept_v6(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv6Addr, u16) {
+    let stack = &*namespace::current();
     let lid = listener_id as usize;
     if lid >= MAX_CONNECTIONS {
         return (u32::MAX, Ipv6Addr::UNSPECIFIED, 0);
@@ -457,7 +467,7 @@ pub fn accept_v6(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv6Addr, u16) {
 
     loop {
         {
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             let table = match conns.as_mut() {
                 Some(t) => t,
                 None => return (u32::MAX, Ipv6Addr::UNSPECIFIED, 0),
@@ -490,7 +500,7 @@ pub fn accept_v6(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv6Addr, u16) {
                     if let Some(listener) = table[lid].as_mut() {
                         listener.waiting_tid = 0;
                     }
-                    TCP_PASSIVE_OPENS.fetch_add(1, Ordering::Relaxed);
+                    stack.passive_opens.fetch_add(1, Ordering::Relaxed);
                     return (i as u32, rip, rport);
                 }
             }
@@ -516,12 +526,13 @@ pub fn accept_v6(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv6Addr, u16) {
 
 /// Close a listening socket. Also cleans up any pending (unaccepted) connections.
 pub fn close_listener(socket_id: u32) -> u32 {
+    let stack = &*namespace::current();
     let id = socket_id as usize;
     if id >= MAX_CONNECTIONS {
         return u32::MAX;
     }
 
-    let mut conns = TCP_CONNECTIONS.lock();
+    let mut conns = stack.tcp.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
         None => return u32::MAX,
@@ -543,12 +554,12 @@ pub fn close_listener(socket_id: u32) -> u32 {
             .map(|tcb| tcb.parent_listener == Some(id as u16) && !tcb.accepted)
             .unwrap_or(false);
         if is_pending {
-            remove_slot_hash(table, i);
+            remove_slot_hash(stack, table, i);
             table[i] = None;
         }
     }
 
-    remove_slot_hash(table, id);
+    remove_slot_hash(stack, table, id);
     table[id] = None;
     crate::serial_verbose_println!("TCP: listener socket {} closed", id);
     0
@@ -556,6 +567,7 @@ pub fn close_listener(socket_id: u32) -> u32 {
 
 /// Close a TCP connection. Sends FIN, waits for ACK.
 pub fn close(socket_id: u32) -> u32 {
+    let stack = &*namespace::current();
     let id = socket_id as usize;
     if id >= MAX_CONNECTIONS {
         return u32::MAX;
@@ -563,7 +575,7 @@ pub fn close(socket_id: u32) -> u32 {
 
     // Check if it's a listener
     {
-        let conns = TCP_CONNECTIONS.lock();
+        let conns = stack.tcp.lock();
         if let Some(table) = conns.as_ref() {
             if let Some(tcb) = &table[id] {
                 if tcb.state == TcpState::Listen {
@@ -581,7 +593,7 @@ pub fn close(socket_id: u32) -> u32 {
         V6(Ipv6Addr, u16, Ipv6Addr, u16, u32, u32, u16),
     }
     let send_info: Option<CloseInfo> = {
-        let mut conns = TCP_CONNECTIONS.lock();
+        let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
             Some(t) => t,
             None => return u32::MAX,
@@ -638,12 +650,12 @@ pub fn close(socket_id: u32) -> u32 {
                 }
             }
             TcpState::Closed => {
-                remove_slot_hash(table, id);
+                remove_slot_hash(stack, table, id);
                 table[id] = None;
                 return 0;
             }
             _ => {
-                remove_slot_hash(table, id);
+                remove_slot_hash(stack, table, id);
                 table[id] = None;
                 return 0;
             }
@@ -651,12 +663,12 @@ pub fn close(socket_id: u32) -> u32 {
     };
 
     match send_info {
-        Some(CloseInfo::Drain(key)) => super::stream::pump(socket_id, key),
+        Some(CloseInfo::Drain(key)) => super::stream::pump_in(stack, socket_id, key),
         Some(CloseInfo::V4(lip, lp, rip, rp, seq, ack_num, win)) => {
-            send_segment(lip, lp, rip, rp, seq, ack_num, FIN | ACK, win, &[]);
+            send_segment(stack, lip, lp, rip, rp, seq, ack_num, FIN | ACK, win, &[]);
         }
         Some(CloseInfo::V6(lip6, lp, rip6, rp, seq, ack_num, win)) => {
-            send_segment_v6(lip6, lp, rip6, rp, seq, ack_num, FIN | ACK, win, &[]);
+            send_segment_v6(stack, lip6, lp, rip6, rp, seq, ack_num, FIN | ACK, win, &[]);
         }
         None => {}
     }
@@ -669,7 +681,7 @@ pub fn close(socket_id: u32) -> u32 {
         crate::net::poll();
 
         {
-            let mut conns = TCP_CONNECTIONS.lock();
+            let mut conns = stack.tcp.lock();
             let table = match conns.as_mut() {
                 Some(t) => t,
                 None => return 0,
@@ -677,7 +689,7 @@ pub fn close(socket_id: u32) -> u32 {
             let state = table[id].as_ref().map(|tcb| tcb.state);
             match state {
                 Some(TcpState::Closed) => {
-                    remove_slot_hash(table, id);
+                    remove_slot_hash(stack, table, id);
                     table[id] = None;
                     return 0;
                 }
@@ -694,7 +706,7 @@ pub fn close(socket_id: u32) -> u32 {
             }
             if let Some(tcb) = &table[id] {
                 if tcb.reset_received {
-                    remove_slot_hash(table, id);
+                    remove_slot_hash(stack, table, id);
                     table[id] = None;
                     return 0;
                 }
@@ -709,7 +721,7 @@ pub fn close(socket_id: u32) -> u32 {
                 V6(Ipv6Addr, u16, Ipv6Addr, u16, u32, u32),
             }
             let rst_info = {
-                let mut conns = TCP_CONNECTIONS.lock();
+                let mut conns = stack.tcp.lock();
                 let table = match conns.as_mut() {
                     Some(t) => t,
                     None => return 0,
@@ -735,16 +747,16 @@ pub fn close(socket_id: u32) -> u32 {
                         )
                     }
                 });
-                remove_slot_hash(table, id);
+                remove_slot_hash(stack, table, id);
                 table[id] = None;
                 info
             };
             match rst_info {
                 Some(RstInfo::V4(lip, lp, rip, rp, sn, rn)) => {
-                    send_segment(lip, lp, rip, rp, sn, rn, RST, 0, &[]);
+                    send_segment(stack, lip, lp, rip, rp, sn, rn, RST, 0, &[]);
                 }
                 Some(RstInfo::V6(lip6, lp, rip6, rp, sn, rn)) => {
-                    send_segment_v6(lip6, lp, rip6, rp, sn, rn, RST, 0, &[]);
+                    send_segment_v6(stack, lip6, lp, rip6, rp, sn, rn, RST, 0, &[]);
                 }
                 None => {}
             }
@@ -758,11 +770,12 @@ pub fn close(socket_id: u32) -> u32 {
 
 /// Get connection state. Returns TcpState as u32, or u32::MAX if not found.
 pub fn status(socket_id: u32) -> u32 {
+    let stack = &*namespace::current();
     let id = socket_id as usize;
     if id >= MAX_CONNECTIONS {
         return u32::MAX;
     }
-    let conns = TCP_CONNECTIONS.lock();
+    let conns = stack.tcp.lock();
     let table = match conns.as_ref() {
         Some(t) => t,
         None => return u32::MAX,
@@ -775,6 +788,7 @@ pub fn status(socket_id: u32) -> u32 {
 
 /// Half-close (SHUT_WR): send FIN but don't block. Connection can still receive.
 pub fn shutdown_write(socket_id: u32) -> u32 {
+    let stack = &*namespace::current();
     let id = socket_id as usize;
     if id >= MAX_CONNECTIONS {
         return u32::MAX;
@@ -785,7 +799,7 @@ pub fn shutdown_write(socket_id: u32) -> u32 {
         V6(Ipv6Addr, u16, Ipv6Addr, u16, u32, u32, u16),
     }
     let send_info: Option<ShutInfo> = {
-        let mut conns = TCP_CONNECTIONS.lock();
+        let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
             Some(t) => t,
             None => return u32::MAX,
@@ -832,10 +846,10 @@ pub fn shutdown_write(socket_id: u32) -> u32 {
 
     match send_info {
         Some(ShutInfo::V4(lip, lp, rip, rp, seq, ack_num, win)) => {
-            send_segment(lip, lp, rip, rp, seq, ack_num, FIN | ACK, win, &[]);
+            send_segment(stack, lip, lp, rip, rp, seq, ack_num, FIN | ACK, win, &[]);
         }
         Some(ShutInfo::V6(lip6, lp, rip6, rp, seq, ack_num, win)) => {
-            send_segment_v6(lip6, lp, rip6, rp, seq, ack_num, FIN | ACK, win, &[]);
+            send_segment_v6(stack, lip6, lp, rip6, rp, seq, ack_num, FIN | ACK, win, &[]);
         }
         None => {}
     }

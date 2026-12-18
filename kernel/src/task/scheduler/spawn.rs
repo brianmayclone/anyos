@@ -52,8 +52,13 @@ pub fn spawn_blocked(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
         // Set parent_tid inside the same lock (avoids separate lock acquisition).
         let caller_tid = sched.per_cpu[get_cpu_id()].current_tid.unwrap_or(0);
         if caller_tid != 0 {
+            // Inherit before the new process or worker can run. LXE clone
+            // may subsequently provide a distinct CLONE_NEWNET binding.
+            let network = sched.find_idx(caller_tid)
+                .and_then(|i| sched.threads[i].linux_identity.network.clone());
             if let Some(t) = sched.threads.iter_mut().find(|t| t.tid == new_tid) {
                 t.parent_tid = caller_tid;
+                t.linux_identity.network = network;
             }
         }
         new_tid

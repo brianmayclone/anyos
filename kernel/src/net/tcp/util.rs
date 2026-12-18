@@ -4,11 +4,11 @@
 //! RST generation, ephemeral port allocation, connection cleanup,
 //! and connection listing for `netstat`.
 
+use crate::net::namespace::{self, NetworkNamespace};
 use super::send::send_segment;
 use super::tcb::*;
-use super::{conn_hash_insert, conn_hash_remove, TCP_CONNECTIONS};
+use super::{conn_hash_insert, conn_hash_remove};
 use crate::net::types::Ipv4Addr;
-use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 // ── Sequence number comparison (wrapping-safe) ──────────────────────
@@ -30,11 +30,9 @@ pub(crate) fn is_seq_lte(a: u32, b: u32) -> bool {
 
 // ── Ephemeral port allocation ───────────────────────────────────────
 
-static NEXT_PORT: Spinlock<u16> = Spinlock::new(49152);
-
 /// Allocate the next ephemeral port (49152–65535 range, wrapping).
-pub(crate) fn alloc_ephemeral_port() -> u16 {
-    let mut port = NEXT_PORT.lock();
+pub(crate) fn alloc_ephemeral_port(stack: &NetworkNamespace) -> u16 {
+    let mut port = stack.next_port.lock();
     let p = *port;
     *port = if p >= 65535 { 49152 } else { p + 1 };
     p
@@ -43,7 +41,8 @@ pub(crate) fn alloc_ephemeral_port() -> u16 {
 /// A Linux socket's last descriptor (including fork/dup) owns its lifetime.
 /// Its accepting or connecting pthread can exit while another still uses it.
 pub(crate) fn own_by_descriptor(id: u32) {
-    let mut connections = TCP_CONNECTIONS.lock();
+    let stack = &*namespace::current();
+    let mut connections = stack.tcp.lock();
     if let Some(Some(tcb)) = connections
         .as_mut()
         .and_then(|table| table.get_mut(id as usize))
@@ -53,19 +52,19 @@ pub(crate) fn own_by_descriptor(id: u32) {
 }
 
 /// Insert an IPv4 connection into the fast 4-tuple hash.
-pub(crate) fn insert_slot_hash(table: &[Option<Tcb>], idx: usize) {
+pub(crate) fn insert_slot_hash(stack: &NetworkNamespace, table: &[Option<Tcb>], idx: usize) {
     if let Some(tcb) = table.get(idx).and_then(|slot| slot.as_ref()) {
         if !tcb.is_ipv6 && tcb.state != TcpState::Listen {
-            conn_hash_insert(tcb.local_port, tcb.remote_port, &tcb.remote_ip, idx);
+            conn_hash_insert(stack, tcb.local_port, tcb.remote_port, &tcb.remote_ip, idx);
         }
     }
 }
 
 /// Remove an IPv4 connection from the fast 4-tuple hash.
-pub(crate) fn remove_slot_hash(table: &[Option<Tcb>], idx: usize) {
+pub(crate) fn remove_slot_hash(stack: &NetworkNamespace, table: &[Option<Tcb>], idx: usize) {
     if let Some(tcb) = table.get(idx).and_then(|slot| slot.as_ref()) {
         if !tcb.is_ipv6 && tcb.state != TcpState::Listen {
-            conn_hash_remove(tcb.local_port, tcb.remote_port, &tcb.remote_ip);
+            conn_hash_remove(stack, tcb.local_port, tcb.remote_port, &tcb.remote_ip);
         }
     }
 }
@@ -73,13 +72,13 @@ pub(crate) fn remove_slot_hash(table: &[Option<Tcb>], idx: usize) {
 // ── RST generation ──────────────────────────────────────────────────
 
 /// Send a RST for an unexpected segment (no matching connection).
-pub(crate) fn send_rst(seg: &TcpSegment) {
-    let cfg = crate::net::config();
+pub(crate) fn send_rst(stack: &NetworkNamespace, seg: &TcpSegment) {
+    let cfg = stack.config();
     if seg.flags & RST != 0 {
         return; // Never RST a RST
     }
     if seg.flags & ACK != 0 {
-        send_segment(
+        send_segment(stack,
             cfg.ip,
             seg.dst_port,
             seg.src_ip,
@@ -96,7 +95,7 @@ pub(crate) fn send_rst(seg: &TcpSegment) {
             .wrapping_add(seg.payload.len() as u32)
             .wrapping_add(if seg.flags & SYN != 0 { 1 } else { 0 })
             .wrapping_add(if seg.flags & FIN != 0 { 1 } else { 0 });
-        send_segment(
+        send_segment(stack,
             cfg.ip,
             seg.dst_port,
             seg.src_ip,
@@ -116,12 +115,16 @@ pub(crate) fn send_rst(seg: &TcpSegment) {
 /// Called from sys_exit() when a process terminates.
 /// Sends RST for established connections and frees listener slots + pending connections.
 pub fn cleanup_for_thread(tid: u32) {
+    namespace::for_each(|stack| cleanup_in(stack, tid));
+}
+
+fn cleanup_in(stack: &NetworkNamespace, tid: u32) {
     let mut rst_list: [(Ipv4Addr, u16, Ipv4Addr, u16, u32, u32); 16] =
         [(Ipv4Addr([0; 4]), 0, Ipv4Addr([0; 4]), 0, 0, 0); 16];
     let mut rst_count = 0usize;
 
     {
-        let mut conns = TCP_CONNECTIONS.lock();
+        let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
             Some(t) => t,
             None => return,
@@ -155,11 +158,11 @@ pub fn cleanup_for_thread(tid: u32) {
                                 rst_count += 1;
                             }
                         }
-                        remove_slot_hash(table, j);
+                        remove_slot_hash(stack, table, j);
                         table[j] = None;
                     }
                 }
-                remove_slot_hash(table, i);
+                remove_slot_hash(stack, table, i);
                 table[i] = None;
                 crate::serial_verbose_println!(
                     "TCP: cleanup listener socket {} for TID {}",
@@ -200,7 +203,7 @@ pub fn cleanup_for_thread(tid: u32) {
                         _ => {}
                     }
                 }
-                remove_slot_hash(table, i);
+                remove_slot_hash(stack, table, i);
                 table[i] = None;
                 crate::serial_verbose_println!("TCP: cleanup socket {} for TID {}", i, tid);
             }
@@ -211,7 +214,7 @@ pub fn cleanup_for_thread(tid: u32) {
     for k in 0..rst_count {
         let (lip, lp, rip, rp, seq, ack) = rst_list[k];
         if rp != 0 {
-            send_segment(lip, lp, rip, rp, seq, ack, RST | ACK, 0, &[]);
+            send_segment(stack, lip, lp, rip, rp, seq, ack, RST | ACK, 0, &[]);
         }
     }
 }
@@ -231,8 +234,9 @@ pub struct TcpConnInfo {
 
 /// List all active TCP connections and listeners.
 pub fn list_connections() -> Vec<TcpConnInfo> {
+    let stack = &*namespace::current();
     let mut result = Vec::new();
-    let conns = TCP_CONNECTIONS.lock();
+    let conns = stack.tcp.lock();
     let table = match conns.as_ref() {
         Some(t) => t,
         None => return result,

@@ -143,7 +143,9 @@ fn address(p: u64, n: u64, bind: bool) -> Result<(Address<'static>, Vec<u8>), i3
     }
     let name = &bytes[2..];
     if name[0] == 0 {
-        return Ok((Address::Name(Cow::Owned(name.to_vec()), 0), bytes));
+        // Abstract UNIX names belong to the network namespace. A
+        // filesystem socket continues to be keyed by its backing volume.
+        return Ok((Address::Name(Cow::Owned(name.to_vec()), netns::current_id()), bytes));
     }
     let path = core::str::from_utf8(name.split(|b| *b == 0).next().unwrap()).map_err(|_| EINVAL)?;
     let translated = linux_translate_path(path);

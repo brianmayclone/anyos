@@ -24,9 +24,9 @@ pub(crate) mod tcb;
 pub(crate) mod timer;
 pub(crate) mod util;
 
-use crate::sync::spinlock::Spinlock;
+use crate::net::namespace::{self, NetworkNamespace};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::Ordering;
 use tcb::{Tcb, MAX_CONNECTIONS};
 
 // ── Re-exports (public API — must match old tcp.rs signatures) ──────
@@ -35,14 +35,9 @@ pub use tcb::TcpState;
 #[allow(unused_imports)]
 pub use util::{cleanup_for_thread, list_connections, TcpConnInfo};
 
-// ── Global TCP connection table ─────────────────────────────────────
-
-pub(crate) static TCP_CONNECTIONS: Spinlock<Option<Vec<Option<Tcb>>>> = Spinlock::new(None);
-
 // ── Connection hash index for O(1) lookup ──────────────────────────
 // Maps 4-tuple hash → slot index. Avoids O(n) linear scan per packet.
-const CONN_HASH_SIZE: usize = 256; // Must be power of 2
-pub(crate) static mut CONN_HASH: [u16; CONN_HASH_SIZE] = [0xFFFF; CONN_HASH_SIZE];
+pub(super) const CONN_HASH_SIZE: usize = 256; // Must be power of 2
 
 /// Hash a TCP 4-tuple to a hash table index.
 #[inline]
@@ -64,44 +59,32 @@ pub(crate) fn conn_hash_4tuple(
 
 /// Update the hash index when a connection is created or changes slot.
 pub(crate) fn conn_hash_insert(
+    stack: &NetworkNamespace,
     local_port: u16,
     remote_port: u16,
     remote_ip: &crate::net::types::Ipv4Addr,
     slot: usize,
 ) {
     let h = conn_hash_4tuple(local_port, remote_port, remote_ip);
-    unsafe {
-        CONN_HASH[h] = slot as u16;
-    }
+    stack.hints[h].store(slot as u16, Ordering::Relaxed);
 }
 
 /// Remove a connection from the hash index.
 pub(crate) fn conn_hash_remove(
+    stack: &NetworkNamespace,
     local_port: u16,
     remote_port: u16,
     remote_ip: &crate::net::types::Ipv4Addr,
 ) {
     let h = conn_hash_4tuple(local_port, remote_port, remote_ip);
-    unsafe {
-        CONN_HASH[h] = 0xFFFF;
-    }
+    stack.hints[h].store(u16::MAX, Ordering::Relaxed);
 }
-
-// ── Global TCP statistics ───────────────────────────────────────────
-
-pub(crate) static TCP_ACTIVE_OPENS: AtomicU64 = AtomicU64::new(0);
-pub(crate) static TCP_PASSIVE_OPENS: AtomicU64 = AtomicU64::new(0);
-pub(crate) static TCP_SEGMENTS_SENT: AtomicU64 = AtomicU64::new(0);
-pub(crate) static TCP_SEGMENTS_RECV: AtomicU64 = AtomicU64::new(0);
-pub(crate) static TCP_RETRANSMITS: AtomicU64 = AtomicU64::new(0);
-pub(crate) static TCP_RESETS_SENT: AtomicU64 = AtomicU64::new(0);
-pub(crate) static TCP_CONN_ERRORS: AtomicU64 = AtomicU64::new(0);
 
 // ── Initialization ──────────────────────────────────────────────────
 
 /// Initialize the TCP connection table. Must be called before `connect()`.
 pub fn init() {
-    let mut conns = TCP_CONNECTIONS.lock();
+    let mut conns = namespace::INITIAL.tcp.lock();
     let mut table = Vec::with_capacity(MAX_CONNECTIONS);
     for _ in 0..MAX_CONNECTIONS {
         table.push(None);
@@ -129,7 +112,8 @@ pub struct TcpStats {
 
 /// Get a snapshot of TCP protocol statistics.
 pub fn get_stats() -> TcpStats {
-    let conns = TCP_CONNECTIONS.lock();
+    let stack = &*namespace::current();
+    let conns = stack.tcp.lock();
     let established = match conns.as_ref() {
         Some(table) => table
             .iter()
@@ -142,13 +126,13 @@ pub fn get_stats() -> TcpStats {
         None => 0,
     };
     TcpStats {
-        active_opens: TCP_ACTIVE_OPENS.load(Ordering::Relaxed),
-        passive_opens: TCP_PASSIVE_OPENS.load(Ordering::Relaxed),
-        segments_sent: TCP_SEGMENTS_SENT.load(Ordering::Relaxed),
-        segments_recv: TCP_SEGMENTS_RECV.load(Ordering::Relaxed),
-        retransmits: TCP_RETRANSMITS.load(Ordering::Relaxed),
-        resets_sent: TCP_RESETS_SENT.load(Ordering::Relaxed),
-        conn_errors: TCP_CONN_ERRORS.load(Ordering::Relaxed),
+        active_opens: stack.active_opens.load(Ordering::Relaxed),
+        passive_opens: stack.passive_opens.load(Ordering::Relaxed),
+        segments_sent: stack.segments_sent.load(Ordering::Relaxed),
+        segments_recv: stack.segments_recv.load(Ordering::Relaxed),
+        retransmits: stack.retransmits.load(Ordering::Relaxed),
+        resets_sent: stack.resets_sent.load(Ordering::Relaxed),
+        conn_errors: stack.conn_errors.load(Ordering::Relaxed),
         curr_established: established,
     }
 }
@@ -190,8 +174,9 @@ pub(crate) fn local_endpoint(
     peer: crate::net::types::IpAddr,
     port: u16,
 ) -> Option<(crate::net::types::IpAddr, u16)> {
+    let stack = &*namespace::current();
     use crate::net::types::IpAddr;
-    let table = TCP_CONNECTIONS.lock();
+    let table = stack.tcp.lock();
     let tcb = table.as_ref()?.get(socket_id as usize)?.as_ref()?;
     if port != tcb.remote_port {
         return None;
@@ -264,17 +249,21 @@ pub fn shutdown_write(socket_id: u32) -> u32 {
 }
 
 /// Handle an incoming TCP segment (IPv4).
-pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
-    input::handle_tcp(pkt)
+pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
+    input::handle_tcp(stack, pkt)
 }
 
 /// Handle an incoming TCP segment (IPv6).
-pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
-    input::handle_tcp_v6(pkt)
+pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
+    input::handle_tcp_v6(stack, pkt)
 }
 
 /// Check retransmissions, flush delayed ACKs, TIME_WAIT cleanup.
 pub fn check_retransmissions() {
-    timer::check_retransmissions();
-    timer::check_fin_retransmissions();
+    namespace::for_each(maintain);
+}
+
+pub(super) fn maintain(stack: &NetworkNamespace) {
+    timer::check_retransmissions(stack);
+    timer::check_fin_retransmissions(stack);
 }

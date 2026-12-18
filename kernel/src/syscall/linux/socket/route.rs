@@ -1,4 +1,4 @@
-//! Read-only NETLINK_ROUTE snapshots and native primary interface changes.
+//! NETLINK_ROUTE snapshots and native primary interface changes.
 //! Each socket has one pending dump and a cursor shared by duplicate fds.
 use super::*;
 use crate::net::changes::{self, Change, Link, Topic};
@@ -40,6 +40,8 @@ pub(super) struct Route {
     pub cursor: u64,
     pub raw_read: bool,
     kind: u16,
+    single: bool,
+    ack: Option<[u8; 16]>,
     family: u8,
     seq: u32,
     dumps: u64,
@@ -59,7 +61,7 @@ impl Route {
     }
 
     pub fn readiness(self, protocol: u16) -> (bool, u64) {
-        let latest = if self.groups == 0 {
+        let latest = if self.groups == 0 || netns::current_id() != 0 {
             0
         } else if protocol == uevent::PROTOCOL {
             crate::drivers::hotplug::next_sequence()
@@ -123,7 +125,7 @@ fn allocate_port(
 ) -> Result<u32, i32> {
     let mut port = if want == 0 { 0x80000000 | id } else { want };
     while table.iter().any(|e| {
-        e.protocol == protocol && matches!(e.state, LinuxSocketState::Route(s) if s.port == port)
+        e.network == table[id as usize - 1].network && e.protocol == protocol && matches!(e.state, LinuxSocketState::Route(s) if s.port == port)
     }) {
         if want != 0 {
             return Err(EADDRINUSE);
@@ -142,7 +144,8 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
     let Some(index) = socket_index(id) else {
         return linux_err(EBADF);
     };
-    if groups & RTMGRP_LINK != 0 && socket_entry(id).is_some_and(|e| e.protocol == 0) {
+    let isolated = netns::current_id() != 0;
+    if !isolated && groups & RTMGRP_LINK != 0 && socket_entry(id).is_some_and(|e| e.protocol == 0) {
         changes::sample_link();
     }
     let mut table = LINUX_SOCKETS.lock();
@@ -165,7 +168,9 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
         Ok(port) => port,
         Err(errno) => return linux_err(errno),
     };
+    // Loopback has no physical link or NIC address notifications.
     let cursor = match (groups, protocol) {
+        _ if isolated => 0,
         (0, _) => 0,
         (_, uevent::PROTOCOL) => crate::drivers::hotplug::next_sequence(),
         _ => changes::next_sequence(),
@@ -179,6 +184,30 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
     0
 }
 
+// A single link query may select the same interface by index or by
+// IFLA_IFNAME. Reject conflicting selectors and unsupported filters.
+fn loopback_query(buf: &[u8], index: u32) -> bool {
+    if index > LO {
+        return false;
+    }
+    let mut attrs = &buf[32..];
+    let mut named = false;
+    while attrs.len() >= 4 {
+        let size = u16::from_le_bytes([attrs[0], attrs[1]]) as usize;
+        let padded = (size + 3) & !3;
+        if size < 4 || padded > attrs.len() {
+            return false;
+        }
+        match u16::from_le_bytes([attrs[2], attrs[3]]) {
+            3 if &attrs[4..size] == b"lo\0" && !named => named = true,
+            29 if size == 8 => {} // IFLA_EXT_MASK requests optional details
+            _ => return false,
+        }
+        attrs = &attrs[padded..];
+    }
+    attrs.is_empty() && (index == LO || named)
+}
+
 pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64 {
     if dest != 0 {
         match sockaddr(dest, dest_len) {
@@ -190,16 +219,34 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     if !(17..=4096).contains(&len) {
         return linux_err(EINVAL);
     }
-    let Some(buf) = handlers::helpers::copy_user_bytes(ptr, 17, 17) else {
+    let Some(buf) = handlers::helpers::copy_user_bytes(ptr, len as usize, 4096) else {
         return linux_err(EFAULT);
     };
     let word = |n: usize| u32::from_le_bytes(buf[n..n + 4].try_into().unwrap());
     let kind = u16::from_le_bytes([buf[4], buf[5]]);
     let flags = u16::from_le_bytes([buf[6], buf[7]]);
-    if word(0) as u64 != len
-        || flags & REQUEST_DUMP != REQUEST_DUMP
-        || !matches!(kind, RTM_GETLINK | RTM_GETADDR)
-    {
+    if word(0) as u64 != len {
+        return linux_err(EINVAL);
+    }
+    let single = flags == 1 || flags == 5; // NLM_F_REQUEST, optional NLM_F_ACK
+    if single && len >= 32 {
+        match kind {
+            RTM_GETLINK if loopback_query(&buf, word(20)) => {}
+            // Private stacks have an always-up loopback. Only this
+            // idempotent request can succeed. Never acknowledge a link
+            // creation, a down transition or a physical interface change.
+            RTM_NEWLINK if len == 32 && word(20) == LO && word(24) == IF_UP
+                && word(28) == IF_UP && netns::current_id() != 0 => {
+                if !netns::authorized() {
+                    return linux_err(EPERM);
+                }
+                if flags == 1 {
+                    return len;
+                }
+            }
+            _ => return linux_err(EOPNOTSUPP),
+        }
+    } else if flags & REQUEST_DUMP != REQUEST_DUMP || !matches!(kind, RTM_GETLINK | RTM_GETADDR) {
         return linux_err(EOPNOTSUPP);
     }
     let Some(index) = socket_index(id) else {
@@ -223,6 +270,8 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     }
     r.dumps = r.dumps.wrapping_add(1);
     r.kind = kind;
+    r.single = single;
+    r.ack = (single && flags & 4 != 0).then(|| buf[..16].try_into().unwrap());
     r.family = buf[16];
     r.seq = word(8);
     table[index].state = LinuxSocketState::Route(r);
@@ -248,7 +297,7 @@ fn receive_one(id: u32, key: u64, peek: bool) -> Result<(Route, Option<Change>),
         }
         return Ok((request, None));
     }
-    if r.groups == 0 {
+    if entry.network != 0 || r.groups == 0 {
         return Err(EAGAIN);
     }
     match r.notification() {
@@ -286,7 +335,7 @@ pub(super) fn recv(
     };
     let nonblock = flags & MSG_DONTWAIT != 0 || fd_nonblock(fd);
     let (request, change) = loop {
-        if route.groups & RTMGRP_LINK != 0 {
+        if entry.network == 0 && route.groups & RTMGRP_LINK != 0 {
             changes::poll_link();
         }
         match receive_one(id, entry.stream_key, flags & MSG_PEEK != 0) {
@@ -314,10 +363,18 @@ pub(super) fn recv(
     } else {
         match request.kind {
             RTM_GETLINK => dump.links(),
+            RTM_NEWLINK if request.single => {}
             RTM_GETADDR => dump.addresses(),
             _ => return linux_err(EINVAL),
         }
-        dump.message(NLMSG_DONE, |b| b.extend_from_slice(&0i32.to_le_bytes()));
+        if let Some(header) = request.ack {
+            dump.message(2, |b| { // NLMSG_ERROR with zero errno acknowledges success
+                b.extend_from_slice(&0i32.to_le_bytes());
+                b.extend_from_slice(&header);
+            });
+        } else if !request.single {
+            dump.message(NLMSG_DONE, |b| b.extend_from_slice(&0i32.to_le_bytes()));
+        }
         0
     };
     let mut n = 0;
@@ -376,7 +433,7 @@ impl Dump {
         let start = self.bytes.len();
         self.bytes.extend_from_slice(&[0; 4]);
         self.bytes.extend_from_slice(&kind.to_le_bytes());
-        let flags = if self.request.kind == 0 { 0 } else { MULTI };
+        let flags = if self.request.kind == 0 || self.request.single { 0 } else { MULTI };
         self.bytes.extend_from_slice(&flags.to_le_bytes());
         self.bytes
             .extend_from_slice(&self.request.seq.to_le_bytes());
@@ -407,6 +464,9 @@ impl Dump {
             b"lo\0",
             MacAddr::ZERO,
         );
+        if self.request.single || netns::current_id() != 0 {
+            return;
+        }
         if let Some(link) = changes::sample_link() {
             self.nic(link);
         }
@@ -446,10 +506,10 @@ impl Dump {
     fn addresses(&mut self) {
         self.address(LO, &[127, 0, 0, 1], 8, 254, true);
         self.address(LO, &1u128.to_be_bytes(), 128, 254, true);
-        if !network::is_available() {
+        if netns::current_id() != 0 || !network::is_available() {
             return;
         }
-        let cfg = crate::net::config();
+        let cfg = crate::net::namespace::current().config();
         if cfg.ip != Ipv4Addr::ZERO {
             self.address(
                 NIC,

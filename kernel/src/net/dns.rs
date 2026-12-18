@@ -179,6 +179,13 @@ fn bind_query_port() -> Option<u16> {
 /// Resolution order: hosts file → cache → DNS query.
 /// DNS results are cached for 5 minutes.
 pub fn resolve(hostname: &str) -> Result<Ipv4Addr, &'static str> {
+    if super::namespace::current().id() != 0 {
+        return if hostname.eq_ignore_ascii_case("localhost") {
+            Ok(Ipv4Addr([127, 0, 0, 1]))
+        } else {
+            Err("No DNS server configured")
+        };
+    }
     // 1. Check static hosts file.
     if let Some(addr) = hosts_lookup(hostname) {
         return Ok(addr);
@@ -227,6 +234,13 @@ pub fn resolve(hostname: &str) -> Result<Ipv4Addr, &'static str> {
 /// Resolution order: DNS cache (v6) → DNS query (AAAA).
 /// Falls back to None if no AAAA record is found.
 pub fn resolve_v6(hostname: &str) -> Result<Ipv6Addr, &'static str> {
+    if super::namespace::current().id() != 0 {
+        return if hostname.eq_ignore_ascii_case("localhost") {
+            Ok(Ipv6Addr::LOOPBACK)
+        } else {
+            Err("No DNS server configured")
+        };
+    }
     let cfg = super::config();
     // Prefer IPv6 DNS server, fall back to IPv4 DNS
     let dns_server = if !cfg.ipv6_dns.is_unspecified() {

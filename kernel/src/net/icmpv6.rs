@@ -4,7 +4,6 @@
 use super::checksum;
 use super::ipv6::Ipv6Packet;
 use super::types::{Ipv6Addr, MacAddr};
-use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 // ── ICMPv6 message types ────────────────────────────────────────────
@@ -42,7 +41,7 @@ const NDP_OPT_PREFIX_INFO: u8 = 3;
 
 // ── Ping reply storage ──────────────────────────────────────────────
 
-struct Ping6Reply {
+pub(super) struct Ping6Reply {
     src: Ipv6Addr,
     seq: u16,
     hop_limit: u8,
@@ -50,12 +49,17 @@ struct Ping6Reply {
     tick: u32,
 }
 
-static PING6_REPLIES: Spinlock<Vec<Ping6Reply>> = Spinlock::new(Vec::new());
-
 /// Send an ICMPv6 echo request (ping6).
-pub fn send_echo_request(dst: Ipv6Addr, seq: u16, data: &[u8]) -> bool {
-    let cfg = super::config();
-    let src = if dst.is_link_local() {
+fn send_echo_request(
+    stack: &super::namespace::NetworkNamespace,
+    dst: Ipv6Addr,
+    seq: u16,
+    data: &[u8],
+) -> bool {
+    let cfg = stack.config();
+    let src = if dst.is_loopback() {
+        Ipv6Addr::LOOPBACK
+    } else if dst.is_link_local() {
         cfg.ipv6_link_local
     } else if !cfg.ipv6_addr.is_unspecified() {
         cfg.ipv6_addr
@@ -81,27 +85,28 @@ pub fn send_echo_request(dst: Ipv6Addr, seq: u16, data: &[u8]) -> bool {
     // Compute ICMPv6 checksum (mandatory, uses IPv6 pseudo-header)
     compute_icmpv6_checksum(&mut icmp, &src, &dst);
 
-    super::ipv6::send_ipv6(dst, super::ipv6::PROTO_ICMPV6, &icmp)
+    super::ipv6::send_ipv6_in(stack, dst, super::ipv6::PROTO_ICMPV6, &icmp)
 }
 
 /// Ping6 with timeout. Returns Some((rtt_ticks, hop_limit)) on success.
 pub fn ping6(target: Ipv6Addr, seq: u16, timeout_ticks: u32) -> Option<(u32, u8)> {
+    let stack = &*super::namespace::current();
     {
-        let mut replies = PING6_REPLIES.lock();
+        let mut replies = stack.ping6.lock();
         replies.retain(|r| r.seq != seq);
     }
 
     let payload = b"anyOS ping6";
     let start = crate::arch::hal::timer_current_ticks();
 
-    if !send_echo_request(target, seq, payload) {
+    if !send_echo_request(stack, target, seq, payload) {
         return None;
     }
 
     loop {
         super::poll();
         {
-            let mut replies = PING6_REPLIES.lock();
+            let mut replies = stack.ping6.lock();
             if let Some(idx) = replies.iter().position(|r| r.src == target && r.seq == seq) {
                 let reply = replies.remove(idx);
                 let rtt = reply.tick.wrapping_sub(start);
@@ -117,7 +122,7 @@ pub fn ping6(target: Ipv6Addr, seq: u16, timeout_ticks: u32) -> Option<(u32, u8)
 }
 
 /// Handle an incoming ICMPv6 packet.
-pub fn handle_icmpv6(pkt: &Ipv6Packet<'_>) {
+pub fn handle_icmpv6(stack: &super::namespace::NetworkNamespace, pkt: &Ipv6Packet<'_>) {
     let data = pkt.payload;
     if data.len() < 4 {
         return;
@@ -132,7 +137,7 @@ pub fn handle_icmpv6(pkt: &Ipv6Packet<'_>) {
                 return;
             }
             // Build echo reply
-            let cfg = super::config();
+            let cfg = stack.config();
             let src = if pkt.dst.is_multicast() {
                 cfg.ipv6_link_local
             } else {
@@ -143,7 +148,7 @@ pub fn handle_icmpv6(pkt: &Ipv6Packet<'_>) {
             reply[2] = 0;
             reply[3] = 0; // Clear checksum
             compute_icmpv6_checksum(&mut reply, &src, &pkt.src);
-            super::ipv6::send_ipv6(pkt.src, super::ipv6::PROTO_ICMPV6, &reply);
+            super::ipv6::send_ipv6_in(stack, pkt.src, super::ipv6::PROTO_ICMPV6, &reply);
         }
         ICMPV6_ECHO_REPLY => {
             if data.len() < 8 {
@@ -151,7 +156,7 @@ pub fn handle_icmpv6(pkt: &Ipv6Packet<'_>) {
             }
             let seq = ((data[6] as u16) << 8) | data[7] as u16;
             let tick = crate::arch::hal::timer_current_ticks();
-            let mut replies = PING6_REPLIES.lock();
+            let mut replies = stack.ping6.lock();
             replies.push(Ping6Reply {
                 src: pkt.src,
                 seq,

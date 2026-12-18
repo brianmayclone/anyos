@@ -56,6 +56,10 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 /// Objects retained across unlink and reuse for namespace-local mounts.
 #[derive(Clone)]
 pub(crate) enum BindEntry {
+    Network {
+        handle: Arc<crate::syscall::linux::netns::Binding>,
+        _pin: Arc<crate::fs::vfs::file_bind::Pin>,
+    },
     Socket(Arc<crate::syscall::linux::SocketNode>),
     File(Arc<crate::fs::vfs::file_bind::Pin>),
     /// Keep a disk directory hidden by tmpfs from being renamed or
@@ -198,6 +202,8 @@ pub struct LinuxIdentity {
     umask: Option<Arc<AtomicU16>>,
     pub scope: Option<Arc<UserNamespace>>,
     pub pids: Option<Arc<PidNamespace>>,
+    /// Shared by native anyOS and LXE callers. None is the initial stack.
+    pub network: Option<Arc<crate::net::namespace::NetworkNamespace>>,
     pub(crate) mounts: Option<Arc<MountNamespace>>,
     pub root: Option<Arc<FsRoot>>,
     pub effective: u64,
@@ -213,6 +219,7 @@ impl LinuxIdentity {
             umask: None,
             scope: None,
             pids: None,
+            network: None,
             mounts: None,
             root: None,
             effective: 0,
@@ -275,6 +282,7 @@ impl LinuxIdentity {
         Some(Self {
             umask: Some(Arc::new(AtomicU16::new(self.umask()))),
             pids: self.pids.clone(),
+            network: self.network.clone(),
             mounts: self.mounts.clone(),
             root: Some(FsRoot::new(self.sealed())),
             scope: Some(Arc::new(UserNamespace {

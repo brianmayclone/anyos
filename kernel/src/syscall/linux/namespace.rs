@@ -33,7 +33,7 @@ pub(super) fn unshare(flags: u64) -> u64 {
     // namespace of its peers. Cwd is per task and forked() detaches
     // the shared umask and root state before installing a copied table.
     const CLONE_FS: u64 = 0x200;
-    if flags & !(CLONE_NEWUSER | CLONE_NEWNS | CLONE_FS) != 0
+    if flags & !(CLONE_NEWUSER | CLONE_NEWNS | CLONE_FS | netns::CLONE_NEWNET) != 0
         || (flags & CLONE_NEWUSER != 0 && scheduler::has_live_pd_siblings())
     {
         return linux_err(EINVAL);
@@ -43,9 +43,17 @@ pub(super) fn unshare(flags: u64) -> u64 {
             Ok(identity) => identity,
             Err(errno) => return linux_err(errno),
         }
-    } else {
+    } else if flags & (CLONE_NEWNS | CLONE_FS) != 0 {
         scheduler::current_linux_identity().forked()
+    } else {
+        scheduler::current_linux_identity()
     };
+    if flags & netns::CLONE_NEWNET != 0 {
+        identity.network = match netns::create() {
+            Ok(ns) => Some(ns),
+            Err(errno) => return linux_err(errno),
+        };
+    }
     if flags & CLONE_NEWNS != 0 && !identity.copy_mounts(current_linux_id(true)) {
         return linux_err(EPERM);
     }

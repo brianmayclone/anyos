@@ -13,6 +13,7 @@ pub mod interfaces;
 pub mod ipv4;
 pub mod ipv6;
 pub mod ndp;
+pub mod namespace;
 pub mod tcp;
 pub mod trace;
 pub mod types;
@@ -24,7 +25,7 @@ use crate::sync::spinlock::Spinlock;
 mod primary_rx;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use primary_rx::poll_primary_rx;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 use types::{Ipv4Addr, Ipv6Addr, MacAddr, NetConfig};
 
 /// Global network configuration protected by a spinlock.
@@ -82,7 +83,6 @@ pub fn init() {
     }
 
     arp::init();
-    icmp::init();
     udp::init();
     tcp::init();
 
@@ -140,21 +140,21 @@ pub fn load_config_files() {
     ndp::send_router_solicitation();
 }
 
-/// Tick counter for rate-limiting retransmission checks.
-static LAST_RETRANSMIT_CHECK: AtomicU32 = AtomicU32::new(0);
-
 /// Poll for incoming packets and dispatch them through the protocol stack.
-/// Call this from any context that needs to process network traffic.
+/// Task context only. Physical RX never uses scheduler identity.
 pub fn poll() {
-    poll_rx();
+    let stack = namespace::current();
+    if stack.id() == 0 {
+        poll_rx();
+    }
 
     // Rate-limit retransmission checks (every 2 ticks = 20ms).
     // Must match DELAYED_ACK_TICKS so delayed ACKs are flushed on time.
     let now = crate::arch::hal::timer_current_ticks();
-    let last = LAST_RETRANSMIT_CHECK.load(Ordering::Relaxed);
+    let last = stack.last_check.load(Ordering::Relaxed);
     if now.wrapping_sub(last) >= 2 {
-        LAST_RETRANSMIT_CHECK.store(now, Ordering::Relaxed);
-        tcp::check_retransmissions();
+        stack.last_check.store(now, Ordering::Relaxed);
+        tcp::maintain(&stack);
     }
 }
 

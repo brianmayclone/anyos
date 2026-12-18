@@ -156,15 +156,16 @@ pub(super) fn linux_clone(
     const NAMESPACE_FLAGS: u64 = 0x0002_0000 | 0x7e00_0000;
     let new_user = flags & namespace::CLONE_NEWUSER != 0;
     let new_pid = flags & namespace::CLONE_NEWPID != 0;
+    let new_network = flags & netns::CLONE_NEWNET != 0;
     let new_mounts = flags & namespace::CLONE_NEWNS != 0;
-    const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID | namespace::CLONE_NEWNS;
+    const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID | namespace::CLONE_NEWNS | netns::CLONE_NEWNET;
     #[cfg(not(target_arch = "x86_64"))]
-    if new_user || new_pid || new_mounts { return linux_err(EINVAL); }
+    if new_user || new_pid || new_mounts || new_network { return linux_err(EINVAL); }
     if flags & (NAMESPACE_FLAGS & !IMPLEMENTED_NS) != 0 {
         crate::serial_verbose_println!("lxe linux clone: unsupported namespaces flags={:#x}", flags);
         return linux_err(EINVAL);
     }
-    if (new_user || new_pid || new_mounts) && flags & !(IMPLEMENTED_NS | CSIGNAL | CLONE_CHILD_SETTID
+    if (new_user || new_pid || new_mounts || new_network) && flags & !(IMPLEMENTED_NS | CSIGNAL | CLONE_CHILD_SETTID
         | CLONE_CHILD_CLEARTID | CLONE_PARENT_SETTID) != 0 {
         return linux_err(EINVAL);
     }
@@ -370,13 +371,19 @@ pub(super) fn linux_clone(
 
     #[cfg(target_arch = "x86_64")]
     let child_tid = {
-        let identity = if new_user || new_pid || new_mounts {
+        let identity = if new_user || new_pid || new_mounts || new_network {
             let mut id = if new_user {
                 match namespace::child_identity() {
                     Ok(id) => id,
                     Err(errno) => return linux_err(errno),
                 }
             } else { crate::task::scheduler::current_linux_identity().forked() };
+            if new_network {
+                id.network = match netns::create() {
+                    Ok(network) => Some(network),
+                    Err(errno) => return linux_err(errno),
+                };
+            }
             if new_pid && !id.nest_pids() { return linux_err(EPERM); }
             if new_mounts && !id.copy_mounts(current_linux_id(true)) { return linux_err(EPERM); }
             Some(id)

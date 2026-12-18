@@ -1,6 +1,6 @@
 //! Linux procfs TCP rows for sockets visible in the caller's LXE context.
 use super::*;
-use crate::net::tcp::{tcb::TcpState, TCP_CONNECTIONS};
+use crate::net::tcp::tcb::TcpState;
 use crate::task::scheduler;
 use core::fmt::{self, Write};
 
@@ -56,7 +56,8 @@ fn row(socket: LinuxSocketEntry) -> Option<Row> {
         | LinuxSocketState::TcpConnectingV6 { tcp_id, .. } => tcp_id,
         _ => return None,
     };
-    let table = TCP_CONNECTIONS.lock();
+    let stack = crate::net::namespace::current();
+    let table = stack.tcp.lock();
     let t = table.as_ref()?.get(tcp_id as usize)?.as_ref()?;
     if t.stream.key != socket.stream_key {
         return None;
@@ -95,11 +96,12 @@ pub(in crate::syscall::linux) fn tcp_table(ipv6: bool) -> Vec<u8> {
     };
     // Take generation numbers before the access check and verify them again
     // afterwards. Do not nest the scheduler, Linux socket and TCP locks.
+    let network = netns::current_id();
     let mut candidates = Vec::with_capacity(MAX_LINUX_SOCKETS);
     {
         let sockets = LINUX_SOCKETS.lock();
         for (index, socket) in sockets.iter().enumerate() {
-            if socket.in_use && socket.kind == kind {
+            if socket.in_use && socket.network == network && socket.kind == kind {
                 candidates.push((index, socket.stream_key));
             }
         }

@@ -307,8 +307,9 @@ int main(int argc, char **argv) {
     // Their positive cases are exercised by linux_namespace.c.
     CHECK(syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
     CHECK(syscall(SYS_clone, CLONE_NEWNS | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
+    CHECK(syscall(SYS_clone, CLONE_NEWNET | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
     // Unsupported namespaces must fail before creating an unisolated child.
-    int flags[] = {CLONE_NEWNET, CLONE_NEWIPC, CLONE_NEWUTS, CLONE_NEWCGROUP};
+    int flags[] = {CLONE_NEWIPC, CLONE_NEWUTS, CLONE_NEWCGROUP};
     for (unsigned i = 0; i < sizeof(flags) / sizeof(*flags); ++i) {
         long ret = syscall(SYS_clone, flags[i] | SIGCHLD, 0, 0, 0, 0);
         if (!ret) _exit(1);

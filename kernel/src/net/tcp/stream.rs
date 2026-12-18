@@ -1,10 +1,10 @@
 //! Buffered stream writes. The queue retains the transmitted prefix for
 //! retransmission and the unsent suffix for Nagle coalescing / flow control.
 //! Legacy synchronous callers use only the transmitted prefix.
+use crate::net::namespace::{self, NetworkNamespace};
 use super::{
     send::{send_segment, send_segment_v6},
     tcb::*,
-    TCP_CONNECTIONS,
 };
 use crate::arch::hal::timer_current_ticks;
 
@@ -78,7 +78,8 @@ pub(super) fn in_flight(t: &Tcb) -> usize {
 /// Configure under the connection lock. The caller pumps after dropping
 /// its socket lock since loopback transmission may call input synchronously.
 pub(crate) fn configure(id: u32, key: u64, options: Options) -> bool {
-    let mut connections = TCP_CONNECTIONS.lock();
+    let stack = &*namespace::current();
+    let mut connections = stack.tcp.lock();
     let Some(t) = connections
         .as_mut()
         .and_then(|v| v.get_mut(id as usize))
@@ -99,7 +100,8 @@ pub(crate) fn configure(id: u32, key: u64, options: Options) -> bool {
 }
 
 pub(crate) fn writable(id: u32, key: u64) -> Result<bool, SendError> {
-    let connections = TCP_CONNECTIONS.lock();
+    let stack = &*namespace::current();
+    let connections = stack.tcp.lock();
     let t = connections
         .as_ref()
         .and_then(|v| v.get(id as usize))
@@ -112,13 +114,14 @@ pub(crate) fn writable(id: u32, key: u64) -> Result<bool, SendError> {
 /// Accept local bytes exactly once. A return value counts bytes retained
 /// by TCP, including a short coalesced tail, not bytes already ACKed.
 pub(crate) fn write(id: u32, key: u64, data: &[u8], wait_ticks: u32) -> Result<usize, SendError> {
+    let stack = &*namespace::current();
     if data.is_empty() {
         return Ok(0);
     }
     let start = timer_current_ticks();
     loop {
         let n = {
-            let mut connections = TCP_CONNECTIONS.lock();
+            let mut connections = stack.tcp.lock();
             let t = connections
                 .as_mut()
                 .and_then(|v| v.get_mut(id as usize))
@@ -140,7 +143,7 @@ pub(crate) fn write(id: u32, key: u64, data: &[u8], wait_ticks: u32) -> Result<u
             n
         };
         if n != 0 {
-            pump(id, key);
+            pump_in(stack, id, key);
             return Ok(n);
         }
         if timer_current_ticks().wrapping_sub(start) >= wait_ticks {
@@ -204,8 +207,9 @@ pub(super) fn ready(t: &Tcb, now: u32) -> bool {
 
 /// Defer FIN until all accepted bytes have actually been acknowledged.
 pub(crate) fn shutdown(id: u32, key: u64) -> bool {
+    let stack = &*namespace::current();
     {
-        let mut connections = TCP_CONNECTIONS.lock();
+        let mut connections = stack.tcp.lock();
         let Some(t) = connections
             .as_mut()
             .and_then(|v| v.get_mut(id as usize))
@@ -216,17 +220,21 @@ pub(crate) fn shutdown(id: u32, key: u64) -> bool {
         };
         t.stream.closing = true;
     }
-    pump(id, key);
+    pump_in(stack, id, key);
     true
 }
 
 /// Serialize a bounded burst. Reserve sequence space under the lock, but
 /// never call a driver (or reentrant loopback input) while holding it.
 pub(crate) fn pump(id: u32, key: u64) {
+    pump_in(&namespace::current(), id, key)
+}
+
+pub(super) fn pump_in(stack: &NetworkNamespace, id: u32, key: u64) {
     let mut bytes = [0u8; MSS];
     let mut stopped = false;
     for step in 0..=SEND_BATCH_SIZE {
-        let mut connections = TCP_CONNECTIONS.lock();
+        let mut connections = stack.tcp.lock();
         let Some(t) = connections
             .as_mut()
             .and_then(|v| v.get_mut(id as usize))
@@ -295,11 +303,11 @@ pub(crate) fn pump(id: u32, key: u64) {
         stopped = if t.is_ipv6 {
             let (src, dst) = (t.local_ip6, t.remote_ip6);
             drop(connections);
-            !send_segment_v6(src, lp, dst, rp, seq, ack, flags, win, &bytes[..n])
+            !send_segment_v6(stack, src, lp, dst, rp, seq, ack, flags, win, &bytes[..n])
         } else {
             let (src, dst) = (t.local_ip, t.remote_ip);
             drop(connections);
-            !send_segment(src, lp, dst, rp, seq, ack, flags, win, &bytes[..n])
+            !send_segment(stack, src, lp, dst, rp, seq, ack, flags, win, &bytes[..n])
         };
     }
 }
@@ -371,7 +379,8 @@ pub(super) fn maintenance(t: &Tcb, now: u32, hz: u64) -> Maintenance {
 }
 
 pub(crate) fn timed_out(id: u32, key: u64, take_error: bool) -> bool {
-    let mut connections = TCP_CONNECTIONS.lock();
+    let stack = &*namespace::current();
+    let mut connections = stack.tcp.lock();
     let Some(t) = connections
         .as_mut()
         .and_then(|v| v.get_mut(id as usize))
@@ -389,8 +398,8 @@ pub(crate) fn timed_out(id: u32, key: u64, take_error: bool) -> bool {
 
 /// Timer work, revalidated while holding the connection lock. A received
 /// packet or a descriptor teardown may have raced the timer snapshot.
-pub(super) fn tick(id: u32, key: u64) {
-    let mut connections = TCP_CONNECTIONS.lock();
+pub(super) fn tick(stack: &NetworkNamespace, id: u32, key: u64) {
+    let mut connections = stack.tcp.lock();
     let Some(table) = connections.as_mut() else {
         return;
     };
@@ -406,7 +415,7 @@ pub(super) fn tick(id: u32, key: u64) {
     let (seq, flags, wake) = match action {
         Maintenance::None => {
             drop(connections);
-            pump(id, key);
+            pump_in(stack, id, key);
             return;
         }
         Maintenance::Probe => {
@@ -432,15 +441,15 @@ pub(super) fn tick(id: u32, key: u64) {
     let (src, dst) = (t.local_ip, t.remote_ip);
     let v6 = t.is_ipv6.then_some((t.local_ip6, t.remote_ip6));
     if action == Maintenance::Expire {
-        super::util::remove_slot_hash(table, id as usize);
+        super::util::remove_slot_hash(stack, table, id as usize);
     }
     drop(connections);
     if wake != 0 {
         crate::task::scheduler::try_wake_thread(wake);
     }
     if let Some((src, dst)) = v6 {
-        send_segment_v6(src, lp, dst, rp, seq, ack, flags, win, &[]);
+        send_segment_v6(stack, src, lp, dst, rp, seq, ack, flags, win, &[]);
     } else {
-        send_segment(src, lp, dst, rp, seq, ack, flags, win, &[]);
+        send_segment(stack, src, lp, dst, rp, seq, ack, flags, win, &[]);
     }
 }

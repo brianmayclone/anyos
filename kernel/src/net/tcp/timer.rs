@@ -5,16 +5,16 @@
 //! 2. Retransmitting unACKed data with exponential backoff.
 //! 3. Cleaning up TIME_WAIT and Closed connections.
 
+use crate::net::namespace::NetworkNamespace;
 use super::send::{send_segment, send_segment_v6, send_syn_segment, send_syn_segment_v6};
 use super::tcb::*;
 use super::util::remove_slot_hash;
-use super::{TCP_CONNECTIONS, TCP_RETRANSMITS};
 use crate::net::types::{Ipv4Addr, Ipv6Addr};
 use core::sync::atomic::Ordering;
 
 /// Check retransmissions, flush delayed ACKs, and perform TIME_WAIT cleanup.
 /// Called from net::poll().
-pub fn check_retransmissions() {
+pub fn check_retransmissions(stack: &NetworkNamespace) {
     let now = crate::arch::hal::timer_current_ticks();
 
     // Pump at most one bounded burst per connection. ACKs normally drive
@@ -34,7 +34,7 @@ pub fn check_retransmissions() {
     let mut delayed_ack_count_v6 = 0usize;
 
     {
-        let mut conns = TCP_CONNECTIONS.lock();
+        let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
             Some(t) => t,
             None => return,
@@ -90,20 +90,20 @@ pub fn check_retransmissions() {
     // Send delayed ACKs outside the lock
     for i in 0..delayed_ack_count {
         let (lip, lp, rip, rp, seq, ack_num, win) = delayed_acks[i];
-        send_segment(lip, lp, rip, rp, seq, ack_num, ACK, win, &[]);
+        send_segment(stack, lip, lp, rip, rp, seq, ack_num, ACK, win, &[]);
     }
     for i in 0..delayed_ack_count_v6 {
         let (lip, lp, rip, rp, seq, ack_num, win) = delayed_acks_v6[i];
-        send_segment_v6(lip, lp, rip, rp, seq, ack_num, ACK, win, &[]);
+        send_segment_v6(stack, lip, lp, rip, rp, seq, ack_num, ACK, win, &[]);
     }
 
     for &(id, key) in &streams[..count] {
-        super::stream::tick(id, key);
+        super::stream::tick(stack, id, key);
     }
 
     // ── Pass 2: retransmissions and cleanup ──
     let now = crate::arch::hal::timer_current_ticks();
-    let mut conns = TCP_CONNECTIONS.lock();
+    let mut conns = stack.tcp.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
         None => return,
@@ -123,14 +123,14 @@ pub fn check_retransmissions() {
             // until close so SO_ERROR cannot see a recycled connection.
             if tcb.state == TcpState::Closed {
                 if tcb.stream.key != 0 && tcb.detached_at.is_none() { continue; }
-                remove_slot_hash(table, i);
+                remove_slot_hash(stack, table, i);
                 table[i] = None;
                 continue;
             }
 
             // SynReceived cleanup: if max retransmits exceeded, drop
             if tcb.state == TcpState::SynReceived && tcb.retransmit_count >= MAX_RETRANSMITS {
-                remove_slot_hash(table, i);
+                remove_slot_hash(stack, table, i);
                 table[i] = None;
                 continue;
             }
@@ -155,7 +155,7 @@ pub fn check_retransmissions() {
         }
 
         if should_cleanup {
-            remove_slot_hash(table, i);
+            remove_slot_hash(stack, table, i);
             table[i] = None;
             continue;
         }
@@ -166,7 +166,7 @@ pub fn check_retransmissions() {
                 None => continue,
             };
             tcb.retransmit_count += 1;
-            TCP_RETRANSMITS.fetch_add(1, Ordering::Relaxed);
+            stack.retransmits.fetch_add(1, Ordering::Relaxed);
             tcb.last_send_tick = now;
             let is_v6 = tcb.is_ipv6;
 
@@ -183,14 +183,14 @@ pub fn check_retransmissions() {
                     let use_wscale = tcb.rcv_wnd_shift > 0;
                     drop(conns);
                     if use_wscale {
-                        send_syn_segment_v6(lip6, lp, rip6, rp, iss, rcv_nxt, SYN | ACK);
+                        send_syn_segment_v6(stack, lip6, lp, rip6, rp, iss, rcv_nxt, SYN | ACK);
                     } else {
-                        send_segment_v6(lip6, lp, rip6, rp, iss, rcv_nxt, SYN | ACK, 65535, &[]);
+                        send_segment_v6(stack, lip6, lp, rip6, rp, iss, rcv_nxt, SYN | ACK, 65535, &[]);
                     }
                 } else {
                     let iss = tcb.snd_iss;
                     drop(conns);
-                    send_syn_segment_v6(lip6, lp, rip6, rp, iss, 0, SYN);
+                    send_syn_segment_v6(stack, lip6, lp, rip6, rp, iss, 0, SYN);
                 }
             } else {
                 let (lip, lp, rip, rp) =
@@ -201,14 +201,14 @@ pub fn check_retransmissions() {
                     let use_wscale = tcb.rcv_wnd_shift > 0;
                     drop(conns);
                     if use_wscale {
-                        send_syn_segment(lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK);
+                        send_syn_segment(stack, lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK);
                     } else {
-                        send_segment(lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK, 65535, &[]);
+                        send_segment(stack, lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK, 65535, &[]);
                     }
                 } else {
                     let iss = tcb.snd_iss;
                     drop(conns);
-                    send_syn_segment(lip, lp, rip, rp, iss, 0, SYN);
+                    send_syn_segment(stack, lip, lp, rip, rp, iss, 0, SYN);
                 }
             }
             return;
@@ -220,7 +220,7 @@ pub fn check_retransmissions() {
                 None => continue,
             };
             tcb.retransmit_count += 1;
-            TCP_RETRANSMITS.fetch_add(1, Ordering::Relaxed);
+            stack.retransmits.fetch_add(1, Ordering::Relaxed);
             tcb.last_send_tick = now;
 
             // Do not transmit a queued Nagle tail as a retransmission.
@@ -260,7 +260,7 @@ pub fn check_retransmissions() {
                     tcb.remote_port,
                 );
                 drop(conns);
-                send_segment_v6(
+                send_segment_v6(stack,
                     lip6,
                     lp,
                     rip6,
@@ -275,7 +275,7 @@ pub fn check_retransmissions() {
                 let (lip, lp, rip, rp) =
                     (tcb.local_ip, tcb.local_port, tcb.remote_ip, tcb.remote_port);
                 drop(conns);
-                send_segment(lip, lp, rip, rp, seq, ack_num, PSH | ACK, win, &data[..len]);
+                send_segment(stack, lip, lp, rip, rp, seq, ack_num, PSH | ACK, win, &data[..len]);
             }
             return;
         }
@@ -284,10 +284,10 @@ pub fn check_retransmissions() {
 
 /// Retransmit FIN for FinWait1 / LastAck states.
 /// This is handled separately since FIN doesn't use the send_buf.
-pub fn check_fin_retransmissions() {
+pub fn check_fin_retransmissions(stack: &NetworkNamespace) {
     let now = crate::arch::hal::timer_current_ticks();
 
-    let mut conns = TCP_CONNECTIONS.lock();
+    let mut conns = stack.tcp.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
         None => return,
@@ -309,7 +309,7 @@ pub fn check_fin_retransmissions() {
                 None => continue,
             };
             tcb.retransmit_count += 1;
-            TCP_RETRANSMITS.fetch_add(1, Ordering::Relaxed);
+            stack.retransmits.fetch_add(1, Ordering::Relaxed);
             tcb.last_send_tick = now;
 
             let seq = tcb.snd_nxt.wrapping_sub(1);
@@ -325,12 +325,12 @@ pub fn check_fin_retransmissions() {
                     tcb.remote_port,
                 );
                 drop(conns);
-                send_segment_v6(lip6, lp, rip6, rp, seq, ack_num, FIN | ACK, win, &[]);
+                send_segment_v6(stack, lip6, lp, rip6, rp, seq, ack_num, FIN | ACK, win, &[]);
             } else {
                 let (lip, lp, rip, rp) =
                     (tcb.local_ip, tcb.local_port, tcb.remote_ip, tcb.remote_port);
                 drop(conns);
-                send_segment(lip, lp, rip, rp, seq, ack_num, FIN | ACK, win, &[]);
+                send_segment(stack, lip, lp, rip, rp, seq, ack_num, FIN | ACK, win, &[]);
             }
             return;
         }

@@ -182,12 +182,12 @@ pub(crate) fn release_fd_kind(kind: &crate::fs::fd_table::FdKind) {
         FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::decref_write(*pipe_id),
         FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::decref_duplex(*pipe_id),
         FdKind::UnixPty { end } => { end.decref(); }
+        FdKind::LinuxProc { file, pid, .. } => crate::syscall::linux::netns::release(*file, *pid),
         FdKind::LinuxPath { id } => crate::syscall::linux::path_decref(*id),
         FdKind::LinuxEvent { id } => crate::syscall::linux::event_decref(*id),
         FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_decref(*socket_id),
         FdKind::Tty
         | FdKind::PtySlave { .. }
-        | FdKind::LinuxProc { .. }
         | FdKind::LinuxFramebuffer { .. }
         | FdKind::None => {}
     }

@@ -2,6 +2,29 @@
 
 use crate::raw::*;
 
+/// Current network namespace ID. Zero is the initial network stack.
+pub fn namespace_id() -> u32 {
+    syscall2(SYS_NET_CONFIG, 18, 0)
+}
+
+/// Create and enter an isolated network namespace as root.
+/// Returns the new ID, or u32::MAX on failure.
+pub fn namespace_unshare() -> u32 {
+    syscall2(SYS_NET_CONFIG, 19, 0)
+}
+
+/// Hold the current network namespace open. Close with fs::close.
+/// Returns a close-on-exec descriptor, or u32::MAX on failure.
+pub fn namespace_open() -> u32 {
+    syscall2(SYS_NET_CONFIG, 20, 0)
+}
+
+/// Enter the namespace held by a live descriptor as root.
+/// Returns the selected ID, or u32::MAX on failure.
+pub fn namespace_enter(fd: u32) -> u32 {
+    syscall2(SYS_NET_CONFIG, 21, fd as u64)
+}
+
 /// Get network config. Writes 24 bytes: [ip:4, mask:4, gw:4, dns:4, mac:6, link:1, pad:1]
 pub fn get_config(buf: &mut [u8; 24]) -> u32 {
     syscall2(SYS_NET_CONFIG, 0, buf.as_mut_ptr() as u64)

@@ -551,7 +551,11 @@ pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>
         Some(FdKind::Tty) | Some(FdKind::PtySlave { .. }) => {
             0 // Tty slot cleared, no resource to decref
         }
-        Some(FdKind::LinuxProc { .. }) | Some(FdKind::LinuxFramebuffer { .. }) => 0,
+        Some(FdKind::LinuxProc { file, pid, .. }) => {
+            crate::syscall::linux::netns::release(file, pid);
+            0
+        }
+        Some(FdKind::LinuxFramebuffer { .. }) => 0,
         Some(FdKind::UnixPty { end }) => {
             end.decref();
             0

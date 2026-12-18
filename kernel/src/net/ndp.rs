@@ -97,7 +97,7 @@ fn send_neighbor_solicitation(target: Ipv6Addr) {
     // Compute ICMPv6 checksum
     icmpv6::compute_icmpv6_checksum(&mut icmp, &src, &dst);
 
-    super::ipv6::send_ipv6(dst, super::ipv6::PROTO_ICMPV6, &icmp);
+    super::ipv6::send_ndp(dst, &icmp);
 }
 
 /// Resolve an IPv6 address to a MAC address, with timeout.
@@ -118,7 +118,9 @@ pub fn resolve(ip: Ipv6Addr, timeout_ticks: u32) -> Option<MacAddr> {
 
     let start = crate::arch::hal::timer_current_ticks();
     loop {
-        super::poll();
+        // Resolution also runs from NIC ingress. Poll only hardware
+        // without looking up the interrupted task's network stack.
+        super::poll_rx();
 
         if let Some(mac) = lookup(ip) {
             return Some(mac);
@@ -205,7 +207,7 @@ pub fn handle_neighbor_solicitation(pkt: &Ipv6Packet<'_>) {
     reply.extend_from_slice(&cfg.mac.0);
 
     icmpv6::compute_icmpv6_checksum(&mut reply, &target_addr, &dst);
-    super::ipv6::send_ipv6(dst, super::ipv6::PROTO_ICMPV6, &reply);
+    super::ipv6::send_ndp(dst, &reply);
 }
 
 /// Handle an incoming Neighbor Advertisement (ICMPv6 type 136).
@@ -392,7 +394,7 @@ pub fn send_router_solicitation() {
 
     let dst = Ipv6Addr::ALL_ROUTERS;
     icmpv6::compute_icmpv6_checksum(&mut icmp, &src, &dst);
-    super::ipv6::send_ipv6(dst, super::ipv6::PROTO_ICMPV6, &icmp);
+    super::ipv6::send_ndp(dst, &icmp);
 }
 
 /// Parse NDP options (TLV format). Calls `callback(type, value_data)` for each option.

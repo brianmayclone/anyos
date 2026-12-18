@@ -22,13 +22,24 @@ const TCP_RECV_COPY_CHUNK: usize = 64 * 1024;
 /// sys_net_config - Get or set network configuration.
 /// arg1=cmd (0=get, 1=set), arg2=buf_ptr (24 bytes: ip4+mask4+gw4+dns4+mac6+link1+pad1)
 pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
+    let stack = crate::net::namespace::current();
+    let isolated = stack.id() != 0;
+    // The physical adapter, its packet trace and caches belong exclusively
+    // to the initial stack. Private stacks expose a single loopback link.
+    if isolated {
+        match cmd {
+            0 | 7 | 10 => {}
+            4 | 5 | 9 | 12 => return 0,
+            _ => return u32::MAX,
+        }
+    }
     match cmd {
         0 => {
             if buf_ptr == 0 {
                 return u32::MAX;
             }
-            let cfg = crate::net::config();
-            let link_up = crate::drivers::network::link_up();
+            let cfg = stack.config();
+            let link_up = isolated || crate::drivers::network::link_up();
             let mut out = [0u8; 24];
             out[0..4].copy_from_slice(&cfg.ip.0);
             out[4..8].copy_from_slice(&cfg.mask.0);
@@ -105,7 +116,17 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
                 return u32::MAX;
             }
             let mut tmp = [0u8; 8 * 128];
-            let n = crate::net::interfaces::serialize_configs(&mut tmp);
+            let n = if isolated {
+                let cfg = stack.config();
+                tmp[..4].copy_from_slice(&[2, 2, b'l', b'o']);
+                tmp[18..22].copy_from_slice(&cfg.ip.0);
+                tmp[22..26].copy_from_slice(&cfg.mask.0);
+                tmp[34] = cfg.ipv6_prefix_len;
+                tmp[37..53].copy_from_slice(&cfg.ipv6_addr.0);
+                1
+            } else {
+                crate::net::interfaces::serialize_configs(&mut tmp)
+            };
             if !copy_to_user_bytes(buf_ptr, &tmp, 8 * 128) {
                 return u32::MAX;
             }
@@ -162,7 +183,7 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             if buf_ptr == 0 {
                 return u32::MAX;
             }
-            let cfg = crate::net::config();
+            let cfg = stack.config();
             let mut out = [0u8; 67];
             out[0..16].copy_from_slice(&cfg.ipv6_link_local.0);
             out[16..32].copy_from_slice(&cfg.ipv6_addr.0);
@@ -279,6 +300,7 @@ pub fn sys_net_ping(ip_ptr: u64, seq: u32, timeout: u32) -> u32 {
 ///   4 = REQUEST timed out (no ACK after OFFER)
 ///   u32::MAX = other / unknown error
 pub fn sys_net_dhcp(buf_ptr: u64) -> u32 {
+    if crate::net::namespace::current().id() != 0 { return u32::MAX; }
     if !crate::drivers::network::is_available() {
         return 1;
     }
@@ -835,26 +857,28 @@ pub fn sys_net_stats(buf_ptr: u64, buf_size: u32) -> u32 {
     let mut buf = [0u8; 104];
 
     // NIC stats
-    #[cfg(target_arch = "x86_64")]
-    let (mut rxp, mut txp, mut rxb, mut txb, rxe, txe) = crate::drivers::network::get_stats();
-    #[cfg(target_arch = "aarch64")]
-    let (mut rxp, mut txp, mut rxb, mut txb, rxe, txe): (u64, u64, u64, u64, u64, u64) =
-        (0, 0, 0, 0, 0, 0);
-    let io = crate::net::io_stats();
-    if rxb == 0 && io.rx_bytes > 0 {
-        rxp = io.rx_packets;
-        rxb = io.rx_bytes;
+    if crate::net::namespace::current().id() == 0 {
+        #[cfg(target_arch = "x86_64")]
+        let (mut rxp, mut txp, mut rxb, mut txb, rxe, txe) = crate::drivers::network::get_stats();
+        #[cfg(target_arch = "aarch64")]
+        let (mut rxp, mut txp, mut rxb, mut txb, rxe, txe): (u64, u64, u64, u64, u64, u64) =
+            (0, 0, 0, 0, 0, 0);
+        let io = crate::net::io_stats();
+        if rxb == 0 && io.rx_bytes > 0 {
+            rxp = io.rx_packets;
+            rxb = io.rx_bytes;
+        }
+        if txb == 0 && io.tx_bytes > 0 {
+            txp = io.tx_packets;
+            txb = io.tx_bytes;
+        }
+        buf[0..8].copy_from_slice(&rxp.to_le_bytes());
+        buf[8..16].copy_from_slice(&txp.to_le_bytes());
+        buf[16..24].copy_from_slice(&rxb.to_le_bytes());
+        buf[24..32].copy_from_slice(&txb.to_le_bytes());
+        buf[32..40].copy_from_slice(&rxe.to_le_bytes());
+        buf[40..48].copy_from_slice(&txe.to_le_bytes());
     }
-    if txb == 0 && io.tx_bytes > 0 {
-        txp = io.tx_packets;
-        txb = io.tx_bytes;
-    }
-    buf[0..8].copy_from_slice(&rxp.to_le_bytes());
-    buf[8..16].copy_from_slice(&txp.to_le_bytes());
-    buf[16..24].copy_from_slice(&rxb.to_le_bytes());
-    buf[24..32].copy_from_slice(&txb.to_le_bytes());
-    buf[32..40].copy_from_slice(&rxe.to_le_bytes());
-    buf[40..48].copy_from_slice(&txe.to_le_bytes());
 
     // TCP stats
     let ts = crate::net::tcp::get_stats();
@@ -908,6 +932,9 @@ pub fn sys_pipe_bytes_available(fd: u32) -> u32 {
 /// sys_net_arp - Get ARP table. arg1=buf_ptr, arg2=buf_size
 /// Each entry: [ip:4, mac:6, pad:2] = 12 bytes. Returns entry count.
 pub fn sys_net_arp(buf_ptr: u64, buf_size: u32) -> u32 {
+    if crate::net::namespace::current().id() != 0 {
+        return 0; // No ARP entries on loopback.
+    }
     let entries = crate::net::arp::entries();
     if buf_ptr != 0 && buf_size > 0 {
         let max = (buf_size / 12) as usize;
@@ -954,6 +981,13 @@ pub fn sys_net_arp(buf_ptr: u64, buf_size: u32) -> u32 {
 /// sys_wifi — WiFi management syscall.
 /// arg1=cmd, arg2=buf_ptr, arg3=buf_len
 pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
+    if crate::net::namespace::current().id() != 0 {
+        // Read-only capability and scan-count queries report no radio.
+        return match cmd {
+            0 | 1 | 3 | 7 | 9 => 0,
+            _ => u32::MAX,
+        };
+    }
     match cmd {
         // 0 — is WiFi hardware available?
         0 => {

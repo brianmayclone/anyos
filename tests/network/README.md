@@ -123,3 +123,34 @@ events in 8-byte USB packets, checks the rendered rows, clicks Stop and
 verifies the corresponding HCI command. Serial output and PNG screenshots go
 to `build/test-bluetooth/` by default. These tests cover the emulated transport
 and UI. They do not measure radio performance or validate physical adapters.
+
+## Native network namespace isolation
+
+Use a built x86-64 anyOS tree, the project Rust toolchain with rust-src, KVM,
+OVMF and QEMU. The runner compiles a private native Rust program against
+`anyos_std`, boots a disposable image and runs it as root. No LXE installation,
+external server or container runtime is needed. Guest serial logs remain in
+`build/netns-*/guest.serial`. Use `--kernel PATH` to test a specific kernel.
+
+```sh
+python3 tests/network/namespaces.py
+python3 tests/network/namespaces.py --nic e1000
+```
+
+The program saves the initial namespace with `net::namespace_open()` before
+calling `net::namespace_unshare()` twice. It holds TCP listeners and UDP queues
+on 127.0.0.1 port 29741 in all three stacks. It checks same-stack bind
+conflicts, failed connections to listeners in other stacks, marked TCP
+requests and replies, and marked UDP datagrams drained in reverse stack order.
+Each private stack must resolve localhost and exchange ICMP echoes over
+IPv4 and IPv6. TCP and UDP to the initial stack's DHCP-assigned NIC address
+must fail. A spawned native process checks its inherited namespace and sends
+a marked datagram while its parent switches back to the initial stack.
+
+The probe returns via `net::namespace_enter(saved_fd)`, closes each handle
+with `fs::close`, checks stale handles and cycles through 132 more stacks to
+expose leaked references. It verifies the original sockets still work and the
+IPv4 configuration is unchanged. The last checks drop privileges in the test
+process and require both namespace creation and switching to fail. Success
+requires `NETNS_NATIVE_OK` and exit status zero. To separately exercise the
+initial stack over the virtual NIC, run the TCP download regression above.

@@ -26,6 +26,7 @@ mod opath;
 pub(crate) use opath::{path_incref, path_decref, try_path_incref};
 mod process;
 mod procfs;
+pub(crate) mod netns;
 mod ptmx;
 mod robust;
 pub(crate) use robust::release_current as release_robust_list;
@@ -301,6 +302,7 @@ const LINUX_SYS_FCHMODAT: u64 = 268;
 const LINUX_SYS_FACCESSAT: u64 = 269;
 const LINUX_SYS_PSELECT6: u64 = 270;
 const LINUX_SYS_PPOLL: u64 = 271;
+const LINUX_SYS_SETNS: u64 = 308;
 const LINUX_SYS_UNSHARE: u64 = 272;
 const LINUX_SYS_SET_ROBUST_LIST: u64 = 273;
 const LINUX_SYS_GET_ROBUST_LIST: u64 = 274;
@@ -562,6 +564,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SETSOCKOPT => linux_setsockopt(a1 as u32, a2, a3, a4, a5),
         LINUX_SYS_GETSOCKOPT => linux_getsockopt(a1 as u32, a2, a3, a4, a5),
         LINUX_SYS_CLONE => linux_clone(regs, a1, a2, a3, a4, a5),
+        LINUX_SYS_SETNS => netns::setns(a1 as u32, a2).map_or_else(linux_err, |_| 0),
         LINUX_SYS_UNSHARE => namespace::unshare(a1),
         LINUX_SYS_CHROOT => namespace::chroot(a1),
         LINUX_SYS_PIVOT_ROOT => mounts::pivot_root(a1, a2),
@@ -901,6 +904,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_GETRANDOM => "getrandom",
         LINUX_SYS_MEMFD_CREATE => "memfd_create",
         LINUX_SYS_STATX => "statx",
+        LINUX_SYS_SETNS => "setns",
         LINUX_SYS_UNSHARE => "unshare",
         LINUX_SYS_CHROOT => "chroot",
         LINUX_SYS_PIVOT_ROOT => "pivot_root",

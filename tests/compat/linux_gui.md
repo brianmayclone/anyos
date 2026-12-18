@@ -391,7 +391,15 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   uses the remaining queue space, while pipes and packets retain atomic
   writes. A restricted guest without a default route must report
   `ENETUNREACH` for off-link UDP connect, sendto and sendmsg. A subsequent
-  loopback connect must succeed. The private mount tests cover tmpfs page
+  loopback connect must succeed.
+  The network namespace probe creates two independent loopback stacks.
+  Both bind TCP and UDP port 29663 and the same abstract Unix socket name.
+  It checks distinct payloads, duplicate handles, switching back with
+  `setns`, closing a socket from a different stack, and denial after
+  dropping root privileges. A child mounts its network namespace on a file.
+  The parent opens the handle after the child exits, detaches the mount,
+  and enters the stack through the open descriptor.
+  The private mount tests cover tmpfs page
   and inode quotas, mode and mount flags, lazy detach with open files,
   and isolation across a mount namespace copy. Two root switches exercise
   recursive binds through directory descriptors, remount restrictions,
@@ -641,8 +649,11 @@ succeeded. After cleanup the parent opened 126 new pairs in each round.
   operations for the shared filesystem context. The helper uses a
   private address-space snapshot. General CLONE_VM semantics remain
   unsupported. Unimplemented namespace combinations are rejected.
-  Linux seccomp filters, network namespaces and setuid sandbox helpers
-  remain unsupported. Chrome's graphics context diagnostic reported
+  Network namespace creation and entry require root outside a restricted
+  user scope. The private network exposes only loopback. An Internet socket
+  opened before switching stacks must be used back in its original stack.
+  Existing connected Unix socket pairs still work after a switch.
+  Linux seccomp filters and setuid sandbox helpers remain unsupported. Chrome's graphics context diagnostic reported
   `Sandboxed = no`. Keep these tests in the isolated guest.
 * SCM_RIGHTS supports up to 32 descriptors per Unix stream or SEQPACKET
   message. The kernel checks queued socket dependencies for cycles.
