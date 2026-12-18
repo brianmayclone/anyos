@@ -220,7 +220,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
     let mode = if launcher.is_some() || address.abstract_name() {
         0o600
     } else {
-        0o777 & !(scheduler::current_linux_identity().umask() as u32)
+        socket.mode as u32 & !(scheduler::current_linux_identity().umask() as u32)
     };
     let name = Arc::from(name);
     let mut bindings = BINDINGS.lock();

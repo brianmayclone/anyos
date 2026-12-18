@@ -1384,10 +1384,16 @@ static int named_seqpacket(void) {
     CHECK((fcntl(listener, F_GETFD) & FD_CLOEXEC) && (fcntl(listener, F_GETFL) & O_NONBLOCK));
     struct sockaddr_un address = {.sun_family=AF_UNIX};
     snprintf(address.sun_path, sizeof(address.sun_path), "/proc/self/fd/%d/attach", dir);
+    int duplicate = dup(listener);
+    struct stat attr;
+    CHECK(duplicate >= 0 && !fchmod(duplicate, 0700) && !close(duplicate));
+    CHECK(!fstat(listener, &attr) && (attr.st_mode & 0777) == 0700);
     CHECK(!bind(listener, (struct sockaddr *)&address, sizeof(address)));
     CHECK(!close(dir) && !listen(listener, 4));
     CHECK(accept(listener, NULL, NULL) < 0 && errno == EAGAIN);
     snprintf(address.sun_path, sizeof(address.sun_path), "%s/attach", home);
+    CHECK(!fchmod(listener, 0500) && !fstat(listener, &attr) && (attr.st_mode & 0777) == 0500);
+    CHECK(!stat(address.sun_path, &attr) && (attr.st_mode & 0777) == 0700);
     int wrong = socket(AF_UNIX, SOCK_STREAM, 0);
     CHECK(wrong >= 0 && connect(wrong, (struct sockaddr *)&address, sizeof(address)) < 0);
     CHECK(errno == EPROTOTYPE && !close(wrong));

@@ -775,12 +775,13 @@ pub(super) fn linux_fchdir(fd: u32) -> u64 {
 }
 
 pub(super) fn socket_stat(ptr: u64, ino: u64, statx: bool) -> u64 {
+    let Some(mode) = socket::inode_mode(ino) else { return linux_err(EBADF) };
     let uid = crate::task::scheduler::current_thread_linux_ids(true).3 as u32;
     let gid = crate::task::scheduler::current_thread_linux_ids(false).3 as u32;
     if statx {
-        write_linux_statx(ptr, 0, ino, 5, 0, uid, gid, 0o777, 0);
+        write_linux_statx(ptr, 0, ino, 5, 0, uid, gid, mode, 0);
     } else {
-        write_linux_stat(ptr, 0, ino, 5, 0, uid, gid, 0o777, 0);
+        write_linux_stat(ptr, 0, ino, 5, 0, uid, gid, mode, 0);
     }
     0
 }
@@ -1449,6 +1450,9 @@ pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
     let Some(entry) = crate::task::scheduler::current_fd_get(fd) else {
         return linux_err(EBADF);
     };
+    if let crate::fs::fd_table::FdKind::LinuxSocket { socket_id } = entry.kind {
+        return socket::chmod(socket_id, mode);
+    }
     let crate::fs::fd_table::FdKind::File { global_id } = entry.kind else {
         return linux_err(EBADF);
     };

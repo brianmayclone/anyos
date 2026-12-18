@@ -139,6 +139,7 @@ struct LinuxSocketEntry {
     in_use: bool,
     refs: u16,
     owner_uid: u16,
+    mode: u16,
     network: u32,
     passcred: bool,
     stream_key: u64,
@@ -154,6 +155,7 @@ impl LinuxSocketEntry {
         in_use: false,
         refs: 0,
         owner_uid: 0,
+        mode: 0,
         network: 0,
         passcred: false,
         stream_key: 0,
@@ -1702,6 +1704,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                 in_use: true,
                 refs: 1,
                 owner_uid,
+                mode: 0o777,
                 network,
                 passcred: false,
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
@@ -1810,6 +1813,25 @@ fn socket_entry(socket_id: u32) -> Option<LinuxSocketEntry> {
 /// cannot accidentally identify a later connection after the last close.
 pub(super) fn inode(socket_id: u32) -> Option<u64> {
     socket_entry(socket_id).map(|entry| entry.stream_key)
+}
+
+pub(super) fn inode_mode(ino: u64) -> Option<u32> {
+    LINUX_SOCKETS.lock().iter()
+        .find(|s| s.in_use && s.stream_key == ino)
+        .map(|s| s.mode as u32)
+}
+
+pub(super) fn chmod(socket_id: u32, mode: u64) -> u64 {
+    let Some(idx) = socket_index(socket_id) else { return linux_err(EBADF) };
+    let uid = crate::task::scheduler::current_thread_linux_ids(true).3;
+    let network = netns::current_id();
+    let mut table = LINUX_SOCKETS.lock();
+    let socket = &mut table[idx];
+    if !socket.in_use || socket.network != network { return linux_err(EBADF); }
+    if uid != 0 && uid != socket.owner_uid { return linux_err(EPERM); }
+    // A named UNIX socket gets a distinct filesystem inode at bind time.
+    socket.mode = mode as u16 & 0o777;
+    0
 }
 
 fn socket_set_state(socket_id: u32, state: LinuxSocketState) -> bool {
