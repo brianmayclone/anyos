@@ -1317,6 +1317,11 @@ pub fn is_dll_pd(pd_idx: usize) -> bool {
 // here so reading it never depends on the active process's address space.
 static UI_SCALE_PERCENT: AtomicU32 = AtomicU32::new(100);
 static UI_PRIMARY_INSETS: AtomicU32 = AtomicU32::new(0);
+static UI_LIGHT: AtomicU32 = AtomicU32::new(0);
+
+pub fn ui_is_light() -> bool {
+    UI_LIGHT.load(Ordering::Acquire) != 0
+}
 
 /// Mirror the compositor's packed logical insets from the same shared
 /// page. Foreign processes do not need to map the native GUI library.
@@ -1353,7 +1358,9 @@ pub fn set_dll_u32(dll_base: u64, offset: u64, value: u32) -> bool {
                 let ptr = base.add(page_offset) as *mut u32;
                 core::ptr::write_volatile(ptr, value);
             });
-            if dll_base == 0x0400_0000 && offset == 0x14 {
+            if dll_base == 0x0400_0000 && offset == 0x0c {
+                UI_LIGHT.store(value, Ordering::Release);
+            } else if dll_base == 0x0400_0000 && offset == 0x14 {
                 let percent = if (100..=300).contains(&value) { value } else { 100 };
                 UI_SCALE_PERCENT.store(percent, Ordering::Release);
             } else if dll_base == 0x0400_0000 && offset == 0x18 {

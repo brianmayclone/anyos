@@ -5,6 +5,10 @@
 
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
+u32 WIN(GetSysColor, 4) GetSysColor(int index) {
+    return wxe_call(0x157, (u32)index, 0, 0, 0);
+}
+
 // Each GetDC has independent selection and colour state. A serial in the
 // handle prevents a released context from referring to the next occupant.
 enum { DC_BASE = 0x5d000000, STOCK = 0x5c000000 };

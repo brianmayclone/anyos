@@ -11,6 +11,7 @@ mod draw_text;
 mod filename;
 mod file_dialog;
 mod formats;
+mod palette;
 mod tray;
 
 #[derive(Default, Copy, Clone)]
@@ -42,6 +43,7 @@ pub(super) struct WindowState {
 pub(super) struct Desktop {
     windows: Vec<WindowState>,
     trays: Vec<WindowState>,
+    colors: Option<(u32, [u32; SYSTEM_COLOR_COUNT])>,
     dpi_policy: Option<u32>,
     manifest_checked: bool,
     next_control: u32,
@@ -1129,6 +1131,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     }
     if nr == PRIMARY_INSETS {
         return crate::task::dll::ui_primary_insets() as u64;
+    }
+    if nr == SYSTEM_COLOR {
+        return palette::color(pd, s, arg as u32 as usize).unwrap_or_default() as u64;
     }
     if nr == SYSTEM_DPI {
         return s.metrics((0, 0)).dpi as u64;

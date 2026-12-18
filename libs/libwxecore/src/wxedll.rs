@@ -415,6 +415,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:message:send-a" => send_message_stub(libwxeui::SEND_A),
         "anyui:window:parent" => raw_syscall_stub(libwxeui::GET_PARENT),
         "wxe-ui:display:insets" => raw_syscall_stub(libwxeui::PRIMARY_INSETS),
+        "wxe-ui:display:color" => raw_syscall_stub(libwxeui::SYSTEM_COLOR),
         "anyui:profile:system-metrics" => raw_syscall_stub(libwxeui::METRICS),
         "anyui:profile:dpi-metrics" => raw_syscall_stub(libwxeui::DPI_METRICS),
         "anyui:profile:system-dpi" => raw_syscall_stub(libwxeui::SYSTEM_DPI),

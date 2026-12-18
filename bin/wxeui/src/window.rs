@@ -19,6 +19,7 @@ pub fn run(args: &str) {
     }
     // The WXE owner publishes exactly one complete frame at a time.
     let surface = unsafe { &*(addr as *const Surface) };
+    crate::palette::publish(&surface.palette);
     let scale = surface.coordinate_scale.load(Ordering::Acquire).clamp(100, 300);
     let lw = dpi::logical_size(width, scale).max(1);
     let lh = dpi::logical_size(height, scale).max(1);
@@ -117,6 +118,7 @@ pub fn run(args: &str) {
             ui::quit();
             return;
         }
+        crate::palette::publish(&surface.palette);
         controls.poll(&win, surface, |[x, y, w, h, flags, _]| {
             if flags & 1 == 0 && dimensions != (w, h) {
                 if !surface_size(w.max(1), h.max(1)).is_some_and(|size| size <= capacity) {

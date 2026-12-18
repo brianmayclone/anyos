@@ -79,7 +79,8 @@ pub const NOTIFY_ICON: u32 = 0x0153;
 pub const PRIMARY_INSETS: u32 = 0x0154;
 pub const NEXT_DLG_TAB: u32 = 0x0155;
 pub const GET_FOCUS: u32 = 0x0156;
-pub const LAST_SERVICE: u32 = GET_FOCUS;
+pub const SYSTEM_COLOR: u32 = 0x0157;
+pub const LAST_SERVICE: u32 = SYSTEM_COLOR;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;
@@ -185,6 +186,15 @@ impl Command {
 
 const CAPACITY: u32 = 128;
 
+pub const SYSTEM_COLOR_COUNT: usize = 31;
+
+#[repr(C)]
+pub struct SystemColors {
+    /// Zero while uninitialized, one for dark, two for light.
+    pub mode: AtomicU32,
+    pub values: [AtomicU32; SYSTEM_COLOR_COUNT],
+}
+
 #[repr(C)]
 struct Event {
     message: AtomicU32,
@@ -213,6 +223,7 @@ pub struct Surface {
     pub control_base: AtomicU32,
     /// Only a tray host routes events to several HWNDs on a single queue.
     targets: [AtomicU32; CAPACITY as usize],
+    pub palette: SystemColors,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 

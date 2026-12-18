@@ -72,6 +72,9 @@ static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
         return 0;
     if (!visible)
         return 1;
+    unsigned (*color)(int) = GetProcAddress(user, "GetSysColor");
+    if (!color || color(5) == color(8) || color(8) != color(18) || color(-1))
+        return 0;
     uintptr_t ok = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"OK", 0x50010000,
                                     5, 5, 70, 25, h, 11, 0, NULL);
     uintptr_t skip = CreateWindowExW(0, (uintptr_t)L"BUTTON", L"Skip", 0x58010000,

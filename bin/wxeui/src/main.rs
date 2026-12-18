@@ -8,6 +8,7 @@ mod draw_text;
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
 mod controls;
+mod palette;
 mod syslink;
 mod tray;
 mod window;
@@ -23,6 +24,9 @@ static RESULT: AtomicU32 = AtomicU32::new(0);
 fn main() {
     let mut buf = [0; 256];
     let raw = process::args(&mut buf);
+    if let Some(colors) = raw.strip_prefix("colors ") {
+        return palette::run(colors);
+    }
     if let Some(tray) = raw.strip_prefix("tray ") {
         return tray::run(tray);
     }

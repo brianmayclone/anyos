@@ -1265,6 +1265,7 @@ user32.dll!AdjustWindowRect=forward:wxegdi.dll!AdjustWindowRect
 user32.dll!AdjustWindowRectEx=forward:wxegdi.dll!AdjustWindowRectEx
 shell32.dll!SHAppBarMessage=forward:wxegdi.dll!SHAppBarMessage
 user32.dll!WxePrimaryInsets=wxe-ui:display:insets
+user32.dll!GetSysColor=wxe-ui:display:color
 user32.dll!GetSystemMetrics=anyui:profile:system-metrics
 user32.dll!GetSystemMetricsForDpi=anyui:profile:dpi-metrics
 user32.dll!GetDpiForSystem=anyui:profile:system-dpi

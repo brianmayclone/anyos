@@ -85,6 +85,15 @@ static int test_parameters(void) {
     Parameters narrow = GetProcAddress(module, "SystemParametersInfoA");
     if (!wide || !narrow || !test_window_rect(module))
         return 0;
+    unsigned (__stdcall *color)(int) = GetProcAddress(module, "GetSysColor");
+    if (!color || color(-1) || color(25) || color(31) || color(5) == color(8) ||
+        color(8) != color(18) || color(3) != color(28))
+        return 0;
+    for (int i = 0; i < 31; ++i) {
+        unsigned value = color(i);
+        if ((value & 0xff000000) || color(i) != value)
+            return 0;
+    }
     struct {
         unsigned size, flags;
         void *scheme;
