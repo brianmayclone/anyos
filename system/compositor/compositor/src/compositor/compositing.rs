@@ -323,6 +323,8 @@ impl Compositor {
         }
 
         // Fallback for partial first paints or changing below-content.
+        let saved = self.layers[layer_idx].save_outside(&self.back_buffer, self.fb_width,
+            blur_area, blur_area.x, blur_area.y);
         let mut blur_temp = core::mem::take(&mut self.blur_temp);
         blur_back_buffer_region(
             &mut self.back_buffer,
@@ -337,6 +339,9 @@ impl Compositor {
             &mut blur_temp,
         );
         self.blur_temp = blur_temp;
+        for (index, color) in saved {
+            self.back_buffer[index] = color;
+        }
     }
 
     fn copy_blur_cache_to_bb(&mut self, layer_idx: usize, area: Rect) -> bool {
@@ -366,7 +371,15 @@ impl Compositor {
                 .min(cache.pixels.len().saturating_sub(src))
                 .min(self.back_buffer.len().saturating_sub(dst));
             if safe > 0 {
-                self.back_buffer[dst..dst + safe].copy_from_slice(&cache.pixels[src..src + safe]);
+                let layer = &self.layers[layer_idx];
+                let (l, r) = layer.surface_span((dst_y as i32 - layer.y) as u32);
+                let offset = overlap.x - layer.x;
+                let start = (l as i32 - offset).max(0) as usize;
+                let end = safe.min((r as i32 - offset).max(0) as usize);
+                if start < end {
+                    self.back_buffer[dst + start..dst + end]
+                        .copy_from_slice(&cache.pixels[src + start..src + end]);
+                }
             }
         }
         true
@@ -569,7 +582,6 @@ impl Compositor {
             // With shadow_offset_y()>0, using the shadow offset would incorrectly skip
             // the 6px strip below the window where shadow should be visible.
             let win_abs_x0 = self.layers[layer_idx].x;
-            let win_abs_x1 = self.layers[layer_idx].x + layer_w as i32;
             let win_abs_y0 = self.layers[layer_idx].y;
             let win_abs_y1 = self.layers[layer_idx].y + layer_h as i32;
 
@@ -587,8 +599,8 @@ impl Compositor {
                 let in_window_y = py >= win_abs_y0 && py < win_abs_y1;
 
                 if in_window_y {
-                    let inset = self.layers[layer_idx].shadow_inset((py - win_abs_y0) as u32) as i32;
-                    let left_end = (win_abs_x0 + inset).min(ol_x1);
+                    let (left, right) = self.layers[layer_idx].shadow_span((py - win_abs_y0) as u32);
+                    let left_end = (win_abs_x0 + left as i32).min(ol_x1);
                     if ol_x0 < left_end {
                         Self::shadow_span(
                             bb,
@@ -602,7 +614,7 @@ impl Compositor {
                             left_end,
                         );
                     }
-                    let right_start = (win_abs_x1 - inset).max(ol_x0);
+                    let right_start = (win_abs_x0 + right as i32).max(ol_x0);
                     if right_start < ol_x1 {
                         Self::shadow_span(
                             bb,

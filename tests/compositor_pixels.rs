@@ -448,3 +448,32 @@ fn shadow_continues_through_transparent_corners_without_darkening_the_interior()
         assert_ne!(pixel(29, 47), 0xffffffff);
     }
 }
+
+#[test]
+fn borderless_corners_keep_the_unblurred_shadow_across_damage() {
+    fn frame(radius: u32) -> Vec<u32> {
+        let (fb, mut c) = scene();
+        let id = paint(&mut c, 30, 20, 64, 54, 0x80555555, true, radius);
+        let layer = c.get_layer_mut(id).unwrap();
+        for row in [0, 53] {
+            let pixels = &mut layer.pixels[row * 64..(row + 1) * 64];
+            pixels[..8].fill(0);
+            pixels[55..].fill(0);
+        }
+        c.damage_all();
+        assert_frame(&fb, &mut c);
+        for (x, y) in [(30, 20), (93, 73), (30, 73), (93, 20)] {
+            c.add_damage(Rect::new(x, y, 2, 1));
+            assert_frame(&fb, &mut c);
+        }
+        c.back_buffer.to_vec()
+    }
+    let plain = frame(0);
+    let blurred = frame(7);
+    for row in [20, 73] {
+        let start = row * WIDTH as usize + 30;
+        assert_eq!(plain[start..start + 8], blurred[start..start + 8]);
+        assert_eq!(plain[start + 55..start + 64], blurred[start + 55..start + 64]);
+        assert_ne!(plain[start + 32], blurred[start + 32]);
+    }
+}

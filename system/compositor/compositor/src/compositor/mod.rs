@@ -677,6 +677,7 @@ impl Compositor {
                     } else {
                         0
                     };
+                    let (left, right) = layer.shadow_span((vy - ly) as u32);
                     for vx in ix..ix2 {
                         // Skip pixels inside the actual window position
                         // (will be overwritten by the layer pixels in
@@ -684,7 +685,7 @@ impl Compositor {
                         // — not the offset y; we still want shadow
                         // visible in the strip below the window
                         // because shadow_offset_y > 0.
-                        if vx >= lx && vx < lx + lw && vy >= ly && vy < ly + lh {
+                        if vx >= lx + left as i32 && vx < lx + right as i32 && vy >= ly && vy < ly + lh {
                             continue;
                         }
                         let hdist = if vx < lx {
@@ -761,6 +762,8 @@ impl Compositor {
                     let by = (iy - oy) as i32;
                     let bw = (ix2 - ix) as u32;
                     let bh = (iy2 - iy) as u32;
+                    let saved = layer.save_outside(&self.outputs[oi].back_buffer, ow,
+                        Rect::new(ix, iy, bw, bh), bx, by);
                     blend::blur_back_buffer_region(
                         &mut self.outputs[oi].back_buffer,
                         ow,
@@ -773,6 +776,9 @@ impl Compositor {
                         3,
                         &mut self.blur_temp,
                     );
+                    for (index, color) in saved {
+                        self.outputs[oi].back_buffer[index] = color;
+                    }
                 }
 
                 // Source row of pixels = SHM-backed for shm layers,

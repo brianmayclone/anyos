@@ -134,26 +134,63 @@ impl Layer {
         Rect::new(self.x, self.y, self.width, self.height)
     }
 
-    /// Skip only the fully covered part of a row. At the rounded edges the
-    /// antialiased window pixels will blend over the shadow on both paths.
-    /// A borderless layer can have transparent content anywhere, so it
-    /// retains a rectangular cutout even when it requests a shadow.
+    /// Exclude the transparent ends of a row from backdrop effects. Search
+    /// and other frameless clients supply their own radius in the alpha mask.
+    /// Keep the interior intact even when a client has transparent holes.
+    pub(super) fn surface_span(&self, row: u32) -> (u32, u32) {
+        if row >= self.height || self.is_vram || self.opaque {
+            return (0, self.width);
+        }
+        let start = (row * self.width) as usize;
+        let Some(pixels) = self.pixel_slice().get(start..start + self.width as usize) else {
+            return (0, self.width);
+        };
+        let Some(first) = pixels.iter().position(|p| p >> 24 != 0) else {
+            return (0, 0);
+        };
+        let last = pixels.iter().rposition(|p| p >> 24 != 0).unwrap_or(first);
+        (first as u32, last as u32 + 1)
+    }
+
+    /// In-place blur must leave uncovered pixels (including shadows) intact.
+    /// area is in desktop coordinates; offsets refer to the current output.
+    pub(super) fn save_outside(&self, bb: &[u32], stride: u32, area: Rect,
+                               bx: i32, by: i32) -> Vec<(usize, u32)> {
+        let mut saved = Vec::new();
+        for row in 0..area.height {
+            let (l, r) = self.surface_span((area.y - self.y) as u32 + row);
+            let base = (by as usize + row as usize) * stride as usize + bx as usize;
+            let x = (area.x - self.x) as u32;
+            let left = l.saturating_sub(x).min(area.width);
+            let right = r.saturating_sub(x).min(area.width);
+            for col in (0..left).chain(right..area.width) {
+                let index = base + col as usize;
+                saved.push((index, bb[index]));
+            }
+        }
+        saved
+    }
+
+    /// The window can only occlude the shadow within its visible silhouette.
     #[inline]
-    pub(crate) fn shadow_inset(&self, row: u32) -> u32 {
+    pub(crate) fn shadow_span(&self, row: u32) -> (u32, u32) {
         if !self.rounded_frame || row >= self.height {
-            return 0;
+            // An empty row has no contour to follow. Preserve the cutout
+            // of deliberately transparent rectangular windows.
+            let span = self.surface_span(row);
+            return if span.0 == span.1 { (0, self.width) } else { span };
         }
         let r = super::corners::radius().min(self.width / 2).min(self.height / 2);
         let y = row.min(self.height - 1 - row);
         if y >= r {
-            return 0;
+            return (0, self.width);
         }
         let dy = r - y;
         let mut x = 0;
         while (r - x) * (r - x) + dy * dy > r * r {
             x += 1;
         }
-        x
+        (x, self.width - x)
     }
 
     /// Bounds including shadow (spread on all sides + vertical offset).
