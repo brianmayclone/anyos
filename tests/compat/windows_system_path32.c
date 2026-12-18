@@ -10,6 +10,7 @@ API __declspec(noreturn) void ExitProcess(uint32_t);
 API uint16_t *PathFindExtensionW(const uint16_t *);
 API void PathRemoveExtensionW(uint16_t *);
 typedef uint16_t W;
+API W *StrPBrkW(const W *, const W *);
 API W *PathFindFileNameW(const W *);
 API void PathStripPathW(W *);
 API int PathRemoveFileSpecW(W *);
@@ -29,6 +30,10 @@ static int equal(const W *a, const W *b) {
     return *a == *b;
 }
 void mainCRTStartup(void) {
+    const W *text = L"ab\u03b1/c";
+    if (StrPBrkW(text, L"/\u03b1") != text + 2 || StrPBrkW(text, L"a") != text ||
+        StrPBrkW(text, L"A") || StrPBrkW(text, L"") || StrPBrkW(L"", L"ab"))
+        ExitProcess(21);
     uint32_t cab = LoadLibraryA("cabinet.dll");
     if (!cab || LoadLibraryW(L"C:\\Windows\\SysWOW64\\cabinet.dll") != cab ||
         LoadLibraryA("C:/Windows/System32/CABINET") != cab ||

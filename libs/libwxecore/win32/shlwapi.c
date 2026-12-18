@@ -4,6 +4,16 @@
 
 #include "../dos_path.h"
 
+u16 *WIN(StrPBrkW, 8) StrPBrkW(const u16 *text, const u16 *set) {
+    if (!text || !set || !*set)
+        return NULL;
+    for (; *text; ++text)
+        for (const u16 *p = set; *p; ++p)
+            if (*p == *text)
+                return (u16 *)text;
+    return NULL;
+}
+
 typedef struct {
     const u32 *iid;
     int offset;

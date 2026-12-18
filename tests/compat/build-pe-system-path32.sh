@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS LoadLibraryW@4 LoadLibraryA@4 LoadLibraryExW@12 GetModuleHandleW@4 GetLastError@0 ExitProcess@4 >"$work/kernel32.def"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
-printf '%s\n' 'LIBRARY shlwapi.dll' EXPORTS PathFindExtensionW@4 PathRemoveExtensionW@4 \
+printf '%s\n' 'LIBRARY shlwapi.dll' EXPORTS StrPBrkW@8 PathFindExtensionW@4 PathRemoveExtensionW@4 \
     PathFindFileNameW@4 PathStripPathW@4 PathRemoveFileSpecW@4 PathIsRootW@4 PathStripToRootW@4 \
     PathCombineW@12 PathAppendW@8 PathCanonicalizeW@8 PathQuoteSpacesW@4 PathRemoveArgsW@4 \
     PathIsDirectoryW@4 PathFileExistsW@4 >"$work/shlwapi.def"
