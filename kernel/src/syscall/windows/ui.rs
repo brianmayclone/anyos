@@ -269,6 +269,7 @@ fn control(surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
         "button" => BUTTON,
         "msctls_statusbar32" => STATUS,
         "msctls_progress32" => PROGRESS,
+        "syslink" if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 => SYSLINK,
         _ => return None,
     };
     let text = if regs.r8 == 0 {
@@ -496,6 +497,55 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             0xc => set_control_text(surface, target, c, nr == SEND_W), // WM_SETTEXT
             0xd => window_text(surface, target, nr == SEND_W, Some((c, b as u32))),
             0xe => window_text(surface, target, nr == SEND_W, None),
+            LM_GETIDEALHEIGHT if send(CONTROL_KIND, &[], "")? == SYSLINK as u64 => {
+                let height = send(SEND_W, &[LM_GETIDEALHEIGHT, b as u32], "")?;
+                if c != 0 && height != 0 {
+                    let [width, height, ..] = surface.command.args();
+                    if !write_user_u64(c, width as u64 | (height as u64) << 32) {
+                        return None;
+                    }
+                }
+                Some(height)
+            }
+            LM_GETITEM | LM_SETITEM if send(CONTROL_KIND, &[], "")? == SYSLINK as u64 => {
+                let mask = read_user_u32(c)?;
+                let index = read_user_u32(c.checked_add(4)?)?;
+                if mask & 1 == 0 || mask & !15 != 0 {
+                    return None;
+                }
+                if a as u32 == LM_SETITEM {
+                    if mask != 3 {
+                        return None;
+                    }
+                    let state = read_user_u32(c.checked_add(8)?)?;
+                    let bits = read_user_u32(c.checked_add(12)?)?;
+                    return send(SEND_W, &[LM_SETITEM, index, bits & 7, state], "");
+                }
+                if send(SEND_W, &[LM_GETITEM, index], "")? == 0 {
+                    return None;
+                }
+                let mut buf = alloc::vec![0; LINK_TEXT_BYTES];
+                let text = surface.command.read_bytes(&mut buf)?;
+                if text.len() != LINK_TEXT_BYTES {
+                    return None;
+                }
+                if mask & 2 != 0 {
+                    let bits = read_user_u32(c.checked_add(12)?)?;
+                    if !write_user_u32(c.checked_add(8)?, surface.command.args()[0] & bits) {
+                        return None;
+                    }
+                }
+                let id = c.checked_add(16)?;
+                if mask & 4 != 0 && !helpers::copy_to_user_bytes(id, &text[..LINK_ID_BYTES], LINK_ID_BYTES) {
+                    return None;
+                }
+                if mask & 8 != 0 && !helpers::copy_to_user_bytes(
+                    id.checked_add(LINK_ID_BYTES as u64)?, &text[LINK_ID_BYTES..], LINK_TEXT_BYTES,
+                ) {
+                    return None;
+                }
+                Some(1)
+            }
             // EM_GETTEXTLENGTHEX, GTL_DEFAULT and GTL_NUMCHARS in UTF-16.
             0x45f if send(CONTROL_KIND, &[], "")? == RICHEDIT as u64 => {
                 if !matches!(read_user_u32(b)?, 0 | 8) || read_user_u32(b.checked_add(4)?)? != 1200

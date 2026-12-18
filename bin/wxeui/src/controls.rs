@@ -19,6 +19,7 @@ struct Child {
     parent: u32,
     bands: Vec<Band>,
     combo: Option<ui::ComboBox>,
+    links: Option<crate::syslink::Links>,
     items: Vec<(String, u32, u32)>,
     hwnd: u32,
     id: u32,
@@ -197,7 +198,7 @@ impl Controls {
             let modified = Rc::new(Cell::new(false));
             let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;
             let ctrl = match kind {
-                REBAR => **ui::View::new(),
+                REBAR | SYSLINK => **ui::View::new(),
                 COMBO => {
                     let list = ui::ComboBox::new();
                     list.set_editable(true);
@@ -254,7 +255,12 @@ impl Controls {
             } else {
                 win.add(&ctrl);
             }
+            let mut links = (kind == SYSLINK).then(|| crate::syslink::Links::new(text, 13));
+            if let Some(links) = &mut links {
+                links.render(ctrl, hwnd, surface);
+            }
             self.children.push(Child {
+                links,
                 parent: target,
                 kind,
                 combo,
@@ -348,7 +354,13 @@ impl Controls {
                     self.update_title(win, surface);
                     return Some((op == EDIT_LOAD_FAILED) as u32);
                 }
-                ctrl.set_text(text);
+                if let Some(links) = &mut child.links {
+                    links.clear();
+                    *links = crate::syslink::Links::new(text, links.font);
+                    links.render(ctrl, target, surface);
+                } else {
+                    ctrl.set_text(text);
+                }
                 child.modified.set(false);
                 if child.incomplete {
                     child.edit?.set_read_only(child.read_only);
@@ -357,6 +369,9 @@ impl Controls {
                 }
             }
             GET_TEXT_W => {
+                if let Some(links) = &child.links {
+                    return Some(cmd.set_text(&links.source) as u32);
+                }
                 let len = ctrl.get_text(&mut self.buf) as usize;
                 return Some(cmd.set_text(core::str::from_utf8(self.buf.get(..len)?).ok()?) as u32);
             }
@@ -364,7 +379,22 @@ impl Controls {
             CONTROL_KIND => return Some(child.kind),
             IS_VISIBLE => return Some(child.visible as u32),
             IS_ENABLED => return Some(child.enabled as u32),
-            FONT_SIZE if (1..=256).contains(&a) => ctrl.set_font_size(size(a).max(1)),
+            FONT_SIZE if (1..=256).contains(&a) => {
+                let font = size(a).max(1);
+                ctrl.set_font_size(font);
+                if let Some(links) = &mut child.links {
+                    links.font = font;
+                    links.render(ctrl, target, surface);
+                }
+            }
+            SEND_W if child.kind == SYSLINK => {
+                let links = child.links.as_mut()?;
+                let result = links.message(cmd, ctrl, scale)?;
+                if a == LM_SETITEM {
+                    links.render(ctrl, target, surface);
+                }
+                return Some(result);
+            }
             ENABLE_WINDOW => {
                 let was_disabled = !child.enabled;
                 child.enabled = a != 0;
@@ -477,6 +507,9 @@ impl Controls {
                 }
                 if e & 1 == 0 {
                     ctrl.set_size(size(c), size(d));
+                    if let Some(links) = &mut child.links {
+                        links.render(ctrl, target, surface);
+                    }
                 }
             }
             SHOW => {

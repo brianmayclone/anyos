@@ -1344,6 +1344,7 @@ static int name_test(void) {
            !IdnToAscii(2, L"a..b", -1, a, 520) && GetLastError() == 123;
 }
 #include "windows_ui_threads.h"
+#include "windows_syslink.h"
 
 static int window_test(void) {
     u32 msg = RegisterWindowMessageW(L"WxeProbeEvent");
@@ -1722,6 +1723,8 @@ int mainCRTStartup(void) {
             return registry_reply() ? 67 : 68;
         if (av[1][0] == 'h')
             return http_test();
+        if (av[1][0] == 'l')
+            return syslink_test(av[1][1] == 'i');
         if (av[1][0] == 'm')
             return ui_threads_test();
         if (av[1][0] == 't')

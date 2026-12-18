@@ -384,6 +384,14 @@ static int poll_native(uintptr_t painting) {
     uint64_t event[6];
 #ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), 0, 0, 0);
+    if (status == 1 && event[1] == 0x4e) {
+        extern void wxe_link_click(u32, u32, u32);
+        enter();
+        --reserved;
+        leave();
+        wxe_link_click((u32)event[0], (u32)event[3], (u32)event[2]);
+        return POLL_STAGED;
+    }
 #else
     int status = WxeTryMessage(event);
 #endif

@@ -220,6 +220,9 @@ class Guest:
         surfaces = self.command("wxe run /system/bin/i386.exe multi")
         check(re.search(rb"wxe run: process \d+ exited with 79\b", surfaces),
               "PE32 UI thread isolation, focus, deferred layout or teardown failed")
+        labels = self.command("wxe run /system/bin/i386.exe labels")
+        check(re.search(rb"wxe run: process \d+ exited with 90\b", labels),
+              "PE32 SysLink measurement, text or item query failed")
         with self.log.open("rb") as boot_log:
             firmware = re.search(rb"SMBIOS: installed system memory (\d+) KiB", boot_log.read(512 * 1024))
         memory = re.search(rb"WXE32_RAM_KIB=([0-9a-f]{16})", pe32)

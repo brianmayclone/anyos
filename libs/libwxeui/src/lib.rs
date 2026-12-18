@@ -102,6 +102,13 @@ pub const REBAR: u32 = 5;
 pub const COMBO: u32 = 6;
 pub const RICHEDIT: u32 = 7;
 pub const PROGRESS: u32 = 8;
+pub const SYSLINK: u32 = 9;
+pub const WM_NOTIFY: u32 = 0x4e;
+pub const LM_GETIDEALHEIGHT: u32 = 0x701;
+pub const LM_SETITEM: u32 = 0x702;
+pub const LM_GETITEM: u32 = 0x703;
+pub const LINK_ID_BYTES: usize = 48 * 2;
+pub const LINK_TEXT_BYTES: usize = LINK_ID_BYTES + 2084 * 2;
 pub const TEXT_CAP: usize = 64 * 1024;
 pub const PIXELS: usize = 4096 + TEXT_CAP;
 

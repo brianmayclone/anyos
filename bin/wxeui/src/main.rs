@@ -7,6 +7,7 @@ mod artwork;
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
 mod controls;
+mod syslink;
 mod window;
 use anyos_std::process;
 use anyui::Widget;
