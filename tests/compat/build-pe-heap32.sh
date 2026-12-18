@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS InterlockedIncrement@4 InterlockedDecrement@4 InterlockedExchange@8 \
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS InterlockedIncrement@4 InterlockedDecrement@4 InterlockedExchange@8 InterlockedCompareExchange@12 \
     HeapCreate@12 HeapDestroy@4 HeapAlloc@12 HeapFree@12 \
     HeapReAlloc@16 HeapSize@12 SetHandleCount@4 GetLogicalDrives@0 \
     GetLogicalDriveStringsA@8 GetLogicalDriveStringsW@8 GetProcessHeap@0 HeapSetInformation@16 \

@@ -15,6 +15,7 @@ API U GetProcessHeap(void);
 API U InterlockedIncrement(volatile U *);
 API U InterlockedDecrement(volatile U *);
 API U InterlockedExchange(volatile U *, U);
+API U InterlockedCompareExchange(volatile U *, U, U);
 API U HeapCreate(U, U, U);
 API int HeapDestroy(U);
 API void *HeapAlloc(U, U, U);
@@ -64,7 +65,9 @@ void mainCRTStartup(void) {
     volatile U count = UINT32_MAX;
     if (InterlockedIncrement(&count) != 0 || count ||
         InterlockedDecrement(&count) != UINT32_MAX || count != UINT32_MAX ||
-        InterlockedExchange(&count, 123) != UINT32_MAX || count != 123)
+        InterlockedExchange(&count, 123) != UINT32_MAX || count != 123 ||
+        InterlockedCompareExchange(&count, 456, 0) != 123 || count != 123 ||
+        InterlockedCompareExchange(&count, 456, 123) != 123 || count != 456)
         ExitProcess(13);
     if (SetHandleCount(256) != 256)
         ExitProcess(14);

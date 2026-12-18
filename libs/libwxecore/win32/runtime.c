@@ -189,6 +189,10 @@ u32 WIN(InterlockedDecrement, 4) InterlockedDecrement(volatile u32 *value) {
 u32 WIN(InterlockedExchange, 8) InterlockedExchange(volatile u32 *value, u32 next) {
     return __atomic_exchange_n(value, next, __ATOMIC_SEQ_CST);
 }
+u32 WIN(InterlockedCompareExchange, 12) InterlockedCompareExchange(volatile u32 *value, u32 next, u32 expected) {
+    __atomic_compare_exchange_n(value, &expected, next, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return expected;
+}
 int WIN(IsDebuggerPresent, 0) IsDebuggerPresent(void) { return *(u8 *)PTR(DWORD(teb() + 0x30) + 2); }
 int WIN(IsWow64Process, 8) IsWow64Process(u32 handle, int *out) {
     if (handle != UINT32_MAX || !out) {
