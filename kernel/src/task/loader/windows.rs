@@ -244,10 +244,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let mut cwd_bytes = [0u8; 512];
     let length = scheduler::current_thread_cwd(&mut cwd_bytes);
     let inherited_cwd = core::str::from_utf8(&cwd_bytes[..length]).unwrap_or("");
-    let on_c_drive = |dir: &str| {
-        dir.strip_prefix(WXE_DRIVE_C_ROOT)
-            .map_or(false, |rest| rest.is_empty() || rest.starts_with('/'))
-    };
+    let on_c_drive = |dir: &str| drive_c_suffix(dir).is_some();
     let windows_parent = matches!(
         scheduler::current_thread_abi(),
         AbiPersonality::WindowsX86_64 | AbiPersonality::WindowsI386
@@ -818,8 +815,18 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
     entries
 }
 
+// The native exFAT launch path can differ in case from the configured
+// drive root. Match complete path components, preserving the file spelling.
+fn drive_c_suffix(path: &str) -> Option<&str> {
+    let n = WXE_DRIVE_C_ROOT.len();
+    let prefix = path.get(..n)?;
+    let rest = &path[n..];
+    (prefix.eq_ignore_ascii_case(WXE_DRIVE_C_ROOT)
+        && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
+}
+
 fn native_to_windows_image_path(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix(WXE_DRIVE_C_ROOT) {
+    if let Some(rest) = drive_c_suffix(path) {
         let mut out = String::from("C:");
         if rest.is_empty() {
             out.push('\\');
