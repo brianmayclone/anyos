@@ -54,6 +54,22 @@ connections and [application confinement](https://documentation.ubuntu.com/secur
 are separate requirements. LXE does not register inspected packages in
 Applications or run their commands.
 
+### Snap runtime status
+
+In an offline x86-64 anyOS guest, the original `hello-world` revision 29
+archive passed `info` and `ls`. Both `lxe snap install` and `lxe snap run`
+exit with status 1. The native reader uses a private archive decoder.
+A read-only Linux mount of the same archive inside a private user and
+mount namespace returned `EOPNOTSUPP`. LXE therefore omits `squashfs`
+from [the guest filesystem list](https://github.com/brianmayclone/anyos/issues/351).
+
+In a separate test of the Debian Bookworm binaries staged with their
+runtime libraries, `snap version` printed `2.57.6-1+deb12u1+b2` and
+`snapd unavailable`. Both `snap ack` and `snap install` failed because
+`/run/snapd.socket` was absent. The subsequent `snap run hello-world`
+exceeded the 50-second test limit. No application launched. This test
+does not cover a full Debian systemd installation.
+
 ## `lxe status`
 
 Prints the current configuration:

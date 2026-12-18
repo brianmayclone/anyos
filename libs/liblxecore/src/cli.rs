@@ -199,6 +199,9 @@ fn inspect_snap(args: &[&str]) -> Result<(), &'static str> {
         ["info", path] => (path, None),
         ["ls", path] => (path, Some("")),
         ["ls", path, directory] => (path, Some(*directory)),
+        ["install" | "run", ..] => return Err(
+            "Snap installation and execution are unavailable in LXE. Use info or ls for read-only inspection."
+        ),
         _ => return Err("usage: lxe snap info <file.snap> | lxe snap ls <file.snap> [directory]"),
     };
     if !libzip_client::init() {
