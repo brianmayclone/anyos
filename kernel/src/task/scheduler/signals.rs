@@ -81,17 +81,52 @@ impl super::Scheduler {
         None
     }
 
+    /// Before exit_group severs the pthread ancestry, let a registered
+    /// subreaper adopt processes forked by workers. Their original task
+    /// still sends the parent-death signal. With no eligible reaper the
+    /// normal LXE lifetime boundary continues to apply.
+    pub(super) fn adopt_linux_worker_children(&mut self, pd: crate::memory::address::PhysAddr) -> u64 {
+        let mut kicks = 0;
+        let mut reaper = None;
+        for idx in 0..self.threads.len() {
+            let child = &self.threads[idx];
+            if child.pd_shared || !child.abi.is_linux() || child.parent_tid == 0
+                || child.linux_retire_requested || child.page_directory == Some(pd)
+            {
+                continue;
+            }
+            let Some(worker) = self.find_idx(child.parent_tid) else { continue; };
+            let parent = &self.threads[worker];
+            if !parent.pd_shared || parent.page_directory != Some(pd) || !parent.abi.is_linux() {
+                continue;
+            }
+            let Some(target) = *reaper.get_or_insert_with(|| {
+                let leader = self.threads.iter().position(|t| {
+                    t.page_directory == Some(pd) && !t.pd_shared && t.abi.is_linux()
+                        && t.state != ThreadState::Terminated && !t.linux_retire_requested
+                })?;
+                self.linux_subreaper_ancestor(leader)
+            }) else { break; };
+            kicks |= self.notify_linux_children(worker, None, Some(target));
+        }
+        kicks
+    }
+
     /// Notify the children of the exiting Linux task while the original
     /// relationship and the sender's PID namespace are still visible.
     /// Return CPUs to kick only after dropping SCHEDULER.
     pub(super) fn linux_parent_death(&mut self, parent: usize, adopt: Option<u32>) -> u64 {
+        self.notify_linux_children(parent, adopt, None)
+    }
+
+    fn notify_linux_children(&mut self, parent: usize, adopt: Option<u32>, group_reaper: Option<usize>) -> u64 {
         use crate::ipc::signal::{SIGCHLD, SIGCONT, SIGKILL};
         if !self.threads[parent].abi.is_linux() {
             return 0;
         }
         let tid = self.threads[parent].tid;
         let uid = self.threads[parent].linux_real_uid as u32;
-        let mut reaper = None;
+        let mut reaper = group_reaper.map(Some);
         let mut kicks = 0;
         for idx in 0..self.threads.len() {
             let child = &self.threads[idx];

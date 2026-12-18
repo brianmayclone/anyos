@@ -1969,6 +1969,41 @@ static void *worker_fork(void *arg) {
     return NULL;
 }
 
+/* A worker starts a separate process, then wins the exit_group race.
+   The grandchild must still be waitable by the supervising process. */
+static void *worker_exit_group(void *arg) {
+    int *fds = arg;
+    pid_t pid = fork();
+    if (!pid) {
+        char c;
+        _exit(read(fds[0], &c, 1) == 1 ? 39 : 38);
+    }
+    _exit(pid > 0 && write(fds[1], &pid, sizeof pid) == sizeof pid ? 0 : 1);
+}
+
+static int worker_adoption(void) {
+    int gate[2], ready[2], status;
+    CHECK(!prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0));
+    CHECK(!pipe(gate) && !pipe(ready));
+    pid_t pid = fork(), child;
+    CHECK(pid >= 0);
+    if (!pid) {
+        pthread_t thread;
+        int fds[] = {gate[0], ready[1]};
+        if (pthread_create(&thread, NULL, worker_exit_group, fds)) _exit(1);
+        for (;;) usleep(10000);
+    }
+    CHECK(!close(gate[0]) && !close(ready[1]));
+    CHECK(read(ready[0], &child, sizeof child) == sizeof child);
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    CHECK(write(gate[1], "x", 1) == 1);
+    CHECK(waitpid(child, &status, 0) == child && status == (39 << 8));
+    CHECK(!close(gate[1]) && !close(ready[0]));
+    CHECK(!prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0));
+    puts("WORKER ADOPTION PASS");
+    return 0;
+}
+
 static int worker_ppid(void) {
     pid_t parent = getppid();
     pthread_t thread;
@@ -2504,6 +2539,7 @@ int main(int argc, char **argv) {
     CHECK(launch_tmpfs() == 0);
     CHECK(shared_mounts() == 0);
     CHECK(worker_ppid() == 0);
+    CHECK(worker_adoption() == 0);
     CHECK(disk_root() == 0);
     CHECK(nested_disk_root() == 0);
     CHECK(!proc_container());
