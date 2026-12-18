@@ -254,3 +254,21 @@ fn interpreter_mix() {
         eprintln!("BENCH {label} {micros}");
     }
 }
+
+#[test]
+fn short_circuit_preserves_identity_and_runs_each_operand_once() {
+    check(
+        r#"
+        const obj = {name: "value"};
+        let calls = 0;
+        function read() { calls++; return obj; }
+        const value = (false || read()) && (obj || read());
+        const zero = 0 && read();
+        const empty = "" || "fallback";
+        const missing = null && read();
+        [value === obj, calls, zero, empty, missing === null,
+         !!(false || true && true), 1 / (-0 && read())].join(",")
+        "#,
+        "true,1,0,fallback,true,true,-Infinity",
+    );
+}

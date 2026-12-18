@@ -1317,6 +1317,33 @@ impl Vm {
                 Op::Dup => {
                     let frame_base = self.frames[frame_idx].stack_base;
                     if self.stack.len() > frame_base {
+                        // Short-circuit expressions test a duplicate, leaving the
+                        // original value on the stack only on the taken path.
+                        // Borrow it directly, keeping jump offsets and step limits.
+                        let code = &self.frames[frame_idx].chunk.code;
+                        if let Some(branch @ (Op::JumpIfFalse(_) | Op::JumpIfTrue(_))) =
+                            code.get(ip + 1).copied()
+                        {
+                            if self.can_fuse(1) {
+                                let (when, offset) = match branch {
+                                    Op::JumpIfTrue(n) => (true, n),
+                                    Op::JumpIfFalse(n) => (false, n),
+                                    _ => unreachable!(),
+                                };
+                                let next = ip + 2;
+                                self.steps += 1;
+                                if self.stack.last().unwrap().to_boolean() == when {
+                                    self.frames[frame_idx].ip = (next as i32 + offset) as usize;
+                                } else if matches!(code.get(next), Some(Op::Pop)) && self.can_fuse(1) {
+                                    self.steps += 1;
+                                    self.stack.pop();
+                                    self.frames[frame_idx].ip = next + 1;
+                                } else {
+                                    self.frames[frame_idx].ip = next;
+                                }
+                                continue;
+                            }
+                        }
                         // Method calls duplicate the receiver before a property
                         // read. String methods stored as plain prototype data
                         // can be loaded directly without copying the receiver.

@@ -238,6 +238,9 @@ fn poll_at_every_position_within_a_fused_sequence() {
     // The limit is polled every 1024 steps. A fused sequence crossing the
     // poll would incorrectly reach Return instead of aborting at step 1024.
     let cases: &[(&[_], &[_])] = &[
+        (&[LoadTrue], &[Dup, JumpIfFalse(1), Pop]),
+        (&[LoadFalse], &[Dup, JumpIfTrue(1), Pop]),
+        (&[LoadTrue], &[Dup, JumpIfTrue(0)]),
         (
             &[
                 NewObject,
