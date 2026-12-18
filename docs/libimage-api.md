@@ -515,14 +515,14 @@ Portable Network Graphics.
 |---------|-----------|
 | 8-bit RGB | Yes |
 | 8-bit RGBA | Yes |
-| 8-bit Grayscale | Yes |
+| 8-bit grayscale, with or without alpha | Yes |
 | Filter types 0-4 (None, Sub, Up, Average, Paeth) | Yes |
 | DEFLATE decompression | Yes (fixed + dynamic Huffman) |
 | Interlaced (Adam7) | No |
 | 16-bit channels | No |
-| Palette (indexed color) | No |
+| Palette (indexed color) | 1, 2, 4 and 8 bits, including palette transparency |
 
-**Scratch needed:** ~33 KiB + `width * 4` (32 KiB sliding window + row buffer + Huffman tables)
+**Scratch needed:** Use `probe().scratch_needed` for the 32 KiB sliding window, decompressed scanlines and compressed IDAT data.
 
 ### JPEG
 
@@ -636,7 +636,7 @@ Each frame is an independent baseline JPEG that can be decoded in any order.
 | `probe()` returns `None` | File is not BMP/PNG/JPEG/GIF/ICO/WebP or too short | Check file format, ensure >= 8 bytes |
 | `video_probe()` returns `None` | File is not MJV or too short | Check file format, ensure >= 32 bytes |
 | `InvalidData` | Corrupt header, truncated file | Verify file integrity |
-| `Unsupported` | Progressive JPEG, palette PNG, RLE BMP | Convert to supported format |
+| `Unsupported` | Interlaced PNG, 16-bit PNG, RLE BMP | Convert to supported format |
 | `BufferTooSmall` | `pixels.len() < width * height` | Allocate `width * height` u32s |
 | `ScratchTooSmall` | `scratch.len() < scratch_needed` | Use `scratch_needed` from `probe()` |
 
