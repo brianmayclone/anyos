@@ -1,0 +1,50 @@
+"""Verify native and private LXE SquashFS mounts in an offline anyOS VM."""
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+
+from linux_gui import boot, parser, stage
+from run import check
+
+# Public amd64 hello-world revision 29 fixture. Do not redistribute it.
+SAMPLE_SHA256 = "a14a4c44b085499d45f4182388b941fc9d5d87c5fe04f7405e087f52da61c407"
+
+
+def main():
+    cli = parser()
+    cli.description = __doc__
+    cli.add_argument("--sample", required=True, type=Path, help="hello-world_29.snap")
+    args = cli.parse_args()
+    if args.image:
+        cli.error("Use a fresh image for the read-only mount test")
+    if args.sample.stat().st_size != 20480 or hashlib.sha256(args.sample.read_bytes()).hexdigest() != SAMPLE_SHA256:
+        cli.error("Expected the original amd64 hello-world revision 29 Snap")
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+
+    def prepare(root, opt):
+        (root / "mnt/snap").mkdir(parents=True, exist_ok=True)
+        (opt.parent / "mnt").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(args.sample, opt / "hello.snap")
+        shutil.copyfile(args.sample, root / "hello.snap")
+        subprocess.run(["cc", "-static", "-O2", Path(__file__).with_suffix(".c"),
+                        "-o", opt / "probe"], check=True)
+
+    disk = stage(args, prepare)
+    try:
+        with boot(args, disk, online=False, fresh=True) as guest:
+            check(b"SNAP_OK" in guest.command("lxe run /opt/probe"), "private mount failed")
+            guest.command("mount -t squashfs /hello.snap /mnt/snap")
+            manifest = "cat /mnt/snap/meta/snap.yaml"
+            check(b"name: hello-world" in guest.command(manifest), "manifest mismatch")
+            guest.command("umount /mnt/snap")
+            check(b"No such file" in guest.command(manifest), "covered file still visible")
+            check(b"NAMESPACE PASS" in guest.command("lxe run /opt/testns"), "namespace regression")
+    finally:
+        disk.unlink(missing_ok=True)
+    print("SquashFS native and LXE mounts passed")
+
+
+if __name__ == "__main__":
+    main()

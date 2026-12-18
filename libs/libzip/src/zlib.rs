@@ -2,8 +2,8 @@
 
 use alloc::vec::Vec;
 
-use crate::deflate;
-use crate::inflate;
+use super::deflate;
+use super::inflate;
 
 /// Compress data into zlib format.
 pub fn zlib_compress(data: &[u8]) -> Vec<u8> {

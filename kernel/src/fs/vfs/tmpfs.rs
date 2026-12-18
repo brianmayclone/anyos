@@ -3,6 +3,7 @@
 //! re-open a namesake on the covered volume. Both kinds of references keep
 //! the quota alive. No directory entries are added to the global mount table.
 use super::*;
+pub(crate) mod squashfs;
 use crate::{fs::permissions::posix, task::scheduler};
 use core::sync::atomic::AtomicUsize;
 
@@ -43,11 +44,18 @@ fn charge(counter: &AtomicUsize, add: usize, limit: usize) -> Result<(), FsError
         .map_err(|_| FsError::NoSpace)
 }
 
+enum Backing {
+    Private,
+    SharedMemory,
+    SquashFs,
+}
+
 pub(crate) struct Quota {
     pub dev: u32,
     pub max_pages: usize,
     pub max_nodes: usize,
     pub noexec: bool,
+    pub squashfs: bool,
     shared_memory: bool,
     open: AtomicUsize,
     pages: AtomicUsize,
@@ -296,6 +304,9 @@ impl Node {
     }
 
     pub fn chmod(&self, mode: u16) -> Result<(), FsError> {
+        if self.quota.squashfs {
+            return Err(FsError::ReadOnly);
+        }
         let uid = scheduler::current_thread_uid();
         if uid != self.uid && uid != 0 {
             return Err(FsError::PermissionDenied);
@@ -309,6 +320,9 @@ impl Node {
         change: TimeUpdate,
         checked: (u16, u16, u16),
     ) -> Result<FileTimes, FsError> {
+        if self.quota.squashfs {
+            return Err(FsError::ReadOnly);
+        }
         let mut data = self.data.lock();
         if checked != (self.uid, self.gid, data.mode) {
             return Err(FsError::PermissionDenied);
@@ -324,6 +338,9 @@ impl Node {
     }
 
     pub fn truncate(&self, len: u64) -> Result<(), FsError> {
+        if self.quota.squashfs {
+            return Err(FsError::ReadOnly);
+        }
         if self.kind == FileType::Directory {
             return Err(FsError::IsADirectory);
         }
@@ -446,7 +463,7 @@ pub(crate) struct Volume {
 
 impl Volume {
     pub fn new(mode: u16, bytes: usize, nodes: usize, noexec: bool) -> Result<Arc<Self>, FsError> {
-        Self::allocate(mode, bytes, nodes, noexec, false)
+        Self::allocate(mode, bytes, nodes, noexec, Backing::Private)
     }
 
     /// The shared-memory filesystem is owned by root even when the first
@@ -454,12 +471,15 @@ impl Volume {
     #[cfg(target_arch = "x86_64")]
     pub(crate) fn dev_shm() -> Result<Arc<Self>, FsError> {
         let pages = (crate::memory::physical::total_frames() / 8).min(SHM_MAX_PAGES);
-        Self::allocate(encode_mode(0o1777, true), pages * PAGE, MAX_NODES, false, true)
+        Self::allocate(encode_mode(0o1777, true), pages * PAGE, MAX_NODES, false, Backing::SharedMemory)
     }
 
-    fn allocate(mode: u16, bytes: usize, nodes: usize, noexec: bool, shared_memory: bool)
+    fn allocate(mode: u16, bytes: usize, nodes: usize, noexec: bool, backing: Backing)
         -> Result<Arc<Self>, FsError>
     {
+        let shared_memory = matches!(backing, Backing::SharedMemory);
+        let squashfs = matches!(backing, Backing::SquashFs);
+        let noexec = noexec || squashfs;
         let max = if shared_memory { SHM_MAX_PAGES * PAGE } else { MAX_BYTES };
         if !(1..=max).contains(&bytes) || !(1..=MAX_NODES).contains(&nodes) {
             return Err(FsError::InvalidPath);
@@ -475,6 +495,7 @@ impl Volume {
             max_nodes: nodes,
             noexec,
             shared_memory,
+            squashfs,
             open: AtomicUsize::new(0),
             pages: AtomicUsize::new(0),
             nodes: AtomicUsize::new(0),
@@ -490,7 +511,7 @@ impl Volume {
             quota: root.quota.clone(),
             writers: Arc::new(AtomicUsize::new(0)),
             file_only: root.kind == FileType::Regular,
-            readonly: false,
+            readonly: root.quota.squashfs,
             tree: Arc::new(Mutex::new(Tree {
                 entries: alloc::vec![Entry {
                     parent: 0,
@@ -939,7 +960,7 @@ pub(super) fn route(path: &str) -> Route {
     if path.contains('\0') {
         Route::Hidden
     } else {
-        Route::Native
+        squashfs::route(path).unwrap_or(Route::Native)
     }
 }
 

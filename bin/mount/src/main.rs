@@ -8,6 +8,7 @@ const FS_TYPE_FAT: u32 = 0;
 const FS_TYPE_ISO9660: u32 = 1;
 const FS_TYPE_SMB: u32 = 5;
 const FS_TYPE_COREFS: u32 = 6;
+const FS_TYPE_SQUASHFS: u32 = 8;
 
 fn main() {
     let mut args_buf = [0u8; 256];
@@ -24,6 +25,7 @@ fn main() {
         anyos_std::println!("              fat, vfat     FAT/exFAT filesystem");
         anyos_std::println!("              iso9660, iso  ISO 9660 (CD-ROM)");
         anyos_std::println!("              smb, cifs     SMB/CIFS network share");
+        anyos_std::println!("              squashfs      Read-only file image under /mnt/<name>");
         anyos_std::println!("              corefs        CoreFS filesystem");
         anyos_std::println!("");
         anyos_std::println!("Examples:");
@@ -39,6 +41,7 @@ fn main() {
         anyos_std::println!(
             "  mount -t fat /dev/sdb1 /mnt/usb     Mount FAT partition (device path)"
         );
+        anyos_std::println!("  mount -t squashfs /hello.snap /mnt/snap");
         anyos_std::println!("  mount -t smb //10.0.0.1/share /mnt/share");
         anyos_std::println!("");
         anyos_std::println!("Devices can be given as numeric IDs ('lsblk', 'sysinfo --disks')");
@@ -116,7 +119,7 @@ fn main() {
         _ => {
             anyos_std::println!("Usage: mount [-t fstype] device mountpoint");
             anyos_std::println!("       mount                (list mounts)");
-            anyos_std::println!("Types: fat, exfat, iso9660, smb, corefs");
+            anyos_std::println!("Types: fat, exfat, iso9660, smb, corefs, squashfs");
             return;
         }
     };
@@ -125,10 +128,11 @@ fn main() {
         Some("fat") | Some("fat16") | Some("vfat") | Some("exfat") => FS_TYPE_FAT,
         Some("iso9660") | Some("iso") | Some("cdrom") => FS_TYPE_ISO9660,
         Some("smb") | Some("cifs") | Some("samba") => FS_TYPE_SMB,
+        Some("squashfs") => FS_TYPE_SQUASHFS,
         Some("corefs") => FS_TYPE_COREFS,
         Some(other) => {
             anyos_std::println!("mount: unknown filesystem type '{}'", other);
-            anyos_std::println!("Supported types: fat, exfat, iso9660, smb, corefs");
+            anyos_std::println!("Supported types: fat, exfat, iso9660, smb, corefs, squashfs");
             return;
         }
         None => {
@@ -139,7 +143,7 @@ fn main() {
                 FS_TYPE_SMB
             } else {
                 anyos_std::println!("mount: specify filesystem type with -t");
-                anyos_std::println!("Supported types: fat, exfat, iso9660, smb, corefs");
+                anyos_std::println!("Supported types: fat, exfat, iso9660, smb, corefs, squashfs");
                 return;
             }
         }
@@ -148,6 +152,7 @@ fn main() {
     let result = anyos_std::fs::mount(&mount_point_str, device, fs_type);
     if result == u32::MAX {
         anyos_std::println!("mount: failed to mount {} on {}", device, mount_point_str);
+        anyos_std::process::exit(1);
     }
 }
 

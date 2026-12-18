@@ -3,6 +3,7 @@
 //! Format reference: https://docs.kernel.org/filesystems/squashfs.html
 
 use alloc::{vec, vec::Vec};
+#[path = "squashfs/lzo.rs"]
 mod lzo;
 
 const META: usize = 8192;
@@ -75,7 +76,7 @@ pub fn read_dir(
 ) -> Result<Vec<Entry>> {
     let (mut image, inode) = lookup(read, size, path)?;
     let mut entries = Vec::new();
-    image.visit(inode, |name, kind| {
+    image.visit(inode, |name, kind, _| {
         if entries.len() >= limit {
             return Err("too many SquashFS directory entries");
         }
@@ -132,7 +133,7 @@ fn lookup<F: FnMut(u64, &mut [u8]) -> bool>(
             return Err("invalid SquashFS path");
         }
         inode = image
-            .visit(inode, |name, _| Ok(name == part.as_bytes()))?
+            .visit(inode, |name, _, _| Ok(name == part.as_bytes()))?
             .ok_or(MISSING)?;
     }
     Ok((image, inode))
@@ -159,9 +160,9 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
             return Ok(data);
         }
         match self.codec {
-            1 => crate::inflate_bounded(&data, max),
+            1 => super::inflate_bounded(&data, max),
             3 => lzo::decode(&data, max),
-            4 => crate::unxz_bounded(&data, max),
+            4 => super::unxz_bounded(&data, max),
             _ => return Err("unsupported SquashFS compressor"),
         }
         .filter(|v| !v.is_empty())
@@ -204,7 +205,7 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
     fn visit(
         &mut self,
         parent: u64,
-        mut select: impl FnMut(&[u8], Kind) -> Result<bool>,
+        mut select: impl FnMut(&[u8], Kind, u64) -> Result<bool>,
     ) -> Result<Option<u64>> {
         let node = self.inode(parent, 32)?;
         let (start, offset, length) = match word(&node, 0)? {
@@ -251,7 +252,7 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
                 {
                     return Err(INVALID);
                 }
-                if select(name, kind)? {
+                if select(name, kind, (block << 16) | offset)? {
                     return Ok(Some((block << 16) | offset));
                 }
                 at += n;
@@ -337,4 +338,50 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
         }
         Ok(out)
     }
+}
+
+/// Visit a bounded, link-free filesystem in parent-first order. The index
+/// of the root is 0. No callbacks for children of a rejected node are made.
+/// Callers must discard the entire partial tree on error.
+pub fn walk(
+    read: impl FnMut(u64, &mut [u8]) -> bool,
+    size: u64,
+    nodes: usize,
+    file_limit: usize,
+    mut emit: impl FnMut(usize, &str, u16, u32, Option<&[u8]>) -> Result<()>,
+) -> Result<()> {
+    let (mut image, root) = lookup(read, size, "")?;
+    if nodes == 0 || !matches!(image.codec, 1 | 3 | 4) {
+        return Err(INVALID);
+    }
+    let mut queue = vec![(0, Vec::new(), root, Kind::Directory, 0)];
+    let mut index = 0;
+    while index < queue.len() {
+        let (parent, name, inode, kind, depth) = &queue[index];
+        let (inode, depth) = (*inode, *depth);
+        let header = image.inode(inode, 16)?;
+        let content = match (*kind, word(&header, 0)?) {
+            (Kind::Directory, 1 | 8) => None,
+            (Kind::File, 2 | 9) => Some(image.file(inode, file_limit)?),
+            _ => return Err("unsupported SquashFS inode type"),
+        };
+        emit(
+            *parent,
+            core::str::from_utf8(name).map_err(|_| INVALID)?,
+            word(&header, 2)?,
+            dword(&header, 8)?,
+            content.as_deref(),
+        )?;
+        if content.is_none() {
+            image.visit(inode, |name, kind, child| {
+                if queue.len() >= nodes || depth >= 32 || name.len() > 255 {
+                    return Err(INVALID);
+                }
+                queue.push((index, name.to_vec(), child, kind, depth + 1));
+                Ok(false)
+            })?;
+        }
+        index += 1;
+    }
+    Ok(())
 }

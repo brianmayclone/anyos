@@ -942,6 +942,21 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     }
     if flags & MS_BIND == 0 && fs != 0 {
         let name = handlers::helpers::read_user_str_safe(fs).ok_or(EFAULT)?;
+        if name == "squashfs" {
+            let allowed = MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_RELATIME | MS_SILENT;
+            if flags & MS_RDONLY == 0 || flags & !allowed != 0
+                || (data != 0 && !handlers::helpers::read_user_str_safe(data).ok_or(EFAULT)?.is_empty())
+            {
+                return Err(EOPNOTSUPP);
+            }
+            let source = canonical(&bind_path(source)?)?;
+            let target = bind_path(target)?;
+            if crate::fs::vfs::lstat(&source).map_err(fs_errno)?.file_type != crate::fs::file::FileType::Regular {
+                return Err(EOPNOTSUPP);
+            }
+            let volume = tmpfs::squashfs::load(&source).map_err(fs_errno)?;
+            return mount_ram(&ns, target, volume, "/");
+        }
         if name == "tmpfs" {
             return mount_ram(&ns, bind_path(target)?, options(data, flags)?, "/");
         }

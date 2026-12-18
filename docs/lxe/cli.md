@@ -49,31 +49,63 @@ and limits the manifest to 256 KiB. A read does not authenticate a publisher.
 
 Installing and launching a [Snap](https://snapcraft.io/docs/reference/development/yaml-schemas/the-snap-format/)
 is still [in progress](https://github.com/brianmayclone/anyos/issues/80).
-Store assertion checks, read-only revision mounts, bases, interface
+Store assertion checks, revision management, bases, interface
 connections and [application confinement](https://documentation.ubuntu.com/security/security-features/privilege-restriction/snap-confinement/)
 are separate requirements. LXE does not register inspected packages in
 Applications or run their commands.
 
 ### Snap runtime status
 
-In an offline x86-64 anyOS guest, the original `hello-world` revision 29
-archive passed `info` and `ls`. Both `lxe snap install` and `lxe snap run`
-exit with status 1. The native reader uses a private archive decoder.
-A read-only Linux mount of the same archive inside a private user and
-mount namespace returned `EOPNOTSUPP`. LXE therefore omits `squashfs`
-from [the guest filesystem list](https://github.com/brianmayclone/anyos/issues/351).
+An offline x86-64 anyOS guest read the original `hello-world` revision 29
+archive via `info` and `ls`. Both `lxe snap install` and `lxe snap run`
+still exit with status 1.
 
-In a separate test of the Debian Bookworm binaries staged with their
-runtime libraries, `snap version` printed `2.57.6-1+deb12u1+b2` and
-`snapd unavailable`. Both `snap ack` and `snap install` failed because
-`/run/snapd.socket` was absent. The subsequent `snap run hello-world`
-exceeded the 50-second test limit. No application launched. This test
-does not cover a full Debian systemd installation.
+The native kernel can now mount a small SquashFS 4.0 **regular file**.
+As root, use an existing empty directory immediately under `/mnt` and
+an absolute image path.
 
-A follow-up guest with [per-boot UUID support](https://github.com/brianmayclone/anyos/issues/352)
-and the Debian seccomp helper started the original `snapd` process.
-The daemon reported devmode and failed its cgroup version probe at
-`statfs`. The helper's version check alone does not establish that the
+```sh
+mount -t squashfs /hello.snap /mnt/snap
+cat /mnt/snap/meta/snap.yaml
+umount /mnt/snap
+```
+
+In an LXE private mount namespace, a process with mount privileges can
+use `mount("/opt/hello.snap", "/mnt", "squashfs", MS_RDONLY, NULL)`.
+The image path and target are both relative to the LXE root filesystem.
+LXE lists this service as `nodev squashfs` in `/proc/filesystems`.
+It has no loop device dependency. Linux tools which insist on setting
+up a loop device first cannot use this interface directly.
+
+The kernel decodes the image into an immutable memory-backed tree before
+publishing the mount. File owners are mapped to the mounting user. Both
+interfaces force read-only, noexec, nodev and nosuid access. Images
+containing symbolic links or special files are rejected. The limits are
+16 MiB for the image, 16 MiB of resident file pages, 4 MiB per file,
+256 entries including the root and 32 directory levels. Decoder work and
+global memory are bounded separately. This covers small inspection mounts.
+Large bases and general-purpose application images need further work.
+
+The [guest regression](../../tests/compat/linux_squashfs.c) takes the
+unmodified revision 29 archive at `/opt/hello.snap`, the static test
+binary at `/opt/probe`, and an empty `/mnt`. It checks the metadata,
+icon bytes, write rejection, non-executable file mode, mount lifetime
+and a second mount after detach.
+
+Run the [offline VM test](../../tests/compat/linux_squashfs.py) after a
+full build, using a local copy of the public amd64 sample.
+
+```sh
+python3 tests/compat/linux_squashfs.py --build build --output build/squashfs-test --sample hello-world_29.snap
+```
+
+With the normal LXE `/sys/fs/cgroup` directory in place, Debian Bookworm
+`snapd` 2.57.6 started in a separate guest and the original `snap` client
+connected over `/run/snapd.socket`. Both `snap ack` and `snap install`
+failed the daemon system check. Debian util-linux 2.38.1 automatically
+requests a [loop device](https://github.com/brianmayclone/anyos/issues/378)
+for its test image before issuing the mount syscall. The daemon reported
+devmode. A functioning seccomp helper alone does not establish that the
 kernel enforces filters. No confined Snap installation was verified.
 
 ## `lxe status`

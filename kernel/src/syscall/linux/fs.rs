@@ -1900,6 +1900,10 @@ fn virtual_statfs(file: u16, ptr: u64) -> u64 {
 }
 
 fn ram_statfs(ptr: u64, quota: &tmpfs::Quota, readonly: bool) -> u64 {
+    if quota.squashfs {
+        let used = (quota.max_pages - quota.free_pages()) * tmpfs::PAGE;
+        return write_statfs_info(ptr, 0x7371_7368, quota.dev, used as u64, 0, Some(quota), 1);
+    }
     write_statfs_info(ptr, 0x0102_1994, quota.dev, (quota.max_pages * tmpfs::PAGE) as u64,
         (quota.free_pages() * tmpfs::PAGE) as u64, Some(quota), u32::from(readonly))
 }
@@ -1964,8 +1968,13 @@ fn write_statfs_info(ptr: u64, magic: u32, device: u32, total: u64, free: u64, r
         write_u32(ptr, fsid + 8 + width, BLOCK as u32);
         let mut flags = 0x20 | mount_flags; // ST_VALID
         if let Some(quota) = ram {
-            write_u64(ptr, counts + 24, quota.max_nodes as u64);
-            write_u64(ptr, counts + 32, quota.free_nodes() as u64);
+            let (nodes, free) = if quota.squashfs {
+                (quota.max_nodes - quota.free_nodes(), 0)
+            } else {
+                (quota.max_nodes, quota.free_nodes())
+            };
+            write_u64(ptr, counts + 24, nodes as u64);
+            write_u64(ptr, counts + 32, free as u64);
             flags |= 2 | 4; // ST_NOSUID | ST_NODEV
             if quota.noexec { flags |= 8; }
         }

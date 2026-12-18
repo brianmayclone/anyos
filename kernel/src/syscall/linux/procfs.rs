@@ -668,6 +668,7 @@ nodev\tcgroup\n\
 nodev\tcgroup2\n\
 nodev\tdevtmpfs\n\
 nodev\tdevpts\n\
+nodev\tsquashfs\n\
 nodev\ttmpfs\n\
 nodev\tramfs\n\
 nodev\tmqueue\n\
@@ -1583,6 +1584,15 @@ fn private_mounts(info: bool) -> Option<String> {
             }
         } else if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
+            if q.squashfs {
+                if info {
+                    let _ = writeln!(out, "{} {} {}:{} {} {} ro,nosuid,nodev,noexec{} - squashfs none ro",
+                        id, parent, q.dev >> 8, q.dev & 255, source, target, shared);
+                } else {
+                    let _ = writeln!(out, "none {} squashfs ro,nosuid,nodev,noexec 0 0", target);
+                }
+                continue;
+            }
             let exec = if q.noexec { ",noexec" } else { "" };
             let access = if ram.readonly { "ro" } else { "rw" };
             let options = format!("{},nosuid,nodev{},relatime", access, exec);

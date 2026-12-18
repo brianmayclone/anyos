@@ -1063,6 +1063,10 @@ fn load_and_run_with_args_abi_stdio(
         }
     }
 
+    if crate::fs::vfs::tmpfs::volume(load_path).is_some_and(|(v, _)| v.quota.noexec) {
+        return Err("Execution disabled on this mount");
+    }
+
     // Read the binary from the filesystem
     let data = match crate::fs::vfs::read_file_to_vec(load_path) {
         Ok(d) => d,

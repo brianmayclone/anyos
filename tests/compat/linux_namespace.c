@@ -68,17 +68,16 @@ static int mount_child(void *arg) {
     char link[64] = {0};
     CHECK(readlink("/proc/self/ns/mnt", link, sizeof(link) - 1) > 5);
     CHECK(!strncmp(link, "mnt:[", 5) && strtoul(link + 5, NULL, 10) == first);
-    // Reading a Snap in the native archive library does not provide a
-    // kernel SquashFS mount. Keep runtime feature probes consistent.
+    // SquashFS accepts regular images only, never a directory source.
     FILE *filesystems = fopen("/proc/filesystems", "r");
     CHECK(filesystems);
     char line[128];
-    int tmpfs_seen = 0;
+    int tmpfs_seen = 0, squashfs_seen = 0;
     while (fgets(line, sizeof line, filesystems)) {
-        CHECK(!strstr(line, "squashfs"));
+        if (!strcmp(line, "nodev\tsquashfs\n")) squashfs_seen = 1;
         if (!strcmp(line, "nodev\ttmpfs\n")) tmpfs_seen = 1;
     }
-    CHECK(tmpfs_seen && !ferror(filesystems));
+    CHECK(tmpfs_seen && squashfs_seen && !ferror(filesystems));
     CHECK(!fclose(filesystems));
     CHECK(mount(b->source, b->target, "squashfs", MS_RDONLY, NULL) == -1 && errno == EOPNOTSUPP);
     CHECK(mount("/proc", b->target, NULL, MS_BIND, NULL) == -1 && errno == EPERM);

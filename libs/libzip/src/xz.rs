@@ -7,7 +7,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::crc32;
+use super::crc32;
 
 const XZ_MAGIC: &[u8; 6] = b"\xFD7zXZ\x00";
 const XZ_FOOTER_MAGIC: &[u8; 2] = b"YZ";

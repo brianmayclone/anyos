@@ -229,3 +229,42 @@ fn original_package() {
         expected.stdout
     );
 }
+
+#[test]
+fn mount_walk_is_bounded_and_rejects_mismatched_inodes() {
+    fn tree(image: &[u8], nodes: usize, limit: usize) -> Result<usize, &'static str> {
+        let mut count = 0;
+        libzip_client::squashfs::walk(
+            |pos, buf| {
+                let Some(src) = image.get(pos as usize..).and_then(|b| b.get(..buf.len())) else {
+                    return false;
+                };
+                buf.copy_from_slice(src);
+                true
+            },
+            image.len() as u64,
+            nodes,
+            limit,
+            |parent, name, _, _, contents| {
+                assert_eq!(parent, 0);
+                if count == 0 {
+                    assert_eq!((name, contents), ("", None));
+                } else {
+                    assert_eq!((name, contents), ("test", Some(&b"data"[..])));
+                }
+                count += 1;
+                Ok(())
+            },
+        )?;
+        Ok(count)
+    }
+
+    assert_eq!(tree(&fixture(), 2, 4), Ok(2));
+    assert!(tree(&fixture(), 1, 4).is_err());
+    assert!(tree(&fixture(), 2, 3).is_err());
+    for (offset, value) in [(134, 3), (188, 3), (188, 1), (20, 6), (192, 0xff)] {
+        let mut bad = fixture();
+        bad[offset] = value;
+        assert!(tree(&bad, 2, 4).is_err());
+    }
+}
