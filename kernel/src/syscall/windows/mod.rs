@@ -516,6 +516,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return 0;
         }
         0x0290 => return files::file_type(a1).unwrap_or(0),
+        0x02d2 => return files::handle_info_ex(a1, a2 as u32, a3, a4 as u32).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         0x0291 => return files::handle_info(a1, a2).unwrap_or(0),
         0x0292 => return files::attributes_ex(a1, a2 as u32, a3).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);

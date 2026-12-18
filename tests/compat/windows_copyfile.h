@@ -16,6 +16,28 @@ COPY_API int CreateDirectoryW(const uint16_t *, const void *);
 COPY_API int RemoveDirectoryW(const uint16_t *);
 #undef COPY_API
 
+#ifndef _M_IX86
+static int file_ids(const uint16_t *src, const uint16_t *dst) {
+    int (*query)(uintptr_t,unsigned,void *,unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetFileInformationByHandleEx");
+    int (*legacy)(uintptr_t,void *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetFileInformationByHandle");
+    uintptr_t a = CreateFileW(src, 0x80000000u, 1, 0, 3, 0, 0);
+    uintptr_t b = CreateFileW(src, 0x80000000u, 1, 0, 3, 0, 0);
+    uintptr_t c = CreateFileW(dst, 0x80000000u, 1, 0, 3, 0, 0);
+    uint64_t x[3] = {99}, y[3], z[3];
+    unsigned info[13];
+    int ok = query && legacy && !query(a,18,x,23) && GetLastError() == 24 && x[0] == 99 &&
+        query(a,18,x,24) && query(b,18,y,24) && query(c,18,z,24) &&
+        x[0] == y[0] && x[0] == z[0] && x[1] && x[1] == y[1] && x[1] != z[1] &&
+        !x[2] && !y[2] && !z[2] && legacy(a,info) && info[7] == x[0] && info[12] == x[1];
+    if (a != UINTPTR_MAX) CloseHandle(a);
+    if (b != UINTPTR_MAX) CloseHandle(b);
+    if (c != UINTPTR_MAX) CloseHandle(c);
+    return ok;
+}
+#endif
+
 static int copy_contents(const uint16_t *path, unsigned bytes) {
     uintptr_t h = CreateFileW(path, 0x80000000u, 1, 0, 3, 0, 0);
     if (h == UINTPTR_MAX)
@@ -80,6 +102,9 @@ static int test_copy_file(void) {
         goto cleanup;
     code = 216;
     if (!CopyFileW(src, dst, 0) || !copy_contents(dst, sizeof payload) ||
+#ifndef _M_IX86
+        !file_ids(src, dst) ||
+#endif
         CopyFileW(dir, dst, 0) || !DeleteFileW(src))
         goto cleanup;
     if (CopyFileW(src, dst, 0) || GetLastError() != 2 || !copy_contents(dst, sizeof payload))

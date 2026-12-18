@@ -242,6 +242,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:size-ex" => raw_syscall_stub(0x0109),
         "win32:file:pointer-ex" => raw_syscall_stub(0x010a),
         "win32:file:type" => priv_syscall_stub(0x0290),
+        "win32:file:handle-info-ex" => priv_syscall_stub(0x02d2),
         "win32:file:handle-info" => priv_syscall_stub(0x0291),
         "win32:file:attr-ex-w" => priv_syscall_stub(0x0292),
         "win32:file:drive-a" | "win32:file:drive-w" => {

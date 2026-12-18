@@ -26,6 +26,23 @@ pub(crate) enum Op {
     Unlock,
 }
 
+/// An allocated exFAT file has a first cluster unique on its live volume.
+/// Do not substitute a descriptor slot or a pathname for an unallocated file.
+pub(crate) fn exfat_identity(slot: FileDescriptor) -> Option<(u32, u32)> {
+    let vfs = vfs_lock();
+    let state = vfs.as_ref()?;
+    let file = state.open_files.get(slot as usize)?.as_ref()?;
+    if file.inode < 2 || file.path_retired {
+        return None;
+    }
+    let serial = match file.fs_id {
+        3 => state.exfat_fs.as_ref()?.volume_serial,
+        6 => state.mounted_exfat_handle_for_path(&file.path)?.volume_serial,
+        _ => return None,
+    };
+    Some((serial, file.inode))
+}
+
 fn same_file(file: &OpenFile, other: &OpenFile) -> bool {
     if file.fs_id != other.fs_id {
         return false;

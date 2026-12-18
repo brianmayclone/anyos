@@ -234,7 +234,23 @@ pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
     data[32..36].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
     data[36..40].copy_from_slice(&(size as u32).to_le_bytes());
     data[40..44].copy_from_slice(&1u32.to_le_bytes());
+    if let Some((volume, index)) = crate::fs::vfs::ofd::exfat_identity(id) {
+        data[28..32].copy_from_slice(&volume.to_le_bytes());
+        data[48..52].copy_from_slice(&index.to_le_bytes());
+    }
     Some(helpers::copy_to_user_bytes(out, &data, data.len()) as u64)
+}
+
+pub(super) fn handle_info_ex(handle: u64, class: u32, out: u64, bytes: u32) -> Result<u64, u32> {
+    if class != 18 { return Err(87); } // FileIdInfo
+    if bytes < 24 { return Err(24); } // ERROR_BAD_LENGTH
+    let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+    let (volume, index) = crate::fs::vfs::ofd::exfat_identity(id).ok_or(50u32)?;
+    let mut data = [0u8; 24];
+    data[..4].copy_from_slice(&volume.to_le_bytes());
+    data[8..12].copy_from_slice(&index.to_le_bytes());
+    if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
+    Ok(1)
 }
 
 fn search_entries(path: &str) -> Result<CrtSearch, u32> {

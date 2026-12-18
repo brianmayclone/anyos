@@ -467,6 +467,7 @@ pub struct ExFatFs {
     swap_barrier_pending: bool,
     pub device_id: u32,
     pub partition_start_lba: u32,
+    volume_serial: u32,
     bytes_per_sector_shift: u8,
     sectors_per_cluster_shift: u8,
     fat_offset: u32,
@@ -780,6 +781,7 @@ impl ExFatFs {
             u32::from_le_bytes(buf[92..96].try_into().map_err(|_| FsError::IoError)?);
         let root_cluster =
             u32::from_le_bytes(buf[96..100].try_into().map_err(|_| FsError::IoError)?);
+        let volume_serial = u32::from_le_bytes(buf[100..104].try_into().map_err(|_| FsError::IoError)?);
         let bytes_per_sector_shift = buf[108];
         let sectors_per_cluster_shift = buf[109];
         let number_of_fats = buf[110];
@@ -852,6 +854,7 @@ impl ExFatFs {
             swap_barrier_pending: false,
             device_id,
             partition_start_lba,
+            volume_serial,
             bytes_per_sector_shift,
             sectors_per_cluster_shift,
             fat_offset,
@@ -3923,6 +3926,7 @@ use crate::sync::mutex::Mutex;
 /// FAT cache / bitmap / dirent buffers via interior locking — same
 /// pattern as `CoreFsDriver`.
 pub struct ExFatFsDriver {
+    pub(crate) volume_serial: u32,
     inner: Mutex<ExFatFs>,
     /// Immutable volume size (bytes), captured at mount time.
     stats_total_bytes: u64,
@@ -3937,6 +3941,7 @@ impl ExFatFsDriver {
     pub fn new(fs: ExFatFs) -> Self {
         let (stats_total_bytes, stats_cluster_size, stats_free_clusters) = fs.stats_handles();
         Self {
+            volume_serial: fs.volume_serial,
             inner: Mutex::new(fs),
             stats_total_bytes,
             stats_cluster_size,
