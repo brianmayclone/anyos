@@ -13,6 +13,12 @@ IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
 IMPORT unsigned GetErrorInfo(unsigned, void **);
 IMPORT unsigned SetErrorInfo(unsigned, void *);
+IMPORT int SetEnvironmentVariableW(const Unit *, const Unit *);
+#define API IMPORT
+#define u32 uint32_t
+#include "windows_events.h"
+#undef u32
+#undef API
 #include "windows_services.h"
 IMPORT uintptr_t FindFirstFileExW(const Unit *, unsigned, void *, unsigned, const void *, unsigned);
 IMPORT int FindClose(uintptr_t);
@@ -228,6 +234,8 @@ void test_runtime(void) {
     test_calendar();
     test_messages();
     test_process();
+    if (!event_test())
+        ExitProcess(174);
     test_file_version();
     test_resources64();
     int copy_error = test_copy_file();

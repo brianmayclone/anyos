@@ -216,6 +216,7 @@ EXPORTS
  EventSetInformation@20
  EventEnabled@12
  EventWrite@20
+ EventWriteTransfer@28
  GetUserNameW@8
  OpenProcessToken@12
  DuplicateToken@12

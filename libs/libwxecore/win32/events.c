@@ -1,7 +1,20 @@
 // SPDX-License-Identifier: MIT
-// Per-process provider registry for the initial Win32 thread. The optional
+// Process-local PE32/PE32+ provider registry. The optional
 // local listener records event metadata. Payload bytes stay with the caller.
-#include "runtime.h"
+#include "dispatcher.h"
+#ifdef _M_IX86
+#define EVENT_PREFIX "WXE32 event "
+void *malloc(size_t);
+void free(void *);
+#else
+#define EVENT_PREFIX "WXE64 event "
+typedef uint8_t u8;
+DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
+DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
+DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
+static void *malloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n); }
+static void free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
+#endif
 
 typedef uint64_t Handle;
 typedef struct {
@@ -28,12 +41,15 @@ typedef struct {
     int enabled;
 } Provider;
 static Provider providers[64];
-static u32 generation;
-extern u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
-extern void __stdcall OutputDebugStringA(const char *);
-extern u32 __stdcall GetLastError(void);
-void *malloc(size_t);
-void free(void *);
+static u32 generation, lock;
+static void enter(void) {
+    while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+}
+static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
+DISPATCH_IMPORT u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
+DISPATCH_IMPORT void __stdcall OutputDebugStringA(const char *);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 
 static Provider *lookup(Handle h) {
     u32 index = (u32)h - 1;
@@ -52,6 +68,8 @@ u32 WIN(EventRegister, 16) EventRegister(const Guid *id, Enable cb, void *contex
     *result = 0;
     if (!id)
         return 87;
+    int enabled = listen();
+    enter();
     for (unsigned i = 0; i < 64; i++)
         if (!providers[i].handle) {
             Provider *p = providers + i;
@@ -62,29 +80,33 @@ u32 WIN(EventRegister, 16) EventRegister(const Guid *id, Enable cb, void *contex
             p->context = context;
             p->traits = NULL;
             p->count = 0;
-            p->enabled = listen();
+            p->enabled = enabled;
             p->handle = *result = ((uint64_t)generation << 32) | (i + 1);
-            if (p->enabled && cb)
+            leave();
+            if (enabled && cb)
                 cb(NULL, 1, 5, UINT64_MAX, 0, NULL, context);
             return 0;
         }
+    leave();
     return 8;
 }
 u32 WIN(EventUnregister, 8) EventUnregister(Handle h) {
+    enter();
     Provider *p = lookup(h);
-    if (!p)
+    if (!p) {
+        leave();
         return 87;
-    p->handle = 0;
-    free(p->traits);
-    p->traits = NULL;
-    if (p->enabled && p->notify)
-        p->notify(NULL, 0, 0, 0, 0, NULL, p->context);
+    }
+    // Retire under the lock. A disable callback can register a replacement.
+    Provider old = *p;
+    *p = (Provider){0};
+    leave();
+    free(old.traits);
+    if (old.enabled && old.notify)
+        old.notify(NULL, 0, 0, 0, 0, NULL, old.context);
     return 0;
 }
 u32 WIN(EventSetInformation, 20) EventSetInformation(Handle h, u32 kind, const u8 *value, u32 n) {
-    Provider *p = lookup(h);
-    if (!p)
-        return 87;
     if (kind != 2)
         return 50; // EventProviderSetTraits
     if (!value || n < 3 || n > 65535 || (value[0] + 256u * value[1]) != n)
@@ -99,14 +121,26 @@ u32 WIN(EventSetInformation, 20) EventSetInformation(Handle h, u32 kind, const u
         return 8;
     for (unsigned i = 0; i < n; i++)
         traits[i] = value[i];
-    free(p->traits);
+    enter();
+    Provider *p = lookup(h);
+    if (!p) {
+        leave();
+        free(traits);
+        return 87;
+    }
+    u8 *old = p->traits;
     p->traits = traits;
+    leave();
+    free(old);
     return 0;
 }
 int WIN(EventProviderEnabled, 20) EventProviderEnabled(Handle h, u8 level, uint64_t keyword) {
     (void)keyword;
+    enter();
     Provider *p = lookup(h);
-    return p && p->enabled && level <= 5;
+    int enabled = p && p->enabled && level <= 5;
+    leave();
+    return enabled;
 }
 int WIN(EventEnabled, 12) EventEnabled(Handle h, const Event *e) {
     return e && EventProviderEnabled(h, e->level, e->keyword);
@@ -118,25 +152,39 @@ static char *hex(char *dst, u32 v) {
 }
 u32 WIN(EventWriteTransfer, 28) EventWriteTransfer(Handle h, const Event *event, const Guid *activity,
                                                    const Guid *related, u32 count, const Data *data) {
-    Provider *p = lookup(h);
-    if (!p || !event || count > 128 || (count && !data))
+    if (!event || count > 128 || (count && !data))
         return 87;
-    if (!EventEnabled(h, event))
+    enter();
+    Provider *p = lookup(h);
+    int enabled = p && p->enabled && event->level <= 5;
+    leave();
+    if (!p)
+        return 87;
+    if (!enabled)
         return 0;
     unsigned bytes = 0;
     for (unsigned i = 0; i < count; i++) {
-        if (data[i].size && (!data[i].address || data[i].address > UINT32_MAX))
+        if (data[i].size && (!data[i].address || data[i].address > UINTPTR_MAX - (data[i].size - 1)))
             return 87;
         if (data[i].size > 65535 - bytes)
             return 534;
         bytes += data[i].size;
     }
-    char line[128] = "WXE32 event ";
-    char *ptr = line + sizeof("WXE32 event ") - 1;
+    enter();
+    p = lookup(h);
+    if (!p) {
+        leave();
+        return 87;
+    }
+    Guid id = p->id;
+    u32 serial = ++p->count;
+    leave();
+    char line[128] = EVENT_PREFIX;
+    char *ptr = line + sizeof(EVENT_PREFIX) - 1;
     for (unsigned i = 0; i < 4; i++)
-        ptr = hex(ptr, p->id.words[i]);
+        ptr = hex(ptr, id.words[i]);
     *ptr++ = ' ';
-    ptr = hex(ptr, ++p->count);
+    ptr = hex(ptr, serial);
     *ptr++ = ' ';
     ptr = hex(ptr, event->id);
     *ptr++ = ' ';

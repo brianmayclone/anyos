@@ -349,37 +349,7 @@ API int SetProcessDPIAware(void);
 API int IsProcessDPIAware(void);
 API u32 GetDpiForSystem(void);
 API int SetEnvironmentVariableW(const uint16_t *, const uint16_t *);
-typedef void(__stdcall *Enable)(const void *, u32, unsigned char, uint64_t, uint64_t, void *, u32 *);
-API u32 EventRegister(const u32 *, Enable, u32 *, uint64_t *);
-API u32 EventUnregister(uint64_t);
-API u32 EventSetInformation(uint64_t, u32, const void *, u32);
-API int EventEnabled(uint64_t, const void *);
-API u32 EventWrite(uint64_t, const void *, u32, const void *);
-static void __stdcall enable(const void *src, u32 active, unsigned char level, uint64_t any, uint64_t all,
-                             void *filter, u32 *calls) {
-    (void)src;
-    (void)level;
-    (void)any;
-    (void)all;
-    (void)filter;
-    *calls = (*calls << 1) + active;
-}
-static int event_test(void) {
-    static const u32 guid[] = {1, 2, 3, 4};
-    static const u32 event[] = {7, 0, 0, 0};
-    static const unsigned char traits[] = {4, 0, 'A', 0};
-    uint64_t first, second;
-    u32 calls = 0;
-    if (!SetEnvironmentVariableW(L"WXE_TRACE_ETW", 0) || EventRegister(guid, enable, &calls, &first) ||
-        calls || EventEnabled(first, event) || EventWrite(first, event, 0, 0) || EventUnregister(first))
-        return 0;
-    if (!SetEnvironmentVariableW(L"WXE_TRACE_ETW", L"1") || EventRegister(guid, enable, &calls, &second) ||
-        calls != 1 || !EventEnabled(second, event) || EventSetInformation(second, 2, traits, sizeof traits) ||
-        EventWrite(second, event, 0, 0) || EventWrite(first, event, 0, 0) != 87 || EventUnregister(second) ||
-        EventUnregister(second) != 87 || calls != 2 || first == second)
-        return 0;
-    return SetEnvironmentVariableW(L"WXE_TRACE_ETW", 0);
-}
+#include "windows_events.h"
 #define CRT __declspec(dllimport)
 CRT int _configure_narrow_argv(int);
 CRT int _configure_wide_argv(int);
