@@ -1558,7 +1558,13 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
             }
             revents
         }
-        LinuxSocketState::TcpListener { .. } => events & POLLIN,
+        LinuxSocketState::TcpListener { listener_id, .. } => {
+            let v6 = entry.kind == LinuxSocketKind::Inet6Stream;
+            return match crate::net::tcp::connect::listener_readiness(listener_id, v6) {
+                Some((pending, epoch)) => (if pending { events & POLLIN } else { 0 }, epoch as u64, 0),
+                None => (POLLERR | POLLHUP, 0, 0),
+            };
+        }
         _ => 0,
     };
     (ready, 0, 0)

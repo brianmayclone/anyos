@@ -58,7 +58,11 @@ address space remain outside this coverage.
 
 The [accept4 probe](linux_accept4.c) exercises both Linux ABIs and
 i386 `socketcall` on UNIX streams, with additional IPv4 and IPv6 TCP
-loopback connections. It checks that `SOCK_CLOEXEC` and `SOCK_NONBLOCK`
+loopback connections. Both `poll` and edge-triggered `epoll` watch the
+listener before the first connection and after draining its queue.
+The test covers a delayed connect, two consecutive readiness edges, and
+reading data followed by EOF when the peer closes before `accept4`.
+It checks that `SOCK_CLOEXEC` and `SOCK_NONBLOCK`
 apply to the accepted descriptor, that a short address buffer returns
 the full address length and that `SO_PEERCRED` identifies the original
 peer across fork and exit. An offline Debian Bookworm guest also ran

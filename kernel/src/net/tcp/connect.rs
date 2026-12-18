@@ -347,6 +347,20 @@ pub(crate) fn listen_on(
     }
 }
 
+/// Inspect the completed passive opens without consuming one or touching
+/// the listener's waiting thread. Callers perform network polling separately.
+pub(crate) fn listener_readiness(listener_id: u32, ipv6: bool) -> Option<(bool, u32)> {
+    let lid = listener_id as usize;
+    let conns = TCP_CONNECTIONS.lock();
+    let table = conns.as_ref()?;
+    let listener = table.get(lid)?.as_ref()?;
+    if listener.state != TcpState::Listen {
+        return None;
+    }
+    let ready = table.iter().flatten().any(|tcb| tcb.pending_accept(lid, ipv6));
+    Some((ready, listener.accept_epoch[ipv6 as usize]))
+}
+
 /// Accept a connection from a listening socket.
 /// Blocks until a connection is established or timeout.
 pub fn accept(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv4Addr, u16) {
@@ -383,15 +397,7 @@ pub fn accept(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv4Addr, u16) {
 
             // Find a ready connection spawned by this listener
             for i in 0..table.len() {
-                let ready = table[i]
-                    .as_ref()
-                    .map(|tcb| {
-                        !tcb.is_ipv6
-                            && tcb.parent_listener == Some(lid as u16)
-                            && tcb.state == TcpState::Established
-                            && !tcb.accepted
-                    })
-                    .unwrap_or(false);
+                let ready = table[i].as_ref().is_some_and(|tcb| tcb.pending_accept(lid, false));
 
                 if ready {
                     let tcb = match table[i].as_mut() {
@@ -469,15 +475,7 @@ pub fn accept_v6(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv6Addr, u16) {
             }
 
             for i in 0..table.len() {
-                let ready = table[i]
-                    .as_ref()
-                    .map(|tcb| {
-                        tcb.is_ipv6
-                            && tcb.parent_listener == Some(lid as u16)
-                            && tcb.state == TcpState::Established
-                            && !tcb.accepted
-                    })
-                    .unwrap_or(false);
+                let ready = table[i].as_ref().is_some_and(|tcb| tcb.pending_accept(lid, true));
 
                 if ready {
                     let tcb = match table[i].as_mut() {

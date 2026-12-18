@@ -559,10 +559,12 @@ fn handle_syn_received(
             tcb.retransmit_count = 0;
             tcb.dup_ack_count = 0;
             let parent = tcb.parent_listener;
+            let family = tcb.is_ipv6 as usize;
             crate::serial_verbose_println!("TCP: SynReceived -> Established on socket {}", idx);
             // Wake the accept() thread on the parent listener
             if let Some(lid) = parent {
                 if let Some(listener) = table[lid as usize].as_mut() {
+                    listener.accept_epoch[family] = listener.accept_epoch[family].wrapping_add(1);
                     *wake_listener_tid = listener.waiting_tid;
                     listener.waiting_tid = 0;
                 }

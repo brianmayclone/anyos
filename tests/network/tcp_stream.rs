@@ -134,6 +134,26 @@ fn sent() -> Vec<Vec<u8>> {
 }
 
 #[test]
+fn listener_skips_half_open_reset_and_already_accepted_children() {
+    let mut child = Tcb::new(types::Ipv4Addr::ZERO, 1, types::Ipv4Addr::ZERO, 2);
+    child.parent_listener = Some(42);
+    child.state = TcpState::SynReceived;
+    assert!(!child.pending_accept(42, false));
+    child.state = TcpState::Established;
+    assert!(child.pending_accept(42, false));
+    assert!(!child.pending_accept(43, false));
+    assert!(!child.pending_accept(42, true));
+    child.accepted = true;
+    assert!(!child.pending_accept(42, false));
+    child.accepted = false;
+    child.state = TcpState::CloseWait;
+    assert!(child.pending_accept(42, false));
+    child.reset_received = true;
+    child.state = TcpState::Closed;
+    assert!(!child.pending_accept(42, false));
+}
+
+#[test]
 fn nagle_coalesces_until_ack_and_nodelay_flushes_now() {
     let _g = setup(4096);
     put(b"a");

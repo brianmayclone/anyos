@@ -199,6 +199,9 @@ pub(crate) struct Tcb {
     // ── Server socket support ──
     pub parent_listener: Option<u16>,
     pub accepted: bool,
+    /// Completed handshakes by family. An edge-triggered poller may
+    /// accept one connection and miss the interval before the next SYN.
+    pub accept_epoch: [u32; 2],
 
     // ── Ownership tracking ──
     pub owner_tid: u32,
@@ -246,6 +249,7 @@ impl Tcb {
             detached_at: None,
             parent_listener: None,
             accepted: false,
+            accept_epoch: [0; 2],
             owner_tid: 0,
             listen_addr: None,
             waiting_tid: 0,
@@ -264,6 +268,15 @@ impl Tcb {
         tcb.local_ip6 = local_ip6;
         tcb.remote_ip6 = remote_ip6;
         tcb
+    }
+
+    /// Keep readiness and accept in sync. A peer may send data and a FIN
+    /// before the server accepts. Its bytes and EOF are still readable.
+    pub(super) fn pending_accept(&self, listener: usize, ipv6: bool) -> bool {
+        self.is_ipv6 == ipv6
+            && self.parent_listener == Some(listener as u16)
+            && !self.accepted
+            && matches!(self.state, TcpState::Established | TcpState::CloseWait)
     }
 
     /// Compute the receive window value to advertise (scaled down by rcv_wnd_shift).

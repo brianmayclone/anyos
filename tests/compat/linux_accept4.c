@@ -22,6 +22,13 @@ extern long read(int, void *, unsigned long), write(int, const void *, unsigned 
 extern void _exit(int) __attribute__((noreturn));
 extern void exit(int) __attribute__((noreturn));
 extern int puts(const char *);
+extern int usleep(unsigned);
+struct pollfd { int fd; short events, revents; };
+struct epoll_event { unsigned events; unsigned long long data; } __attribute__((packed));
+extern int poll(struct pollfd *, unsigned long, int);
+extern int epoll_create1(int);
+extern int epoll_ctl(int, int, int, struct epoll_event *);
+extern int epoll_wait(int, struct epoll_event *, int, int);
 
 enum { unix_domain = 1, stream = 1, cloexec = 0x80000, nonblock = 0x800,
        getfd = 1, getfl = 3, peercred = 17 };
@@ -88,10 +95,17 @@ static int tcp_loopback(unsigned family) {
     } else {
         addr[23] = 1;
     }
-    int server = socket(family, stream, 0), client = socket(family, stream, 0);
+    int server = socket(family, stream | nonblock, 0), client = socket(family, stream, 0);
+    int ep = epoll_create1(cloexec);
+    struct epoll_event interest = {0x80000001u, 42}, event; // EPOLLET | EPOLLIN
+    struct pollfd readable = {server, 1, 0};
     if (server < 0 || client < 0 || bind(server, addr, size) ||
-        getsockname(server, addr, &size) || listen(server, 1) ||
-        connect(client, addr, size))
+        getsockname(server, addr, &size) || listen(server, 1) || ep < 0 ||
+        epoll_ctl(ep, 1, server, &interest) || poll(&readable, 1, 0) != 0 ||
+        epoll_wait(ep, &event, 1, 0) != 0 || connect(client, addr, size) ||
+        poll(&readable, 1, 2000) != 1 || readable.revents != 1 ||
+        epoll_wait(ep, &event, 1, 2000) != 1 || event.events != 1 || event.data != 42 ||
+        epoll_wait(ep, &event, 1, 0) != 0)
         return 0;
     unsigned count = sizeof peer;
     int fd = syscall(accept_nr, server, peer, &count, cloexec | nonblock);
@@ -100,8 +114,35 @@ static int tcp_loopback(unsigned family) {
         return 0;
     close(fd);
     close(client);
-    close(server);
-    return 1;
+    if (poll(&readable, 1, 0) != 0)
+        return 0;
+
+    // Let another connection arrive before epoll has sampled an empty
+    // queue. Its FIN also arrives before accept. Both bytes and EOF must
+    // survive, without leaving the listener permanently readable.
+    client = socket(family, stream, 0);
+    if (client < 0 || connect(client, addr, size) || write(client, "a", 1) != 1 ||
+        close(client) || epoll_wait(ep, &event, 1, 2000) != 1 || event.events != 1)
+        return 0;
+    fd = syscall(accept_nr, server, 0, 0, 0);
+    char ch;
+    if (fd < 0 || read(fd, &ch, 1) != 1 || ch != 'a' || read(fd, &ch, 1) != 0 ||
+        close(fd) || poll(&readable, 1, 0) || epoll_wait(ep, &event, 1, 0))
+        return 0;
+
+    int child = fork(), status;
+    if (!child) {
+        close(ep);
+        close(server);
+        usleep(80000);
+        int c = socket(family, stream, 0);
+        _exit(c < 0 || connect(c, addr, size) || close(c));
+    }
+    if (child < 0 || poll(&readable, 1, 2000) != 1 || readable.revents != 1 ||
+        waitpid(child, &status, 0) != child || status)
+        return 0;
+    fd = syscall(accept_nr, server, 0, 0, 0);
+    return fd >= 0 && !close(fd) && !poll(&readable, 1, 0) && !close(ep) && !close(server);
 }
 
 static int check(void) {
