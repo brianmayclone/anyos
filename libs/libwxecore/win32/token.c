@@ -499,6 +499,54 @@ int WIN(InitializeAcl, 12) InitializeAcl(WxeAcl *acl, u32 bytes, u32 revision) {
     *acl = (WxeAcl){(u8)revision, 0, (u16)(bytes & ~3u), 0, 0};
     return 1;
 }
+#ifdef _M_IX86
+int WIN(GetAclInformation, 16)
+GetAclInformation(WxeAcl *acl, u32 *out, u32 bytes, u32 kind) {
+    u8 *end = acl ? acl_position(acl, acl->count) : NULL;
+    if (!end) return error(1336);
+    if (!out || (kind != 1 && kind != 2)) return error(87);
+    if (bytes < (kind == 1 ? 4u : 12u)) return error(122);
+    if (kind == 1) {
+        out[0] = acl->revision;
+    } else {
+        out[0] = acl->count;
+        out[1] = (u32)(end - (u8 *)acl);
+        out[2] = acl->bytes - out[1];
+    }
+    return 1;
+}
+
+// Ordinary SID-based allow, deny, audit and alarm entries only. Validate
+// the complete list before modifying the caller's ACL, including on alias.
+int WIN(AddAce, 20)
+AddAce(WxeAcl *acl, u32 revision, u32 index, const u8 *list, u32 bytes) {
+    u8 *end = acl ? acl_position(acl, acl->count) : NULL;
+    if (!end || !list || !bytes || (revision != 2 && revision != 4)) return error(87);
+    if (bytes > acl->bytes - (size_t)(end - (u8 *)acl)) return error(122);
+    u32 count = 0;
+    for (u32 pos = 0; pos < bytes; ++count) {
+        const u8 *ace = list + pos;
+        if (bytes - pos < 16 || ace[0] > 3) return error(87);
+        u32 length = ace[2] | ((u32)ace[3] << 8);
+        if (length > bytes - pos || !IsValidSid(ace + 8) ||
+            length != 8 + GetLengthSid(ace + 8)) return error(87);
+        pos += length;
+    }
+    u8 *dst = index >= acl->count ? end : acl_position(acl, index);
+    u8 *copy = sid_alloc(bytes);
+    if (!copy) return error(8);
+    for (u32 i = 0; i < bytes; ++i) copy[i] = list[i];
+    while (end > dst) {
+        --end;
+        end[bytes] = *end;
+    }
+    for (u32 i = 0; i < bytes; ++i) dst[i] = copy[i];
+    sid_free(copy);
+    acl->count += count;
+    if (revision > acl->revision) acl->revision = (u8)revision;
+    return 1;
+}
+#endif
 int WIN(AddAccessAllowedAce, 16)
 AddAccessAllowedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
     if (!IsValidSid(sid)) return error(1337);

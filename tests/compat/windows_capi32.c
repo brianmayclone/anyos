@@ -17,7 +17,26 @@ API int MakeSelfRelativeSD(void *, U *, U *);
 API U SetEntriesInAclW(U, const void *, void *, U **);
 API void *LocalFree(void *);
 
+API int AddAce(void *, U, U, const void *, U);
+API int GetAclInformation(void *, U *, U, U);
+static void check_acl(void) {
+    U acl[18], info[3], pair[] = {0x140000, 2, 0x101, 0x01000000, 0,
+                                 0x140001, 3, 0x101, 0x01000000, 0};
+    if (!InitializeAcl(acl, sizeof acl, 2) ||
+        AddAce(acl, 2, 0, pair, sizeof pair - 1) || GetLastError() != 87 || acl[1] ||
+        !AddAce(acl, 2, UINT32_MAX, pair, sizeof pair) || acl[1] != 2 ||
+        !AddAce(acl, 4, 0, acl + 7, 20) || acl[3] != 3 || acl[8] != 2 || acl[13] != 3)
+        ExitProcess(11);
+    if (AddAce(acl, 4, 0, pair, 20) || GetLastError() != 122 ||
+        GetAclInformation(acl, info, 8, 2) || GetLastError() != 122 ||
+        !GetAclInformation(acl, info, 4, 1) || info[0] != 4 ||
+        !GetAclInformation(acl, info, sizeof info, 2) ||
+        info[0] != 3 || info[1] != 68 || info[2] != 4)
+        ExitProcess(12);
+}
+
 void mainCRTStartup(void) {
+    check_acl();
     U sid[3] = {0x101, 0x01000000, 0}, *list = 0;
     U entries[2][8] = {{1, 1, 3, 0, 0, 0, 5, (U)sid}, {2, 3, 0, 0, 0, 0, 5, (U)sid}};
     if (SetEntriesInAclW(2, entries, 0, &list) || !list || list[0] != 0x300002 ||
