@@ -26,6 +26,8 @@ mod opath;
 pub(crate) use opath::{path_incref, path_decref};
 mod process;
 mod procfs;
+mod robust;
+pub(crate) use robust::release_current as release_robust_list;
 mod scheduling;
 mod shared_mmap;
 mod socket;
@@ -296,6 +298,7 @@ const LINUX_SYS_PSELECT6: u64 = 270;
 const LINUX_SYS_PPOLL: u64 = 271;
 const LINUX_SYS_UNSHARE: u64 = 272;
 const LINUX_SYS_SET_ROBUST_LIST: u64 = 273;
+const LINUX_SYS_GET_ROBUST_LIST: u64 = 274;
 const LINUX_SYS_SYNC_FILE_RANGE: u64 = 277;
 const LINUX_SYS_UTIMENSAT: u64 = 280;
 const LINUX_SYS_FALLOCATE: u64 = 285;
@@ -715,7 +718,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_FCHMODAT => linux_fchmodat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FACCESSAT => linux_faccessat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FACCESSAT2 => linux_faccessat2(linux_i32_arg(a1), a2, a3, a4),
-        LINUX_SYS_SET_ROBUST_LIST => 0,
+        LINUX_SYS_SET_ROBUST_LIST => robust::set(a1, a2),
+        LINUX_SYS_GET_ROBUST_LIST => robust::get(a1 as u32, a2, a3),
         LINUX_SYS_SYNC_FILE_RANGE => linux_sync_file_range(a1 as u32, a2, a3, a4),
         LINUX_SYS_FALLOCATE => linux_fallocate(a1 as u32, a2, a3, a4),
         LINUX_SYS_UTIMENSAT => {

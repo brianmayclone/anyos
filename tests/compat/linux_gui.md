@@ -48,6 +48,13 @@ and check `sendmsg`, `recvmsg`, descriptor passing, credentials and partial
 `sendmmsg` batches. They also exercise the IPv4 UDP error queue with a
 local MTU error and check `pselect6` descriptor limits and signal masks.
 The i386 test covers both time32 and time64.
+Both ABIs exercise per-thread robust futex list registration, fork reset,
+signed offsets, pending operations, invalid pointers and bounded traversal
+of a cyclic list. The probe waits on a shared lock across a process exit
+and recovers a glibc robust mutex with `EOWNERDEAD` after a pthread exits.
+Cleanup runs on ordinary exits, cooperative group retirement and successful
+exec. Priority-inheritance futexes and forced teardown from a different
+address space remain outside this coverage.
 
 The [accept4 probe](linux_accept4.c) exercises both Linux ABIs and
 i386 `socketcall` on UNIX streams, with additional IPv4 and IPv6 TCP

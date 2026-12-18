@@ -851,6 +851,7 @@ pub fn exec_current_linux_process(
     crate::memory::vma::edit_maps(new_pd, |dest| *dest = maps);
     close_current_cloexec_fds();
 
+    crate::syscall::linux::release_robust_list();
     crate::task::scheduler::current_signal_reset_caught_for_exec();
     crate::task::scheduler::set_thread_abi(tid, abi);
     crate::task::scheduler::set_thread_linux_rootfs(tid, linux_rootfs);

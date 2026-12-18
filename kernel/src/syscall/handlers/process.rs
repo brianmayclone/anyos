@@ -24,6 +24,7 @@ pub fn sys_exit(status: u32) -> u32 {
     let (tid, pd, _) = crate::task::scheduler::current_exit_info();
     crate::debug_println!("sys_exit({}) TID={}", status, tid);
 
+    crate::syscall::linux::release_robust_list();
     let clear_child_tid = crate::task::scheduler::current_thread_linux_clear_child_tid();
     if clear_child_tid != 0 && super::helpers::is_user_range_writable(clear_child_tid, 4) {
         unsafe {

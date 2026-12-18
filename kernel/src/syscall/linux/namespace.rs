@@ -366,6 +366,7 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_GETPPID
         | LINUX_SYS_SET_TID_ADDRESS
         | LINUX_SYS_SET_ROBUST_LIST
+        | LINUX_SYS_GET_ROBUST_LIST
         | LINUX_SYS_CLONE
         | LINUX_SYS_CLONE3
         | LINUX_SYS_FORK

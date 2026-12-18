@@ -215,6 +215,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
             args[5] = u64::from(number == 309);
             LINUX_SYS_PPOLL
         }
+        311 => LINUX_SYS_SET_ROBUST_LIST,
+        312 => LINUX_SYS_GET_ROBUST_LIST,
         319 => LINUX_SYS_EPOLL_PWAIT,
         // Preserve the time layout in the unused fifth argument. Both forms
         // must pass the same namespace restrictions as native utimensat.

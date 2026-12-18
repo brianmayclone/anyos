@@ -177,6 +177,7 @@ pub(crate) fn stop_retired_user_thread() {
         // All callers are at a user boundary, including the end of an IRQ
         // after EOI. The last descriptor close may need completion IRQs.
         crate::arch::hal::enable_interrupts();
+        crate::syscall::linux::release_robust_list();
         exit_current(0);
         loop {
             schedule();

@@ -36,6 +36,7 @@ def prepare(root, opt, glibc):
                                    ("linux_modes.c", "modes64", "modes32"),
                                    ("linux_ofd.c", "ofd64", "ofd32"),
                                    ("linux_pdeathsig.c", "death64", "death32"),
+                                   ("linux_robust.c", "robust64", "robust32"),
                                    ("linux_pselect.c", "ps64", "ps32")):
         subprocess.run(["cc", "-static", "-O2", HERE / source, "-o", opt / native], check=True)
         subprocess.run(["cc", "-m32", "-fPIE", "-ffreestanding", "-fno-stack-protector",
@@ -93,6 +94,10 @@ def main():
                       program + " parent-death signal delivery, fork or exec failed")
             print("PASS PR_SET_CHILD_SUBREAPER, nested adoption, SIGKILL and zombie wait on both ABIs")
             print("PASS PR_SET_PDEATHSIG, default actions and signalfd sender on both ABIs")
+            for program in ("robust32", "robust64"):
+                check(b"LXE_ROBUST_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " robust futex list or owner death failed")
+            print("PASS robust futex lists, shared wake and pthread owner death on both ABIs")
             for program in ("aux32", "aux64"):
                 check(b"LXE_AUXV_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " auxiliary vector, fork or exec identity failed")

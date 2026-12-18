@@ -283,6 +283,47 @@ pub fn set_thread_linux_clear_child_tid(tid: u32, clear_child_tid: u64) {
     }
 }
 
+/// Return the previous user pointer. Never walk the list under SCHEDULER.
+pub(crate) fn swap_linux_robust_list(head: u64) -> u64 {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return 0 };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return 0 };
+    core::mem::replace(&mut sched.threads[me].linux_robust_list, head)
+}
+
+pub(crate) enum RobustList {
+    Missing,
+    Denied,
+    Head(u64),
+}
+
+/// A task can always inspect its own group. Do not expose a foreign ABI's
+/// pointers, another rootfs or a task that has withdrawn dump permission.
+pub(crate) fn linux_robust_list(tid: u32) -> RobustList {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return RobustList::Missing };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return RobustList::Missing };
+    let Some(index) = sched.find_idx(tid) else { return RobustList::Missing };
+    let caller = &sched.threads[me];
+    let target = &sched.threads[index];
+    if !target.abi.is_linux() || target.state == ThreadState::Terminated {
+        return RobustList::Missing;
+    }
+    if me != index && caller.page_directory != target.page_directory {
+        if caller.abi != target.abi || !target.linux_identity.dumpable
+            || caller.linux_rootfs != target.linux_rootfs
+            || caller.linux_identity.scope.as_deref().map(core::ptr::from_ref)
+                != target.linux_identity.scope.as_deref().map(core::ptr::from_ref)
+            || [target.linux_real_uid, target.uid, target.linux_saved_uid] != [caller.linux_real_uid; 3]
+            || [target.linux_real_gid, target.gid, target.linux_saved_gid] != [caller.linux_real_gid; 3]
+            || target.linux_identity.permitted & !caller.linux_identity.permitted != 0
+        {
+            return RobustList::Denied;
+        }
+    }
+    RobustList::Head(target.linux_robust_list)
+}
+
 /// Set the current Linux thread's clear_child_tid pointer.
 pub fn set_current_thread_linux_clear_child_tid(clear_child_tid: u64) {
     let mut guard = SCHEDULER.lock();

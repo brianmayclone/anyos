@@ -368,6 +368,8 @@ pub struct Thread {
     pub user_gs_base: u64,
     /// Linux clear_child_tid userspace pointer for CLONE_CHILD_CLEARTID.
     pub linux_clear_child_tid: u64,
+    /// Per-task futex list head in the task's current ABI. Never inherited.
+    pub(crate) linux_robust_list: u64,
 
     // ---- Debug / trace state (anyTrace) ----
     /// TID of the debugger thread attached to this thread (0 = not attached).
@@ -580,6 +582,7 @@ impl Thread {
             linux_fs_base: 0,
             user_gs_base: 0,
             linux_clear_child_tid: 0,
+            linux_robust_list: 0,
             debug_attached_by: 0,
             debug_suspended: false,
             debug_sw_breakpoints: [(0, 0); 16],
