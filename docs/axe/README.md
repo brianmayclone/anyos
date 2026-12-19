@@ -22,6 +22,8 @@ a Google account or an Android virtual machine.
 | Aegis 3.4.3 | The signed F-Droid build opens an empty interactive vault. Session data disappears on exit. |
 | [2FAS Auth 6.1.0](2fas.md) | The upstream Android release supports onboarding, manual pairing with a synthetic account and an encrypted local test profile. |
 | Unciv 5.0.6 | The signed F-Droid build runs offline with software graphics. Tested language selection, Quickstart, map and tutorial. No audio or persistent saves. |
+| Feudal Tactics 1.5.5 | Tested the F-Droid tutorial, recruitment, conquest and a turn against the AI. |
+| Shattered Pixel Dungeon 4.0.3 | Tested the F-Droid introduction, warrior selection, movement and picking up a book. |
 | Local APK | Open a signed APK in Finder to inspect and install it for your account. Only verified releases with a matching AXE profile can run. The separate `axe inspect FILE.apk` command reads metadata only. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
 
@@ -34,7 +36,7 @@ Run `axe doctor` to check the installed components. The Android userspace
 is prepared at boot. Launching a supported app starts its own process.
 Android framework coverage is partial.
 
-## Play Unciv
+## Play the F-Droid games
 
 In App Store, choose **Android**, search for **Unciv** and install the
 supported F-Droid release. Open it from the Store or your Applications
@@ -42,7 +44,13 @@ folder. Select English, confirm with **Pick language** and choose
 **Quickstart**. Click **Close** on the welcome tutorial to meet the
 leader of your civilization.
 
-**Closing the window discards the game and settings.** Even an in-game
+For **Feudal Tactics**, choose **Play** and the tutorial. Select your
+kingdom to recruit a peasant, then tap an adjacent tile to claim it.
+For **Shattered Pixel Dungeon**, choose **Enter the Dungeon**, select
+the first hero and press **Warrior**. Continue into the sewers. Tap the
+red book to walk over and collect it.
+
+**Closing the window discards the game and settings for all three games.** Even an in-game
 save lasts only for this session. AXE runs the Android app locally with
 a single software-rendered GLES 2 surface. Sound, multiplayer and online
 downloads are unavailable. Longer games have not been tested.

@@ -420,12 +420,14 @@ uses a new encrypted RAM vault for each launch. The synthetic account
 belongs to the separate `axe aegis` diagnostic. Real credentials, persistent
 storage, enrollment dialogs and production authentication remain unsupported.
 
-### Unciv Store profile
+### F-Droid game profiles
 
 On the clean English desktop with networking and AXE enabled, run
 
 ```sh
 python3 tests/compat/store_unciv.py --image build/common-base/clean/anyos-uefi.img --output build/unciv-test
+python3 tests/compat/store_unciv.py --image build/common-base/clean/anyos-uefi.img --output build/feudal-test --game feudal
+python3 tests/compat/store_unciv.py --image build/common-base/clean/anyos-uefi.img --output build/shattered-test --game shattered
 ```
 
 The standard user fetches Unciv 5.0.6 through App Store. The test checks
@@ -434,9 +436,22 @@ and activity shutdown. Inspect the screenshots for the language highlight,
 main menu, Quickstart map and welcome tutorial. The test needs the pinned
 release in the signed live catalog. It never bundles a game APK.
 
-The CLI extracts the pinned x86-64 libgdx.so from the authenticated APK.
-The kernel verifies and snapshots both files independently. Android's
-GLSurfaceView renders through a single software GLES 2 context in the
+For Feudal Tactics 1.5.5 inspect the tutorial island, coin balance after
+recruitment, occupied territory and next turn. For Shattered Pixel Dungeon
+4.0.3 check the introduction, character selection, Warrior button, sewers
+text and first playable room. The dungeon layout varies. Manually click the
+red book and confirm the pickup message. Text requires both a valid
+matrix product and GLES client-side vertex arrays. A frame change alone
+cannot distinguish an animation from a successful click.
+
+The CLI extracts the pinned x86-64 libgdx.so and, where required, the
+FreeType library from each authenticated APK. The kernel checks and
+snapshots the APK and libraries independently. After verifying the signed
+catalog and APK with test_fdroid.sh, audit the corresponding release with
+`python3 tests/axe/game_slots.py PACKAGE APK`.
+AXE reports unavailable MediaPlayer playback synchronously so apps
+can handle that exception without waiting for AudioFlinger.
+Android's GLSurfaceView renders through a single software GLES 2 context in the
 runtime process. The AXE renderer uses Bionic allocation, a single thread
 and interpreted shaders. Games are session-only. The Android audio service
 tracks player lifecycle without playback. Background network requests may
