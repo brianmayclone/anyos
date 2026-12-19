@@ -17,6 +17,7 @@ fn main() {
         .lines()
         .find_map(|line| line.strip_prefix("axe_package="))
     {
+        Some("com.unciv.app") => "axe open com.unciv.app",
         Some("com.twofasapp") => "axe open com.twofasapp",
         Some("com.beemdevelopment.aegis") => "axe open com.beemdevelopment.aegis",
         _ => process::exit(1),

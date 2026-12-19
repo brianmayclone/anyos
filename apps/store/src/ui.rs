@@ -624,7 +624,10 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
     if let Some(app) = &pkg.android {
         let twofas = app.runnable && app.id == "com.twofasapp";
         let temporary_vault = app.runnable && app.id == "com.beemdevelopment.aegis";
-        let message = if twofas {
+        let unciv = app.runnable && app.id == "com.unciv.app";
+        let message = if unciv {
+            t("Experimental. Offline, no sound. Closing Unciv clears all game data.")
+        } else if twofas {
             t("Experimental. Test accounts only. Closing normally saves an encrypted local profile.")
         } else if temporary_vault {
             t("Test only. The vault is cleared when you close the app. Do not add real accounts.")
@@ -633,7 +636,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         } else {
             t("AXE cannot run this app yet.")
         };
-        line(message, 310, 14, if temporary_vault || twofas { tc.warning } else { tc.text_secondary });
+        line(message, 310, 14, if temporary_vault || twofas || unciv { tc.warning } else { tc.text_secondary });
         if state.android_pid.is_some() {
             line(t("Updating package index..."), 398, 14, tc.text_secondary);
             return;

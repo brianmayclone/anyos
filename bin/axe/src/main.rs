@@ -68,6 +68,8 @@ fn check_runtime(report: bool) -> bool {
     let mut ok = true;
     for path in libaxe::RUNTIME.into_iter().chain([
         "/System/axe/system/bin/axe-runtime",
+        "/System/axe/system/lib64/libstdc++.so",
+        "/System/axe/system/lib64/libsoundpool.so",
         "/System/axe/system/lib64/libbinder.so",
         "/System/axe/system/lib64/libhwui.so",
         "/System/axe/system/lib64/libframework-connectivity-tiramisu-jni.so",

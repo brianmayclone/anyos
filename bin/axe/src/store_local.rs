@@ -63,6 +63,14 @@ impl Checked {
             {
                 Some("Aegis")
             }
+            UNCIV
+                if signer == GAME_SIGNER
+                    && zip.data.len() == GAME_SIZE
+                    && repo::hex(&sha256(&zip.data)) == GAME_PIN
+                    && game_ready() =>
+            {
+                Some("Unciv")
+            }
             TWO_FAS => {
                 let p = original();
                 (signer == p.signer

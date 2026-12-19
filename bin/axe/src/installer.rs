@@ -149,7 +149,14 @@ fn confirm(v: &ui::View, path: &str, p: Checked) {
     label(v, "Signer", 26, 229, 100, 13, c.text_secondary, false);
     label(v, &p.signer[32..], 123, 229, 363, 13, c.text, true);
     let supported = p.title.is_some();
-    let (heading, description, color) = if supported {
+    let game = supported && id == "com.unciv.app";
+    let (heading, description, color) = if game {
+        (
+            "Experimental game",
+            "Offline, no sound. Closing Unciv clears all game data.",
+            c.warning,
+        )
+    } else if supported {
         (
             "Verified release",
             "Only your account will get this app in Applications.",
@@ -197,7 +204,11 @@ fn confirm(v: &ui::View, path: &str, p: Checked) {
                 );
                 label(
                     &v,
-                    "AXE is experimental. Use test accounts only.",
+                    if game {
+                        "Closing Unciv clears all game data."
+                    } else {
+                        "AXE is experimental. Use test accounts only."
+                    },
                     26,
                     149,
                     456,

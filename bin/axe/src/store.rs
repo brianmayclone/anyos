@@ -3,10 +3,10 @@
 extern crate alloc;
 #[path = "store_cache.rs"]
 mod cache;
-#[path = "store_local.rs"]
-pub(crate) mod local;
 #[path = "store_desktop.rs"]
 mod desktop;
+#[path = "store_local.rs"]
+pub(crate) mod local;
 #[path = "store_profile.rs"]
 pub(crate) mod profile;
 use crate::repo::{self, original, Entry, Package, TWO_FAS};
@@ -18,6 +18,11 @@ use core::{
 };
 use libtls::crypto::sha256::sha256;
 const BASE: &str = "https://f-droid.org/repo";
+const UNCIV: &str = "com.unciv.app";
+const GAME_SIZE: usize = 27_662_625;
+const GAME_PIN: &str = "fa1b429b5ac3c9698e32c3ab284670aab6ad5ded01e52d047a7fe05ebe1ba71f";
+const GAME_SIGNER: &str = "cd16e386469f23988fc9cdeca01bfefbd0deaed13a4907bce76e91acc9662c68";
+const GAME_LIBRARY: &str = "6b8527a3c338cbf9515462ca5fd3ba1a14ef1f92ad94161e1442eb94270653ca";
 const AEGIS: &str = "com.beemdevelopment.aegis";
 const PIN: &str = "0eecec45de0da3ff1358004b51e2960d9178551643a6ed44f6496ea9ec999c19";
 const SIGNER: &str = "09cfde62e2a81c8050d3be4c20e3f8d8ddd01531be1b47cb3b0eec213f641f89";
@@ -199,7 +204,42 @@ fn runtime_ready(profile: &str) -> bool {
         core::str::from_utf8(&data).is_ok_and(|text| text.lines().any(|line| line == profile))
     }) && libaxe::probe("/System/axe/system/bin/axe-runtime") == Some(true)
 }
+fn game_ready() -> bool {
+    runtime_ready(crate::play::UNCIV)
+        && libaxe::probe("/System/axe/system/lib64/libstdc++.so") == Some(true)
+        && libaxe::probe("/System/axe/system/lib64/libsoundpool.so") == Some(true)
+}
+
+// The APK stores libgdx compressed. Bind it to the verified release before
+// publishing a private copy. The kernel checks both snapshots independently.
+fn prepare_game(dir: &str) -> Result<()> {
+    let bytes = read(&path(dir, UNCIV), GAME_SIZE)?;
+    let checked = repo::verify_identity(bytes, UNCIV, GAME_PIN, GAME_SIGNER)?;
+    let file = format!("{dir}/AXEStore3.so");
+    if let Some(s) = info(&file) {
+        if s[0] != 0 || s[2] & 1 != 0 {
+            return Err("Invalid game library path");
+        }
+        if read(&file, 193_008).is_ok_and(|data| repo::hex(&sha256(&data)) == GAME_LIBRARY) {
+            return Ok(());
+        }
+    }
+    let zip = libzip::zip::ZipReader::parse(checked).ok_or("Invalid signed APK")?;
+    let library =
+        repo::member(&zip, "lib/x86_64/libgdx.so", 193_008).ok_or("Invalid game library")?;
+    if repo::hex(&sha256(&library)) != GAME_LIBRARY {
+        return Err("Invalid game library digest");
+    }
+    publish(&file, &library)
+}
+
 fn launchable(p: &Package) -> bool {
+    if p.id == UNCIV {
+        return p.digest == GAME_PIN
+            && p.signer == GAME_SIGNER
+            && p.size == GAME_SIZE
+            && game_ready();
+    }
     if p.id == TWO_FAS {
         let trusted = original();
         return p.digest == trusted.digest
@@ -271,6 +311,11 @@ pub fn run(action: &str, id: &str) -> Result<()> {
     if action == "open" {
         // The fixed profile has its own release pin. An expired catalog
         // does not prevent offline launch of an already verified release.
+        if id == UNCIV && game_ready() {
+            prepare_game(&dir)?;
+            drop(_guard);
+            return crate::play::store_unciv();
+        }
         if id == TWO_FAS && runtime_ready(crate::play::TWO_FAS) {
             println!("AXE: experimental encrypted local profile. Use synthetic accounts only.");
             let package = original();
@@ -331,6 +376,12 @@ pub fn run(action: &str, id: &str) -> Result<()> {
             }
         }
         "remove" => {
+            if id == UNCIV {
+                let library = format!("{dir}/AXEStore3.so");
+                if info(&library).is_some() && fs::unlink(&library) != 0 {
+                    return Err("Cannot remove game library");
+                }
+            }
             if id == TWO_FAS && info(&file).is_some() {
                 let active = fs::File::open_with(&file, fs::O_EXLOCK)
                     .map_err(|_| "Close 2FAS before removing it")?;

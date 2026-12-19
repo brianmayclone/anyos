@@ -182,6 +182,10 @@ fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
     }
     (input, output, tid)
 }
+pub const UNCIV: &str = "org.anyos.axe.fdroid.unciv";
+pub fn store_unciv() -> Result<(), &'static str> {
+    window_profile(None, false, UNCIV, None)
+}
 pub const TWO_FAS: &str = "org.anyos.axe.upstream.twofas";
 pub const AEGIS: &str = "org.anyos.axe.fdroid.aegis";
 pub fn store_twofas(profile: Profile) -> Result<(), &'static str> {
@@ -215,6 +219,7 @@ fn window_profile(
     }
     let win = ui::Window::new(
         match sample {
+            None if package == UNCIV => "Unciv · AXE (session only)",
             None if package == TWO_FAS => "2FAS · AXE (test accounts only)",
             None => "Aegis · AXE (experimental)",
             Some(libaxe::Sample::Orbit) => "Orbit · AXE (experimental) — Tap the planet",
@@ -276,7 +281,9 @@ fn window_profile(
             pending: false,
             focused: true,
             frame: 0,
-            notification: if package == TWO_FAS {
+            notification: if package == UNCIV {
+                "Unciv · AXE"
+            } else if package == TWO_FAS {
                 "2FAS Auth · AXE"
             } else {
                 "Aegis · AXE"
@@ -330,7 +337,11 @@ fn window_profile(
         send(7, 0, 0);
     }
     ui::set_timer(if java { 5 } else { 33 }, poll);
-    let _dock = dock_icon(java);
+    let _dock = if package == UNCIV {
+        crate::dock_icon::publish(128, 128, &game_icon())
+    } else {
+        dock_icon(java)
+    };
     ui::run();
     let mut result = if profile.is_some() {
         Err("2FAS stopped before saving. Previous profile retained.")
@@ -386,6 +397,33 @@ fn window_profile(
 
 fn dock_icon(java: bool) -> Option<crate::dock_icon::Published> {
     crate::dock_icon::publish(128, 128, &icon_pixels(java))
+}
+
+pub(crate) fn game_icon() -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(128 * 128 * 4);
+    for y in -64i32..64 {
+        for x in -64i32..64 {
+            let u = (x.abs() - 36).max(0);
+            let v = (y.abs() - 36).max(0);
+            let mut color: u32 = if u * u + v * v > 26 * 26 {
+                0
+            } else {
+                0xff123957
+            };
+            for (cx, cy, tile) in [
+                (0, -19, 0xffffd274),
+                (-22, 19, 0xff55d798),
+                (22, 19, 0xff69b8ff),
+            ] {
+                let dx = (x - cx).abs();
+                if dx <= 19 && dx + 2 * (y - cy).abs() <= 44 {
+                    color = tile;
+                }
+            }
+            pixels.extend_from_slice(&color.to_le_bytes());
+        }
+    }
+    pixels
 }
 
 pub(crate) fn icon_pixels(java: bool) -> Vec<u8> {

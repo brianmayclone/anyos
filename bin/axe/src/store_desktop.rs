@@ -16,6 +16,7 @@ fn applications(store: &str) -> Option<String> {
 
 fn metadata(id: &str) -> Option<(&'static str, String)> {
     let (name, version) = match id {
+        super::UNCIV => ("Unciv", "5.0.6"),
         TWO_FAS => ("2FAS Auth", "6.1.0"),
         AEGIS => ("Aegis", "3.4.3"),
         _ => return None,
@@ -23,9 +24,13 @@ fn metadata(id: &str) -> Option<(&'static str, String)> {
     Some((name,format!("id=org.anyos.axe.{id}\nname={name}\nexec=Launch\nversion={version}\ncapabilities=filesystem,display,dll,event,thread,pipe,shm,process\naxe_package={id}\n")))
 }
 
-fn icon() -> Vec<u8> {
+fn icon(id: &str) -> Vec<u8> {
     // One 128 px, 32 bit bottom-up icon with a one-bit transparency mask.
-    let pixels = crate::play::icon_pixels(true);
+    let pixels = if id == super::UNCIV {
+        crate::play::game_icon()
+    } else {
+        crate::play::icon_pixels(true)
+    };
     let mut ico = anyos_std::vec![0, 0, 1, 0, 1, 0, 128, 128, 0, 0, 1, 0, 32, 0];
     for field in [
         40u32 + 65536 + 2048,
@@ -117,7 +122,7 @@ pub(super) fn publish(store: &str, id: &str) -> Result<()> {
         && fs::chmod(&entry, 0o755) == 0
         && read(&entry, launcher.len()).is_ok_and(|bytes| bytes == launcher)
         && fs::write_bytes(&format!("{stage}/Info.conf"), meta.as_bytes()).is_ok()
-        && fs::write_bytes(&format!("{stage}/Icon.ico"), &icon()).is_ok();
+        && fs::write_bytes(&format!("{stage}/Icon.ico"), &icon(id)).is_ok();
     if ready && info(&path).is_none() && fs::rename(&stage, &path) == 0 {
         anyos_std::println!("AXE_FINDER_PUBLISHED {}", id);
         return Ok(());
