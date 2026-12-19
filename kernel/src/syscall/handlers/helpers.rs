@@ -129,12 +129,25 @@ pub(crate) fn copy_user_bytes(ptr: u64, len: usize, max_len: usize) -> Option<Ve
 /// A user output buffer must allow stores, including after a potential
 /// CoW fault. A mapped but read-only page is not an output buffer.
 pub(crate) fn is_user_range_writable(ptr: u64, len: u64) -> bool {
-    if !is_user_range_accessible(ptr, len) { return false; }
     #[cfg(target_arch = "x86_64")]
-    for page in ((ptr & !4095)..(ptr + len)).step_by(4096) {
-        if !crate::memory::virtual_mem::user_page_writable(page) { return false; }
+    {
+        if len == 0 || !is_valid_user_ptr(ptr, len) {
+            return false;
+        }
+        // The permission check already walks the page tables and requires a
+        // present user mapping. Only a miss needs the demand-paging path.
+        for page in ((ptr & !4095)..(ptr + len)).step_by(4096) {
+            if !crate::memory::virtual_mem::user_page_writable(page)
+                && (!is_user_page_accessible(page.max(ptr))
+                    || !crate::memory::virtual_mem::user_page_writable(page))
+            {
+                return false;
+            }
+        }
+        true
     }
-    true
+    #[cfg(not(target_arch = "x86_64"))]
+    is_user_range_accessible(ptr, len)
 }
 
 /// Copy a bounded kernel byte slice into user memory.

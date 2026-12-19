@@ -21,7 +21,8 @@
 
 enum { LINE = 64 * 1024, CHUNK = 4 * LINE, SIZE = 8 * CHUNK };
 static unsigned char expected[SIZE], data[CHUNK];
-static char path[] = "/tmp/lxe-readcache-XXXXXX";
+// Include a multi-byte name beyond the short VFS snapshot size.
+static char path[] = "/tmp/lxe-readcache-0123456789-0123456789-0123456789-0123456789-ä-XXXXXX";
 
 static void verify(void) {
   // A new descriptor, non-sequential positional reads, and a private
@@ -48,6 +49,21 @@ static void verify(void) {
     CHECK(data[0] == 0xcd && data[want + 1] == 0xcd);
     CHECK(lseek(fd, 0, SEEK_CUR) == (off_t)(off + want));
   }
+  // Full pages across cache slot boundaries and into an unaligned buffer.
+  unsigned char *dst = mmap(NULL, 8192, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(dst != MAP_FAILED);
+  for (int i = 0; i < 32; ++i) {
+    size_t off = ((i * 13) % 32) * 4096;
+    CHECK(pread(fd, dst + 37, 4096, off) == 4096);
+    CHECK(!memcmp(dst + 37, expected + off, 4096));
+  }
+  CHECK(mprotect(dst + 4096, 4096, PROT_READ) == 0);
+  CHECK(pread(fd, dst + 4096, 4096, 0) == -1 && errno == EFAULT);
+  CHECK(mprotect(dst + 4096, 4096, PROT_READ | PROT_WRITE) == 0);
+  CHECK(pread(fd, dst + 4096, 4096, 0) == 4096);
+  CHECK(!memcmp(dst + 4096, expected, 4096));
+  CHECK(munmap(dst, 8192) == 0);
   CHECK(lseek(fd, 0, SEEK_SET) == 0);
   for (int i = 0; i < SIZE; i += CHUNK) {
     size_t off = (i * 3) % SIZE;

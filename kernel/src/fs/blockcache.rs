@@ -117,13 +117,14 @@ struct CacheEntry {
     tick: u32,
     /// Dirty flag — if true, must be flushed before eviction.
     dirty: bool,
-    /// Sector data (512 bytes, allocated on first use).
-    data: [u8; 512],
 }
 
 /// Global block cache with hash-accelerated LRU.
 pub struct BlockCache {
     slots: Vec<CacheEntry>,
+    /// Same indices and lifetime as slots. Keeping payloads consecutive
+    /// allows a page hit to use one copy without interleaved metadata.
+    data: Vec<[u8; 512]>,
     hash_table: Vec<u16>,
     tick: u32,
     next_free_hint: usize,
@@ -136,6 +137,7 @@ impl BlockCache {
     pub fn new() -> Self {
         BlockCache {
             slots: Vec::new(),
+            data: Vec::new(),
             hash_table: Vec::new(),
             tick: 0,
             next_free_hint: 0,
@@ -149,6 +151,7 @@ impl BlockCache {
         if !self.slots.is_empty() {
             return; // Already initialized
         }
+        self.data = vec![[0; 512]; CACHE_SECTORS];
         self.slots.reserve(CACHE_SECTORS);
         for _ in 0..CACHE_SECTORS {
             self.slots.push(CacheEntry {
@@ -156,7 +159,6 @@ impl BlockCache {
                 key_check: 0,
                 tick: 0,
                 dirty: false,
-                data: [0u8; 512],
             });
         }
         self.hash_table = vec![EMPTY; HASH_SIZE];
@@ -241,9 +243,10 @@ impl BlockCache {
             self.misses += 1;
             return false;
         };
-        let slot = &mut self.slots[self.hash_table[idx] as usize];
+        let index = self.hash_table[idx] as usize;
+        let slot = &mut self.slots[index];
         let n = buf.len().min(512);
-        buf[..n].copy_from_slice(&slot.data[..n]);
+        buf[..n].copy_from_slice(&self.data[index][..n]);
         self.tick = self.tick.wrapping_add(1);
         slot.tick = self.tick;
         self.hits += 1;
@@ -262,29 +265,34 @@ impl BlockCache {
     #[inline]
     fn copy_cached_prefix(&mut self, disk: u8, lba: u32, mut skip: usize, out: &mut [u8]) -> usize {
         let mut copied = 0;
-        let mut next = self.slots.len();
         let mut hits = 0u32;
         while copied < out.len() {
             let Some(sector) = lba.checked_add(hits) else { break };
             let key = Self::make_key(disk, sector);
-            let slot = if next < self.slots.len() && self.slots[next].key == key
-                && self.slot_key_valid(next)
-            {
-                next
-            } else if let Some(idx) = self.find_hash_index(key) {
-                self.hash_table[idx] as usize
-            } else {
+            let Some(idx) = self.find_hash_index(key) else {
                 self.misses += 1;
                 break;
             };
-            let entry = &mut self.slots[slot];
-            let n = (out.len() - copied).min(512 - skip);
-            out[copied..copied + n].copy_from_slice(&entry.data[skip..skip + n]);
-            hits += 1;
-            entry.tick = self.tick.wrapping_add(hits);
+            let first = self.hash_table[idx] as usize;
+            let mut end = first;
+            let remaining = out.len() - copied;
+            loop {
+                hits += 1;
+                self.slots[end].tick = self.tick.wrapping_add(hits);
+                end += 1;
+                if (end - first) * 512 - skip >= remaining || end == self.slots.len() {
+                    break;
+                }
+                let Some(next) = lba.checked_add(hits) else { break };
+                if self.slots[end].key != Self::make_key(disk, next) || !self.slot_key_valid(end) {
+                    break;
+                }
+            }
+            let run = &self.data[first..end].as_flattened()[skip..];
+            let n = remaining.min(run.len());
+            out[copied..copied + n].copy_from_slice(&run[..n]);
             copied += n;
             skip = 0;
-            next = slot + 1;
         }
         self.tick = self.tick.wrapping_add(hits);
         self.hits += hits as u64;
@@ -337,7 +345,7 @@ impl BlockCache {
             if offset + 512 > buf.len() {
                 continue;
             }
-            buf[offset..offset + 512].copy_from_slice(&self.slots[i].data);
+            buf[offset..offset + 512].copy_from_slice(&self.data[i]);
             self.tick = self.tick.wrapping_add(1);
             self.slots[i].tick = self.tick;
             self.hits += 1;
@@ -376,12 +384,13 @@ impl BlockCache {
         let key = Self::make_key(disk_id, lba);
 
         if let Some(idx) = self.find_hash_index(key) {
-            let slot = &mut self.slots[self.hash_table[idx] as usize];
+            let index = self.hash_table[idx] as usize;
+            let slot = &mut self.slots[index];
             // A disk read can finish after a concurrent write to the same LBA.
             // Never replace newer, unflushed data with a clean read result.
             if dirty || !slot.dirty {
                 let n = data.len().min(512);
-                slot.data[..n].copy_from_slice(&data[..n]);
+                self.data[index][..n].copy_from_slice(&data[..n]);
                 slot.dirty = dirty;
             }
             self.tick = self.tick.wrapping_add(1);
@@ -402,7 +411,7 @@ impl BlockCache {
             Some((
                 (old_key >> 32) as u8,
                 (old_key & 0xFFFF_FFFF) as u32,
-                self.slots[victim].data,
+                self.data[victim],
             ))
         } else {
             None
@@ -413,10 +422,10 @@ impl BlockCache {
 
         // Write new entry
         let n = data.len().min(512);
-        self.slots[victim].data[..n].copy_from_slice(&data[..n]);
+        self.data[victim][..n].copy_from_slice(&data[..n]);
         if n < 512 {
             // Zero-fill remainder
-            for b in &mut self.slots[victim].data[n..] {
+            for b in &mut self.data[victim][n..] {
                 *b = 0;
             }
         }
@@ -580,7 +589,7 @@ impl BlockCache {
                 self.slots[i].dirty = false;
 
                 // Simple single-sector flush (coalescing would require sorting)
-                if !write_fn(start_lba, &self.slots[i].data) {
+                if !write_fn(start_lba, &self.data[i]) {
                     all_ok = false;
                     self.slots[i].dirty = true; // Re-mark on failure
                 }
@@ -673,6 +682,7 @@ static CACHE_READY: AtomicBool = AtomicBool::new(false);
 
 static BLOCK_CACHE: Spinlock<BlockCache> = Spinlock::new(BlockCache {
     slots: Vec::new(),
+    data: Vec::new(),
     hash_table: Vec::new(),
     tick: 0,
     next_free_hint: 0,
@@ -960,7 +970,7 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
     // Snapshot dirty blocks as (lba, 512-byte data) pairs under a single lock.
     //
     // Previously this function collected `(lba, slot_index)`, dropped the lock,
-    // then re-acquired it later and read cache.slots[slot_index].data. Between
+    // then re-acquired it later and read cache.data[slot_index]. Between
     // the two lock windows another CPU could call `insert()` / `populate()`
     // and EVICT the dirty slot, filling it with data for a different LBA.
     // Writeback would then flush the wrong bytes to the wrong sector — silent
@@ -1004,7 +1014,7 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
                     key: entry.key,
                     lba,
                     slot: i,
-                    data: entry.data,
+                    data: cache.data[i],
                 });
             }
         }
@@ -1125,7 +1135,7 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
                 {
                     continue;
                 }
-                if ok && cache.slots[snap.slot].data == snap.data {
+                if ok && cache.data[snap.slot] == snap.data {
                     cache.slots[snap.slot].dirty = false;
                 }
             }

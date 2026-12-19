@@ -45,6 +45,32 @@ int main(void) {
             CHECK(lseek(fd, 0, SEEK_CUR) == 0);
         }
     }
+    // Distinguish cursor cost and memory copying from file access. Alternate
+    // between adjacent pages so a stale cache line cannot satisfy the test.
+    for (int pass = 0; pass < 3; pass++) {
+        for (int op = 0; op < 4; op++) {
+            long begin = ms();
+            for (int i = 0; i < 500000; i++) {
+                int off = (i & 1) * 4096;
+                if (op == 0 || op == 3)
+                    CHECK(lseek(fd, off, SEEK_SET) == off);
+                if (op == 0)
+                    continue;
+                if (op == 1) {
+                    memcpy(dst, src + off, sizeof dst);
+                    __asm__ volatile("" : : "m"(dst) : "memory");
+                } else if (op == 2) {
+                    CHECK(pread(fd, dst, sizeof dst, off) == sizeof dst);
+                } else {
+                    CHECK(read(fd, dst, sizeof dst) == sizeof dst);
+                }
+                CHECK(dst[0] == src[off] && dst[4095] == src[off + 4095]);
+            }
+            printf("SMALL_PAGE %d %ld\n", op, ms() - begin);
+            if (op)
+                CHECK(!memcmp(dst, src + 4096, sizeof dst));
+        }
+    }
     CHECK(close(fd) == 0 && unlink(path) == 0);
     puts("SMALL_OK");
 }

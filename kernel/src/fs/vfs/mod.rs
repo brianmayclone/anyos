@@ -641,6 +641,7 @@ impl Drop for VfsLockGuard {
 }
 
 fn vfs_ticks_to_ms(ticks: u32) -> u32 {
+    if ticks == 0 { return 0; }
     let hz = crate::arch::hal::timer_frequency_hz() as u32;
     if hz == 0 {
         ticks
@@ -728,6 +729,38 @@ enum DetachedReadBackend {
     ExFat(Arc<ExFatFsDriver>),
 }
 
+/// Keep short names in the read snapshot so every cached page does not
+/// allocate while holding VFS. Long names are preserved in full.
+enum ReadPath {
+    Inline { bytes: [u8; 64], len: u8 },
+    Long(String),
+}
+
+impl ReadPath {
+    fn snapshot(path: &str) -> Self {
+        let mut bytes = [0; 64];
+        if path.len() > bytes.len() {
+            return Self::Long(String::from(path));
+        }
+        bytes[..path.len()].copy_from_slice(path.as_bytes());
+        Self::Inline { bytes, len: path.len() as u8 }
+    }
+}
+
+impl Deref for ReadPath {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::Inline { bytes, len } => {
+                // SAFETY: snapshot copies a complete &str and never truncates it.
+                unsafe { core::str::from_utf8_unchecked(&bytes[..*len as usize]) }
+            }
+            Self::Long(path) => path,
+        }
+    }
+}
+
 struct DetachedRead {
     backend: DetachedReadBackend,
     exfat_plan: Option<crate::fs::exfat::ExFatReadPlan>,
@@ -736,7 +769,7 @@ struct DetachedRead {
     position: u64,
     size: u64,
     reserved: usize,
-    path: String,
+    path: ReadPath,
     exfat_read_hint: Option<ExFatReadHint>,
 }
 
@@ -3619,7 +3652,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
             .and_then(|e| e.as_ref())
             .ok_or(FsError::BadFd)?;
         let fs_id = file.fs_id;
-        let path = file.path.clone();
+        let path = ReadPath::snapshot(&file.path);
         let backend = match fs_id {
             3 => {
                 let driver = state
@@ -3726,7 +3759,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
             .ok_or(FsError::BadFd)?;
         if file.fs_id != fs_id
             || file.inode != inode
-            || file.path != path
+            || file.path != *path
             || file.position != position
             || file.size != size
         {
@@ -3763,13 +3796,13 @@ fn positional_read_lock(slot_id: FileDescriptor) -> Result<VfsLockGuard, FsError
     if state.pending_for(&file.path).next().is_none() {
         return Ok(vfs);
     }
-    let path = file.path.clone();
+    let path = ReadPath::snapshot(&file.path);
     drop(vfs);
     sync_open_exfat_path(&path, false)?;
     let vfs = vfs_lock();
     let file = vfs.as_ref().and_then(|state| state.open_files.get(slot_id as usize))
         .and_then(Option::as_ref).ok_or(FsError::BadFd)?;
-    if file.path != path {
+    if file.path != *path {
         return Err(FsError::BadFd);
     }
     Ok(vfs)
@@ -3792,7 +3825,7 @@ fn prepare_detached_read_at(
             .get(slot_id as usize)
             .and_then(|e| e.as_ref())
             .ok_or(FsError::BadFd)?;
-        let path = file.path.clone();
+        let path = ReadPath::snapshot(&file.path);
         let backend = match file.fs_id {
             3 => {
                 let driver = state

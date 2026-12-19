@@ -451,3 +451,19 @@ die unveränderte Dateiposition und die Sichtbarkeit gepufferter Schreibzugriffe
 über einen zweiten Deskriptor bestätigt. Für die Prüfung von Überläufen am
 Dateiende und nach Überschreiben einzelner Sektoren zusätzlich `readcache`
 ausführen.
+
+Die zusätzlichen Reihen `SMALL_PAGE` wechseln zwischen den ersten beiden
+4-KiB-Seiten derselben Datei. Jede Zeile enthält Testnummer und Millisekunden
+für 500.000 Vorgänge. Die vier Reihen werden separat gemessen. Sie lassen
+sich wegen unterschiedlicher Systemaufrufe und Puffer nicht einfach addieren.
+
+| Nummer | Vorgang |
+|---|---|
+| 0 | Dateiposition mit `lseek` setzen |
+| 1 | 4 KiB im Benutzerprozess mit `memcpy` kopieren |
+| 2 | 4 KiB mit `pread` ab wechselndem Offset lesen |
+| 3 | Mit `lseek` positionieren und 4 KiB mit `read` lesen |
+
+`readcache` prüft zusätzlich vollständige Seiten an wechselnden Positionen,
+einen seitenübergreifenden Zielpuffer, einen schreibgeschützten Zielbereich
+und den erneuten Lesezugriff nach Wiederherstellung der Schreibrechte.
