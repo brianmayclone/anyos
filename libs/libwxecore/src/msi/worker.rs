@@ -369,13 +369,44 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         run_early(&db, &mut options, op == 1)?;
     }
     options.registry = true;
-    let mut package = super::plan(&db, &options).ok_or_else(|| {
-        // Only report known table categories, never package-controlled strings.
-        for table in ["!Wix4NetFxNativeImage"] {
-            if db.get(table).is_some_and(|t| !t.is_empty()) {
-                fs::write(2, format!("[wxe-msi] unsupported table {table}\n").as_bytes());
+    if db
+        .get(super::native_image::TABLE)
+        .is_some_and(|t| !t.is_empty())
+    {
+        let jobs = super::native_image::requests(&db, &options).ok_or_else(|| {
+            fs::write(
+                2,
+                b"[wxe-msi] invalid or unsupported native image schedule\n",
+            );
+            BAD_PACKAGE
+        })?;
+        // A runtime directory may contain NGen. Conservatively stop before
+        // committing any files until native image execution is supported.
+        if jobs != [0, 0] {
+            let windows = fs::read_dir(&format!("{drive}/Windows")).map_err(|_| FAILED)?;
+            if windows
+                .into_iter()
+                .any(|entry| entry.name.eq_ignore_ascii_case("Microsoft.NET"))
+            {
+                fs::write(
+                    2,
+                    b"[wxe-msi] native image execution requires framework support\n",
+                );
+                return Err(BAD_PACKAGE);
             }
         }
+        options.empty_native_schedule = true;
+        fs::write(
+            2,
+            format!(
+                "[wxe-msi] native images x86={} x64={} scheduled=0\n",
+                jobs[0], jobs[1]
+            )
+            .as_bytes(),
+        );
+    }
+    let mut package = super::plan(&db, &options).ok_or_else(|| {
+        fs::write(2, b"[wxe-msi] package plan rejected\n");
         BAD_PACKAGE
     })?;
     drop(db);

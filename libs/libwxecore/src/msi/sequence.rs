@@ -351,6 +351,9 @@ pub(super) fn cost<'a>(
         }
         for r in 0..rows {
             let name = *pool.get(word(table, r * 2)?)?;
+            if strict && options.empty_native_schedule && super::native_image::action(name) {
+                continue;
+            }
             let ty = word(table, 2 * (rows + r))? ^ 0x8000;
             let source = *pool.get(word(table, 2 * (2 * rows + r))?)?;
             let target = *pool.get(word(table, 2 * (3 * rows + r))?)?;

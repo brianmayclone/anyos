@@ -8,6 +8,7 @@ pub(super) struct Options {
     pub search: Option<super::appsearch::Search>,
     pub registry: bool,
     pub immediate: bool,
+    pub empty_native_schedule: bool,
 }
 
 impl Options {

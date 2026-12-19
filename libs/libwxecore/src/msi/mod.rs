@@ -4,6 +4,7 @@ use compound::{long, word, Streams};
 mod appsearch;
 mod assembly;
 mod compound;
+mod native_image;
 mod options;
 mod registry;
 mod schedule;
@@ -467,6 +468,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     for (key, value) in db {
         if !value.is_empty()
             && key.starts_with('!')
+            && !(key == native_image::TABLE && options.empty_native_schedule)
             && !(key == "!Binary" && options.immediate)
             && !matches!(
                 key.as_str(),
@@ -531,6 +533,9 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
     for step in sequence::steps(db, &pool)? {
+        if options.empty_native_schedule && native_image::action(step.name) {
+            continue;
+        }
         let property = preview.immediate_actions.contains(&step.name);
         if (!property && !step.condition.is_empty()) || step.order <= 0 {
             return None;
@@ -580,6 +585,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         let mut replay = options::Options::default();
         replay.search = options.search.clone();
         replay.immediate = options.immediate;
+        replay.empty_native_schedule = options.empty_native_schedule;
         if selection.len() > 1 {
             let ids = selection
                 .iter()
