@@ -91,7 +91,7 @@ fn malformed_property_lengths_are_rejected_without_state_change() {
     let mut b = property(0, b"ok");
     s.handle(0, &b).unwrap();
     put32(&mut b, 20, u32::MAX);
-    assert!(s.handle(0, &b).is_err());
+    assert_eq!(s.handle(9, &b).unwrap().unwrap(), protocol::error(9, 16, 18, 0));
     assert_eq!(s.title(7), Some(&b"ok"[..]));
 }
 #[test]
@@ -1702,4 +1702,31 @@ fn managed_dialog_reflows_inside_work_area_without_scaling_other_windows() {
     assert_eq!(fit(&state, 480, 320), (480, 320));
     install(&mut state, motif, motif, &[2, 0, 0, 0, 0]);
     assert_eq!(fit(&state, 640, 800), (640, 661));
+}
+
+#[test]
+fn destroyed_window_properties_release_space_and_bad_alloc_keeps_display_alive() {
+    let mut state = State::default();
+    let mut change = req(18, 0, 24 + 128 * 1024);
+    put32(&mut change, 8, 35);
+    put32(&mut change, 12, 6);
+    change[16] = 32;
+    put32(&mut change, 20, 32 * 1024);
+    for window in 1..=16 {
+        put32(&mut change, 4, window);
+        assert!(state.handle(1, &change).unwrap().is_none());
+    }
+    // A further property must produce a protocol error, not a disconnect.
+    put32(&mut change, 4, 17);
+    let response = state.handle(52, &change).unwrap().unwrap();
+    assert_eq!(response, protocol::error(52, 11, 18, 0));
+    // Simulate withdrawing a transient parent and its child.
+    state.retire_properties(|win| win != 15 && win != 16);
+    assert!(state.handle(53, &change).unwrap().is_none());
+    let mut list = req(21, 0, 8);
+    for window in [1, 14, 15, 16, 17] {
+        put32(&mut list, 4, window);
+        let reply = state.handle(54, &list).unwrap().unwrap();
+        assert_eq!(word(&reply, 8), u16::from(!matches!(window, 15 | 16)));
+    }
 }

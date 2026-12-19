@@ -988,24 +988,33 @@ impl State {
         best
     }
 
-    fn change(&mut self, b: &[u8]) -> Result<()> {
+    // DestroyWindow also retires properties on descendants. Keep root
+    // properties and data on other live windows attached to the display.
+    pub(super) fn retire_properties(&mut self, valid: impl Fn(u32) -> bool) {
+        self.properties.retain(|&(window, _), _| valid(window));
+    }
+
+    fn change(&mut self, b: &[u8]) -> core::result::Result<(), (u8, u32)> {
         let key = (id(b, 4), id(b, 8));
         let kind = id(b, 12);
         let format = b[16];
-        if !matches!(format, 8 | 16 | 32) || b[1] > 2 {
-            return Err("invalid property format");
+        if !matches!(format, 8 | 16 | 32) {
+            return Err((2, format as u32)); // BadValue
+        }
+        if b[1] > 2 {
+            return Err((2, b[1] as u32));
         }
         let bytes = (id(b, 20) as usize)
             .checked_mul(format as usize / 8)
-            .ok_or("property size")?;
-        let data = b.get(24..24 + bytes).ok_or("short property")?;
+            .ok_or((16, 0))?;
+        let data = b.get(24..24 + bytes).ok_or((16, 0))?; // BadLength
         let old = self.properties.get(&key);
         let keep = b[1] != 0 && old.is_some();
         if keep && old.is_some_and(|p| p.kind != kind || p.format != format) {
-            return Err("mismatched property");
+            return Err((8, 0)); // BadMatch
         }
         if old.is_none() && self.properties.len() >= 512 {
-            return Err("too many properties");
+            return Err((11, 0)); // BadAlloc
         }
         let total: usize = self.properties.values().map(|p| p.bytes.len()).sum();
         let cleared = if keep {
@@ -1014,7 +1023,7 @@ impl State {
             old.map_or(0, |p| p.bytes.len())
         };
         if total - cleared + bytes > 2 * 1024 * 1024 {
-            return Err("property storage exhausted");
+            return Err((11, 0)); // BadAlloc
         }
         let value = self.properties.entry(key).or_insert(Property {
             kind,
@@ -1086,8 +1095,10 @@ impl State {
                 Ok(Some(out))
             }
             18 if b.len() >= 24 => {
-                self.change(b)?;
-                Ok(None)
+                match self.change(b) {
+                    Ok(()) => Ok(None),
+                    Err((code, value)) => Ok(Some(error(seq, code, b[0], value).to_vec())),
+                }
             }
             19 if b.len() == 12 => {
                 self.properties.remove(&(id(b, 4), id(b, 8)));

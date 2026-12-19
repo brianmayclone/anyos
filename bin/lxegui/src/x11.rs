@@ -1030,6 +1030,7 @@ impl Display {
                 self.tree.remove(id(b, 4));
                 let tree = &self.tree;
                 let valid = |win| win == ROOT || tree.surfaces.contains_key(&win);
+                self.state.retire_properties(valid);
                 self.selection_events.retire(valid);
                 self.randr.retire(valid);
                 self.present_events.retire(&self.tree);
@@ -1103,6 +1104,9 @@ impl Display {
             16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=95 | 97 | 101 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
+                    if reply.first() == Some(&0) {
+                        return Ok(()); // A rejected change has no PropertyNotify.
+                    }
                 } else if b[0] == 79 && id(b, 4) != protocol::DEFAULT_COLORMAP {
                     for surface in self.tree.surfaces.values_mut() {
                         if surface.colormap == id(b, 4) {
