@@ -5,510 +5,276 @@ anyos_std::entry!(main);
 
 #[path = "../../shared/src/tray.rs"]
 mod tray;
-use tray::Popup;
-
+use anyos_std::{
+    audio::{self, InputSource},
+    i18n::t,
+};
 use libcompositor_client::{
     TrayClient, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_UP,
     EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
 };
+use tray::Popup;
 
-// ── Constants ────────────────────────────────────────────────────────────────
+const ICON: u32 = 1;
+const WIDTH: u32 = 290;
+const ROW: i32 = 62;
+const LEFT: i32 = 60;
+const RIGHT: i32 = WIDTH as i32 - 24;
 
-const ICON_ID: u32 = 1;
-const POPUP_W: u32 = 260;
-const POPUP_H_NORMAL: u32 = 130;
-const POPUP_H_NO_DEVICE: u32 = 80;
-const BORDERLESS: u32 = 0x01;
-
-const PAD: i32 = 16;
-
-// Theme colors
-const COLOR_CARD_BG: u32 = 0xFF2C2C2C;
-const COLOR_TEXT: u32 = 0xFFE6E6E6;
-const COLOR_TEXT_DIM: u32 = 0xFF999999;
-const COLOR_DIVIDER: u32 = 0xFF444444;
-const COLOR_SLIDER_BG: u32 = 0xFF555555;
-const COLOR_SLIDER_FG: u32 = 0xFF007AFF;
-const COLOR_THUMB: u32 = 0xFFFFFFFF;
-const COLOR_BTN_BG: u32 = 0xFF3C3C3C;
-const COLOR_GREEN: u32 = 0xFF34C759;
-
-const FONT_LARGE: u16 = 16;
-const FONT_NORMAL: u16 = 13;
-
-// ── Icon drawing ─────────────────────────────────────────────────────────────
-
-const WHITE: u32 = 0xFFE6E6E6;
-const DIM: u32 = 0xFF888888;
-
-fn draw_speaker_icon(pixels: &mut [u32; 256], volume: u8, muted: bool, available: bool) {
-    for p in pixels.iter_mut() {
-        *p = 0;
+// Four samples per axis keep the speaker and concentric waves legible
+// in the small 16 px status slot. The same glyph serves as the mute button.
+fn speaker(x: i32, y: i32, level: u8) -> bool {
+    let dy = (y - 32).abs();
+    if (5..18).contains(&x) && dy <= 10 || (17..32).contains(&x) && dy <= x - 7 {
+        return true;
     }
-    let color = if !available || muted {
-        DIM
-    } else if anyos_std::ui::window::get_theme() != 0 {
-        0xFF1D1D1F
+    if level == 0 {
+        return (38..60).contains(&x) && (dy - (x - 49).abs()).abs() <= 3;
+    }
+    let r = (x - 25) * (x - 25) + dy * dy;
+    dy * 5 <= (x - 25) * 4
+        && ((196..=361).contains(&r)
+            || level > 33 && (529..=784).contains(&r)
+            || level > 66 && (1024..=1369).contains(&r))
+}
+
+fn glyph(input: bool, level: u8, color: u32) -> [u32; 256] {
+    let mut px = [0; 256];
+    for y in 0..64i32 {
+        for x in 0..64i32 {
+            let dx = x - 32;
+            let r = dx * dx + (y - 29) * (y - 29);
+            let ink = if !input {
+                speaker(x, y, level)
+            } else {
+                dx * dx + (y - y.clamp(14, 29)).pow(2) <= 100
+                    || (y >= 29 && (256..=441).contains(&r))
+                    || (y >= 23 && y < 29 && (16..=21).contains(&dx.abs()))
+                    || (y >= 47 && y <= 58 && dx.abs() < 3)
+                    || ((56..=60).contains(&y) && dx.abs() <= 12)
+                    || (level == 0 && (6..58).contains(&x) && (x - y).abs() < 4)
+            };
+            if ink {
+                px[(y / 4 * 16 + x / 4) as usize] += 1;
+            }
+        }
+    }
+    for p in &mut px {
+        *p = ((*p * 255 / 16) << 24) | (color & 0xffffff);
+    }
+    px
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Levels {
+    output: u8,
+    input: Option<(InputSource, u8)>,
+}
+impl Levels {
+    fn read() -> Option<Self> {
+        if !audio::audio_is_available() {
+            return None;
+        }
+        Some(Self {
+            output: audio::audio_get_volume().min(100),
+            input: audio::input_gain(None),
+        })
+    }
+    fn value(self, row: usize) -> u8 {
+        if row == 0 {
+            self.output
+        } else {
+            self.input.map_or(0, |(_, n)| n)
+        }
+    }
+    fn rows(self) -> usize {
+        1 + usize::from(self.input.is_some())
+    }
+    fn height(self) -> u32 {
+        12 + ROW as u32 * self.rows() as u32
+    }
+}
+
+fn draw(win: &Popup, levels: Levels, light: bool) {
+    let mut s = win.canvas();
+    let (bg, fg, dim, track, button) = if light {
+        (0xfff7f8fb, 0xff1d1d1f, 0xff5d6069, 0xffd5dae2, 0xffe6ebf3)
     } else {
-        WHITE
+        (0xff28292e, 0xfff7f8fa, 0xffbebfc8, 0xff515259, 0xff3d3f47)
     };
-
-    // Speaker body
-    for y in 5..11 {
-        for x in 3..7 {
-            pixels[y * 16 + x] = color;
+    s.fill(0);
+    s.fill_rounded_rect_aa(0, 0, WIDTH, win.height, 14, bg);
+    for row in 0..levels.rows() {
+        let y = 6 + row as i32 * ROW;
+        if row != 0 {
+            s.fill_rect(18, y, WIDTH - 36, 1, track);
         }
-    }
-    // Speaker cone
-    for y in 3..13 {
-        let half = if y < 8 { 8 - y } else { y - 7 };
-        let x_end = (7 + half).min(11);
-        for x in 7..x_end {
-            pixels[y * 16 + x] = color;
+        let label = match (row, levels.input) {
+            (0, _) => t("Volume"),
+            (_, Some((InputSource::LineIn, _))) => t("Line In"),
+            _ => t("Microphone"),
+        };
+        let v = levels.value(row);
+        let center = y + ROW / 2;
+        s.fill_circle_aa(31, center, 16, if v == 0 { 0xffca404e } else { button });
+        let icon = glyph(row != 0, v, if v == 0 { 0xffffffff } else { fg });
+        for (i, p) in icon.iter().enumerate() {
+            let alpha = p >> 24;
+            if alpha == 0 {
+                continue;
+            }
+            let base = if v == 0 { 0xffca404eu32 } else { button };
+            let channel = |shift: u32| {
+                ((((p >> shift) & 255) * alpha + ((base >> shift) & 255) * (255 - alpha)) / 255)
+                    << shift
+            };
+            s.fill_rect(
+                23 + (i % 16) as i32,
+                center - 8 + (i / 16) as i32,
+                1,
+                1,
+                0xff000000 | channel(0) | channel(8) | channel(16),
+            );
         }
-    }
-
-    if !available {
-        for i in 0..6 {
-            let x = 10 + i;
-            let y1 = 3 + i;
-            let y2 = 12 - i;
-            if x < 16 && y1 < 16 {
-                pixels[y1 * 16 + x] = 0xFFFF3B30;
-            }
-            if x < 16 && y2 < 16 {
-                pixels[y2 * 16 + x] = 0xFFFF3B30;
-            }
+        let number = anyos_std::format!("{} %", v);
+        let right = WIDTH as i32 - 17 - s.text_width(0, 12, &number) as i32;
+        s.text(LEFT, y + 19 - s.line_height(0, 14) / 2, fg, 0, 14, label);
+        s.text(
+            right,
+            y + 19 - s.line_height(0, 12) / 2,
+            dim,
+            0,
+            12,
+            &number,
+        );
+        let width = (RIGHT - LEFT) as u32;
+        let fill = (v as u32 * width + 50) / 100;
+        s.fill_rounded_rect_aa(LEFT, y + 39, width, 6, 3, track);
+        if fill >= 6 {
+            s.fill_rounded_rect_aa(LEFT, y + 39, fill, 6, 3, 0xff2788fc);
         }
-    } else if muted {
-        for i in 0..4 {
-            let x = 11 + i;
-            let y1 = 5 + i;
-            let y2 = 10 - i;
-            if x < 16 {
-                pixels[y1 * 16 + x] = color;
-            }
-            if x < 16 {
-                pixels[y2 * 16 + x] = color;
-            }
-        }
-    } else {
-        if volume > 0 {
-            for y in 6..10 {
-                pixels[y * 16 + 12] = color;
-            }
-        }
-        if volume > 33 {
-            for y in 4..12 {
-                pixels[y * 16 + 13] = color;
-            }
-        }
-        if volume > 66 {
-            for y in 3..13 {
-                pixels[y * 16 + 14] = color;
-            }
-        }
+        let x = LEFT + fill as i32;
+        s.fill_circle_aa(x, y + 43, 9, track);
+        s.fill_circle_aa(x, y + 42, 8, 0xffffffff);
     }
 }
-
-// ── Popup state ──────────────────────────────────────────────────────────────
-
-struct PopupState {
-    // Slider
-    slider_x: i32,
-    slider_y: i32,
-    slider_w: u32,
-    slider_value: u32, // 0..100
-    slider_dragging: bool,
-    // Mute button
-    btn_x: i32,
-    btn_y: i32,
-    btn_w: u32,
-    btn_h: u32,
-    // State
-    muted: bool,
-    saved_volume: u8,
-}
-
-impl PopupState {
-    fn new(volume: u8, muted: bool) -> Self {
-        let slider_y = PAD + 30 + 8;
-        let btn_w = 60u32;
-        let slider_w = POPUP_W - PAD as u32 * 2 - btn_w - 8;
-        PopupState {
-            slider_x: PAD,
-            slider_y,
-            slider_w,
-            slider_value: if muted { 0 } else { volume as u32 },
-            slider_dragging: false,
-            btn_x: PAD + slider_w as i32 + 8,
-            btn_y: slider_y,
-            btn_w,
-            btn_h: 28,
-            muted,
-            saved_volume: volume,
-        }
-    }
-
-    fn hit_slider(&self, mx: i32, my: i32) -> bool {
-        mx >= self.slider_x
-            && mx < self.slider_x + self.slider_w as i32
-            && my >= self.slider_y - 4
-            && my < self.slider_y + 24
-    }
-
-    fn hit_button(&self, mx: i32, my: i32) -> bool {
-        mx >= self.btn_x
-            && mx < self.btn_x + self.btn_w as i32
-            && my >= self.btn_y
-            && my < self.btn_y + self.btn_h as i32
-    }
-
-    fn slider_value_from_x(&self, mx: i32) -> u32 {
-        let rel = (mx - self.slider_x).max(0).min(self.slider_w as i32) as u32;
-        (rel * 100 / self.slider_w).min(100)
-    }
-}
-
-// ── Volume formatting ────────────────────────────────────────────────────────
-
-fn fmt_volume<'a>(buf: &'a mut [u8; 8], vol: u32) -> &'a str {
-    let mut pos = 0;
-    if vol >= 100 {
-        buf[pos] = b'1';
-        pos += 1;
-        buf[pos] = b'0';
-        pos += 1;
-        buf[pos] = b'0';
-        pos += 1;
-    } else if vol >= 10 {
-        buf[pos] = b'0' + (vol / 10) as u8;
-        pos += 1;
-        buf[pos] = b'0' + (vol % 10) as u8;
-        pos += 1;
-    } else {
-        buf[pos] = b'0' + vol as u8;
-        pos += 1;
-    }
-    buf[pos] = b'%';
-    pos += 1;
-    core::str::from_utf8(&buf[..pos]).unwrap_or("?")
-}
-
-// ── Popup drawing ────────────────────────────────────────────────────────────
-
-fn draw_popup(win: &Popup, state: &mut PopupState, available: bool) {
-    let light = anyos_std::ui::window::get_theme() != 0;
-    let dim = if light { 0xFF58585F } else { COLOR_TEXT_DIM };
-    let text = if light { 0xFF1D1D1F } else { COLOR_TEXT };
-    let divider = if light { 0xFFD1D1D6 } else { COLOR_DIVIDER };
-    let bg = if light { 0xFFF5F5F7 } else { COLOR_CARD_BG };
-    let button = if light { 0xFFE0E0E5 } else { COLOR_BTN_BG };
-    let track = if light { 0xFFCBCBD0 } else { COLOR_SLIDER_BG };
-    let popup_h = if available {
-        POPUP_H_NORMAL
-    } else {
-        POPUP_H_NO_DEVICE
-    };
-    let mut surface = win.canvas();
-
-    surface.fill(0x00000000);
-    surface.fill_rounded_rect_aa(0, 0, POPUP_W, popup_h, 8, bg);
-
-    if !available {
-        surface.text(PAD, PAD + 4, text, 0, FONT_LARGE, "Sound");
-        surface.fill_rect(PAD, PAD + 30, POPUP_W - PAD as u32 * 2, 1, divider);
-        surface.text(PAD, PAD + 38, dim, 0, FONT_NORMAL, "No Audio Device Found");
-        return;
-    }
-
-    // Title row: "Sound" + volume percentage
-    surface.text(PAD, PAD + 4, text, 0, FONT_LARGE, "Sound");
-    let vol_display = if state.muted { 0 } else { state.slider_value };
-    let mut vbuf = [0u8; 8];
-    let vol_str = fmt_volume(&mut vbuf, vol_display);
-    let tw = surface.text_width(0, FONT_NORMAL, vol_str);
-    surface.text(
-        POPUP_W as i32 - PAD - tw as i32,
-        PAD + 6,
-        dim,
-        0,
-        FONT_NORMAL,
-        vol_str,
-    );
-
-    // Divider
-    surface.fill_rect(PAD, PAD + 30, POPUP_W - PAD as u32 * 2, 1, divider);
-
-    // Slider track
-    let sy = state.slider_y;
-    let sx = state.slider_x;
-    let sw = state.slider_w;
-    let track_y = sy + 10;
-    surface.fill_rounded_rect_aa(sx, track_y, sw, 4, 2, track);
-
-    // Filled portion
-    let fill_w = (state.slider_value * sw / 100).max(1);
-    surface.fill_rounded_rect_aa(sx, track_y, fill_w, 4, 2, COLOR_SLIDER_FG);
-
-    // Thumb
-    let thumb_x = sx + fill_w as i32;
-    surface.fill_circle_aa(thumb_x, track_y + 2, 8, COLOR_THUMB);
-
-    // Mute button
-    surface.fill_rounded_rect_aa(
-        state.btn_x,
-        state.btn_y,
-        state.btn_w,
-        state.btn_h,
-        4,
-        button,
-    );
-    let mute_label = if state.muted { "Unmute" } else { "Mute" };
-    let tw = surface.text_width(0, FONT_NORMAL, mute_label);
-    let text_x = state.btn_x + (state.btn_w as i32 - tw as i32) / 2;
-    surface.text(text_x, state.btn_y + 8, text, 0, FONT_NORMAL, mute_label);
-
-    // Playing indicator
-    let playing = anyos_std::audio::audio_is_playing();
-    if playing {
-        let status_y = sy + 36;
-        surface.fill_circle_aa(PAD + 5, status_y + 6, 4, COLOR_GREEN);
-        surface.text(PAD + 16, status_y + 2, text, 0, FONT_NORMAL, "Playing");
-    }
-}
-
-// ── Main ─────────────────────────────────────────────────────────────────────
 
 fn main() {
     anyos_std::process::sleep(500);
-
     if !libfont_client::init() {
-        anyos_std::println!("audiomon: libfont init failed");
         return;
     }
-
-    let client = match TrayClient::init() {
-        Some(c) => c,
-        None => {
-            anyos_std::println!("audiomon: compositor not available");
-            return;
-        }
+    anyos_std::i18n::init();
+    let Some(client) = TrayClient::init() else {
+        return;
     };
-
-    let available = anyos_std::audio::audio_is_available();
-    let mut volume = if available {
-        anyos_std::audio::audio_get_volume()
-    } else {
-        0
-    };
-    let mut muted = volume == 0;
-
-    let mut icon_pixels = [0u32; 256];
-    draw_speaker_icon(&mut icon_pixels, volume, muted, available);
-    client.set_icon(ICON_ID, &icon_pixels);
-
     let mut popup: Option<Popup> = None;
-    let mut popup_state: Option<PopupState> = None;
-    let mut theme = anyos_std::ui::window::get_theme();
-    let mut tick_count: u32 = 0;
-
+    let mut levels: Option<Levels> = None;
+    let mut saved = [50u8; 2];
+    let mut drag = None;
+    let mut light = false;
+    let mut ticks = 0;
     loop {
-        while let Some(event) = client.poll_event() {
-            match event.event_type {
-                EVT_STATUS_ICON_CLICK if event.arg1 == ICON_ID => {
-                    if popup.is_some() {
-                        if let Some(ref p) = popup {
-                            client.destroy_window(p);
+        if ticks == 0 {
+            let next = Levels::read();
+            let theme = anyos_std::ui::window::get_theme() != 0;
+            if next != levels || light != theme {
+                if next.map(|v| v.input.map(|m| m.0)) != levels.map(|v| v.input.map(|m| m.0)) {
+                    if let Some(win) = popup.take() {
+                        client.destroy_window(&win);
+                    }
+                    drag = None;
+                }
+                light = theme;
+                let had_device = levels.is_some();
+                levels = next;
+                if let Some(v) = levels {
+                    let px = glyph(false, v.output, if light { 0xff1d1d1f } else { 0xfff1f1f4 });
+                    client.set_icon(ICON, &px);
+                    if let Some(win) = &popup {
+                        draw(win, v, light);
+                        client.present(win);
+                    }
+                } else if had_device {
+                    client.remove_icon(ICON);
+                }
+            }
+        }
+        ticks = (ticks + 1) % 25;
+        while let Some(e) = client.poll_event() {
+            let Some(v) = levels else { continue };
+            if e.event_type == EVT_STATUS_ICON_CLICK && e.arg1 == ICON {
+                drag = None;
+                if let Some(win) = popup.take() {
+                    client.destroy_window(&win);
+                } else if let Some(win) = Popup::open(&client, WIDTH, v.height(), 1) {
+                    draw(&win, v, light);
+                    client.present(&win);
+                    popup = Some(win);
+                }
+                continue;
+            }
+            let Some(win) = &popup else { continue };
+            if win.id != e.window_id {
+                continue;
+            }
+            match e.event_type {
+                EVT_MOUSE_DOWN | EVT_MOUSE_MOVE => {
+                    let x = win.logical(e.arg1);
+                    let y = win.logical(e.arg2);
+                    let mut toggle = false;
+                    if e.event_type == EVT_MOUSE_DOWN {
+                        drag = None;
+                        if y < 6 {
+                            continue;
                         }
-                        popup = None;
-                        popup_state = None;
+                        let row = ((y - 6) / ROW) as usize;
+                        if row >= v.rows() {
+                            continue;
+                        }
+                        let ry = (y - 6) % ROW;
+                        if (x - 31).abs() <= 17 && (ry - ROW / 2).abs() <= 17 {
+                            toggle = true;
+                        } else if !(LEFT - 10..=RIGHT + 10).contains(&x) || (ry - 42).abs() > 14 {
+                            continue;
+                        }
+                        drag = Some(row);
+                    }
+                    let Some(row) = drag else { continue };
+                    let old = v.value(row);
+                    if old > 0 {
+                        saved[row] = old;
+                    }
+                    let value = if toggle {
+                        drag = None;
+                        if old > 0 {
+                            0
+                        } else {
+                            saved[row]
+                        }
                     } else {
-                        if available {
-                            volume = anyos_std::audio::audio_get_volume();
-                            muted = volume == 0;
+                        let span = RIGHT - LEFT;
+                        (((x - LEFT).clamp(0, span) * 100 + span / 2) / span) as u8
+                    };
+                    if old != value {
+                        if row == 0 {
+                            audio::audio_set_volume(value);
+                        } else {
+                            audio::input_gain(Some(value));
                         }
-                        open_popup(
-                            &client,
-                            &mut popup,
-                            &mut popup_state,
-                            volume,
-                            muted,
-                            available,
-                        );
+                        ticks = 0;
                     }
                 }
-                EVT_MOUSE_DOWN => {
-                    if let Some(ref win) = popup {
-                        if event.window_id == win.id {
-                            if let Some(ref mut state) = popup_state {
-                                if !available {
-                                    continue;
-                                }
-                                let mx = win.logical(event.arg1);
-                                let my = win.logical(event.arg2);
-
-                                if state.hit_slider(mx, my) {
-                                    state.slider_dragging = true;
-                                    let new_val = state.slider_value_from_x(mx);
-                                    state.slider_value = new_val;
-                                    if new_val > 0 {
-                                        state.muted = false;
-                                        volume = new_val as u8;
-                                    } else {
-                                        state.muted = true;
-                                    }
-                                    anyos_std::audio::audio_set_volume(new_val as u8);
-                                    draw_popup(win, state, available);
-                                    client.present(win);
-                                    update_icon(
-                                        &client,
-                                        volume,
-                                        state.muted,
-                                        available,
-                                        &mut icon_pixels,
-                                    );
-                                } else if state.hit_button(mx, my) {
-                                    if state.muted {
-                                        state.muted = false;
-                                        volume = if state.saved_volume > 0 {
-                                            state.saved_volume
-                                        } else {
-                                            50
-                                        };
-                                        state.slider_value = volume as u32;
-                                        anyos_std::audio::audio_set_volume(volume);
-                                    } else {
-                                        state.saved_volume = volume;
-                                        state.muted = true;
-                                        state.slider_value = 0;
-                                        anyos_std::audio::audio_set_volume(0);
-                                    }
-                                    draw_popup(win, state, available);
-                                    client.present(win);
-                                    update_icon(
-                                        &client,
-                                        volume,
-                                        state.muted,
-                                        available,
-                                        &mut icon_pixels,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                EVT_MOUSE_MOVE => {
-                    if let Some(ref win) = popup {
-                        if event.window_id == win.id {
-                            if let Some(ref mut state) = popup_state {
-                                if !available || !state.slider_dragging {
-                                    continue;
-                                }
-                                let mx = win.logical(event.arg1);
-                                let new_val = state.slider_value_from_x(mx);
-                                state.slider_value = new_val;
-                                if new_val > 0 {
-                                    state.muted = false;
-                                    volume = new_val as u8;
-                                } else {
-                                    state.muted = true;
-                                }
-                                anyos_std::audio::audio_set_volume(new_val as u8);
-                                draw_popup(win, state, available);
-                                client.present(win);
-                                update_icon(
-                                    &client,
-                                    volume,
-                                    state.muted,
-                                    available,
-                                    &mut icon_pixels,
-                                );
-                            }
-                        }
-                    }
-                }
-                EVT_MOUSE_UP => {
-                    if let Some(ref mut _win) = popup {
-                        if let Some(ref mut state) = popup_state {
-                            state.slider_dragging = false;
-                        }
-                    }
-                }
-                EVT_KEY_DOWN if event.arg1 != 0x103 => {}
+                EVT_MOUSE_UP => drag = None,
+                EVT_KEY_DOWN if e.arg1 != 0x103 => {}
                 EVT_FOCUS_LOST | EVT_WINDOW_CLOSE | EVT_KEY_DOWN => {
-                    if let Some(ref win) = popup {
-                        if event.window_id == win.id {
-                            client.destroy_window(win);
-                            popup = None;
-                            popup_state = None;
-                        }
-                    }
+                    client.destroy_window(win);
+                    popup = None;
+                    drag = None;
                 }
                 _ => {}
             }
         }
-
-        let next = anyos_std::ui::window::get_theme();
-        if theme != next {
-            theme = next;
-            update_icon(&client, volume, muted, available, &mut icon_pixels);
-            if let (Some(win), Some(state)) = (&popup, &mut popup_state) {
-                draw_popup(win, state, available);
-                client.present(win);
-            }
-        }
-
-        // Periodic icon update
-        tick_count += 1;
-        if tick_count >= 20 {
-            tick_count = 0;
-            if available {
-                let new_vol = anyos_std::audio::audio_get_volume();
-                let new_muted = new_vol == 0;
-                if new_vol != volume || new_muted != muted {
-                    volume = new_vol;
-                    muted = new_muted;
-                    update_icon(&client, volume, muted, available, &mut icon_pixels);
-                }
-            }
-        }
-
-        anyos_std::process::sleep(100);
+        anyos_std::process::sleep(if popup.is_some() { 16 } else { 60 });
     }
-}
-
-fn open_popup(
-    client: &TrayClient,
-    popup: &mut Option<Popup>,
-    popup_state: &mut Option<PopupState>,
-    volume: u8,
-    muted: bool,
-    available: bool,
-) {
-    let popup_h = if available {
-        POPUP_H_NORMAL
-    } else {
-        POPUP_H_NO_DEVICE
-    };
-    let win = match Popup::open(client, POPUP_W, popup_h, BORDERLESS) {
-        Some(w) => w,
-        None => return,
-    };
-    let mut state = PopupState::new(volume, muted);
-    draw_popup(&win, &mut state, available);
-    client.present(&win);
-    *popup = Some(win);
-    *popup_state = Some(state);
-}
-
-fn update_icon(
-    client: &TrayClient,
-    volume: u8,
-    muted: bool,
-    available: bool,
-    pixels: &mut [u32; 256],
-) {
-    draw_speaker_icon(pixels, volume, muted, available);
-    client.set_icon(ICON_ID, pixels);
 }

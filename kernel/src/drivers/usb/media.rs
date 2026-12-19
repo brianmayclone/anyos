@@ -3,6 +3,9 @@
 //! settings, open endpoints, activate capture or replace the audio output.
 //! Return one representative mode per streaming interface and direction.
 
+#[path = "media/uvc.rs"]
+pub mod uvc;
+
 pub const RECORD: usize = 24;
 const CAMERA: u8 = 1;
 const INPUT: u8 = 2;
@@ -82,6 +85,25 @@ fn video(b: &[u8], format: u8, index: u8) -> Option<Mode> {
     if b.len() < 26 + if count == 0 { 12 } else { 4 * count } {
         return None;
     }
+    if format == 2 && a % 2 != 0 {
+        return None;
+    }
+    let mut intervals = b[26..]
+        .chunks_exact(4)
+        .map(|v| u32::from_le_bytes(v.try_into().unwrap()));
+    if count == 0 {
+        let low = intervals.next()?;
+        let high = intervals.next()?;
+        let step = intervals.next()?;
+        if low == 0
+            || !(low..=high).contains(&cycles)
+            || (low != high && (step == 0 || (cycles - low) % step != 0))
+        {
+            return None;
+        }
+    } else if !intervals.take(count).any(|v| v == cycles) {
+        return None;
+    }
     Some(Mode {
         kind: CAMERA,
         format,
@@ -148,6 +170,7 @@ pub fn discover(raw: &[u8], out: &mut [u8]) -> usize {
                         1
                     } else if b[2] == 4
                         && n >= 27
+                        && b[21] == 16
                         && &b[5..21] == b"YUY2\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
                     {
                         2

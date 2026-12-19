@@ -42,7 +42,28 @@ pub fn audio_is_playing() -> bool {
 
 /// Check if audio hardware is available.
 pub fn audio_is_available() -> bool {
-    syscall2(SYS_AUDIO_CTL, 4, 0) != 0
+    syscall2(SYS_AUDIO_CTL, 4, 0) == 1
+}
+
+/// Verified hardware input amplifier. Reading or changing gain does not
+/// route samples, enable recording or grant permission to capture audio.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InputSource {
+    Microphone,
+    LineIn,
+}
+
+pub fn input_gain(level: Option<u8>) -> Option<(InputSource, u8)> {
+    let v = match level {
+        Some(n) => syscall2(SYS_AUDIO_CTL, 10, n.min(100) as u64),
+        None => syscall2(SYS_AUDIO_CTL, 9, 0),
+    };
+    let kind = match v >> 8 {
+        1 => InputSource::Microphone,
+        2 => InputSource::LineIn,
+        _ => return None,
+    };
+    (v as u8 <= 100).then_some((kind, v as u8))
 }
 
 /// Frames still queued for the caller, including the shared DMA pipeline.

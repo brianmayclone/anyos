@@ -43,6 +43,7 @@ def make_iso(work):
 
 
 def play(args, work, card):
+    image_format = "qcow2" if args.image.suffix == ".qcow2" else "raw"
     log = work / (card + ".log")
     wav = work / (card + ".wav")
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as sock:
@@ -50,7 +51,7 @@ def play(args, work, card):
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "2048M",
                "-display", "none", "-vga", "std", "-nic", "none", "-no-reboot",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
-               "-drive", f"if=none,id=os,format=raw,snapshot=on,file={args.image}",
+               "-drive", f"if=none,id=os,format={image_format},snapshot=on,file={args.image}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
                "-drive", f"if=none,id=tones,format=raw,media=cdrom,readonly=on,file={work/'audio.iso'}",
                "-device", "ide-cd,drive=tones,bus=ahci0.1",

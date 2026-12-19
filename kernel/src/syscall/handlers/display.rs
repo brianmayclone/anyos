@@ -346,6 +346,8 @@ pub fn sys_audio_write(_buf_ptr: u64, _buf_len: u32) -> u32 {
 ///   6 = mixer slot to process ID (same user only)
 ///   7 = read gain for process ID
 ///   8 = set gain for process ID, arg3 = 0-100
+///   9/10 = read/set selected input amplifier, arg2 = 0-100 on set.
+///          Returns (source << 8) | actual level, or MAX if unsupported.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_audio_ctl(cmd: u32, arg: u32, value: u32) -> u32 {
     match cmd {
@@ -376,6 +378,12 @@ pub fn sys_audio_ctl(cmd: u32, arg: u32, value: u32) -> u32 {
         6 => crate::drivers::audio::mixer::slot_pid(arg),
         7 => crate::drivers::audio::mixer::gain(arg, None),
         8 => crate::drivers::audio::mixer::gain(arg, Some(value)),
+        9 | 10 if cmd == 9 || arg <= 100 => {
+            let set = (cmd == 10).then_some(arg as u8);
+            crate::drivers::audio::with_audio(|d| d.input_gain(set))
+                .flatten()
+                .map_or(u32::MAX, |(kind, level)| (kind as u32) << 8 | level as u32)
+        }
         _ => u32::MAX,
     }
 }

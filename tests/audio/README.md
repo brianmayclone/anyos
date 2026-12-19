@@ -180,3 +180,28 @@ mindestens eine Sekunde lang in derselben Aufnahme zu messen sein.
 Die Auswertung erfolgt in 10-ms-Fenstern mit 20 ms Dauertoleranz pro
 Quelle. Ein Einzellauf oder zwei nacheinander abgespielte Programme
 dürfen den Test nicht bestehen.
+
+## Menüleiste und Eingangsverstärkung
+
+Für diesen Test müssen Kernel und `/System/audiomon` aus demselben Build
+stammen. Für den Wiedergabetest oben akzeptiert `--image` auch ein privates
+Overlay mit der Endung `.qcow2`. Alle Gäste laufen im Snapshot-Modus.
+
+Starte den Desktop nacheinander mit diesen QEMU-Geräten. Das Backend
+`none` greift auf keine Geräte des Hosts zu.
+
+| Zusätzliche Argumente | Erwartetes Menü |
+| --- | --- |
+| Keine Audiogeräte | Kein Tonsymbol |
+| `-audiodev none,id=pcm -device intel-hda -device hda-output,audiodev=pcm,mixer=on` | Nur Lautstärke |
+| `-audiodev none,id=pcm -device intel-hda -device hda-micro,audiodev=pcm,mixer=on` | Lautstärke und Mikrofon |
+| `-audiodev none,id=pcm -device intel-hda -device hda-duplex,audiodev=pcm,mixer=on` | Lautstärke und Line-In |
+
+Stelle die beiden Regler auf verschiedene Werte, schließe das Menü und
+öffne es erneut. Die Eingangsverstärkung folgt den Stufen des Codecs.
+Ein Klick auf jedes Symbol soll nur diesen Kanal stummschalten und ein
+weiterer Klick den vorherigen Pegel wiederherstellen.
+
+Der Mikrofonregler setzt eine direkte HDA-Verbindung zwischen Eingangspin
+und ADC mit regelbarem und stummschaltbarem Verstärker voraus. Er stellt
+keine Aufnahmeberechtigung dar und startet keinen Aufnahmestrom.

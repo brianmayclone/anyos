@@ -29,6 +29,9 @@ pub trait AudioDriver: Send {
     fn set_volume(&mut self, vol: u8);
     /// Get current master volume (0–100).
     fn get_volume(&self) -> u8;
+    /// Return the verified input kind (1 mic, 2 line) and gain. This
+    /// control never starts a capture stream or changes the input route.
+    fn input_gain(&mut self, _level: Option<u8>) -> Option<(u8, u8)> { None }
     /// Check if playback is currently active.
     fn is_playing(&self) -> bool;
     /// Get the sample rate in Hz (typically 48000).

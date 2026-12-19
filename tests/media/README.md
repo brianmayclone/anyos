@@ -24,3 +24,11 @@ Open Settings → Devices and verify a single USB audio output reporting
 reads the existing configuration snapshot only. It reports a representative
 mode per interface and direction and opens no endpoints. Camera streaming
 and microphone recording require separate transport and permission support.
+
+The same host tests also cover the UVC streaming probe and frame assembler.
+The transport must pass one complete UVC payload transfer at a time and
+call `discard` on loss. The fixtures check fixed frame intervals, negotiated
+buffer limits, split MJPEG, YUY2 byte counts, corrupt headers, device errors
+and recovery at a frame ID change. No live endpoint or capture grant is
+created by these tests. The probe and assembler still need integration with
+an authorized USB stream before applications can receive frames.

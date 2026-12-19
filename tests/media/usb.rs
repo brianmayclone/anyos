@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Descriptor fixtures only. No USB controller or media capture.
+//! Descriptor and packet fixtures only. No USB controller or media capture.
 #[path = "../../kernel/src/drivers/usb/media.rs"]
 mod media;
 use media::{discover, RECORD};
@@ -100,5 +100,85 @@ fn no_cross_interface_or_truncated_modes() {
             &mut [0; RECORD]
         ),
         0
+    );
+}
+
+#[test]
+fn interval_must_be_supported() {
+    let mut frame = FRAME.to_vec();
+    let valid = |f: &[u8]| discover(&config(&[VIDEO, HEADER, JPEG, f, BULK]), &mut [0; RECORD]);
+    frame[26] ^= 1;
+    assert_eq!(valid(&frame), 0);
+    frame[25] = 0;
+    frame[0] = 38;
+    frame[26..].copy_from_slice(&333330u32.to_le_bytes());
+    frame.extend_from_slice(&500000u32.to_le_bytes());
+    frame.extend_from_slice(&3u32.to_le_bytes());
+    assert_eq!(valid(&frame), 1);
+    frame[34] = 2;
+    assert_eq!(valid(&frame), 0);
+}
+
+#[test]
+fn probe_bounds_and_mjpeg_resync() {
+    let mut mode = [0; RECORD];
+    assert_eq!(
+        discover(&config(&[VIDEO, HEADER, JPEG, FRAME, BULK]), &mut mode),
+        1
+    );
+    let probe = media::uvc::Probe::from_record(&mode).unwrap();
+    let mut reply = [0; 34];
+    assert!(!probe.encode(&mut reply[..24]));
+    assert!(probe.encode(&mut reply));
+    assert_eq!(&reply[..8], &[1, 0, 1, 1, 21, 22, 5, 0]);
+    let mut buffer = [0; 6];
+    assert!(probe.accept(&reply, 8, &mut buffer).is_none());
+    reply[18] = 6;
+    reply[22] = 8;
+    assert!(probe.accept(&reply, 7, &mut buffer).is_none());
+    assert!(probe.accept(&reply, 8, &mut buffer[..5]).is_none());
+    reply[3] = 2;
+    assert!(probe.accept(&reply, 8, &mut buffer).is_none());
+    reply[3] = 1;
+    let mut stream = probe.accept(&reply, 8, &mut buffer).unwrap();
+    let start = [2, 0, 255, 216, 1];
+    let end = [2, 2, 2, 255, 217];
+    let next = [2, 3, 255, 216, 255, 217];
+    assert!(stream.push(&start).is_none());
+    assert_eq!(stream.push(&end).unwrap(), &[255, 216, 1, 2, 255, 217]);
+    assert!(stream.push(&end).is_none());
+    assert_eq!(stream.push(&next).unwrap(), &next[2..]);
+    for bad in [
+        &[][..],
+        &[1],
+        &[1, 0],
+        &[2, 64],
+        &[2, 4],
+        &[2, 8],
+        &[2, 0, 1, 2, 3, 4],
+        &[2, 2, 0, 0],
+    ] {
+        assert!(stream.push(&start).is_none());
+        assert!(stream.push(bad).is_none());
+        assert!(stream.push(&end).is_none());
+        assert_eq!(stream.push(&next).unwrap(), &next[2..]);
+    }
+}
+
+#[test]
+fn uncompressed_frame_requires_exact_length() {
+    let mut mode = [0; RECORD];
+    mode[..16].copy_from_slice(&[1, 1, 0, 129, 2, 2, 1, 1, 2, 0, 1, 0, 21, 22, 5, 0]);
+    let probe = media::uvc::Probe::from_record(&mode).unwrap();
+    let mut reply = [0; 26];
+    assert!(probe.encode(&mut reply));
+    reply[18] = 4;
+    reply[22] = 16;
+    let mut buffer = [0; 4];
+    let mut stream = probe.accept(&reply, 16, &mut buffer).unwrap();
+    assert!(stream.push(&[2, 2, 1, 2, 3]).is_none());
+    assert_eq!(
+        stream.push(&[6, 7, 0, 0, 0, 0, 1, 2, 3, 4]).unwrap(),
+        &[1, 2, 3, 4]
     );
 }

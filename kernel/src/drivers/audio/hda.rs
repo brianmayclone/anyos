@@ -89,13 +89,17 @@ const VERB_SET_AMP_GAIN: u32 = 0x30000; // + amp gain/mute bits
 const VERB_SET_PIN_WIDGET: u32 = 0x70700; // + pin widget control
 const VERB_SET_POWER: u32 = 0x70500; // + power state
 const VERB_SET_EAPD: u32 = 0x70C00; // + EAPD/BTL Enable
-const VERB_GET_CONN_LIST: u32 = 0xF0200; // Get Connection List Length
+const VERB_GET_CONN_LIST: u32 = 0xF0200;
+const VERB_GET_CONFIG_DEFAULT: u32 = 0xF1C00;
+const VERB_GET_INPUT_LEFT: u32 = 0xB2000;
 
 // Codec parameters
 const PARAM_VENDOR_ID: u32 = 0x00;
 const PARAM_NODE_COUNT: u32 = 0x04;
 const PARAM_FN_GROUP_TYPE: u32 = 0x05;
 const PARAM_AUDIO_WIDGET_CAP: u32 = 0x09;
+const PARAM_PIN_CAP: u32 = 0x0C;
+const PARAM_INPUT_AMP_CAP: u32 = 0x0D;
 const PARAM_CONN_LIST_LEN: u32 = 0x0E;
 
 // Widget types (from Audio Widget Capabilities parameter, bits [23:20])
@@ -141,6 +145,7 @@ struct HdaState {
     volume: u8,                    // 0-100
     playing: bool,
     codec_addr: u8, // Detected codec address (usually 0)
+    input: Option<InputAmp>,
     dac_nid: u16,   // DAC widget NID
     pin_nid: u16,   // Output pin widget NID
     irq: u8,
@@ -235,6 +240,53 @@ fn codec_command(state: &mut HdaState, nid: u16, verb: u32) -> Option<u32> {
         return None;
     }
     rirb_read(state)
+}
+
+#[derive(Clone, Copy)]
+struct InputAmp {
+    adc: u16,
+    steps: u32,
+    kind: u8,
+}
+
+// A controller's input-stream count alone does not mean a microphone is
+// attached. Follow only an unambiguous ADC -> pin path. Leave mixers and
+// selectors untouched until we support their full routing topology.
+fn input_amp(state: &mut HdaState, adc: u16, widget: u32, group: u16) -> Option<InputAmp> {
+    if widget & 2 == 0 {
+        return None;
+    }
+    let count = codec_command(state, adc, VERB_GET_PARAM | PARAM_CONN_LIST_LEN)?;
+    if count & 0x7f != 1 {
+        return None;
+    }
+    let pin = codec_command(state, adc, VERB_GET_CONN_LIST)?;
+    let pin = (pin & if count & 0x80 == 0 { 0xff } else { 0xffff }) as u16;
+    if pin == 0 || pin > 127 {
+        return None;
+    }
+    let caps = codec_command(state, pin, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP)?;
+    if (caps >> 20) & 15 != WIDGET_TYPE_PIN_COMPLEX
+        || codec_command(state, pin, VERB_GET_PARAM | PARAM_PIN_CAP)? & 0x20 == 0
+    {
+        return None;
+    }
+    let config = codec_command(state, pin, VERB_GET_CONFIG_DEFAULT)?;
+    if config >> 30 == 1 {
+        return None;
+    }
+    let kind = match (config >> 20) & 15 {
+        10 => 1,
+        8 => 2,
+        _ => return None,
+    };
+    let source = if widget & 8 != 0 { adc } else { group };
+    let amp = codec_command(state, source, VERB_GET_PARAM | PARAM_INPUT_AMP_CAP)?;
+    let steps = (amp >> 8) & 127;
+    if steps == 0 || amp & (1 << 31) == 0 {
+        return None;
+    }
+    Some(InputAmp { adc, steps, kind })
 }
 
 // ── Init ────────────────────────────────────────────────────────────────────
@@ -462,6 +514,7 @@ pub fn init_from_pci(pci: &PciDevice) {
         volume: 80,
         playing: false,
         codec_addr,
+        input: None,
         dac_nid: 0,
         pin_nid: 0,
         irq: pci.interrupt_line,
@@ -532,10 +585,14 @@ pub fn init_from_pci(pci: &PciDevice) {
                         serial_verbose_println!("HDA: DAC (Audio Output) at NID {}", nid);
                     }
                 }
+                WIDGET_TYPE_AUDIO_INPUT if state.input.is_none() => {
+                    state.input = input_amp(&mut state, nid, wcap, afg_nid);
+                }
                 WIDGET_TYPE_PIN_COMPLEX => {
-                    // Check if this is an output pin (default config)
-                    // For simplicity, take the first pin we find after the DAC
-                    if pin_nid == 0 {
+                    if pin_nid == 0
+                        && codec_command(&mut state, nid, VERB_GET_PARAM | PARAM_PIN_CAP)
+                            .is_some_and(|caps| caps & 0x10 != 0)
+                    {
                         pin_nid = nid;
                         serial_verbose_println!("HDA: Pin Complex at NID {}", nid);
                     }
@@ -869,6 +926,30 @@ impl super::AudioDriver for HdaDriver {
     }
     fn set_volume(&mut self, vol: u8) {
         set_volume(vol);
+    }
+    fn input_gain(&mut self, level: Option<u8>) -> Option<(u8, u8)> {
+        let mut guard = HDA.lock();
+        let state = guard.as_mut()?;
+        let amp = state.input?;
+        if let Some(level) = level {
+            let value = if level == 0 {
+                0x80
+            } else {
+                ((level as u32 - 1) * amp.steps + 49) / 99
+            };
+            // Input amp, both channels, connection index zero.
+            codec_command(state, amp.adc, VERB_SET_AMP_GAIN | 0x7000 | value)?;
+        }
+        let read = codec_command(state, amp.adc, VERB_GET_INPUT_LEFT)?;
+        if read > 255 || read & 127 > amp.steps {
+            return None;
+        }
+        let level = if read & 128 != 0 {
+            0
+        } else {
+            1 + ((read * 99 + amp.steps / 2) / amp.steps) as u8
+        };
+        Some((amp.kind, level))
     }
     fn get_volume(&self) -> u8 {
         get_volume()
