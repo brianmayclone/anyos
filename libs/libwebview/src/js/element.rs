@@ -3454,6 +3454,7 @@ fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     js_insert_before(vm, &parent, new_node, &old_node);
     js_remove_child(&parent, old_id);
     clear_js_parent_links(&old_node);
+    components::inserted(vm, &parent, new_id);
     old_node
 }
 
@@ -3857,145 +3858,79 @@ fn el_replace_children(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             })
         })
         .collect();
-    js_replace_children(vm, &vm.current_this.clone(), &expanded);
+    let parent = vm.current_this.clone();
+    js_replace_children(vm, &parent, &expanded);
+    for child in &expanded {
+        components::inserted(vm, &parent, extract_node_id(child));
+    }
     JsValue::Undefined
 }
 
 // ── ChildNode: before / after / replaceWith (W3C DOM §4.2.7) ──
 
 fn el_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    let this_js = vm.current_this.clone();
-    if let Some(bridge) = get_bridge(vm) {
-        let parent_id = if nid >= 0 {
-            bridge
-                .dom()
-                .nodes
-                .get(nid as usize)
-                .and_then(|n| n.parent)
-                .map(|p| p as i64)
-        } else {
-            bridge.get_virtual(nid).and_then(|vn| vn.parent_id)
-        };
-        if let Some(pid) = parent_id {
-            for arg in args {
-                let child_id = extract_node_id(arg);
-                bridge.mutations.push(DomMutation::InsertBefore {
-                    parent_id: pid,
-                    new_child_id: child_id,
-                    ref_child_id: nid,
-                });
-            }
-        }
-    }
-    let parent_js = vm.get_property_invoking_getter(&this_js, "parentNode");
-    ensure_children(vm, &parent_js);
-    if !parent_js.is_null() && !parent_js.is_undefined() {
-        for arg in args {
-            js_insert_before(vm, &parent_js, arg.clone(), &this_js);
-        }
-    }
-    JsValue::Undefined
+    insert_siblings(vm, args, false, false)
 }
 
 fn el_after(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    let this_js = vm.current_this.clone();
-    if let Some(bridge) = get_bridge(vm) {
-        let parent_id = if nid >= 0 {
-            bridge
-                .dom()
-                .nodes
-                .get(nid as usize)
-                .and_then(|n| n.parent)
-                .map(|p| p as i64)
-        } else {
-            bridge.get_virtual(nid).and_then(|vn| vn.parent_id)
-        };
-        if let Some(pid) = parent_id {
-            // Find next sibling for InsertBefore, or AppendChild if last.
-            let next_sib_id = if nid >= 0 {
-                let dom = bridge.dom();
-                if let Some(parent) = dom.nodes.get(pid as usize) {
-                    let pos = parent.children.iter().position(|&c| c == nid as usize);
-                    pos.and_then(|p| parent.children.get(p + 1).map(|&c| c as i64))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            for arg in args {
-                let child_id = extract_node_id(arg);
-                if let Some(ref_id) = next_sib_id {
-                    bridge.mutations.push(DomMutation::InsertBefore {
-                        parent_id: pid,
-                        new_child_id: child_id,
-                        ref_child_id: ref_id,
-                    });
-                } else {
-                    bridge.mutations.push(DomMutation::AppendChild {
-                        parent_id: pid,
-                        child_id,
-                    });
-                }
-            }
-        }
-    }
-    let parent_js = vm.get_property_invoking_getter(&this_js, "parentNode");
-    ensure_children(vm, &parent_js);
-    if !parent_js.is_null() && !parent_js.is_undefined() {
-        let next_js = vm.get_property_invoking_getter(&this_js, "nextSibling");
-        for arg in args {
-            if next_js.is_null() || next_js.is_undefined() {
-                js_append_child(vm, &parent_js, arg.clone());
-            } else {
-                js_insert_before(vm, &parent_js, arg.clone(), &next_js);
-            }
-        }
-    }
-    JsValue::Undefined
+    insert_siblings(vm, args, true, false)
 }
 
 fn el_replace_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    let this_js = vm.current_this.clone();
-    if let Some(bridge) = get_bridge(vm) {
-        let parent_id = if nid >= 0 {
-            bridge
-                .dom()
-                .nodes
-                .get(nid as usize)
-                .and_then(|n| n.parent)
-                .map(|p| p as i64)
-        } else {
-            bridge.get_virtual(nid).and_then(|vn| vn.parent_id)
-        };
-        if let Some(pid) = parent_id {
-            // Insert each new node before this, then remove this.
-            for arg in args {
-                let child_id = extract_node_id(arg);
-                bridge.mutations.push(DomMutation::InsertBefore {
-                    parent_id: pid,
-                    new_child_id: child_id,
-                    ref_child_id: nid,
-                });
-            }
-            bridge.mutations.push(DomMutation::RemoveChild {
-                parent_id: pid,
-                child_id: nid,
+    insert_siblings(vm, args, false, true)
+}
+
+/// The reference node may have moved earlier in this turn. Use the same
+/// parent and sibling for the live operation and its later layout commit.
+fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) -> JsValue {
+    let source = vm.current_this.clone();
+    let parent = live_parent(vm, &source);
+    let parent_id = extract_node_id(&parent);
+    if parent_id == -9999 {
+        return JsValue::Undefined;
+    }
+    ensure_children(vm, &parent);
+    let children: Vec<_> = args.iter().flat_map(|node| {
+        fragment_children(node).unwrap_or_else(|| alloc::vec![node.clone()])
+    }).collect();
+    let keep_source = children.iter().any(|child| child.strict_eq(&source));
+    let mut reference = if after || replace {
+        source.get_property("nextSibling")
+    } else {
+        source.clone()
+    };
+    // A reference moved by this very operation is no longer a stable anchor.
+    for _ in 0..children.len() {
+        if !reference.is_object() || !children.iter().any(|c| c.strict_eq(&reference)) {
+            break;
+        }
+        reference = reference.get_property("nextSibling");
+    }
+    let ref_child_id = extract_node_id(&reference);
+    for child in &children {
+        let id = extract_node_id(child);
+        if id == -9999 {
+            continue;
+        }
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.mutations.push(if ref_child_id == -9999 {
+                DomMutation::AppendChild { parent_id, child_id: id }
+            } else {
+                DomMutation::InsertBefore { parent_id, new_child_id: id, ref_child_id }
             });
         }
+        js_insert_before(vm, &parent, child.clone(), &reference);
     }
-    let parent_js = vm.get_property_invoking_getter(&this_js, "parentNode");
-    ensure_children(vm, &parent_js);
-    if !parent_js.is_null() && !parent_js.is_undefined() {
-        for arg in args {
-            js_insert_before(vm, &parent_js, arg.clone(), &this_js);
+    if replace && !keep_source {
+        let child_id = extract_node_id(&source);
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.mutations.push(DomMutation::RemoveChild { parent_id, child_id });
         }
-        js_remove_child(&parent_js, extract_node_id(&this_js));
-        clear_js_parent_links(&this_js);
+        js_remove_child(&parent, child_id);
+        clear_js_parent_links(&source);
+    }
+    for child in &children {
+        components::inserted(vm, &parent, extract_node_id(child));
     }
     JsValue::Undefined
 }

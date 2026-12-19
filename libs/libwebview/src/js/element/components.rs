@@ -766,6 +766,43 @@ mod tests {
     }
 
     #[test]
+    fn replacements_connect_custom_elements_and_keep_the_same_order_after_commit() {
+        let mut dom = html::parse("<body></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            var hits = '';
+            customElements.define('test-child', class extends HTMLElement {
+                connectedCallback(){hits+=this.id;}
+            });
+            function child(id) {
+                const node = document.createElement('test-child');
+                node.setAttribute('id', id);
+                return node;
+            }
+            const parent = document.createElement('main');
+            const button = document.createElement('button');
+            parent.appendChild(button);
+            document.body.appendChild(parent);
+            parent.replaceChild(child('a'), button);
+            const second = child('b');
+            parent.replaceChildren(second);
+            const first = child('c');
+            second.before(first);
+            first.after(child('d'));
+            second.replaceWith(child('e'));
+            let detached = document.createElement('aside');
+            detached.replaceChildren(child('f'));
+            var order = Array.from(parent.children).map(node=>node.id).join('');
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("hits").to_js_string(), "abcde");
+        assert_eq!(js.engine.vm().get_global("order").to_js_string(), "cde");
+        js.apply_mutations(&mut dom);
+        let ids = selector::find_all(&dom, "main > test-child");
+        let order: String = ids.iter().filter_map(|&id| dom.attr(id, "id")).collect();
+        assert_eq!(order, "cde");
+    }
+
+    #[test]
     fn inserted_field_receives_focus_events_instead_of_mouse_events() {
         let dom = html::parse("<body></body>");
         let mut js = JsRuntime::new();
