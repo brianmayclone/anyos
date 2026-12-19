@@ -90,3 +90,18 @@ fn checks_table_alignment_name_and_callback_ranges() {
     b[PAGE..PAGE + 65].fill(b'X');
     assert!(prepare(&mut b, BASE, END).is_err());
 }
+
+#[test]
+fn abi_two_requires_relative_exports_and_preserves_legacy_support() {
+    for version in [1, 2] {
+        assert_eq!(prepare(&mut sample(version), BASE, END).unwrap().abi, 1);
+        let mut b = sample(version);
+        b[8] = 2;
+        assert_eq!(prepare(&mut b, BASE, END).is_ok(), version == 2);
+    }
+    for abi in [0, 3, 255] {
+        let mut b = sample(2);
+        b[8] = abi;
+        assert!(prepare(&mut b, BASE, END).is_err());
+    }
+}

@@ -1,11 +1,12 @@
 //! Validate the on-disk layout without creating references to untrusted
-//! structs. KDRV v2 has the same call ABI as v1. Its export pointer fields
+//! structs. KDRV v2 accepts either call ABI. Its export pointer fields
 //! are offsets from the header page, with position-independent module code.
 use super::abi::{DriverExports, KDRV_ABI_VERSION};
 
 pub const PAGE: usize = 4096;
 
 pub struct Layout {
+    pub abi: u32,
     pub pages: usize,
     pub code_pages: usize,
     pub exports: usize,
@@ -18,7 +19,12 @@ pub fn prepare(data: &mut [u8], base: u64, limit: u64) -> Result<Layout, &'stati
     }
     let field = |i| u32::from_le_bytes(data[i..i + 4].try_into().unwrap()) as usize;
     let version = field(4);
-    if !matches!(version, 1 | 2) || field(8) != KDRV_ABI_VERSION as usize || field(12) != 0 {
+    let abi = field(8) as u32;
+    if !matches!(
+        (version, abi),
+        (1 | 2, KDRV_ABI_VERSION) | (2, super::abi::ABI_V2)
+    ) || field(12) != 0
+    {
         return Err("unsupported KDRV version, ABI or flags");
     }
     let exports = u64::from_le_bytes(data[16..24].try_into().unwrap()) as usize;
@@ -72,6 +78,7 @@ pub fn prepare(data: &mut [u8], base: u64, limit: u64) -> Result<Layout, &'stati
         }
     }
     Ok(Layout {
+        abi,
         pages,
         code_pages,
         exports,

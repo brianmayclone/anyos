@@ -147,7 +147,7 @@ extern "C" fn api_delay_ms(ms: u32) {
 }
 
 /// Static kernel API table passed to all external drivers.
-static KERNEL_API: KernelDriverApi = KernelDriverApi {
+const KERNEL_API: KernelDriverApi = KernelDriverApi {
     api_version: KDRV_ABI_VERSION,
     pci_config_read32: api_pci_config_read32,
     pci_config_write32: api_pci_config_write32,
@@ -169,111 +169,47 @@ static KERNEL_API: KernelDriverApi = KernelDriverApi {
 // Driver Info.conf matching
 // ──────────────────────────────────────────────
 
-/// Match rule parsed from a driver's Info.conf.
-enum DriverMatchRule {
-    /// Match specific vendor:device ID pair.
-    VendorDevice { vendor: u16, device: u16 },
-    /// Match PCI class:subclass.
-    Class { class: u8, subclass: u8 },
+extern "C" fn monotonic_ms() -> u64 {
+    use crate::arch::x86::pit;
+    pit::get_ticks64().saturating_mul(1000) / pit::TICK_HZ as u64
 }
 
-/// Parsed driver bundle info.
-struct DriverBundleInfo {
-    exec: String,
-    driver_type_str: String,
-    match_rules: Vec<DriverMatchRule>,
-}
-
-/// Parse a driver's Info.conf from a .ddv bundle path.
-fn parse_driver_info_conf(bundle_path: &str) -> Option<DriverBundleInfo> {
-    let conf_path = alloc::format!("{}/Info.conf", bundle_path);
-    let data = crate::fs::vfs::read_file_to_vec(&conf_path).ok()?;
-    let text = core::str::from_utf8(&data).ok()?;
-
-    let mut exec: Option<String> = None;
-    let mut dtype = String::new();
-    let mut matches = Vec::new();
-
-    for line in text.split('\n') {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(idx) = line.find('=') {
-            let key = line[..idx].trim();
-            let val = line[idx + 1..].trim();
-            if val.is_empty() {
-                continue;
-            }
-
-            match key {
-                "exec" => exec = Some(String::from(val)),
-                "type" => dtype = String::from(val),
-                "match" => {
-                    // Format: "VVVV:DDDD" (vendor:device in hex)
-                    if let Some(colon) = val.find(':') {
-                        let vendor = u16::from_str_radix(&val[..colon], 16).ok();
-                        let device = u16::from_str_radix(&val[colon + 1..], 16).ok();
-                        if let (Some(v), Some(d)) = (vendor, device) {
-                            matches.push(DriverMatchRule::VendorDevice {
-                                vendor: v,
-                                device: d,
-                            });
-                        }
-                    }
-                }
-                "match_class" => {
-                    // Format: "CC:SS" (class:subclass in hex)
-                    if let Some(colon) = val.find(':') {
-                        let class = u8::from_str_radix(&val[..colon], 16).ok();
-                        let subclass = u8::from_str_radix(&val[colon + 1..], 16).ok();
-                        if let (Some(c), Some(s)) = (class, subclass) {
-                            matches.push(DriverMatchRule::Class {
-                                class: c,
-                                subclass: s,
-                            });
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+unsafe extern "C" fn alloc_dma32(out: *mut *mut u8) -> u64 {
+    use crate::memory::{physical, physmap};
+    if out.is_null() || !out.is_aligned() {
+        return 0;
     }
-
-    let exec_name = exec?;
-
-    // Security: exec must be a plain filename — no path separators or ".."
-    if exec_name.contains('/') || exec_name.contains("..") {
-        crate::serial_verbose_println!(
-            "  KDRV: SECURITY - rejected exec '{}' in {} (path traversal)",
-            exec_name,
-            bundle_path
-        );
-        return None;
+    unsafe { out.write(core::ptr::null_mut()) };
+    let Some(frame) = physical::alloc_frame_low() else {
+        return 0;
+    };
+    let Some(ptr) =
+        physmap::phys_to_virt(frame).filter(|_| (1..=0xffff_f000).contains(&frame.as_u64()))
+    else {
+        physical::free_frame(frame);
+        return 0;
+    };
+    unsafe {
+        ptr.write_bytes(0, image::PAGE);
+        out.write(ptr);
     }
-
-    if matches.is_empty() {
-        return None; // No match rules → can't bind
-    }
-
-    Some(DriverBundleInfo {
-        exec: exec_name,
-        driver_type_str: dtype,
-        match_rules: matches,
-    })
+    frame.as_u64()
 }
 
-/// Check if a PCI device matches any of the driver's match rules.
-fn matches_pci_device(rules: &[DriverMatchRule], dev: &PciDevice) -> bool {
-    rules.iter().any(|rule| match rule {
-        DriverMatchRule::VendorDevice { vendor, device } => {
-            dev.vendor_id == *vendor && dev.device_id == *device
-        }
-        DriverMatchRule::Class { class, subclass } => {
-            dev.class_code == *class && dev.subclass == *subclass
-        }
-    })
-}
+static API_V1: KernelDriverApi = KERNEL_API;
+static API_V2: abi::KernelDriverApiV2 = abi::KernelDriverApiV2 {
+    base: KernelDriverApi {
+        api_version: abi::ABI_V2,
+        ..KERNEL_API
+    },
+    size: core::mem::size_of::<abi::KernelDriverApiV2>() as u32,
+    minor: 0,
+    capabilities: abi::CAP_CLOCK | abi::CAP_DMA32_PAGE,
+    monotonic_ms,
+    alloc_dma32,
+};
+
+mod catalog;
 
 /// Convert driver type string from Info.conf to DriverType enum.
 fn parse_driver_type(s: &str) -> DriverType {
@@ -395,7 +331,12 @@ fn load_kdrv(
         base,
         layout.pages
     );
-    let ret = (exports.init)(&KERNEL_API, &PciDeviceC::from(dev));
+    let api = if layout.abi == abi::ABI_V2 {
+        &API_V2.base
+    } else {
+        &API_V1
+    };
+    let ret = (exports.init)(api, &PciDeviceC::from(dev));
     if ret != 0 {
         // ABI 1 requires an unsuccessful init to release its own resources
         // and leave no callbacks registered before returning an error.
@@ -526,18 +467,19 @@ pub fn probe_external_drivers() {
         "gpu", "storage", "network", "input", "audio", "bus", "system",
     ];
 
-    let mut bound = alloc::vec![false; unbound.len()];
+    let mut bundles = Vec::new();
     let mut loaded = 0u32;
 
     for category in &categories {
         let dir_path = alloc::format!("/System/Drivers/{}", category);
 
         // Read directory listing via kernel VFS
-        let entries = match crate::fs::vfs::read_dir(&dir_path) {
+        let mut entries = match crate::fs::vfs::read_dir(&dir_path) {
             Ok(e) => e,
             Err(_) => continue,
         };
 
+        entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         for entry in &entries {
             // Only process .ddv bundles (directories)
             if entry.file_type != crate::fs::file::FileType::Directory
@@ -549,50 +491,64 @@ pub fn probe_external_drivers() {
             let name = &entry.name;
             let bundle_path = alloc::format!("{}/{}", dir_path, name);
 
-            // Parse driver Info.conf
-            let info = match parse_driver_info_conf(&bundle_path) {
-                Some(i) => i,
-                None => continue,
+            let Ok(bytes) =
+                crate::fs::vfs::read_file_to_vec(&alloc::format!("{}/Info.conf", bundle_path))
+            else {
+                continue;
             };
+            let Ok(text) = core::str::from_utf8(&bytes) else {
+                continue;
+            };
+            if let Some(info) = catalog::parse(text) {
+                bundles.push((bundle_path, info));
+            }
+        }
+    }
 
-            // Account for every match, even if the bundle fails to load
-            // or only initializes one of several identical devices.
-            missing.retain(|d| !matches_pci_device(&info.match_rules, d));
-            // Find matching unbound PCI device(s)
-            for (index, pci_dev) in unbound.iter().enumerate() {
-                if bound[index] || !matches_pci_device(&info.match_rules, pci_dev) {
+    for pci_dev in unbound {
+        let mut candidates: Vec<_> = bundles
+            .iter()
+            .filter_map(|(path, info)| {
+                let priority = info.rank(
+                    (pci_dev.vendor_id, pci_dev.device_id),
+                    (pci_dev.class_code, pci_dev.subclass, pci_dev.prog_if),
+                )?;
+                Some((core::cmp::Reverse(priority), path, info))
+            })
+            .collect();
+        // Keep category precedence and lexical bundle order on ties.
+        candidates.sort_by_key(|candidate| candidate.0);
+        for (_, bundle_path, info) in candidates {
+            crate::serial_verbose_println!(
+                "  KDRV: matched {} for PCI {:04x}:{:04x}",
+                bundle_path,
+                pci_dev.vendor_id,
+                pci_dev.device_id
+            );
+
+            let (exports, driver_name) = match load_kdrv(bundle_path, &info.exec, pci_dev) {
+                Ok(driver) => driver,
+                Err(error) => {
+                    crate::serial_verbose_println!("  KDRV: {}: {}", bundle_path, error);
                     continue;
                 }
+            };
 
-                crate::serial_verbose_println!(
-                    "  KDRV: matched {} for PCI {:04x}:{:04x}",
-                    name,
-                    pci_dev.vendor_id,
-                    pci_dev.device_id
-                );
+            let dtype = parse_driver_type(&info.driver_type_str);
+            let dev_index = hal::count_by_type(dtype);
+            let path = hal::make_device_path(dtype, dev_index);
 
-                let (exports, driver_name) = match load_kdrv(&bundle_path, &info.exec, pci_dev) {
-                    Ok(driver) => driver,
-                    Err(error) => {
-                        crate::serial_verbose_println!("  KDRV: {}: {}", name, error);
-                        continue;
-                    }
-                };
+            let ext_driver = ExternalDriver {
+                name_str: driver_name,
+                dtype,
+                exports,
+            };
 
-                let dtype = parse_driver_type(&info.driver_type_str);
-                let dev_index = hal::count_by_type(dtype);
-                let path = hal::make_device_path(dtype, dev_index);
-
-                let ext_driver = ExternalDriver {
-                    name_str: driver_name,
-                    dtype,
-                    exports,
-                };
-
-                hal::register_device(&path, Box::new(ext_driver), Some((*pci_dev).clone()));
-                loaded += 1;
-                bound[index] = true;
-            }
+            hal::register_device(&path, Box::new(ext_driver), Some((*pci_dev).clone()));
+            loaded += 1;
+            // A declined or corrupt bundle does not claim this function.
+            missing.retain(|d| !core::ptr::eq(*d, pci_dev));
+            break;
         }
     }
 

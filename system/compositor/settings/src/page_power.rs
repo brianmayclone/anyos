@@ -1,4 +1,4 @@
-//! CPU power management settings.
+//! Notebook power sources and CPU energy management.
 
 use alloc::format;
 use alloc::string::String;
@@ -43,6 +43,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     let profile = read_profile();
     let _ = sys::set_cpu_power_profile(profile);
 
+    build_source_card(&panel);
     build_status_card(&panel);
     build_profile_card(&panel, profile);
     build_scheduler_card(&panel);
@@ -213,4 +214,58 @@ fn push_feature(out: &mut String, enabled: bool, name: &str) {
         out.push_str(", ");
     }
     out.push_str(name);
+}
+
+fn source_label(card: &ui::Card, title: &str, first: bool) -> ui::Label {
+    let row = layout::build_setting_row(card, i18n::t(title), first);
+    let value = ui::Label::new("");
+    value.set_dock(ui::DOCK_FILL);
+    value.set_margin(196, 12, 0, 12);
+    value.set_size(340, 20);
+    value.set_text_color(layout::text_dim());
+    value.set_font_size(13);
+    row.add(&value);
+    value
+}
+
+fn build_source_card(panel: &ui::View) {
+    let Some(initial) = sys::power_sources() else { return };
+    let card = layout::build_auto_card(panel);
+    let adapter = source_label(&card, "Power adapter", true);
+    let battery = (initial.slots > 0).then(|| {
+        layout::build_separator(&card);
+        source_label(&card, "Battery", false)
+    });
+    let update = move |data: sys::PowerSources| {
+        adapter.set_text(i18n::t(match data.plugged_in {
+            Some(true) => "Connected",
+            Some(false) => "Disconnected",
+            None => "Unknown",
+        }));
+        let Some(label) = &battery else { return };
+        let status = i18n::t(match (data.present, data.state) {
+            (Some(0), _) => "No battery installed",
+            (_, Some(n)) if n & 4 != 0 => "Critical",
+            (_, Some(1)) => "Discharging",
+            (_, Some(2)) => "Charging",
+            (_, Some(0)) if data.percent == Some(100) => "Fully charged",
+            (_, Some(0)) => "Not charging",
+            _ => "Unknown",
+        });
+        if let Some(level) = data.percent {
+            label.set_text(&format!("{} %  ·  {}", level, status));
+        } else {
+            label.set_text(status);
+        }
+    };
+    update(initial);
+    let mut previous = initial;
+    ui::set_timer(5000, move || {
+        if let Some(next) = sys::power_sources() {
+            if next != previous {
+                update(next);
+                previous = next;
+            }
+        }
+    });
 }

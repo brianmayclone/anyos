@@ -24,6 +24,7 @@ pub struct PciDeviceC {
 
 /// Function table provided by the kernel to external drivers.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KernelDriverApi {
     pub api_version: u32,
     // PCI config space
@@ -68,4 +69,26 @@ const _: () = {
     assert!(core::mem::size_of::<PciDeviceC>() == 40);
     assert!(core::mem::size_of::<KernelDriverApi>() == 120);
     assert!(core::mem::size_of::<DriverExports>() == 56);
+};
+
+/// ABI 2 requires a relative-export image. Read api_version before casting
+/// the init argument. All callbacks remain valid for the module lifetime.
+pub const ABI_V2: u32 = 2;
+pub const CAP_CLOCK: u64 = 1;
+pub const CAP_DMA32_PAGE: u64 = 2;
+#[repr(C)]
+pub struct KernelDriverApiV2 {
+    pub base: KernelDriverApi,
+    pub size: u32,
+    pub minor: u32,
+    pub capabilities: u64,
+    pub monotonic_ms: extern "C" fn() -> u64,
+    /// One zeroed page below 4 GiB. Returns its physical address or zero.
+    /// The kernel mapping is valid until base.free_frame(physical).
+    /// Caller must stop all device access before release.
+    pub alloc_dma32: unsafe extern "C" fn(virtual_address: *mut *mut u8) -> u64,
+}
+const _: () = {
+    assert!(core::mem::offset_of!(KernelDriverApiV2, base) == 0);
+    assert!(core::mem::size_of::<KernelDriverApiV2>() == 152);
 };

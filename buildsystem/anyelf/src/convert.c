@@ -297,7 +297,7 @@ static void check_relative_exports(const uint8_t *data, size_t size,
 }
 
 int do_kdrv(const char *input, const char *output,
-            const char *exports_symbol, int relative_exports) {
+            const char *exports_symbol, int relative_exports, unsigned abi) {
     size_t size;
     uint8_t *data = read_file(input, &size);
     if (!data) return 1;
@@ -394,7 +394,7 @@ int do_kdrv(const char *input, const char *output,
     memcpy(header + 0,  "KDRV", 4);
     uint32_t v32;
     v32 = relative_exports ? 2 : 1; memcpy(header + 4,  &v32, 4);  /* version */
-    v32 = 1; memcpy(header + 8,  &v32, 4);  /* abi_version */
+    v32 = abi; memcpy(header + 8,  &v32, 4);  /* abi_version */
     v32 = 0; memcpy(header + 12, &v32, 4);  /* flags */
     memcpy(header + 16, &exports_offset, 8);
     memcpy(header + 24, &code_pages, 4);

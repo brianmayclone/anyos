@@ -17,6 +17,9 @@
 use crate::arch::x86::port::{inl, inw, outw};
 use crate::sync::spinlock::Spinlock;
 
+mod battery;
+static SUPPLIES: Spinlock<battery::Sources> = Spinlock::new(battery::Sources::new());
+
 // ── Private Virtual Window ────────────────────────────────────────────────────
 
 /// Virtual base address for ACPI PM table mapping (256 KiB = 64 pages).
@@ -174,7 +177,7 @@ pub fn init(rsdp_hint: u32) {
                 u64::from(fadt.dsdt)
             };
             *FADT.lock() = Some(fadt);
-            inspect_input_table(dsdt);
+            inspect_aml_table(dsdt, true);
         }
         None => {
             crate::serial_verbose_println!("  ACPI PM: FADT not found or parse failed");
@@ -213,16 +216,17 @@ fn parse_fadt(rsdp_hint: u32) -> Option<Fadt> {
 
     // Pre-read all RSDT entry addresses before remapping
     let entries_base = (rsdt_virt + header_sz as u64) as *const u32;
-    let mut table_addrs = [0u32; 32];
+    let mut table_addrs = [0u32; 256];
     let count = num_entries.min(table_addrs.len());
     for i in 0..count {
         table_addrs[i] = unsafe { entries_base.add(i).read_unaligned() };
     }
     pm_unmap(16);
 
+    let mut found = None;
     for i in 0..count {
         let table_phys = table_addrs[i];
-        if table_phys == 0 {
+        if table_phys == 0 || table_phys > u32::MAX - 0x1000 {
             continue;
         }
 
@@ -231,15 +235,18 @@ fn parse_fadt(rsdp_hint: u32) -> Option<Fadt> {
         let tbl_sig = unsafe { core::ptr::addr_of!((*tbl).signature).read_unaligned() };
         pm_unmap(1);
 
-        if &tbl_sig == b"FACP" {
+        if &tbl_sig == b"SSDT" {
+            inspect_aml_table(table_phys.into(), false);
+        } else if &tbl_sig == b"FACP" && found.is_none() {
             // Found the FADT; remap with enough pages for the full table
             let full_virt = pm_map(table_phys, 0x400);
             let fadt = parse_fadt_table(full_virt);
             pm_unmap(4);
-            return fadt;
+            found = fadt;
         }
     }
 
+    if found.is_some() { return found; }
     crate::serial_verbose_println!("  ACPI PM: FADT (FACP) table not found in RSDT");
     None
 }
@@ -896,7 +903,7 @@ unsafe fn wrmsr(msr: u32, value: u64) {
 
 /// Borrow the boot-only mapping before SMP. The DSDT can start near a
 /// page boundary. Neither the header nor the table may exceed this window.
-fn inspect_input_table(phys: u64) {
+fn inspect_aml_table(phys: u64, dsdt: bool) {
     if phys == 0 || phys > u32::MAX as u64 - 36 {
         return;
     }
@@ -909,6 +916,51 @@ fn inspect_input_table(phys: u64) {
     }
     let va = pm_map(phys as u32, len as u32);
     let data = unsafe { core::slice::from_raw_parts(va as *const u8, len) };
-    crate::drivers::input::i2c_hid::discover(data);
+    SUPPLIES.lock().discover(data);
+    if dsdt { crate::drivers::input::i2c_hid::discover(data); }
     pm_unmap((off + len).div_ceil(4096));
+}
+
+/// RD_EC (ACPI 6.6 section 12.3). No EC registers are written. Only
+/// controllers declaring an unshared legacy port pair can reach this path.
+fn read_ec(offset: u8) -> Option<u8> {
+    use crate::arch::x86::port::{inb, outb};
+    fn wait(mask: u8, value: u8) -> Option<()> {
+        for _ in 0..1024 {
+            let status = unsafe { inb(0x66) };
+            if status == 0xff { return None; }
+            if status & mask == value { return Some(()); }
+            core::hint::spin_loop();
+        }
+        None
+    }
+    wait(3, 0)?;
+    unsafe { outb(0x66, 0x80); }
+    wait(2, 0)?;
+    unsafe { outb(0x62, offset); }
+    wait(1, 1)?;
+    Some(unsafe { inb(0x62) })
+}
+
+/// Limit controller traffic to one sample per two seconds across callers.
+pub fn power_sources() -> Option<[u32;5]> {
+    static LAST: Spinlock<Option<(u64,Option<[u32;5]>)>> = Spinlock::new(None);
+    let mut last = LAST.lock();
+    let now = super::pit::real_ms_since_boot();
+    if let Some((then,status)) = *last {
+        if now.wrapping_sub(then) < 2000 { return status; }
+    }
+    let mut cache = [None;256];
+    let mut failed = false;
+    let status = SUPPLIES.lock().sample(|offset| {
+        if failed { return None; }
+        let entry = &mut cache[offset as usize];
+        if entry.is_none() {
+            *entry = read_ec(offset);
+            failed = entry.is_none();
+        }
+        *entry
+    });
+    *last = Some((now,status));
+    status
 }

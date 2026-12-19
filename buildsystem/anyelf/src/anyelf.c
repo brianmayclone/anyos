@@ -198,7 +198,7 @@ static void usage(void) {
             "KDRV kernel driver\n"
         "               [--exports-symbol NAME]          "
             "(default: DRIVER_EXPORTS)\n"
-        "               [--relative-exports]             KDRV v2 PIC with --emit-relocs\n"
+        "               [--relative-exports] [--abi 1|2]             KDRV v2 PIC with --emit-relocs\n"
     );
     exit(1);
 }
@@ -238,11 +238,17 @@ int main(int argc, char **argv) {
             usage();
         }
         const char *exports_sym = "DRIVER_EXPORTS";
+        unsigned abi = 1;
         int relative_exports = 0;
         int i = 4;
         while (i < argc) {
             if (strcmp(argv[i], "--exports-symbol") == 0 && i + 1 < argc) {
                 exports_sym = argv[i + 1];
+                i += 2;
+            } else if (strcmp(argv[i], "--abi") == 0 && i + 1 < argc) {
+                const char *value = argv[i+1];
+                if (strcmp(value, "1") && strcmp(value, "2")) fatal("unsupported KDRV ABI");
+                abi = value[0] - '0';
                 i += 2;
             } else if (strcmp(argv[i], "--relative-exports") == 0) {
                 relative_exports = 1;
@@ -251,7 +257,8 @@ int main(int argc, char **argv) {
                 usage();
             }
         }
-        return do_kdrv(argv[2], argv[3], exports_sym, relative_exports);
+        if (abi == 2 && !relative_exports) fatal("ABI 2 requires --relative-exports");
+        return do_kdrv(argv[2], argv[3], exports_sym, relative_exports, abi);
 
     } else {
         fprintf(stderr, "anyelf: unknown command '%s'\n", argv[1]);

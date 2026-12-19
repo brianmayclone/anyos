@@ -22,6 +22,6 @@ cargo build --offline --locked --release --manifest-path "$src/Cargo.toml" \
 bundle="$out/$name.ddv"
 mkdir -p "$bundle"
 "$out/anyelf" kdrv "$out/target/x86_64-anyos/release/pci_identity.elf" \
-    "$bundle/driver.kdrv" --relative-exports
+    "$bundle/driver.kdrv" --relative-exports --abi 2
 cp "$src/Info.conf" "$bundle/Info.conf"
 (cd "$bundle" && sha256sum Info.conf driver.kdrv)

@@ -89,6 +89,7 @@ fn main() {
         "--profile" => BuiltinId::Profile,
         "--update" => BuiltinId::Update,
         "--sound" => BuiltinId::Sound,
+        "--power" => BuiltinId::Power,
         "--devices" => BuiltinId::Devices,
         "--rdp" => BuiltinId::Rdp,
         _ => BuiltinId::Dashboard,

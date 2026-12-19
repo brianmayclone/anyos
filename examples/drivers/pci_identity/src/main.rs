@@ -5,7 +5,7 @@
 
 #[path = "../../../../kernel/src/drivers/kdrv/abi.rs"]
 mod abi;
-use abi::{DriverExports, KernelDriverApi, PciDeviceC, KDRV_ABI_VERSION};
+use abi::{DriverExports, KernelDriverApi, PciDeviceC, ABI_V2};
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 // The loader gives each device a private image, including these BSS fields.
@@ -14,12 +14,12 @@ static BDF: AtomicU32 = AtomicU32::new(0);
 const ID: u32 = 0x0005_1b36;
 
 extern "C" fn init(api: *const KernelDriverApi, pci: *const PciDeviceC) -> i32 {
-    // SAFETY: ABI 1 provides both pointers for the duration of init, and
+    // SAFETY: ABI 2 provides both pointers for the duration of init, and
     // the kernel function table remains valid for the module's lifetime.
     let (Some(k), Some(dev)) = (unsafe { api.as_ref() }, unsafe { pci.as_ref() }) else {
         return -1;
     };
-    if k.api_version != KDRV_ABI_VERSION
+    if k.api_version != ABI_V2
         || dev.vendor_id != 0x1b36
         || dev.device_id != 5
         || dev.class_code != 0
@@ -30,6 +30,30 @@ extern "C" fn init(api: *const KernelDriverApi, pci: *const PciDeviceC) -> i32 {
     }
     if cfg!(feature = "decline") {
         return -2;
+    }
+    // ABI 2 extends the ABI 1 prefix, without changing init's signature.
+    let ext = unsafe { &*api.cast::<abi::KernelDriverApiV2>() };
+    let required = abi::CAP_CLOCK | abi::CAP_DMA32_PAGE;
+    if ext.size < core::mem::size_of::<abi::KernelDriverApiV2>() as u32
+        || ext.capabilities & required != required
+    {
+        return -3;
+    }
+    let before = (ext.monotonic_ms)();
+    let mut ptr = core::ptr::null_mut();
+    let phys = unsafe { (ext.alloc_dma32)(&mut ptr) };
+    if phys == 0 {
+        return -4;
+    }
+    let valid = !ptr.is_null()
+        && phys <= 0xffff_f000
+        && phys & 4095 == 0
+        && unsafe { core::slice::from_raw_parts(ptr, 4096) }
+            .iter()
+            .all(|b| *b == 0);
+    (k.free_frame)(phys);
+    if !valid || (ext.monotonic_ms)() < before {
+        return -5;
     }
     BDF.store(
         u32::from_le_bytes([dev.bus, dev.device, dev.function, 0]),

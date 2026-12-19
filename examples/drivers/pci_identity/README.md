@@ -81,9 +81,9 @@ bleibt im temporären Gast.
 
 ## Format und Grenzen
 
-Das Beispiel verwendet KDRV-Format 2 und die Aufruf-ABI 1 auf x86-64.
+Das Beispiel verwendet KDRV-Format 2 und die Aufruf-ABI 2 auf x86-64.
 Der [Linker](link.ld) lässt die erste Seite für den Dateikopf frei. Der
-Konverter `anyelf kdrv --relative-exports` prüft die Relokationseinträge
+Konverter `anyelf kdrv --relative-exports --abi 2` prüft die Relokationseinträge
 aus `--emit-relocs`. Neben PC-relativen Bezügen werden nur die sechs
 Zeiger in `DRIVER_EXPORTS` unterstützt. Der Loader verschiebt diese Zeiger
 um die Ladebasis. Andere absolute Datenverweise, dynamische Importe und
@@ -91,5 +91,5 @@ eine allgemeine GOT-Auflösung gehören nicht zum Format.
 
 Bei fehlgeschlagener Initialisierung muss der Treiber eigene, außerhalb des
 Modulabbilds erworbene Ressourcen vor der Rückgabe freigeben. Dieses
-Beispiel erwirbt keine solchen Ressourcen. Der Test deckt weder Hotplug
+Beispiel prüft die monotone Uhr, fordert eine DMA32-Seite an, prüft deren Bereich und Nullfüllung und gibt sie vor der Rückkehr frei. Der Test deckt weder Hotplug
 noch Entladen, DMA oder den Betrieb auf physischen Geräten ab.

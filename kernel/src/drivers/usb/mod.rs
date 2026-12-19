@@ -4,6 +4,7 @@
 //! and xHCI (USB 3.x/2.0/1.x, MMIO based).
 //! Class drivers: HID, Mass Storage, Hub, CDC-ACM (serial), CDC-ECM (Ethernet).
 
+mod class;
 pub mod audio;
 pub mod cdc_acm;
 pub mod cdc_ecm;
@@ -115,22 +116,20 @@ pub fn register_device(dev: UsbDevice) {
         );
     }
 
-    // Dispatch to class drivers
-    for iface in &dev.interfaces {
-        match iface.class {
-            0x02 => match iface.subclass {
-                0x02 => cdc_acm::probe(&dev, iface),
-                0x06 => cdc_ecm::probe(&dev, iface),
-                _ => {}
-            },
-            0x03 => hid::probe(&dev, iface),
-            0x08 => storage::probe(&dev, iface),
-            0x09 => hub::probe(&dev, iface),
-            0xE0 if iface.subclass == 1 && iface.protocol == 1 => {
-                crate::drivers::bluetooth::usb_transport::probe(&dev, iface)
-            }
-            // Vendor-specific class: check for known WiFi chips (e.g. RTL8188EU)
-            0xFF => crate::drivers::network::rtl8188eu::probe(&dev, iface),
+    // Probe the default alternate only. The driver owns SET_INTERFACE
+    // and may examine the other settings in dev.interfaces itself.
+    use class::Class;
+    for iface in dev.interfaces.iter().filter(|i| i.alternate == 0) {
+        match Class::identify(iface.class, iface.subclass, iface.protocol) {
+            Class::Serial => cdc_acm::probe(&dev, iface),
+            Class::Ethernet => cdc_ecm::probe(&dev, iface),
+            Class::Hid => hid::probe(&dev, iface),
+            Class::Storage => storage::probe(&dev, iface),
+            Class::Hub => hub::probe(&dev, iface),
+            Class::Bluetooth => crate::drivers::bluetooth::usb_transport::probe(&dev, iface),
+            Class::Vendor => crate::drivers::network::rtl8188eu::probe(&dev, iface),
+            // Media and printing open endpoints on demand. UAS needs its
+            // own transport and must never receive bulk-only commands.
             _ => {}
         }
     }
@@ -157,6 +156,34 @@ pub fn media_devices(out: &mut [u8]) -> usize {
         if out.len() - used < media::RECORD { break; }
     }
     used
+}
+
+/// Bounded, pointer-free inventory. Each record describes a default USB
+/// interface, including those with no suitable driver. Never touch hardware
+/// or allocate while holding the registry lock.
+pub(crate) fn interface_inventory(out: &mut [u8]) -> usize {
+    let devices = USB_DEVICES.lock();
+    let mut rows = out.chunks_exact_mut(32);
+    let mut count = 0;
+    for dev in devices.iter() {
+        for iface in dev.interfaces.iter().filter(|i| i.alternate == 0) {
+            let Some(row) = rows.next() else { return count };
+            let kind = class::Class::identify(iface.class, iface.subclass, iface.protocol);
+            let name = kind.name().as_bytes();
+            row.fill(0);
+            row[..2].copy_from_slice(&dev.vendor_id.to_le_bytes());
+            row[2..4].copy_from_slice(&dev.product_id.to_le_bytes());
+            row[4..11].copy_from_slice(&[dev.address, dev.port, iface.number,
+                iface.class, iface.subclass, iface.protocol, match dev.controller {
+                    ControllerType::Uhci => 1,
+                    ControllerType::Ehci => 2,
+                    ControllerType::Xhci => 3,
+                }]);
+            row[12..12 + name.len()].copy_from_slice(name);
+            count += 1;
+        }
+    }
+    count
 }
 
 pub fn devices() -> Vec<UsbDevice> {

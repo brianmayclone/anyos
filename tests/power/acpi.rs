@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT
+#[path = "../../kernel/src/arch/x86/acpi_pm/battery.rs"]
+mod battery;
+use battery::Sources;
+const X: u32 = u32::MAX;
+fn pkg(op: &[u8], body: &[u8]) -> Vec<u8> {
+    let n = body.len() + 2;
+    [op, &[64 | (n & 15) as u8, (n >> 4) as u8], body].concat()
+}
+fn table(data: &[u8]) -> Vec<u8> {
+    let mut t = vec![0; 36];
+    t[..4].copy_from_slice(b"SSDT");
+    t[4..8].copy_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    t[8] = 2;
+    t[10..24].copy_from_slice(b"ANYOS POWER001");
+    t.extend_from_slice(data);
+    t[9] = 0u8.wrapping_sub(t.iter().fold(0u8, |s, b| s.wrapping_add(*b)));
+    t
+}
+fn method(name: &[u8], value: &[u8]) -> Vec<u8> {
+    pkg(&[20], &[name, &[0, 0xa4], value].concat())
+}
+fn bat(
+    id: u8,
+    status: u8,
+    charge: &[u8],
+    flags: &[u8],
+    full: u8,
+    unit: u8,
+    extended: bool,
+) -> Vec<u8> {
+    let mut data = b"BAT0\x08_HID\x0c\x41\xd0\x0c\x0a".to_vec();
+    data[3] += id;
+    data.extend(method(b"_STA", &[10, status]));
+    let mut info = if extended { vec![20, 0] } else { vec![13] };
+    info.extend([10, unit, 10, 120, 10, full]);
+    info.extend(vec![0; if extended { 12 } else { 6 }]);
+    for _ in 0..4 {
+        info.extend([13, 0]);
+    }
+    data.extend(method(
+        if extended { b"_BIX" } else { b"_BIF" },
+        &pkg(&[18], &info),
+    ));
+    data.extend(method(
+        b"_BST",
+        &pkg(&[18], &[&[4u8][..], flags, &[0], charge, &[0]].concat()),
+    ));
+    pkg(&[91, 130], &data)
+}
+fn adapter(psr: &[u8]) -> Vec<u8> {
+    pkg(
+        &[91, 130],
+        &[&b"AC__\x08_HID\x0dACPI0003\0"[..], &method(b"_PSR", psr)].concat(),
+    )
+}
+fn sample(dev: &[u8]) -> Option<[u32; 5]> {
+    let mut s = Sources::new();
+    s.discover(&table(dev));
+    s.sample(|_| panic!("unexpected hardware access"))
+}
+#[test]
+fn charging() {
+    let dev = pkg(
+        &[16],
+        &[
+            &b"\\_SB_"[..],
+            &bat(0, 31, &[10, 63], &[10, 2], 100, 0, true),
+            &adapter(&[1]),
+        ]
+        .concat(),
+    );
+    assert_eq!(sample(&dev), Some([1, 1, 1, 2, 63]));
+    if let Some(path) = std::env::var_os("ANYOS_TEST_SSDT") {
+        std::fs::write(path, table(&dev)).unwrap();
+    }
+}
+#[test]
+fn absent_and_unknown() {
+    assert_eq!(
+        sample(&bat(0, 15, &[1], &[1], 100, 0, false)),
+        Some([1, 0, X, X, X])
+    );
+    assert_eq!(
+        sample(&bat(0, 31, &[255], &[1], 100, 0, false)),
+        Some([1, 1, X, 1, X])
+    );
+    assert_eq!(sample(&adapter(&[10, 2])), Some([0, 0, X, X, X]));
+    assert_eq!(sample(&[]), None);
+}
+#[test]
+fn aggregate() {
+    let a = bat(0, 31, &[10, 40], &[1], 100, 0, false);
+    let b = |unit| bat(1, 31, &[10, 10], &[1], 25, unit, true);
+    assert_eq!(sample(&[a.clone(), b(0)].concat()), Some([2, 2, X, 1, 40]));
+    assert_eq!(sample(&[a, b(1)].concat()), Some([2, 2, X, 1, X]));
+}
+#[test]
+fn controller() {
+    let mut ec = b"EC0_\x08_HID\x0dPNP0C09\0\x08_CRS".to_vec();
+    ec.extend(pkg(&[17], &[10, 10, 75, 98, 0, 1, 75, 102, 0, 1, 121, 0]));
+    ec.extend(b"\x5b\x80ERAM\x03\0\x0b\0\x01");
+    ec.extend(pkg(&[91, 129], b"ERAM\x01\0\x20BFLG\x08BREM\x10ACON\x01"));
+    ec.extend(bat(0, 31, b"^BREM", b"^BFLG", 100, 1, false));
+    ec.extend(adapter(b"^ACON"));
+    let mut s = Sources::new();
+    s.discover(&table(&pkg(&[91, 130], &ec)));
+    for (flags, remaining, online) in [(1, 46, 0), (2, 51, 1), (0, 100, 1)] {
+        let mut bytes = [0u8; 8];
+        bytes[4..].copy_from_slice(&[flags, remaining, 0, online]);
+        assert_eq!(
+            s.sample(|i| Some(bytes[i as usize])),
+            Some([1, 1, online.into(), flags.into(), remaining.into()])
+        );
+    }
+    assert_eq!(s.sample(|_| None), Some([1, 1, X, X, X]));
+    let port = ec.iter().position(|v| *v == 98).unwrap();
+    ec[port] = 0;
+    assert_eq!(sample(&pkg(&[91, 130], &ec)), Some([1, 1, X, X, X]));
+}
+#[test]
+fn bad_table() {
+    let payload = bat(0, 31, &[10, 60], &[1], 100, 0, false);
+    let mut bad = table(&payload);
+    bad[9] ^= 1;
+    let mut s = Sources::new();
+    s.discover(&bad);
+    assert_eq!(s.sample(|_| None), None);
+    for end in 0..payload.len() {
+        assert_eq!(sample(&payload[..end]), None);
+    }
+    let mut b = b"\x08DATA".to_vec();
+    b.extend(pkg(&[17], &payload));
+    assert_eq!(sample(&b), None);
+}

@@ -850,3 +850,63 @@ pub fn usb_media_modes() -> Option<alloc::vec::Vec<UsbMediaMode>> {
     }
     Some(rows)
 }
+
+/// ACPI power sources. Unknown telemetry is distinct from a missing battery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerSources {
+    pub slots: u32,
+    pub present: Option<u32>,
+    pub plugged_in: Option<bool>,
+    /// ACPI _BST flags. 1 discharging, 2 charging, 4 critical.
+    pub state: Option<u32>,
+    pub percent: Option<u32>,
+}
+
+pub fn power_sources() -> Option<PowerSources> {
+    let mut data = [u32::MAX; 5];
+    if syscall3(SYS_SYSINFO, 12, data.as_mut_ptr() as u64, 20) != 20 {
+        return None;
+    }
+    Some(PowerSources {
+        slots: data[0],
+        present: (data[1] <= data[0]).then_some(data[1]),
+        plugged_in: (data[2] <= 1).then_some(data[2] == 1),
+        state: (data[3] <= 7).then_some(data[3]),
+        percent: (data[4] <= 100).then_some(data[4]),
+    })
+}
+
+/// Default USB interfaces, including unsupported ones. A class name describes
+/// the descriptor and does not imply an operational driver.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UsbInterfaceInfo {
+    pub vendor: u16,
+    pub product: u16,
+    pub address: u8,
+    pub port: u8,
+    pub interface: u8,
+    pub class: [u8; 3],
+    pub controller: u8,
+    pub name: alloc::string::String,
+}
+
+pub fn usb_interfaces() -> Option<alloc::vec::Vec<UsbInterfaceInfo>> {
+    let mut buf = [0; 64 * 32];
+    let count = sysinfo(13, &mut buf) as usize;
+    if count > 64 { return None; }
+    let mut entries = alloc::vec::Vec::with_capacity(count);
+    for row in buf.chunks_exact(32).take(count) {
+        let name = row[12..].split(|b| *b == 0).next()?;
+        entries.push(UsbInterfaceInfo {
+            vendor: u16::from_le_bytes([row[0], row[1]]),
+            product: u16::from_le_bytes([row[2], row[3]]),
+            address: row[4],
+            port: row[5],
+            interface: row[6],
+            class: [row[7], row[8], row[9]],
+            controller: row[10],
+            name: core::str::from_utf8(name).ok()?.into(),
+        });
+    }
+    Some(entries)
+}

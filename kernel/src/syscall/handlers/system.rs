@@ -227,7 +227,30 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             threads.len() as u32
         }
         2 => crate::arch::hal::cpu_count() as u32,
+        #[cfg(target_arch = "x86_64")]
+        12 => {
+            if buf_size < 20 {return u32::MAX;}
+            let Some(status) = crate::arch::x86::acpi_pm::power_sources() else { return 0; };
+            let mut out = [0u8;20];
+            for (dst,word) in out.chunks_exact_mut(4).zip(status) {
+                dst.copy_from_slice(&word.to_le_bytes());
+            }
+            if copy_to_user_bytes(buf_ptr,&out,20) {20} else {u32::MAX}
+        }
         10 => crate::task::scheduler::has_system_mcp_parent() as u32,
+        #[cfg(target_arch = "x86_64")]
+        13 => {
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+                return u32::MAX;
+            }
+            let mut rows = [0; 64 * 32];
+            let capacity = rows.len().min(buf_size as usize);
+            let n = crate::drivers::usb::interface_inventory(&mut rows[..capacity]);
+            if n > 0 && !copy_to_user_bytes(buf_ptr, &rows[..n * 32], capacity) {
+                return u32::MAX;
+            }
+            n as u32
+        }
         #[cfg(target_arch = "x86_64")]
         11 => {
             use crate::drivers::usb;

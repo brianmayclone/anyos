@@ -96,9 +96,17 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<MediaWatch>) -> u32 {
     );
 
     printers::build(&panel);
-    if let Some(modes) = sys::usb_media_modes() {
+    if let Some(interfaces) = sys::usb_interfaces() {
+        let modes = sys::usb_media_modes().unwrap_or_default();
+        let host = ui::View::new();
+        host.set_dock(ui::DOCK_TOP);
+        host.set_auto_size(true);
+        panel.add(&host);
+        let content = usb_inventory(&host, &interfaces, &modes);
+        *watch = Some(MediaWatch { interfaces, modes, host: host.id(), content,
+            timer: ui::set_timer_raw(800, refresh_media, 0) });
+    } else if let Some(modes) = sys::usb_media_modes() {
         usb_media(&panel, &modes);
-        *watch = Some(MediaWatch { modes, timer: ui::set_timer_raw(800, refresh_media, 0) });
     }
     let devices = enumerate_devices();
 
@@ -164,8 +172,29 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<MediaWatch>) -> u32 {
             }
         });
     }
+    unmatched_pci(&panel);
     parent.add(&panel);
     panel.id()
+}
+
+/// The boot catalogue reports unique PCI identifiers, not device instances.
+/// Keep it separate from the live list of registered drivers.
+fn unmatched_pci(panel: &ui::View) {
+    let len = sys::sysinfo(8, &mut []) as usize;
+    if len == 0 || len > 64 * 1024 || len % 8 != 0 { return; }
+    let mut bytes = alloc::vec![0u8; len];
+    if sys::sysinfo(8, &mut bytes) as usize != len { return; }
+    layout::section_title(panel, i18n::t("No matching PCI driver"));
+    let card = layout::build_auto_card(panel);
+    for (i, row) in bytes.chunks_exact(8).take(32).enumerate() {
+        if i != 0 { layout::build_separator(&card); }
+        let vendor = u16::from_le_bytes([row[0], row[1]]);
+        let product = u16::from_le_bytes([row[2], row[3]]);
+        let title = format!("PCI · {:04X}:{:04X}", vendor, product);
+        let description = format!("{} {:02X}:{:02X}:{:02X} · {} {:02X}",
+            i18n::t("Class"), row[4], row[5], row[6], i18n::t("Revision"), row[7]);
+        device_row(&card, "cpu", &title, &description);
+    }
 }
 
 fn device_row(card: &ui::Card, symbol: &str, title: &str, subtitle: &str) {
@@ -399,7 +428,35 @@ fn usb_media(panel: &ui::View, modes: &[sys::UsbMediaMode]) {
 }
 
 
+fn usb_inventory(host: &ui::View, interfaces: &[sys::UsbInterfaceInfo], modes: &[sys::UsbMediaMode]) -> u32 {
+    let panel = ui::View::new();
+    panel.set_dock(ui::DOCK_TOP);
+    panel.set_auto_size(true);
+    if !interfaces.is_empty() {
+        layout::section_title(&panel, i18n::t("USB interfaces"));
+        let card = layout::build_auto_card(&panel);
+        for (i, iface) in interfaces.iter().enumerate() {
+            if i > 0 { layout::build_separator(&card); }
+            let controller = match iface.controller { 1 => "UHCI", 2 => "EHCI", 3 => "xHCI", _ => "USB" };
+            let icon = match iface.class[0] {
+                1 => "volume", 3 => "keyboard", 7 => "printer", 8 => "hard-drive", 14 => "camera", _ => "usb",
+            };
+            let title = format!("{} · {:04X}:{:04X}", i18n::t(&iface.name), iface.vendor, iface.product);
+            let detail = format!("{} · {} {} · {} {} · {:02X}:{:02X}:{:02X}",
+                controller, i18n::t("Port"), iface.port, i18n::t("Interface"), iface.interface,
+                iface.class[0], iface.class[1], iface.class[2]);
+            device_row(&card, icon, &title, &detail);
+        }
+    }
+    usb_media(&panel, modes);
+    host.add(&panel);
+    panel.id()
+}
+
 pub struct MediaWatch {
+    interfaces: Vec<sys::UsbInterfaceInfo>,
+    host: u32,
+    content: u32,
     modes: Vec<sys::UsbMediaMode>,
     timer: u32,
 }
@@ -411,14 +468,18 @@ impl Drop for MediaWatch {
 }
 
 extern "C" fn refresh_media(_: u32, _: u32, _: u64) {
-    let state = crate::app();
-    let Some(watch) = &state.media_watch else { return };
-    let Some(modes) = sys::usb_media_modes() else { return };
-    if watch.modes == modes { return; }
-    let idx = state.active_idx;
-    state.media_watch = None;
-    let id = core::mem::take(&mut state.pages[idx].panel_id);
-    if id != 0 { ui::Control::from_id(id).remove(); }
-    crate::build_page(idx);
+    let Some(watch) = &crate::app().media_watch else { return };
+    let Some(interfaces) = sys::usb_interfaces() else { return };
+    let modes = sys::usb_media_modes().unwrap_or_default();
+    if watch.interfaces == interfaces && watch.modes == modes { return; }
+    // Preserve printer discovery, unsaved edits and the technical details toggle.
+    let (host, old) = (watch.host, watch.content);
+    ui::Control::from_id(old).remove();
+    let content = usb_inventory(&ui::View::from_id(host), &interfaces, &modes);
+    if let Some(watch) = &mut crate::app().media_watch {
+        watch.content = content;
+        watch.interfaces = interfaces;
+        watch.modes = modes;
+    }
 }
 mod printers;

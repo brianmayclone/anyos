@@ -15,17 +15,25 @@ from run import Guest
 def run(args, monitor):
     log = args.log.absolute()
     log.write_text('')
+    with args.disk.open('rb') as image:
+        fmt = 'qcow2' if image.read(4) == b'QFI\xfb' else 'raw'
     cmd = [
         args.qemu, '-enable-kvm', '-cpu', 'host', '-smp', '2', '-m', '1200',
         '-display', 'none', '-vga', 'std', '-no-reboot', '-net', 'none',
         '-drive', f'if=pflash,readonly=on,format=raw,file={args.firmware}',
-        '-drive', f'if=none,id=os,format=raw,snapshot=on,file={args.disk.absolute()}',
+        '-drive', f'if=none,id=os,format={fmt},snapshot=on,file={args.disk.absolute()}',
         '-device', 'ahci,id=ahci0', '-device', 'ide-hd,drive=os,bus=ahci0.0',
         '-device', 'qemu-xhci,id=xhci',
-        '-device', 'usb-kbd,bus=xhci.0,id=ukbd',
-        '-device', 'usb-mouse,bus=xhci.0,id=umouse',
+        '-device', 'usb-kbd,bus=xhci.0,id=ukbd,port=1',
+        '-device', 'usb-mouse,bus=xhci.0,id=umouse,port=2',
         '-serial', f'file:{log}', '-monitor', f'unix:{monitor},server=on,wait=off',
     ]
+    # Independent blank media, reusing a single port. Never open host devices.
+    for index in (1, 2):
+        media = monitor.parent / f'disk{index}.raw'
+        with media.open('xb') as f:
+            f.truncate(16 << 20)
+        cmd += ['-drive', f'if=none,id=swap{index},format=raw,file={media}']
     proc = subprocess.Popen(cmd)
     try:
         with socket.socket(socket.AF_UNIX) as sock:
@@ -36,6 +44,9 @@ def run(args, monitor):
                 time.sleep(.1)
             sock.connect(str(monitor))
             guest = Guest(proc, sock, log, False)
+            guest.wait(rb'\[UEFI\] Framebuffer:', 30)
+            time.sleep(1)
+            guest.key('v')
             guest.wait(rb'entering scheduler', 40)
             for attempt in range(2):
                 devices = guest.send('info mice')
@@ -50,7 +61,7 @@ def run(args, monitor):
                 if attempt == 0:
                     guest.wait(rb'\(Keyboard\) data: n=8', 4)
                 else:
-                    guest.send('device_add usb-tablet,bus=xhci.0,id=utablet')
+                    guest.send('device_add usb-tablet,bus=xhci.0,id=utablet,port=3')
                     guest.wait(rb'registered Pointer', 4)
                     devices = guest.send('info mice')
                     tablet = re.search(rb'Mouse #(\d+): .*Tablet', devices)
@@ -65,9 +76,16 @@ def run(args, monitor):
                 if attempt == 0:
                     guest.send('device_del umouse')
                     time.sleep(2)
-                    guest.send('device_add usb-mouse,bus=xhci.0,id=umouse')
+                    guest.send('device_add usb-mouse,bus=xhci.0,id=umouse,port=2')
                     time.sleep(2)
             print('PASS xHCI keyboard, mouse reconnect and report protocol tablet')
+            for index in (1, 2):
+                guest.send(f'device_add usb-storage,drive=swap{index},bus=xhci.0,id=rem{index},port=4')
+                result = guest.wait(rb'USB Storage: registered as disk [0-9]+ ', 15)
+                disk = re.search(rb'USB Storage: registered as disk ([0-9]+) ', result)[1]
+                guest.send(f'device_del rem{index}')
+                guest.wait(rb'USB Storage: disk ' + disk + rb' .* removed', 10)
+            print('PASS xHCI two successive mass storage devices on the same port')
     finally:
         proc.terminate()
         proc.wait(timeout=10)
