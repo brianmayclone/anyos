@@ -621,7 +621,8 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
 }
 
 /// Create a HAL driver for SMBus controller.
-pub fn smbus_probe(_pci: &PciDevice) -> Option<Box<dyn Driver>> {
+pub fn smbus_probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
+    if !crate::drivers::smbus::owns(pci) { return None; }
     Some(Box::new(UsbHalDriver {
         name: "SMBus Controller",
     }))

@@ -239,6 +239,43 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         }
         10 => crate::task::scheduler::has_system_mcp_parent() as u32,
         #[cfg(target_arch = "x86_64")]
+        14..=16 => {
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+                return u32::MAX;
+            }
+            if cmd == 14 {
+                let pci = crate::drivers::pci::devices();
+                if buf_size == 0 || pci.is_empty() {
+                    return pci.len() as u32;
+                }
+                if (buf_size as usize) < pci.len() * 80 {
+                    return u32::MAX;
+                }
+                let rows = crate::drivers::hal::pci_inventory(&pci);
+                return if copy_to_user_bytes(buf_ptr, &rows, rows.len()) {
+                    pci.len() as u32
+                } else { u32::MAX };
+            }
+            if cmd == 15 {
+                let method = crate::arch::x86::acpi::tpm2_method();
+                if method == 0 { return 0; }
+                return if buf_size >= 4 && copy_to_user_bytes(buf_ptr, &method.to_le_bytes(), 4) {
+                    4
+                } else { u32::MAX };
+            }
+            let mut rpm = [0; 16];
+            let count = crate::arch::x86::acpi_pm::fans(&mut rpm);
+            let mut out = [0; 64];
+            for (dst, value) in out.chunks_exact_mut(4).zip(rpm) {
+                dst.copy_from_slice(&value.to_le_bytes());
+            }
+            if count > 0 && ((buf_size as usize) < count * 4
+                || !copy_to_user_bytes(buf_ptr, &out[..count * 4], out.len())) {
+                return u32::MAX;
+            }
+            count as u32
+        }
+        #[cfg(target_arch = "x86_64")]
         13 => {
             if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
                 return u32::MAX;

@@ -95,6 +95,14 @@ const MADT_X2APIC: u8 = 9;
 
 /// Virtual address window for temporarily mapping ACPI tables.
 const ACPI_MAP_BASE: u64 = 0xFFFF_FFFF_D020_0000;
+#[path = "../../../../drivers/platform/tpm2.rs"]
+mod tpm2;
+static TPM2_METHOD: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub fn tpm2_method() -> u32 {
+    TPM2_METHOD.load(core::sync::atomic::Ordering::Acquire)
+}
+
 /// Maximum ACPI table region we map (256 KiB = 64 pages)
 const ACPI_MAP_PAGES: usize = 64;
 
@@ -224,6 +232,12 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
             );
             let madt_virt = acpi_map(table_phys, table_len);
             acpi_info = parse_madt(madt_virt, table_len);
+        } else if &table_sig == b"TPM2" {
+            let base = acpi_map(table_phys, table_len) as *const u8;
+            let data = unsafe { core::slice::from_raw_parts(base, table_len as usize) };
+            if let Some(method) = tpm2::start_method(data) {
+                TPM2_METHOD.store(method, core::sync::atomic::Ordering::Release);
+            }
         } else if &table_sig == b"SRAT" || &table_sig == b"SLIT" {
             // RSDT order is arbitrary. Copy the complete table before the
             // next ACPI mapping reuses the same virtual addresses.

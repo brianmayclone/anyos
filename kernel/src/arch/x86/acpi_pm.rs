@@ -942,6 +942,12 @@ fn read_ec(offset: u8) -> Option<u8> {
     Some(unsafe { inb(0x62) })
 }
 
+/// Keep fan enumeration passive. Only constant status and speed values
+/// can be reported without triggering controller traffic from sysinfo.
+pub fn fans(out: &mut [u32; 16]) -> usize {
+    SUPPLIES.lock().fans(out, |_| None)
+}
+
 /// Limit controller traffic to one sample per two seconds across callers.
 pub fn power_sources() -> Option<[u32;5]> {
     static LAST: Spinlock<Option<(u64,Option<[u32;5]>)>> = Spinlock::new(None);
