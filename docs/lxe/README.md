@@ -49,6 +49,15 @@ for [Audacity](cli.md#audacity), [Blender](cli.md#blender),
 [Java 25 and LWJGL](java.md), [Minecraft Launcher](minecraft.md) and
 [ChatGPT and Claude](vendor-desktops.md).
 
+The [Debian desktop tests](https://github.com/brianmayclone/anyos/issues/735)
+cover these additional workflows on x86-64.
+
+| Package | Verified in anyOS | Remaining checks |
+| --- | --- | --- |
+| `inkscape` | Open an SVG, drag a rectangle, save and export the edited file to PNG. The exported pixels matched the new position. | Complex documents and extensions |
+| `sqlitebrowser` | Create a database and verify the resulting file with SQLite’s integrity check. | [The display connection closed while editing SQL](https://github.com/brianmayclone/anyos/issues/741). |
+| `kicad` | Create a project, open the PCB editor, rotate and zoom the 3D preview. | The empty board produced a placeholder. A populated design and hardware acceleration remain unverified. |
+
 ### DaVinci Resolve Free
 
 [![DaVinci Resolve Free editor with the anyOS menu bar and Dock](../../assets/screenshots/anyos-resolve-editor.png)](../../assets/screenshots/anyos-resolve-editor.png)

@@ -356,7 +356,7 @@ mod tests {
     }
     #[test]
     fn protected_even_offline_or_with_old_catalog() {
-        let older = format!("{HEADER}\ntested\tinkscape\tInkscape\tgraphics\tVector editor\torg.inkscape.Inkscape\n");
+        let older = format!("{HEADER}\ntested\tgthumb\tgThumb\tgraphics\tViewer\torg.gnome.gThumb\n");
         for input in [None, Some("bad data"), Some(older.as_str())] {
             let apps = tested(input);
             for query in [
@@ -370,6 +370,9 @@ mod tests {
                 "LibreOffice Impress",
                 "vkcube",
                 "BLENDER",
+                "org.inkscape.Inkscape.desktop",
+                "sqlitebrowser",
+                "org.kicad.KiCad.desktop",
                 "Blender-Data",
                 "AuDaCiTy",
                 "audacity-data",
@@ -417,7 +420,7 @@ mod tests {
             );
         }
         let apps = tested(Some(&older));
-        assert!(debian(&apps, "inkscape").is_empty());
+        assert!(debian(&apps, "gthumb").is_empty());
     }
     #[test]
     fn mixed_catalog_never_downgrades_or_duplicates_tested_apps() {
