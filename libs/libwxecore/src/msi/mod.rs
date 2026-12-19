@@ -191,6 +191,36 @@ fn cabinet(b: &[u8]) -> Option<BTreeMap<&str, Vec<u8>>> {
     (files.is_empty() && pos == b.len() && out.len() == count).then_some(out)
 }
 
+// MsiFileHash is keyed by File_ and may omit versioned files.
+fn file_hashes<'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    rows: usize,
+) -> Option<BTreeMap<&'a str, [u8; 16]>> {
+    let mut hashes = BTreeMap::new();
+    if let Some(h) = db.get("!MsiFileHash") {
+        let n = h.len() / 20;
+        if n > rows || n * 20 != h.len() {
+            return None;
+        }
+        for i in 0..n {
+            let id = *pool.get(word(h, 2 * i)?)?;
+            if id.is_empty() || word(h, 2 * (n + i))? != 0x8000 {
+                return None;
+            }
+            let mut md5 = [0; 16];
+            for j in 0..4 {
+                let v = long(h, (4 + j * 4) * n + 4 * i)? as u32 ^ 0x80000000;
+                md5[j * 4..j * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            if hashes.insert(id, md5).is_some() {
+                return None;
+            }
+        }
+    }
+    Some(hashes)
+}
+
 /// Validate an embedded cabinet independently of action support. Every
 /// File entry must match exactly one payload, including any MSI file hash.
 pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
@@ -208,24 +238,7 @@ pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
     if rows == 0 || ![18 * rows, 20 * rows].contains(&t.len()) {
         return None;
     }
-    let mut hashes = BTreeMap::new();
-    if let Some(h) = db.get("!MsiFileHash") {
-        let n = h.len() / 20;
-        if n > rows || n * 20 != h.len() {
-            return None;
-        }
-        for i in 0..n {
-            let id = text(h, 2 * i)?;
-            let mut md5 = [0; 16];
-            for j in 0..4 {
-                let v = long(h, (4 + j * 4) * n + 4 * i)? as u32 ^ 0x80000000;
-                md5[j * 4..j * 4 + 4].copy_from_slice(&v.to_le_bytes());
-            }
-            if hashes.insert(id, md5).is_some() {
-                return None;
-            }
-        }
-    }
+    let mut hashes = file_hashes(&db, &pool, rows)?;
     let checked = hashes.len();
     let mut size = 0;
     for i in 0..rows {
@@ -566,6 +579,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     if last != rows {
         return None;
     }
+    let mut hashes = file_hashes(db, &pool, rows)?;
+    let require_hash = !hashes.is_empty();
     let mut seen = alloc::vec![false;rows];
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     for r in 0..rows {
@@ -604,17 +619,12 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         if long(table, 6 * rows + 4 * r)? ^ 0x80000000 != bytes.len() {
             return None;
         }
-        if let Some(hashes) = db.get("!MsiFileHash").filter(|h| !h.is_empty()) {
-            if hashes.len() != rows * 20 {
+        if let Some(hash) = hashes.remove(id) {
+            if anyos_std::crypto::md5(&bytes) != hash {
                 return None;
             }
-            let i = (0..rows).find(|&i| text(hashes, 2 * i) == Some(id))?;
-            let md5 = anyos_std::crypto::md5(&bytes);
-            for j in 0..4 {
-                if long(hashes, (4 + j * 4) * rows + i * 4)? ^ 0x80000000 != long(&md5, j * 4)? {
-                    return None;
-                }
-            }
+        } else if require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {
+            return None;
         }
         if *active {
             if registry_rows {
@@ -630,7 +640,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             files.push((path, bytes));
         }
     }
-    if files.is_empty() || !missing.is_empty() {
+    if files.is_empty() || !missing.is_empty() || !hashes.is_empty() {
         return None;
     }
     let registry = registry::plan(
@@ -659,7 +669,27 @@ pub fn parse(input: &[u8]) -> Option<Package> {
 
 #[cfg(test)]
 mod cabinet_tests {
-    use super::{cabinet, target_name};
+    use super::{cabinet, file_hashes, target_name, Streams};
+
+    #[test]
+    fn sparse_hash_rows_use_their_own_column_count() {
+        let pool = ["", "A", "B"];
+        let mut db = Streams::new();
+        let mut table = vec![0; 40];
+        table[..8].copy_from_slice(&[1, 0, 2, 0, 0, 128, 0, 128]);
+        table[8..12].copy_from_slice(&0x81020304u32.to_le_bytes());
+        table[36..40].copy_from_slice(&0x85060708u32.to_le_bytes());
+        db.insert("!MsiFileHash".into(), table.clone());
+        let hashes = file_hashes(&db, &pool, 3).unwrap();
+        assert_eq!(&hashes["A"][..4], &[4, 3, 2, 1]);
+        assert_eq!(&hashes["B"][12..], &[8, 7, 6, 5]);
+        for (index, bad) in [(0, 0), (0, 3), (2, 1), (4, 1)] {
+            let mut invalid = table.clone();
+            invalid[index] = bad;
+            db.insert("!MsiFileHash".into(), invalid);
+            assert!(file_hashes(&db, &pool, 3).is_none());
+        }
+    }
 
     #[test]
     fn embedded_target_names() {

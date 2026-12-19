@@ -210,3 +210,8 @@ file IDs, short aliases, target names and source directory differ. The
 probe opens a long file by its target name and removes each installation.
 WXE limits relative file paths to 220 bytes and directory components to
 54 bytes in these local transactions.
+
+Use `--mixed-hashes` for packages with both versioned and unversioned
+files. The planner verifies each supplied MsiFileHash entry, rejects
+duplicate or unmatched rows, and requires complete coverage of unversioned
+files when the table contains records.

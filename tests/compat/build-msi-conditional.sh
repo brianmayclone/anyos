@@ -23,7 +23,11 @@ trap 'rm -rf "$work"' EXIT
     printf 'CopyFolder\tVersionNT>=600\t750\r\n' >>InstallExecuteSequence.idt
     awk 'BEGIN{FS=OFS="\t"} $1=="Example"{$5="COPIED"} $1=="Optional"{$5="NOT COPIED"} {print}' \
         Component.idt >tmp.idt
-    if [[ ${3:-} == --target-names ]]; then
+    if [[ ${3:-} == --mixed-hashes ]]; then
+        msiinfo export multi.msi File >File.idt
+        awk 'BEGIN{FS=OFS="\t"} $1=="Hello"{$5="1.0.0.0"} {print}' File.idt >Versioned.idt
+        msibuild multi.msi -i Versioned.idt -q "DELETE FROM \`MsiFileHash\` WHERE \`File_\` = 'Hello'"
+    elif [[ ${3:-} == --target-names ]]; then
         msiinfo export multi.msi Directory >Directory.idt
         msiinfo export multi.msi File >File.idt
         sed -i 's/\tMsiFeatures\r$/\tMSIFEA~1|MsiFeatures:MSIFEA~1\r/' Directory.idt
@@ -70,6 +74,8 @@ trap 'rm -rf "$work"' EXIT
 cp "$work/multi.msi" "$out"
 if [[ ${3:-} == --registry ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --registry
+elif [[ ${3:-} == --mixed-hashes ]]; then
+    bash "$src/build-pe-msi-database.sh" "$exe" --features
 elif [[ ${3:-} == --target-names ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_TARGET_NAMES
 elif [[ ${3:-} == --feature-level ]]; then
