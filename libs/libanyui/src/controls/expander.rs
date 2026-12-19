@@ -19,6 +19,7 @@ impl Expander {
             text_base,
             expanded_height: h,
         };
+        e.text_base.base.padding = crate::control::Padding::all(10);
         e.text_base.base.state = 1;
         e
     }
@@ -50,62 +51,39 @@ impl Control for Expander {
         let hdr_h = crate::theme::scale(HEADER_HEIGHT);
         let corner = crate::theme::scale(8);
 
-        let header_palette = crate::controls::chrome::neutral_palette(b.hovered, false, b.disabled);
-        crate::controls::chrome::draw_surface(surface, x, y, w, hdr_h, corner, header_palette);
+        if b.hovered && !b.disabled {
+            crate::draw::fill_rounded_rect(surface, x, y, w, hdr_h, corner, tc.control_hover);
+        }
 
-        if expanded && h > hdr_h + 4 {
-            let body_y = y + hdr_h as i32 + crate::theme::scale_i32(6);
-            let body_h = h - hdr_h - crate::theme::scale(6);
+        if expanded && h > hdr_h {
+            let body_y = y + hdr_h as i32;
+            let body_h = h - hdr_h;
             crate::controls::chrome::draw_card(surface, x, body_y, w, body_h, corner, false);
         }
 
-        // Disclosure triangle (scaled)
-        let tri_x = x + crate::theme::scale_i32(12);
-        let tri_y = y + crate::theme::scale_i32(10);
-        let tri_rows = crate::theme::scale_i32(6);
-        if expanded {
-            // Pointing down
-            for row in 0..tri_rows {
-                let half = tri_rows - 1 - row;
-                crate::draw::fill_rect(
-                    surface,
-                    tri_x - half,
-                    tri_y + row,
-                    (half * 2 + 1) as u32,
-                    1,
-                    tc.text,
-                );
-            }
-        } else {
-            // Pointing right
-            let half_max = tri_rows / 2;
-            for row in 0..tri_rows {
-                let half = if row < half_max {
-                    row
-                } else {
-                    tri_rows - 1 - row
-                };
-                crate::draw::fill_rect(
-                    surface,
-                    tri_x,
-                    tri_y + row,
-                    (half + 1) as u32 * 2,
-                    1,
-                    tc.text,
-                );
-            }
-        }
+        let arrow = if expanded { super::chrome::Symbol::Down } else { super::chrome::Symbol::Right };
+        super::chrome::draw_symbol(
+            &surface.with_clip(x, y, w, hdr_h),
+            x + crate::theme::scale_i32(15),
+            y + hdr_h as i32 / 2,
+            arrow,
+            if b.disabled { tc.text_disabled } else { tc.text_secondary },
+        );
 
         // Header text
         let text = &self.text_base.text;
         if !text.is_empty() {
             let fs = crate::draw::scale_font(self.text_base.text_style.font_size);
-            crate::draw::draw_text_sized(
-                surface,
-                x + crate::theme::scale_i32(30),
-                y + crate::theme::scale_i32(8),
-                tc.text,
+            let font = self.text_base.text_style.font_id;
+            let font = if font == 0 { 1 } else { font };
+            let inset = crate::theme::scale(30);
+            crate::draw::draw_text_ex(
+                &surface.with_clip(x, y, w, hdr_h),
+                x + inset as i32,
+                crate::draw::caption_y(y, hdr_h, font, fs),
+                if b.disabled { tc.text_disabled } else { tc.text },
                 text,
+                font,
                 fs,
             );
         }

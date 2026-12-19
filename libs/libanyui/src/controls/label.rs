@@ -58,7 +58,8 @@ impl Control for Label {
         let text = &self.text_base.text;
         let text_x = x + pad_left;
         let text_w = w as i32 - pad_left - pad_right;
-        // Vertical centering for single-line centered labels (e.g. icon badges)
+        let content = surface.with_clip(text_x, y, text_w.max(0) as u32, h);
+        // Use the same vertical alignment for captions and right-aligned form labels.
         let line_count = text.iter().filter(|&&c| c == b'\n').count() + 1;
         let line_h = fs as i32 + crate::theme::scale_i32(2);
         // For centered single-line: measure once and reuse for both vcenter and hcenter
@@ -67,9 +68,9 @@ impl Control for Label {
         } else {
             None
         };
-        let mut line_y = if align == 1 && line_count == 1 && pad_top == 0 {
-            let (_, th) = single_line_measure.unwrap();
-            y + (h as i32 - th as i32) / 2
+        let mut line_y = if (align == 1 || align == 2) && pad_top == 0 {
+            let extra = (line_count as i32 - 1) * line_h;
+            crate::draw::caption_y(y, h, fid, fs) - extra / 2
         } else {
             y + pad_top
         };
@@ -103,10 +104,10 @@ impl Control for Label {
                 text_x
             };
 
-            crate::draw::draw_text_ex(surface, tx, line_y, text_color, line, fid, fs);
+            crate::draw::draw_text_ex(&content, tx, line_y, text_color, line, fid, fs);
             if b.style.mnemonic != 0 {
                 super::chrome::draw_mnemonic(
-                    &surface.with_clip(x, y, w, h), &self.text_base, line, start,
+                    &content, &self.text_base, line, start,
                     tx, line_y, text_color, fs,
                 );
             }

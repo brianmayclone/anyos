@@ -37,12 +37,12 @@ impl Control for StatusIndicator {
             2 => tc.warning,
             _ => tc.destructive,
         };
-        let dot_size = crate::theme::scale(10);
+        let dot_size = crate::theme::scale(10).min(ctx.h).min(ctx.w);
         let dot_radius = crate::theme::scale(5);
         crate::controls::chrome::draw_surface(
             surface,
             ctx.x,
-            ctx.y + crate::theme::scale_i32(2),
+            ctx.y + ((ctx.h - dot_size) / 2) as i32,
             dot_size,
             dot_size,
             dot_radius,
@@ -54,7 +54,7 @@ impl Control for StatusIndicator {
             crate::draw::draw_text_ex(
                 surface,
                 ctx.x + crate::theme::scale_i32(14),
-                ctx.y,
+                crate::draw::caption_y(ctx.y, ctx.h, fid, fs),
                 tc.text,
                 &self.text_base.text,
                 fid,

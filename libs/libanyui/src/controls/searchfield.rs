@@ -159,31 +159,12 @@ impl Control for SearchField {
         }
         crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
 
-        // Search icon placeholder (small circle + line = magnifying glass)
-        let icon_sz = crate::theme::scale(10);
-        let icon_r = crate::theme::scale(5);
-        let inner_sz = crate::theme::scale(4);
-        let inner_r = crate::theme::scale(2);
-        let inner_off = crate::theme::scale_i32(3);
-        let icon_x = x + crate::theme::scale_i32(10);
-        let icon_y = y + (h as i32 - icon_sz as i32) / 2;
-        crate::draw::fill_rounded_rect(
-            surface,
-            icon_x,
-            icon_y,
-            icon_sz,
-            icon_sz,
-            icon_r,
-            tc.text_secondary,
-        );
-        crate::draw::fill_rounded_rect(
-            surface,
-            icon_x + inner_off,
-            icon_y + inner_off,
-            inner_sz,
-            inner_sz,
-            inner_r,
-            tc.input_bg,
+        super::chrome::draw_symbol(
+            &surface.with_clip(x, y, w, h),
+            x + crate::theme::scale_i32(14),
+            y + h as i32 / 2,
+            super::chrome::Symbol::Search,
+            if ctx.disabled { tc.text_disabled } else { tc.text_secondary },
         );
 
         // Text area — clipped (physical coordinates).

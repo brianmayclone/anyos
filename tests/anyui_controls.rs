@@ -20,6 +20,17 @@ use semantic_tests::{state, AnyuiState};
 mod dpi;
 #[path = "../libs/libanyui/src/controls/button.rs"]
 mod button;
+#[path = "../libs/libanyui/src/layout.rs"]
+mod layout;
+#[path = "../libs/libanyui/src/controls/expander.rs"]
+pub mod expander;
+#[path = "../libs/libanyui/src/controls/groupbox.rs"]
+pub mod groupbox;
+fn mark_needs_layout() {}
+#[path = "../libs/libanyui/src/controls/date_time_picker.rs"]
+mod date_time_picker;
+#[path = "../libs/libanyui/src/controls/list_box.rs"]
+mod list_box;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]
 mod checkbox;
 #[path = "../libs/libanyui/src/controls/chrome.rs"]
@@ -56,9 +67,7 @@ mod syscall {
 }
 mod controls {
     pub use crate::{chrome, textfield};
-    pub mod expander {
-        pub const HEADER_HEIGHT: u32 = 30;
-    }
+    pub use crate::{expander,groupbox};
     pub mod scroll_view {
         use crate::control::Control;
         pub fn viewport_size(_: &[Box<dyn Control>], _: u32) -> (u32, u32) {
@@ -135,6 +144,18 @@ mod draw {
     pub fn draw_rounded_border(_: &Surface, _: i32, _: i32, _: u32, _: u32, _: u32, _: u32) {
         unreachable!()
     }
+    pub fn text_size_at(text: &[u8], size: u16) -> (u32,u32) {
+        (theme::scale(text.len() as u32 * 8),size as u32)
+    }
+    pub fn caption_y(y: i32, height: u32, _: u16, size: u16) -> i32 {
+        y + (height as i32 - (size as i32 + 3)).div_euclid(2)
+    }
+    pub fn blit_argb(s: &Surface, x: i32, y: i32, w: u32, h: u32, pixels: &[u32]) {
+        assert_eq!(h, 1);
+        assert!(x >= 0 && y >= 0 && x as u32 + w <= s.1 && (y as u32) < s.2);
+        let offset = y as usize * s.1 as usize + x as usize;
+        unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), s.0.add(offset), w as usize) }
+    }
     // Predictable font metrics verify sizing without depending on the DLL.
     pub fn measure_text_ex(_: &[u8], font_id: u16, size: u16) -> (u32, u32) {
         assert_eq!(font_id, 7);
@@ -186,6 +207,34 @@ fn control_pixels_stay_in_bounds_at_fractional_and_high_dpi() {
     let surface = draw::Surface(pixels.as_mut_ptr(), W as u32, H as u32);
     for (row, scale) in [100, 125, 150, 200, 300].into_iter().enumerate() {
         unsafe { theme::test_scale(scale) };
+        let mut date = TextControlBase::new(ControlBase::new(1,0,0,0,180,28));
+        date.text = b"date".to_vec();
+        date.base.state = (2026 << 20) | (4 << 16) | (9 << 11);
+        let mut picker = date_time_picker::DateTimePicker::new(date);
+        picker.handle_click(40, 14, 1);
+        picker.handle_click(166, 9, 1);
+        assert_eq!((picker.base().state >> 16) & 15, 5);
+        picker.handle_click(166, 19, 1);
+        assert_eq!((picker.base().state >> 16) & 15, 4);
+        let mut list = TextControlBase::new(ControlBase::new(2,0,0,0,120,48));
+        list.text = b"A|B|C|D".to_vec();
+        let mut list = list_box::ListBox::new(list);
+        list.handle_click(20, 27, 1);
+        assert_eq!(list.base().state, 1);
+        list.handle_scroll(-10);
+        list.handle_click(20, 27, 1);
+        assert_eq!(list.base().state, 3);
+        // Disclosure strokes must stay centered, even at fractional DPI.
+        for symbol in [chrome::Symbol::Up, chrome::Symbol::Down, chrome::Symbol::Right] {
+            let mut glyph = [0u32; 64 * 64];
+            let dst = draw::Surface(glyph.as_mut_ptr(), 64, 64);
+            chrome::draw_symbol(&dst, 32, 32, symbol, 0xffffffff);
+            let mut rows = glyph.chunks_exact(64);
+            let first = rows.clone().position(|row| row.iter().any(|p| p >> 24 >= 128)).unwrap();
+            let last = rows.rposition(|row| row.iter().any(|p| p >> 24 >= 128)).unwrap();
+            assert!((first + last).abs_diff(63) <= 1, "off-center at {scale}%");
+            assert!(glyph.iter().any(|p| (1..255).contains(&(p >> 24))));
+        }
         for light in [false, true] {
             theme::set_theme(light);
             let palette = theme::colors();
@@ -311,4 +360,28 @@ fn horizontal_radio_group_mouse_keyboard_and_programmatic_selection() {
     assert_eq!(radio_group::select(&mut tree, 2), Some(1));
     assert_eq!((tree[1].state_val(), tree[2].state_val()), (0, 1));
     assert_eq!(tree[3].state_val(), 1);
+}
+
+#[test]
+fn docked_content_respects_group_titles_and_expander_hit_bounds() {
+    use control::{Control, ControlBase, DockStyle, TextControlBase};
+    for collapsible in [false,true] {
+        let mut parent = TextControlBase::new(ControlBase::new(1,0,0,0,200,120));
+        parent.text = b"Settings".to_vec();
+        parent.base.children.push(2);
+        let mut child = TextControlBase::new(ControlBase::new(2,1,0,0,20,20));
+        child.base.dock = DockStyle::Fill;
+        let mut controls: Vec<Box<dyn Control>> = vec![
+            if collapsible { Box::new(expander::Expander::new(parent)) }
+            else { Box::new(groupbox::GroupBox::new(parent)) },
+            Box::new(button::Button::new(child)),
+        ];
+        layout::perform_layout(&mut controls,1);
+        let b = controls[1].base();
+        let top = if collapsible {42} else {34};
+        assert_eq!((b.x,b.w,b.h),(10,180,110-top));
+        assert_eq!(control::hit_test(&controls,1,50,top as i32,0,0),Some(2));
+        assert_ne!(control::hit_test(&controls,1,50,top as i32-1,0,0),Some(2));
+        assert_ne!(control::hit_test(&controls,1,50,110,0,0),Some(2));
+    }
 }

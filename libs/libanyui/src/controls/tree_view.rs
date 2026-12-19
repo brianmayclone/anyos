@@ -394,46 +394,15 @@ impl Control for TreeView {
             let mut x_offset =
                 x + crate::theme::scale_i32(4) + (node.depth as i32) * s_indent as i32;
 
-            // Disclosure triangle (if node has children)
             if node.has_children {
-                let tri_x = x_offset + crate::theme::scale_i32(2);
-                let tri_cy = row_y + rh / 2;
-                let tri_rows = crate::theme::scale_i32(6);
-                if node.expanded {
-                    // Down-pointing triangle
-                    for row in 0..tri_rows {
-                        let half = tri_rows - 1 - row;
-                        crate::draw::fill_rect(
-                            &clipped,
-                            tri_x - half,
-                            tri_cy - tri_rows / 2 + row,
-                            (half * 2 + 1) as u32,
-                            1,
-                            tc.text_secondary,
-                        );
-                    }
-                } else {
-                    // Right-pointing triangle
-                    let half_max = tri_rows / 2;
-                    for row in 0..tri_rows {
-                        let half = if row < half_max {
-                            row
-                        } else {
-                            tri_rows - 1 - row
-                        };
-                        crate::draw::fill_rect(
-                            &clipped,
-                            tri_x,
-                            tri_cy - tri_rows / 2 + row,
-                            (half + 1) as u32 * 2,
-                            1,
-                            tc.text_secondary,
-                        );
-                    }
-                }
+                let arrow = if node.expanded { super::chrome::Symbol::Down }
+                    else { super::chrome::Symbol::Right };
+                super::chrome::draw_symbol(
+                    &clipped, x_offset + crate::theme::scale_i32(8), row_y + rh / 2,
+                    arrow, if is_selected { tc.toggle_thumb } else { tc.text_secondary },
+                );
             }
-
-            x_offset += crate::theme::scale_i32(16); // past disclosure triangle area
+            x_offset += crate::theme::scale_i32(16);
 
             // Icon
             if let Some(pixels) = node.icon_pixels.as_deref() {
@@ -461,8 +430,8 @@ impl Control for TreeView {
                     tc.text
                 };
 
-                let text_y = row_y + (rh - fs as i32) / 2;
                 let font_id: u16 = if node.style & 1 != 0 { 1 } else { 0 };
+                let text_y = crate::draw::caption_y(row_y, s_row_h, font_id, fs);
                 crate::draw::draw_text_ex(
                     &clipped, x_offset, text_y, text_color, &node.text, font_id, fs,
                 );

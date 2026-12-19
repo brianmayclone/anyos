@@ -5,8 +5,17 @@ pub struct GroupBox {
 }
 
 impl GroupBox {
-    pub fn new(text_base: TextControlBase) -> Self {
+    pub fn new(mut text_base: TextControlBase) -> Self {
+        text_base.base.padding = crate::control::Padding::all(10);
         Self { text_base }
+    }
+
+    pub(crate) fn title_height(&self) -> u32 {
+        if self.text_base.text.is_empty() {
+            0
+        } else {
+            (self.text_base.text_style.font_size as u32 + 10).max(24)
+        }
     }
 }
 
@@ -33,39 +42,38 @@ impl Control for GroupBox {
         let (x, y, w, h) = (ctx.x, ctx.y, ctx.w, ctx.h);
         let tc = crate::theme::colors();
         let corner = crate::theme::card_corner();
-        let inset = crate::theme::scale_i32(10);
-        let inset_u = crate::theme::scale(10);
-
-        let border_h = if h > inset_u { h - inset_u } else { 1 };
         crate::controls::chrome::draw_surface(
             surface,
             x,
-            y + inset,
+            y,
             w,
-            border_h,
+            h,
             corner,
             crate::controls::chrome::card_palette(ctx.hovered),
         );
 
-        // Title label (overlaps top border)
+        // Keep the title inside the continuous panel. Painting a window-colored
+        // patch over the border produces a visible rectangle on nested cards.
         if !self.text_base.text.is_empty() {
-            let fs = crate::draw::scale_font(self.text_base.text_style.font_size);
-            let (tw, _) = crate::draw::text_size_at(&self.text_base.text, fs);
-            let label_h = crate::theme::scale(16);
-            crate::draw::fill_rect(
-                surface,
-                x + inset,
-                y + crate::theme::scale_i32(2),
-                tw + crate::theme::scale(12),
-                label_h,
-                tc.window_bg,
-            );
-            crate::draw::draw_text_sized(
-                surface,
-                x + crate::theme::scale_i32(14),
-                y + crate::theme::scale_i32(1),
-                tc.text_secondary,
+            let style = &self.text_base.text_style;
+            let fs = crate::draw::scale_font(style.font_size);
+            let inset = crate::theme::scale(12);
+            let title_h = crate::theme::scale(self.title_height()).min(h);
+            let tx = x + inset as i32;
+            let color = if ctx.disabled {
+                tc.text_disabled
+            } else if style.text_color != 0 {
+                style.text_color
+            } else {
+                tc.text_secondary
+            };
+            crate::draw::draw_text_ex(
+                &surface.with_clip(tx, y, w.saturating_sub(2 * inset), title_h),
+                tx,
+                crate::draw::caption_y(y, title_h, style.font_id, fs),
+                color,
                 &self.text_base.text,
+                style.font_id,
                 fs,
             );
         }

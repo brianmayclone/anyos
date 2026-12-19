@@ -83,7 +83,7 @@ impl Control for LinkLabel {
         if b.focused && b.style.hover_bg != 0 && !b.disabled {
             crate::draw::draw_rounded_border(surface, x, y, w, h, radius, tc.input_focus);
         }
-        let ty = y + ((h as i32 - th as i32) / 2).max(0);
+        let ty = crate::draw::caption_y(y, h, fid, font_size);
 
         crate::draw::draw_text_ex(
             &surface.with_clip(x, y, w, h),
@@ -96,8 +96,8 @@ impl Control for LinkLabel {
         );
 
         if b.hovered && !b.disabled && b.style.hover_bg == 0 {
-            let underline_y = ty + th as i32 + crate::theme::scale_i32(1);
             let line_h = crate::theme::scale(1).max(1);
+            let underline_y = (ty + th as i32).min(y + h.saturating_sub(line_h) as i32);
             crate::draw::fill_rect(surface, tx, underline_y, tw, line_h, text_color);
         }
     }

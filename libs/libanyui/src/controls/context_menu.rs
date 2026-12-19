@@ -270,7 +270,7 @@ impl Control for ContextMenu {
         // Render each item
         let item_pad_x = crate::theme::scale_i32(MENU_PAD);
         let text_pad_x = crate::theme::scale_i32(TEXT_PAD);
-        let text_pad_y = (item_h - crate::draw::text_size_at(b"Ag", fs).1 as i32) / 2;
+        let text_pad_y = crate::draw::caption_y(0, item_h as u32, 0, fs);
         let divider_pad_x = crate::theme::scale_i32(8);
         let highlight_corner = crate::theme::scale(6);
         let mut iy = y + menu_pad;

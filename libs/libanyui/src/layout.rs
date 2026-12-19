@@ -20,15 +20,26 @@ use crate::control::{find_idx, Control, ControlId, ControlKind, DockStyle};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+fn header_offset(parent: &dyn Control) -> u32 {
+    if parent.kind() == ControlKind::Expander { crate::controls::expander::HEADER_HEIGHT } else { 0 }
+}
+
 /// Run standard dock layout on a parent's children, positioning them according
 /// to their dock style within the parent's client area.
 fn dock_layout(controls: &mut Vec<Box<dyn Control>>, parent_idx: usize, children: &[ControlId]) {
     let pad = controls[parent_idx].base().padding;
     let pw = controls[parent_idx].base().w;
-    let ph = controls[parent_idx].base().h;
+    // Expander child coordinates already start below the header in paint,
+    // accessibility and hit testing. Reserve that height exactly once here.
+    let ph = controls[parent_idx].base().h.saturating_sub(header_offset(&*controls[parent_idx]));
 
     let mut area_left = pad.left;
     let mut area_top = pad.top;
+    if let Some(group) = crate::control::cast_ref::<crate::controls::groupbox::GroupBox>(
+        &controls[parent_idx], ControlKind::GroupBox,
+    ) {
+        area_top += group.title_height() as i32;
+    }
     let mut area_right = pw as i32 - pad.right;
     let mut area_bottom = ph as i32 - pad.bottom;
 
@@ -116,7 +127,12 @@ fn auto_size_height(controls: &mut Vec<Box<dyn Control>>, idx: usize, children: 
             }
         }
     }
-    let content_h = (max_bottom + pad.bottom).max(0) as u32;
+    let header = header_offset(&*controls[idx]);
+    let content_h = if header > 0 && controls[idx].base().state == 0 {
+        header
+    } else {
+        header + (max_bottom + pad.bottom).max(0) as u32
+    };
     let w = controls[idx].base().w;
     controls[idx].set_size(w, content_h);
 }

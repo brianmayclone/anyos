@@ -438,3 +438,52 @@ pub fn draw_choice(
         tc.text,
     );
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum Symbol {
+    Up,
+    Down,
+    Right,
+    Left,
+    Search,
+    Close,
+}
+
+// A 14-point square in eighths of a point. Use round caps and sample the
+// union of strokes once, so the joins stay as light as the straight edges.
+fn symbol_ink(symbol: Symbol, x: i32, y: i32) -> bool {
+    let diagonal = |x: i32, y: i32, start: i32, end: i32| {
+        let t = ((x + y) / 2).clamp(start, end);
+        (x - t) * (x - t) + (y - t) * (y - t) <= 36
+    };
+    match symbol {
+        Symbol::Up => diagonal(-x.abs(), -y - 16, -32, 0),
+        Symbol::Down => diagonal(-x.abs(), y - 16, -32, 0),
+        Symbol::Left => diagonal(-x - 16, -y.abs(), -32, 0),
+        Symbol::Right => diagonal(x - 16, -y.abs(), -32, 0),
+        Symbol::Close => diagonal(x.abs(), y.abs(), 0, 27),
+        Symbol::Search => {
+            let r2 = (x + 10) * (x + 10) + (y + 10) * (y + 10);
+            (30 * 30..=42 * 42).contains(&r2) || diagonal(x, y, 16, 44)
+        }
+    }
+}
+
+pub(super) fn draw_symbol(s: &Surface, cx: i32, cy: i32, symbol: Symbol, color: u32) {
+    // One scanline of coverage, no heap allocation or font dependency.
+    let mut row = [0u32; 96];
+    let side = crate::theme::scale(14).clamp(1, row.len() as u32) as i32;
+    let coord = |i: i32| ((i * 2 + 1) * 14 + side / 2) / side - 56;
+    for y in 0..side {
+        for x in 0..side {
+            let mut covered = 0;
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    covered += symbol_ink(symbol, coord(x * 4 + dx), coord(y * 4 + dy)) as u32;
+                }
+            }
+            row[x as usize] = (color & 0x00ff_ffff) | ((((color >> 24) * covered + 8) / 16) << 24);
+        }
+        crate::draw::blit_argb(s, cx - side / 2, cy - side / 2 + y, side as u32, 1, &row);
+    }
+}

@@ -137,7 +137,7 @@ fn main() {
     let row_btns = ui::FlowPanel::new();
     row_btns.set_position(0, 0);
     row_btns.set_size(460, 40);
-    row_btns.set_padding(10, 12, 10, 4);
+    row_btns.set_padding(10, 9, 10, 9);
     exp_buttons.add(&row_btns);
 
     let btn = ui::Button::new(i18n::t("Primary"));
@@ -192,12 +192,12 @@ fn main() {
     let inp_stack = ui::StackPanel::vertical();
     inp_stack.set_position(0, 0);
     inp_stack.set_size(460, 388);
-    inp_stack.set_padding(6, 14, 6, 4);
+    inp_stack.set_padding(10, 10, 10, 10);
     exp_inputs.add(&inp_stack);
 
     // Toggle row
     let toggle_row = ui::View::new();
-    toggle_row.set_size(452, 28);
+    toggle_row.set_size(440, 28);
     toggle_row.set_margin(0, 0, 0, 6);
     inp_stack.add(&toggle_row);
 
@@ -219,7 +219,7 @@ fn main() {
 
     // Radio buttons row
     let radio_row = ui::RadioGroup::horizontal();
-    radio_row.set_size(452, 20);
+    radio_row.set_size(440, 20);
     radio_row.set_margin(0, 0, 0, 6);
     inp_stack.add(&radio_row);
 
@@ -234,40 +234,40 @@ fn main() {
 
     // Text inputs row
     let text_row = ui::View::new();
-    text_row.set_size(452, 28);
+    text_row.set_size(440, 28);
     text_row.set_margin(0, 0, 0, 6);
     inp_stack.add(&text_row);
 
     let tf = ui::TextField::new();
     tf.set_position(0, 0);
-    tf.set_size(220, 28);
+    tf.set_size(216, 28);
     tf.set_text("Hello World");
     tf.set_placeholder("Regular text field");
     tf.set_tooltip(i18n::t("Type your name here"));
     text_row.add(&tf);
 
     let search = ui::SearchField::new();
-    search.set_position(228, 0);
-    search.set_size(220, 28);
+    search.set_position(224, 0);
+    search.set_size(216, 28);
     search.set_placeholder("Search");
     text_row.add(&search);
 
     let field_row = ui::View::new();
-    field_row.set_size(452, 28);
+    field_row.set_size(440, 28);
     field_row.set_margin(0, 0, 0, 6);
     inp_stack.add(&field_row);
 
     let pwd = ui::TextField::new();
     pwd.set_position(0, 0);
-    pwd.set_size(220, 28);
+    pwd.set_size(216, 28);
     pwd.set_placeholder("Password field");
     pwd.set_password_mode(true);
     pwd.set_text("secret42");
     field_row.add(&pwd);
 
     let readonly = ui::TextField::new();
-    readonly.set_position(228, 0);
-    readonly.set_size(220, 28);
+    readonly.set_position(224, 0);
+    readonly.set_size(216, 28);
     readonly.set_text("/Users/demo/Documents");
     readonly.set_read_only(true);
     readonly.set_tooltip(i18n::t(
@@ -276,7 +276,7 @@ fn main() {
     field_row.add(&readonly);
 
     let select_row = ui::View::new();
-    select_row.set_size(452, 28);
+    select_row.set_size(440, 28);
     select_row.set_margin(0, 0, 0, 6);
     inp_stack.add(&select_row);
 
@@ -295,27 +295,27 @@ fn main() {
 
     let combo_edit = ui::ComboBox::new();
     combo_edit.set_position(310, 0);
-    combo_edit.set_size(142, 28);
+    combo_edit.set_size(130, 28);
     combo_edit.set_editable(true);
     combo_edit.set_placeholder("Tag or branch");
     combo_edit.set_items("main|release|feature/ui-refresh|fix/dnd");
     select_row.add(&combo_edit);
 
     let auto = ui::AutoCompleteTextField::new();
-    auto.set_size(452, 28);
+    auto.set_size(440, 28);
     auto.set_margin(0, 0, 0, 6);
     auto.set_placeholder("Autocomplete: type 'mi', 'an' or 'de'");
     auto.set_suggestions("Mike Strathmann|Anna Becker|Dennis Schulz|Mila Winter|Anya Dev");
     inp_stack.add(&auto);
 
     let ta = ui::TextArea::new();
-    ta.set_size(452, 72);
+    ta.set_size(440, 72);
     ta.set_margin(0, 0, 0, 6);
     ta.set_text("Editable text area with selection, drag selection and keyboard navigation.\nTry Ctrl+A, Shift+Arrow or copy/paste here.");
     inp_stack.add(&ta);
 
     let ta_readonly = ui::TextArea::new();
-    ta_readonly.set_size(452, 56);
+    ta_readonly.set_size(440, 56);
     ta_readonly.set_read_only(true);
     ta_readonly.set_text(
         "Read-only text area.\nUseful for logs, paths, generated commands and diagnostics.",
@@ -334,12 +334,12 @@ fn main() {
     let sl_stack = ui::StackPanel::vertical();
     sl_stack.set_position(0, 0);
     sl_stack.set_size(460, 120);
-    sl_stack.set_padding(4, 4, 4, 4);
+    sl_stack.set_padding(10, 10, 10, 10);
     exp_sliders.add(&sl_stack);
 
     // Volume slider row
     let vol_row = ui::View::new();
-    vol_row.set_size(452, 20);
+    vol_row.set_size(440, 20);
     vol_row.set_margin(0, 0, 0, 8);
     sl_stack.add(&vol_row);
 
@@ -349,12 +349,12 @@ fn main() {
 
     let slider = ui::Slider::new(65);
     slider.set_position(70, 0);
-    slider.set_size(380, 20);
+    slider.set_size(370, 20);
     vol_row.add(&slider);
 
     // Progress bar row
     let prog_row = ui::View::new();
-    prog_row.set_size(452, 12);
+    prog_row.set_size(440, 20);
     prog_row.set_margin(0, 0, 0, 8);
     sl_stack.add(&prog_row);
 
@@ -363,8 +363,8 @@ fn main() {
     prog_row.add(&pb_label);
 
     let progress = ui::ProgressBar::new(65);
-    progress.set_position(70, 2);
-    progress.set_size(380, 8);
+    progress.set_position(70, 6);
+    progress.set_size(370, 8);
     prog_row.add(&progress);
 
     slider.on_value_changed(move |e| {
@@ -373,7 +373,7 @@ fn main() {
 
     // Stepper row
     let step_row = ui::View::new();
-    step_row.set_size(452, 28);
+    step_row.set_size(440, 28);
     sl_stack.add(&step_row);
 
     let st_label = ui::Label::new("Qty");
@@ -397,7 +397,7 @@ fn main() {
     let tab_stack = ui::StackPanel::vertical();
     tab_stack.set_position(0, 0);
     tab_stack.set_size(460, 96);
-    tab_stack.set_padding(4, 4, 4, 4);
+    tab_stack.set_padding(10, 10, 10, 10);
     exp_tabs.add(&tab_stack);
 
     let seg_str = alloc::format!(
@@ -407,26 +407,26 @@ fn main() {
         i18n::t("Privacy")
     );
     let seg = ui::SegmentedControl::new(&seg_str);
-    seg.set_size(452, 28);
+    seg.set_size(440, 28);
     seg.set_margin(0, 0, 0, 6);
     tab_stack.add(&seg);
 
     let panel_a = ui::View::new();
-    panel_a.set_size(452, 40);
+    panel_a.set_size(440, 40);
     tab_stack.add(&panel_a);
     let pa_lbl = ui::Label::new(i18n::t("General settings panel"));
     pa_lbl.set_position(10, 10);
     panel_a.add(&pa_lbl);
 
     let panel_b = ui::View::new();
-    panel_b.set_size(452, 40);
+    panel_b.set_size(440, 40);
     tab_stack.add(&panel_b);
     let pb_lbl = ui::Label::new(i18n::t("Appearance settings panel"));
     pb_lbl.set_position(10, 10);
     panel_b.add(&pb_lbl);
 
     let panel_c = ui::View::new();
-    panel_c.set_size(452, 40);
+    panel_c.set_size(440, 40);
     tab_stack.add(&panel_c);
     let pc_lbl = ui::Label::new(i18n::t("Privacy settings panel"));
     pc_lbl.set_position(10, 10);
@@ -439,19 +439,19 @@ fn main() {
     // ════════════════════════════════════════════════════════════════
 
     let exp_cards = ui::Expander::new(i18n::t("Cards & Containers"));
-    exp_cards.set_size(460, 156);
+    exp_cards.set_size(460, 162);
     exp_cards.set_margin(0, 0, 0, 8);
     desktop_content.add(&exp_cards);
 
     let cards_row = ui::View::new();
     cards_row.set_position(0, 0);
     cards_row.set_size(460, 124);
-    cards_row.set_padding(4, 4, 4, 4);
+
     exp_cards.add(&cards_row);
 
     let card = ui::Card::new();
-    card.set_position(0, 0);
-    card.set_size(220, 110);
+    card.set_position(10, 10);
+    card.set_size(215, 110);
     cards_row.add(&card);
 
     let card_title = ui::Label::new(i18n::t("Glass Card"));
@@ -461,10 +461,10 @@ fn main() {
     card.add(&card_title);
 
     let card_text = ui::Label::new(i18n::t(
-        "Updated rounded corners and softer gloss gradient.",
+        "Rounded corners and a\nsoft gradient.",
     ));
     card_text.set_position(12, 30);
-    card_text.set_size(196, 28);
+    card_text.set_size(196, 38);
     card.add(&card_text);
 
     let card_tag = ui::Tag::new("New");
@@ -473,19 +473,19 @@ fn main() {
     card.add(&card_tag);
 
     let gb = ui::GroupBox::new(i18n::t("Settings Group"));
-    gb.set_position(230, 0);
-    gb.set_size(220, 110);
+    gb.set_position(235, 10);
+    gb.set_size(215, 110);
     cards_row.add(&gb);
 
     let gb_lbl = ui::Label::new(i18n::t(
-        "GroupBox still works for denser, classic desktop forms.",
+        "Group related settings\nin a desktop form.",
     ));
-    gb_lbl.set_position(10, 26);
-    gb_lbl.set_size(196, 28);
+    gb_lbl.set_position(12, 30);
+    gb_lbl.set_size(196, 38);
     gb.add(&gb_lbl);
 
     let gb_status = ui::StatusIndicator::new(i18n::t("Ready"));
-    gb_status.set_position(10, 68);
+    gb_status.set_position(12, 72);
     gb_status.set_state(1);
     gb.add(&gb_status);
 
@@ -501,12 +501,12 @@ fn main() {
     let misc_stack = ui::StackPanel::vertical();
     misc_stack.set_position(0, 0);
     misc_stack.set_size(460, 78);
-    misc_stack.set_padding(4, 4, 4, 4);
+    misc_stack.set_padding(10, 10, 10, 10);
     exp_misc.add(&misc_stack);
 
     // Color picker row
     let color_row = ui::View::new();
-    color_row.set_size(452, 28);
+    color_row.set_size(440, 28);
     color_row.set_margin(0, 0, 0, 8);
     misc_stack.add(&color_row);
 
@@ -531,7 +531,7 @@ fn main() {
 
     // Status indicators row
     let status_row = ui::View::new();
-    status_row.set_size(452, 20);
+    status_row.set_size(440, 20);
     misc_stack.add(&status_row);
 
     let si1 = ui::StatusIndicator::new(i18n::t("Connected"));
@@ -554,18 +554,18 @@ fn main() {
     // ════════════════════════════════════════════════════════════════
 
     let exp_datetime = ui::Expander::new("Date/Time, Lists & Menus");
-    exp_datetime.set_size(460, 230);
+    exp_datetime.set_size(460, 248);
     exp_datetime.set_margin(0, 0, 0, 8);
     desktop_content.add(&exp_datetime);
 
     let dt_stack = ui::StackPanel::vertical();
-    dt_stack.set_size(460, 190);
-    dt_stack.set_padding(4, 4, 4, 4);
+    dt_stack.set_size(460, 216);
+    dt_stack.set_padding(10, 10, 10, 10);
     exp_datetime.add(&dt_stack);
 
     // DatePicker row
     let date_row = ui::View::new();
-    date_row.set_size(452, 28);
+    date_row.set_size(440, 28);
     date_row.set_margin(0, 0, 0, 6);
     dt_stack.add(&date_row);
 
@@ -582,7 +582,7 @@ fn main() {
 
     // TimePicker row
     let time_row = ui::View::new();
-    time_row.set_size(452, 28);
+    time_row.set_size(440, 28);
     time_row.set_margin(0, 0, 0, 6);
     dt_stack.add(&time_row);
 
@@ -599,7 +599,7 @@ fn main() {
 
     // DateTimePicker row
     let datetime_row = ui::View::new();
-    datetime_row.set_size(452, 28);
+    datetime_row.set_size(440, 28);
     datetime_row.set_margin(0, 0, 0, 6);
     dt_stack.add(&datetime_row);
 
@@ -610,13 +610,13 @@ fn main() {
 
     let datetime_picker = ui::DateTimePicker::new();
     datetime_picker.set_position(80, 0);
-    datetime_picker.set_size(220, 28);
+    datetime_picker.set_size(216, 28);
     datetime_picker.set_datetime(9, 4, 2026, 14, 30);
     datetime_row.add(&datetime_picker);
 
     // ListBox row
     let list_row = ui::View::new();
-    list_row.set_size(452, 90);
+    list_row.set_size(440, 90);
     dt_stack.add(&list_row);
 
     let list_label = ui::Label::new("ListBox:");
@@ -645,21 +645,21 @@ fn main() {
     desktop_content.add(&exp_data);
 
     let split = ui::SplitView::new();
-    split.set_position(4, 4);
-    split.set_size(452, 220);
+    split.set_position(10, 10);
+    split.set_size(440, 220);
     split.set_orientation(ui::ORIENTATION_HORIZONTAL);
-    split.set_split_ratio(36);
+    split.set_split_ratio(34);
     split.set_min_split(24);
     split.set_max_split(72);
     exp_data.add(&split);
 
     let left_panel = ui::View::new();
-    left_panel.set_size(162, 220);
+    left_panel.set_size(148, 220);
     split.add(&left_panel);
 
-    let project_tree = ui::TreeView::new(162, 220);
+    let project_tree = ui::TreeView::new(148, 220);
     project_tree.set_position(0, 0);
-    project_tree.set_size(162, 220);
+    project_tree.set_size(148, 220);
     left_panel.add(&project_tree);
 
     let root = project_tree.add_root("demo_anyui");
@@ -752,12 +752,12 @@ fn main() {
     // ════════════════════════════════════════════════════════════════
 
     let exp_canvas = ui::Expander::new(i18n::t("Canvas Drawing"));
-    exp_canvas.set_size(460, 142); // 32 + 110
+    exp_canvas.set_size(460, 152); // 32 + 120
     exp_canvas.set_margin(0, 0, 0, 8);
     misc_content.add(&exp_canvas);
 
-    let canvas = ui::Canvas::new(452, 100);
-    canvas.set_position(4, 4);
+    let canvas = ui::Canvas::new(440, 100);
+    canvas.set_position(10, 10);
     canvas.clear(0xFF1F242D);
     canvas.fill_rect(10, 10, 80, 40, 0xFF167CFF);
     canvas.fill_rect(100, 10, 80, 40, 0xFF24B04A);
@@ -776,8 +776,8 @@ fn main() {
     misc_content.add(&div2);
 
     let footer = ui::Label::new(i18n::t("End of showcase - built with anyui"));
-    footer.set_color(0xFF5A5A5A);
-    footer.set_size(460, 16);
+    footer.set_text_color(0xFF92929A);
+    footer.set_size(460, 22);
     misc_content.add(&footer);
 
     // ── Run event loop ──
@@ -813,32 +813,28 @@ fn dnd_state() -> &'static mut DndState {
 fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     // ── Header ────────────────────────────────────────────────────────
     let title = ui::Label::new("Drag & Drop Framework");
-    title.set_color(0xFF167CFF);
-    title.set_text_color(0xFFFFFFFF);
-    title.set_text_align(ui::TEXT_ALIGN_CENTER);
+    title.set_font_size(21);
     title.set_size(460, 28);
     title.set_margin(0, 0, 0, 4);
     dnd_content.add(&title);
 
     let subtitle =
         ui::Label::new("Text / URI-list / custom payloads with copy-move-link effect negotiation");
-    subtitle.set_color(0xFF252C38);
-    subtitle.set_text_color(0xFFD8DEE8);
-    subtitle.set_text_align(ui::TEXT_ALIGN_CENTER);
+    subtitle.set_font_size(12);
     subtitle.set_size(460, 22);
     subtitle.set_margin(0, 0, 0, 10);
     dnd_content.add(&subtitle);
 
     // ── Section 1: Text payload ──────────────────────────────────────
     let exp_text = ui::Expander::new("1. Text payload (drag & drop strings)");
-    exp_text.set_size(460, 150);
+    exp_text.set_size(460, 152);
     exp_text.set_margin(0, 0, 0, 8);
     dnd_content.add(&exp_text);
 
     let text_row = ui::StackPanel::horizontal();
     text_row.set_position(0, 0);
     text_row.set_size(460, 120);
-    text_row.set_padding(6, 6, 6, 6);
+    text_row.set_padding(10, 10, 10, 10);
     exp_text.add(&text_row);
 
     let text_src = ui::Label::new("Drag me!");
@@ -860,7 +856,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     text_row.add(&text_sink);
 
     let text_status = ui::Label::new("Tip: hold Ctrl to copy, Shift to move.");
-    text_status.set_color(0xFF1B2029);
+    text_status.set_margin(0, 2, 0, 8);
     text_status.set_text_color(0xFF9AA4B8);
     text_status.set_size(460, 20);
     dnd_content.add(&text_status);
@@ -874,7 +870,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     let reorder_stack = ui::StackPanel::vertical();
     reorder_stack.set_position(0, 0);
     reorder_stack.set_size(460, 200);
-    reorder_stack.set_padding(6, 4, 6, 6);
+    reorder_stack.set_padding(10, 10, 10, 10);
     exp_reorder.add(&reorder_stack);
 
     let palette = [0xFFE53935u32, 0xFF24B04A, 0xFF167CFF, 0xFF7A35D8];
@@ -905,14 +901,14 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
 
     // ── Section 3: URI list payload ───────────────────────────────────
     let exp_files = ui::Expander::new("3. URI list payload (multi-file drag)");
-    exp_files.set_size(460, 150);
+    exp_files.set_size(460, 152);
     exp_files.set_margin(0, 0, 0, 8);
     dnd_content.add(&exp_files);
 
     let files_row = ui::StackPanel::horizontal();
     files_row.set_position(0, 0);
     files_row.set_size(460, 120);
-    files_row.set_padding(6, 6, 6, 6);
+    files_row.set_padding(10, 10, 10, 10);
     exp_files.add(&files_row);
 
     let files_src = ui::Label::new("readme.md\nnotes.txt\nicon.png");
@@ -935,14 +931,14 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
 
     // ── Section 4: Effect negotiation ────────────────────────────────
     let exp_effect = ui::Expander::new("4. Effect negotiation (copy / move / link)");
-    exp_effect.set_size(460, 150);
+    exp_effect.set_size(460, 152);
     exp_effect.set_margin(0, 0, 0, 8);
     dnd_content.add(&exp_effect);
 
     let effect_row = ui::StackPanel::horizontal();
     effect_row.set_position(0, 0);
     effect_row.set_size(460, 120);
-    effect_row.set_padding(6, 6, 6, 6);
+    effect_row.set_padding(10, 10, 10, 10);
     exp_effect.add(&effect_row);
 
     let effect_src = ui::Label::new("Widget X\n(allows all)");
@@ -959,7 +955,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     );
     custom_sink.set_color(0xFF252C38);
     custom_sink.set_text_color(0xFFD8DEE8);
-    custom_sink.set_text_align(ui::TEXT_ALIGN_LEFT);
+    custom_sink.set_text_align(ui::TEXT_ALIGN_CENTER);
     custom_sink.set_size(270, 100);
     custom_sink.set_drop_target(true);
     custom_sink.set_drop_formats(ui::dnd_format_mask(ui::DND_FORMAT_CUSTOM));
@@ -973,7 +969,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     dnd_content.add(&exp_xwin);
 
     let xwin_btn = ui::Button::new("Open second window");
-    xwin_btn.set_position(8, 4);
+    xwin_btn.set_position(10, 10);
     xwin_btn.set_size(180, 28);
     exp_xwin.add(&xwin_btn);
 

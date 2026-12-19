@@ -1001,6 +1001,8 @@ impl Control for DataGrid {
         };
         let fs = crate::draw::scale_font(logical_fs);
 
+        let row_text_offset = crate::draw::caption_y(0, rh_s as u32, 0, fs);
+
         // Clip to control bounds (physical)
         let clipped = surface.with_clip(x, y, w, h);
         let data_view_w = crate::theme::scale(self.data_viewport_width());
@@ -1176,7 +1178,7 @@ impl Control for DataGrid {
                                 col_x + col_w_s as i32 - cell_pad - decorator_offset - tw as i32
                             }
                         };
-                        let text_y = row_y + (rh_s - fs as i32) / 2;
+                        let text_y = row_y + row_text_offset;
 
                         // Check for per-character colors
                         let has_char_colors = cell_idx < self.char_color_offsets.len()
@@ -1321,6 +1323,7 @@ impl Control for DataGrid {
         crate::draw::fill_rect(&clipped, x, y, w, hdr_h, tc.control_bg);
 
         let hdr_fs = crate::draw::scale_font(13);
+        let text_y = crate::draw::caption_y(y, hdr_h, 0, hdr_fs);
         let mut col_x = x - scroll_x_s;
         for disp_col in 0..col_count {
             if hdr_h == 0 { break; }
@@ -1329,7 +1332,7 @@ impl Control for DataGrid {
             let col_w_s = crate::theme::scale(col.width);
 
             // Header text (clipped to column bounds)
-            let text_y = y + (hdr_h as i32 - hdr_fs as i32) / 2;
+
             let hdr_clip = header_clip.with_clip(col_x, y, col_w_s, hdr_h);
             crate::draw::draw_text_sized(
                 &hdr_clip,

@@ -99,9 +99,15 @@ impl Control for DropDown {
             tc.text
         };
         if !label.is_empty() {
+            let content = surface.with_clip(
+                x + crate::theme::scale_i32(10),
+                y,
+                w.saturating_sub(crate::theme::scale(35)),
+                h,
+            );
             let ty = crate::draw::caption_y(y, h, 0, font_size);
             crate::draw::draw_text_sized(
-                surface,
+                &content,
                 x + crate::theme::scale_i32(10),
                 ty,
                 text_color,
@@ -110,22 +116,17 @@ impl Control for DropDown {
             );
         }
 
-        // ── Chevron (wide at top, narrow at bottom) ─────────────────
-        let chevron_rows = crate::theme::scale_i32(5);
-        let chevron_x = x + w as i32 - crate::theme::scale_i32(20);
-        let chevron_y = y + (h as i32 / 2) - crate::theme::scale_i32(2);
-        let chevron_color = if ctx.disabled {
-            tc.text_disabled
-        } else {
-            tc.text_secondary
-        };
-        let half_max = chevron_rows - 1;
-        for row in 0..chevron_rows {
-            let half = half_max - row;
-            let cx = chevron_x + (half_max - half);
-            let cw = 1 + half * 2;
-            crate::draw::fill_rect(surface, cx, chevron_y + row, cw as u32, 1, chevron_color);
-        }
+        super::chrome::draw_symbol(
+            &surface.with_clip(x, y, w, h),
+            x + w as i32 - crate::theme::scale_i32(15),
+            y + h as i32 / 2,
+            super::chrome::Symbol::Down,
+            if ctx.disabled {
+                tc.text_disabled
+            } else {
+                tc.text_secondary
+            },
+        );
     }
 
     fn is_interactive(&self) -> bool {

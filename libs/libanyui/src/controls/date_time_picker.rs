@@ -96,7 +96,14 @@ enum Mode {
     DateTime,
 }
 
+const STEPPER_WIDTH: u32 = 28;
+
 impl DateTimePicker {
+    fn has_stepper(&self) -> bool {
+        let b = &self.text_base.base;
+        !b.disabled && b.w >= STEPPER_WIDTH * 2 && b.h >= 20
+    }
+
     pub fn new(text_base: TextControlBase) -> Self {
         Self {
             text_base,
@@ -310,6 +317,14 @@ impl Control for DateTimePicker {
         }
         crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
 
+        let field = &surface.with_clip(x, y, w, h);
+        let reserve = if self.has_stepper() {
+            crate::theme::scale(STEPPER_WIDTH)
+        } else {
+            0
+        };
+        let surface = &field.with_clip(x, y, w.saturating_sub(reserve), h);
+
         // ── Text rendering ─────────────────────────────────────────
         let logical_fs = if self.text_base.text_style.font_size > 0 {
             self.text_base.text_style.font_size
@@ -357,7 +372,7 @@ impl Control for DateTimePicker {
                         sel_bg: u32,
                         sel_fg: u32| {
             let (tw, th) = crate::draw::text_size_at(text, font_size);
-            if idx == active {
+            if idx == active && ctx.focused && !ctx.disabled {
                 let rx = *cx - crate::theme::scale_i32(2);
                 let ry = ty - crate::theme::scale_i32(1);
                 let rw = tw + crate::theme::scale(4);
@@ -483,29 +498,18 @@ impl Control for DateTimePicker {
             let _ = seg_idx;
         }
 
-        // ── Up/Down chevrons on the right ──────────────────────────
-        if ctx.focused && !ctx.disabled {
-            let chev_color = tc.text_secondary;
-            let chev_x = x + w as i32 - crate::theme::scale_i32(18);
-            let chev_size = crate::theme::scale_i32(3);
-
-            // Up chevron (▲)
-            let uy = y + crate::theme::scale_i32(5);
-            for row in 0..chev_size {
-                let half = chev_size - 1 - row;
-                let lx = chev_x + row;
-                let lw = 1 + half * 2;
-                crate::draw::fill_rect(surface, lx, uy + row, lw as u32, 1, chev_color);
-            }
-
-            // Down chevron (▼)
-            let dy = y + h as i32 - crate::theme::scale_i32(8);
-            for row in 0..chev_size {
-                let half = chev_size - 1 - row;
-                let lx = chev_x + (chev_size - 1 - half);
-                let lw = 1 + half * 2;
-                crate::draw::fill_rect(surface, lx, dy + row, lw as u32, 1, chev_color);
-            }
+        if self.has_stepper() {
+            use super::chrome::{draw_symbol, Symbol};
+            let cx = x + w as i32 - crate::theme::scale_i32(STEPPER_WIDTH as i32 / 2);
+            let cy = y + h as i32 / 2;
+            let offset = crate::theme::scale_i32(4);
+            let color = if ctx.focused {
+                tc.accent
+            } else {
+                tc.text_secondary
+            };
+            draw_symbol(field, cx, cy - offset, Symbol::Up, color);
+            draw_symbol(field, cx, cy + offset, Symbol::Down, color);
         }
     }
 
@@ -513,14 +517,20 @@ impl Control for DateTimePicker {
         !self.text_base.base.disabled
     }
 
-    fn handle_click(&mut self, lx: i32, _ly: i32, _button: u32) -> EventResponse {
+    fn handle_click(&mut self, lx: i32, ly: i32, _button: u32) -> EventResponse {
+        let b = &self.text_base.base;
+        if self.has_stepper() && lx >= (b.w - STEPPER_WIDTH) as i32 {
+            self.adjust(if ly < b.h as i32 / 2 { 1 } else { -1 });
+            self.text_base.base.mark_dirty();
+            return EventResponse::CHANGED;
+        }
         let logical_fs = if self.text_base.text_style.font_size > 0 {
             self.text_base.text_style.font_size
         } else {
             13
         };
         let font_size = crate::draw::scale_font(logical_fs);
-        self.active_segment = self.segment_at_x(lx, font_size);
+        self.active_segment = self.segment_at_x(crate::theme::scale_i32(lx), font_size);
         self.text_base.base.mark_dirty();
         EventResponse::CONSUMED
     }

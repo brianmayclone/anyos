@@ -99,16 +99,20 @@ impl ListBox {
         }
     }
 
-    /// Total content height in pixels.
+    fn viewport_height(&self) -> i32 {
+        self.text_base.base.h.saturating_sub(4) as i32
+    }
+
+    /// Keep scrolling and pointer positions in logical units.
     fn content_height(&self) -> i32 {
-        let ih = crate::theme::scale(ITEM_HEIGHT) as i32;
+        let ih = ITEM_HEIGHT as i32;
         self.item_count() as i32 * ih
     }
 
     /// Ensure selected index is visible by adjusting scroll.
     fn scroll_to_visible(&mut self, index: usize) {
-        let ih = crate::theme::scale(ITEM_HEIGHT) as i32;
-        let visible_h = self.text_base.base.h as i32;
+        let ih = ITEM_HEIGHT as i32;
+        let visible_h = self.viewport_height();
         let item_y = index as i32 * ih;
         if item_y < self.scroll_y {
             self.scroll_y = item_y;
@@ -157,6 +161,19 @@ impl Control for ListBox {
         let inner_w = w as i32 - pad * 2;
         let inner_h = h as i32 - pad * 2;
 
+        if inner_w <= 0 || inner_h <= 0 {
+            return;
+        }
+        let visible = self.viewport_height();
+        let content_h = self.content_height();
+        let scroll = self.scroll_y.clamp(0, (content_h - visible).max(0));
+        let reserve = if content_h > visible {
+            crate::theme::scale(7)
+        } else {
+            0
+        };
+        let row_w = (inner_w as u32).saturating_sub(reserve);
+        let clip = surface.with_clip(inner_x, inner_y, row_w, inner_h as u32);
         let ih = crate::theme::scale(ITEM_HEIGHT) as i32;
         let logical_fs = if self.text_base.text_style.font_size > 0 {
             self.text_base.text_style.font_size
@@ -166,9 +183,12 @@ impl Control for ListBox {
         let font_size = crate::draw::scale_font(logical_fs);
         let text_pad = crate::theme::scale_i32(6);
 
-        let n = self.item_count();
-        for i in 0..n {
-            let item_y = inner_y + (i as i32 * ih) - self.scroll_y;
+        let offset = crate::draw::caption_y(0, ih as u32, 0, font_size);
+        for (i, label) in self.item_text().split(|&b| b == b'|').enumerate() {
+            let item_y = inner_y + crate::theme::scale_i32(i as i32 * ITEM_HEIGHT as i32 - scroll);
+            if item_y >= inner_y + inner_h {
+                break;
+            }
             // Skip items outside visible area.
             if item_y + ih <= inner_y || item_y >= inner_y + inner_h {
                 continue;
@@ -177,30 +197,25 @@ impl Control for ListBox {
             let selected = self.is_selected(i);
 
             // Selection highlight.
-            if selected {
-                let hy = item_y.max(inner_y);
-                let hh = (item_y + ih).min(inner_y + inner_h) - hy;
-                if hh > 0 {
-                    let sel_color = if ctx.focused {
-                        tc.accent
-                    } else {
-                        crate::theme::darken(tc.control_bg, 12)
-                    };
-                    crate::draw::fill_rect(
-                        surface,
-                        inner_x,
-                        hy,
-                        inner_w as u32,
-                        hh as u32,
-                        sel_color,
-                    );
-                }
+            if selected && !self.item_text().is_empty() {
+                let color = if ctx.focused {
+                    tc.accent
+                } else {
+                    crate::theme::darken(tc.control_bg, 12)
+                };
+                crate::draw::fill_rounded_rect(
+                    &clip,
+                    inner_x,
+                    item_y,
+                    row_w,
+                    ih as u32,
+                    corner.saturating_sub(pad as u32),
+                    color,
+                );
             }
 
-            // Item text.
-            let label = self.item_label(i);
             if !label.is_empty() {
-                let ty = item_y + (ih - font_size as i32) / 2;
+                let ty = item_y + offset;
                 if ty >= inner_y - font_size as i32 && ty < inner_y + inner_h {
                     let text_color = if selected && ctx.focused {
                         0xFFFFFFFF // white on accent
@@ -210,7 +225,7 @@ impl Control for ListBox {
                         tc.text
                     };
                     crate::draw::draw_text_sized(
-                        surface,
+                        &clip,
                         inner_x + text_pad,
                         ty,
                         text_color,
@@ -222,25 +237,20 @@ impl Control for ListBox {
         }
 
         // Scrollbar thumb (if content overflows).
-        let content_h = self.content_height();
-        if content_h > h as i32 {
-            let track_h = inner_h as f32;
-            let thumb_h = ((h as f32 / content_h as f32) * track_h).max(16.0) as i32;
-            let max_scroll = content_h - h as i32;
-            let thumb_y = if max_scroll > 0 {
-                inner_y
-                    + ((self.scroll_y as f32 / max_scroll as f32) * (track_h - thumb_h as f32))
-                        as i32
-            } else {
-                inner_y
-            };
-            let sb_x = x + w as i32 - crate::theme::scale_i32(6);
-            crate::draw::fill_rect(
+        if content_h > visible && visible > 0 {
+            let inset = crate::theme::scale_i32(6);
+            let track = (inner_h - 2 * inset).max(0);
+            let thumb = (track * visible / content_h)
+                .max(crate::theme::scale_i32(16))
+                .min(track);
+            let top = inner_y + inset + scroll * (track - thumb) / (content_h - visible);
+            crate::draw::fill_rounded_rect(
                 surface,
-                sb_x,
-                thumb_y,
+                x + w as i32 - crate::theme::scale_i32(7),
+                top,
                 crate::theme::scale(4),
-                thumb_h as u32,
+                thumb as u32,
+                crate::theme::scale(2),
                 crate::theme::with_alpha(tc.text_secondary, 80),
             );
         }
@@ -251,9 +261,14 @@ impl Control for ListBox {
     }
 
     fn handle_click(&mut self, _lx: i32, ly: i32, _button: u32) -> EventResponse {
-        let ih = crate::theme::scale(ITEM_HEIGHT) as i32;
-        let pad = crate::theme::scale_i32(2);
-        let clicked_index = ((ly - pad + self.scroll_y) / ih) as usize;
+        let ih = ITEM_HEIGHT as i32;
+        let scroll = self
+            .scroll_y
+            .clamp(0, (self.content_height() - self.viewport_height()).max(0));
+        if ly < 2 || ly >= 2 + self.viewport_height() {
+            return EventResponse::CONSUMED;
+        }
+        let clicked_index = ((ly - 2 + scroll) / ih) as usize;
         if clicked_index >= self.item_count() {
             return EventResponse::CONSUMED;
         }
@@ -311,7 +326,7 @@ impl Control for ListBox {
     }
 
     fn handle_scroll(&mut self, delta: i32) -> EventResponse {
-        let max_scroll = (self.content_height() - self.text_base.base.h as i32).max(0);
+        let max_scroll = (self.content_height() - self.viewport_height()).max(0);
         self.scroll_y = (self.scroll_y - delta * 20).clamp(0, max_scroll);
         self.text_base.base.mark_dirty();
         EventResponse::CONSUMED
