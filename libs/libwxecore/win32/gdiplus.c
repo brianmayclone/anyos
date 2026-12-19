@@ -506,3 +506,66 @@ int WIN(GdipFillRectangleI, 24) GdipFillRectangleI(Graphics *g, const Brush *b, 
 int WIN(GdipFillEllipseI, 24) GdipFillEllipseI(Graphics *g, const Brush *b, int x, int y, int w, int h) {
     return b ? draw(g, NULL, b->argb, x, y, w, h, 1) : INVALID;
 }
+
+// ImageCodecInfo has native-sized string and signature pointers. Keep all
+// variable data in the caller's allocation on both PE architectures.
+typedef struct {
+    u8 clsid[16], format[16];
+    const u16 *name, *dll, *description, *extensions, *mime;
+    u32 flags, version, count, size;
+    const u8 *signature, *mask;
+} Codec;
+_Static_assert(sizeof(Codec) == (sizeof(void *) == 4 ? 76 : 104), "ImageCodecInfo ABI");
+typedef struct {
+    Codec info;
+    u16 name[16], description[4], extensions[6], mime[10];
+    u8 signature[8], mask[8];
+} PngCodec;
+static const PngCodec png_codec = {
+    .info = {
+        .clsid = {6, 0xf4, 0x7c, 0x55, 4, 0x1a, 0xd3, 0x11, 0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e},
+        .format = {0xaf, 0x3c, 0x6b, 0xb9, 0x28, 7, 0xd3, 0x11, 0x9d, 0x7b, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e},
+        .flags = 0x10007, // built-in bitmap encoder and decoder
+        .version = 1, .count = 1, .size = 8,
+    },
+    .name = L"Built-in PNG", .description = L"PNG", .extensions = L"*.PNG", .mime = L"image/png",
+    .signature = {137, 80, 78, 71, 13, 10, 26, 10},
+    .mask = {255, 255, 255, 255, 255, 255, 255, 255},
+};
+int WIN(GdipGetImageEncodersSize, 8) GdipGetImageEncodersSize(u32 *count, u32 *size) {
+    if (!active())
+        return UNINITIALIZED;
+    if (!count || !size)
+        return INVALID;
+    *count = 1;
+    *size = sizeof(PngCodec);
+    return OK;
+}
+int WIN(GdipGetImageEncoders, 12) GdipGetImageEncoders(u32 count, u32 size, PngCodec *out) {
+    if (!active())
+        return UNINITIALIZED;
+    if (!out || count != 1 || size < sizeof *out)
+        return INVALID;
+    *out = png_codec;
+    out->info.name = out->name;
+    out->info.description = out->description;
+    out->info.extensions = out->extensions;
+    out->info.mime = out->mime;
+    out->info.signature = out->signature;
+    out->info.mask = out->mask;
+    return OK;
+}
+int wxe_save_png(void *, const u32 *, int, int, int, int);
+int WIN(GdipSaveImageToStream, 16)
+    GdipSaveImageToStream(const Bitmap *image, void *stream, const u8 *clsid, const u32 *parameters) {
+    if (!active())
+        return UNINITIALIZED;
+    if (!image || !stream || !clsid)
+        return INVALID;
+    for (unsigned i = 0; i < 16; ++i)
+        if (clsid[i] != png_codec.info.clsid[i])
+            return 13; // UnknownImageFormat
+    if (parameters && *parameters)
+        return UNSUPPORTED;
+    return wxe_save_png(stream, image->pixels, image->width, image->height, image->pitch, image->rgb);
+}

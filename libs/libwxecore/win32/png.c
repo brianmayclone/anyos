@@ -171,3 +171,72 @@ done:
         free(argb);
     return result;
 }
+
+static void put_be(u8 *p, u32 value) {
+    p[0] = value >> 24;
+    p[1] = value >> 16;
+    p[2] = value >> 8;
+    p[3] = value;
+}
+static void png_chunk(u8 *p, u32 kind, u32 size) {
+    put_be(p, size);
+    put_be(p + 4, kind);
+    put_be(p + 8 + size, crc32(0, p + 4, size + 4));
+}
+
+// Emit RGBA rows directly into zlib so only one extra scan line is needed.
+// Keep encoded streams within the decoder's existing 32 MiB limit.
+int wxe_write_image(void *, const u8 *, u32);
+int wxe_save_png(void *stream, const u32 *pixels, int width, int height, int pitch, int rgb) {
+    enum { LIMIT = 32 * 1024 * 1024, HEADER = 8 + 25 + 8, TRAILER = 4 + 12 };
+    if (width < 1 || height < 1 || width > 16384 || height > 16384)
+        return 2;
+    u32 stride = 1 + width * 4;
+    z_stream z = {0};
+    z.zalloc = alloc_bytes;
+    z.zfree = free_bytes;
+    if (deflateInit(&z, Z_BEST_SPEED) != Z_OK)
+        return 3;
+    u32 bound = deflateBound(&z, stride * height);
+    if (bound > LIMIT - HEADER - TRAILER)
+        bound = LIMIT - HEADER - TRAILER;
+    u8 *data = malloc(HEADER + bound + TRAILER), *row = malloc(stride);
+    int status = 3;
+    if (!data || !row)
+        goto done;
+    put_be(data, 0x89504e47);
+    put_be(data + 4, 0x0d0a1a0a);
+    put_be(data + 16, width);
+    put_be(data + 20, height);
+    data[24] = 8;
+    data[25] = 6;
+    data[26] = data[27] = data[28] = 0;
+    png_chunk(data + 8, 0x49484452, 13);
+    z.next_out = data + HEADER;
+    z.avail_out = bound;
+    row[0] = 0;
+    for (int y = 0; y < height; y++) {
+        const u32 *src = pixels + y * pitch;
+        for (int x = 0; x < width; x++) {
+            u32 pixel = src[x];
+            row[1 + x * 4] = pixel >> 16;
+            row[2 + x * 4] = pixel >> 8;
+            row[3 + x * 4] = pixel;
+            row[4 + x * 4] = rgb ? 255 : pixel >> 24;
+        }
+        z.next_in = row;
+        z.avail_in = stride;
+        if (deflate(&z, Z_NO_FLUSH) != Z_OK || z.avail_in)
+            goto done;
+    }
+    if (deflate(&z, Z_FINISH) != Z_STREAM_END)
+        goto done;
+    png_chunk(data + 33, 0x49444154, z.total_out);
+    png_chunk(data + HEADER + z.total_out + 4, 0x49454e44, 0);
+    status = wxe_write_image(stream, data, HEADER + z.total_out + TRAILER);
+done:
+    deflateEnd(&z);
+    free(row);
+    free(data);
+    return status;
+}

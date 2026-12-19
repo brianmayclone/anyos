@@ -8,6 +8,11 @@ API int GdipCreateBitmapFromHBITMAP(uintptr_t, uintptr_t, void **);
 API int GdipBitmapGetPixel(void *, int, int, uint32_t *);
 API uintptr_t CreateDIBSection(uintptr_t, const uint32_t *, unsigned, uint32_t **, uintptr_t, unsigned);
 API int DeleteObject(uintptr_t);
+API int GdipGetImageEncodersSize(unsigned *, unsigned *);
+API int GdipGetImageEncoders(unsigned, unsigned, void *);
+API int GdipSaveImageToStream(void *, void *, const void *, const void *);
+API int GdipLoadImageFromStream(void *, void **);
+API int CreateStreamOnHGlobal(uintptr_t, int, void **);
 API int GdipGetImageGraphicsContext(void *, void **);
 API int GdipCreateSolidFill(uint32_t, void **);
 API int GdipFillRectangleI(void *, void *, int, int, int, int);
@@ -78,6 +83,26 @@ void mainCRTStartup(void) {
         ExitProcess(5);
     if (GdipDeleteBrush(brush) || GdipDeleteGraphics(graphics) || GdipDisposeImage(image))
         ExitProcess(3);
+    unsigned count, size;
+    uintptr_t codec[64];
+    if (GdipGetImageEncodersSize(&count, &size) || count != 1 || size < 104 || size > sizeof codec ||
+        GdipGetImageEncoders(count, size - 1, codec) != 2 || GdipGetImageEncoders(count, size, codec) ||
+        (uint32_t)codec[0] != 0x557cf406 || !codec[8] || ((uint16_t *)codec[8])[6] != 'p')
+        ExitProcess(23);
+    uint32_t values[] = {0x12345678, 0x80abcdef, 0xff012345, 0xff707070};
+    void *stream, *decoded;
+    if (CreateStreamOnHGlobal(0, 1, &stream) ||
+        GdipCreateBitmapFromScan0(2, 2, 8, 0x26200a, values, &source) ||
+        GdipSaveImageToStream(source, stream, codec, 0) || GdipDisposeImage(source) ||
+        GdipLoadImageFromStream(stream, &decoded))
+        ExitProcess(24);
+    unsigned (*release)(void *) = (*(void ***)stream)[2];
+    release(stream);
+    for (int i = 0; i < 4; ++i)
+        if (GdipBitmapGetPixel(decoded, i % 2, i / 2, &pixel) || pixel != values[i])
+            ExitProcess(25);
+    if (GdipDisposeImage(decoded))
+        ExitProcess(26);
     GdiplusShutdown(token);
     ExitProcess(0);
 }

@@ -296,6 +296,20 @@ struct Stream {
     u32 refs;
 };
 static const Methods methods;
+int wxe_write_image(void *stream, const Byte *data, u32 length) {
+    Stream *s = stream;
+    if (!s || !s->methods || !s->methods->write)
+        return 2;
+    while (length) {
+        u32 n = 0;
+        if (s->methods->write(s, data, length, &n) || !n || n > length)
+            return 1;
+        data += n;
+        length -= n;
+    }
+    return 0;
+}
+
 // GDI+ accepts arbitrary seekable IStream implementations. Read through
 // the COM interface and restore the caller's position on all paths.
 int wxe_read_image(void *stream, Byte **bytes, u32 *size) {

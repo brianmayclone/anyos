@@ -1,11 +1,11 @@
 use std::{env, path::{Path, PathBuf}, process::Command};
 
-// The same freestanding inflater decodes PNG icon resources in both PEs.
+// Both PE variants use the freestanding zlib codec for PNG images.
 pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     let zlib = "../../third_party/libgit2/deps/zlib";
     println!("cargo:rerun-if-changed={zlib}");
     let mut objects = Vec::new();
-    for unit in ["inflate", "inftrees", "inffast", "zutil", "adler32", "crc32"] {
+    for unit in ["inflate", "inftrees", "inffast", "deflate", "trees", "zutil", "adler32", "crc32"] {
         let name = format!("{unit}{suffix}.obj");
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .arg(format!("--target={target}"))
