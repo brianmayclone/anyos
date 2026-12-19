@@ -317,6 +317,26 @@ mod tests {
     }
 
     #[test]
+    fn reentrant_bytecode_preserves_the_native_caller_receiver() {
+        let mut engine = JsEngine::new();
+        let callback = engine.eval("(function(){ const f = () => 1; f(...[]); return this; })");
+        let ctor = engine.eval("(class { constructor() { this.value = Math.max(...[2, 4]); } })");
+        let vm = engine.vm();
+        let caller = JsValue::new_object();
+        let target = JsValue::new_object();
+        vm.current_this = caller.clone();
+        let value = vm.call_value(&callback, &[], target.clone());
+        assert!(value.strict_eq(&target));
+        assert!(vm.current_this.strict_eq(&caller));
+        let instance = vm.construct_value(&ctor, &[], &ctor).unwrap();
+        assert_eq!(instance.get_property("value").to_number(), 4.0);
+        assert!(vm.current_this.strict_eq(&caller));
+        vm.construct_into(&ctor, &[], target.clone());
+        assert_eq!(target.get_property("value").to_number(), 4.0);
+        assert!(vm.current_this.strict_eq(&caller));
+    }
+
+    #[test]
     fn derived_classes_keep_their_own_super_and_computed_keys_after_slot_reuse() {
         let mut engine = JsEngine::new();
         let value = engine.eval(r#"

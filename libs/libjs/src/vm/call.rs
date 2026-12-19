@@ -1070,6 +1070,9 @@ impl Vm {
             return JsValue::Undefined;
         }
 
+        // Script calls and constructors use current_this as scratch storage.
+        // The enclosing native call can still need its receiver after re-entry.
+        let saved_receiver = self.current_this.clone();
         let saved_depth = self.frames.len();
         let stack_before = self.stack.len();
         if construct {
@@ -1080,6 +1083,7 @@ impl Vm {
 
         // Native function: result already on stack, no new frame pushed.
         if self.frames.len() <= saved_depth {
+            self.current_this = saved_receiver;
             self.call_value_depth -= 1;
             if self.control_flow_restored {
                 self.control_flow_restored = false;
@@ -1094,6 +1098,7 @@ impl Vm {
         self.run_target_depth = saved_depth;
         let result = self.run();
         self.run_target_depth = prev_target;
+        self.current_this = saved_receiver;
         if self.frames.len() > saved_depth {
             self.frames.truncate(saved_depth);
         }
@@ -1114,14 +1119,19 @@ impl Vm {
         args: &[JsValue],
         new_target: &JsValue,
     ) -> Option<JsValue> {
+        // Script calls and constructors use current_this as scratch storage.
+        // The enclosing native call can still need its receiver after re-entry.
+        let saved_receiver = self.current_this.clone();
         let saved_depth = self.frames.len();
         let stack_before = self.stack.len();
 
         if !self.construct_with_new_target(ctor, args, new_target) {
+            self.current_this = saved_receiver;
             return None;
         }
 
         if self.frames.len() <= saved_depth {
+            self.current_this = saved_receiver;
             let result = self.stack.pop().unwrap_or(JsValue::Undefined);
             return Some(result);
         }
@@ -1130,6 +1140,7 @@ impl Vm {
         self.run_target_depth = saved_depth;
         let result = self.run();
         self.run_target_depth = prev_target;
+        self.current_this = saved_receiver;
         if self.frames.len() > saved_depth {
             self.frames.truncate(saved_depth);
         }
