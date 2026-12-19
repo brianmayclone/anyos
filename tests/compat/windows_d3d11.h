@@ -106,6 +106,32 @@ static int test_blend_state(D2Object *d, D2Object *ctx) {
     return !copy && factors[0] == 1 && factors[2] == 1 && mask == 0xffffffffu;
 }
 
+static int test_texture_views(D2Object *d) {
+    static const unsigned srv_id[] = {0xb0e06fe0,0x4e1a8192,0xd736cab1,0xb2104741};
+    static const unsigned desc[11] = {3,3,1,1,87,1,0,0,0x28,0,0};
+    unsigned view[6];
+    view[0] = 87; view[1] = 4; view[2] = 0; view[3] = 0xffffffff;
+    view[4] = view[5] = 0;
+    D2Object *tex = NULL, *rtv = NULL, *srv = NULL, *copy = NULL;
+    unsigned (*make)(D2Object *, D2Object *, const unsigned *, D2Object **) =
+        D2_FN(d, 7, unsigned, D2Object *, const unsigned *, D2Object **);
+    if (D2_FN(d,5,unsigned,const unsigned *,void *,D2Object **)(d,desc,NULL,&tex) ||
+        D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&rtv) ||
+        make(d, tex, view, NULL) != 1 || make(d, tex, view, &srv) || !srv ||
+        D2_QUERY(srv, srv_id, &copy) || copy != srv || D2_DROP(copy) != 1 ||
+        D2_QUERY(rtv, srv_id, &copy) != 0x80004002 || copy)
+        return 0;
+    view[2] = 1;
+    if (make(d, tex, view, &copy) != 0x80070057 || copy) return 0;
+    D2_DROP(rtv);
+    D2_DROP(tex);
+    D2_FN(srv, 7, void, D2Object **)(srv, &copy);
+    if (copy != tex) return 0;
+    D2_FN(srv, 8, void, unsigned *)(srv, view);
+    return view[0] == 87 && view[1] == 4 && !view[2] && view[3] == 1 &&
+           !D2_DROP(srv) && !D2_DROP(copy);
+}
+
 static int test_d3d_device(D3Create create, unsigned driver) {
     static const unsigned levels[] = {0xb000, 0xa000, 0x9100};
     static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
@@ -130,7 +156,8 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     if (make(d,desc,NULL,&tex) || !tex ||
         D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&rtv) || !rtv)
         return 0;
-    if (!test_d3d_adapter(create, driver, d, tex) || !test_blend_state(d, c)) return 0;
+    if (!test_d3d_adapter(create, driver, d, tex) || !test_blend_state(d, c) ||
+        !test_texture_views(d)) return 0;
     desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
     if (make(d,desc,NULL,&read) || !read) return 0;
     const float color[] = {1,0,0,1};

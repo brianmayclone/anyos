@@ -105,7 +105,8 @@ static const void *const d3d_device_methods[43];
 // creation and feature requests must fail until their backend exists.
 static const void *const d3d_device_methods[43] = {
     device_query, retain, release, [3 ... 4] = d3d_unsupported,
-    [5] = d3d_texture, [6 ... 8] = d3d_unsupported, [9] = d3d_rtv,
+    [5] = d3d_texture, [6] = d3d_unsupported, [7] = d3d_srv,
+    [8] = d3d_unsupported, [9] = d3d_rtv,
     [10 ... 19] = d3d_unsupported, [20] = make_blend, [21 ... 28] = d3d_unsupported,
     [29] = device_format, [30] = device_samples,
     [31 ... 32] = d3d_unsupported, [33] = d3d_feature, [34] = read_data,

@@ -18,7 +18,7 @@ _Static_assert(sizeof(D3DTextureDesc) == 44 && sizeof(D3DInitial) == 16 &&
                sizeof(D3DMapped) == 16 && sizeof(D3DViewDesc) == 20, "D3D11 resource ABI");
 
 enum {
-    TEX_INVALID = 0x80070057, TEX_RTV = 0x20, TEX_WRITE = 0x10000, TEX_READ = 0x20000,
+    TEX_INVALID = 0x80070057, TEX_SRV = 8, TEX_RTV = 0x20, TEX_WRITE = 0x10000, TEX_READ = 0x20000,
     TEX_DEFAULT = 0, TEX_IMMUTABLE = 1, TEX_DYNAMIC = 2, TEX_STAGING = 3,
     TEX_DXGI_MAP = 1, TEX_D3D_MAP, TEX_RENDER, TEX_D2D_MAP
 };
@@ -39,11 +39,12 @@ typedef struct {
 
 static const void *const tex_methods[11];
 static const void *const tex_dxgi_methods[11];
-static const void *const tex_view_methods[9];
+static const void *const tex_view_methods[9], *const tex_srv_methods[9];
 static const Guid tex_child_id = {0x1841e5c8,0x16b0,0x489b,{0xbc,0xc8,0x44,0xcf,0xb0,0xd5,0xde,0xae}};
 static const Guid tex_resource_id = {0xdc8e63f3,0xd12b,0x4952,{0xb4,0x7b,0x5e,0x45,0x02,0x6a,0x86,0x2d}};
 static const Guid tex_id = {0x6f15aaf2,0xd208,0x4e89,{0x9a,0xb4,0x48,0x95,0x35,0xd3,0x4f,0x9c}};
 static const Guid tex_view_id = {0x839d1216,0xbb2e,0x412b,{0xb7,0xf4,0xa9,0xdb,0xeb,0xe0,0x8e,0xd1}};
+static const Guid tex_srv_id = {0xb0e06fe0,0x8192,0x4e1a,{0xb1,0xca,0x36,0xd7,0x41,0x47,0x10,0xb2}};
 static const Guid tex_rtv_id = {0xdfdba067,0x0b8d,0x4865,{0x87,0x5b,0xd7,0xb4,0x51,0x6c,0xc1,0x64}};
 
 static void tex_device_ref(Object *device, unsigned slot) {
@@ -156,7 +157,9 @@ static Hr tex_view_query(D3DView *v, const Guid *iid, void **out) {
     *out = NULL;
     if (!iid) return POINTER;
     if (!matches(iid, &unknown) && !matches(iid, &tex_child_id) &&
-        !matches(iid, &tex_view_id) && !matches(iid, &tex_rtv_id)) return NO_INTERFACE;
+        !matches(iid, &tex_view_id) &&
+        !matches(iid, v->base.methods == tex_srv_methods ? &tex_srv_id : &tex_rtv_id))
+        return NO_INTERFACE;
     retain(&v->base);
     *out = v;
     return 0;
@@ -192,6 +195,17 @@ static const void *const tex_view_methods[] = {
     private_interface, tex_view_resource, tex_view_desc
 };
 
+// D3D11_SHADER_RESOURCE_VIEW_DESC has a 16-byte union, unlike the
+// smaller render target descriptor. Expose one BGRA mip per resource.
+typedef struct { unsigned format, dimension, mip, levels, reserved[2]; } ShaderViewDesc;
+static void tex_srv_desc(D3DView *v, ShaderViewDesc *out) {
+    if (out) *out = (ShaderViewDesc){v->texture->desc.format, 4, 0, 1, {0, 0}};
+}
+static const void *const tex_srv_methods[] = {
+    tex_view_query, retain, tex_view_release, tex_view_device, read_data, private_data,
+    private_interface, tex_view_resource, tex_srv_desc
+};
+
 static void tex_upload(CpuSurface *dst, const unsigned char *data, unsigned pitch) {
     for (unsigned y = 0; y < dst->desc.height; ++y)
         __builtin_memcpy(dst->pixels + y * dst->pitch, data + (size_t)y * pitch, dst->desc.width * 4);
@@ -204,8 +218,9 @@ static Hr d3d_texture(Object *device, const D3DTextureDesc *d, const D3DInitial 
         (initial && (!initial->data || initial->pitch < d->width * 4))) return TEX_INVALID;
     if (d->format != 87 || d->samples != 1 || d->quality || d->slices != 1 ||
         (d->mips != 1 && (d->mips || d->width > 1 || d->height > 1)) ||
-        d->misc || (d->bind & ~TEX_RTV)) return UNSUPPORTED;
-    if ((d->cpu & ~(TEX_WRITE | TEX_READ)) || (d->bind && d->usage != TEX_DEFAULT) ||
+        d->misc || (d->bind & ~(TEX_RTV | TEX_SRV))) return UNSUPPORTED;
+    if ((d->cpu & ~(TEX_WRITE | TEX_READ)) || ((d->bind & TEX_RTV) && d->usage != TEX_DEFAULT) ||
+        (d->bind && d->usage == TEX_STAGING) ||
         (d->usage <= TEX_IMMUTABLE && d->cpu) ||
         (d->usage == TEX_IMMUTABLE && !initial) ||
         (d->usage == TEX_DYNAMIC && d->cpu != TEX_WRITE) ||
@@ -236,20 +251,31 @@ static Hr d3d_texture(Object *device, const D3DTextureDesc *d, const D3DInitial 
 static int tex_owned(const D3DTexture *t, Object *device) {
     return t && t->base.methods == tex_methods && t->device == device;
 }
+static Hr make_texture_view(D3DTexture *t, const void *const *methods, void **out) {
+    if (!out) return 1;
+    D3DView *v = HeapAlloc(GetProcessHeap(), 0, sizeof(*v));
+    if (!v) return NO_MEMORY;
+    v->base = (Object){methods, 1};
+    v->texture = t;
+    retain(&t->base);
+    *out = v;
+    return 0;
+}
+
 static Hr d3d_rtv(Object *device, void *resource, const D3DViewDesc *d, void **out) {
     if (out) *out = NULL;
     D3DTexture *t = resource;
     if (!tex_owned(t, device) || !(t->desc.bind & TEX_RTV) ||
         (d && ((d->format && d->format != t->desc.format) || d->dimension != 4 || d->mip)))
         return TEX_INVALID;
-    if (!out) return 1;
-    D3DView *v = HeapAlloc(GetProcessHeap(), 0, sizeof(*v));
-    if (!v) return NO_MEMORY;
-    v->base = (Object){tex_view_methods, 1};
-    v->texture = t;
-    retain(&t->base);
-    *out = v;
-    return 0;
+    return make_texture_view(t, tex_view_methods, out);
+}
+static Hr d3d_srv(Object *device, D3DTexture *t, const ShaderViewDesc *d, void **out) {
+    if (out) *out = NULL;
+    if (!tex_owned(t, device) || !(t->desc.bind & TEX_SRV) ||
+        (d && ((d->format && d->format != t->desc.format) || d->dimension != 4 ||
+               d->mip || (d->levels != 1 && d->levels != UINT32_MAX)))) return TEX_INVALID;
+    return make_texture_view(t, tex_srv_methods, out);
 }
 
 static Hr d3d_map(void *ctx, void *resource, unsigned sub, unsigned mode,
