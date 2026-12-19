@@ -995,6 +995,7 @@
   "Not supported yet": "Noch nicht unterstützt",
   "Test only. The vault is cleared when you close the app. Do not add real accounts.": "Nur zum Testen. Der Tresor wird beim Schließen geleert. Keine echten Konten hinzufügen.",
   "AXE cannot run this app yet.": "AXE kann diese App noch nicht starten.",
+  "Official release": "Offizielle Version",
   "Loading Android apps from F-Droid…": "Android-Apps von F-Droid werden geladen…",
   "No verified Android apps available. Try Refresh.": "Keine geprüften Android-Apps verfügbar. Versuche es mit „Aktualisieren“.",
   "Android support is experimental. AXE verifies the package before installation.": "Die Android-Unterstützung ist experimentell. AXE prüft das Paket vor der Installation.",

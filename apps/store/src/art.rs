@@ -98,9 +98,11 @@ impl Artwork {
         let icon = ui::ImageView::new(size, size);
         icon.set_scale_mode(ui::SCALE_FIT);
         if let Some(app) = &pkg.android {
-            if let Some(bytes) = self.android.borrow_mut().request(&app.id) {
-                icon.load_from_bytes(&bytes);
-                if icon.image_size().0 > 0 { return icon; }
+            if !app.upstream {
+                if let Some(bytes) = self.android.borrow_mut().request(&app.id) {
+                    icon.load_from_bytes(&bytes);
+                    if icon.image_size().0 > 0 { return icon; }
+                }
             }
             if let Some(glyph) = ui::Icon::system("brand-android", ui::IconType::Outline, 0xff34bd77, size) {
                 icon.set_pixels(&glyph.pixels, size, size);

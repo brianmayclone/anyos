@@ -76,6 +76,8 @@ struct AppState {
     fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
     android_pid: Option<u32>,
+    android_checked: bool,
+    android_cached: bool,
     opening: Vec<u32>,
     install: Option<process::Thread>,
     installing: String,
@@ -404,7 +406,7 @@ fn install_package(index: usize, remove: bool) {
         return;
     }
     let pkg = &state.packages[index];
-    if pkg.linux.is_some() {
+    if pkg.linux.is_some() || (pkg.android.is_some() && state.android_pid.is_some()) {
         return;
     }
     let status = apkg::get_status(pkg, &state.installed);
@@ -638,9 +640,15 @@ fn poll() {
     }
     let mut reload = false;
     if let Some(pid) = state.android_pid {
-        if process::try_waitpid(pid) != process::STILL_RUNNING {
+        let code = process::try_waitpid(pid);
+        if code != process::STILL_RUNNING {
             state.android_pid = None;
-            reload = true;
+            state.android_checked = code == 0;
+            if state.android_cached && code != 0 && state.install.is_none() {
+                state.android_pid = axe::refresh();
+            }
+            state.android_cached = false;
+            reload |= code == 0 || state.android_pid.is_none();
         }
     }
     if let Some(pid) = state.refresh_pid {
@@ -674,9 +682,17 @@ fn select(tab: usize) {
     if tab == ANDROID
         && state.android_pid.is_none()
         && state.install.is_none()
-        && !state.packages.iter().any(|pkg| pkg.android.is_some())
+        && !state.android_checked
     {
-        state.android_pid = axe::refresh();
+        // Runtime profiles may have changed since the last system update.
+        // Re-evaluate the signed local index once, before fetching a new one.
+        if state.packages.iter().any(|pkg| pkg.android.is_some()) {
+            state.android_pid = axe::refresh_cached();
+            state.android_cached = state.android_pid.is_some();
+        }
+        if state.android_pid.is_none() {
+            state.android_pid = axe::refresh();
+        }
     }
     if !state.search.is_empty() {
         state.search.clear();
@@ -733,6 +749,8 @@ fn main() {
             fetch,
             refresh_pid: None,
             android_pid: None,
+            android_checked: false,
+            android_cached: false,
             opening: Vec::new(),
             install: None,
             installing: String::new(),

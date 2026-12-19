@@ -433,7 +433,7 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     let header = if discover {
         t("Editor’s picks").into()
     } else if state.tab == crate::ANDROID {
-        format!("F-Droid  ·  {} {}", rows.len(), t(if rows.len() == 1 { "app" } else { "apps" }))
+        format!("Android  ·  {} {}", rows.len(), t(if rows.len() == 1 { "app" } else { "apps" }))
     } else if rows.len() == 1 {
         t("1 app").into()
     } else {
@@ -565,7 +565,8 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         true,
     ));
     let subtitle = if let Some(app) = &pkg.android {
-        format!("AXE  ·  F-Droid  ·  {}  ·  {}", pkg.version, app.id)
+        let source = if app.upstream { t("Official release") } else { "F-Droid" };
+        format!("AXE  ·  {}  ·  {}  ·  {}", source, pkg.version, app.id)
     } else if let Some(app) = &pkg.linux {
         format!("LXE  ·  {}  ·  {}", t(app.coverage.label()), app.id)
     } else {
@@ -611,7 +612,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         return;
     }
     if let Some(app) = &pkg.android {
-        let temporary_vault = app.runnable && app.id == "com.beemdevelopment.aegis";
+        let temporary_vault = app.runnable && matches!(app.id.as_str(), "com.beemdevelopment.aegis" | "com.twofasapp");
         let message = if temporary_vault {
             t("Test only. The vault is cleared when you close the app. Do not add real accounts.")
         } else if app.runnable {
@@ -620,6 +621,10 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             t("AXE cannot run this app yet.")
         };
         line(message, 310, 14, if temporary_vault { tc.warning } else { tc.text_secondary });
+        if state.android_pid.is_some() {
+            line(t("Updating package index..."), 398, 14, tc.text_secondary);
+            return;
+        }
         if app.runnable {
             pill(view, x, 398, 122, if pkg.present { t("Open") } else { t("Install") },
                 tc.accent, 0xffffffff, move |_| {

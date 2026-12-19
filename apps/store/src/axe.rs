@@ -76,6 +76,11 @@ pub fn catalog() -> Option<Vec<PackageInfo>> {
     )
 }
 
+pub fn refresh_cached() -> Option<u32> {
+    let pid = process::spawn("/System/bin/axe", "axe catalog-cache");
+    (!matches!(pid, 0 | u32::MAX)).then_some(pid)
+}
+
 pub fn refresh() -> Option<u32> {
     let pid = process::spawn("/System/bin/axe", "axe catalog");
     (!matches!(pid, 0 | u32::MAX)).then_some(pid)

@@ -5,6 +5,7 @@ use alloc::{collections::BTreeSet, string::String, vec::Vec};
 pub struct Android {
     pub id: String,
     pub runnable: bool,
+    pub upstream: bool,
 }
 
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -38,6 +39,11 @@ pub fn parse(input: &str) -> Option<Vec<(Android, &str, &str, &str, bool)>> {
         };
         let present = flag(parts.next()?)?;
         let runnable = flag(parts.next()?)?;
+        let upstream = match parts.next() {
+            None => false,
+            Some("upstream") => true,
+            _ => return None,
+        };
         if parts.next().is_some()
             || !valid_id(id)
             || !ids.insert(id)
@@ -56,6 +62,7 @@ pub fn parse(input: &str) -> Option<Vec<(Android, &str, &str, &str, bool)>> {
             Android {
                 id: id.into(),
                 runnable,
+                upstream,
             },
             name,
             version,
@@ -71,6 +78,11 @@ fn catalog_is_data_only() {
     let line = "org.example.App2\tExample\t1.2\tKöln\t1\t0\n";
     let rows = parse(line).unwrap();
     assert!(rows[0].4 && !rows[0].0.runnable);
+    assert!(!rows[0].0.upstream);
+    let release = String::from(line.trim_end()) + "\tupstream";
+    assert!(parse(&release).unwrap()[0].0.upstream);
+    assert!(parse(&(release + "\tmore")).is_none());
+    assert!(parse(&line.replace("1\t0", "1\t0\tunknown")).is_none());
     assert!(parse(&line.repeat(2)).is_none());
     for id in ["--help", "../a.b", "a..b", "com.foo bar", "org.a;cmd", "a."] {
         assert!(parse(&line.replace("org.example.App2", id)).is_none());
