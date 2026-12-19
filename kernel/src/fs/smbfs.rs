@@ -209,6 +209,8 @@ impl SmbFs {
             return Err(err);
         }
 
+        // The mount owns this socket until unmount, even if its worker exits.
+        tcp::util::own_by_descriptor(socket_id);
         crate::serial_verbose_println!("[SMBFS] Mounted //{}:{}/{}", ip_str, 445, share_name);
         Ok(fs)
     }

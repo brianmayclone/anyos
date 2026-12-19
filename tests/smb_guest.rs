@@ -9,6 +9,7 @@ mod net {
         pub struct Ipv4Addr(pub [u8; 4]);
     }
     pub mod tcp {
+        pub mod util { pub fn own_by_descriptor(_: u32) {} }
         use std::{
             io::{Read, Write},
             net::TcpStream,
