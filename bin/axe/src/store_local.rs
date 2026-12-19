@@ -63,14 +63,6 @@ impl Checked {
             {
                 Some("Aegis")
             }
-            UNCIV
-                if signer == GAME_SIGNER
-                    && zip.data.len() == GAME_SIZE
-                    && repo::hex(&sha256(&zip.data)) == GAME_PIN
-                    && game_ready() =>
-            {
-                Some("Unciv")
-            }
             TWO_FAS => {
                 let p = original();
                 (signer == p.signer
@@ -79,7 +71,9 @@ impl Checked {
                     && runtime_ready(crate::play::TWO_FAS))
                 .then_some("2FAS Auth")
             }
-            _ => None,
+            id => game::find(id)
+                .filter(|g| g.accepts(zip.data.len(), &repo::hex(&sha256(&zip.data)), &signer))
+                .map(|g| g.title),
         };
         Ok(Self {
             manifest,

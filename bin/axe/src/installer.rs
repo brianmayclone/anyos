@@ -149,11 +149,11 @@ fn confirm(v: &ui::View, path: &str, p: Checked) {
     label(v, "Signer", 26, 229, 100, 13, c.text_secondary, false);
     label(v, &p.signer[32..], 123, 229, 363, 13, c.text, true);
     let supported = p.title.is_some();
-    let game = supported && id == "com.unciv.app";
+    let game = supported && crate::store::game::find(&id).is_some();
     let (heading, description, color) = if game {
         (
             "Experimental game",
-            "Offline, no sound. Closing Unciv clears all game data.",
+            "Offline, no sound. Closing the app clears all game data.",
             c.warning,
         )
     } else if supported {
@@ -205,7 +205,7 @@ fn confirm(v: &ui::View, path: &str, p: Checked) {
                 label(
                     &v,
                     if game {
-                        "Closing Unciv clears all game data."
+                        "Closing the app clears all game data."
                     } else {
                         "AXE is experimental. Use test accounts only."
                     },

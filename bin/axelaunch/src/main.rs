@@ -17,6 +17,10 @@ fn main() {
         .lines()
         .find_map(|line| line.strip_prefix("axe_package="))
     {
+        Some("de.sesu8642.feudaltactics") => "axe open de.sesu8642.feudaltactics",
+        Some("com.shatteredpixel.shatteredpixeldungeon") => {
+            "axe open com.shatteredpixel.shatteredpixeldungeon"
+        }
         Some("com.unciv.app") => "axe open com.unciv.app",
         Some("com.twofasapp") => "axe open com.twofasapp",
         Some("com.beemdevelopment.aegis") => "axe open com.beemdevelopment.aegis",

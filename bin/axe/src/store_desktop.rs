@@ -16,17 +16,19 @@ fn applications(store: &str) -> Option<String> {
 
 fn metadata(id: &str) -> Option<(&'static str, String)> {
     let (name, version) = match id {
-        super::UNCIV => ("Unciv", "5.0.6"),
         TWO_FAS => ("2FAS Auth", "6.1.0"),
         AEGIS => ("Aegis", "3.4.3"),
-        _ => return None,
+        _ => {
+            let g = super::game::find(id)?;
+            (g.title, g.version)
+        }
     };
     Some((name,format!("id=org.anyos.axe.{id}\nname={name}\nexec=Launch\nversion={version}\ncapabilities=filesystem,display,dll,event,thread,pipe,shm,process\naxe_package={id}\n")))
 }
 
 fn icon(id: &str) -> Vec<u8> {
     // One 128 px, 32 bit bottom-up icon with a one-bit transparency mask.
-    let pixels = if id == super::UNCIV {
+    let pixels = if super::game::find(id).is_some() {
         crate::play::game_icon()
     } else {
         crate::play::icon_pixels(true)

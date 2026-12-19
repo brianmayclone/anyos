@@ -182,9 +182,8 @@ fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
     }
     (input, output, tid)
 }
-pub const UNCIV: &str = "org.anyos.axe.fdroid.unciv";
-pub fn store_unciv() -> Result<(), &'static str> {
-    window_profile(None, false, UNCIV, None)
+pub fn store_game(package: &str) -> Result<(), &'static str> {
+    window_profile(None, false, package, None)
 }
 pub const TWO_FAS: &str = "org.anyos.axe.upstream.twofas";
 pub const AEGIS: &str = "org.anyos.axe.fdroid.aegis";
@@ -204,6 +203,7 @@ fn window_profile(
     mut profile: Option<Profile>,
 ) -> Result<(), &'static str> {
     let java = sample.is_none();
+    let game = crate::store::game::by_profile(package);
     let mut storage = None;
     let (width, height) = if java { (360, 640) } else { (WIDTH, HEIGHT) };
     let (w, h) = if java { (width, height) } else { (512, 320) };
@@ -219,9 +219,8 @@ fn window_profile(
     }
     let win = ui::Window::new(
         match sample {
-            None if package == UNCIV => "Unciv · AXE (session only)",
             None if package == TWO_FAS => "2FAS · AXE (test accounts only)",
-            None => "Aegis · AXE (experimental)",
+            None => game.map_or("Aegis · AXE (experimental)", |g| g.window),
             Some(libaxe::Sample::Orbit) => "Orbit · AXE (experimental) — Tap the planet",
             Some(libaxe::Sample::Colors) => "NDK Native Activity · AXE (experimental)",
         },
@@ -281,8 +280,8 @@ fn window_profile(
             pending: false,
             focused: true,
             frame: 0,
-            notification: if package == UNCIV {
-                "Unciv · AXE"
+            notification: if let Some(g) = game {
+                g.title
             } else if package == TWO_FAS {
                 "2FAS Auth · AXE"
             } else {
@@ -337,7 +336,7 @@ fn window_profile(
         send(7, 0, 0);
     }
     ui::set_timer(if java { 5 } else { 33 }, poll);
-    let _dock = if package == UNCIV {
+    let _dock = if game.is_some() {
         crate::dock_icon::publish(128, 128, &game_icon())
     } else {
         dock_icon(java)
