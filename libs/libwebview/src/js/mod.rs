@@ -6,6 +6,7 @@
 //! expose the DOM to their JavaScript engines.
 
 mod canvas;
+pub mod media;
 mod classlist;
 mod document;
 mod element;
@@ -685,6 +686,7 @@ struct DomBridge {
     // and event delegation metadata on the DOM object itself.
     geometry: Arc<Vec<Option<[i32; 4]>>>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
+    media: Rc<RefCell<media::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
@@ -1512,6 +1514,7 @@ pub struct JsRuntime {
     // and event delegation metadata on the DOM object itself.
     pub(super) geometry: Arc<Vec<Option<[i32; 4]>>>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
+    media: Rc<RefCell<media::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
@@ -1519,6 +1522,7 @@ pub struct JsRuntime {
     pub event_listeners: Vec<EventListener>,
     window_load_pending: bool,
     window_load_fired: bool,
+    pub(super) video_events: alloc::collections::VecDeque<media::VideoUpdate>,
     image_events: alloc::collections::VecDeque<usize>,
     image_outcomes: BTreeMap<usize, (String, &'static str)>,
     http_get: Option<HttpTransport>,
@@ -1656,6 +1660,7 @@ impl JsRuntime {
             real_node_ids: BTreeMap::new(),
             geometry: Arc::new(Vec::new()),
             mouse_pointer: Rc::default(),
+            media: Rc::default(),
             canvases: Rc::default(),
             element_wrappers: BTreeMap::new(),
             live_frames: BTreeMap::new(),
@@ -1663,6 +1668,7 @@ impl JsRuntime {
             event_listeners: Vec::new(),
             window_load_pending: false,
             window_load_fired: false,
+            video_events: Default::default(),
             image_events: Default::default(),
             image_outcomes: BTreeMap::new(),
             http_get: None,
@@ -1858,6 +1864,7 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             mouse_pointer: self.mouse_pointer.clone(),
+            media: self.media.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -2510,6 +2517,7 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             mouse_pointer: self.mouse_pointer.clone(),
+            media: self.media.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -2599,6 +2607,8 @@ impl JsRuntime {
         self.event_listeners.clear();
         self.window_load_pending = false;
         self.window_load_fired = false;
+        self.video_events.clear();
+        self.media.borrow_mut().reset();
         self.image_events.clear();
         self.image_outcomes.clear();
         self.http_get = None;
@@ -3272,6 +3282,7 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             mouse_pointer: self.mouse_pointer.clone(),
+            media: self.media.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -3539,7 +3550,7 @@ impl JsRuntime {
     }
 
     pub fn has_pending_js_work(&self) -> bool {
-        self.window_load_pending || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
+        self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
 
@@ -3563,6 +3574,7 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             mouse_pointer: self.mouse_pointer.clone(),
+            media: self.media.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -3671,6 +3683,11 @@ impl JsRuntime {
         // callback. Ignore an obsolete completion after a source change.
         let mut fired = 0usize;
         while fired < max_callbacks {
+            let Some(event) = self.video_events.pop_front() else { break };
+            self.dispatch_video_update(dom, event);
+            fired += 1;
+        }
+        while fired < max_callbacks {
             let Some(id) = self.image_events.pop_front() else { break };
             let Some((url, event)) = self.image_outcomes.get(&id) else { continue };
             if id < dom.nodes.len() && dom.image_source(id).is_some_and(|s| s.url == url) {
@@ -3739,7 +3756,8 @@ impl JsRuntime {
                     real_node_ids: core::mem::take(&mut self.real_node_ids),
                     geometry: self.geometry.clone(),
                     mouse_pointer: self.mouse_pointer.clone(),
-            canvases: self.canvases.clone(),
+                    media: self.media.clone(),
+                    canvases: self.canvases.clone(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),
                     live_frames: core::mem::take(&mut self.live_frames),
                     parsed_docs: core::mem::take(&mut self.parsed_docs),
@@ -3885,7 +3903,7 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
-        if self.window_load_pending || !self.image_events.is_empty() {
+        if self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() {
             return Some(0);
         }
         self.timers

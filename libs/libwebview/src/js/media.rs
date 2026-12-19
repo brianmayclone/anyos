@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: MIT
+//! Commands move from the page to the native media player at a script
+//! checkpoint. Replies and callbacks return on the JS worker.
+use super::{get_bridge, this_node_id, EventData, JsRuntime};
+use crate::{dom::Dom, WebView};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use libjs::{vm::native_promise, JsValue, Vm};
+
+#[derive(Default)]
+pub(super) struct Queue {
+    enabled: bool,
+    requests: Vec<(i64, bool)>,
+    pending: BTreeMap<i64, Vec<JsValue>>,
+}
+
+impl Queue {
+    pub(super) fn reset(&mut self) {
+        self.requests.clear();
+        self.pending.clear();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VideoEvent {
+    Playing,
+    Paused,
+    TimeUpdate,
+    Ended,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VideoUpdate {
+    pub id: usize,
+    pub event: VideoEvent,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+}
+
+pub(super) fn play(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let id = this_node_id(vm);
+    let Some(queue) = get_bridge(vm).map(|b| b.media.clone()) else {
+        return native_promise::promise_reject(vm, &[JsValue::String("InvalidStateError".into())]);
+    };
+    let mut queue = queue.borrow_mut();
+    if !queue.enabled
+        || id == -9999
+        || queue.requests.len() >= 128
+        || vm.current_this.get_property("tagName").to_js_string() != "VIDEO"
+    {
+        return native_promise::promise_reject(vm, &[JsValue::String("NotSupportedError".into())]);
+    }
+    let promise = native_promise::make_pending_promise(vm);
+    queue.pending.entry(id).or_default().push(promise.clone());
+    queue.requests.push((id, true));
+    promise
+}
+
+pub(super) fn pause(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let id = this_node_id(vm);
+    if let Some(bridge) = get_bridge(vm) {
+        let mut queue = bridge.media.borrow_mut();
+        if queue.enabled && id != -9999 && queue.requests.len() < 128 {
+            queue.requests.push((id, false));
+        }
+    }
+    JsValue::Undefined
+}
+
+pub(super) fn can_play_type(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let enabled = get_bridge(vm).is_some_and(|b| b.media.borrow().enabled);
+    let mime = args.first().map(JsValue::to_js_string).unwrap_or_default();
+    JsValue::String(if enabled { support(&mime) } else { "" }.into())
+}
+
+fn support(mime: &str) -> &'static str {
+    let lower = mime.to_ascii_lowercase();
+    let mut parts = lower.split(';').map(str::trim);
+    let media = parts.next().unwrap_or("");
+    if !matches!(media, "video/mp4" | "video/webm") {
+        return "";
+    }
+    let Some(codecs) = parts.find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        (key.trim() == "codecs").then(|| value.trim().trim_matches('"'))
+    }) else {
+        return "maybe";
+    };
+    let mut video = false;
+    for codec in codecs.split(',') {
+        let family = codec.trim().split('.').next().unwrap_or("");
+        match (media, family) {
+            ("video/webm", "vp8" | "vp9" | "vp08" | "vp09")
+            | ("video/mp4", "avc1" | "avc3" | "hvc1" | "hev1") => video = true,
+            ("video/webm", "opus") => (),
+            ("video/mp4", "mp4a") if codec.trim().starts_with("mp4a.40.") => (),
+            _ => return "",
+        }
+    }
+    if video {
+        "maybe"
+    } else {
+        ""
+    }
+}
+
+impl WebView {
+    pub fn enable_video_playback(&mut self, enabled: bool) {
+        self.js_runtime.media.borrow_mut().enabled = enabled;
+    }
+
+    pub fn video_muted(&self, id: usize) -> bool {
+        self.dom()
+            .is_some_and(|d| d.nodes.get(id).is_some() && d.attr(id, "muted").is_some())
+            || self
+                .js_runtime
+                .element_wrappers
+                .get(&(id as i64))
+                .is_some_and(|v| {
+                    matches!(v.get_property("muted"), JsValue::Bool(true))
+                        || matches!(v.get_property("volume"),JsValue::Number(n) if n==0.)
+                })
+    }
+
+    pub fn take_video_commands(&mut self) -> Vec<(usize, bool)> {
+        let requests = core::mem::take(&mut self.js_runtime.media.borrow_mut().requests);
+        let mut commands = Vec::new();
+        for (key, play) in requests {
+            if let Some(id) = self.js_runtime.resolve_style_node(key) {
+                commands.push((id, play));
+            } else {
+                self.js_runtime.settle_video(key, VideoEvent::Failed);
+            }
+        }
+        commands
+    }
+
+    pub fn queue_video_update(&mut self, update: VideoUpdate) {
+        if self.dom_val.is_some() {
+            self.js_runtime.video_events.push_back(update);
+        } else if self.layout_root.is_some() {
+            self.detached_video_events.push(update);
+        }
+    }
+}
+
+impl JsRuntime {
+    fn settle_video(&mut self, key: i64, event: VideoEvent) {
+        let promises = self
+            .media
+            .borrow_mut()
+            .pending
+            .remove(&key)
+            .unwrap_or_default();
+        for promise in promises {
+            let result = match event {
+                VideoEvent::Playing => Ok(JsValue::Undefined),
+                VideoEvent::Failed => Err(JsValue::String("NotSupportedError".into())),
+                _ => Err(JsValue::String("AbortError".into())),
+            };
+            native_promise::settle_host_promise(self.engine.vm(), &promise, result);
+        }
+    }
+
+    pub(super) fn dispatch_video_update(&mut self, dom: &Dom, update: VideoUpdate) {
+        let id = update.id;
+        let event = update.event;
+        if event != VideoEvent::TimeUpdate {
+            let keys: Vec<_> = self
+                .media
+                .borrow()
+                .pending
+                .keys()
+                .copied()
+                .filter(|&key| self.resolve_style_node(key) == Some(id))
+                .collect();
+            for key in keys {
+                self.settle_video(key, event);
+            }
+        }
+        if dom.nodes.get(id).is_none() || dom.tag(id) != Some(crate::dom::Tag::Video) {
+            return;
+        }
+        if let Some(video) = self.element_wrappers.get(&(id as i64)) {
+            video.set_property(
+                "currentTime".into(),
+                JsValue::Number(update.position_ms as f64 / 1000.),
+            );
+            video.set_property(
+                "duration".into(),
+                JsValue::Number(update.duration_ms as f64 / 1000.),
+            );
+            video.set_property(
+                "paused".into(),
+                JsValue::Bool(!matches!(
+                    event,
+                    VideoEvent::Playing | VideoEvent::TimeUpdate
+                )),
+            );
+            video.set_property("ended".into(), JsValue::Bool(event == VideoEvent::Ended));
+            video.set_property(
+                "readyState".into(),
+                JsValue::Number(if event == VideoEvent::Failed { 0. } else { 4. }),
+            );
+        }
+        let name = match event {
+            VideoEvent::Playing => "playing",
+            VideoEvent::Paused => "pause",
+            VideoEvent::TimeUpdate => "timeupdate",
+            VideoEvent::Ended => "ended",
+            VideoEvent::Failed => "error",
+        };
+        self.dispatch_event(dom, id, name, &EventData::None);
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn media_play_promise_waits_for_decoder_and_reports_end() {
+        let mut page = WebView::new(256, 200);
+        page.set_html_no_js("<video id=v src='clip.webm'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[String::from(
+            r#"
+           var v = document.querySelector("video");
+           v.addEventListener("ended", () => console.log("ended",v.paused,v.currentTime));
+           v.play().then(() => console.log("started",v.paused), () => console.log("failed"));
+        "#,
+        )]);
+        let commands = page.take_video_commands();
+        assert_eq!(commands.len(), 1, "{:?}", page.js_console());
+        assert!(commands[0].1);
+        assert!(page.js_console().is_empty());
+        let id = commands[0].0;
+        let update = VideoUpdate {
+            id,
+            event: VideoEvent::Playing,
+            position_ms: 0,
+            duration_ms: 6000,
+        };
+        page.queue_video_update(update);
+        let mut worker = page.take_js_execution_state().unwrap();
+        worker.run_timers_with_budget(5, 8);
+        page.queue_video_update(VideoUpdate {
+            event: VideoEvent::Ended,
+            position_ms: 6000,
+            ..update
+        });
+        page.finish_js_execution_state(worker);
+        let mut worker = page.take_js_execution_state().unwrap();
+        worker.run_timers_with_budget(5, 8);
+        page.finish_js_execution_state(worker);
+        let out = page.js_console().join(" ");
+        assert!(
+            out.contains("started false") && out.contains("ended true 6"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn media_codec_support_respects_containers() {
+        assert_eq!(
+            support("video/webm; codecs=\"vp09.00.10.08, opus\""),
+            "maybe"
+        );
+        assert_eq!(
+            support("video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\""),
+            "maybe"
+        );
+        assert_eq!(support("video/mp4; codecs=av01.0.04M.08"), "");
+        assert_eq!(support("video/webm; codecs=avc1"), "");
+        assert_eq!(support("audio/ogg"), "");
+    }
+}

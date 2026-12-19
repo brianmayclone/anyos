@@ -6,6 +6,10 @@ use alloc::{rc::Rc, string::String, vec, vec::Vec};
 use anyos_std::{audio, fs::File, sys::uptime_ms};
 use libanyui_client::{Canvas, Widget};
 use libvideo::{AudioDecoder, Decoder};
+use libwebview::{
+    js::media::{VideoEvent, VideoUpdate},
+    WebView,
+};
 
 #[path = "../../videoplayer/src/clock.rs"]
 mod clock;
@@ -30,7 +34,7 @@ pub fn video_response(headers: &str) -> bool {
 
 enum Target {
     Document(Canvas),
-    Embedded(usize, String),
+    Embedded(usize, String, bool),
 }
 
 pub struct Player {
@@ -51,6 +55,7 @@ pub struct Player {
     visible: bool,
     max_gap: u32,
     last_present: Option<u32>,
+    last_update: u64,
 }
 
 impl Player {
@@ -82,6 +87,7 @@ impl Player {
             paused: false,
             max_gap: 0,
             last_present: None,
+            last_update: 0,
         }
     }
 
@@ -98,6 +104,17 @@ impl Player {
             crate::defer_kill_timer(core::mem::take(&mut self.timer));
         }
         self.last_present = None;
+    }
+
+    fn notify(&self, view: &mut WebView, event: VideoEvent) {
+        if let Target::Embedded(id, _, _) = self.target {
+            view.queue_video_update(VideoUpdate {
+                id,
+                event,
+                position_ms: self.clock.position,
+                duration_ms: self.clock.duration,
+            });
+        }
     }
 
     fn pump(&mut self) -> Result<(), ()> {
@@ -155,6 +172,7 @@ impl Player {
             crate::surf_log!("[surf-media] audio decode failed");
         }
         if change == Update::End {
+            self.notify(view, VideoEvent::Ended);
             self.visible(true);
             crate::surf_log!(
                 "[surf-media] ended presented={} dropped={} ms={} pcm_frames={} max_gap_ms={}",
@@ -168,17 +186,24 @@ impl Player {
         }
         let canvas = match &self.target {
             Target::Document(canvas) => canvas,
-            Target::Embedded(node, src) => {
-                if view.dom().is_some() && view.video_controls_source(*node) != Some(src.as_str()) {
+            Target::Embedded(node, src, controls) => {
+                if view.dom().is_some() && view.video_source(*node) != Some(src.as_str()) {
                     return Err(());
                 }
                 if change == Update::Present {
                     view.present_video_frame(
                         *node,
+                        *controls,
                         &mut self.frame[self.clock.front],
                         self.decoder.width(),
                         self.decoder.height(),
                     );
+                    if self.last_present.is_none() {
+                        self.notify(view, VideoEvent::Playing);
+                    } else if self.clock.position >= self.last_update + 250 {
+                        self.last_update = self.clock.position;
+                        self.notify(view, VideoEvent::TimeUpdate);
+                    }
                     if let Some(last) = self.last_present.replace(now) {
                         self.max_gap = self.max_gap.max(now.wrapping_sub(last));
                     }
@@ -233,6 +258,9 @@ impl Player {
 
 pub fn clear(index: usize) {
     let st = state();
+    st.tabs[index].pending_video = None;
+    st.tabs[index].deferred_video = None;
+    st.tabs[index].video_activation = None;
     if let Some(player) = st.tabs[index].media.take() {
         crate::defer_kill_timer(player.timer);
         if let Target::Document(canvas) = player.target {
@@ -253,11 +281,13 @@ fn tick() {
     };
     if let Some(p) = tab.media.as_mut() {
         if p.tick(&mut tab.webview).is_err() {
+            p.notify(&mut tab.webview, VideoEvent::Failed);
             p.paused = true;
             p.visible(true);
             st.tabs[i].status_text = String::from("Video decoding failed");
             ui::update_status();
         }
+        crate::schedule_js_runtime_timer();
     }
 }
 
@@ -348,18 +378,113 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
     ui::update_tab_labels();
 }
 
+fn signal(view: &mut WebView, id: usize, event: VideoEvent) {
+    view.queue_video_update(VideoUpdate {
+        id,
+        event,
+        position_ms: 0,
+        duration_ms: 0,
+    });
+}
+
+pub struct DeferredVideo {
+    generation: u32,
+    node: usize,
+    src: String,
+    response: Option<http::Response>,
+}
+
+pub fn drain_commands(index: usize) {
+    let Some(tab) = state().tabs.get_mut(index) else {
+        return;
+    };
+    if tab.js_worker_busy || tab.webview.dom().is_none() {
+        return;
+    }
+    let commands = tab.webview.take_video_commands();
+    if let Some(waiting) = tab.deferred_video.take() {
+        received(
+            index,
+            waiting.generation,
+            waiting.node,
+            &waiting.src,
+            waiting.response,
+        );
+    }
+    if commands.is_empty() {
+        return;
+    }
+    for (id, play) in commands {
+        let tab = &mut state().tabs[index];
+        if !play {
+            if tab
+                .pending_video
+                .as_ref()
+                .is_some_and(|(node, _)| *node == id)
+            {
+                tab.pending_video = None;
+                signal(&mut tab.webview, id, VideoEvent::Paused);
+            }
+            if let Some(p) = tab.media.as_mut() {
+                if matches!(p.target,Target::Embedded(node,_,_) if node==id)
+                    && !p.paused
+                    && !p.clock.ended
+                {
+                    p.paused = true;
+                    p.visible(p.visible);
+                    p.notify(&mut tab.webview, VideoEvent::Paused);
+                }
+            }
+            continue;
+        }
+        let Some(src) = tab.webview.video_source(id).map(String::from) else {
+            signal(&mut tab.webview, id, VideoEvent::Failed);
+            continue;
+        };
+        let active = tab
+            .video_activation
+            .is_some_and(|time| uptime_ms().wrapping_sub(time) < 5000);
+        if !active && !tab.webview.video_muted(id) {
+            signal(&mut tab.webview, id, VideoEvent::Failed);
+            continue;
+        }
+        start(index, id, src, false);
+    }
+    crate::schedule_js_runtime_timer();
+}
+
 pub fn play_embedded(index: usize, node_id: usize, src: String) {
+    start(index, node_id, src, true);
+    crate::schedule_js_runtime_timer();
+}
+
+fn start(index: usize, node_id: usize, src: String, toggle: bool) {
     let tab = &mut state().tabs[index];
     if let Some(p) = tab.media.as_mut() {
-        if matches!(&p.target, Target::Embedded(node, current) if *node == node_id && *current == src)
+        if matches!(&p.target, Target::Embedded(node, current,_) if *node == node_id && *current == src)
             && !p.clock.ended
         {
-            p.paused = !p.paused;
-            p.visible(true);
+            if toggle || p.paused {
+                p.paused = !p.paused;
+                p.visible(p.visible);
+            }
+            if p.paused || p.last_present.is_some() {
+                p.notify(
+                    &mut tab.webview,
+                    if p.paused {
+                        VideoEvent::Paused
+                    } else {
+                        VideoEvent::Playing
+                    },
+                );
+            }
             return;
         }
     }
-    let Some(base) = &tab.current_url else { return };
+    let Some(base) = &tab.current_url else {
+        signal(&mut tab.webview, node_id, VideoEvent::Failed);
+        return;
+    };
     if src
         .split(['/', '?', '#'])
         .next()
@@ -367,13 +492,21 @@ pub fn play_embedded(index: usize, node_id: usize, src: String) {
         && !src.starts_with("https://")
         && !src.starts_with("http://")
     {
+        signal(&mut tab.webview, node_id, VideoEvent::Failed);
         return;
     }
     let url = http::resolve_url(base, &src);
     if !matches!(url.scheme.as_str(), "http" | "https")
         || (base.scheme == "https" && url.scheme != "https")
     {
+        signal(&mut tab.webview, node_id, VideoEvent::Failed);
         return;
+    }
+    if let Some((old, old_src)) = tab.pending_video.replace((node_id, src.clone())) {
+        if node_id == old && old_src == src {
+            return;
+        }
+        signal(&mut tab.webview, old, VideoEvent::Failed);
     }
     crate::net_worker::submit(crate::net_worker::FetchRequest::Video {
         tab_index: index,
@@ -395,32 +528,64 @@ pub fn received(
     response: Option<http::Response>,
 ) {
     let st = state();
-    let Some(tab) = st.tabs.get(index) else {
+    let Some(tab) = st.tabs.get_mut(index) else {
         return;
     };
     if !tab.load_state.generation_matches(generation)
-        || tab.webview.video_controls_source(node_id) != Some(src)
+        || !tab
+            .pending_video
+            .as_ref()
+            .is_some_and(|(node, pending)| *node == node_id && pending == src)
     {
         return;
     }
+    // A JS worker temporarily owns the DOM. Revalidate the element and URL
+    // when it returns instead of misclassifying the missing DOM as a failure.
+    if tab.js_worker_busy || tab.webview.dom().is_none() {
+        tab.deferred_video = Some(DeferredVideo {
+            generation,
+            node: node_id,
+            src: String::from(src),
+            response,
+        });
+        return;
+    }
+    tab.pending_video = None;
+    let controls = tab.webview.video_controls_source(node_id).is_some();
+    let muted = tab.webview.video_muted(node_id);
     let decoded = response
-        .filter(|r| r.status == 200 && video_response(&r.headers))
+        .filter(|r| {
+            r.status == 200
+                && video_response(&r.headers)
+                && tab.webview.video_source(node_id) == Some(src)
+        })
         .and_then(|r| Source::Response(r.body).decode());
     if let Some((decoder, audio, frame)) = decoded {
+        if let Some(player) = tab.media.as_ref() {
+            player.notify(&mut tab.webview, VideoEvent::Paused);
+        }
+        let activation = tab.video_activation;
         clear(index);
+        st.tabs[index].video_activation = activation;
         let mut player = Player::new(
-            Target::Embedded(node_id, String::from(src)),
+            Target::Embedded(node_id, String::from(src), controls),
             decoder,
-            audio,
+            if muted { None } else { audio },
             frame,
         );
         player.visible(index == st.active_tab);
         st.tabs[index].media = Some(player);
-        st.tabs[index].status_text = String::from("Video · Click to pause or resume");
+        st.tabs[index].status_text = String::from(if controls {
+            "Video · Click to pause or resume"
+        } else {
+            "Playing video"
+        });
     } else {
+        signal(&mut tab.webview, node_id, VideoEvent::Failed);
         st.tabs[index].status_text = String::from("Could not play video");
     }
     if index == st.active_tab {
         ui::update_status();
     }
+    crate::schedule_js_runtime_timer();
 }

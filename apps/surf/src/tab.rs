@@ -515,6 +515,9 @@ pub(crate) struct TabState {
     /// HTML rendering widget for this tab.
     pub(crate) webview: libwebview::WebView,
     pub(crate) media: Option<crate::media::Player>,
+    pub(crate) pending_video: Option<(usize, String)>,
+    pub(crate) video_activation: Option<u32>,
+    pub(crate) deferred_video: Option<crate::media::DeferredVideo>,
     /// Displayed URL text (may differ from `current_url` during redirects).
     pub(crate) url_text: String,
     /// Parsed URL of the currently loaded page.
@@ -590,9 +593,15 @@ impl TabState {
     pub(crate) fn new() -> Self {
         let mut webview = libwebview::WebView::new(900, 606);
         register_builtin_web_fonts(&mut webview);
+        webview.enable_video_playback(
+            anyos_std::fs::stat("/Libraries/Codecs/ffmpeg.so", &mut [0; 7]) == 0,
+        );
         Self {
             webview,
             media: None,
+            pending_video: None,
+            video_activation: None,
+            deferred_video: None,
             url_text: String::new(),
             current_url: None,
             page_title: String::new(),

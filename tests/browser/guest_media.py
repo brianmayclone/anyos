@@ -7,7 +7,6 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,26 +16,22 @@ import wave
 from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
+from common_base import ROOT, overlay
 from linux_gui import boot, check
 from qmp_mouse import pointer
 
 
-def stage(build, dest):
-    root = dest / "sysroot"
-    shutil.copytree(build / "sysroot", root, symlinks=True)
-    check(not (root / "System").is_symlink(), "unexpected System link")
-    target = root / "System/media.webm"
-    target.unlink(missing_ok=True)
+def stage(args):
+    target = args.output / "media.webm"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=30",
                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "6",
                     "-c:v", "libvpx-vp9", "-threads", "2", "-speed", "6", "-deadline", "realtime",
                     "-c:a", "libopus", target], check=True)
-    disk = dest / "guest.img"
-    subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
-                    build / "bootx64.efi", "--kernel",
-                    build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
-                    "--output", disk, "--image-size", "4096", "--sysroot", root],
-                   check=True, stdout=subprocess.DEVNULL)
+    disk = args.output / "guest.qcow2"
+    files = [] if args.embedded else [(target, "/System/media.webm")]
+    if args.surf:
+        files.append((args.surf, "/Applications/Surf.app/Surf"))
+    overlay(ROOT / args.base, disk, files)
     return disk
 
 
@@ -55,7 +50,7 @@ def check_audio(path):
 
 
 @contextmanager
-def serve_clip(clip):
+def serve_clip(clip, javascript):
     # Only the generated clip and its HTML wrapper are served.
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -63,6 +58,16 @@ def serve_clip(clip):
                 body = (b'<!DOCTYPE html><title>Embedded video</title><h2>Click to play</h2>'
                         b'<video style="background:#225564" width="864" height="486" controls>'
                         b'<source src="media.webm" type="video/webm"></video>')
+                if javascript:
+                    body = body.replace(b" controls>", b">") + b"""<script>
+                    const v = document.querySelector("video");
+                    v.addEventListener("click", () => {
+                        v.play().then(() => console.log("clip-start", v.paused));
+                    });
+                    v.addEventListener("timeupdate", () => console.log("clip-time", v.currentTime));
+                    v.addEventListener("ended", () => console.log("clip-end", v.paused, v.currentTime));
+                    console.log("clip-ready", v.canPlayType("video/webm"));
+                    </script>"""
                 mime = "text/html"
             elif self.path == "/media.webm":
                 body = clip.read_bytes()
@@ -88,18 +93,21 @@ def serve_clip(clip):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, default=Path("build"))
+    parser.add_argument("--base", choices=["current", "clean", "lxe"], default="current")
+    parser.add_argument("--surf", type=Path, help="Override the Surf executable in the overlay")
+    parser.add_argument("--javascript", action="store_true", help="Drive the embedded video from JS")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--embedded", action="store_true",
                         help="Click a video in a page served over QEMU user networking")
     args = parser.parse_args()
+    args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
         args.output = Path(work).resolve()
         args.audio_capture = args.output / "audio.wav"
-        disk = stage(args.build, args.output)
+        disk = stage(args)
         qmp = str(args.output / "qmp") if args.embedded else None
-        origin = (serve_clip(args.output / "sysroot/System/media.webm") if args.embedded
+        origin = (serve_clip(args.output / "media.webm", args.javascript) if args.embedded
                   else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -107,7 +115,7 @@ def main():
                 guest.key(keys.get(c, "shift-" + c.lower() if c.isupper() else c))
             guest.key("ret")
             if args.embedded:
-                guest.wait(rb"mark_interactive_no_blocking_scripts", 30)
+                guest.wait(rb"clip-ready maybe" if args.javascript else rb"mark_interactive_no_blocking_scripts", 30)
                 guest.screenshot("ready")
                 with pointer(guest, qmp) as mouse:
                     mouse((400, 400), "left-down", "left-up")
@@ -117,6 +125,10 @@ def main():
             pattern = (rb"\[surf-media\] ended presented=(\d+) dropped=(\d+) ms=(\d+) "
                        rb"pcm_frames=(\d+) max_gap_ms=(\d+)\s")
             match = re.search(pattern, guest.wait(pattern, 30))
+            if args.javascript:
+                guest.wait(rb"clip-end true 6", 5)
+                log = guest.log.read_bytes()
+                check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
             time.sleep(.5)
         print(match[0].decode().strip())
         shown, dropped, duration, frames, gap = map(int, match.groups())

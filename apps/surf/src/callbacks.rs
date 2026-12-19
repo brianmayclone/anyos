@@ -166,6 +166,7 @@ fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
     }
 
     let tab_index = st.active_tab;
+    st.tabs[tab_index].video_activation = Some(anyos_std::sys::uptime_ms());
     let view = &mut st.tabs[tab_index].webview;
     let (clicked_submit_node, allowed) = match point {
         Some((x, y, scroll)) => (

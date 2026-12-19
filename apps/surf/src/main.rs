@@ -802,6 +802,7 @@ pub(crate) fn queue_iframe_snapshots_for_tab(tab_index: usize) -> usize {
 }
 
 fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
+    media::drain_commands(tab_index);
     let st = state();
     if tab_index >= st.tabs.len() {
         return false;

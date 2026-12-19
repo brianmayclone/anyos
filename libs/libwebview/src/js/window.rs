@@ -1292,12 +1292,6 @@ fn win_media_source_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn win_media_source_is_type_supported(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Bool(false)
 }
-fn win_media_can_play_type(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::new())
-}
-fn win_media_play(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    promise_resolve_value(vm, JsValue::Undefined)
-}
 fn win_media_set_media_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = args.first().cloned().unwrap_or(JsValue::Null);
     vm.current_this
@@ -1353,11 +1347,11 @@ fn install_html_element_constructor(
                     proto_val.set_property(String::from("networkState"), JsValue::Number(0.0));
                     proto_val.set_property(
                         String::from("canPlayType"),
-                        native_fn("canPlayType", win_media_can_play_type),
+                        native_fn("canPlayType", super::media::can_play_type),
                     );
                     proto_val.set_property(String::from("load"), native_fn("load", win_noop));
-                    proto_val.set_property(String::from("pause"), native_fn("pause", win_noop));
-                    proto_val.set_property(String::from("play"), native_fn("play", win_media_play));
+                    proto_val.set_property(String::from("pause"), native_fn("pause", super::media::pause));
+                    proto_val.set_property(String::from("play"), native_fn("play", super::media::play));
                     proto_val.set_property(
                         String::from("setMediaKeys"),
                         native_fn("setMediaKeys", win_media_set_media_keys),

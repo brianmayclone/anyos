@@ -566,6 +566,7 @@ pub struct WebView {
     image_usage_cache_valid: bool,
     /// Pixels can finish decoding while the JS worker owns the document.
     pending_image_updates: Vec<String>,
+    detached_video_events: Vec<js::media::VideoUpdate>,
     detached_image_events: Vec<(String, bool)>,
     /// Viewport width used when `resolved_styles_cache` was built.
     resolved_styles_viewport_width: i32,
@@ -685,6 +686,7 @@ impl WebView {
             image_usage_cache: BTreeMap::new(),
             image_usage_cache_valid: false,
             pending_image_updates: Vec::new(),
+            detached_video_events: Vec::new(),
             detached_image_events: Vec::new(),
             resolved_styles_viewport_width: 0,
             resolved_styles_viewport_height: 0,
@@ -889,6 +891,7 @@ impl WebView {
         // Clear cached images.
         self.images.clear();
         self.pending_image_updates.clear();
+        self.detached_video_events.clear();
         self.detached_image_events.clear();
         // Clear DOM and layout tree.
         self.dom_val = None;
@@ -956,11 +959,15 @@ impl WebView {
 
     /// Return the selected direct video URL for a native user action.
     pub fn video_controls_source(&self, id: usize) -> Option<&str> {
+        let src = self.video_source(id)?;
+        self.dom_val.as_ref()?.attr(id, "controls")?;
+        Some(src)
+    }
+
+    pub fn video_source(&self, id: usize) -> Option<&str> {
         let dom = self.dom_val.as_ref()?;
         let node = dom.nodes.get(id)?;
-        if dom.tag(id) != Some(dom::Tag::Video) || dom.attr(id, "controls").is_none() {
-            return None;
-        }
+        if dom.tag(id) != Some(dom::Tag::Video) { return None; }
         let src = dom.attr(id, "src").or_else(|| {
             node.children.iter().find_map(|&child| {
                 if dom.tag(child) == Some(dom::Tag::Source) {
@@ -974,10 +981,10 @@ impl WebView {
     }
 
     /// The video box has fixed layout dimensions. Only repaint its tile rows.
-    pub fn present_video_frame(&mut self, id: usize, pixels: &mut Vec<u32>, w: u32, h: u32) {
+    pub fn present_video_frame(&mut self, id: usize, controls: bool, pixels: &mut Vec<u32>, w: u32, h: u32) {
         let Some((_, y, _, height)) = self.node_bounds(id) else { return };
         if !self.y_range_intersects_viewport(y, height) { return; }
-        self.images.swap_video_frame(video_snapshot_key(id, true), pixels, w, h);
+        self.images.swap_video_frame(video_snapshot_key(id, controls), pixels, w, h);
         self.renderer.invalidate_y_range(y, height.max(1));
         self.render_viewport_at(self.last_render_scroll_y);
     }
@@ -1413,6 +1420,7 @@ impl WebView {
             self.flush_pending_mutations(&mut state.dom);
             changed = true;
         }
+        self.js_runtime.video_events.extend(self.detached_video_events.drain(..));
         for (src, ok) in core::mem::take(&mut self.detached_image_events) {
             self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }

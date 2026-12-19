@@ -71,11 +71,13 @@ Bild und Ton teilen sich dafür denselben Speicher. Ein Klick pausiert das Video
 oder setzt es fort. Ein Tabwechsel pausiert den vorherigen Tab.
 
 Der [Gasttest](../tests/browser/guest_media.py) erzeugt mit FFmpeg einen
-sechssekündigen VP9/Opus-Clip und startet ein temporäres anyOS-Image ohne
-Netzwerk. Er prüft die Präsentationszähler, Bewegung auf dem Desktop und
-den 440-Hz-Testton am virtuellen AC97-Ausgang. Den Test nach dem UEFI-Build
-mit `python3 tests/browser/guest_media.py` ausführen. Er benötigt KVM und
-Pillow.
+sechssekündigen VP9/Opus-Clip und startet ein privates QCOW2-Overlay
+der [gemeinsamen UEFI-Basis](compat-vms.md) ohne Netzwerk.
+Er prüft die Präsentationszähler, Bewegung auf dem Desktop und den
+440-Hz-Testton am virtuellen AC97-Ausgang. Den Test mit
+`python3 tests/browser/guest_media.py` ausführen. Die Option `--surf`
+erlaubt ein eigenes Surf-Binary im Overlay. Für die Auswertung ist
+Pillow erforderlich.
 
 ## Eingebettete Videos
 
@@ -89,5 +91,10 @@ Mit `python3 tests/browser/guest_media.py --embedded` prüft der Gasttest
 auch den Klick, den HTTP-Abruf und die eingebettete Darstellung. Dazu
 aktiviert er das QEMU-Benutzernetzwerk und stellt die Testseite und
 den Clip temporär über die Loopback-Adresse des Hosts bereit.
-JavaScript-gesteuerte Wiedergabe, Media Source Extensions und YouTube
-sind damit noch nicht abgedeckt.
+
+Mit `--javascript` startet die Testseite das Video über einen Klick-Handler.
+Das Promise von `play()` wartet auf die erste Bildausgabe. Surf liefert
+`playing`, `pause`, `timeupdate`, `ended` und `error` über den JavaScript-Worker
+aus. Für den Start mit Ton ist ein kürzlich erfolgter Klick erforderlich.
+Der Gasttest prüft die Wiedergabe direkt adressierbarer Videos.
+Media Source Extensions und YouTube sind damit noch nicht abgedeckt.
