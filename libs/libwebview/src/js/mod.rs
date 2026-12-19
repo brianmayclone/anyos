@@ -957,6 +957,40 @@ impl EventListener {
     }
 }
 
+/// Legacy load dispatch uses the document as target even on the window.
+/// The already-loaded document delivers these callbacks during registration.
+fn call_ready_listener(
+    vm: &mut Vm,
+    callback: &JsValue,
+    name: &str,
+    on_window: bool,
+    capture: bool,
+) {
+    let document = vm.get_global("document");
+    let current = if on_window { vm.get_global("window") } else { document.clone() };
+    let bubbles = name == "DOMContentLoaded";
+    let phase = match (on_window && bubbles, capture) {
+        (true, true) => 1.,
+        (true, false) => 3.,
+        _ => 2.,
+    };
+    let evt = build_event_object(name, &EventData::None, document, bubbles, false);
+    if let (JsValue::Object(o), JsValue::Function(ctor)) = (&evt, vm.get_global("Event")) {
+        o.borrow_mut().prototype = ctor.borrow().prototype.clone();
+    }
+    evt.set_property("currentTarget".into(), current.clone());
+    evt.set_property("eventPhase".into(), JsValue::Number(phase));
+    evt.set_property("composed".into(), JsValue::Bool(false));
+    // Keep nested dispatch independent from a surrounding click or key event.
+    let saved = get_bridge(vm).map(|b| (b.propagation_stopped, b.immediate_stopped, b.prevented));
+    call_event_listener(vm, callback, &evt, &current);
+    if let (Some(b), Some(flags)) = (get_bridge(vm), saved) {
+        (b.propagation_stopped, b.immediate_stopped, b.prevented) = flags;
+    }
+    evt.set_property("currentTarget".into(), JsValue::Null);
+    evt.set_property("eventPhase".into(), JsValue::Number(0.));
+}
+
 fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_target: &JsValue) {
     match callback {
         JsValue::Function(_) => {
@@ -4914,6 +4948,37 @@ mod tests {
     use crate::html;
     use alloc::string::String;
     use libjs::JsValue;
+
+    #[test]
+    fn readiness_callbacks_receive_event_target_and_phase() {
+        let dom = html::parse("<!doctype html><body></body>");
+        let mut runtime = JsRuntime::new();
+        let script = r#"
+            const seen = [];
+            function record(e) {
+                seen.push([e.type, e instanceof Event, e.target===document,
+                    e.currentTarget===this, e.eventPhase, e.bubbles].join("/"));
+            }
+            document.addEventListener("DOMContentLoaded", record);
+            document.addEventListener("readystatechange", {
+                handleEvent(e) { record.call(document, e); }
+            });
+            window.addEventListener("load", record);
+            window.addEventListener("DOMContentLoaded", record, true);
+            var results = seen.join("|");
+        "#;
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.to_string()]);
+        let vm = runtime.engine.vm();
+        assert_eq!(
+            vm.get_global("results").to_js_string(),
+            concat!(
+                "DOMContentLoaded/true/true/true/2/true|",
+                "readystatechange/true/true/true/2/false|",
+                "load/true/true/true/2/false|",
+                "DOMContentLoaded/true/true/true/1/true"
+            )
+        );
+    }
 
     #[test]
     fn hydration_comments_preserve_sibling_order_without_rendering_as_text() {

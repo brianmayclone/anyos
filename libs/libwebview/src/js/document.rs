@@ -964,8 +964,7 @@ fn doc_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // For DOMContentLoaded/load, fire immediately since doc is already loaded.
     if event == "DOMContentLoaded" || event == "load" || event == "readystatechange" {
-        let document = vm.get_global("document");
-        super::call_event_listener(vm, &callback, &JsValue::Undefined, &document);
+        super::call_ready_listener(vm, &callback, &event, false, capture);
         return JsValue::Undefined;
     }
 

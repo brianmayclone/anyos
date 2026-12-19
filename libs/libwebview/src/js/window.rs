@@ -1141,8 +1141,7 @@ fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // For load/DOMContentLoaded, fire immediately.
     if event == "load" || event == "DOMContentLoaded" {
-        let window = vm.get_global("window");
-        super::call_event_listener(vm, &callback, &JsValue::Undefined, &window);
+        super::call_ready_listener(vm, &callback, &event, true, capture);
         return JsValue::Undefined;
     }
 
