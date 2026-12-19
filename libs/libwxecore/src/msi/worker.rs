@@ -491,6 +491,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         selected.push(';');
         selected.push_str(&package.advertised.join(","));
     }
+    let mut verify = false;
     if let Some((dir, code, stored)) = existing {
         if !package.code.eq_ignore_ascii_case(&code)
             || dir != package.directory
@@ -498,8 +499,18 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         {
             return Err(FAILED);
         }
-    } else if cached(&base, &package.code)?.is_some() {
-        return Err(1638);
+    } else if let Some((dir, source, stored)) = cached(&base, &package.code)? {
+        // ProductCode alone does not distinguish an identical repeat from a
+        // different package. Keep conflicting versions and feature changes
+        // out of the read-only maintenance path.
+        if source != bytes || dir != package.directory {
+            return Err(1638);
+        }
+        if stored != selected {
+            fs::write(2, b"[wxe-msi] maintenance requires feature changes\n");
+            return Err(1638);
+        }
+        verify = true;
     }
     if op == 4 {
         if package.advertised.contains(&line) {
@@ -540,9 +551,22 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     package
         .files
         .push((in_cache(&cache_name(&package.code)), bytes));
+    let root = if package.multi_root { &drive } else { &dir };
+    if verify {
+        super::transaction::verify_at(root, cache, &package.files, &package.folders)
+            .map_err(|_| FAILED)?;
+        for v in &package.registry {
+            let (kind, data) = query_registry(v.root, &v.key, &v.name)?.ok_or(FAILED)?;
+            if kind != v.kind || data != v.data {
+                return Err(FAILED);
+            }
+        }
+        fs::write(2, b"[wxe-msi] verified unchanged installation\n");
+        return Ok(());
+    }
     let mut failure = FAILED;
     transaction_at(
-        if package.multi_root { &drive } else { &dir },
+        root,
         cache,
         &package.files,
         &package.folders,

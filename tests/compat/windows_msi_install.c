@@ -71,7 +71,7 @@ void mainCRTStartup(void) {
     if (MsiGetProductInfoW(PRODUCT, L"InstalledProductName", value, &n) || n != 14)
         ExitProcess(17);
     for (unsigned i=0; i<=n; ++i) if (value[i] != L"anyOS MSI Demo"[i]) ExitProcess(18);
-    if (MsiInstallProductW(MSI, 0) != 1638) ExitProcess(7);
+    if (MsiInstallProductW(MSI, 0) != 0) ExitProcess(7);
     if (MsiConfigureProductExW(PRODUCT, 0, 2, L"REMOVE=ALL")) ExitProcess(8);
     if (GetFileAttributesW(FILE) != UINT32_MAX) ExitProcess(9);
     if (MsiConfigureProductExW(PRODUCT, 0, 2, 0) != 1605) ExitProcess(10);

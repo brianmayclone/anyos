@@ -87,9 +87,47 @@ pub(crate) fn transaction_at(
     files: &[(alloc::string::String, Vec<u8>)],
     explicit: &[alloc::string::String],
     remove: bool,
+    progress: impl FnMut(usize) -> bool,
+    publish: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    let mode = if remove { Mode::Remove } else { Mode::Install };
+    apply_at(dir, cache, files, explicit, mode, progress, publish)
+}
+
+enum Mode {
+    Install,
+    Remove,
+    Verify,
+}
+
+/// Reuse removal's ownership, parent and byte checks, with no mutation.
+pub(crate) fn verify_at(
+    dir: &str,
+    cache: Option<&str>,
+    files: &[(alloc::string::String, Vec<u8>)],
+    explicit: &[alloc::string::String],
+) -> Result<(), &'static str> {
+    apply_at(
+        dir,
+        cache,
+        files,
+        explicit,
+        Mode::Verify,
+        |_| true,
+        || false,
+    )
+}
+
+fn apply_at(
+    dir: &str,
+    cache: Option<&str>,
+    files: &[(alloc::string::String, Vec<u8>)],
+    explicit: &[alloc::string::String],
+    mode: Mode,
     mut progress: impl FnMut(usize) -> bool,
     publish: impl FnOnce() -> bool,
 ) -> Result<(), &'static str> {
+    let existing = !matches!(mode, Mode::Install);
     // Build the entire tree before touching disk. Prefix conflicts and
     // case aliases must not create ambiguous paths on exFAT.
     use alloc::collections::BTreeMap;
@@ -146,15 +184,15 @@ pub(crate) fn transaction_at(
         // Verify all parents before opening a file through them.
         for (i, path) in folders.keys().enumerate() {
             if fs::lstat(path, &mut [0; 7]) == 0 {
-                if check(path, 1).is_none() || (!remove && path == &private) {
+                if check(path, 1).is_none() || (!existing && path == &private) {
                     return Err(CHANGED);
                 }
                 ownership[i] = 0;
-            } else if remove {
+            } else if existing {
                 return Err(CHANGED);
             }
         }
-        if remove {
+        if existing {
             let saved = read(&format!("{dir}/{owner}"), folders.len()).ok_or(CHANGED)?;
             if saved.len() != folders.len()
                 || saved[0] != 0
@@ -170,7 +208,7 @@ pub(crate) fn transaction_at(
         }
         files.push((owner, ownership.as_slice()));
     }
-    if remove {
+    if existing {
         for (path, count) in &folders {
             if check(path, 1).is_none()
                 || (cache.is_none() && fs::read_dir(path).map_err(|_| CHANGED)?.count() != *count)
@@ -192,6 +230,10 @@ pub(crate) fn transaction_at(
     } else if check(dir, 1).is_some() {
         return Err("Choose a package with a new, writable application directory.");
     }
+    if matches!(mode, Mode::Verify) {
+        return Ok(());
+    }
+    let remove = matches!(mode, Mode::Remove);
     let mut done = 0;
     let result = (|| {
         if !remove {

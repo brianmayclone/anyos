@@ -28,9 +28,12 @@ fn cancel_and_restore() {
     assert!(!path.exists());
     transaction(dir, &files, false, |_| true).unwrap();
     assert!(transaction(dir, &files, false, |_| true).is_err());
+    msi::transaction::verify_at(dir, None, &files, &[]).unwrap();
     assert_eq!(transaction(dir, &files, true, |n| n == 0), Err(CANCEL));
     assert_eq!(std::fs::read(path.join("a.txt")).unwrap(), b"one");
     std::fs::write(path.join("b.txt"), b"new").unwrap();
+    assert_eq!(msi::transaction::verify_at(dir, None, &files, &[]), Err(CHANGED));
+    assert_eq!(std::fs::read(path.join("b.txt")).unwrap(), b"new");
     assert_eq!(transaction(dir, &files, true, |_| true), Err(CHANGED));
     assert_eq!(std::fs::read(path.join("a.txt")).unwrap(), b"one");
     std::fs::write(path.join("b.txt"), b"two").unwrap();
@@ -244,6 +247,15 @@ fn shared_folders_rollback_and_uninstall() {
     assert_eq!(run(true, 1, true), Err(CANCEL));
     assert_eq!(std::fs::read(common.join("A/test.dll")).unwrap(), b"payload");
     std::fs::write(common.join("A/local.txt"), b"keep").unwrap();
+    let verify = || msi::transaction::verify_at(dir, Some("MSI-cache"), &files, &[]);
+    verify().unwrap();
+    let owner = root.join("MSI-cache/wxe-ownership.bin");
+    let original = std::fs::read(&owner).unwrap();
+    std::fs::write(&owner, [0]).unwrap();
+    assert_eq!(verify(), Err(CHANGED));
+    assert_eq!(std::fs::read(&owner).unwrap(), [0]);
+    std::fs::write(&owner, &original).unwrap();
+    verify().unwrap();
     run(true, 10, true).unwrap();
     assert_eq!(std::fs::read(common.join("A/local.txt")).unwrap(), b"keep");
     assert!(!root.join("Program Files").exists() && !root.join("MSI-cache").exists());

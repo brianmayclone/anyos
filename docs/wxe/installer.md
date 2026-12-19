@@ -223,8 +223,15 @@ Compile [the WiX sample](../../tests/compat/windows_msi_payload.wxs)
 with its two input files and place the MSI at `C:\probe.msi` in a fresh
 disposable WXE drive. Run the probes sequentially. The first inspects
 Property, Feature and FeatureComponents. The second installs the files,
-checks metadata, assembly lookup and invalid patch handling, removes the
-product and checks that its registration is gone.
+checks metadata, assembly lookup and invalid patch handling, repeats
+the installation, then removes the product and checks that its
+registration is gone.
+
+An unchanged repeat request verifies the package bytes, selected
+features, receipt, installed files, directory ownership and registry
+values. It does not write those files or rerun deferred actions. Changes
+to the source or feature set still return 1638. A damaged installation
+fails verification and requires separate repair.
 
 
 The [multiple-feature fixture](../../tests/compat/windows_msi_features.wxs)

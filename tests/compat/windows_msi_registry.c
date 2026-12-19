@@ -50,14 +50,20 @@ void mainCRTStartup(void) {
         ExitProcess(5);
     static const Unit file[] = BASE L"\\shared.txt";
     for (unsigned main = 0; main <= 1; main++) {
-        unsigned code = MsiInstallProductW(MSI, main ? L"ADDLOCAL=ALL" : L"ADDLOCAL=Extra");
+        const Unit *features = main ? L"ADDLOCAL=ALL" : L"ADDLOCAL=Extra";
+        unsigned code = MsiInstallProductW(MSI, features);
         if (code)
             ExitProcess(code);
         version = 42;
         if (!check(L"Version", 4, &version, 4) || !check(L"Path", 1, file, sizeof(file)) ||
             !check(L"Main", main ? 3 : 0, "\xfe\x09", 2))
             ExitProcess(6);
+        if (MsiInstallProductW(MSI, features) ||
+            MsiInstallProductW(MSI, main ? L"ADDLOCAL=Extra" : L"ADDLOCAL=ALL") != 1638)
+            ExitProcess(9);
         edit(77);
+        if (MsiInstallProductW(MSI, features) != 1603 || !check(L"Version", 4, &version, 4))
+            ExitProcess(10);
         if (MsiConfigureProductExW(PRODUCT, 0, 2, L"REMOVE=ALL") != 1603 ||
             !check(L"Version", 4, &version, 4) || !check(L"Path", 1, file, sizeof(file)) ||
             GetFileAttributesW(file) == UINT32_MAX)
