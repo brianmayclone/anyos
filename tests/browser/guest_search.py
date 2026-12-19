@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check an idle page's deferred search and a server-provided error document."""
 import argparse
+import gzip
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -12,6 +13,15 @@ from guest_navigation import boot, capture, check, enter, pointer
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.server.requests.append(self.path)
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.send_response(200)
+        self.send_header("Content-Length", "12")
+        self.end_headers()
+        self.wfile.write(b"short")
+        self.close_connection = True
+
     def do_GET(self):
         self.server.requests.append(self.path)
         if self.path == "/":
@@ -28,9 +38,27 @@ class Handler(BaseHTTPRequestHandler):
             });
             console.log("SEARCH_READY");
             </script>"""
+        elif self.path == "/form":
+            status = 200
+            body = b"""<!doctype html><form id="form" action="/post" method="post">
+                <input name="field" value="one"></form>
+                <script>document.getElementById("form").submit()</script>"""
         elif self.path == "/search?q=rust":
             status = 200
             body = b"""<!doctype html><body onload="location.replace('/result')"></body>"""
+        elif self.path == "/result" and self.server.requests.count("/result") >= 3:
+            self.send_response(200)
+            if self.server.requests.count("/result") == 3:
+                corrupt = b"\x1f\x8b\x08invalid"
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(corrupt)))
+            else:
+                corrupt = b"4\r\ntest\r\n"  # missing the final zero chunk
+                self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(corrupt)
+            self.close_connection = True
+            return
         elif self.path == "/result":
             status = 429
             body = b"""<!doctype html><title>Try later</title>
@@ -40,6 +68,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(status)
         self.send_header("Content-Type", "Text/HTML; charset=UTF-8")
+        if self.path == "/" and self.server.requests.count("/") == 1:
+            compressed = gzip.compress(body)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(compressed)))
+            self.end_headers()
+            self.wfile.write(compressed[:-15])
+            self.close_connection = True
+            return
+        if self.path == "/":
+            self.server.home_encoding = self.headers.get("Accept-Encoding")
+        if self.path.startswith("/search?"):
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for chunk in (body[:8], body[8:]):
+                self.wfile.write(b"%x;test=yes\r\n%s\r\n" % (len(chunk), chunk))
+            self.wfile.write(b"0\r\nX-Test: done\r\n\r\n")
+            return
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -57,6 +102,9 @@ def exercise(args):
                 guest.open_terminal()
                 enter(guest, f"/Applications/Surf.app http://10.0.2.2:{server.server_port}/")
                 guest.wait(rb"SEARCH_READY", 15)
+                check(server.requests.count("/") == 2 and server.home_encoding == "identity",
+                      "expected one uncompressed retry after a truncated response")
+                print("PASS one retry after truncated gzip", flush=True)
                 time.sleep(2)  # let both the animation and script pumps go idle
                 capture(guest, "home")
                 mouse((215, 155), "left-down", "left-up")
@@ -79,6 +127,16 @@ def exercise(args):
                 check(server.requests.count("/search?q=rust") == 1, "Back replayed the redirect")
                 check(server.requests.count("/result") == 2, "Forward did not reopen the destination")
                 print("PASS history skips the replaced page")
+                mouse((152, 73), "left-down", "left-up")
+                guest.wait(rb"rejecting incomplete response", 8)
+                check(server.requests.count("/result") == 4, "expected exactly one retry")
+                print("PASS malformed gzip and short chunked retry rejected")
+                mouse((395, 73), "left-down", "left-up")
+                guest.key("ctrl-a")
+                enter(guest, f"http://10.0.2.2:{server.server_port}/form")
+                guest.wait(rb"rejecting incomplete form response", 8)
+                check(server.requests.count("/post") == 1, "unexpected form retry")
+                print("PASS incomplete form response did not replay POST")
         finally:
             server.shutdown()
             thread.join()

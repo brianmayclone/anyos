@@ -726,43 +726,25 @@ fn response_says_close(headers: &str) -> bool {
     }
 }
 
-/// Decompress body based on Content-Encoding header.
-///
-/// When decompression fails, checks whether the raw bytes look like valid
-/// text before returning them.  Returning compressed binary as HTML causes
-/// the HTML parser to produce garbage DOM structures that overflow the
-/// layout engine's stack.
-fn decompress_body(raw: Vec<u8>, content_encoding: &Option<String>) -> Vec<u8> {
-    if let Some(ref enc) = content_encoding {
-        let enc_lower = enc.to_ascii_lowercase();
-        if enc_lower.contains("gzip") {
-            match deflate::decompress_gzip(&raw) {
-                Some(decoded) => return decoded,
-                None => {
-                    anyos_std::println!(
-                        "[http] gzip decompression FAILED ({}B)",
-                        raw.len(),
-                    );
-                    if !looks_like_text(&raw) {
-                        anyos_std::println!("[http] raw data is binary, returning empty body");
-                        return Vec::new();
-                    }
-                }
-            }
-        } else if enc_lower.contains("deflate") {
-            if let Some(decoded) =
-                deflate::decompress_zlib(&raw).or_else(|| deflate::decompress_deflate(&raw))
-            {
-                return decoded;
-            }
-            anyos_std::println!("[http] deflate decompression FAILED ({}B)", raw.len());
-            if !looks_like_text(&raw) {
-                anyos_std::println!("[http] raw data is binary, returning empty body");
-                return Vec::new();
-            }
+/// Reject failed compressed transfers before returning the socket to the pool.
+/// Preserve compatibility with servers that mislabel plain text.
+fn decompress_body(raw: Vec<u8>, encoding: Option<&str>) -> Option<Vec<u8>> {
+    let Some(encoding) = encoding else { return Some(raw) };
+    if encoding.eq_ignore_ascii_case("gzip") {
+        if let Some(decoded) = deflate::decompress_gzip(&raw) {
+            return Some(decoded);
         }
+    } else if encoding.eq_ignore_ascii_case("deflate") {
+        if let Some(decoded) =
+            deflate::decompress_zlib(&raw).or_else(|| deflate::decompress_deflate(&raw))
+        {
+            return Some(decoded);
+        }
+    } else {
+        return Some(raw);
     }
-    raw
+    anyos_std::println!("[http] decompression failed ({}B)", raw.len());
+    (!raw.is_empty() && !raw.starts_with(&[0x1f, 0x8b]) && looks_like_text(&raw)).then_some(raw)
 }
 
 /// Heuristic: check if the first bytes look like valid text (ASCII/UTF-8)
@@ -1070,7 +1052,9 @@ fn fetch_inner(
         ..RequestTiming::default()
     };
 
-    for redirect_n in 0..MAX_REDIRECTS {
+    let mut redirect_n = 0;
+    let mut retry_body = false;
+    while redirect_n < MAX_REDIRECTS {
         timing.redirects = redirect_n as u32;
         let is_https = current.scheme == "https";
         anyos_std::println!(
@@ -1081,8 +1065,13 @@ fn fetch_inner(
         );
 
         // 1. Get connection from pool or create fresh.
+        let pooled = if retry_body {
+            None
+        } else {
+            pool.take(&current.host, current.port, is_https)
+        };
         let (mut sock, mut tls_handle, from_pool) =
-            match pool.take(&current.host, current.port, is_https) {
+            match pooled {
                 Some(entry) => {
                     anyos_std::println!("[http] reusing connection");
                     (entry.sock, entry.tls_handle, true)
@@ -1097,7 +1086,9 @@ fn fetch_inner(
 
         // 2. Build and send the request.
         let body = script.filter(|_| method == "POST").map(|s| s.body.as_slice());
-        let request = build_request_with_method(&current, method, body, cookies, destination, script);
+        let request = build_request_with_method(
+            &current, method, body, cookies, destination, script, retry_body,
+        );
         let send_start = anyos_std::sys::uptime_ms();
         let mut send_ok = send_data(sock, tls_handle, &request);
         timing.send_ms = timing
@@ -1197,6 +1188,7 @@ fn fetch_inner(
                 {
                     return Err(FetchError::InvalidUrl);
                 }
+                redirect_n += 1;
                 continue;
             }
             timing.fetch_done_ms = anyos_std::sys::uptime_ms();
@@ -1210,67 +1202,22 @@ fn fetch_inner(
         }
 
         // 6. Read body (chunked or content-length or until close).
-        let transfer_encoding =
-            find_header_value(header_str, "transfer-encoding").map(|v| String::from(v));
-        let is_chunked = transfer_encoding
-            .as_deref()
-            .map(|v| v.contains("chunked"))
-            .unwrap_or(false);
-        let content_length = parse_content_length(header_str);
-        let content_encoding =
-            find_header_value(header_str, "content-encoding").map(|v| String::from(v));
-
-        let mut trailing = Vec::new();
-        if header_end < response_buf.len() {
-            trailing.extend_from_slice(&response_buf[header_end..]);
-        }
-
-        if should_log_body_details(&current) {
-            anyos_std::println!(
-                "[http] body read start: mode={} content-length={} trailing={}B",
-                if is_chunked {
-                    "chunked"
-                } else if let Some(cl) = content_length {
-                    if cl > 0 { "content-length" } else { "empty" }
-                } else {
-                    "until-close"
-                },
-                content_length.unwrap_or(0),
-                trailing.len()
-            );
-        }
-
-        let body_start = anyos_std::sys::uptime_ms();
-        let raw_body = if is_chunked {
-            if let Some(handle) = tls_handle {
-                read_chunked_body_tls(handle, &trailing)
-            } else {
-                read_chunked_body(sock, &trailing)
-            }
-        } else if let Some(handle) = tls_handle {
-            read_body_tls(handle, &trailing, content_length)
-        } else {
-            read_body(sock, &trailing, content_length)
-        };
-        timing.body_ms = timing
-            .body_ms
-            .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(body_start));
-
-        if should_log_body_details(&current) {
-            anyos_std::println!(
-                "[http] body read done: raw={}B",
-                raw_body.len()
-            );
-        }
-
-        // 7. Pool connection if reusable, otherwise close.
-        if destination == FetchDestination::SameOriginGet && status == 200 && !is_chunked
-            && content_length.is_some_and(|len| len as usize != raw_body.len())
-        {
+        let Some((body, reusable)) = read_response_body(
+            sock, tls_handle, &current, header_str, &response_buf[header_end..],
+            matches!(status, 204 | 304) || method == "HEAD", &mut timing,
+        ) else {
             close_conn(sock, tls_handle);
+            // Retry only top-level GETs, once per navigation, on a fresh socket.
+            if !retry_body && method == "GET" && status == 200
+                && destination == FetchDestination::Document && script.is_none()
+            {
+                retry_body = true;
+                anyos_std::println!("[http] incomplete document, retrying without compression");
+                continue;
+            }
+            anyos_std::println!("[http] rejecting incomplete response");
             return Err(FetchError::NoResponse);
-        }
-        let reusable = (content_length.is_some() || is_chunked) && !response_says_close(header_str);
+        };
         if reusable {
             pool.put(
                 current.host.clone(),
@@ -1283,12 +1230,6 @@ fn fetch_inner(
             close_conn(sock, tls_handle);
         }
 
-        // 8. Decompress if content-encoded.
-        let decode_start = anyos_std::sys::uptime_ms();
-        let body = decompress_body(raw_body, &content_encoding);
-        timing.decode_ms = timing
-            .decode_ms
-            .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(decode_start));
         timing.fetch_done_ms = anyos_std::sys::uptime_ms();
 
         return Ok(Response {
@@ -1355,8 +1296,8 @@ pub fn fetch_post(
             .send_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(send_start));
 
-        // Retry on stale pooled connection.
-        if !send_ok && from_pool {
+        // Only a redirected GET can be replayed after an ambiguous send failure.
+        if !send_ok && from_pool && redirect_n != 0 {
             close_conn(sock, tls_handle);
             let (new_sock, new_tls_handle) =
                 connect_fresh(pool, &current.host, current.port, is_https, &mut timing)?;
@@ -1424,61 +1365,14 @@ pub fn fetch_post(
             });
         }
 
-        let transfer_encoding =
-            find_header_value(header_str, "transfer-encoding").map(|v| String::from(v));
-        let is_chunked = transfer_encoding
-            .as_deref()
-            .map(|v| v.contains("chunked"))
-            .unwrap_or(false);
-        let content_length = parse_content_length(header_str);
-        let content_encoding =
-            find_header_value(header_str, "content-encoding").map(|v| String::from(v));
-
-        let mut trailing = Vec::new();
-        if header_end < response_buf.len() {
-            trailing.extend_from_slice(&response_buf[header_end..]);
-        }
-
-        if should_log_body_details(&current) {
-            anyos_std::println!(
-                "[http] body read start: mode={} content-length={} trailing={}B",
-                if is_chunked {
-                    "chunked"
-                } else if let Some(cl) = content_length {
-                    if cl > 0 { "content-length" } else { "empty" }
-                } else {
-                    "until-close"
-                },
-                content_length.unwrap_or(0),
-                trailing.len()
-            );
-        }
-
-        let body_start = anyos_std::sys::uptime_ms();
-        let raw_body = if is_chunked {
-            if let Some(handle) = tls_handle {
-                read_chunked_body_tls(handle, &trailing)
-            } else {
-                read_chunked_body(sock, &trailing)
-            }
-        } else if let Some(handle) = tls_handle {
-            read_body_tls(handle, &trailing, content_length)
-        } else {
-            read_body(sock, &trailing, content_length)
+        let Some((body, reusable)) = read_response_body(
+            sock, tls_handle, &current, header_str, &response_buf[header_end..],
+            matches!(status, 204 | 304), &mut timing,
+        ) else {
+            close_conn(sock, tls_handle);
+            anyos_std::println!("[http] rejecting incomplete form response");
+            return Err(FetchError::NoResponse);
         };
-        timing.body_ms = timing
-            .body_ms
-            .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(body_start));
-
-        if should_log_body_details(&current) {
-            anyos_std::println!(
-                "[http] body read done: raw={}B",
-                raw_body.len()
-            );
-        }
-
-        // Pool connection if reusable, otherwise close.
-        let reusable = (content_length.is_some() || is_chunked) && !response_says_close(header_str);
         if reusable {
             pool.put(
                 current.host.clone(),
@@ -1491,16 +1385,11 @@ pub fn fetch_post(
             close_conn(sock, tls_handle);
         }
 
-        let decode_start = anyos_std::sys::uptime_ms();
-        let resp_body = decompress_body(raw_body, &content_encoding);
-        timing.decode_ms = timing
-            .decode_ms
-            .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(decode_start));
         timing.fetch_done_ms = anyos_std::sys::uptime_ms();
         return Ok(Response {
             status,
             headers,
-            body: resp_body,
+            body,
             final_url: Some(clone_url(&current)),
             timing,
         });
@@ -1512,6 +1401,50 @@ pub fn fetch_post(
 // ---------------------------------------------------------------------------
 // Body reading
 // ---------------------------------------------------------------------------
+
+/// Read and validate a complete message before releasing its socket to the pool.
+/// The returned flag is true only for self-delimited, persistent responses.
+fn read_response_body(
+    sock: u32,
+    tls_handle: Option<crate::tls::TlsHandle>,
+    url: &Url,
+    headers: &str,
+    trailing: &[u8],
+    no_body: bool,
+    timing: &mut RequestTiming,
+) -> Option<(Vec<u8>, bool)> {
+    if no_body {
+        return Some((Vec::new(), trailing.is_empty() && !response_says_close(headers)));
+    }
+    let chunked = match find_header_value(headers, "transfer-encoding") {
+        Some(value) if value.eq_ignore_ascii_case("chunked") => true,
+        Some(_) => return None,
+        None => false,
+    };
+    let length = parse_content_length(headers);
+    let start = anyos_std::sys::uptime_ms();
+    let raw = if chunked {
+        read_chunked_body(sock, tls_handle, trailing)
+    } else {
+        let bytes = if let Some(handle) = tls_handle {
+            read_body_tls(handle, trailing, length)
+        } else {
+            read_body(sock, trailing, length)
+        };
+        length.map_or(true, |n| n as usize == bytes.len()).then_some(bytes)
+    };
+    let decode_start = anyos_std::sys::uptime_ms();
+    timing.body_ms = timing.body_ms.wrapping_add(decode_start.wrapping_sub(start));
+    let raw = raw?;
+    if should_log_body_details(url) {
+        anyos_std::println!("[http] body read done: raw={}B", raw.len());
+    }
+    let body = decompress_body(raw, find_header_value(headers, "content-encoding"));
+    timing.decode_ms = timing
+        .decode_ms
+        .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(decode_start));
+    Some((body?, (chunked || length.is_some()) && !response_says_close(headers)))
+}
 
 fn read_body(sock: u32, initial: &[u8], content_length: Option<u32>) -> Vec<u8> {
     // Pre-allocate full body size if Content-Length is known.
@@ -1536,80 +1469,6 @@ fn read_body(sock: u32, initial: &[u8], content_length: Option<u32>) -> Vec<u8> 
     }
     body
 }
-
-/// Read a chunked transfer-encoded body.
-/// Uses a cursor into the buffer to avoid repeated allocations.
-fn read_chunked_body(sock: u32, initial: &[u8]) -> Vec<u8> {
-    let mut buf: Vec<u8> = Vec::with_capacity(RECV_BUF_SIZE * 4);
-    buf.extend_from_slice(initial);
-    let mut cursor: usize = 0; // read position in buf
-    let mut body: Vec<u8> = Vec::with_capacity(65536);
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-
-    loop {
-        // Find chunk size line
-        let chunk_size;
-        loop {
-            if let Some(crlf) = find_crlf(&buf[cursor..]) {
-                let size_str = core::str::from_utf8(&buf[cursor..cursor + crlf]).unwrap_or("0");
-                let hex_str = match size_str.find(';') {
-                    Some(i) => &size_str[..i],
-                    None => size_str,
-                };
-                chunk_size = parse_hex(hex_str.trim());
-                cursor += crlf + 2; // skip size line + CRLF
-                break;
-            }
-            // Need more data
-            let n = net::tcp_recv(sock, &mut recv_buf);
-            if n == 0 || n == u32::MAX {
-                return body;
-            }
-            buf.extend_from_slice(&recv_buf[..n as usize]);
-        }
-
-        if chunk_size == 0 {
-            break;
-        } // final chunk
-
-        // Read chunk_size bytes of data
-        while buf.len() - cursor < chunk_size {
-            let n = net::tcp_recv(sock, &mut recv_buf);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            buf.extend_from_slice(&recv_buf[..n as usize]);
-        }
-
-        let available = (buf.len() - cursor).min(chunk_size);
-        body.extend_from_slice(&buf[cursor..cursor + available]);
-        cursor += available;
-
-        // Skip trailing CRLF after chunk data
-        while buf.len() - cursor < 2 {
-            let n = net::tcp_recv(sock, &mut recv_buf);
-            if n == 0 || n == u32::MAX {
-                return body;
-            }
-            buf.extend_from_slice(&recv_buf[..n as usize]);
-        }
-        if buf[cursor] == b'\r' && buf[cursor + 1] == b'\n' {
-            cursor += 2;
-        }
-
-        // Compact buffer periodically to prevent unbounded growth.
-        if cursor > 65536 {
-            buf.drain(..cursor);
-            cursor = 0;
-        }
-    }
-
-    body
-}
-
-// ---------------------------------------------------------------------------
-// TLS body reading (uses crate::tls::recv instead of tcp_recv)
-// ---------------------------------------------------------------------------
 
 fn read_body_tls(
     tls_handle: crate::tls::TlsHandle,
@@ -1652,68 +1511,66 @@ fn read_body_tls(
     body
 }
 
-fn read_chunked_body_tls(tls_handle: crate::tls::TlsHandle, initial: &[u8]) -> Vec<u8> {
-    let mut buf: Vec<u8> = Vec::with_capacity(RECV_BUF_SIZE * 4);
-    buf.extend_from_slice(initial);
-    let mut cursor: usize = 0;
-    let mut body: Vec<u8> = Vec::with_capacity(65536);
+/// A short read is not a valid end of a chunked response. Consume trailers
+/// through the empty line before allowing another request on this connection.
+fn read_chunked_body(
+    sock: u32,
+    tls_handle: Option<crate::tls::TlsHandle>,
+    initial: &[u8],
+) -> Option<Vec<u8>> {
+    let mut buf = initial.to_vec();
+    let mut cursor = 0;
+    let mut body = Vec::with_capacity(65536);
     let mut recv_buf = [0u8; RECV_BUF_SIZE];
+    let mut more = |buf: &mut Vec<u8>| {
+        let n = recv_some(sock, tls_handle, &mut recv_buf);
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&recv_buf[..n]);
+        Some(())
+    };
 
+    let mut trailers = false;
     loop {
-        let chunk_size;
-        loop {
-            if let Some(crlf) = find_crlf(&buf[cursor..]) {
-                let size_str = core::str::from_utf8(&buf[cursor..cursor + crlf]).unwrap_or("0");
-                let hex_str = match size_str.find(';') {
-                    Some(i) => &size_str[..i],
-                    None => size_str,
-                };
-                chunk_size = parse_hex(hex_str.trim());
-                cursor += crlf + 2;
-                break;
-            }
-            let n = crate::tls::recv(tls_handle, &mut recv_buf);
-            if n <= 0 {
-                return body;
-            }
-            buf.extend_from_slice(&recv_buf[..n as usize]);
-        }
-
-        if chunk_size == 0 {
-            break;
-        }
-
-        while buf.len() - cursor < chunk_size {
-            let n = crate::tls::recv(tls_handle, &mut recv_buf);
-            if n <= 0 {
-                break;
-            }
-            buf.extend_from_slice(&recv_buf[..n as usize]);
-        }
-
-        let available = (buf.len() - cursor).min(chunk_size);
-        body.extend_from_slice(&buf[cursor..cursor + available]);
-        cursor += available;
-
-        // Skip trailing CRLF
-        while buf.len() - cursor < 2 {
-            let n = crate::tls::recv(tls_handle, &mut recv_buf);
-            if n <= 0 {
-                return body;
-            }
-            buf.extend_from_slice(&recv_buf[..n as usize]);
-        }
-        if buf[cursor] == b'\r' && buf[cursor + 1] == b'\n' {
-            cursor += 2;
-        }
-
         if cursor > 65536 {
             buf.drain(..cursor);
             cursor = 0;
         }
+        let end = loop {
+            if let Some(n) = find_crlf(&buf[cursor..]) {
+                break cursor + n;
+            }
+            if buf.len() - cursor > 8192 {
+                return None;
+            }
+            more(&mut buf)?;
+        };
+        let line = &buf[cursor..end];
+        cursor = end + 2;
+        if trailers {
+            if line.is_empty() {
+                return (cursor == buf.len()).then_some(body);
+            }
+            continue;
+        }
+        let size = core::str::from_utf8(line.split(|&b| b == b';').next()?).ok()?.trim();
+        let len = usize::from_str_radix(size, 16).ok()?;
+        if len == 0 {
+            trailers = true;
+            continue;
+        }
+        let end = cursor.checked_add(len)?;
+        let next = end.checked_add(2)?;
+        while buf.len() < next {
+            more(&mut buf)?;
+        }
+        if &buf[end..next] != b"\r\n" {
+            return None;
+        }
+        body.extend_from_slice(&buf[cursor..end]);
+        cursor = next;
     }
-
-    body
 }
 
 fn find_crlf(data: &[u8]) -> Option<usize> {
@@ -1726,20 +1583,6 @@ fn find_crlf(data: &[u8]) -> Option<usize> {
         }
     }
     None
-}
-
-fn parse_hex(s: &str) -> usize {
-    let mut val: usize = 0;
-    for b in s.bytes() {
-        let digit = match b {
-            b'0'..=b'9' => (b - b'0') as usize,
-            b'a'..=b'f' => (b - b'a' + 10) as usize,
-            b'A'..=b'F' => (b - b'A' + 10) as usize,
-            _ => break,
-        };
-        val = val.wrapping_mul(16).wrapping_add(digit);
-    }
-    val
 }
 
 // ---------------------------------------------------------------------------
@@ -1807,7 +1650,7 @@ fn parse_content_length(headers: &str) -> Option<u32> {
 }
 
 fn build_request(url: &Url, cookies: &CookieJar, destination: FetchDestination) -> Vec<u8> {
-    build_request_with_method(url, "GET", None, cookies, destination, None)
+    build_request_with_method(url, "GET", None, cookies, destination, None, false)
 }
 
 fn build_post_request(url: &Url, body: &str, cookies: &CookieJar) -> Vec<u8> {
@@ -1818,6 +1661,7 @@ fn build_post_request(url: &Url, body: &str, cookies: &CookieJar) -> Vec<u8> {
         cookies,
         FetchDestination::Document,
         None,
+        false,
     )
 }
 
@@ -1828,6 +1672,7 @@ fn build_request_with_method(
     cookies: &CookieJar,
     destination: FetchDestination,
     script: Option<&libwebview::js::ScriptRequest>,
+    identity: bool,
 ) -> Vec<u8> {
     let mut req = String::new();
     req.push_str(method);
@@ -1856,7 +1701,7 @@ fn build_request_with_method(
         req.push_str("\r\nAccept-Language: de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7");
     }
     // Range offsets refer to the unencoded representation.
-    req.push_str(if supplied("range") {
+    req.push_str(if identity || supplied("range") {
         "\r\nAccept-Encoding: identity"
     } else {
         "\r\nAccept-Encoding: gzip, deflate"
