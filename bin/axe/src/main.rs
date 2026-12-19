@@ -230,6 +230,9 @@ fn main() {
 
 fn store_command(action: &str, id: &str) {
     if let Err(message) = store::run(action, id) {
+        if action == "open" && id == repo::TWO_FAS {
+            anyos_std::ui::window::show_notification("2FAS · AXE", message, 5000);
+        }
         println!("axe: {}", message);
         process::exit(1)
     }

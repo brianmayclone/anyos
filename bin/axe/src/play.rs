@@ -184,21 +184,21 @@ fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
 }
 pub const TWO_FAS: &str = "org.anyos.axe.upstream.twofas";
 pub const AEGIS: &str = "org.anyos.axe.fdroid.aegis";
-pub fn store_twofas(profile: Profile) {
+pub fn store_twofas(profile: Profile) -> Result<(), &'static str> {
     window_profile(None, false, TWO_FAS, Some(profile))
 }
 pub fn store_aegis() {
     window(None, false, AEGIS)
 }
 fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
-    window_profile(sample, toast, package, None);
+    let _ = window_profile(sample, toast, package, None);
 }
 fn window_profile(
     sample: Option<libaxe::Sample>,
     toast: bool,
     package: &str,
     mut profile: Option<Profile>,
-) {
+) -> Result<(), &'static str> {
     let java = sample.is_none();
     let mut storage = None;
     let (width, height) = if java { (360, 640) } else { (WIDTH, HEIGHT) };
@@ -332,6 +332,11 @@ fn window_profile(
     ui::set_timer(if java { 5 } else { 33 }, poll);
     let _dock = dock_icon(java);
     ui::run();
+    let mut result = if profile.is_some() {
+        Err("2FAS stopped before saving. Previous profile retained.")
+    } else {
+        Ok(())
+    };
     if app().tid != 0 {
         send(6, 0, 0);
         app().focused = false;
@@ -362,25 +367,21 @@ fn window_profile(
             process::kill(tid);
         }
         if let (Some(data), Some(pipes)) = (profile, storage) {
-            let result = if clean {
-                data.save(&pipes)
+            result = if clean {
+                data.save(&pipes).map_err(|detail| {
+                    println!("axe: {}", detail);
+                    "2FAS save failed. Previous profile retained."
+                })
             } else {
-                Err("2FAS did not close normally")
+                Err("2FAS did not close normally. Previous profile retained.")
             };
-            if let Err(message) = result {
-                println!("axe: {}", message);
-                anyos_std::ui::window::show_notification(
-                    "2FAS · AXE",
-                    "Profile save failed. Earlier data was preserved.",
-                    5000,
-                );
-            }
         }
     }
     if app().session.take().is_none() {
         ipc::pipe_close(input);
         ipc::pipe_close(output);
     }
+    result
 }
 
 fn dock_icon(java: bool) -> Option<crate::dock_icon::Published> {

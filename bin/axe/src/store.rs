@@ -264,8 +264,7 @@ pub fn run(action: &str, id: &str) -> Result<()> {
             repo::verify_apk(read(&path(&dir, id), package.size)?, &package)?;
             let profile = profile::Profile::open(&dir)?;
             drop(_guard);
-            crate::play::store_twofas(profile);
-            return Ok(());
+            return crate::play::store_twofas(profile);
         }
         if id != AEGIS || !runtime_ready(crate::play::AEGIS) {
             return Err("No verified AXE launch profile for this package");

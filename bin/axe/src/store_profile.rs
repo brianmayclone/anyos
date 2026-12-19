@@ -3,11 +3,11 @@
 use super::{info, path, publish, read, Result, TWO_FAS};
 use anyos_std::{format, fs, ipc, println, process, sys, vec, String, Vec};
 use libkeyring::{Error, Keyring};
-use libtls::crypto::gcm::AesGcm;
+#[path = "store_record.rs"]
+mod record;
+use record::{HEADER, MAX};
 
 const KEY: &str = "org.anyos.axe.com.twofasapp.profile.v1";
-const MAX: usize = 9 << 20;
-const HEADER: usize = 28;
 fn erase(bytes: &mut [u8]) {
     for b in bytes {
         unsafe { core::ptr::write_volatile(b, 0) }
@@ -76,19 +76,7 @@ impl Profile {
         }
         if exists {
             let mut stored = read(&profile.path, MAX + HEADER)?;
-            if stored.len() <= HEADER {
-                return Err("Truncated 2FAS profile");
-            }
-            let (head, body) = stored.split_at_mut(HEADER);
-            let aes = AesGcm::new_256(&profile.key);
-            if !aes.decrypt(
-                head[..12].try_into().unwrap(),
-                &profile.aad,
-                body,
-                head[12..].try_into().unwrap(),
-            ) {
-                return Err("2FAS profile authentication failed");
-            }
+            let body = record::open(&profile.key, &profile.aad, &mut stored)?;
             profile.bytes.extend_from_slice(body);
             println!("AXE_PROFILE_AUTHENTICATED");
             erase(body);
@@ -132,21 +120,13 @@ impl Profile {
     }
     pub fn save(mut self, pipes: &process::AxeProfile) -> Result<()> {
         self.receive(pipes)?;
-        if self.bytes.len() <= 4
-            || u32::from_le_bytes(self.bytes[..4].try_into().unwrap()) as usize
-                != self.bytes.len() - 4
-        {
-            return Err("Incomplete 2FAS save");
-        }
         let mut nonce = [0u8; 12];
         if !sys::random_strong(&mut nonce) {
             return Err("No secure random source");
         }
-        let mut tag = [0u8; 16];
-        AesGcm::new_256(&self.key).encrypt(&nonce, &self.aad, &mut self.bytes[4..], &mut tag);
+        let header = record::seal(&self.key, &self.aad, &nonce, &mut self.bytes)?;
         let mut stored = vec![0; HEADER];
-        stored[..12].copy_from_slice(&nonce);
-        stored[12..].copy_from_slice(&tag);
+        stored.copy_from_slice(&header);
         stored.extend_from_slice(&self.bytes[4..]);
         publish(&self.path, &stored)?;
         println!("AXE_PROFILE_SAVED");
