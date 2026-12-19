@@ -2,7 +2,7 @@
 
 The German Microsoft 365 installer copies Word, Excel and PowerPoint
 into the Office application directory in an isolated anyOS guest.
-**Setup rolls back at 67% during licensing integration.** Word and Excel
+**Setup stops at 67%.** Two parallel tasks fail. Word and Excel
 have reached application initialization in separate launch tests. No
 document editor has opened yet.
 
@@ -10,7 +10,7 @@ document editor has opened yet.
 | --- | --- |
 | Package verification | Seven cabinets and four catalogs passed signature checks |
 | Extraction | All 11,073 files present in staging match the expected sizes and SHA-256 digests |
-| Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
+| Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) completed with SHA-256 verification. The [mapping fix](https://github.com/brianmayclone/anyos/issues/730) restored write access for the creator of both sections used by RepoMan. |
 | Offline registry | The [registry worker](https://github.com/brianmayclone/anyos/issues/369) merged and staged the registry |
 | File publication | [RepoMan](https://github.com/brianmayclone/anyos/issues/388) completed publication using the copy fallback on exFAT |
 | Manifest merge | [App-V registration](https://github.com/brianmayclone/anyos/issues/450) completed in the administrator test. Setup read the merged AppX manifest (6,281,937 bytes) after the [CompareStringW fix](https://github.com/brianmayclone/anyos/issues/555). |
@@ -19,9 +19,21 @@ document editor has opened yet.
 | Configuration | Setup resolved [Shell32 ordinal 165](https://github.com/brianmayclone/anyos/issues/585) and wrote two XML files in the Click-to-Run catalog. The run with [DOS attributes](https://github.com/brianmayclone/anyos/issues/593) and [file timestamps](https://github.com/brianmayclone/anyos/issues/598) passed the previous `ConfigurePackage` failure. |
 | Package publication | [XPath predicate support](https://github.com/brianmayclone/anyos/issues/606) cleared the XML error in `PublishPackage`. With [USERENV profile expansion](https://github.com/brianmayclone/anyos/issues/609) available, Click-to-Run selected `AppVRegistered` and advanced beyond 66%. |
 | Apply configuration | WXE created all four [symbolic links](https://github.com/brianmayclone/anyos/issues/619) in the guest. The deployment passed the earlier error 30088-45. |
-| Licensing integration | At **67%**, the [software protection client](https://github.com/brianmayclone/anyos/issues/629) loads, but the migration API lookup fails. The legacy fallback also fails. Setup reports 30015-16 (2) and rolls back. |
+| Update initialization | [Scheduled task management](https://github.com/brianmayclone/anyos/issues/734) fails because WXE lacks `schtasks.exe`. |
+| Licensing integration | The [software protection client](https://github.com/brianmayclone/anyos/issues/629) reports a missing service when Office opens the token store. |
 
 ### Why setup stops at 67%
+
+The first fatal error in the latest deployment came from `INITUPDATES`.
+Office tried to delete the ClickToRun Service Monitor task and enable
+Office Automatic Updates. Both calls to `System32\schtasks.exe` failed
+with error 2 (file not found). Within 100 ms of the enable attempt,
+the controller requested error **30015-16 (2)**.
+
+About six seconds later, the parallel `INTEGRATE_INSTALL` worker reported
+**0x80070424** during license installation. The same code appeared when
+the integrator tried to open the token store. Both stages need separate
+verification on a clean installation.
 
 During `INTEGRATE_INSTALL`, the licensing step runs after application
 files, registry data and virtualization links have been published. The
@@ -31,12 +43,15 @@ The probes confirm that `SLOpen` returns the missing-service error when
 `sppsvc` is absent. WXE has no Software Protection Platform (SPP) service
 or licensing RPC transport.
 
-In the recorded run, Office loads `slc.dll` and `sppc.dll` and looks up
-[`SLDepositMigrationBlob`](https://learn.microsoft.com/en-us/windows/win32/api/slpublic/nf-slpublic-sldepositmigrationblob).
-That lookup fails. No license migration takes place. The fallback attempts
-to load `osppc.dll`, which is absent, and the integrator exits with
-`0xc06d007e`. The trace establishes the failed lookup, not that migration
-would be required on a clean installation.
+In the original run, Office loaded `slc.dll` and `sppc.dll`. The lookup for
+[`SLDepositMigrationBlob`](https://learn.microsoft.com/en-us/windows/win32/api/slpublic/nf-slpublic-sldepositmigrationblob)
+failed. The integrator then tried to load `osppc.dll` and exited with
+`0xc06d007e`.
+
+Both WXE client DLLs now export the migration entry point. In PE32 and
+PE32+ tests, invalid handles return `0x80070057`. With a disk file and no
+`sppsvc`, the client returns `0x80070424` and leaves the file untouched.
+No license data is imported.
 
 The tested deployment catalog contains `SPPRedist.msi` but no
 `sppc.dll`, `slc.dll` or `sppsvc.exe`. The MSI includes a **legacy**
@@ -58,13 +73,22 @@ failures. They reach [registry initialization](https://github.com/brianmayclone/
 
 WXE now reads the [UI language from the Office package](https://github.com/brianmayclone/anyos/issues/664).
 With a fresh user profile, Excel loads the German XLINTL32.dll and Word
-loads the German MSOINTL.dll. After the [system information fix](https://github.com/brianmayclone/anyos/issues/674),
-Excel exits with status 0 before opening an editor. Word still encounters
-[a separate fault](https://github.com/brianmayclone/anyos/issues/677).
+loads the German MSOINTL.dll. [Excel](https://github.com/brianmayclone/anyos/issues/631)
+resolves the synchronization and DPI queries and exits with status 0
+before opening a workbook. [Word](https://github.com/brianmayclone/anyos/issues/677)
+passes OLE initialization and reaches GDI bitmap and brush creation.
+Opening and editing a document remains unverified.
 Neither launch test completes installation or activation.
 
-### Deployment inventory
+### Monitoring the installer
 
+The [setup window](https://github.com/brianmayclone/anyos/issues/726)
+can disappear with Office error 30058 while the installation worker
+continues. Use the scenario progress and worker exit status to distinguish
+a UI failure from an installation failure. A successful launcher exit
+alone cannot confirm that Office installed.
+
+### Deployment inventory
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in
