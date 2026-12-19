@@ -3,6 +3,8 @@
 #include <stdint.h>
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
+API int IsBadReadPtr(const void *, U);
+API int IsBadWritePtr(void *, U);
 API int VirtualProtect(void *, U, U, U *);
 API U VirtualQuery(void *, U *, U);
 API U GetLastError(void);
@@ -14,6 +16,10 @@ void mainCRTStartup(void) {
     if (!VirtualProtect(page + 1, 7, 2, &old) || old != 4 ||
         VirtualQuery(page, info, sizeof info) != 28 || info[5] != 2)
         ExitProcess(1);
+    if (IsBadReadPtr(page, sizeof page) || !IsBadWritePtr(page, 1) ||
+        IsBadReadPtr(0, 0) || IsBadWritePtr(0, 0) ||
+        !IsBadReadPtr(0, 1) || !IsBadWritePtr((void *)0xfffffff0u, 32))
+        ExitProcess(4);
     if (!VirtualProtect(page, sizeof page, 4, &old) || old != 2 ||
         VirtualQuery(page, info, sizeof info) != 28 || info[5] != 4)
         ExitProcess(2);
@@ -22,5 +28,7 @@ void mainCRTStartup(void) {
         VirtualProtect((void *)0xfffffff0u, 32, 4, &old) || GetLastError() != 87 ||
         VirtualProtect(0, 1, 4, &old) || GetLastError() != 487)
         ExitProcess(3);
+    if (IsBadWritePtr(page, sizeof page) || page[0] != 1)
+        ExitProcess(5);
     ExitProcess(0);
 }

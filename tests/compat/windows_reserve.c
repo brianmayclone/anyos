@@ -6,6 +6,8 @@ typedef struct { void *base, *allocation; U initial, pad; H size; U state, prote
 #define API __declspec(dllimport)
 API void *VirtualAlloc(void *, H, U, U);
 API int VirtualFree(void *, H, U);
+API int IsBadReadPtr(const void *, H);
+API int IsBadWritePtr(void *, H);
 API int VirtualProtect(void *, H, U, U *);
 API H VirtualQuery(void *, Info *, H);
 API __declspec(noreturn) void ExitProcess(U);
@@ -18,6 +20,11 @@ void mainCRTStartup(void) {
         ExitProcess(1);
     if (VirtualAlloc(p, 8192, 0x1000, 4) != p || p[0] || p[8191])
         ExitProcess(2);
+    if (IsBadReadPtr(0, 0) || IsBadWritePtr(0, 0) ||
+        !IsBadReadPtr(0, 1) || !IsBadWritePtr((void *)~(H)0, 2) ||
+        IsBadReadPtr(p + 1, 8191) || IsBadWritePtr(p + 1, 8191) ||
+        !IsBadReadPtr(p + 1, 8192) || !IsBadWritePtr(p + 1, 8192))
+        ExitProcess(15);
     p[0] = 37;
     p[8191] = 42;
     if (VirtualAlloc(p + 5, 8192, 0x1000, 4) != p || p[0] != 37 || p[8191] != 42 ||
@@ -41,6 +48,9 @@ void mainCRTStartup(void) {
     if (!VirtualProtect(code, 1, 0x20, &old) || old != 0x40 ||
         !VirtualQuery(code, &info, sizeof info) || info.protection != 0x20)
         ExitProcess(7);
+    if (IsBadReadPtr(code, 1) || !IsBadWritePtr(code, 1) ||
+        IsBadReadPtr(&info, sizeof info) || IsBadWritePtr(&data, sizeof data))
+        ExitProcess(16);
     if (VirtualProtect(&data, 1, 0x40, &old) || VirtualProtect(code, ~(H)0, 0x40, &old) ||
         !VirtualQuery(&data, &info, sizeof info) || info.protection != 4)
         ExitProcess(8);

@@ -553,7 +553,9 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
     // WXE currently enforces protection changes only on registered images.
     // Reject unsupported mappings instead of reporting a simulated success.
     u32 region[12];
-    if (!wxe_call(0x228, U(address), U(region), sizeof region, 0)) {
+    // VirtualQuery succeeds for MEM_FREE and MEM_RESERVE too.
+    if (!wxe_call(0x228, U(address), U(region), sizeof region, 0) ||
+        region[8] != 0x1000 || region[10] != 0x1000000) {
         SetLastError(487);
         return 0;
     }
@@ -564,6 +566,13 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
     SetLastError(status == 0xc0000022 ? 5 : status == 0xc000000d ? 87 :
                  status == 0xc0000005 ? 998 : 487);
     return 0;
+}
+
+int WIN(IsBadReadPtr, 8) IsBadReadPtr(const void *p, u32 bytes) {
+    return (bytes && bytes - 1 > ~U(p)) || wxe_call(0x2fc, U(p), bytes, 0, 0);
+}
+int WIN(IsBadWritePtr, 8) IsBadWritePtr(void *p, u32 bytes) {
+    return (bytes && bytes - 1 > ~U(p)) || wxe_call(0x2fd, U(p), bytes, 0, 0);
 }
 
 u32 WIN(VirtualQuery, 12) VirtualQuery(const void *p, u32 *out, u32 bytes) {

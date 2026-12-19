@@ -798,6 +798,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return threads::priority(nr, a1, a2 as i32)
         }
         WXE_PRIV_VIRTUAL_QUERY => return query_image_memory(a1, a2, a3),
+        #[cfg(target_arch = "x86_64")]
+        0x02fc | 0x02fd => return bad_pointer(a1, a2, nr == 0x02fd) as u64,
         WXE_PRIV_GET_MODULE_FILENAME_W | WXE_PRIV_GET_MODULE_FILENAME_A => {
             return crt::module_filename(
                 a1,
@@ -1148,6 +1150,32 @@ fn image_region(address: u64) -> Option<(u64, u64)> {
         }
     }
     None
+}
+
+// IsBadReadPtr / IsBadWritePtr are advisory snapshots only. No user
+// pointer validated here may be trusted by a later operation. Never read or
+// modify the application bytes, including mapped device or shared memory.
+#[cfg(target_arch = "x86_64")]
+fn bad_pointer(address: u64, bytes: u64, write: bool) -> bool {
+    use crate::memory::virtual_mem;
+    if bytes == 0 {
+        return false;
+    }
+    if !super::handlers::helpers::is_valid_user_ptr(address, bytes) {
+        return true;
+    }
+    let accessible = |page| {
+        if write {
+            virtual_mem::user_page_writable(page)
+        } else {
+            image_protection(page) != 0
+        }
+    };
+    let first = address & !(PAGE_SIZE - 1);
+    (first..address + bytes).step_by(PAGE_SIZE as usize).any(|page| {
+        !accessible(page)
+            && !(super::handlers::helpers::is_user_range_accessible(page, 1) && accessible(page))
+    })
 }
 
 fn image_protection(page: u64) -> u32 {

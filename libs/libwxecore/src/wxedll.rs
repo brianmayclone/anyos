@@ -353,6 +353,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "crt:fwrite" => priv_syscall_stub(0x0231),
         "crt:fputc" => priv_syscall_stub(0x0232),
         "win32:system:info" => priv_syscall_stub(0x0229),
+        "win32:memory:bad-read" => priv_syscall_stub(0x02fc),
+        "win32:memory:bad-write" => priv_syscall_stub(0x02fd),
         "win32:memory:query" => priv_syscall_stub(0x0228),
         "win32:memory:protect" => virtual_protect_stub(),
         "win32:heap:create" | "win32:heap:process" => return_u32(1),
