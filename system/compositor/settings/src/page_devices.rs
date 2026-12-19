@@ -95,6 +95,7 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<MediaWatch>) -> u32 {
         i18n::t("Connected hardware and drivers"),
     );
 
+    printers::build(&panel);
     if let Some(modes) = sys::usb_media_modes() {
         usb_media(&panel, &modes);
         *watch = Some(MediaWatch { modes, timer: ui::set_timer_raw(800, refresh_media, 0) });
@@ -420,3 +421,4 @@ extern "C" fn refresh_media(_: u32, _: u32, _: u64) {
     if id != 0 { ui::Control::from_id(id).remove(); }
     crate::build_page(idx);
 }
+mod printers;

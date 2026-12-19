@@ -36,7 +36,11 @@ impl Printer {
             path: path.to_string(),
         })
     }
+    #[cfg(test)]
     pub fn prefix(&self, id: u32, size: usize) -> Vec<u8> {
+        self.header(id, size, false)
+    }
+    pub fn header(&self, id: u32, size: usize, ps: bool) -> Vec<u8> {
         let host = format!("{}:{}", core::net::Ipv4Addr::from(self.ip), self.port);
         let mut op = vec![1, 1, 0, 2];
         op.extend_from_slice(&id.to_be_bytes());
@@ -49,7 +53,16 @@ impl Printer {
             "printer-uri",
             &format!("ipp://{}/{}", host, self.path),
         );
-        attr(&mut op, 0x49, "document-format", "application/pdf");
+        attr(
+            &mut op,
+            0x49,
+            "document-format",
+            if ps {
+                "application/postscript"
+            } else {
+                "application/pdf"
+            },
+        );
         op.push(3);
         let mut bytes=format!("POST /{} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",self.path,host,op.len()+size).into_bytes();
         bytes.extend_from_slice(&op);

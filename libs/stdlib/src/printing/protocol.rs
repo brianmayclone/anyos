@@ -24,6 +24,7 @@ pub enum State {
     Sending,
     Accepted,
     Failed,
+    Sent,
 }
 impl State {
     pub fn from_code(code: u8) -> Option<Self> {
@@ -34,7 +35,16 @@ impl State {
             4 => Self::Sending,
             5 => Self::Accepted,
             6 => Self::Failed,
+            7 => Self::Sent,
             _ => return None,
         })
     }
 }
+pub const SET_PRINTER: u8 = 7;
+pub const GET_PRINTER: u8 = 8;
+pub const BEGIN_TEXT: u8 = 9;
+pub const ADMIN_REQUIRED: u8 = 6;
+pub const MISMATCH: u8 = 7;
+pub const BAD_ADDRESS: u8 = 8;
+pub const PERSIST_FAILED: u8 = 9;
+pub const TEXT_LIMIT: usize = 256 * 1024;

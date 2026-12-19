@@ -6,6 +6,19 @@ use crate::{sync::spinlock::Spinlock, task::scheduler};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(target_arch = "x86_64")]
+#[path = "print_usb.rs"]
+mod usb;
+#[cfg(not(target_arch = "x86_64"))]
+mod usb {
+    pub fn list() -> alloc::vec::Vec<u8> {
+        alloc::vec::Vec::new()
+    }
+    pub fn write(_: u32, _: &[u8]) -> Option<usize> {
+        None
+    }
+}
+
 const FAIL: u32 = u32::MAX;
 const CHUNK: usize = 32768 + 5;
 const REPLY: usize = 1024;
@@ -32,8 +45,24 @@ static NEXT: AtomicU32 = AtomicU32::new(1);
 pub fn rpc(op: u32, key: u32, ptr: u64, len: usize) -> u32 {
     let uid = scheduler::current_thread_uid();
     let tid = scheduler::current_tid();
-    if matches!(op, 3 | 6) && (uid != 0 || scheduler::current_system_image() != SPOOL_IMAGE) {
+    if matches!(op, 3 | 6 | 8) && (uid != 0 || scheduler::current_system_image() != SPOOL_IMAGE) {
         return FAIL;
+    }
+    if op == 7 {
+        let list = usb::list();
+        return if list.is_empty() || copy_to_user_bytes(ptr, &list, len) {
+            list.len() as u32
+        } else {
+            FAIL
+        };
+    }
+    if op == 8 {
+        let Some(mut bytes) = copy_user_bytes(ptr, len, 4096) else {
+            return FAIL;
+        };
+        let result = usb::write(key, &bytes);
+        bytes.fill(0);
+        return result.map_or(FAIL, |n| n as u32);
     }
     let now = super::authorization::monotonic_ms();
     let input = match op {

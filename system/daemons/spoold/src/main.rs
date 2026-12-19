@@ -8,17 +8,20 @@ use anyos_std::{
     process, sys,
 };
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+mod driver;
+use driver::Driver;
+const DEFAULT: &str = "/System/etc/printer.conf";
 mod ipp;
 mod queue;
 anyos_std::entry!(main);
 
 struct Delivery {
-    printer: ipp::Printer,
+    printer: Driver,
     id: u32,
     document: queue::Document,
 }
 static INBOX: AtomicPtr<Delivery> = AtomicPtr::new(core::ptr::null_mut());
-static ACCEPTED: AtomicBool = AtomicBool::new(false);
+static DELIVERED: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     if process::getuid() != 0 {
@@ -30,7 +33,12 @@ fn main() {
     if let Some(s) = svc.as_mut() {
         let _ = s.notify_starting();
     }
-    let printer = command.strip_prefix("--ipp ").and_then(ipp::Printer::parse);
+    let mut address = if command.is_empty() {
+        anyos_std::fs::read_to_string(DEFAULT).unwrap_or_default()
+    } else {
+        command.strip_prefix("--ipp ").unwrap_or("").into()
+    };
+    let mut printer = Driver::parse(address.trim());
     if !command.is_empty() && printer.is_none() {
         if let Some(s) = svc.as_mut() {
             let _ = s.notify_failed("Invalid printer endpoint");
@@ -40,12 +48,58 @@ fn main() {
     let mut seed = [0u8; 4];
     sys::random(&mut seed);
     let mut queue = queue::Queue::new(u32::from_le_bytes(seed), printer.is_some());
+    queue.reconfigure(
+        printer.is_some(),
+        printer.as_ref().is_some_and(Driver::text),
+    );
     let mut buf = alloc::vec![0;protocol::MAX_REQUEST+6];
     let mut worker: Option<(u32, process::Thread)> = None;
     let mut ready = false;
     loop {
         let now = sys::uptime_ms();
-        let Ok(served) = printing::serve(&mut buf, |uid, msg| queue.handle(uid, msg, now)) else {
+        let Ok(served) = printing::serve(&mut buf, |uid, msg| {
+            if msg == [protocol::GET_PRINTER] {
+                let mut result = alloc::vec![0];
+                result.extend_from_slice(address.trim().as_bytes());
+                return result;
+            }
+            if msg.first() == Some(&protocol::SET_PRINTER) {
+                use protocol::*;
+                let error = |n| alloc::vec![n];
+                if uid != 0 || !command.is_empty() {
+                    return error(ADMIN_REQUIRED);
+                }
+                let Ok(uri) = core::str::from_utf8(&msg[1..]) else {
+                    return error(BAD_ADDRESS);
+                };
+                if uri.len() > 240 {
+                    return error(BAD_ADDRESS);
+                }
+                let next = Driver::parse(uri);
+                if next.is_none() && !uri.is_empty() {
+                    return error(BAD_ADDRESS);
+                }
+                if let Some(Driver::Usb(id)) = &next {
+                    if printing::usb_printers().iter().filter(|n| *n == id).count() != 1 {
+                        return error(BAD_ADDRESS);
+                    }
+                }
+                if !queue.reconfigure(next.is_some(), next.as_ref().is_some_and(Driver::text)) {
+                    return error(BUSY);
+                }
+                if anyos_std::fs::write_bytes(DEFAULT, uri.as_bytes()).is_err() {
+                    queue.reconfigure(
+                        printer.is_some(),
+                        printer.as_ref().is_some_and(Driver::text),
+                    );
+                    return error(PERSIST_FAILED);
+                }
+                printer = next;
+                address = uri.into();
+                return error(0);
+            }
+            queue.handle(uid, msg, now)
+        }) else {
             if let Some(s) = svc.as_mut() {
                 let _ = s.notify_failed("Cannot receive print requests");
             }
@@ -62,7 +116,12 @@ fn main() {
         queue.expire(now);
         if let Some((id, thread)) = worker.as_mut() {
             if thread.try_join().is_some() {
-                queue.finish(*id, ACCEPTED.load(Ordering::Acquire), now);
+                queue.finish(
+                    *id,
+                    DELIVERED.load(Ordering::Acquire),
+                    matches!(printer, Some(Driver::Ipp(..))),
+                    now,
+                );
                 worker = None;
             }
         }
@@ -73,13 +132,13 @@ fn main() {
                     id,
                     document,
                 });
-                ACCEPTED.store(false, Ordering::Relaxed);
+                DELIVERED.store(false, Ordering::Relaxed);
                 INBOX.store(Box::into_raw(item), Ordering::Release);
-                match process::Thread::spawn_with_stack(deliver, 256 * 1024, "ipp") {
+                match process::Thread::spawn_with_stack(deliver, 256 * 1024, "printer") {
                     Ok(t) => worker = Some((id, t)),
                     Err(_) => {
                         drop(take_delivery());
-                        queue.finish(id, false, now);
+                        queue.finish(id, false, false, now);
                     }
                 }
             }
@@ -102,20 +161,37 @@ fn take_delivery() -> Option<Box<Delivery>> {
 }
 fn deliver() {
     let Some(item) = take_delivery() else { return };
-    let sock = net::tcp_connect(&item.printer.ip, item.printer.port, 3000);
+    let id = (item.id & 0x7fff_ffff).max(1);
+    let rendered;
+    let data = if item.printer.text() {
+        let Some(ps) = driver::postscript(&item.document.0) else {
+            return;
+        };
+        rendered = queue::Document(ps);
+        rendered.0.as_slice()
+    } else {
+        item.document.0.as_slice()
+    };
+    let (ip, port, header) = match &item.printer {
+        Driver::Usb(device) => {
+            DELIVERED.store(printing::usb_send(*device, data), Ordering::Release);
+            return;
+        }
+        Driver::Socket(ip, port) => (*ip, *port, alloc::vec![]),
+        Driver::Ipp(p, ps) => (p.ip, p.port, p.header(id, data.len(), *ps)),
+    };
+    let sock = net::tcp_connect(&ip, port, 3000);
     if sock == u32::MAX {
         return;
     }
-    let accepted = submit(sock, &item);
+    let accepted = submit(sock, id, &header, data);
     net::tcp_close(sock);
-    ACCEPTED.store(accepted, Ordering::Release);
+    DELIVERED.store(accepted, Ordering::Release);
 }
 
-fn submit(sock: u32, item: &Delivery) -> bool {
-    let id = (item.id & 0x7fff_ffff).max(1);
-    let header = item.printer.prefix(id, item.document.0.len());
+fn submit(sock: u32, id: u32, header: &[u8], data: &[u8]) -> bool {
     let start = sys::uptime_ms();
-    for mut bytes in [header.as_slice(), item.document.0.as_slice()] {
+    for mut bytes in [header, data] {
         while !bytes.is_empty() {
             if sys::uptime_ms().wrapping_sub(start) > 60_000 {
                 return false;
@@ -126,6 +202,9 @@ fn submit(sock: u32, item: &Delivery) -> bool {
             }
             bytes = &bytes[n..];
         }
+    }
+    if header.is_empty() {
+        return true;
     }
     let mut buf = [0; 16384];
     let mut used = 0;

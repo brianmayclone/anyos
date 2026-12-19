@@ -66,6 +66,11 @@ fn classify(path: &str) -> Option<u32> {
         return Some(SYSTEM_PARENT);
     };
     if var.eq_ignore_ascii_case("axe") || var.eq_ignore_ascii_case("Accounts.app") { return Some(SYSTEM_PARENT); }
+    if var.eq_ignore_ascii_case("etc") {
+        // Changing the destination could redirect the next user's print job.
+        return parts.next().is_none_or(|name| name.eq_ignore_ascii_case("printer.conf"))
+            .then_some(SYSTEM_PARENT);
+    }
     if var.eq_ignore_ascii_case("bin") {
         return match parts.next() {
             None => Some(SYSTEM_PARENT),
@@ -255,6 +260,8 @@ mod tests {
     use super::*;
     #[test]
     fn mixed_case_and_directory_boundaries() {
+        assert_eq!(scope("/System/etc/PrINter.conf"), Some(SYSTEM_PARENT));
+        assert_eq!(scope("/System/etc/printer.conf-other"), None);
         for p in [
             "/System/var/LXE/db/entry",
             "/system/var/lxe/rootfs/etc/profile",

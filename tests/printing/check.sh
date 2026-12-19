@@ -8,4 +8,7 @@ rustc --edition 2021 --crate-name libgpu_abi --crate-type rlib libs/libgpu_abi/s
 rustc --edition 2021 --test tests/printing/transport.rs --extern libgpu_abi="$work/libgpu_abi.rlib" -o "$work/transport"
 rustc --edition 2021 --test tests/printing/spooler.rs -o "$work/spooler"
 "$work/transport"
-"$work/spooler"
+TEST_PS_PATH="$work/output.ps" "$work/spooler"
+if command -v gs >/dev/null; then
+    gs -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=nullpage "$work/output.ps"
+fi

@@ -19,6 +19,7 @@ impl Drop for Document {
 struct Job {
     id: u32,
     uid: u16,
+    text: bool,
     size: usize,
     state: State,
     changed: u32,
@@ -26,7 +27,7 @@ struct Job {
 }
 impl Job {
     fn reserved(&self) -> usize {
-        if matches!(self.state, State::Accepted | State::Failed) {
+        if matches!(self.state, State::Accepted | State::Sent | State::Failed) {
             0
         } else {
             self.size
@@ -42,6 +43,7 @@ pub struct Queue {
     jobs: Vec<Job>,
     next: u32,
     enabled: bool,
+    text: bool,
 }
 
 impl Queue {
@@ -50,9 +52,22 @@ impl Queue {
             jobs: Vec::new(),
             next: seed,
             enabled,
+            text: false,
         }
     }
 
+    pub fn reconfigure(&mut self, enabled: bool, text: bool) -> bool {
+        if self
+            .jobs
+            .iter()
+            .any(|j| matches!(j.state, State::Sending | State::Queued))
+        {
+            return false;
+        }
+        self.enabled = enabled;
+        self.text = text;
+        true
+    }
     pub fn uploading(&self) -> bool {
         self.jobs.iter().any(|j| j.state == State::Receiving)
     }
@@ -61,7 +76,7 @@ impl Queue {
             let ttl = match job.state {
                 State::Receiving => 60_000,
                 State::Held => 15 * 60_000,
-                State::Accepted | State::Failed => 60_000,
+                State::Accepted | State::Sent | State::Failed => 60_000,
                 State::Queued | State::Sending => return true,
             };
             now.wrapping_sub(job.changed) < ttl
@@ -83,9 +98,11 @@ impl Queue {
             return vec![ERROR];
         }
         let n = u32::from_le_bytes(msg[1..5].try_into().unwrap());
-        if msg[0] == BEGIN {
+        if matches!(msg[0], BEGIN | BEGIN_TEXT) {
+            let text = msg[0] == BEGIN_TEXT;
             let size = n as usize;
-            if !(10..=LIMIT).contains(&size) {
+            let valid = if text { 1..=TEXT_LIMIT } else { 10..=LIMIT };
+            if !valid.contains(&size) {
                 return vec![ERROR];
             }
             let mine = self.jobs.iter().filter(|j| j.uid == uid);
@@ -109,6 +126,7 @@ impl Queue {
             self.jobs.push(Job {
                 id: self.next,
                 uid,
+                text,
                 size,
                 state: State::Receiving,
                 changed: now,
@@ -135,8 +153,11 @@ impl Queue {
                 // Lightweight format gate only. No untrusted PDF is rendered
                 // or opened as a file by the privileged spooler.
                 if pdf.len() != j.size
-                    || !pdf.starts_with(b"%PDF-")
-                    || !pdf.trim_ascii_end().ends_with(b"%%EOF")
+                    || (if j.text {
+                        !crate::driver::valid_text(pdf)
+                    } else {
+                        !pdf.starts_with(b"%PDF-") || !pdf.trim_ascii_end().ends_with(b"%%EOF")
+                    })
                 {
                     return vec![ERROR];
                 }
@@ -148,6 +169,9 @@ impl Queue {
             RELEASE if j.state == State::Held => {
                 if !self.enabled {
                     return vec![NO_QUEUE];
+                }
+                if self.text != j.text {
+                    return vec![MISMATCH];
                 }
                 j.set(State::Queued, now);
                 // Dispatch FIFO follows release order.
@@ -168,17 +192,19 @@ impl Queue {
         Some((j.id, Document(core::mem::take(&mut j.document.0))))
     }
 
-    pub fn finish(&mut self, id: u32, accepted: bool, now: u32) {
+    pub fn finish(&mut self, id: u32, sent: bool, confirmed: bool, now: u32) {
         if let Some(j) = self
             .jobs
             .iter_mut()
             .find(|j| j.id == id && j.state == State::Sending)
         {
             j.set(
-                if accepted {
+                if !sent {
+                    State::Failed
+                } else if confirmed {
                     State::Accepted
                 } else {
-                    State::Failed
+                    State::Sent
                 },
                 now,
             );

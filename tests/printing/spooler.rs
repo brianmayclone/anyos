@@ -99,11 +99,11 @@ fn release_order_and_no_implicit_retry() {
     assert_eq!(doc.0, PDF);
     assert!(q.start(0).is_none());
     assert_eq!(q.handle(2, &cmd(CANCEL, b), 0), [WRONG_STATE]);
-    q.finish(b, false, 0);
+    q.finish(b, false, true, 0);
     assert_eq!(q.handle(2, &[LIST], 0)[9], State::Failed as u8);
     assert_eq!(q.handle(2, &cmd(RELEASE, b), 0), [WRONG_STATE]);
     assert_eq!(q.start(0).unwrap().0, a);
-    q.finish(a, true, 0);
+    q.finish(a, true, true, 0);
     assert_eq!(q.handle(1, &[LIST], 0)[9], State::Accepted as u8);
     assert!(q.start(0).is_none());
 }
@@ -148,4 +148,68 @@ fn ipp_request_and_strict_response() {
         ipp::response(b"HTTP/1.1 302 Found\r\n\r\n", 11),
         Some(false)
     );
+}
+#[path = "../../system/daemons/spoold/src/driver.rs"]
+mod driver;
+
+#[test]
+fn choose_explicit_driver() {
+    use driver::Driver;
+    for bad in [
+        "usb://bad",
+        "usb://1034:ab+c",
+        "socket://10.1.1.1:0",
+        "socket://224.0.0.1",
+        "socket://127.0.0.1/path",
+        "ps+ipp://1.2.3.4",
+    ] {
+        assert!(Driver::parse(bad).is_none(), "{bad}");
+    }
+    assert!(matches!(
+        Driver::parse("usb://1234:ABcd"),
+        Some(Driver::Usb(0x1234abcd))
+    ));
+    assert!(matches!(
+        Driver::parse("socket://192.0.2.1"),
+        Some(Driver::Socket([192, 0, 2, 1], 9100))
+    ));
+    let Driver::Ipp(p, true) = Driver::parse("ps+ipp://192.0.2.1/ipp/print").unwrap() else {
+        panic!()
+    };
+    assert!(p
+        .header(1, 10, true)
+        .windows(b"application/postscript".len())
+        .any(|x| x == b"application/postscript"));
+}
+#[test]
+fn ps_escape_and_pages() {
+    let text = "(Deutsch) ß \\ ä\n".repeat(61);
+    let ps = String::from_utf8(driver::postscript(text.as_bytes()).unwrap()).unwrap();
+    assert!(ps.contains(r"(\(Deutsch\) \337 \\ \344) show"));
+    assert_eq!(ps.matches("showpage").count(), 2);
+    assert!(ps.ends_with("%%Pages: 2\n%%EOF\n"));
+    assert!(driver::postscript(b"\x1bhello").is_none());
+    assert!(driver::postscript("🙂".as_bytes()).is_none());
+    assert!(driver::postscript(&[b'\n'; 6001]).is_none());
+    if let Ok(path) = std::env::var("TEST_PS_PATH") {
+        std::fs::write(path, ps).unwrap();
+    }
+}
+#[test]
+fn text_jobs_do_not_cross_drivers() {
+    let mut q = Queue::new(0, true);
+    let r = q.handle(7, &cmd(BEGIN_TEXT, 2), 1);
+    let id = u32::from_le_bytes(r[1..].try_into().unwrap());
+    let mut m = cmd(APPEND, id);
+    m.extend_from_slice(b"ok");
+    assert_eq!(q.handle(7, &m, 2), [0]);
+    assert_eq!(q.handle(7, &cmd(COMMIT, id), 3), [0]);
+    assert_eq!(q.handle(7, &cmd(RELEASE, id), 4), [MISMATCH]);
+    assert!(q.reconfigure(true, true));
+    assert_eq!(q.handle(7, &cmd(RELEASE, id), 5), [0]);
+    assert!(!q.reconfigure(true, false));
+    assert_eq!(q.start(6).unwrap().1 .0, b"ok");
+    assert!(!q.reconfigure(false, false));
+    q.finish(id, true, false, 7);
+    assert_eq!(q.handle(7, &[LIST], 8)[9], State::Sent as u8);
 }

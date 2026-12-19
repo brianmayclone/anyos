@@ -16,32 +16,48 @@ fn run() -> Result<(), &'static str> {
     let (cmd, arg) = args.split_once(' ').unwrap_or((args, ""));
     let arg = arg.trim();
     match cmd {
-        "submit" if !arg.is_empty() => {
+        "printer" => println!("Default printer: {}", printing::printer()?),
+        "setup" if !arg.is_empty() => {
+            printing::configure(if arg == "off" { "" } else { arg })?;
+            println!("Printer saved")
+        }
+        "usb" => {
+            for id in printing::usb_printers() {
+                println!("usb://{:04x}:{:04x}", id >> 16, id & 65535)
+            }
+        }
+        "text" | "submit" if !arg.is_empty() => {
             let mut stat = [0; 7];
             let path = arg.trim_matches('"');
             if fs::stat(path, &mut stat) != 0 || stat[1] as usize > printing::MAX_PDF_BYTES {
-                return Err("Cannot read PDF or file exceeds 8 MiB");
+                return Err("Cannot read file or file exceeds 8 MiB");
             }
             let fd = fs::open(path, 0);
             if fd == u32::MAX {
-                return Err("Cannot open PDF");
+                return Err("Cannot open file");
             }
-            let mut pdf = alloc::vec![0;stat[1] as usize];
+            let mut data = alloc::vec![0;stat[1] as usize];
             let mut pos = 0;
-            while pos < pdf.len() {
-                let n = fs::read(fd, &mut pdf[pos..]) as usize;
-                if n == 0 || n > pdf.len() - pos {
+            while pos < data.len() {
+                let n = fs::read(fd, &mut data[pos..]) as usize;
+                if n == 0 || n > data.len() - pos {
                     break;
                 }
                 pos += n;
             }
             fs::close(fd);
-            let result = if pos != pdf.len() {
-                Err("Cannot read PDF")
+            let result = if pos != data.len() {
+                Err("Cannot read file")
             } else {
-                printing::submit_pdf(&pdf)
+                if cmd == "text" {
+                    core::str::from_utf8(&data)
+                        .map_err(|_| "Expected UTF-8")
+                        .and_then(printing::submit_text)
+                } else {
+                    printing::submit_pdf(&data)
+                }
             };
-            pdf.fill(0);
+            data.fill(0);
             println!("Held job {}", result?);
         }
         "list" => {
@@ -63,7 +79,12 @@ fn run() -> Result<(), &'static str> {
                 println!("Queued job {}", id);
             }
         }
-        _ => println!("Usage: print submit FILE.pdf | list | release ID | cancel ID"),
+        _ => {
+            println!("Usage: print printer | usb | setup URI|off");
+            println!(
+                "       print submit FILE.pdf | text FILE.txt | list | release ID | cancel ID"
+            );
+        }
     }
     Ok(())
 }

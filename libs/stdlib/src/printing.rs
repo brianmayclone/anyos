@@ -55,7 +55,11 @@ fn call(data: &[u8]) -> Result<Vec<u8>, &'static str> {
                 NO_QUEUE => Err("No printer configured"),
                 UNKNOWN => Err("Unknown print job"),
                 WRONG_STATE => Err("Job state does not allow this action"),
-                _ => Err("Invalid or incomplete PDF job"),
+                ADMIN_REQUIRED => Err("Administrator account required"),
+                MISMATCH => Err("Select the correct printer driver for this document"),
+                BAD_ADDRESS => Err("Invalid or unavailable printer address"),
+                PERSIST_FAILED => Err("Cannot save the printer settings"),
+                _ => Err("Invalid or incomplete print job"),
             };
         }
         crate::process::sleep(2);
@@ -76,7 +80,17 @@ pub fn submit_pdf(pdf: &[u8]) -> Result<u32, &'static str> {
     if pdf.len() > LIMIT || !pdf.starts_with(b"%PDF-") {
         return Err("Expected PDF up to 8 MiB");
     }
-    let reply = request(BEGIN, pdf.len() as u32)?;
+    submit(BEGIN, pdf)
+}
+/// Stage printable Latin-1 text for the built-in PostScript driver.
+pub fn submit_text(text: &str) -> Result<u32, &'static str> {
+    if text.is_empty() || text.len() > TEXT_LIMIT {
+        return Err("Expected text up to 256 KiB");
+    }
+    submit(BEGIN_TEXT, text.as_bytes())
+}
+fn submit(op: u8, pdf: &[u8]) -> Result<u32, &'static str> {
+    let reply = request(op, pdf.len() as u32)?;
     let id = u32::from_le_bytes(
         reply
             .as_slice()
@@ -144,4 +158,34 @@ pub fn serve(buf: &mut [u8], handle: impl FnOnce(u16, &[u8]) -> Vec<u8>) -> Resu
     buf[..n].fill(0);
     send(6, ticket, &response);
     Ok(true)
+}
+
+/// Configure the system default. Empty disconnects the printer.
+pub fn configure(endpoint: &str) -> Result<(), &'static str> {
+    let mut message = vec![SET_PRINTER];
+    message.extend_from_slice(endpoint.as_bytes());
+    call(&message).map(|_| ())
+}
+pub fn printer() -> Result<alloc::string::String, &'static str> {
+    alloc::string::String::from_utf8(call(&[GET_PRINTER])?).map_err(|_| "Invalid printer reply")
+}
+/// USB class 7 devices, identified by vendor and product. Repeated IDs
+/// indicate indistinguishable printers and cannot receive jobs.
+pub fn usb_printers() -> Vec<u32> {
+    let mut buf = [0; 128];
+    let count = receive(7, 0, &mut buf) as usize;
+    if count > buf.len() || count % 4 != 0 {
+        return Vec::new();
+    }
+    buf[..count]
+        .chunks_exact(4)
+        .map(|v| u32::from_le_bytes(v.try_into().unwrap()))
+        .collect()
+}
+#[doc(hidden)]
+pub fn usb_send(id: u32, data: &[u8]) -> bool {
+    !data.is_empty()
+        && data
+            .chunks(4096)
+            .all(|part| send(8, id, part) as usize == part.len())
 }
