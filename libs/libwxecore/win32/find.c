@@ -102,6 +102,126 @@ DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 extern u16 wxe_uppercase(u16);
 
 enum { PATH_CAP = 4096, BLOCK = 65536 };
+DISPATCH_IMPORT u32 __stdcall GetModuleFileNameW(uintptr_t, u16 *, u32);
+DISPATCH_IMPORT u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
+
+typedef struct {
+    u16 directory[PATH_CAP], candidate[PATH_CAP], full[PATH_CAP];
+    const u16 *name, *extension;
+    u32 length, suffix;
+} SearchBuffer;
+
+static int separator(u16 c) { return c == '\\' || c == '/'; }
+
+static u32 search_candidate(SearchBuffer *s, const u16 *dir, u32 n) {
+    if (n >= 2 && dir[0] == '"' && dir[n - 1] == '"') {
+        ++dir;
+        n -= 2;
+    }
+    if (n + s->length + s->suffix + (n && !separator(dir[n - 1])) >= PATH_CAP)
+        return 0;
+    for (u32 i = 0; i < n; ++i)
+        s->candidate[i] = dir[i];
+    if (n && !separator(dir[n - 1]))
+        s->candidate[n++] = '\\';
+    for (u32 i = 0; i < s->length; ++i)
+        s->candidate[n++] = s->name[i];
+    for (u32 i = 0; i < s->suffix; ++i)
+        s->candidate[n++] = s->extension[i];
+    s->candidate[n] = 0;
+    n = GetFullPathNameW(s->candidate, PATH_CAP, s->full, NULL);
+    if (!n || n >= PATH_CAP)
+        return 0;
+    u32 attr = GetFileAttributesW(s->full);
+    return attr != UINT32_MAX && !(attr & 16) ? n : 0;
+}
+
+static u32 search_list(SearchBuffer *s, const u16 *list) {
+    for (u32 i = 0; i < 32768 && list[i];) {
+        u32 start = i;
+        while (i < 32768 && list[i] && list[i] != ';')
+            ++i;
+        if (i == 32768)
+            return 0;
+        if (i != start) {
+            u32 found = search_candidate(s, list + start, i - start);
+            if (found)
+                return found;
+        }
+        if (list[i])
+            ++i;
+    }
+    return 0;
+}
+
+static u32 search_default(SearchBuffer *s) {
+    u32 n = GetModuleFileNameW(0, s->directory, PATH_CAP);
+    if (n && n < PATH_CAP) {
+        while (n && !separator(s->directory[n - 1]))
+            --n;
+        if (n && (n = search_candidate(s, s->directory, n)))
+            return n;
+    }
+    // Safe search order puts system locations before the current directory.
+    n = search_list(s, L"C:\\Windows\\System32;C:\\Windows\\System;C:\\Windows");
+    if (n || (n = search_candidate(s, NULL, 0)))
+        return n;
+    n = GetEnvironmentVariableW(L"PATH", s->directory, PATH_CAP);
+    return n && n < PATH_CAP ? search_list(s, s->directory) : 0;
+}
+
+u32 WIN(SearchPathW, 24) SearchPathW(const u16 *list, const u16 *name, const u16 *ext,
+                                     u32 cap, u16 *out, u16 **part) {
+    if (!name || !*name || (cap && !out)) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 n = 0, suffix = 0;
+    int direct = 0, dotted = 0;
+    while (n < PATH_CAP && name[n]) {
+        if (separator(name[n]) || name[n] == ':') {
+            direct = 1;
+            dotted = 0;
+        } else if (name[n] == '.') {
+            dotted = 1;
+        }
+        ++n;
+    }
+    if (!dotted && ext && *ext == '.')
+        while (suffix < PATH_CAP && ext[suffix])
+            ++suffix;
+    if (n + suffix >= PATH_CAP) {
+        SetLastError(206);
+        return 0;
+    }
+    uintptr_t heap = GetProcessHeap();
+    SearchBuffer *s = HeapAlloc(heap, 0, sizeof(*s));
+    if (!s) {
+        SetLastError(8);
+        return 0;
+    }
+    s->name = name;
+    s->extension = ext;
+    s->length = n;
+    s->suffix = suffix;
+    u32 found = direct ? search_candidate(s, NULL, 0)
+                       : list ? search_list(s, list) : search_default(s);
+    if (found && found < cap) {
+        u32 first = 0;
+        for (u32 i = 0; i <= found; ++i) {
+            out[i] = s->full[i];
+            if (separator(out[i]))
+                first = i + 1;
+        }
+        if (part)
+            *part = out + first;
+    }
+    HeapFree(heap, 0, s);
+    if (!found)
+        SetLastError(2);
+    return found && found >= cap ? found + 1 : found;
+}
+
 typedef struct {
     u16 src[PATH_CAP], dst[PATH_CAP], temporary[260];
     unsigned char data[BLOCK];
