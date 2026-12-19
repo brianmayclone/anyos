@@ -459,6 +459,17 @@ fn semaphore_options(regs: &SyscallRegs, arg: u64) -> Option<(u64, u32, u32)> {
 // Both ABIs share the object namespace and rights checks. The initial
 // owner, count, maximum or reset mode never changes on a reopen.
 pub(super) fn sync_object(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+    let result = sync_handle(regs, nr, a1, a2, a3, a4);
+    if result == 0 && nr == CREATE_EVENT_EX_W && a1 != 0 {
+        // Report only a bounded error code, never the object's name or ACL.
+        if let Some(error) = read_user_u32(last_error_address()) {
+            crate::serial_verbose_println!("wxe event: CreateEventExW with attributes failed code={}", error);
+        }
+    }
+    result
+}
+
+fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let kind = match nr {
         CREATE_EVENT | CREATE_EVENT_W..=OPEN_EVENT_W => Kind::Event,
         CREATE_SEMAPHORE | CREATE_SEMAPHORE_W..=OPEN_SEMAPHORE_W => Kind::Semaphore,

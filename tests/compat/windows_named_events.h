@@ -23,12 +23,34 @@ static int test_named_events(void) {
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
             L"D:(D;;0x2;;;WD)(A;OI;GX;;;WD)", 1, &sa.descriptor, NULL))
         return 2322;
+    // Use the same ACL in a native-width absolute SECURITY_DESCRIPTOR.
+    // The kernel must copy it before the backing allocation is released.
+    void *relative = sa.descriptor;
+    struct {
+        unsigned char revision, reserved;
+        unsigned short control;
+        void *owner, *group, *sacl, *dacl;
+    } absolute = {1, 0, 0, NULL, NULL, NULL, NULL};
+    static const uint16_t absolute_name[] = L"WxeAbsoluteEvent";
+    absolute.dacl = (unsigned char *)relative + ((unsigned *)relative)[4];
+    sa.descriptor = &absolute;
+    if (CreateEventExW(&sa, absolute_name, 1, full) || GetLastError() != 1338)
+        return 2329;
+    absolute.control = 4;
+    uintptr_t named = CreateEventExW(&sa, absolute_name, 1, full);
+    absolute.dacl = NULL;
+    sa.descriptor = relative;
     uintptr_t owner = CreateEventExW(&sa, name, 1, full);
     if (!owner || LocalFree(sa.descriptor) ||
         CreateMutexW(NULL, 0, name) || GetLastError() != 6 ||
         CreateEventA(NULL, 0, 1, "WxeRestrictedEvent") || GetLastError() != 5 ||
         OpenEventW(change, 0, name) || GetLastError() != 5)
         return 2323;
+    uintptr_t wait_only = OpenEventW(sync, 0, absolute_name);
+    if (!named || !wait_only || OpenEventW(change, 0, absolute_name) || GetLastError() != 5 ||
+        !SetEvent(named) || WaitForSingleObject(wait_only, 0) || !CloseHandle(wait_only) ||
+        !CloseHandle(named))
+        return 2330;
     // Reopening a manual event with different flags must not change its
     // signal state or reset mode. Wait-only handles cannot change either.
     uintptr_t reader = OpenEventA(sync, 0, "Local\\WxeRestrictedEvent");
