@@ -90,7 +90,8 @@ pub(super) fn transfer(
     };
     if !(8..=0x77).contains(&address)
         || (tx.is_empty() && rx.is_empty())
-        || tx.len() > 4
+        // Up to 11 bytes for a single HID SET_REPORT with extended ID.
+        || tx.len() > 11
         || rx.len() > 4096
         || r.read(TYPE) != 0x44570140
         || r.read(ENABLE) != 0
@@ -193,6 +194,15 @@ mod tests {
         f.commands.clear();
         assert!(transfer(&mut f, 0x2c, 400000, &[5, 0, 0, 8], &mut []));
         assert_eq!(f.commands, [5, 0, 0, 8 | STOP]);
+    }
+
+    #[test]
+    fn extended_feature_report_is_one_transfer() {
+        let mut f = Fake::default();
+        let data = [5, 0, 0x3f, 3, 21, 6, 0, 4, 0, 21, 3];
+        assert!(transfer(&mut f, 0x2c, 400000, &data, &mut []));
+        assert_eq!(f.commands, [5, 0, 0x3f, 3, 21, 6, 0, 4, 0, 21, 3 | STOP]);
+        assert!(!transfer(&mut f, 0x2c, 400000, &[1; 12], &mut []));
     }
 
     #[test]

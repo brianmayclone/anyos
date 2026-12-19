@@ -4,12 +4,12 @@
 mod acpi;
 mod designware;
 mod event;
-use super::pointer::{Kind, Pointer};
-use acpi::Target;
+use super::pointer::{precision, Kind, Pointer};
 use crate::arch::x86::{ioapic, pit};
 use crate::drivers::{pci, pci_msi};
 use crate::memory::{address::PhysAddr, virtual_mem};
 use crate::sync::spinlock::Spinlock;
+use acpi::Target;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static CANDIDATE: Spinlock<Option<Target>> = Spinlock::new(None);
@@ -145,9 +145,18 @@ fn run(t: Target) -> Option<()> {
     if pointer.kind != Kind::Touchpad || pointer.bytes() + 2 > input_len {
         return None;
     }
+    let mut command_buf = [0u8; 11];
+    let feature = if let Some(id) = pointer.mode_id {
+        let command = precision::set_mode(command, word(18), id, &mut command_buf)?;
+        transfer(command, &mut [])?;
+        Some(command)
+    } else {
+        None
+    };
     ONLINE.store(true, Ordering::Release);
     crate::serial_println!("[OK] I2C-HID touchpad initialized");
     let mut buttons = 0;
+    let mut errors = 0;
     arm(t.gsi);
     loop {
         if !LINE.take() {
@@ -157,12 +166,31 @@ fn run(t: Target) -> Option<()> {
         if transfer(&[], &mut input).is_none() {
             break;
         }
-        let Some(event::Input::Report(data)) = event::input(&input) else {
-            break;
-        };
-        let screen = super::vmmouse::get_screen_size_pub();
-        if let Some((dx, dy, dz, b)) = pointer.decode(data, screen) {
-            super::mouse::inject_relative(dx, dy, dz, b, &mut buttons);
+        match event::input(&input) {
+            Some(event::Input::Report(data)) => {
+                errors = 0;
+                let screen = super::vmmouse::get_screen_size_pub();
+                if let Some((dx, dy, dz, b)) = pointer.decode(data, screen) {
+                    super::mouse::inject_relative(dx, dy, dz, b, &mut buttons);
+                }
+            }
+            event => {
+                // Spurious IRQs and device resets must not leave the click
+                // latched. Bound consecutive bad frames on a stuck IRQ.
+                pointer.reset_motion();
+                super::mouse::inject_relative(0, 0, 0, 0, &mut buttons);
+                errors += 1;
+                if errors >= 4 {
+                    break;
+                }
+                if event == Some(event::Input::Reset) {
+                    if let Some(command) = feature {
+                        if transfer(command, &mut []).is_none() {
+                            break;
+                        }
+                    }
+                }
+            }
         }
         arm(t.gsi);
     }

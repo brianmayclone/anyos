@@ -8,8 +8,8 @@ alone is insufficient to predict whether a given installation will work.
 | --- | --- | --- |
 | Display | Intel, AMD and NVIDIA can retain the firmware's linear 32-bit GOP/VBE mode. On hybrid systems use the GOP owner or a single unambiguous display. | Fixture tests cover padded rows and a framebuffer above 4 GiB. Intel uses CPU rendering at the original resolution. No panel power, mode switching, external monitor or acceleration claims. |
 | Ethernet | Existing e1000, Intel igc and Realtek RTL8168/RTL8125 families. USB CDC-ECM now follows the communications interface's Union descriptor, selects the data alternate setting and polls xHCI bulk IN asynchronously. | Synthetic composite and truncated descriptors tested. Needs physical DHCP, sustained RX/TX and reconnection tests. One primary NIC. ECM needs the first selected USB configuration, a valid MAC string and a directly connected adapter. RNDIS, NCM and proprietary USB protocols are separate. |
-| Wireless | Run `wifi firmware` to check the Intel API 46 and 77 files. Run `wifi selftest` for offline protocol tests. | Four installed images pass structural checks. The [AX200 and AC 9260 preflight](intel-wlan.md) checks device identity and firmware layout before transport setup. No signature, board matching, loading, scanning or association verified. No production radio transport yet. See [#23](https://github.com/brianmayclone/anyos/issues/23). |
-| USB input | Boot keyboards and mice, descriptor-based report pointers and first-finger touchpads over interrupt IN. xHCI retains one DMA buffer per endpoint while a device is idle. | Virtual root-port keyboard, mouse reconnect and report-protocol tablet exercised. HID fixtures cover signed movement, absolute limits, click, lift and truncated input. No downstream xHCI hubs, gestures or vendor mode switching. |
+| Wireless | [Intel WLAN preflight](intel-wlan.md) covers AX200, AC 9260, AX210 and AX211. The driver reads the live hardware radio switch and checks the matching firmware image against its packaged digest and layout. | All four firmware packages have offline checks. Run `wifi firmware` and `wifi selftest`. Radio operation, scanning and association remain unavailable. See [#23](https://github.com/brianmayclone/anyos/issues/23). |
+| USB input | Boot keyboards and mice, report-protocol pointers, tablets and precision touchpads. On xHCI, compatible touchpads can switch from mouse emulation to multi-contact reporting. | A synthetic dual-mode device moved the guest cursor and detached cleanly. Host tests cover stationary clicks, drag, lift, palm filtering and two-finger scrolling. Downstream xHCI hubs, vendor protocols and physical touchpads remain unverified. |
 | Internal pointing device | PS/2-compatible firmware mode if provided, including four-byte IntelliMouse and Explorer wheel decoding. | Explorer side-button bits tested. A narrow ACPI and DesignWare path for internal I²C-HID devices is described below. No internal touchpad has been physically tested. See [#22](https://github.com/brianmayclone/anyos/issues/22). |
 
 ## Reproduce
@@ -20,12 +20,21 @@ From the repository root, use a temporary working directory for logs and test bi
 out=$(mktemp -d)
 rustc +stable --edition 2021 --test tests/drivers/notebook.rs -o "$out/notebook" && "$out/notebook" >"$out/notebook.log" 2>&1
 rustc +stable --edition 2021 --test tests/graphics/amd.rs -o "$out/display" && "$out/display" >"$out/display.log" 2>&1
-python3 -B tests/drivers/xhci.py --disk build/anyos.img --log "$out/serial.log" >"$out/usb.log" 2>&1
+rustc +stable --edition 2021 --test tests/drivers/usb_classes.rs -o "$out/hid" && "$out/hid" >"$out/hid.log" 2>&1
+disk=build/common-base/current/anyos-uefi.img
+python3 -B tests/drivers/xhci.py --disk "$disk" --log "$out/serial.log" >"$out/usb.log" 2>&1
+python3 -B tests/drivers/precision.py --disk "$disk" --log "$out/pad.log" >"$out/precision.log" 2>&1
+python3 -B tests/drivers/precision.py --reject-mode --disk "$disk" --log "$out/fallback.log" >"$out/mouse.log" 2>&1
 ```
 
-The USB test needs a fresh UEFI image, OVMF, KVM and QEMU. It uses snapshot
-mode and no network. Serial markers confirm interrupt report delivery to
-the HID layer. Check actual cursor movement and key events separately.
+The USB tests need an up-to-date UEFI image, OVMF, KVM and QEMU. They run
+in snapshot mode without networking. The precision test requires QEMU
+`usb-redir` and a test login. A synthetic device on a private Unix socket
+advertises a boot mouse first. It sends contact reports only after receiving
+the correct mode request. The test compares desktop cursor positions and
+checks removal. With `--reject-mode` the device stalls the class request
+and waits for the boot mouse protocol before sending relative motion.
+The tests never open a physical input device.
 
 On physical machines record the model generation, controller and device
 families, boot mode, firmware display size and pitch. Test cold boot, edges
@@ -37,6 +46,20 @@ The [xHCI scheduling reference](https://github.com/torvalds/linux/blob/master/dr
 covers interval conversions. [CDC request definitions](https://github.com/torvalds/linux/blob/master/include/uapi/linux/usb/cdc.h)
 describe Ethernet filter bits. The [Intel firmware format](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/intel/iwlwifi/fw/file.h)
 defines the TLV header and section types used by the offline check.
+
+## Precision touchpads
+
+The USB and I²C paths share a decoder for up to five fingers. It uses
+contact IDs across reordered slots and combines split reports. The first
+contact after lift or a change of identity establishes a fresh position.
+Two fingers scroll vertically. A cleared confidence bit excludes a palm
+from tracking. The physical button continues to report stationary clicks.
+
+When the device advertises a dedicated [Input Mode feature](https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/touchpad-configuration-collection),
+the driver requests mode 3. It avoids overwriting unrelated controls that
+share a report ID. The I²C transport sends the entire feature write, including
+an extended report ID when needed, as one transaction. Following a device
+reset, the worker releases held buttons and repeats the mode switch.
 
 ## Internal touchpad bring-up
 
@@ -61,7 +84,7 @@ reset completion, reads the report descriptor and handles input. The handler
 masks its own line and publishes work. The worker performs the transfer before
 unmasking. A failed transfer leaves the line masked. A reserved vector and
 one MMIO mapping remain allocated until reboot. The common GPIO interrupt
-route, power transitions, LPSS clock/reset setup and gesture support remain
+route, power transitions, LPSS clock/reset setup and pinch gestures remain
 open. A GPIO pin must never be treated as an I/O APIC interrupt number.
 
 Use ACPICA's iasl to compile the synthetic firmware fixture. The tests exercise

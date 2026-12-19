@@ -16,7 +16,7 @@ enum HidType {
 
 use crate::drivers::input::pointer::{Kind, Pointer};
 
-fn report_pointer(dev: &UsbDevice, iface: &UsbInterface) -> Option<Pointer> {
+fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize) -> Option<Pointer> {
     let mut raw = dev.config_raw.as_slice();
     let mut selected = false;
     while !raw.is_empty() {
@@ -53,7 +53,25 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface) -> Option<Pointer> {
             if desc.len() != len as usize {
                 return None;
             }
-            return Pointer::parse(&desc);
+            let layout = Pointer::parse(&desc)?;
+            if layout.bytes() > max {
+                return Pointer::mouse(&desc).filter(|m| m.bytes() <= max);
+            }
+            if let Some(id) = layout.mode_id {
+                let set_mode = SetupPacket {
+                    bm_request_type: 0x21,
+                    b_request: 9,
+                    w_value: 0x0300 | id as u16,
+                    w_index: iface.number as u16,
+                    w_length: 2,
+                };
+                if dev.controller != ControllerType::Xhci
+                    || super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]).is_err()
+                {
+                    return Pointer::mouse(&desc).filter(|m| m.bytes() <= max);
+                }
+            }
+            return Some(layout);
         }
         raw = &raw[n..];
     }
@@ -110,9 +128,19 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     // Determine device type
     let hid_type = match (iface.subclass, iface.protocol) {
         (1, 1) if int_ep.max_packet_size >= 8 => HidType::Keyboard,
-        (1, 2) if int_ep.max_packet_size >= 3 => HidType::Mouse,
+        (1, 2) if int_ep.max_packet_size >= 3 => {
+            // A precision touchpad can advertise a boot mouse for firmware.
+            // Retain boot protocol for conventional mice and failed upgrades.
+            pointer = report_pointer(dev, iface, int_ep.max_packet_size as usize)
+                .filter(|p| p.kind == Kind::Touchpad);
+            if pointer.is_some() {
+                HidType::Pointer
+            } else {
+                HidType::Mouse
+            }
+        }
         (0, 0) => {
-            let Some(layout) = report_pointer(dev, iface) else {
+            let Some(layout) = report_pointer(dev, iface, int_ep.max_packet_size as usize) else {
                 return;
             };
             if layout.bytes() > usize::from(int_ep.max_packet_size) {
@@ -134,6 +162,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     let type_name = match hid_type {
         HidType::Keyboard => "Keyboard",
         HidType::Mouse => "Mouse",
+        HidType::Pointer if pointer.as_ref().is_some_and(|p| p.kind == Kind::Touchpad) => {
+            "Touchpad"
+        }
         HidType::Pointer => "Pointer",
     };
 

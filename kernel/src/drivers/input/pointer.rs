@@ -1,5 +1,7 @@
 //! Bounded HID report decoding shared between USB and HID-over-I2C.
-//! Supports a single pointer or first finger, no gesture recognition.
+//! Mouse and tablet reports share the parser with multi-contact touchpads.
+#[path = "../../../../drivers/input/precision.rs"]
+pub(crate) mod precision;
 #[derive(Debug, Copy, Clone, Default, PartialEq)]
 pub(crate) enum Kind {
     #[default]
@@ -10,8 +12,8 @@ pub(crate) enum Kind {
 
 #[derive(Debug, Copy, Clone, Default)]
 struct Field {
-    bit: usize,
-    size: usize,
+    bit: u16,
+    size: u8,
     max: u32,
 }
 
@@ -19,7 +21,7 @@ impl Field {
     fn get(self, data: &[u8]) -> u32 {
         let mut v = 0;
         for i in 0..self.size {
-            let at = self.bit + i;
+            let at = usize::from(self.bit) + usize::from(i);
             v |= u32::from((data[at / 8] >> (at % 8)) & 1) << i;
         }
         v
@@ -46,18 +48,25 @@ pub(crate) struct Pointer {
     bits: usize,
     x: Field,
     y: Field,
-    tip: Field,
+    pad: precision::Pad,
+    pub(crate) mode_id: Option<u8>,
     buttons: [Field; 3],
-    contact: Field,
     wheel: Field,
-    last: Option<(u32, i32, i32)>,
 }
 
 impl Pointer {
     /// Recognize top-level Generic Desktop Mouse and Digitizer Touch Pad
     /// collections only. Reject unsupported encodings instead of treating
     /// unrelated vendor or multimedia reports as absolute pointer positions.
-    pub fn parse(mut desc: &[u8]) -> Option<Self> {
+    pub fn parse(desc: &[u8]) -> Option<Self> {
+        Self::collection(desc, true).or_else(|| Self::mouse(desc))
+    }
+
+    pub(crate) fn mouse(desc: &[u8]) -> Option<Self> {
+        Self::collection(desc, false)
+    }
+
+    fn collection(mut desc: &[u8], touchpad: bool) -> Option<Self> {
         let mut p = Self::default();
         let (mut page, mut id, mut size, mut count, mut max) = (0, 0u8, 0usize, 0usize, 0);
         let mut usages = [0u32; 32];
@@ -67,6 +76,12 @@ impl Pointer {
         let mut active = false;
         let mut absolute = None;
         let mut finished = false;
+        let mut config = false;
+        let mut finger_count = 0usize;
+        let mut finger_depth = None;
+        let mut features = [false; 256];
+        let mut globals = [(0, 0u8, 0usize, 0usize, 0); 4];
+        let mut stacked = 0usize;
         while !desc.is_empty() {
             let tag = desc[0];
             let bytes = [0, 1, 2, 4][(tag & 3) as usize];
@@ -85,7 +100,15 @@ impl Pointer {
                     }
                 }
                 0x94 => count = n as usize,
-                0xa4 | 0xb4 | 0xfc => return None, // PUSH, POP and long items
+                0xa4 => {
+                    *globals.get_mut(stacked)? = (page, id, size, count, max);
+                    stacked += 1;
+                }
+                0xb4 => {
+                    stacked = stacked.checked_sub(1)?;
+                    (page, id, size, count, max) = globals[stacked];
+                }
+                0xfc => return None,
                 0x08 => {
                     *usages.get_mut(used)? = (page << 16) | n;
                     used += 1;
@@ -102,20 +125,51 @@ impl Pointer {
                     }
                 }
                 0xa0 => {
-                    if depth == 0 && n == 1 && used > 0 && !finished {
-                        active = matches!(usages[0], 0x10002 | 0xd0005);
-                        if usages[0] == 0xd0005 {
+                    if depth == 0 && n == 1 && used > 0 {
+                        active = !finished && usages[0] == if touchpad { 0xd0005 } else { 0x10002 };
+                        config = touchpad && usages[0] == 0xd000e;
+                        if active && touchpad {
                             p.kind = Kind::Touchpad;
                         }
+                    } else if active && touchpad && used > 0 && usages[0] == 0xd0022 {
+                        if finger_depth.is_some() {
+                            return None;
+                        }
+                        finger_depth = Some(depth);
+                        finger_count += 1;
                     }
                     depth += 1;
                 }
                 0xc0 => {
                     depth = depth.checked_sub(1)?;
+                    if finger_depth == Some(depth) {
+                        finger_depth = None;
+                    }
                     if depth == 0 {
+                        config = false;
                         finished |= active;
                         active = false;
                     }
+                }
+                0xb0 if touchpad => {
+                    // Only write a standalone Input Mode feature. No other
+                    // controls may share the same report ID.
+                    if config && used == 1 && usages[0] == 0xd0052 {
+                        if id == 0
+                            || size != 8
+                            || count != 1
+                            || n & 3 != 2
+                            || max < 3
+                            || features[id as usize]
+                            || p.mode_id.is_some()
+                        {
+                            return None;
+                        }
+                        p.mode_id = Some(id);
+                    } else if p.mode_id == Some(id) {
+                        return None;
+                    }
+                    features[id as usize] = true;
                 }
                 0x80 if active => {
                     if p.bits == 0 {
@@ -127,8 +181,8 @@ impl Pointer {
                         }
                         for i in 0..count {
                             let f = Field {
-                                bit: p.bits,
-                                size,
+                                bit: p.bits as u16,
+                                size: size as u8,
                                 max,
                             };
                             p.bits += size;
@@ -137,6 +191,14 @@ impl Pointer {
                             }
                             if n & 3 != 2 || i >= used {
                                 continue;
+                            }
+                            if touchpad {
+                                let slot = if finger_depth.is_some() {
+                                    finger_count - 1
+                                } else {
+                                    0
+                                };
+                                p.pad.field(slot, usages[i], f)?;
                             }
                             match usages[i] {
                                 0x10030 | 0x10031 => {
@@ -157,8 +219,6 @@ impl Pointer {
                                 }
                                 0x10038 if size <= 16 => p.wheel = f,
                                 0x90001..=0x90003 => p.buttons[(usages[i] - 0x90001) as usize] = f,
-                                0xd0042 if p.tip.size == 0 => p.tip = f,
-                                0xd0051 if p.contact.size == 0 => p.contact = f,
                                 _ => {}
                             }
                         }
@@ -171,11 +231,11 @@ impl Pointer {
                 start = None;
             }
         }
-        if depth != 0 || p.x.size == 0 || p.y.size == 0 {
+        if depth != 0 || stacked != 0 || p.x.size == 0 || p.y.size == 0 {
             return None;
         }
         if p.kind == Kind::Touchpad {
-            if !absolute? || p.tip.size == 0 {
+            if !absolute? || !p.pad.valid() {
                 return None;
             }
         } else if absolute? {
@@ -191,7 +251,7 @@ impl Pointer {
     /// Lost transfers may hide a lift or a new contact at a distant position.
     /// Ignore only the next motion delta. A NAK is not a lost report.
     pub(crate) fn reset_motion(&mut self) {
-        self.last = None;
+        self.pad.reset();
     }
 
     /// Returns (x, y, scroll, buttons). Only tablets use absolute positions.
@@ -207,20 +267,7 @@ impl Pointer {
         let (x, y) = match self.kind {
             Kind::Mouse => (self.x.signed(data), self.y.signed(data)),
             Kind::Tablet => (self.x.scale(data, screen.0), self.y.scale(data, screen.1)),
-            Kind::Touchpad => {
-                if self.tip.get(data) == 0 {
-                    self.last = None;
-                    (0, 0)
-                } else {
-                    let id = self.contact.get(data);
-                    let x = self.x.scale(data, screen.0);
-                    let y = self.y.scale(data, screen.1);
-                    match self.last.replace((id, x, y)) {
-                        Some((old, a, b)) if old == id => (x - a, y - b),
-                        _ => (0, 0),
-                    }
-                }
-            }
+            Kind::Touchpad => return self.pad.decode(data, screen, buttons),
         };
         Some((x, y, -self.wheel.signed(data), buttons))
     }
@@ -262,8 +309,14 @@ mod tests {
         assert_eq!(sample(&[3, 0, 0, 0, 0, 0]), Some((0, 0, 0, 0)));
         assert_eq!(sample(&[3, 3, 110, 0, 50, 0]), Some((0, 0, 0, 0)));
         p.reset_motion();
-        assert_eq!(p.decode(&[3, 3, 240, 0, 40, 0], (4096,4096)), Some((0,0,0,0)));
-        assert_eq!(p.decode(&[3, 3, 243, 0, 44, 0], (4096,4096)), Some((3,4,0,0)));
+        assert_eq!(
+            p.decode(&[3, 3, 240, 0, 40, 0], (4096, 4096)),
+            Some((0, 0, 0, 0))
+        );
+        assert_eq!(
+            p.decode(&[3, 3, 243, 0, 44, 0], (4096, 4096)),
+            Some((3, 4, 0, 0))
+        );
         for i in 0..desc.len() {
             assert!(Pointer::parse(&desc[..i]).is_none());
         }

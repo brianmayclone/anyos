@@ -54,3 +54,156 @@ fn rndis_does_not_bind_serial_even_with_union() {
     rndis[7] = 255;
     assert!(cdc::serial(&[&rndis[..], UNION, OTHER, INPUT, OUTPUT].concat(), 0).is_none());
 }
+
+fn ptp_descriptor() -> Vec<u8> {
+    include_str!("precision.hex")
+        .split_whitespace()
+        .map(|b| u8::from_str_radix(b, 16).unwrap())
+        .collect()
+}
+
+fn contact(id: u8, x: u16, y: u16) -> [u8; 5] {
+    let [a, b] = x.to_le_bytes();
+    let [c, d] = y.to_le_bytes();
+    [id << 2 | 3, a, b, c, d]
+}
+
+fn frame(first: [u8; 5], second: [u8; 5], count: u8, click: bool) -> Vec<u8> {
+    [&[4][..], &first, &second, &[count | (click as u8) << 4]].concat()
+}
+
+#[test]
+fn precision_preferred_over_emulated_mouse_and_configuration_is_bounded() {
+    let desc = ptp_descriptor();
+    let p = pointer::Pointer::parse(&desc).unwrap();
+    assert_eq!(p.kind, pointer::Kind::Touchpad);
+    assert_eq!(p.mode_id, Some(17));
+    assert_eq!(p.bytes(), 12);
+    assert_eq!(
+        pointer::Pointer::mouse(&desc).unwrap().kind,
+        pointer::Kind::Mouse
+    );
+    let mut broken = desc.clone();
+    broken.extend([0x85, 17, 0xB1, 2]);
+    assert_eq!(
+        pointer::Pointer::parse(&broken).unwrap().kind,
+        pointer::Kind::Mouse
+    );
+    for end in 0..desc.len() {
+        assert!(!pointer::Pointer::parse(&desc[..end]).is_some_and(|p| p.mode_id.is_some()));
+    }
+    let mut cmd = [0; 11];
+    use pointer::precision::set_mode;
+    assert_eq!(
+        set_mode(0x20, 0x1234, 17, &mut cmd),
+        Some(&[32, 0, 63, 3, 17, 52, 18, 4, 0, 17, 3][..])
+    );
+    assert_eq!(
+        set_mode(0x20, 0x1234, 3, &mut cmd),
+        Some(&[32, 0, 51, 3, 52, 18, 4, 0, 3, 3][..])
+    );
+    assert!(set_mode(0x20, 0, 1, &mut cmd).is_none());
+}
+
+#[test]
+fn precision_click_drag_lift_palm_and_reordered_scroll() {
+    let mut p = pointer::Pointer::parse(&ptp_descriptor()).unwrap();
+    let mut report = |a, b, n, down| p.decode(&frame(a, b, n, down), (4096, 4096));
+    let a = contact(2, 100, 200);
+    let b = contact(3, 350, 400);
+    assert_eq!(report(a, b, 1, true), Some((0, 0, 0, 1)));
+    assert_eq!(
+        report(contact(2, 110, 210), b, 1, true),
+        Some((10, 10, 0, 1))
+    );
+    assert_eq!(report(a, b, 2, false), Some((0, 0, 0, 0)));
+    assert_eq!(
+        report(contact(3, 350, 528), contact(2, 100, 328), 2, false),
+        Some((0, 0, 1, 0))
+    );
+    assert_eq!(report(b, a, 2, false), Some((0, 0, -1, 0)));
+    let mut palm = a;
+    palm[0] &= !2;
+    assert_eq!(report(palm, b, 2, false), Some((0, 0, 0, 0)));
+    assert_eq!(
+        report(palm, contact(3, 340, 399), 2, false),
+        Some((-10, -1, 0, 0))
+    );
+    assert_eq!(report(a, b, 0, false), Some((0, 0, 0, 0)));
+    assert_eq!(report(b, a, 1, false), Some((0, 0, 0, 0)));
+    assert_eq!(report(a, a, 2, false), Some((0, 0, 0, 0)));
+    assert_eq!(report(a, b, 8, false), Some((0, 0, 0, 0)));
+}
+
+#[test]
+fn hybrid_contact_continuation_does_not_move_the_pointer() {
+    let mut raw = ptp_descriptor();
+    let start = raw.windows(4).position(|s| s == [9, 34, 161, 2]).unwrap();
+    let next = start
+        + 4
+        + raw[start + 4..]
+            .windows(4)
+            .position(|s| s == [9, 34, 161, 2])
+            .unwrap();
+    raw.drain(start..next);
+    let mut p = pointer::Pointer::parse(&raw).unwrap();
+    let mut report = |id, y, n| {
+        p.decode(
+            &[&[4][..], &contact(id, 35, y), &[n]].concat(),
+            (4096, 4096),
+        )
+    };
+    assert_eq!(report(1, 500, 2), None);
+    assert_eq!(report(2, 750, 0), Some((0, 0, 0, 0)));
+    assert_eq!(report(2, 622, 2), None);
+    assert_eq!(report(1, 372, 0), Some((0, 0, -1, 0)));
+}
+
+#[test]
+fn precision_does_not_drag_across_an_idle_reset_or_three_finger_gesture() {
+    let mut pad = pointer::Pointer::parse(&ptp_descriptor()).unwrap();
+    let a = contact(1, 200, 320);
+    let b = contact(2, 400, 0);
+    let c = contact(3, 800, 0);
+    let screen = (2048, 2048);
+    assert_eq!(
+        pad.decode(&frame(a, b, 1, true), screen),
+        Some((0, 0, 0, 1))
+    );
+    assert_eq!(pad.decode(&frame(a, b, 3, false), screen), None);
+    assert_eq!(
+        pad.decode(&frame(c, b, 0, false), screen),
+        Some((0, 0, 0, 0))
+    );
+    assert_eq!(
+        pad.decode(&frame(contact(1, 3000, 3000), b, 1, false), screen),
+        Some((0, 0, 0, 0))
+    );
+    assert_eq!(pad.decode(&frame(a, b, 3, true), screen), None);
+    pad.reset_motion();
+    assert_eq!(
+        pad.decode(&frame(c, b, 0, false), screen),
+        Some((0, 0, 0, 0))
+    );
+    assert_eq!(
+        pad.decode(&frame(a, b, 1, false), screen),
+        Some((0, 0, 0, 0))
+    );
+}
+
+#[test]
+fn malformed_global_stack_and_feature_data_do_not_switch_modes() {
+    let mut data = ptp_descriptor();
+    let at = data
+        .windows(4)
+        .position(|w| w == [0x75, 8, 0x95, 1])
+        .unwrap();
+    data[at + 3] = 2;
+    assert_eq!(
+        pointer::Pointer::parse(&data).unwrap().kind,
+        pointer::Kind::Mouse
+    );
+    for invalid in [vec![0xb4], vec![0xa4; 5], vec![0xa4]] {
+        assert!(pointer::Pointer::parse(&[invalid, ptp_descriptor()].concat()).is_none());
+    }
+}

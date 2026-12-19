@@ -92,6 +92,8 @@ const TRB_DISABLE_SLOT: u32 = 10;
 const TRB_ADDRESS_DEVICE: u32 = 11;
 const TRB_CONFIG_ENDPOINT: u32 = 12;
 const TRB_EVALUATE_CONTEXT: u32 = 13;
+const TRB_RESET_ENDPOINT: u32 = 14;
+const TRB_SET_DEQUEUE: u32 = 16;
 
 // Event TRB types
 const TRB_TRANSFER_EVENT: u32 = 32;
@@ -532,6 +534,16 @@ impl XhciController {
                         dci,
                         cc
                     );
+                    if cc == CC_STALL && dci == 1 {
+                        // Rejecting an optional class request halts EP0. Reset
+                        // the endpoint and skip the failed TD's remaining
+                        // stages, preserving the producer cycle at ring wrap.
+                        // A new SETUP clears the control pipe's device stall.
+                        let ring = self.slots[idx].endpoints[dci].as_ref().unwrap();
+                        let dequeue = ring.next_ptr() | ring.cycle as u64;
+                        self.endpoint_command(TRB_RESET_ENDPOINT, id, dci, 0)?;
+                        self.endpoint_command(TRB_SET_DEQUEUE, id, dci, dequeue)?;
+                    }
                     return Err(if cc == CC_STALL {
                         "xHCI: endpoint stalled"
                     } else {
