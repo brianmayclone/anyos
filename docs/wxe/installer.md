@@ -133,8 +133,7 @@ advertised-only products still require additional installer support.
 Components shared by selected features install once. For packages with
 multiple features the receipt binds the selection to the package digest.
 The worker rejects unknown feature names and unsupported transforms before
-writing files. Repair, automatic scheduling of binary custom actions and
-nested features remain unsupported.
+writing files. Repair and nested features remain unsupported.
 
 An explicit `MsiDoActionW` call from a 64-bit application can execute a
 trusted DLL stored in the package's Binary table. WXE loads x64 libraries
@@ -143,7 +142,13 @@ For x86 actions it launches a separate PE32 helper with the caller's
 permissions. The helper receives the package and session overrides through
 pipes. The caller accepts property changes only after a successful action
 and rejects a stale snapshot. Each x86 call gets a fresh helper process.
-Deferred actions and automatic scheduling remain unsupported.
+For a fresh installation, WXE can schedule an unconditional sequence
+of immediate DLL and property actions before CostFinalize. The worker
+requests each action by name. The caller resolves the code from its
+original package and keeps one live installation session. Inspection,
+feature queries and removal never execute this code. A later unsupported
+table can still prevent installation after an immediate action has run.
+Deferred actions and post-cost DLL scheduling remain unsupported.
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.
@@ -165,6 +170,11 @@ bash tests/compat/build-pe-msi-action.sh build/msi-action-x86 x86
 For each build, copy the generated `probe.msi` to `C:\probe.msi` in a disposable WXE drive
 and run the generated `action.exe`. The two DLL entry points set a session
 property and return a cancellation code. The probe checks both results.
+
+Append `--scheduled` after the architecture to build an installation
+probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
+`CancelAction.msi` at `C:\CancelAction.msi`. Run `scheduled.exe` to
+check cancellation, property propagation, installation and removal.
 
 Two original Office integration actions have completed in isolated guest
 probes with package-backed sessions. The 32-bit tablet check set its

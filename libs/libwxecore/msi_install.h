@@ -106,6 +106,8 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     return ok;
 }
 
+#include "msi_schedule.h"
+
 static unsigned worker_request(unsigned action, const Byte *data, unsigned size, Unit *local,
                                const Unit *properties, unsigned length, unsigned session,
                                unsigned revision) {
@@ -123,11 +125,15 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof(header)) &&
              send_bytes(in[1], data, size) &&
              send_bytes(in[1], (const Byte *)properties, length * 2);
-    unsigned status = 1601, n = 0;
+    unsigned status = 1601, n = 0, live = 0;
     while (ok) {
         if (!read_bytes(out[0], &status, sizeof status)) {
             ok = 0;
             break;
+        }
+        if (status == 0x52564735u) {
+            ok = action == 1 && action_request(out[0], in[1], data, size, &live);
+            continue;
         }
         if (status < REG_QUERY || status > LOCATE)
             break;
@@ -165,6 +171,8 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
     }
     CloseHandle(out[0]);
+    if (live)
+        MsiCloseHandle(live);
     return status;
 }
 

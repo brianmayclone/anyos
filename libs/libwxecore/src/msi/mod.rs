@@ -5,6 +5,7 @@ mod appsearch;
 mod compound;
 mod options;
 mod registry;
+mod schedule;
 mod sequence;
 pub use sequence::Preview;
 
@@ -465,6 +466,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     for (key, value) in db {
         if !value.is_empty()
             && key.starts_with('!')
+            && !(key == "!Binary" && options.immediate)
             && !matches!(
                 key.as_str(),
                 "!_Columns"
@@ -525,7 +527,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
     for step in sequence::steps(db, &pool)? {
-        let property = preview.property_actions.contains(&step.name);
+        let property = preview.immediate_actions.contains(&step.name);
         if (!property && !step.condition.is_empty()) || step.order <= 0 {
             return None;
         }
@@ -571,6 +573,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     if !options.values.is_empty() || selection.len() > 1 {
         let mut replay = options::Options::default();
         replay.search = options.search.clone();
+        replay.immediate = options.immediate;
         if selection.len() > 1 {
             let ids = selection
                 .iter()

@@ -130,8 +130,98 @@ fn send(mut data: &[u8]) -> Result<(), u32> {
     Ok(())
 }
 
-fn session_search(bytes: &[u8], line: &str, response: &mut Vec<u8>) -> Result<(), u32> {
-    let db = super::compound::decode(bytes).ok_or(BAD_PACKAGE)?;
+// Messages carry only action names and a bounded property snapshot.
+// The PE caller resolves DLLs from the original in-memory database.
+fn run_early(
+    db: &super::Streams,
+    options: &mut super::options::Options,
+    install: bool,
+) -> Result<(), u32> {
+    let actions = super::schedule::early(db).ok_or(BAD_PACKAGE)?;
+    if actions.is_empty() {
+        return Ok(());
+    }
+    options.immediate = true;
+    if !install {
+        return Ok(());
+    }
+    let mut initial = Vec::new();
+    for (name, value) in &options.values {
+        for field in [name, value] {
+            for unit in field.encode_utf16().chain(core::iter::once(0)) {
+                initial.extend_from_slice(&unit.to_le_bytes());
+            }
+        }
+    }
+    let mut changes = super::options::Options::default();
+    for name in actions {
+        let mut request = Vec::new();
+        request.extend_from_slice(&0x52564735u32.to_le_bytes());
+        request.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        request.extend_from_slice(&((initial.len() / 2) as u32).to_le_bytes());
+        for unit in name.encode_utf16() {
+            request.extend_from_slice(&unit.to_le_bytes());
+        }
+        send(&request)?;
+        send(&initial)?;
+        initial.clear();
+        let mut reply = [0; 8];
+        receive(&mut reply)?;
+        let status = u32::from_le_bytes(reply[..4].try_into().unwrap());
+        if status != 0 {
+            fs::write(
+                2,
+                format!("[wxe-msi] immediate action failed status={status}\n").as_bytes(),
+            );
+            return Err(if matches!(status, 1602 | 1603 | 1633) {
+                status
+            } else {
+                FAILED
+            });
+        }
+        let units = u32::from_le_bytes(reply[4..].try_into().unwrap()) as usize;
+        if units > 512 * 1024 {
+            return Err(INVALID);
+        }
+        let mut bytes = vec![0; 2 * units];
+        receive(&mut bytes)?;
+        let text = String::from_utf16(
+            &bytes
+                .chunks_exact(2)
+                .map(|p| u16::from_le_bytes([p[0], p[1]]))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|_| INVALID)?;
+        changes = decode_changes(&text)?;
+    }
+    // Never reinterpret a callback property as a new installation command.
+    for (key, value) in changes.values {
+        if options.get(&key) == Some(value.as_str()) {
+            continue;
+        }
+        if matches!(
+            key.as_str(),
+            "ADDLOCAL"
+                | "ADVERTISE"
+                | "REMOVE"
+                | "INSTALLLEVEL"
+                | "REINSTALL"
+                | "TRANSFORMS"
+                | "TARGETDIR"
+                | "INSTALLDIR"
+                | "ALLUSERS"
+                | "VersionNT"
+                | "VersionNT64"
+        ) {
+            return Err(50);
+        }
+        options.values.insert(key, value);
+    }
+    fs::write(2, b"[wxe-msi] pre-cost actions completed\n");
+    Ok(())
+}
+
+fn decode_changes(line: &str) -> Result<super::options::Options, u32> {
     let mut options = super::options::Options::default();
     let mut pairs = line.split_terminator('\0');
     while let Some(key) = pairs.next() {
@@ -143,6 +233,12 @@ fn session_search(bytes: &[u8], line: &str, response: &mut Vec<u8>) -> Result<()
             return Err(INVALID);
         }
     }
+    Ok(options)
+}
+
+fn session_search(bytes: &[u8], line: &str, response: &mut Vec<u8>) -> Result<(), u32> {
+    let db = super::compound::decode(bytes).ok_or(BAD_PACKAGE)?;
+    let mut options = decode_changes(line)?;
     let search = super::appsearch::query(&db, &options, query_registry)?;
     if search.unsupported != 0 {
         return Err(50);
@@ -269,8 +365,19 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             }
         }
     }
+    if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
+        run_early(&db, &mut options, op == 1)?;
+    }
     options.registry = true;
-    let mut package = super::plan(&db, &options).ok_or(BAD_PACKAGE)?;
+    let mut package = super::plan(&db, &options).ok_or_else(|| {
+        // Only report known table categories, never package-controlled strings.
+        for table in ["!MsiAssembly", "!MsiAssemblyName", "!Wix4NetFxNativeImage"] {
+            if db.get(table).is_some_and(|t| !t.is_empty()) {
+                fs::write(2, format!("[wxe-msi] unsupported table {table}\n").as_bytes());
+            }
+        }
+        BAD_PACKAGE
+    })?;
     drop(db);
     let mut selected = String::new();
     if package.features.len() > 1 {

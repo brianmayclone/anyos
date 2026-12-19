@@ -7,6 +7,7 @@ pub(super) struct Options {
     pub values: BTreeMap<String, String>,
     pub search: Option<super::appsearch::Search>,
     pub registry: bool,
+    pub immediate: bool,
 }
 
 impl Options {
@@ -152,7 +153,9 @@ mod tests {
         assert_eq!(options.validate_install(false), Ok(()));
         assert_eq!(options.validate_install(true), Err(1639));
         let bad = Options::parse("ADVERTISE=Extra, TRANSFORMS=file CUSTOM=value").unwrap();
-        assert!(bad.rejections(false).eq(["ADVERTISE", "other", "TRANSFORMS"]));
+        assert!(bad
+            .rejections(false)
+            .eq(["ADVERTISE", "other", "TRANSFORMS"]));
     }
 
     #[test]

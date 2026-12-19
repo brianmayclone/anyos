@@ -20,7 +20,7 @@ pub(super) fn steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>>
     Some(steps)
 }
 
-fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
+pub(super) fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
     let seq = db.get("!InstallExecuteSequence")?;
     let rows = seq.len() / 6;
     if rows == 0 || rows > 4096 || rows * 6 != seq.len() {
@@ -287,7 +287,7 @@ fn advertise<'a>(
 }
 
 pub struct Preview<'a> {
-    pub(super) property_actions: Vec<&'a str>,
+    pub(super) immediate_actions: Vec<&'a str>,
     pub actions: usize,
     pub custom_actions: usize,
     pub(super) advertised: Vec<&'a str>,
@@ -354,7 +354,10 @@ pub(super) fn cost<'a>(
             let ty = word(table, 2 * (rows + r))? ^ 0x8000;
             let source = *pool.get(word(table, 2 * (2 * rows + r))?)?;
             let target = *pool.get(word(table, 2 * (3 * rows + r))?)?;
-            if strict && (ty != 51 || super::long(table, 8 * rows + r * 4)? != 0) {
+            if strict
+                && ((ty != 51 && !(ty == 1 && options.immediate))
+                    || super::long(table, 8 * rows + r * 4)? != 0)
+            {
                 return None;
             }
             if !identifier(name) || custom.insert(name, (ty, source, target)).is_some() {
@@ -362,7 +365,7 @@ pub(super) fn cost<'a>(
             }
         }
     }
-    let mut property_actions = Vec::new();
+    let mut immediate_actions = Vec::new();
     let mut searched = false;
     for action in &actions {
         if action.order <= 0 {
@@ -391,6 +394,10 @@ pub(super) fn cost<'a>(
         let Some(&(ty, key, value)) = custom.get(action.name) else {
             continue;
         };
+        if ty == 1 && options.immediate {
+            immediate_actions.push(action.name);
+            continue;
+        }
         if ty != 51 || !identifier(key) || matches!(key, "VersionNT" | "VersionNT64") {
             continue;
         }
@@ -429,12 +436,12 @@ pub(super) fn cost<'a>(
                 props.remove(key);
             }
         }
-        property_actions.push(action.name);
+        immediate_actions.push(action.name);
     }
     if strict && !searched && db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
         return None;
     }
-    if strict && property_actions.len() != custom.len() {
+    if strict && immediate_actions.len() != custom.len() {
         return None;
     }
     let table = db.get("!Component")?;
@@ -460,7 +467,7 @@ pub(super) fn cost<'a>(
     )?;
     Some(Preview {
         advertised,
-        property_actions,
+        immediate_actions,
         actions: actions.len(),
         custom_actions: custom.len(),
         features,
