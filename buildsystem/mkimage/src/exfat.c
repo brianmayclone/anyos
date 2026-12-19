@@ -513,8 +513,6 @@ void exfat_init(ExFat *fs, uint8_t *image, uint32_t fs_start,
 
     /* Next free cluster starts at 2 */
     fs->next_cluster    = 2;
-    fs->bitmap_cluster  = 0;
-    fs->root_cluster    = 0;
 
     /* In-memory FAT cache: (cluster_count + 2) * 4 bytes */
     fs->fat_cache = (uint8_t *)calloc(1, (fs->cluster_count + 2) * 4);
@@ -530,6 +528,15 @@ void exfat_init(ExFat *fs, uint8_t *image, uint32_t fs_start,
     fs->bitmap = (uint8_t *)calloc(1, fs->bitmap_bytes);
     if (!fs->bitmap)
         fatal("exfat_init: calloc bitmap failed");
+
+    /* Allocate metadata before checksumming either boot region. The
+     * bitmap always begins at cluster 2 on a new, empty volume. Although
+     * contiguous, it must also have FAT links for exFAT readers. */
+    uint32_t bitmap_clusters =
+        (fs->bitmap_bytes + fs->cluster_size - 1) / fs->cluster_size;
+    fs->bitmap_cluster = exfat_alloc_chained(fs, bitmap_clusters);
+    fs->upcase_cluster = exfat_alloc_cluster(fs);
+    fs->root_cluster = exfat_alloc_cluster(fs);
 
     printf("  exFAT: %u clusters, %u bytes/cluster\n",
            fs->cluster_count, fs->cluster_size);
@@ -574,8 +581,8 @@ void exfat_write_boot(ExFat *fs)
     write_le32(vbr + 88, fs->cluster_heap_offset);
     /* ClusterCount */
     write_le32(vbr + 92, fs->cluster_count);
-    /* FirstClusterOfRootDirectory — placeholder (updated by exfat_init_fs) */
-    write_le32(vbr + 96, 4);
+    /* FirstClusterOfRootDirectory */
+    write_le32(vbr + 96, fs->root_cluster);
     /* VolumeSerialNumber */
     write_le32(vbr + 100, 0x414E594Fu);  /* "ANYO" */
     /* FileSystemRevision (1.00) */
@@ -667,16 +674,9 @@ void exfat_init_fs(ExFat *fs)
     uint32_t upcase_checksum;
     uint32_t i;
 
-    /* The allocation bitmap can span multiple clusters on larger volumes.
-     * Reserve the full contiguous bitmap run first so it cannot overlap
-     * metadata clusters such as the upcase table or the root directory. */
     bitmap_clusters =
         (fs->bitmap_bytes + fs->cluster_size - 1) / fs->cluster_size;
-    fs->bitmap_cluster = exfat_alloc_contiguous(fs, bitmap_clusters);
-
-    /* Allocate the remaining metadata after the bitmap run. */
-    upcase_cluster   = exfat_alloc_cluster(fs);
-    fs->root_cluster = exfat_alloc_cluster(fs);
+    upcase_cluster = fs->upcase_cluster;
 
     /* ── Write minimal upcase table (identity mapping for ASCII 0-127) ── */
     /* 128 UTF-16LE entries = 256 bytes, padded to cluster_size */
@@ -743,10 +743,6 @@ void exfat_init_fs(ExFat *fs)
 
     free(upcase_data);
     free(root_data);
-
-    /* Update VBR root cluster field in both main and backup boot sectors */
-    write_le32(fs->image + exfat_abs_offset(fs, 0)  + 96, fs->root_cluster);
-    write_le32(fs->image + exfat_abs_offset(fs, 12) + 96, fs->root_cluster);
 
     printf("  exFAT: bitmap=cluster %u (%u cluster(s)), upcase=cluster %u, root=cluster %u\n",
            fs->bitmap_cluster, bitmap_clusters, upcase_cluster, fs->root_cluster);

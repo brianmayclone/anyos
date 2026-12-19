@@ -171,6 +171,7 @@ typedef struct {
     uint32_t cluster_count;
     uint32_t next_cluster;
     uint32_t bitmap_cluster;
+    uint32_t upcase_cluster;
     uint32_t root_cluster;
     uint8_t *fat_cache;     /* in-memory FAT */
     uint8_t *bitmap;        /* in-memory allocation bitmap */
