@@ -1,0 +1,184 @@
+// Android 14 Activity launch through the framework's own attach method.
+// The package and theme below are from the pinned APK's manifest.
+// A PhoneWindow and its callback are not a rendered View hierarchy.
+static jobject construct_activity_object(JNIEnv *e, const char *name) {
+  jclass c = (*e)->FindClass(e, name);
+  if (!c)
+    return NULL;
+  jmethodID ctor = (*e)->GetMethodID(e, c, "<init>", "()V");
+  if (!ctor)
+    return NULL;
+  jobject obj = (*e)->NewObject(e, c, ctor);
+  return (*e)->ExceptionCheck(e) ? NULL : obj;
+}
+static int attach_activity(JNIEnv *e, jobject thread, jobject app,
+                           jobject activity) {
+  jclass appclass = (*e)->GetObjectClass(e, app);
+  if (!appclass)
+    return 0;
+  jmethodID resource =
+      (*e)->GetMethodID(e, appclass, "getString", "(I)Ljava/lang/String;");
+  if (!resource)
+    return 0;
+  jstring title = (*e)->CallObjectMethod(e, app, resource, (jint)0x7f130030);
+  if (!title || (*e)->ExceptionCheck(e))
+    return 0;
+  jclass a = (*e)->FindClass(e, "android/app/Application");
+  if (!a)
+    return 0;
+  jfieldID apkid =
+      (*e)->GetFieldID(e, a, "mLoadedApk", "Landroid/app/LoadedApk;");
+  if (!apkid)
+    return 0;
+  jobject apk = (*e)->GetObjectField(e, app, apkid);
+  if (!apk)
+    return 0;
+  jmethodID appinfo = (*e)->GetMethodID(
+      e, a, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
+  if (!appinfo)
+    return 0;
+  jobject application = (*e)->CallObjectMethod(e, app, appinfo);
+  if (!application || (*e)->ExceptionCheck(e))
+    return 0;
+  jclass application_type = (*e)->GetObjectClass(e, application);
+  if (!application_type ||
+      !set_int_field(e, application_type, application, "theme", 0x7f1402ba))
+    return 0;
+  jmethodID reg = (*e)->GetStaticMethodID(
+      e, registry_class, "registerApplication", "(Ljava/lang/Object;)V");
+  if (!reg)
+    return 0;
+  (*e)->CallStaticVoidMethod(e, registry_class, reg, application);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
+  jobject info =
+      construct_activity_object(e, "android/content/pm/ActivityInfo");
+  if (!info)
+    return 0;
+  jclass i = (*e)->GetObjectClass(e, info);
+  if (!i)
+    return 0;
+  jfieldID appfield = (*e)->GetFieldID(e, i, "applicationInfo",
+                                       "Landroid/content/pm/ApplicationInfo;");
+  if (!appfield)
+    return 0;
+  (*e)->SetObjectField(e, info, appfield, application);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
+  if (!set_string_field(e, i, info, "name",
+                        "com.beemdevelopment.aegis.ui.MainActivity") ||
+      !set_string_field(e, i, info, "packageName", "com.beemdevelopment.aegis"))
+    return 0;
+  jobject token = construct_activity_object(e, "android/os/Binder");
+  if (!token)
+    return 0;
+  jclass c = (*e)->FindClass(e, "android/app/ContextImpl");
+  if (!c)
+    return 0;
+  jmethodID ctx = (*e)->GetStaticMethodID(
+      e, c, "createActivityContext",
+      "(Landroid/app/ActivityThread;Landroid/app/LoadedApk;Landroid/content/pm/"
+      "ActivityInfo;Landroid/os/IBinder;ILandroid/content/res/"
+      "Configuration;)Landroid/app/ContextImpl;");
+  if (!ctx)
+    return 0;
+  jobject base = (*e)->CallStaticObjectMethod(e, c, ctx, thread, apk, info,
+                                              token, (jint)0, NULL);
+  if (!base || (*e)->ExceptionCheck(e))
+    return 0;
+  const char done[] = "AXE_ACTIVITY_CONTEXT_OK\n";
+  write(1, done, sizeof done - 1);
+  jobject inst = construct_activity_object(e, "android/app/Instrumentation");
+  if (!inst)
+    return 0;
+  jobject conf =
+      construct_activity_object(e, "android/content/res/Configuration");
+  if (!conf)
+    return 0;
+  jclass intent_type = (*e)->FindClass(e, "android/content/Intent");
+  if (!intent_type)
+    return 0;
+  jmethodID intent_ctor =
+      (*e)->GetMethodID(e, intent_type, "<init>",
+                        "(Landroid/content/Context;Ljava/lang/Class;)V");
+  if (!intent_ctor)
+    return 0;
+  jclass activity_type = (*e)->GetObjectClass(e, activity);
+  if (!activity_type)
+    return 0;
+  jobject intent =
+      (*e)->NewObject(e, intent_type, intent_ctor, app, activity_type);
+  if (!intent || (*e)->ExceptionCheck(e))
+    return 0;
+  jmethodID action =
+      (*e)->GetMethodID(e, intent_type, "setAction",
+                        "(Ljava/lang/String;)Landroid/content/Intent;");
+  if (!action)
+    return 0;
+  jstring act = (*e)->NewStringUTF(e, "android.intent.action.MAIN");
+  if (!act)
+    return 0;
+  (*e)->CallObjectMethod(e, intent, action, act);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
+  jmethodID cat =
+      (*e)->GetMethodID(e, intent_type, "addCategory",
+                        "(Ljava/lang/String;)Landroid/content/Intent;");
+  if (!cat)
+    return 0;
+  jstring launcher = (*e)->NewStringUTF(e, "android.intent.category.LAUNCHER");
+  if (!launcher)
+    return 0;
+  (*e)->CallObjectMethod(e, intent, cat, launcher);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
+  jmethodID outer = (*e)->GetMethodID(e, c, "setOuterContext",
+                                      "(Landroid/content/Context;)V");
+  if (!outer)
+    return 0;
+  (*e)->CallVoidMethod(e, base, outer, activity);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
+  jclass ac = (*e)->FindClass(e, "android/app/Activity");
+  if (!ac)
+    return 0;
+  jmethodID attach = (*e)->GetMethodID(
+      e, ac, "attach",
+      "(Landroid/content/Context;Landroid/app/ActivityThread;Landroid/app/"
+      "Instrumentation;Landroid/os/IBinder;ILandroid/app/Application;Landroid/"
+      "content/Intent;Landroid/content/pm/ActivityInfo;Ljava/lang/"
+      "CharSequence;Landroid/app/Activity;Ljava/lang/String;Landroid/app/"
+      "Activity$NonConfigurationInstances;Landroid/content/res/"
+      "Configuration;Ljava/lang/String;Lcom/android/internal/app/"
+      "IVoiceInteractor;Landroid/view/Window;Landroid/view/"
+      "ViewRootImpl$ActivityConfigCallback;Landroid/os/IBinder;Landroid/os/"
+      "IBinder;)V");
+  if (!attach)
+    return 0;
+  (*e)->CallVoidMethod(e, activity, attach, base, thread, inst, token, (jint)1,
+                       app, intent, info, title, NULL, NULL, NULL, conf, NULL,
+                       NULL, NULL, NULL, NULL, NULL);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
+  jmethodID window =
+      (*e)->GetMethodID(e, ac, "getWindow", "()Landroid/view/Window;");
+  if (!window)
+    return 0;
+  jobject win = (*e)->CallObjectMethod(e, activity, window);
+  if (!win || (*e)->ExceptionCheck(e))
+    return 0;
+  jclass phone = (*e)->FindClass(e, "com/android/internal/policy/PhoneWindow");
+  if (!phone || !(*e)->IsInstanceOf(e, win, phone))
+    return 0;
+  jmethodID get = (*e)->GetMethodID(e, phone, "getCallback",
+                                    "()Landroid/view/Window$Callback;");
+  if (!get)
+    return 0;
+  jobject callback = (*e)->CallObjectMethod(e, win, get);
+  if (!callback || (*e)->ExceptionCheck(e) ||
+      !(*e)->IsSameObject(e, activity, callback))
+    return 0;
+  const char linked[] = "AXE_ACTIVITY_ATTACH_OK\n";
+  write(1, linked, sizeof linked - 1);
+  return 1;
+}

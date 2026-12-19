@@ -10,6 +10,8 @@
 #include "resources.h"
 #include "services.h"
 #include "vault.h"
+
+#include "activity.h"
 #endif
 
 extern int setenv(const char *, const char *, int);
@@ -173,7 +175,8 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   if (!thread || !check_assets(env) || !check_registry(env) ||
       !check_system_resources(env) || !check_context(env, thread) ||
       !check_application(env, thread, loader, objects) ||
-      !check_startup(env, objects[0]))
+      !check_startup(env, objects[0]) ||
+      !attach_activity(env, thread, objects[0], objects[1]))
     goto failure;
 #endif
   _exit(0);

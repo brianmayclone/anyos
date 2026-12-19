@@ -33,6 +33,7 @@ public final class LocalRegistry implements InvocationHandler {
         Object endpoint = base.getConstructor().newInstance();
         LocalRegistry registry = new LocalRegistry(endpoint, name);
         if (name.equals("android.os.IServiceManager")) {
+            registry.services.put("package", endpoint("android.content.pm.IPackageManager"));
             registry.services.put("shortcut", endpoint("android.content.pm.IShortcutService"));
             registry.services.put("user", endpoint("android.os.IUserManager"));
             registry.services.put("activity", endpoint("android.app.IActivityManager"));
@@ -43,6 +44,56 @@ public final class LocalRegistry implements InvocationHandler {
         base.getMethod("attachInterface", Class.forName("android.os.IInterface"), String.class)
                 .invoke(endpoint, owner, api.getName());
         return endpoint;
+    }
+
+    // This profile advertises no optional Android package features.
+    private static final Map<String, Integer> features = java.util.Collections.emptyMap();
+    private static volatile Object appInfo;
+    public static void registerApplication(Object app) {
+        appInfo = app;
+    }
+
+    private Object serviceInfo(Object component) throws Exception {
+        Class<?> c = component.getClass();
+        String pkg = (String)c.getMethod("getPackageName").invoke(component);
+        String name = (String)c.getMethod("getClassName").invoke(component);
+        if (!"com.beemdevelopment.aegis".equals(pkg)) return null;
+        boolean tile = name.equals(pkg+".services.LaunchAppTileService") ||
+                name.equals(pkg+".services.LaunchScannerTileService");
+        boolean camera = name.equals("androidx.camera.core.impl.MetadataHolderService");
+        boolean room = name.equals("androidx.room.MultiInstanceInvalidationService");
+        if (!tile && !camera && !room) return null;
+        Class<?> type = Class.forName("android.content.pm.ServiceInfo");
+        Object info = type.getConstructor().newInstance();
+        type.getField("name").set(info, name);
+        type.getField("packageName").set(info, pkg);
+        type.getField("applicationInfo").set(info, appInfo);
+        type.getField("enabled").setBoolean(info, !camera);
+        type.getField("exported").setBoolean(info, tile);
+        type.getField("directBootAware").setBoolean(info, room);
+        if (tile) type.getField("permission").set(info, "android.permission.BIND_QUICK_SETTINGS_TILE");
+        return info;
+    }
+
+    private Object settingsHolder;
+    private static Object settingsProvider() throws Exception {
+        Class<?> infoType = Class.forName("android.content.pm.ProviderInfo");
+        Object info = infoType.getConstructor().newInstance();
+        infoType.getField("authority").set(info, "settings");
+        infoType.getField("packageName").set(info, "android");
+        infoType.getField("name").set(info, "org.anyos.axe.Settings");
+        Class<?> appType = Class.forName("android.content.pm.ApplicationInfo");
+        Object app = appType.getConstructor().newInstance();
+        appType.getField("packageName").set(app, "android");
+        infoType.getField("applicationInfo").set(info, app);
+        Object provider = endpoint("android.content.IContentProvider");
+        Class<?> holderType = Class.forName("android.app.ContentProviderHolder");
+        Object holder = holderType.getConstructor(infoType).newInstance(info);
+        Object owner = provider.getClass().getMethod("queryLocalInterface", String.class)
+                .invoke(provider, "android.content.IContentProvider");
+        holderType.getField("provider").set(holder, owner);
+        holderType.getField("noReleaseNeeded").setBoolean(holder, true);
+        return holder;
     }
 
     public static boolean startupRegistered() throws Exception {
@@ -111,6 +162,28 @@ public final class LocalRegistry implements InvocationHandler {
             dynamic.clear();
             dynamic.putAll(next);
             return true;
+        }
+        if (descriptor.equals("android.content.pm.IPackageManager")) {
+            if (op.equals("hasSystemFeature")) {
+                Integer version = features.get(args[0]);
+                return version != null && version >= (Integer) args[1];
+            }
+            if (op.equals("getServiceInfo")) return serviceInfo(args[0]);
+            if (op.equals("getApplicationInfo")) {
+                return "com.beemdevelopment.aegis".equals(args[0]) ? appInfo : null;
+            }
+        }
+        if (descriptor.equals("android.app.IActivityManager") && op.equals("getContentProvider")) {
+            if (!"settings".equals(args[2]) || (Integer) args[3] != 0) return null;
+            if (settingsHolder == null) settingsHolder = settingsProvider();
+            return settingsHolder;
+        }
+        if (descriptor.equals("android.content.IContentProvider") && op.equals("call") &&
+                "settings".equals(args[1]) && ("GET_global".equals(args[2]) ||
+                        "GET_secure".equals(args[2]) || "GET_system".equals(args[2]))) {
+            // No overrides in the fresh local profile. Settings uses the
+            // default supplied by the framework for an absent value.
+            return Class.forName("android.os.Bundle").getConstructor().newInstance();
         }
         if (op.equals("equals")) return proxy == args[0];
         if (op.equals("hashCode")) return System.identityHashCode(proxy);

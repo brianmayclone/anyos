@@ -164,8 +164,8 @@ package and applies Android's resource configuration. Expect
 
 The test supports one framework package load, two Aegis loads (the
 standalone table test and the application), unstyled strings and four
-asset managers. It does not inflate the main layout or attach
-an Activity. The helper also stages 21 client JARs from SDK
+asset managers. It does not inflate the main layout.
+The helper also stages 21 client JARs from SDK
 modules for Android's SystemServiceRegistry.
 
 The test builds LocalRegistry.java from source and loads its DEX using
@@ -203,3 +203,14 @@ services. Expect `AXE_PROFILE_OK private RAM`, `AXE_APP_ONCREATE_OK`
 and `AXE_APP_RECEIVER_SHORTCUT_OK`. The test does not deliver system
 broadcasts or export a launcher shortcut. The Android cache inode
 attribute remains unsupported, so the framework logs a setxattr warning.
+
+The probe then creates a dedicated Activity context and a launcher
+Intent for the pinned MainActivity. It calls Android 14 Activity.attach
+and verifies that Activity.getWindow returns a PhoneWindow whose
+callback is the same MainActivity. Expect `AXE_ACTIVITY_CONTEXT_OK` and
+`AXE_ACTIVITY_ATTACH_OK`. The local package service supplies metadata for
+this package and its four services. The profile advertises no optional
+device features. A read-only local settings provider leaves values unset
+so framework callers can use their defaults. Theme lookups and rebasing
+use the SDK resource tables. This step stops before Activity.onCreate.
+It does not create a visible anyOS window or render app content.
