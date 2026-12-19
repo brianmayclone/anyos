@@ -2490,20 +2490,80 @@ fn node_attributes(vm: &mut Vm, id: i64) -> Vec<(String, String)> {
     list
 }
 
+fn attribute_node(owner: &JsValue, name: String, value: String) -> JsValue {
+    let attr = JsValue::new_object();
+    attr.set_property("nodeType".into(), JsValue::Number(2.));
+    attr.set_property("nodeName".into(), JsValue::String(name.clone()));
+    attr.set_property("name".into(), JsValue::String(name));
+    attr.set_property("nodeValue".into(), JsValue::String(value.clone()));
+    attr.set_property("value".into(), JsValue::String(value));
+    attr.set_property("ownerElement".into(), owner.clone());
+    attr
+}
+
 fn el_attributes(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let owner = vm.current_this.clone();
     let id = this_node_id(vm);
-    let list = node_attributes(vm, id).into_iter().map(|(name, value)| {
-        let attr = JsValue::new_object();
-        attr.set_property("nodeType".into(), JsValue::Number(2.));
-        attr.set_property("nodeName".into(), JsValue::String(name.clone()));
-        attr.set_property("name".into(), JsValue::String(name));
-        attr.set_property("nodeValue".into(), JsValue::String(value.clone()));
-        attr.set_property("value".into(), JsValue::String(value));
-        attr.set_property("ownerElement".into(), owner.clone());
-        attr
-    }).collect();
-    make_array(list)
+    let list = node_attributes(vm, id).into_iter()
+        .map(|(name, value)| attribute_node(&owner, name, value)).collect();
+    let map = make_array(list);
+    map.set_hidden_property("__attributeOwner".into(), owner);
+    map.set_hidden_property("item".into(), native_fn("item", |vm, args| {
+        let n = args.first().map_or(0., JsValue::to_number);
+        if n < 0. {
+            return JsValue::Null;
+        }
+        lookup_attribute(vm, |idx, _| idx == n as usize)
+    }));
+    map.set_hidden_property("getNamedItem".into(), native_fn("getNamedItem", |vm, args| {
+        let name = arg_string(args, 0);
+        lookup_attribute(vm, |_, key| key.eq_ignore_ascii_case(&name))
+    }));
+    map
+}
+
+/// Keep the indexed Attr object when possible, but resolve the current
+/// attribute value even if the script retained a map across mutations.
+fn lookup_attribute(vm: &mut Vm, matches: impl Fn(usize, &str) -> bool) -> JsValue {
+    let owner = vm.current_this.get_property("__attributeOwner");
+    let id = extract_node_id(&owner);
+    if id == -9999 {
+        return JsValue::Null;
+    }
+    let Some((index, (name, value))) = node_attributes(vm, id)
+        .into_iter().enumerate().find(|(i, (name, _))| matches(*i, name))
+    else {
+        return JsValue::Null;
+    };
+    if let JsValue::Array(items) = &vm.current_this {
+        let existing = items.borrow().get(index);
+        if existing.get_property("name").to_js_string() == name
+            && existing.get_property("ownerElement").strict_eq(&owner)
+        {
+            existing.set_property("value".into(), JsValue::String(value.clone()));
+            existing.set_property("nodeValue".into(), JsValue::String(value));
+            return existing;
+        }
+    }
+    attribute_node(&owner, name, value)
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn attribute_map_lookup_observes_pending_edits() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main title=one></main>");
+    page.execute_js(&[String::from(r#"
+        const m = document.querySelector("main");
+        const a = m.attributes;
+        const t = a.getNamedItem("TITLE");
+        console.log(t === a.item(0), t.ownerElement === m, t.value, a.item(5) === null);
+        m.setAttribute("title", "two");
+        console.log(a.getNamedItem("title") === t, t.nodeValue);
+        m.removeAttribute("title");
+        console.log(a.getNamedItem("title") === null, a.item(0) === null);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true true one true true two true true");
 }
 
 fn el_remove_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
