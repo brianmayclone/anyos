@@ -26,6 +26,8 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_KILL, "kill"),
     (SYS_MMAP, "mmap"),
     (SYS_MUNMAP, "munmap"),
+    (SYS_AXE_ACTIVITY, "axe_activity"),
+    (SYS_AXE_SPAWN, "axe_spawn"),
     (SYS_LXE_SPAWN, "lxe_spawn"),
     (SYS_LXE_UNIX, "lxe_unix"),
     (SYS_WXE_SPAWN, "wxe_spawn"),

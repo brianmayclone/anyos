@@ -20,11 +20,13 @@ pub enum AbiPersonality {
     WindowsI386,
     /// Linux i386 process using the legacy int 0x80 calling convention.
     LinuxI386,
+    /// Restricted Android x86-64 application process.
+    AndroidX86_64,
 }
 
 impl AbiPersonality {
     pub const fn is_linux(self) -> bool {
-        matches!(self, Self::LinuxX86_64 | Self::LinuxI386)
+        matches!(self, Self::LinuxX86_64 | Self::LinuxI386 | Self::AndroidX86_64)
     }
 
     pub const fn is_i386(self) -> bool {
@@ -38,6 +40,7 @@ impl AbiPersonality {
             AbiPersonality::WindowsX86_64 => 2,
             AbiPersonality::WindowsI386 => 3,
             AbiPersonality::LinuxI386 => 4,
+            AbiPersonality::AndroidX86_64 => 5,
         }
     }
 
@@ -50,6 +53,7 @@ impl AbiPersonality {
             2 => AbiPersonality::WindowsX86_64,
             3 => AbiPersonality::WindowsI386,
             4 => AbiPersonality::LinuxI386,
+            5 => AbiPersonality::AndroidX86_64,
             _ => AbiPersonality::AnyOs,
         }
     }

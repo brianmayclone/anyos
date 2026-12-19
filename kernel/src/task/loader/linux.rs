@@ -694,7 +694,31 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio)
+    load_and_run_with_args_x86_64(path, name, args, stdio, false, None)
+}
+
+#[path = "android.rs"]
+mod android;
+const AXE_ROOT: &str = "/System/axe";
+
+pub(crate) fn spawn_android(
+    path: &str, args: &str, stdio: super::SpawnStdio,
+    package: Option<(&str, u32, u32)>,
+) -> Result<u32, &'static str> {
+    let name = path.strip_prefix("/System/axe/system/bin/").ok_or("AXE: invalid location")?;
+    if name.eq_ignore_ascii_case("activity") != package.is_some() {
+        return Err("AXE: activity host requires a package");
+    }
+    if name.is_empty() || name.len() > 120 || name.starts_with('.')
+        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        || !crate::fs::vfs::tmpfs::native_path(path)
+    {
+        return Err("AXE: invalid system image");
+    }
+    #[cfg(target_arch = "x86_64")]
+    return load_and_run_with_args_x86_64(path, name, args, stdio, true, package);
+    #[cfg(not(target_arch = "x86_64"))]
+    Err("AXE: x86-64 required")
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -703,8 +727,10 @@ fn load_and_run_with_args_x86_64(
     name: &str,
     args: &str,
     stdio: super::SpawnStdio,
+    android: bool,
+    package: Option<(&str, u32, u32)>,
 ) -> Result<u32, &'static str> {
-    let linux_rootfs = lxe_rootfs_for_binary(path);
+    let linux_rootfs = if android { AXE_ROOT.into() } else { lxe_rootfs_for_binary(path) };
     let load_path = match lxe_resolve_rootfs_path(&linux_rootfs, path) {
         Ok(path) => path,
         Err(err) => {
@@ -728,7 +754,12 @@ fn load_and_run_with_args_x86_64(
         }
     }
 
+    if android && path != load_path { return Err("AXE: unexpected image alias"); }
     let data = LinuxImage::open(&load_path)?;
+    if android {
+        android::validate(&data)?;
+    }
+    let library = package.map(|(name, offset, len)| android::library(name, offset, len)).transpose()?;
 
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
@@ -736,14 +767,19 @@ fn load_and_run_with_args_x86_64(
     // inside its rootfs so re-exec does not translate the prefix twice.
     let argv0 = path.strip_prefix(&linux_rootfs).filter(|p| p.starts_with('/')).unwrap_or(path);
     let argv = build_spawn_argv(argv0, args);
-    let envp = default_envp();
-    let abi = if elf_class(data.prefix()) == ELFCLASS32 {
+    let envp = if android {
+        alloc::vec!["ANDROID_ROOT=/system".into(), "ANDROID_DATA=/data".into(),
+            "PATH=/system/bin".into(), "AXE=1".into()]
+    } else { default_envp() };
+    let abi = if android {
+        crate::task::abi::AbiPersonality::AndroidX86_64
+    } else if elf_class(data.prefix()) == ELFCLASS32 {
         crate::task::abi::AbiPersonality::LinuxI386
     } else {
         crate::task::abi::AbiPersonality::LinuxX86_64
     };
     let mut maps = crate::memory::vma::linux_maps::Maps::default();
-    let result = match load_linux_image_into_pd(
+    let mut result = match load_linux_image_into_pd(
         &mut maps,
         argv0,
         argv0,
@@ -760,6 +796,21 @@ fn load_and_run_with_args_x86_64(
         }
     };
 
+    if let Some((file, info, path)) = library {
+        const LIBRARY_BASE: u64 = 0x5000_0000;
+        match load_elf_from(file.prefix(), Some(&file), pd_phys, LIBRARY_BASE, LIBRARY_BASE) {
+            Ok(lib) => {
+                describe_segments(&mut maps, &info, LIBRARY_BASE, &path);
+                result.user_pages += lib.pages_mapped;
+            }
+            Err(err) => {
+                virtual_mem::destroy_user_page_directory(pd_phys);
+                return Err(err);
+            }
+        }
+    }
+
+    let name = package.map_or(name, |(package, _, _)| package);
     let tid = crate::task::scheduler::spawn_blocked(user_thread_trampoline, 100, name);
     if tid == 0 {
         crate::memory::vma::destroy_process(pd_phys);
@@ -796,7 +847,7 @@ fn load_and_run_with_args_x86_64(
     }
 
     let parent_caps = crate::task::scheduler::current_thread_capabilities();
-    let caps = if parent_caps == 0 {
+    let caps = if android { 0 } else if parent_caps == 0 {
         crate::task::capabilities::CAP_ALL
     } else {
         parent_caps | crate::task::capabilities::CAP_AUTO_GRANTED

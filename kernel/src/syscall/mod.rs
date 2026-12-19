@@ -194,6 +194,8 @@ pub(crate) fn dispatch_inner(
         SYS_SPAWN => handlers::sys_spawn(arg1, arg2 as u32, arg3, arg4 as u32),
         SYS_SPAWN_STREAMS => handlers::sys_spawn_streams(arg1, arg2 as u32, arg3, arg4 as u32),
         SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
+        SYS_AXE_ACTIVITY => handlers::sys_axe_activity(arg1, arg2 as u32, arg3 as u32, arg4 as u32, arg5 as u32),
+        SYS_AXE_SPAWN => handlers::sys_axe_spawn(arg1, arg2, arg3 as u32, arg4 as u32),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2),
         SYS_DETACH => handlers::sys_detach(arg1 as u32),
@@ -733,6 +735,9 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
         let abi = crate::task::scheduler::current_thread_abi();
+        if abi == crate::task::abi::AbiPersonality::AndroidX86_64 {
+            return linux::dispatch_android(regs);
+        }
         if abi == crate::task::abi::AbiPersonality::LinuxI386 {
             // A far transfer to user code64 must not enter native dispatch.
             return (-38i64) as u64; // ENOSYS

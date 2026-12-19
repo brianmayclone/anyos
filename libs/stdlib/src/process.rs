@@ -226,6 +226,42 @@ pub fn spawn(path: &str, args: &str) -> u32 {
 
 /// Spawn a Linux x86_64 ELF through lxe.
 pub fn lxe_spawn(path: &str, args: &str) -> u32 {
+    spawn_elf(SYS_LXE_SPAWN, path, args, 0, 0)
+}
+
+/// Start an AXE system executable. The kernel supplies argv[0].
+pub fn axe_spawn(path: &str, args: &str) -> u32 {
+    axe_spawn_piped(path, args, 0, 0)
+}
+
+/// Supply separate byte streams for the AXE activity host.
+pub fn axe_spawn_piped(path: &str, args: &str, stdin_pipe: u32, stdout_pipe: u32) -> u32 {
+    if path.len() > 256 || args.len() > 256 || path.contains('\0') || args.contains('\0') {
+        return u32::MAX;
+    }
+    spawn_elf(SYS_AXE_SPAWN, path, args, stdin_pipe, stdout_pipe)
+}
+
+/// Launch an activity host with the native library from a system APK.
+pub fn axe_spawn_activity(
+    path: &str, package: &str, offset: u32, length: u32, stdin_pipe: u32, stdout_pipe: u32,
+) -> u32 {
+    if path != "/System/axe/system/bin/activity" || package.len() > 120 || package.contains('\0') {
+        return u32::MAX;
+    }
+    let mut name = [0; 121];
+    name[..package.len()].copy_from_slice(package.as_bytes());
+    syscall5(
+        SYS_AXE_ACTIVITY,
+        name.as_ptr() as u64,
+        offset as u64,
+        length as u64,
+        stdin_pipe as u64,
+        stdout_pipe as u64,
+    )
+}
+
+fn spawn_elf(call: u32, path: &str, args: &str, input: u32, output: u32) -> u32 {
     let mut path_buf = [0u8; 257];
     let plen = path.len().min(256);
     path_buf[..plen].copy_from_slice(&path.as_bytes()[..plen]);
@@ -236,10 +272,12 @@ pub fn lxe_spawn(path: &str, args: &str) -> u32 {
     args_buf[..alen].copy_from_slice(&args.as_bytes()[..alen]);
     args_buf[alen] = 0;
 
-    syscall2(
-        SYS_LXE_SPAWN,
+    syscall4(
+        call,
         path_buf.as_ptr() as u64,
         args_buf.as_ptr() as u64,
+        input as u64,
+        output as u64,
     )
 }
 

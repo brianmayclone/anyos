@@ -64,7 +64,7 @@ fn classify(path: &str) -> Option<u32> {
     let Some(var) = parts.next() else {
         return Some(SYSTEM_PARENT);
     };
-    if var.eq_ignore_ascii_case("Accounts.app") { return Some(SYSTEM_PARENT); }
+    if var.eq_ignore_ascii_case("axe") || var.eq_ignore_ascii_case("Accounts.app") { return Some(SYSTEM_PARENT); }
     if var.eq_ignore_ascii_case("bin") {
         return match parts.next() {
             None => Some(SYSTEM_PARENT),

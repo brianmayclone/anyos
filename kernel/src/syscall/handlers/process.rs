@@ -1079,6 +1079,42 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
     }
 }
 
+/// Start a protected AXE runtime image. No native environment, PTY
+/// transformations or extra file descriptors are passed to an activity.
+pub fn sys_axe_spawn(path_ptr: u64, args_ptr: u64, input: u32, output: u32) -> u32 {
+    let Some(path) = read_user_str_safe(path_ptr) else { return u32::MAX };
+    let path = alloc::string::String::from(path);
+    let args = if args_ptr == 0 { "" } else {
+        let Some(args) = read_user_str_safe(args_ptr) else { return u32::MAX };
+        args
+    };
+    if args.len() > 256 || input == u32::MAX || output == u32::MAX || (input != 0 && input == output) {
+        return u32::MAX;
+    }
+    let stdio = crate::task::loader::SpawnStdio {
+        stdin_pipe: if input == 0 { crate::task::scheduler::current_thread_stdin_pipe() } else { input },
+        stdout_pipe: if output == 0 { crate::task::scheduler::current_thread_stdout_pipe() } else { output },
+        pty_id: if input == 0 && output == 0 { crate::task::scheduler::current_thread_pty_id() } else { 0 },
+    };
+    crate::task::loader::spawn_android(&path, &alloc::string::String::from(args), stdio, None).unwrap_or(u32::MAX)
+}
+
+/// Start the fixed activity host. The request names a system package, never
+/// a host executable, writable mapping or arbitrary filesystem path.
+pub fn sys_axe_activity(package: u64, offset: u32, len: u32, input: u32, output: u32) -> u32 {
+    if input == output || [input, output].iter().any(|&p| p == 0 || p == u32::MAX) {
+        return u32::MAX;
+    }
+    let Some(name) = read_user_str_safe(package) else { return u32::MAX };
+    let name = alloc::string::String::from(name);
+    let streams = crate::task::loader::SpawnStdio {
+        stdin_pipe: input, stdout_pipe: output, pty_id: 0,
+    };
+    crate::task::loader::spawn_android(
+        "/System/axe/system/bin/activity", "", streams, Some((&name, offset, len)),
+    ).unwrap_or(u32::MAX)
+}
+
 /// sys_wxe_spawn - Spawn a Windows x86_64 process through wxe.
 /// arg1=path_ptr, arg2=args_ptr (0=none). Returns TID or u32::MAX on error.
 pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
