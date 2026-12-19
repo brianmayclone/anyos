@@ -1739,6 +1739,7 @@ user32.dll!NotifyWinEvent=forward:wxegdi.dll!NotifyWinEvent
 user32.dll!IsWinEventHookInstalled=forward:wxegdi.dll!IsWinEventHookInstalled
 user32.dll!RegisterTouchHitTestingWindow=forward:wxegdi.dll!RegisterTouchHitTestingWindow
 user32.dll!GetAncestor=forward:wxegdi.dll!GetAncestor
+user32.dll!IsChild=forward:wxegdi.dll!IsChild
 user32.dll!GetParent=anyui:window:parent
 user32.dll!SystemParametersInfoW=forward:wxegdi.dll!SystemParametersInfoW
 user32.dll!SystemParametersInfoA=forward:wxegdi.dll!SystemParametersInfoA

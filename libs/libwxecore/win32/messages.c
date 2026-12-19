@@ -398,6 +398,33 @@ static int permits_touch_test(uintptr_t hwnd) {
     return 0;
 }
 
+// Only WS_CHILD links establish descent. An owned popup has an owner,
+// but is never a child of that window. Keep a single consistent snapshot.
+int WIN(IsChild, 8) IsChild(uintptr_t parent, uintptr_t hwnd) {
+    if (!parent || !hwnd || parent == hwnd)
+        return 0;
+    int found = 0;
+    enter();
+    for (unsigned depth = 0; hwnd && depth < WINDOWS; ++depth) {
+#ifdef _M_IX86
+        const Owner *window = find_window(hwnd);
+        if (!window) break;
+        uintptr_t next = window->info.style & 0x40000000u ? window->info.parent : 0;
+#else
+        const Window64 *window = binding(hwnd);
+        if (!window) break;
+        uintptr_t next = window->child_of;
+#endif
+        if (hwnd == parent) {
+            found = 1;
+            break;
+        }
+        hwnd = next;
+    }
+    leave();
+    return found;
+}
+
 // Take one snapshot under the message queue lock. GA_PARENT excludes
 // owners, GA_ROOT walks only WS_CHILD parents, GA_ROOTOWNER also follows
 // owners of top-level windows. No callback or anyUI IPC while locked.
