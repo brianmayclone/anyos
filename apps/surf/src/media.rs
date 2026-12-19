@@ -28,8 +28,13 @@ pub fn video_response(headers: &str) -> bool {
         && (mime.eq_ignore_ascii_case("video/webm") || mime.eq_ignore_ascii_case("video/mp4"))
 }
 
+enum Target {
+    Document(Canvas),
+    Embedded(usize, String),
+}
+
 pub struct Player {
-    canvas: Canvas,
+    target: Target,
     decoder: Decoder,
     audio: Option<AudioDecoder>,
     pending: Vec<i16>,
@@ -49,9 +54,42 @@ pub struct Player {
 }
 
 impl Player {
+    pub fn full_tab(&self) -> bool {
+        matches!(self.target, Target::Document(_))
+    }
+
+    fn new(
+        target: Target,
+        decoder: Decoder,
+        audio: Option<AudioDecoder>,
+        frame: [Vec<u32>; 2],
+    ) -> Self {
+        Self {
+            target,
+            clock: Playback::new(decoder.fps_milli(), decoder.duration_ms()),
+            decoder,
+            audio,
+            frame,
+            pending: vec![0; 2048],
+            pcm_start: 0,
+            consumed: 0,
+            available: 0,
+            samples: 0,
+            columns: Vec::new(),
+            last_size: (0, 0),
+            timer: 0,
+            visible: false,
+            paused: false,
+            max_gap: 0,
+            last_present: None,
+        }
+    }
+
     pub fn visible(&mut self, visible: bool) {
         self.visible = visible;
-        self.canvas.set_visible(visible);
+        if let Target::Document(canvas) = &self.target {
+            canvas.set_visible(visible);
+        }
         self.clock
             .set_playing(uptime_ms(), visible && !self.paused && !self.clock.ended);
         if self.clock.playing && self.timer == 0 {
@@ -104,7 +142,7 @@ impl Player {
         Ok(())
     }
 
-    fn tick(&mut self) -> Result<(), ()> {
+    fn tick(&mut self, view: &mut libwebview::WebView) -> Result<(), ()> {
         if !self.visible || self.paused || self.clock.ended {
             return Ok(());
         }
@@ -128,10 +166,27 @@ impl Player {
             );
             return Ok(());
         }
-        let size = (
-            self.canvas.get_stride() as usize,
-            self.canvas.get_height() as usize,
-        );
+        let canvas = match &self.target {
+            Target::Document(canvas) => canvas,
+            Target::Embedded(node, src) => {
+                if view.dom().is_some() && view.video_controls_source(*node) != Some(src.as_str()) {
+                    return Err(());
+                }
+                if change == Update::Present {
+                    view.present_video_frame(
+                        *node,
+                        &mut self.frame[self.clock.front],
+                        self.decoder.width(),
+                        self.decoder.height(),
+                    );
+                    if let Some(last) = self.last_present.replace(now) {
+                        self.max_gap = self.max_gap.max(now.wrapping_sub(last));
+                    }
+                }
+                return Ok(());
+            }
+        };
+        let size = (canvas.get_stride() as usize, canvas.get_height() as usize);
         if size.0 == 0 || size.1 == 0 || !self.clock.visible() {
             return Ok(());
         }
@@ -148,7 +203,7 @@ impl Player {
             .checked_mul(size.1)
             .filter(|n| *n <= 16384 * 16384)
             .ok_or(())?;
-        let ptr = self.canvas.get_buffer();
+        let ptr = canvas.get_buffer();
         if ptr.is_null() {
             return Err(());
         }
@@ -168,7 +223,7 @@ impl Player {
             &self.columns,
             rh,
         );
-        self.canvas.set_state((self.clock.displayed as u32 & 1) + 1);
+        canvas.set_state((self.clock.displayed as u32 & 1) + 1);
         if let Some(last) = self.last_present.replace(now) {
             self.max_gap = self.max_gap.max(now.wrapping_sub(last))
         }
@@ -180,7 +235,9 @@ pub fn clear(index: usize) {
     let st = state();
     if let Some(player) = st.tabs[index].media.take() {
         crate::defer_kill_timer(player.timer);
-        player.canvas.remove();
+        if let Target::Document(canvas) = player.target {
+            canvas.remove();
+        }
         st.tabs[index]
             .webview
             .scroll_view()
@@ -191,8 +248,11 @@ pub fn clear(index: usize) {
 fn tick() {
     let st = state();
     let i = st.active_tab;
-    if let Some(p) = st.tabs.get_mut(i).and_then(|t| t.media.as_mut()) {
-        if p.tick().is_err() {
+    let Some(tab) = st.tabs.get_mut(i) else {
+        return;
+    };
+    if let Some(p) = tab.media.as_mut() {
+        if p.tick(&mut tab.webview).is_err() {
             p.paused = true;
             p.visible(true);
             st.tabs[i].status_text = String::from("Video decoding failed");
@@ -271,25 +331,7 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
         });
         tab.webview.scroll_view().set_visible(false);
         st.content_view.add(&canvas);
-        let mut player = Player {
-            canvas,
-            clock: Playback::new(decoder.fps_milli(), decoder.duration_ms()),
-            decoder,
-            audio,
-            frame,
-            pending: vec![0; 2048],
-            pcm_start: 0,
-            consumed: 0,
-            available: 0,
-            samples: 0,
-            columns: Vec::new(),
-            last_size: (0, 0),
-            timer: 0,
-            visible: false,
-            paused: false,
-            max_gap: 0,
-            last_present: None,
-        };
+        let mut player = Player::new(Target::Document(canvas), decoder, audio, frame);
         player.visible(index == st.active_tab);
         tab.media = Some(player);
         tab.load_state.mark_interactive();
@@ -304,4 +346,81 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
         ui::update_status();
     }
     ui::update_tab_labels();
+}
+
+pub fn play_embedded(index: usize, node_id: usize, src: String) {
+    let tab = &mut state().tabs[index];
+    if let Some(p) = tab.media.as_mut() {
+        if matches!(&p.target, Target::Embedded(node, current) if *node == node_id && *current == src)
+            && !p.clock.ended
+        {
+            p.paused = !p.paused;
+            p.visible(true);
+            return;
+        }
+    }
+    let Some(base) = &tab.current_url else { return };
+    if src
+        .split(['/', '?', '#'])
+        .next()
+        .is_some_and(|part| part.contains(':'))
+        && !src.starts_with("https://")
+        && !src.starts_with("http://")
+    {
+        return;
+    }
+    let url = http::resolve_url(base, &src);
+    if !matches!(url.scheme.as_str(), "http" | "https")
+        || (base.scheme == "https" && url.scheme != "https")
+    {
+        return;
+    }
+    crate::net_worker::submit(crate::net_worker::FetchRequest::Video {
+        tab_index: index,
+        node_id,
+        src,
+        url,
+        generation: tab.load_state.generation,
+    });
+    crate::ensure_net_poll_timer();
+    tab.status_text = String::from("Loading video…");
+    ui::update_status();
+}
+
+pub fn received(
+    index: usize,
+    generation: u32,
+    node_id: usize,
+    src: &str,
+    response: Option<http::Response>,
+) {
+    let st = state();
+    let Some(tab) = st.tabs.get(index) else {
+        return;
+    };
+    if !tab.load_state.generation_matches(generation)
+        || tab.webview.video_controls_source(node_id) != Some(src)
+    {
+        return;
+    }
+    let decoded = response
+        .filter(|r| r.status == 200 && video_response(&r.headers))
+        .and_then(|r| Source::Response(r.body).decode());
+    if let Some((decoder, audio, frame)) = decoded {
+        clear(index);
+        let mut player = Player::new(
+            Target::Embedded(node_id, String::from(src)),
+            decoder,
+            audio,
+            frame,
+        );
+        player.visible(index == st.active_tab);
+        st.tabs[index].media = Some(player);
+        st.tabs[index].status_text = String::from("Video · Click to pause or resume");
+    } else {
+        st.tabs[index].status_text = String::from("Could not play video");
+    }
+    if index == st.active_tab {
+        ui::update_status();
+    }
 }

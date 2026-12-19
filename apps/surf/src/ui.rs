@@ -266,7 +266,7 @@ pub(crate) fn switch_tab(idx: usize) {
         if let Some(p) = &mut t.media {
             p.visible(i == idx);
         }
-        t.webview.scroll_view().set_visible(i == idx && t.media.is_none());
+        t.webview.scroll_view().set_visible(i == idx && !t.media.as_ref().is_some_and(|p| p.full_tab()));
     }
     st.active_tab = idx;
     let url_text = st.tabs[st.active_tab].url_text.clone();

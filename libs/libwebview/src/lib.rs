@@ -438,6 +438,14 @@ pub fn is_synthetic_condensed_font_id(font_id: u32) -> bool {
     )
 }
 
+fn video_snapshot_key(node_id: usize, controls: bool) -> String {
+    if controls {
+        format!("__video_controls_{}__", node_id)
+    } else {
+        format!("__video_{}__", node_id)
+    }
+}
+
 fn canvas_snapshot_key(node_id: usize) -> String {
     format!("__canvas_{}__", node_id)
 }
@@ -944,6 +952,34 @@ impl WebView {
             "[webview] primed {} inline <style> blocks without initial relayout",
             inline_count
         );
+    }
+
+    /// Return the selected direct video URL for a native user action.
+    pub fn video_controls_source(&self, id: usize) -> Option<&str> {
+        let dom = self.dom_val.as_ref()?;
+        let node = dom.nodes.get(id)?;
+        if dom.tag(id) != Some(dom::Tag::Video) || dom.attr(id, "controls").is_none() {
+            return None;
+        }
+        let src = dom.attr(id, "src").or_else(|| {
+            node.children.iter().find_map(|&child| {
+                if dom.tag(child) == Some(dom::Tag::Source) {
+                    dom.attr(child, "src")
+                } else {
+                    None
+                }
+            })
+        })?.trim();
+        (!src.is_empty()).then_some(src)
+    }
+
+    /// The video box has fixed layout dimensions. Only repaint its tile rows.
+    pub fn present_video_frame(&mut self, id: usize, pixels: &mut Vec<u32>, w: u32, h: u32) {
+        let Some((_, y, _, height)) = self.node_bounds(id) else { return };
+        if !self.y_range_intersects_viewport(y, height) { return; }
+        self.images.swap_video_frame(video_snapshot_key(id, true), pixels, w, h);
+        self.renderer.invalidate_y_range(y, height.max(1));
+        self.render_viewport_at(self.last_render_scroll_y);
     }
 
     /// Add a decoded image to the cache. Will be displayed on next render.

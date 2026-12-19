@@ -597,7 +597,7 @@ pub(super) fn build_block_internal(
     // Handle <hr> specifically.
     // Handle <iframe> as a replaced element.  The browser host can render the
     // subdocument into the image cache under this synthetic key.
-    if matches!(tag,Some(Tag::Iframe | Tag::Canvas)) {
+    if matches!(tag,Some(Tag::Iframe | Tag::Canvas | Tag::Video)) {
         let horizontal_non_content = bx.padding.left + bx.padding.right + horizontal_border;
         let vertical_non_content = bx.padding.top + bx.padding.bottom + vertical_border;
         let resolve_specified_width = |w: i32| {
@@ -653,7 +653,11 @@ pub(super) fn build_block_internal(
             .unwrap_or(150)
             .max(1);
 
-        bx.image_src = Some(if tag==Some(Tag::Canvas) {crate::canvas_snapshot_key(node_id)}else{crate::iframe_snapshot_key(node_id)});
+        bx.image_src = Some(match tag {
+            Some(Tag::Canvas) => crate::canvas_snapshot_key(node_id),
+            Some(Tag::Video) => crate::video_snapshot_key(node_id, dom.attr(node_id, "controls").is_some()),
+            _ => crate::iframe_snapshot_key(node_id),
+        });
         bx.image_width = Some(content_w);
         bx.image_height = Some(content_h);
         bx.object_fit = style.object_fit;

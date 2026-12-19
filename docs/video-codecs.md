@@ -75,5 +75,19 @@ sechssekündigen VP9/Opus-Clip und startet ein temporäres anyOS-Image ohne
 Netzwerk. Er prüft die Präsentationszähler, Bewegung auf dem Desktop und
 den 440-Hz-Testton am virtuellen AC97-Ausgang. Den Test nach dem UEFI-Build
 mit `python3 tests/browser/guest_media.py` ausführen. Er benötigt KVM und
-Pillow. Eingebettete HTML-Videos, Media Source Extensions und die
-Wiedergabe auf YouTube sind damit noch nicht abgedeckt.
+Pillow.
+
+## Eingebettete Videos
+
+Für `<video controls>` startet ein Klick die Wiedergabe innerhalb der Seite.
+Surf lädt die HTTP- oder HTTPS-Quelle aus `src` oder dem ersten
+`<source src>` im Hintergrund. Pro Tab ist ein Player aktiv. LibWebView
+verwendet die Videoabmessungen aus HTML oder CSS und aktualisiert nur
+die betroffenen Kachelzeilen. Ein weiterer Klick pausiert den Film.
+
+Mit `python3 tests/browser/guest_media.py --embedded` prüft der Gasttest
+auch den Klick, den HTTP-Abruf und die eingebettete Darstellung. Dazu
+aktiviert er das QEMU-Benutzernetzwerk und stellt die Testseite und
+den Clip temporär über die Loopback-Adresse des Hosts bereit.
+JavaScript-gesteuerte Wiedergabe, Media Source Extensions und YouTube
+sind damit noch nicht abgedeckt.

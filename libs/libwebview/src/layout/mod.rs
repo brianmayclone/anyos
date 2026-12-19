@@ -3507,7 +3507,7 @@ fn measure_abs_auto_width(
     let intrinsic = match dom.tag(node_id) {
         Some(Tag::Svg) => Some(svg_intrinsic_dimensions(dom, images, node_id).0.saturating_add(pad_border)),
         Some(Tag::Img) => Some(image_dimensions(dom, node_id, max_width, images).0.saturating_add(pad_border)),
-        Some(Tag::Canvas | Tag::Iframe) => Some(
+        Some(Tag::Canvas | Tag::Iframe | Tag::Video) => Some(
             dom.attr(node_id, "width").and_then(parse_attr_int).unwrap_or(300)
                 .saturating_add(pad_border),
         ),

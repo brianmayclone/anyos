@@ -2,6 +2,9 @@
 """Verify native WebM playback in Surf with a synthetic clip and AC97 capture."""
 import argparse
 import array
+from contextlib import contextmanager, nullcontext
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 from pathlib import Path
 import re
 import shutil
@@ -15,6 +18,7 @@ from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 from linux_gui import boot, check
+from qmp_mouse import pointer
 
 
 def stage(build, dest):
@@ -50,21 +54,63 @@ def check_audio(path):
     print(f"AC97 {hz:.2f} Hz over {len(tone)/48000:.3f} s")
 
 
+@contextmanager
+def serve_clip(clip):
+    # Only the generated clip and its HTML wrapper are served.
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/":
+                body = (b'<!DOCTYPE html><title>Embedded video</title><h2>Click to play</h2>'
+                        b'<video style="background:#225564" width="864" height="486" controls>'
+                        b'<source src="media.webm" type="video/webm"></video>')
+                mime = "text/html"
+            elif self.path == "/media.webm":
+                body = clip.read_bytes()
+                mime = "video/webm"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://10.0.2.2:{server.server_port}/"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--embedded", action="store_true",
+                        help="Click a video in a page served over QEMU user networking")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         args.output = Path(work).resolve()
         args.audio_capture = args.output / "audio.wav"
         disk = stage(args.build, args.output)
-        with boot(args, disk, fresh=True, cpus=2) as guest:
+        qmp = str(args.output / "qmp") if args.embedded else None
+        origin = (serve_clip(args.output / "sysroot/System/media.webm") if args.embedded
+                  else nullcontext("file:///System/media.webm"))
+        with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
-            for c in "/Applications/Surf.app file:///System/media.webm":
+            for c in "/Applications/Surf.app " + url:
                 guest.key(keys.get(c, "shift-" + c.lower() if c.isupper() else c))
             guest.key("ret")
+            if args.embedded:
+                guest.wait(rb"mark_interactive_no_blocking_scripts", 30)
+                guest.screenshot("ready")
+                with pointer(guest, qmp) as mouse:
+                    mouse((400, 400), "left-down", "left-up")
             for n in range(2):
                 time.sleep(1.2)
                 guest.screenshot(str(n))

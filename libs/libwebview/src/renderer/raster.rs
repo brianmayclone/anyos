@@ -429,9 +429,42 @@ fn rasterize_draw_cmd_basic(
                     *object_position_y,
                     *object_position_y_is_percent,
                 );
+            } else if src.starts_with("__video_controls_") {
+                let size = cmd.src_w.min(cmd.src_h).min(56);
+                let x = draw_x + (cmd.src_w - size) / 2;
+                let y = draw_y + (cmd.src_h - size) / 2;
+                if size >= 12 && x < clip.0 + clip.2 && y < clip.1 + clip.3
+                    && x + size > clip.0 && y + size > clip.1 {
+                    let icon = play_button(size);
+                    blit_image_buf_clipped(buf, stride, buf_h, x, y, size, size, clip, [0; 4], &icon);
+                }
             }
         }
     }
+}
+
+/// Supersample the circle and triangle together so the play control stays
+/// legible over both light and dark page backgrounds.
+fn play_button(size: i32) -> super::ImageEntry {
+    let mut pixels = Vec::with_capacity((size * size) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let mut disc = 0u32;
+            let mut triangle = 0u32;
+            for dy in [1, 3, 5, 7] {
+                for dx in [1, 3, 5, 7] {
+                    let u = 8 * x + dx - 4 * size;
+                    let v = 8 * y + dy - 4 * size;
+                    disc += (u * u + v * v <= 16 * size * size) as u32;
+                    triangle += (u >= -size && 3 * u + 5 * v.abs() <= 6 * size) as u32;
+                }
+            }
+            let a = (196 * disc + 59 * triangle) / 16;
+            let c = 24 + 231 * triangle / 16;
+            pixels.push((a << 24) | (c * 0x010101));
+        }
+    }
+    super::ImageEntry::prepare("".into(), pixels, size as u32, size as u32).unwrap()
 }
 
 pub(super) fn rasterize_draw_cmd(

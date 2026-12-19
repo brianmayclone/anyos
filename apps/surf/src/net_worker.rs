@@ -43,6 +43,13 @@ macro_rules! surf_net_log {
 
 /// A fetch request submitted by the UI thread.
 pub(crate) enum FetchRequest {
+    Video {
+        tab_index: usize,
+        node_id: usize,
+        src: String,
+        url: Url,
+        generation: u32,
+    },
     /// Full page navigation (GET): fetch HTML, return body + headers + cookies.
     Navigate {
         tab_index: usize,
@@ -129,6 +136,14 @@ pub(crate) enum ImagePriority {
 
 /// A completed fetch result returned by the worker thread.
 pub(crate) enum FetchResult {
+    VideoDone {
+        tab_index: usize,
+        node_id: usize,
+        src: String,
+        url: Url,
+        response: Option<http::Response>,
+        generation: u32,
+    },
     /// Navigation completed successfully.
     NavDone {
         tab_index: usize,
@@ -237,6 +252,7 @@ impl FetchResult {
             | FetchResult::NavError { tab_index, .. }
             | FetchResult::CssDone { tab_index, .. }
             | FetchResult::ImageDone { tab_index, .. }
+            | FetchResult::VideoDone { tab_index, .. }
             | FetchResult::IframeSnapshotDone { tab_index, .. }
             | FetchResult::FontDone { tab_index, .. }
             | FetchResult::ScriptDone { tab_index, .. }
@@ -419,7 +435,7 @@ fn request_worker_class(req: &FetchRequest) -> WorkerClass {
         | FetchRequest::Css { .. } => WorkerClass::Critical,
         FetchRequest::Script { .. } | FetchRequest::ModuleScript { .. } => WorkerClass::Script,
         FetchRequest::Font { .. } => WorkerClass::Font,
-        FetchRequest::IframeSnapshot { .. } => WorkerClass::Visible,
+        FetchRequest::Video { .. } | FetchRequest::IframeSnapshot { .. } => WorkerClass::Visible,
         FetchRequest::Image { priority, .. } => match priority {
             ImagePriority::Viewport => WorkerClass::Visible,
             ImagePriority::Deferred => WorkerClass::Background,
@@ -549,6 +565,9 @@ fn record_started(req: &FetchRequest) -> u32 {
         FetchRequest::Css { url, .. } => crate::devtools::record_request_started("GET", "css", url),
         FetchRequest::Image { url, .. } => {
             crate::devtools::record_request_started("GET", "img", url)
+        }
+        FetchRequest::Video { url, .. } => {
+            crate::devtools::record_request_started("GET", "video", url)
         }
         FetchRequest::IframeSnapshot { url, .. } => {
             crate::devtools::record_request_started("GET", "iframe", url)
@@ -697,6 +716,7 @@ pub(crate) fn new_generation() -> u32 {
                     FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => true,
                     FetchRequest::Css { generation, .. }
                     | FetchRequest::Image { generation, .. }
+                    | FetchRequest::Video { generation, .. }
                     | FetchRequest::IframeSnapshot { generation, .. }
                     | FetchRequest::Font { generation, .. }
                     | FetchRequest::Script { generation, .. }
@@ -715,6 +735,7 @@ pub(crate) fn new_generation() -> u32 {
                     FetchResult::NavDone { .. } | FetchResult::NavError { .. } => true,
                     FetchResult::CssDone { generation, .. }
                     | FetchResult::ImageDone { generation, .. }
+                    | FetchResult::VideoDone { generation, .. }
                     | FetchResult::IframeSnapshotDone { generation, .. }
                     | FetchResult::FontDone { generation, .. }
                     | FetchResult::ScriptDone { generation, .. }
@@ -1327,6 +1348,7 @@ fn request_host(req: &FetchRequest) -> &str {
         | FetchRequest::NavigatePost { url, .. }
         | FetchRequest::Css { url, .. }
         | FetchRequest::Image { url, .. }
+        | FetchRequest::Video { url, .. }
         | FetchRequest::IframeSnapshot { url, .. }
         | FetchRequest::Font { url, .. }
         | FetchRequest::Script { url, .. }
@@ -1417,7 +1439,7 @@ fn request_priority(req: &FetchRequest) -> u8 {
         FetchRequest::Css { .. } => 4,
         FetchRequest::Script { .. } | FetchRequest::ModuleScript { .. } => 3,
         FetchRequest::Font { .. } => 2,
-        FetchRequest::IframeSnapshot { .. } => 1,
+        FetchRequest::Video { .. } | FetchRequest::IframeSnapshot { .. } => 1,
         FetchRequest::Image { priority, .. } => match priority {
             ImagePriority::Viewport => 1,
             ImagePriority::Deferred => 0,
@@ -1431,6 +1453,7 @@ fn request_tab_index_mut(req: &mut FetchRequest) -> &mut usize {
         | FetchRequest::NavigatePost { tab_index, .. }
         | FetchRequest::Css { tab_index, .. }
         | FetchRequest::Image { tab_index, .. }
+        | FetchRequest::Video { tab_index, .. }
         | FetchRequest::IframeSnapshot { tab_index, .. }
         | FetchRequest::Font { tab_index, .. }
         | FetchRequest::Script { tab_index, .. }
@@ -2070,6 +2093,12 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             }
         }
 
+        FetchRequest::Video { tab_index, node_id, src, url, generation } => {
+            let response = http::fetch_with_destination(
+                &url, &mut CookieJar::new(), pool, http::FetchDestination::Video,
+            ).ok();
+            enqueue_result(FetchResult::VideoDone { tab_index, node_id, src, url, response, generation });
+        }
         FetchRequest::IframeSnapshot {
             tab_index,
             node_id,

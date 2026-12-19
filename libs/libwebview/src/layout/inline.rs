@@ -1036,7 +1036,7 @@ fn collect_inline_fragments(
 
             // Handle inline <iframe> as a replaced element backed by a host
             // rendered snapshot image.
-            if matches!(*tag,Tag::Iframe|Tag::Canvas) {
+            if matches!(*tag,Tag::Iframe|Tag::Canvas|Tag::Video) {
                 let mut frame = build_empty_inline_visual_box(node_id, style);
                 let (margin_top, margin_right, margin_bottom, margin_left) =
                     resolve_margins(style, available_width);
@@ -1109,7 +1109,11 @@ fn collect_inline_fragments(
                     .max(1);
                 frame.width = content_w + horizontal_non_content;
                 frame.height = content_h + vertical_non_content;
-                frame.image_src = Some(if *tag==Tag::Canvas {crate::canvas_snapshot_key(node_id)}else{crate::iframe_snapshot_key(node_id)});
+                frame.image_src = Some(match *tag {
+                    Tag::Canvas => crate::canvas_snapshot_key(node_id),
+                    Tag::Video => crate::video_snapshot_key(node_id, dom.attr(node_id, "controls").is_some()),
+                    _ => crate::iframe_snapshot_key(node_id),
+                });
                 frame.image_width = Some(content_w);
                 frame.image_height = Some(content_h);
                 frame.object_fit = style.object_fit;

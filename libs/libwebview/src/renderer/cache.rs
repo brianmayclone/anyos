@@ -42,10 +42,14 @@ impl ImageEntry {
         if expected == 0 || pixels.len() < expected {
             return None;
         }
-        static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
-        let revision = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let revision = Self::next_revision();
         let opaque = pixels[..expected].iter().all(|p| p >> 24 == 255);
         Some(Self { src, pixels, width, height, revision, opaque, generation: Cell::new(0) })
+    }
+
+    fn next_revision() -> u64 {
+        static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
     }
 
     /// Size in bytes of the decoded pixel data.
@@ -62,7 +66,7 @@ impl ImageEntry {
 /// fetched from the network; once evicted they cannot be re-decoded on
 /// demand. They must never be auto-evicted (see `iframe_snapshot_key`).
 fn is_iframe_snapshot_src(src: &str) -> bool {
-    src.starts_with("__iframe_") || src.starts_with("__canvas_")
+    src.starts_with("__iframe_") || src.starts_with("__canvas_") || src.starts_with("__video_")
 }
 
 /// LRU cache of decoded images with a total byte-size cap.
@@ -140,6 +144,25 @@ impl ImageCache {
 
     pub fn has_pixels_for(&self, src: &str) -> bool {
         self.peek(src).is_some_and(|e| e.has_pixels())
+    }
+
+    /// Exchange opaque decoder buffers with the cache. A video update must
+    /// invalidate GPU textures even if allocation addresses are reused.
+    pub(crate) fn swap_video_frame(&mut self, src: String, frame: &mut Vec<u32>, w: u32, h: u32) {
+        if (w as usize).checked_mul(h as usize) != Some(frame.len()) || frame.is_empty() {
+            return;
+        }
+        let generation = self.bump_generation();
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.src == src) {
+            if entry.width == w && entry.height == h && entry.pixels.len() == frame.len() {
+                core::mem::swap(frame, &mut entry.pixels);
+                entry.generation.set(generation);
+                entry.opaque = true;
+                entry.revision = ImageEntry::next_revision();
+                return;
+            }
+        }
+        self.add(src, frame.clone(), w, h);
     }
 
     /// Add a decoded image.  Evicts LRU entries if the cache exceeds the byte cap.

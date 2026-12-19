@@ -74,6 +74,7 @@ pub enum FetchError {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FetchDestination {
     Document,
+    Video,
     Style,
     Image,
     Font,
@@ -87,6 +88,7 @@ impl FetchDestination {
             FetchDestination::Document => {
                 "text/html,application/xhtml+xml,application/xml;q=0.9,image/png,image/webp,image/jpeg,image/gif,image/svg+xml,*/*;q=0.8"
             }
+            FetchDestination::Video => "video/webm,video/mp4,*/*;q=0.1",
             FetchDestination::Style => "text/css,*/*;q=0.1",
             FetchDestination::Image => {
                 "image/png,image/webp,image/jpeg,image/gif,image/svg+xml,image/bmp,image/x-icon,image/vnd.microsoft.icon,*/*;q=0.5"
@@ -101,6 +103,7 @@ impl FetchDestination {
     fn sec_fetch_dest(self) -> &'static str {
         match self {
             FetchDestination::Document => "document",
+            FetchDestination::Video => "video",
             FetchDestination::Style => "style",
             FetchDestination::Image => "image",
             FetchDestination::Font => "font",
@@ -114,6 +117,7 @@ impl FetchDestination {
             FetchDestination::Document => "navigate",
             FetchDestination::SameOriginGet => "cors",
             FetchDestination::Style
+            | FetchDestination::Video
             | FetchDestination::Image
             | FetchDestination::Font
             | FetchDestination::Script => "no-cors",

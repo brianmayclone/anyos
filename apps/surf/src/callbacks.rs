@@ -195,6 +195,17 @@ fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
     crate::ensure_anim_timer();
     let tab = &mut st.tabs[tab_index];
 
+    let hit = match point {
+        Some((x, y, scroll)) => tab.webview.hit_test_node_viewport(x, y, scroll),
+        None => tab.webview.hit_test_node_canvas(ctrl_id),
+    };
+    if let Some(id) = hit {
+        if let Some(src) = tab.webview.video_controls_source(id).map(String::from) {
+            crate::media::play_embedded(tab_index, id, src);
+            return;
+        }
+    }
+
     // Try link hit first.
     let link = match point {
         Some((x, y, scroll)) => tab.webview.hit_test_link_viewport(x, y, scroll),
