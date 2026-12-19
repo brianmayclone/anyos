@@ -2,6 +2,7 @@ LIBRARY msi.dll
 EXPORTS
     MsiCloseHandle @8
     MsiCreateRecord @17
+    MsiDatabaseGetPrimaryKeysW @26
     MsiDatabaseOpenViewW @32
     MsiEnumClientsW @37
     MsiEnumComponentQualifiersW @39
@@ -9,6 +10,7 @@ EXPORTS
     MsiGetActiveDatabase @49
     MsiGetProductCodeW @66
     MsiGetProductInfoW @70
+    MsiGetPropertyA @73
     MsiGetPropertyW @74
     MsiInstallProductW @88
     MsiLocateComponentW @90

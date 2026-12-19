@@ -16,6 +16,10 @@ IMPORT unsigned MsiRecordSetInteger(unsigned, unsigned, int);
 IMPORT unsigned MsiRecordSetStringA(unsigned, unsigned, const char *);
 IMPORT unsigned MsiRecordSetStringW(unsigned, unsigned, const Unit *);
 IMPORT unsigned MsiRecordClearData(unsigned);
+IMPORT unsigned MsiDatabaseGetPrimaryKeysW(unsigned, const Unit *, unsigned *);
+IMPORT unsigned MsiGetPropertyA(unsigned, const char *, char *, unsigned *);
+IMPORT unsigned MsiOpenPackageW(const Unit *, unsigned *);
+IMPORT unsigned MsiSetPropertyW(unsigned, const Unit *, const Unit *);
 IMPORT unsigned MsiRecordGetStringW(unsigned, unsigned, Unit *, unsigned *);
 IMPORT unsigned MsiDatabaseIsTablePersistentW(unsigned, const Unit *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -93,7 +97,37 @@ static void check(unsigned db, const Unit *sql, unsigned expected, unsigned kind
 #define FEATURES 0
 #define LINKS 0
 #endif
+static void key_names(unsigned db) {
+    unsigned record = 0;
+    if (MsiDatabaseGetPrimaryKeysW(db, L"MissingTable", &record) != 1628 || record ||
+        MsiDatabaseGetPrimaryKeysW(db, L"FeatureComponents", &record) ||
+        MsiRecordGetFieldCount(record) != 2)
+        ExitProcess(50);
+    const Unit *expected[] = {L"FeatureComponents", L"Feature_", L"Component_"};
+    for (unsigned i = 0; i < 3; ++i) {
+        Unit name[32];
+        unsigned count = 32;
+        if (MsiRecordGetStringW(record, i, name, &count) || !same(name, expected[i]))
+            ExitProcess(51 + i);
+    }
+    if (MsiCloseHandle(record))
+        ExitProcess(54);
+}
+static void ansi(void) {
+    unsigned package, n = 0;
+    char text[39];
+    if (MsiOpenPackageW(PACKAGE, &package) ||
+        MsiGetPropertyA(package, "ProductCode", text, &n) != 234 || n != 38)
+        ExitProcess(55);
+    ++n;
+    if (MsiGetPropertyA(package, "ProductCode", text, &n) || n != 38 || text[0] != '{' ||
+        text[37] != '}' || text[38] || MsiSetPropertyW(package, L"Flag", L"7") ||
+        MsiGetPropertyA(package, "Flag", text, &n) || n != 1 || text[0] != '7' || text[1] ||
+        MsiCloseHandle(package))
+        ExitProcess(56);
+}
 void mainCRTStartup(void) {
+    ansi();
     records();
     unsigned db = 0, v = 0;
     if (!MsiOpenDatabaseW(L"C:\\no-such-msi-file.msi", 0, &db) || db)
@@ -105,6 +139,7 @@ void mainCRTStartup(void) {
         ExitProcess(3);
     if (!MsiDatabaseOpenViewW(db, L"SELECT * FROM `Property` WHERE", &v) || v)
         ExitProcess(4);
+    key_names(db);
     check(db, L"SELECT * FROM `Property`", PROPERTIES, 1);
     check(db, L"SELECT * FROM `Feature`", FEATURES, 2);
     check(db,

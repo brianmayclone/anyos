@@ -150,3 +150,109 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
     discard(buffer);
     return finish(ok ? 0 : MORE_DATA);
 }
+
+#ifdef _M_X64
+IMPORT int WideCharToMultiByte(unsigned, unsigned, const Unit *, int, char *, int,
+                               const char *, int *);
+
+unsigned API MsiGetPropertyA(unsigned handle, const char *name, char *out, unsigned *size) {
+    if (!name || !*name || !size)
+        return INVALID;
+    unsigned n = 0;
+    while (name[n])
+        if (++n > 1024)
+            return INVALID;
+    Unit key[256];
+    int units = MultiByteToWideChar(0, 0, name, n, key, 255);
+    if (units <= 0)
+        return INVALID;
+    key[units] = 0;
+    unsigned required = 0;
+    unsigned status = MsiGetPropertyW(handle, key, NULL, &required);
+    if (status)
+        return status;
+    Unit *value = allocate((required + 1) * sizeof(Unit));
+    if (!value)
+        return NO_MEMORY;
+    ++required;
+    status = MsiGetPropertyW(handle, key, value, &required);
+    if (!status) {
+        int bytes = WideCharToMultiByte(0, 0, value, required + 1, NULL, 0, NULL, NULL);
+        if (bytes <= 0)
+            status = 1627;
+        else {
+            if (out && *size < (unsigned)bytes)
+                status = MORE_DATA;
+            else if (out && !WideCharToMultiByte(0, 0, value, required + 1, out, bytes, NULL, NULL))
+                status = 1627;
+            *size = bytes - 1;
+        }
+    }
+    discard(value);
+    return status;
+}
+
+// _Columns is stored by column, not necessarily in primary-key order.
+// Resolve the ordinals first. Field zero stores the table name.
+unsigned API MsiDatabaseGetPrimaryKeysW(unsigned h, const Unit *name, unsigned *out) {
+    if (!out || !name || !*name)
+        return INVALID;
+    *out = 0;
+    lock_slots();
+    struct Slot *s = lookup(h, DATABASE);
+    if (!s)
+        return finish(BAD_HANDLE);
+    struct Database *db = s->db;
+    unsigned id = table_id(db, name);
+    if (!id)
+        return finish(1628); // ERROR_INVALID_TABLE
+    unsigned keys[MAX_FIELDS + 1] = {0};
+    unsigned rows = db->columns.n / 8, count = 0;
+    keys[0] = id;
+    for (unsigned i = 0; i < rows; ++i) {
+        const Byte *row = db->columns.p + i * 2;
+        if (u16(row) != id || !(u16(row + rows * 6) & 0x2000))
+            continue;
+        unsigned col = u16(row + rows * 2) ^ 0x8000;
+        unsigned key = u16(row + rows * 4);
+        if (!col || col > MAX_FIELDS || keys[col] || !key || key >= db->pool.n / 4)
+            return finish(OPEN_FAILED);
+        keys[col] = key;
+        ++count;
+    }
+    if (!count)
+        return finish(1628);
+    struct RecordField *fields = allocate((count + 1) * sizeof(*fields));
+    if (!fields)
+        return finish(NO_MEMORY);
+    unsigned status = 0, field = 0;
+    for (unsigned i = 0; i <= MAX_FIELDS; ++i) {
+        unsigned key = keys[i];
+        if (!key)
+            continue;
+        unsigned start = db->offsets[key];
+        unsigned len = db->offsets[key + 1] - start;
+        Unit *text = allocate((len + 1) * sizeof(Unit));
+        fields[field++] = (struct RecordField){text, INT32_MIN, 1};
+        if (!text || !len || MultiByteToWideChar(db->codepage, 0, (const char *)db->data.p + start,
+                                                  len, text, len) <= 0) {
+            status = text ? OPEN_FAILED : NO_MEMORY;
+            break;
+        }
+    }
+    if (!status) {
+        *out = add_slot(RECORD, NULL, NULL, 0);
+        if (*out) {
+            struct Slot *record = &slots[*out % SLOTS];
+            record->count = count;
+            record->fields = fields;
+            return finish(0);
+        }
+        status = NO_MEMORY;
+    }
+    for (unsigned i = 0; i < field; ++i)
+        discard(fields[i].text);
+    discard(fields);
+    return finish(status);
+}
+#endif
