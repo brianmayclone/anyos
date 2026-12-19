@@ -7,6 +7,7 @@ use super::{
 use alloc::vec;
 use libjs::vm::native_promise::{make_pending_promise, settle_host_promise};
 
+const DISTURBED: &str = "\0disturbed";
 const CTRL: &str = "\0controller";
 const STREAM: &str = "\0stream";
 const QUEUE: &str = "\0queue";
@@ -136,6 +137,7 @@ fn read(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     if ctrl.is_undefined() {
         return promise_reject_value(vm, vm.make_type_error("Reader has no stream"));
     }
+    ctrl.set_hidden_property(DISTURBED.into(), JsValue::Bool(true));
     if let Some(value) = pop(&ctrl, QUEUE) {
         update(vm, &ctrl);
         return promise_resolve_value(vm, result(value, false));
@@ -165,6 +167,7 @@ fn cancel(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         stream
     };
     let ctrl = stream.get_property(CTRL);
+    ctrl.set_hidden_property(DISTURBED.into(), JsValue::Bool(true));
     let source = ctrl.get_property(SOURCE);
     let callback = source.get_property("cancel");
     ctrl.delete_property(QUEUE);
@@ -228,6 +231,7 @@ fn tee(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     };
     let ctrl = stream.get_property(CTRL);
+    ctrl.set_hidden_property(DISTURBED.into(), JsValue::Bool(true));
     let a = make_readable_stream_object();
     let b = make_readable_stream_object();
     let children = [a.get_property(CTRL), b.get_property(CTRL)];
@@ -333,4 +337,31 @@ pub(super) fn win_readable_stream(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.call_value(&start, &[ctrl], source);
     }
     stream
+}
+
+// The transport has already buffered this finite response. Share its backing
+// ArrayBuffer with the queued view instead of allocating another media copy.
+pub(in crate::js) fn response_stream(vm: &mut Vm, buffer: &JsValue) -> JsValue {
+    let stream = make_readable_stream_object();
+    if let (JsValue::Object(o), JsValue::Function(ctor)) = (&stream, vm.get_global("ReadableStream")) {
+        o.borrow_mut().prototype = ctor.borrow().prototype.clone();
+    }
+    let ctrl = stream.get_property(CTRL);
+    if buffer.get_property("byteLength").to_number() > 0. {
+        let view = libjs::vm::native_typed_array::ctor_uint8array(vm, core::slice::from_ref(buffer));
+        deliver(vm, &ctrl, view);
+    }
+    finish(vm, &ctrl, None);
+    stream
+}
+
+pub(in crate::js) fn disturbed(stream: &JsValue) -> bool {
+    stream.get_property(CTRL).get_property(DISTURBED).to_boolean()
+}
+
+pub(in crate::js) fn consume(stream: &JsValue) {
+    stream.set_property("locked".into(), JsValue::Bool(true));
+    let ctrl = stream.get_property(CTRL);
+    ctrl.set_hidden_property(DISTURBED.into(), JsValue::Bool(true));
+    ctrl.delete_property(QUEUE);
 }

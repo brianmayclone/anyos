@@ -2499,7 +2499,6 @@ impl JsRuntime {
         vm.set_global("WebSocket", websocket::make_ws_constructor());
         vm.set_global("Headers", fetch::make_headers_constructor());
         vm.set_global("Request", fetch::make_request_constructor());
-        vm.set_global("Response", fetch::make_response_constructor());
         vm.set_global(
             "Image",
             native_ctor_fn("Image", document::native_image_ctor),

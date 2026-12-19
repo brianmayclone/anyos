@@ -124,6 +124,15 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
                     });
                     </script>"""
                     if progressive:
+                        body = body.replace(b"r => r.arrayBuffer()", b"""r => {
+                            const reader = r.body.getReader();
+                            return reader.read().then(chunk => {
+                                return reader.read().then(tail => {
+                                    console.log("clip-reader", url, r.bodyUsed, tail.done);
+                                    return chunk.value.buffer;
+                                });
+                            });
+                        }""")
                         release = b"releaseTail();" if not stall else b"""
                                 setTimeout(() => {
                                     const held = v.currentTime;
@@ -278,6 +287,8 @@ def main():
                                                   and end == seek for track, end, seek in ranges),
                           "missing or inconsistent WebM time ranges")
                     for track in (b"audio", b"video"):
+                        check(b"clip-reader /" + track + b".webm true true" in log,
+                              "missing readable byte stream or end marker")
                         prefix = re.search(rb"clip-prefix /?" + track + rb"\.webm (\d+) (\d+)", log)
                         check(prefix and 0 < int(prefix[1]) < int(prefix[2]), "missing progressive playback")
                 if args.stall:

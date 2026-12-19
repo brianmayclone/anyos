@@ -11,6 +11,7 @@ use libjs::Vm;
 
 use super::arg_string;
 use super::http;
+use super::window::readable;
 
 /// `fetch(url, options)` — performs HTTP request, returns a Promise-like result.
 ///
@@ -81,13 +82,11 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     // HTTP errors such as 404 have valid responses. Network and CORS errors
     // above reject. Opaque responses resolve, exposing neither status nor body.
+    let bytes = (!matches!(reply.response.status, 0 | 101 | 103 | 204 | 205 | 304))
+        .then_some(reply.response.body.as_slice());
     let response = make_response(
-        reply.response.status as f64,
-        &reply.response.status_text,
-        &reply.url,
-        "",
+        vm, reply.response.status as f64, &reply.response.status_text, &reply.url, bytes,
     );
-    response.set_hidden_property("__body".into(), snapshot_buffer(vm, &reply.response.body));
     response.set_property("type".into(), JsValue::String(reply.kind.into()));
     let headers = JsValue::new_object();
     for (name, value) in reply.response.headers {
@@ -157,6 +156,19 @@ fn set_request_instance_prototype(vm: &mut Vm, obj: &mut JsObject) {
 /// Create the `Response` constructor function, including common static helpers.
 pub fn make_response_constructor() -> JsValue {
     let ctor = native_ctor_fn("Response", native_response_ctor);
+    if let JsValue::Function(f) = &ctor {
+        if let Some(proto) = f.borrow().prototype.as_ref() {
+            let mut proto = proto.borrow_mut();
+            proto.properties.insert("body".into(), libjs::value::Property::accessor(
+                Some(native_fn("get body", |vm, _| vm.current_this.get_property(STREAM))), None,
+            ));
+            proto.properties.insert("bodyUsed".into(), libjs::value::Property::accessor(
+                Some(native_fn("get bodyUsed", |vm, _| {
+                    JsValue::Bool(readable::disturbed(&vm.current_this.get_property(STREAM)))
+                })), None,
+            ));
+        }
+    }
     ctor.set_property(
         String::from("json"),
         native_fn("json", response_static_json),
@@ -282,7 +294,22 @@ fn request_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     native_request_ctor(vm, &[vm.current_this.clone()])
 }
 
+fn consume_response(vm: &mut Vm) -> Result<(), JsValue> {
+    let stream = vm.current_this.get_property(STREAM);
+    if !stream.is_nullish() {
+        if stream.get_property("locked").to_boolean() || readable::disturbed(&stream) {
+            let err = vm.make_type_error("Response body is locked or already used");
+            return Err(native_promise::promise_reject(vm, &[err]));
+        }
+        readable::consume(&stream);
+    }
+    Ok(())
+}
+
 fn body_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if let Err(rejected) = consume_response(vm) {
+        return rejected;
+    }
     let bytes = http::Body::from_js(&vm.current_this.get_property("__body")).bytes;
     let buffer = snapshot_buffer(vm, &bytes);
     wrap_promise_resolve(vm, buffer)
@@ -303,7 +330,8 @@ pub fn native_response_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         200.0
     };
     let status_text = request_property_string(&init, "statusText", "");
-    let resp = make_response(status, &status_text, "", &body.to_js_string());
+    let bytes = (!body.is_nullish()).then(|| http::Body::from_js(&body).bytes);
+    let resp = make_response(_vm, status, &status_text, "", bytes.as_deref());
     let headers_init = if let JsValue::Object(_) = &init {
         init.get_property("headers")
     } else {
@@ -322,7 +350,7 @@ fn response_static_json(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn response_static_error(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let resp = make_response(0.0, "", "", "");
+    let resp = make_response(_vm, 0.0, "", "", None);
     resp.set_property(String::from("type"), JsValue::String(String::from("error")));
     resp
 }
@@ -330,12 +358,14 @@ fn response_static_error(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn response_static_redirect(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let url = arg_string(args, 0);
     let status = args.get(1).map(|v| v.to_number()).unwrap_or(302.0);
-    let resp = make_response(status, "", &url, "");
+    let resp = make_response(_vm, status, "", &url, None);
     resp.set_property(String::from("redirected"), JsValue::Bool(true));
     resp
 }
 
-fn make_response(status: f64, status_text: &str, url: &str, body: &str) -> JsValue {
+const STREAM: &str = "\0responseStream";
+
+fn make_response(vm: &mut Vm, status: f64, status_text: &str, url: &str, body: Option<&[u8]>) -> JsValue {
     let mut obj = JsObject::new();
     obj.set(
         String::from("ok"),
@@ -349,8 +379,18 @@ fn make_response(status: f64, status_text: &str, url: &str, body: &str) -> JsVal
     obj.set(String::from("url"), JsValue::String(String::from(url)));
     obj.set(String::from("redirected"), JsValue::Bool(false));
     obj.set(String::from("type"), JsValue::String(String::from("basic")));
-    obj.set(String::from("bodyUsed"), JsValue::Bool(false));
-    obj.set(String::from("__body"), JsValue::String(String::from(body)));
+    if let JsValue::Function(ctor) = vm.get_global("Response") {
+        obj.prototype = ctor.borrow().prototype.clone();
+    }
+    let (buffer, stream) = if let Some(bytes) = body {
+        let buffer = snapshot_buffer(vm, bytes);
+        let stream = readable::response_stream(vm, &buffer);
+        (buffer, stream)
+    } else {
+        (JsValue::Null, JsValue::Null)
+    };
+    obj.set_hidden("__body".into(), buffer);
+    obj.set_hidden(STREAM.into(), stream);
 
     // Headers sub-object.
     let headers = JsValue::new_object();
@@ -390,10 +430,16 @@ fn body_text(vm: &Vm) -> String {
 }
 
 fn resp_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if let Err(rejected) = consume_response(vm) {
+        return rejected;
+    }
     wrap_promise_resolve(vm, JsValue::String(body_text(vm)))
 }
 
 fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if let Err(rejected) = consume_response(vm) {
+        return rejected;
+    }
     let body_str = body_text(vm);
     // Parse JSON using the global JSON.parse.
     let json_obj = vm.get_global("JSON");
@@ -412,7 +458,27 @@ fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn resp_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    vm.current_this.clone()
+    let source = vm.current_this.clone();
+    let stream = source.get_property(STREAM);
+    if stream.get_property("locked").to_boolean() || readable::disturbed(&stream) {
+        vm.throw_native(vm.make_type_error("Cannot clone a locked or used response"));
+        return JsValue::Undefined;
+    }
+    let buffer = libjs::vm::native_typed_array::get_buffer(&source.get_property("__body"));
+    let data = buffer.as_ref().map(|b| b.borrow());
+    let clone = make_response(
+        vm,
+        source.get_property("status").to_number(),
+        &source.get_property("statusText").to_js_string(),
+        &source.get_property("url").to_js_string(),
+        data.as_ref().map(|bytes| bytes.as_slice()),
+    );
+    for key in ["type", "redirected"] {
+        clone.set_property(key.into(), source.get_property(key));
+    }
+    let headers = native_headers_ctor(vm, &[source.get_property("headers")]);
+    clone.set_property("headers".into(), headers);
+    clone
 }
 
 fn wrap_promise_resolve(vm: &mut Vm, val: JsValue) -> JsValue {

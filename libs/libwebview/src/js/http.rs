@@ -473,6 +473,47 @@ mod tests {
     }
 
     #[test]
+    fn response_byte_streams_preserve_locks_and_clone_isolation() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/";
+        runtime.set_same_origin_get(base, |_| Some((200, alloc::vec![0, 0x80, 0xff, 65])));
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            fetch("/clip").then(r => {
+                const clone = r.clone();
+                const reader = r.body.getReader();
+                window.locked = [r instanceof Response, r.body instanceof ReadableStream,
+                    r.body.locked, !r.bodyUsed, clone !== r, clone.body !== r.body].join(",");
+                r.text().catch(e => window.rejected = e.name);
+                reader.read().then(chunk => {
+                    const bytes = chunk.value;
+                    window.binary = r.bodyUsed && !chunk.done && bytes instanceof Uint8Array &&
+                        bytes.length === 4 && bytes[0] === 0 && bytes[1] === 128 && bytes[2] === 255;
+                    bytes[2] = 3;
+                    clone.arrayBuffer().then(buffer => {
+                        window.copy = clone.bodyUsed && new Uint8Array(buffer)[2] === 255;
+                    });
+                    reader.read().then(tail => {
+                        reader.releaseLock();
+                        try { r.clone(); } catch (e) { window.used = e.name; }
+                        window.end = tail.done && !r.body.locked && r.bodyUsed;
+                    });
+                });
+            });
+            const empty = new Response(null);
+            window.empty = empty.body === null && !empty.bodyUsed;
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("locked").to_js_string(), "true,true,true,true,true,true");
+        for key in ["binary", "copy", "end", "empty"] {
+            assert!(win.get_property(key).to_boolean(), "{key}");
+        }
+        for key in ["rejected", "used"] {
+            assert_eq!(win.get_property(key).to_js_string(), "TypeError", "{key}");
+        }
+    }
+
+    #[test]
     fn fetch_and_xhr_preserve_binary_response_bytes() {
         let dom = crate::html::parse("<body></body>");
         let mut runtime = crate::js::JsRuntime::new();
@@ -728,7 +769,7 @@ mod tests {
             const prefix = "https://assets.test/";
             fetch(prefix+"allowed").then(r => window.visible = [r.type,r.status,r.headers.has("X-Metadata")].join("/"));
             fetch(prefix+"opaque",{mode:"no-cors"}).then(r => {
-                window.opaque = [r.type,r.status,r.url].join("/");
+                window.opaque = [r.type,r.status,r.url,r.body === null].join("/");
                 return r.text();
             }).then(text => window.opaqueBody = text);
             for (const [url, options] of [
@@ -745,7 +786,7 @@ mod tests {
         "#)]);
         let win = runtime.engine.vm().get_global("window");
         assert_eq!(win.get_property("visible").to_js_string(), "cors/200/false");
-        assert_eq!(win.get_property("opaque").to_js_string(), "opaque/0/");
+        assert_eq!(win.get_property("opaque").to_js_string(), "opaque/0//true");
         assert_eq!(win.get_property("opaqueBody").to_js_string(), "");
         assert_eq!(win.get_property("rejected").to_number(), 10.);
     }

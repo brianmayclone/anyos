@@ -2893,7 +2893,7 @@ fn stream_resolved_undefined(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     promise_resolve_value(vm, JsValue::Undefined)
 }
 
-mod readable;
+pub(super) mod readable;
 use readable::{make_readable_stream_object, win_readable_stream};
 
 fn make_writable_stream_object() -> JsValue {
