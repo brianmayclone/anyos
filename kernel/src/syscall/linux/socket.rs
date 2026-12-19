@@ -275,7 +275,9 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
 
             if fd_nonblock(fd) {
-                let tcp_id = crate::net::tcp::connect_start(remote_ip, remote_port);
+                let tcp_id = crate::net::tcp::connect::connect_start_for_stream(
+                    remote_ip, remote_port, entry.stream_key,
+                );
                 if tcp_id == u32::MAX {
                     return linux_err(ECONNREFUSED);
                 }
@@ -327,7 +329,9 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
 
             if fd_nonblock(fd) {
-                let tcp_id = crate::net::tcp::connect_start_v6(remote_ip, remote_port);
+                let tcp_id = crate::net::tcp::connect::connect_start_v6_for_stream(
+                    remote_ip, remote_port, entry.stream_key,
+                );
                 if tcp_id == u32::MAX {
                     return linux_err(ECONNREFUSED);
                 }

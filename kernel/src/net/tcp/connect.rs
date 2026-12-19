@@ -19,6 +19,16 @@ pub enum ConnectStatus {
 
 /// Active open: connect to a remote host. Returns socket ID or u32::MAX on error.
 pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
+    connect_start_for_stream(remote_ip, remote_port, 0)
+}
+
+/// Reserve the descriptor key before sending SYN. A local RST can arrive
+/// before connect returns, and the timer reclaims unowned closed sockets.
+pub(crate) fn connect_start_for_stream(
+    remote_ip: Ipv4Addr,
+    remote_port: u16,
+    stream_key: u64,
+) -> u32 {
     let stack = &*namespace::current();
     let cfg = stack.config();
     let local_ip = if remote_ip.0[0] == 127 {
@@ -41,6 +51,7 @@ pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
             if slot.is_none() {
                 let mut tcb = Tcb::new(local_ip, local_port, remote_ip, remote_port);
                 tcb.state = TcpState::SynSent;
+                tcb.stream.key = stream_key;
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
                 tcb.owner_tid = tid;
@@ -121,6 +132,16 @@ pub fn connect_status(socket_id: u32) -> ConnectStatus {
 
 /// Start an IPv6 active open without blocking.
 pub fn connect_start_v6(remote_ip: Ipv6Addr, remote_port: u16) -> u32 {
+    connect_start_v6_for_stream(remote_ip, remote_port, 0)
+}
+
+/// Reserve the descriptor key before sending SYN. A local RST can arrive
+/// before connect returns, and the timer reclaims unowned closed sockets.
+pub(crate) fn connect_start_v6_for_stream(
+    remote_ip: Ipv6Addr,
+    remote_port: u16,
+    stream_key: u64,
+) -> u32 {
     let stack = &*namespace::current();
     let cfg = stack.config();
     let local_ip6 = if remote_ip.is_loopback() {
@@ -150,6 +171,7 @@ pub fn connect_start_v6(remote_ip: Ipv6Addr, remote_port: u16) -> u32 {
             if slot.is_none() {
                 let mut tcb = Tcb::new_v6(local_ip6, local_port, remote_ip, remote_port);
                 tcb.state = TcpState::SynSent;
+                tcb.stream.key = stream_key;
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
                 tcb.owner_tid = tid;
                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
