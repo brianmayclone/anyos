@@ -3,8 +3,8 @@
 //! WeakMap, WeakSet, WeakRef implementations.
 //!
 //! In our `no_std` environment without GC, these are simplified:
-//! - WeakMap/WeakSet use strong references internally (no weak GC integration)
-//!   but provide the correct API surface.
+//! - WeakMap/WeakSet track weak keys. Cyclic values that retain their own
+//!   keys require a tracing collector and are not reclaimed automatically.
 //! - WeakRef.deref() always returns the held value (never collected).
 //! - FinalizationRegistry tracks register/unregister entries but never
 //!   invokes its cleanup callback (no GC hook).
@@ -45,60 +45,60 @@ fn obj_ptr(val: &JsValue) -> Option<usize> {
     }
 }
 
-fn wm_key(ptr: usize) -> String {
-    use alloc::format;
-    format!("__wm_{}", ptr)
+/// Retain the Rc allocation, never the key itself. Its address cannot be
+/// recycled for another JS object until we remove the matching weak handle.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WeakEntries {
+    entries: BTreeMap<usize, (alloc::rc::Weak<dyn core::any::Any>, JsValue)>,
+    sweep_at: usize,
+}
+
+fn insert(this: &JsValue, key: Option<&JsValue>, value: JsValue) {
+    let (JsValue::Object(object), Some(key)) = (this, key) else { return };
+    let weak: alloc::rc::Weak<dyn core::any::Any> = match key {
+        JsValue::Object(rc) => Rc::<RefCell<_>>::downgrade(rc),
+        JsValue::Array(rc) => Rc::<RefCell<_>>::downgrade(rc),
+        JsValue::Function(rc) => Rc::<RefCell<_>>::downgrade(rc),
+        _ => return,
+    };
+    let mut object = object.borrow_mut();
+    let table = object.weak_entries.get_or_insert_with(Default::default);
+    // Amortize pruning for large live collections while bounding stale
+    // allocations when keys are mostly temporary.
+    if table.entries.len() >= table.sweep_at {
+        table.entries.retain(|_, (key, _)| key.strong_count() != 0);
+        table.sweep_at = table.entries.len().saturating_mul(2).max(64);
+    }
+    table.entries.insert(weak.as_ptr() as *const () as usize, (weak, value));
+}
+
+fn lookup(vm: &Vm, args: &[JsValue]) -> Option<JsValue> {
+    let JsValue::Object(object) = &vm.current_this else { return None };
+    let id = obj_ptr(args.first()?)?;
+    let object = object.borrow();
+    let (_, value) = object.weak_entries.as_ref()?.entries.get(&id)?;
+    Some(value.clone())
 }
 
 /// `WeakMap.prototype.set(key, value)`
 pub fn weakmap_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let key = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-
-    if let Some(ptr) = obj_ptr(&key) {
-        this.set_property(wm_key(ptr), value);
-    }
-    this
+    insert(&vm.current_this, args.first(), args.get(1).cloned().unwrap_or(JsValue::Undefined));
+    vm.current_this.clone()
 }
 
-/// `WeakMap.prototype.get(key)`
 pub fn weakmap_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let key = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(ptr) = obj_ptr(&key) {
-        let val = this.get_property(&wm_key(ptr));
-        if val.is_undefined() {
-            JsValue::Undefined
-        } else {
-            val
-        }
-    } else {
-        JsValue::Undefined
-    }
+    lookup(vm, args).unwrap_or(JsValue::Undefined)
 }
 
-/// `WeakMap.prototype.has(key)`
 pub fn weakmap_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let key = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(ptr) = obj_ptr(&key) {
-        let val = this.get_property(&wm_key(ptr));
-        JsValue::Bool(!val.is_undefined())
-    } else {
-        JsValue::Bool(false)
-    }
+    JsValue::Bool(lookup(vm, args).is_some())
 }
 
-/// `WeakMap.prototype.delete(key)`
 pub fn weakmap_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let key = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(ptr) = obj_ptr(&key) {
-        JsValue::Bool(this.delete_property(&wm_key(ptr)))
-    } else {
-        JsValue::Bool(false)
-    }
+    let JsValue::Object(object) = &vm.current_this else { return JsValue::Bool(false) };
+    let Some(id) = args.first().and_then(obj_ptr) else { return JsValue::Bool(false) };
+    JsValue::Bool(object.borrow_mut().weak_entries.as_mut()
+        .and_then(|table| table.entries.remove(&id)).is_some())
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -117,34 +117,47 @@ pub fn ctor_weakset(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 /// `WeakSet.prototype.add(value)`
 pub fn weakset_add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(ptr) = obj_ptr(&value) {
-        this.set_property(wm_key(ptr), JsValue::Bool(true));
-    }
-    this
+    insert(&vm.current_this, args.first(), JsValue::Bool(true));
+    vm.current_this.clone()
 }
 
-/// `WeakSet.prototype.has(value)`
 pub fn weakset_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(ptr) = obj_ptr(&value) {
-        let val = this.get_property(&wm_key(ptr));
-        JsValue::Bool(!val.is_undefined())
-    } else {
-        JsValue::Bool(false)
-    }
+    weakmap_has(vm, args)
 }
 
-/// `WeakSet.prototype.delete(value)`
 pub fn weakset_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(ptr) = obj_ptr(&value) {
-        JsValue::Bool(this.delete_property(&wm_key(ptr)))
-    } else {
-        JsValue::Bool(false)
+    weakmap_delete(vm, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::JsEngine;
+
+    #[test]
+    fn weak_keys_survive_address_reuse_and_stay_private() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const map = new WeakMap(), set = new WeakSet();
+            const keep = [{}, [], function() {}];
+            let ok = true;
+            for (const k of keep) {
+                map.set(k, undefined);
+                set.add(k);
+            }
+            for (let i=0; i<5000; ++i) {
+                let key = {};
+                if (map.has(key) || set.has(key)) ok = false;
+                map.set(key, i);
+                set.add(key);
+                if (map.get(key) !== i || !set.has(key)) ok = false;
+            }
+            for (const k of keep) {
+                if (!map.has(k) || !set.has(k) || !map.delete(k) || !set.delete(k)
+                    || map.delete(k) || set.delete(k)) ok = false;
+            }
+            ok && !Object.keys(map).length && !Object.keys(set).length
+        "#);
+        assert!(value.to_boolean());
     }
 }
 

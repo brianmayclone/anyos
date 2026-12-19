@@ -462,6 +462,8 @@ pub struct JsObject {
     pub properties: BTreeMap<String, Property>,
     pub prototype: Option<Rc<RefCell<JsObject>>>,
     pub internal_tag: Option<String>,
+    /// Private entries for WeakMap and WeakSet. These are never JS properties.
+    pub(crate) weak_entries: Option<Box<crate::vm::native_weakref::WeakEntries>>,
     /// Owned storage shared by an ArrayBuffer and its typed views.
     pub(crate) buffer_data: Option<Rc<RefCell<Vec<u8>>>>,
     /// The `[[PrimitiveValue]]` for wrapper objects (Boolean, Number, String).
@@ -574,6 +576,7 @@ impl JsObject {
             properties: BTreeMap::new(),
             prototype: None,
             internal_tag: None,
+            weak_entries: None,
             buffer_data: None,
             primitive_value: None,
             set_hook: None,
@@ -588,6 +591,7 @@ impl JsObject {
             properties: BTreeMap::new(),
             prototype: None,
             internal_tag: Some(String::from(tag)),
+            weak_entries: None,
             buffer_data: None,
             primitive_value: None,
             set_hook: None,
