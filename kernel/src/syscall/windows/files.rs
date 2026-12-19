@@ -612,6 +612,7 @@ pub(super) fn convert(regs: &SyscallRegs, to_wide: bool) -> Option<u64> {
     let default = stack_arg(regs, 7)?;
     let used = stack_arg(regs, 8)?;
     if cp == 65001 && (default != 0 || used != 0) {
+        write_user_u32(last_error_address(), 87); // ERROR_INVALID_PARAMETER
         return None;
     }
     let fallback = if default == 0 {
