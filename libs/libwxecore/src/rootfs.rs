@@ -2224,6 +2224,10 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         .is_ok_and(|bytes| bytes.as_slice() == SCHTASKS) {
         return false;
     }
+    if !fs::read_to_vec(&installed_dll_path(config, "wxegdi.dll"))
+        .is_ok_and(|bytes| bytes.as_slice() == WXEGDI) {
+        return false;
+    }
     if !fs::read_to_vec(&join(&config.drive_c, "Windows/SysWOW64/wxe32.dll"))
         .is_ok_and(|bytes| bytes.as_slice() == WXE32) {
         return false;
@@ -2351,6 +2355,7 @@ pub fn expected_dlls() -> &'static [&'static str] {
 }
 
 const SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
+const WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
 const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
 
 /// The VC redistributable can replace the unversioned compatibility image.
@@ -2407,7 +2412,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             }
         }
         let image = if *dll == "wxegdi.dll" {
-            include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll")).to_vec()
+            WXEGDI.to_vec()
         } else if *dll == "api-ms-win-crt-locale-l1-1-0.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll")).to_vec()
         } else if *dll == "secur32.dll" {
