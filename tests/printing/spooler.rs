@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Host-only synthetic print jobs. This test never opens a device or socket.
 extern crate alloc;
-#[path = "../../system/daemons/spoold/src/ipp.rs"]
+#[path = "../../libs/stdlib/src/printing/ipp.rs"]
 mod ipp;
 #[path = "../../libs/stdlib/src/printing/protocol.rs"]
 mod protocol;
@@ -114,7 +114,7 @@ fn ipp_request_and_strict_response() {
         "http://127.0.0.1/print",
         "ipp://127.0.0.1/print\r\nX",
         "ipp://224.0.0.1/print",
-        "ipp://host/print",
+        "ipp://host./print",
         "ipp://127.0.0.1:0/print",
     ] {
         assert!(ipp::Printer::parse(uri).is_none());
@@ -212,4 +212,103 @@ fn text_jobs_do_not_cross_drivers() {
     assert!(!q.reconfigure(false, false));
     q.finish(id, true, false, 7);
     assert_eq!(q.handle(7, &[LIST], 8)[9], State::Sent as u8);
+}
+
+#[test]
+fn ipp_name_resolution_preserves_authority() {
+    for bad in [
+        "-laser",
+        "laser-",
+        "laser..local",
+        "laser:1:2",
+        "alice@printer",
+        "printer\r\n",
+        "1.2.3.400",
+        "1.2.3",
+        "printer home",
+    ] {
+        assert!(
+            ipp::Printer::parse(&format!("ipp://{bad}/ipp/print")).is_none(),
+            "{bad}"
+        );
+    }
+    let p = ipp::Printer::parse("ipp://laser-01.example.org:8631/ipp/print").unwrap();
+    assert_eq!(
+        p.resolve(|host, ip| {
+            assert_eq!(host, "laser-01.example.org");
+            *ip = [192, 0, 2, 2];
+            0
+        }),
+        Some([192, 0, 2, 2])
+    );
+    assert_eq!(p.resolve(|_, _| 1), None);
+    assert_eq!(
+        p.resolve(|_, ip| {
+            *ip = [224, 0, 0, 10];
+            0
+        }),
+        None
+    );
+    for req in [p.header(1, 10, true), p.query(2)] {
+        let contents = String::from_utf8_lossy(&req);
+        assert!(contents.contains("Host: laser-01.example.org:8631\r\n"));
+        assert!(contents.contains("ipp://laser-01.example.org:8631/ipp/print"));
+    }
+    let q = p.query(2);
+    let n = q.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    assert_eq!(&q[n..n + 8], b"\x01\x01\0\x0b\0\0\0\x02");
+    assert!(q.ends_with(b"document-format-supported\x03"));
+}
+#[test]
+fn ipp_format_groups_and_continuations() {
+    fn reply(group: u8, repeat: bool) -> Vec<u8> {
+        let mut body = b"\x01\x01\0\0\0\0\0\x0b\x01".to_vec();
+        body.push(group);
+        for (name, fmt) in [
+            ("document-format-supported", "application/postscript"),
+            (
+                if repeat {
+                    ""
+                } else {
+                    "document-format-default"
+                },
+                "application/pdf",
+            ),
+        ] {
+            body.push(0x49);
+            for part in [name, fmt] {
+                body.extend_from_slice(&(part.len() as u16).to_be_bytes());
+                body.extend_from_slice(part.as_bytes());
+            }
+        }
+        body.push(3);
+        let mut out = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend(body);
+        out
+    }
+    let mut msg = reply(4, true);
+    for n in 0..msg.len() {
+        assert_eq!(ipp::attributes(&msg[..n], 11), None)
+    }
+    assert_eq!(
+        ipp::attributes(&msg, 11),
+        Some(Ok(ipp::Attributes {
+            pdf: true,
+            postscript: true,
+            job: false
+        }))
+    );
+    assert_eq!(ipp::attributes(&msg, 12), Some(Err(())));
+    assert_eq!(ipp::response(&msg, 11), Some(false));
+    assert_eq!(
+        ipp::attributes(&reply(2, true), 11),
+        Some(Ok(ipp::Attributes::default()))
+    );
+    assert!(!ipp::attributes(&reply(4, false), 11).unwrap().unwrap().pdf);
+    *msg.last_mut().unwrap() = 0x49;
+    assert_eq!(ipp::attributes(&msg, 11), Some(Err(())));
 }

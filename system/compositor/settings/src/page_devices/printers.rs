@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Default output for the central print queue. No driver downloads required.
 use crate::layout;
-use alloc::{format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use anyos_std::{i18n::t, printing, process};
+use core::sync::atomic::{AtomicPtr, Ordering};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -13,8 +14,9 @@ pub(super) fn build(panel: &ui::View) {
     let address = address.trim();
     let editable = process::getuid() == 0;
     let mut items = format!(
-        "{}|IPP · PDF|IPP · PostScript|JetDirect · PostScript",
-        t("None")
+        "{}|IPP · {}|IPP · PDF|IPP · PostScript|JetDirect · PostScript",
+        t("None"),
+        t("Automatic")
     );
     let mut usb = Vec::new();
     for id in printing::usb_printers() {
@@ -26,16 +28,16 @@ pub(super) fn build(panel: &ui::View) {
     let mut host = "";
     for (i, prefix) in ["ipp://", "ps+ipp://", "socket://"].iter().enumerate() {
         if let Some(rest) = address.strip_prefix(prefix) {
-            index = i + 1;
+            index = i + 2;
             host = rest;
         }
     }
     if address.starts_with("usb://") {
         if let Some(pos) = usb.iter().position(|u| u == address) {
-            index = pos + 4;
+            index = pos + 5;
         } else {
             items.push_str(&format!("|USB · {}", t("Disconnected")));
-            index = usb.len() + 4;
+            index = usb.len() + 5;
             usb.push(String::from(address))
         }
     }
@@ -72,10 +74,10 @@ pub(super) fn build(panel: &ui::View) {
     status.set_text_color(layout::text_dim());
     actions.add(&status);
     let update = move |idx| {
-        field.set_enabled(editable && matches!(idx, 1..=3));
+        field.set_enabled(editable && matches!(idx, 1..=4));
         field.set_placeholder(match idx {
-            1 | 2 => "192.0.2.10/ipp/print",
-            3 => "192.0.2.10:9100",
+            1..=3 => "printer.example.org/ipp/print",
+            4 => "192.0.2.10:9100",
             _ => "",
         });
         status.set_text(t(if !editable {
@@ -83,8 +85,9 @@ pub(super) fn build(panel: &ui::View) {
         } else {
             match idx {
                 0 => "Select a printer to enable delivery",
-                1 => "PDF documents · unencrypted network",
-                2 | 3 => "Text documents · unencrypted network",
+                1 => "Detect formats · unencrypted network",
+                2 => "PDF documents · unencrypted network",
+                3 | 4 => "Text documents · unencrypted network",
                 _ => "Text documents · USB PostScript printer",
             }
         }));
@@ -104,9 +107,9 @@ pub(super) fn build(panel: &ui::View) {
             .trim();
         let endpoint = match dd.selected_index() {
             0 => String::new(),
-            1 | 2 => format!(
+            1..=3 => format!(
                 "{}ipp://{}{}",
-                if dd.selected_index() == 2 { "ps+" } else { "" },
+                if dd.selected_index() == 3 { "ps+" } else { "" },
                 value,
                 if value.contains('/') {
                     ""
@@ -114,12 +117,16 @@ pub(super) fn build(panel: &ui::View) {
                     "/ipp/print"
                 }
             ),
-            3 => format!("socket://{}", value),
-            idx => match usb.get(idx as usize - 4) {
+            4 => format!("socket://{}", value),
+            idx => match usb.get(idx as usize - 5) {
                 Some(s) => s.clone(),
                 None => return,
             },
         };
+        if dd.selected_index() == 1 {
+            start(endpoint, dd, field, save, status);
+            return;
+        }
         let msg = match printing::configure(&endpoint) {
             Ok(()) => "Printer settings saved",
             Err(msg) => msg,
@@ -127,4 +134,92 @@ pub(super) fn build(panel: &ui::View) {
         status.set_text(t(msg));
         status.set_tooltip(t(msg));
     });
+}
+
+// DNS and network calls can take several seconds. The worker only receives
+// the URI. UI controls stay on the main thread.
+struct Task {
+    uri: String,
+    result: Result<printing::ipp::Attributes, &'static str>,
+}
+static TASK: AtomicPtr<Task> = AtomicPtr::new(core::ptr::null_mut());
+fn work() {
+    let task = TASK.load(Ordering::Acquire);
+    // The event loop retains this allocation until the worker has joined.
+    let task_ref = unsafe { &mut *task };
+    task_ref.result = printing::configure_ipp(&task_ref.uri);
+    TASK.store(task, Ordering::Release);
+}
+struct Pending {
+    worker: process::Thread,
+    dd: ui::DropDown,
+    field: ui::TextField,
+    save: ui::Button,
+    status: ui::Label,
+    timer: u32,
+}
+fn start(uri: String, dd: ui::DropDown, field: ui::TextField, save: ui::Button, status: ui::Label) {
+    if !TASK.load(Ordering::Acquire).is_null() {
+        status.set_text(t("Printer query in progress"));
+        return;
+    }
+    let task = Box::into_raw(Box::new(Task {
+        uri,
+        result: Err("Cannot query printer"),
+    }));
+    TASK.store(task, Ordering::Release);
+    let Ok(worker) = process::Thread::spawn_with_stack(work, 128 * 1024, "ipp-query") else {
+        TASK.store(core::ptr::null_mut(), Ordering::Release);
+        unsafe { drop(Box::from_raw(task)) };
+        status.set_text(t("Cannot query printer"));
+        return;
+    };
+    dd.set_enabled(false);
+    field.set_enabled(false);
+    save.set_enabled(false);
+    status.set_text(t("Checking printer formats…"));
+    let ptr = Box::into_raw(Box::new(Pending {
+        worker,
+        dd,
+        field,
+        save,
+        status,
+        timer: 0,
+    }));
+    // This timer runs on the same event loop. Its last callback reclaims
+    // both allocations once the worker has exited.
+    unsafe {
+        (*ptr).timer = ui::set_timer_raw(100, poll, ptr as u64);
+    }
+}
+
+extern "C" fn poll(_: u32, _: u32, user: u64) {
+    let ptr = user as *mut Pending;
+    let p = unsafe { &mut *ptr };
+    if p.worker.try_join().is_none() {
+        return;
+    }
+    ui::kill_timer(p.timer);
+    let p = unsafe { Box::from_raw(ptr) };
+    let task = unsafe { Box::from_raw(TASK.swap(core::ptr::null_mut(), Ordering::Acquire)) };
+    p.dd.set_enabled(true);
+    p.field.set_enabled(true);
+    p.save.set_enabled(true);
+    let msg = match task.result {
+        Ok(a) if a.pdf => {
+            p.dd.set_selected_index(2);
+            if a.postscript {
+                "PDF selected · PostScript also available"
+            } else {
+                "Printer saved · PDF"
+            }
+        }
+        Ok(_) => {
+            p.dd.set_selected_index(3);
+            "Printer saved · PostScript"
+        }
+        Err(msg) => msg,
+    };
+    p.status.set_text(t(msg));
+    p.status.set_tooltip(t(msg));
 }

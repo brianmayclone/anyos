@@ -3,21 +3,32 @@
 ## Choose a printer
 
 Open **Settings → Devices → Printers** from an administrator account.
-Select a driver for your printer and click **Apply**. The system keeps
-one default printer across restarts. Choosing **None** disables delivery.
+For a network printer, choose **IPP · Automatic**, enter its DNS name
+or IPv4 address and click **Apply**. The system asks the selected printer
+for its supported formats without sending a document. It selects PDF when
+available, otherwise PostScript. If the printer reports neither format or
+the query fails, the previous default stays in place. Choose a specific
+driver manually to override this preference or configure an offline printer.
+
+The system keeps one default printer across restarts. Choosing **None**
+disables delivery.
 Configuration changes wait until there are no queued or sending jobs.
 
 | Driver | Address in Settings | Input |
 | --- | --- | --- |
-| IPP · PDF | Numeric IPv4 address, optionally with port and queue path | Printer-ready PDF |
-| IPP · PostScript | Numeric IPv4 address, optionally with port and queue path | Plain text |
+| IPP · PDF | DNS name or IPv4 address, optionally with port and queue path | Printer-ready PDF |
+| IPP · PostScript | DNS name or IPv4 address, optionally with port and queue path | Plain text |
 | JetDirect · PostScript | Numeric IPv4 address, optionally with port | Plain text |
 | USB · PostScript | Connect the printer and select its vendor and product ID | Plain text |
 
-IPP defaults to port 631 and path `/ipp/print`. JetDirect defaults to
+IPP defaults to port 631 and path `/ipp/print`. For example, enter
+`printer.example.org` or `printer.example.org:8631/printers/laser`.
+The spooler resolves hostnames through anyOS at delivery time. The
+automatic option uses IPP Get-Printer-Attributes on the specified queue.
+Network browsing and multicast DNS are unavailable. JetDirect defaults to
 port 9100. Check the printer's manual for the correct language and queue.
 Use a trusted network. Both network transports send documents in clear text.
-IPPS, authentication, discovery, redirects and printer-side cancellation
+IPPS, authentication, redirects and printer-side cancellation
 are unavailable. The [IPP/1.1 Print-Job operation](https://www.rfc-editor.org/rfc/rfc8010#appendix-A.1)
 requires a response with Content-Length. The service opens no inbound port.
 
@@ -29,9 +40,12 @@ continue. A listed USB interface does not guarantee PostScript support.
 IPP-over-USB, vendor raster protocols and PCL require other drivers.
 
 Administrators can also run one of these commands with their own address.
-The documentation addresses are examples.
+The documentation addresses are examples. Use `probe` to check PDF and
+PostScript support without saving. Use `auto` to query and save.
 
 ```sh
+print probe ipp://printer.example.org/ipp/print
+print auto ipp://printer.example.org/ipp/print
 print setup ipp://192.0.2.10:631/ipp/print
 print setup ps+ipp://192.0.2.11/ipp/print
 print setup socket://192.0.2.12:9100
@@ -105,7 +119,8 @@ can integrate the API directly. AXE, LXE and WXE frontends are pending.
 ## Verification
 
 Run `tests/printing/check.sh` with a Rust toolchain. The offline suite
-uses synthetic scheduler identities, USB descriptors, a simulated bulk
+uses synthetic hostname lookups, IPP format responses, scheduler
+identities, USB descriptors, a simulated bulk
 transfer and in-memory jobs. It also checks generated PostScript with
 Ghostscript when available.
 
@@ -115,3 +130,21 @@ PostScript and Sent status. Then select an IPP test receiver and release a
 synthetic PDF. Verify the complete PDF body and return an IPP success
 response with the received request ID and a positive job ID before checking
 for Accepted. These tests require no physical output.
+
+For a local IPP fixture, start `python3 tests/printing/ipp_sink.py` on
+the host. It prints a random loopback port and four queue paths. Use a
+disposable QEMU guest with user networking and access to host loopback.
+In the following commands replace PORT with the printed number.
+
+```sh
+print probe ipp://10.0.2.2:PORT/pdf
+print auto ipp://10.0.2.2:PORT/ps
+print printer
+print auto ipp://10.0.2.2:PORT/both
+print auto ipp://10.0.2.2:PORT/raster
+print printer
+```
+
+The first saved queue should use PostScript. The dual-format queue should
+select PDF. The raster-only queue should fail and leave the dual-format
+queue selected. The fixture discards documents. Stop it with Ctrl+C.

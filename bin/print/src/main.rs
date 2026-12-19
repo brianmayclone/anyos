@@ -16,6 +16,17 @@ fn run() -> Result<(), &'static str> {
     let (cmd, arg) = args.split_once(' ').unwrap_or((args, ""));
     let arg = arg.trim();
     match cmd {
+        "auto" | "probe" if !arg.is_empty() => {
+            let attrs = if cmd == "auto" {
+                printing::configure_ipp(arg)?
+            } else {
+                printing::probe(arg)?
+            };
+            println!("PDF {} · PostScript {}", attrs.pdf, attrs.postscript);
+            if cmd == "auto" {
+                println!("Printer saved")
+            }
+        }
         "printer" => println!("Default printer: {}", printing::printer()?),
         "setup" if !arg.is_empty() => {
             printing::configure(if arg == "off" { "" } else { arg })?;
@@ -80,7 +91,7 @@ fn run() -> Result<(), &'static str> {
             }
         }
         _ => {
-            println!("Usage: print printer | usb | setup URI|off");
+            println!("Usage: print printer | usb | setup URI|off | probe IPP_URI | auto IPP_URI");
             println!(
                 "       print submit FILE.pdf | text FILE.txt | list | release ID | cancel ID"
             );

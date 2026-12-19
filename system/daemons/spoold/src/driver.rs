@@ -26,7 +26,7 @@ impl Driver {
         if let Some(addr) = uri.strip_prefix("socket://") {
             let (addr, port) = addr.split_once(':').unwrap_or((addr, "9100"));
             let p = ipp::Printer::parse(&format!("ipp://{}:{}/print", addr, port))?;
-            return Some(Self::Socket(p.ip, p.port));
+            return Some(Self::Socket(p.ipv4()?, p.port));
         }
         if let Some(addr) = uri.strip_prefix("ps+ipp://") {
             return ipp::Printer::parse(&format!("ipp://{}", addr)).map(|p| Self::Ipp(p, true));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! RFC 8010 §3 and Appendix A.1. Only a fixed administrator-configured IPv4
-//! endpoint is supported. Never redirect a document or infer a destination.
+//! RFC 8010 §3 and Appendix A.1. IPP Print-Job and Get-Printer-Attributes.
+//! Never redirect a document or infer a destination.
 use alloc::{
     format,
     string::{String, ToString},
@@ -9,7 +9,7 @@ use alloc::{
 };
 #[derive(Clone)]
 pub struct Printer {
-    pub ip: [u8; 4],
+    host: String,
     pub port: u16,
     path: String,
 }
@@ -25,13 +25,29 @@ impl Printer {
             return None;
         }
         let (host, port) = host.split_once(':').unwrap_or((host, "631"));
+        if !port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
         let port = port.parse::<u16>().ok().filter(|n| *n != 0)?;
-        let ip = host.parse::<core::net::Ipv4Addr>().ok()?;
-        if ip.is_multicast() || ip.is_broadcast() || ip.is_unspecified() {
+        if let Ok(ip) = host.parse::<core::net::Ipv4Addr>() {
+            if !unicast(ip) {
+                return None;
+            }
+        } else if host.len() > 253
+            || !host.bytes().any(|b| b.is_ascii_alphabetic())
+            || !host.split('.').all(|label| {
+                (1..=63).contains(&label.len())
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
             return None;
         }
         Some(Self {
-            ip: ip.octets(),
+            host: host.to_string(),
             port,
             path: path.to_string(),
         })
@@ -41,8 +57,27 @@ impl Printer {
         self.header(id, size, false)
     }
     pub fn header(&self, id: u32, size: usize, ps: bool) -> Vec<u8> {
-        let host = format!("{}:{}", core::net::Ipv4Addr::from(self.ip), self.port);
-        let mut op = vec![1, 1, 0, 2];
+        self.request(id, size, Some(ps))
+    }
+    pub fn query(&self, id: u32) -> Vec<u8> {
+        self.request(id, 0, None)
+    }
+    pub fn ipv4(&self) -> Option<[u8; 4]> {
+        self.host
+            .parse::<core::net::Ipv4Addr>()
+            .ok()
+            .map(|ip| ip.octets())
+    }
+    pub fn resolve(&self, dns: impl FnOnce(&str, &mut [u8; 4]) -> u32) -> Option<[u8; 4]> {
+        if let Some(ip) = self.ipv4() {
+            return Some(ip);
+        }
+        let mut ip = [0; 4];
+        (dns(&self.host, &mut ip) == 0 && unicast(ip.into())).then_some(ip)
+    }
+    fn request(&self, id: u32, size: usize, postscript: Option<bool>) -> Vec<u8> {
+        let host = format!("{}:{}", self.host, self.port);
+        let mut op = vec![1, 1, 0, if postscript.is_some() { 2 } else { 11 }];
         op.extend_from_slice(&id.to_be_bytes());
         op.push(1);
         attr(&mut op, 0x47, "attributes-charset", "utf-8");
@@ -53,16 +88,25 @@ impl Printer {
             "printer-uri",
             &format!("ipp://{}/{}", host, self.path),
         );
-        attr(
-            &mut op,
-            0x49,
-            "document-format",
-            if ps {
-                "application/postscript"
-            } else {
-                "application/pdf"
-            },
-        );
+        if let Some(ps) = postscript {
+            attr(
+                &mut op,
+                0x49,
+                "document-format",
+                if ps {
+                    "application/postscript"
+                } else {
+                    "application/pdf"
+                },
+            );
+        } else {
+            attr(
+                &mut op,
+                0x44,
+                "requested-attributes",
+                "document-format-supported",
+            );
+        }
         op.push(3);
         let mut bytes=format!("POST /{} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",self.path,host,op.len()+size).into_bytes();
         bytes.extend_from_slice(&op);
@@ -84,66 +128,92 @@ fn field<'a>(data: &mut &'a [u8]) -> Option<&'a [u8]> {
     Some(field)
 }
 
+fn unicast(ip: core::net::Ipv4Addr) -> bool {
+    !ip.is_multicast() && !ip.is_broadcast() && !ip.is_unspecified()
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Attributes {
+    pub pdf: bool,
+    pub postscript: bool,
+    pub job: bool,
+}
+
 /// None denotes an incomplete HTTP response. Require an IPP success status,
 /// matching request ID and actual job ID before reporting acceptance.
 pub fn response(bytes: &[u8], id: u32) -> Option<bool> {
+    Some(attributes(bytes, id)?.is_ok_and(|a| a.job))
+}
+
+pub fn attributes(bytes: &[u8], id: u32) -> Option<Result<Attributes, ()>> {
     let p = bytes.windows(4).position(|w| w == b"\r\n\r\n")?;
     let Ok(header) = core::str::from_utf8(&bytes[..p]) else {
-        return Some(false);
+        return Some(Err(()));
     };
     let mut lines = header.split("\r\n");
     let status = lines.next().unwrap_or("");
     if !status.starts_with("HTTP/1.") || status.split_ascii_whitespace().nth(1) != Some("200") {
-        return Some(false);
+        return Some(Err(()));
     }
     let mut ipp = false;
     let mut length = None;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
-            return Some(false);
+            return Some(Err(()));
         };
         if name.eq_ignore_ascii_case("Content-Type") {
             ipp = value.trim().eq_ignore_ascii_case("application/ipp");
         }
         if name.eq_ignore_ascii_case("Content-Length") {
             if length.is_some() {
-                return Some(false);
+                return Some(Err(()));
             }
             length = value.trim().parse::<usize>().ok();
         }
         if name.eq_ignore_ascii_case("Transfer-Encoding") {
-            return Some(false);
+            return Some(Err(()));
         }
     }
-    let Some(n) = length else { return Some(false) };
+    let Some(n) = length else {
+        return Some(Err(()));
+    };
     if !ipp || !(9..=16384).contains(&n) {
-        return Some(false);
+        return Some(Err(()));
     }
     let body = bytes[p + 4..].get(..n)?;
-    Some(accepted(body, id).unwrap_or(false))
+    Some(parse(body, id).ok_or(()))
 }
 
-fn accepted(body: &[u8], id: u32) -> Option<bool> {
+fn parse(body: &[u8], id: u32) -> Option<Attributes> {
     if body[..2] != [1, 1] || body[2] != 0 || body[4..8] != id.to_be_bytes() {
-        return Some(false);
+        return None;
     }
     let mut attrs = &body[8..];
     let mut group = 0;
-    let mut job = false;
+    let mut result = Attributes::default();
+    let mut formats = false;
     while let Some((&tag, tail)) = attrs.split_first() {
         attrs = tail;
         if tag == 3 {
-            return Some(job && attrs.is_empty());
+            return attrs.is_empty().then_some(result);
         }
         if tag <= 0x0f {
+            formats = false;
             group = tag;
             continue;
         }
         let name = field(&mut attrs)?;
         let value = field(&mut attrs)?;
+        formats = group == 4
+            && tag == 0x49
+            && (name == b"document-format-supported" || (name.is_empty() && formats));
+        if formats {
+            result.pdf |= value.eq_ignore_ascii_case(b"application/pdf");
+            result.postscript |= value.eq_ignore_ascii_case(b"application/postscript");
+        }
         if group == 2 && tag == 0x21 && name == b"job-id" {
-            job = i32::from_be_bytes(value.try_into().ok()?) > 0;
+            result.job = i32::from_be_bytes(value.try_into().ok()?) > 0;
         }
     }
-    Some(false)
+    None
 }

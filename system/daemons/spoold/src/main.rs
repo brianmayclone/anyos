@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 mod driver;
 use driver::Driver;
 const DEFAULT: &str = "/System/etc/printer.conf";
-mod ipp;
+use anyos_std::printing::ipp;
 mod queue;
 anyos_std::entry!(main);
 
@@ -178,7 +178,12 @@ fn deliver() {
             return;
         }
         Driver::Socket(ip, port) => (*ip, *port, alloc::vec![]),
-        Driver::Ipp(p, ps) => (p.ip, p.port, p.header(id, data.len(), *ps)),
+        Driver::Ipp(p, ps) => {
+            let Some(ip) = p.resolve(net::dns) else {
+                return;
+            };
+            (ip, p.port, p.header(id, data.len(), *ps))
+        }
     };
     let sock = net::tcp_connect(&ip, port, 3000);
     if sock == u32::MAX {
@@ -206,25 +211,5 @@ fn submit(sock: u32, id: u32, header: &[u8], data: &[u8]) -> bool {
     if header.is_empty() {
         return true;
     }
-    let mut buf = [0; 16384];
-    let mut used = 0;
-    while used < buf.len() && sys::uptime_ms().wrapping_sub(start) < 60_000 {
-        match net::tcp_recv_available(sock) {
-            0 => {
-                process::sleep(5);
-                continue;
-            }
-            n if n >= u32::MAX - 1 => return false,
-            _ => {}
-        }
-        let n = net::tcp_recv(sock, &mut buf[used..]) as usize;
-        if n == 0 || n > buf.len() - used {
-            return false;
-        }
-        used += n;
-        if let Some(accepted) = ipp::response(&buf[..used], id) {
-            return accepted;
-        }
-    }
-    false
+    printing::read_ipp(sock, id, start, 60_000).is_ok_and(|a| a.job)
 }

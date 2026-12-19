@@ -4,6 +4,8 @@
 use crate::raw::{syscall4, SYS_PRINT_RPC};
 use alloc::{vec, vec::Vec};
 #[doc(hidden)]
+pub mod ipp;
+#[doc(hidden)]
 pub mod protocol;
 pub use protocol::State;
 use protocol::*;
@@ -188,4 +190,76 @@ pub fn usb_send(id: u32, data: &[u8]) -> bool {
         && data
             .chunks(4096)
             .all(|part| send(8, id, part) as usize == part.len())
+}
+
+/// Ask only the selected destination about its document formats. This sends
+/// no job and does not change any system settings. Run on a worker thread.
+pub fn probe(uri: &str) -> Result<ipp::Attributes, &'static str> {
+    use crate::{net, sys};
+    let p = ipp::Printer::parse(uri).ok_or("Invalid IPP address")?;
+    let ip = p.resolve(net::dns).ok_or("Cannot resolve printer name")?;
+    let id = (sys::uptime_ms() & 0x7fff_ffff).max(1);
+    let request = p.query(id);
+    let sock = net::tcp_connect(&ip, p.port, 3000);
+    if sock == u32::MAX {
+        return Err("Cannot connect to printer");
+    }
+    let result = (|| {
+        let mut bytes = request.as_slice();
+        while !bytes.is_empty() {
+            let n = net::tcp_send(sock, bytes) as usize;
+            if n == 0 || n > bytes.len() {
+                return Err("Cannot send printer query");
+            }
+            bytes = &bytes[n..];
+        }
+        read_ipp(sock, id, sys::uptime_ms(), 5000)
+    })();
+    net::tcp_close(sock);
+    result
+}
+
+/// Select a printer language after a capability query. Preserve the previous
+/// destination when the printer does not advertise an implemented format.
+pub fn configure_ipp(uri: &str) -> Result<ipp::Attributes, &'static str> {
+    let formats = probe(uri)?;
+    if formats.pdf {
+        configure(uri)?;
+    } else if formats.postscript {
+        configure(&alloc::format!("ps+{}", uri))?;
+    } else {
+        return Err("Printer reports no PDF or PostScript support");
+    }
+    Ok(formats)
+}
+
+#[doc(hidden)]
+pub fn read_ipp(
+    sock: u32,
+    id: u32,
+    start: u32,
+    timeout: u32,
+) -> Result<ipp::Attributes, &'static str> {
+    use crate::{net, process, sys};
+    let mut buf = [0; 16384];
+    let mut used = 0;
+    while used < buf.len() && sys::uptime_ms().wrapping_sub(start) < timeout {
+        match net::tcp_recv_available(sock) {
+            0 => {
+                process::sleep(5);
+                continue;
+            }
+            n if n >= u32::MAX - 1 => return Err("Printer disconnected"),
+            _ => {}
+        }
+        let n = net::tcp_recv(sock, &mut buf[used..]) as usize;
+        if n == 0 || n > buf.len() - used {
+            return Err("Printer disconnected");
+        }
+        used += n;
+        if let Some(accepted) = ipp::attributes(&buf[..used], id) {
+            return accepted.map_err(|_| "Invalid IPP response");
+        }
+    }
+    Err("No IPP response")
 }
