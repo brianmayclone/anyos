@@ -38,6 +38,7 @@ const RESP_VRAM_WINDOW_CREATED: u32 = 0x2004;
 const RESP_VRAM_WINDOW_FAILED: u32 = 0x2005;
 const RESP_WINDOW_POS: u32 = 0x2006;
 const RESP_STATUS_ICON: u32 = 0x2007;
+const RESP_NOTIFICATION_COPIED: u32 = 0x2008;
 const RESP_CLIPBOARD_DATA: u32 = 0x2010;
 const RESP_FULLSCREEN_ENTERED: u32 = 0x2020;
 const RESP_FULLSCREEN_EXITED: u32 = 0x2021;
@@ -1055,13 +1056,22 @@ extern "C" fn export_show_notification(
         }
     }
 
-    // Send CMD_SHOW_NOTIFICATION: [CMD, sender_tid, shm_id, timeout_ms, flags]
+    // Keep ownership until notifyd has copied this exact payload. The
+    // reply channel is private to the calling UI thread. Older daemons
+    // ignore the final word, so the wait must remain bounded.
     let tid = syscall::get_tid();
-    let cmd: [u32; 5] = [CMD_SHOW_NOTIFICATION, tid, shm_id, timeout_ms, 0];
+    let cmd = [CMD_SHOW_NOTIFICATION, tid, shm_id, timeout_ms, reply_channel_id()];
     syscall::evt_chan_emit(channel_id, &cmd);
-
-    // Wait for compositor to read the SHM, then free it
-    syscall::sleep(32);
+    let mut response = [0; 5];
+    let sub_id = unsafe { REPLY_SUB_ID };
+    'wait: for _ in 0..100 {
+        while poll_response(sub_id, &mut response) {
+            if response[..3] == [RESP_NOTIFICATION_COPIED, tid, shm_id] {
+                break 'wait;
+            }
+        }
+        syscall::sleep(3);
+    }
     syscall::shm_unmap(shm_id);
     syscall::shm_destroy(shm_id);
 }

@@ -1,11 +1,8 @@
 //! notifyd — Notification daemon for anyOS.
 //!
-//! Subscribes to the compositor event channel and listens for `CMD_SHOW_NOTIFICATION`
-//! events. Renders iOS-style notification banners in a borderless always-on-top window,
-//! positioned top-right below the menubar (like macOS).
-//!
-//! Architecture: single anyui Canvas window. Banners slide in from the right.
-//! The window is moved off-screen when no notifications are active.
+//! Each banner has its own transparent, non-activating compositor layer.
+//! The layer moves during animation. Only a content or theme change
+//! requires rendering the text again.
 
 #![no_std]
 #![no_main]
@@ -20,6 +17,8 @@ use libanyui_client as anyui;
 anyos_std::entry!(main);
 
 mod framebuffer;
+#[path = "../../../compositor/shared/src/panel.rs"]
+mod panel;
 mod render;
 
 use framebuffer::Framebuffer;
@@ -136,11 +135,6 @@ const DEFAULT_TIMEOUT_MS: u32 = 5000;
 
 // ── Window Size ─────────────────────────────────────────────────────────────
 
-/// Window width: banner + right margin + extra space for slide-in origin.
-const WIN_W: u32 = BANNER_W + MARGIN_RIGHT;
-/// Window height: enough for MAX_VISIBLE stacked banners.
-const WIN_H: u32 = MARGIN_TOP + (BANNER_H + STACK_GAP) * MAX_VISIBLE as u32 + STACK_GAP;
-
 /// Window creation packs unsigned coordinates. Subsequent move_to uses
 /// signed coordinates and can park the banner above the desktop.
 const PARK: i32 = 10_000;
@@ -167,8 +161,7 @@ pub struct Notification {
     pub x_offset: i32,
     /// Target X offset (0 when visible, BANNER_W when sliding out).
     pub target_x: i32,
-    /// Vertical stack position (slot index, computed directly).
-    pub slot: usize,
+
     /// Animation start time (uptime ticks).
     pub anim_start: u32,
     /// Animation start X position.
@@ -183,32 +176,64 @@ pub struct Notification {
     pub sender_tid: u32,
 }
 
-impl Notification {
-    /// Y position in the canvas based on slot index.
-    pub fn y_pos(&self) -> i32 {
-        MARGIN_TOP as i32 + self.slot as i32 * (BANNER_H as i32 + STACK_GAP as i32)
+struct Banner {
+    win: anyui::Window,
+    canvas: anyui::Canvas,
+    position: Option<(i32, i32, u32)>,
+    rendered: Option<(u32, bool, bool, u32)>,
+}
+
+impl Banner {
+    fn new(slot: usize) -> Self {
+        let flags = anyui::WIN_FLAG_BORDERLESS
+            | anyui::WIN_FLAG_NOT_RESIZABLE
+            | anyui::WIN_FLAG_ALWAYS_ON_TOP
+            | anyui::WIN_FLAG_ALPHA_HIT_TEST
+            | anyui::WIN_FLAG_NO_ACTIVATE
+            | anyui::WIN_FLAG_NO_FOCUS_ON_CLICK;
+        let win = anyui::Window::new_with_flags("notifyd", PARK, PARK, BANNER_W, BANNER_H, flags);
+        win.set_color(0);
+        win.move_to(-PARK, -PARK);
+        let canvas = anyui::Canvas::new(BANNER_W, BANNER_H);
+        canvas.set_dock(anyui::DOCK_FILL);
+        canvas.set_interactive(true);
+        canvas.clear(0);
+        win.add(&canvas);
+        canvas.on_mouse_down(move |_, _, _| {
+            let id = app()
+                .notifications
+                .get(slot)
+                .filter(|n| !n.dismissing)
+                .map(|n| n.id);
+            if let Some(id) = id {
+                dismiss_notification(id);
+            }
+        });
+        Self {
+            win,
+            canvas,
+            position: None,
+            rendered: None,
+        }
+    }
+
+    fn hide(&mut self) {
+        if self.position.take().is_some() {
+            self.win.move_to(-PARK, -PARK);
+            self.rendered = None;
+        }
     }
 }
 
-// ── App State ───────────────────────────────────────────────────────────────
-
 struct NotifyApp {
-    win: anyui::Window,
-    canvas: anyui::Canvas,
+    banners: Vec<Banner>,
     fb: Framebuffer,
     notifications: Vec<Notification>,
     next_id: u32,
     /// Compositor event channel and subscription.
     comp_chan: u32,
     comp_sub: u32,
-    /// Current timer ID.
-    timer_id: u32,
-    /// Whether we're using the fast timer.
-    fast_timer: bool,
-    /// Logical anchor plus scale, because move_to converts to device pixels.
-    anchor: Option<(i32, i32, u32)>,
-    /// Whether a redraw is needed.
-    needs_redraw: bool,
+    dismiss_sub: u32,
 }
 
 anyos_std::global_app_state!(NotifyApp);
@@ -229,65 +254,43 @@ fn main() {
         return;
     }
 
-    // Create borderless, always-on-top, non-resizable window
-    let flags =
-        anyui::WIN_FLAG_BORDERLESS | anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_ALWAYS_ON_TOP;
-
-    // Create at a positive off-screen position (negative coords become CW_USEDEFAULT
-    // due to u16 packing in libcompositor). Then immediately move_to off-screen.
-    let win = anyui::Window::new_with_flags(
-        "notifyd",
-        PARK,
-        PARK,
-        WIN_W,
-        WIN_H,
-        flags,
-    );
-    win.move_to(-PARK, -PARK);
-
-    let canvas = anyui::Canvas::new(WIN_W, WIN_H);
-    canvas.set_dock(anyui::DOCK_FILL);
-    canvas.set_interactive(true);
-    win.add(&canvas);
+    let mut banners = Vec::with_capacity(MAX_VISIBLE);
+    banners.push(Banner::new(0));
 
     // Subscribe to compositor channel to receive CMD_SHOW_NOTIFICATION events
     let comp_chan = anyos_std::ipc::evt_chan_create("compositor");
-    let comp_sub = anyos_std::ipc::evt_chan_subscribe(comp_chan, 0);
+    let comp_sub = anyos_std::ipc::evt_chan_subscribe(comp_chan, CMD_SHOW_NOTIFICATION);
+    let dismiss_sub = anyos_std::ipc::evt_chan_subscribe(comp_chan, CMD_DISMISS_NOTIFICATION);
 
-    let fb = Framebuffer::new(WIN_W, WIN_H);
+    let fb = Framebuffer::new(BANNER_W, BANNER_H);
 
     unsafe {
         APP = Some(NotifyApp {
-            win,
-            canvas,
+            banners,
             fb,
             notifications: Vec::with_capacity(8),
             next_id: 1,
             comp_chan,
             comp_sub,
-            timer_id: 0,
-            fast_timer: false,
-            anchor: None,
-            needs_redraw: false,
+            dismiss_sub,
         });
     }
 
-    // Click-to-dismiss
-    app().canvas.on_mouse_down(|_x, y, _button| {
-        handle_click(y);
-    });
-
-    // Start with idle timer
-    app().timer_id = anyui::set_timer(TIMER_IDLE_MS, || {
-        tick();
-    });
-
-    app().win.on_close(|_| {
-        anyui::quit();
-    });
-
     println!("notifyd: ready (screen {}x{})", screen_width, screen_height);
-    anyui::run();
+    // Wait on the notification subscription itself. The UI loop only
+    // receives window replies and cannot wake on another app's request.
+    loop {
+        tick();
+        if !anyui::run_once() {
+            break;
+        }
+        let wait = if app().notifications.is_empty() {
+            TIMER_IDLE_MS
+        } else {
+            TIMER_FAST_MS
+        };
+        anyos_std::ipc::evt_chan_wait(comp_chan, comp_sub, wait);
+    }
 }
 
 // ── Tick (Timer Callback) ───────────────────────────────────────────────────
@@ -309,93 +312,63 @@ fn tick() {
     let a = app();
     a.notifications.retain(|n| n.visible || !n.dismissing);
 
-    // Recompute slot positions after removals
-    recompute_slots();
-
-    // Move window on/off screen
-    let a = app();
-    let has_active = a.notifications.iter().any(|n| n.visible);
-    if has_active {
-        // Use the logical work area, including a right-hand dock, rather
-        // than raw physical resolution events. DPI-only changes have no
-        // resolution event and may leave the logical width unchanged.
-        let (x, y, w, _) = anyui::work_area();
-        let wx = (x + w.saturating_sub(WIN_W)) as i32;
-        let wy = y as i32 + MENUBAR_GAP;
-        let anchor = Some((wx, wy, anyui::theme::get_scale_factor()));
-        if a.anchor != anchor {
-            a.win.move_to(wx, wy);
-            a.anchor = anchor;
+    // A departing card keeps its slot until the animation completes.
+    // No single transparent parent can cover the gaps between cards.
+    if a.notifications.is_empty() {
+        for banner in &mut a.banners {
+            banner.hide();
         }
-    } else if a.anchor.take().is_some() {
-        a.win.move_to(-PARK, -PARK);
-    }
-
-    // Render if needed
-    let a = app();
-    if a.needs_redraw {
-        render::render_all(&mut a.fb, &a.notifications);
-        a.canvas.copy_pixels_from(&a.fb.pixels);
-        a.needs_redraw = false;
-    }
-
-    // Adaptive timer
-    let a = app();
-    let needs_fast = a
-        .notifications
-        .iter()
-        .any(|n| n.visible && (n.x_offset != n.target_x || n.dismissing));
-
-    if needs_fast && !a.fast_timer {
-        anyui::kill_timer(a.timer_id);
-        a.timer_id = anyui::set_timer(TIMER_FAST_MS, || {
-            tick();
-        });
-        a.fast_timer = true;
-    } else if !needs_fast && a.fast_timer {
-        anyui::kill_timer(a.timer_id);
-        a.timer_id = anyui::set_timer(TIMER_IDLE_MS, || {
-            tick();
-        });
-        a.fast_timer = false;
+    } else {
+        let (x, y, w, _) = anyui::work_area();
+        let scale = anyui::theme::get_scale_factor();
+        let light = anyui::theme::is_light();
+        let glass = anyui::theme::glassy_active();
+        while a.banners.len() < a.notifications.len().min(MAX_VISIBLE) {
+            a.banners.push(Banner::new(a.banners.len()));
+        }
+        for (i, banner) in a.banners.iter_mut().enumerate() {
+            let Some(n) = a.notifications.get(i) else {
+                banner.hide();
+                continue;
+            };
+            let key = (n.id, light, glass, scale);
+            if banner.rendered != Some(key) {
+                render::render_banner(&mut a.fb, n, light, glass);
+                banner.canvas.copy_pixels_from(&a.fb.pixels);
+                anyui::set_blur_behind(&banner.win, if glass { 0 } else { 14 });
+                anyui::set_glass(&banner.win, 0, 0, BANNER_W, BANNER_H, render::BANNER_RADIUS);
+                banner.rendered = Some(key);
+            }
+            let wx = (x + w.saturating_sub(BANNER_W + MARGIN_RIGHT)) as i32 + n.x_offset;
+            let wy = (y + MARGIN_TOP + i as u32 * (BANNER_H + STACK_GAP)) as i32 + MENUBAR_GAP;
+            if banner.position != Some((wx, wy, scale)) {
+                banner.win.move_to(wx, wy);
+                banner.position = Some((wx, wy, scale));
+            }
+        }
     }
 }
 
-// ── Event Polling ───────────────────────────────────────────────────────────
-
-/// Poll the compositor event channel for CMD_SHOW_NOTIFICATION events.
 fn poll_compositor_channel() {
-    let a = app();
-    let chan = a.comp_chan;
-    let sub = a.comp_sub;
-
-    let mut buf = [0u32; 5];
+    let (chan, sub, dismiss) = (app().comp_chan, app().comp_sub, app().dismiss_sub);
+    let mut buf = [0; 5];
     while anyos_std::ipc::evt_chan_poll(chan, sub, &mut buf) {
-        match buf[0] {
-            CMD_SHOW_NOTIFICATION => {
-                let sender_tid = buf[1];
-                let shm_id = buf[2];
-                let timeout_ms = buf[3];
-                handle_show_notification(sender_tid, shm_id, timeout_ms);
-            }
-            CMD_DISMISS_NOTIFICATION => {
-                let notif_id = buf[1];
-                dismiss_notification(notif_id);
-            }
-            _ => {}
-        }
+        handle_show_notification(buf[1], buf[2], buf[3], buf[4]);
+    }
+    while anyos_std::ipc::evt_chan_poll(chan, dismiss, &mut buf) {
+        dismiss_notification(buf[1]);
     }
 }
 
 // ── Notification Handling ───────────────────────────────────────────────────
 
 /// Process a CMD_SHOW_NOTIFICATION event: map SHM, parse data, create notification.
-fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32) {
+fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32, reply: u32) {
     if shm_id == 0 {
         return;
     }
 
-    let shm_addr = anyos_std::ipc::shm_map(shm_id);
+    let shm_addr = anyos_std::ipc::shm_map_transfer(shm_id, sender_tid, 4096);
     if shm_addr == 0 {
         return;
     }
@@ -414,13 +387,13 @@ fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32) {
 
     // Copy data into notification struct before unmapping
     let mut title = [0u8; 64];
-    let tlen = title_len.min(64);
+    let mut tlen = title_len;
     if tlen > 0 && title_end <= 4096 {
         title[..tlen].copy_from_slice(&data[title_start..title_start + tlen]);
     }
 
     let mut msg = [0u8; 128];
-    let mlen = msg_len.min(128);
+    let mut mlen = msg_len;
     if mlen > 0 && msg_end <= 4096 {
         msg[..mlen].copy_from_slice(&data[msg_start..msg_start + mlen]);
     }
@@ -443,9 +416,18 @@ fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32) {
 
     // Unmap SHM immediately — we copied everything we need
     anyos_std::ipc::shm_unmap(shm_id);
+    if reply != 0 {
+        anyos_std::ipc::evt_chan_emit(reply, &[0x2008, sender_tid, shm_id, 0, 0]);
+    }
 
-    // Validate
-    if core::str::from_utf8(&title[..tlen]).is_err() || tlen == 0 {
+    // Older senders truncate to the wire byte limit even mid-codepoint.
+    if let Err(e) = core::str::from_utf8(&title[..tlen]) {
+        tlen = e.valid_up_to();
+    }
+    if let Err(e) = core::str::from_utf8(&msg[..mlen]) {
+        mlen = e.valid_up_to();
+    }
+    if tlen == 0 {
         return;
     }
 
@@ -460,14 +442,11 @@ fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32) {
     } else {
         timeout_ms
     };
-    let timeout_ticks = timeout * hz / 1000;
+    let timeout_ticks = ((timeout as u64 * hz as u64 / 1000).clamp(1, i32::MAX as u64)) as u32;
 
-    // Slot = number of currently active (non-dismissing) notifications
-    let slot = a
-        .notifications
-        .iter()
-        .filter(|n| n.visible && !n.dismissing)
-        .count();
+    if a.notifications.len() == MAX_VISIBLE {
+        a.notifications.remove(0);
+    }
 
     a.notifications.push(Notification {
         id,
@@ -477,32 +456,20 @@ fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32) {
         msg_len: mlen,
         icon,
         dismiss_at: now.wrapping_add(timeout_ticks),
-        x_offset: BANNER_W as i32, // start off-screen right
-        target_x: 0,               // slide to visible position
-        slot,
+        x_offset: (BANNER_W + MARGIN_RIGHT) as i32, // start off-screen right
+        target_x: 0,                                // slide to visible position
         anim_start: now,
-        anim_start_x: BANNER_W as i32,
+        anim_start_x: (BANNER_W + MARGIN_RIGHT) as i32,
         anim_duration_ms: SLIDE_IN_MS,
         visible: true,
         dismissing: false,
         sender_tid,
     });
 
-    a.needs_redraw = true;
-
     // Persist to history file
     let title_str = core::str::from_utf8(&title[..tlen]).unwrap_or("");
     let msg_str = core::str::from_utf8(&msg[..mlen]).unwrap_or("");
     persist_notification(title_str, msg_str, sender_tid);
-
-    // Switch to fast timer for animation
-    if !a.fast_timer {
-        anyui::kill_timer(a.timer_id);
-        a.timer_id = anyui::set_timer(TIMER_FAST_MS, || {
-            tick();
-        });
-        a.fast_timer = true;
-    }
 
     println!("notifyd: show notification #{} from tid={}", id, sender_tid);
 }
@@ -520,9 +487,8 @@ fn dismiss_notification(notif_id: u32) {
         notif.dismissing = true;
         notif.anim_start = now;
         notif.anim_start_x = notif.x_offset;
-        notif.target_x = BANNER_W as i32; // slide out to the right
+        notif.target_x = (BANNER_W + MARGIN_RIGHT) as i32; // slide out to the right
         notif.anim_duration_ms = SLIDE_OUT_MS;
-        a.needs_redraw = true;
     }
 }
 
@@ -536,7 +502,7 @@ fn update_animations(now: u32, hz: u32) {
         if !notif.visible {
             continue;
         }
-        if notif.x_offset == notif.target_x {
+        if notif.x_offset == notif.target_x && !notif.dismissing {
             continue;
         }
 
@@ -563,7 +529,6 @@ fn update_animations(now: u32, hz: u32) {
             let diff = notif.target_x - notif.anim_start_x;
             notif.x_offset = notif.anim_start_x + diff * eased / 1000;
         }
-        a.needs_redraw = true;
     }
 }
 
@@ -585,46 +550,5 @@ fn check_timeouts(now: u32) {
 
     for i in 0..count {
         dismiss_notification(to_dismiss[i]);
-    }
-}
-
-/// Recompute slot (vertical position) for all visible, non-dismissing notifications.
-fn recompute_slots() {
-    let a = app();
-    let mut slot = 0usize;
-
-    for notif in a.notifications.iter_mut() {
-        if !notif.visible || notif.dismissing {
-            continue;
-        }
-
-        if notif.slot != slot {
-            notif.slot = slot;
-            a.needs_redraw = true;
-        }
-        slot += 1;
-    }
-}
-
-// ── Click Handling ──────────────────────────────────────────────────────────
-
-/// Handle a click — dismiss the clicked banner (identified by Y position).
-fn handle_click(y: i32) {
-    let a = app();
-
-    let mut clicked_id = None;
-    for notif in a.notifications.iter() {
-        if !notif.visible || notif.dismissing {
-            continue;
-        }
-        let ny = notif.y_pos();
-        if y >= ny && y < ny + BANNER_H as i32 {
-            clicked_id = Some(notif.id);
-            break;
-        }
-    }
-
-    if let Some(id) = clicked_id {
-        dismiss_notification(id);
     }
 }

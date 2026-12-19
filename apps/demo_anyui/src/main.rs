@@ -747,6 +747,14 @@ fn main() {
     misc_content.add(&menu);
     ctx_btn.set_context_menu(&menu);
 
+    let notify = ui::Button::new(i18n::t("Show notification"));
+    notify.set_size(160, 32);
+    notify.set_margin(0, 0, 0, 8);
+    misc_content.add(&notify);
+    notify.on_click(|_| {
+        ui::show_notification("anyUI", i18n::t("Notifications are ready. Click this banner to dismiss it."), None, 8000);
+    });
+
     // ════════════════════════════════════════════════════════════════
     //  Section 10: Canvas Drawing
     // ════════════════════════════════════════════════════════════════
