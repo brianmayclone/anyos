@@ -55,7 +55,7 @@ cover these additional workflows on x86-64.
 | Package | Verified in anyOS | Remaining checks |
 | --- | --- | --- |
 | `inkscape` | Open an SVG, drag a rectangle, save and export the edited file to PNG. The exported pixels matched the new position. | Complex documents and extensions |
-| `sqlitebrowser` | Create a database and verify the resulting file with SQLite’s integrity check. | [The display connection closed while editing SQL](https://github.com/brianmayclone/anyos/issues/741). |
+| `sqlitebrowser` | Create a database, run SQL, commit and read back a row after restart. SQLite’s integrity check passed. | Choose the Linux home directory in the save dialog. The filesystem root is read-only for desktop users. |
 | `kicad` | Create a project, open the PCB editor, rotate and zoom the 3D preview. | The empty board produced a placeholder. A populated design and hardware acceleration remain unverified. |
 | `kdenlive` | With a D-Bus session, the editor opens with its timeline, clip and project monitors and audio mixer. | Editing and export remain unverified. |
 
