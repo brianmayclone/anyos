@@ -370,10 +370,14 @@ lxe desktop-run teams-web.desktop
 
 On shared LXE baseline `06f15fd3c489` with the updated kernel and LXE
 launcher, the Slack 4.53.304 Debian package passed SHA-256 verification
-and installed. The renderer passed its shared-memory descriptor check,
-then the application exited with status 1 before sign-in. The memfd test
-in `linux_i386.py` checks that reopening a shared file read-only through
-procfs gives it a separate offset and rejects writable shared mappings.
+and installed. The desktop entry displayed the Slack welcome screen
+and the **Sign In to Slack** button. Two regressions cover the original
+startup failures. The memfd test in `linux_i386.py` checks that reopening
+a shared file read-only through procfs gives it a separate offset and
+rejects writable shared mappings. The `x11_protocol.rs` tests check that
+`ParentRelative` follows the parent window's background when clearing
+and resizing a child. Looking up this value as a pixmap ID previously
+disconnected Slack's X11 client.
 
 Teams installs a Firefox ESR shortcut. After enabling seccomp thread
 synchronization and allowing non-executable anonymous memory files in

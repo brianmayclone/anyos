@@ -2,7 +2,7 @@
 //! Children are composited only when presenting, so moving a child does not
 //! destroy the pixels in its parent.
 use super::protocol::{coord, fonts, id, word, DEFAULT_COLORMAP};
-use alloc::{collections::BTreeMap, vec, vec::Vec};
+use alloc::{collections::BTreeMap, rc::Rc, vec, vec::Vec};
 type Result<T> = core::result::Result<T, &'static str>;
 
 pub(super) fn value(mask: u32, data: &[u8], bit: u32) -> Result<Option<u32>> {
@@ -292,7 +292,8 @@ pub(super) struct Surface {
     pub y: i32,
     pub pixels: Vec<u32>,
     pub bg: u32,
-    tile: Option<Tile>,
+    tile: Option<Rc<Tile>>,
+    parent_relative: bool,
     pub events: u32,
     pub mapped: bool,
     pub override_redirect: bool,
@@ -300,8 +301,9 @@ pub(super) struct Surface {
 }
 
 impl Surface {
-    fn attributes(&mut self, mask: u32, data: &[u8], tile: Option<Tile>) -> Result<()> {
+    fn attributes(&mut self, mask: u32, data: &[u8], tile: Option<Rc<Tile>>) -> Result<()> {
         if mask & 3 != 0 {
+            self.parent_relative = mask & 2 == 0 && value(mask, data, 1)? == Some(1);
             self.tile = tile;
         }
         if let Some(bg) = value(mask, data, 2)? {
@@ -323,18 +325,16 @@ impl Surface {
             self.pixels[at + start..at + end].fill(color);
         }
     }
-    pub fn clear(&mut self, x: i32, y: i32, w: u16, h: u16) {
-        let Some(tile) = &self.tile else {
-            return self.rect(x, y, w, h, self.bg);
-        };
+    fn clear_tile(&mut self, x: i32, y: i32, w: u16, h: u16, tile: &Tile, origin: (i32, i32)) {
         let start = x.max(0).min(self.w as i32) as usize;
         let end = (x + w as i32).max(0).min(self.w as i32) as usize;
+        let height = (tile.pixels.len() / tile.width) as i32;
         for row in y.max(0)..(y + h as i32).min(self.h as i32) {
             let at = row as usize * self.w as usize;
-            let source = (row as usize * tile.width) % tile.pixels.len();
+            let source = (row + origin.1).rem_euclid(height) as usize * tile.width;
             let mut pos = start;
             while pos < end {
-                let col = pos % tile.width;
+                let col = (pos as i32 + origin.0).rem_euclid(tile.width as i32) as usize;
                 let n = (tile.width - col).min(end - pos);
                 self.pixels[at + pos..at + pos + n]
                     .copy_from_slice(&tile.pixels[source + col..source + col + n]);
@@ -566,6 +566,19 @@ impl Drawables {
         (matches!(depth, 24 | 32) && requested == super::protocol::visual(depth)).then_some(depth)
     }
 
+    pub fn parent_relative_matches(&self, b: &[u8], depth: u8) -> Result<bool> {
+        let (offset, parent) = if b[0] == 1 {
+            (28, id(b, 8))
+        } else {
+            (8, self.get(id(b, 4))?.parent)
+        };
+        let mask = id(b, offset);
+        if mask & 3 != 1 || value(mask, &b[offset + 4..], 1)? != Some(1) {
+            return Ok(true);
+        }
+        Ok(if parent == 1 { depth == 24 } else { self.get(parent)?.depth == depth })
+    }
+
     fn available(&self) -> usize {
         let used = self
             .surfaces
@@ -577,21 +590,43 @@ impl Drawables {
     }
 
     // Snapshot when bound. X11 retains a window's background after FreePixmap.
-    fn background(&self, mask: u32, data: &[u8], available: usize) -> Result<Option<Tile>> {
+    fn background(&self, mask: u32, data: &[u8], available: usize) -> Result<Option<Rc<Tile>>> {
         let Some(xid) = value(mask, data, 1)? else {
             return Ok(None);
         };
-        if xid == 0 || mask & 2 != 0 {
+        // X11 reserves values 0 and 1 for None and ParentRelative.
+        if xid <= 1 || mask & 2 != 0 {
             return Ok(None);
         }
         let s = self.get(xid)?;
         if s.parent != 0 || s.pixels.len() > available {
             return Err("invalid or oversized background pixmap");
         }
-        Ok(Some(Tile {
+        Ok(Some(Rc::new(Tile {
             pixels: s.pixels.clone(),
             width: s.w as usize,
-        }))
+        })))
+    }
+
+    /// ParentRelative follows changes to the parent and tracks the tile origin
+    /// as the child moves. The virtual root has a solid black background.
+    pub fn clear(&mut self, xid: u32, x: i32, y: i32, w: u16, h: u16) -> Result<()> {
+        let mut source = self.get(xid)?;
+        let mut origin = (0, 0);
+        while source.parent_relative && source.parent != 1 {
+            origin.0 += source.x;
+            origin.1 += source.y;
+            source = self.get(source.parent)?;
+        }
+        let bg = if source.parent_relative { alpha_mask(source.depth) } else { source.bg };
+        let tile = source.tile.clone();
+        let dest = self.get_mut(xid)?;
+        if let Some(tile) = tile {
+            dest.clear_tile(x, y, w, h, &tile, origin);
+        } else {
+            dest.rect(x, y, w, h, bg);
+        }
+        Ok(())
     }
 
     pub fn attributes(&mut self, xid: u32, mask: u32, data: &[u8]) -> Result<()> {
@@ -653,6 +688,7 @@ impl Drawables {
             pixels: Vec::new(),
             bg: alpha_mask(depth),
             tile: None,
+            parent_relative: false,
             events: 0,
             mapped: false,
             override_redirect: false,
@@ -698,9 +734,10 @@ impl Drawables {
         let old = core::mem::replace(&mut s.pixels, vec![s.bg; count]);
         s.w = width as u16;
         s.h = height as u16;
-        if s.tile.is_some() {
-            s.clear(0, 0, s.w, s.h);
+        if s.tile.is_some() || s.parent_relative {
+            self.clear(xid, 0, 0, width as u16, height as u16)?;
         }
+        let s = self.get_mut(xid)?;
         let cols = old_w.min(width as usize);
         for row in 0..old_h.min(height as usize) {
             let from = row * old_w;

@@ -791,10 +791,10 @@ impl Display {
             self.tree.resize(xid, w, h)?;
             self.configure_notify(fd, xid)?;
         }
+        self.tree.clear(xid, 0, 0, w as u16, h as u16)?;
         let s = self.tree.get_mut(xid)?;
         s.mapped = true;
         let activate = !s.override_redirect;
-        s.clear(0, 0, s.w, s.h);
         if s.events & (1 << 17) != 0 {
             let mut event = packet(19);
             event[12] = s.override_redirect as u8;
@@ -1121,7 +1121,11 @@ impl Display {
             };
             let visual = cmap.filter(|&id| id != 0)
                 .and_then(|id| self.state.colormap_visual(id));
-            if depth.is_none() || visual.is_some() && depth.map(protocol::visual) != visual {
+            let matches_parent = match depth {
+                Some(depth) => self.tree.parent_relative_matches(b, depth)?,
+                None => false,
+            };
+            if !matches_parent || visual.is_some() && depth.map(protocol::visual) != visual {
                 return send(
                     fd,
                     &protocol::error(SEQUENCE.load(Ordering::Relaxed), 8, b[0], id(b, 4)),
@@ -1642,7 +1646,7 @@ impl Display {
                 self.gc.remove(&id(b, 4));
             }
             61 if b.len() == 16 => {
-                let s = self.tree.get_mut(id(b, 4))?;
+                let xid = id(b, 4);
                 let (x, y) = (coord(b, 8), coord(b, 10));
                 let w = if word(b, 12) == 0 {
                     u16::MAX
@@ -1654,8 +1658,8 @@ impl Display {
                 } else {
                     word(b, 14)
                 };
-                s.clear(x, y, w, h);
-                self.dirty |= s.mapped;
+                self.tree.clear(xid, x, y, w, h)?;
+                self.dirty |= self.tree.get(xid)?.mapped;
                 if b[1] != 0 {
                     self.expose(fd, id(b, 4))?;
                 }

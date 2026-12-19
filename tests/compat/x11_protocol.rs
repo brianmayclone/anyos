@@ -365,6 +365,44 @@ fn create_gc_checks_length_and_uses_drawable_depth() {
 }
 
 #[test]
+fn parent_relative_background_tracks_the_parent_and_tile_origin() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 5, 2)).unwrap();
+    // Slack uses ChangeWindowAttributes(CWBackPixmap, ParentRelative).
+    tree.attributes(4, 2, &0x123456u32.to_le_bytes()).unwrap();
+    tree.attributes(4, 1, &1u32.to_le_bytes()).unwrap();
+    tree.clear(4, 0, 0, 5, 2).unwrap();
+    assert_eq!(tree.get(4).unwrap().pixels, [0xff000000; 10]);
+
+    let mut child = window(5, 4, 2, 1);
+    put32(&mut child, 28, 1);
+    child.extend_from_slice(&1u32.to_le_bytes());
+    put16(&mut child, 2, 9);
+    assert!(tree.parent_relative_matches(&child, 24).unwrap());
+    assert!(!tree.parent_relative_matches(&child, 32).unwrap());
+    tree.create(&child).unwrap();
+    let mut pix = req(53, 24, 16);
+    put32(&mut pix, 4, 6);
+    put32(&mut pix, 8, 4);
+    put16(&mut pix, 12, 2);
+    put16(&mut pix, 14, 2);
+    tree.create(&pix).unwrap();
+    tree.get_mut(6).unwrap().pixels.copy_from_slice(&[1, 2, 3, 4]);
+    tree.attributes(4, 1, &6u32.to_le_bytes()).unwrap();
+    tree.remove(6);
+    tree.get_mut(5).unwrap().x = -1;
+    tree.get_mut(5).unwrap().y = 1;
+    tree.clear(5, 0, 0, 2, 1).unwrap();
+    assert_eq!(tree.get(5).unwrap().pixels, [4, 3]);
+    tree.get_mut(5).unwrap().x = 0;
+    tree.resize(5, 3, 2).unwrap();
+    assert_eq!(tree.get(5).unwrap().pixels, [4, 3, 3, 1, 2, 1]);
+    tree.attributes(4, 2, &0x123456u32.to_le_bytes()).unwrap();
+    tree.clear(5, 0, 0, 3, 2).unwrap();
+    assert_eq!(tree.get(5).unwrap().pixels, [0xff123456; 6]);
+}
+
+#[test]
 fn offscreen_image_survives_free_and_clipped_child_motion() {
     let mut tree = Drawables::default();
     tree.create(&window(4, 1, 5, 2)).unwrap();
@@ -386,8 +424,8 @@ fn offscreen_image_survives_free_and_clipped_child_motion() {
     tree.get_mut(6).unwrap().put_image(&b, &GraphicsContext::default()).unwrap();
     tree.attributes(5, 1, &6u32.to_le_bytes()).unwrap();
     tree.remove(6);
+    tree.clear(5, 0, 0, 4, 2).unwrap();
     let child = tree.get_mut(5).unwrap();
-    child.clear(0, 0, 4, 2);
     child.mapped = true;
     child.x = -1;
     child.y = 1;
