@@ -135,7 +135,7 @@ AegisApplication and MainActivity classes. The JNI support in
 monotonic clock, Android logging and selected read-only SDK properties.
 It supports at most 32 queues per probe process and rejects descriptor
 event registration. The two `AXE_APP_CONSTRUCTOR_OK` markers confirm
-constructor completion. Activity attachment, onCreate, resources and
+constructor completion. Activity attachment, onCreate, layout inflation and
 an interactive Aegis window are still pending.
 
 The same command exercises a local NDK Binder instance, checks the
@@ -145,3 +145,21 @@ The probe uses its own local holder for android.os.Binder. Its finalizer
 releases the native reference. It cannot dispatch Java transactions or
 coexist with libandroid_runtime's Binder JNI registration. Use
 `axe binder` for the separate interprocess Binder driver test.
+
+The resource probe uses two system libraries from that SDK. It verifies
+their digests and the digest of framework-res.apk when staging. Its JNI
+adapter uses private Android 14 x86_64 C++ symbols and object layouts,
+so a different SDK needs a separate ABI check.
+
+The Java ApkAssets and StringBlock implementations read Aegis's original
+resource table. The test resolves the name and main layout, checks their
+IDs in both directions and checks the actual strings `Aegis` and
+`res/v9.xml`. It also creates a native theme and releases it through
+NativeAllocationRegistry. Resources.getSystem() then loads the framework
+package and applies Android's resource configuration. Expect
+`AXE_RESOURCES_OK`, `AXE_SYSTEM_ASSETS_OK` and `AXE_SYSTEM_RESOURCES_OK`.
+
+The test supports one load of each pinned package, unstyled strings and
+one system asset manager. It does not inflate the main layout or attach
+an Activity. The next step, ActivityThread.getSystemContext(), needs
+additional boot class path libraries for SystemServiceRegistry.

@@ -65,12 +65,14 @@ def aegis(guest):
     output = guest.command("axe aegis", 90)
     for marker in (b"AXE_FRAMEWORK_OK android.net.Uri", b"AXE_AEGIS_LOADED TotpInfo",
                    b"AXE_BINDER_NDK_OK local lifecycle and ping", b"AXE_ACTIVITY_THREAD_OK",
+                   b"AXE_RESOURCES_OK app_name activity_main theme",
+                   b"AXE_SYSTEM_ASSETS_OK", b"AXE_SYSTEM_RESOURCES_OK framework-res.apk",
                    b"AXE_AEGIS_TOTP_OK RFC6238", b"AXE_AEGIS_VAULT_OK encrypted roundtrip"):
         check(marker in output, f"Aegis compatibility probe failed at {marker!r}")
     check(b"aegis-probe F " not in output and b"EXCEPTION:" not in output,
           "Aegis probe reported a fatal error")
     check(output.count(b"AXE_APP_CONSTRUCTOR_OK") == 2, "Aegis constructors failed")
-    print("PASS AXE Android Uri, Aegis TOTP, encrypted entry, constructors, local NDK Binder and ActivityThread")
+    print("PASS AXE Android Uri, Aegis TOTP, encrypted entry, constructors, local NDK Binder, ActivityThread and Android resources")
 
 
 def binder(guest):

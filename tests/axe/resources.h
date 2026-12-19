@@ -1,0 +1,472 @@
+// Android 14 x86_64 private ABI for the pinned SDK libandroidfw only.
+// The library constructs and destroys all C++ objects in aligned storage.
+typedef struct {
+  _Alignas(16) unsigned char storage[512];
+} AxManager;
+typedef struct {
+  const char *data;
+} AxString8;
+typedef struct {
+  uint16_t size;
+  uint8_t reserved, type;
+  uint32_t data;
+} AxValue;
+typedef struct {
+  const uint16_t *package;
+  size_t package_len;
+  const uint16_t *type;
+  const char *type8;
+  size_t type_len;
+  const uint16_t *entry;
+  const char *entry8;
+  size_t entry_len;
+} AxResourceName;
+extern void ax_init(AxManager *) __asm__("_ZN7android12AssetManagerC1Ev");
+extern void ax_finish(AxManager *) __asm__("_ZN7android12AssetManagerD1Ev");
+extern void ax_path(AxString8 *,
+                    const char *) __asm__("_ZN7android7String8C1EPKc");
+extern void ax_release(AxString8 *) __asm__("_ZN7android7String8D1Ev");
+extern bool ax_add(
+    AxManager *, const AxString8 *, int32_t *, bool,
+    bool) __asm__("_ZN7android12AssetManager12addAssetPathERKNS_7String8EPibb");
+extern const void *
+ax_resources(const AxManager *,
+             bool) __asm__("_ZNK7android12AssetManager12getResourcesEb");
+extern uint32_t ax_identifier(
+    const void *, const uint16_t *, size_t, const uint16_t *, size_t,
+    const uint16_t *, size_t,
+    uint32_t
+        *) __asm__("_ZNK7android8ResTable17identifierForNameEPKDsmS2_mS2_mPj");
+extern bool ax_name(const void *, uint32_t, bool, AxResourceName *) __asm__(
+    "_ZNK7android8ResTable15getResourceNameEjbPNS0_13resource_nameE");
+extern long ax_value(const void *, uint32_t, AxValue *, bool, uint16_t,
+                     uint32_t *,
+                     void *) __asm__("_ZNK7android8ResTable11getResourceEjPNS_"
+                                     "9Res_valueEbtPjPNS_15ResTable_configE");
+static int lookup_id(const void *table, const uint16_t *name, size_t n,
+                     uint32_t expected, JNIEnv *e, jobject apk, jmethodID fetch,
+                     const char *want) {
+  uint32_t id = ax_identifier(table, name, n, NULL, 0, NULL, 0, NULL);
+  if (id != expected)
+    return 0;
+  AxResourceName r = {0};
+  if (!ax_name(table, id, false, &r) || !r.package || !r.entry || !r.type)
+    return 0;
+  if (r.package_len > n || r.type_len > n || r.entry_len > n ||
+      r.package_len + r.type_len + r.entry_len + 2 != n)
+    return 0;
+  if (__builtin_memcmp(name, r.package, r.package_len * 2) ||
+      __builtin_memcmp(name + r.package_len + 1, r.type, r.type_len * 2) ||
+      __builtin_memcmp(name + n - r.entry_len, r.entry, r.entry_len * 2))
+    return 0;
+  AxValue v = {0};
+  if (ax_value(table, id, &v, false, 0, NULL, NULL) != 0 || v.type != 3 ||
+      v.size != 8)
+    return 0;
+  jstring result = (*e)->CallObjectMethod(e, apk, fetch, (jint)v.data);
+  if (!result || (*e)->ExceptionCheck(e))
+    return 0;
+  jclass str = (*e)->FindClass(e, "java/lang/String");
+  if (!str || !(*e)->IsInstanceOf(e, result, str))
+    return 0;
+  const char *u = (*e)->GetStringUTFChars(e, result, NULL);
+  if (!u)
+    return 0;
+  int ok = !__builtin_strcmp(u, want);
+  (*e)->ReleaseStringUTFChars(e, result, u);
+  return ok;
+}
+extern const void *
+ax_block(const void *,
+         size_t) __asm__("_ZNK7android8ResTable19getTableStringBlockEm");
+extern size_t
+ax_size(const void *) __asm__("_ZNK7android13ResStringPool4sizeEv");
+extern size_t
+ax_styles(const void *) __asm__("_ZNK7android13ResStringPool10styleCountEv");
+// Android 14 x86_64 base::expected<u16string_view, NullOrIOError>.
+typedef struct {
+  uint64_t reserved;
+  const uint16_t *text;
+  size_t len;
+  uint32_t error;
+} AxText;
+extern AxText ax_text(const void *,
+                      size_t) __asm__("_ZNK7android13ResStringPool8stringAtEm");
+static const char *paths[] = {"/system/app/Aegis/Aegis.apk",
+                              "/system/framework/framework-res.apk"};
+// These handles are private to the single-threaded JNI probe. A closed
+// slot is never reused. No paths or native addresses supplied by a user
+// are accepted.
+typedef struct {
+  AxManager mgr;
+  const void *table, *pool;
+  atomic_int state;
+} AxApk;
+static AxApk apks[2];
+static AxApk *asset(JNIEnv *e, jlong id) {
+  if (id < 1 || id > 2 || atomic_load(&apks[id - 1].state) != 2) {
+    exception(e, "java/lang/IllegalStateException", "Asset handle unavailable");
+    return NULL;
+  }
+  return apks + id - 1;
+}
+static jlong load_apk(JNIEnv *e, jclass c, jint format, jstring path,
+                      jint flags, jobject provider) {
+  if (!path || format != 0 || provider)
+    goto error;
+  const char *utf = (*e)->GetStringUTFChars(e, path, NULL);
+  if (!utf)
+    return 0;
+  int i = 0;
+  while (i < 2 && __builtin_strcmp(utf, paths[i]))
+    i++;
+  (*e)->ReleaseStringUTFChars(e, path, utf);
+  if (i == 2 || flags != i)
+    goto error;
+  AxApk *a = apks + i;
+  int expected = 0;
+  if (!atomic_compare_exchange_strong(&a->state, &expected, 1))
+    goto error;
+  ax_init(&a->mgr);
+  AxString8 p;
+  ax_path(&p, paths[i]);
+  int32_t cookie = 0;
+  int ok = ax_add(&a->mgr, &p, &cookie, false, i == 1);
+  ax_release(&p);
+  if (ok && cookie == 1 && (a->table = ax_resources(&a->mgr, false)) &&
+      (a->pool = ax_block(a->table, 0))) {
+    atomic_store(&a->state, 2);
+    return i + 1;
+  }
+  ax_finish(&a->mgr);
+  atomic_store(&a->state, 3);
+error:
+  exception(e, "java/io/IOException", "Cannot load AXE resource table");
+  return 0;
+}
+static void close_apk(JNIEnv *e, jclass c, jlong id) {
+  AxApk *a = asset(e, id);
+  if (a && atomic_exchange(&a->state, 3) == 2)
+    ax_finish(&a->mgr);
+}
+static jlong block(JNIEnv *e, jclass c, jlong id) {
+  return asset(e, id) ? id : 0;
+}
+static jstring debug_name(JNIEnv *e, jclass c, jlong id) {
+  return asset(e, id) ? (*e)->NewStringUTF(e, paths[id - 1]) : NULL;
+}
+static jint pool_size(JNIEnv *e, jclass c, jlong id) {
+  AxApk *a = asset(e, id);
+  return a ? (jint)ax_size(a->pool) : 0;
+}
+static jstring pool_string(JNIEnv *e, jclass c, jlong id, jint index) {
+  AxApk *a = asset(e, id);
+  if (!a)
+    return NULL;
+  if (index < 0 || (size_t)index >= ax_size(a->pool)) {
+    exception(e, "java/lang/IndexOutOfBoundsException", "Invalid string index");
+    return NULL;
+  }
+  AxText value = ax_text(a->pool, index);
+  if (value.error || !value.text || value.len > 0x7fffffff)
+    return NULL;
+  return (*e)->NewString(e, value.text, value.len);
+}
+static jintArray pool_style(JNIEnv *e, jclass c, jlong id, jint index) {
+  AxApk *a = asset(e, id);
+  if (a && (size_t)index < ax_styles(a->pool))
+    exception(e, "java/lang/UnsupportedOperationException",
+              "Styled strings unavailable");
+  return NULL;
+}
+static int register_assets(JNIEnv *e) {
+  JNINativeMethod defs[] = {
+      {"nativeLoad",
+       "(ILjava/lang/String;ILandroid/content/res/loader/AssetsProvider;)J",
+       load_apk},
+      {"nativeGetStringBlock", "(J)J", block},
+      {"nativeGetAssetPath", "(J)Ljava/lang/String;", debug_name},
+      {"nativeGetDebugName", "(J)Ljava/lang/String;", debug_name},
+      {"nativeDestroy", "(J)V", close_apk}};
+  jclass a = (*e)->FindClass(e, "android/content/res/ApkAssets");
+  if (!a || (*e)->RegisterNatives(e, a, defs, 5) != JNI_OK)
+    return 0;
+  JNINativeMethod pool[] = {
+      {"nativeGetSize", "(J)I", pool_size},
+      {"nativeGetString", "(JI)Ljava/lang/String;", pool_string},
+      {"nativeGetStyle", "(JI)[I", pool_style}};
+  jclass s = (*e)->FindClass(e, "android/content/res/StringBlock");
+  return s && (*e)->RegisterNatives(e, s, pool, 3) == JNI_OK;
+}
+extern uint64_t atrace_get_enabled_tags(void);
+static jlong trace_tags(void) { return atrace_get_enabled_tags(); }
+static int register_trace(JNIEnv *e) {
+  JNINativeMethod def = {"nativeGetEnabledTags", "()J", trace_tags};
+  jclass c = (*e)->FindClass(e, "android/os/Trace");
+  return c && (*e)->RegisterNatives(e, c, &def, 1) == JNI_OK;
+}
+
+static AxManager system_manager;
+static atomic_int system_state;
+enum { SYSTEM_MANAGER = 3 };
+static jlong new_manager(JNIEnv *e, jclass c) {
+  int expected = 0;
+  if (!atomic_compare_exchange_strong(&system_state, &expected, 1)) {
+    exception(e, "java/lang/UnsupportedOperationException",
+              "Only one system manager in this probe");
+    return 0;
+  }
+  ax_init(&system_manager);
+  return SYSTEM_MANAGER;
+}
+static void destroy_manager(JNIEnv *e, jclass c, jlong id) {
+  if (id != SYSTEM_MANAGER || !atomic_exchange(&system_state, 0)) {
+    exception(e, "java/lang/IllegalStateException", "Invalid asset manager");
+    return;
+  }
+  ax_finish(&system_manager);
+}
+static void set_assets(JNIEnv *e, jclass c, jlong id, jobjectArray array,
+                       jboolean invalidate) {
+  if (id != SYSTEM_MANAGER || atomic_load(&system_state) != 1 || !array ||
+      (*e)->GetArrayLength(e, array) != 1 || invalidate)
+    goto unsupported;
+  jobject apk = (*e)->GetObjectArrayElement(e, array, 0);
+  if (!apk)
+    goto unsupported;
+  jclass cls = (*e)->GetObjectClass(e, apk);
+  if (!cls)
+    return;
+  jfieldID field = (*e)->GetFieldID(e, cls, "mNativePtr", "J");
+  if (!field)
+    return;
+  if ((*e)->GetLongField(e, apk, field) != 2 || !asset(e, 2))
+    goto unsupported;
+  AxString8 p;
+  ax_path(&p, paths[1]);
+  int32_t cookie = 0;
+  int ok = ax_add(&system_manager, &p, &cookie, false, true);
+  ax_release(&p);
+  if (ok && cookie == 1 && ax_resources(&system_manager, false)) {
+    atomic_store(&system_state, 2);
+    const char done[] = "AXE_SYSTEM_ASSETS_OK\n";
+    write(1, done, sizeof done - 1);
+    return;
+  }
+unsupported:
+  if (!(*e)->ExceptionCheck(e))
+    exception(e, "java/lang/UnsupportedOperationException",
+              "Unsupported asset set");
+}
+typedef struct {
+  uint32_t size;
+  uint16_t mcc, mnc;
+  char language[2], country[2];
+  uint8_t orientation, touchscreen;
+  uint16_t density;
+  uint8_t keyboard, navigation, input_flags, gender;
+  uint16_t width, height, sdk, minor;
+  uint8_t layout, mode;
+  uint16_t smallest_dp, width_dp, height_dp;
+  char script[4], variant[8];
+  uint8_t layout2, color;
+  uint16_t reserved;
+  bool script_computed;
+  char numbering[8];
+} AxConfig;
+_Static_assert(sizeof(AxConfig) == 64, "Android 14 ResTable_config");
+extern void ax_config(AxManager *, const AxConfig *, const char *) __asm__(
+    "_ZN7android12AssetManager16setConfigurationERKNS_15ResTable_configEPKc");
+static void configure(JNIEnv *e, jclass c, jlong id, jint mcc, jint mnc,
+                      jstring locale, jint orientation, jint touch,
+                      jint density, jint keyboard, jint hidden, jint navigation,
+                      jint width, jint height, jint smallest_dp, jint width_dp,
+                      jint height_dp, jint layout, jint mode, jint color,
+                      jint gender, jint sdk) {
+  if (id != SYSTEM_MANAGER || atomic_load(&system_state) != 2) {
+    exception(e, "java/lang/IllegalStateException",
+              "System resources not ready");
+    return;
+  }
+  AxConfig v = {.size = sizeof v,
+                .mcc = mcc,
+                .mnc = mnc,
+                .orientation = orientation,
+                .touchscreen = touch,
+                .density = density,
+                .keyboard = keyboard,
+                .navigation = navigation,
+                .input_flags = hidden,
+                .gender = gender,
+                .width = width,
+                .height = height,
+                .sdk = sdk,
+                .layout = layout,
+                .mode = mode,
+                .smallest_dp = smallest_dp,
+                .width_dp = width_dp,
+                .height_dp = height_dp,
+                .layout2 = (layout >> 8) & 3,
+                .color = color};
+  const char *s = locale ? (*e)->GetStringUTFChars(e, locale, NULL) : NULL;
+  if (locale && !s)
+    return;
+  ax_config(&system_manager, &v, s);
+  if (s)
+    (*e)->ReleaseStringUTFChars(e, locale, s);
+}
+
+typedef struct {
+  _Alignas(16) unsigned char storage[4096];
+} AxTheme;
+extern void
+ax_theme_init(AxTheme *,
+              const void *) __asm__("_ZN7android8ResTable5ThemeC1ERKS0_");
+extern void
+ax_theme_destroy(AxTheme *) __asm__("_ZN7android8ResTable5ThemeD1Ev");
+extern void *calloc(size_t, size_t);
+extern void free(void *);
+static atomic_int theme_count;
+static void drop_theme(void *p) {
+  ax_theme_destroy(p);
+  free(p);
+  atomic_fetch_sub(&theme_count, 1);
+}
+static jlong theme_finalizer(JNIEnv *e, jclass c) {
+  return (jlong)(intptr_t)drop_theme;
+}
+static jlong theme_create(JNIEnv *e, jclass c, jlong ptr) {
+  if (!((ptr == 1 && atomic_load(&apks[0].state) == 2) ||
+        (ptr == SYSTEM_MANAGER && atomic_load(&system_state) == 2))) {
+    exception(e, "java/lang/IllegalStateException", "No asset manager");
+    return 0;
+  }
+  const void *t =
+      ptr == 1 ? apks[0].table : ax_resources(&system_manager, false);
+  if (!t) {
+    exception(e, "java/lang/IllegalStateException", "Missing resource table");
+    return 0;
+  }
+  AxTheme *theme = calloc(1, sizeof *theme);
+  if (!theme) {
+    exception(e, "java/lang/OutOfMemoryError", "Unable to allocate theme");
+    return 0;
+  }
+  ax_theme_init(theme, t);
+  atomic_fetch_add(&theme_count, 1);
+  return (jlong)(intptr_t)theme;
+}
+static int check_theme(JNIEnv *e) {
+  jclass c = (*e)->FindClass(e, "android/content/res/AssetManager");
+  if (!c)
+    return 0;
+  JNINativeMethod methods[] = {
+      {"nativeSetConfiguration", "(JIILjava/lang/String;IIIIIIIIIIIIIIII)V",
+       configure},
+      {"nativeCreate", "()J", new_manager},
+      {"nativeDestroy", "(J)V", destroy_manager},
+      {"nativeSetApkAssets", "(J[Landroid/content/res/ApkAssets;Z)V",
+       set_assets},
+      {"nativeThemeCreate", "(J)J", (void *)theme_create},
+      {"nativeGetThemeFreeFunction", "()J", (void *)theme_finalizer}};
+  if ((*e)->RegisterNatives(e, c, methods, 6) != JNI_OK)
+    return 0;
+  jmethodID ctor = (*e)->GetStaticMethodID(e, c, "nativeThemeCreate", "(J)J");
+  if (!ctor)
+    return 0;
+  jmethodID fin = (*e)->GetStaticMethodID(e, c, "getThemeFreeFunction", "()J");
+  if (!fin)
+    return 0;
+  jlong release = (*e)->CallStaticLongMethod(e, c, fin);
+  if (!release || (*e)->ExceptionCheck(e))
+    return 0;
+  jclass n = (*e)->FindClass(e, "libcore/util/NativeAllocationRegistry");
+  if (!n)
+    return 0;
+  jmethodID apply = (*e)->GetStaticMethodID(e, n, "applyFreeFunction", "(JJ)V");
+  if (!apply)
+    return 0;
+  jlong theme = (*e)->CallStaticLongMethod(e, c, ctor, (jlong)1);
+  if (!theme || (*e)->ExceptionCheck(e) || atomic_load(&theme_count) != 1)
+    return 0;
+  (*e)->CallStaticVoidMethod(e, n, apply, release, theme);
+  return !(*e)->ExceptionCheck(e) && !atomic_load(&theme_count);
+}
+
+static int check_assets(JNIEnv *e) {
+  if (!register_trace(e) || !register_assets(e))
+    return 0;
+  jclass c = (*e)->FindClass(e, "android/content/res/ApkAssets");
+  if (!c)
+    return 0;
+  jmethodID ctor = (*e)->GetStaticMethodID(
+      e, c, "loadFromPath",
+      "(Ljava/lang/String;I)Landroid/content/res/ApkAssets;");
+  if (!ctor)
+    return 0;
+  jmethodID fetch = (*e)->GetMethodID(e, c, "getStringFromPool",
+                                      "(I)Ljava/lang/CharSequence;");
+  if (!fetch)
+    return 0;
+  jmethodID close = (*e)->GetMethodID(e, c, "close", "()V");
+  if (!close)
+    return 0;
+  jstring path = (*e)->NewStringUTF(e, paths[0]);
+  if (!path)
+    return 0;
+  jobject apk = (*e)->CallStaticObjectMethod(e, c, ctor, path, (jint)0);
+  if (!apk || (*e)->ExceptionCheck(e))
+    return 0;
+  const void *t = apks[0].table;
+  static const uint16_t label[] = u"com.beemdevelopment.aegis:string/app_name";
+  static const uint16_t layout[] =
+      u"com.beemdevelopment.aegis:layout/activity_main";
+  if (!t ||
+      !lookup_id(t, label, sizeof label / 2 - 1, 0x7f130030, e, apk, fetch,
+                 "Aegis") ||
+      !lookup_id(t, layout, sizeof layout / 2 - 1, 0x7f0c0023, e, apk, fetch,
+                 "res/v9.xml") ||
+      !check_theme(e))
+    return 0;
+  (*e)->CallVoidMethod(e, apk, close);
+  if ((*e)->ExceptionCheck(e) || atomic_load(&apks[0].state) != 3)
+    return 0;
+  const char done[] = "AXE_RESOURCES_OK app_name activity_main theme\n";
+  write(1, done, sizeof done - 1);
+  return 1;
+}
+
+// Exercise Android's system resource bootstrap, including the framework
+// package and the configuration supplied by ResourcesImpl.
+static int check_system_resources(JNIEnv *e) {
+  jclass c = (*e)->FindClass(e, "android/content/res/Resources");
+  if (!c)
+    return 0;
+  jmethodID get = (*e)->GetStaticMethodID(e, c, "getSystem",
+                                          "()Landroid/content/res/Resources;");
+  if (!get)
+    return 0;
+  jobject resources = (*e)->CallStaticObjectMethod(e, c, get);
+  if (!resources || (*e)->ExceptionCheck(e) || atomic_load(&system_state) != 2)
+    return 0;
+  jmethodID assets = (*e)->GetMethodID(e, c, "getAssets",
+                                       "()Landroid/content/res/AssetManager;");
+  if (!assets)
+    return 0;
+  jobject manager = (*e)->CallObjectMethod(e, resources, assets);
+  if (!manager || (*e)->ExceptionCheck(e))
+    return 0;
+  jclass type = (*e)->GetObjectClass(e, manager);
+  if (!type)
+    return 0;
+  jmethodID list = (*e)->GetMethodID(e, type, "getApkAssets",
+                                     "()[Landroid/content/res/ApkAssets;");
+  if (!list)
+    return 0;
+  jobjectArray array = (*e)->CallObjectMethod(e, manager, list);
+  if (!array || (*e)->ExceptionCheck(e) || (*e)->GetArrayLength(e, array) != 1)
+    return 0;
+  const char done[] = "AXE_SYSTEM_RESOURCES_OK framework-res.apk\n";
+  write(1, done, sizeof done - 1);
+  return 1;
+}

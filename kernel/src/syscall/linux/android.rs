@@ -12,6 +12,7 @@ fn runtime_data(path: &str) -> bool {
             | "/system/framework/apache-xml.jar"
             | "/system/framework/core-icu4j.jar"
             | "/system/framework/framework.jar"
+            | "/system/framework/framework-res.apk"
             | "/system/framework/conscrypt.jar"
             | "/system/app/Aegis/Aegis.apk"
             | "/system/etc/icu/icudt72l.dat"

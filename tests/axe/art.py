@@ -113,6 +113,18 @@ def stage(image, work, out, aegis=None):
     subprocess.run(compiler + ["-o", str(out / "system/bin/art-probe")], check=True)
     if aegis is not None:
         data = verified_aegis(aegis)
+        # The resource adapter uses this exact x86_64 C++ ABI.
+        resources = {
+            "lib64/libandroidfw.so": "11f33c7eb6e7e95e7d745ecd57c021f673be4c0a25a3c613036b290ed5aaad83",
+            "lib64/libincfs.so": "9ab796274c294c30d51c82f37cd7db83481ea49af3152562e3c0fe4819bc4de5",
+            "framework/framework-res.apk": "ef4b4f6b4f2ad94c340576c36a0be775ca57df5156ebfd2a09228bd7f4569aa3",
+        }
+        for path, digest in resources.items():
+            dest = out / "system" / path
+            dump(image, "/system/" + path, dest)
+            with dest.open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                    raise RuntimeError(f"invalid Android framework resource {path}")
         # Expose only SDK release and ABI metadata to android.os.Build.
         dump(image, "/system/build.prop", work / "build.prop")
         props = {}
@@ -136,7 +148,8 @@ def stage(image, work, out, aegis=None):
         app = out / "system/app/Aegis"
         app.mkdir(parents=True, exist_ok=True)
         (app / "Aegis.apk").write_bytes(data)
-        subprocess.run(compiler + ["-DAXE_AEGIS", "-lbinder_ndk", "-o", str(out / "system/bin/aegis-probe")],
+        subprocess.run(compiler + ["-DAXE_AEGIS", "-lbinder_ndk", "-landroidfw", "-lutils",
+                                   "-lcutils", "-o", str(out / "system/bin/aegis-probe")],
                        check=True)
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(
