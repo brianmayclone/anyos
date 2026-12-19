@@ -402,6 +402,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!CustomAction"
                     | "!Registry"
                     | "!RegLocator"
+                    | "!DrLocator"
                     | "!AppSearch"
                     | "!File"
                     | "!Component"

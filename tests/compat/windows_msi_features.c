@@ -43,7 +43,8 @@ IMPORT long RegCloseKey(uintptr_t);
 static void prepare(unsigned view, unsigned value) {
     uintptr_t h;
     if (RegCreateKeyExW(0x80000002u, L"SOFTWARE\\anyOSMsiSearch", 0, 0, 0, 7 | view, 0, &h, 0) ||
-        RegSetValueExW(h, L"Value", 0, 4, &value, sizeof(value)) || RegCloseKey(h))
+        RegSetValueExW(h, L"Value", 0, 4, &value, sizeof(value)) ||
+        RegSetValueExW(h, L"FilePath", 0, 1, MSI, sizeof(MSI)) || RegCloseKey(h))
         ExitProcess(2);
 }
 #endif

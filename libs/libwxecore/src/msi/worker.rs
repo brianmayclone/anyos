@@ -78,13 +78,14 @@ fn registry_message(
 ) -> Result<Option<(u32, Vec<u8>)>, u32> {
     let mut request = Vec::new();
     let op = match change {
+        None if root >= super::appsearch::DIRECTORY => 0x52564734u32,
         None => 0x52564731u32,
         Some((_, false)) => 0x52564732u32,
         Some((_, true)) => 0x52564733u32,
     };
     for field in [
         op,
-        root,
+        root & 0x1f,
         key.encode_utf16().count() as u32,
         name.encode_utf16().count() as u32,
     ] {

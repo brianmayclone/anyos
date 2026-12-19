@@ -25,7 +25,7 @@ IMPORT long RegCreateKeyExW(uintptr_t, const Unit *, unsigned, Unit *, unsigned,
                             void *, uintptr_t *, unsigned *);
 IMPORT long RegSetValueExW(uintptr_t, const Unit *, unsigned, unsigned, const void *, unsigned);
 IMPORT long RegDeleteValueW(uintptr_t, const Unit *);
-enum { REG_QUERY = 0x52564731, REG_PUBLISH, REG_REMOVE, MAX_REG_DATA = 8192 };
+enum { REG_QUERY = 0x52564731, REG_PUBLISH, REG_REMOVE, LOCATE, MAX_REG_DATA = 8192 };
 
 static int read_bytes(unsigned fd, void *target, unsigned size) {
     Byte *p = target;
@@ -39,9 +39,42 @@ static int read_bytes(unsigned fd, void *target, unsigned size) {
     return 1;
 }
 
+IMPORT unsigned ExpandEnvironmentStringsW(const Unit *,Unit *,unsigned);
+
+// Only test a concrete local path. No directory enumeration or launching
+// the executable whose parent AppSearch is looking up.
+static int locate_path(unsigned fd, const Unit *path, int file) {
+    Unit expanded[480];
+    unsigned reply[3] = {2, 1, 0};
+    unsigned n = ExpandEnvironmentStringsW(path, expanded, 480);
+    if (!n || n >= 480)
+        return send_bytes(fd, (const Byte *)reply, sizeof reply);
+    --n;
+    if (n >= 3 && (expanded[0] == 'C' || expanded[0] == 'c') &&
+        expanded[1] == ':' && expanded[2] == '\\') {
+        while (n > 3 && expanded[n - 1] == '\\')
+            expanded[--n] = 0;
+        unsigned attr = GetFileAttributesW(expanded);
+        if (attr != UINT32_MAX && !(attr & 0x400) && !!(attr & 16) != file) {
+            if (file) {
+                while (n > 3 && expanded[n - 1] != '\\')
+                    --n;
+            }
+            if (expanded[n - 1] != '\\')
+                expanded[n++] = '\\';
+            expanded[n] = 0;
+            reply[0] = 0;
+            reply[2] = 2 * (n + 1);
+        }
+    }
+    return send_bytes(fd, (const Byte *)reply, sizeof reply) &&
+           send_bytes(fd, (const Byte *)expanded, reply[2]);
+}
+
 static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned header[3];
-    if (!read_bytes(read_fd, header, sizeof header) || (header[0] & ~0x13u) ||
+    if (!read_bytes(read_fd, header, sizeof header) ||
+        (op == LOCATE ? (header[0] & ~1u) : (header[0] & ~0x13u)) ||
         !header[1] || header[1] >= 480 || header[2] >= 480)
         return 0;
     Unit path[480], name[480];
@@ -50,6 +83,8 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
         return 0;
     path[header[1]] = 0;
     name[header[2]] = 0;
+    if (op == LOCATE)
+        return locate_path(write_fd, path, header[0] != 0);
     uintptr_t root = 0x80000000u | (header[0] & 3);
     unsigned access = 1 | (header[0] & 16 ? 0x100 : 0x200);
     uintptr_t key;
@@ -124,9 +159,9 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
             ok = 0;
             break;
         }
-        if (status < REG_QUERY || status > REG_REMOVE)
+        if (status < REG_QUERY || status > LOCATE)
             break;
-        if (status != REG_QUERY && action != 1 && action != 2) {
+        if (status != REG_QUERY && status != LOCATE && action != 1 && action != 2) {
             ok = 0;
             break;
         }

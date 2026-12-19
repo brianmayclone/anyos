@@ -1,7 +1,11 @@
-//! Read-only AppSearch/RegLocator costing for bounded registry value names.
+//! Read-only costing for explicit Registry and Directory AppSearch rows.
 //! The caller supplies the registry implementation and its security context.
 use super::{sequence::identifier, strings, word, Streams};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+
+// Values below 0x20 identify registry hives with a WOW64 view.
+pub(super) const DIRECTORY: u32 = 0x20;
+const FILE_PARENT: u32 = 0x21;
 
 #[derive(Default, Clone)]
 pub(super) struct Search {
@@ -97,6 +101,24 @@ pub(super) fn query(
     for (k, v) in &options.values {
         props.insert(k.as_str(), v.as_str());
     }
+    props.insert("WindowsFolder", r"C:\Windows\");
+    props.insert("AppDataFolder", r"%APPDATA%\");
+    props.insert("LocalAppDataFolder", r"%LOCALAPPDATA%\");
+    let dr = db.get("!DrLocator").map(Vec::as_slice).unwrap_or_default();
+    let count = dr.len() / 8;
+    if count > 1024 || dr.len() != count * 8 {
+        return Err(1620);
+    }
+    let mut directories = BTreeMap::new();
+    for i in 0..count {
+        let id = text(dr, 2 * i)?;
+        let parent = text(dr, 2 * (count + i))?;
+        let path = text(dr, 2 * (count * 2 + i))?;
+        let depth = word(dr, 2 * (count * 3 + i)).ok_or(1620u32)?;
+        if !identifier(id) || directories.insert(id, (parent, path, depth)).is_some() {
+            return Err(1620);
+        }
+    }
     let loc = db.get("!RegLocator").map(Vec::as_slice).unwrap_or_default();
     let n = loc.len() / 10;
     let rows = table.len() / 4;
@@ -121,17 +143,7 @@ pub(super) fn query(
         if !identifier(prop) || !identifier(id) {
             return Err(1620);
         }
-        let Some(&(root, key, name, ty)) = locators.get(id) else {
-            result.unsupported += 1;
-            continue;
-        };
-        let (Some(key), Some(name)) = (expand(key, &props), expand(name, &props)) else {
-            result.unsupported += 1;
-            continue;
-        };
-        if root > 3
-            || !matches!(ty, 2 | 18)
-            || key.is_empty()
+        if db.get("!Signature").is_some_and(|t| !t.is_empty())
             || !prop
                 .bytes()
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.'))
@@ -144,7 +156,72 @@ pub(super) fn query(
             result.unsupported += 1;
             continue;
         }
-        let value = match read((root | (ty & 16)) as u32, &key, &name)? {
+        let found = if let Some(&(parent, path, depth)) = directories.get(id) {
+            if !parent.is_empty() || !matches!(depth, 0 | 0x8000) || locators.contains_key(id) {
+                result.unsupported += 1;
+                continue;
+            }
+            match expand(path, &props) {
+                Some(dir)
+                    if dir.starts_with(r"C:\")
+                        || dir.starts_with(r"c:\")
+                        || dir.starts_with(r"%APPDATA%\")
+                        || dir.starts_with(r"%LOCALAPPDATA%\") =>
+                {
+                    read(DIRECTORY, &dir, "")?
+                }
+                // A sole undefined property expands to no target.
+                None if path
+                    .strip_prefix('[')
+                    .and_then(|s| s.strip_suffix(']'))
+                    .is_some_and(|k| identifier(k) && !props.contains_key(k)) =>
+                {
+                    None
+                }
+                _ => {
+                    result.unsupported += 1;
+                    continue;
+                }
+            }
+        } else if let Some(&(root, key, name, ty)) = locators.get(id) {
+            let (Some(key), Some(name)) = (expand(key, &props), expand(name, &props)) else {
+                result.unsupported += 1;
+                continue;
+            };
+            if root > 3 || key.is_empty() || !matches!(ty, 0 | 1 | 2 | 16 | 17 | 18 | 0x8000) {
+                result.unsupported += 1;
+                continue;
+            }
+            let data = read((root | (ty & 16)) as u32, &key, &name)?;
+            if matches!(ty, 2 | 18) {
+                data
+            } else if let Some((kind, bytes)) = data {
+                if !matches!(kind, 1 | 2) {
+                    result.unsupported += 1;
+                    continue;
+                }
+                let Some(path) = format_value(1, &bytes) else {
+                    result.unsupported += 1;
+                    continue;
+                };
+                if path.is_empty() || path.len() >= 480 {
+                    result.unsupported += 1;
+                    continue;
+                }
+                let target = if matches!(ty, 0 | 16) {
+                    DIRECTORY
+                } else {
+                    FILE_PARENT
+                };
+                read(target, &path, "")?
+            } else {
+                None
+            }
+        } else {
+            result.unsupported += 1;
+            continue;
+        };
+        let value = match found {
             Some((kind, data)) => {
                 let Some(v) = format_value(kind, &data) else {
                     result.unsupported += 1;
@@ -198,6 +275,29 @@ mod tests {
         let mut options = super::super::options::Options::parse("ADDLOCAL=ALL").unwrap();
         assert!(super::super::plan(&db, &options).is_none());
         let search = query(&db, &options, |root, path, name| {
+            let string = |s: &str| {
+                Ok(Some((
+                    1,
+                    s.encode_utf16()
+                        .flat_map(u16::to_le_bytes)
+                        .collect::<Vec<_>>(),
+                )))
+            };
+            if root == DIRECTORY {
+                return if path == r"C:\Windows\" {
+                    string(path)
+                } else {
+                    Ok(None)
+                };
+            }
+            if root == FILE_PARENT {
+                assert_eq!(path, r"C:\multi.msi");
+                return string(r"C:\");
+            }
+            if name == "FilePath" {
+                assert_eq!(root, 2);
+                return string(r"C:\multi.msi");
+            }
             assert_eq!(path, r"SOFTWARE\anyOSMsiSearch");
             if name == "Missing" {
                 return Ok(None);
@@ -211,7 +311,7 @@ mod tests {
             Ok(Some((4, n.to_le_bytes().to_vec())))
         })
         .unwrap();
-        assert_eq!(search.values.len(), 3);
+        assert_eq!(search.values.len(), 6);
         assert_eq!(search.unsupported, 0);
         options.search = Some(search);
         let pkg = super::super::plan(&db, &options).unwrap();
@@ -231,7 +331,7 @@ mod tests {
     fn count_registry_lookups() {
         let data = std::fs::read(std::env::var("WXE_TEST_CAB_MSI").unwrap()).unwrap();
         let db = super::super::compound::decode(&data).unwrap();
-        let mut views = [0; 2];
+        let mut views = [0; 3];
         let search = query(
             &db,
             &super::super::options::Options::default(),
@@ -242,8 +342,8 @@ mod tests {
         )
         .unwrap();
         println!(
-            "RegLocator: {} WOW32, {} WOW64, {} unsupported",
-            views[0], views[1], search.unsupported
+            "RegLocator: {} WOW32, {} WOW64, {} paths, {} unsupported",
+            views[0], views[1], views[2], search.unsupported
         );
         assert_eq!(
             search.values.len() + search.unsupported,

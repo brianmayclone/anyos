@@ -36,8 +36,12 @@ trap 'rm -rf "$work"' EXIT
             printf '%s\tLoc%s\r\n' "$id" "$id" >>AppSearch.idt
             printf 'Loc%s\t2\tSOFTWARE\\anyOSMsiSearch\t%s\t%s\r\n' "$id" "$name" "$ty" >>RegLocator.idt
         done
-        sed -i 's/\tCOPIED\tHello/\tCOPIED AND VIEW32="#32" AND VIEW64="#64" AND NOT ABSENT\tHello/' Component.idt
-        msibuild multi.msi -i RegLocator.idt -i AppSearch.idt
+        printf 'Signature_\tParent\tPath\tDepth\r\ns72\tS72\tS255\tI2\r\nDrLocator\tSignature_\r\n' >DrLocator.idt
+        printf 'WindowsPath\t\t[WindowsFolder]\t\r\nAbsentPath\t\t[WindowsFolder]NoSuchFolderXYZ\t0\r\n' >>DrLocator.idt
+        printf 'LocFile\t2\tSOFTWARE\\anyOSMsiSearch\tFilePath\t1\r\n' >>RegLocator.idt
+        printf 'WINFOUND\tWindowsPath\r\nNOTHERE\tAbsentPath\r\nPARENTDIR\tLocFile\r\n' >>AppSearch.idt
+        sed -i 's/\tCOPIED\tHello/\tCOPIED AND VIEW32="#32" AND VIEW64="#64" AND NOT ABSENT AND WINFOUND AND NOT NOTHERE AND PARENTDIR\tHello/' Component.idt
+        msibuild multi.msi -i DrLocator.idt -i RegLocator.idt -i AppSearch.idt
     fi
     if [[ ${3:-} == --registry ]]; then
         msiinfo export multi.msi Registry >Registry.idt

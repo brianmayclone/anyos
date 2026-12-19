@@ -104,8 +104,10 @@ For installations through `MsiInstallProductW`, the worker can query raw
 [RegLocator values](https://learn.microsoft.com/en-us/windows/win32/msi/reglocator-table)
 during AppSearch. The calling Windows process reads the requested 32-bit
 or 64-bit registry view with its existing permissions. Missing values
-leave existing properties unchanged. File and directory searches remain
-unsupported. The standalone preview does not read the live registry.
+leave existing properties unchanged. AppSearch checks absolute local
+directories at depth zero and can return the parent of a file found via
+the registry. Recursive searches and file signatures remain unsupported.
+The standalone preview does not read the live registry.
 
 The same API path supports [Registry table](https://learn.microsoft.com/en-us/windows/win32/msi/registry-table)
 value publication and removal for selected file components. It accepts
