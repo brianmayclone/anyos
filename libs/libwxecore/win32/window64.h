@@ -129,6 +129,25 @@ int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
 // All threads currently inherit the process policy. WXE freezes that
 // policy on first window creation and has no thread-specific overrides.
 DISPATCH_IMPORT int IsProcessDPIAware(void);
+DISPATCH_IMPORT u32 GetProcessId(uintptr_t);
+DISPATCH_IMPORT u32 GetLastError(void);
+
+u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(uintptr_t process, int *awareness) {
+    if (!awareness)
+        return 0x80070057; // E_INVALIDARG
+    if (process && process != UINTPTR_MAX) {
+        u32 pid = GetProcessId(process);
+        if (!pid)
+            return GetLastError() == 5 ? 0x80070005 : 0x80070057;
+        // The WXE desktop is scoped to this process. A valid handle to
+        // another process never makes its DPI state available here.
+        if (pid != GetCurrentProcessId())
+            return 0x80070005; // E_ACCESSDENIED
+    }
+    *awareness = IsProcessDPIAware() ? 1 : 0;
+    return 0;
+}
+
 intptr_t WIN(GetThreadDpiAwarenessContext, 0) GetThreadDpiAwarenessContext(void) {
     return IsProcessDPIAware() ? -2 : -1;
 }

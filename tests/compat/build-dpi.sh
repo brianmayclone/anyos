@@ -13,7 +13,8 @@ library() {
     { printf 'LIBRARY %s.dll\nEXPORTS\n' "$dll"; printf ' %s\n' "$@"; } > "$tmp/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 }
-library kernel32 ExitProcess WriteFile GetStdHandle Sleep
+library kernel32 ExitProcess WriteFile GetStdHandle Sleep LoadLibraryA GetProcAddress OpenProcess GetCurrentProcessId CloseHandle
+library shcore GetProcessDpiAwareness
 library user32 GetSystemMetrics GetSystemMetricsForDpi GetDpiForSystem GetDpiForWindow \
     SetProcessDPIAware SetProcessDpiAwarenessContext IsProcessDPIAware \
     GetThreadDpiAwarenessContext GetThreadDpiHostingBehavior GetWindowDpiAwarenessContext \

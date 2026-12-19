@@ -8,6 +8,12 @@ IMPORT Handle GetStdHandle(UINT);
 IMPORT int WriteFile(Handle, const void *, UINT, UINT *, void *);
 IMPORT __declspec(noreturn) void ExitProcess(UINT);
 IMPORT void Sleep(UINT);
+IMPORT Handle LoadLibraryA(const char *);
+IMPORT void *GetProcAddress(Handle, const char *);
+IMPORT Handle OpenProcess(UINT, int, UINT);
+IMPORT UINT GetCurrentProcessId(void);
+IMPORT int CloseHandle(Handle);
+IMPORT UINT GetProcessDpiAwareness(Handle, int *);
 IMPORT int GetSystemMetrics(int);
 IMPORT int GetSystemMetricsForDpi(int, UINT);
 IMPORT UINT GetDpiForSystem(void);
@@ -37,6 +43,12 @@ static Handle window_proc(Handle window, UINT msg, Handle wp, Handle lp) {
 
 void mainCRTStartup(void) {
   Handle dc;
+  int level = 99;
+  Handle scaling = LoadLibraryA("api-ms-win-shcore-scaling-l1-1-1.dll");
+  UINT (*query)(Handle, int *) = GetProcAddress(scaling, "GetProcessDpiAwareness");
+  if (!scaling || !query || query(0, 0) != 0x80070057 ||
+      query((Handle)-2, &level) != 0x80070057 || level != 99)
+    ExitProcess(23);
   if (GetThreadDpiHostingBehavior() || GetWindowDpiAwarenessContext(0) ||
       GetWindowDpiAwarenessContext((Handle)-99) ||
       GetAwarenessFromDpiAwarenessContext(0) != -1 ||
@@ -49,6 +61,8 @@ void mainCRTStartup(void) {
   if (!IsProcessDPIAware() || SetProcessDpiAwarenessContext((Handle)-1))
     ExitProcess(19);
 #else
+  if (query(0, &level) || level != 0)
+    ExitProcess(24);
   if (GetThreadDpiAwarenessContext() != (Handle)-1 ||
       GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) != 0)
     ExitProcess(21);
@@ -81,6 +95,10 @@ void mainCRTStartup(void) {
   if (!window || GetDpiForWindow(window) != DPI ||
       !GetClientRect(window, rect) || rect[2] != 480 || rect[3] != 240)
     ExitProcess(16);
+  Handle process = OpenProcess(0x1000, 0, GetCurrentProcessId());
+  if (!process || query(process, &level) || level != 1 || !CloseHandle(process) ||
+      GetProcessDpiAwareness((Handle)-1, &level) || level != 1)
+    ExitProcess(25);
   Handle context = GetWindowDpiAwarenessContext(window);
   if (context != (Handle)-2 || GetAwarenessFromDpiAwarenessContext(context) != 1 ||
       !AreDpiAwarenessContextsEqual(context, GetThreadDpiAwarenessContext()))
