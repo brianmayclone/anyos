@@ -31,7 +31,7 @@ use alloc::vec::Vec;
 use anyos_std::fs::{self, Read};
 
 pub fn catalog() -> Option<Vec<PackageInfo>> {
-    let path = "/System/axe/store/catalog.tsv";
+    let path = &format!("{}/catalog.tsv", libaxe::store_dir()?);
     let mut stat = [0; 7];
     if fs::lstat(path, &mut stat) != 0
         || stat[0] != 0

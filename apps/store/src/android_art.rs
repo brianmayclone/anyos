@@ -8,7 +8,6 @@ use alloc::{
 };
 use anyos_std::{fs, process};
 
-const DIR: &str = "/System/etc/apkg";
 struct Pending {
     pid: u32,
     temp: String,
@@ -22,6 +21,7 @@ pub struct Icons {
     attempted: BTreeSet<String>,
     pending: Vec<Pending>,
     sequence: u32,
+    dir: String,
 }
 
 fn verified(path: &str, expected: &Icon) -> Option<Vec<u8>> {
@@ -53,7 +53,13 @@ impl Icons {
         self.attempted
             .extend(self.pending.iter().map(|p| p.expected.digest.clone()));
         self.index.clear();
-        if let Some(data) = crate::feed::read("/System/axe/store/icons.tsv", android::MAX_BYTES) {
+        let Some(dir) = libaxe::store_dir() else {
+            return;
+        };
+        self.dir = dir;
+        if let Some(data) =
+            crate::feed::read(&format!("{}/icons.tsv", self.dir), android::MAX_BYTES)
+        {
             for (id, icon) in data.lines().filter_map(android::icon).take(20000) {
                 self.index.insert(id.into(), icon);
             }
@@ -62,7 +68,7 @@ impl Icons {
 
     pub fn request(&mut self, id: &str) -> Option<Vec<u8>> {
         let expected = self.index.get(id)?;
-        let dest = format!("{DIR}/axe-{}.png", expected.digest);
+        let dest = format!("{}/axe-{}.png", self.dir, expected.digest);
         if let Some(data) = verified(&dest, expected) {
             return Some(data);
         }
@@ -70,7 +76,12 @@ impl Icons {
             return None;
         }
         self.sequence = self.sequence.wrapping_add(1);
-        let temp = format!("{DIR}/.axe-{}-{}.part", process::getpid(), self.sequence);
+        let temp = format!(
+            "{}/.axe-{}-{}.part",
+            self.dir,
+            process::getpid(),
+            self.sequence
+        );
         let args = format!(
             "wget -q -O {temp} https://f-droid.org/repo{}",
             expected.path
