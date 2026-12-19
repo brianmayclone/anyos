@@ -84,7 +84,12 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
     uintptr_t mask_bitmap = ddb ? ddb(17, 1, 1, 1, pixels) : 0;
     if (!mask_bitmap || query_w(mask_bitmap, sizeof(data), data) != 32 || data[1] != 17 ||
         data[2] != 1 || data[3] != 4 || data[4] != 0x10001 || data[6] || data[7] ||
-        !destroy(mask_bitmap))
+        query_w(mask_bitmap, 0, NULL) != 32)
+        return 0;
+    uintptr_t (*pattern)(uintptr_t) = GetProcAddress(gdi, "CreatePatternBrush");
+    uintptr_t tile = pattern ? pattern(mask_bitmap) : 0;
+    if (!tile || !destroy(mask_bitmap) || query_w(tile, sizeof(data), data) != 16 ||
+        data[0] != 3 || data[2] != mask_bitmap || data[3] || !destroy(tile))
         return 0;
     uintptr_t (*region)(int, int, int, int) = GetProcAddress(gdi, "CreateRectRgn");
     int (*bounds)(uintptr_t, int *) = GetProcAddress(gdi, "GetRgnBox");

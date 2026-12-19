@@ -157,6 +157,25 @@ int main(void) {
     assert(SelectObject(a, prev_a) == mono && SelectObject(b, prev_b) == color);
     assert(DeleteObject(mono) && DeleteObject(color));
   }
+  {
+    uint8_t bits[] = {0x80, 0, 0x40, 0};
+    Handle source = CreateBitmap(2, 2, 1, 1, bits);
+    Handle brush = CreatePatternBrush(source);
+    Handle dest = CreateBitmap(6, 4, 1, 32, NULL);
+    Handle saved = SelectObject(a, dest);
+    assert(saved && brush && DeleteObject(source) && !CreatePatternBrush(source));
+    Point origin;
+    Color text = SetTextColor(a, 0x110022), bg = SetBkColor(a, 0x334455);
+    assert(SetBrushOrgEx(a, 1, -2, &origin));
+    Rect area = {-2, -2, 5, 5};
+    assert(FillRect(a, &area, brush));
+    assert(GetPixel(a, 0, 0) == 0x110022 && GetPixel(a, 1, 0) == 0x334455);
+    assert(GetPixel(a, 4, 1) == 0x334455 && GetPixel(a, 5, 1) == 0);
+    SetTextColor(a, text);
+    SetBkColor(a, bg);
+    SetBrushOrgEx(a, origin.x, origin.y, NULL);
+    assert(SelectObject(a, saved) == dest && DeleteObject(dest) && DeleteObject(brush));
+  }
   assert(!CreateCompatibleBitmap(a, -1, 1) &&
          !CreateCompatibleBitmap(b, 1, 8193));
   Rect bounds;

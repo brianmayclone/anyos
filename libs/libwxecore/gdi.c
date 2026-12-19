@@ -66,6 +66,7 @@ typedef struct {
   uint16_t face[32];
   Header dib;
   int monochrome;
+  Handle pattern_source;
   Rect bounds;
   Image image;
 } Object;
@@ -657,6 +658,27 @@ EXPORT int SetBrushOrgEx(Handle id, int x, int y, Point *old) {
   d->brush_origin = (Point){x, y};
   return 1;
 }
+// Only retain the source handle for GetObject. Raster storage belongs
+// to the brush, independent of subsequent bitmap changes and deletion.
+EXPORT Handle CreatePatternBrush(Handle bitmap_id) {
+  Object *bm = object(bitmap_id);
+  if (!bm || bm->kind != BITMAP || !bm->image.bits)
+    return 0;
+  Object *brush = make(BRUSH);
+  if (!brush)
+    return 0;
+  Image *tile = &brush->image;
+  if (!allocate(tile, bm->image.w, bm->image.h, bm->image.bottom_up)) {
+    brush->kind = NONE;
+    return 0;
+  }
+  for (int i = 0; i < tile->w * tile->h; ++i)
+    tile->bits[i] = bm->image.bits[i];
+  brush->monochrome = bm->monochrome;
+  brush->pattern_source = bitmap_id;
+  return brush->id;
+}
+
 EXPORT Handle CreateSolidBrush(Color value) {
   Object *o = make(BRUSH);
   if (!o)
@@ -694,6 +716,39 @@ EXPORT Color SetDCPenColor(Handle id, Color value) {
   d->dc_pen = swap_rb(value);
   return swap_rb(before);
 }
+static int tile_position(int coordinate, int origin, int extent) {
+  int mod = ((int64_t)coordinate - origin) % extent;
+  return mod < 0 ? mod + extent : mod;
+}
+
+static void brush_fill(Context *d, Image *im, Object *brush, Rect clip, int l, int t, int r, int b) {
+  if (!brush->pattern_source) {
+    fill_clipped(im, clip, l, t, r, b, dc_color(d, brush));
+    return;
+  }
+  Image *tile = &brush->image;
+  l = max_i(l, clip.left);
+  t = max_i(t, clip.top);
+  r = min_i(r, clip.right);
+  b = min_i(b, clip.bottom);
+  if (l >= r || t >= b)
+    return;
+  int start = tile_position(l, d->brush_origin.x, tile->w);
+  int v = tile_position(t, d->brush_origin.y, tile->h);
+  for (int y = t; y < b; ++y) {
+    Color *dst = row(im, y), *src = row(tile, v);
+    int u = start;
+    for (int x = l; x < r; ++x) {
+      Color c = src[u];
+      dst[x] = brush->monochrome ? (c ? d->background : d->text) : c;
+      if (++u == tile->w)
+        u = 0;
+    }
+    if (++v == tile->h)
+      v = 0;
+  }
+}
+
 EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
   Image *im = image(d);
@@ -701,7 +756,7 @@ EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   if (!im || !r || !b || b->kind != BRUSH)
     return 0;
   if (b->style != 5)
-    fill_clipped(im, dc_bounds(d, image_bounds(im)), r->left, r->top, r->right, r->bottom, dc_color(d, b));
+    brush_fill(d, im, b, dc_bounds(d, image_bounds(im)), r->left, r->top, r->right, r->bottom);
   changed(d);
   return 1;
 }
@@ -715,10 +770,10 @@ EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   if (b->style == 5)
     return 1;
   Rect clip = dc_bounds(d, image_bounds(im));
-  fill_clipped(im, clip, r->left, r->top, r->right, r->top + 1, dc_color(d, b));
-  fill_clipped(im, clip, r->left, r->bottom - 1, r->right, r->bottom, dc_color(d, b));
-  fill_clipped(im, clip, r->left, r->top, r->left + 1, r->bottom, dc_color(d, b));
-  fill_clipped(im, clip, r->right - 1, r->top, r->right, r->bottom, dc_color(d, b));
+  brush_fill(d, im, b, clip, r->left, r->top, r->right, r->top + 1);
+  brush_fill(d, im, b, clip, r->left, r->bottom - 1, r->right, r->bottom);
+  brush_fill(d, im, b, clip, r->left, r->top, r->left + 1, r->bottom);
+  brush_fill(d, im, b, clip, r->right - 1, r->top, r->right, r->bottom);
   changed(d);
   return 1;
 }
@@ -780,7 +835,10 @@ EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
     return 0;
   Object *brush = d->selected[BRUSH];
   Object *pen = d->selected[PEN];
-  raster_rectangle(im, dc_bounds(d, image_bounds(im)), l, t, r, b, brush->style != 5, dc_color(d, brush), pen->style,
+  Rect clip = dc_bounds(d, image_bounds(im));
+  if (brush->style != 5)
+    brush_fill(d, im, brush, clip, l, t, r, b);
+  raster_rectangle(im, clip, l, t, r, b, 0, 0, pen->style,
                    pen->width, dc_color(d, pen), d->rop);
   changed(d);
   return 1;
@@ -1157,7 +1215,8 @@ static int get_object(Handle id, int size, void *out, int wide) {
     break;
   case BRUSH:
     bytes = sizeof(result.brush);
-    result.brush.style = o->style == 5 ? 1 : 0; // BS_NULL vs PS_NULL
+    result.brush.style = o->pattern_source ? 3 : o->style == 5 ? 1 : 0;
+    result.brush.hatch = o->pattern_source;
     result.brush.color = swap_rb(o->color);
     break;
   case BITMAP: {
