@@ -1,4 +1,4 @@
-//! Per-UI-thread USER32/GDI32 backend. Native widgets and the compositor
+//! Per-window USER32/GDI32 backend. Native widgets and the compositor
 //! event loop live in the wxeui process. The PE owns the shared mapping.
 //! Never keep the process-table lock across loader, memory or wait calls.
 use super::*;
@@ -38,13 +38,16 @@ pub(super) struct WindowState {
     key: Option<(u32, u32, u32)>,
     pending_char: Option<u32>,
     staged_paint: bool,
+    last_polled: bool,
     modifiers: u32,
     pointer: Option<(u32, u32)>,
     dialog_error: u32,
 }
 
-// A process shares its class registry and DPI policy. Each UI thread owns
-// its own native event producer, input state and synchronous command slot.
+// A process shares class registration and DPI policy. Every top-level HWND
+// owns a host, a surface and a disjoint range of child controls. Only the
+// creating thread may consume the events or use a synchronous command slot.
+const MAX_THREAD_ROOTS: usize = 32;
 #[derive(Default)]
 pub(super) struct Desktop {
     session: u32,
@@ -112,10 +115,13 @@ fn record_input(pd: u64) {
     }
 }
 
-fn snapshot(pd: u64) -> Option<(WindowState, Option<WindowState>, u32, bool)> {
+fn snapshot(pd: u64, target: u64) -> Option<(WindowState, Option<WindowState>, u32, bool)> {
     let owner = scheduler::current_tid();
     desktop(pd, |d| {
-        let window = d.windows.iter().find(|w| w.owner == owner).copied().unwrap_or(WindowState {
+        let mut roots = d.windows.iter().rev().filter(|w| w.owner == owner);
+        let window = roots.clone().find(|w| {
+            target == w.shm as u64 || target.wrapping_sub(w.control_base as u64) < CONTROL_LIMIT as u64
+        }).or_else(|| roots.next()).copied().unwrap_or(WindowState {
             dpi_policy: d.dpi_policy,
             ..WindowState::default()
         });
@@ -124,9 +130,9 @@ fn snapshot(pd: u64) -> Option<(WindowState, Option<WindowState>, u32, bool)> {
     })
 }
 
-fn state<R>(pd: u64, f: impl FnOnce(&mut WindowState) -> R) -> Option<R> {
+fn state<R>(pd: u64, hwnd: u32, f: impl FnOnce(&mut WindowState) -> R) -> Option<R> {
     let owner = scheduler::current_tid();
-    desktop(pd, |d| d.windows.iter_mut().find(|w| w.owner == owner).map(f))?
+    desktop(pd, |d| d.windows.iter_mut().find(|w| w.owner == owner && w.shm == hwnd).map(f))?
 }
 
 fn release_surface(s: WindowState) {
@@ -148,10 +154,11 @@ fn release_surface(s: WindowState) {
     shm::destroy(s.shm, s.owner);
 }
 
-fn detach(pd: u64, owner: u32) -> Option<WindowState> {
+fn detach(pd: u64, owner: u32, target: Option<u32>) -> Option<WindowState> {
     desktop(pd, |d| {
-        let index = d.windows.iter().position(|w| w.owner == owner)?;
-        d.children.retain(|c| c.owner != owner);
+        let index = d.windows.iter().position(|w| w.owner == owner && target.is_none_or(|h| w.shm == h))?;
+        let base = d.windows[index].control_base;
+        d.children.retain(|c| c.hwnd.wrapping_sub(base) >= CONTROL_LIMIT);
         let removed = d.windows.remove(index);
         d.damage.clear(removed.shm);
         d.captions.retain(|(h, _)| *h != removed.shm as u64);
@@ -163,7 +170,7 @@ pub(super) fn finish_thread() {
     let Some(pd) = current_process_pd() else { return };
     let tid = scheduler::current_tid();
     tray::finish(pd, tid);
-    if let Some(s) = detach(pd, tid) {
+    while let Some(s) = detach(pd, tid, None) {
         release_surface(s);
     }
     let mut table = WXE_PROCESSES.lock();
@@ -276,7 +283,7 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
 /// The request acknowledges creation only. A user can take arbitrarily
 /// long to respond. Keep the process table unlocked throughout both waits.
 pub(super) fn dialog(owner: u64, flags: u32, caption: &str, text: &str) -> Option<u64> {
-    let (s, _, _, _) = snapshot(current_process_pd()?)?;
+    let (s, _, _, _) = snapshot(current_process_pd()?, owner)?;
     if s.host == 0
         || s.owner != scheduler::current_tid()
         || owner != s.shm as u64
@@ -677,7 +684,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 return None;
             }
             place_window(surface, x as u32, y as u32, flags);
-            state(current_process_pd()?, |owner| {
+            state(current_process_pd()?, s.shm, |owner| {
                 owner.width = w;
                 owner.height = h;
             })?;
@@ -1014,7 +1021,7 @@ fn window_context(pd: u64, hwnd: u64) -> Option<u64> {
     let child = desktop.children.iter().find(|c| c.hwnd as u64 == hwnd);
     let root = desktop.windows.iter().find(|w| {
         !w.close_sent && w.quit.is_none()
-            && (u64::from(w.shm) == hwnd || child.is_some_and(|c| c.owner == w.owner))
+            && (u64::from(w.shm) == hwnd || child.is_some_and(|c| c.owner == w.owner && c.hwnd.wrapping_sub(w.control_base) < CONTROL_LIMIT))
     })?;
     Some(awareness_context(root.dpi_policy))
 }
@@ -1192,8 +1199,10 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         };
         return create_helper(pd, class_atom, procedure, creation, caption);
     }
-    if s.host != 0 && s.quit.is_none() {
-        write_user_u32(last_error_address(), 50); // One native root per UI thread.
+    if s.host != 0 && desktop(pd, |d| {
+        d.windows.iter().filter(|w| w.owner == s.owner && w.quit.is_none()).count()
+    })? >= MAX_THREAD_ROOTS {
+        write_user_u32(last_error_address(), 1158); // ERROR_NO_MORE_USER_HANDLES
         return None;
     }
     let size = window_capacity(width, height)?;
@@ -1252,10 +1261,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
             return false;
         }
         window.dpi_policy = s.dpi_policy;
-        if let Some(index) = d.windows.iter().position(|w| w.owner == owner) {
-            if d.windows[index].quit.is_none() {
-                return false;
-            }
+        if let Some(index) = d.windows.iter().position(|w| w.owner == owner && w.quit.is_some()) {
             let removed = d.windows.remove(index);
             d.damage.clear(removed.shm);
             d.captions.retain(|(h, _)| *h != removed.shm as u64);
@@ -1278,17 +1284,55 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
 }
 
 fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
+    // Peek every live host on this thread before sleeping. Round-robin
+    // arbitration prevents an animated popup from starving its owner.
+    let mut handles = [0u32; MAX_THREAD_ROOTS];
+    let (count, start) = desktop(pd, |d| {
+        let mut count = 0;
+        let mut start = 0;
+        for w in d.windows.iter().filter(|w| w.owner == s.owner && !w.close_sent) {
+            handles[count] = w.shm;
+            count += 1;
+            if w.last_polled { start = count; }
+        }
+        (count, start)
+    }).unwrap_or_default();
+    if count <= 1 && (count == 0 || handles[0] == s.shm) {
+        if s.close_sent && !blocking { return 2; }
+        return poll_window(pd, s, ptr, blocking, blocking);
+    }
+    loop {
+        for i in 0..count {
+            let hwnd = handles[(start + i) % count];
+            let Some(window) = state(pd, hwnd, |w| *w) else { continue };
+            let result = poll_window(pd, window, ptr, false, blocking);
+            if result != 2 {
+                desktop(pd, |d| {
+                    for w in d.windows.iter_mut().filter(|w| w.owner == s.owner) {
+                        w.last_polled = w.shm == hwnd;
+                    }
+                });
+                return result;
+            }
+        }
+        if !blocking { return 2; }
+        if scheduler::user_retirement_requested() { return 0; }
+        crate::syscall::handlers::sys_sleep(5);
+    }
+}
+
+fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool) -> u64 {
     // A non-removing PeekMessage stages the native event in wxegdi.
     // Keep its damage until removal or explicit validation. Existing
     // PE32 and blocking callers consume the event immediately.
-    let stage = !blocking
+    let stage = !consume
         && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386;
     let (message, w, l) = loop {
         if let Some(code) = s.quit {
             break (0x12, code, 0);
         }
         if let Some(ch) = s.pending_char {
-            state(pd, |s| s.pending_char = None);
+            state(pd, s.shm, |s| s.pending_char = None);
             break (WM_CHAR, ch, 1);
         }
         if s.close_sent {
@@ -1314,7 +1358,7 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
                     && flags & (8 | 16) == 8
                     && surface.incomplete_edit.load(Ordering::Acquire) != 0
                 {
-                    state(pd, |s| s.key = None);
+                    state(pd, s.shm, |s| s.key = None);
                     dialog(
                         s.shm as u64,
                         0x30,
@@ -1324,14 +1368,14 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
                     );
                     continue;
                 }
-                state(pd, |s| {
+                state(pd, s.shm, |s| {
                     s.key = Some((w & 0xffff, l, flags));
                     s.modifiers = flags;
                 });
                 break (message, w & 0xffff, 1);
             }
             if matches!(message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
-                state(pd, |s| {
+                state(pd, s.shm, |s| {
                     s.pointer = Some((l, w));
                     s.modifiers = w & (4 | 8);
                 });
@@ -1352,7 +1396,7 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
             break (message, w, l);
         }
         if surface.closed.load(Ordering::Acquire) != 0 || !scheduler::thread_exists(s.host) {
-            state(pd, |s| s.close_sent = true);
+            state(pd, s.shm, |s| s.close_sent = true);
             break (WM_CLOSE, 0, 0);
         }
         // Paint is low-priority. Coalesce invalidations without adding a
@@ -1379,7 +1423,7 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
     };
     let result = copy_message(ptr, s.shm, message, w, l);
     if result == 1 && stage && message == WM_PAINT {
-        state(pd, |window| window.staged_paint = true);
+        state(pd, s.shm, |window| window.staged_paint = true);
     }
     result
 }
@@ -1631,7 +1675,13 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             0
         });
     }
-    let Some((mut s, tray, watched, pointers)) = snapshot(pd) else { return 0 };
+    let target = match nr {
+        CREATE_A | CREATE_W => stack_arg(regs, 9).unwrap_or(0),
+        CREATE_STATUS_W => regs.r8,
+        PROCEDURE | TRANSLATE => read_user_u64(regs.r10).unwrap_or(0),
+        _ => regs.r10,
+    };
+    let Some((mut s, tray, watched, pointers)) = snapshot(pd, target) else { return 0 };
     if nr == TRY_MESSAGE && pointers {
         if let Some(status) = pointer_devices::poll(pd, regs.r10) {
             return status;
@@ -1703,7 +1753,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == TRY_MESSAGE {
         // A dead host delivers WM_CLOSE once. The process queue owns
         // WM_QUIT, including its exit code and removal by PeekMessage.
-        if s.host == 0 || s.owner != scheduler::current_tid() || s.quit.is_some() || s.close_sent {
+        if s.host == 0 || s.owner != scheduler::current_tid() || s.quit.is_some() {
             return 2;
         }
         return get_message(pd, s, regs.r10, false);
@@ -1989,7 +2039,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         OPEN_FILE_W | SAVE_FILE_W => {
             let result = file_dialog::choose(s, surface, arg, nr);
             let error = result.as_ref().err().copied().unwrap_or(0);
-            let _ = state(pd, |w| w.dialog_error = error);
+            let _ = state(pd, s.shm, |w| w.dialog_error = error);
             result.unwrap_or(false) as u64
         }
         STREAM_IN | STREAM_OUT => stream(surface, nr, regs).unwrap_or(u64::MAX),
@@ -2044,7 +2094,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             let Some(command) = resources::accelerator(pd, regs.rdx, vk, flags) else {
                 return 0;
             };
-            state(pd, |s| s.key = None);
+            state(pd, s.shm, |s| s.key = None);
             (1 << 16) | command as u64
         }
         TRANSLATE => {
@@ -2059,7 +2109,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             {
                 return 0;
             }
-            state(pd, |s| {
+            state(pd, s.shm, |s| {
                 s.key = None;
                 s.pending_char = Some(ch);
             });
@@ -2072,14 +2122,21 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         DESTROY if arg == s.shm as u64 => {
             // DestroyWindow ends this surface's lifetime on either ABI.
             // The thread may create a replacement during its next callback.
-            if let Some(old) = detach(pd, s.owner) {
+            if let Some(old) = detach(pd, s.owner, Some(s.shm)) {
                 release_surface(old);
             }
             s.procedure
         }
         QUIT => {
+            // WM_QUIT belongs to the thread. Keep one slot for its code.
+            while let Some(other) = desktop(pd, |d| {
+                d.windows.iter().find(|w| w.owner == s.owner && w.shm != s.shm).map(|w| w.shm)
+            }).flatten() {
+                let Some(old) = detach(pd, s.owner, Some(other)) else { break };
+                release_surface(old);
+            }
             desktop(pd, |d| d.children.retain(|c| c.owner != s.owner));
-            state(pd, |w| {
+            state(pd, s.shm, |w| {
                 w.quit = Some(arg as u32);
                 w.address = 0;
             });
