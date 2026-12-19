@@ -111,7 +111,8 @@ fn main() {
                 process::exit(1)
             }
         }
-        ["aegis", "window"] => play::aegis(),
+        ["aegis", "window"] => play::aegis(false),
+        ["aegis", "toast"] => play::aegis(true),
         ["window-check"] => {
             for id in ["bad", "a..b", "a./b", "a.b c", "a.3"] {
                 if let Some(window) = process::axe_window(id) {
@@ -158,7 +159,7 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window] | run NAME | play | sample"
+                "Usage: axe prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
             );
             process::exit(2)
         }

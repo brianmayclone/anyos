@@ -248,12 +248,14 @@ pub struct AxeWindow {
     pub tid: u32,
     pub events: u32,
     pub frames: u32,
+    pub notifications: u32,
 }
 
 impl Drop for AxeWindow {
     fn drop(&mut self) {
         crate::fs::close(self.events);
         crate::fs::close(self.frames);
+        crate::fs::close(self.notifications);
     }
 }
 
@@ -273,10 +275,19 @@ pub fn axe_window(package: &str) -> Option<AxeWindow> {
         crate::fs::close(events[1]);
         return None;
     }
-    let tid = syscall3(SYS_AXE_WINDOW, events[0] as u64, frames[1] as u64, name.as_ptr() as u64);
+    let mut notices = [0u32; 2];
+    if syscall2(SYS_PIPE2, notices.as_mut_ptr() as u64, 0x10) != 0 {
+        for fd in [events[0], events[1], frames[0], frames[1]] {
+            crate::fs::close(fd);
+        }
+        return None;
+    }
+    let tid = syscall4(SYS_AXE_WINDOW, events[0] as u64, frames[1] as u64,
+                       name.as_ptr() as u64, notices[1] as u64);
+    crate::fs::close(notices[1]);
     crate::fs::close(events[0]);
     crate::fs::close(frames[1]);
-    let streams = AxeWindow { tid, events: events[1], frames: frames[0] };
+    let streams = AxeWindow { tid, events: events[1], frames: frames[0], notifications: notices[0] };
     if tid == 0 || tid == u32::MAX { None } else { Some(streams) }
 }
 

@@ -975,6 +975,54 @@ static long bag_attr(const void *table, uint32_t style, uint32_t key,
   ax_table_unlock(table);
   return block;
 }
+// ToastPresenter requests Android's cross-user package list. Copy the
+// bag before any JNI work, then resolve each reference against its pool.
+static jobjectArray string_array(JNIEnv *e, jclass c, jlong id, jint resid) {
+  if (!valid_manager(id, 2))
+    return NULL;
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  if (!table)
+    return NULL;
+  AxBagEntry items[256];
+  const AxBagEntry *source = NULL;
+  uint32_t mask = 0;
+  ax_table_lock(table);
+  long count = ax_bag(table, resid, &source, &mask);
+  if (count > 0 && count <= 256)
+    __builtin_memcpy(items, source, count * sizeof(*source));
+  ax_table_unlock(table);
+  if (count < 0 || count > 256)
+    return NULL;
+  jclass string = (*e)->FindClass(e, "java/lang/String");
+  if (!string)
+    return NULL;
+  jobjectArray output = (*e)->NewObjectArray(e, count, string, NULL);
+  if (!output)
+    return NULL;
+  for (long i = 0; i < count; i++) {
+    AxConfig config = {0};
+    uint32_t flags = mask, final = resid;
+    AxValue value = items[i].value;
+    long block =
+        ax_resolve(table, &value, items[i].block, &final, &flags, &config);
+    if (block < 0 || value.type != 3)
+      continue;
+    const void *pool = ax_block(table, block);
+    if (!pool || value.data >= ax_size(pool))
+      return NULL;
+    AxText text = ax_text(pool, value.data);
+    if (text.error || !text.text || text.len > 0x7fffffff)
+      return NULL;
+    jstring item = (*e)->NewString(e, text.text, text.len);
+    if (!item)
+      return NULL;
+    (*e)->SetObjectArrayElement(e, output, i, item);
+    (*e)->DeleteLocalRef(e, item);
+    if ((*e)->ExceptionCheck(e))
+      return NULL;
+  }
+  return output;
+}
 static jint get_bag_value(JNIEnv *e, jclass c, jlong id, jint resid, jint key,
                           jobject output) {
   if (!valid_manager(id, 2) || !output)
@@ -1221,6 +1269,7 @@ static int check_theme(JNIEnv *e) {
       {"nativeThemeRebase", "(JJ[I[ZI)V", rebase},
       {"nativeThemeGetAttributeValue", "(JJILandroid/util/TypedValue;Z)I",
        attr},
+      {"nativeGetResourceStringArray", "(JI)[Ljava/lang/String;", string_array},
       {"nativeGetResourceBagValue", "(JIILandroid/util/TypedValue;)I",
        get_bag_value},
       {"nativeGetResourceValue", "(JISLandroid/util/TypedValue;Z)I", get_value},

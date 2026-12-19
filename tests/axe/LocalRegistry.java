@@ -33,6 +33,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         Object endpoint = base.getConstructor().newInstance();
         LocalRegistry registry = new LocalRegistry(endpoint, name);
         if (name.equals("android.os.IServiceManager")) {
+            registry.services.put("notification", endpoint("android.app.INotificationManager"));
             registry.services.put("window", endpoint("android.view.IWindowManager"));
             registry.services.put("display", endpoint("android.hardware.display.IDisplayManager"));
             registry.services.put("activity_task", endpoint("android.app.IActivityTaskManager"));
@@ -429,10 +430,46 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         return false;
     }
 
+    // Keep at most one pending text toast for this private foreground
+    // profile. Android still denies the POST_NOTIFICATIONS permission.
+    private static byte[] pendingToast;
+    private static long nextToast;
+    private static synchronized void enqueueToast(Object[] args) {
+        if (!"com.beemdevelopment.aegis".equals(args[0]) || args[1] == null ||
+                !(args[2] instanceof CharSequence) || (Integer) args[5] != 0) {
+            throw new SecurityException("Invalid Android toast");
+        }
+        long now = System.nanoTime();
+        if (pendingToast != null || now < nextToast) return;
+        int duration = (Integer) args[3];
+        byte[] text = args[2].toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (text.length == 0 || text.length > 128 || (duration != 0 && duration != 1)) return;
+        byte[] packet = new byte[256];
+        packet[0] = (byte)duration;
+        packet[1] = (byte)text.length;
+        System.arraycopy(text, 0, packet, 2, text.length);
+        pendingToast = packet;
+        nextToast = now + 2_000_000_000L;
+    }
+    public static synchronized byte[] takeToast() {
+        byte[] packet = pendingToast;
+        pendingToast = null;
+        return packet;
+    }
+    public static void testToast(Object context) throws Exception {
+        Class<?> toast = Class.forName("android.widget.Toast");
+        Object item = toast.getMethod("makeText", Class.forName("android.content.Context"),
+                CharSequence.class, int.class).invoke(null, context, "Android text toast", 1);
+        toast.getMethod("show").invoke(item);
+    }
     @Override public synchronized Object invoke(Object proxy, Method method, Object[] args)
             throws Exception {
         String op = method.getName();
         if (op.equals("asBinder")) return binder;
+        if (descriptor.equals("android.app.INotificationManager") && op.equals("enqueueTextToast")) {
+            enqueueToast(args);
+            return null;
+        }
         if (descriptor.equals("android.app.IActivityManager") && op.equals("checkPermission")) {
             // No Android permissions are granted to the synthetic test app.
             // Avoid Android's early-boot grant for root/system numeric UIDs.

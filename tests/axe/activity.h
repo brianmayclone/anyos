@@ -371,6 +371,10 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     jmethodID pump = (*e)->GetStaticMethodID(e, registry_class, "pump", "()V");
     if (!pump)
       return 0;
+    jmethodID take_toast =
+        (*e)->GetStaticMethodID(e, registry_class, "takeToast", "()[B");
+    if (!take_toast)
+      return 0;
     int first_frame = 1;
     while (1) {
       int32_t event[3];
@@ -382,6 +386,16 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
       }
       if (event[0] == 6)
         break;
+      if (event[0] == 7) {
+        jmethodID test = (*e)->GetStaticMethodID(e, registry_class, "testToast",
+                                                 "(Ljava/lang/Object;)V");
+        if (!test)
+          return 0;
+        (*e)->CallStaticVoidMethod(e, registry_class, test, activity);
+        if ((*e)->ExceptionCheck(e))
+          return 0;
+        continue;
+      }
       if (event[0] != 1) {
         jboolean consumed =
             (*e)->CallStaticBooleanMethod(e, registry_class, dispatch, activity,
@@ -401,6 +415,27 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
                                          activity) ||
           (*e)->ExceptionCheck(e))
         return 0;
+      jbyteArray toast =
+          (*e)->CallStaticObjectMethod(e, registry_class, take_toast);
+      if ((*e)->ExceptionCheck(e))
+        return 0;
+      if (toast) {
+        jbyte packet[256];
+        if ((*e)->GetArrayLength(e, toast) != sizeof packet)
+          return 0;
+        (*e)->GetByteArrayRegion(e, toast, 0, sizeof packet, packet);
+        (*e)->DeleteLocalRef(e, toast);
+        if ((*e)->ExceptionCheck(e))
+          return 0;
+        for (size_t done = 0; done < sizeof packet;) {
+          ssize_t n = write(4, packet + done, sizeof packet - done);
+          if (n <= 0)
+            return 0;
+          done += n;
+        }
+        const char notice[] = "AXE_TOAST_SENT\n";
+        write(1, notice, sizeof notice - 1);
+      }
       jobject redraw =
           (*e)->CallStaticObjectMethod(e, registry_class, render, activity);
       if (!redraw || (*e)->ExceptionCheck(e) ||

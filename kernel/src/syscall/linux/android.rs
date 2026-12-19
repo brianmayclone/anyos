@@ -359,10 +359,10 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         | LINUX_SYS_GETUID => true,
         LINUX_SYS_SCHED_GETAFFINITY => regs.rdi == 0,
         LINUX_SYS_FUTEX => regs.rsi & 128 != 0, // private to this process
-        LINUX_SYS_WRITE if regs.rdi == 3 && matches!(
-            crate::task::scheduler::current_fd_get(3).map(|entry| entry.kind),
+        LINUX_SYS_WRITE if matches!(regs.rdi, 3 | 4) && matches!(
+            crate::task::scheduler::current_fd_get(regs.rdi as u32).map(|entry| entry.kind),
             Some(crate::fs::fd_table::FdKind::PipeWrite { .. })
-        ) => regs.rdx <= 360 * 640 * 4,
+        ) => regs.rdx <= if regs.rdi == 3 { 360 * 640 * 4 } else { 256 },
         LINUX_SYS_WRITE | LINUX_SYS_WRITEV => matches!(regs.rdi, 1 | 2) || profile::file(regs.rdi),
         // Bionic sets up thread-local storage, alternate signal stack and
         // read-only relocations before invoking an activity.

@@ -511,16 +511,29 @@ impl InheritedFiles {
         })
     }
 
-    /// Android window sessions keep stdout and stderr for diagnostics.
-    /// The anonymous writer moves to fd 3 without duplicating its reference.
-    pub(crate) fn axe_window(input: u32, frames: u32) -> Option<Self> {
-        let mut pair = Self::pipe_pair(input, frames)?;
-        let files = pair.0.as_mut()?;
-        files.entries.swap(1, 3);
-        if !files.alloc_at(1, FdKind::Tty) || !files.alloc_at(2, FdKind::Tty) {
-            return None;
-        }
-        Some(pair)
+    /// One reader for input, separate writers for video and notifications.
+    /// No other parent descriptors cross the window launch boundary.
+    pub(crate) fn axe_window(input: u32, frames: u32, notices: u32) -> Option<Self> {
+        Self::snapshot(|source| {
+            let input = *source.get(input)?;
+            let frames = *source.get(frames)?;
+            let notices = *source.get(notices)?;
+            let FdKind::PipeRead { pipe_id: a } = input.kind else { return None };
+            let FdKind::PipeWrite { pipe_id: b } = frames.kind else { return None };
+            let FdKind::PipeWrite { pipe_id: c } = notices.kind else { return None };
+            if a == b || a == c || b == c || input.flags.nonblock
+                || frames.flags.nonblock || notices.flags.nonblock {
+                return None;
+            }
+            let mut files = FdTable::new();
+            files.entries[0] = input;
+            files.entries[3] = frames;
+            files.entries[4] = notices;
+            if !files.alloc_at(1, FdKind::Tty) || !files.alloc_at(2, FdKind::Tty) {
+                return None;
+            }
+            Some(files)
+        })
     }
 
     pub(crate) fn capture(streams: [u32; 3]) -> Option<Self> {

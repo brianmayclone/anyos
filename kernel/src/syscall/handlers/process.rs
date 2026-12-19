@@ -1117,14 +1117,14 @@ pub fn sys_axe_activity(package: u64, offset: u32, len: u32, input: u32, output:
 
 /// Only the system runtime can launch an Android framework window.
 /// Userspace selects a registered package by ID, never by executable path.
-pub fn sys_axe_window(input: u32, frames: u32, id: u64) -> u32 {
+pub fn sys_axe_window(input: u32, frames: u32, id: u64, notices: u32) -> u32 {
     let Some(package) = read_user_str_safe(id).map(alloc::string::String::from) else {
         return u32::MAX;
     };
     if !crate::task::abi::valid_android_package(&package) {
         return u32::MAX;
     }
-    let Some(files) = crate::task::scheduler::InheritedFiles::axe_window(input, frames) else {
+    let Some(files) = crate::task::scheduler::InheritedFiles::axe_window(input, frames, notices) else {
         return u32::MAX;
     };
     crate::task::loader::spawn_android(

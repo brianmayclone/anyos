@@ -53,8 +53,39 @@ fn pointer(kind: i32, x: i32, y: i32) {
         );
     }
 }
+// One fixed record per toast. The title is supplied by the registered
+// host profile, never by the Android application.
+fn show_toast(fd: u32) {
+    let count = ipc::pipe_bytes_available_fd(fd);
+    if !(256..=u32::MAX - 2).contains(&count) {
+        return;
+    }
+    let mut packet = [0u8; 256];
+    if anyos_std::fs::read(fd, &mut packet) != 256 || packet[0] > 1 {
+        return;
+    }
+    let len = packet[1] as usize;
+    if !(1..=128).contains(&len) {
+        return;
+    }
+    let Ok(body) = core::str::from_utf8(&packet[2..2 + len]) else {
+        return;
+    };
+    if body.chars().any(|c| c.is_control()) {
+        return;
+    }
+    println!("AXE_TOAST_RECEIVED");
+    anyos_std::ui::window::show_notification(
+        "Aegis · AXE",
+        body,
+        if packet[0] == 0 { 2000 } else { 3500 },
+    );
+}
 fn poll() {
     let a = app();
+    if let Some(session) = &a.session {
+        show_toast(session.notifications);
+    }
     let status = process::try_waitpid(a.tid);
     if status != process::STILL_RUNNING {
         a.tid = 0;
@@ -113,11 +144,11 @@ fn poll() {
         send(1, 0, 0);
     }
 }
-pub fn aegis() {
-    window(None)
+pub fn aegis(toast: bool) {
+    window(None, toast)
 }
 pub fn start(sample: libaxe::Sample) {
-    window(Some(sample))
+    window(Some(sample), false)
 }
 fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
     let Some((offset, length)) = sample.library() else {
@@ -151,11 +182,16 @@ fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
     }
     (input, output, tid)
 }
-fn window(sample: Option<libaxe::Sample>) {
+fn window(sample: Option<libaxe::Sample>, toast: bool) {
     let java = sample.is_none();
     let (width, height) = if java { (360, 640) } else { (WIDTH, HEIGHT) };
     let (w, h) = if java { (width, height) } else { (512, 320) };
     let pixels = (width * height) as usize;
+    // Initialize the notification channel before anyUI registers the
+    // window event receiver. Re-registering later would steal its input.
+    if java {
+        let _ = anyos_std::ui::window::compositor_channel();
+    }
     if !ui::init() {
         println!("axe: display unavailable");
         process::exit(1)
@@ -233,6 +269,9 @@ fn window(sample: Option<libaxe::Sample>) {
         send(3, 0, 0);
     });
     win.on_close(|_| ui::quit());
+    if toast {
+        send(7, 0, 0);
+    }
     ui::set_timer(if java { 5 } else { 33 }, poll);
     let _dock = dock_icon(java);
     ui::run();

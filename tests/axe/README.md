@@ -302,3 +302,21 @@ fixed system launcher. The runtime still has only the Aegis test profile.
 The launcher never uses a supplied path as a class or native library
 location. Android data directories are per-process RAM volumes, with
 package ID syntax checks and no cross-directory rename.
+
+### Android text toasts
+
+Run `axe aegis toast` or `tests/compat/axe_guest.py --aegis-toast` on
+the Aegis overlay. This opt-in fixture calls Android 14
+`Toast.makeText(activity, text, Toast.LENGTH_LONG).show()` inside ART.
+The app profile supplies a local INotificationManager.enqueueTextToast
+endpoint. It forwards one bounded text record via a third anonymous
+pipe (FD 4) to the window owner, separately from pixels and log output.
+The host supplies the title and sends the body via show_notification to
+notifyd. Expect the Android text toast at the top right, then automatic
+dismissal and clean window shutdown.
+
+Only foreground text, up to 128 UTF-8 bytes and one pending record at a
+time, is supported. There is no custom view, cancellation callback or
+NotificationManager.notify. The synthetic profile still denies
+POST_NOTIFICATIONS. Use only non-sensitive synthetic text. The desktop
+notification service can retain history.

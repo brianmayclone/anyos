@@ -38,6 +38,24 @@ def close(guest, mouse, tid):
     guest.wait(guest.done, 10)
 
 
+def aegis_toast(guest, socket):
+    guest.enter("axe aegis toast")
+    guest.wait(rb"AXE_TOAST_SENT", 90)
+    guest.wait(rb"notifyd: show notification", 10)
+    time.sleep(1)
+    shown = picture(guest, "toast")
+    time.sleep(4)
+    hidden = picture(guest, "dismiss")
+    region = (712, 48, 906, 110)
+    check(shown.crop(region).tobytes() != hidden.crop(region).tobytes(),
+          "notification missing or failed to dismiss")
+    with pointer(guest, socket) as mouse:
+        mouse((346, 40), "left-down", "left-up")
+        guest.wait(rb"AXE_WINDOW_CLOSED", 10)
+        guest.wait(guest.done, 10)
+    print("PASS AXE Android text toast, dismissal and window close")
+
+
 def aegis_window(guest, socket):
     check(b"AXE_WINDOW_VALIDATION_OK" in guest.command("axe window-check", 30),
           "runtime accepted an invalid window request")
@@ -210,12 +228,16 @@ if __name__ == "__main__":
     cli.add_argument("--art", action="store_true", help="verify libcore and load the ART launcher")
     cli.add_argument("--aegis", action="store_true", help="run the pinned Aegis APK compatibility test")
     cli.add_argument("--aegis-window", action="store_true", help="run the standalone Aegis window test")
+    cli.add_argument("--aegis-toast", action="store_true", help="run only the Android text toast test")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         qmp = str(Path(work) / "q")
         with boot(args, args.image or args.build / "anyos-uefi.img", fresh=True, qmp=qmp, cpus=2) as vm:
+            if args.aegis_toast:
+                aegis_toast(vm, qmp)
+                raise SystemExit(0)
             if args.aegis_window:
                 aegis_window(vm, qmp)
                 raise SystemExit(0)
