@@ -730,6 +730,9 @@ kernel32.dll!CreateDirectoryW=win32:file:mkdir
 kernel32.dll!RemoveDirectoryW=win32:file:rmdir
 kernelbase.dll!RemoveDirectoryW=win32:file:rmdir
 kernel32.dll!GetTempPathW=win32:file:temp-path
+# WXE launches desktop accounts. Their TEMP and TMP point at the same guest directory.
+kernelbase.dll!GetTempPath2W=win32:file:temp-path
+kernel32.dll!GetTempPath2W=forward:kernelbase.dll!GetTempPath2W
 kernel32.dll!GetTempFileNameW=win32:file:temp-file
 kernel32.dll!MoveFileExW=win32:file:move-ex
 kernel32.dll!DeleteFileW=win32:file:delete-w
@@ -1021,6 +1024,9 @@ kernelbase.dll!GetTickCount=forward:wxegdi.dll!GetTickCount
 kernelbase.dll!GetTickCount64=forward:wxegdi.dll!GetTickCount64
 kernelbase.dll!QueryPerformanceFrequency=win32:time:qpf
 kernelbase.dll!GetSystemTimeAsFileTime=win32:time:filetime
+# As on PE32, use the best available guest UTC clock (currently milliseconds).
+kernelbase.dll!GetSystemTimePreciseAsFileTime=win32:time:filetime
+kernel32.dll!GetSystemTimePreciseAsFileTime=forward:kernelbase.dll!GetSystemTimePreciseAsFileTime
 kernelbase.dll!VirtualAlloc=win32:memory:alloc
 kernelbase.dll!VirtualFree=win32:memory:free
 kernelbase.dll!VirtualProtect=win32:memory:protect

@@ -6,6 +6,9 @@ typedef uint64_t T;
 typedef uintptr_t H;
 #define API __declspec(dllimport) __stdcall
 API U GetTempPathW(U, W *);
+API U GetTempPath2W(U, W *);
+API void GetSystemTimeAsFileTime(T *);
+API void GetSystemTimePreciseAsFileTime(T *);
 API U GetTempFileNameW(const W *, const W *, U, W *);
 API H CreateFileW(const W *, U, U, void *, U, U, H);
 API int WriteFile(H, const void *, U, U *, void *);
@@ -66,7 +69,23 @@ void mainCRTStartup(void) {
     check_dos();
 #endif
     W dir[260], path[260];
-    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"FTM", 0, path))
+    T before = 0, sample = 0, after = 0;
+    GetSystemTimeAsFileTime(&before);
+    GetSystemTimePreciseAsFileTime(&sample);
+    GetSystemTimeAsFileTime(&after);
+    if (!before || sample < before || sample > after)
+        ExitProcess(16);
+    U n = GetTempPathW(260, dir);
+    if (!n || n >= 259 || GetTempPath2W(0, 0) != n + 1)
+        ExitProcess(17);
+    path[n + 1] = 123;
+    if (GetTempPath2W(n, path) != n + 1 || GetTempPath2W(n + 1, path) != n ||
+        path[n + 1] != 123 || path[n] || path[n - 1] != '\\')
+        ExitProcess(18);
+    for (U i = 0; i <= n; ++i)
+        if (path[i] != dir[i])
+            ExitProcess(19);
+    if (!GetTempFileNameW(dir, L"FTM", 0, path))
         ExitProcess(1);
     U rc = check(path);
     if (!DeleteFileW(path) && !rc)
