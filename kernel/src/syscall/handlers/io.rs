@@ -189,6 +189,16 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
 /// Dispatches to VFS file read or pipe read based on FdKind.
 /// Falls back to legacy stdin_pipe for fd=0 if not in FD table.
 pub fn sys_read(fd: u32, buf_ptr: u64, len: u32) -> u32 {
+    read_from_entry(fd, buf_ptr, len, crate::task::scheduler::current_fd_get(fd))
+}
+
+/// LXE already looked up the descriptor to handle Linux-specific kinds.
+pub(crate) fn read_from_entry(
+    fd: u32,
+    buf_ptr: u64,
+    len: u32,
+    entry: Option<crate::fs::fd_table::FdEntry>,
+) -> u32 {
     if buf_ptr == 0 || len == 0 {
         return 0;
     }
@@ -198,16 +208,15 @@ pub fn sys_read(fd: u32, buf_ptr: u64, len: u32) -> u32 {
 
     use crate::fs::fd_table::FdKind;
 
-    // Look up the FD in the per-process table
-    match crate::task::scheduler::current_fd_get(fd) {
+    match entry {
         Some(entry) => {
             match entry.kind {
                 FdKind::File { global_id } => {
                     let mut total = 0usize;
+                    let mut chunk = alloc::vec![0u8; (len as usize).min(FILE_READ_COPY_CHUNK)];
                     while total < len as usize {
                         let chunk_len = ((len as usize) - total).min(FILE_READ_COPY_CHUNK);
-                        let mut chunk = alloc::vec![0u8; chunk_len];
-                        match crate::fs::vfs::read(global_id, &mut chunk) {
+                        match crate::fs::vfs::read(global_id, &mut chunk[..chunk_len]) {
                             Ok(0) => break,
                             Ok(n) => {
                                 if !copy_to_user_bytes(

@@ -411,3 +411,22 @@ Der HTML-Bericht vergleicht ausschließlich die beiden Linux-Binärläufe.
 python3 tests/compat/anybench_report.py build/anycompare/host.log \
   build/anycompare/guest.log build/anycompare/report.html --setup 'Linux nativ und LXE in der VM'
 ```
+
+Die zusätzliche Reihe `stat128` hält 128 Deskriptoren offen und wiederholt
+dieselben 500.000 Abfragen. Danach muss auch eine neu angelegte Datei mit
+hoher Deskriptornummer die Schreibtests bestehen. Für einen Vergleich
+zwischen zwei Kernelständen dieselben Testprogramme und dieselbe Basis
+verwenden. Vor dem Auswerten die Exitcodes prüfen.
+
+Die folgenden Tests prüfen relative und absolute Pfadauflösung, Symlinks,
+Dateizugriffe über Verzeichnisdeskriptoren und die Datenintegrität beim
+Lesen über mehrere 128-KiB-Blöcke. Beide C-Programme zuerst unter Linux
+ausführen, dann im privaten Overlay nach `/System/var/lxe/rootfs/opt/`
+kopieren und im Gast mit `lxe run /opt/statread` und `lxe run /opt/readcache`
+starten. Erwartet werden `STAT_READ_OK` und `READCACHE_OK`.
+
+```sh
+cc -static -O2 tests/compat/linux_stat_read.c -o build/anycompare/statread
+cc -static -O2 tests/compat/readcache.c -o build/anycompare/readcache
+build/anycompare/statread && build/anycompare/readcache
+```

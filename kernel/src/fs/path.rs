@@ -1,5 +1,6 @@
 //! Path manipulation utilities -- normalize, parent, and filename extraction.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -8,6 +9,11 @@ use alloc::vec::Vec;
 ///
 /// Fast path: if the path contains no `.` or `..`, avoids Vec allocation entirely.
 pub fn normalize(path: &str) -> String {
+    normalize_borrowed(path).into_owned()
+}
+
+/// Borrow an already canonical path for lookups that do not retain it.
+pub(crate) fn normalize_borrowed(path: &str) -> Cow<'_, str> {
     let absolute = path.starts_with('/');
 
     // Fast path: simple paths without . or .. (common case ~90% of opens)
@@ -15,9 +21,9 @@ pub fn normalize(path: &str) -> String {
         // No normalization needed — just trim trailing slash
         let trimmed = path.trim_end_matches('/');
         if trimmed.is_empty() {
-            return String::from("/");
+            return Cow::Borrowed("/");
         }
-        return String::from(trimmed);
+        return Cow::Borrowed(trimmed);
     }
 
     // Slow path: resolve . and .. with Vec
@@ -47,9 +53,9 @@ pub fn normalize(path: &str) -> String {
     }
 
     if result.is_empty() {
-        String::from("/")
+        Cow::Borrowed("/")
     } else {
-        result
+        Cow::Owned(result)
     }
 }
 

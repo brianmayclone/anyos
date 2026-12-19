@@ -116,6 +116,11 @@ pub(super) fn linux_newfstatat(dirfd: i32, path_ptr: u64, stat_ptr: u64, flags: 
         if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
             return linux_write_proc_stat(stat_ptr, file, pid);
         }
+        if raw_path.is_empty() {
+            return linux_err(ENOENT);
+        }
+        let path = linux_translate_absolute_path(&abs);
+        return linux_stat_translated(&path, stat_ptr, (flags & LINUX_AT_SYMLINK_NOFOLLOW) != 0);
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         match result {
             Ok(abs) => {
@@ -127,7 +132,7 @@ pub(super) fn linux_newfstatat(dirfd: i32, path_ptr: u64, stat_ptr: u64, flags: 
             Err(errno) => return linux_err(errno),
         }
     }
-    let path = match linux_translate_at_path(dirfd, path_ptr) {
+    let path = match linux_translate_at_raw(dirfd, raw_path) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -634,6 +639,8 @@ pub(super) fn linux_statx(
         if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
             return linux_write_proc_statx(statx_ptr, file, pid);
         }
+        let path = linux_translate_absolute_path(&abs);
+        return linux_statx_translated(&path, statx_ptr, (flags & LINUX_AT_SYMLINK_NOFOLLOW) != 0);
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         match result {
             Ok(abs) => {
@@ -646,7 +653,7 @@ pub(super) fn linux_statx(
         }
     }
 
-    let path = match linux_translate_at_path(dirfd, path_ptr) {
+    let path = match linux_translate_at_raw(dirfd, raw_path) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };

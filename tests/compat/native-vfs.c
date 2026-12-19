@@ -47,6 +47,24 @@ static int exercise(void) {
     }
     call(SYS_CLOSE, fd, 0, 0);
 
+    // A large descriptor table must not penalize unrelated metadata queries.
+    uint32_t held[128];
+    for (unsigned i = 0; i < 128; ++i) {
+        held[i] = call(SYS_OPEN, (uintptr_t)path, 0, 0);
+        if (held[i] >= 0x80000000u)
+            return 12;
+    }
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        uint32_t start = call(SYS_UPTIME_MS, 0, 0, 0);
+        for (unsigned i = 0; i < 500000; ++i) {
+            if (call(SYS_STAT, (uintptr_t)path, (uintptr_t)info, 0) || info[1] != sizeof buf)
+                return 13;
+        }
+        char line[] = "NATIVE_VFS stat128 00000000\n";
+        report(line, sizeof line - 1, call(SYS_UPTIME_MS, 0, 0, 0) - start);
+    }
+
+    // Keep the 128 descriptors open to exercise higher bitmap words.
     // All scratch paths belong to this disposable overlay. A dirty append
     // must be visible to stat and a subsequent seek must flush before read.
     const char *scratch = "/tmp/vfshot-scratch";
@@ -75,6 +93,8 @@ static int exercise(void) {
         return 10;
     if (call(SYS_UNLINK, (uintptr_t)link, 0, 0) || call(SYS_UNLINK, (uintptr_t)moved, 0, 0))
         return 11;
+    for (unsigned i = 0; i < 128; ++i)
+        call(SYS_CLOSE, held[i], 0, 0);
     return 0;
 }
 

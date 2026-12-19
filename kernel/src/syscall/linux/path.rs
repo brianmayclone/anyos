@@ -33,6 +33,10 @@ pub(super) fn linux_translate_user_path(path_ptr: u64) -> Result<String, i32> {
 
 pub(super) fn linux_translate_at_path(dirfd: i32, path_ptr: u64) -> Result<String, i32> {
     let path = super::handlers::helpers::read_user_str_safe(path_ptr).ok_or(EFAULT)?;
+    linux_translate_at_raw(dirfd, path)
+}
+
+pub(super) fn linux_translate_at_raw(dirfd: i32, path: &str) -> Result<String, i32> {
     if path.is_empty() {
         return Err(ENOENT);
     }
@@ -82,14 +86,17 @@ pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
         "/dev/tty" => return String::from("/dev/console"),
         _ => {}
     }
-    let rootfs = current_linux_rootfs();
+    let mut buf = [0; 512];
+    let root = linux_rootfs_in(&mut buf);
     if abs == "/" {
-        rootfs
-    } else if let Some(bound) = mounts::translate(abs) {
-        alloc::format!("{}{}", rootfs, bound)
-    } else {
-        alloc::format!("{}{}", rootfs, abs)
+        return String::from(root);
     }
+    let bound = mounts::translate(abs);
+    let suffix = bound.as_deref().unwrap_or(abs);
+    let mut path = String::with_capacity(root.len() + suffix.len());
+    path.push_str(root);
+    path.push_str(suffix);
+    path
 }
 
 pub(super) fn linux_absolute_path(path: &str) -> String {
@@ -135,33 +142,34 @@ pub(super) fn linux_resolve_translated_path(
     follow_last: bool,
     allow_missing_final: bool,
 ) -> Result<String, i32> {
-    let rootfs = current_linux_rootfs();
-    let normalized = crate::fs::path::normalize(path);
-    if !linux_path_under_rootfs(&rootfs, &normalized) {
-        return Ok(normalized);
+    let mut buf = [0; 512];
+    let rootfs = linux_rootfs_in(&mut buf);
+    let normalized = crate::fs::path::normalize_borrowed(path);
+    if !linux_path_under_rootfs(rootfs, &normalized) {
+        return Ok(normalized.into_owned());
     }
     // Namespace-local bindings must not share a resolved symlink result
     // with an unrelated task or leave stale results across unmount.
     if mounts::current().is_some() {
         return linux_resolve_translated_path_inner(
-            &rootfs, &normalized, follow_last, allow_missing_final, 0,
+            rootfs, &normalized, follow_last, allow_missing_final, 0,
         );
     }
     if let Some(result) =
-        linux_resolve_cache_get(&rootfs, &normalized, follow_last, allow_missing_final)
+        linux_resolve_cache_get(rootfs, &normalized, follow_last, allow_missing_final)
     {
         return result;
     }
     let result = linux_resolve_translated_path_inner(
-        &rootfs,
+        rootfs,
         &normalized,
         follow_last,
         allow_missing_final,
         0,
     );
     linux_resolve_cache_put(
-        rootfs,
-        normalized,
+        String::from(rootfs),
+        normalized.into_owned(),
         follow_last,
         allow_missing_final,
         result.clone(),
@@ -415,14 +423,15 @@ pub(super) fn linux_log_path_error(
 }
 
 pub(super) fn current_linux_rootfs() -> String {
-    let mut buf = [0u8; 512];
-    let len = crate::task::scheduler::current_thread_linux_rootfs(&mut buf);
+    String::from(linux_rootfs_in(&mut [0; 512]))
+}
+
+fn linux_rootfs_in(buf: &mut [u8; 512]) -> &str {
+    let len = crate::task::scheduler::current_thread_linux_rootfs(buf);
     if len == 0 {
-        return String::from(LXE_ROOTFS);
+        return LXE_ROOTFS;
     }
-    core::str::from_utf8(&buf[..len])
-        .map(String::from)
-        .unwrap_or_else(|_| String::from(LXE_ROOTFS))
+    core::str::from_utf8(&buf[..len]).unwrap_or(LXE_ROOTFS)
 }
 
 pub(super) fn linux_fs_err(e: crate::fs::vfs::FsError) -> u64 {

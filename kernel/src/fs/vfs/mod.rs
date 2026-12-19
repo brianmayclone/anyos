@@ -240,6 +240,9 @@ fn mark_detached_exfat_commit_clean(
             && file.size == commit.size
         {
             file.entry_dirty = false;
+            if file.append_buffer.is_empty() {
+                state.pending_exfat.remove(slot_id as usize);
+            }
         }
     }
 }
@@ -352,35 +355,64 @@ fn commit_open_exfat_entry(
     if entry_dirty {
         if let Some(Some(file)) = state.open_files.get_mut(slot_id) {
             file.entry_dirty = false;
+            if file.append_buffer.is_empty() {
+                state.pending_exfat.remove(slot_id as usize);
+            }
         }
     }
 
     Ok(Some(disk_id))
 }
 
-fn pending_exfat_path(file: &OpenFile, path: &str) -> bool {
-    matches!(file.fs_id, 3 | 6)
-        && (file.entry_dirty || !file.append_buffer.is_empty())
-        && file.path == path
+// Keep a conservative bitmap under the VFS lock. A buffered append must
+// be indexed even before a cluster is allocated. Recheck the live slot
+// (including its current name) so rename and forced unmount are safe.
+#[derive(Default)]
+struct PendingExfat {
+    words: [u64; MAX_OPEN_FILES.div_ceil(64)],
+}
+
+impl PendingExfat {
+    fn mark(&mut self, slot: usize) {
+        self.words[slot / 64] |= 1u64 << (slot % 64);
+    }
+
+    fn remove(&mut self, slot: usize) {
+        self.words[slot / 64] &= !(1u64 << (slot % 64));
+    }
+
+    fn candidates(&self) -> impl Iterator<Item = usize> + '_ {
+        self.words.iter().enumerate().flat_map(|(word, &bits)| {
+            let mut remaining = bits;
+            core::iter::from_fn(move || {
+                if remaining == 0 {
+                    return None;
+                }
+                let bit = remaining.trailing_zeros();
+                remaining &= remaining - 1;
+                Some(word * 64 + bit as usize)
+            })
+        })
+    }
+}
+
+impl VfsState {
+    fn pending_for<'a>(&'a self, path: &'a str) -> impl Iterator<Item = usize> + 'a {
+        self.pending_exfat.candidates().filter(move |&idx| {
+            self.open_files[idx].as_ref().is_some_and(|file| {
+                matches!(file.fs_id, 3 | 6)
+                    && (file.entry_dirty || !file.append_buffer.is_empty())
+                    && file.path == path
+            })
+        })
+    }
 }
 
 fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
     let slots: Vec<usize> = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        state
-            .open_files
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, entry)| {
-                let file = entry.as_ref()?;
-                if pending_exfat_path(file, path) {
-                    Some(idx)
-                } else {
-                    None
-                }
-            })
-            .collect()
+        state.pending_for(path).collect()
     };
 
     if slots.is_empty() {
@@ -642,6 +674,7 @@ fn vfs_lock() -> VfsLockGuard {
 
 struct VfsState {
     open_files: Vec<Option<OpenFile>>,
+    pending_exfat: PendingExfat,
     mount_points: Vec<MountPoint>,
     iso9660_fs: Option<Iso9660Fs>,
     devfs: Option<DevFs>,
@@ -1063,8 +1096,7 @@ fn prepare_detached_open(path: &str, flags: FileFlags) -> Result<Option<Detached
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
-    let active_count = state.open_files.iter().filter(|e| e.is_some()).count();
-    if active_count >= MAX_OPEN_FILES {
+    if state.free_slots.is_empty() && state.open_files.len() >= MAX_OPEN_FILES {
         return Err(FsError::TooManyOpenFiles);
     }
 
@@ -1294,11 +1326,6 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
         {
             return Err(FsError::PermissionDenied);
         }
-    }
-
-    let active_count = state.open_files.iter().filter(|e| e.is_some()).count();
-    if active_count >= MAX_OPEN_FILES {
-        return Err(FsError::TooManyOpenFiles);
     }
 
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
@@ -2097,6 +2124,7 @@ impl VfsState {
     fn free_slot(&mut self, idx: u32) {
         let i = idx as usize;
         if i < self.open_files.len() {
+            self.pending_exfat.remove(i);
             self.open_files[i] = None;
             self.free_slots.push(idx);
         }
@@ -2145,6 +2173,7 @@ pub fn init() {
     let mut vfs = vfs_lock();
     *vfs = Some(VfsState {
         open_files: Vec::new(),
+        pending_exfat: PendingExfat::default(),
         mount_points: Vec::new(),
         iso9660_fs: None,
         devfs: None,
@@ -2584,9 +2613,7 @@ fn open_backing(
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
-    // Count actually occupied slots (not None holes left by close())
-    let active_count = state.open_files.iter().filter(|e| e.is_some()).count();
-    if active_count >= MAX_OPEN_FILES {
+    if state.free_slots.is_empty() && state.open_files.len() >= MAX_OPEN_FILES {
         return Err(FsError::TooManyOpenFiles);
     }
 
@@ -4153,6 +4180,7 @@ fn finish_detached_write(
 /// alone would leave that reader returning EOF forever. Keep independent
 /// offsets and never discard a different handle's pending append data.
 fn publish_exfat_extent(state: &mut VfsState, slot: usize, old_inode: u32) {
+    state.pending_exfat.mark(slot);
     let (before, tail) = state.open_files.split_at_mut(slot);
     let Some((Some(writer), after)) = tail.split_first_mut() else { return; };
     for peer in before.iter_mut().chain(after).flatten() {
@@ -4413,6 +4441,7 @@ fn prepare_exfat_append_buffer_write(
             return Ok(ExFatAppendBufferWrite::NotApplicable);
         }
         if file.append_buffer.is_empty() {
+            state.pending_exfat.mark(slot_id as usize);
             file.append_buffer_offset = file.position;
         }
         file.append_buffer.extend_from_slice(buf);
@@ -6014,7 +6043,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     let plan = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        if state.open_files.iter().flatten().any(|f| pending_exfat_path(f, path)) {
+        if state.pending_for(path).next().is_some() {
             drop(vfs);
             sync_open_exfat_path(path, false)?;
             prepare_detached_stat(path, follow_last)
