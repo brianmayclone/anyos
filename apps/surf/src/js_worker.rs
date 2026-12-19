@@ -174,7 +174,7 @@ fn ensure_worker() -> bool {
         "surf-js",
     ) {
         Ok(handle) => {
-            core::mem::forget(handle);
+            crate::track_worker(handle, JS_WORKER_STACK_BYTES);
             anyos_std::println!(
                 "[surf-js-worker {:>8}ms] worker thread started (stack={} bytes)",
                 anyos_std::sys::uptime_ms(),
@@ -213,11 +213,18 @@ fn take_request(sub: u32) -> Option<JsWorkerRequest> {
     req
 }
 
-fn request_pending() -> bool {
+// A request submitted just before timeout keeps this worker alive. After
+// publishing retirement under the queue lock only the UI can start a new
+// worker, so handles always belong to the UI thread.
+fn retire_if_idle() -> bool {
     acquire(&REQUEST_LOCK);
-    let pending = unsafe { REQUEST_QUEUE.as_ref().is_some_and(|q| !q.is_empty()) };
+    let idle = unsafe { REQUEST_QUEUE.as_ref().is_none_or(|q| q.is_empty()) };
+    if idle {
+        WAITING_SUB.store(0, Ordering::Release);
+        ACTIVE_WORKERS.store(0, Ordering::SeqCst);
+    }
     release(&REQUEST_LOCK);
-    pending
+    idle
 }
 
 fn push_result(result: JsWorkerResult) {
@@ -239,7 +246,10 @@ fn worker_entry() {
         let Some(mut req) = take_request(sub) else {
             let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(last_active);
             if elapsed >= 500 {
-                break;
+                if retire_if_idle() {
+                    break;
+                }
+                continue;
             }
             if sub == 0 || channel == 0 {
                 anyos_std::process::sleep(5);
@@ -294,13 +304,8 @@ fn worker_entry() {
             generation: req.generation,
         });
     }
-    WAITING_SUB.store(0, Ordering::Release);
     if sub != 0 {
         ipc::evt_chan_unsubscribe(channel, sub);
-    }
-    ACTIVE_WORKERS.store(0, Ordering::SeqCst);
-    if request_pending() {
-        let _ = ensure_worker();
     }
     anyos_std::process::exit(0);
 }

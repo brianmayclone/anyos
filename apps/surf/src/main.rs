@@ -295,6 +295,9 @@ struct AppState {
     anim_timer: u32,
     /// Timer ID for the network poll loop (0 = not running).
     net_poll_timer: u32,
+    // UI-owned handles. Thread::try_join unmaps the stack after exit.
+    workers: Vec<(anyos_std::process::Thread, usize)>,
+    worker_cleanup_timer: u32,
     /// Timer ID for cooperative script execution (0 = not running).
     script_pump_timer: u32,
     /// Timer ID for scheduling JS runtime timers onto the JS worker.
@@ -978,7 +981,7 @@ fn finish_script_slot(result: js_worker::JsWorkerResult) {
             .load_state
             .generation_matches(result.generation)
         {
-            st.tabs[result.tab_index].js_worker_busy = false;
+            // A newer page may already have handed off its own DOM.
             crate::surf_log!(
                 "[surf] discarding stale {} script [{}]: {}",
                 label,
@@ -1069,7 +1072,7 @@ fn finish_js_timer_job(
             return;
         }
         if !st.tabs[tab_index].load_state.generation_matches(generation) {
-            st.tabs[tab_index].js_worker_busy = false;
+            // A newer page may already have handed off its own DOM.
             return;
         }
         changed = st.tabs[tab_index]
@@ -1138,7 +1141,9 @@ fn next_js_timer_tab(now: u32) -> Option<(usize, i64)> {
     let mut best: Option<(usize, i64)> = None;
     let network_idle = !net_worker::has_pending_activity() && !net_worker::result_mailboxes_pending();
     for (index, tab) in st.tabs.iter_mut().enumerate() {
-        if tab.js_worker_busy {
+        // The old DOM remains visible until the response arrives. Do not
+        // hand it to a timer job tagged with the incoming page's generation.
+        if tab.js_worker_busy || matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument) {
             continue;
         }
         let Some(delay) = tab.webview.next_js_task_delay_ms() else {
@@ -1253,6 +1258,40 @@ fn process_js_worker_results() -> bool {
     // after *every* handoff, including a timer or another tab finishing.
     schedule_script_pump();
     true
+}
+
+/// Spawned workers outlive their requests. Keep their handles until they
+/// terminate, including when both the JS and network poll timers have stopped.
+/// Only the UI thread submits work and installs timers.
+fn track_worker(worker: anyos_std::process::Thread, stack_bytes: usize) {
+    let st = state();
+    st.workers.push((worker, stack_bytes));
+    if st.worker_cleanup_timer != 0 {
+        return;
+    }
+    st.worker_cleanup_timer = ui_lib::set_timer(500, || {
+        let st = state();
+        let mut released = 0;
+        st.workers.retain_mut(|(thread, size)| {
+            if thread.try_join().is_some() {
+                released += *size;
+                false
+            } else {
+                true
+            }
+        });
+        if released != 0 && option_env!("SURF_TRACE_WORKERS").is_some() {
+            crate::surf_log!(
+                "[surf-perf] worker stacks released={} live={}",
+                released,
+                st.workers.len()
+            );
+        }
+        if st.workers.is_empty() {
+            defer_kill_timer(st.worker_cleanup_timer);
+            st.worker_cleanup_timer = 0;
+        }
+    });
 }
 
 fn js_worker_work_pending() -> bool {
@@ -3555,6 +3594,8 @@ fn main() {
             ws_poll_timer: 0,
             anim_timer: 0,
             net_poll_timer: 0,
+            workers: Vec::new(),
+            worker_cleanup_timer: 0,
             script_pump_timer: 0,
             js_runtime_timer: 0,
             js_worker_poll_timer: 0,

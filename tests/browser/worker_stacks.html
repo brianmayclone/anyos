@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Surf worker lifetime</title>
+<style>
+body { margin: 0; background: #19314d; color: white; font: 32px sans-serif; }
+#count { padding: 48px; }
+</style>
+<div id="count">Starting</div>
+<script>
+// Each timeout exceeds Surf's 500ms idle retirement. Forty unreclaimed
+// 8 MiB stacks would account for 320 MiB on this tiny page.
+var count = 0;
+function wake() {
+    count++;
+    document.getElementById("count").textContent = "Worker wake " + count;
+    if (count === 40) {
+        document.body.style.backgroundColor = "#16745c";
+        console.log("SURF_WAKE_COMPLETE");
+    } else {
+        if (count % 10 === 0) console.log("SURF_WAKE_" + count);
+        setTimeout(wake, 620);
+    }
+}
+wake();
+</script>

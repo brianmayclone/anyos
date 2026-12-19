@@ -21,6 +21,38 @@ samples from GPU calibration. It accepts a subsequent choice of CPU rendering
 if that path measured faster. The separate library checks below exercise
 individual components without starting a browser.
 
+## Worker lifetime and repeated navigation
+
+Use a private overlay of the current shared baseline. Replace the Surf
+executable with the build under test. Omit the second `--put` pair to test
+the bundled version. Both guests boot in snapshot mode.
+
+```bash
+python3 tests/compat/common_base.py overlay build/surf-workers.qcow2 \
+  --put tests/browser/worker_stacks.html /System/wakes.html \
+  --put build/sysroot/Applications/Surf.app/Surf /Applications/Surf.app/Surf
+python3 tests/browser/guest_worker_stacks.py --disk build/surf-workers.qcow2 \
+  --output build/surf-workers
+```
+
+The offline page wakes the JS worker 40 times with 620 ms delays. Each
+delay exceeds the 500 ms idle retirement interval. The test checks the
+last painted frame, lets the UI reap finished workers and checks the Surf
+main thread's page count using `ps vax`. A 128 MiB threshold allows headroom
+for the small document while detecting repeated losses of 8 MiB stacks.
+
+The following optional test connects to four public websites. It types
+20 URLs in the same tab, checks HTTP status and compares the visible page
+area between navigations. Changes to live pages and network errors can
+affect the result. Build Surf with `SURF_TRACE_WORKERS=1` to also report
+stack bytes released and the most recent count of tracked workers.
+
+```bash
+python3 tests/browser/guest_navigation.py --disk build/surf-workers.qcow2 \
+  --output build/surf-navigation
+python3 tests/browser/guest_navigation.py --verify-only --output build/surf-navigation
+```
+
 ## Running the offline page
 
 Copy [frames.html](frames.html) to `/System/frames.html` on a disposable anyOS disk.

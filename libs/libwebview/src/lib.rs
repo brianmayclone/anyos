@@ -887,6 +887,16 @@ impl WebView {
     /// Clears DOM, layout, images, renderer controls, stylesheets, web fonts,
     /// and resets the JS runtime so the new page starts with a clean slate.
     pub fn navigate_clear(&mut self) {
+        // Node IDs restart at zero for every document. Never transition from
+        // another page's styles or apply its animation and scroll state.
+        self.prev_styles = Arc::default();
+        self.anim_overrides.clear();
+        self.scroll_offsets.clear();
+        self.smooth_scrolls.clear();
+        self.waiting_frames.clear();
+        self.frame_svg = None;
+        self.selection_drag = None;
+        self.last_press = (0, 0, 0, 0);
         // Clear rendered UI controls.
         self.renderer.clear_all();
         // Clear cached images.
@@ -6677,6 +6687,25 @@ mod tests {
                 .map(|text| !text.is_empty())
                 .unwrap_or(false)
         })
+    }
+
+    #[test]
+    fn navigation_drops_old_styles_and_per_node_effects() {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_dom_only("<div id='card' style='width:100px;height:20px'>first</div>");
+        view.relayout();
+        let card = find_node_by_id(view.dom().unwrap(), "card");
+        let old_styles = Arc::downgrade(&view.prev_styles);
+        // Model the last animation tick before a navigation. Node indices
+        // are local to the document and can immediately be recycled.
+        view.anim_overrides.push((card, css::parse_inline_style("width: 1px")));
+        view.scroll_offsets.push((card, 450, 0));
+        view.navigate_clear();
+        assert!(old_styles.upgrade().is_none());
+        assert!(view.scroll_offsets.is_empty());
+        view.set_html_dom_only("<div id='card' style='width:300px;height:20px'>second</div>");
+        view.relayout();
+        assert_eq!(view.node_bounds(card).unwrap().2, 300);
     }
 
     #[test]

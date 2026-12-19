@@ -478,7 +478,7 @@ fn ensure_worker(class: WorkerClass) {
         let stack_bytes = worker_stack_bytes(class);
         match anyos_std::process::Thread::spawn_with_stack(entry, stack_bytes, thread_name) {
             Ok(handle) => {
-                core::mem::forget(handle);
+                crate::track_worker(handle, stack_bytes);
                 surf_net_log!(
                     "{} worker thread started ({}/{}, stack={} bytes)",
                     worker_label(class),
@@ -1325,12 +1325,21 @@ fn worker_entry(class: WorkerClass) {
                 idle_count += 1;
                 if idle_count > 1000 {
                     // ~5 seconds idle — exit the thread.
-                    // Must decrement the active count BEFORE exiting so
-                    // ensure_worker() can respawn lanes on demand. Cannot
-                    // `return` — the stack has no valid return address.
+                    // Serialize retirement with submit. A request may have
+                    // arrived since dequeue, or be waiting for a host slot.
+                    let lock = request_lock(class);
+                    acquire(lock);
+                    if unsafe { request_queue_ref(class).is_some_and(|q| !q.is_empty()) } {
+                        release(lock);
+                        idle_count = 0;
+                        continue;
+                    }
                     let remaining = worker_active_count(class)
                         .fetch_sub(1, Ordering::SeqCst)
                         .saturating_sub(1);
+                    release(lock);
+                    // process::exit does not unwind Rust locals.
+                    drop(pool);
                     surf_net_log!(
                         "{} worker idle, exiting (remaining={})",
                         worker_label(class),

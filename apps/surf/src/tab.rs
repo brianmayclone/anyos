@@ -486,7 +486,8 @@ impl PageLoadState {
     }
 
     pub(crate) fn ready_for_script_execution(&self) -> bool {
-        self.pending_script_count == 0
+        !matches!(self.phase, PageLoadPhase::FetchingDocument | PageLoadPhase::Failed)
+            && self.pending_script_count == 0
             && self.pending_stylesheet_count == 0
             && self.pending_module_count == 0
     }
@@ -797,6 +798,8 @@ fn navigate_file(path: &str) {
     st.tabs[tab_idx].pending_keys.clear();
     st.tabs[tab_idx].pending_pointer.clear();
     st.tabs[tab_idx].load_state.begin_navigation(generation);
+    st.tabs[tab_idx].js_worker_busy = false;
+    st.tabs[tab_idx].js_console_logged_len = 0;
     st.tabs[tab_idx].favicon_pixels.clear();
     st.tabs[tab_idx].favicon_w = 0;
     st.tabs[tab_idx].favicon_h = 0;
