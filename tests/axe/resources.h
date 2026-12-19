@@ -577,7 +577,30 @@ static jstring resource_type(JNIEnv *e, jclass c, jlong id, jint resid) {
     return NULL;
   return (*e)->NewString(e, r.type, r.type_len);
 }
-
+static jstring resource_name(JNIEnv *e, jclass c, jlong id, jint resid) {
+  if (!valid_manager(id, 2)) {
+    exception(e, "java/lang/IllegalStateException", "Unknown asset manager");
+    return NULL;
+  }
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  AxResourceName r = {0};
+  if (!table || !ax_name(table, resid, false, &r) || !r.package || !r.type ||
+      !r.entry)
+    return NULL;
+  uint16_t name[1024];
+  if (r.package_len > 1024 || r.type_len > 1024 || r.entry_len > 1024 ||
+      r.package_len + r.type_len + r.entry_len + 2 > 1024)
+    return NULL;
+  size_t n = r.package_len;
+  __builtin_memcpy(name, r.package, n * 2);
+  name[n++] = ':';
+  __builtin_memcpy(name + n, r.type, r.type_len * 2);
+  n += r.type_len;
+  name[n++] = '/';
+  __builtin_memcpy(name + n, r.entry, r.entry_len * 2);
+  n += r.entry_len;
+  return (*e)->NewString(e, name, n);
+}
 static jclass registry_class;
 typedef struct {
   _Alignas(16) unsigned char storage[1024];
@@ -865,6 +888,68 @@ static int register_xml(JNIEnv *e) {
                                sizeof methods / sizeof methods[0]) == JNI_OK;
 }
 
+extern long ax_xml_value(const AxParser *, size_t, AxValue *) __asm__(
+    "_ZNK7android12ResXMLParser17getAttributeValueEmPNS_9Res_valueE");
+static jboolean xml_retrieve(JNIEnv *e, jclass c, jlong id, jlong parser,
+                             jintArray attrs, jintArray data,
+                             jintArray indices) {
+  if (!valid_manager(id, 2) || !attrs || !data || !indices)
+    return JNI_FALSE;
+  AxParser *p = xml_parser(e, parser);
+  if (!p)
+    return JNI_FALSE;
+  jsize n = (*e)->GetArrayLength(e, attrs);
+  if (n > 4096 || (*e)->GetArrayLength(e, data) < 7 * n ||
+      (*e)->GetArrayLength(e, indices) < 1 + n)
+    return JNI_FALSE;
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  if (!table)
+    return JNI_FALSE;
+  size_t count = ax_getAttributeCount(p);
+  if (count > 4096)
+    return JNI_FALSE;
+  jint used = 0;
+  for (jint i = 0; i < n; i++) {
+    jint key;
+    (*e)->GetIntArrayRegion(e, attrs, i, 1, &key);
+    if ((*e)->ExceptionCheck(e))
+      return JNI_FALSE;
+    AxConfig config = {0};
+    AxValue value = {0};
+    uint32_t flags = 0, final = 0;
+    long block = -1;
+    for (size_t j = 0; j < count; j++) {
+      if (!key || ax_getAttributeNameResID(p, j) != (uint32_t)key)
+        continue;
+      if (ax_xml_value(p, j, &value) < 0)
+        return JNI_FALSE;
+      if (value.type == 1 && value.data) {
+        block = ax_resolve(table, &value, 0, &final, &flags, &config);
+        if (block < 0 && value.type != 1)
+          return JNI_FALSE;
+      } else if (value.type == 1)
+        value = (AxValue){0};
+      break;
+    }
+    jint out[] = {value.type,
+                  value.data,
+                  block < 0 ? -1 : ax_cookie(table, block),
+                  final,
+                  flags,
+                  config.density,
+                  ax_getSourceResourceId(p)};
+    (*e)->SetIntArrayRegion(e, data, i * 7, 7, out);
+    if ((*e)->ExceptionCheck(e))
+      return JNI_FALSE;
+    if (value.type || value.data == 1) {
+      (*e)->SetIntArrayRegion(e, indices, ++used, 1, &i);
+      if ((*e)->ExceptionCheck(e))
+        return JNI_FALSE;
+    }
+  }
+  (*e)->SetIntArrayRegion(e, indices, 0, 1, &used);
+  return !(*e)->ExceptionCheck(e);
+}
 static jlong theme_finalizer(JNIEnv *e, jclass c) {
   return (jlong)(intptr_t)drop_theme;
 }
@@ -898,6 +983,8 @@ static int check_theme(JNIEnv *e) {
   if (!c)
     return 0;
   JNINativeMethod methods[] = {
+      {"nativeRetrieveAttributes", "(JJ[I[I[I)Z", xml_retrieve},
+      {"nativeGetResourceName", "(JI)Ljava/lang/String;", resource_name},
       {"nativeOpenXmlAsset", "(JILjava/lang/String;)J", xml_open},
       {"nativeGetResourceTypeName", "(JI)Ljava/lang/String;", resource_type},
       {"nativeApplyStyle", "(JJIIJ[IJJ)V", typed_array},

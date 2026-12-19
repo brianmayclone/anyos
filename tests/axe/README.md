@@ -249,3 +249,15 @@ transparent border. `AXE_INPUT_EVENTS_OK` checks MotionEvent coordinates,
 action, timestamp and a KeyEvent for Enter. These are isolated graphics
 and input checks. The probe does not yet draw Aegis into a visible window
 or dispatch user events to its views.
+
+The fixed Android software display exposes one mode at 360 by 640
+logical pixels and 160 dpi. The probe checks the values through
+Activity.getDisplay and Display.getRealMetrics before reporting
+`AXE_DISPLAY_OK 360x640 160dpi`. The local window service has no
+navigation bar, hardware overlays or SurfaceFlinger buffer queue.
+
+`AXE_DRAWABLE_OK` verifies that the Activity can load the release APK's
+AppCompat vector test drawable, resolve its XML attributes and framework
+color reference, draw it onto an Android Bitmap and read back a white
+pixel and a transparent corner. These checks do not start a system
+compositor or attach an Android View hierarchy to the host window.

@@ -230,5 +230,25 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     return 0;
   const char inputs[] = "AXE_INPUT_EVENTS_OK\n";
   write(1, inputs, sizeof inputs - 1);
+  jmethodID vector_drawable = (*e)->GetStaticMethodID(
+      e, registry_class, "checkDrawable", "(Ljava/lang/Object;)Z");
+  if (!vector_drawable)
+    return 0;
+  if (!(*e)->CallStaticBooleanMethod(e, registry_class, vector_drawable,
+                                     activity) ||
+      (*e)->ExceptionCheck(e))
+    return 0;
+  const char drawable[] = "AXE_DRAWABLE_OK\n";
+  write(1, drawable, sizeof drawable - 1);
+  jmethodID display_check = (*e)->GetStaticMethodID(
+      e, registry_class, "checkDisplay", "(Ljava/lang/Object;)Z");
+  if (!display_check)
+    return 0;
+  if (!(*e)->CallStaticBooleanMethod(e, registry_class, display_check,
+                                     activity) ||
+      (*e)->ExceptionCheck(e))
+    return 0;
+  const char measured[] = "AXE_DISPLAY_OK 360x640 160dpi\n";
+  write(1, measured, sizeof measured - 1);
   return 1;
 }

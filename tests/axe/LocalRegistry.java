@@ -33,6 +33,8 @@ public final class LocalRegistry implements InvocationHandler {
         Object endpoint = base.getConstructor().newInstance();
         LocalRegistry registry = new LocalRegistry(endpoint, name);
         if (name.equals("android.os.IServiceManager")) {
+            registry.services.put("window", endpoint("android.view.IWindowManager"));
+            registry.services.put("display", endpoint("android.hardware.display.IDisplayManager"));
             registry.services.put("activity_task", endpoint("android.app.IActivityTaskManager"));
             registry.services.put("package", endpoint("android.content.pm.IPackageManager"));
             registry.services.put("shortcut", endpoint("android.content.pm.IShortcutService"));
@@ -77,9 +79,74 @@ public final class LocalRegistry implements InvocationHandler {
     }
 
     private Object controller;
+    // One fixed logical display for the software renderer.
+    private static final int WIDTH = 360;
+    private static final int HEIGHT = 640;
+    private static final int DPI = 160;
+    private Object displayCallback;
+    private long eventMask;
+    private static Object displayInfo() throws Exception {
+        Class<?> c = Class.forName("android.view.DisplayInfo");
+        Object info = c.getConstructor().newInstance();
+        c.getField("name").set(info, "AXE");
+        c.getField("uniqueId").set(info, "virtual:anyos.axe");
+        c.getField("type").setInt(info, 5);
+        for (String key : new String[]{"appWidth", "logicalWidth", "smallestNominalAppWidth",
+                "largestNominalAppWidth"}) c.getField(key).setInt(info, WIDTH);
+        for (String key : new String[]{"appHeight", "logicalHeight", "smallestNominalAppHeight",
+                "largestNominalAppHeight"}) c.getField(key).setInt(info, HEIGHT);
+        c.getField("logicalDensityDpi").setInt(info, DPI);
+        c.getField("physicalXDpi").setFloat(info, DPI);
+        c.getField("physicalYDpi").setFloat(info, DPI);
+        c.getField("state").setInt(info, 2);
+        c.getField("committedState").setInt(info, 2);
+        c.getField("modeId").setInt(info, 1);
+        c.getField("defaultModeId").setInt(info, 1);
+        c.getField("renderFrameRate").setFloat(info, 60f);
+        Class<?> type = Class.forName("android.view.Display$Mode");
+        Object mode = type.getConstructor(int.class, int.class, int.class, float.class)
+                .newInstance(1, WIDTH, HEIGHT, 60f);
+        Object modes = java.lang.reflect.Array.newInstance(type, 1);
+        java.lang.reflect.Array.set(modes, 0, mode);
+        c.getField("supportedModes").set(info, modes);
+        return info;
+    }
+
     private static volatile Object taskToken;
     private static volatile Object mainActivity;
     private static volatile Object taskDescription;
+    public static boolean checkDisplay(Object activity) throws Exception {
+        Class<?> context = Class.forName("android.content.Context");
+        Object display = context.getMethod("getDisplay").invoke(activity);
+        if (display == null) return false;
+        Class<?> d = Class.forName("android.view.Display");
+        Class<?> metrics = Class.forName("android.util.DisplayMetrics");
+        Object dimensions = metrics.getConstructor().newInstance();
+        d.getMethod("getRealMetrics", metrics).invoke(display, dimensions);
+        return (Integer) d.getMethod("getDisplayId").invoke(display) == 0 &&
+                metrics.getField("widthPixels").getInt(dimensions) == WIDTH &&
+                metrics.getField("heightPixels").getInt(dimensions) == HEIGHT &&
+                metrics.getField("densityDpi").getInt(dimensions) == DPI;
+    }
+    // AppCompat inflates this exact vector as its compatibility test.
+    public static boolean checkDrawable(Object activity) throws Exception {
+        Class<?> context = Class.forName("android.content.Context");
+        Object icon = context.getMethod("getDrawable", int.class).invoke(activity, 0x7f080076);
+        Class<?> drawable = Class.forName("android.graphics.drawable.VectorDrawable");
+        if (!drawable.isInstance(icon)) return false;
+        Class<?> bitmap = Class.forName("android.graphics.Bitmap");
+        Class<?> config = Class.forName("android.graphics.Bitmap$Config");
+        Class<?> canvas = Class.forName("android.graphics.Canvas");
+        Object image = bitmap.getMethod("createBitmap", int.class, int.class, config)
+                .invoke(null, 24, 24, config.getField("ARGB_8888").get(null));
+        Object surface = canvas.getConstructor(bitmap).newInstance(image);
+        drawable.getMethod("setBounds", int.class, int.class, int.class, int.class)
+                .invoke(icon, 0, 0, 24, 24);
+        drawable.getMethod("draw", canvas).invoke(icon, surface);
+        Method pixel = bitmap.getMethod("getPixel", int.class, int.class);
+        return (Integer) pixel.invoke(image, 0, 0) == 0 &&
+                (Integer) pixel.invoke(image, 12, 12) == 0xffffffff;
+    }
     public static boolean checkInput() throws Exception {
         Class<?> motion = Class.forName("android.view.MotionEvent");
         Object event = motion.getMethod("obtain", long.class, long.class, int.class,
@@ -97,7 +164,6 @@ public final class LocalRegistry implements InvocationHandler {
         return (Integer) key.getMethod("getAction").invoke(down) == 0 &&
                 (Integer) key.getMethod("getKeyCode").invoke(down) == 66;
     }
-
     // Exercise Android's software Canvas on a mutable ARGB_8888 Bitmap.
     public static boolean checkCanvas() throws Exception {
         Class<?> bitmap = Class.forName("android.graphics.Bitmap");
@@ -120,7 +186,6 @@ public final class LocalRegistry implements InvocationHandler {
         }
         return true;
     }
-
     public static boolean checkLayout(Object activity) throws Exception {
         Object resources = activity.getClass().getMethod("getResources").invoke(activity);
         Object parser = resources.getClass().getMethod("getLayout", int.class).invoke(resources, 0x7f0c0023);
@@ -260,6 +325,31 @@ public final class LocalRegistry implements InvocationHandler {
             dynamic.clear();
             dynamic.putAll(next);
             return true;
+        }
+        if (descriptor.equals("android.view.IWindowManager") && op.equals("useBLAST")) {
+            // Software Canvas uses no SurfaceFlinger buffer queue.
+            return false;
+        }
+        if (descriptor.equals("android.view.IWindowManager") && op.equals("getCurrentAnimatorScale")) {
+            return Class.forName("android.animation.ValueAnimator").getMethod("getDurationScale").invoke(null);
+        }
+        if (descriptor.equals("android.view.IWindowManager") && op.equals("hasNavigationBar") && (Integer)args[0] == 0) {
+            // No system navigation bar is attached to the software display.
+            return false;
+        }
+        if (descriptor.equals("android.hardware.display.IDisplayManager")) {
+            if (op.equals("getPreferredWideGamutColorSpaceId")) {
+                Class<?> named = Class.forName("android.graphics.ColorSpace$Named");
+                return ((Enum<?>) named.getField("SRGB").get(null)).ordinal();
+            }
+            if (op.equals("getOverlaySupport")) return null;
+            if (op.equals("getDisplayInfo")) return (Integer)args[0] == 0 ? displayInfo() : null;
+            if (op.equals("getDisplayIds")) return new int[]{0};
+            if (op.equals("registerCallbackWithEventMask")) {
+                displayCallback = args[0];
+                eventMask = ((Number)args[1]).longValue();
+                return null;
+            }
         }
         if (descriptor.equals("android.app.IActivityTaskManager") && op.equals("getActivityClientController")) {
             if (controller == null) {
