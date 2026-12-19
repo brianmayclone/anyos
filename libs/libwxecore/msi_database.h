@@ -84,12 +84,12 @@ static int chain(struct Database *db, struct Stream *out, unsigned id, unsigned 
     return out->n == size || directory;
 }
 
-static int table_name(const Byte *entry, const Unit *name) {
+static int stream_name(const Byte *entry, const Unit *name, int table) {
     static const char digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._";
     unsigned len = u16(entry + 64);
-    if (len < 6 || len > 64 || len % 2 || u16(entry + len - 2) || u16(entry) != 0x4840)
+    if (len < 4 || len > 64 || len % 2 || u16(entry + len - 2) || (u16(entry) == 0x4840) != table)
         return 0;
-    for (unsigned i = 2; i < len - 2; i += 2) {
+    for (unsigned i = table ? 2 : 0; i < len - 2; i += 2) {
         unsigned c = u16(entry + i);
         if (c >= 0x3800 && c < 0x4840) {
             if (*name++ != digits[c & 63])
@@ -102,15 +102,19 @@ static int table_name(const Byte *entry, const Unit *name) {
     return !*name;
 }
 
-static int stream(struct Database *db, const Unit *name, struct Stream *out) {
+static int find_stream(struct Database *db, const Unit *name, struct Stream *out, int table) {
     for (unsigned off = 128; off < db->dir.n; off += 128) {
         const Byte *e = db->dir.p + off;
-        if (e[66] != 2 || !table_name(e, name))
+        if (e[66] != 2 || !stream_name(e, name, table))
             continue;
         unsigned n = u32(e + 120);
         return !u32(e + 124) && (!n || chain(db, out, u32(e + 116), n, n < 4096, 0));
     }
     return 0;
+}
+
+static int stream(struct Database *db, const Unit *name, struct Stream *out) {
+    return find_stream(db, name, out, 1);
 }
 
 static int decode_storage(struct Database *db, unsigned clsid) {
@@ -187,10 +191,10 @@ enum {
     SLOTS = 512
 };
 struct Column {
-    unsigned name, offset, width, text;
+    unsigned name, offset, width, text, binary, primary;
 };
 struct View {
-    unsigned refs, rows, fields, position, executed;
+    unsigned refs, rows, fields, position, executed, table_id, physical;
     unsigned filter, bound; // one-based physical column and string pool ID
     struct Stream data;
     struct Column columns[MAX_FIELDS];
@@ -205,7 +209,13 @@ struct RecordField {
 };
 struct Session;
 static void release_session(struct Session *session);
+struct Cursor {
+    struct Cursor *next;
+    struct Stream data;
+    unsigned field, pos;
+};
 struct Slot {
+    struct Cursor *streams;
     struct Session *session;
     struct RecordField *fields;
     unsigned count;
@@ -253,6 +263,12 @@ static void free_view(struct View *v) {
 }
 
 static void clear_fields(struct Slot *s) {
+    while (s->streams) {
+        struct Cursor *cursor = s->streams;
+        s->streams = cursor->next;
+        discard(cursor->data.p);
+        discard(cursor);
+    }
     if (s->fields) {
         for (unsigned i = 0; i <= s->count; ++i)
             discard(s->fields[i].text);
@@ -413,6 +429,8 @@ static int open_table(struct Database *db, struct View *v, const Unit *table) {
         c->name = u16(row + n * 4);
         unsigned type = u16(row + n * 6) ^ 0x8000;
         c->text = type & 0x800;
+        c->binary = (type & ~0x1000u) == 0x900;
+        c->primary = type & 0x2000;
         c->width = c->text ? 2 : type & 255;
         if (c->width != 2 && c->width != 4)
             return 0;
@@ -423,6 +441,8 @@ static int open_table(struct Database *db, struct View *v, const Unit *table) {
         return 0;
     v->rows = v->data.n / width;
     v->fields = total;
+    v->table_id = id;
+    v->physical = total;
     unsigned off = 0;
     for (unsigned i = 0; i < total; ++i) {
         if (!v->columns[i].width)
@@ -796,7 +816,7 @@ static unsigned read_field(struct Slot *s, unsigned field, struct RecordField *o
     const struct Column *c = &v->columns[v->projection[field - 1]];
     const Byte *p = v->data.p + c->offset + s->row * c->width;
     unsigned x = c->width == 2 ? u16(p) : u32(p);
-    if (!x)
+    if (!x || c->binary)
         return 0;
     if (!c->text) {
         out->number = (int)(x - (c->width == 2 ? 0x8000u : 0x80000000u));
@@ -874,11 +894,20 @@ int API MsiRecordGetInteger(unsigned h, unsigned field) {
     return result;
 }
 
+static int binary_field(struct Slot *s, unsigned field) {
+    if (!s || !field || !s->view || field > s->count || (s->fields && s->fields[field].changed))
+        return 0;
+    unsigned index = s->view->projection[field - 1];
+    return s->view->columns[index].binary && key_at(s->view, index, s->row);
+}
+
 int API MsiRecordIsNull(unsigned h, unsigned field) {
     lock_slots();
     struct Slot *s = lookup(h, RECORD);
     Unit *scratch = NULL;
     struct RecordField f;
+    if (binary_field(s, field))
+        return finish(0);
     int result = !s || read_field(s, field, &f, &scratch) ||
                  (!f.text && f.number == INT32_MIN);
     discard(scratch);
@@ -935,5 +964,76 @@ unsigned API MsiRecordClearData(unsigned h) {
         free_view(s->view);
     s->view = NULL;
     clear_fields(s);
+    return finish(0);
+}
+
+// Object streams use the unprefixed CFB name Table.PrimaryKey [...], with
+// at most 31 packed UTF-16 code units (62 decoded identifier characters).
+static int append_key(struct Database *db, Unit *name, unsigned *n, unsigned id) {
+    if (!id || id >= db->pool.n / 4)
+        return 0;
+    unsigned start = db->offsets[id], len = db->offsets[id + 1] - start;
+    if (!len || *n >= 62)
+        return 0;
+    int units = MultiByteToWideChar(db->codepage, 0, (const char *)db->data.p + start,
+                                    len, name + *n, 62 - *n);
+    if (units <= 0)
+        return 0;
+    *n += units;
+    return 1;
+}
+
+static unsigned load_object(struct Slot *s, struct Stream *out) {
+    struct View *v = s->view;
+    Unit name[63];
+    unsigned n = 0, keys = 0;
+    if (!append_key(s->db, name, &n, v->table_id))
+        return NOT_SUPPORTED;
+    for (unsigned i = 0; i < v->physical; ++i) {
+        if (!v->columns[i].primary)
+            continue;
+        if (!v->columns[i].text || n >= 62)
+            return NOT_SUPPORTED;
+        name[n++] = '.';
+        if (!append_key(s->db, name, &n, key_at(v, i, s->row)))
+            return OPEN_FAILED;
+        ++keys;
+    }
+    name[n] = 0;
+    return keys && find_stream(s->db, name, out, 0) ? 0 : OPEN_FAILED;
+}
+
+unsigned API MsiRecordReadStream(unsigned h, unsigned field, Byte *out, unsigned *size) {
+    if (!size)
+        return INVALID;
+    lock_slots();
+    struct Slot *s = lookup(h, RECORD);
+    if (!s || !binary_field(s, field))
+        return finish(s ? INVALID : BAD_HANDLE);
+    struct Cursor *cursor = s->streams;
+    while (cursor && cursor->field != field)
+        cursor = cursor->next;
+    if (!cursor) {
+        cursor = allocate(sizeof(*cursor));
+        if (!cursor)
+            return finish(NO_MEMORY);
+        unsigned status = load_object(s, &cursor->data);
+        if (status) {
+            discard(cursor->data.p);
+            discard(cursor);
+            return finish(status);
+        }
+        cursor->field = field;
+        cursor->next = s->streams;
+        s->streams = cursor;
+    }
+    unsigned remaining = cursor->data.n - cursor->pos;
+    if (out) {
+        if (remaining > *size)
+            remaining = *size;
+        for (unsigned i = 0; i < remaining; ++i)
+            out[i] = cursor->data.p[cursor->pos++];
+    }
+    *size = remaining;
     return finish(0);
 }

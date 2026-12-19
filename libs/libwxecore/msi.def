@@ -24,6 +24,7 @@ EXPORTS
     MsiRecordGetInteger @116
     MsiRecordGetStringW @118
     MsiRecordIsNull @119
+    MsiRecordReadStream @120
     MsiRecordSetInteger @121
     MsiRecordSetStringA @124
     MsiRecordSetStringW @125

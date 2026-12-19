@@ -25,6 +25,7 @@ IMPORT MessageHandler MsiSetExternalUIW(MessageHandler, unsigned, void *);
 IMPORT int MsiProcessMessage(unsigned, unsigned, unsigned);
 IMPORT unsigned MsiFormatRecordW(unsigned, unsigned, Unit *, unsigned *);
 IMPORT unsigned MsiGetComponentStateW(unsigned, const Unit *, int *, int *);
+IMPORT unsigned MsiRecordReadStream(unsigned, unsigned, unsigned char *, unsigned *);
 IMPORT unsigned MsiRecordGetStringW(unsigned, unsigned, Unit *, unsigned *);
 IMPORT unsigned MsiDatabaseIsTablePersistentW(unsigned, const Unit *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -204,6 +205,34 @@ static void ansi(unsigned db) {
     if (MsiCloseHandle(package))
         ExitProcess(57);
 }
+// Set BINARY_STREAM_SIZE when the first row is a known PE payload.
+#ifdef BINARY_STREAM_SIZE
+static void streams(unsigned db) {
+    unsigned v, row, n = 0;
+    unsigned char data[509];
+    if (MsiDatabaseOpenViewW(db, L"SELECT `Data`,`Name` FROM `Binary`", &v) ||
+        MsiViewExecute(v, 0) || MsiViewFetch(v, &row) || MsiCloseHandle(v) ||
+        MsiRecordIsNull(row, 1) || MsiRecordReadStream(row, 2, data, &n) != 87 ||
+        MsiRecordReadStream(row, 1, 0, &n) || n != BINARY_STREAM_SIZE)
+        ExitProcess(90);
+    unsigned total = 0;
+    do {
+        n = sizeof(data);
+        if (MsiRecordReadStream(row, 1, data, &n) || n > sizeof(data) ||
+            (!total && (n < 2 || data[0] != 'M' || data[1] != 'Z')))
+            ExitProcess(91);
+        total += n;
+        unsigned rest = 0;
+        if (total > BINARY_STREAM_SIZE || MsiRecordReadStream(row, 1, 0, &rest) ||
+            rest != BINARY_STREAM_SIZE - total)
+            ExitProcess(92);
+    } while (n);
+    if (total != BINARY_STREAM_SIZE || MsiRecordClearData(row) ||
+        MsiRecordReadStream(row, 1, data, &n) != 87 || MsiCloseHandle(row) ||
+        MsiRecordReadStream(row, 1, data, &n) != 6)
+        ExitProcess(93);
+}
+#endif
 void mainCRTStartup(void) {
     records();
     unsigned db = 0, v = 0;
@@ -217,6 +246,9 @@ void mainCRTStartup(void) {
     if (!MsiDatabaseOpenViewW(db, L"SELECT * FROM `Property` WHERE", &v) || v)
         ExitProcess(4);
     ansi(db);
+#ifdef BINARY_STREAM_SIZE
+    streams(db);
+#endif
     bound_query(db);
     key_names(db);
     check(db, L"SELECT * FROM `Property`", PROPERTIES, 1);

@@ -9,7 +9,7 @@ printf '%s\n' 'LIBRARY msi.dll' EXPORTS 'MsiCloseHandle @8 NONAME' \
    'MsiRecordGetStringW @118 NONAME' 'MsiViewExecute @159 NONAME' \
    'MsiViewFetch @160 NONAME' 'MsiDatabaseIsTablePersistentW @165 NONAME' >"$work/msi.def"
 printf '%s\n' 'MsiCreateRecord @17 NONAME' 'MsiRecordGetFieldCount @115 NONAME' \
-    'MsiRecordGetInteger @116 NONAME' 'MsiRecordIsNull @119 NONAME' \
+    'MsiRecordGetInteger @116 NONAME' 'MsiRecordIsNull @119 NONAME' 'MsiRecordReadStream @120 NONAME' \
     'MsiRecordSetInteger @121 NONAME' 'MsiRecordSetStringA @124 NONAME' \
     'MsiRecordSetStringW @125 NONAME' 'MsiRecordClearData @167 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiDatabaseGetPrimaryKeysW @26 NONAME' 'MsiGetPropertyA @73 NONAME' 'MsiGetComponentStateW @51 NONAME' \
