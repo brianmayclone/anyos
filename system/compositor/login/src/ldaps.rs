@@ -77,7 +77,12 @@ unsafe extern "C" fn client_trust(s: *const Socket, pin: *const [u8; 32]) -> i32
 fn authenticate(p: &Profile, pass: &[u8]) -> Option<()> {
     let mut ip = [0; 4];
     let mut seed = [0; 48];
-    if net::dns(p.host, &mut ip) != 0 || !sys::random_strong(&mut seed) {
+    if let Ok(addr) = p.host.parse::<core::net::Ipv4Addr>() {
+        ip = addr.octets();
+    } else if net::dns(p.host, &mut ip) != 0 {
+        return None;
+    }
+    if !sys::random_strong(&mut seed) {
         return None;
     }
     let fd = net::tcp_connect(&ip, 636, 5000);
