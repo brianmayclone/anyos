@@ -6,7 +6,8 @@ trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY gdiplus.dll' EXPORTS GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 \
     GdipGetImageGraphicsContext GdipCreateSolidFill GdipFillRectangleI GdipSetCompositingQuality \
-    GdipGetCompositingQuality GdipDeleteBrush GdipDeleteGraphics GdipDisposeImage >"$work/gdiplus.def"
+    GdipSetSmoothingMode GdipGetSmoothingMode GdipSetCompositingMode GdipSetInterpolationMode \
+    GdipFillEllipseI GdipDrawImageRectI GdipGetCompositingQuality GdipDeleteBrush GdipDeleteGraphics GdipDisposeImage >"$work/gdiplus.def"
 for dll in kernel32 gdiplus; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done

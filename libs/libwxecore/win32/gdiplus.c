@@ -129,7 +129,7 @@ typedef struct {
 typedef struct {
     Bitmap *target;
     uintptr_t dc;
-    int quality;
+    int quality, smoothing, interpolation, compositing, text_hint, page_unit;
 } Graphics;
 enum { RGB32 = 0x22009, ARGB32 = 0x26200a, MAX_SIDE = 8192 };
 
@@ -240,7 +240,7 @@ int WIN(GdipGetImageGraphicsContext, 8) GdipGetImageGraphicsContext(Bitmap *b, G
     *out = malloc(sizeof(Graphics));
     if (!*out)
         return NO_MEMORY;
-    **out = (Graphics){b, 0, 0};
+    **out = (Graphics){.target = b, .smoothing = 3, .interpolation = 3, .page_unit = 1};
     b->busy = 1;
     return OK;
 }
@@ -298,6 +298,26 @@ int WIN(GdipGetCompositingQuality, 8) GdipGetCompositingQuality(Graphics *g, int
     *quality = g->quality;
     return OK;
 }
+
+#define GRAPHICS_PROPERTY(Name, field, first, last) \
+    int WIN(GdipSet##Name, 8) GdipSet##Name(Graphics *g, int value) { \
+        if (!g || value < first || value > last) \
+            return INVALID; \
+        g->field = value; \
+        return OK; \
+    } \
+    int WIN(GdipGet##Name, 8) GdipGet##Name(Graphics *g, int *out) { \
+        if (!g || !out) \
+            return INVALID; \
+        *out = g->field; \
+        return OK; \
+    }
+GRAPHICS_PROPERTY(SmoothingMode, smoothing, 0, 5)
+GRAPHICS_PROPERTY(InterpolationMode, interpolation, 0, 7)
+GRAPHICS_PROPERTY(CompositingMode, compositing, 0, 1)
+GRAPHICS_PROPERTY(TextRenderingHint, text_hint, 0, 5)
+GRAPHICS_PROPERTY(PageUnit, page_unit, 1, 6)
+#undef GRAPHICS_PROPERTY
 
 // GDI+ HighQuality and GammaCorrected blend in linear space at gamma 2.2.
 // round(65535 * (channel / 255)^2.2). The weighted sum fits in 32 bits
@@ -369,7 +389,52 @@ static u32 over(u32 fg, u32 bg, int quality) {
     }
     return result;
 }
-static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, int h) {
+// Interpolate premultiplied samples so transparent pixels contribute
+// neither hidden RGB values nor dark fringes at image boundaries.
+static u32 sample(const Bitmap *src, int i, int j, int w, int h, int mode) {
+    if (mode == 5 || (w == src->width && h == src->height))
+        return *pixel(src, i * src->width / w, j * src->height / h);
+    int sx = (int)(((2.0 * i + 1) * src->width * 128) / w) - 128;
+    int sy = (int)(((2.0 * j + 1) * src->height * 128) / h) - 128;
+    if (sx < 0) sx = 0;
+    if (sy < 0) sy = 0;
+    int x = sx >> 8, y = sy >> 8;
+    int right = x + 1 < src->width ? x + 1 : x;
+    int below = y + 1 < src->height ? y + 1 : y;
+    u32 ax = sx & 255, ay = sy & 255;
+    u32 colors[] = {*pixel(src, x, y), *pixel(src, right, y),
+                    *pixel(src, x, below), *pixel(src, right, below)};
+    u32 weights[] = {(256 - ax) * (256 - ay), ax * (256 - ay), (256 - ax) * ay, ax * ay};
+    u32 sum = 0, r = 0, green = 0, b = 0;
+    for (unsigned k = 0; k < 4; ++k) {
+        u32 c = colors[k];
+        u32 a = weights[k] * (src->rgb ? 255 : c >> 24);
+        sum += a;
+        r += a * ((c >> 16) & 255);
+        green += a * ((c >> 8) & 255);
+        b += a * (c & 255);
+    }
+    if (!sum)
+        return 0;
+    return (((sum + 32768) >> 16) << 24) | (((r + sum / 2) / sum) << 16) |
+           (((green + sum / 2) / sum) << 8) | ((b + sum / 2) / sum);
+}
+
+static unsigned ellipse_coverage(int x, int y, int w, int h, int mode) {
+    int nx = mode == 2 || mode >= 4 ? 8 : 1;
+    int ny = nx == 1 ? 1 : mode == 5 ? 8 : 4;
+    int inside = 0;
+    for (int j = 0; j < ny; ++j) {
+        double dy = (double)(2 * (y * ny + j) + 1) / (h * ny) - 1;
+        for (int i = 0; i < nx; ++i) {
+            double dx = (double)(2 * (x * nx + i) + 1) / (w * nx) - 1;
+            inside += dx * dx + dy * dy <= 1;
+        }
+    }
+    return (inside * 255 + nx * ny / 2) / (nx * ny);
+}
+
+static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, int h, int ellipse) {
     if (!g || w < 0 || h < 0 || w > 65535 || h > 65535)
         return INVALID;
     Bitmap *dst = g->target;
@@ -388,22 +453,30 @@ static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, 
         wxe_dc_dirty(g->dc);
 #endif
     for (int j = y < 0 ? -y : 0; j < h && y + j < dst->height; j++) {
-        int sy = src ? j * src->height / h : 0;
         for (int i = x < 0 ? -x : 0; i < w && x + i < dst->width; i++) {
             u32 *out = pixel(dst, x + i, y + j);
-            u32 fg = src ? *pixel(src, i * src->width / w, sy) : color;
+            u32 fg = src ? sample(src, i, j, w, h, g->interpolation) : color;
+            if (ellipse) {
+                unsigned coverage = ellipse_coverage(i, j, w, h, g->smoothing);
+                if (!coverage)
+                    continue;
+                fg = (fg & 0xffffff) | ((((fg >> 24) * coverage + 127) / 255) << 24);
+            }
             // The high byte of PixelFormat32bppRGB is reserved. Treat
             // both source and destination as opaque without modifying input.
             if (src && src->rgb)
                 fg |= 0xff000000u;
-            *out = over(fg, *out | (dst->rgb ? 0xff000000u : 0), g->quality);
+            *out = g->compositing ? (fg | (dst->rgb ? 0xff000000u : 0)) : over(fg, *out | (dst->rgb ? 0xff000000u : 0), g->quality);
         }
     }
     return OK;
 }
 int WIN(GdipDrawImageRectI, 24) GdipDrawImageRectI(Graphics *g, const Bitmap *b, int x, int y, int w, int h) {
-    return b ? draw(g, b, 0, x, y, w, h) : INVALID;
+    return b ? draw(g, b, 0, x, y, w, h, 0) : INVALID;
 }
 int WIN(GdipFillRectangleI, 24) GdipFillRectangleI(Graphics *g, const Brush *b, int x, int y, int w, int h) {
-    return b ? draw(g, NULL, b->argb, x, y, w, h) : INVALID;
+    return b ? draw(g, NULL, b->argb, x, y, w, h, 0) : INVALID;
+}
+int WIN(GdipFillEllipseI, 24) GdipFillEllipseI(Graphics *g, const Brush *b, int x, int y, int w, int h) {
+    return b ? draw(g, NULL, b->argb, x, y, w, h, 1) : INVALID;
 }

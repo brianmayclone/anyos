@@ -9,6 +9,12 @@ API int GdipCreateSolidFill(uint32_t, void **);
 API int GdipFillRectangleI(void *, void *, int, int, int, int);
 API int GdipSetCompositingQuality(void *, int);
 API int GdipGetCompositingQuality(void *, int *);
+API int GdipSetSmoothingMode(void *, int);
+API int GdipGetSmoothingMode(void *, int *);
+API int GdipSetCompositingMode(void *, int);
+API int GdipSetInterpolationMode(void *, int);
+API int GdipFillEllipseI(void *, void *, int, int, int, int);
+API int GdipDrawImageRectI(void *, void *, int, int, int, int);
 API int GdipDeleteBrush(void *);
 API int GdipDeleteGraphics(void *);
 API int GdipDisposeImage(void *);
@@ -38,6 +44,19 @@ void mainCRTStartup(void) {
             pixel != ((q == 2 || q == 3) ? 0xffbababa : 0xff808080))
             ExitProcess(10 + q);
     }
+    if (GdipSetCompositingMode(graphics, 1) ||
+        GdipFillRectangleI(graphics, brush, 0, 0, 1, 1) || pixel != 0x80ffffff ||
+        GdipSetSmoothingMode(graphics, 5) || GdipGetSmoothingMode(graphics, &quality) ||
+        quality != 5 || GdipFillEllipseI(graphics, brush, 0, 0, 1, 1) ||
+        (pixel >> 24) >= 128 || (pixel >> 24) < 90)
+        ExitProcess(4);
+    uint32_t samples[] = {0xff000000, 0xffffffff};
+    void *source;
+    if (GdipCreateBitmapFromScan0(2, 1, 8, 0x26200a, samples, &source) ||
+        GdipSetInterpolationMode(graphics, 3) ||
+        GdipDrawImageRectI(graphics, source, 0, 0, 1, 1) || pixel != 0xff808080 ||
+        GdipDisposeImage(source))
+        ExitProcess(5);
     if (GdipDeleteBrush(brush) || GdipDeleteGraphics(graphics) || GdipDisposeImage(image))
         ExitProcess(3);
     GdiplusShutdown(token);
