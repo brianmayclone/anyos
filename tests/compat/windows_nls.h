@@ -1,5 +1,6 @@
 // Verify the same locale and version data exposed on both Windows ABIs.
 IMPORT uint64_t VerSetConditionMask(uint64_t, unsigned, unsigned char);
+IMPORT int VerifyVersionInfoA(const unsigned *, unsigned, uint64_t);
 IMPORT int VerifyVersionInfoW(const unsigned *, unsigned, uint64_t);
 IMPORT int GetUserDefaultLocaleName(Unit *, int);
 IMPORT unsigned LocaleNameToLCID(const Unit *, unsigned);
@@ -99,6 +100,16 @@ static void test_locale(void) {
     uint64_t mask = VerSetConditionMask(VerSetConditionMask(0, 2, 3), 1, 3);
     if (!GetVersionExW(ver) || !VerifyVersionInfoW(ver, 3, mask))
         ExitProcess(201);
+    unsigned ansi[39];
+    ansi[0] = sizeof ansi;
+    if (!GetVersionExA(ansi) || !VerifyVersionInfoA(ansi, 3, mask))
+        ExitProcess(201);
+    ++ansi[1];
+    if (VerifyVersionInfoA(ansi, 3, mask) || GetLastError() != 1150)
+        ExitProcess(202);
+    ansi[0] = 148;
+    if (VerifyVersionInfoA(ansi, 3, mask) || GetLastError() != 87)
+        ExitProcess(202);
     ++ver[1];
     if (VerifyVersionInfoW(ver, 3, mask) || GetLastError() != 1150 ||
         VerifyVersionInfoW(ver, 3, 0) || GetLastError() != 87)

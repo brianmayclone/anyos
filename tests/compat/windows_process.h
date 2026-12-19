@@ -12,11 +12,28 @@ IMPORT int GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
 IMPORT void GetSystemInfo(void *);
 IMPORT uintptr_t EncodePointer(uintptr_t);
 IMPORT uintptr_t DecodePointer(uintptr_t);
+IMPORT int GetComputerNameA(char *, unsigned *);
+IMPORT int GetUserNameA(char *, unsigned *);
 IMPORT int GetComputerNameW(Unit *, unsigned *);
 IMPORT int GetUserNameW(Unit *, unsigned *);
 IMPORT unsigned char GetUserNameExW(int, Unit *, unsigned *);
 
 static void test_identity(void) {
+    char buf[1024];
+    unsigned bytes = 0;
+    if (GetComputerNameA(NULL, &bytes) || GetLastError() != 111 || bytes < 2 || bytes > sizeof buf)
+        ExitProcess(189);
+    unsigned required = bytes;
+    if (!GetComputerNameA(buf, &bytes) || bytes + 1 != required || !buf[0] || buf[bytes])
+        ExitProcess(189);
+    bytes = 1;
+    buf[0] = '!';
+    if (GetUserNameA(buf, &bytes) || GetLastError() != 122 || bytes < 2 ||
+        bytes > sizeof buf || buf[0] != '!')
+        ExitProcess(189);
+    required = bytes;
+    if (!GetUserNameA(buf, &bytes) || bytes != required || !buf[0] || buf[bytes - 1])
+        ExitProcess(189);
     // Check the relationship between the names without logging them.
     Unit computer[257], user[257], qualified[515];
     unsigned a = 257, b = 257, n = 0;

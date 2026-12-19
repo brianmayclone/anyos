@@ -120,6 +120,20 @@ mismatch:
     return 0;
 }
 
+int WIN(VerifyVersionInfoA, 16) VerifyVersionInfoA(const u32 *other, u32 fields, uint64_t mask) {
+    if (!other || *other != 156) {
+        SetLastError(87);
+        return 0;
+    }
+    // The UTF-16 CSD string is twice as large. Version predicates use
+    // the numeric header and service-pack, suite and product fields only.
+    u32 wide[71] = {0};
+    wide[0] = sizeof wide;
+    __builtin_memcpy(wide + 1, other + 1, 16);
+    __builtin_memcpy(wide + 69, other + 37, 8);
+    return VerifyVersionInfoW(wide, fields, mask);
+}
+
 // Keep system defaults independent of the current user's format and UI.
 static u16 user_language(int ui);
 u16 WIN(GetSystemDefaultLangID, 0) GetSystemDefaultLangID(void) { return 0x409; }

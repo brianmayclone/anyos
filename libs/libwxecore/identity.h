@@ -79,6 +79,33 @@ static int identity_name(u16 *out, u32 *size, int user, int qualified) {
     *size = units - (!user || qualified);
     return 1;
 }
+#ifndef _M_IX86
+__declspec(dllimport)
+#endif
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+
+static int identity_ansi(char *out, u32 *size, int user) {
+    if (!size)
+        return identity_error(87);
+    u16 name[257];
+    u32 units = 257;
+    if (!identity_name(name, &units, user, 0))
+        return 0;
+    int bytes = WideCharToMultiByte(0, 0, name, -1, NULL, 0, NULL, NULL);
+    if (!bytes)
+        return 0;
+    if (!out || *size < (u32)bytes) {
+        *size = bytes;
+        return identity_error(user ? 122 : 111);
+    }
+    if (WideCharToMultiByte(0, 0, name, -1, out, bytes, NULL, NULL) != bytes)
+        return 0;
+    // GetUserName includes the NUL, GetComputerName excludes it.
+    *size = bytes - !user;
+    return 1;
+}
+int WIN(GetComputerNameA, 8) GetComputerNameA(char *out, u32 *size) { return identity_ansi(out, size, 0); }
+int WIN(GetUserNameA, 8) GetUserNameA(char *out, u32 *size) { return identity_ansi(out, size, 1); }
 int WIN(GetComputerNameW, 8) GetComputerNameW(u16 *out, u32 *size) { return identity_name(out, size, 0, 0); }
 int WIN(GetUserNameW, 8) GetUserNameW(u16 *out, u32 *size) { return identity_name(out, size, 1, 0); }
 u8 WIN(GetUserNameExW, 12) GetUserNameExW(int format, u16 *out, u32 *size) {
