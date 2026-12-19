@@ -122,14 +122,21 @@ static U32 delay_import(U32 status, const Record *record, char *out) {
 
 static U32 thrown_name(const Record *record, char *out);
 
-static __declspec(noreturn) void fatal_record(U32 status, const Record *record) {
+static __declspec(noreturn) void fatal_record(U32 status, const Record *record, const char *stage) {
     static const char prefix[] = "WXE64: unhandled exception 0x";
     static const char delay[] = " delay import ";
-    char text[sizeof prefix + 8 + sizeof delay + 2 * NAME_LIMIT + 2];
+    char text[sizeof prefix + 8 + sizeof delay + 2 * NAME_LIMIT + 40];
     U32 n = sizeof prefix - 1;
     duplicate(text, prefix, n);
     for (unsigned i = 0; i < 8; ++i)
         text[n++] = "0123456789abcdef"[(status >> (28 - i * 4)) & 15];
+    if (status == CXX && stage) {
+        static const char tag[] = " C++ stage ";
+        duplicate(text + n, tag, sizeof tag - 1);
+        n += sizeof tag - 1;
+        for (unsigned i = 0; i < 24 && stage[i]; ++i)
+            text[n++] = stage[i];
+    }
     U32 len = delay_import(status, record, text + n + sizeof delay - 1);
     if (len) {
         duplicate(text + n, delay, sizeof delay - 1);
@@ -149,7 +156,7 @@ static __declspec(noreturn) void fatal_record(U32 status, const Record *record) 
 }
 
 static __declspec(noreturn) void fatal(U32 status) {
-    fatal_record(status, NULL);
+    fatal_record(status, NULL, NULL);
 }
 
 IMPORT U32 FlsAlloc(void (*)(void *));
@@ -230,7 +237,7 @@ EXPORT __declspec(noreturn) void terminate(void) {
     Terminate handler = set_terminate(NULL);
     if (handler)
         handler();
-    fatal(code);
+    fatal_record(code, state->record, "terminate");
 }
 
 EXPORT __declspec(noreturn) void __std_terminate(void) { terminate(); }
@@ -411,7 +418,7 @@ static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointe
         if (f == last && has_target)
             info->record->flags |= 0x20; // EXCEPTION_TARGET_UNWIND
         if ((f->land.flags & 2) && invoke(thread, f, info, target, NULL, NULL, NULL) != 1)
-            fatal(info->record->code);
+            fatal_record(info->record->code, info->record, "cleanup");
     }
     info->record->flags = flags;
 }
@@ -477,11 +484,12 @@ EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *reco
 
 enum { FRAME_LIMIT = 128 };
 static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, Dispatch **crossed,
-                           CatchTransfer *boundary) {
+                           CatchTransfer *boundary, const char **stage) {
     Context cursor;
     unsigned first = 0;
     duplicate(&cursor, info->context, sizeof(cursor));
     for (unsigned i = 0; i < FRAME_LIMIT; ++i) {
+        *stage = "catch-boundary";
         if (boundary) {
             int at = rethrow_boundary(boundary, cursor.rip);
             if (at < 0 || cursor.reg[4] > boundary->resume.reg[4])
@@ -511,8 +519,10 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         f->catch_ref = NULL;
         f->destroy = NULL;
         duplicate(&f->saved, &cursor, sizeof(cursor));
+        *stage = "stack-end";
         if (!image_at(cursor.rip, &f->image))
             return 0;
+        *stage = "unwind";
         f->function = lookup(&f->image, cursor.rip);
         if (!unwind(&f->image, cursor.rip, f->function, &cursor, &f->land, NULL) ||
             cursor.reg[4] <= f->saved.reg[4])
@@ -520,6 +530,7 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         if (!(f->land.flags & 1))
             continue;
         U64 target = 0;
+        *stage = "handler";
         int result = invoke(thread, f, info, 0, &target, frames + first, crossed);
         if (result == TRANSFERRED)
             return 2;
@@ -581,7 +592,7 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
         ThreadState *state = thread_state();
         boundary = state->rethrow;
         if ((!boundary && !state->active) || !state->record || state->record->code != CXX)
-            fatal(CXX);
+            fatal_record(CXX, NULL, "orphan-rethrow");
     }
     Record local;
     Record *record = &local;
@@ -602,7 +613,7 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     Record *old = thread->record;
     Context *previous = thread->context;
     if (++thread->depth > 8)
-        fatal(status);
+        fatal_record(status, record, "recursion");
     // A native C++ runtime sees an empty rethrow marker in its handler
     // while __current_exception still refers to the original object.
     if (!rethrow) {
@@ -615,7 +626,8 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     if (!frames)
         fatal(0xc0000017u);
     Dispatch *crossed = NULL;
-    int resume = dispatch_frames(thread, &info, frames, &crossed, boundary);
+    const char *stage = "dispatch";
+    int resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage);
     HeapFree(GetProcessHeap(), 0, frames);
     if (!resume)
         resume = UnhandledExceptionFilter(&info) == -1;
@@ -638,5 +650,5 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
             return;
         fatal(BAD_RESUME);
     }
-    fatal_record(status, record);
+    fatal_record(status, rethrow && old ? old : record, stage);
 }

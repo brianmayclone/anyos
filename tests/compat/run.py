@@ -244,6 +244,8 @@ class Guest:
             if expected != 57:
                 check(f"WXE64: unhandled exception {expected:#x}".encode() in eh,
                       f"missing Win64 exception status for {arg}")
+            if arg in ("cpp", "forged"):
+                check(b" C++ stage " in eh, f"missing C++ failure stage for {arg}")
             if arg == "cpp":
                 check(b" C++ type .H\n" in eh.replace(b"\r", b""), "missing integer throw type")
             elif arg == "forged":
