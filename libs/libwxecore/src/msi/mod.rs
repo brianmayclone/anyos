@@ -277,6 +277,7 @@ fn targets<'a>(
     db: &Streams,
     pool: &[&'a str],
     selected: &BTreeMap<&str, bool>,
+    components: &[(&str, Option<bool>)],
 ) -> Option<(String, BTreeMap<&'a str, (String, &'a str, bool)>)> {
     let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
     let feature = db.get("!Feature")?;
@@ -335,11 +336,9 @@ fn targets<'a>(
     let mut paths = BTreeMap::new();
     for r in 0..count {
         let id = text(comp, 2 * r)?;
-        let active = members.remove(id)?;
-        if id.is_empty()
-            || word(comp, 2 * (3 * count + r))? != 0x8000
-            || word(comp, 2 * (4 * count + r))? != 0
-        {
+        let (costed_id, enabled) = *components.get(r)?;
+        let active = members.remove(id)? && enabled?;
+        if id != costed_id || id.is_empty() || word(comp, 2 * (3 * count + r))? != 0x8000 {
             return None;
         }
         let key = text(comp, 2 * (5 * count + r))?;
@@ -397,6 +396,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!_StringPool"
                     | "!Property"
                     | "!Directory"
+                    | "!CustomAction"
                     | "!File"
                     | "!Component"
                     | "!Feature"
@@ -428,30 +428,58 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     if !safe(name) || !product_code(code) {
         return None;
     }
+    let preview = sequence::cost(db, options, true)?;
     let mut install = false;
+    let mut finalized = false;
     for step in sequence::steps(db, &pool)? {
-        if !step.condition.is_empty() || step.order <= 0 {
+        let property = preview.property_actions.contains(&step.name);
+        if (!property && !step.condition.is_empty()) || step.order <= 0 {
             return None;
         }
         match step.name {
-            "InstallFiles" => install = true,
-            "CostInitialize" | "FileCost" | "CostFinalize" | "ValidateProductID"
-            | "InstallValidate" | "InstallInitialize" | "ProcessComponents"
-            | "UnpublishFeatures" | "RemoveFiles" | "RegisterUser" | "RegisterProduct"
-            | "PublishFeatures" | "PublishProduct" | "InstallFinalize" => {}
+            "InstallFiles" => {
+                if !finalized {
+                    return None;
+                }
+                install = true;
+            }
+            "CostFinalize" => finalized = true,
+            "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
+            | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures" | "RemoveFiles"
+            | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
+            | "InstallFinalize" => {}
+            _ if property => continue,
             _ => return None,
+        }
+        if property {
+            // A custom action cannot shadow a standard action.
+            return None;
         }
     }
     if !install {
         return None;
     }
-    let preview = sequence::with_options(db, options)?;
     let selection = preview
         .features
         .into_iter()
         .map(|(id, active)| Some((id, active?)))
         .collect::<Option<BTreeMap<_, _>>>()?;
-    let (directory, paths) = targets(db, &pool, &selection)?;
+    // Removal has only the receipt's feature list. Never install a
+    // component set that cannot be reproduced from that list.
+    if !options.values.is_empty() || selection.len() > 1 {
+        let mut replay = options::Options::default();
+        if selection.len() > 1 {
+            let ids = selection
+                .iter()
+                .filter_map(|(&k, &v)| v.then_some(k))
+                .collect::<Vec<_>>();
+            replay.values.insert("ADDLOCAL".into(), ids.join(","));
+        }
+        if sequence::cost(db, &replay, true)?.components != preview.components {
+            return None;
+        }
+    }
+    let (directory, paths) = targets(db, &pool, &selection, &preview.components)?;
     let mut missing = paths.clone();
     let media = db.get("!Media")?;
     if !matches!(media.len(), 12 | 14) || word(media, 0)? != 0x8001 {

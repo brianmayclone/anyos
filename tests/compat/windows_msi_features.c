@@ -17,7 +17,12 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
         ExitProcess(result);
     if ((GetFileAttributesW(BASE L"\\hello.txt") != UINT32_MAX) != main)
         ExitProcess(stage + 1);
-    if ((GetFileAttributesW(BASE L"\\second.txt") != UINT32_MAX) != extra)
+    int optional_file = extra;
+#ifdef WXE_CONDITIONAL_MSI
+    // The feature remains installed, but this component has a false condition.
+    optional_file = 0;
+#endif
+    if ((GetFileAttributesW(BASE L"\\second.txt") != UINT32_MAX) != optional_file)
         ExitProcess(stage + 2);
     if (GetFileAttributesW(BASE L"\\shared.txt") == UINT32_MAX)
         ExitProcess(stage + 3);

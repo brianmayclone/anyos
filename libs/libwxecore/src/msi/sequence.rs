@@ -1,4 +1,4 @@
-//! Read-only costing preview for Windows Installer execute sequences.
+//! Component costing for Windows Installer previews and file transactions.
 //! Never run a custom-action binary or assume an unknown condition is true.
 use super::{word, Streams};
 use alloc::{collections::BTreeMap, vec::Vec};
@@ -219,7 +219,22 @@ fn selected<'a>(
     Some(result)
 }
 
+// Type 51 copies an already formatted value. Only accept literals and
+// single property references. File, environment and component references
+// require a later phase and must not silently become empty strings.
+fn formatted<'a>(value: &'a str, props: &Props<'a>) -> Option<&'a str> {
+    if !value.contains(['[', ']', '{', '}']) {
+        return Some(value);
+    }
+    let id = value.strip_prefix('[')?.strip_suffix(']')?;
+    if !identifier(id) {
+        return None;
+    }
+    props.get(id).copied()
+}
+
 pub struct Preview<'a> {
+    pub(super) property_actions: Vec<&'a str>,
     pub actions: usize,
     pub custom_actions: usize,
     pub features: Vec<(&'a str, Option<bool>)>,
@@ -234,10 +249,27 @@ pub(super) fn with_options<'a>(
     db: &'a Streams,
     options: &super::options::Options,
 ) -> Option<Preview<'a>> {
+    cost(db, options, false)
+}
+
+pub(super) fn cost<'a>(
+    db: &'a Streams,
+    options: &super::options::Options,
+    strict: bool,
+) -> Option<Preview<'a>> {
     let pool = super::strings(db)?;
     let actions = ordered_steps(db, &pool)?;
     // Windows 10's Windows Installer compatibility value (Microsoft KB 3202260).
-    let mut props = Props::from([("VersionNT", "603"), ("VersionNT64", "603")]);
+    let mut props = Props::from([
+        ("VersionNT", "603"),
+        ("VersionNT64", "603"),
+        ("WindowsVolume", r"C:\"),
+        ("WindowsFolder", r"C:\Windows\"),
+        ("ProgramFilesFolder", r"C:\Program Files (x86)\"),
+        ("CommonFilesFolder", r"C:\Program Files (x86)\Common Files\"),
+        ("ProgramFiles64Folder", r"C:\Program Files\"),
+        ("CommonFiles64Folder", r"C:\Program Files\Common Files\"),
+    ]);
     if let Some(data) = db.get("!Property") {
         let n = data.len() / 4;
         if data.len() != n * 4 {
@@ -265,11 +297,15 @@ pub(super) fn with_options<'a>(
             let ty = word(table, 2 * (rows + r))? ^ 0x8000;
             let source = *pool.get(word(table, 2 * (2 * rows + r))?)?;
             let target = *pool.get(word(table, 2 * (3 * rows + r))?)?;
+            if strict && (ty != 51 || super::long(table, 8 * rows + r * 4)? != 0) {
+                return None;
+            }
             if !identifier(name) || custom.insert(name, (ty, source, target)).is_some() {
                 return None;
             }
         }
     }
+    let mut property_actions = Vec::new();
     for action in &actions {
         if action.order <= 0 {
             continue;
@@ -283,15 +319,39 @@ pub(super) fn with_options<'a>(
         if ty != 51 || !identifier(key) || matches!(key, "VersionNT" | "VersionNT64") {
             continue;
         }
-        match condition(action.condition, &props) {
-            Some(false) => {}
-            Some(true) if !value.contains(['[', ']']) => {
-                props.insert(key, value);
+        if strict {
+            // The file transaction can use auxiliary properties in conditions.
+            // Changing an install directory or feature selection is not a
+            // property-only operation and must never be treated as one.
+            let dirs = db.get("!Directory")?;
+            if !key
+                .bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+                || matches!(
+                    key,
+                    "ADDLOCAL" | "INSTALLLEVEL" | "REMOVE" | "REINSTALL" | "ALLUSERS" | "REBOOT"
+                )
+                || (0..dirs.len() / 6)
+                    .any(|i| word(dirs, 2 * i).and_then(|k| pool.get(k)).copied() == Some(key))
+            {
+                return None;
             }
+        }
+        let value = formatted(value, &props);
+        match (condition(action.condition, &props), value) {
+            (Some(false), _) => {}
+            (Some(true), Some(v)) => {
+                props.insert(key, v);
+            }
+            _ if strict => return None,
             _ => {
                 props.remove(key);
             }
         }
+        property_actions.push(action.name);
+    }
+    if strict && property_actions.len() != custom.len() {
+        return None;
     }
     let table = db.get("!Component")?;
     let rows = table.len() / 12;
@@ -308,6 +368,7 @@ pub(super) fn with_options<'a>(
         components.push((key, condition(expr, &props)));
     }
     Some(Preview {
+        property_actions,
         actions: actions.len(),
         custom_actions: custom.len(),
         features: selected(db, &pool, &props)?,
@@ -342,6 +403,23 @@ mod tests {
         assert_eq!(condition("NOT (OPTION AND 1)", &p), Some(false));
         assert_eq!(condition("(X OR OPTION", &p), None);
     }
+    #[test]
+    fn copy_property_without_expanding_twice() {
+        let p = Props::from([("Source", "[Nested]"), ("Nested", "text")]);
+        assert_eq!(formatted("[Source]", &p), Some("[Nested]"));
+        assert_eq!(formatted("[Nested]", &p), Some("text"));
+        for invalid in [
+            "[Unknown]",
+            "[Source][Nested]",
+            "[#File]",
+            "[%TEMP]",
+            "[~]",
+            "[]",
+        ] {
+            assert_eq!(formatted(invalid, &p), None);
+        }
+    }
+
     #[test]
     fn immediate_property_precedes_costing() {
         let mut db = Streams::new();

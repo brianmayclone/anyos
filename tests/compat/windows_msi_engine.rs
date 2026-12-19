@@ -166,3 +166,23 @@ fn shared_component() {
         assert!(pkg.files.iter().any(|(path,_)| path==name));
     }
 }
+
+#[test]
+#[ignore = "Set WXE_TEST_CONDITIONAL_MSI to the package from build-msi-conditional.sh"]
+fn conditional_component() {
+    let data = std::fs::read(std::env::var("WXE_TEST_CONDITIONAL_MSI").unwrap()).unwrap();
+    msi::preview_with_properties(&data, "ADDLOCAL=ALL", |p| {
+        assert_eq!(p.custom_actions, 1);
+        assert!(p.features.iter().all(|(_, v)| *v == Some(true)));
+        assert!(p.components.contains(&("Example", Some(true))));
+        assert!(p.components.contains(&("Optional", Some(false))));
+    })
+    .unwrap();
+    assert!(msi::parse(&data).is_some());
+    // An unresolved reference cannot select a component or become a path.
+    let mut broken = data.clone();
+    let reference = b"[ProgramFilesFolder]";
+    let pos = broken.windows(reference.len()).position(|w| w == reference).unwrap();
+    broken[pos + 1] = b'X';
+    assert!(msi::parse(&broken).is_none());
+}
