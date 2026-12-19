@@ -47,3 +47,26 @@ spaces, periods, underscores and hyphens up to 48 characters. Invalid
 labels suppress publication. `ANYOS_VM_PREVIEW=0` always takes precedence.
 Never export a label across unrelated tests. A running agent appears only
 while it has a published guest. Compiles and offline tests have no desktop.
+
+## Private HTTPS with Tailscale Serve
+
+Run a second listener under the same OS user as the preview producers.
+Replace the example hostname with the machine's full tailnet DNS name.
+Choose an unused HTTPS port. The HTTPS origin must match the proxy
+authority exactly.
+
+```sh
+python3 scripts/vm-live/server.py --port 18792 --proxy-authority host.example.ts.net:8446
+```
+
+In a second shell, configure [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve).
+
+```sh
+tailscale serve --bg --https=8446 http://127.0.0.1:18792
+tailscale serve status
+```
+
+Open the reported HTTPS URL from a permitted tailnet device. Everyone with
+access to this endpoint can view published desktops. Restrict access using
+tailnet policy. Keep the listener on loopback and avoid public forwarding.
+To stop just this endpoint, run `tailscale serve --https=8446 off`.

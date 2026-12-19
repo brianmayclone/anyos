@@ -2,6 +2,7 @@
 """Read-only local viewer. Never connects to a VM monitor or executes commands."""
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import fcntl
 import ipaddress
 import json
 from pathlib import Path
@@ -49,11 +50,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.headers.get("Host", "").split(":")[0] != self.server.server_address[0]:
-            return self.send_error(403)
-        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+        hosts = self.headers.get_all("Host", [])
+        if len(hosts) != 1 or hosts[0].lower() not in self.server.authorities:
             return self.send_error(403)
         path = self.path.partition("?")[0]
+        landing = (path == "/" and self.headers.get("Sec-Fetch-Mode") == "navigate"
+                   and self.headers.get("Sec-Fetch-Dest") == "document")
+        if self.headers.get("Sec-Fetch-Site") == "cross-site" and not landing:
+            return self.send_error(403)
         try:
             if path == "/":
                 payload, kind = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
@@ -87,11 +91,18 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8792)
     parser.add_argument("--allow", default="127.0.0.0/8")
+    parser.add_argument("--proxy-authority", help="Exact HTTPS host[:port] accepted on loopback")
     args = parser.parse_args()
     network = ipaddress.IPv4Network(args.allow)
     host = ipaddress.IPv4Address(args.bind)
     if host not in network or not network.is_private or host.is_unspecified:
         parser.error("Use a private interface address and its local subnet")
+
+    if args.proxy_authority and (
+        not host.is_loopback or not network.is_loopback or
+        not re.fullmatch(r"[a-zA-Z0-9.-]+(:[0-9]{1,5})?", args.proxy_authority)
+    ):
+        parser.error("Proxy mode requires a loopback listener and an explicit authority")
 
     class Server(ThreadingHTTPServer):
         def verify_request(self, sock, client):
@@ -99,12 +110,23 @@ def main():
             return ipaddress.IPv4Address(client[0]) in network
 
     with Server((str(host), args.port), Handler) as server:
+        server.authorities = {str(host), f"{host}:{server.server_port}"}
+        if args.proxy_authority:
+            server.authorities.add(args.proxy_authority.lower())
         ROOT.mkdir(mode=0o700, exist_ok=True)
-        (ROOT / "enabled").touch()
-        try:
-            server.serve_forever()
-        finally:
-            (ROOT / "enabled").unlink(missing_ok=True)
+        # Multiple listeners may serve the same preview producers.
+        with (ROOT / "listeners.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            (ROOT / "enabled").touch()
+            try:
+                server.serve_forever()
+            finally:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    (ROOT / "enabled").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
