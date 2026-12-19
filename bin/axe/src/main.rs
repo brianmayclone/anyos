@@ -61,6 +61,55 @@ fn binder_test() -> ! {
     process::exit(1)
 }
 
+// Startup only reads small headers. APK signature checks belong to the Store.
+fn check_runtime(report: bool) -> bool {
+    use anyos_std::fs::{File, Read};
+    let mut ok = true;
+    for path in libaxe::RUNTIME.into_iter().chain([
+        "/System/axe/system/bin/axe-runtime",
+        "/System/axe/system/lib64/libbinder.so",
+        "/System/axe/system/lib64/libhwui.so",
+    ]) {
+        let ready = libaxe::probe(path) == Some(true);
+        if report || !ready {
+            println!(
+                "{}  {}",
+                path,
+                if ready {
+                    "ELF64 x86_64"
+                } else {
+                    "missing or invalid ELF"
+                }
+            );
+        }
+        ok &= ready;
+    }
+    for path in [
+        "/System/axe/system/framework/core-oj.jar",
+        "/System/axe/system/framework/core-libart.jar",
+        "/System/axe/system/framework/framework.jar",
+        "/System/axe/system/framework/framework-res.apk",
+    ] {
+        let mut header = [0; 4];
+        let ready = File::open(path)
+            .and_then(|mut file| file.read(&mut header))
+            .is_ok_and(|n| n == 4 && header == *b"PK\x03\x04");
+        if report || !ready {
+            println!(
+                "{}  {}",
+                path,
+                if ready {
+                    "ZIP"
+                } else {
+                    "missing or invalid ZIP"
+                }
+            );
+        }
+        ok &= ready;
+    }
+    ok
+}
+
 fn main() {
     let mut buf = [0; 512];
     let raw = process::args(&mut buf);
@@ -94,24 +143,18 @@ fn main() {
                 process::exit(1)
             }
             println!("AXE: local NativeActivity runtime prepared");
+            if anyos_std::fs::lstat("/System/axe/system/bin/axe-runtime", &mut info) == 0
+                || anyos_std::fs::lstat("/System/axe/SHA256SUMS", &mut info) == 0
+            {
+                if !check_runtime(false) {
+                    process::exit(1)
+                }
+                println!("AXE: local Android 14 ART runtime prepared");
+            }
         }
         ["doctor"] => {
-            println!("AXE experimental. Runtime ELF headers only.");
-            let mut ok = true;
-            for path in libaxe::RUNTIME {
-                let result = libaxe::probe(path);
-                ok &= result == Some(true);
-                println!(
-                    "{}  {}",
-                    path,
-                    match result {
-                        Some(true) => "ELF64 x86_64",
-                        Some(false) => "unexpected header",
-                        None => "missing or unreadable",
-                    }
-                );
-            }
-            if !ok {
+            println!("AXE experimental. Runtime ELF and ZIP headers only.");
+            if !check_runtime(true) {
                 process::exit(1)
             }
         }

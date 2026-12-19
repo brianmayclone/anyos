@@ -69,6 +69,13 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   // Only accepted package IDs may enter a preverified runtime profile.
   // Never construct a class path or native library path from a request.
   extern char *getenv(const char *);
+#ifdef AXE_RELEASE
+  // Production images contain only the Store runtime. Fixture profiles,
+  // upstream test APKs and synthetic records are private test artifacts.
+  if (!getenv("AXE_FRAME_FD") || !getenv("AXE_PACKAGE") ||
+      __builtin_strcmp(getenv("AXE_PACKAGE"), "org.anyos.axe.fdroid.aegis"))
+    _exit(64);
+#endif
   if (getenv("AXE_FRAME_FD")) {
     const char *package = getenv("AXE_PACKAGE");
     if (!package) _exit(64);

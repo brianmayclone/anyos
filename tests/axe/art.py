@@ -152,12 +152,23 @@ def profiles(directory, work, out):
     (work / "profiles.h").write_text("".join(declarations))
 
 
-def stage(image, work, out, aegis=None, apps=None):
+def stage(image, work, out, aegis=None, apps=None, *, release=False, jni_header=None):
+    framework = release or aegis is not None
+    def notice(apex, name):
+        if release:
+            dest = out / "licenses" / (name.rsplit(".", 1)[0] + ".html.gz")
+            unpack(apex, "assets/NOTICE.html.gz", dest)
+    notice(out / "runtime.apex", "runtime")
     with (out / "runtime.apex").open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != (
                 "f5c29f27b3d0cd0fe297e6f46dcbfba89485549086599348d90ca075f2eab3fa"):
             raise RuntimeError("expected the Android 14 Bionic test runtime")
     lib = out / "system/lib64"
+    if release:
+        unpack(out / "runtime.apex", "apex_payload.img", work / "runtime.img")
+        dump(work / "runtime.img", "/bin/linker64", out / "system/bin/linker64")
+        for name in ("libc", "libdl", "libm"):
+            dump(work / "runtime.img", "/lib64/bionic/" + name + ".so", lib / (name + ".so"))
     for name in ("heapprofd_client_api libprocinfo libz libpackagelistparser libpcre2 "
                  "libprocessgroup libcgrouprc libselinux libtombstoned_client").split():
         dump(image, f"/system/lib64/{name}.so", lib / f"{name}.so")
@@ -176,6 +187,7 @@ def stage(image, work, out, aegis=None, apps=None):
         if apex.endswith(".capex"):
             unpack(source, "original_apex", work / "art.apex")
             source = work / "art.apex"
+        notice(source, apex)
         unpack(source, "apex_payload.img", payload)
         for name in libs.split():
             dump(payload, f"/lib64/{name}.so", lib / f"{name}.so")
@@ -193,6 +205,9 @@ def stage(image, work, out, aegis=None, apps=None):
     unpack(out / "runtime.apex", "apex_payload.img", payload)
     dump(payload, "/lib64/bionic/libdl_android.so", lib / "libdl_android.so")
     for name, digest in PLATFORM.items():
+        if release:
+            dump(image, "/system/lib64/" + name + ".so", lib / (name + ".so"))
+            continue
         if aegis is not None and name in ("libbinder", "libbinder_ndk", "libcutils"):
             continue
         data = base64.b64decode(subprocess.check_output(
@@ -200,7 +215,7 @@ def stage(image, work, out, aegis=None, apps=None):
         if hashlib.sha256(data).hexdigest() != digest:
             raise RuntimeError(f"invalid Android platform library {name}")
         (lib / f"{name}.so").write_bytes(data)
-    jni = base64.b64decode(subprocess.check_output([
+    jni = jni_header if jni_header is not None else base64.b64decode(subprocess.check_output([
         "curl", "-fsSL", "https://android.googlesource.com/platform/libnativehelper/"
         "+/android-14.0.0_r1/include_jni/jni.h?format=TEXT"]))
     if hashlib.sha256(jni).hexdigest() != "c88ce2cb6ce10378cd4c706a3a2ad017794aedb9314ddcc341e39b470cdb601a":
@@ -215,8 +230,8 @@ def stage(image, work, out, aegis=None, apps=None):
         "-lc", "-llog", "-lnativehelper"
     ]
     subprocess.run(compiler + ["-o", str(out / "system/bin/art-probe")], check=True)
-    if aegis is not None:
-        data = verified_aegis(aegis)
+    if framework:
+        data = verified_aegis(aegis) if aegis is not None else None
         profiles(apps, work, out)
         stage_graphics(image, lib)
         stage_fonts(image, work, out)
@@ -260,6 +275,7 @@ def stage(image, work, out, aegis=None, apps=None):
             if apex.endswith(".capex"):
                 unpack(source, "original_apex", work / "module.apex")
                 source = work / "module.apex"
+            notice(source, apex)
             unpack(source, "apex_payload.img", payload)
             for jar in libs.split():
                 dump(payload, "/javalib/" + jar, out / "system/framework" / jar)
@@ -283,18 +299,25 @@ def stage(image, work, out, aegis=None, apps=None):
         dump(image, "/system/framework/framework.jar", out / "system/framework/framework.jar")
         dump(image, "/system/apex/com.android.conscrypt.capex", work / "conscrypt.capex")
         unpack(work / "conscrypt.capex", "original_apex", work / "conscrypt.apex")
+        notice(work / "conscrypt.apex", "conscrypt")
         unpack(work / "conscrypt.apex", "apex_payload.img", payload)
         for name in ("libssl.so", "libjavacrypto.so"):
             dump(payload, "/lib64/" + name, lib / name)
         dump(payload, "/javalib/conscrypt.jar", out / "system/framework/conscrypt.jar")
-        app = out / "system/app/Aegis"
-        app.mkdir(parents=True, exist_ok=True)
-        (app / "Aegis.apk").write_bytes(data)
+        if data is not None:
+            app = out / "system/app/Aegis"
+            app.mkdir(parents=True, exist_ok=True)
+            (app / "Aegis.apk").write_bytes(data)
+        if release:
+            compiler.append("-DAXE_RELEASE")
         subprocess.run(compiler + ["-DAXE_AEGIS", "-lbinder_ndk", "-lbinder", "-landroidfw", "-lutils",
                                    "-lcutils", "-lhwui", "-landroid_runtime", "-lcrypto", "-o", str(out / "system/bin/aegis-probe")],
                        check=True)
         # Install the fixed runtime independently of the CLI diagnostic.
-        shutil.copyfile(out / "system/bin/aegis-probe", out / "system/bin/axe-runtime")
+        if release:
+            (out / "system/bin/aegis-probe").rename(out / "system/bin/axe-runtime")
+        else:
+            shutil.copyfile(out / "system/bin/aegis-probe", out / "system/bin/axe-runtime")
         (out / "system/bin/axe-profiles").write_text("org.anyos.axe.fdroid.aegis\n")
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(

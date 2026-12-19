@@ -15,6 +15,37 @@ The anyOS test uses the separate activity executable and the library inside
 Orbit.apk. Run `axe play`, tap the moving planet to light a score indicator,
 switch focus away and back to verify pause and resume, then close the window.
 
+## Standard x86-64 image
+
+Linux x86-64 builds stage the Android 14 userspace automatically alongside
+Orbit. This experimental compatibility layer supports only selected
+profiles. It does not boot an Android OS or include third-party apps.
+See [NOTICE.md](NOTICE.md) for the source and license inventory.
+Use a clean build directory and disable the optional framework with
+`-DANYOS_AXE_RUNTIME=OFF` for NativeActivity-only development.
+
+Python 3.11+, debugfs, curl, clang, LLD and system C headers are required.
+The first build fetches hash-pinned archives into
+`$HOME/.cache/anyos/axe`. Set `ANYOS_AXE_CACHE` to change this directory.
+Allow 1 GiB for downloads, 2.5 GiB temporary build space and 205 MiB
+in the image. An existing JDK 21 can be selected using `JAVA_HOME`.
+Otherwise the build downloads a pinned Linux x64 OpenJDK toolchain.
+After populating the cache, use `ANYOS_AXE_OFFLINE=1` for a network-free
+rebuild. Corrupt or incomplete input archives abort staging.
+
+```sh
+python3 tests/axe/test_release.py build/sysroot/System/axe
+```
+
+This checks the reviewed file inventory, digests and compressed notices
+and rejects diagnostic packages. At boot, `axe prepare` reads only small
+headers. Run `axe doctor` and `axe java` to test headers and a real ART
+Java call, then install Aegis from the Store. An empty temporary vault
+is expected. User data is discarded when closing the window.
+
+The remaining sections describe private test workloads. Do not mix their
+application fixtures or diagnostic executables into the release image.
+
 ## Independent C++ example
 
 `tests/axe/build-sample.sh "$out"` downloads the AOSP 14 API headers and the
@@ -53,8 +84,8 @@ The minimal test image lacks the generated linker configuration and can
 emit a warning before the marker.
 
 Use `--bionic` with [the guest test](../compat/axe_guest.py) to run both
-commands before the window tests. The standard image does not bundle the
-AOSP runtime. Orbit and Colors still use the small AXE activity host.
+commands before the window tests. The standard image omits the private
+Bionic probe. Orbit and Colors use the small AXE activity host.
 
 ## AXE Binder probe
 

@@ -1025,6 +1025,7 @@ if(ANYOS_ARCH STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
       VERBATIM
     )
     list(APPEND RUST_USER_BINS ${AXE_ACTIVITY} ${AXE_ORBIT})
+    include("${CMAKE_SOURCE_DIR}/cmake/AXE.cmake")
   endif()
 endif()
 add_rust_user_program(vfsstress)
