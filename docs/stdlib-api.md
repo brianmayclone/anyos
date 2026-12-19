@@ -243,6 +243,7 @@ pub struct Child {
 | `set_critical` | `fn set_critical()` | Mark current thread as critical (won't be killed by OOM). |
 | `random` | `fn random(buf: &mut [u8]) -> u32` | Fill buffer with random bytes (max 256). Returns bytes written. |
 | `set_serial_verbose` | `fn set_serial_verbose(enable: bool) -> u32` | Enable/disable verbose serial output (driver messages). |
+| `usb_media_modes` | `fn usb_media_modes() -> Option<Vec<UsbMediaMode>>` | Read up to 32 representative USB audio and camera modes using sysinfo command 11. Requires device access. This passive snapshot does not indicate stream availability or grant recording permission. |
 | `devlist` | `fn devlist(buf: &mut [u8]) -> u32` | List detected devices (64-byte entries). Returns device count. |
 | `get_crash_info` | `fn get_crash_info(tid: u32, buf: &mut [u8]) -> u32` | Retrieve crash report for a terminated thread. Returns bytes written or 0 if none. |
 | `pipe_list` | `fn pipe_list(buf: &mut [u8]) -> u32` | List active pipes (80-byte entries). Returns pipe count. |

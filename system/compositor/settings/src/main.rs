@@ -49,6 +49,7 @@ struct AppState {
     sidebar_panel_id: u32,
     win_id: u32,
     title_label_id: u32,
+    media_watch: Option<page_devices::MediaWatch>,
     mixer_watch: Option<page_sound::MixerWatch>,
     rdp_watch: Option<page_rdp::FingerprintWatch>,
 }
@@ -73,6 +74,7 @@ fn main() {
     let start_page = match command.split_whitespace().last().unwrap_or("") {
         "--update" => BuiltinId::Update,
         "--sound" => BuiltinId::Sound,
+        "--devices" => BuiltinId::Devices,
         "--rdp" => BuiltinId::Rdp,
         _ => BuiltinId::Dashboard,
     };
@@ -203,6 +205,7 @@ fn main() {
             sidebar_panel_id: sidebar_panel.id(),
             win_id: win.id(),
             title_label_id: title_lbl.id(),
+            media_watch: None,
             mixer_watch: None,
             rdp_watch: None,
         });
@@ -260,6 +263,7 @@ fn main() {
 }
 
 fn quit() {
+    app().media_watch = None;
     app().mixer_watch = None;
     app().rdp_watch = None;
     page_update::shutdown();
@@ -334,6 +338,7 @@ fn switch_page(idx: usize) {
     }
 
     let old_idx = s.active_idx;
+    s.media_watch = None;
     s.mixer_watch = None;
     s.rdp_watch = None;
     s.active_idx = idx;
@@ -389,7 +394,7 @@ fn build_page(idx: usize) {
         BuiltinId::Dock => page_dock::build(scroll),
         BuiltinId::Sound => page_sound::build(scroll, &mut s.mixer_watch),
         BuiltinId::Apps => page_apps::build(scroll),
-        BuiltinId::Devices => page_devices::build(scroll),
+        BuiltinId::Devices => page_devices::build(scroll, &mut s.media_watch),
         BuiltinId::Keyboard => page_keyboard::build(scroll),
         BuiltinId::Mouse => page_mouse::build(scroll),
         BuiltinId::Network => page_network::build(scroll),
@@ -450,6 +455,7 @@ pub(crate) fn refresh_after_language_change() {
 pub(crate) fn invalidate_all_pages() {
     page_display_multimon::rollback_pending();
     let s = app();
+    s.media_watch = None;
     s.mixer_watch = None;
     s.rdp_watch = None;
     let tc = ui::theme::colors();

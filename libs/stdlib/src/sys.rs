@@ -785,3 +785,68 @@ pub fn monitor_edid(id: u32) -> crate::Vec<u8> {
     v.extend_from_slice(&buf[..len]);
     v
 }
+
+/// Passive USB stream inventory. Discovery never starts a transfer or grants
+/// recording permission. Addresses may change or be reused after hotplug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsbMediaFormat {
+    Mjpeg,
+    Yuy2,
+    PcmInput,
+    PcmOutput,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsbMediaMode {
+    pub format: UsbMediaFormat,
+    pub interface: u8,
+    pub alternate: u8,
+    pub endpoint: u8,
+    pub isochronous: bool,
+    pub format_index: u8,
+    pub frame_index: u8,
+    pub width_or_channels: u16,
+    pub height_or_bits: u16,
+    /// UVC interval in 100 ns units or UAC sample rate in Hz.
+    pub interval_or_hz: u32,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub address: u8,
+    pub port: u8,
+    pub packet_size: u16,
+}
+
+/// Read up to 32 representative video and audio modes. Requires device access.
+pub fn usb_media_modes() -> Option<alloc::vec::Vec<UsbMediaMode>> {
+    let mut buf = [0; 32 * 24];
+    let count = sysinfo(11, &mut buf) as usize;
+    if count > 32 { return None; }
+    let mut rows = alloc::vec::Vec::with_capacity(count);
+    for b in buf.chunks_exact(24).take(count) {
+        let word = |p: usize| u16::from_le_bytes([b[p], b[p + 1]]);
+        rows.push(UsbMediaMode {
+            format: match (b[0], b[5]) {
+                (1, 1) => UsbMediaFormat::Mjpeg,
+                (1, 2) => UsbMediaFormat::Yuy2,
+                (2, 3) => UsbMediaFormat::PcmInput,
+                (3, 3) => UsbMediaFormat::PcmOutput,
+                _ => continue,
+            },
+            interface: b[1],
+            alternate: b[2],
+            endpoint: b[3],
+            isochronous: b[4] == 1,
+            format_index: b[6],
+            frame_index: b[7],
+            width_or_channels: word(8),
+            height_or_bits: word(10),
+            interval_or_hz: u32::from_le_bytes(b[12..16].try_into().unwrap()),
+            vendor_id: word(16),
+            product_id: word(18),
+            address: b[20],
+            port: b[21],
+            packet_size: word(22),
+        });
+    }
+    Some(rows)
+}

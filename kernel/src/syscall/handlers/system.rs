@@ -228,6 +228,20 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         }
         2 => crate::arch::hal::cpu_count() as u32,
         10 => crate::task::scheduler::has_system_mcp_parent() as u32,
+        #[cfg(target_arch = "x86_64")]
+        11 => {
+            use crate::drivers::usb;
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+                return u32::MAX;
+            }
+            let mut rows = [0; 32 * usb::media::RECORD];
+            let capacity = rows.len().min(buf_size as usize);
+            let n = usb::media_devices(&mut rows[..capacity]);
+            if n > 0 && !copy_to_user_bytes(buf_ptr, &rows[..n], capacity) {
+                return u32::MAX;
+            }
+            (n / usb::media::RECORD) as u32
+        }
         9 => {
             if buf_ptr == 0 || buf_size < 72 { return u32::MAX; }
             let Some(request) = copy_user_bytes(buf_ptr, 4, 4) else { return u32::MAX };

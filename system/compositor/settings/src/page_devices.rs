@@ -83,7 +83,7 @@ const GROUP_ORDER: &[u8] = &[
 // ── Build ───────────────────────────────────────────────────────────────────
 
 /// Build the Devices settings panel. Returns the panel View ID.
-pub fn build(parent: &ui::ScrollView) -> u32 {
+pub fn build(parent: &ui::ScrollView, watch: &mut Option<MediaWatch>) -> u32 {
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
@@ -95,6 +95,10 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         i18n::t("Connected hardware and drivers"),
     );
 
+    if let Some(modes) = sys::usb_media_modes() {
+        usb_media(&panel, &modes);
+        *watch = Some(MediaWatch { modes, timer: ui::set_timer_raw(800, refresh_media, 0) });
+    }
     let devices = enumerate_devices();
 
     if devices.is_empty() {
@@ -360,4 +364,59 @@ fn enumerate_devices() -> Vec<DeviceInfo> {
     }
 
     devices
+}
+
+/// Keep passive descriptor discovery separate from operational drivers.
+fn usb_media(panel: &ui::View, modes: &[sys::UsbMediaMode]) {
+    use sys::UsbMediaFormat::*;
+    if modes.is_empty() { return; }
+    layout::section_title(panel, i18n::t("USB video and audio"));
+    let card = layout::build_auto_card(panel);
+    for (i, mode) in modes.iter().enumerate() {
+        if i > 0 { layout::build_separator(&card); }
+        let a = mode.width_or_channels;
+        let b = mode.height_or_bits;
+        let rate = mode.interval_or_hz;
+        let (icon, name, details) = match mode.format {
+            Mjpeg | Yuy2 => {
+                let format = if mode.format == Mjpeg { "MJPEG" } else { "YUY2" };
+                ("camera", "Camera", format!("{} · {} × {} · {} fps", format, a, b, 10_000_000 / rate.max(1)))
+            }
+            PcmInput | PcmOutput => {
+                let (icon, name) = if mode.format == PcmInput {
+                    ("microphone", "Audio input")
+                } else {
+                    ("volume", "Audio output")
+                };
+                (icon, name, format!("PCM · {} Hz · {} ch · {} bit", rate, a, b))
+            }
+        };
+        let title = format!("{} · USB {:04X}:{:04X}", i18n::t(name), mode.vendor_id, mode.product_id);
+        let hint = format!("{} · {}", details, i18n::t("Streaming unavailable"));
+        device_row(&card, icon, &title, &hint);
+    }
+}
+
+
+pub struct MediaWatch {
+    modes: Vec<sys::UsbMediaMode>,
+    timer: u32,
+}
+
+impl Drop for MediaWatch {
+    fn drop(&mut self) {
+        ui::kill_timer(self.timer);
+    }
+}
+
+extern "C" fn refresh_media(_: u32, _: u32, _: u64) {
+    let state = crate::app();
+    let Some(watch) = &state.media_watch else { return };
+    let Some(modes) = sys::usb_media_modes() else { return };
+    if watch.modes == modes { return; }
+    let idx = state.active_idx;
+    state.media_watch = None;
+    let id = core::mem::take(&mut state.pages[idx].panel_id);
+    if id != 0 { ui::Control::from_id(id).remove(); }
+    crate::build_page(idx);
 }

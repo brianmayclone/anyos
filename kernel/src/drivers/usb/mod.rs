@@ -11,6 +11,7 @@ pub mod digitizer;
 pub mod ehci;
 pub mod hid;
 pub mod hub;
+pub mod media;
 pub mod storage;
 pub mod uhci;
 pub mod xhci;
@@ -138,6 +139,24 @@ pub fn register_device(dev: UsbDevice) {
     let mut devices = USB_DEVICES.lock();
     devices.push(dev);
     super::hotplug::publish(change);
+}
+
+/// Snapshot only sanitized stream descriptors. Hot-unplug removes the
+/// backing device from USB_DEVICES, so no stale handles are retained.
+pub fn media_devices(out: &mut [u8]) -> usize {
+    let mut used = 0;
+    for dev in USB_DEVICES.lock().iter() {
+        let n = media::discover(&dev.config_raw, &mut out[used..]) * media::RECORD;
+        for row in out[used..used + n].chunks_exact_mut(media::RECORD) {
+            row[16..18].copy_from_slice(&dev.vendor_id.to_le_bytes());
+            row[18..20].copy_from_slice(&dev.product_id.to_le_bytes());
+            row[20] = dev.address;
+            row[21] = dev.port;
+        }
+        used += n;
+        if out.len() - used < media::RECORD { break; }
+    }
+    used
 }
 
 pub fn devices() -> Vec<UsbDevice> {
