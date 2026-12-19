@@ -139,6 +139,7 @@ pub fn register_device(mut dev: UsbDevice) {
                 crate::drivers::network::rtl8188eu::probe(&dev, iface);
                 false
             }
+            Class::Audio if iface.subclass == 3 => false, // MIDI streaming
             // On-demand and companion interfaces are not independently
             // probed. A descriptor alone cannot establish their state.
             Class::Audio | Class::Camera | Class::Printer => continue,
@@ -148,7 +149,13 @@ pub fn register_device(mut dev: UsbDevice) {
         dev.interfaces[i].binding = if bound { 1 } else { 2 };
     }
 
-    audio::probe(&dev);
+    if let Some((number, opened)) = audio::probe(&dev) {
+        for iface in &mut dev.interfaces {
+            if iface.number == number && iface.class == 1 && iface.subclass == 2 {
+                iface.binding = if opened { 1 } else { 3 };
+            }
+        }
+    }
     let change = super::hotplug::UsbChange::from_device(&dev, true);
     let mut devices = USB_DEVICES.lock();
     devices.push(dev);
