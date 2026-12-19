@@ -13,11 +13,13 @@ extern "C" {
     fn client_start(socket: *const c_void, seed: *const u8) -> i32;
     fn client_read(p: *mut u8, n: usize) -> i32;
     fn client_write(p: *const u8, n: usize) -> i32;
+    fn client_leaf(out: *mut *const u8) -> usize;
     fn client_pending() -> i32;
     fn client_clear();
 }
 
 pub struct Job {
+    pub bounds: (u32, u32),
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -71,6 +73,8 @@ struct Socket {
 }
 struct Transport<'a> {
     socket: &'a Socket,
+    host: &'a str,
+    bounds: (u32, u32),
     tls: bool,
 }
 impl Drop for Socket {
@@ -137,6 +141,33 @@ unsafe extern "C" fn client_trust(s: *const Socket, pin: *const [u8; 32]) -> i32
 }
 const CLOSED: &str = "Verbindung beendet oder Zeitlimit erreicht";
 impl Link for Transport<'_> {
+    fn preferences(&self) -> (u16, u16, u16) {
+        let layout = match anyos_std::kbd::get_layout() {
+            1 => 0x407,
+            2 => 0x807,
+            3 => 0x40c,
+            4 => 0x415,
+            _ => 0x409,
+        };
+        (
+            self.bounds.0.max(640) as u16,
+            self.bounds.1.max(480) as u16,
+            layout,
+        )
+    }
+    fn nla(&mut self, user: &str, password: &str) -> Result<()> {
+        let mut der = ptr::null();
+        let len = unsafe { client_leaf(&mut der) };
+        if !self.tls || len == 0 || der.is_null() {
+            return Err(CLOSED);
+        }
+        let cert = unsafe { core::slice::from_raw_parts(der, len) }.to_vec();
+        let mut nonce = zeroize::Zeroizing::new([0u8; 56]);
+        if !sys::random_strong(&mut nonce[..]) {
+            return Err("Zufallsquelle nicht verfügbar");
+        }
+        crate::credssp::authenticate(self, &cert, self.host, user, password, &nonce)
+    }
     fn secure(&mut self) -> Result<()> {
         let mut seed = [0; 48];
         self.tls = sys::random_strong(&mut seed)
@@ -193,8 +224,11 @@ fn run(job: Job) -> Result<()> {
         fd,
         start: core::cell::Cell::new(sys::uptime_ms()),
     };
+    let target = job.host.clone();
     let mut socket = Transport {
         socket: &connection,
+        host: &target,
+        bounds: job.bounds,
         tls: false,
     };
     let (channels, w, h) = wire::connect(&mut socket, &job.user, &job.password)?;
@@ -235,6 +269,8 @@ fn run(job: Job) -> Result<()> {
 pub fn worker() {
     if let Some(job) = shared(|m| m.job.take()) {
         let result = run(job);
-        shared(|m| m.error = result.err());
+        if !STOP.load(Acquire) {
+            shared(|m| m.error = result.err());
+        }
     }
 }

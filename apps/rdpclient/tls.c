@@ -9,6 +9,8 @@ struct verifier {
     br_x509_decoder_context leaf;
     br_sha256_context digest;
     unsigned char fingerprint[32];
+    unsigned char der[16384];
+    size_t size;
     unsigned count;
     int valid;
 };
@@ -24,6 +26,7 @@ static struct {
 static void chain(const br_x509_class **ctx, const char *name) {
     (void)name;
     struct verifier *v = (struct verifier *)ctx;
+    v->size = 0;
     v->count = v->valid = 0;
     br_x509_decoder_init(&v->leaf, NULL, NULL);
     br_sha256_init(&v->digest);
@@ -35,6 +38,12 @@ static void cert(const br_x509_class **ctx, uint32_t len) {
 static void append(const br_x509_class **ctx, const unsigned char *data, size_t n) {
     struct verifier *v = (struct verifier *)ctx;
     if (v->count != 1) return;
+    if (n > sizeof v->der - v->size) {
+        v->size=sizeof v->der;
+        return;
+    }
+    memcpy(v->der+v->size,data,n);
+    v->size+=n;
     br_sha256_update(&v->digest, data, n);
     br_x509_decoder_push(&v->leaf, data, n);
 }
@@ -42,7 +51,7 @@ static void end_cert(const br_x509_class **ctx) {
     struct verifier *v = (struct verifier *)ctx;
     if (v->count != 1) return;
     br_sha256_out(&v->digest, v->fingerprint);
-    v->valid = br_x509_decoder_get_pkey(&v->leaf) != NULL;
+    v->valid = v->size < sizeof v->der && br_x509_decoder_get_pkey(&v->leaf) != NULL;
 }
 static unsigned end_chain(const br_x509_class **ctx) {
     return ((struct verifier *)ctx)->valid ? 0 : BR_ERR_X509_NOT_TRUSTED;
@@ -78,6 +87,11 @@ int client_start(void *socket, const unsigned char seed[48]) {
     br_sslio_init(&session.io, &c->eng, client_recv, socket, client_send, socket);
     return br_sslio_flush(&session.io) == 0 && session.check.valid
         && client_trust(socket, session.check.fingerprint);
+}
+
+size_t client_leaf(const unsigned char **der) {
+    *der = session.check.der;
+    return session.check.valid ? session.check.size : 0;
 }
 
 int client_pending(void) {

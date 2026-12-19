@@ -4,6 +4,14 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libkeyring = { path = "../../libs/libkeyring" }
+sha2 = { version = "0.11", default-features = false }
+md4 = { version = "0.11", default-features = false, features = ["zeroize"] }
+md-5 = { version = "0.11", default-features = false, features = ["zeroize"] }
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
+rc4 = { version = "0.2", default-features = false, features = ["zeroize"] }
+subtle = { version = "2", default-features = false }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 anyos_std = { path = "../../libs/stdlib" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 

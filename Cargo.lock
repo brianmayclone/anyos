@@ -2301,6 +2301,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "md4"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd76fb0fd6b2e4be62a73f8e0858ca97f81babcb1af322dcaca196f735f17f80"
+dependencies = [
+ "digest",
+]
+
+[[package]]
 name = "mdview"
 version = "0.1.0"
 dependencies = [
@@ -2745,7 +2754,15 @@ name = "rdpclient"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "hmac",
  "libanyui_client",
+ "libkeyring",
+ "md-5",
+ "md4",
+ "rc4",
+ "sha2",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]

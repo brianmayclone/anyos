@@ -15,13 +15,19 @@ Im Programme-Ordner **Remote Desktop** öffnen. Den Namen oder die IPv4-Adresse 
 
 Konto und Passwort des Zielgeräts eingeben und **Verbinden** wählen. Beim ersten Kontakt zeigt die App den Rechnernamen, den Port und den SHA-256-Fingerabdruck des Serverzertifikats an. Den Wert mit den Einstellungen des Zielgeräts vergleichen. Bei Übereinstimmung **Vertrauen** wählen. Eine Eingabe des Fingerabdrucks entfällt.
 
-Die App merkt sich die Entscheidung bis zum Schließen für diesen Rechner und Port. Bei einem Zertifikatswechsel erscheint eine eigene Warnung. Vor der Bestätigung überträgt die App keine Anmeldedaten. Bei unerwarteten Änderungen abbrechen und die Identität des Zielgeräts prüfen. Der Client verwendet einen direkten Zertifikatsvergleich ohne Prüfung durch eine Zertifizierungsstelle.
+Die App speichert den bestätigten SHA-256-Wert im anyOS-Schlüsselbund. Jeder Benutzer hat eigene Einträge pro Rechnername oder IPv4-Adresse und Port. Sie bleiben nach dem Neustart erhalten. Ein anderer Name für denselben Rechner erfordert eine eigene Bestätigung. Bei einem Zertifikatswechsel erscheint eine Warnung. Vor der Bestätigung überträgt die App keine Anmeldedaten. Bei unerwarteten Änderungen abbrechen und die Identität des Zielgeräts prüfen. Der Client verwendet einen direkten Zertifikatsvergleich ohne Prüfung durch eine Zertifizierungsstelle. Ist der Schlüsselbund nicht verfügbar, bricht die App die Verbindung ab.
 
-Das Sitzungsfenster zeigt den Hauptbildschirm des Zielgeräts. Zum Beenden das Fenster schließen oder **Trennen** wählen. Der Client speichert keine Passwörter auf der Festplatte.
+### Windows Server
 
-Diese erste Version ist auf den anyOS-Dienst zugeschnitten. Der Client übernimmt die Kanal- und Sitzungskennungen aus dem Verbindungsaufbau und trennt bei `DOMÄNE\Benutzer` Domäne und Kontonamen. Er verwendet TLS 1.2 und unkomprimierte 32-Bit-Bilddaten. Das Bild wird proportional auf höchstens 900 × 550 Pixel verkleinert. Linke und rechte Maustaste und Tastatureingaben werden übertragen. NLA/CredSSP, Zwischenablage, Audio, Dateiübertragung und zusätzliche Bildschirme werden im Client noch nicht unterstützt. Eine Verbindung zu einem Windows-Server wurde nicht verifiziert.
+Auf dem Server muss Remotedesktop für das gewünschte Konto freigegeben sein. Die Authentifizierung auf Netzwerkebene (NLA) kann aktiviert bleiben. Als Konto den lokalen Namen oder `DOMÄNE\Benutzer` eingeben. Die App speichert kein Passwort. Zum Beenden das Sitzungsfenster schließen oder **Trennen** wählen. Das trennt die Verbindung, während die Sitzung auf dem Server weiterlaufen kann.
 
-Mit `tests/rdp_pair.sh` lassen sich unter Linux nach dem Bau der x64-BearSSL-Bibliothek der TLS-Handshake, die Ablehnung eines unbekannten Zertifikats, die Kanalzuordnung, Teilbildübertragung und Eingabe testen.
+Der Client unterstützt TLS 1.2 sowie [CredSSP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cssp/385a7489-d46b-464c-b224-f7340e308a5c) ab Version 5 über NTLMv2. Er prüft die Bindung an den öffentlichen Schlüssel des TLS-Servers vor der geschützten Übergabe der Anmeldedaten. Bei HYBRID_EX prüft er zusätzlich das [Ergebnis der Zugriffsprüfung](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/d0e560a3-25cb-4563-8bdc-6c4cc625bbfc). Der anyOS-Dienst verwendet weiterhin den TLS-Modus ohne NLA. Ein fehlgeschlagener NLA-Versuch führt zu keinem zweiten Anmeldeversuch mit schwächerem Verfahren.
+
+Geprüft mit Windows Server 2022 Standard Evaluation (Server Core, lokales Konto) und dem anyOS-Testserver. Der Client unterstützt komprimierte 16- und 24-Bit-Bitmaps, unkomprimierte 32-Bit-Bilder, Tastatur und Maus. Die angeforderte Auflösung richtet sich nach dem lokalen Bildschirm. Kerberos, Smartcards, RD Gateway, mehrere Monitore und die Umleitung von Audio, Zwischenablage oder Laufwerken sind nicht implementiert. Umgebungen mit gesperrtem NTLM benötigen einen anderen Anmeldeweg.
+
+### Client prüfen
+
+Nach dem Bau der x64-BearSSL-Bibliothek und des Clients führt `tests/rdp_pair.sh` unter Linux mit Rust stable die lokalen Protokolltests aus. Der Test verwendet die bereits heruntergeladenen Cargo-Abhängigkeiten. Für den Integrationstest mit Windows Server die Zertifikatsentscheidung einmal bestätigen, eine Sitzung öffnen, die Eingabe in PowerShell prüfen, trennen und anyOS neu starten. Mit identischem Ziel und Zertifikat muss der zweite Verbindungsaufbau ohne erneute Bestätigung gelingen. Einen unerwarteten Zertifikatswechsel ablehnen.
 
 ## Mit FreeRDP verbinden
 

@@ -7,6 +7,7 @@ use core::sync::atomic::Ordering;
 use libanyui_client as ui;
 use session::{shared, STOP};
 use ui::Widget;
+mod credssp;
 mod session;
 mod wire;
 anyos_std::entry!(main);
@@ -17,7 +18,6 @@ struct App {
     digest: [ui::Label; 2],
     warning: ui::Label,
     pending: Option<[u8; 32]>,
-    trusted: Vec<(String, [u8; 32])>,
     heading: ui::Label,
     subtitle: ui::Label,
     back: ui::Button,
@@ -28,6 +28,7 @@ struct App {
     viewer: Option<ui::Window>,
     screen: Option<ui::Canvas>,
     size: (u32, u32),
+    bounds: (u32, u32),
     held: Vec<u8>,
     mouse: Option<[u16; 4]>,
 }
@@ -78,7 +79,7 @@ fn endpoint(a: &App) -> String {
     alloc::format!(
         "{}:{}",
         text(&a.fields[0]).trim().to_ascii_lowercase(),
-        text(&a.fields[1])
+        text(&a.fields[1]).parse::<u16>().unwrap_or(3389)
     )
 }
 fn restore_login(a: &mut App) {
@@ -91,22 +92,42 @@ fn restore_login(a: &mut App) {
     a.back.set_enabled(false);
     a.button.set_text("Abbrechen");
 }
+// keyringd scopes records to the calling application and user. Run requests
+// from the application thread, not from an anonymous worker thread.
+fn trust_id(a: &App) -> String {
+    use sha2::{Digest, Sha256};
+    let mut name = String::from("rdp/");
+    for b in Sha256::digest(endpoint(a).as_bytes()) {
+        use core::fmt::Write;
+        let _ = write!(name, "{b:02x}");
+    }
+    name
+}
 fn certificate(pin: [u8; 32]) {
+    let saved = libkeyring::Keyring::connect().and_then(|mut k| k.load(&trust_id(app())));
+    let changed = match saved {
+        Ok(v) if v == pin => {
+            shared(|m| m.approved = true);
+            return;
+        }
+        Ok(_) => true,
+        Err(libkeyring::Error::NotFound) => false,
+        Err(_) => {
+            shared(|m| m.error = Some("Schlüsselbund nicht verfügbar."));
+            STOP.store(true, Ordering::Release);
+            return;
+        }
+    };
     let a = app();
     let host = endpoint(a);
-    let known = a.trusted.iter().find(|(h, _)| *h == host);
-    if known.is_some_and(|(_, old)| *old == pin) {
-        shared(|m| m.approved = true);
-        return;
-    }
     a.pending = Some(pin);
-    a.heading.set_text(if known.is_some() {
+    a.heading.set_text(if changed {
         "Zertifikat geändert"
     } else {
         "Dem Computer vertrauen?"
     });
     a.subtitle.set_text(&host);
-    a.warning.set_text(if known.is_some() {
+    a.warning.set_text(if changed {
         "Achtung! Der Fingerabdruck hat sich geändert."
     } else {
         "Die Identität ist noch nicht bestätigt."
@@ -131,9 +152,16 @@ fn certificate(pin: [u8; 32]) {
 fn start() {
     let a = app();
     if let Some(pin) = a.pending.take() {
-        let host = endpoint(a);
-        a.trusted.retain(|(h, _)| *h != host);
-        a.trusted.push((host, pin));
+        let id = trust_id(a);
+        let saved = libkeyring::Keyring::connect().and_then(|mut k| {
+            k.store(&id, &pin)?;
+            k.load(&id)
+        });
+        if saved.as_deref() != Ok(&pin[..]) {
+            shared(|m| m.error = Some("Zertifikat konnte nicht gespeichert werden."));
+            STOP.store(true, Ordering::Release);
+            return;
+        }
         restore_login(a);
         a.status.set_text("Verbindung wird hergestellt …");
         shared(|m| m.approved = true);
@@ -163,7 +191,13 @@ fn start() {
         page(true);
         return;
     }
+    let (sw, sh) = ui::screen_size();
+    a.bounds = (
+        (sw.saturating_sub(64) & !3).clamp(320, 1920),
+        (sh.saturating_sub(160) & !3).clamp(200, 1080),
+    );
     let job = session::Job {
+        bounds: a.bounds,
         host,
         port,
         user: text(user),
@@ -214,13 +248,13 @@ fn send(event: [u16; 4]) {
     });
 }
 // Do not distort the remote desktop or upscale small remote displays.
-fn viewport(w: u32, h: u32) -> (u32, u32) {
-    if w <= 900 && h <= 550 {
+fn viewport(w: u32, h: u32, (mw, mh): (u32, u32)) -> (u32, u32) {
+    if w <= mw && h <= mh {
         (w, h)
-    } else if w * 550 >= h * 900 {
-        (900, (h * 900 / w).max(1))
+    } else if w * mh >= h * mw {
+        (mw, (h * mw / w).max(1))
     } else {
-        ((w * 550 / h).max(1), 550)
+        ((w * mh / h).max(1), mh)
     }
 }
 
@@ -230,7 +264,7 @@ fn mouse(x: i32, y: i32, flags: u16) {
     if w == 0 || h == 0 {
         return;
     }
-    let (vw, vh) = viewport(w, h);
+    let (vw, vh) = viewport(w, h, a.bounds);
     let mut event = [
         0x8001,
         flags,
@@ -280,7 +314,7 @@ fn key(code: u8, down: bool) {
 }
 fn display(frame: session::Frame) {
     let a = app();
-    let (vw, vh) = viewport(frame.w as u32, frame.h as u32);
+    let (vw, vh) = viewport(frame.w as u32, frame.h as u32, a.bounds);
     if a.viewer.is_none() {
         let win = ui::Window::new_with_flags(
             "Remote Desktop",
@@ -301,6 +335,7 @@ fn display(frame: session::Frame) {
                 send(e);
             }
         });
+        // Send physical keys. Windows consoles can ignore Unicode VK_PACKET input.
         win.on_key_down(|e| {
             if let Some(s) = scan(e.keycode) {
                 if !app().held.contains(&s) {
@@ -370,7 +405,7 @@ fn poll() {
             f.set_enabled(true);
         }
         a.status.set_text(if STOP.load(Ordering::Acquire) {
-            "Getrennt"
+            error.unwrap_or("Getrennt")
         } else {
             error.unwrap_or("Verbindung beendet")
         });
@@ -558,7 +593,6 @@ fn main() {
             digest,
             warning,
             pending: None,
-            trusted: Vec::new(),
             heading,
             subtitle,
             pages,
@@ -570,6 +604,7 @@ fn main() {
             viewer: None,
             screen: None,
             size: (0, 0),
+            bounds: (0, 0),
             held: Vec::new(),
             mouse: None,
         });

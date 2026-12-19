@@ -1,5 +1,8 @@
 //! Run tests/rdp_pair.sh on Linux. Both peers use their production TLS engines.
 extern crate alloc;
+#[path = "../apps/rdpclient/src/credssp/mod.rs"]
+#[allow(dead_code)]
+mod credssp;
 #[path = "../system/daemons/rdpd/src/protocol.rs"]
 mod server;
 #[path = "../apps/rdpclient/src/wire.rs"]
