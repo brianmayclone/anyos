@@ -2,7 +2,11 @@
 
 The German Microsoft 365 installer copies Word, Excel and PowerPoint
 into the Office application directory in an isolated anyOS guest.
-**Setup reports 100% progress. A service worker still exits unexpectedly.** Word displays its blue startup window and reports error 6. Excel reaches application initialization.
+**Setup reports 100% and the launcher returns zero.** Completion of all
+background work remains unverified. Word displays its frameless blue
+startup window and reports error 6. Excel exits without a workbook.
+PowerPoint displays its splash screen and reports insufficient resources.
+Outlook stops during [MAPI initialization](https://github.com/brianmayclone/anyos/issues/1020).
 No document editor has opened yet.
 
 | German x64 deployment · 16.0.18025.20140 | Result |
@@ -49,7 +53,7 @@ The next full setup reached 92% and stopped at a missing
 license type and version strings from a stored license by ID. Missing values
 return an error. The offline deployment subsequently reached the Office integration
 MSIs. The first redistributable attempt returned Windows
-Installer error 1620. With [MSI resource costing](https://github.com/brianmayclone/anyos/issues/978), all three packages installed and the integrator reported success. Office then queued `ONLINEINTERACTION` at 95%. The [predefined registry root fix](https://github.com/brianmayclone/anyos/issues/986) let setup advance to 100%. The client reported completion of its progress phase, but another worker exception followed. Successful installer exit and a usable editor remain unverified.
+Installer error 1620. With [MSI resource costing](https://github.com/brianmayclone/anyos/issues/978), all three packages installed and the integrator reported success. Office then queued `ONLINEINTERACTION` at 95%. The [predefined registry root fix](https://github.com/brianmayclone/anyos/issues/986) let setup advance to 100%. A worker exception followed in that run. A subsequent deployment with updated event permissions reached 100% and the launcher exited successfully. Application startup is tested separately.
 Dismissing the dialog led to an
 [unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
 in the Click-to-Run worker while the launcher continued to wait.
@@ -129,8 +133,8 @@ The [setup window](https://github.com/brianmayclone/anyos/issues/726)
 previously closed with error 30058 when the same UI thread requested
 a second top-level window. WXE can now allocate both surfaces (656 × 400
 and 659 × 403) and route drawing calls to their respective handles. The
-latest full test shows the Microsoft logo and application icons in
-the setup window. The progress text is still missing. Use the
+latest preview shows the Microsoft logo, application icons, German heading
+and status text after the [WIC](https://github.com/brianmayclone/anyos/issues/1014) and [DirectWrite](https://github.com/brianmayclone/anyos/issues/957) changes. The [progress bar](https://github.com/brianmayclone/anyos/issues/887) remained transparent even at 50%. Use the
 scenario progress and worker exit status to distinguish
 a UI failure from an installation failure. A successful launcher exit
 alone cannot confirm that Office installed.
@@ -247,8 +251,8 @@ The separate progress client gets past Direct2D factory creation. Window
 and device-context targets use software rendering. The native guest probes
 verify solid colors, clipping and transforms. The [Win64 D3D11 subset](dlls.md#direct3d-11)
 supports offscreen targets through the kernel GPU driver and a software
-renderer. The client now reports error 30018 during FlexUI data source
-initialization. A functional Office progress window is still unverified.
+renderer. Early tests reported error 30018 during FlexUI initialization.
+See [Monitoring the installer](#monitoring-the-installer) for the latest visual checks.
 
 ## Earlier English retail tests
 
