@@ -106,6 +106,27 @@ static void check(unsigned db, const Unit *sql, unsigned expected, unsigned kind
 #define FEATURES 0
 #define LINKS 0
 #endif
+static void bound_query(unsigned db) {
+    unsigned v, row, r = MsiCreateRecord(2), none;
+    const Unit *query = L"SELECT `Value` FROM `Property` WHERE `Property`=?";
+    if (!r || MsiDatabaseOpenViewW(db, query, &v) || !MsiViewExecute(v, 0) ||
+        MsiRecordSetStringW(r, 1, L"ProductCode") || MsiViewExecute(v, r) ||
+        MsiRecordSetStringW(r, 1, L"MissingProperty") || MsiViewFetch(v, &row) ||
+        MsiViewFetch(v, &none) != 259 || MsiViewExecute(v, r) ||
+        MsiViewFetch(v, &none) != 259 || MsiCloseHandle(v))
+        ExitProcess(80);
+    Unit text[64];
+    unsigned n = 64;
+    if (MsiRecordGetStringW(row, 1, text, &n) || n != 38 || text[0] != '{' ||
+        MsiCloseHandle(row))
+        ExitProcess(81);
+    query = L"SELECT `FeatureComponents`.`Component_` FROM `FeatureComponents`, `Component` "
+            L"WHERE `Component`.`Component`=`FeatureComponents`.`Component_` "
+            L"AND `Component`.`Component`=?";
+    if (MsiDatabaseOpenViewW(db, query, &v) || MsiViewExecute(v, r) ||
+        MsiViewFetch(v, &none) != 259 || MsiCloseHandle(v) || MsiCloseHandle(r))
+        ExitProcess(82);
+}
 static void key_names(unsigned db) {
     unsigned record = 0;
     if (MsiDatabaseGetPrimaryKeysW(db, L"MissingTable", &record) != 1628 || record ||
@@ -178,6 +199,7 @@ void mainCRTStartup(void) {
         ExitProcess(3);
     if (!MsiDatabaseOpenViewW(db, L"SELECT * FROM `Property` WHERE", &v) || v)
         ExitProcess(4);
+    bound_query(db);
     key_names(db);
     check(db, L"SELECT * FROM `Property`", PROPERTIES, 1);
     check(db, L"SELECT * FROM `Feature`", FEATURES, 2);

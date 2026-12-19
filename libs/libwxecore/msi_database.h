@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Read-only PE MSI queries. MSI streams use the CFB sector and mini-sector
 // chains, encoded table names and column-major records. No SQL writes.
+#ifdef _M_X64
+IMPORT int WideCharToMultiByte(unsigned, unsigned, const Unit *, int, char *, int,
+                               const char *, int *);
+#endif
 IMPORT int MultiByteToWideChar(unsigned, unsigned, const char *, int, Unit *, int);
 typedef unsigned char Byte;
 struct Stream {
@@ -187,6 +191,7 @@ struct Column {
 };
 struct View {
     unsigned refs, rows, fields, position, executed;
+    unsigned filter, bound; // one-based physical column and string pool ID
     struct Stream data;
     struct Column columns[MAX_FIELDS];
     unsigned projection[MAX_FIELDS];
@@ -521,6 +526,16 @@ static int join_rows(struct Database *db, struct View *out, struct View input[2]
     return 1;
 }
 
+static int parameter_tail(const Unit *q) {
+    if (*q++ != '=')
+        return 0;
+    spaces(&q);
+    if (*q++ != '?')
+        return 0;
+    spaces(&q);
+    return !*q;
+}
+
 static int prepare_join(struct Database *db, struct View *out, const Unit *fields,
                         unsigned count, Unit tables[2][64], const Unit *q) {
     if (!count || !identifier(&q, tables[1]) || !compare(tables[0], tables[1]) ||
@@ -540,13 +555,31 @@ static int prepare_join(struct Database *db, struct View *out, const Unit *field
             goto done;
     }
     if (!join_field(db, &q, tables, input, &a) || *q++ != '=' ||
-        !join_field(db, &q, tables, input, &b) || *q || a.side == b.side)
+        !join_field(db, &q, tables, input, &b) || a.side == b.side)
         goto done;
+    unsigned projected = count;
+    if (*q) {
+        struct JoinField filter;
+        if (!keyword(&q, "AND") || !join_field(db, &q, tables, input, &filter) ||
+            !input[filter.side].columns[filter.index].text || !parameter_tail(q))
+            goto done;
+        // A predicate may refer to a column the caller did not project.
+        unsigned i = 0;
+        while (i < count && (columns[i].side != filter.side || columns[i].index != filter.index))
+            ++i;
+        if (i == count) {
+            if (count == MAX_FIELDS)
+                goto done;
+            columns[count++] = filter;
+        }
+        out->filter = i + 1;
+    }
     unsigned key[2];
     key[a.side] = a.index;
     key[b.side] = b.index;
     out->fields = count;
     ok = join_rows(db, out, input, columns, key);
+    out->fields = projected;
 done:
     discard(input[0].data.p);
     discard(input[1].data.p);
@@ -581,9 +614,24 @@ static int prepare(struct Database *db, struct View *v, const Unit *q) {
         return 0;
     if (*q == ',')
         return prepare_join(db, v, fields, count, tables, q + 1);
-    if (*q || !open_table(db, v, table))
+    if (!open_table(db, v, table))
         return 0;
     unsigned total = v->fields;
+    if (*q) {
+        if (!keyword(&q, "WHERE") || !identifier(&q, name))
+            return 0;
+        if (*q == '.') {
+            ++q;
+            if (compare(name, table) || !identifier(&q, name))
+                return 0;
+        }
+        unsigned j = 0;
+        while (j < total && !matches(db, v->columns[j].name, name))
+            ++j;
+        if (j == total || !v->columns[j].text || !parameter_tail(q))
+            return 0;
+        v->filter = j + 1;
+    }
     if (count)
         v->fields = count;
     for (unsigned i = 0; i < count; ++i) {
@@ -626,12 +674,64 @@ unsigned API MsiDatabaseOpenViewW(unsigned h, const Unit *query, unsigned *out) 
         free_view(v);
     return finish(*out ? 0 : NO_MEMORY);
 }
+static unsigned read_field(struct Slot *, unsigned, struct RecordField *, Unit **);
+
 unsigned API MsiViewExecute(unsigned h, unsigned params) {
     lock_slots();
     struct Slot *s = lookup(h, VIEW);
     if (!s)
         return finish(BAD_HANDLE);
-    if (params)
+    struct View *v = s->view;
+    v->executed = 0;
+    if (v->filter) {
+        struct Slot *record = lookup(params, RECORD);
+        if (!record || !record->count)
+            return finish(INVALID);
+        Unit *scratch = NULL;
+        struct RecordField value;
+        unsigned result = read_field(record, 1, &value, &scratch);
+        if (!result && value.number != INT32_MIN)
+            result = NOT_SUPPORTED;
+        v->bound = 0;
+        if (!result && value.text) {
+#ifdef _M_X64
+            // Compare bytes in the database code page, including non-ASCII
+            // values. A substitution during conversion cannot be a match.
+            unsigned n = 0;
+            while (value.text[n])
+                ++n;
+            int used_default = 0;
+            int *used = s->db->codepage == 65001 ? NULL : &used_default;
+            int bytes = WideCharToMultiByte(s->db->codepage, 0, value.text, n, NULL, 0, NULL, used);
+            char *encoded = bytes > 0 ? allocate(bytes) : NULL;
+            if (!encoded)
+                result = bytes > 0 ? NO_MEMORY : 1627;
+            else if (WideCharToMultiByte(s->db->codepage, 0, value.text, n, encoded, bytes,
+                                         NULL, used) != bytes)
+                result = 1627;
+            else if (!used_default) {
+                for (unsigned id = 1; id < s->db->pool.n / 4; ++id) {
+                    unsigned start = s->db->offsets[id];
+                    if (s->db->offsets[id + 1] - start != (unsigned)bytes)
+                        continue;
+                    int i = 0;
+                    while (i < bytes && s->db->data.p[start + i] == (Byte)encoded[i])
+                        ++i;
+                    if (i == bytes) {
+                        v->bound = id;
+                        break;
+                    }
+                }
+            }
+            discard(encoded);
+#else
+            result = NOT_SUPPORTED;
+#endif
+        }
+        discard(scratch);
+        if (result)
+            return finish(result);
+    } else if (params)
         return finish(NOT_SUPPORTED);
     s->view->executed = 1;
     s->view->position = 0;
@@ -648,6 +748,12 @@ unsigned API MsiViewFetch(unsigned h, unsigned *out) {
     struct View *v = s->view;
     if (!v->executed)
         return finish(1627);
+    if (v->filter) {
+        if (!v->bound)
+            return finish(NO_MORE);
+        while (v->position < v->rows && key_at(v, v->filter - 1, v->position) != v->bound)
+            ++v->position;
+    }
     if (v->position == v->rows)
         return finish(NO_MORE);
     *out = add_slot(RECORD, s->db, v, v->position);
