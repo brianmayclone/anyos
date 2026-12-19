@@ -9,6 +9,7 @@ pub struct Profile<'a> {
     group: &'a [u8],
     attribute: &'static [u8],
     id: Vec<u8>,
+    require_hours: bool,
 }
 fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     if text.len() != 2 * N || !text.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -35,6 +36,11 @@ impl<'a> Profile<'a> {
         let dn = f.next()?;
         let id = f.next()?;
         let group = f.next()?;
+        let require_hours = match f.next() {
+            None => false,
+            Some("logonHours") if backend == "ad" => true,
+            _ => return None,
+        };
         let (user, domain) = upn.split_once('@')?;
         if f.next().is_some()
             || upn != account
@@ -71,6 +77,7 @@ impl<'a> Profile<'a> {
         Some(Self {
             host,
             pin,
+            require_hours,
             dn: dn.as_bytes(),
             group: group.as_bytes(),
             attribute,
@@ -119,7 +126,7 @@ fn take<'a>(p: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
     *p = next;
     Some(&body[i..])
 }
-fn response(io: &mut impl Transport, id: u8, op: u8) -> Option<()> {
+fn response(io: &mut impl Transport, id: u8, op: u8, expected: &[u8]) -> Option<Vec<u8>> {
     let mut h = [0; 2];
     io.read(&mut h)?;
     if h[0] != 48 {
@@ -150,8 +157,24 @@ fn response(io: &mut impl Transport, id: u8, op: u8) -> Option<()> {
     if !p.is_empty() {
         return None;
     }
+    let mut value = Vec::new();
     if op == 0x64 {
-        if take(&mut body, 4)?.is_empty() || !take(&mut body, 48)?.is_empty() {
+        if take(&mut body, 4)?.is_empty() != (id == 3) {
+            return None;
+        }
+        let mut attrs = take(&mut body, 48)?;
+        if !expected.is_empty() {
+            let mut attr = take(&mut attrs, 48)?;
+            if !take(&mut attr, 4)?.eq_ignore_ascii_case(expected) {
+                return None;
+            }
+            let mut values = take(&mut attr, 49)?;
+            value.extend_from_slice(take(&mut values, 4)?);
+            if !values.is_empty() || !attr.is_empty() {
+                return None;
+            }
+        }
+        if !attrs.is_empty() {
             return None;
         }
     } else {
@@ -161,7 +184,7 @@ fn response(io: &mut impl Transport, id: u8, op: u8) -> Option<()> {
         take(&mut body, 4)?;
         take(&mut body, 4)?;
     }
-    body.is_empty().then_some(())
+    body.is_empty().then_some(value)
 }
 
 pub fn wipe(bytes: &mut [u8]) {
@@ -191,7 +214,7 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
     let sent = io.send(&msg);
     wipe(&mut msg);
     sent?;
-    response(io, 1, 0x61)?;
+    response(io, 1, 0x61, &[])?;
     let mut search = tlv(4, p.dn);
     // baseObject, neverDerefAliases, one entry, five seconds, typesOnly false.
     search.extend([10, 1, 0, 10, 1, 0, 2, 1, 1, 2, 1, 5, 1, 1, 0]);
@@ -205,8 +228,156 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
         tests.extend(tlv(0xa3, &term))
     }
     search.extend(tlv(0xa0, &tests));
-    search.extend(tlv(48, &tlv(4, b"1.1")));
+    let attribute: &[u8] = if p.require_hours {
+        b"logonHours"
+    } else {
+        b"1.1"
+    };
+    search.extend(tlv(48, &tlv(4, attribute)));
     io.send(&packet(2, 0x63, &search))?;
-    response(io, 2, 0x64)?;
-    response(io, 2, 0x65)
+    let hours = response(io, 2, 0x64, if p.require_hours { attribute } else { &[] })?;
+    response(io, 2, 0x65, &[])?;
+    if p.require_hours {
+        // Use the time on this authenticated controller, never a user-set timezone.
+        let mut root = tlv(4, &[]);
+        root.extend([10, 1, 0, 10, 1, 0, 2, 1, 1, 2, 1, 5, 1, 1, 0]);
+        root.extend(tlv(0x87, b"objectClass"));
+        root.extend(tlv(48, &tlv(4, b"currentTime")));
+        io.send(&packet(3, 0x63, &root))?;
+        let time = response(io, 3, 0x64, b"currentTime")?;
+        response(io, 3, 0x65, &[])?;
+        allowed(&hours, &time)?;
+    }
+    Some(())
+}
+
+// AD logonHours uses bit 0 for Sunday 00:00 UTC, with 24 bits per day.
+fn allowed(schedule: &[u8], time: &[u8]) -> Option<()> {
+    let raw = time.strip_suffix(b"Z")?;
+    let (ymdhms, fraction) = raw.split_at_checked(14)?;
+    if schedule.len() != 21
+        || !ymdhms.iter().all(u8::is_ascii_digit)
+        || (!fraction.is_empty()
+            && (fraction.len() < 2
+                || fraction[0] != b'.'
+                || !fraction[1..].iter().all(u8::is_ascii_digit)))
+    {
+        return None;
+    }
+    let pair = |i: usize| ((ymdhms[i] - b'0') as usize) * 10 + (ymdhms[i + 1] - b'0') as usize;
+    let year = pair(0) * 100 + pair(2);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let months = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let month = pair(4).checked_sub(1)?;
+    let day = pair(6);
+    let hour = pair(8);
+    if year < 1970
+        || day == 0
+        || day > *months.get(month)?
+        || hour > 23
+        || pair(10) > 59
+        || pair(12) > 59
+    {
+        return None;
+    }
+    let y = year - 1;
+    let weekday = (y + y / 4 - y / 100 + y / 400 + months[..month].iter().sum::<usize>() + day) % 7;
+    let bit = weekday * 24 + hour;
+    (schedule[bit / 8] & (1 << (bit % 8)) != 0).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hours_use_controller_utc_and_fail_closed() {
+        let mut schedule = [0; 21];
+        schedule[0] = 1;
+        schedule[20] = 128;
+        assert!(allowed(&schedule, b"20261220000000.0Z").is_some());
+        assert!(allowed(&schedule, b"20261219235959Z").is_some());
+        assert!(allowed(&schedule, b"20261220010000Z").is_none());
+        assert!(allowed(&schedule, b"20261219225959Z").is_none());
+        assert!(allowed(&schedule[..20], b"20261220000000Z").is_none());
+        for time in [
+            b"20260229000000Z",
+            b"20261220240000Z",
+            b"20261301000000Z",
+            b"20261220000000X",
+        ] {
+            assert!(allowed(&[255; 21], time).is_none());
+        }
+        assert!(allowed(&[255; 21], b"20240229000000Z").is_some());
+    }
+}
+
+#[cfg(test)]
+mod ad_responses {
+    use super::*;
+    struct Reply(Vec<u8>);
+    impl Transport for Reply {
+        fn send(&mut self, _: &[u8]) -> Option<()> {
+            Some(())
+        }
+        fn read(&mut self, p: &mut [u8]) -> Option<()> {
+            let b = self.0.get(..p.len())?;
+            p.copy_from_slice(b);
+            self.0.drain(..p.len());
+            Some(())
+        }
+    }
+    fn attribute(name: &[u8], value: &[u8]) -> Vec<u8> {
+        let mut data = tlv(4, name);
+        data.extend(tlv(49, &tlv(4, value)));
+        tlv(48, &data)
+    }
+    fn transcript(hours: &[u8], clock: &[u8]) -> Reply {
+        let ok = [10, 1, 0, 4, 0, 4, 0];
+        let mut response = packet(1, 0x61, &ok);
+        for (id, dn, attr) in [
+            (2, b"CN=Alice".as_slice(), hours),
+            (3, b"".as_slice(), clock),
+        ] {
+            let mut entry = tlv(4, dn);
+            entry.extend(tlv(48, attr));
+            response.extend(packet(id, 0x64, &entry));
+            response.extend(packet(id, 0x65, &ok));
+        }
+        Reply(response)
+    }
+    #[test]
+    fn require_unambiguous_ad_policy() {
+        let line = format!(
+            "ad|dc.lab.test|{}|alice@lab.test|CN=Alice|{}|CN=Allowed|logonHours",
+            "11".repeat(32),
+            "aa".repeat(16)
+        );
+        let p = Profile::parse(&line, "alice@lab.test").unwrap();
+        let clock = attribute(b"currentTime", b"20261220000000.0Z");
+        let allowed = attribute(b"logonHours", &[255; 21]);
+        assert!(verify(&mut transcript(&allowed, &clock), &p, b"test").is_some());
+        assert!(verify(&mut transcript(&allowed, &[]), &p, b"test").is_none());
+        for v in [
+            vec![],
+            attribute(b"logonHours", &[0; 21]),
+            attribute(b"other", &[255; 21]),
+            allowed.repeat(2),
+        ] {
+            assert!(verify(&mut transcript(&v, &clock), &p, b"test").is_none());
+        }
+        assert!(Profile::parse(&line.replace("logonHours", "typo"), "alice@lab.test").is_none());
+    }
 }

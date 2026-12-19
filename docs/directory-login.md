@@ -28,6 +28,10 @@ alice@lab.test:!directory$LAB$DIGEST:1201:1201:Alice:/Users/alice@lab.test
 
 5. Reboot and select the account. Repeat the profile and digest update together when rotating a certificate, moving the LDAP object or changing group policy.
 
+## Restrict sign-in hours
+
+AD profiles can require the [logonHours](https://learn.microsoft.com/en-us/windows/win32/adschema/a-logonhours) attribute. Append `|logonHours` immediately after the group DN and update the profile digest. The policy is disabled by default. When enabled, login requires exactly one 21-byte schedule and uses the same pinned domain controller's RootDSE currentTime in UTC. The [weekly bitmap](https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/ns-lmaccess-user_info_2) starts at midnight Sunday. A missing schedule, invalid time or closed time slot denies the sign-in. Existing sessions remain active.
+
 ## Scope
 
 The kernel rejects local password checks and local password changes on directory records. The root login process retrieves only a matching, bounded profile. It checks the pinned TLS connection on port 636 before attempting a [simple LDAP bind](https://www.rfc-editor.org/rfc/rfc4513.html). A [base-object search](https://www.rfc-editor.org/rfc/rfc4511.html) checks the immutable object identifier and direct memberOf value. A missing group, inaccessible attribute, referral, server error or offline controller denies access. The server must support memberOf and permit the user to evaluate this filter. Nested group expansion and offline sign-in are unavailable.
