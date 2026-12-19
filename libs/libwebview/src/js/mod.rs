@@ -4950,6 +4950,29 @@ mod tests {
     use libjs::JsValue;
 
     #[test]
+    fn node_contains_tracks_virtual_children_and_fragments() {
+        let dom = html::parse("<!doctype html><body><main><span></span></main></body>");
+        let mut runtime = JsRuntime::new();
+        let script = r#"
+            const main = document.querySelector("main");
+            const span = document.querySelector("span");
+            const frag = document.createDocumentFragment();
+            const check = Node.prototype.contains;
+            const btn = document.createElement("button");
+            const parsed = check.call(main, span) && !check.call(span, main)
+                && check.call(document, span) && !check.call(main, null);
+            frag.appendChild(btn);
+            const detached = check.call(frag, btn) && check.call(btn, btn)
+                && !check.call(document, btn) && btn.getRootNode() === frag;
+            main.appendChild(btn);
+            var outcome = parsed && detached && !frag.contains(btn)
+                && main.contains(btn) && btn.getRootNode() === document;
+        "#;
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.to_string()]);
+        assert!(runtime.engine.vm().get_global("outcome").to_boolean());
+    }
+
+    #[test]
     fn fragment_insert_before_refreshes_siblings_after_mutation() {
         let dom = html::parse("<!doctype html><body></body>");
         let mut runtime = JsRuntime::new();

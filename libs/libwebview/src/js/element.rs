@@ -296,6 +296,8 @@ pub(super) fn install_event_target(obj: &mut JsObject) {
 }
 
 pub fn populate_node_prototype(proto: &JsValue) {
+    proto.set_property("contains".into(), native_fn("contains", el_contains));
+    proto.set_property("getRootNode".into(), native_fn("getRootNode", el_get_root_node));
     proto.set_property("isEqualNode".into(), native_fn("isEqualNode", el_is_equal_node));
     proto.set_property("isSameNode".into(), native_fn("isSameNode", |vm, args| {
         JsValue::Bool(args.first().is_some_and(|rhs| vm.current_this.strict_eq(rhs)))
@@ -3576,27 +3578,37 @@ fn el_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
+/// Internal traversal must not call a page's parentNode override. DOM
+/// polyfills can implement that getter using contains() itself.
+fn live_parent(vm: &mut Vm, node: &JsValue) -> JsValue {
+    let assigned = node.get_property("parentNode");
+    if !assigned.is_undefined() {
+        return assigned;
+    }
+    let id = extract_node_id(node);
+    if id == -9999 {
+        return JsValue::Null;
+    }
+    if id == 0 && get_bridge(vm).is_some_and(|b| b.dom().tag(0) == Some(crate::dom::Tag::Html)) {
+        return vm.get_global("document");
+    }
+    let parent = read_parent_id(vm, id);
+    if parent == -9999 { JsValue::Null } else { make_element(vm, parent) }
+}
+
 fn el_contains(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    let other = args.first().cloned().unwrap_or(JsValue::Null);
-    let other_id = extract_node_id(&other);
-    if other_id == -9999 || nid < 0 || other_id < 0 {
-        return JsValue::Bool(false);
-    }
-    // A node contains itself (per W3C DOM §4.4).
-    if nid == other_id {
-        return JsValue::Bool(true);
-    }
-    // Walk from other_id up to the root, checking if we reach nid.
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let mut cur = Some(other_id as usize);
-        while let Some(id) = cur {
-            if id == nid as usize {
-                return JsValue::Bool(true);
-            }
-            cur = dom.nodes.get(id).and_then(|n| n.parent);
+    let mut node = args.first().cloned().unwrap_or(JsValue::Null);
+    let target = vm.current_this.clone();
+    // Pending JS mutations precede the layout DOM. Use the same live links
+    // exposed by parentNode, including the lazy links on parsed wrappers.
+    for _ in 0..4096 {
+        if !node.is_object() {
+            break;
         }
+        if node.strict_eq(&target) {
+            return JsValue::Bool(true);
+        }
+        node = live_parent(vm, &node);
     }
     JsValue::Bool(false)
 }
@@ -4371,19 +4383,15 @@ fn el_closest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ── getRootNode (W3C DOM §4.4.3) ──
 
 fn el_get_root_node(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    if nid < 0 {
-        return vm.current_this.clone();
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let mut cur = nid as usize;
-        while let Some(parent) = dom.nodes.get(cur).and_then(|n| n.parent) {
-            cur = parent;
+    let mut node = vm.current_this.clone();
+    for _ in 0..4096 {
+        let parent = live_parent(vm, &node);
+        if !parent.is_object() || parent.strict_eq(&node) {
+            break;
         }
-        return make_element(vm, cur as i64);
+        node = parent;
     }
-    vm.current_this.clone()
+    node
 }
 
 fn el_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
