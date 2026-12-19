@@ -57,6 +57,10 @@ static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid factory = {0x06152247,0x6f50,0x465a,{0x92,0x45,0x11,0x8b,0xfd,0x3b,0x60,7}};
 static const Guid factory1 = {0xbb12d362,0xdaee,0x4b9a,{0xaa,0x1d,0x14,0xba,0x40,0x1c,0xfa,0x1f}};
 static const Guid device_id = {0x47dd575d,0xac05,0x4cdd,{0x80,0x49,0x9b,0x02,0xcd,0x16,0xf4,0x4c}};
+static const Guid context_id = {0xe8f7fe7a,0x191c,0x466d,{0xad,0x95,0x97,0x56,0x78,0xbd,0xa9,0x98}};
+static const Guid image_id = {0x65019f75,0x8da2,0x497c,{0xb3,0x2c,0xdf,0xa3,0x4e,0x48,0xed,0xe6}};
+static const Guid bitmap_id = {0xa2296057,0xea42,0x4099,{0x98,0x3b,0x53,0x9f,0xb6,0x50,0x54,0x26}};
+static const Guid bitmap1_id = {0xa898a84c,0x3873,0x4588,{0xb0,0x8b,0xeb,0xbf,0x97,0x8d,0xf0,0x41}};
 static const Guid dxgi_id = {0x54ec77fa,0x1377,0x44e6,{0x8c,0x32,0x88,0xfd,0x5f,0x44,0xc8,0x4c}};
 static const Guid multithread = {0x31e6e7bc,0xe0ff,0x4d46,{0x8c,0x64,0xa0,0xa8,0xc4,0x1c,0x15,0xd3}};
 static const Guid dc_target = {0x1c51bc64,0xde61,0x46fd,{0x98,0x99,0x63,0xa5,0xd8,0xf0,0x39,0x50}};
@@ -85,8 +89,12 @@ struct Factory {
     uint64_t lock[5];
     int multi;
 };
-typedef struct {
+static const void *const context_methods[92], *const bitmap_methods[16];
+typedef struct Target {
     Object base;
+    Device *device;
+    struct Target *bound;
+    unsigned options, controls[3];
     Handle hwnd, dest, dc, bitmap;
     Surface *surface;
     int d3d_backend;
@@ -153,6 +161,12 @@ static unsigned release(Object *o) {
         SURFACE_FN(d->dxgi, 2)(d->dxgi);
     } else if (o->methods == brush_methods) {
         release(&((Brush *)o)->target->base);
+    } else if (o->methods == context_methods || o->methods == bitmap_methods) {
+        Target *t = (Target *)o;
+        if (t->pixels) unmap_surface(t);
+        if (t->bound) release(&t->bound->base);
+        if (o->methods == bitmap_methods) SURFACE_FN(t->surface, 2)(t->surface);
+        release(&t->device->base);
     } else if (o->methods == surface_methods) {
         Target *t = (Target *)o;
         unmap_surface(t);
@@ -179,6 +193,10 @@ static Hr query(Object *o, const Guid *iid, void **out) {
         ok |= same(iid, &resource);
         if (o->methods == device_methods)
             ok |= same(iid, &device_id);
+        else if (o->methods == context_methods)
+            ok |= same(iid, &context_id) || same(iid, &render);
+        else if (o->methods == bitmap_methods)
+            ok |= same(iid, &bitmap_id) || same(iid, &bitmap1_id) || same(iid, &image_id);
         else if (o->methods == brush_methods)
             ok |= same(iid, &brush) || same(iid, &solid);
         else
@@ -727,8 +745,21 @@ static void purge_resources(Device *d, unsigned age) {
     (void)d;
     (void)age;
 }
+static Hr create_context(Device *d, unsigned options, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (options & ~1u) return BAD_ARG;
+    Target *t = create(d->base.owner, context_methods, sizeof *t);
+    if (!t) return NO_MEMORY;
+    t->device = d;
+    retain(&d->base);
+    t->matrix = identity;
+    t->dpi = (Point){96,96};
+    *out = t;
+    return 0;
+}
 static const void *const device_methods[] = {
-    query, retain, release, get_factory, absent1, absent3,
+    query, retain, release, get_factory, create_context, absent3,
     set_texture_limit, get_texture_limit, purge_resources
 };
 static const void *const factory_methods[] = {
@@ -761,3 +792,117 @@ static const void *const brush_methods[] = {
 static const void *const surface_methods[] = {TARGET_METHODS};
 static const void *const dc_methods[] = {TARGET_METHODS, bind_dc};
 static const void *const window_methods[] = {TARGET_METHODS, check_window, resize, get_hwnd};
+
+// A device context borrows its pixel mapping for one draw interval only.
+// An ID2D1Bitmap1 retains its original surface, never a copy of the pixels.
+typedef struct {
+    Format format;
+    Point dpi;
+    unsigned options;
+    void *color_context;
+} BitmapProperties;
+_Static_assert(sizeof(BitmapProperties) == 32, "D2D1_BITMAP_PROPERTIES1 ABI");
+
+static Hr context_bitmap(Target *t, Surface *s, const BitmapProperties *properties, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!s) return BAD_ARG;
+    unsigned options = properties ? properties->options : 1;
+    if (!(options & 1) || (options & ~3u) || (properties && properties->color_context))
+        return UNSUPPORTED;
+    Surface *owner = NULL;
+    Hr result = SURFACE_FN(s, 7, const Guid *, Surface **)(s, &dxgi_id, &owner);
+    if (result || !owner) return WRONG_DOMAIN;
+    int shared = owner == t->device->dxgi;
+    SURFACE_FN(owner, 2)(owner);
+    if (!shared) return WRONG_DOMAIN;
+    Properties p = {0};
+    if (properties) {
+        p.format = properties->format;
+        p.dpi = properties->dpi;
+    }
+    result = create_surface(t->base.owner, s, &p, out);
+    if (result) return result;
+    Target *image = *out;
+    image->base.methods = bitmap_methods;
+    image->options = options;
+    image->device = t->device;
+    retain(&image->device->base);
+    return 0;
+}
+static void context_device(Target *t, Device **out) {
+    if (!out) return;
+    retain(&t->device->base);
+    *out = t->device;
+}
+static void get_target(Target *t, Target **out) {
+    LOCK(t->base.owner);
+    if (!out) return;
+    *out = t->bound;
+    if (t->bound) retain(&t->bound->base);
+}
+static void set_target(Target *t, Target *image) {
+    LOCK(t->base.owner);
+    if (image && (image->base.methods != bitmap_methods || image->device != t->device)) {
+        fail(t, WRONG_DOMAIN);
+        return;
+    }
+    if (image == t->bound) return;
+    if (t->drawing) { fail(t, WRONG_STATE); return; }
+    if (image) retain(&image->base);
+    if (t->bound) release(&t->bound->base);
+    t->bound = image;
+    t->surface = image ? image->surface : NULL;
+    t->d3d_backend = image ? image->d3d_backend : 0;
+    t->size = image ? image->size : (Size){0,0};
+    t->format = image ? image->format : (Format){0,0};
+    t->clip[0] = (Rect){0,0,(int)t->size.w,(int)t->size.h};
+}
+static Hr image_surface(Target *image, Surface **out) {
+    if (!out) return POINTER;
+    *out = image->surface;
+    SURFACE_FN(*out, 1)(*out);
+    return 0;
+}
+static unsigned image_options(Target *image) { return image->options; }
+static void no_color_context(Target *image, void **out) {
+    (void)image;
+    if (out) *out = NULL;
+}
+static int context_format(Target *t, unsigned format) { (void)t; return format == BGRA8; }
+static int context_precision(Target *t, unsigned precision) { (void)t; return precision == 1; }
+static void set_render_controls(Target *t, const unsigned *controls) {
+    LOCK(t->base.owner);
+    if (controls) __builtin_memcpy(t->controls, controls, sizeof t->controls);
+}
+static void get_render_controls(Target *t, unsigned *out) {
+    LOCK(t->base.owner);
+    if (out) __builtin_memcpy(out, t->controls, sizeof t->controls);
+}
+static void set_primitive(Target *t, unsigned blend) {
+    LOCK(t->base.owner);
+    if (blend) fail(t, UNSUPPORTED);
+}
+static unsigned get_default(Target *t) { (void)t; return 0; }
+static void set_units(Target *t, unsigned units) {
+    LOCK(t->base.owner);
+    if (units) fail(t, UNSUPPORTED);
+}
+static const void *const bitmap_methods[] = {
+    query, retain, release, get_factory, get_size, get_pixels, get_format, get_dpi,
+    no_effect, no_effect, no_effect, no_color_context, image_options, image_surface,
+    no_effect, no_effect
+};
+static const void *const context_methods[] = {
+    TARGET_METHODS,
+    // Creation (57..67), queries (68..72).
+    absent4, absent2, absent3, absent1, absent1, context_bitmap, absent1,
+    no_effect, absent3, absent3, absent, context_format, context_precision,
+    no_effect, no_effect, no_effect,
+    // Device, target and rendering state (73..81).
+    context_device, set_target, get_target, set_render_controls, get_render_controls,
+    set_primitive, get_default, set_units, get_default,
+    // Draw and invalidation (82..91).
+    unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw,
+    no_effect, no_effect, no_effect, no_effect, unsupported_draw
+};

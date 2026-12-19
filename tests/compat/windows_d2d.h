@@ -14,6 +14,57 @@ typedef struct { unsigned width, height; } D2Size;
 #include "windows_d3d11.h"
 #include "windows_swap.h"
 
+static int test_context_target(D2Object *device, D2Object *d) {
+    static const unsigned surface_id[] = {0xcafcb56c,0x48896ac3,0x239e47bf,0xec60d2bb};
+    static const unsigned context_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
+    unsigned desc[11];
+    for (unsigned i = 0; i < 11; ++i) desc[i] = 0;
+    desc[0] = desc[1] = 3;
+    desc[2] = desc[3] = desc[5] = 1;
+    desc[4] = 87;
+    desc[8] = 0x28;
+    D2Object *ctx = NULL, *target = NULL, *surface = NULL, *copy = NULL;
+    D2Object *tex = NULL, *read = NULL, *immediate = NULL;
+    unsigned (*make)(D2Object *, const unsigned *, void *, D2Object **) =
+        D2_FN(d, 5, unsigned, const unsigned *, void *, D2Object **);
+    if (make(d, desc, NULL, &tex) || D2_QUERY(tex, surface_id, &surface) ||
+        D2_FN(device,4,unsigned,unsigned,D2Object **)(device, 0, &ctx) ||
+        D2_QUERY(ctx, context_id, &copy) || copy != ctx || D2_DROP(copy) != 1)
+        return 0;
+    D2_FN(ctx,73,void,D2Object **)(ctx, &copy);
+    if (copy != device) return 0;
+    D2_DROP(copy);
+    if (D2_FN(ctx,62,unsigned,D2Object *,void *,D2Object **)(ctx, surface, NULL, &target))
+        return 0;
+    D2_FN(ctx,74,void,D2Object *)(ctx, target);
+    D2_DROP(target);
+    D2_FN(ctx,75,void,D2Object **)(ctx, &copy);
+    if (copy != target || D2_DROP(copy) != 1) return 0;
+    const float color[] = {0, 1, 0, 1};
+    D2_BEGIN(ctx);
+    D2_FN(ctx,47,void,const float *)(ctx, color);
+    if (D2_END(ctx, NULL, NULL)) return 0;
+    D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
+    D2_DROP(surface);
+    if (D2_DROP(ctx)) return 0;
+    desc[7] = 3;
+    desc[8] = 0;
+    desc[9] = 0x20000;
+    if (make(d, desc, NULL, &read)) return 0;
+    D2_FN(d,40,void,D2Object **)(d, &immediate);
+    D2_FN(immediate,47,void,D2Object *,D2Object *)(immediate, read, tex);
+    struct { unsigned *data; unsigned pitch, depth; } view;
+    if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
+            immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
+        view.data[0] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xff00ff00)
+        return 0;
+    D2_FN(immediate,15,void,D2Object *,unsigned)(immediate, read, 0);
+    D2_DROP(immediate);
+    D2_DROP(read);
+    D2_DROP(tex);
+    return 1;
+}
+
 static int test_factory_device(D2Object *f) {
     static const unsigned dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};
     static const unsigned device[] = {0x47dd575d,0x4cddac05,0x029b4980,0x4cf416cd};
@@ -27,6 +78,7 @@ static int test_factory_device(D2Object *f) {
         create(f, dx, &b) || !b || a == b || D2_QUERY(a, device, &copy) || copy != a)
         return 0;
     D2_DROP(copy);
+    if (!test_context_target(a, d)) return 0;
     D2_DROP(dx);
     D2_DROP(d);
     D2_FN(a, 3, void, D2Object **)(a, &copy);
