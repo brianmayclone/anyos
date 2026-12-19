@@ -32,6 +32,7 @@ fn main() {
         .status()
         .expect("assembling the Win64 CRT requires NASM");
     assert!(status.success(), "failed to assemble WXE CRT");
+    build_lzx();
     build_graphics();
     win32::build();
 }
@@ -305,4 +306,39 @@ fn build_graphics() {
         assert!(dll.status().expect("linking WXE runtime library").success());
     }
     assert!(link.status().expect("linking wxegdi.dll").success());
+}
+
+fn build_lzx() {
+    println!("cargo:rerun-if-changed=src/msi/lzx.c");
+    println!("cargo:rerun-if-changed=win32/cabinet_lzx.h");
+    println!("cargo:rustc-check-cfg=cfg(wxe_native_lzx)");
+    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    let mut cc = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()));
+    if env::var("HOST") != env::var("TARGET") {
+        cc.arg(format!("--target={arch}-unknown-none"));
+    }
+    let status = cc
+        .args([
+            "-O2",
+            "-ffreestanding",
+            "-fno-stack-protector",
+            "-fPIC",
+            "-c",
+            "src/msi/lzx.c",
+            "-o",
+        ])
+        .arg(dir.join("lzx.o"))
+        .status()
+        .expect("building native MSI LZX decoder");
+    assert!(status.success());
+    let status = Command::new("llvm-ar")
+        .current_dir(&dir)
+        .args(["rcs", "libwxelzx.a", "lzx.o"])
+        .status()
+        .expect("archiving MSI LZX decoder");
+    assert!(status.success());
+    println!("cargo:rustc-link-search=native={}", dir.display());
+    println!("cargo:rustc-link-lib=static=wxelzx");
+    println!("cargo:rustc-cfg=wxe_native_lzx");
 }

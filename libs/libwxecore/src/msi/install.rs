@@ -7,6 +7,18 @@ use libanyui_client as ui;
 use super::transaction::*;
 static ACTION: AtomicU8 = AtomicU8::new(0);
 
+pub fn verify(path: &str) -> Result<(), &'static str> {
+    let input = read(path, super::compound::MAX_INPUT)
+        .ok_or("Cannot read MSI or package exceeds 16 MiB.")?;
+    let (files, bytes, hashes) = super::verify_payload(&input)
+        .ok_or("Embedded cabinet is unsupported or failed payload validation.")?;
+    println!(
+        "MSI payload verified: {} files, {} bytes, {} file hashes. No actions run.",
+        files, bytes, hashes
+    );
+    Ok(())
+}
+
 pub fn inspect(path: &str) -> Result<(), &'static str> {
     let input = read(path, super::compound::MAX_INPUT)
         .ok_or("Cannot read MSI or package exceeds 16 MiB.")?;

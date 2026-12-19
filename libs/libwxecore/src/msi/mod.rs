@@ -15,10 +15,10 @@ pub fn preview(input: &[u8], show: impl FnOnce(Preview<'_>)) -> Option<()> {
 mod inflate;
 #[cfg(not(any(feature = "host", test)))]
 pub mod install;
-#[cfg(not(any(feature = "host", test)))]
-pub(crate) mod worker;
 #[cfg(not(feature = "host"))]
 pub(crate) mod transaction;
+#[cfg(not(any(feature = "host", test)))]
+pub(crate) mod worker;
 
 pub struct Package {
     pub name: String,
@@ -35,81 +35,198 @@ fn checksum(bytes: &[u8]) -> u32 {
     sum ^ groups.remainder().iter().fold(0, |s, &b| s << 8 | b as u32)
 }
 
-/// One CFFOLDER, no split cabinets, no external paths. File identifiers
-/// select the corresponding MSI File rows and are never filesystem paths.
+#[cfg(wxe_native_lzx)]
+extern "C" {
+    fn wxe_msi_lzx_frame(
+        state: *mut u32,
+        bits: u32,
+        data: *const u8,
+        packed: u32,
+        out: *mut u8,
+        pos: u32,
+        size: u32,
+        last: i32,
+    ) -> i32;
+}
+
+/// Split cabinets and external paths are unsupported. Each folder starts
+/// with its own compression history and zero-based file offsets.
 fn cabinet(b: &[u8]) -> Option<BTreeMap<&str, Vec<u8>>> {
+    let folders = word(b, 26)?;
+    let count = word(b, 28)?;
     if b.get(..4)? != b"MSCF"
         || long(b, 8)? != b.len()
-        || word(b, 26)? != 1
+        || !(1..=512).contains(&folders)
+        || !(folders..=512).contains(&count)
         || word(b, 30)? != 0
-        || long(b, 16)? != 44
+        || long(b, 16)? != 36 + folders * 8
     {
         return None;
     }
-    let count = word(b, 28)?;
-    if !(1..=512).contains(&count) {
-        return None;
-    }
     let mut pos = long(b, 36)?;
-    let files = b.get(44..pos)?;
-    let mut payload = Vec::new();
-    for _ in 0..word(b, 40)? {
-        let sum = long(b, pos)? as u32;
-        let n = word(b, pos + 4)?;
-        let size = word(b, pos + 6)?;
-        if !(1..=32768).contains(&size) || payload.len() + size > 8 * 1024 * 1024 {
-            return None;
-        }
-        let block = b.get(pos + 8..pos + 8 + n)?;
-        if sum != 0 && checksum(&b[pos + 4..pos + 8 + n]) != sum {
-            return None;
-        }
-        match word(b, 42)? {
-            0 if n == size => payload.extend_from_slice(block),
-            1 => {
-                // MSZIP retains the preceding 32 KiB dictionary. Supply it to the
-                // bounded DEFLATE decoder as a non-final stored block.
-                let history = &payload[payload.len().saturating_sub(32768)..];
-                let len = history.len() as u16;
-                let mut input = alloc::vec![0];
-                input.extend_from_slice(&len.to_le_bytes());
-                input.extend_from_slice(&(!len).to_le_bytes());
-                input.extend_from_slice(history);
-                input.extend_from_slice(block.strip_prefix(b"CK")?);
-                let decoded = inflate::inflate_with_limit(&input, history.len() + size)?;
-                if decoded.len() != history.len() + size {
-                    return None;
-                }
-                payload.extend_from_slice(&decoded[history.len()..]);
-            }
-            _ => return None,
-        }
-        pos += 8 + n;
-    }
-    if pos != b.len() {
-        return None;
-    }
-    let mut files = files;
+    let mut files = b.get(36 + folders * 8..pos)?;
     let mut out = BTreeMap::new();
-    let mut offset = 0;
+    let mut remaining = 64 * 1024 * 1024usize;
+    let mut expanded = remaining;
+    // The file table can reference earlier folders again. Sort by span so
+    // we only retain one decompressed folder while resolving aliases.
+    let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
         let n = long(files, 0)?;
-        if long(files, 4)? != offset || word(files, 8)? != 0 {
-            return None;
-        }
+        expanded = expanded.checked_sub(n)?;
+        let start = long(files, 4)?;
+        let folder = word(files, 8)?;
         files = files.get(16..)?;
         let end = files.iter().position(|&x| x == 0)?;
         let id = core::str::from_utf8(&files[..end]).ok()?;
-        if out
-            .insert(id, payload.get(offset..offset + n)?.to_vec())
-            .is_some()
-        {
+        entries.push((folder, start, n, id));
+        files = &files[end + 1..];
+    }
+    entries.sort_unstable();
+    let mut entries = entries.into_iter().peekable();
+    for folder in 0..folders {
+        let start = 36 + folder * 8;
+        if long(b, start)? != pos {
             return None;
         }
-        files = &files[end + 1..];
-        offset += n;
+        let method = word(b, start + 6)?;
+        let blocks = word(b, start + 4)?;
+        let mut payload = Vec::new();
+        #[cfg(wxe_native_lzx)]
+        let mut scratch = [0u32; 1024];
+        for frame in 0..blocks {
+            let sum = long(b, pos)? as u32;
+            let n = word(b, pos + 4)?;
+            let size = word(b, pos + 6)?;
+            if !(1..=32768).contains(&size) || (frame + 1 < blocks && size != 32768) {
+                return None;
+            }
+            remaining = remaining.checked_sub(size)?;
+            let block = b.get(pos + 8..pos + 8 + n)?;
+            if sum != 0 && checksum(&b[pos + 4..pos + 8 + n]) != sum {
+                return None;
+            }
+            match method {
+                0 if n == size => payload.extend_from_slice(block),
+                1 => {
+                    // MSZIP retains the preceding 32 KiB dictionary. Supply it to the
+                    // bounded DEFLATE decoder as a non-final stored block.
+                    let history = &payload[payload.len().saturating_sub(32768)..];
+                    let len = history.len() as u16;
+                    let mut input = alloc::vec![0];
+                    input.extend_from_slice(&len.to_le_bytes());
+                    input.extend_from_slice(&(!len).to_le_bytes());
+                    input.extend_from_slice(history);
+                    input.extend_from_slice(block.strip_prefix(b"CK")?);
+                    let decoded = inflate::inflate_with_limit(&input, history.len() + size)?;
+                    if decoded.len() != history.len() + size {
+                        return None;
+                    }
+                    payload.extend_from_slice(&decoded[history.len()..]);
+                }
+                #[cfg(wxe_native_lzx)]
+                m if m & 255 == 3 => {
+                    let at = payload.len();
+                    payload.resize(at + size, 0);
+                    // SAFETY: scratch meets the decoder's static size/alignment checks.
+                    // Both input and output are bounded above, and all prior bytes
+                    // in this folder remain available for LZX distance references.
+                    if unsafe {
+                        wxe_msi_lzx_frame(
+                            scratch.as_mut_ptr(),
+                            (m >> 8) as u32,
+                            block.as_ptr(),
+                            n as u32,
+                            payload.as_mut_ptr(),
+                            at as u32,
+                            size as u32,
+                            (frame + 1 == blocks) as i32,
+                        )
+                    } == 0
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+            pos += 8 + n;
+        }
+        let mut offset = 0;
+        let mut previous = None;
+        while entries.peek().is_some_and(|entry| entry.0 == folder) {
+            let (_, start, n, id) = entries.next()?;
+            // Only exact aliases may overlap. All files consume output budget.
+            if start != offset && previous != Some((start, n)) {
+                return None;
+            }
+            previous = Some((start, n));
+            offset = start.checked_add(n)?;
+            if id.is_empty()
+                || out
+                    .insert(id, payload.get(start..offset)?.to_vec())
+                    .is_some()
+            {
+                return None;
+            }
+        }
+        if offset != payload.len() {
+            return None;
+        }
     }
-    (files.is_empty() && offset == payload.len()).then_some(out)
+    (files.is_empty() && pos == b.len() && out.len() == count).then_some(out)
+}
+
+/// Validate an embedded cabinet independently of action support. Every
+/// File entry must match exactly one payload, including any MSI file hash.
+pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
+    let db = compound::decode(input)?;
+    let pool = strings(&db)?;
+    let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
+    let media = db.get("!Media")?;
+    if !matches!(media.len(), 12 | 14) || word(media, 0)? != 0x8001 {
+        return None;
+    }
+    let name = text(media, media.len() - 6)?.strip_prefix('#')?;
+    let mut files = cabinet(db.get(name)?)?;
+    let rows = files.len();
+    let t = db.get("!File")?;
+    if rows == 0 || ![18 * rows, 20 * rows].contains(&t.len()) {
+        return None;
+    }
+    let mut hashes = BTreeMap::new();
+    if let Some(h) = db.get("!MsiFileHash") {
+        let n = h.len() / 20;
+        if n > rows || n * 20 != h.len() {
+            return None;
+        }
+        for i in 0..n {
+            let id = text(h, 2 * i)?;
+            let mut md5 = [0; 16];
+            for j in 0..4 {
+                let v = long(h, (4 + j * 4) * n + 4 * i)? as u32 ^ 0x80000000;
+                md5[j * 4..j * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            if hashes.insert(id, md5).is_some() {
+                return None;
+            }
+        }
+    }
+    let checked = hashes.len();
+    let mut size = 0;
+    for i in 0..rows {
+        let id = text(t, 2 * i)?;
+        let bytes = files.remove(id)?;
+        if long(t, 6 * rows + 4 * i)? ^ 0x80000000 != bytes.len() {
+            return None;
+        }
+        if let Some(hash) = hashes.remove(id) {
+            if anyos_std::crypto::md5(&bytes) != hash {
+                return None;
+            }
+        }
+        size += bytes.len();
+    }
+    hashes.is_empty().then_some((rows, size, checked))
 }
 
 fn safe(name: &str) -> bool {
@@ -394,4 +511,42 @@ fn plan(db: &Streams) -> Option<Package> {
 
 pub fn parse(input: &[u8]) -> Option<Package> {
     plan(&compound::decode(input)?)
+}
+
+#[cfg(test)]
+mod cabinet_tests {
+    use super::cabinet;
+
+    #[test]
+    fn two_folders_and_an_alias() {
+        let mut cab = vec![0u8; 52];
+        cab[..4].copy_from_slice(b"MSCF");
+        cab[16] = 52;
+        cab[26] = 2;
+        cab[28] = 3;
+        for (index, folder) in [0, 1, 0].into_iter().enumerate() {
+            let mut file = [0; 18];
+            file[0] = 3;
+            file[8] = folder;
+            file[16] = b'a' + index as u8;
+            cab.extend_from_slice(&file);
+        }
+        for (i, data) in [b"abc", b"xyz"].into_iter().enumerate() {
+            let start = 36 + i * 8;
+            cab[start] = cab.len() as u8;
+            cab[start + 4] = 1;
+            cab.extend_from_slice(&[0, 0, 0, 0, 3, 0, 3, 0]);
+            cab.extend_from_slice(data);
+        }
+        cab[8] = cab.len() as u8;
+        let files = cabinet(&cab).unwrap();
+        assert_eq!(files["a"], b"abc");
+        assert_eq!(files["b"], b"xyz");
+        assert_eq!(files["c"], b"abc");
+        for (offset, bad) in [(88, 2), (92, 1), (96, 2), (44, 1), (106, 1)] {
+            let mut corrupt = cab.clone();
+            corrupt[offset] = bad;
+            assert!(cabinet(&corrupt).is_none());
+        }
+    }
 }

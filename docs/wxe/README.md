@@ -68,6 +68,7 @@ native anyOS paths, including spaces, and runs without a dialog.
 
 ```text
 wxe msi /inspect /check/Package Demo.MsI
+wxe msi /verify /check/Package Demo.MsI
 wxe msi /i /check/Package Demo.MsI
 wxe msi /x /check/Package Demo.MsI
 ```
@@ -79,10 +80,15 @@ The [nested sample](../../tests/compat/windows_msi_nested.wxs) places
 the second component under `Assets/Local`. All files must share a new
 application directory under `C:\Program Files (x86)`.
 The installation database must fit within 6 MiB. Its embedded cabinet
-must contain one cabinet folder, up to 512 files
-and up to 8 MiB of stored or MSZIP-compressed content after extraction.
+can contain up to 512 folders, 512 files and 64 MiB of total expanded
+file data. Supported methods include stored data, MSZIP and LZX.
 Use short ASCII names of at most 54 characters. External media,
 registry writes, shortcuts, custom actions and upgrades remain unsupported.
+
+The read-only `/verify` command checks an embedded cabinet against the
+MSI File table and available MsiFileHash entries. It accepts databases up
+to 16 MiB. It neither validates a publisher signature nor executes actions.
+The three Office integration packages passed this check for all 381 files.
 
 The read-only `/inspect` command accepts a larger subset of CFB v3 and v4
 databases up to 16 MiB. It previews component conditions using the

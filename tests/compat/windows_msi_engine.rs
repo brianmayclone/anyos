@@ -131,3 +131,13 @@ fn nested_package() {
     invalid[start..start + 6].copy_from_slice(b"../dir");
     assert!(msi::parse(&invalid).is_none());
 }
+
+#[test]
+#[ignore = "Set WXE_TEST_CAB_MSI to an MSI containing one embedded cabinet"]
+fn embedded_payload() {
+    let input = std::fs::read(std::env::var("WXE_TEST_CAB_MSI").unwrap()).unwrap();
+    let (files, bytes, hashes) = msi::verify_payload(&input).unwrap();
+    println!("{files} files, {bytes} bytes, {hashes} hashes");
+    assert!(files > 0);
+    assert!(msi::verify_payload(&input[..input.len()-1]).is_none());
+}

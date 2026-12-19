@@ -75,8 +75,14 @@ pub fn run_cli(raw: &str) {
                 usage();
                 process::exit(1);
             };
-            if action == "/inspect" {
-                if let Err(message) = crate::msi::install::inspect(path.trim().trim_matches('"')) {
+            if matches!(action, "/inspect" | "/verify") {
+                let path = path.trim().trim_matches('"');
+                let result = if action == "/verify" {
+                    crate::msi::install::verify(path)
+                } else {
+                    crate::msi::install::inspect(path)
+                };
+                if let Err(message) = result {
                     log_error!("{}", message);
                     process::exit(1);
                 }
@@ -136,7 +142,7 @@ fn usage() {
     println!("  wxe init [--bootstrap-ms --accept-microsoft-licenses]");
     println!("  wxe repair");
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
-    println!("  wxe msi /i|/x|/inspect <native-package-path>");
+    println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
     println!("  wxe inspect <windows-pe>");
     println!("  wxe run <windows-pe> [args...]");
     println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (experimental, installed x64 Geekbench 7)");
