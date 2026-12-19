@@ -347,6 +347,15 @@ fn shadow_active_element(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     retarget_focus(vm, Some(&vm.current_this.clone()))
 }
 
+pub(in crate::js) fn populate_shadow_prototype(proto: &JsValue) {
+    proto.set_property("querySelector".into(), native_fn("querySelector", super::el_query_selector));
+    proto.set_property("querySelectorAll".into(), native_fn("querySelectorAll", super::el_query_selector_all));
+    proto.set_property("append".into(), native_fn("append", super::el_append));
+    proto.set_property("prepend".into(), native_fn("prepend", super::el_prepend));
+    proto.set_property("replaceChildren".into(), native_fn("replaceChildren", super::el_replace_children));
+    super::install_reflected_accessors_value(proto, &["innerHTML"]);
+}
+
 pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let host = vm.current_this.clone();
     let mode = args
@@ -381,6 +390,18 @@ pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let shadow = make_element(vm, id);
     shadow.set_hidden_property("__shadowHost".into(), host.clone());
     if let JsValue::Object(obj) = &shadow {
+        // The layout container is private. Expose the correct node type and
+        // prototype so a component can distinguish a shadow tree from a div.
+        if let JsValue::Function(ctor) = vm.get_global("ShadowRoot") {
+            let mut root = obj.borrow_mut();
+            root.prototype = ctor.borrow().prototype.clone();
+            for key in ["tagName", "localName", "shadowRoot"] {
+                root.delete(key);
+            }
+            root.set("nodeName".into(), JsValue::String("#document-fragment".into()));
+            super::set_js_parent(&mut root, &JsValue::Null);
+            root.invalidate_shape();
+        }
         obj.borrow_mut().properties.insert(
             "activeElement".into(),
             libjs::value::Property::accessor(
@@ -411,6 +432,26 @@ mod tests {
         js::{selector, JsRuntime},
     };
     use alloc::string::String;
+
+    #[test]
+    fn shadow_root_keeps_fragment_identity_and_its_own_search_scope() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[String::from(r#"
+            const host = document.querySelector("main");
+            const root = host.attachShadow({mode:"open"});
+            const content = document.createElement("span");
+            root.append(content);
+            console.log(root instanceof ShadowRoot, root instanceof DocumentFragment,
+                        root instanceof Node, root instanceof Element, root.host === host,
+                        root.nodeName, root.tagName, root.querySelector("span") === content,
+                        document.querySelector("span") === null,
+                        content.parentNode === root, content.parentElement === null,
+                        root.parentNode === null, content.getRootNode() === root,
+                        content.getRootNode({composed:true}) === host.getRootNode());
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "true true true false true #document-fragment undefined true true true true true true true");
+    }
 
     #[test]
     fn focus_is_retargeted_across_nested_shadow_boundaries() {

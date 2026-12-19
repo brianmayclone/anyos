@@ -404,7 +404,8 @@ fn el_tree_link(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     }
     if name == "parentNode" || name == "parentElement" {
         let parent = read_parent_id(vm, id);
-        return if parent == -9999 { JsValue::Null } else { make_element(vm, parent) };
+        let parent = if parent == -9999 { JsValue::Null } else { make_element(vm, parent) };
+        return if name == "parentElement" && !is_element(&parent) { JsValue::Null } else { parent };
     }
     if id < 0 {
         let parent = read_parent_id(vm, id);
@@ -4382,10 +4383,12 @@ fn el_closest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 // ── getRootNode (W3C DOM §4.4.3) ──
 
-fn el_get_root_node(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+fn el_get_root_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let composed = args.first().is_some_and(|o| o.get_property("composed").to_boolean());
     let mut node = vm.current_this.clone();
     for _ in 0..4096 {
-        let parent = live_parent(vm, &node);
+        let host = node.get_property("__shadowHost");
+        let parent = if composed && host.is_object() { host } else { live_parent(vm, &node) };
         if !parent.is_object() || parent.strict_eq(&node) {
             break;
         }
@@ -5201,11 +5204,9 @@ pub(super) fn clear_js_parent_links(child: &JsValue) {
 
 fn set_js_parent(child: &mut JsObject, parent: &JsValue) {
     // A shallow wrapper can still have a getter reading the pre-commit DOM.
-    for key in ["parentNode", "parentElement"] {
-        child
-            .properties
-            .insert(key.into(), Property::data(parent.clone()));
-    }
+    let element = if is_element(parent) { parent.clone() } else { JsValue::Null };
+    child.properties.insert("parentNode".into(), Property::data(parent.clone()));
+    child.properties.insert("parentElement".into(), Property::data(element));
 }
 
 fn is_element(child: &JsValue) -> bool {

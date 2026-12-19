@@ -941,11 +941,14 @@ pub fn make_window(
     obj.set(String::from("Node"), node_ctor);
     obj.set(String::from("Window"), window_ctor);
     obj.set(String::from("Document"), document_ctor);
+    let fragment_proto = vm.get_property_with_proto(&document_fragment_ctor, "prototype");
+    if let JsValue::Object(proto) = fragment_proto {
+        let shadow_ctor = make_native_constructor(vm, "ShadowRoot", illegal_constructor, Some(proto));
+        let shadow_proto = vm.get_property_with_proto(&shadow_ctor, "prototype");
+        super::element::components::populate_shadow_prototype(&shadow_proto);
+        obj.set("ShadowRoot".into(), shadow_ctor);
+    }
     obj.set(String::from("DocumentFragment"), document_fragment_ctor);
-    obj.set(
-        String::from("ShadowRoot"),
-        make_native_constructor(vm, "ShadowRoot", win_dom_ctor, node_proto.clone()),
-    );
     obj.set(String::from("CharacterData"), character_data_ctor);
     obj.set(
         String::from("CDATASection"),
