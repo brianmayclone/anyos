@@ -3873,6 +3873,88 @@ impl Compiler {
         true
     }
 
+    fn compile_optional_call(
+        &mut self,
+        callee: &Expr,
+        arguments: &[Expr],
+        properties: Vec<String>,
+        continuation: Option<(&String, &[Expr])>,
+    ) {
+        // Preserve the Reference receiver of obj.method?.() and
+        // obj?.[key]?.(). Skip both the computed key and arguments
+        // when the optional base short-circuits.
+        let mut skip_base = None;
+        let method = match callee {
+            Expr::Member { object, property, .. }
+            | Expr::OptionalChain { object, property } => {
+                self.compile_expr(object);
+                self.emit(Op::Dup);
+                if matches!(callee, Expr::OptionalChain { .. }) {
+                    skip_base = Some(self.emit(Op::JumpIfNullish(0)));
+                }
+                let key = self.add_const(Constant::String(property.clone()));
+                self.emit(Op::GetPropNamed(key));
+                true
+            }
+            Expr::Index { object, index } | Expr::OptionalIndex { object, index } => {
+                self.compile_expr(object);
+                self.emit(Op::Dup);
+                if matches!(callee, Expr::OptionalIndex { .. }) {
+                    skip_base = Some(self.emit(Op::JumpIfNullish(0)));
+                }
+                self.compile_expr(index);
+                self.emit(Op::GetProp);
+                true
+            }
+            _ => {
+                self.compile_expr(callee);
+                false
+            }
+        };
+        let skip = self.emit(Op::JumpIfNullish(0));
+        if Self::args_have_spread(arguments) {
+            self.compile_args_as_array(arguments);
+            self.emit(if method { Op::CallMethodSpread } else { Op::CallSpread });
+        } else {
+            for arg in arguments {
+                self.compile_expr(arg);
+            }
+            let argc = arguments.len() as u8;
+            self.emit(if method { Op::CallMethod(argc) } else { Op::Call(argc) });
+        }
+        // A short-circuit skips the rest of the same chain, including
+        // argument evaluation. A real call returning undefined does not.
+        for property in properties {
+            let key = self.add_const(Constant::String(property));
+            self.emit(Op::GetPropNamed(key));
+        }
+        if let Some((name, args)) = continuation {
+            self.emit(Op::Dup);
+            let key = self.add_const(Constant::String(name.clone()));
+            self.emit(Op::GetPropNamed(key));
+            if Self::args_have_spread(args) {
+                self.compile_args_as_array(args);
+                self.emit(Op::CallMethodSpread);
+            } else {
+                for arg in args {
+                    self.compile_expr(arg);
+                }
+                self.emit(Op::CallMethod(args.len() as u8));
+            }
+        }
+        let end = self.emit(Op::Jump(0));
+        if let Some(base) = skip_base {
+            self.patch_jump(base);
+        }
+        self.patch_jump(skip);
+        if method {
+            self.emit(Op::Pop);
+        }
+        self.emit(Op::Pop);
+        self.emit(Op::LoadUndefined);
+        self.patch_jump(end);
+    }
+
     fn compile_optional_call_continuation_chain(&mut self, expr: &Expr) -> bool {
         let mut properties = Vec::new();
         let Some(base) = Self::collect_optional_call_continuation_chain(expr, &mut properties)
@@ -3942,26 +4024,7 @@ impl Compiler {
                 self.patch_jump(end);
             }
             OptionalCallBase::Direct { callee, arguments } => {
-                self.compile_expr(callee);
-                let skip = self.emit(Op::JumpIfNullish(0));
-                if Self::args_have_spread(arguments) {
-                    self.compile_args_as_array(arguments);
-                    self.emit(Op::CallSpread);
-                } else {
-                    for arg in arguments {
-                        self.compile_expr(arg);
-                    }
-                    self.emit(Op::Call(arguments.len() as u8));
-                }
-                for property in properties {
-                    let ci = self.add_const(Constant::String(property));
-                    self.emit(Op::GetPropNamed(ci));
-                }
-                let end = self.emit(Op::Jump(0));
-                self.patch_jump(skip);
-                self.emit(Op::Pop);
-                self.emit(Op::LoadUndefined);
-                self.patch_jump(end);
+                self.compile_optional_call(callee, arguments, properties, None);
             }
         }
 
@@ -4077,38 +4140,7 @@ impl Compiler {
                 self.patch_jump(end);
             }
             OptionalCallBase::Direct { callee, arguments } => {
-                self.compile_expr(callee);
-                let skip = self.emit(Op::JumpIfNullish(0));
-                if Self::args_have_spread(arguments) {
-                    self.compile_args_as_array(arguments);
-                    self.emit(Op::CallSpread);
-                } else {
-                    for arg in arguments {
-                        self.compile_expr(arg);
-                    }
-                    self.emit(Op::Call(arguments.len() as u8));
-                }
-                for property in properties {
-                    let ci = self.add_const(Constant::String(property));
-                    self.emit(Op::GetPropNamed(ci));
-                }
-                self.emit(Op::Dup);
-                let ci = self.add_const(Constant::String(method.clone()));
-                self.emit(Op::GetPropNamed(ci));
-                if Self::args_have_spread(method_arguments) {
-                    self.compile_args_as_array(method_arguments);
-                    self.emit(Op::CallMethodSpread);
-                } else {
-                    for arg in method_arguments {
-                        self.compile_expr(arg);
-                    }
-                    self.emit(Op::CallMethod(method_arguments.len() as u8));
-                }
-                let end = self.emit(Op::Jump(0));
-                self.patch_jump(skip);
-                self.emit(Op::Pop);
-                self.emit(Op::LoadUndefined);
-                self.patch_jump(end);
+                self.compile_optional_call(callee, arguments, properties, Some((method, method_arguments)));
             }
         }
 
@@ -4162,15 +4194,11 @@ impl Compiler {
                     index,
                     arguments,
                 }),
-                Expr::OptionalCall {
-                    callee,
-                    arguments: optional_arguments,
-                } if arguments.is_empty() => Some(OptionalCallBase::Direct {
-                    callee,
-                    arguments: optional_arguments,
-                }),
                 _ => None,
             },
+            Expr::OptionalCall { callee, arguments } => {
+                Some(OptionalCallBase::Direct { callee, arguments })
+            }
             _ => None,
         }
     }
@@ -4850,59 +4878,7 @@ impl Compiler {
                 self.patch_jump(end);
             }
             Expr::OptionalCall { callee, arguments } => {
-                // Preserve the Reference receiver of obj.method?.() and
-                // obj?.[key]?.(). Skip both the computed key and arguments
-                // when the optional base short-circuits.
-                let mut skip_base = None;
-                let method = match callee.as_ref() {
-                    Expr::Member { object, property, .. }
-                    | Expr::OptionalChain { object, property } => {
-                        self.compile_expr(object);
-                        self.emit(Op::Dup);
-                        if matches!(callee.as_ref(), Expr::OptionalChain { .. }) {
-                            skip_base = Some(self.emit(Op::JumpIfNullish(0)));
-                        }
-                        let key = self.add_const(Constant::String(property.clone()));
-                        self.emit(Op::GetPropNamed(key));
-                        true
-                    }
-                    Expr::Index { object, index } | Expr::OptionalIndex { object, index } => {
-                        self.compile_expr(object);
-                        self.emit(Op::Dup);
-                        if matches!(callee.as_ref(), Expr::OptionalIndex { .. }) {
-                            skip_base = Some(self.emit(Op::JumpIfNullish(0)));
-                        }
-                        self.compile_expr(index);
-                        self.emit(Op::GetProp);
-                        true
-                    }
-                    _ => {
-                        self.compile_expr(callee);
-                        false
-                    }
-                };
-                let skip = self.emit(Op::JumpIfNullish(0));
-                if Self::args_have_spread(arguments) {
-                    self.compile_args_as_array(arguments);
-                    self.emit(if method { Op::CallMethodSpread } else { Op::CallSpread });
-                } else {
-                    for arg in arguments {
-                        self.compile_expr(arg);
-                    }
-                    let argc = arguments.len() as u8;
-                    self.emit(if method { Op::CallMethod(argc) } else { Op::Call(argc) });
-                }
-                let end = self.emit(Op::Jump(0));
-                if let Some(base) = skip_base {
-                    self.patch_jump(base);
-                }
-                self.patch_jump(skip);
-                if method {
-                    self.emit(Op::Pop);
-                }
-                self.emit(Op::Pop);
-                self.emit(Op::LoadUndefined);
-                self.patch_jump(end);
+                self.compile_optional_call(callee, arguments, Vec::new(), None);
             }
             Expr::TaggedTemplate { tag, template } => {
                 // Tagged template: tag`str0${expr1}str1${expr2}str2`

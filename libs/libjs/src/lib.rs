@@ -649,6 +649,27 @@ mod tests {
     }
 
     #[test]
+    fn optional_method_skips_trailing_properties_and_arguments() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            let count = 0;
+            const api = {
+                n: 6,
+                get(x) { return {value: this.n + x, plus(y) { return this.value + y; }}; },
+                empty() {}
+            };
+            const missing = api.absent?.(++count).then(++count);
+            const skipped = api["absent"]?.().value;
+            const actual = api.get?.(...[4]).plus(2);
+            const direct = api["get"]?.(5).value;
+            let threw = false;
+            try { api.empty?.().value; } catch (error) { threw = error instanceof TypeError; }
+            [missing === undefined, skipped === undefined, count, actual, direct, threw].join("|")
+        "#);
+        assert_eq!(value.to_js_string(), "true|true|0|12|11|true");
+    }
+
+    #[test]
     fn optional_call_short_circuits_following_member_chain() {
         let mut engine = JsEngine::new();
         let result = engine.eval(
