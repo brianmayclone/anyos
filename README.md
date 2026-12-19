@@ -207,9 +207,24 @@ remain unverified.
 |:---:|:---:|
 | [![AVM control center with virtual machine previews](docs/avm/library.png)](docs/avm/library.png) | [![The Ubuntu desktop running in an AVM window](docs/avm/ubuntu-desktop.png)](docs/avm/ubuntu-desktop.png) |
 
-[Remote Desktop](docs/rdp.md) shares the active session with an allowed local
-account. An administrator can enable it in Settings. Use an isolated test
-network while Network Level Authentication is pending.
+Connect to Windows Server from [Remote Desktop](docs/rdp.md) with Network
+Level Authentication. For Kerberos, enter the full server name and sign in
+as `user@domain`. The client remembers the approved certificate for that
+server and port. To share the active anyOS desktop, an administrator can
+enable the separate RDP service in Settings. That service still requires
+an isolated network because it lacks NLA.
+
+### Directory accounts and shared folders
+
+Administrators can [provision LDAP or Active Directory accounts](docs/directory-login.md)
+with private home directories and a required group. The login screen checks
+the directory over LDAPS. WXE can report the signed-in user's domain name
+without passing their password to Windows apps.
+
+In Finder, press **Ctrl+L** and enter `\\server\share` to open a
+[network folder](docs/smb.md). Private SMB2 connections require signing.
+Public guest mounts are visible to all local users. Finder asks before
+following a guest DFS referral.
 
 ## App compatibility
 

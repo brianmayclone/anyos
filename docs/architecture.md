@@ -573,7 +573,7 @@ This is comparable to Windows DWM (~8-16ms per frame).
 | **ISO 9660** | Read-only | CD-ROM/DVD-ROM filesystem (2048-byte blocks, Primary Volume Descriptor at LBA 16) |
 | **OverlayFS** | Read/Write | Union mount -- writable RamFS layer over read-only ISO 9660 (whiteout support for deletes) |
 | **RamFS** | Read/Write | In-memory inode-based filesystem (upper layer for OverlayFS, volatile) |
-| **SMBFS** | Read/Write | SMB2 network filesystem client (dialect 0x0202, TCP port 445, anonymous/guest session) |
+| **SMBFS** | Read/Write | [SMB2 network filesystem](smb.md) (dialect 0x0202, TCP port 445, private signed NTLMv2 sessions or public guest mounts) |
 | **DevFS** | Virtual | Device filesystem at `/dev` -- maps file ops to kernel device drivers (`/dev/null`, `/dev/zero`, `/dev/console`, etc.) |
 
 ### Storage Dispatch
