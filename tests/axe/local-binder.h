@@ -58,7 +58,7 @@ static int register_local(JNIEnv *env) {
   jclass c = (*env)->FindClass(env, "android/os/Binder");
   return c && (*env)->RegisterNatives(env, c, methods, 2) == JNI_OK;
 }
-static int check_activity_thread(JNIEnv *env) {
+static jobject check_activity_thread(JNIEnv *env) {
   if (!register_local(env))
     return 0;
   jclass at = (*env)->FindClass(env, "android/app/ActivityThread");
@@ -74,5 +74,5 @@ static int check_activity_thread(JNIEnv *env) {
     return 0;
   const char tm[] = "AXE_ACTIVITY_THREAD_OK\n";
   write(1, tm, sizeof tm - 1);
-  return 1;
+  return thread;
 }

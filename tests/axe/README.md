@@ -108,6 +108,7 @@ activity services and a general-purpose application sandbox.
 
 ## Optional Aegis APK probe
 
+For this optional step, provide `javac` and Android SDK `d8` on PATH.
 Pass `--aegis /path/to/aegis-v3.4.3.apk` to `art.py`. The helper checks
 the whole-file SHA-256 against the [official release](https://github.com/beemdevelopment/Aegis/releases/tag/v3.4.3)
 before staging the APK. This pin only covers that version. It is not a
@@ -161,5 +162,16 @@ package and applies Android's resource configuration. Expect
 
 The test supports one load of each pinned package, unstyled strings and
 one system asset manager. It does not inflate the main layout or attach
-an Activity. The next step, ActivityThread.getSystemContext(), needs
-additional boot class path libraries for SystemServiceRegistry.
+an Activity. The helper also stages 21 client JARs from SDK
+modules for Android's SystemServiceRegistry.
+
+The test builds LocalRegistry.java from source and loads its DEX using
+Android's InMemoryDexClassLoader. An android.os.Binder endpoint exposes
+a local IServiceManager. The test verifies an absent name, registers a
+service through Java ServiceManager and checks binder identity on lookup.
+Unsupported operations raise exceptions. The registry has a 16-service
+limit and only handles local objects in this test process. It does not
+publish services across processes or emulate a display server.
+`AXE_SERVICE_MANAGER_OK` confirms the lookup test. `AXE_CONTEXT_OK system`
+confirms that two ActivityThread.getSystemContext calls returned the same
+real system context. An app context and UI are separate steps.

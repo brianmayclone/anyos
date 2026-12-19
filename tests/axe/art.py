@@ -50,6 +50,23 @@ def verified_aegis(apk):
     return data
 
 
+def build_registry(work):
+    """Compile the local Binder adapter without shipping a prebuilt DEX."""
+    source = Path(__file__).with_name("LocalRegistry.java")
+    classes = work / "registry"
+    classes.mkdir()
+    subprocess.run(["javac", "-source", "8", "-target", "8", "-g:none",
+                    "-Xlint:-options", "-d", str(classes), str(source)], check=True)
+    subprocess.run(["d8", "--min-api", "34", "--output", str(classes),
+                    str(classes / "org/anyos/axe/LocalRegistry.class")], check=True)
+    dex = (classes / "classes.dex").read_bytes()
+    with (work / "registry.dex.h").open("w") as f:
+        f.write("static unsigned char registry_classes_dex[] = {\n")
+        for i in range(0, len(dex), 16):
+            f.write("".join(f"{b}," for b in dex[i:i+16]) + "\n")
+        f.write("};\n")
+
+
 def stage(image, work, out, aegis=None):
     with (out / "runtime.apex").open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != (
@@ -113,6 +130,7 @@ def stage(image, work, out, aegis=None):
     subprocess.run(compiler + ["-o", str(out / "system/bin/art-probe")], check=True)
     if aegis is not None:
         data = verified_aegis(aegis)
+        build_registry(work)
         # The resource adapter uses this exact x86_64 C++ ABI.
         resources = {
             "lib64/libandroidfw.so": "11f33c7eb6e7e95e7d745ecd57c021f673be4c0a25a3c613036b290ed5aaad83",
@@ -125,6 +143,39 @@ def stage(image, work, out, aegis=None):
             with dest.open("rb") as f:
                 if hashlib.file_digest(f, "sha256").hexdigest() != digest:
                     raise RuntimeError(f"invalid Android framework resource {path}")
+        # Android client libraries referenced by SystemServiceRegistry.
+        # No service processes or Play services are staged.
+        boot = []
+        for apex, libs in {
+            "adservices.capex": "framework-adservices.jar framework-sdksandbox.jar",
+            "appsearch.capex": "framework-appsearch.jar",
+            "btservices.apex": "framework-bluetooth.jar",
+            "configinfrastructure.capex": "framework-configinfrastructure.jar",
+            "devicelock.apex": "framework-devicelock.jar",
+            "healthfitness.apex": "framework-healthfitness.jar",
+            "media.capex": "updatable-media.jar",
+            "ondevicepersonalization.capex": "framework-ondevicepersonalization.jar",
+            "permission.capex": "framework-permission-s.jar framework-permission.jar",
+            "scheduling.capex": "framework-scheduling.jar",
+            "sdkext.apex": "framework-sdkextensions.jar",
+            "tethering.capex": "framework-connectivity-t.jar framework-connectivity.jar framework-tethering.jar",
+            "uwb.capex": "framework-uwb.jar",
+            "virt.apex": "framework-virtualization.jar",
+            "wifi.capex": "framework-wifi.jar",
+            "ipsec.capex": "android.net.ipsec.ike.jar",
+            "os.statsd.apex": "framework-statsd.jar",
+        }.items():
+            source = work / "module"
+            dump(image, "/system/apex/com.android." + apex, source)
+            if apex.endswith(".capex"):
+                unpack(source, "original_apex", work / "module.apex")
+                source = work / "module.apex"
+            unpack(source, "apex_payload.img", payload)
+            for jar in libs.split():
+                dump(payload, "/javalib/" + jar, out / "system/framework" / jar)
+                boot.append(jar)
+        (work / "boot.h").write_text("".join(
+            f'":/system/framework/{jar}"\n' for jar in sorted(boot)))
         # Expose only SDK release and ABI metadata to android.os.Build.
         dump(image, "/system/build.prop", work / "build.prop")
         props = {}
