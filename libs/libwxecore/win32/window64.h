@@ -26,6 +26,7 @@ static Window64 *binding(uintptr_t h) {
     return NULL;
 }
 static void release_binding(Window64 *b) {
+    wxe_forget_progress(b->h);
     free_properties(b->properties);
     wxe_acc_destroy(b->annotations);
     if (b->extra)

@@ -513,6 +513,80 @@ static int display_icon(uintptr_t window, uintptr_t handle) {
     release(i);
     return ok;
 }
+// Render taskbar progress on a copy of the window class icon. Keep the
+// original HICON unmodified, including its alpha and shared references.
+#ifdef _M_IX86
+extern u32 __stdcall GetClassLongW(uintptr_t, int);
+#define task_class GetClassLongW
+#else
+extern uintptr_t GetClassLongPtrW(uintptr_t, int);
+#define task_class GetClassLongPtrW
+#endif
+static struct TaskProgress { uintptr_t hwnd; unsigned state, value; } task_progress[64];
+void wxe_forget_progress(uintptr_t hwnd) {
+    lock();
+    for (unsigned i = 0; i < 64; ++i)
+        if (task_progress[i].hwnd == hwnd)
+            task_progress[i] = (struct TaskProgress){0};
+    unlock();
+}
+u32 wxe_task_progress(uintptr_t hwnd, int state, unsigned value) {
+    uintptr_t handle = task_class(hwnd, -14);
+    if (!handle) handle = task_class(hwnd, -34);
+    if (!handle) return 0x80070578u;
+    Icon *icon = acquire(handle);
+    if (!icon) return 0x80070006u;
+    lock();
+    struct TaskProgress *slot = NULL;
+    for (unsigned i = 0; i < 64; ++i) {
+        if (task_progress[i].hwnd == hwnd) { slot = &task_progress[i]; break; }
+        if (!task_progress[i].hwnd) slot = &task_progress[i];
+    }
+    if (!slot) {
+        unlock();
+        release(icon);
+        return 0x8007000eu;
+    }
+    slot->hwnd = hwnd;
+    if (state < 0) {
+        slot->value = value;
+        if (slot->state < 2) slot->state = 2;
+    } else {
+        slot->state = state;
+    }
+    state = slot->state;
+    value = slot->value;
+    if (!state) *slot = (struct TaskProgress){0};
+    unlock();
+    if (!state) {
+        release(icon);
+        return display_icon(hwnd, handle) ? 0 : 0x80004005u;
+    }
+    unsigned edge = icon->width > icon->height ? icon->width : icon->height;
+    if (edge < 128) edge = 128;
+    unsigned w = (icon->width * 128 + edge - 1) / edge;
+    unsigned h = (icon->height * 128 + edge - 1) / edge;
+    u32 *copy = malloc(w * h * 4);
+    if (!copy) {
+        release(icon);
+        return 0x8007000eu;
+    }
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 0; x < w; ++x)
+            copy[y * w + x] = icon->pixels[(y * icon->height / h) * icon->width + x * icon->width / w];
+    release(icon);
+    u32 color = state == 4 ? 0xffff453a : state == 8 ? 0xffffcc00 : 0xff34c759;
+    for (unsigned y = h - (h + 9) / 10; y < h; ++y)
+        for (unsigned x = 0; x < w; ++x) {
+            int active = state == 1 ? ((x + y) * 8 / w) % 2 : x * 1000 < w * value;
+            copy[y * w + x] = active ? color : 0xff303030;
+        }
+    int ok = send_icon(hwnd, w, h, copy);
+    free(copy);
+    return ok ? 0 : 0x80004005u;
+}
+#undef task_class
+
 #ifndef _M_IX86
 void wxe_bind_icon(uintptr_t window, uintptr_t icon) {
     // Message-only helpers cannot replace the top-level surface artwork.

@@ -1150,6 +1150,21 @@ static int folder_is(Dom *folder, FolderId expected, const W *path) {
     return match;
 }
 
+static int taskbar_activation(void) {
+    static const U taskbar[4] = {0x56fdf344, 0x11d0fd6d, 0x60008a95, 0x90a0c997};
+    static const U list[4] = {0x56fdf342, 0x11d0fd6d, 0x60008a95, 0x90a0c997};
+    static const U list3[4] = {0xea1afb91, 0x4b869e28, 0x9f9ee990, 0xafef5e8a};
+    Dom *m = NULL, *base = NULL;
+    if (CoCreateInstance(taskbar, NULL, 1, list3, (void **)&m) || !m ||
+        SLOT(m, 3)(m) || SLOT(m, 0, const U *, Dom **)(m, list, &base) ||
+        base != m || release(base) != 1)
+        return 0;
+    return SLOT(m, 9, uintptr_t, uint64_t, uint64_t)(m, 0, 0, 0) == 0x80070057 &&
+           SLOT(m, 10, uintptr_t, U)(m, 0, 3) == 0x80070057 &&
+           SLOT(m, 10, uintptr_t, U)(m, 0, 2) == 0x80070578 &&
+           SLOT(m, 12, uintptr_t)(m, 0) == 0x80004001 && !release(m);
+}
+
 static int known_folders(void) {
     static const FolderId manager = {0x4df0c730, 0x4ae3df9d, 0x6baa5391, 0x5a79e982};
     static const FolderId iid = {0x8be2d872, 0x4d4786aa, 0xcc3276b7, 0x18700ca4};
@@ -1243,6 +1258,7 @@ static int run(void) {
     void *info = (void *)1;
     if (GetErrorInfo(0, &info) != 1 || info)
         return 42;
+    if (!taskbar_activation()) return 198;
     int folders = known_folders();
     if (folders)
         return folders;
