@@ -43,7 +43,8 @@ impl Renderer {
         }
 
         for child in &bx.children {
-            self.walk_controls(child, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
+            self.walk_controls(child, abs_x - bx.scroll_left, abs_y - bx.scroll_top,
+                               parent, submit_cb, submit_cb_ud);
         }
     }
 
@@ -90,8 +91,8 @@ impl Renderer {
         for child in &bx.children {
             self.walk_controls_visible(
                 child,
-                abs_x,
-                abs_y,
+                abs_x - bx.scroll_left,
+                abs_y - bx.scroll_top,
                 parent,
                 submit_cb,
                 submit_cb_ud,

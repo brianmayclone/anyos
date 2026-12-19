@@ -164,6 +164,11 @@ impl Canvas {
         (lib().on_event_fn)(self.ctrl.id, crate::EVENT_MOUSE_UP, thunk, ud);
     }
 
+    /// Read the delta of the wheel event being delivered to this canvas.
+    pub fn wheel_delta(id: u32) -> i32 {
+        (lib().canvas_get_wheel)(id)
+    }
+
     /// Register a typed wheel-scroll handler. The closure receives the
     /// signed delta — positive = wheel up, negative = wheel down.
     /// Backed by EVENT_SCROLL, which libanyui now fires on every scroll

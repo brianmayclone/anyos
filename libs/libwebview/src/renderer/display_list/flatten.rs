@@ -1129,11 +1129,7 @@ impl DisplayList {
         // element has no explicit stacking context properties.
         // Apply scroll offsets for overflow:auto/scroll containers.
         // Children are shifted by -scroll_top/-scroll_left so content scrolls.
-        let (cx, cy) = if bx.is_fixed {
-            (bx.x, bx.y)
-        } else {
-            (abs_x - bx.scroll_left, abs_y - bx.scroll_top)
-        };
+        let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
 
         for child in bx.paint_children() {
             self.flatten(child, cx, cy, next_sticky_ctx);

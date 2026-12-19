@@ -21,6 +21,22 @@ samples from GPU calibration. It accepts a subsequent choice of CPU rendering
 if that path measured faster. The separate library checks below exercise
 individual components without starting a browser.
 
+## Scrolling locked dialogs
+
+This offline check requires a matching Surf build and libanyui. The wheel
+moves an oversized dialog over a stationary background, then a click on the
+newly visible link must load and run the next page.
+
+```bash
+python3 tests/compat/common_base.py overlay build/surf-dialog.qcow2 \
+  --put tests/browser/dialog.html /System/dialog.html \
+  --put tests/browser/next.html /System/next.html \
+  --put build/sysroot/Libraries/libanyui.so /Libraries/libanyui.so \
+  --put build/sysroot/Applications/Surf.app/Surf /Applications/Surf.app/Surf
+python3 tests/browser/guest_dialog.py --disk build/surf-dialog.qcow2 \
+  --output build/surf-dialog
+```
+
 ## Worker lifetime and repeated navigation
 
 Use a private overlay of the current shared baseline. Replace the Surf

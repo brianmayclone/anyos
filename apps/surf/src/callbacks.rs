@@ -51,6 +51,19 @@ pub(crate) fn drain_pointer(index: usize) {
 /// one DOM activation from its down/up pair. Native controls use EVENT_CLICK.
 pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata: u64) {
     use libanyui_client as ui;
+    if _event_type == ui::EVENT_SCROLL {
+        let st = crate::state();
+        let tab = &mut st.tabs[st.active_tab];
+        if !tab.js_worker_busy {
+            if let Some((x, y, scroll)) = tab.webview.canvas_viewport_point(ctrl_id) {
+                let pixels = ui::Canvas::wheel_delta(ctrl_id).saturating_mul(-60);
+                if tab.webview.scroll_overflow_at(x, y + scroll, pixels) {
+                    crate::ensure_anim_timer();
+                }
+            }
+        }
+        return;
+    }
     if matches!(_event_type, ui::EVENT_MOUSE_MOVE | ui::EVENT_MOUSE_DOWN | ui::EVENT_MOUSE_UP | ui::EVENT_CLICK) {
         let st = crate::state();
         let index = st.active_tab;

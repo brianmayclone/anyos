@@ -3489,11 +3489,7 @@ impl WebView {
         if !inside && bx.overflow_hidden && !bx.subtree_has_viewport_positioned {
             return None;
         }
-        let (cx, cy) = if bx.is_fixed {
-            (abs_x, abs_y)
-        } else {
-            (abs_x - bx.scroll_left, abs_y - bx.scroll_top)
-        };
+        let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
         for child in bx.paint_children().rev() {
             if let Some(node_id) = Self::hit_test_layout_box(child, cx, cy, doc_x, doc_y) {
                 return Some(node_id);
@@ -3823,6 +3819,46 @@ impl WebView {
         String::new()
     }
 
+    /// Scroll the innermost vertical overflow region on the hit path. Only
+    /// the topmost element participates, so a dialog shields the page below.
+    pub fn scroll_overflow_at(&mut self, x: i32, y: i32, pixels: i32) -> bool {
+        let Some(mut id) = self.hit_test_node_document(x, y) else { return false };
+        let Some(dom) = self.dom_val.as_ref() else { return false };
+        let Some(root) = self.layout_root.as_ref() else { return false };
+        loop {
+            let scrollable = self.resolved_styles_cache.get(id).is_some_and(|s| {
+                matches!(s.overflow_y, style::OverflowVal::Auto | style::OverflowVal::Scroll)
+            });
+            if scrollable {
+                if let Some(bx) = overflow_box(root, id) {
+                    let bottom = bx.children.iter().filter(|c| !c.is_fixed).map(|child| {
+                        let extent = if child.overflow_hidden { child.height } else { child.subtree_bottom };
+                        child.y.saturating_add(extent)
+                    }).max().unwrap_or(0);
+                    let limit = bottom.saturating_sub(bx.height).max(0);
+                    let top = bx.scroll_top.saturating_add(pixels).clamp(0, limit);
+                    if top != bx.scroll_top {
+                        let left = bx.scroll_left;
+                        self.cancel_smooth_scroll(id);
+                        self.set_scroll_offsets_for_node(id, top, left);
+                        self.refresh_overflow_positions();
+                        return true;
+                    }
+                }
+            }
+            let Some(parent) = dom.nodes.get(id).and_then(|n| n.parent) else { return false };
+            id = parent;
+        }
+    }
+
+    // Child coordinates in the display list and control hit regions both
+    // change on scroll. Rebuild them without recomputing layout or styles.
+    fn refresh_overflow_positions(&mut self) {
+        let Some(root) = self.layout_root.as_mut() else { return };
+        Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, root);
+        self.render_cached_geometry();
+    }
+
     fn current_scroll_offsets_for_node(&self, node_id: usize) -> (i32, i32) {
         self.scroll_offsets
             .iter()
@@ -4000,10 +4036,7 @@ impl WebView {
             for (node_id, top, left) in updates {
                 self.set_scroll_offsets_for_node(node_id, top, left);
             }
-            if let Some(root) = self.layout_root.as_mut() {
-                Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, root);
-            }
-            self.repaint_from_cached_layout();
+            self.refresh_overflow_positions();
         }
         changed
     }
@@ -5139,6 +5172,14 @@ impl WebView {
             );
         }
 
+        self.render_cached_geometry();
+    }
+
+    fn render_cached_geometry(&mut self) {
+        let Some(root) = self.layout_root.as_ref() else { return };
+        let doc_w = self.viewport_width.max(1) as u32;
+        let doc_h = (self.total_height_val as u32).max(1);
+        let bg_color = self.bg_color_cached;
         // Cached-style relayouts can change geometry, so a paint-only refresh
         // would reuse a stale display list and stale tile commands. Rebuild the
         // render surface from the new layout tree instead, around the user's
@@ -6409,6 +6450,13 @@ fn count_layout_boxes(root: &LayoutBox) -> usize {
     count
 }
 
+fn overflow_box(root: &LayoutBox, node_id: usize) -> Option<&LayoutBox> {
+    if root.overflow_hidden && root.node_id == Some(node_id) {
+        return Some(root);
+    }
+    root.children.iter().find_map(|child| overflow_box(child, node_id))
+}
+
 /// The root overflow applies to the viewport. For HTML documents with
 /// visible root overflow the browser propagates the body's overflow instead.
 /// A clipped desktop or full-screen application must not grow scrollbars
@@ -7088,6 +7136,29 @@ mod tests {
             wv.resolved_style_ref(panel).expect("panel after").display,
             Display::Block
         ));
+    }
+
+    #[test]
+    fn wheel_scrolls_fixed_dialog_and_moves_hit_targets() {
+        let mut view = WebView::new(500, 300);
+        view.set_html_no_js(r#"<html><body>
+            <div id="modal" style="position:fixed;top:0;left:0;width:400px;height:300px;overflow-y:auto">
+              <div id="first" style="height:450px"></div>
+              <div id="last" style="height:50px"></div>
+            </div></body></html>"#);
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let first = find_node_by_id(dom, "first");
+        let last = find_node_by_id(dom, "last");
+        let modal = find_node_by_id(dom, "modal");
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(first));
+        assert!(!view.scroll_overflow_at(470, 280, 60));
+        assert!(view.scroll_overflow_at(40, 280, 600));
+        assert_eq!(view.current_scroll_offsets_for_node(modal), (200, 0));
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(last));
+        assert!(!view.scroll_overflow_at(40, 280, 60));
+        assert!(view.scroll_overflow_at(40, 280, -600));
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(first));
     }
 
     #[test]

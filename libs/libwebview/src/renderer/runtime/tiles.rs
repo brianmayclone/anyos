@@ -220,6 +220,7 @@ impl Renderer {
         c.set_position(0, tile_y);
         if let Some(cb) = self.link_cb {
             c.on_click_raw(cb, self.link_cb_ud);
+            c.on_event_raw(ui::EVENT_SCROLL, cb, self.link_cb_ud);
             c.on_event_raw(ui::EVENT_MOUSE_MOVE, cb, self.link_cb_ud);
             c.on_event_raw(ui::EVENT_MOUSE_DOWN, cb, self.link_cb_ud);
             c.on_event_raw(ui::EVENT_MOUSE_UP, cb, self.link_cb_ud);

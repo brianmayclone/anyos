@@ -2010,6 +2010,13 @@ pub fn run_once() -> u32 {
                                 if let Some(idx) = control::find_idx(&st.controls, cur) {
                                     let resp = st.controls[idx].handle_scroll(dz);
                                     if resp.consumed {
+                                        if !resp.fire_change && cur != target_id {
+                                            if let Some(cb) = locked_viewport_wheel(
+                                                &st.controls, idx, target_id, dz,
+                                            ) {
+                                                pending_cbs.push(cb);
+                                            }
+                                        }
                                         st.controls[idx].base_mut().mark_dirty();
                                         fire_event_callback(
                                             &st.controls,
@@ -2955,6 +2962,35 @@ fn captured_pointer(
     let slot = canvas.get_event_callback(event_type)?;
     Some(PendingCallback {
         id: canvas.id(), sample: Some(sample), event_type, cb: slot.cb, userdata: slot.userdata,
+    })
+}
+
+/// A locked viewport cannot move, but its canvas can contain independent
+/// scrolling regions. Send only an explicitly subscribed wheel event here.
+/// A synthetic button press could also activate a control in the document.
+fn locked_viewport_wheel(
+    controls: &[Box<dyn Control>],
+    parent: usize,
+    target: ControlId,
+    dz: i32,
+) -> Option<PendingCallback> {
+    let view = control::cast_ref::<crate::controls::scroll_view::ScrollView>(
+        &controls[parent], control::ControlKind::ScrollView,
+    )?;
+    if view.vertical_bar_rect().is_some() {
+        return None;
+    }
+    let canvas = &controls[control::find_idx(controls, target)?];
+    if canvas.kind() != control::ControlKind::Canvas {
+        return None;
+    }
+    let slot = canvas.get_event_callback(control::EVENT_SCROLL)?;
+    Some(PendingCallback {
+        id: target,
+        event_type: control::EVENT_SCROLL,
+        sample: Some(InputSample::Wheel(dz)),
+        cb: slot.cb,
+        userdata: slot.userdata,
     })
 }
 
