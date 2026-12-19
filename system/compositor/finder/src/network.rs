@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 type Outcome = Result<Connected, &'static str>;
 enum Connected {
-    Directory(String, Vec<FileEntry>),
+    Directory(String, String, Share, Vec<FileEntry>),
     Referral(Share, Vec<String>),
 }
 struct Login {
@@ -82,7 +82,7 @@ fn connect(job: Job) -> Outcome {
     };
     if mounted {
         if let Some(entries) = read_entries(&path) {
-            return Ok(Connected::Directory(path, entries));
+            return Ok(Connected::Directory(root, path, share, entries));
         }
         if fs::umount(&root) != 0 {
             return Err("Could not open the folder. Unmount the share from the sidebar.");
@@ -200,7 +200,7 @@ fn confirm(share: Share, seen: Vec<String>) {
     button.set_position(348, 244);
     button.set_size(120, 34);
     button.set_color(tc.accent);
-    button.on_click(move |_| {
+    let submit = move || {
         let mut username = [0u8; 514];
         let mut secret = Zeroizing::new([0u8; 1026]);
         let n = account.get_text(&mut username) as usize;
@@ -226,7 +226,10 @@ fn confirm(share: Share, seen: Vec<String>) {
             seen: seen.clone(),
             login: Some(login),
         });
-    });
+    };
+    let enter = submit.clone();
+    button.on_click(move |_| submit());
+    password.on_submit(move |_| enter());
     win.add(&button);
     account.on_submit(move |_| password.focus());
     account.focus();
@@ -269,7 +272,11 @@ pub fn poll() {
     let count = app().entries.len();
     app().sb_items_label.set_text(&format!("{count} items"));
     match *result {
-        Ok(Connected::Directory(path, entries)) => open_directory(&path, entries),
+        Ok(Connected::Directory(root, path, share, entries)) => {
+            app().share_names.push((root, share.host, share.share));
+            super::rebuild_sidebar();
+            open_directory(&path, entries);
+        }
         Ok(Connected::Referral(target, seen)) => confirm(target, seen),
         Err(message) => alert(message),
     }

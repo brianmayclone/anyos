@@ -361,6 +361,7 @@ struct AppState {
     volume_item_ids: Vec<u32>,
     // Status bar
     network_task: Option<process::Thread>,
+    share_names: Vec<(String, String, String)>,
     sb_items_label: ui::Label,
     sb_sel_label: ui::Label,
     // Context menu
@@ -1204,6 +1205,7 @@ fn rebuild_sidebar() {
     s.quick_access_append = false;
     s.volume_item_ids.clear();
     s.volumes = discover_volumes();
+    s.share_names.retain(|(root, _, _)| s.volumes.iter().any(|v| v.network && v.mount_path == *root));
 
     let tc = ui::theme::colors();
     let quick_header = add_sidebar_section(&s.sidebar_panel, i18n::t("Favorites"), 10);
@@ -1261,8 +1263,14 @@ fn rebuild_sidebar() {
         for (vi, vol) in s.volumes.iter().enumerate().filter(|(_, v)| v.network == remote) {
             let glyph = if remote { "network" } else if vol.transport == 4 { "device-sd-card" } else if vol.transport == 3 { "device-usb" }
                 else if vol.fs_type.eq_ignore_ascii_case("iso9660") { "disc" } else { "server" };
-            let (row, label, icon) = sidebar_row(&vol.name, glyph, tc.text_secondary, vol.can_eject().then_some(vi));
-            label.set_tooltip(&anyos_std::format!("{} · {}", vol.mount_path, vol.fs_type));
+            let share = s.share_names.iter().find(|(root, _, _)| vol.mount_path == *root);
+            let name = share.map_or(vol.name.as_str(), |(_, _, name)| name.as_str());
+            let (row, label, icon) = sidebar_row(name, glyph, tc.text_secondary, vol.can_eject().then_some(vi));
+            if let Some((_, host, share)) = share {
+                label.set_tooltip(&anyos_std::format!(r"\\{}\{}", host, share));
+            } else {
+                label.set_tooltip(&anyos_std::format!("{} · {}", vol.mount_path, vol.fs_type));
+            }
             label.on_click_raw(volume_click_handler, vi as u64);
             icon.on_click_raw(volume_click_handler, vi as u64);
             attach_volume_menu(&label, &s.sidebar_panel, vi, remote, vol.can_eject());
@@ -2588,7 +2596,9 @@ fn draw_path() {
     let mut left = width.saturating_sub(54);
     loop {
         let root = path.is_empty();
-        let name = if root { "anyOS HD" } else { path.rsplit('/').next().unwrap_or("") };
+        let share = s.share_names.iter().find(|(mount, _, _)| mount == path);
+        let name = if let Some((_, _, name)) = share { name.as_str() }
+            else if root { "anyOS HD" } else { path.rsplit('/').next().unwrap_or("") };
         let mut label = String::from(name);
         let mut w = ui::measure_text(&label, 0, 13).0 + 5;
         if w > left {
@@ -2601,6 +2611,11 @@ fn draw_path() {
             w = left;
         }
         parts.push((label, w, path.len().max(1)));
+        if let Some((_, host, _)) = share {
+            let width = ui::measure_text(host, 0, 13).0 + 5;
+            if width + w + 18 <= left { parts.push((host.clone(), width, 0)); }
+            break;
+        }
         if root { break; }
         left = left.saturating_sub(w + 18);
         path = path.rsplit_once('/').map_or("", |v| v.0);
@@ -3234,6 +3249,7 @@ fn main() {
             volumes: Vec::new(),
             volume_item_ids: Vec::new(),
             network_task: None,
+            share_names: Vec::new(),
             sb_items_label,
             sb_sel_label,
             ctx_menu,
