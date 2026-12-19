@@ -1,4 +1,4 @@
-//! Shared file-drop rules. The source stays in place, including on failure.
+//! Shared file transfer rules. Drops copy, explicit moves may remove the source.
 use alloc::{format, string::String};
 #[cfg(not(test))]
 use anyos_std::fs::{self, Read, Write};
@@ -46,6 +46,108 @@ pub fn available(dir: &str, name: &str) -> Option<String> {
 }
 
 #[cfg(not(test))]
+pub fn move_to(src: &str, dir: &str) -> bool {
+    if in_directory(src, dir) || !valid_path(src) {
+        return false;
+    }
+    let Some(dst) = available(dir, src.rsplit('/').next().unwrap_or("")) else {
+        return false;
+    };
+    if !allowed(src, &dst) {
+        return false;
+    }
+    let mut buffer = [0; 16384];
+    let len = fs::list_mounts(&mut buffer) as usize;
+    let Some(mounts) = buffer.get(..len).and_then(|b| core::str::from_utf8(b).ok()) else {
+        return false;
+    };
+    let Some(cross) = crosses_mount(src, &dst, mounts) else {
+        return false;
+    };
+    if !cross {
+        return fs::rename(src, &dst) == 0;
+    }
+    move_across(src, &dst).is_some()
+}
+
+// Never move a mount point or a tree which contains another filesystem.
+fn crosses_mount(src: &str, dst: &str, mounts: &str) -> Option<bool> {
+    let mut roots = ["/"; 2];
+    for line in mounts.lines() {
+        let path = line.split_once('\t')?.0;
+        if path == "/" {
+            continue;
+        }
+        if !valid_path(path) || !allowed(src, path) {
+            return None;
+        }
+        for (i, file) in [src, dst].iter().enumerate() {
+            if path.len() > roots[i].len() && !allowed(path, file) {
+                roots[i] = path;
+            }
+        }
+    }
+    Some(roots[0] != roots[1])
+}
+
+#[cfg(not(test))]
+fn move_across(src: &str, dst: &str) -> Option<()> {
+    // Keep an exact manifest. A new child must never be picked up by a
+    // recursive delete after the copy, even if a directory changes.
+    let created = copy_tree(src, dst)?;
+    fs::sync();
+    let mut originals = alloc::vec::Vec::new();
+    let mut a = alloc::vec![0u8; 32768];
+    let mut b = alloc::vec![0u8; 32768];
+    for output in &created {
+        let input = format!("{}{}", src, output.strip_prefix(dst)?);
+        let mut before = [0; 7];
+        let mut after = [0; 7];
+        if fs::lstat(&input, &mut before) != 0
+            || fs::lstat(output, &mut after) != 0
+            || (before[2] | after[2]) & 1 != 0
+            || before[0] != after[0]
+        {
+            return None;
+        }
+        if before[0] == 0 {
+            let mut original = fs::File::open(&input).ok()?;
+            let mut saved = fs::File::open(output).ok()?;
+            let mut bytes = 0u64;
+            loop {
+                let n = original.read(&mut a).ok()?;
+                if saved.read(&mut b).ok()? != n || a[..n] != b[..n] {
+                    return None;
+                }
+                if n == 0 {
+                    break;
+                }
+                bytes += n as u64;
+            }
+            if bytes != before[1] as u64 {
+                return None;
+            }
+        }
+        originals.push((input, before, output, after));
+    }
+    for (input, before, output, after) in originals.iter().rev() {
+        let mut current = [0; 7];
+        let mut stored = [0; 7];
+        if fs::lstat(input, &mut current) != 0
+            || fs::lstat(output, &mut stored) != 0
+            || stored != *after
+            || current[0] != before[0]
+            || current[2] & 1 != 0
+            || (current[0] == 0 && current != *before)
+            || fs::unlink(input) != 0
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+#[cfg(not(test))]
 pub fn copy_to(src: &str, dir: &str) -> Option<String> {
     let dst = available(dir, src.rsplit('/').next()?)?;
     copy(src, &dst).then_some(dst)
@@ -53,8 +155,13 @@ pub fn copy_to(src: &str, dir: &str) -> Option<String> {
 
 #[cfg(not(test))]
 pub fn copy(src: &str, dst: &str) -> bool {
+    copy_tree(src, dst).is_some()
+}
+
+#[cfg(not(test))]
+fn copy_tree(src: &str, dst: &str) -> Option<alloc::vec::Vec<String>> {
     if !allowed(src, dst) {
-        return false;
+        return None;
     }
     let mut created = alloc::vec::Vec::new();
     let mut buf = alloc::vec![0u8;32*1024];
@@ -66,7 +173,7 @@ pub fn copy(src: &str, dst: &str) -> bool {
             fs::unlink(path);
         }
     }
-    ok
+    ok.then_some(created)
 }
 
 #[cfg(not(test))]
@@ -143,6 +250,18 @@ mod tests {
         assert!(!allowed("/", "/Desktop/Volume"));
         assert!(!allowed("/doc", &format!("/Desktop/{}", "a".repeat(248))));
         assert!(allowed("/Users/Ann", "/Users/Anna/Desktop/Ann"));
+    }
+    #[test]
+    fn mount_boundaries() {
+        let mounts = "/\texfat\t1\n/Volumes/disk1\texfat\t3\n";
+        assert_eq!(crosses_mount("/a", "/Volumes/disk1/a", mounts), Some(true));
+        assert_eq!(
+            crosses_mount("/Volumes/disk1/a", "/Volumes/disk1/b", mounts),
+            Some(false)
+        );
+        assert_eq!(crosses_mount("/Volumes/disk10", "/a", mounts), Some(false));
+        assert_eq!(crosses_mount("/Volumes", "/a", mounts), None);
+        assert_eq!(crosses_mount("/Volumes/disk1", "/a", mounts), None);
     }
     #[test]
     fn duplicate_names_keep_extension() {

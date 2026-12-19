@@ -22,9 +22,9 @@ const TYPE_FILE: u8 = 0;
 const TYPE_DIR: u8 = 1;
 
 const ICON_SIZE_SMALL: u32 = 16;
-const ICON_SIZE_LARGE: u32 = 48;
-const GRID_CELL_W: u32 = 90;
-const GRID_CELL_H: u32 = 80;
+const ICON_SIZE_LARGE: u32 = 56;
+const GRID_CELL_W: u32 = 104;
+const GRID_CELL_H: u32 = 92;
 
 const MAX_LOCATIONS: usize = 16;
 const MIGRATION_MARKER: &str = "#migrated-management";
@@ -86,6 +86,8 @@ fn finder_schema() -> ServiceSchema<'static> {
 // View modes
 const VIEW_LIST: u32 = 0;
 const VIEW_ICONS: u32 = 1;
+const VIEW_COMPACT: u32 = 2;
+const VIEW_GLYPHS: [&str; 3] = ["list-details", "layout-grid", "list"];
 
 // ============================================================================
 // Sidebar location (loaded from config)
@@ -108,7 +110,9 @@ fn load_locations() -> Vec<Location> {
         .unwrap_or_else(|| String::from(FINDER_LOCATIONS_DEFAULT));
 
     // One-time migration: add "Management" to configs saved before it was a default.
+    let custom = raw.lines().any(|line| line == "#favorites");
     let migrate = !raw.contains(MIGRATION_MARKER);
+    let pristine = raw.trim() == FINDER_LOCATIONS_DEFAULT.trim();
 
     for line in raw.split('\n') {
         if locations.len() >= MAX_LOCATIONS {
@@ -130,7 +134,7 @@ fn load_locations() -> Vec<Location> {
         }
     }
 
-    if locations.is_empty() {
+    if locations.is_empty() && !custom {
         // Fallback to defaults
         for &(name, path) in &DEFAULT_LOCATIONS {
             locations.push(Location {
@@ -152,17 +156,60 @@ fn load_locations() -> Vec<Location> {
         save_locations(&locations);
     }
 
-    if let Some(path) = volumes::desktop_path() {
-        if locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path) {
-            locations.insert(0, Location { name: String::from(i18n::t("Desktop")), path });
+    if pristine {
+        locations.retain(|loc| !matches!(loc.path.as_str(), "/" | "/System/media/icons" | "/System/bin" | "/Libraries"));
+    }
+    if !custom {
+        if let Some(desktop) = volumes::desktop_path() {
+            if let Some(home) = desktop.strip_suffix("/Desktop") {
+                for name in ["Pictures", "Documents", "Downloads"] {
+                    let path = anyos_std::format!("{home}/{name}");
+                    let mut st = [0; 7];
+                    if locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path)
+                        && fs::stat(&path, &mut st) == 0 && st[0] == 1 {
+                        locations.insert(0, Location { name: String::from(i18n::t(name)), path });
+                    }
+                }
+            }
+        }
+        if let Some(path) = volumes::desktop_path() {
+            if locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path) {
+                locations.insert(0, Location { name: String::from(i18n::t("Desktop")), path });
+            }
+        }
+    }
+    // Display the current user's launchers without granting access to the
+    // system Applications directory or modifying the default sidebar.
+    if let Some(path) = personal_applications().filter(|_| !raw.lines().any(|v| v == "#hide-personal")) {
+        let mut stat = [0; 7];
+        if locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path)
+            && fs::lstat(&path, &mut stat) == 0 && stat[0] == 1 && stat[2] & 1 == 0 {
+            let at = locations.iter().position(|loc| loc.path == "/Applications")
+                .map_or(locations.len(), |i| i + 1);
+            locations.insert(at, Location { name: String::from(i18n::t("My Applications")), path });
         }
     }
     locations
 }
 
+fn personal_applications() -> Option<String> {
+    if process::getuid() == 0 {
+        Some(String::from("/System/axe/Applications"))
+    } else {
+        volumes::desktop_path().and_then(|path| path.strip_suffix("/Desktop")
+            .map(|home| anyos_std::format!("{home}/Applications")))
+    }
+}
+
 fn save_locations(locations: &[Location]) {
     let _ = finder_schema().register();
     let mut content = String::from(MIGRATION_MARKER);
+    content.push_str("\n#favorites");
+    if let Some(path) = personal_applications() {
+        if !locations.iter().any(|loc| loc.path == path) && fs::lstat(&path, &mut [0; 7]) == 0 {
+            content.push_str("\n#hide-personal");
+        }
+    }
     content.push('\n');
     for loc in locations.iter().take(MAX_LOCATIONS) {
         content.push_str(&loc.name);
@@ -297,15 +344,19 @@ struct AppState {
     icon_selected: Vec<bool>, // per-item selection state in icon view
     icon_anchor: usize,       // anchor index for Shift+Click range selection
     path_field: ui::TextField,
+    path_box: ui::View,
+    crumbs: ui::View,
+    editing_path: bool,
+    view_buttons: [ui::IconButton; 3],
     btn_back: ui::IconButton,
     btn_fwd: ui::IconButton,
     sidebar_panel: ui::View,
     sidebar_item_ids: Vec<u32>,
+    root_id: u32,
     quick_access_drop_idx: Option<usize>,
     quick_access_append: bool,
     volumes: Vec<Volume>,
     volume_item_ids: Vec<u32>,
-    volume_eject_ids: Vec<u32>,
     // Status bar
     sb_items_label: ui::Label,
     sb_sel_label: ui::Label,
@@ -647,8 +698,8 @@ fn get_selected_indices() -> Vec<usize> {
         }
     }
 
-    if indices.is_empty() {
-        // Fallback to DataGrid selection
+    if s.view_mode != VIEW_ICONS {
+        // Hidden views must never contribute stale selection.
         for i in 0..n {
             if s.grid.is_row_selected(i as u32) {
                 indices.push(i);
@@ -702,7 +753,7 @@ fn clear_selection() {
 fn navigate(path: &str) {
     // Validate that the path exists and is a directory.
     let mut stat_buf = [0u32; 7];
-    let stat_ok = fs::stat(path, &mut stat_buf);
+    let stat_ok = if path.len() > 255 || path.contains('\0') { u32::MAX } else { fs::stat(path, &mut stat_buf) };
     if stat_ok != 0 || stat_buf[0] != TYPE_DIR as u32 {
         let msg = anyos_std::format!("Path not found:\n{}", path);
         ui::MessageBox::show(ui::MessageBoxType::Alert, &msg, None);
@@ -773,7 +824,7 @@ fn sync_sidebar(path: &str) {
     let s = app();
     s.sidebar_sel = s.locations.len(); // none
     for (i, loc) in s.locations.iter().enumerate() {
-        if loc.path.as_str() == path {
+        if loc.path.eq_ignore_ascii_case(path) {
             s.sidebar_sel = i;
             break;
         }
@@ -812,10 +863,10 @@ fn open_entry(idx: usize) {
             if let Some(app_path) = s.mimetypes.app_for_ext(ext) {
                 let args = anyos_std::format!("\"{}\" {}", app_path, full_path);
                 // spawn_piped has a 256-byte argument buffer. Never silently
-                // launch a different file through a truncated Windows path.
-                if app_path == "/System/bin/wxe" && args.len() > 255 {
+                // launch a different file through a truncated path.
+                if matches!(app_path, "/System/bin/wxe" | "/System/bin/axe") && args.len() > 255 {
                     ui::MessageBox::show(ui::MessageBoxType::Alert,
-                        "The path is too long for WXE. Move the file to a shorter path.", None);
+                        "The file path is too long. Move the file to a shorter path.", None);
                     return;
                 }
                 process::launch_app(app_path, &args);
@@ -910,6 +961,10 @@ extern "C" fn sidebar_menu_handler(control_id: u32, _event_type: u32, userdata: 
     match ui::Control::from_id(control_id).get_state() {
         0 => open_location(idx),
         1 => copy_location_path(idx),
+        2 if idx < app().locations.len() => {
+            app().locations.remove(idx);
+            save_and_rebuild_sidebar();
+        }
         _ => {}
     }
 }
@@ -926,7 +981,7 @@ extern "C" fn volume_menu_handler(control_id: u32, _event_type: u32, userdata: u
 }
 
 fn attach_sidebar_menu(target: &ui::Label, panel: &ui::View, loc_idx: usize) {
-    let menu = ui::ContextMenu::new("Open|Copy Path");
+    let menu = ui::ContextMenu::new(&anyos_std::format!("{}|{}|{}", i18n::t("Open"), i18n::t("Copy Path"), i18n::t("Remove from Favorites")));
     menu.on_click_raw(sidebar_menu_handler, loc_idx as u64);
     target.set_context_menu(&menu);
     panel.add(&menu);
@@ -974,10 +1029,10 @@ fn attach_root_menu(target: &ui::Label, panel: &ui::View) {
 fn add_sidebar_section(panel: &ui::View, text: &str, top_margin: i32) -> ui::Label {
     let hdr = ui::Label::new(text);
     hdr.set_dock(ui::DOCK_TOP);
-    hdr.set_size(160, 18);
-    hdr.set_font_size(10);
-    hdr.set_text_color(0xFF808080);
-    hdr.set_padding(14, 0, 8, 0);
+    hdr.set_size(160, 22);
+    hdr.set_font_size(12);
+    hdr.set_text_color(ui::theme::colors().text_secondary);
+    hdr.set_padding(16, 3, 8, 0);
     hdr.set_margin(0, top_margin, 0, 2);
     panel.add(&hdr);
     hdr
@@ -1010,6 +1065,7 @@ fn move_quick_access(from: usize, mut to: usize) {
 }
 
 fn add_quick_access_path(path: &str, mut insert_at: usize) {
+    if !path.starts_with('/') || path.trim() != path || path.chars().any(char::is_control) { return; }
     let mut stat_buf = [0u32; 7];
     if fs::stat(path, &mut stat_buf) != 0 || stat_buf[0] != TYPE_DIR as u32 {
         return;
@@ -1023,41 +1079,33 @@ fn add_quick_access_path(path: &str, mut insert_at: usize) {
     if insert_at > s.locations.len() {
         insert_at = s.locations.len();
     }
+    if s.locations.len() >= MAX_LOCATIONS {
+        s.sb_sel_label.set_text(i18n::t("Favorites is full"));
+        return;
+    }
     s.locations.insert(
         insert_at,
         Location {
-            name: location_name_for_path(path),
+            name: location_name_for_path(path).replace('=', "＝"),
             path: String::from(path),
         },
     );
-    if s.locations.len() > MAX_LOCATIONS {
-        s.locations.truncate(MAX_LOCATIONS);
-    }
     save_and_rebuild_sidebar();
 }
 
 fn handle_quick_access_drop(target_idx: Option<usize>) {
-    let payload = ui::drag_get_files().into_iter().next().unwrap_or_else(ui::drag_get_text);
-    if payload.is_empty() {
-        return;
-    }
-
-    match target_idx {
-        Some(idx) if payload.starts_with("qa:") => {
-            if let Ok(src_idx) = payload[3..].parse::<usize>() {
-                move_quick_access(src_idx, idx);
-            }
+    let at = target_idx.unwrap_or(app().locations.len());
+    let paths = ui::drag_get_files();
+    if paths.is_empty() {
+        let text = ui::drag_get_text();
+        if let Some(from) = text.strip_prefix("qa:").and_then(|v| v.parse().ok()) {
+            move_quick_access(from, at);
+        } else {
+            add_quick_access_path(&text, at);
         }
-        Some(idx) => add_quick_access_path(&payload, idx),
-        None if payload.starts_with("qa:") => {
-            if let Ok(src_idx) = payload[3..].parse::<usize>() {
-                let len = app().locations.len();
-                move_quick_access(src_idx, len);
-            }
-        }
-        None => {
-            let len = app().locations.len();
-            add_quick_access_path(&payload, len);
+    } else {
+        for path in paths.iter().rev() {
+            add_quick_access_path(path, at);
         }
     }
 }
@@ -1067,11 +1115,8 @@ extern "C" fn sidebar_drag_start_handler(_control_id: u32, _event_type: u32, use
     ui::drag_set_text(&anyos_std::format!("qa:{}", idx));
 }
 
-extern "C" fn sidebar_drag_enter_handler(control_id: u32, _event_type: u32, _userdata: u64) {
-    let idx = app()
-        .sidebar_item_ids
-        .iter()
-        .position(|&id| id == control_id);
+extern "C" fn sidebar_drag_enter_handler(_control_id: u32, _event_type: u32, _userdata: u64) {
+    let idx = Some(_userdata as usize);
     ui::drag_accept(ui::DND_EFFECT_COPY);
     set_quick_access_drop_preview(idx, false);
 }
@@ -1096,13 +1141,48 @@ extern "C" fn quick_access_header_drag_enter(control_id: u32, _event_type: u32, 
 extern "C" fn quick_access_header_drag_leave(control_id: u32, _event_type: u32, _userdata: u64) {
     let ctrl = ui::Control::from_id(control_id);
     ctrl.set_color(0x00000000);
-    ctrl.set_text_color(0xFF808080);
+    ctrl.set_text_color(ui::theme::colors().text_secondary);
     clear_quick_access_drop_preview();
 }
 
 extern "C" fn quick_access_header_drop_handler(control_id: u32, _event_type: u32, _userdata: u64) {
     quick_access_header_drag_leave(control_id, 0, 0);
     handle_quick_access_drop(None);
+}
+
+extern "C" fn root_click(_: u32, _: u32, _: u64) {
+    open_root_location();
+}
+
+fn sidebar_row(name: &str, glyph: &str, tint: u32, eject_index: Option<usize>) -> (ui::View, ui::Label, ui::ImageView) {
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(176, 30);
+    row.set_margin(7, 1, 7, 1);
+    row.set_color(0);
+    let label = ui::Label::new(name);
+    label.set_dock(ui::DOCK_FILL);
+    label.set_font_size(13);
+    label.set_text_color(ui::theme::colors().text);
+    label.set_padding(36, 7, 6, 0);
+    if let Some(vi) = eject_index {
+        let eject = ui::Label::new("\u{23CF}");
+        eject.set_dock(ui::DOCK_RIGHT);
+        eject.set_size(24, 30);
+        eject.set_font_size(13);
+        eject.set_text_color(tint);
+        eject.on_click_raw(eject_click_handler, vi as u64);
+        row.add(&eject);
+    }
+    row.add(&label);
+    let image = ui::ImageView::new(18, 18);
+    image.set_position(10, 6);
+    if let Some(icon) = Icon::system(glyph, ui::IconType::Outline, tint, 18)
+        .or_else(|| Icon::system("folder", ui::IconType::Outline, tint, 18)) {
+        image.set_pixels(&icon.pixels, icon.width, icon.height);
+    }
+    row.add(&image);
+    (row, label, image)
 }
 
 fn rebuild_sidebar() {
@@ -1112,128 +1192,103 @@ fn rebuild_sidebar() {
     s.quick_access_drop_idx = None;
     s.quick_access_append = false;
     s.volume_item_ids.clear();
-    s.volume_eject_ids.clear();
     s.volumes = discover_volumes();
 
     let tc = ui::theme::colors();
-    let quick_header = add_sidebar_section(&s.sidebar_panel, "Quick Access", 8);
+    let quick_header = add_sidebar_section(&s.sidebar_panel, i18n::t("Favorites"), 10);
     quick_header.set_drop_target(true);
     quick_header.on_drag_enter_raw(quick_access_header_drag_enter, 0);
     quick_header.on_drag_leave_raw(quick_access_header_drag_leave, 0);
     quick_header.on_drop_raw(quick_access_header_drop_handler, 0);
 
-    let max_quick = 5usize;
     for (i, loc) in s.locations.iter().enumerate() {
-        if i >= max_quick {
-            break;
+        let glyph = match loc.path.as_str() {
+            "/Applications" => "apps",
+            "/Applications/Management" => "tools",
+            "/System" => "settings",
+            "/Libraries" => "books",
+            "/System/bin" => "terminal",
+            "/" => "device-desktop",
+            path if path.ends_with("/Desktop") => "device-desktop",
+            path if path.ends_with("/Documents") => "files",
+            path if path.ends_with("/Downloads") => "download",
+            path if path.ends_with("/Pictures") => "photo",
+            path if path.ends_with("/Applications") => "apps",
+            _ => "folder",
+        };
+        let (row, item, icon) = sidebar_row(&loc.name, glyph, tc.accent, None);
+        item.set_tooltip(&loc.path);
+        for id in [item.id(), icon.id()] {
+            let target = ui::Control::from_id(id);
+            target.on_click_raw(sidebar_click_handler, i as u64);
+            target.set_draggable(true);
+            target.set_drop_target(true);
+            target.on_drag_start_raw(sidebar_drag_start_handler, i as u64);
+            target.on_drag_enter_raw(sidebar_drag_enter_handler, i as u64);
+            target.on_drag_leave_raw(sidebar_drag_leave_handler, i as u64);
+            target.on_drop_raw(sidebar_drop_handler, i as u64);
         }
-        let item = ui::Label::new(&loc.name);
-        item.set_dock(ui::DOCK_TOP);
-        item.set_size(160, 26);
-        item.set_font_size(13);
-        item.set_text_color(tc.text);
-        item.set_padding(28, 4, 8, 4);
-        item.set_margin(2, 0, 2, 0);
-        item.on_click_raw(sidebar_click_handler, i as u64);
-        item.set_draggable(true);
-        item.set_drop_target(true);
-        item.on_drag_start_raw(sidebar_drag_start_handler, i as u64);
-        item.on_drag_enter_raw(sidebar_drag_enter_handler, i as u64);
-        item.on_drag_leave_raw(sidebar_drag_leave_handler, i as u64);
-        item.on_drop_raw(sidebar_drop_handler, i as u64);
         attach_sidebar_menu(&item, &s.sidebar_panel, i);
         s.sidebar_item_ids.push(item.id());
-        s.sidebar_panel.add(&item);
-    }
-
-    let has_network = s.volumes.iter().any(|v| v.network);
-
-    add_sidebar_section(&s.sidebar_panel, "Drives", 12);
-
-    let root_label = ui::Label::new("anyOS HD");
-    root_label.set_dock(ui::DOCK_TOP);
-    root_label.set_size(160, 26);
-    root_label.set_font_size(13);
-    root_label.set_text_color(tc.text);
-    root_label.set_padding(28, 4, 8, 4);
-    root_label.set_margin(2, 0, 2, 0);
-    root_label.on_click(|_| open_root_location());
-    attach_root_menu(&root_label, &s.sidebar_panel);
-    s.sidebar_panel.add(&root_label);
-
-    for (vi, vol) in s.volumes.iter().enumerate() {
-        if vol.network {
-            continue;
-        }
-
-        let row = ui::View::new();
-        row.set_dock(ui::DOCK_TOP);
-        row.set_size(160, 26);
-        row.set_color(0x00000000);
-
-        let vlabel = ui::Label::new(&vol.name);
-        vlabel.set_dock(ui::DOCK_FILL);
-        vlabel.set_font_size(13);
-        vlabel.set_text_color(tc.text);
-        vlabel.set_padding(28, 4, 4, 4);
-        vlabel.on_click_raw(volume_click_handler, vi as u64);
-        attach_volume_menu(&vlabel, &s.sidebar_panel, vi, false, vol.can_eject());
-        s.volume_item_ids.push(vlabel.id());
-        row.add(&vlabel);
-
-        if vol.can_eject() {
-            let eject = ui::Label::new("\u{23CF}");
-            eject.set_dock(ui::DOCK_RIGHT);
-            eject.set_size(22, 26);
-            eject.set_font_size(11);
-            eject.set_text_color(tc.text_disabled);
-            eject.set_padding(4, 4, 4, 4);
-            eject.on_click_raw(eject_click_handler, vi as u64);
-            s.volume_eject_ids.push(eject.id());
-            row.add(&eject);
-        }
-
         s.sidebar_panel.add(&row);
     }
 
-    if has_network {
-        add_sidebar_section(&s.sidebar_panel, "Network", 12);
-
-        for (vi, vol) in s.volumes.iter().enumerate() {
-            if !vol.network {
-                continue;
-            }
-
-            let row = ui::View::new();
-            row.set_dock(ui::DOCK_TOP);
-            row.set_size(160, 26);
-            row.set_color(0x00000000);
-
-            let vlabel = ui::Label::new(&vol.name);
-            vlabel.set_dock(ui::DOCK_FILL);
-            vlabel.set_font_size(13);
-            vlabel.set_text_color(tc.text);
-            vlabel.set_padding(28, 4, 4, 4);
-            vlabel.on_click_raw(volume_click_handler, vi as u64);
-            attach_volume_menu(&vlabel, &s.sidebar_panel, vi, true, true);
-            s.volume_item_ids.push(vlabel.id());
-            row.add(&vlabel);
-
-            let eject = ui::Label::new("\u{23CF}");
-            eject.set_dock(ui::DOCK_RIGHT);
-            eject.set_size(22, 26);
-            eject.set_font_size(11);
-            eject.set_text_color(tc.text_disabled);
-            eject.set_padding(4, 4, 4, 4);
-            eject.on_click_raw(eject_click_handler, vi as u64);
-            s.volume_eject_ids.push(eject.id());
-            row.add(&eject);
-
+    add_sidebar_section(&s.sidebar_panel, i18n::t("Drives"), 12);
+    let (row, root, icon) = sidebar_row("anyOS HD", "server", tc.text_secondary, None);
+    root.on_click(|_| open_root_location());
+    icon.on_click_raw(root_click, 0);
+    attach_root_menu(&root, &s.sidebar_panel);
+    s.root_id = root.id();
+    s.sidebar_panel.add(&row);
+    s.volume_item_ids.resize(s.volumes.len(), 0);
+    let network = s.volumes.iter().any(|v| v.network);
+    for remote in [false, true] {
+        if remote {
+            if !network { break; }
+            add_sidebar_section(&s.sidebar_panel, i18n::t("Network"), 12);
+        }
+        for (vi, vol) in s.volumes.iter().enumerate().filter(|(_, v)| v.network == remote) {
+            let glyph = if remote { "network" } else if vol.transport == 4 { "device-sd-card" } else if vol.transport == 3 { "device-usb" }
+                else if vol.fs_type.eq_ignore_ascii_case("iso9660") { "disc" } else { "server" };
+            let (row, label, icon) = sidebar_row(&vol.name, glyph, tc.text_secondary, vol.can_eject().then_some(vi));
+            label.set_tooltip(&anyos_std::format!("{} · {}", vol.mount_path, vol.fs_type));
+            label.on_click_raw(volume_click_handler, vi as u64);
+            icon.on_click_raw(volume_click_handler, vi as u64);
+            attach_volume_menu(&label, &s.sidebar_panel, vi, remote, vol.can_eject());
+            s.volume_item_ids[vi] = label.id();
             s.sidebar_panel.add(&row);
         }
     }
+    let rows = s.locations.len() + 1 + s.volumes.len();
+    s.sidebar_panel.set_size(0, rows as u32 * 32 + if network { 114 } else { 78 });
 
     refresh_sidebar_selection_visuals();
+}
+
+fn pin_selection() {
+    let selected = get_selected_indices();
+    let s = app();
+    let path = match selected.first().and_then(|&i| s.entries.get(i)) {
+        Some(entry) if entry.entry_type == TYPE_DIR => build_full_path(&s.cwd, entry.name_str()),
+        _ => s.cwd.clone(),
+    };
+    if !s.locations.iter().any(|loc| loc.path == path) {
+        add_quick_access_path(&path, s.locations.len());
+    }
+}
+
+fn transfer_to(moving: bool) {
+    let selected = get_selected_indices();
+    let s = app();
+    if s.copy_op.is_some() { return; }
+    if selected.is_empty() {
+        s.sb_sel_label.set_text(i18n::t("Select files or folders first"));
+        return;
+    }
+    let sources = selected.iter().map(|&i| build_full_path(&s.cwd, s.entries[i].name_str())).collect();
+    if let Some(dir) = ui::FileDialog::open_folder() {
+        start_copy_operation(sources, dir, moving);
+    }
 }
 
 fn copy_selected() {
@@ -1291,40 +1346,23 @@ fn paste_entry() {
     let is_cut = s.clip_is_cut;
     let dest_dir = s.cwd.clone();
 
-    if sources.len() == 1 && !is_cut {
-        // Single file copy — do it immediately (fast path)
+    if s.copy_op.is_some() { return; }
+    if sources.len() == 1 {
         let src = &sources[0];
-        let src_name = src.rsplit('/').next().unwrap_or("");
-        if src_name.is_empty() {
-            return;
-        }
-
-        let ok = transfers::copy_to(src, &dest_dir).is_some();
-        if ok {
-            app().sb_sel_label.set_text("Pasted");
+        let ok = if is_cut {
+            transfers::move_to(src, &dest_dir)
         } else {
-            app().sb_sel_label.set_text("Paste failed");
-        }
+            transfers::copy_to(src, &dest_dir).is_some()
+        };
+        if ok && is_cut { app().clip_files.clear(); }
         refresh_current();
-        return;
-    }
-
-    if sources.len() == 1 && is_cut {
-        // Single file cut — just rename/move
-        let src = &sources[0];
-        let src_name = src.rsplit('/').next().unwrap_or("");
-        if src_name.is_empty() {
-            return;
-        }
-        let dest = unique_dest_path(&dest_dir, src_name);
-        if fs::rename(src, &dest) == u32::MAX {
-            app().sb_sel_label.set_text("Move failed");
-        } else {
-            let s = app();
-            s.clip_files.clear();
-            s.sb_sel_label.set_text("Moved");
-        }
-        refresh_current();
+        let status = match (is_cut, ok) {
+            (true, true) => "Moved",
+            (true, false) => "Move failed",
+            (false, true) => "Pasted",
+            (false, false) => "Paste failed",
+        };
+        app().sb_sel_label.set_text(i18n::t(status));
         return;
     }
 
@@ -1333,6 +1371,7 @@ fn paste_entry() {
 }
 
 fn start_copy_operation(sources: Vec<String>, dest_dir: String, is_cut: bool) {
+    if sources.is_empty() || app().copy_op.is_some() { return; }
     let tc = ui::theme::colors();
     let total = sources.len() as u32;
     let title = if is_cut {
@@ -1433,6 +1472,8 @@ fn copy_operation_tick() {
         let was_cut = op.is_cut;
         let cancelled = op.cancelled;
         let done = op.done_files;
+        let failed = op.current_idx as u32 - done;
+        let clear_cut = was_cut && !cancelled && failed == 0 && s.clip_is_cut && s.clip_files == op.sources;
         ui::kill_timer(timer_id);
         // Destroy dialog window by reconstructing Window from saved ID.
         // Window is a newtype wrapper (Container(Control(u32))), same size as u32.
@@ -1440,10 +1481,13 @@ fn copy_operation_tick() {
         dialog_win.destroy();
         let s = app();
         s.copy_op = None;
-        if was_cut && !cancelled {
+        if clear_cut {
             s.clip_files.clear();
         }
-        if cancelled {
+        refresh_current();
+        if failed != 0 {
+            s.sb_sel_label.set_text(&anyos_std::format!("{} · {}", failed, i18n::t("items failed")));
+        } else if cancelled {
             s.sb_sel_label
                 .set_text(&anyos_std::format!("{} files processed (cancelled)", done));
         } else {
@@ -1451,7 +1495,6 @@ fn copy_operation_tick() {
             s.sb_sel_label
                 .set_text(&anyos_std::format!("{} {} files", verb, done));
         }
-        refresh_current();
         return;
     }
 
@@ -1465,7 +1508,7 @@ fn copy_operation_tick() {
     ui::Control::from_id(op.file_label_id).set_text(&anyos_std::format!("{}: {}", verb, src_name));
 
     let ok = if is_cut {
-        fs::rename(&src, &unique_dest_path(&dest_dir, src_name)) != u32::MAX
+        transfers::move_to(&src, &dest_dir)
     } else {
         transfers::copy_to(&src, &dest_dir).is_some()
     };
@@ -2393,26 +2436,33 @@ fn typeahead_key(ch: char) {
 }
 
 fn set_view_mode(mode: u32) {
+    if mode as usize >= VIEW_GLYPHS.len() { return; }
+    let previous = get_selected_indices();
     let s = app();
-    if s.view_mode == mode {
-        return;
-    }
+    let changed = s.view_mode != mode;
     s.view_mode = mode;
-
-    if mode == VIEW_LIST {
-        s.grid.set_visible(true);
-        s.icon_scroll.set_visible(false);
-    } else {
-        s.grid.set_visible(false);
-        s.icon_scroll.set_visible(true);
+    let tc = ui::theme::colors();
+    for (i, button) in s.view_buttons.iter().enumerate() {
+        let tint = if i == mode as usize { tc.accent } else { tc.text };
+        button.set_system_icon(VIEW_GLYPHS[i], ui::IconType::Outline, tint, 19);
     }
-
-    refresh_view();
+    s.grid.set_row_height(if mode == VIEW_COMPACT { 23 } else { 32 });
+    s.grid.set_visible(mode != VIEW_ICONS);
+    s.icon_scroll.set_visible(mode == VIEW_ICONS);
+    if changed {
+        refresh_view();
+        if mode == VIEW_ICONS {
+            for i in previous { icon_set_selected(i, true); app().icon_anchor = i; }
+        } else {
+            app().grid.set_selected_row(previous.first().map_or(u32::MAX, |&i| i as u32));
+        }
+        let _ = finder_schema().write_i64("config/view_mode", mode as i64);
+    }
 }
 
 fn refresh_view() {
     let s = app();
-    if s.view_mode == VIEW_LIST {
+    if s.view_mode != VIEW_ICONS {
         populate_grid();
     } else {
         populate_icon_view();
@@ -2426,19 +2476,23 @@ fn refresh_view() {
 fn refresh_sidebar_selection_visuals() {
     let s = app();
     let tc = ui::theme::colors();
-    let n_loc = s.locations.len();
-    for i in 0..s.sidebar_item_ids.len() {
-        let ctrl = ui::Control::from_id(s.sidebar_item_ids[i]);
+    let highlight = |id, selected| {
+        let ctrl = ui::Control::from_id(id);
+        ctrl.set_color(if selected { tc.control_bg } else { 0 });
+        ctrl.set_text_color(tc.text);
+    };
+    for (i, &id) in s.sidebar_item_ids.iter().enumerate() {
+        highlight(id, i == s.sidebar_sel);
         if s.quick_access_drop_idx == Some(i) {
-            ctrl.set_color(tc.accent_hover);
-            ctrl.set_text_color(0xFFFFFFFF);
-        } else if i < n_loc && i == s.sidebar_sel {
+            let ctrl = ui::Control::from_id(id);
             ctrl.set_color(tc.selection);
-            ctrl.set_text_color(tc.check_mark);
-        } else {
-            ctrl.set_color(0x00000000);
-            ctrl.set_text_color(tc.text);
+            ctrl.set_text_color(0xFFFFFFFF);
         }
+    }
+    if s.root_id != 0 { highlight(s.root_id, s.cwd == "/" && s.sidebar_sel == s.locations.len()); }
+    for (i, &id) in s.volume_item_ids.iter().enumerate() {
+        let path = &s.volumes[i].mount_path;
+        highlight(id, s.cwd == *path || s.cwd.strip_prefix(path).is_some_and(|p| p.starts_with('/')));
     }
 }
 
@@ -2450,13 +2504,13 @@ fn set_quick_access_drop_preview(target_idx: Option<usize>, append: bool) {
 
     if append {
         s.sb_sel_label
-            .set_text("Drop to add at end of Quick Access");
+            .set_text("Drop to add at end of Favorites");
     } else if let Some(idx) = target_idx {
         if idx < s.locations.len() {
             let text = anyos_std::format!("Drop before \"{}\"", s.locations[idx].name);
             s.sb_sel_label.set_text(&text);
         } else {
-            s.sb_sel_label.set_text("Drop into Quick Access");
+            s.sb_sel_label.set_text("Drop into Favorites");
         }
     } else {
         s.sb_sel_label.set_text("");
@@ -2471,7 +2525,103 @@ fn clear_quick_access_drop_preview() {
     s.sb_sel_label.set_text("");
 }
 
+fn edit_path() {
+    let s = app();
+    s.editing_path = true;
+    s.crumbs.set_visible(false);
+    s.path_field.set_text(&s.cwd);
+    s.path_field.set_visible(true);
+    s.path_field.focus();
+    s.path_field.select_all();
+}
+
+fn end_edit() {
+    let s = app();
+    s.editing_path = false;
+    s.path_field.set_visible(false);
+    s.crumbs.set_visible(true);
+}
+
+extern "C" fn crumb_click(_: u32, _: u32, end: u64) {
+    if end == 0 || end as usize == app().cwd.len() {
+        edit_path();
+    } else if let Some(path) = app().cwd.get(..end as usize) {
+        navigate(&String::from(path));
+    }
+}
+
+fn draw_path() {
+    let s = app();
+    let tc = ui::theme::colors();
+    s.crumbs.clear();
+    let width = s.path_box.get_size().0.max(120);
+    let bg = ui::Label::new("");
+    bg.set_size(width, 30);
+    bg.set_color(tc.control_bg);
+    bg.set_tooltip(&s.cwd);
+    bg.on_click_raw(crumb_click, 0);
+    s.crumbs.add(&bg);
+    let glyph = if s.cwd == "/" { "server" } else { "folder" };
+    if let Some(icon) = Icon::system(glyph, ui::IconType::Outline, tc.accent, 17) {
+        let image = ui::ImageView::new(17, 17);
+        image.set_position(11, 6);
+        image.set_pixels(&icon.pixels, icon.width, icon.height);
+        image.on_click_raw(crumb_click, 0);
+        s.crumbs.add(&image);
+    }
+
+    // Always keep the current folder. Fit ancestors from right to left,
+    // preserving UTF-8 boundaries and the original paths for navigation.
+    let mut parts = Vec::new();
+    let mut path = s.cwd.trim_end_matches('/');
+    let mut left = width.saturating_sub(54);
+    loop {
+        let root = path.is_empty();
+        let name = if root { "anyOS HD" } else { path.rsplit('/').next().unwrap_or("") };
+        let mut label = String::from(name);
+        let mut w = ui::measure_text(&label, 0, 13).0 + 5;
+        if w > left {
+            if !parts.is_empty() {
+                if left >= 18 { parts.push((String::from("…"), 18, 0)); }
+                break;
+            }
+            while !label.is_empty() && ui::measure_text(&label, 0, 13).0 + 18 > left { label.pop(); }
+            label.push('…');
+            w = left;
+        }
+        parts.push((label, w, path.len().max(1)));
+        if root { break; }
+        left = left.saturating_sub(w + 18);
+        path = path.rsplit_once('/').map_or("", |v| v.0);
+    }
+    let mut x = 35;
+    for (i, (text, w, end)) in parts.iter().enumerate().rev() {
+        let label = ui::Label::new(text);
+        label.set_size(*w, 30);
+        label.set_position(x, 0);
+        label.set_padding(0, 7, 0, 0);
+        label.set_font_size(13);
+        label.set_text_color(if i == 0 { tc.text } else { tc.text_secondary });
+        label.set_tooltip(if *end == 0 { &s.cwd } else { &s.cwd[..*end] });
+        label.on_click_raw(crumb_click, *end as u64);
+        s.crumbs.add(&label);
+        x += *w as i32;
+        if i != 0 {
+            if let Some(icon) = Icon::system("chevron-right", ui::IconType::Outline, tc.text_disabled, 13) {
+                let arrow = ui::ImageView::new(13, 13);
+                arrow.set_position(x, 9);
+                arrow.set_pixels(&icon.pixels, icon.width, icon.height);
+                arrow.on_click_raw(crumb_click, 0);
+                s.crumbs.add(&arrow);
+            }
+            x += 18;
+        }
+    }
+}
+
 fn refresh_ui() {
+    end_edit();
+    draw_path();
     let s = app();
 
     s.path_field.set_text(&s.cwd);
@@ -2502,12 +2652,14 @@ fn populate_grid() {
     let n = s.entries.len();
 
     if n == 0 {
+        s.grid.set_row_count(0);
         s.grid.set_data(&[]);
         return;
     }
 
     let mut display_names: Vec<String> = Vec::new();
     let mut size_strings: Vec<String> = Vec::new();
+    let mut kinds = Vec::new();
 
     for entry in &s.entries {
         let name = entry.name_str();
@@ -2517,11 +2669,19 @@ fn populate_grid() {
             String::from(name)
         };
         display_names.push(display);
+        kinds.push(if entry.is_app_bundle() {
+            String::from(i18n::t("Application"))
+        } else if entry.entry_type == TYPE_DIR {
+            String::from(i18n::t("Folder"))
+        } else {
+            get_extension(name).filter(|ext| !ext.is_empty()).map(str::to_ascii_uppercase)
+                .unwrap_or_else(|| String::from(i18n::t("File")))
+        });
 
         if entry.entry_type == TYPE_FILE {
             size_strings.push(fmt_size(entry.size));
         } else {
-            size_strings.push(String::from("--"));
+            size_strings.push(String::new());
         }
     }
 
@@ -2529,6 +2689,7 @@ fn populate_grid() {
     for i in 0..n {
         let mut row = Vec::new();
         row.push(display_names[i].as_str());
+        row.push(kinds[i].as_str());
         row.push(size_strings[i].as_str());
         rows.push(row);
     }
@@ -2573,19 +2734,20 @@ fn populate_icon_view() {
             name
         };
 
-        // Truncate long names
-        let max_chars = 12usize;
-        let label_text = if display_name.len() > max_chars {
-            let mut t = String::from(&display_name[..max_chars]);
-            t.push_str("..");
-            t
-        } else {
-            String::from(display_name)
-        };
+        let mut label_text = String::new();
+        for ch in display_name.chars() {
+            label_text.push(ch);
+            if ui::measure_text(&label_text, 0, 12).0 > GRID_CELL_W - 18 {
+                label_text.pop();
+                label_text.push('…');
+                break;
+            }
+        }
 
         // Create a cell: View containing ImageView + Label
         let cell = ui::View::new();
         cell.set_size(GRID_CELL_W, GRID_CELL_H);
+        cell.set_tooltip(display_name);
         cell.set_color(0x00000000); // transparent
 
         // Icon (centered at top of cell)
@@ -2607,7 +2769,7 @@ fn populate_icon_view() {
         let lbl = ui::Label::new(&label_text);
         lbl.set_dock(ui::DOCK_TOP);
         lbl.set_size(GRID_CELL_W, 18);
-        lbl.set_font_size(11);
+        lbl.set_font_size(12);
         lbl.set_text_color(tc.text);
         lbl.set_text_align(ui::TEXT_ALIGN_CENTER);
         cell.add(&lbl);
@@ -2617,10 +2779,8 @@ fn populate_icon_view() {
         cell.on_double_click_raw(icon_item_dblclick_handler, i as u64);
         cell.on_event_raw(ui::EVENT_CONTEXT_MENU, icon_item_context_handler, i as u64);
         cell.set_context_menu(&s.ctx_menu);
-        if entry.entry_type == TYPE_DIR {
-            cell.set_draggable(true);
-            cell.on_drag_start_raw(icon_item_drag_start_handler, i as u64);
-        }
+        cell.set_draggable(true);
+        cell.on_drag_start_raw(icon_item_drag_start_handler, i as u64);
 
         s.icon_flow.add(&cell);
         s.icon_item_ids.push(cell.id());
@@ -2839,99 +2999,75 @@ fn main() {
     let locations = load_locations();
 
     // ── Window ───────────────────────────────────────────────────────────
-    let win = ui::Window::new(i18n::t("Finder"), -1, -1, 750, 480);
+    let win = ui::Window::new(i18n::t("Finder"), -1, -1, 884, 552);
 
     // ── Toolbar ──────────────────────────────────────────────────────────
     let toolbar = ui::Toolbar::new();
     toolbar.set_dock(ui::DOCK_TOP);
-    toolbar.set_size(750, 38);
+    toolbar.set_size(884, 46);
     toolbar.set_color(tc.toolbar_bg);
-    toolbar.set_padding(4, 4, 4, 4);
+    toolbar.set_padding(9, 8, 9, 8);
     win.add(&toolbar);
 
-    // Nav buttons — IconButton with custom pixel icons (server-side hover/press/disabled)
-    let btn_back = ui::IconButton::new("");
-    btn_back.set_flat_style(true);
-    btn_back.set_size(30, 28);
-    if let Some(mut icon) = ui::Icon::control("left", 18) {
-        icon.recolor(tc.text);
-        btn_back.set_pixels(&icon.pixels, icon.width, icon.height);
-    }
-    btn_back.set_enabled(false);
-    btn_back.set_tooltip(i18n::t("Back (Alt+Left)"));
-    toolbar.add(&btn_back);
-
-    let btn_fwd = ui::IconButton::new("");
-    btn_fwd.set_flat_style(true);
-    btn_fwd.set_size(30, 28);
-    if let Some(mut icon) = ui::Icon::control("right", 18) {
-        icon.recolor(tc.text);
-        btn_fwd.set_pixels(&icon.pixels, icon.width, icon.height);
-    }
-    btn_fwd.set_enabled(false);
-    btn_fwd.set_tooltip(i18n::t("Forward (Alt+Right)"));
-    toolbar.add(&btn_fwd);
-
-    let btn_up = ui::IconButton::new("");
-    btn_up.set_flat_style(true);
-    btn_up.set_size(30, 28);
-    if let Some(mut icon) = ui::Icon::control("folder", 18) {
-        icon.recolor(tc.text);
-        btn_up.set_pixels(&icon.pixels, icon.width, icon.height);
-    }
-    btn_up.set_tooltip(i18n::t("Parent folder (Backspace)"));
-    toolbar.add(&btn_up);
-
+    let tool = |glyph: &str, tip: &str| {
+        let button = toolbar.add_icon_button("");
+        button.set_size(32, 30);
+        button.set_system_icon(glyph, ui::IconType::Outline, tc.text, 19);
+        button.set_tooltip(i18n::t(tip));
+        button
+    };
+    let btn_back = tool("chevron-left", "Back (Alt+Left)");
+    let btn_fwd = tool("chevron-right", "Forward (Alt+Right)");
+    let btn_up = tool("arrow-up", "Parent folder (Backspace)");
+    let btn_refresh = tool("refresh", "Refresh (F5)");
     toolbar.add_separator();
-
-    let btn_refresh = ui::IconButton::new("");
-    btn_refresh.set_flat_style(true);
-    btn_refresh.set_size(30, 28);
-    if let Some(mut icon) = ui::Icon::control("refresh", 18) {
-        icon.recolor(tc.text);
-        btn_refresh.set_pixels(&icon.pixels, icon.width, icon.height);
-    }
-    btn_refresh.set_tooltip(i18n::t("Refresh (F5)"));
-    toolbar.add(&btn_refresh);
-
-    toolbar.add_separator();
-
-    // Path field
     let path_field = ui::TextField::new();
-    path_field.set_size(300, 26);
+    path_field.set_size(316, 29);
     path_field.set_placeholder(i18n::t("Enter path..."));
     path_field.set_text("/");
-    toolbar.add(&path_field);
+    let path_box = ui::View::new();
+    path_box.set_size(352, 30);
+    path_box.set_color(tc.toolbar_bg);
+    let crumbs = ui::View::new();
+    crumbs.set_dock(ui::DOCK_FILL);
+    crumbs.set_color(tc.toolbar_bg);
+    path_box.add(&crumbs);
+    path_field.set_dock(ui::DOCK_FILL);
+    path_field.set_visible(false);
+    path_box.add(&path_field);
+    toolbar.add(&path_box);
 
+    let favorite = tool("star", "Add folder to Favorites");
+    favorite.on_click(|_| pin_selection());
     toolbar.add_separator();
-
-    // View mode buttons
-    let btn_list = toolbar.add_icon_button("List");
-    btn_list.set_size(30, 28);
-    btn_list.set_system_icon("list", ui::IconType::Outline, tc.text, 16);
-    btn_list.set_tooltip(i18n::t("List view"));
-
-    let btn_grid = toolbar.add_icon_button("Grid");
-    btn_grid.set_size(30, 28);
-    btn_grid.set_system_icon("grid-dots", ui::IconType::Outline, tc.text, 16);
-    btn_grid.set_tooltip(i18n::t("Icon view"));
+    let btn_grid = tool(VIEW_GLYPHS[1], "Icon view");
+    let btn_list = tool(VIEW_GLYPHS[0], "List view");
+    let btn_compact = tool(VIEW_GLYPHS[2], "Compact view");
+    btn_compact.on_click(|_| set_view_mode(VIEW_COMPACT));
+    toolbar.add_separator();
+    tool("scissors", "Cut").on_click(|_| cut_selected());
+    tool("copy", "Copy").on_click(|_| copy_selected());
+    tool("clipboard", "Paste").on_click(|_| paste_entry());
+    toolbar.add_separator();
+    tool("folder-symlink", "Move to folder…").on_click(|_| transfer_to(true));
+    tool("files", "Copy to folder…").on_click(|_| transfer_to(false));
 
     // ── Status bar (bottom) ────────────────────────────────────────────
     let status_bar = ui::View::new();
-    status_bar.set_size(0, 22);
+    status_bar.set_size(0, 28);
     status_bar.set_dock(ui::DOCK_BOTTOM);
     status_bar.set_color(tc.card_bg);
     win.add(&status_bar);
 
     let sb_items_label = ui::Label::new("0 items");
-    sb_items_label.set_position(8, 3);
-    sb_items_label.set_font_size(11);
+    sb_items_label.set_position(16, 6);
+    sb_items_label.set_font_size(12);
     sb_items_label.set_text_color(tc.text_secondary);
     status_bar.add(&sb_items_label);
 
     let sb_sel_label = ui::Label::new("");
-    sb_sel_label.set_position(140, 3);
-    sb_sel_label.set_font_size(11);
+    sb_sel_label.set_position(214, 6);
+    sb_sel_label.set_font_size(12);
     sb_sel_label.set_text_color(tc.text_secondary);
     status_bar.add(&sb_sel_label);
 
@@ -2969,16 +3105,20 @@ fn main() {
     let split = ui::SplitView::new();
     split.set_dock(ui::DOCK_FILL);
     split.set_orientation(ui::ORIENTATION_HORIZONTAL);
-    split.set_split_ratio(22);
+    split.set_split_ratio(23);
     split.set_min_split(10);
     split.set_max_split(40);
     win.add(&split);
 
     // ── Left: Sidebar ────────────────────────────────────────────────────
     let sidebar_panel = ui::View::new();
-    sidebar_panel.set_dock(ui::DOCK_FILL);
+    sidebar_panel.set_dock(ui::DOCK_TOP);
     sidebar_panel.set_color(tc.window_bg);
-    split.add(&sidebar_panel);
+    let sidebar_scroll = ui::ScrollView::new();
+    sidebar_scroll.set_dock(ui::DOCK_FILL);
+    sidebar_scroll.set_color(tc.window_bg);
+    sidebar_scroll.add(&sidebar_panel);
+    split.add(&sidebar_scroll);
 
     // ── Right: content area (holds both DataGrid and Canvas) ─────────────
     let content_panel = ui::View::new();
@@ -2989,16 +3129,17 @@ fn main() {
     let grid = ui::DataGrid::new(0, 0);
     grid.set_dock(ui::DOCK_FILL);
     grid.set_columns(&[
-        ui::ColumnDef::new(i18n::t("Name")).width(400),
+        ui::ColumnDef::new(i18n::t("Name")).width(380),
+        ui::ColumnDef::new(i18n::t("Kind")).width(150),
         ui::ColumnDef::new(i18n::t("Size"))
-            .width(100)
+            .width(118)
             .align(ui::ALIGN_RIGHT)
             .numeric(),
     ]);
     grid.set_row_height(26);
     grid.set_header_height(28);
     grid.set_selection_mode(ui::SELECTION_MULTI);
-    grid.set_margin(4, 4, 0, 0);
+    grid.set_margin(0, 0, 0, 0);
     grid.set_draggable(true);
     grid.on_drag_start_raw(grid_drag_start_handler, 0);
 
@@ -3053,15 +3194,19 @@ fn main() {
             icon_selected: Vec::new(),
             icon_anchor: 0,
             path_field,
+            path_box,
+            crumbs,
+            editing_path: false,
+            view_buttons: [btn_list, btn_grid, btn_compact],
             btn_back,
             btn_fwd,
             sidebar_panel,
             sidebar_item_ids: Vec::new(),
+            root_id: 0,
             quick_access_drop_idx: None,
             quick_access_append: false,
             volumes: Vec::new(),
             volume_item_ids: Vec::new(),
-            volume_eject_ids: Vec::new(),
             sb_items_label,
             sb_sel_label,
             ctx_menu,
@@ -3085,6 +3230,8 @@ fn main() {
     } else {
         "/"
     };
+    let saved_view = finder_schema().read_i64("config/view_mode").unwrap_or(0);
+    set_view_mode(if (0..=2).contains(&saved_view) { saved_view as u32 } else { VIEW_LIST });
     navigate(initial_path);
 
     // ── Event handlers ───────────────────────────────────────────────────
@@ -3101,10 +3248,10 @@ fn main() {
     btn_refresh.on_click(|_| {
         refresh_current();
     });
-    btn_list.on_click(|_| {
+    app().view_buttons[0].on_click(|_| {
         set_view_mode(VIEW_LIST);
     });
-    btn_grid.on_click(|_| {
+    app().view_buttons[1].on_click(|_| {
         set_view_mode(VIEW_ICONS);
     });
     btn_rename_ok.on_click(|_| {
@@ -3117,15 +3264,27 @@ fn main() {
         apply_rename();
     });
 
+    extern "C" fn path_blur(_: u32, _: u32, _: u64) {
+        if app().editing_path { end_edit(); }
+    }
+    path_field.on_blur_raw(path_blur, 0);
     path_field.on_submit(|_| {
         let s = app();
         let mut buf = [0u8; 512];
         let len = s.path_field.get_text(&mut buf);
         if len > 0 {
             if let Ok(typed) = core::str::from_utf8(&buf[..len as usize]) {
-                let p = String::from(typed.trim());
-                if !p.is_empty() {
-                    navigate(&p);
+                let typed = typed.trim();
+                if !typed.is_empty() {
+                    let mut path = if typed.starts_with('/') { String::from("/") } else { s.cwd.clone() };
+                    for part in typed.split('/') {
+                        match part {
+                            "" | "." => continue,
+                            ".." => path.truncate(parent_path(&path).len()),
+                            name => path = build_full_path(&path, name),
+                        }
+                    }
+                    navigate(&path);
                 }
             }
         }
@@ -3164,6 +3323,10 @@ fn main() {
 
     // Keyboard shortcuts
     win.on_key_down(|ke| {
+        if app().editing_path {
+            if ke.keycode == ui::KEY_ESCAPE { end_edit(); app().grid.focus(); }
+            return;
+        }
         // Escape: close rename panel or quit
         if ke.keycode == ui::KEY_ESCAPE {
             if app().rename_active {
@@ -3174,6 +3337,10 @@ fn main() {
             return;
         }
 
+        if ke.ctrl() && ke.char_code == 'l' as u32 {
+            edit_path();
+            return;
+        }
         // Ctrl+C: copy selected entries
         if ke.ctrl() && ke.char_code == 'c' as u32 {
             copy_selected();
@@ -3286,6 +3453,12 @@ fn main() {
         }
     });
 
+    win.set_min_size(680, 360);
+    win.on_resize(|e| {
+        let width = ui::Control::from_id(e.id).get_size().0;
+        app().path_box.set_size(width.saturating_sub(532).max(130), 30);
+        draw_path();
+    });
     win.on_close(|_| {
         ui::quit();
     });
@@ -3299,6 +3472,9 @@ fn main() {
         .item(10, i18n::t("Cut"), 0)
         .item(11, i18n::t("Copy"), 0)
         .item(12, i18n::t("Paste"), 0)
+        .item(15, i18n::t("Copy to folder…"), 0)
+        .item(16, i18n::t("Move to folder…"), 0)
+        .item(17, i18n::t("Add folder to Favorites"), 0)
         .separator()
         .item(13, i18n::t("Rename"), 0)
         .item(14, i18n::t("Delete"), 0)
@@ -3313,6 +3489,7 @@ fn main() {
         .menu(i18n::t("View"))
         .item(30, i18n::t("List"), 0)
         .item(31, i18n::t("Icons"), 0)
+        .item(32, i18n::t("Compact view"), 0)
         .end_menu();
     let menu_data = mb.build();
     let menu = ui::MenuBar::set(win.id(), menu_data);
@@ -3334,6 +3511,10 @@ fn main() {
         23 => refresh_current(),
         30 => set_view_mode(VIEW_LIST),
         31 => set_view_mode(VIEW_ICONS),
+        32 => set_view_mode(VIEW_COMPACT),
+        15 => transfer_to(false),
+        16 => transfer_to(true),
+        17 => pin_selection(),
         _ => {}
     });
 
