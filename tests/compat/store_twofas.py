@@ -28,7 +28,9 @@ def exercise(guest, socket):
         path = guest.log.with_name(f"{guest.log.stem}-{name}.png")
         with Image.open(path) as image:
             region = image.convert("RGB").crop((408, top, 512, top + 21))
-            ink = sum(max(rgb) < 140 for rgb in region.getdata())
+            # 2FAS turns the digits red near the end of each period.
+            ink = sum(min(region.getpixel((x, y))) < 140
+                      for y in range(region.height) for x in range(region.width))
             check(ink > 140, f"missing token row on {name}")
 
     with pointer(guest, socket) as mouse:
