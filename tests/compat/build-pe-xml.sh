@@ -20,7 +20,7 @@ build_xml() {
     local out=$1 target=$2 machine=$3 arch=$4
     make_imports kernel32 GetTempPathW@8 GetTempFileNameW@16 CreateFileW@28 WriteFile@20 CloseHandle@4 CreateThread@24 WaitForSingleObject@8 GetExitCodeThread@8 DeleteFileW@4 ExitProcess@4
     make_imports ole32 CoGetMalloc@8 CoTaskMemAlloc@4 CoTaskMemRealloc@8 CoTaskMemFree@4 CLSIDFromProgID@8 CoInitializeEx@8 CoUninitialize@0 CoGetClassObject@20 CoCreateInstance@20 \
-        CoEnableCallCancellation@4 CoDisableCallCancellation@4 CoCancelCall@8
+        CoEnableCallCancellation@4 CoDisableCallCancellation@4 CoCancelCall@8 OleInitialize@4 OleUninitialize@0
     if [[ $machine == x86 ]]; then
         make_imports oleaut32 SysAllocString@4 SysAllocStringLen@8 SysStringLen@4 SysStringByteLen@4 SysFreeString@4 \
             VariantInit@4 VariantClear@4 VariantCopy@8 VariantChangeType@16 GetErrorInfo@8

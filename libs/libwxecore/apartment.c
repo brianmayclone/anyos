@@ -20,6 +20,7 @@ IMPORT uint32_t API GetCurrentThreadId(void);
 
 enum { STA = 0, MTA = 1, MAIN_STA = 3, REF = 4 };
 static uint32_t slot = UINT32_MAX;
+static uint32_t ole_depth = UINT32_MAX;
 static unsigned main_sta, mta_threads;
 
 void wxe_com_leave(int mta);
@@ -224,9 +225,38 @@ void WIN(CoUninitialize, 0) CoUninitialize(void) {
     if (state >= 2 * REF) {
         FlsSetValue(index, (void *)(state - REF));
     } else if (FlsSetValue(index, NULL)) {
+        uint32_t ole = __atomic_load_n(&ole_depth, __ATOMIC_ACQUIRE);
+        if (ole != UINT32_MAX)
+            FlsSetValue(ole, NULL);
         reset_caller();
         release((void *)state);
     }
+}
+
+// Each successful OLE initialization owns one STA reference. Keep an
+// independent count so OleUninitialize cannot consume an unrelated COM
+// initialization. The COM slot handles thread exit, including leaked refs.
+uint32_t WIN(OleInitialize, 4) OleInitialize(void *reserved) {
+    uint32_t status = CoInitializeEx(reserved, 2);
+    if (status > 1)
+        return status;
+    uint32_t index = reserve_slot(&ole_depth, NULL);
+    if (index != UINT32_MAX) {
+        uintptr_t depth = (uintptr_t)FlsGetValue(index);
+        if (depth < UINTPTR_MAX && FlsSetValue(index, (void *)(depth + 1)))
+            return status;
+    }
+    CoUninitialize();
+    return 0x8007000e;
+}
+
+void WIN(OleUninitialize, 0) OleUninitialize(void) {
+    uint32_t index = __atomic_load_n(&ole_depth, __ATOMIC_ACQUIRE);
+    if (index == UINT32_MAX)
+        return;
+    uintptr_t depth = (uintptr_t)FlsGetValue(index);
+    if (depth && FlsSetValue(index, (void *)(depth - 1)))
+        CoUninitialize();
 }
 
 uint32_t WIN(CoGetApartmentType, 8) CoGetApartmentType(int *type, int *qualifier) {
