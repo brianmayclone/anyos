@@ -552,3 +552,32 @@ pub fn sys_directory_profile(uid: u32, ptr: u64, len: u32) -> u32 {
         _ => u32::MAX,
     }
 }
+
+/// Only the administrator can change login bindings or inspect disabled accounts.
+pub fn sys_configure_directory(id: u64, domain_ptr: u64, len: u64, ptr: u64, size: u64) -> u32 {
+    use crate::task::users;
+    if crate::task::scheduler::current_thread_uid() != 0 || id >= u16::MAX as u64 {
+        return u32::MAX;
+    }
+    let uid = id as u16;
+    if domain_ptr == 0 {
+        if ptr == 0 && size == 0 && len == 0 {
+            return if users::disable(uid) { 0 } else { u32::MAX };
+        }
+        let bytes = match len {
+            0 => users::disabled_profile(uid),
+            1 => users::domain(uid).map(|name| name.into_bytes()),
+            _ => None,
+        };
+        return match bytes {
+            Some(data) if data.len() as u64 <= size && copy_to_user_bytes(ptr, &data, data.len()) => data.len() as u32,
+            _ => u32::MAX,
+        };
+    }
+    let Some(domain) = copy_user_bytes(domain_ptr, len as usize, 15) else { return u32::MAX };
+    let Some(profile) = copy_user_bytes(ptr, size as usize, 4096) else { return u32::MAX };
+    match (core::str::from_utf8(&domain), core::str::from_utf8(&profile)) {
+        (Ok(domain), Ok(profile)) => users::configure(uid, domain, profile).map(u32::from).unwrap_or(u32::MAX),
+        _ => u32::MAX,
+    }
+}

@@ -4,6 +4,8 @@
 //! Provides authentication via salted PBKDF2-HMAC-SHA256 password hashing.
 
 mod profile_digest;
+mod provision;
+pub use provision::{configure, disable, disabled_profile, domain};
 use crate::sync::spinlock::Spinlock;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -121,10 +123,11 @@ fn copy_str_to_buf(src: &str, dst: &mut [u8]) {
 /// Initialize the user and group databases from `/System/users/passwd` and `/System/users/group`.
 /// Should be called after VFS is available.
 pub fn init() {
+    provision::protect_database();
     crate::serial_verbose_println!("  Initializing user database...");
 
     // Parse passwd file
-    if let Ok(data) = crate::fs::vfs::read_file_to_vec("/System/users/passwd") {
+    if let Ok(data) = crate::fs::vfs::read_file_to_vec("/System/users/passwd").or_else(|_| provision::recovery()) {
         if let Ok(text) = core::str::from_utf8(&data) {
             let mut users = USERS.lock();
             let mut idx = 0;
@@ -284,8 +287,13 @@ pub fn authenticate(username: &str, password: &str) -> Option<(u16, u16)> {
 /// The boot database binds a UID to a particular profile, including its TLS pin.
 pub fn directory_profile(uid: u16) -> Option<Vec<u8>> {
     let entry = lookup_uid(uid)?;
-    if uid < 1000 || uid == u16::MAX || entry.gid != uid { return None; }
     entry.directory_domain()?;
+    checked_profile(&entry)
+}
+
+fn checked_profile(entry: &UserEntry) -> Option<Vec<u8>> {
+    let uid = entry.uid;
+    if uid < 1000 || uid == u16::MAX || entry.gid != uid { return None; }
     let digest = entry.hash_str().rsplit_once('$')?.1;
     let name = entry.username_str();
     if digest.len() != 64 || !name.contains('@') ||
@@ -302,11 +310,11 @@ pub fn directory_profile(uid: u16) -> Option<Vec<u8>> {
             return None;
         }
     }
-    let st = crate::fs::vfs::stat(&home).ok()?;
+    let st = crate::fs::vfs::lstat(&home).ok()?;
     if st.file_type != crate::fs::file::FileType::Directory || st.is_symlink ||
         (st.uid, st.gid, st.mode) != (uid, uid, 0xF00) { return None; }
     let path = alloc::format!("/System/users/directory/{}.conf", uid);
-    let st = crate::fs::vfs::stat(&path).ok()?;
+    let st = crate::fs::vfs::lstat(&path).ok()?;
     if st.size > 4096 || st.uid != 0 || st.is_symlink ||
         st.file_type != crate::fs::file::FileType::Regular || st.mode & 0xEE != 0 { return None; }
     let bytes = crate::fs::vfs::read_file_to_vec(&path).ok()?;
@@ -355,11 +363,14 @@ pub fn add_user(
     fullname: &str,
     homedir: &str,
 ) -> bool {
+    let Some(_guard) = provision::begin() else { return false; };
     let mut users = USERS.lock();
 
     // Check for duplicate username or uid
     for user in users.iter() {
-        if user.used && (user.username_str() == username || user.uid == uid) {
+        if user.used && (user.username_str() == username || user.uid == uid
+            || (user.hash_str().starts_with("!directory") && (user.username_str().eq_ignore_ascii_case(username)
+                || user.homedir_str().eq_ignore_ascii_case(homedir) || user.gid == gid))) {
             return false;
         }
     }
@@ -387,12 +398,14 @@ pub fn add_user(
 
 /// Remove a user by UID. Returns true on success.
 pub fn remove_user(uid: u16) -> bool {
+    let Some(_guard) = provision::begin() else { return false; };
     if uid == 0 {
         return false; // Cannot remove root
     }
     let mut users = USERS.lock();
     for user in users.iter_mut() {
         if user.used && user.uid == uid {
+            if user.hash_str().starts_with("!directory") { return false; }
             *user = UserEntry::empty();
             drop(users);
             persist_passwd();
@@ -409,6 +422,7 @@ pub fn change_password(username: &str, new_password: &str) -> bool {
 }
 
 fn update_password_hash(username: &str, new_hash: &str) -> bool {
+    let Some(_guard) = provision::begin() else { return false; };
     let mut users = USERS.lock();
     for user in users.iter_mut() {
         if user.used && user.username_str() == username {
@@ -424,6 +438,7 @@ fn update_password_hash(username: &str, new_hash: &str) -> bool {
 
 /// Add a new group. Returns true on success.
 pub fn add_group(name: &str, gid: u16) -> bool {
+    let Some(_guard) = provision::begin() else { return false; };
     let mut groups = GROUPS.lock();
     for group in groups.iter() {
         if group.used && (group.name_str() == name || group.gid == gid) {
@@ -445,6 +460,7 @@ pub fn add_group(name: &str, gid: u16) -> bool {
 
 /// Remove a group by GID. Returns true on success.
 pub fn remove_group(gid: u16) -> bool {
+    let Some(_guard) = provision::begin() else { return false; };
     if gid == 0 {
         return false; // Cannot remove root group
     }
@@ -567,7 +583,7 @@ pub fn next_uid() -> u16 {
             max_uid = user.uid;
         }
     }
-    max_uid + 1
+    max_uid.saturating_add(1)
 }
 
 /// Write the current user database to `/System/users/passwd`.

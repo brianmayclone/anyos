@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: MIT
+//! Administrative directory enrollment. Never hold USERS across filesystem I/O.
+use super::*;
+use crate::fs::{
+    file::{FileFlags, FileType},
+    vfs::{self, FsError},
+};
+use alloc::format;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+#[allow(dead_code)]
+mod syntax {
+    use alloc::{vec, vec::Vec};
+    include!("../../../../libs/stdlib/src/directory_profile.rs");
+}
+
+const DIR: &str = "/System/users/directory";
+const PASS: &str = "/System/users/passwd";
+const BACKUP: &str = "/System/users/directory/passwd.previous";
+const OFF: &str = "!directory-off$";
+static BUSY: AtomicBool = AtomicBool::new(false);
+pub(super) struct Guard;
+impl Drop for Guard {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::Release);
+    }
+}
+pub(super) fn begin() -> Option<Guard> {
+    BUSY.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .ok()
+        .map(|_| Guard)
+}
+pub fn domain(uid: u16) -> Option<String> {
+    let entry = lookup_uid(uid)?;
+    let value = entry.hash_str();
+    let marker = value
+        .strip_prefix(OFF)
+        .or_else(|| value.strip_prefix("!directory$"))?;
+    Some(String::from(marker.split_once('$')?.0))
+}
+pub fn disabled_profile(uid: u16) -> Option<Vec<u8>> {
+    let entry = lookup_uid(uid)?;
+    entry.hash_str().strip_prefix(OFF)?;
+    checked_profile(&entry)
+}
+
+fn missing(path: &str) -> bool {
+    matches!(vfs::lstat(path), Err(FsError::NotFound))
+}
+fn protected(path: &str, kind: FileType) -> bool {
+    vfs::lstat(path)
+        .is_ok_and(|s| !s.is_symlink && s.uid == 0 && s.file_type == kind && s.mode & 0xEE == 0)
+}
+fn prepare() -> Option<()> {
+    if !protected("/System/users", FileType::Directory) || !protected(PASS, FileType::Regular) {
+        return None;
+    }
+    if missing(DIR) {
+        vfs::mkdir_with_mode(DIR, Some(0xF00)).ok()?;
+    }
+    protected(DIR, FileType::Directory).then_some(())
+}
+pub(super) fn recovery() -> Result<Vec<u8>, FsError> {
+    if protected(DIR, FileType::Directory) && protected(BACKUP, FileType::Regular) {
+        return vfs::read_file_to_vec(BACKUP);
+    }
+    Err(FsError::NotFound)
+}
+
+// Set permissions before writing any private bytes. Always verify the staged
+// file after syncing it, before publishing it under its canonical name.
+fn stage(path: &str, data: &[u8], mode: u16) -> Option<()> {
+    if !missing(path) {
+        if !protected(path, FileType::Regular) {
+            return None;
+        }
+        vfs::delete(path).ok()?;
+    }
+    let fd = vfs::open(
+        path,
+        FileFlags {
+            read: false,
+            write: true,
+            append: false,
+            create: true,
+            truncate: true,
+            sync: true,
+        },
+    )
+    .ok()?;
+    let ok = vfs::set_mode(path, mode).is_ok()
+        && vfs::write(fd, data).ok() == Some(data.len())
+        && vfs::fsync(fd).is_ok();
+    vfs::close(fd).ok()?;
+    (ok && protected(path, FileType::Regular) && vfs::read_file_to_vec(path).ok()? == data)
+        .then_some(())
+}
+fn publish(path: &str, data: &[u8], mode: u16) -> Option<()> {
+    let tmp = format!("{DIR}/record.tmp");
+    stage(&tmp, data, mode)?;
+    vfs::rename(&tmp, path).ok()?;
+    let st = vfs::lstat(path).ok()?;
+    (st.uid == 0 && st.mode == mode && vfs::read_file_to_vec(path).ok()? == data).then_some(())
+}
+
+// Preserve comments, local accounts, and unknown fields. Refuse mismatches
+// with an externally modified database. Keep a recovery copy across rename.
+fn persist(slot: usize, user: UserEntry, create: bool) -> Option<()> {
+    let old = vfs::read_file_to_vec(PASS).ok()?;
+    let mode = vfs::lstat(PASS).ok()?.mode;
+    let mut next = String::new();
+    let mut found = false;
+    let mut count = 0;
+    for line in core::str::from_utf8(&old).ok()?.lines() {
+        if !line.trim().is_empty() && !line.trim().starts_with('#') {
+            let item = parse_passwd_line(line.trim())?;
+            count += 1;
+            if item.uid == user.uid {
+                if create
+                    || found
+                    || item.hash_str() != USERS.lock()[slot].hash_str()
+                    || item.username_str() != user.username_str()
+                {
+                    return None;
+                }
+                found = true;
+                continue;
+            }
+        }
+        next.push_str(line);
+        next.push('\n');
+    }
+    if found == create || count != USERS.lock().iter().filter(|u| u.used).count() {
+        return None;
+    }
+    next.push_str(&format!(
+        "{}:{}:{}:{}:{}:{}\n",
+        user.username_str(),
+        user.hash_str(),
+        user.uid,
+        user.gid,
+        user.fullname_str(),
+        user.homedir_str()
+    ));
+    stage(BACKUP, &old, 0x100)?;
+    if publish(PASS, next.as_bytes(), mode).is_none() {
+        let _ = publish(PASS, &old, mode);
+        return None;
+    }
+    USERS.lock()[slot] = user;
+    let _ = vfs::delete(BACKUP);
+    Some(())
+}
+
+pub fn disable(uid: u16) -> bool {
+    let Some(_guard) = begin() else { return false };
+    if uid < 1000 || prepare().is_none() {
+        return false;
+    }
+    let Some(slot) = USERS.lock().iter().position(|u| u.used && u.uid == uid) else {
+        return false;
+    };
+    let mut u = USERS.lock()[slot].clone();
+    if u.directory_domain().is_none() {
+        return false;
+    }
+    let marker = u.hash_str().replacen("!directory$", OFF, 1);
+    copy_str_to_buf(&marker, &mut u.password_hash);
+    persist(slot, u, false).is_some()
+}
+
+pub fn configure(id: u16, netbios: &str, text: &str) -> Option<u16> {
+    use sha2::{Digest, Sha256};
+    let _guard = begin()?;
+    let name = text.split('|').nth(3)?;
+    if name.len() > 31
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"@._-".contains(&b))
+        || text.len() > 4096
+        || netbios.is_empty()
+        || netbios.len() > 15
+        || !netbios
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return None;
+    }
+    syntax::Profile::parse(text, name)?;
+    let create = id == 0;
+    let uid = if create { next_uid() } else { id };
+    if uid < 1000 || uid == u16::MAX || GROUPS.lock().iter().any(|g| g.used && g.gid == uid) {
+        return None;
+    }
+    let home = format!("/Users/{name}");
+    let path = format!("{DIR}/{uid}.conf");
+    let slot = {
+        let users = USERS.lock();
+        if users.iter().any(|u| {
+            u.used
+                && (create || u.uid != id)
+                && (u.uid == uid
+                    || u.gid == uid
+                    || u.username_str().eq_ignore_ascii_case(name)
+                    || u.homedir_str().eq_ignore_ascii_case(&home))
+        }) {
+            return None;
+        }
+        users.iter().position(|u| {
+            if create {
+                !u.used
+            } else {
+                u.used && u.uid == id
+            }
+        })?
+    };
+    let mut user = USERS.lock()[slot].clone();
+    let old = if create {
+        if !missing(&home) || !missing(&path) || !protected("/Users", FileType::Directory) {
+            return None;
+        }
+        user.used = true;
+        user.uid = uid;
+        user.gid = uid;
+        copy_str_to_buf(name, &mut user.username);
+        copy_str_to_buf(name, &mut user.fullname);
+        copy_str_to_buf(&home, &mut user.homedir);
+        None
+    } else {
+        if user.username_str() != name || domain(uid)?.as_str() != netbios {
+            return None;
+        }
+        let data = checked_profile(&user)?;
+        let previous = core::str::from_utf8(&data).ok()?;
+        for i in [0, 5] {
+            if !previous
+                .split('|')
+                .nth(i)?
+                .eq_ignore_ascii_case(text.split('|').nth(i)?)
+            {
+                return None;
+            }
+        }
+        Some(data)
+    };
+    prepare()?;
+    let marker = format!("!directory${netbios}${:x}", Sha256::digest(text.as_bytes()));
+    copy_str_to_buf(&marker, &mut user.password_hash);
+    if create {
+        vfs::mkdir_with_mode(&home, Some(0xF00)).ok()?;
+    }
+    let result = (|| {
+        if create {
+            vfs::set_mode(&home, 0xF00).ok()?;
+            vfs::set_owner(&home, uid, uid).ok()?;
+            let st = vfs::lstat(&home).ok()?;
+            if (st.uid, st.gid, st.mode) != (uid, uid, 0xF00) {
+                return None;
+            }
+        }
+        publish(&path, text.as_bytes(), 0x100)?;
+        persist(slot, user, create)?;
+        Some(uid)
+    })();
+    if result.is_none() {
+        if let Some(data) = old {
+            let _ = publish(&path, &data, 0x100);
+        } else {
+            let _ = vfs::delete(&path);
+            let _ = vfs::delete(&home);
+        }
+    }
+    result
+}
+
+// Older images granted 0xFFF to all of these paths. Narrow access before
+// starting user processes. Never follow a link or relax a custom mode.
+pub(super) fn protect_database() {
+    for (path, kind, mask) in [
+        ("/System/users", FileType::Directory, 0xF11),
+        (PASS, FileType::Regular, 0xF00),
+        ("/System/users/group", FileType::Regular, 0xF11),
+        (DIR, FileType::Directory, 0xF00),
+        ("/Users", FileType::Directory, 0xF11),
+    ] {
+        if let Ok(st) = vfs::lstat(path) {
+            if st.uid == 0 && !st.is_symlink && st.file_type == kind && st.mode & mask != st.mode {
+                let _ = vfs::set_mode(path, st.mode & mask);
+            }
+        }
+    }
+}

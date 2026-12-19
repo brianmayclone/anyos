@@ -281,6 +281,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_SWAPON
         | syscall::SYS_SWAPOFF
         | syscall::SYS_ADDUSER
+        | syscall::SYS_CONFIGURE_DIRECTORY
         | syscall::SYS_DELUSER
         | syscall::SYS_ADDGROUP
         | syscall::SYS_DELGROUP

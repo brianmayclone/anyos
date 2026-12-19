@@ -97,3 +97,30 @@ pub fn delgroup(gid: u16) -> u32 {
 pub fn listgroups(buf: &mut [u8]) -> u32 {
     syscall2(SYS_LISTGROUPS, buf.as_mut_ptr() as u64, buf.len() as u64)
 }
+
+/// Enroll (uid 0) or update a directory user. Returns assigned UID or u32::MAX.
+/// Root only. The profile includes the UPN and must not contain credentials.
+pub fn configure_directory(uid: u16, domain: &str, profile: &str) -> u32 {
+    if domain.is_empty() || domain.len() > 15 || profile.is_empty() || profile.len() > 4096 {
+        return u32::MAX;
+    }
+    syscall5(SYS_CONFIGURE_DIRECTORY, uid as u64, domain.as_ptr() as u64,
+             domain.len() as u64, profile.as_ptr() as u64, profile.len() as u64)
+}
+
+/// Retain the identity and home but block subsequent sign-ins. Root only.
+pub fn disable_directory(uid: u16) -> u32 {
+    syscall5(SYS_CONFIGURE_DIRECTORY, uid as u64, 0, 0, 0, 0)
+}
+
+/// Read the verified profile of a disabled account for administrator reactivation.
+pub fn disabled_directory_profile(uid: u16, buf: &mut [u8]) -> Option<&str> {
+    let n = syscall5(SYS_CONFIGURE_DIRECTORY, uid as u64, 0, 0, buf.as_mut_ptr() as u64, buf.len() as u64);
+    core::str::from_utf8(buf.get(..n as usize)?).ok()
+}
+
+/// NetBIOS domain for an active or disabled directory user. Root only.
+pub fn directory_domain(uid: u16, buf: &mut [u8]) -> Option<&str> {
+    let n = syscall5(SYS_CONFIGURE_DIRECTORY, uid as u64, 0, 1, buf.as_mut_ptr() as u64, buf.len() as u64);
+    core::str::from_utf8(buf.get(..n as usize)?).ok()
+}

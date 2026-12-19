@@ -405,6 +405,7 @@ pub(crate) fn dispatch_inner(
         SYS_DELGROUP => handlers::sys_delgroup(arg1 as u32),
         SYS_LISTGROUPS => handlers::sys_listgroups(arg1, arg2 as u32),
         SYS_DIRECTORY_PROFILE => handlers::sys_directory_profile(arg1 as u32, arg2, arg3 as u32),
+        SYS_CONFIGURE_DIRECTORY => handlers::sys_configure_directory(arg1, arg2, arg3, arg4, arg5),
         SYS_GETUSERNAME => handlers::sys_getusername(arg1 as u32, arg2, arg3 as u32),
         SYS_GETHOMEDIR => handlers::sys_gethomedir(arg1 as u32, arg2, arg3 as u32),
         SYS_SET_IDENTITY => handlers::sys_set_identity(arg1 as u32),
