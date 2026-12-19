@@ -7,10 +7,12 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::rc::{Rc, Weak};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bytecode::{Chunk, Constant, Op};
 use crate::value::*;
@@ -233,6 +235,7 @@ pub struct Vm {
     #[cfg(feature = "host")]
     debug_stack_ops: bool,
     pub step_limit: u64,
+    cancellation: Option<Arc<AtomicBool>>,
     pub steps: u64,
     pub userdata: *mut u8,
     /// Current `this` binding for the active native call.
@@ -358,6 +361,7 @@ impl Vm {
             #[cfg(feature = "host")]
             debug_stack_ops: std::env::var_os("LIBJS_DEBUG_STACK_OPS").is_some(),
             step_limit: u64::MAX,
+            cancellation: None,
             steps: 0,
             userdata: core::ptr::null_mut(),
             current_this: JsValue::Undefined,
@@ -381,6 +385,18 @@ impl Vm {
         vm.initial_array_shapes = (vm.array_proto.borrow().shape_id, vm.object_proto.borrow().shape_id);
         vm.log_engine("[libjs] VM initialized");
         vm
+    }
+
+    /// Discard bytecode work for a document that no longer exists.
+    /// No DOM or VM state is accessed by the thread setting the flag.
+    pub fn set_cancellation(&mut self, signal: Option<Arc<AtomicBool>>) {
+        self.cancellation = signal;
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancellation
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
 
     pub fn set_step_limit(&mut self, limit: u64) {
@@ -904,6 +920,9 @@ impl Vm {
     pub fn drain_microtasks(&mut self) {
         let mut safety = 0u32;
         while let Some(task) = self.event_loop.pop_microtask() {
+            if self.cancelled() {
+                break;
+            }
             // Use call_value (not invoke_function) so bytecode callbacks are
             // executed re-entrantly — invoke_function only pushes a frame
             // without calling run(), which does nothing after the main loop exits.
@@ -1241,10 +1260,12 @@ impl Vm {
     pub fn run(&mut self) -> JsValue {
         loop {
             self.steps += 1;
-            if self.step_limit != u64::MAX
-                && (self.steps & STEP_CHECK_MASK) == 0
-                && self.steps > self.step_limit
-            {
+            // Fused operations already stop at each 1024-step boundary.
+            // Avoid an atomic load on every bytecode instruction.
+            if (self.steps & STEP_CHECK_MASK) == 0 && self.cancelled() {
+                return JsValue::Undefined;
+            }
+            if self.steps > self.step_limit && (self.steps & STEP_CHECK_MASK) == 0 {
                 self.log_engine("[libjs] WARN: step limit reached — aborting execution");
                 #[cfg(feature = "host")]
                 if std::env::var_os("LIBJS_PROFILE_STEPS").is_some() {

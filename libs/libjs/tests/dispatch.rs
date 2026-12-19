@@ -498,3 +498,23 @@ fn pending_generator_throw_precedes_resumed_code() {
         "1:false:true:5",
     );
 }
+
+#[test]
+fn cancellation_is_confined_to_one_vm_and_preserves_ordinary_budgets() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    const WORK: &str = "(function(){ let i = 0; while (i < 10000) ++i; return i; })()";
+    let stale = Arc::new(AtomicBool::new(false));
+    let mut previous = JsEngine::new();
+    previous.vm().set_cancellation(Some(stale.clone()));
+    assert_eq!(previous.eval(WORK).to_number(), 10000.);
+    stale.store(true, Ordering::Relaxed);
+    assert!(matches!(previous.eval(WORK), libjs::JsValue::Undefined));
+    assert_eq!(previous.vm().steps, 1024);
+
+    let mut next = JsEngine::new();
+    assert_eq!(next.eval(WORK).to_number(), 10000.);
+    next.set_step_limit(2048);
+    assert!(matches!(next.eval(WORK), libjs::JsValue::Undefined));
+    assert_eq!(next.vm().steps, 3072);
+}

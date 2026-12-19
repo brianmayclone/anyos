@@ -10,7 +10,9 @@
 //! keeping the UI thread responsive.
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const SYSTEM_FONT_REGULAR: u32 = 0;
 const SYSTEM_FONT_MONO: u32 = 4;
@@ -354,6 +356,7 @@ pub(crate) enum PageLoadPhase {
 }
 
 pub(crate) struct PageLoadState {
+    pub(crate) cancelled: Arc<AtomicBool>,
     /// Generation counter for the current navigation.
     pub(crate) generation: u32,
     /// Coarse-grained page lifecycle phase for the active document.
@@ -402,10 +405,17 @@ pub(crate) struct InlineSvgCacheEntry {
     pub(crate) content_hash: u64,
 }
 
+impl Drop for PageLoadState {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
 impl PageLoadState {
     fn new() -> Self {
         Self {
             generation: 0,
+            cancelled: Arc::new(AtomicBool::new(false)),
             phase: PageLoadPhase::Idle,
             pending_script_count: 0,
             pending_stylesheet_count: 0,
@@ -414,6 +424,8 @@ impl PageLoadState {
     }
 
     pub(crate) fn begin_navigation(&mut self, generation: u32) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.cancelled = Arc::new(AtomicBool::new(false));
         self.generation = generation;
         self.phase = PageLoadPhase::FetchingDocument;
         self.pending_script_count = 0;

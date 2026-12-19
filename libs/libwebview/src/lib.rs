@@ -170,6 +170,11 @@ pub struct JsExecutionState {
 }
 
 impl JsExecutionState {
+    /// Scope cancellation to the detached worker execution.
+    pub fn set_cancellation(&mut self, signal: Option<Arc<core::sync::atomic::AtomicBool>>) {
+        self.runtime.engine().vm().set_cancellation(signal);
+    }
+
     pub fn execute_script_source(&mut self, script: String) {
         self.execute_script_at(None, script);
     }

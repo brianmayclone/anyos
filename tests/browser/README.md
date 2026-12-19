@@ -41,11 +41,27 @@ last painted frame, lets the UI reap finished workers and checks the Surf
 main thread's page count using `ps vax`. A 128 MiB threshold allows headroom
 for the small document while detecting repeated losses of 8 MiB stacks.
 
+To exercise stale JavaScript, stage two local files on a fresh overlay.
+The first script deliberately loops until its document is retired. Run it
+only in this disposable guest. The test navigates away, then repeats the
+check by closing the busy tab while another tab waits for the JS worker.
+It verifies the replacement script and its green final frame.
+
+```bash
+python3 tests/compat/common_base.py overlay build/surf-cancel.qcow2 \
+  --put tests/browser/spin.html /System/spin.html \
+  --put tests/browser/next.html /System/next.html \
+  --put build/sysroot/Applications/Surf.app/Surf /Applications/Surf.app/Surf
+python3 tests/browser/guest_js_cancel.py --disk build/surf-cancel.qcow2 \
+  --output build/surf-cancel
+```
+
 The following optional test connects to four public websites. It types
 20 URLs in the same tab, checks HTTP status and compares the visible page
 area between navigations. Changes to live pages and network errors can
 affect the result. Build Surf with `SURF_TRACE_WORKERS=1` to also report
-stack bytes released and the most recent count of tracked workers.
+stack bytes released and the most recent count of tracked workers. Trace
+builds must produce JavaScript results during every page visit.
 
 ```bash
 python3 tests/browser/guest_navigation.py --disk build/surf-workers.qcow2 \

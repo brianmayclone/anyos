@@ -930,6 +930,7 @@ fn execute_script_slot(tab_index: usize, slot: usize, script: String, label: &st
         script.len()
     );
     let request = js_worker::JsWorkerRequest {
+        cancelled: state().tabs[tab_index].load_state.cancelled.clone(),
         tab_index,
         job: js_worker::JsWorkerJob::Script {
             slot,
@@ -1181,6 +1182,7 @@ fn submit_js_timer_tick(tab_index: usize, now: u32) -> bool {
         js_state = state_value;
     }
     let request = js_worker::JsWorkerRequest {
+        cancelled: state().tabs[tab_index].load_state.cancelled.clone(),
         tab_index,
         job: js_worker::JsWorkerJob::Timer {
             delta_ms: elapsed_ms.max(1) as u64,
@@ -1245,12 +1247,27 @@ pub(crate) fn handle_js_worker_results_ready() {
 fn process_js_worker_results() -> bool {
     let results = js_worker::drain_results();
     if results.is_empty() {
+        // Cancellation drops the detached document on the worker. A new
+        // script pump may have yielded to it without a result to drain.
+        if !js_worker::has_pending_activity() && any_script_work_pending() {
+            schedule_script_pump();
+        }
         return false;
     }
     if option_env!("SURF_TRACE_WORKERS").is_some() {
         crate::surf_log!("[surf] drained {} JS worker result(s)", results.len());
     }
-    for result in results {
+    for mut result in results {
+        // Closing a preceding tab shifts the surviving document's index.
+        // Navigation generations are unique across tabs.
+        let Some(index) = state()
+            .tabs
+            .iter()
+            .position(|tab| tab.load_state.generation_matches(result.generation))
+        else {
+            continue;
+        };
+        result.tab_index = index;
         finish_script_slot(result);
     }
     // A one-shot script tick can coincide with a running timer job. At

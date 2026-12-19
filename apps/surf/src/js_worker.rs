@@ -27,6 +27,7 @@ pub(crate) enum JsWorkerJob {
 }
 
 pub(crate) struct JsWorkerRequest {
+    pub(crate) cancelled: alloc::sync::Arc<AtomicBool>,
     pub(crate) tab_index: usize,
     pub(crate) job: JsWorkerJob,
     pub(crate) state: libwebview::JsExecutionState,
@@ -259,7 +260,12 @@ fn worker_entry() {
             }
             continue;
         };
+        if req.cancelled.load(Ordering::Relaxed) {
+            notify_result_ready();
+            continue;
+        }
         BUSY_WORKERS.fetch_add(1, Ordering::SeqCst);
+        req.state.set_cancellation(Some(req.cancelled.clone()));
         let start_ms = anyos_std::sys::uptime_ms();
         let kind = match req.job {
             JsWorkerJob::Script {
@@ -284,6 +290,15 @@ fn worker_entry() {
             }
         };
         let script_end = anyos_std::sys::uptime_ms();
+        if req.cancelled.load(Ordering::Relaxed) {
+            BUSY_WORKERS.fetch_sub(1, Ordering::SeqCst);
+            notify_result_ready();
+            if option_env!("SURF_TRACE_WORKERS").is_some() {
+                crate::surf_log!("[surf] cancelled stale JS generation {}", req.generation);
+            }
+            continue;
+        }
+        req.state.set_cancellation(None);
         // Keep headless frame layout, SVG rasterization and pixel inspection
         // off the UI thread. The UI validates the generation before commit.
         let prepared = req.state.prepare_child_snapshots();

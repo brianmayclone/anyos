@@ -73,6 +73,11 @@ def verify(output):
     # number of starts, which includes workers still serving the last page.
     trace = re.findall(rb"worker stacks released=(\d+) live=(\d+)", log)
     if trace:
+        # The network and cached tiles can still progress while an obsolete
+        # document monopolises the single JS worker. Check each generation.
+        pages = re.split(rb"nav done: tab=0 status=200 bytes=\d+ gen=\d+", log)[1:]
+        stalled = [i + 1 for i, page in enumerate(pages) if b"JS worker result(s)" not in page]
+        check(not stalled, f"no JS worker results on visits {stalled}")
         released = sum(int(size) for size, _ in trace)
         print(f"Released {released} stack bytes, last reported live count {int(trace[-1][1])}")
     print(f"PASS {len(SITES)} responses and changing viewports")
