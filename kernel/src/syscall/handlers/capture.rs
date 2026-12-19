@@ -3,6 +3,7 @@
 //! The compositor binds its own trusted audiomon child for the current
 //! desktop. A request can only be approved by that exact thread and PD.
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
+use crate::drivers::usb::xhci::microphone;
 use crate::{drivers::audio::hda::input, sync::spinlock::Spinlock, task::scheduler};
 
 #[cfg(not(anyos_test_uvc))]
@@ -26,6 +27,8 @@ struct Request {
     camera: Option<camera::Device>,
     visible: bool,
     stream: Option<camera::Camera>,
+    microphone: Option<microphone::Device>,
+    recording: Option<microphone::Stream>,
 }
 
 struct Capture {
@@ -35,20 +38,60 @@ struct Capture {
     request: Option<Request>,
 }
 
-impl Capture {
+// Drop fields in declaration order. Retire the USB stream after releasing
+// the grant lock, including during logout, revocation and process exit.
+struct Locked {
+    guard: crate::sync::spinlock::SpinlockGuard<'static, Capture>,
+    retired: Option<microphone::Stream>,
+}
+
+impl core::ops::Deref for Locked {
+    type Target = Capture;
+    fn deref(&self) -> &Capture {
+        &self.guard
+    }
+}
+
+impl core::ops::DerefMut for Locked {
+    fn deref_mut(&mut self) -> &mut Capture {
+        &mut self.guard
+    }
+}
+
+fn lock() -> Locked {
+    Locked {
+        guard: STATE.lock(),
+        retired: None,
+    }
+}
+
+impl Locked {
     fn revoke(&mut self) {
-        if self
-            .request
-            .take()
-            .is_some_and(|r| r.active && r.camera.is_none())
-        {
-            input::stop();
+        if let Some(r) = self.request.take() {
+            if r.active && r.camera.is_none() && r.microphone.is_none() {
+                input::stop();
+            }
+            if r.recording.is_some() {
+                self.retired = r.recording;
+            }
         }
     }
     fn reset(&mut self) {
         self.revoke();
         self.broker = None;
         self.session = 0;
+    }
+}
+
+pub(crate) fn usb_removed(port: u8) {
+    let mut state = lock();
+    if state
+        .request
+        .as_ref()
+        .and_then(|r| r.microphone)
+        .is_some_and(|d| d.port == port)
+    {
+        state.revoke();
     }
 }
 
@@ -60,11 +103,11 @@ static STATE: Spinlock<Capture> = Spinlock::new(Capture {
 });
 
 pub(crate) fn logout() {
-    STATE.lock().reset();
+    lock().reset();
 }
 
 pub(crate) fn exit(tid: u32) {
-    let mut state = STATE.lock();
+    let mut state = lock();
     if state.broker.is_some_and(|b| b.tid == tid) {
         state.reset();
     } else if state.request.as_ref().is_some_and(|r| r.owner.tid == tid) {
@@ -87,7 +130,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         }
         let tid = u32::try_from(arg).ok()?;
         let pd = scheduler::thread_page_directory(tid)?.as_u64();
-        let mut state = STATE.lock();
+        let mut state = lock();
         state.reset();
         state.broker = Some(Identity { tid, pd });
         state.session = session;
@@ -102,12 +145,17 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     } else {
         [0; 32]
     };
+    let selected_mic = if cmd == 11 && !input::available() {
+        Some(microphone::select()?)
+    } else {
+        None
+    };
     let selected = if cmd == 18 {
         Some(camera::select()?)
     } else {
         None
     };
-    let mut state = STATE.lock();
+    let mut state = lock();
     // Sample after locking. A preempted monitor poll must not mistake a
     // newer reader timestamp for an entire wrap of idle time.
     let now = sys_uptime_ms();
@@ -123,7 +171,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         state.revoke();
     }
     if matches!(cmd, 11 | 18) {
-        if state.request.is_some() || (cmd == 11 && !input::available()) || caller == broker {
+        if state.request.is_some() || caller == broker {
             return None;
         }
         state.next_id = state.next_id.wrapping_add(1).max(1);
@@ -136,6 +184,8 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             camera: selected,
             visible: false,
             stream: None,
+            microphone: selected_mic,
+            recording: None,
         });
         return Some(0);
     }
@@ -146,6 +196,46 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 return Some(0);
             }
             let mut buf = [0u8; 4096];
+            if let Some(device) = r.microphone {
+                if !r.visible {
+                    return Some(0);
+                }
+                let id = r.id;
+                let existing = r.recording.take();
+                drop(state);
+                // No USB waits under the grant lock. Re-check the grant
+                // before queueing work and before delivering any samples.
+                let mut stream = match existing {
+                    Some(m) => m,
+                    None => match microphone::Stream::open(device, now) {
+                        Ok(m) => m,
+                        Err(_) => {
+                            revoke_if_current(id);
+                            return None;
+                        }
+                    },
+                };
+                if !current(id, caller) {
+                    return None;
+                }
+                let Some(n) = stream.read(&mut buf[..(value as usize).min(4096)], now) else {
+                    revoke_if_current(id);
+                    return None;
+                };
+                let mut state = lock();
+                let r = state.request.as_mut()?;
+                if r.id != id || r.owner != caller || !r.active || !r.visible {
+                    return None;
+                }
+                r.updated = sys_uptime_ms();
+                r.recording = Some(stream);
+                drop(state);
+                if n > 0 && (!current(id, caller) || !copy_to_user_bytes(arg, &buf[..n], 4096)) {
+                    revoke_if_current(id);
+                    return None;
+                }
+                return Some(n as u32);
+            }
             let n = match input::read(&mut buf[..(value as usize).min(4096)], now) {
                 Some(n) => n,
                 None => {
@@ -181,7 +271,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             if value != 1 || r.active {
                 return None;
             }
-            if r.camera.is_none() && input::start(now).is_none() {
+            if r.camera.is_none() && r.microphone.is_none() && input::start(now).is_none() {
                 state.revoke();
                 return None;
             }
@@ -189,9 +279,9 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             r.updated = now;
             Some(0)
         }
-        // The trusted monitor must confirm that the active camera icon
+        // The trusted monitor must confirm that the capture indicator
         // has been published before the first USB transfer.
-        17 if caller == broker && arg == r.id as u64 && r.active && r.camera.is_some() => {
+        17 if caller == broker && arg == r.id as u64 && r.active => {
             r.visible = true;
             Some(0)
         }
@@ -239,7 +329,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                     }
                 }
             };
-            let mut state = STATE.lock();
+            let mut state = lock();
             let r = state.request.as_mut()?;
             if r.id != id || r.owner != caller {
                 return None;
@@ -263,7 +353,7 @@ fn current(id: u32, owner: Identity) -> bool {
 }
 
 fn revoke_if_current(id: u32) {
-    let mut state = STATE.lock();
+    let mut state = lock();
     if state.request.as_ref().is_some_and(|r| r.id == id) {
         state.revoke();
     }

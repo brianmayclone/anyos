@@ -45,7 +45,7 @@ pub fn audio_is_available() -> bool {
     syscall2(SYS_AUDIO_CTL, 4, 0) == 1
 }
 
-/// Verified hardware input amplifier. Reading or changing gain does not
+/// Input level, including software gain for USB. Changing the level does not
 /// route samples, enable recording or grant permission to capture audio.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum InputSource {
@@ -292,6 +292,9 @@ pub fn bind_capture_monitor(tid: u32) -> bool {
 
 
 /// Only the compositor-bound capture monitor may confirm publication.
-pub fn camera_indicator_visible(id: u32) -> bool {
+pub fn capture_indicator_visible(id: u32) -> bool {
     syscall2(SYS_AUDIO_CTL, 17, id as u64) == 0
 }
+
+/// Compatibility alias for existing camera clients.
+pub use capture_indicator_visible as camera_indicator_visible;

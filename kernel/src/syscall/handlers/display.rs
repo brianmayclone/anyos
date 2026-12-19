@@ -406,6 +406,7 @@ pub fn sys_audio_ctl(cmd: u32, arg: u32, value: u32) -> u32 {
             let set = (cmd == 10).then_some(arg as u8);
             crate::drivers::audio::with_audio(|d| d.input_gain(set))
                 .flatten()
+                .or_else(|| crate::drivers::usb::xhci::microphone::gain(set))
                 .map_or(u32::MAX, |(kind, level)| (kind as u32) << 8 | level as u32)
         }
         _ => u32::MAX,

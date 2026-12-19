@@ -238,3 +238,63 @@ fn active_uac2_reports_one_bounded_pcm_mode() {
     assert_eq!(&row[8..16], &[2, 0, 16, 0, 128, 187, 0, 0]);
     assert_eq!(&row[22..], &[192, 0, 0xaa]);
 }
+
+#[path = "../../drivers/usb/audio/input.rs"]
+mod input;
+
+fn microphone() -> Vec<u8> {
+    let mut raw = vec![
+        9, 2, 0, 0, 2, 1, 0, 128, 50, 9, 4, 0, 0, 0, 1, 1, 0, 0, 9, 36, 1, 0, 1, 39, 0, 1, 1, 12,
+        36, 2, 1, 1, 2, 0, 1, 0, 0, 0, 0, 9, 36, 6, 2, 1, 1, 0, 0, 0, 9, 36, 3, 3, 1, 1, 0, 2, 0,
+        9, 4, 1, 0, 0, 1, 2, 0, 0, 9, 4, 1, 1, 1, 1, 2, 0, 0, 7, 36, 1, 3, 0, 1, 0, 11, 36, 2, 1,
+        1, 2, 16, 1, 128, 187, 0, 9, 5, 129, 13, 96, 0, 1, 0, 0, 7, 37, 1, 0, 0, 0, 0,
+    ];
+    raw[2] = raw.len() as u8;
+    raw
+}
+
+#[test]
+fn mic_requires_a_real_route_fixed_rate_and_input_endpoint() {
+    let raw = microphone();
+    let m = input::select(&raw, false).unwrap();
+    assert_eq!(
+        (m.interface, m.alternate, m.endpoint, m.packet, m.channels),
+        (1, 1, 129, 96, 1)
+    );
+    for n in 0..raw.len() {
+        assert_eq!(input::select(&raw[..n], false), None);
+    }
+    for (offset, b) in [
+        (26, 4),
+        (32, 6),
+        (43, 2),
+        (55, 5),
+        (85, 2),
+        (90, 68),
+        (95, 1),
+        (96, 17),
+        (97, 192),
+        (99, 2),
+    ] {
+        let mut bad = raw.clone();
+        bad[offset] = b;
+        assert_eq!(input::select(&bad, false), None, "offset {offset}");
+    }
+    let mut stereo = raw;
+    stereo[34] = 2;
+    stereo[86] = 2;
+    stereo[97] = 192;
+    stereo[99] = 4;
+    assert_eq!(input::select(&stereo, true).unwrap().channels, 2);
+}
+
+#[test]
+fn mic_only_returns_whole_stereo_frames_and_applies_input_gain() {
+    let mut buf = [255; 9];
+    assert_eq!(input::convert(&[0, 128, 4, 0, 8], &mut buf, 1, 50), 8);
+    assert_eq!(buf, [0, 192, 0, 192, 2, 0, 2, 0, 255]);
+    assert_eq!(input::convert(&[1, 2, 3, 4], &mut buf, 2, 100), 4);
+    assert_eq!(&buf[..4], &[1, 2, 3, 4]);
+    assert_eq!(input::convert(&[1, 2, 3, 4], &mut buf, 2, 0), 4);
+    assert_eq!(&buf[..4], &[0; 4]);
+}

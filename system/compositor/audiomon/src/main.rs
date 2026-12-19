@@ -76,7 +76,8 @@ impl Levels {
     fn read() -> Option<Self> {
         let capture = audio::capture_request();
         let has_audio = audio::audio_is_available();
-        if !has_audio && !capture.is_some_and(|r| r.camera) {
+        let input = audio::input_gain(None);
+        if !has_audio && input.is_none() && capture.is_none() {
             return None;
         }
         Some(Self {
@@ -87,15 +88,11 @@ impl Levels {
             } else {
                 0
             },
-            input: if has_audio {
-                audio::input_gain(None)
-            } else {
-                None
-            },
+            input,
         })
     }
     fn value(self, row: usize) -> u8 {
-        if row == 0 {
+        if self.has_audio && row == 0 {
             self.output
         } else {
             self.input.map_or(0, |(_, n)| n)
@@ -169,15 +166,15 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
         if row != 0 {
             s.fill_rect(18, y, WIDTH - 36, 1, track);
         }
-        let label = match (row, levels.input) {
-            (0, _) => t("Volume"),
+        let label = match (row == 0 && levels.has_audio, levels.input) {
+            (true, _) => t("Volume"),
             (_, Some((InputSource::LineIn, _))) => t("Line In"),
             _ => t("Microphone"),
         };
         let v = levels.value(row);
         let center = y + ROW / 2;
         s.fill_circle_aa(31, center, 16, if v == 0 { 0xffca404e } else { button });
-        let icon = glyph(row != 0, v, if v == 0 { 0xffffffff } else { fg });
+        let icon = glyph(!levels.has_audio || row != 0, v, if v == 0 { 0xffffffff } else { fg });
         for (i, p) in icon.iter().enumerate() {
             let alpha = p >> 24;
             if alpha == 0 {
@@ -282,7 +279,7 @@ fn main() {
                     let mut px = if v.capture.is_some_and(|r| r.camera) {
                         camera_icon(ink)
                     } else {
-                        glyph(false, v.output, ink)
+                        glyph(!v.has_audio, v.value(0), ink)
                     };
                     if let Some(r) = v.capture {
                         if changed && !r.active {
@@ -297,8 +294,8 @@ fn main() {
                             }
                         }
                     }
-                    if let Some(r) = v.capture.filter(|r| r.camera && r.active) {
-                        if !client.try_set_icon(ICON, &px) || !audio::camera_indicator_visible(r.id)
+                    if let Some(r) = v.capture.filter(|r| r.active) {
+                        if !client.try_set_icon(ICON, &px) || !audio::capture_indicator_visible(r.id)
                         {
                             audio::decide_capture(r.id, false);
                         }
@@ -369,23 +366,24 @@ fn main() {
                         drag = Some(row);
                     }
                     let Some(row) = drag else { continue };
+                    let channel = usize::from(!v.has_audio || row != 0);
                     let old = v.value(row);
                     if old > 0 {
-                        saved[row] = old;
+                        saved[channel] = old;
                     }
                     let value = if toggle {
                         drag = None;
                         if old > 0 {
                             0
                         } else {
-                            saved[row]
+                            saved[channel]
                         }
                     } else {
                         let span = RIGHT - LEFT;
                         (((x - LEFT).clamp(0, span) * 100 + span / 2) / span) as u8
                     };
                     if old != value {
-                        if row == 0 {
+                        if channel == 0 {
                             audio::audio_set_volume(value);
                         } else {
                             audio::input_gain(Some(value));

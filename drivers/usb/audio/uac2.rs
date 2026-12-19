@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! UAC2 Type I PCM, direct terminal-to-clock routes only.
 //! Entity IDs are local to the function named by the association descriptor.
-use super::{next, Output};
+use super::{next, PcmMode};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Clock {
@@ -71,7 +71,7 @@ impl Clock {
     }
 }
 
-pub(super) fn select(raw: &[u8], high: bool) -> Option<Output> {
+pub(super) fn select(raw: &[u8], high: bool) -> Option<PcmMode> {
     let mut raw = raw.get(..u16::from_le_bytes([*raw.get(2)?, *raw.get(3)?]) as usize)?;
     let config = next(&mut raw)?;
     if config.len() < 9 || config[1] != 2 {
@@ -179,7 +179,7 @@ pub(super) fn select(raw: &[u8], high: bool) -> Option<Output> {
                     writable: caps & 3 == 3,
                     validity: caps & 4 != 0,
                 };
-                return Some(Output {
+                return Some(PcmMode {
                     interface,
                     alternate,
                     endpoint: d[2],

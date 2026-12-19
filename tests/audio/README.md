@@ -236,7 +236,7 @@ Stelle die beiden Regler auf verschiedene Werte, schließe das Menü und
 Ein Klick auf jedes Symbol soll nur diesen Kanal stummschalten und ein
 weiterer Klick den vorherigen Pegel wiederherstellen.
 
-Der Mikrofonregler setzt eine direkte HDA-Verbindung zwischen Eingangspin
+Der HDA-Mikrofonregler setzt eine direkte Verbindung zwischen Eingangspin
 und ADC mit regelbarem und stummschaltbarem Verstärker voraus. Er stellt
 keine Aufnahmeberechtigung dar und startet keinen Aufnahmestrom.
 
@@ -263,8 +263,11 @@ der nächsten Prüfung durch den Audiomonitor oder die App.
 | 17 | Anfrage-ID | Nur Audiomonitor. Aktive Kameraanzeige bestätigen |
 
 Fehler liefern `u32::MAX`. Die App erhält weder DMA-Adressen noch Zugriff
-auf den Aufnahmering. Als Quelle wird derzeit ein direkt am HDA-ADC
-angeschlossener Mikrofon- oder Line-In-Pin unterstützt.
+auf den Aufnahmering. Der Kernel bevorzugt einen verfügbaren HDA-Eingang.
+Andernfalls sucht er ein USB-Mikrofon an einem xHCI-Root-Port. Die
+Freigabe bleibt auf diese Geräteverbindung beschränkt. Abziehen, Abmeldung,
+Prozessende oder Widerruf beenden die Freigabe. Ein neues Gerät am selben
+Port erfordert eine neue Zustimmung.
 
 ### Synthetischer VM-Test
 
@@ -291,3 +294,43 @@ Zähler auf null. Bei Freigabe erzeugt der 1-kHz-Ton etwa einen steigenden
 Nulldurchgang pro 192 Bytes. Ein Widerruf vor Ablauf von zehn Sekunden
 beendet die Übertragung vorzeitig. Nach jedem Lauf muss `after=None`
 erscheinen. Die Test-App schreibt keine Audiodateien.
+
+
+### USB-Mikrofon ohne physische Tonquelle
+
+Der UAC1-Treiber unterstützt synchrone Mono- und Stereo-Mikrofone mit
+festen 48 kHz, 16 Bit PCM und einem Paket pro Millisekunde. Er prüft die
+Verbindung vom Streaming-Terminal über optionale Feature Units zum
+Mikrofon. Mono erscheint in beiden Kanälen der vorhandenen Aufnahme-API.
+Der Mikrofonregler steuert den Softwarepegel. Auch ein allein angeschlossenes
+Mikrofon erhält ein Symbol ohne zusätzlichen Lautstärkeregler für die Ausgabe.
+
+Der Test benötigt das oben beschriebene private Overlay und QEMU mit
+`usb-redir`. Die synthetische Monoquelle sendet einen 1-kHz-Ton. Starte
+sie in einem privaten Verzeichnis und verwende den Socket im selben
+Terminal für den anschließenden VM-Start.
+
+```sh
+micdir=$(mktemp -d)
+python3 tests/audio/usb_mic.py "$micdir/mic" &
+```
+
+Zusätzliche QEMU-Argumente für diesen Lauf ohne HDA-Gerät
+
+```sh
+-device qemu-xhci,id=ux \
+-chardev socket,id=fixture,path="$micdir/mic" \
+-device usb-redir,id=mic,bus=ux.0,chardev=fixture
+```
+
+1. Starte die Test-App als Standardnutzer. Lehne den ersten Antrag ab.
+   Bis dahin darf die Quelle keinen Start melden. Die App muss null Bytes melden.
+2. Erlaube beim nächsten Start die Aufnahme einmalig. Erst nach Anzeige
+   des aktiven Symbols darf die Quelle Daten liefern. Öffne das Mikrofonmenü
+   und stoppe die Aufnahme. Die Quelle meldet `stop` und `alternate 0`.
+3. Erlaube bei einem neuen Aufruf die Aufnahme und entferne währenddessen
+   im QEMU-Monitor das Gerät mit `device_del mic`. Die Aufnahme endet und
+   das Symbol verschwindet, sofern kein weiteres Audiogerät vorhanden ist.
+
+In beiden aktiven Läufen entspricht ein steigender Nulldurchgang etwa
+192 Bytes. Nach dem Ende muss die App jeweils `after=None` melden.

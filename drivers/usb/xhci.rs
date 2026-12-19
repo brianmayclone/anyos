@@ -8,6 +8,7 @@
 
 pub(crate) mod camera;
 pub(super) mod iso;
+pub(crate) mod microphone;
 mod poll;
 use poll::Receive;
 
@@ -211,6 +212,7 @@ struct Ring {
     rx_page: Option<Page>,
     receive: Receive,
     playback: Option<alloc::boxed::Box<iso::Playback>>,
+    capture: Option<alloc::boxed::Box<microphone::Input>>,
 }
 
 impl Ring {
@@ -222,6 +224,7 @@ impl Ring {
             rx_page: None,
             receive: Receive::Idle,
             playback: None,
+            capture: None,
         })
     }
 
@@ -386,6 +389,9 @@ impl XhciController {
                 if let Some(playback) = &mut ep.playback {
                     playback.complete(event.param, (event.status >> 24) as u8);
                 }
+                if let Some(capture) = &mut ep.capture {
+                    capture.complete(event.param, event.status);
+                }
                 ep.receive.complete(
                     event.param,
                     (event.status & 0x00ff_ffff) as usize,
@@ -471,7 +477,7 @@ impl XhciController {
         let ring = slot.endpoints[dci]
             .as_mut()
             .ok_or("xHCI: endpoint not configured")?;
-        if ring.rx_page.is_some() || ring.playback.is_some() {
+        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() {
             return Err("xHCI: endpoint in use by polling driver");
         }
         let base = ring.page.0;
@@ -868,6 +874,7 @@ pub(super) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> 
     let ring = ctrl.slots[idx].endpoints[dci]
         .as_mut()
         .ok_or("xHCI: no endpoint")?;
+    if ring.capture.is_some() {return Err("xHCI: private capture endpoint");}
     if ring.rx_page.is_none() {
         ring.rx_page = Some(Page::new()?);
     }

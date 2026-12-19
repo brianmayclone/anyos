@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
-//! Native xHCI isochronous OUT, one packet per millisecond. Buffer ownership
+//! Native xHCI isochronous audio, one packet per millisecond. Buffer ownership
 //! stays with the endpoint until completion or a successful Disable Slot.
-use super::super::audio::format::Output;
+use super::super::audio::format::PcmMode;
 use super::*;
 use alloc::boxed::Box;
 
 const PACKET: usize = 48 * 4;
 const DEPTH: usize = 64;
-const TRB_ISOCH: u32 = 5;
-const STOP_ENDPOINT: u32 = 15;
+pub(super) const TRB_ISOCH: u32 = 5;
+pub(super) const STOP_ENDPOINT: u32 = 15;
 const SET_DEQUEUE: u32 = 16;
-const SCHEDULE_IMMEDIATE: u32 = 1 << 31;
+pub(super) const SCHEDULE_IMMEDIATE: u32 = 1 << 31;
 
 pub(super) struct Playback {
     pages: Vec<Page>,
@@ -57,13 +57,32 @@ pub(in crate::drivers::usb) struct Stream {
     dci: usize,
 }
 
-pub(in crate::drivers::usb) fn open(addr: u8, high: bool, mode: Output) -> ResultHC<Stream> {
-    let dci = endpoint_dci(mode.endpoint)?;
+pub(in crate::drivers::usb) fn open(addr: u8, high: bool, mode: PcmMode) -> ResultHC<Stream> {
     let mut ring = Ring::new()?;
     ring.playback = Some(Playback::new()?);
+    activate(addr, high, mode, ring, None)
+}
+
+/// Input endpoints must still belong to the attachment selected before the
+/// permission dialog opened. Never switch to a newly attached microphone.
+pub(super) fn activate(
+    addr: u8,
+    high: bool,
+    mode: PcmMode,
+    ring: Ring,
+    expected: Option<u64>,
+) -> ResultHC<Stream> {
+    let dci = endpoint_dci(mode.endpoint)?;
+    let input = dci & 1 != 0;
+    if input != expected.is_some() || input != ring.capture.is_some() {
+        return Err("wrong transfer direction");
+    }
     let mut guard = XHCI_CTRL.lock();
     let ctrl = guard.as_mut().ok_or("xHCI unavailable")?;
     let idx = ctrl.slot(addr)?;
+    if expected.is_some_and(|generation| generation != ctrl.slots[idx].attachment) {
+        return Err("USB audio device changed");
+    }
     if ctrl.slots[idx].endpoints[dci].is_some() {
         return Err("endpoint busy");
     }
@@ -101,15 +120,21 @@ pub(in crate::drivers::usb) fn open(addr: u8, high: bool, mode: Output) -> Resul
     ctrl.slots[idx].endpoints[dci] = Some(ring);
     ctrl.input.clear();
     ctrl.slot_input(idx, speed, highest.max(dci), 1 << dci);
-    ctrl.endpoint_input(idx, dci, 1, mode.max_packet);
+    let kind = if input { 5 } else { 1 };
+    ctrl.endpoint_input(idx, dci, kind, mode.max_packet);
     let offset = (dci + 1) * ctrl.ctx_size;
-    // 2^3 microframes. Isoch OUT has CErr=0 and no bursts or Mult.
+    // 2^3 microframes. Isoch has CErr=0 and no bursts or Mult.
     ctrl.input.put32(offset, 3 << 16);
     ctrl.input
-        .put32(offset + 4, ((mode.max_packet as u32) << 16) | (1 << 3));
+        .put32(offset + 4, ((mode.max_packet as u32) << 16) | (kind << 3));
     ctrl.input.put32(
         offset + 16,
-        ((mode.max_packet as u32) << 16) | PACKET as u32,
+        ((mode.max_packet as u32) << 16)
+            | if input {
+                mode.max_packet as u32
+            } else {
+                PACKET as u32
+            },
     );
     ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0)?;
     let interface = SetupPacket {

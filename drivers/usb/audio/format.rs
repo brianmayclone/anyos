@@ -5,7 +5,7 @@
 pub(crate) mod uac2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct Output {
+pub(crate) struct PcmMode {
     pub interface: u8,
     pub alternate: u8,
     pub endpoint: u8,
@@ -24,11 +24,11 @@ fn next<'a>(raw: &mut &'a [u8]) -> Option<&'a [u8]> {
     Some(b)
 }
 
-pub(crate) fn select(raw: &[u8], high: bool) -> Option<Output> {
+pub(crate) fn select(raw: &[u8], high: bool) -> Option<PcmMode> {
     select_v1(raw, high).or_else(|| uac2::select(raw, high))
 }
 
-fn select_v1(raw: &[u8], high: bool) -> Option<Output> {
+fn select_v1(raw: &[u8], high: bool) -> Option<PcmMode> {
     let mut raw = raw.get(..u16::from_le_bytes([*raw.get(2)?, *raw.get(3)?]) as usize)?;
     let config = next(&mut raw)?;
     if config.len() < 9 || config[1] != 2 {
@@ -118,7 +118,7 @@ fn select_v1(raw: &[u8], high: bool) -> Option<Output> {
     if multiple && !clock {
         return None;
     }
-    Some(Output {
+    Some(PcmMode {
         interface,
         alternate,
         endpoint,

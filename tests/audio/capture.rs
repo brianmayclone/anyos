@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Guest probe for an isolated HDA test VM with synthetic input only.
+//! Guest probe for an isolated HDA or USB test VM with synthetic input only.
 //! Count positive zero crossings. Never save or print sample contents.
 #![no_std]
 #![no_main]

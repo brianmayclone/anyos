@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! USB Audio Class 1.0 and 2.0 PCM playback using the native software mixer.
 pub(super) mod format;
+pub(super) mod input;
 use super::{xhci::iso, ControllerType, UsbDevice, UsbSpeed};
 use crate::drivers::audio::{self, AudioDriver};
 use alloc::boxed::Box;
@@ -38,6 +39,7 @@ pub fn probe(dev: &UsbDevice) {
 
 pub fn disconnect(dev: &UsbDevice) {
     if dev.controller == ControllerType::Xhci {
+        crate::syscall::handlers::capture::usb_removed(dev.port);
         audio::mixer::detach_usb(dev.port);
     }
 }
