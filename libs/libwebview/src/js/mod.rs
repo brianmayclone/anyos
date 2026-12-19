@@ -3289,7 +3289,6 @@ impl JsRuntime {
             chain.reverse(); // now root → target
             chain
         };
-        let target_idx = path.len().saturating_sub(1);
 
         // Installed listeners stay immutable throughout dispatch, while the
         // bridge collects additions and removals. Filter in registration
@@ -3351,133 +3350,37 @@ impl JsRuntime {
 
         // Build the event object with full W3C properties.
         let target_el = element::make_element(self.engine.vm(), node_id as i64);
+        let entries = element::live_event_path(self.engine.vm(), &target_el, node_id, true);
         let evt = build_event_object(event_name, data, target_el, bubbles, cancelable);
-        let window_obj = self.engine.vm().get_global("window");
-
-        // ── Phase 1: CAPTURE (eventPhase = 1) ───────────────────────────────
-        // Window is the top of the composed event path in browsers. Many
-        // framework event systems install delegated capture/bubble handlers
-        // there, so it must fire around the DOM path.
-        if !bridge.propagation_stopped && !bridge.immediate_stopped {
-            evt.set_property(String::from("currentTarget"), window_obj.clone());
-            evt.set_property(String::from("eventPhase"), JsValue::Number(1.0));
-
-            let matching = listeners.iter()
-                .filter(|l| l.node_id == usize::MAX && l.capture)
-                .map(|l| &l.callback);
-
-            for cb in matching {
-                call_event_listener(self.engine.vm(), cb, &evt, &window_obj);
-                evt.set_property(
-                    String::from("defaultPrevented"),
-                    JsValue::Bool(bridge.prevented),
-                );
-                if bridge.immediate_stopped || bridge.propagation_stopped {
-                    break;
-                }
-            }
-        }
-
-        // Fire capture-listeners from root down to (but not including) the target.
-        'capture: for i in 0..target_idx {
-            if bridge.propagation_stopped || bridge.immediate_stopped {
-                break;
-            }
-            let nid = path[i];
-            let mut matching = listeners.iter()
-                .filter(|l| l.node_id == nid && l.capture)
-                .map(|l| &l.callback).peekable();
-
-            if matching.peek().is_none() { continue; }
-            let this_val = element::make_element(self.engine.vm(), nid as i64);
-            evt.set_property(String::from("currentTarget"), this_val.clone());
-            evt.set_property(String::from("eventPhase"), JsValue::Number(1.0));
-            for cb in matching {
-                call_event_listener(self.engine.vm(), cb, &evt, &this_val);
-                evt.set_property(
-                    String::from("defaultPrevented"),
-                    JsValue::Bool(bridge.prevented),
-                );
-                if bridge.immediate_stopped {
-                    break 'capture;
-                }
-                if bridge.propagation_stopped {
-                    break 'capture;
-                }
-            }
-        }
-
-        // ── Phase 2: AT TARGET (eventPhase = 2) ─────────────────────────────
-        // All listeners on the target node fire, both capture and bubble.
-        if !bridge.propagation_stopped && !bridge.immediate_stopped {
-            let this_val = element::make_element(self.engine.vm(), node_id as i64);
-            evt.set_property(String::from("currentTarget"), this_val.clone());
-            evt.set_property(String::from("eventPhase"), JsValue::Number(2.0));
-
-            let matching = listeners.iter()
-                .filter(|l| l.node_id == node_id)
-                .map(|l| &l.callback);
-
-            'target: for cb in matching {
-                call_event_listener(self.engine.vm(), cb, &evt, &this_val);
-                evt.set_property(
-                    String::from("defaultPrevented"),
-                    JsValue::Bool(bridge.prevented),
-                );
-                if bridge.immediate_stopped {
-                    break 'target;
-                }
-                // stopPropagation at target does NOT prevent remaining at-target
-                // listeners per spec §10.3 step 6.3.  Only stopImmediatePropagation does.
-            }
-        }
-
-        // ── Phase 3: BUBBLE (eventPhase = 3) ────────────────────────────────
-        // Bubble-listeners from parent up to root.  Skipped for non-bubbling events.
-        if bubbles && !bridge.propagation_stopped && !bridge.immediate_stopped && target_idx > 0 {
-            'bubble: for i in (0..target_idx).rev() {
-                let nid = path[i];
-                let mut matching = listeners.iter()
-                    .filter(|l| l.node_id == nid && !l.capture)
-                    .map(|l| &l.callback).peekable();
-
-                if matching.peek().is_none() { continue; }
-                let this_val = element::make_element(self.engine.vm(), nid as i64);
-                evt.set_property(String::from("currentTarget"), this_val.clone());
-                evt.set_property(String::from("eventPhase"), JsValue::Number(3.0));
-                for cb in matching {
-                    call_event_listener(self.engine.vm(), cb, &evt, &this_val);
-                    evt.set_property(
-                        String::from("defaultPrevented"),
-                        JsValue::Bool(bridge.prevented),
-                    );
-                    if bridge.immediate_stopped || bridge.propagation_stopped {
-                        break 'bubble;
+        evt.set_property("composedPath".into(), native_fn("composedPath", element::composed_path));
+        // Capture runs from the window down. The target receives both sets of
+        // listeners. Each ancestor sees a view scoped to its shadow boundary.
+        let mut deliver = |entry: &element::EventPathEntry, phase: u8| {
+            let mut matching = listeners.iter().filter(|listener| {
+                listener.node_id == entry.key && (phase == 2 || listener.capture == (phase == 1))
+            }).peekable();
+            if matching.peek().is_some() {
+                element::expose_event_path(&evt, &entries, entry, phase as f64);
+                for listener in matching {
+                    call_event_listener(self.engine.vm(), &listener.callback, &evt, &entry.node);
+                    evt.set_property("defaultPrevented".into(), JsValue::Bool(bridge.prevented));
+                    if bridge.immediate_stopped {
+                        break;
                     }
                 }
             }
-        }
-
-        // Bubble listeners on window fire after the DOM ancestors.
-        if bubbles && !bridge.propagation_stopped && !bridge.immediate_stopped {
-            evt.set_property(String::from("currentTarget"), window_obj.clone());
-            evt.set_property(String::from("eventPhase"), JsValue::Number(3.0));
-
-            let matching = listeners.iter()
-                .filter(|l| l.node_id == usize::MAX && !l.capture)
-                .map(|l| &l.callback);
-
-            for cb in matching {
-                call_event_listener(self.engine.vm(), cb, &evt, &window_obj);
-                evt.set_property(
-                    String::from("defaultPrevented"),
-                    JsValue::Bool(bridge.prevented),
-                );
-                if bridge.immediate_stopped || bridge.propagation_stopped {
+            !bridge.propagation_stopped && !bridge.immediate_stopped
+        };
+        if entries.iter().skip(1).rev().all(|entry| deliver(entry, 1))
+            && deliver(&entries[0], 2) && bubbles
+        {
+            for entry in entries.iter().skip(1) {
+                if !deliver(entry, 3) {
                     break;
                 }
             }
         }
+        element::clear_event_path(&evt, &entries);
 
         // Preserve the child bridge through the microtask checkpoint.
         self.engine.vm().drain_microtasks();
@@ -6409,6 +6312,34 @@ mod tests {
         runtime.apply_mutations(&mut dom);
         let li = super::selector::find_first(&dom, "main > ul > li.label").unwrap();
         assert_eq!(dom.text_content(li), "Hello");
+    }
+
+    #[test]
+    fn native_click_exposes_composed_path_only_during_dispatch() {
+        let dom = html::parse("<html><body><main><button>Open</button></main></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            var sequence = '', seen;
+            const button = document.querySelector('button');
+            window.addEventListener('click', e => {
+                if(e.composedPath()[0]===button && e.eventPhase===1) sequence+='w';
+            }, true);
+            button.addEventListener('click', e => {
+                if(e.composedPath()[1]===button.parentNode && e.eventPhase===2) sequence+='b';
+            });
+            document.addEventListener('click', e => {
+                const path = e.composedPath();
+                if(path[path.length-1]===window && path[path.length-2]===document &&
+                   e.currentTarget===document && e.eventPhase===3) sequence+='d';
+                seen=e;
+            });
+        "#)]);
+        let id = super::selector::find_first(&dom, "button").unwrap();
+        assert!(runtime.dispatch_event(&dom, id, "click", &super::EventData::None));
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            "if(seen && seen.currentTarget===null && !seen.composedPath().length) sequence+='.';"
+        )]);
+        assert_eq!(runtime.engine.vm().get_global("sequence").to_js_string(), "wbd.");
     }
 
     #[test]

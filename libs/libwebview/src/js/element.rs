@@ -2861,7 +2861,7 @@ fn dispatch_synthetic_event(
     };
     evt.set_property(String::from("target"), target.clone());
 
-    let path = synthetic_event_path(vm, &target, node_id, evt.get_property("composed").to_boolean());
+    let path = live_event_path(vm, &target, node_id, evt.get_property("composed").to_boolean());
     // Propagation flags are scoped to this event. A listener may dispatch
     // another event while the outer event is still being delivered.
     let saved = get_bridge(vm).map(|b| {
@@ -2913,10 +2913,7 @@ fn dispatch_synthetic_event(
         }
     }
 
-    evt.set_hidden_property("__eventPath".into(), JsValue::Undefined);
-    evt.set_property("currentTarget".into(), JsValue::Null);
-    evt.set_property("eventPhase".into(), JsValue::Number(0.0));
-    evt.set_property("target".into(), path.last().unwrap().target.clone());
+    clear_event_path(&evt, &path);
     let default_prevented = evt.get_property("defaultPrevented").to_boolean();
     let bridge_prevented = get_bridge(vm).is_some_and(|b| {
         let prevented = b.prevented;
@@ -2941,9 +2938,9 @@ fn synthetic_event_cancelable(event_name: &str) -> bool {
     !matches!(event_name, "scroll" | "load" | "unload")
 }
 
-struct EventPathEntry {
-    key: usize,
-    node: JsValue,
+pub(super) struct EventPathEntry {
+    pub(super) key: usize,
+    pub(super) node: JsValue,
     target: JsValue,
     visible_from: usize,
     at_host: bool,
@@ -2951,7 +2948,7 @@ struct EventPathEntry {
 
 // Snapshot the live tree before callbacks run. A listener is free to move
 // the target and children can still have virtual IDs until the next layout.
-fn synthetic_event_path(vm: &mut Vm, source: &JsValue, key: usize, composed: bool) -> Vec<EventPathEntry> {
+pub(super) fn live_event_path(vm: &mut Vm, source: &JsValue, key: usize, composed: bool) -> Vec<EventPathEntry> {
     let document = vm.get_global("document");
     let mut node = source.clone();
     let mut target = source.clone();
@@ -3000,7 +2997,7 @@ fn synthetic_event_path(vm: &mut Vm, source: &JsValue, key: usize, composed: boo
     path
 }
 
-fn composed_path(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+pub(super) fn composed_path(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     // Each call returns an independent snapshot, empty after dispatch.
     match vm.current_this.get_property("__eventPath") {
         JsValue::Array(a) => make_array(a.borrow().values_vec()),
@@ -3008,12 +3005,19 @@ fn composed_path(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     }
 }
 
-fn expose_event_path(evt: &JsValue, path: &[EventPathEntry], entry: &EventPathEntry, phase: f64) {
+pub(super) fn expose_event_path(evt: &JsValue, path: &[EventPathEntry], entry: &EventPathEntry, phase: f64) {
     let visible = path[entry.visible_from..].iter().map(|e| e.node.clone()).collect();
     evt.set_hidden_property("__eventPath".into(), make_array(visible));
     evt.set_property("target".into(), entry.target.clone());
     evt.set_property("currentTarget".into(), entry.node.clone());
-    evt.set_property("eventPhase".into(), JsValue::Number(phase));
+    evt.set_property("eventPhase".into(), JsValue::Number(if entry.at_host { 2.0 } else { phase }));
+}
+
+pub(super) fn clear_event_path(evt: &JsValue, path: &[EventPathEntry]) {
+    evt.set_hidden_property("__eventPath".into(), JsValue::Undefined);
+    evt.set_property("currentTarget".into(), JsValue::Null);
+    evt.set_property("eventPhase".into(), JsValue::Number(0.0));
+    evt.set_property("target".into(), path.last().unwrap().target.clone());
 }
 
 fn dispatch_ancestor(vm: &mut Vm, evt: &JsValue, path: &[EventPathEntry], entry: &EventPathEntry, name: &str, capture: bool) {
@@ -3021,7 +3025,7 @@ fn dispatch_ancestor(vm: &mut Vm, evt: &JsValue, path: &[EventPathEntry], entry:
     if callbacks.is_empty() {
         return;
     }
-    let phase = if entry.at_host { 2.0 } else if capture { 1.0 } else { 3.0 };
+    let phase = if capture { 1.0 } else { 3.0 };
     expose_event_path(evt, path, entry, phase);
     for cb in callbacks {
         super::call_event_listener(vm, &cb, evt, &entry.node);
