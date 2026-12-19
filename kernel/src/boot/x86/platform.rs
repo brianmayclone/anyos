@@ -107,6 +107,9 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     drivers::boot_console::init();
 
     drivers::hal::init();
+    if acpi.is_some_and(|info| info.tpm_crb) {
+        arch::x86::acpi::tpm2::probe();
+    }
     drivers::boot_console::tick_spinner();
     drivers::pci::scan_all();
     drivers::pci::print_devices();

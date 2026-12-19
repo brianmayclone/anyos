@@ -5,8 +5,8 @@ access when prompted. Expand a class to see its devices, select a row to inspect
 it, or search for a device name or hardware ID. Use **Refresh** after connecting
 or removing hardware. Classes appear only when the system has entries for them.
 
-A yellow exclamation mark identifies an unbound device or a failed
-initialization. Select it to see which occurred. Two adapters with the same
+A yellow exclamation mark identifies an unbound device. A red cross indicates
+a failed initialization. Two adapters with the same
 hardware ID can have different drivers or states. Use the PCI address to tell
 them apart. A composite USB device can expose several interfaces.
 
@@ -35,7 +35,7 @@ A single successful VM probe cannot establish coverage across physical models.
 | Keyboards, pointing devices and other input | PS/2, USB HID, precision touchpads, selected I²C HID, VirtIO | Test unusual reports, downstream hubs and firmware-specific touchpads individually. |
 | Ports | Serial devices and USB CDC ACM | USB bridges with vendor-specific protocols need separate drivers. |
 | Processors, memory, system devices and other devices | CPU and memory summaries, HAL and PCI enumeration | PCI bridges normally need no separate binding. Unknown functions retain their IDs. |
-| Security devices | TPM2 table and start method | Passive discovery only. Native CRB transport is [#1141](https://github.com/brianmayclone/anyos/issues/1141). |
+| Security devices | TPM2 table and [native TPM 2.0 CRB probe](../drivers/platform/tpm2.rs) | Only ACPI start method 7 with the standard locality-zero page and in-page buffers can bind. Other methods remain visible without a driver. |
 | Sensors, fans and power | CPU and SMBus thermal sources, ACPI battery and PNP0C0B fan discovery | The restricted AML decoder accepts a subset of firmware definitions. A fan can be present without readable RPM. No fan control. |
 | SMBus controllers | Intel and selected AMD layouts | Only the controller selected during initialization is marked bound. No register guesses for unknown vendors. |
 
@@ -58,6 +58,18 @@ rustc +stable --edition 2021 --test tests/drivers/platform.rs -o "$out/platform"
 rustc +stable --edition 2021 --test apps/devicemanager/src/model.rs -o "$out/model"
 "$out/model" >"$out/model.log" 2>&1
 PYTHONPATH=build/common-base/python python3 tests/drivers/inventory.py --output "$out/guest" >"$out/inventory.log" 2>&1
+```
+
+The CRB driver issues one fixed `GetCapability` query for the family indicator
+at boot. A valid TPM 2.0 response registers `/dev/tpm0`. The HAL exposes the
+cached indicator and rejects writes and ioctls. Refreshing the inventory never
+sends commands. To test binding, install `swtpm` on the test host and run the
+following with a baseline containing the driver. This boots three disposable
+Q35 snapshots with CRB, TIS and no TPM. The first two use temporary software
+TPM state. No host TPM device is attached.
+
+```sh
+PYTHONPATH=build/common-base/python python3 tests/drivers/tpm2.py --output "$out/tpm2" >"$out/tpm2.log" 2>&1
 ```
 
 The device capability gates the inventory calls. USB interface records use byte
