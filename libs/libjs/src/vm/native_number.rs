@@ -44,6 +44,11 @@ fn to_number_arg(vm: &mut Vm, value: &JsValue) -> Option<f64> {
 // Number.prototype methods
 // ═══════════════════════════════════════════════════════════
 
+pub fn number_to_locale_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(value) = this_number_value(vm) else { return JsValue::Undefined };
+    super::native_intl::format_localized_number(vm, args, value)
+}
+
 pub fn number_to_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let n = match this_number_value(vm) {
         Some(n) => n,

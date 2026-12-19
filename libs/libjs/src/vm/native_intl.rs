@@ -92,8 +92,12 @@ fn locale_name(args: &[JsValue]) -> &'static str {
     }
 }
 
-fn number_format(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let locale = locale_name(args);
+fn number_settings(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let locales = supported_locales(vm, args);
+    if locales.is_undefined() {
+        return JsValue::Undefined;
+    }
+    let locale = locale_name(&[locales]);
     let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let style = match options.get_property("style") {
         JsValue::String(value) => value,
@@ -136,6 +140,14 @@ fn number_format(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             JsValue::Bool(false)
         )),
     );
+    settings
+}
+
+fn number_format(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let settings = number_settings(vm, args);
+    if settings.is_undefined() {
+        return JsValue::Undefined;
+    }
     let out = JsValue::new_object();
     for (name, callback) in [
         ("format", native_fn("format", format_number)),
@@ -167,7 +179,18 @@ fn resolved_options(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 }
 
 fn format_number(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let options = &vm.current_this;
+    render_number(&vm.current_this, args.first().map_or(f64::NAN, JsValue::to_number))
+}
+
+pub(super) fn format_localized_number(vm: &mut Vm, args: &[JsValue], value: f64) -> JsValue {
+    let settings = number_settings(vm, args);
+    if settings.is_undefined() {
+        return JsValue::Undefined;
+    }
+    render_number(&settings, value)
+}
+
+fn render_number(options: &JsValue, mut value: f64) -> JsValue {
     let locale = options.get_property("locale").to_js_string();
     let (group, decimal) = match locale.as_str() {
         "de-DE" | "es-ES" => ('.', ','),
@@ -175,7 +198,6 @@ fn format_number(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         _ => (',', '.'),
     };
     let style = options.get_property("style").to_js_string();
-    let mut value = args.first().map_or(f64::NAN, JsValue::to_number);
     if value.is_nan() {
         return JsValue::String("NaN".into());
     }
@@ -231,6 +253,22 @@ mod tests {
                 Intl.DateTimeFormat.supportedLocalesOf("de").join(",")
         "#);
         assert_eq!(value.to_js_string(), "de-DE,es,fr-Latn-FR,en-US-u-ca-gregory/de");
+    }
+
+    #[test]
+    fn number_locales_do_not_parse_locale_tags_as_radices() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const parts = [
+                (0.25).toLocaleString("de-DE", {style:"percent"}),
+                new Number(1234.5).toLocaleString(["xx", "de"], {minimumFractionDigits:2}),
+                (255).toString(16)
+            ];
+            try { Number.prototype.toLocaleString.call({}); } catch (e) { parts.push(e.name); }
+            try { (1).toLocaleString("de_DE"); } catch (e) { parts.push(e.name); }
+            parts.join("/")
+        "#);
+        assert_eq!(value.to_js_string(), "25\u{a0}%/1.234,50/ff/TypeError/RangeError");
     }
 
     #[test]

@@ -473,7 +473,7 @@ impl Vm {
             );
             p.set_hidden(
                 String::from("toLocaleString"),
-                native_fn_with_length("toLocaleString", native_number::number_to_string, 0),
+                native_fn_with_length("toLocaleString", native_number::number_to_locale_string, 0),
             );
         }
 
