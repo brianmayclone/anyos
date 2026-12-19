@@ -37,7 +37,35 @@ int WIN(GetFileAttributesExW, 12) GetFileAttributesExW(const u16 *name, u32 leve
 }
 #else
 DISPATCH_IMPORT uintptr_t FindFirstFileW(const u16 *, void *);
+DISPATCH_IMPORT int GetFileInformationByHandle(uintptr_t, void *);
 #endif
+
+// FILETIME has DWORD alignment, even in a 64-bit process. Read all three
+// values from the same BY_HANDLE_FILE_INFORMATION snapshot.
+typedef struct { u32 lo, hi; } FileTicks;
+int WIN(GetFileTime, 16)
+GetFileTime(uintptr_t handle, FileTicks *creation, FileTicks *access, FileTicks *write) {
+    struct {
+        u32 attributes;
+        FileTicks created, accessed, written;
+        u32 volume, size_high, size_low, links, index_high, index_low;
+    } info;
+    _Static_assert(sizeof(info) == 52, "BY_HANDLE_FILE_INFORMATION layout");
+    if (!GetFileInformationByHandle(handle, &info)) {
+        SetLastError(6);
+        return 0;
+    }
+    if (creation) *creation = info.created;
+    if (access) *access = info.accessed;
+    if (write) *write = info.written;
+    return 1;
+}
+
+int WIN(CompareFileTime, 8) CompareFileTime(const FileTicks *left, const FileTicks *right) {
+    if (left->hi != right->hi)
+        return left->hi < right->hi ? -1 : 1;
+    return (left->lo > right->lo) - (left->lo < right->lo);
+}
 
 uintptr_t WIN(FindFirstFileExW, 24)
     FindFirstFileExW(const u16 *name, u32 level, void *data, u32 operation, const void *filter, u32 flags) {

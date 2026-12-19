@@ -14,6 +14,8 @@ API H CreateFileW(const W *, U, U, void *, U, U, H);
 API int WriteFile(H, const void *, U, U *, void *);
 API int CloseHandle(H);
 API int DeleteFileW(const W *);
+API int GetFileTime(H, T *, T *, T *);
+API int CompareFileTime(const T *, const T *);
 API int SetFileTime(H, const T *, const T *, const T *);
 API int GetFileInformationByHandle(H, U *);
 API U GetLastError(void);
@@ -54,6 +56,19 @@ static U check(const W *path) {
         return 4;
     if (!GetFileInformationByHandle(h, info) || ticks(info+3) != at || ticks(info+5) != mt)
         return 5;
+    T created, accessed, written;
+    if (!GetFileTime(h, &created, &accessed, &written) || created != ticks(info+1) ||
+        accessed != at || written != mt || !GetFileTime(h, 0, 0, 0))
+        return 20;
+    written = 0;
+    if (!GetFileTime(h, 0, 0, &written) || written != mt)
+        return 21;
+    T boundary = 0xffffffffull, next = boundary + 1;
+    if (CompareFileTime(&accessed, &written) != -1 || CompareFileTime(&mt, &written) != 0 ||
+        CompareFileTime(&written, &accessed) != 1 || CompareFileTime(&boundary, &next) != -1)
+        return 22;
+    if (GetFileTime(UINTPTR_MAX, 0, 0, &written) || GetLastError() != 6 || written != mt)
+        return 23;
     if (!CloseHandle(h) || SetFileTime(h, 0, 0, &mt) || GetLastError() != 6)
         return 6;
     h = CreateFileW(path, 0x80000000, 0, 0, 3, 0, 0);
