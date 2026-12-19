@@ -130,12 +130,8 @@ u32 WIN(WaitForMultipleObjectsEx, 20)
     }
     if (count == 1)
         return WaitForSingleObjectEx(handles[0], ms, alertable);
-    // Sequentially acquiring several objects would consume signals even
-    // on timeout. A multi-object wait-all needs an atomic kernel operation.
-    if (all) {
-        SetLastError(50);
-        return UINT32_MAX;
-    }
+    if (all)
+        return wxe_call(0x2e3, count, U(handles), ms, 0);
     u32 start = GetTickCount();
     for (;;) {
         for (u32 i = 0; i < count; i++) {

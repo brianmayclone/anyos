@@ -1554,7 +1554,9 @@ static int profile_test(void) {
 static int sync_test(void) {
     u32 a = CreateEventExW(0, 0, 1, 0x1f0003), b = CreateEventExW(0, 0, 2, 0x100002);
     u32 items[2] = {a, b};
-    if (!a || !b || a == b || WaitForMultipleObjects(2, items, 0, 0) != 1 ||
+    if (!a || !b || a == b || WaitForMultipleObjects(2, items, 1, 0) != 258 ||
+        WaitForMultipleObjects(2, items, 0, 0) != 1 || !SetEvent(a) || !SetEvent(b) ||
+        WaitForMultipleObjects(2, items, 1, 0) ||
         WaitForSingleObject(b, 0) != 258 || !SetEvent(a) || WaitForSingleObject(a, 0) ||
         WaitForSingleObject(a, 0) || !ResetEvent(a) || WaitForSingleObject(a, 0) != 258 || !CloseHandle(a) ||
         SetEvent(a) || !CloseHandle(b))
@@ -1775,6 +1777,8 @@ int mainCRTStartup(void) {
     char **av = *__p___argv();
     uint16_t **wv = *__p___wargv();
     if (*__p___argc() == 2 && av && av[1]) {
+        if (av[1][0] == 'w' && av[1][1] == 'a')
+            return sync_test() ? 0 : 99;
         if (av[1][0] == 'q')
             return 80;
         if (av[1][0] == 'z')

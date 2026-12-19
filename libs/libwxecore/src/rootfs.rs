@@ -1132,6 +1132,7 @@ kernelbase.dll!SetEvent=win32:event:set
 kernelbase.dll!ResetEvent=win32:event:reset
 kernelbase.dll!DuplicateHandle=win32:handle:duplicate
 kernel32.dll!WxeWaitForSingleObject=win32:handle:wait
+kernel32.dll!WxeWaitAll=win32:handle:wait-all
 kernelbase.dll!WaitForSingleObject=forward:wxegdi.dll!WaitForSingleObject
 kernelbase.dll!WaitForSingleObjectEx=forward:wxegdi.dll!WaitForSingleObjectEx
 kernelbase.dll!CreateIoCompletionPort=forward:wxegdi.dll!CreateIoCompletionPort

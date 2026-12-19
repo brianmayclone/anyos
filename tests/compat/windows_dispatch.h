@@ -31,6 +31,37 @@ static unsigned signal_last(void *arg) {
     return !SetEvent(((uintptr_t *)arg)[2]);
 }
 
+int test_wait_all(void) {
+    uintptr_t h[] = {
+        CreateEventExW(NULL, NULL, 2, 0x100002),
+        CreateEventExW(NULL, NULL, 3, 0x100002),
+        CreateEventExW(NULL, NULL, 0, 0x100002),
+    };
+    if (!h[0] || !h[1] || !h[2] ||
+        WaitForMultipleObjectsEx(3,h,1,5,0) != 258 ||
+        WaitForSingleObject(h[0],0) || !SetEvent(h[0]))
+        return 1;
+    unsigned tid;
+    uintptr_t worker = CreateThread(NULL,0,signal_last,h,0,&tid);
+    if (!worker || WaitForMultipleObjectsEx(3,h,1,5000,0) ||
+        WaitForSingleObject(h[0],0) != 258 || WaitForSingleObject(h[1],0) ||
+        WaitForSingleObject(h[2],0) != 258 || WaitForSingleObject(worker,5000) ||
+        !CloseHandle(worker)) return 2;
+    uintptr_t self = GetCurrentProcess(), pair[] = {h[0],0};
+    if (!SetEvent(h[0]) || !DuplicateHandle(self,h[0],self,&pair[1],0,0,2) ||
+        WaitForMultipleObjectsEx(2,pair,1,0,0) != UINT32_MAX || GetLastError() != 87 ||
+        !CloseHandle(pair[1]) || !DuplicateHandle(self,h[1],self,&pair[1],2,0,0) ||
+        WaitForMultipleObjectsEx(2,pair,1,0,0) != UINT32_MAX || GetLastError() != 5 ||
+        !CloseHandle(pair[1]) || WaitForMultipleObjectsEx(2,pair,1,0,0) != UINT32_MAX ||
+        GetLastError() != 6) return 3;
+    pair[1] = CreateMutexExW(NULL,NULL,1,0x100000);
+    if (!pair[1] || WaitForMultipleObjectsEx(2,pair,1,UINT32_MAX,0) ||
+        WaitForSingleObject(h[0],0) != 258 || !ReleaseMutex(pair[1]) ||
+        !ReleaseMutex(pair[1]) || ReleaseMutex(pair[1]) || !CloseHandle(pair[1])) return 4;
+    for (unsigned i = 0; i < 3; ++i) if (!CloseHandle(h[i])) return 5;
+    return 0;
+}
+
 static void test_alertable_wait(void) {
     uintptr_t handles[3];
     for (unsigned i = 0; i < 3; ++i) {

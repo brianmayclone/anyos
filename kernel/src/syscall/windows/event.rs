@@ -20,6 +20,10 @@ impl Event {
         }
     }
 
+    pub(super) fn is_signaled(&self) -> bool {
+        self.signaled
+    }
+
     pub(super) fn set(&mut self, value: bool) {
         self.signaled = value;
         if !value {

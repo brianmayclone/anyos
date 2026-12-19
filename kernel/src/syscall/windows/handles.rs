@@ -15,6 +15,7 @@ pub(super) const SET_EVENT: u32 = 0x0271;
 pub(super) const RESET_EVENT: u32 = 0x0272;
 pub(super) const DUPLICATE: u32 = 0x0273;
 pub(super) const WAIT: u32 = 0x0274;
+pub(super) const WAIT_ALL: u32 = 0x02e3;
 pub(super) const TLS_ALLOC: u32 = 0x0275;
 pub(super) const TLS_FREE: u32 = 0x0276;
 pub(super) const TLS_GET: u32 = 0x0277;
@@ -643,15 +644,149 @@ pub(super) fn release_semaphore(handle: u64, amount: i32, previous: u64) -> u64 
     if previous != 0 && !crate::syscall::handlers::helpers::is_user_range_writable(previous, 4) {
         return fail(998);
     }
-    let Ok(old) = count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-        n.checked_add(amount as u32).filter(|&v| v <= max)
-    }) else {
+    let posted = {
+        let _guard = ACQUIRE.lock();
+        count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            n.checked_add(amount as u32).filter(|&v| v <= max)
+        })
+    };
+    let Ok(old) = posted else {
         return fail(298); // ERROR_TOO_MANY_POSTS
     };
     if previous != 0 && !write_user_u32(previous, old) {
         return fail(998);
     }
     1
+}
+
+// Serialize consumption, not the wait. No user access, allocator or
+// scheduler operation may run while this guard or an event guard is held.
+static ACQUIRE: Spinlock<()> = Spinlock::new(());
+
+fn wait_error(code: u32) -> u64 {
+    write_user_u32(last_error_address(), code);
+    FAILED
+}
+
+pub(super) fn wait_all(count: u32, ptr: u64, ms: u32) -> u64 {
+    use crate::syscall::handlers::{sys_sleep, sys_uptime_ms};
+    use crate::task::scheduler::{current_tid, thread_exists, user_retirement_requested};
+
+    if !(1..=64).contains(&count) || ptr == 0 {
+        return wait_error(87);
+    }
+    let compat = base() == BASE32;
+    let width = if compat { 4 } else { 8 };
+    let bytes = count as usize * width;
+    let Some(raw) = crate::syscall::handlers::helpers::copy_user_bytes(ptr, bytes, 64 * 8) else {
+        return wait_error(998);
+    };
+    let mut objects = Vec::with_capacity(count as usize);
+    let mut identities = Vec::with_capacity(count as usize);
+    for chunk in raw.chunks_exact(width) {
+        let handle = if compat {
+            u32::from_le_bytes(chunk.try_into().unwrap()) as u64
+        } else {
+            u64::from_le_bytes(chunk.try_into().unwrap())
+        };
+        let Some(object) = lookup(handle) else {
+            return wait_error(6);
+        };
+        let (access, key) = match &object {
+            Object::Thread { tid, access, .. } => (*access, (0, *tid as usize)),
+            Object::Process { status, access, .. } => (*access, (1, Arc::as_ptr(status) as usize)),
+            Object::Event { signal, access } => (*access, (2, Arc::as_ptr(signal) as usize)),
+            Object::Mutex { state, access } => (*access, (3, Arc::as_ptr(state) as usize)),
+            Object::Semaphore { count, access, .. } => (*access, (4, Arc::as_ptr(count) as usize)),
+            #[cfg(target_arch = "x86_64")]
+            _ => return wait_error(6),
+        };
+        if access & SYNCHRONIZE == 0 {
+            return wait_error(5);
+        }
+        // Reject aliases as well as duplicate handles. Acquiring one lock
+        // twice would deadlock and double-consume an auto-reset event.
+        if identities.contains(&key) {
+            return wait_error(87);
+        }
+        identities.push(key);
+        objects.push(object);
+    }
+
+    let start = sys_uptime_ms();
+    let tid = current_tid();
+    let mut mutexes = Vec::with_capacity(objects.len());
+    let mut events = Vec::with_capacity(objects.len());
+    loop {
+        // Process/thread completion is monotonic. Check thread liveness
+        // before taking any wait locks, then revalidate mutex snapshots.
+        let mut result = 0;
+        mutexes.clear();
+        let ready = objects.iter().all(|obj| match obj {
+            Object::Thread { tid, .. } => !thread_exists(*tid),
+            Object::Process { status, .. } => status.load(Ordering::Acquire) & EXITED != 0,
+            Object::Mutex { state, .. } => {
+                let old = state.load(Ordering::Acquire);
+                let owner = (old >> 32) as u32;
+                let next = if old != 0 && owner == tid {
+                    if old as u32 == u32::MAX {
+                        return false;
+                    }
+                    old + 1
+                } else {
+                    if old != 0 {
+                        if thread_exists(owner) {
+                            return false;
+                        }
+                        result = 0x80; // WAIT_ABANDONED_0 for wait-all
+                    }
+                    (u64::from(tid) << 32) | 1
+                };
+                mutexes.push((state, old, next));
+                true
+            }
+            _ => true,
+        });
+        if ready {
+            let _guard = ACQUIRE.lock();
+            let available = mutexes.iter().all(|(m, old, _)| m.load(Ordering::Acquire) == *old)
+                && objects.iter().all(|obj| match obj {
+                    Object::Event { signal, .. } => {
+                        let event = signal.lock();
+                        let signaled = event.is_signaled();
+                        events.push(event);
+                        signaled
+                    }
+                    Object::Semaphore { count, .. } => count.load(Ordering::Acquire) > 0,
+                    _ => true,
+                });
+            if available {
+                for (m, _, next) in &mutexes {
+                    m.store(*next, Ordering::Release);
+                }
+                for obj in &objects {
+                    if let Object::Semaphore { count, .. } = obj {
+                        count.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                for event in &mut events {
+                    event.acquire(None);
+                }
+            }
+            // Drop all event guards before restoring the IRQ state.
+            events.clear();
+            if available {
+                return result;
+            }
+        }
+        if ms != u32::MAX && sys_uptime_ms().wrapping_sub(start) >= ms {
+            return TIMEOUT;
+        }
+        if user_retirement_requested() {
+            return FAILED;
+        }
+        sys_sleep(1);
+    }
 }
 
 pub(super) fn wait(handle: u64, ms: u32) -> u64 {
@@ -718,6 +853,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
                 None
             };
             if let Some(next) = next {
+                let _guard = ACQUIRE.lock();
                 if state
                     .compare_exchange(old, next, Ordering::AcqRel, Ordering::Acquire)
                     .is_ok()
@@ -727,6 +863,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
             }
         }
         if let Object::Semaphore { count, .. } = &object {
+            let _guard = ACQUIRE.lock();
             if count
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_sub(1))
                 .is_ok()

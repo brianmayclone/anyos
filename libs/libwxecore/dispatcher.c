@@ -36,17 +36,16 @@ EXPORT u32 WaitForSingleObjectEx(DispatchHandle h, u32 ms, int alertable) {
 }
 
 // Wait-any consumes just the first signaled object, in array order.
-// Atomic wait-all across different object types needs kernel support.
+// Native wait-all resolves every handle before consuming any signal.
+DISPATCH_IMPORT u32 WxeWaitAll(u32 count, const DispatchHandle *handles, u32 ms);
 EXPORT u32 WaitForMultipleObjectsEx(u32 count, const DispatchHandle *handles,
                                     int all, u32 ms, int alertable) {
     if (!count || count > 64 || !handles) {
         SetLastError(87);
         return UINT32_MAX;
     }
-    if (all && count > 1) {
-        SetLastError(50);
-        return UINT32_MAX;
-    }
+    if (all && count > 1)
+        return WxeWaitAll(count, handles, ms);
     if (count == 1)
         return WaitForSingleObjectEx(handles[0], ms, alertable);
     u32 start = GetTickCount();
