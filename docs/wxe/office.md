@@ -2,7 +2,7 @@
 
 The German Microsoft 365 installer copies Word, Excel and PowerPoint
 into the Office application directory in an isolated anyOS guest.
-**Setup reports 100% progress. A service worker still exits unexpectedly.** Word displays its blue startup window. Excel reaches application initialization.
+**Setup reports 100% progress. A service worker still exits unexpectedly.** Word displays its blue startup window and reports error 6. Excel reaches application initialization.
 No document editor has opened yet.
 
 | German x64 deployment · 16.0.18025.20140 | Result |
@@ -115,7 +115,13 @@ passed that fault and displayed the blue Word startup window. Two guests
 then exited with `0xc06d007e` on a delayed
 [WindowsCodecs.dll import](https://github.com/brianmayclone/anyos/issues/1002)
 before opening an editable document.
-Neither launch test completes installation or activation.
+
+With the imaging, COM and window API changes, Word passed the delayed
+import in two separate deployments. Both reached a German Word 16.0
+dialog reporting startup error 6. The same dialog appeared when starting
+with `/a` or `/safe` using [the WXE launcher](cli.md).
+The cause of this application error remains [under investigation](https://github.com/brianmayclone/anyos/issues/677).
+The launch tests do not establish that installation or activation completed.
 
 ### Monitoring the installer
 

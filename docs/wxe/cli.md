@@ -280,7 +280,12 @@ C:\Users\Default>
 wxe run /Users/Default/Downloads/hello.exe
 wxe run C:\Tools\hello.exe
 wxe run C:/Tools/hello.exe
+wxe run -- C:/Program Files/Example/App.exe -- /a
 ```
+
+Use the first `--` to start a path containing spaces. A second `--` surrounded
+by spaces separates the path from the Windows command line. Omit the second
+separator when there are no arguments.
 
 The CLI resolves obvious anyOS paths before calling `SYS_WXE_SPAWN`, but the
 kernel still validates the PE image, subsystem and import graph.

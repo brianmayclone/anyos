@@ -103,7 +103,22 @@ pub fn run_cli(raw: &str) {
         }
         Some("inspect") => inspect(&config, &argv[1..]),
         Some("run") => {
-            if !run(&config, &argv[1..]) {
+            // Only opt into the delimited form with an initial "--". Existing
+            // programs may receive their own "--" as a normal argument.
+            let started = if argv.get(1) == Some(&"--") {
+                let text = raw.split_once("--").map_or("", |(_, rest)| rest.trim_start());
+                let (path, tail) = text.split_once(" -- ").unwrap_or((text, ""));
+                let path = path.trim().trim_matches('"');
+                if path.is_empty() {
+                    log_error!("wxe run: missing PE path");
+                    false
+                } else {
+                    run(&config, &[path, tail])
+                }
+            } else {
+                run(&config, &argv[1..])
+            };
+            if !started {
                 process::exit(1);
             }
         }
@@ -145,6 +160,7 @@ fn usage() {
     println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
     println!("  wxe inspect <windows-pe>");
     println!("  wxe run <windows-pe> [args...]");
+    println!("  wxe run -- <path with spaces> [-- args...]");
     println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (experimental, installed x64 Geekbench 7)");
     println!("  wxe gimp [--version]    (experimental, installed x64 GIMP)");
     println!("  wxe shell");
