@@ -77,6 +77,36 @@ WIN(LocalAlloc, 8) void *LocalAlloc(u32 flags, size_t n) {
         SetLastError(8);
     return p;
 }
+
+DISPATCH_IMPORT size_t WxeHeapSize(const void *);
+WIN(LocalReAlloc, 12) void *LocalReAlloc(void *p, size_t n, u32 flags) {
+    if (flags & ~(MOVEABLE | ZEROINIT)) {
+        SetLastError(50);
+        return NULL;
+    }
+    size_t old = p ? WxeHeapSize(p) : 0;
+    if (!old) {
+        SetLastError(6);
+        return NULL;
+    }
+    // With no permission to move a fixed block, retain its existing
+    // capacity for smaller requests. The WXE heap always moves on resize.
+    if (!(flags & MOVEABLE)) {
+        if (n <= old)
+            return p;
+        SetLastError(8);
+        return NULL;
+    }
+    Byte *next = HeapReAlloc(GetProcessHeap(), 0, p, n ? n : 1);
+    if (!next) {
+        SetLastError(8);
+        return NULL;
+    }
+    if (flags & ZEROINIT)
+        for (size_t i = old; i < n; ++i)
+            next[i] = 0;
+    return next;
+}
 #endif
 
 WIN(GlobalAlloc, 8) void *GlobalAlloc(u32 flags, size_t n) {

@@ -930,6 +930,7 @@ httpapi.dll!HttpSendHttpResponse=forward:wxegdi.dll!HttpSendHttpResponse
 winhttp.dll!WinHttpGetIEProxyConfigForCurrentUser=forward:wxegdi.dll!WinHttpGetIEProxyConfigForCurrentUser
 winhttp.dll!WinHttpCrackUrl=forward:wxegdi.dll!WinHttpCrackUrl
 kernel32.dll!LocalAlloc=forward:wxegdi.dll!LocalAlloc
+kernel32.dll!LocalReAlloc=forward:wxegdi.dll!LocalReAlloc
 kernel32.dll!GlobalAlloc=forward:wxegdi.dll!GlobalAlloc
 kernel32.dll!GlobalFree=forward:wxegdi.dll!GlobalFree
 kernel32.dll!GlobalReAlloc=forward:wxegdi.dll!GlobalReAlloc
