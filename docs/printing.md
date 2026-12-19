@@ -3,7 +3,13 @@
 ## Choose a printer
 
 Open **Settings → Devices → Printers** from an administrator account.
-For a network printer, choose **IPP · Automatic**, enter its DNS name
+**Nearby printers** starts a short search when the Devices page opens.
+Click **Refresh** to repeat it. Select a printer and check the address.
+For IPP, the selection fills in the queue and preselects **IPP · Automatic**.
+For JetDirect, choose the printer's PostScript or PCL 5 driver explicitly.
+Only **Apply** changes the system default.
+
+To configure a network printer manually, choose **IPP · Automatic**, enter its DNS name
 or IPv4 address and click **Apply**. The system asks the selected printer
 for its supported formats without sending a document. It selects PDF when
 available, otherwise PostScript. If the printer reports neither format or
@@ -26,12 +32,32 @@ IPP defaults to port 631 and path `/ipp/print`. For example, enter
 `printer.example.org` or `printer.example.org:8631/printers/laser`.
 The spooler resolves hostnames through anyOS at delivery time. The
 automatic option uses IPP Get-Printer-Attributes on the specified queue.
-Network browsing and multicast DNS are unavailable. JetDirect defaults to
+JetDirect defaults to
 port 9100. Check the printer's manual for the correct language and queue.
 Use a trusted network. Both network transports send documents in clear text.
 IPPS, authentication, redirects and printer-side cancellation
 are unavailable. The [IPP/1.1 Print-Job operation](https://www.rfc-editor.org/rfc/rfc8010#appendix-A.1)
 requires a response with Content-Length. The service opens no inbound port.
+
+### Nearby printers
+
+The search sends two rounds of IPv4 multicast requests over about 2.5
+seconds. It uses [one-shot mDNS](https://www.rfc-editor.org/rfc/rfc6762#section-5.1)
+for Bonjour DNS-SD services `_ipp`, `_ipps`, `_pdl-datastream` and
+`_printer` under `_tcp.local`. It also sends a WS-Discovery 2005/04
+PrintDevice probe. There are no port scans or background searches after
+this interval. Multicast must be available on the local network.
+
+The results combine announcements from the same local IPv4 address.
+The address comes from the response source. The browser ignores remote
+metadata URLs and does not resolve advertised names. An IPP result needs
+both a service port and a valid `rp` queue path. WSD, IPPS and LPD are
+discovery-only. A secure announcement prevents automatic use of any
+plaintext endpoint at that address. When several different queues share
+an address, enter the desired queue manually. Discovery is unauthenticated.
+Check the printer's identity before applying settings.
+
+### USB printers
 
 USB enumeration on x86-64 covers printer class 7, subclass 1, protocols 1
 and 2 with a bulk OUT endpoint on the default interface setting. Reopen

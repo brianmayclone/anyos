@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Host-only synthetic print jobs. This test never opens a device or socket.
 extern crate alloc;
+#[allow(dead_code)]
+#[path = "../../libs/stdlib/src/xml.rs"]
+mod xml;
+#[path = "../../libs/stdlib/src/printing/discovery.rs"]
+mod discovery;
 #[path = "../../libs/stdlib/src/printing/ipp.rs"]
 mod ipp;
 #[path = "../../libs/stdlib/src/printing/protocol.rs"]

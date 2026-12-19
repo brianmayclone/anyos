@@ -68,6 +68,8 @@ pub(super) fn build(panel: &ui::View) {
     field.set_size(260, 30);
     field.set_text(host);
     row.add(&field);
+    layout::build_separator(&card);
+    let found = layout::build_setting_row(&card, t("Nearby printers"), false);
     let actions = ui::View::new();
     actions.set_dock(ui::DOCK_TOP);
     actions.set_margin(20, 4, 20, 12);
@@ -106,7 +108,11 @@ pub(super) fn build(panel: &ui::View) {
         }));
     };
     update(index as u32);
-    dd.on_selection_changed(move |e| update(e.index));
+    discovery::build(&found, dd, field, status, save, editable);
+    dd.on_selection_changed(move |e| {
+        save.set_enabled(editable);
+        update(e.index)
+    });
     if !editable {
         return;
     }
@@ -246,3 +252,4 @@ extern "C" fn poll(_: u32, _: u32, user: u64) {
     p.status.set_text(t(msg));
     p.status.set_tooltip(t(msg));
 }
+mod discovery;

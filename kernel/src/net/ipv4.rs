@@ -130,7 +130,12 @@ pub(super) fn send_ipv4_in(stack: &NetworkNamespace, dst: Ipv4Addr, protocol: u8
     header[5] = (id & 0xFF) as u8;
     header[6] = 0x40; // Don't Fragment flag
     header[7] = 0;
-    header[8] = 64; // TTL
+    // Discovery stays on the local link. mDNS responders expect 255.
+    header[8] = match (protocol, dst.0) {
+        (PROTO_UDP, [224, 0, 0, 251]) => 255,
+        (PROTO_UDP, [239, 255, 255, 250]) => 1,
+        _ => 64,
+    };
     header[9] = protocol;
     // Checksum = 0 initially
     header[10] = 0;

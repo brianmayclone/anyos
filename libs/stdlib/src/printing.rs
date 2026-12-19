@@ -5,6 +5,7 @@ use crate::raw::{syscall4, SYS_PRINT_RPC};
 use alloc::{vec, vec::Vec};
 #[doc(hidden)]
 pub mod ipp;
+pub mod discovery;
 #[doc(hidden)]
 pub mod protocol;
 pub use protocol::State;
