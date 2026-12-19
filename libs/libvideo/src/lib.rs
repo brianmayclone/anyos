@@ -102,6 +102,14 @@ impl AudioDecoder {
         Self::wrap(Decoder::memory(data, true)?)
     }
 
+    pub fn from_prefix(data: Arc<Vec<u8>>, length: usize) -> Option<Self> {
+        Self::wrap(Decoder::prefix(data, length, true)?)
+    }
+
+    pub fn extend_prefix(&mut self, data: Arc<Vec<u8>>) -> bool {
+        self.decoder.extend_prefix(data)
+    }
+
     fn wrap(decoder: Decoder) -> Option<Self> {
         let api = decoder.audio_api?;
         Some(Self { decoder, api })
@@ -157,7 +165,8 @@ pub struct Decoder {
     handle: NonNull<c_void>,
     info: Info,
     // Moving a Decoder must not invalidate the provider's callback context.
-    _input: Box<FileInput>,
+    input: Box<FileInput>,
+    length: u64,
 }
 impl Decoder {
     pub fn open(file: fs::File) -> Option<Self> {
@@ -188,8 +197,30 @@ impl Decoder {
     }
 
     fn memory(data: Arc<Vec<u8>>, audio: bool) -> Option<Self> {
-        let length = data.len() as u64;
-        if length == 0 || length > i32::MAX as u64 {
+        let length = data.len();
+        Self::prefix(data, length, audio)
+    }
+
+    /// The caller must bound decoding by the available packet timestamps.
+    /// The declared file length remains constant for the entire provider session.
+    pub fn from_prefix(data: Arc<Vec<u8>>, length: usize) -> Option<Self> {
+        Self::prefix(data, length, false)
+    }
+
+    pub fn extend_prefix(&mut self, data: Arc<Vec<u8>>) -> bool {
+        let Some(old) = &self.input.bytes else { return false };
+        if data.len() as u64 > self.length || !data.starts_with(old) {
+            return false;
+        }
+        // Providers call read_at synchronously. Keep the FileInput allocation
+        // stable and replace only the immutable snapshot between calls.
+        self.input.bytes = Some(data);
+        true
+    }
+
+    fn prefix(data: Arc<Vec<u8>>, length: usize, audio: bool) -> Option<Self> {
+        let length = length as u64;
+        if data.is_empty() || data.len() as u64 > length || length > i32::MAX as u64 {
             return None;
         }
         Self::open_input(
@@ -269,7 +300,8 @@ impl Decoder {
                 audio_api,
                 handle,
                 info,
-                _input: input,
+                input,
+                length,
             });
         }
         None

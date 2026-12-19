@@ -27,7 +27,8 @@ def stage(args):
                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "6",
                "-c:v", "libvpx-vp9", "-threads", "2", "-speed", "6", "-deadline", "realtime"]
     if args.mse:
-        command += ["-an", args.output / "video.webm", "-t", "6", "-vn",
+        clusters = ["-cluster_time_limit", "700"] if args.progressive else []
+        command += ["-an", *clusters, args.output / "video.webm", "-t", "6", "-vn", *clusters,
                     "-c:a", "libopus", args.output / "audio.webm"]
     else:
         command += ["-c:a", "libopus", target]
@@ -40,18 +41,21 @@ def stage(args):
     return disk
 
 
-def check_audio(path, seek):
+def check_audio(path, seek, stall):
     with wave.open(str(path), "rb") as wav:
         check(wav.getparams()[:3] == (2, 2, 48000), "expected 48 kHz stereo S16")
         samples = array.array("h", wav.readframes(wav.getnframes()))[::2]
     # Remove silence due to AC97 startup and shutdown only.
     active = [i for i in range(0, len(samples), 480) if max(map(abs, samples[i:i+480])) > 100]
-    if seek:
+    if seek or stall:
         gaps = [b - a for a, b in zip(active, active[1:]) if b - a > 480]
         # AC97 halts DMA after draining its last descriptor. QEMU's WAV
         # backend omits the stopped interval, so measure it live below.
-        check(len(gaps) <= 1, "extra dropout around seek")
-        check(390 <= len(active) <= 440, "seek audio duration mismatch")
+        check(len(gaps) <= 1, f"extra dropout around intentional pause, gap samples {gaps[:8]}")
+        if seek:
+            check(390 <= len(active) <= 440, "seek audio duration mismatch")
+        else:
+            check(595 <= len(active) <= 605, "tone duration mismatch after buffering")
         tone = array.array("h")
         for i in active:
             tone.extend(samples[i:i+480])
@@ -65,7 +69,7 @@ def check_audio(path, seek):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end, seek):
+def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -119,6 +123,34 @@ def serve_clip(clip, javascript, mse, late_end, seek):
                         load('audio/webm; codecs="opus"', '/audio.webm');
                     });
                     </script>"""
+                    if progressive:
+                        release = b"releaseTail();" if not stall else b"""
+                                setTimeout(() => {
+                                    const held = v.currentTime;
+                                    setTimeout(() => {
+                                        console.log("clip-held", held, v.currentTime);
+                                        releaseTail();
+                                    }, 300);
+                                }, 3700);
+                        """
+                        body = body.replace(b"let offset = 0;", b"""
+                            let offset = 0;
+                            let limit = Math.floor(data.length * 0.8);
+                            let pending = true;
+                            function releaseTail() {
+                                console.log("clip-prefix", url, offset, data.length);
+                                limit = data.length;
+                                if (!b.updating) next();
+                            }
+                            v.addEventListener("timeupdate", () => {
+                                if (!pending || v.currentTime <= 0) return;
+                                pending = false;
+                                """ + release + b"""
+                            });
+                        """).replace(b"const part = data.subarray(offset, offset + 32768);", b"""
+                            if (offset >= limit) return;
+                            const part = data.subarray(offset, Math.min(limit, offset + 32768));
+                        """)
                     if late_end:
                         body = body.replace(b"if (++completed === 2) ms.endOfStream();", b"""
                             if (++completed === 2) {
@@ -184,11 +216,18 @@ def main():
     parser.add_argument("--embedded", action="store_true",
                         help="Click a video in a page served over QEMU user networking")
     parser.add_argument("--mse", action="store_true", help="Append separate VP9 and Opus buffers")
+    parser.add_argument("--progressive", action="store_true",
+                        help="Withhold the last 20 percent of each track until playback advances")
+    parser.add_argument("--stall", action="store_true",
+                        help="Delay both tails until the playback clock runs out of buffered data")
     parser.add_argument("--late-end", action="store_true",
                         help="Keep MediaSource open until the first advancing timeupdate")
     parser.add_argument("--seek", action="store_true", help="Pause at 1s, seek to 3s and resume")
     args = parser.parse_args()
-    args.mse |= args.late_end or args.seek
+    if args.stall and args.seek:
+        parser.error("--stall and --seek measure separate interruptions")
+    args.progressive |= args.stall
+    args.mse |= args.late_end or args.seek or args.progressive
     args.javascript |= args.mse
     args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
@@ -196,8 +235,9 @@ def main():
         args.audio_capture = args.output / "audio.wav"
         disk = stage(args)
         qmp = str(args.output / "qmp") if args.embedded else None
-        origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end, args.seek) if args.embedded
-                  else nullcontext("file:///System/media.webm"))
+        origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end,
+                             args.seek, args.progressive, args.stall)
+                  if args.embedded else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
             for c in "/Applications/Surf.app " + url:
@@ -230,6 +270,13 @@ def main():
                 if args.seek:
                     check(b"clip-paused true 1" in log and b"clip-seeked true 3" in log
                           and b"clip-resumed false" in log, "pause/seek/resume failed")
+                if args.progressive:
+                    for track in (b"audio", b"video"):
+                        prefix = re.search(rb"clip-prefix /?" + track + rb"\.webm (\d+) (\d+)", log)
+                        check(prefix and 0 < int(prefix[1]) < int(prefix[2]), "missing progressive playback")
+                if args.stall:
+                    held = re.search(rb"clip-held ([0-9.]+) ([0-9.]+)", log)
+                    check(held and 2 < float(held[1]) < 4 and held[1] == held[2], "clock advanced while buffering")
                 if args.late_end:
                     check(b"clip-before-end " in log, "playback did not advance before endOfStream")
             time.sleep(.5)
@@ -240,12 +287,16 @@ def main():
             check(117 <= shown <= 132 and 187200 <= frames <= 211200, "seek did not skip 2 seconds")
             check(dropped <= 2 and gap <= 100, "stutter outside seek")
         else:
-            check(shown + dropped == 180 and dropped <= 2 and gap <= 100, "video stutter")
+            check(shown + dropped == 180 and dropped <= 2, "video frame loss")
+            if args.stall:
+                check(500 <= gap <= 2200, "expected one buffering pause")
+            else:
+                check(gap <= 100, "video stutter")
             check(frames == 288000, "audio frame count mismatch")
         a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in range(2)]
         diff = ImageChops.difference(a, b).convert("L").histogram()
         check(sum(diff[30:]) > 2000, "no visible motion")
-        check_audio(args.audio_capture, args.seek)
+        check_audio(args.audio_capture, args.seek, args.stall)
 
 
 if __name__ == "__main__":

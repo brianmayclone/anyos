@@ -38,42 +38,39 @@ struct Track {
     bytes: Arc<Vec<u8>>,
     updating: bool,
     checkpoint: usize,
+    progress: Option<(usize, u64)>,
 }
 
-// A finite WebM declares the exact outer Segment size. Do not scan media
-// payloads for magic values, or assume a truncated or live segment is complete.
-fn complete_webm(bytes: &[u8]) -> bool {
-    fn element_end(data: &[u8], id: &[u8]) -> Option<usize> {
-        let size = data.strip_prefix(id)?;
-        let width = size.first()?.leading_zeros() as usize + 1;
-        if width > 8 {
-            return None;
-        }
-        let mut length = 0u64;
-        for byte in size.get(..width)? {
-            length = (length << 8) | u64::from(*byte);
-        }
-        let mask = (1u64 << (7 * width)) - 1;
-        length &= mask;
-        if length == mask {
-            return None;
-        }
-        (id.len() + width).checked_add(usize::try_from(length).ok()?)
-    }
-    let Some(segment) = element_end(bytes, b"\x1a\x45\xdf\xa3").and_then(|n| bytes.get(n..)) else {
-        return false;
-    };
-    element_end(segment, b"\x18\x53\x80\x67") == Some(segment.len())
+mod webm;
+use webm::complete as complete_webm;
+
+#[derive(Clone, Copy)]
+pub struct Growing {
+    pub video_size: usize,
+    pub audio_size: usize,
+    pub buffered_ms: u64,
 }
 
 impl Source {
+    fn growing(&self) -> Option<Growing> {
+        if self.ended || self.tracks.iter().any(|t| !t.webm || t.updating) {
+            return None;
+        }
+        let video = self.tracks.iter().find(|t| !t.audio)?;
+        let (video_size, video_ms) = video.progress?;
+        let (audio_size, audio_ms) = match self.tracks.iter().find(|t| t.audio) {
+            Some(audio) => audio.progress?,
+            None => (video_size, video_ms),
+        };
+        let buffered_ms = video_ms.min(audio_ms);
+        (buffered_ms != u64::MAX).then_some(Growing { video_size, audio_size, buffered_ms })
+    }
+
     fn ready(&self) -> bool {
         self.ended
             || (self.tracks.iter().any(|t| !t.audio)
-                && self
-                    .tracks
-                    .iter()
-                    .all(|t| t.webm && !t.updating && complete_webm(&t.bytes)))
+                && self.tracks.iter().all(|t| t.webm && !t.updating && complete_webm(&t.bytes)))
+            || self.growing().is_some()
     }
 
     fn wake(&mut self, vm: &mut Vm) {
@@ -172,6 +169,10 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return JsValue::Undefined;
         }
         track.updating = false;
+        // Parse once per completed append, never on every presentation tick.
+        if track.webm {
+            track.progress = webm::buffered(&track.bytes);
+        }
         object.set_property("updating".into(), JsValue::Bool(false));
         notify(vm, object, "updateend");
         if let Some(source) = store
@@ -378,6 +379,7 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         bytes: Arc::new(Vec::new()),
         updating: false,
         checkpoint: 0,
+        progress: None,
     });
     list(source);
     object
@@ -510,6 +512,7 @@ fn end(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 pub enum MediaInput {
     Pending,
     Ready {
+        growing: Option<Growing>,
         video: Arc<Vec<u8>>,
         audio: Option<Arc<Vec<u8>>>,
     },
@@ -535,6 +538,10 @@ impl WebView {
     }
 
     pub fn media_input(&self, id: usize, url: &str) -> MediaInput {
+        self.media_snapshot(id, url, true)
+    }
+
+    pub fn media_snapshot(&self, id: usize, url: &str, wait: bool) -> MediaInput {
         let runtime = &self.js_runtime;
         let queue = runtime.media.borrow();
         let mut store = queue.store.borrow_mut();
@@ -545,7 +552,7 @@ impl WebView {
             return MediaInput::Missing;
         };
         if !source.ready() {
-            source.waiting = true;
+            source.waiting |= wait;
             return MediaInput::Pending;
         }
         let Some(video) = source
@@ -556,6 +563,7 @@ impl WebView {
             return MediaInput::Missing;
         };
         MediaInput::Ready {
+            growing: source.growing(),
             video: video.bytes.clone(),
             audio: source
                 .tracks

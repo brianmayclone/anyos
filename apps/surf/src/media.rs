@@ -6,6 +6,7 @@ use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use anyos_std::{audio, fs::File, sys::uptime_ms};
 use libanyui_client::{Canvas, Widget};
 use libvideo::{AudioDecoder, Decoder};
+use libwebview::js::media::source::{Growing, MediaInput};
 use libwebview::{
     js::media::{VideoEvent, VideoUpdate},
     WebView,
@@ -39,6 +40,7 @@ enum Target {
 
 pub struct Player {
     target: Target,
+    growing: Option<Growing>,
     decoder: Decoder,
     audio: Option<AudioDecoder>,
     pending: Vec<i16>,
@@ -74,6 +76,7 @@ impl Player {
     ) -> Self {
         Self {
             target,
+            growing: None,
             clock: Playback::new(decoder.fps_milli(), decoder.duration_ms()),
             decoder,
             audio,
@@ -122,6 +125,39 @@ impl Player {
                 duration_ms: self.clock.duration,
             });
         }
+    }
+
+    // Refresh only between JS runs. Neither decoder can observe a partially
+    // appended chunk, and no seek can reach an unavailable cue at the tail.
+    fn refresh_prefix(&mut self, view: &WebView) -> Result<(), ()> {
+        let Some(old) = self.growing else { return Ok(()) };
+        let Target::Embedded(node, ref src, _) = self.target else { return Err(()) };
+        let (video, audio, growing) = match view.media_snapshot(node, src, false) {
+            MediaInput::Ready { video, audio, growing } => (video, audio, growing),
+            MediaInput::Pending => return Ok(()),
+            MediaInput::Missing => return Err(()),
+        };
+        if let Some(next) = growing {
+            if next.video_size != old.video_size || next.audio_size != old.audio_size {
+                return Err(());
+            }
+            if next.buffered_ms <= old.buffered_ms {
+                return Ok(());
+            }
+        } else if video.len() != old.video_size
+            || audio.as_ref().unwrap_or(&video).len() != old.audio_size {
+            return Err(());
+        }
+        let audio = audio.unwrap_or_else(|| video.clone());
+        if !self.decoder.extend_prefix(video)
+            || self.audio.as_mut().is_some_and(|track| !track.extend_prefix(audio)) {
+            return Err(());
+        }
+        self.growing = growing;
+        if !self.clock.playing && !self.paused && self.visible {
+            self.clock.set_playing(uptime_ms(), true);
+        }
+        Ok(())
     }
 
     fn apply_seek(&mut self, view: &mut WebView) {
@@ -178,7 +214,12 @@ impl Player {
                 }
             }
             let start = self.pcm_start + self.consumed as u64 / 48;
-            if start > now + 65 {
+            // Drain the audio lead as we approach a buffering pause. Otherwise
+            // the device runs ahead of the frozen clock and restarts with a
+            // single packet instead of the usual queue of several packets.
+            if start > now + 65
+                || self.growing.is_some_and(|p| start + 450 >= p.buffered_ms)
+            {
                 break;
             }
             if start + 120 < now {
@@ -207,6 +248,10 @@ impl Player {
             return Ok(());
         }
         let now = uptime_ms();
+        if self.growing.is_some_and(|p| self.clock.position + 450 >= p.buffered_ms) {
+            self.clock.set_playing(now, false);
+            return Ok(());
+        }
         let dropped = self.clock.dropped;
         let change = self
             .clock
@@ -350,17 +395,20 @@ fn tick() {
 pub enum Source<'a> {
     File(&'a str),
     Response(Vec<u8>),
-    Tracks(Arc<Vec<u8>>, Option<Arc<Vec<u8>>>),
+    Tracks(Arc<Vec<u8>>, Option<Arc<Vec<u8>>>, Option<Growing>),
 }
 
 impl Source<'_> {
     fn decode(self) -> Option<(Decoder, Option<AudioDecoder>, [Vec<u32>; 2])> {
         let (decoder, audio) = match self {
-            Self::Response(bytes) => return Self::Tracks(Arc::new(bytes), None).decode(),
-            Self::Tracks(body, audio_track) => {
-                let decoder = Decoder::from_bytes(body.clone())?;
+            Self::Response(bytes) => return Self::Tracks(Arc::new(bytes), None, None).decode(),
+            Self::Tracks(body, audio_track, growing) => {
+                let size = growing.map_or(body.len(), |p| p.video_size);
+                let decoder = Decoder::from_prefix(body.clone(), size)?;
                 let audio = if audio::audio_is_available() {
-                    AudioDecoder::from_bytes(audio_track.unwrap_or(body))
+                    let audio = audio_track.unwrap_or(body);
+                    let size = growing.map_or(audio.len(), |p| p.audio_size);
+                    AudioDecoder::from_prefix(audio, size)
                 } else {
                     None
                 };
@@ -470,7 +518,16 @@ pub fn drain_commands(index: usize) {
     }
     let tab = &mut state().tabs[index];
     if let Some(player) = tab.media.as_mut() {
-        player.apply_seek(&mut tab.webview);
+        if player.refresh_prefix(&tab.webview).is_err() {
+            player.growing = None;
+            player.paused = true;
+            player.visible(player.visible);
+            player.notify(&mut tab.webview, VideoEvent::Failed);
+            return;
+        }
+        if player.growing.is_none() {
+            player.apply_seek(&mut tab.webview);
+        }
     }
     if commands.is_empty() {
         return;
@@ -546,10 +603,9 @@ fn start(index: usize, node_id: usize, src: String, toggle: bool) {
         }
     }
     if src.starts_with("blob:") {
-        use libwebview::js::media::source::MediaInput;
         match tab.webview.media_input(node_id, &src) {
-            MediaInput::Ready { video, audio } => {
-                mount(index, node_id, &src, Some(Source::Tracks(video, audio)));
+            MediaInput::Ready { video, audio, growing } => {
+                mount(index, node_id, &src, Some(Source::Tracks(video, audio, growing)));
             }
             MediaInput::Missing => signal(&mut tab.webview, node_id, VideoEvent::Failed),
             MediaInput::Pending => (),
@@ -641,6 +697,10 @@ fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>) {
     let tab = &mut st.tabs[index];
     let controls = tab.webview.video_controls_source(node_id).is_some();
     let muted = tab.webview.video_muted(node_id);
+    let growing = match &source {
+        Some(Source::Tracks(_, _, progress)) => *progress,
+        _ => None,
+    };
     if let Some((decoder, audio, frame)) = source.and_then(Source::decode) {
         if let Some(player) = tab.media.as_ref() {
             player.notify(&mut tab.webview, VideoEvent::Paused);
@@ -654,6 +714,7 @@ fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>) {
             if muted { None } else { audio },
             frame,
         );
+        player.growing = growing;
         player.visible(index == st.active_tab);
         st.tabs[index].media = Some(player);
         st.tabs[index].status_text = String::from(if controls {

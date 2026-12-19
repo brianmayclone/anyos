@@ -100,12 +100,22 @@ Der Gasttest prüft die Wiedergabe direkt adressierbarer Videos.
 
 Mit `--mse` übergibt die Testseite getrennte VP9- und Opus-Spuren in
 32-KiB-Blöcken über `SourceBuffer.appendBuffer()`. Surf unterstützt
-abgeschlossene, unverschlüsselte Medien mit einer Videospur und optionalem
+unverschlüsselte Medien mit einer Videospur und optionalem
 Ton im selben oder einem eigenen Puffer. Pro Dokument stehen insgesamt
 64 MiB für die Mediendaten zur Verfügung. Bei WebM mit festgelegter
-Segmentlänge kann Surf starten, sobald alle Spuren vollständig vorliegen.
+Segmentlänge kann Surf bei laufender Pufferung starten. Dazu muss jede
+Spur vollständig sein oder auswertbare, vollständige Cluster mit Zeitstempeln
+bis mindestens 2,5 Sekunden enthalten. Sind weniger als 450 ms gesichert,
+wartet die Wiedergabe auf weitere Daten. Beide Decoder behalten ihre
+Position. Sprünge werden nach dem vollständigen Laden ausgeführt.
 Bei unbekannter Länge und anderen Containern wartet Surf weiterhin auf
 `MediaSource.endOfStream()`.
+
+Mit `--progressive` übergibt die Seite zunächst 80 Prozent jeder Spur
+an die MediaSource. Erst wenn die Wiedergabezeit voranschreitet, folgen
+die restlichen Daten. Mit `--stall` verzögert der Test diese Übergabe
+zusätzlich und kontrolliert, ob die Uhr beim Nachladen stehen bleibt
+und die Wiedergabe anschließend vollständig endet.
 
 Mit `--late-end` schließt die Seite die MediaSource erst nach der ersten
 sichtbaren Änderung von `currentTime`. Mit `--seek` pausiert sie nach etwa
@@ -114,8 +124,8 @@ einer Sekunde, setzt `currentTime` auf drei Sekunden und wartet auf
 in der Pause, anschließend das Fortsetzen bis zum Ende. Beide Optionen
 lassen sich kombinieren.
 
-Laufendes Nachladen während der Wiedergabe und das Entfernen alter
-Segmente sind noch offen. Die erzeugten Testclips prüfen den Browser
+Das Entfernen alter Segmente und unbegrenzte Livestreams sind noch offen.
+Die erzeugten Testclips prüfen den Browser
 und die Audioausgabe im Gast. Den Stand der öffentlichen YouTube-Seiten
 und der dortigen Medienanfragen dokumentiert
 [Issue #771](https://github.com/brianmayclone/anyos/issues/771).
