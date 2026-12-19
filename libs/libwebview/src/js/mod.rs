@@ -2412,6 +2412,8 @@ impl JsRuntime {
             "EventTarget",
             "CustomEvent",
             "Event",
+            "AnimationEvent",
+            "TransitionEvent",
             "MouseEvent",
             "KeyboardEvent",
             "InputEvent",

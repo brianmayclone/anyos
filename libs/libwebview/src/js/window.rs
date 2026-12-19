@@ -673,7 +673,16 @@ pub fn make_window(
     xhr::install(vm, &mut obj, event_target_proto.clone());
     obj.set(String::from("Range"), super::selection::range_constructor(vm));
     obj.set(String::from("EventTarget"), event_target_ctor);
-    obj.set(String::from("Event"), native_ctor_fn("Event", win_event));
+    let event = make_native_constructor(vm, "Event", win_event, None);
+    if let JsValue::Object(proto) = vm.get_property_with_proto(&event, "prototype") {
+        obj.set("AnimationEvent".into(), make_native_constructor(
+            vm, "AnimationEvent", win_animation_event, Some(proto.clone()),
+        ));
+        obj.set("TransitionEvent".into(), make_native_constructor(
+            vm, "TransitionEvent", win_transition_event, Some(proto),
+        ));
+    }
+    obj.set(String::from("Event"), event);
     obj.set(
         String::from("CustomEvent"),
         native_ctor_fn("CustomEvent", win_custom_event),
@@ -2213,6 +2222,42 @@ fn win_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
     event
+}
+
+fn css_event(vm: &mut Vm, args: &[JsValue], field: &str) -> JsValue {
+    let event = win_event(vm, args);
+    let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    for key in [field, "pseudoElement"] {
+        event.set_property(key.into(), opt_str(options.get_property(key), ""));
+    }
+    event.set_property("elapsedTime".into(), opt_num(options.get_property("elapsedTime"), 0.));
+    event
+}
+
+fn win_animation_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    css_event(vm, args, "animationName")
+}
+
+fn win_transition_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    css_event(vm, args, "propertyName")
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn css_event_constructors_inherit_event_and_accept_init() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const a = new AnimationEvent('animationstart', {
+            animationName:'fade', elapsedTime:1.5, pseudoElement:'::before', bubbles:true
+        });
+        console.log(a instanceof AnimationEvent, a instanceof Event, a.hasOwnProperty('type'),
+                    a.animationName, a.elapsedTime, a.pseudoElement, a.bubbles);
+        const t = new TransitionEvent('transitionend', {propertyName:'opacity'});
+        console.log(t instanceof TransitionEvent, t instanceof Event, t.propertyName,
+                    t.elapsedTime, t.pseudoElement === '');
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true true true fade 1.5 ::before true true true opacity 0 true");
 }
 
 fn win_mouse_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
