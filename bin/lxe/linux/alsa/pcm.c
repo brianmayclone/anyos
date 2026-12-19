@@ -44,11 +44,30 @@ static snd_pcm_sframes_t transfer(snd_pcm_ioplug_t *io,
     if (!frames) return 0;
     const unsigned char *p = areas[0].addr;
     p += areas[0].first / 8 + offset * 4;
-    long written = syscall(ANYOS_PCM, 1, p, frames > 4096 ? 4096 : frames);
-    if (written < 0) return -errno;
-    if (!written) return -EAGAIN;
-    out->submitted += written;
-    return written;
+    // ALSA's rate converter commits whole mmap periods. A blocking slave
+    // must not expose temporary FIFO pressure as a short commit: doing so
+    // makes the converter fail with EIO. Preserve the accepted prefix and
+    // offer only its suffix on retry. Nonblocking clients never sleep here.
+    snd_pcm_uframes_t done = 0;
+    unsigned stalls = 0;
+    while (done < frames) {
+        snd_pcm_uframes_t count = frames - done;
+        if (count > 4096) count = 4096;
+        long n = syscall(ANYOS_PCM, 1, p + 4 * done, count);
+        if (n < 0) return done ? (snd_pcm_sframes_t)done : -errno;
+        if (!n) {
+            if (io->nonblock) return done ? (snd_pcm_sframes_t)done : -EAGAIN;
+            if (++stalls >= 1000)
+                return done ? (snd_pcm_sframes_t)done : -ETIMEDOUT;
+            usleep(2000);
+            continue;
+        }
+        done += n;
+        out->submitted += n;
+        stalls = 0;
+        if (io->nonblock) break;
+    }
+    return (snd_pcm_sframes_t)done;
 }
 
 static int finish(snd_pcm_ioplug_t *io) {

@@ -102,3 +102,38 @@ Die HDA-Werte der älteren Einzelmessung oben lassen sich aktuell unter
 QEMU 10.2.1 auf Basis 71cc5423e mit und ohne Mixer nicht bestätigen.
 Der getrennte Test liefert 540/540/590 ms für die drei Stereoabschnitte.
 Siehe [#963](https://github.com/brianmayclone/anyos/issues/963).
+
+## LXE und ALSA
+
+Der Hosttest prüft den realen ALSA-Callback bei teilweise gefülltem Puffer,
+Zeitüberschreitung und Fehlern. Er benötigt einen Linux-Host mit
+`libasound2-dev`. Das zweite Programm ist ein Linux-x86-64-Gasttest.
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -DPIC tests/audio/alsa_partial.c -lasound -o build/alsa-partial
+build/alsa-partial
+cc -O2 -Wall -Wextra -Werror tests/audio/lxe_alsa.c -lasound -lm -o build/tone
+```
+
+Für den Gasttest das Programm als `/opt/tone` in das LXE-Dateisystem eines
+privaten Overlays kopieren. LXE benötigt `libasound2`, `libasound2-data`,
+die mitgelieferte anyOS-ALSA-Konfiguration und das aktuelle PCM-Modul.
+Den Gast mit AC97 und privater WAV-Ausgabe wie in `playback.py` starten.
+Als Standardnutzer nacheinander ausführen und jeweils auf das Ende warten.
+
+```sh
+lxe run --user /opt/tone
+lxe run --user /opt/tone mono
+```
+
+Nach dem Beenden der VM die Ausgabe auf dem Host prüfen.
+
+```sh
+python3 tests/audio/playback.py --lxe-result build/pcm.wav
+```
+
+Die erste Spur umfasst 96 000 Stereoframes bei 48 kHz mit 400 Hz links
+und 800 Hz rechts. Die zweite umfasst 88 200 Monoframes bei 44,1 kHz.
+ALSA wandelt sie auf 48 kHz um und gibt auf beiden Kanälen 600 Hz aus.
+Für beide Spuren prüft die Auswertung die Dauer von je zwei Sekunden
+mit 20 ms Toleranz, die Kanalbelegung, die Reihenfolge und Aussetzer.

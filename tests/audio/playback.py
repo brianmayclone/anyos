@@ -83,7 +83,7 @@ def play(args, work, card):
     return wav
 
 
-def analyze(wav):
+def analyze(wav, *, lxe=False):
     """Classify both channels by spectral energy in 10 ms windows."""
     with wave.open(str(wav), "rb") as w:
         check((w.getframerate(), w.getsampwidth(), w.getnchannels()) == (48000, 2, 2),
@@ -93,7 +93,8 @@ def analyze(wav):
         pcm.byteswap()
 
     n = 480
-    expected = TONES + [(900, 900)]
+    expected = [(400, 800), (600, 600)] if lxe else TONES + [(900, 900)]
+    durations = (2000, 2000) if lxe else (600, 600, 600, 400)
     freqs = {f for pair in expected for f in pair}
     tables = {f: [[trig(math.tau * i * f / 48000) for i in range(n)]
                   for trig in (math.cos, math.sin)] for f in freqs}
@@ -113,13 +114,16 @@ def analyze(wav):
     times = [10 * blocks.count(pair) for pair in expected]
     print(f"{wav.name}: {dict(zip(expected, times))} ms, "
           f"peak {max(map(abs, pcm), default=0)}/32768", flush=True)
-    for pair, duration, target in zip(expected, times, (600, 600, 600, 400)):
+    for pair, duration, target in zip(expected, times, durations):
         check(abs(duration - target) <= 20, f"{pair}: {duration} ms instead of {target} ms")
     known = [pair for pair in blocks if pair in expected]
     check(known == sorted(known, key=expected.index), "unexpected tone order or repeated samples")
-    start = blocks.index(expected[0])
-    stop = len(blocks) - blocks[::-1].index(expected[2])
-    check(abs(10 * (stop - start) - 1800) <= 20, "stereo playback speed or gap")
+    spans = [(0, 0), (1, 1)] if lxe else [(0, 2)]
+    for first, last in spans:
+        start = blocks.index(expected[first])
+        stop = len(blocks) - blocks[::-1].index(expected[last])
+        target = sum(durations[first:last + 1])
+        check(abs(10 * (stop - start) - target) <= 20, "playback speed or gap")
     check(sum(pair != (0, 0) and pair not in expected for pair in blocks) <= 8,
           "unexpected sound or channel distortion")
     check(max(map(abs, pcm), default=0) < 32767, "clipped PCM")
@@ -132,7 +136,12 @@ def main():
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--card", choices=CARDS)
+    parser.add_argument("--lxe-result", type=Path,
+                        help="analyze an offline LXE stereo and mono WAV sink from lxe_alsa.c")
     args = parser.parse_args()
+    if args.lxe_result:
+        analyze(args.lxe_result, lxe=True)
+        return
     args.image = args.image.resolve(strict=True)
     work = (args.output or Path(tempfile.mkdtemp(prefix="audio-", dir="build"))).resolve()
     work.mkdir(parents=True, exist_ok=True)
