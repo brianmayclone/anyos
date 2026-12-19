@@ -55,7 +55,7 @@ def check_audio(path):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse):
+def serve_clip(clip, javascript, mse, late_end):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -109,6 +109,16 @@ def serve_clip(clip, javascript, mse):
                         load('audio/webm; codecs="opus"', '/audio.webm');
                     });
                     </script>"""
+                    if late_end:
+                        body = body.replace(b"if (++completed === 2) ms.endOfStream();", b"""
+                            if (++completed === 2) {
+                                v.addEventListener("timeupdate", () => {
+                                    if (v.currentTime > 0 && ms.readyState === "open") {
+                                        console.log("clip-before-end", v.currentTime);
+                                        ms.endOfStream();
+                                    }
+                                });
+                            }""")
                 mime = "text/html"
             elif self.path in tracks:
                 mime, body = tracks[self.path]
@@ -144,7 +154,10 @@ def main():
     parser.add_argument("--embedded", action="store_true",
                         help="Click a video in a page served over QEMU user networking")
     parser.add_argument("--mse", action="store_true", help="Append separate VP9 and Opus buffers")
+    parser.add_argument("--late-end", action="store_true",
+                        help="Keep MediaSource open until the first advancing timeupdate")
     args = parser.parse_args()
+    args.mse |= args.late_end
     args.javascript |= args.mse
     args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
@@ -152,7 +165,7 @@ def main():
         args.audio_capture = args.output / "audio.wav"
         disk = stage(args)
         qmp = str(args.output / "qmp") if args.embedded else None
-        origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse) if args.embedded
+        origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end) if args.embedded
                   else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -174,6 +187,8 @@ def main():
                 guest.wait(rb"clip-end true 6", 5)
                 log = guest.log.read_bytes()
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
+                if args.late_end:
+                    check(b"clip-before-end " in log, "playback did not advance before endOfStream")
             time.sleep(.5)
         print(match[0].decode().strip())
         shown, dropped, duration, frames, gap = map(int, match.groups())

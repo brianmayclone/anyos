@@ -34,9 +34,56 @@ struct Source {
 struct Track {
     object: JsValue,
     audio: bool,
+    webm: bool,
     bytes: Arc<Vec<u8>>,
     updating: bool,
     checkpoint: usize,
+}
+
+// A finite WebM declares the exact outer Segment size. Do not scan media
+// payloads for magic values, or assume a truncated or live segment is complete.
+fn complete_webm(bytes: &[u8]) -> bool {
+    fn element_end(data: &[u8], id: &[u8]) -> Option<usize> {
+        let size = data.strip_prefix(id)?;
+        let width = size.first()?.leading_zeros() as usize + 1;
+        if width > 8 {
+            return None;
+        }
+        let mut length = 0u64;
+        for byte in size.get(..width)? {
+            length = (length << 8) | u64::from(*byte);
+        }
+        let mask = (1u64 << (7 * width)) - 1;
+        length &= mask;
+        if length == mask {
+            return None;
+        }
+        (id.len() + width).checked_add(usize::try_from(length).ok()?)
+    }
+    let Some(segment) = element_end(bytes, b"\x1a\x45\xdf\xa3").and_then(|n| bytes.get(n..)) else {
+        return false;
+    };
+    element_end(segment, b"\x18\x53\x80\x67") == Some(segment.len())
+}
+
+impl Source {
+    fn ready(&self) -> bool {
+        self.ended
+            || (self.tracks.iter().any(|t| !t.audio)
+                && self
+                    .tracks
+                    .iter()
+                    .all(|t| t.webm && !t.updating && complete_webm(&t.bytes)))
+    }
+
+    fn wake(&mut self, vm: &mut Vm) {
+        if self.waiting && self.ready() {
+            if let (Some(node), Some(bridge)) = (self.node, get_bridge(vm)) {
+                self.waiting = false;
+                bridge.media.borrow_mut().requests.push((node, true));
+            }
+        }
+    }
 }
 
 fn store(vm: &mut Vm) -> Option<Rc<RefCell<Store>>> {
@@ -127,6 +174,13 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         track.updating = false;
         object.set_property("updating".into(), JsValue::Bool(false));
         notify(vm, object, "updateend");
+        if let Some(source) = store
+            .sources
+            .iter_mut()
+            .find(|source| source.tracks.iter().any(|t| t.object.strict_eq(object)))
+        {
+            source.wake(vm);
+        }
     }
     let previous = core::mem::replace(&mut vm.current_this, object.clone());
     let event = JsValue::new_object();
@@ -317,6 +371,10 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     source.tracks.push(Track {
         object: object.clone(),
         audio,
+        webm: mime
+            .split(';')
+            .next()
+            .is_some_and(|ty| ty.trim().to_ascii_lowercase().ends_with("/webm")),
         bytes: Arc::new(Vec::new()),
         updating: false,
         checkpoint: 0,
@@ -383,9 +441,8 @@ fn append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     else {
         return fail(vm, "InvalidStateError");
     };
-    let Some(bytes) = Arc::get_mut(&mut track.bytes) else {
-        return fail(vm, "InvalidStateError");
-    };
+    // A decoder may hold a snapshot while the open source accepts more data.
+    let bytes = Arc::make_mut(&mut track.bytes);
     if bytes.try_reserve(length).is_err() {
         return fail(vm, "QuotaExceededError");
     }
@@ -446,11 +503,7 @@ fn end(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         .object
         .set_property("readyState".into(), JsValue::String("ended".into()));
     notify(vm, &source.object, "sourceended");
-    if core::mem::take(&mut source.waiting) {
-        if let (Some(node), Some(bridge)) = (source.node, get_bridge(vm)) {
-            bridge.media.borrow_mut().requests.push((node, true));
-        }
-    }
+    source.wake(vm);
     JsValue::Undefined
 }
 
@@ -491,7 +544,7 @@ impl WebView {
         }) else {
             return MediaInput::Missing;
         };
-        if !source.ended {
+        if !source.ready() {
             source.waiting = true;
             return MediaInput::Pending;
         }
@@ -620,5 +673,21 @@ fn decoding_info_checks_actual_video_and_audio_capabilities() {
             result,
             alloc::format!("{enabled} false false false false false")
         );
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_finite_webm_requires_all_declared_bytes() {
+    let clip = b"\x1a\x45\xdf\xa3\x81\x01\x18\x53\x80\x67\x40\x02ab";
+    for cut in 0..clip.len() {
+        assert!(!complete_webm(&clip[..cut]));
+    }
+    assert!(complete_webm(clip));
+    for size in [0, 0xff, 0x7f] {
+        let mut data = *clip;
+        data[10] = size;
+        data[11] = 0xff;
+        assert!(!complete_webm(&data));
     }
 }
