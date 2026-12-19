@@ -50,7 +50,7 @@ pub(super) struct WindowState {
 const MAX_THREAD_ROOTS: usize = 32;
 #[derive(Default)]
 pub(super) struct Desktop {
-    session: u32,
+    pub(super) session: u32,
     pointer_watched: bool,
     session_watched: bool,
     last_input: bool,

@@ -578,6 +578,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
     }
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
+    let logged_in = security::authenticated(uid);
     let mut names = NAMES.lock();
     names.retain(|entry| entry.state.live());
     let existing = names
@@ -589,7 +590,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
             drop(names);
             return fail(6);
         }
-        if !policy.permits(uid, gid, access) {
+        if !policy.permits_sync(uid, gid, logged_in, access) {
             drop(names);
             return fail(5);
         }

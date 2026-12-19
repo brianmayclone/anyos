@@ -121,7 +121,25 @@ pub(super) fn attributes(attrs: u64) -> Result<(u64, bool), u32> {
     Ok((descriptor, inherit != 0))
 }
 
+/// Only the compositor can establish a logged-in desktop generation. A UID
+/// alone (including UID zero) is not sufficient, nor can a PE claim a SID.
+/// Keep unknown, guest and anonymous accounts out of Authenticated Users.
+pub(super) fn authenticated(uid: u16) -> bool {
+    let active = crate::syscall::handlers::sys_desktop_session(0);
+    if active == 0 || active as u16 != uid {
+        return false;
+    }
+    let Some(pd) = super::current_process_pd() else { return false };
+    if !super::WXE_PROCESSES.lock().iter().any(|p| p.pd == pd && p.ui.session == active) {
+        return false;
+    }
+    let Some(account) = crate::task::users::lookup_uid(uid) else { return false };
+    let name = account.username_str();
+    !name.is_empty() && !["guest", "anonymous", "nobody"].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
 enum Trustee {
+    Authenticated,
     Everyone,
     OwnerRights,
     Administrators,
@@ -144,6 +162,7 @@ impl Trustee {
         let rid = |r: &[u8]| u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
         Ok(match &bytes[2..] {
             [0, 0, 0, 0, 0, 1, 0, 0, 0, 0] => Self::Everyone,
+            [0, 0, 0, 0, 0, 5, 11, 0, 0, 0] => Self::Authenticated,
             [0, 0, 0, 0, 0, 3, 4, 0, 0, 0] => Self::OwnerRights,
             [0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0] => Self::Administrators,
             [0, 0, 0, 0, 0, 22, 1, 0, 0, 0, r @ ..] if r.len() == 4 => Self::User(rid(r)),
@@ -152,9 +171,10 @@ impl Trustee {
         })
     }
 
-    fn matches(&self, uid: u16, gid: u16, owner: bool) -> bool {
+    fn matches(&self, uid: u16, gid: u16, owner: bool, logged_in: bool) -> bool {
         match self {
             Self::Everyone => true,
+            Self::Authenticated => logged_in,
             Self::OwnerRights => owner,
             Self::Administrators => uid == 0,
             Self::User(id) => *id == u32::from(uid),
@@ -335,10 +355,16 @@ impl Policy {
 
     pub(super) fn permits(&self, uid: u16, gid: u16, remaining: u32) -> bool {
         // Per-user namespace objects are visible only to their owner.
-        self.check(uid, gid, true, remaining)
+        self.check(uid, gid, true, false, remaining)
     }
 
-    fn check(&self, uid: u16, gid: u16, owner: bool, mut remaining: u32) -> bool {
+    // A synchronized object uses the caller's own desktop token. RPC ports
+    // and services have separate principals, never infer them from this token.
+    pub(super) fn permits_sync(&self, uid: u16, gid: u16, logged_in: bool, remaining: u32) -> bool {
+        self.check(uid, gid, true, logged_in, remaining)
+    }
+
+    fn check(&self, uid: u16, gid: u16, owner: bool, logged_in: bool, mut remaining: u32) -> bool {
         // Same as GetTokenInformation(TokenIntegrityLevel) in win32/token.c.
         let caller = if uid == 0 { 0x3000 } else { 0x2000 };
         if caller < self.port_integrity {
@@ -351,7 +377,7 @@ impl Policy {
             remaining &= !(READ_CONTROL | WRITE_DAC);
         }
         for rule in rules {
-            if rule.mask & remaining == 0 || !rule.trustee.matches(uid, gid, owner) {
+            if rule.mask & remaining == 0 || !rule.trustee.matches(uid, gid, owner, logged_in) {
                 continue;
             }
             if rule.deny {
@@ -388,7 +414,7 @@ pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
     let mut access = 0;
     for bit in 0..20 {
         let right = 1 << bit;
-        if right & Kind::Service.all() != 0 && policy.check(uid, gid, uid == 0, right) {
+        if right & Kind::Service.all() != 0 && policy.check(uid, gid, uid == 0, false, right) {
             access |= right;
         }
     }

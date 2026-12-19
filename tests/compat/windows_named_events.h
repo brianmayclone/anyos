@@ -20,6 +20,25 @@ static int test_named_events(void) {
     TestSecurityAttributes sa;
     sa.length = sizeof sa;
     sa.inherit = 0;
+    // The guest runs under a logged-in desktop. An AU-only event can be
+    // reopened but an explicit AU deny must still precede an Everyone allow.
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;AU)", 1, &sa.descriptor, NULL))
+        return 2340;
+    uintptr_t owner_au = CreateEventExW(&sa, L"WxeAUEvent", 1, full);
+    if (!owner_au || LocalFree(sa.descriptor))
+        return 2341;
+    uintptr_t again = CreateEventExW(NULL, L"WxeAUEvent", 1, full);
+    if (!again || GetLastError() != 183 || !SetEvent(again) ||
+        WaitForSingleObject(owner_au, 0) || !CloseHandle(again) || !CloseHandle(owner_au))
+        return 2342;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(D;;0x2;;;AU)(A;;GA;;;WD)", 1, &sa.descriptor, NULL))
+        return 2343;
+    owner_au = CreateEventExW(&sa, L"WxeAUDeny", 1, full);
+    if (!owner_au || LocalFree(sa.descriptor) ||
+        OpenEventW(change, 0, L"WxeAUDeny") || GetLastError() != 5 || !CloseHandle(owner_au))
+        return 2344;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
             L"D:(D;;0x2;;;WD)(A;OI;GX;;;WD)", 1, &sa.descriptor, NULL))
         return 2322;

@@ -462,6 +462,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             let gid = super::handlers::sys_getgid();
             return write_user_u32(a1, uid | (gid << 16)) as u64;
         }
+        // Query-only token membership. No caller-supplied identity.
+        0x02ab if a1 == 0 && a2 as u32 == 0x80000101 => {
+            return security::authenticated(super::handlers::sys_getuid() as u16) as u64;
+        }
         // Return only the effective principal's local name, never a
         // caller-selected account. Win32 spelling and sizing stay in WXE.
         // Extended identity for GetUserNameExW. The domain comes only from

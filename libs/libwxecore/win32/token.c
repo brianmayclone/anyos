@@ -11,6 +11,7 @@ static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 
 #else
 typedef uint8_t u8;
 DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
+DISPATCH_IMPORT u32 WxeLocalUserName(char *, u32);
 DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
 DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
@@ -138,6 +139,18 @@ int close_token(uintptr_t handle) {
     return valid ? 1 : error(6);
 }
 
+// Do not attribute the current desktop to a different RPC identity.
+static int desktop_member(u32 principal) {
+    u32 current;
+    if (!WxeCurrentPrincipal(&current) || current != principal)
+        return 0;
+#ifdef _M_IX86
+    return wxe_call(0x2ab, 0, 0x80000101u, 0, 0) == 1;
+#else
+    return WxeLocalUserName(NULL, 0x80000101u) == 1;
+#endif
+}
+
 static void sid(u32 *out, u8 authority, u32 kind, u32 number) {
     out[0] = 0x201;
     out[1] = (u32)authority << 24;
@@ -168,15 +181,16 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         level = token.level;
     }
     u32 uid = value & 65535, gid = value >> 16;
-    u32 groups = uid == 0 ? 3 : 2;
+    int authenticated = kind == 2 && desktop_member(value);
+    u32 groups = (uid == 0 ? 3 : 2) + authenticated;
     switch (kind) {
     case 1:
         *length = sizeof(SidAttributes) + 16;
         break; // TOKEN_USER
     case 2:
         // Group count aligned to the first pointer, then SID_AND_ATTRIBUTES
-        // records, then 16 bytes per SID except Everyone (12 bytes).
-        *length = sizeof(uintptr_t) + groups * (sizeof(SidAttributes) + 16) - 4;
+        // records, then 16 bytes per SID except Everyone and AU (12 each).
+        *length = sizeof(uintptr_t) + groups * (sizeof(SidAttributes) + 16) - 4 * (1 + authenticated);
         break;
     case 4:
     case 5:
@@ -222,7 +236,14 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
             records[1] = (SidAttributes){ids + 4, 7};
             sid(ids + 4, 5, 32, 544);
         }
-        u32 *everyone = ids + 4 * (groups - 1);
+        u32 *everyone = ids + 4 * (groups - 1 - authenticated);
+        if (authenticated) {
+            records[groups - 2] = (SidAttributes){everyone, 7};
+            everyone[0] = 0x101;
+            everyone[1] = 5u << 24;
+            everyone[2] = 11;
+            everyone += 3;
+        }
         records[groups - 1] = (SidAttributes){everyone, 7};
         everyone[0] = 0x101;
         everyone[1] = 1u << 24;
@@ -401,6 +422,10 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
         *member = 1;
     sid(tmp, 5, 32, 544);
     if (!(identity & 65535) && EqualSid(group, (const u8 *)tmp))
+        *member = 1;
+    sid(tmp, 5, 11, 0);
+    tmp[0] = 0x101;
+    if (EqualSid(group, (const u8 *)tmp) && desktop_member(identity))
         *member = 1;
     sid(tmp, 1, 0, 0);
     tmp[0] = 0x101;

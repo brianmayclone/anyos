@@ -195,12 +195,16 @@ static void test_tokens(void) {
         GetLengthSid(d + 4) != 12 || d[5] != 16u << 24 || d[6] != (uid ? 0x2000u : 0x3000u))
         ExitProcess(205);
     if (!GetTokenInformation(token, 2, &info, sizeof info, &needed) ||
-        d[0] != (uid ? 2u : 3u) || needed != 4 + d[0] * 32 ||
+        d[0] != (uid ? 3u : 4u) || needed != d[0] * 32 ||
+        d[needed / 4 - 6] != 0x101 || d[needed / 4 - 5] != 5u << 24 ||
+        d[needed / 4 - 4] != 11 ||
         info.pointers[1] != (uintptr_t)(d + 2 + 4 * d[0]) ||
         info.pointers[2 * d[0] - 1] != (uintptr_t)((uint8_t *)d + needed - 12))
         ExitProcess(206);
     int member;
     void *everyone = (uint8_t *)d + needed - 12;
+    if (!CheckTokenMembership(0, (uint8_t *)d + needed - 24, &member) || !member)
+        ExitProcess(206);
     uintptr_t denied = 1;
     if (DuplicateToken(token, 3, &duplicate) || GetLastError() != 1346 || duplicate ||
         !DuplicateToken(token, 2, &duplicate) ||
