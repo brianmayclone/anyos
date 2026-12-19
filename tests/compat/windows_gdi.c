@@ -387,6 +387,16 @@ int main(void) {
   assert(GetObjectA(red, 16, fields) == 16 && fields[1] == 255);
   assert(GetObjectW(GetStockObject(5), 16, fields) == 16 && fields[0] == 1);
   Handle b0 = SelectObject(b, dib);
+  // BI_RGB surfaces can be reused as textures. A solid RGB brush must
+  // leave the caller's coverage byte intact, including in bottom-up DIBs.
+  Color *line = row(&object(dib)->image, 0);
+  line[0] = 0xffdedede;
+  line[1] = 0x80000000;
+  line[2] = 0xffdedede;
+  assert(IntersectClipRect(b, 2, 1, 0, 0) == 2);
+  assert(FillRect(b, &(Rect){0, 0, 3, 2}, red));
+  assert(line[0] == 0xffff0000 && line[1] == 0x80ff0000 && line[2] == 0xffdedede);
+  assert(SelectClipRgn(b, 0) == 2);
   info.depth = 24;
   assert(SetDIBits(b, dib, 0, 2, data, &info, 0) == 2);
   assert(((Color *)bits)[2] == 255 && GetPixel(b, 2, 1) == 0xff0000);

@@ -134,7 +134,10 @@ previously closed with error 30058 when the same UI thread requested
 a second top-level window. WXE can now allocate both surfaces (656 × 400
 and 659 × 403) and route drawing calls to their respective handles. The
 latest preview shows the Microsoft logo, application icons, German heading
-and status text after the [WIC](https://github.com/brianmayclone/anyos/issues/1014) and [DirectWrite](https://github.com/brianmayclone/anyos/issues/957) changes. The [progress bar](https://github.com/brianmayclone/anyos/issues/887) remained transparent even at 50%. Use the
+and status text after the [WIC](https://github.com/brianmayclone/anyos/issues/1014) and [DirectWrite](https://github.com/brianmayclone/anyos/issues/957) changes. The [progress bar](https://github.com/brianmayclone/anyos/issues/887)
+now advances in blue. The installer draws into a 32-bit bitmap using
+reversed clip corners. WXE normalizes the corners before intersection
+and retains the bitmap’s high byte during solid RGB fills. Use the
 scenario progress and worker exit status to distinguish
 a UI failure from an installation failure. A successful launcher exit
 alone cannot confirm that Office installed.

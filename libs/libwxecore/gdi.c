@@ -958,17 +958,28 @@ static int tile_position(int coordinate, int origin, int extent) {
 }
 
 static void brush_fill(Context *d, Image *im, Object *brush, Rect clip, int l, int t, int r, int b) {
-  if (!brush->pattern_source) {
-    fill_clipped(im, clip, l, t, r, b, dc_color(d, brush));
-    return;
-  }
-  Image *tile = &brush->image;
   l = max_i(l, clip.left);
   t = max_i(t, clip.top);
   r = min_i(r, clip.right);
   b = min_i(b, clip.bottom);
   if (l >= r || t >= b)
     return;
+  if (!brush->pattern_source) {
+    Color rgb = dc_color(d, brush);
+    if (d->selected[BITMAP]->dib.depth != 32) {
+      fill(im, l, t, r, b, rgb);
+      return;
+    }
+    // COLORREF supplies only RGB. Keep the reserved byte in BI_RGB
+    // sections that also serve as the caller's compositing buffers.
+    for (int y = t; y < b; ++y) {
+      Color *dst = row(im, y);
+      for (int x = l; x < r; ++x)
+        dst[x] = (dst[x] & 0xff000000u) | rgb;
+    }
+    return;
+  }
+  Image *tile = &brush->image;
   int start = tile_position(l, d->brush_origin.x, tile->w);
   int v = tile_position(t, d->brush_origin.y, tile->h);
   for (int y = t; y < b; ++y) {
