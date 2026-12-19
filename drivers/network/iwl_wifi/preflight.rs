@@ -1,6 +1,8 @@
 //! Read-only PCI/CSR identification and validation of pinned microcode.
 //! Keep raw configuration, device addresses and firmware bytes out of logs.
+extern crate alloc;
 use crate::crypto::sha256::sha256_hex;
+use alloc::vec::Vec;
 use libwifi::iwl_firmware::{self, Image, Part};
 
 const CSR_HW_REV: u32 = 0x28;
@@ -19,6 +21,7 @@ pub(super) struct Candidate {
     pub family: Family,
     pub base: u64,
     pub revision: u8,
+    subsystem: u32,
 }
 
 pub(super) type Result<T> = core::result::Result<T, &'static str>;
@@ -89,9 +92,16 @@ pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Resul
         seen |= 1u64 << (at / 4);
         let cap = config(at);
         if cap as u8 == 1 {
-            if at > 0xf8 || d0 || config(at + 4) & 3 != 0 {
+            if at > 0xf8 || d0 {
+                return Err("power capability unavailable or duplicated");
+            }
+            // PMCSR occupies the next dword. It cannot also contain a
+            // capability header, even if visited before this PM capability.
+            let status = 1u64 << ((at + 4) / 4);
+            if seen & status != 0 || config(at + 4) & 3 != 0 {
                 return Err("power state unavailable or not D0");
             }
+            seen |= status;
             d0 = true;
         }
         at = (cap >> 8) as u8;
@@ -113,6 +123,7 @@ pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Resul
         family,
         base,
         revision: class as u8,
+        subsystem,
     })
 }
 
@@ -137,8 +148,40 @@ pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) ->
     }
 }
 
+// Gen2 context-info DRAM order differs from firmware TLV order. Keep
+// addresses out of the plan until the device DMA domain supplies mappings.
+// The older 9260 uses a different loader and must never get this table.
 #[derive(Debug)]
-pub(super) struct Layout {
+pub(super) struct Sections<'a> {
+    pub umac: Vec<&'a [u8]>,
+    pub lmac: Vec<&'a [u8]>,
+    pub paging: Vec<&'a [u8]>,
+}
+
+impl<'a> Sections<'a> {
+    fn push(&mut self, part: Part, bytes: &'a [u8]) -> Result<()> {
+        let list = match part {
+            Part::Cpu1 => &mut self.lmac,
+            Part::Cpu2 => &mut self.umac,
+            Part::Paging => &mut self.paging,
+        };
+        if list.len() >= 64 || bytes.is_empty() || bytes.len() > 32768 {
+            return Err("invalid context section");
+        }
+        list.try_reserve(1)
+            .map_err(|_| "section allocation failed")?;
+        list.push(bytes);
+        Ok(())
+    }
+
+    pub fn count(&self) -> usize {
+        self.umac.len() + self.lmac.len() + self.paging.len()
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Layout<'a> {
+    pub sections: Option<Sections<'a>>,
     pub image: Image,
     pub cpu_bytes: [usize; 2],
     pub paging_bytes: usize,
@@ -147,19 +190,27 @@ pub(super) struct Layout {
 
 /// Account separately for CPU images, the paging signature and contiguous
 /// 4-KiB paging blocks. No raw target address grants permission to use DMA.
-pub(super) fn verify(family: Family, data: &[u8]) -> Result<Layout> {
+pub(super) fn verify(family: Family, data: &[u8]) -> Result<Layout<'_>> {
     if data.len() != family.bytes() {
         return Err("wrong image size");
     }
     if &sha256_hex(data) != family.digest() {
         return Err("image digest mismatch");
     }
+    let mut sections = (family != Family::Ac9260).then(|| Sections {
+        umac: Vec::new(),
+        lmac: Vec::new(),
+        paging: Vec::new(),
+    });
     let mut cpu_bytes = [0usize; 2];
     let mut paging_css_bytes = 0;
     let mut paging_bytes = 0usize;
     let image = iwl_firmware::inspect_sections(data, family.file().1, |part, addr, section| {
         if section.len() & 3 != 0 || addr & 3 != 0 {
             return Err("misaligned section");
+        }
+        if let Some(plan) = &mut sections {
+            plan.push(part, section)?;
         }
         match part {
             Part::Cpu1 => cpu_bytes[0] += section.len(),
@@ -183,6 +234,7 @@ pub(super) fn verify(family: Family, data: &[u8]) -> Result<Layout> {
         return Err("invalid paging byte count");
     }
     Ok(Layout {
+        sections,
         image,
         cpu_bytes,
         paging_bytes,

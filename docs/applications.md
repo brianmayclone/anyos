@@ -664,7 +664,22 @@ category=<Category>             # One of: System, Utilities, Productivity, Inter
                                 #   Graphics, Development, Games, Media
 capabilities=<cap1>,<cap2>,...  # Required permissions (comma-separated)
 working_dir=bundle              # Optional: set CWD to app bundle directory
+single_instance=true           # Optional: reuse the running app for this user
 ```
+
+### Reopening a running app
+
+Set `single_instance=true` on its own line in `Info.conf` for tools such as
+App Store and Activity Monitor. The default is `false`. A second launch of
+the same bundle path by the same user returns the live process ID and asks
+the compositor to restore and focus its window. This also applies while the
+first instance is starting. After exit, a new launch starts a new process.
+
+The setting applies to launches of the `.app` bundle. Reopening does not
+forward arguments, change the existing process environment, or attach
+streams. Leave it disabled for document editors and other apps that need
+each launch request to be handled separately. It is a desktop preference,
+not a security boundary for direct execution of a binary.
 
 ---
 

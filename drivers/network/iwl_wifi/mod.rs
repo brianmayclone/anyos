@@ -1,6 +1,8 @@
 //! Intel PCIe WLAN identification. Keep the primary Ethernet path and
 //! the Wi-Fi radio slot unchanged until firmware ALIVE and real TX/RX.
+mod pages;
 mod preflight;
+mod staging;
 
 use crate::drivers::{
     firmware::File,
@@ -9,7 +11,7 @@ use crate::drivers::{
 use crate::memory::{address::PhysAddr, virtual_mem};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, vec::Vec};
-use preflight::{Family, Layout};
+use preflight::Family;
 
 type Location = (u8, u8, u8);
 #[derive(Clone, Copy)]
@@ -113,7 +115,7 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     None
 }
 
-fn check_image(family: Family) -> preflight::Result<Layout> {
+fn check_image(family: Family) -> preflight::Result<()> {
     let name = family.file().0;
     let path = alloc::format!("/System/Drivers/wifi/{}", name);
     let f = File::open(&path).ok_or("firmware missing")?;
@@ -121,7 +123,28 @@ fn check_image(family: Family) -> preflight::Result<Layout> {
         return Err("unexpected file size");
     }
     let bytes = f.contents(family.bytes()).ok_or("firmware read failed")?;
-    preflight::verify(family, &bytes)
+    let plan = preflight::verify(family, &bytes)?;
+    let entries = plan.sections.as_ref().map_or(0, |s| s.count());
+    // Exercise the page allocator and DRAM layout only in verbose boots.
+    // Resource pressure must not change the result of firmware validation.
+    if crate::drivers::serial::is_verbose() {
+        if let Some(sections) = &plan.sections {
+            match staging::stage(sections, pages::Pages::allocate) {
+                Ok(image) => crate::serial_println!(
+                    "Intel WLAN {:?}: staged {} blocks, {} map bytes, no submission",
+                    family, image.blocks.len(), image.map.len()
+                ),
+                Err(why) => crate::serial_println!("Intel WLAN {:?}: {}", family, why),
+            }
+        }
+    }
+    crate::serial_println!(
+        "Intel WLAN {:?}: {} verified, API {}, CPU sections {}/{} ({}+{} bytes), paging {} + CSS {} bytes, Gen2 entries {}, radio inactive",
+        family, name, plan.image.api, plan.image.cpu_sections[0],
+        plan.image.cpu_sections[1], plan.cpu_bytes[0], plan.cpu_bytes[1],
+        plan.paging_bytes, plan.paging_css_bytes, entries
+    );
+    Ok(())
 }
 
 /// Run once, after mounting the root filesystem. No lock is held for file
@@ -132,15 +155,7 @@ pub(crate) fn inspect_installed() {
         let family = radio.family;
         let filename = family.file().0;
         match check_image(family) {
-            Ok(plan) => {
-                RADIOS.lock()[i].checked = true;
-                crate::serial_println!(
-                    "Intel WLAN {:?}: {} matches packaged digest, API {}, CPU sections {}/{} ({}+{} bytes), paging {} + CSS {} bytes, radio inactive",
-                    family, filename, plan.image.api, plan.image.cpu_sections[0],
-                    plan.image.cpu_sections[1], plan.cpu_bytes[0], plan.cpu_bytes[1],
-                    plan.paging_bytes, plan.paging_css_bytes
-                );
-            }
+            Ok(()) => RADIOS.lock()[i].checked = true,
             Err(why) => {
                 crate::serial_println!(
                     "Intel WLAN {:?}: {} {}, radio inactive",

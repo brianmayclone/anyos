@@ -4,7 +4,6 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::println;
-use anyos_std::process;
 
 use crate::compositor::{corners, Rect};
 
@@ -986,8 +985,10 @@ impl Desktop {
 
         let mut exited_tids: Vec<u32> = Vec::new();
         for tid in candidate_tids {
-            let status = process::try_waitpid(tid);
-            if status != process::STILL_RUNNING && status != process::STOPPED {
+            // try_waitpid reserves a live process's exit status and consumes
+            // a dead one's. Only the launcher should own that status.
+            let mut info = anyos_std::debug::ThreadInfoEx::default();
+            if !anyos_std::debug::thread_info_ex(tid, &mut info) || info.state == 3 {
                 exited_tids.push(tid);
             }
         }

@@ -26,3 +26,5 @@ limited	chatgpt	ChatGPT	office	OpenAI desktop app. Installation tested. No windo
 limited	claude-desktop	Claude	office	Anthropic desktop app. Installation tested. Exits before opening a window.	claude,anthropic-claude,com.anthropic.Claude
 limited	podman	Podman	dev	Debian container CLI. VFS image pulls work. Local containers fail during startup.	libpod
 limited	docker.io	Docker Engine	dev	Debian Docker CLI. The daemon requires a newer Linux ABI. Local pulls and runs fail.	docker,dockerd
+limited	slack-desktop	Slack	office	Official Linux package installs. Slack exits before sign-in.	slack,Slack Desktop
+limited	teams-web	Microsoft Teams (Web)	office	Firefox ESR shortcut. The page can stay blank or close before sign-in. Reduced browser protection.	teams,microsoft-teams,Microsoft Teams

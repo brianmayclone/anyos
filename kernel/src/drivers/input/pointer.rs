@@ -14,7 +14,16 @@ pub(crate) enum Kind {
 struct Field {
     bit: u16,
     size: u8,
-    max: u32,
+    min: i32,
+    max: i32,
+}
+
+fn signed_item(value: u32, bytes: usize) -> i32 {
+    match bytes {
+        1 => value as i8 as i32,
+        2 => value as i16 as i32,
+        _ => value as i32,
+    }
 }
 
 impl Field {
@@ -36,8 +45,15 @@ impl Field {
     }
 
     fn scale(self, data: &[u8], pixels: u32) -> i32 {
-        (u64::from(self.get(data).min(self.max)) * u64::from(pixels.saturating_sub(1))
-            / u64::from(self.max)) as i32
+        // HID absolute fields are signed only when Logical Minimum is negative.
+        let raw = if self.min < 0 {
+            self.signed(data)
+        } else {
+            self.get(data) as i32
+        };
+        let offset = raw.clamp(self.min, self.max) - self.min;
+        (u64::from(offset as u32) * u64::from(pixels.saturating_sub(1))
+            / (self.max - self.min) as u64) as i32
     }
 }
 
@@ -68,7 +84,8 @@ impl Pointer {
 
     fn collection(mut desc: &[u8], touchpad: bool) -> Option<Self> {
         let mut p = Self::default();
-        let (mut page, mut id, mut size, mut count, mut max) = (0, 0u8, 0usize, 0usize, 0);
+        let (mut page, mut id, mut size, mut count) = (0, 0u8, 0usize, 0usize);
+        let (mut min, mut max) = (0i32, 0i32);
         let mut usages = [0u32; 32];
         let mut used = 0;
         let mut start = None;
@@ -80,7 +97,7 @@ impl Pointer {
         let mut finger_count = 0usize;
         let mut finger_depth = None;
         let mut features = [false; 256];
-        let mut globals = [(0, 0u8, 0usize, 0usize, 0); 4];
+        let mut globals = [(0, 0u8, 0usize, 0usize, 0, 0); 4];
         let mut stacked = 0usize;
         while !desc.is_empty() {
             let tag = desc[0];
@@ -91,7 +108,14 @@ impl Pointer {
             let n = u32::from_le_bytes(raw);
             match tag & !3 {
                 0x04 => page = n,
-                0x24 => max = n,
+                0x14 => min = signed_item(n, bytes),
+                0x24 => {
+                    max = if min < 0 {
+                        signed_item(n, bytes)
+                    } else {
+                        n as i32
+                    }
+                }
                 0x74 => size = n as usize,
                 0x84 => {
                     id = u8::try_from(n).ok()?;
@@ -101,12 +125,12 @@ impl Pointer {
                 }
                 0x94 => count = n as usize,
                 0xa4 => {
-                    *globals.get_mut(stacked)? = (page, id, size, count, max);
+                    *globals.get_mut(stacked)? = (page, id, size, count, min, max);
                     stacked += 1;
                 }
                 0xb4 => {
                     stacked = stacked.checked_sub(1)?;
-                    (page, id, size, count, max) = globals[stacked];
+                    (page, id, size, count, min, max) = globals[stacked];
                 }
                 0xfc => return None,
                 0x08 => {
@@ -183,6 +207,7 @@ impl Pointer {
                             let f = Field {
                                 bit: p.bits as u16,
                                 size: size as u8,
+                                min,
                                 max,
                             };
                             p.bits += size;
@@ -204,7 +229,10 @@ impl Pointer {
                                 0x10030 | 0x10031 => {
                                     let abs = n & 4 == 0;
                                     if size > 16
-                                        || (abs && max == 0)
+                                        || (abs
+                                            && (min >= max
+                                                || min < i16::MIN as i32
+                                                || max > u16::MAX as i32))
                                         || absolute.is_some_and(|v| v != abs)
                                     {
                                         return None;

@@ -53,7 +53,6 @@ mod office;
 mod vulkan;
 
 pub fn run_cli(raw: &str) {
-    let mut config = LxeConfig::load();
     let mut verbose = false;
     // Only consume LXE options before the command. In particular,
     // `lxe run /usr/bin/gcc -v` must pass -v to the Linux process.
@@ -67,6 +66,10 @@ pub fn run_cli(raw: &str) {
         args.next();
     }
     let argv: Vec<&str> = args.collect();
+    let mut config = match argv.first().copied() {
+        Some("run" | "gui" | "desktop-run" | "chrome") => LxeConfig::launch_paths(),
+        _ => LxeConfig::load(),
+    };
 
     match argv.first().copied() {
         None | Some("help") | Some("--help") | Some("-h") => usage(),
@@ -172,7 +175,7 @@ fn usage() {
     println!("  lxe [--verbose] setup    (unattended Debian installation)");
     println!("  lxe [--verbose] init    (also configure the Linux root password)");
     println!("  lxe [--verbose] repair");
-    println!("  lxe desktop-install <claude-desktop | chatgpt | code> [verified.deb]");
+    println!("  lxe desktop-install <claude-desktop | chatgpt | code | slack-desktop | teams-web> [verified.deb]");
     println!("  lxe apps                    (refresh Finder applications)");
     println!("  lxe gui <program> [args...] (start an installed program as user)");
     println!("  lxe [--verbose] run [--user] <linux-elf> [args...]");

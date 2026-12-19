@@ -119,12 +119,16 @@ fn extract(config: &LxeConfig, data: &[u8]) -> Result<()> {
 }
 
 pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
-    let usage = "expected <claude-desktop | chatgpt | code> [local.deb]";
+    let usage =
+        "expected <claude-desktop | chatgpt | code | slack-desktop | teams-web> [local.deb]";
     let (name, source) = match args {
         [name] => (*name, None),
         [name, path] if path.len() < 240 => (*name, Some(*path)),
         _ => return Err(usage),
     };
+    if name == "teams-web" && source.is_none() {
+        return install_teams_web(config, verbose);
+    }
     let app = vendor::lookup(name).ok_or(usage)?;
     if config.apt_arch != "amd64" {
         return Err("only x86-64 packages are available");
@@ -161,10 +165,21 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     if !apt_install(config, &app.packages(), true, verbose) {
         return Err("required Debian packages are missing");
     }
-    if fs::statfs("/").is_some_and(|disk| disk.free_bytes < app.installed_kib * 1024) {
+    if fs::statfs("/").is_some_and(|disk| {
+        disk.free_bytes
+            < app
+                .installed_kib
+                .max(if name == "slack-desktop" { 302020 } else { 0 })
+                * 1024
+    }) {
         return Err("insufficient free space for desktop files");
     }
-    let link = linux_path_in_rootfs(&config.rootfs, &format!("/usr/bin/{name}"));
+    let command = if name == "slack-desktop" {
+        "slack"
+    } else {
+        name
+    };
+    let link = linux_path_in_rootfs(&config.rootfs, &format!("/usr/bin/{command}"));
     let target = format!("../{}/{}", app.folder, app.launcher);
     if path_exists_no_follow(&link) && !symlink_points_to(&link, &target) {
         return Err("desktop command is already occupied");
@@ -233,5 +248,42 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     }
     fs::sync();
     println!("lxe: desktop package {} {} ready", name, app.version);
+    Ok(())
+}
+
+// No external URL, flags or package name can be supplied by a catalog.
+fn install_teams_web(config: &mut LxeConfig, verbose: bool) -> Result<()> {
+    use crate::rootfs::{path_is_symlink, write_bytes_atomic};
+    const ID: &str = "teams-web.desktop";
+    const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Microsoft Teams (Web)\nExec=/usr/bin/firefox-esr https://teams.microsoft.com/\nIcon=firefox-esr\nCategories=Network;Office;\n";
+    let _lease = daemon::acquire_write(config, "desktop-install").map_err(|_| "Linux base busy")?;
+    ensure_rootfs_layout(config);
+    if !apt_install(
+        config,
+        &["firefox-esr".into(), "ca-certificates".into()],
+        true,
+        verbose,
+    ) {
+        return Err("Firefox ESR installation failed");
+    }
+    let mut path = config.rootfs.clone();
+    for component in ["usr", "share", "applications", ID] {
+        path.push('/');
+        path.push_str(component);
+        if path_is_symlink(&path) {
+            return Err("unexpected desktop path");
+        }
+    }
+    if path_exists_no_follow(&path) {
+        if fs::read_to_string(&path).ok().as_deref() != Some(ENTRY) {
+            return Err("Teams desktop entry already occupied");
+        }
+    } else if !write_bytes_atomic(&path, ENTRY.as_bytes()) {
+        return Err("could not write Teams desktop entry");
+    }
+    if desktop::lookup(config, ID).is_none() || !desktop::sync(config, true) {
+        return Err("could not publish Teams web shortcut");
+    }
+    println!("lxe: Teams web shortcut ready in Firefox ESR");
     Ok(())
 }

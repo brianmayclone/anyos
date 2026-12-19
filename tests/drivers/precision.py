@@ -17,13 +17,17 @@ from run import Guest
 
 REPORT = bytes.fromhex(Path(__file__).with_suffix('.hex').read_text())
 DEVICE = bytes([18, 1, 0, 2, 0, 0, 0, 64, 0xfe, 0xca, 4, 0, 0, 1, 0, 0, 0, 1])
-HID = bytes([9, 33, 17, 1, 0, 1, 34]) + pack('<H', len(REPORT))
-CONFIG = bytes([9, 2, 34, 0, 1, 1, 0, 128, 50, 9, 4, 0, 0, 1, 3, 1, 2, 0]) + HID + bytes([
-    7, 5, 129, 3, 16, 0, 8,
-])
 
 
-def serve(listener, send_motion, reject_mode):
+def serve(listener, send_motion, reject_mode, signed):
+    report = REPORT
+    if signed:
+        # Keep the original axis span but move zero into the middle.
+        report = report.replace(bytes.fromhex("26 ff 0f"), bytes.fromhex("16 00 f8 26 ff 07"))
+    hid = bytes([9, 33, 17, 1, 0, 1, 34]) + pack('<H', len(report))
+    config = bytes([9, 2, 34, 0, 1, 1, 0, 128, 50, 9, 4, 0, 0, 1, 3, 1, 2, 0]) + hid + bytes([
+        7, 5, 129, 3, 16, 0, 8,
+    ])
     # Private USB redirection socket. Only the emulated HID endpoint is used.
     with listener.accept()[0] as sock, sock.makefile('rb') as f:
         sock.settimeout(70)
@@ -51,7 +55,9 @@ def serve(listener, send_motion, reject_mode):
                     time.sleep(.045)
                 return
             for i, pos in enumerate((200, 400, 600, 800, 1000)):
-                packet = pack('<BBHH5xB', 4, 7, pos, pos, 1)
+                if signed:
+                    pos -= 900
+                packet = pack('<BBhh5xB', 4, 7, pos, pos, 1)
                 send(103, pack('<BBH', 129, 0, len(packet)) + packet, i)
                 time.sleep(.045)
             send(103, pack('<BBH', 129, 0, 12) + bytes([4]) + bytes(11), 5)
@@ -99,7 +105,7 @@ def serve(listener, send_motion, reject_mode):
                 elif kind == 100:
                     ep, req, bm, _, value, index, size = unpack('<4B3H', data[:10])
                     status, result = 0, b''
-                    descriptors = {0x100: DEVICE, 0x200: CONFIG, 0x2100: HID, 0x2200: REPORT}
+                    descriptors = {0x100: DEVICE, 0x200: config, 0x2100: hid, 0x2200: report}
                     if req == 6 and value in descriptors:
                         result = descriptors[value][:size]
                     elif (bm, req, value, index, size) == (0x21, 9, 0x311, 0, 2) and data[10:] == bytes([17, 3]):
@@ -166,6 +172,8 @@ def run(args, work, send_motion):
             after = cursor()
             if after[0] <= before[0] or after[1] <= before[1]:
                 raise RuntimeError(f'no positive motion from {before} to {after}')
+            if args.signed and (after[0] - before[0], after[1] - before[1]) != (200, 150):
+                raise RuntimeError(f'incorrect zero crossing from {before} to {after}')
             guest.send('device_del pad')
             guest.wait(rb'USB: removed device .*cafe:0004', 6)
             mode = 'boot fallback' if args.reject_mode else 'precision mode'
@@ -177,7 +185,9 @@ def run(args, work, send_motion):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--reject-mode', action='store_true', help='stall SET_REPORT and require boot fallback')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--signed', action='store_true', help='cross zero with signed coordinates')
+    mode.add_argument('--reject-mode', action='store_true', help='stall SET_REPORT and require boot fallback')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
@@ -189,7 +199,7 @@ if __name__ == '__main__':
         listener.settimeout(10)
         trigger = threading.Event()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            fixture = pool.submit(serve, listener, trigger, args.reject_mode)
+            fixture = pool.submit(serve, listener, trigger, args.reject_mode, args.signed)
             try:
                 run(args, Path(tmp), trigger)
             finally:

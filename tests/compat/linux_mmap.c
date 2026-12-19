@@ -312,11 +312,16 @@ int main(int argc, char **argv) {
     const size_t arena = (size_t)4 << 30;
     p = mmap(NULL, arena, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     CHECK(p != MAP_FAILED);
-    CHECK(!mprotect(p, 4096, PROT_READ | PROT_WRITE));
-    p[0] = 77;
+    // Place real leaves on both sides of missing PTs and PDs.
+    const size_t offsets[] = {0, (1ul << 21) + 4096, (3ul << 30), arena - 4096};
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); i++) {
+        CHECK(!mprotect(p + offsets[i], 4096, PROT_READ | PROT_WRITE));
+        p[offsets[i]] = 77;
+    }
     CHECK(mmap(p, arena, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == p);
-    CHECK(!mincore(p, 4096, &byte) && !(byte & 1));
-    CHECK(!mincore(p + arena - 4096, 4096, &byte) && !(byte & 1));
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); i++) {
+        CHECK(!mincore(p + offsets[i], 4096, &byte) && !(byte & 1));
+    }
     pid_t probe = fork();
     CHECK(probe >= 0);
     if (!probe) {
@@ -338,6 +343,26 @@ int main(int argc, char **argv) {
     CHECK(syscall(SYS_clone, CLONE_NEWNET | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
     CHECK(syscall(SYS_clone, CLONE_NEWUTS | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
     CHECK(syscall(SYS_clone, CLONE_NEWIPC | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
+    // Firefox creates private IPC and sometimes network namespaces in
+    // the same operation as NEWUSER. The child cannot rejoin parent IPC.
+    int parent_ipc = open("/proc/self/ns/ipc", O_RDONLY);
+    CHECK(parent_ipc >= 0);
+    for (int i = 0; i < 3; ++i) {
+        int flags = CLONE_NEWUSER | CLONE_NEWIPC;
+        if (i == 1) flags |= CLONE_NEWNET;
+        if (i == 2) flags |= CLONE_NEWUTS;
+        probe = syscall(SYS_clone, (i == 2 ? 0 : flags) | SIGCHLD, 0, 0, 0, 0);
+        CHECK(probe >= 0);
+        if (!probe) {
+            if (i == 2) CHECK(unshare(flags) == 0);
+            CHECK(setns(parent_ipc, CLONE_NEWIPC) == -1 && errno == EPERM);
+            _exit(0);
+        }
+        CHECK(waitpid(probe, &status, 0) == probe);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    CHECK(close(parent_ipc) == 0);
+    puts("PRIVATE IPC PASS");
     // Unsupported namespaces must fail before creating an unisolated child.
     CHECK(syscall(SYS_clone, CLONE_NEWCGROUP | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EINVAL);
     CHECK(shm_quota() == 0 && named_shm() == 0);

@@ -29,6 +29,15 @@ pub(crate) struct Filters {
     cost: usize,
 }
 
+impl Filters {
+    // A common prefix requires identical installed programs, even when
+    // two independently installed filters contain the same instructions.
+    pub(crate) fn extends(&self, parent: &Self) -> bool {
+        self.programs.len() >= parent.programs.len()
+            && self.programs.iter().zip(&parent.programs).all(|(a, b)| Arc::ptr_eq(a, b))
+    }
+}
+
 impl Drop for Filters {
     fn drop(&mut self) {
         ACTIVE.fetch_sub(1, Ordering::Release);
@@ -158,7 +167,8 @@ pub(super) fn mode() -> u64 {
 }
 
 pub(super) fn syscall(op: u64, flags: u64, ptr: u64) -> u64 {
-    if flags != 0 {
+    const TSYNC: u64 = 1;
+    if flags != 0 && !(op == 1 && flags == TSYNC) {
         return linux_err(EINVAL);
     }
     if op == 2 {
@@ -174,7 +184,7 @@ pub(super) fn syscall(op: u64, flags: u64, ptr: u64) -> u64 {
     if op != 1 {
         return linux_err(EINVAL);
     }
-    let mut id = scheduler::current_linux_identity();
+    let id = scheduler::current_linux_identity();
     if !id.no_new_privs && !id.may_admin_mounts(current_linux_id(true)) {
         return linux_err(EACCES);
     }
@@ -192,9 +202,12 @@ pub(super) fn syscall(op: u64, flags: u64, ptr: u64) -> u64 {
         .map_or_else(Vec::new, |f| f.programs.clone());
     programs.push(Arc::new(code));
     ACTIVE.fetch_add(1, Ordering::Release);
-    id.filters = Some(Arc::new(Filters { programs, cost }));
-    scheduler::set_linux_identity(scheduler::current_tid(), id);
-    0
+    let next = Arc::new(Filters { programs, cost });
+    match scheduler::install_linux_filters(id.filters.as_ref(), next, flags == TSYNC) {
+        Ok(()) => 0,
+        Err(0) => linux_err(EAGAIN),
+        Err(tid) => tid as u64,
+    }
 }
 
 pub(super) fn check(nr: u32, ip: u64, args: [u64; 6], regs: Option<&mut SyscallRegs>) -> Option<u64> {

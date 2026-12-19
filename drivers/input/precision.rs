@@ -35,6 +35,7 @@ pub(super) struct Pad {
     count: Field,
     slots: usize,
     motion: Motion,
+    screen: (u32, u32),
     points: [Point; MAX],
     used: usize,
     remaining: usize,
@@ -81,10 +82,21 @@ impl Pad {
         screen: (u32, u32),
         buttons: u8,
     ) -> Option<(i32, i32, i32, u8)> {
+        // Coordinates and scroll remainders are in pixels. A mode switch
+        // invalidates both the old origin and any partial hybrid frame.
+        if self.screen != screen {
+            self.reset();
+            self.screen = screen;
+        }
         let count = self.count.get(data) as usize;
         if count > MAX {
             self.reset();
             return Some((0, 0, 0, buttons));
+        }
+        // A new frame before the last continuation means a packet was
+        // lost. Contact IDs can be reused after a lift in that gap.
+        if count != 0 && self.remaining != 0 {
+            self.reset();
         }
         if count != 0 || self.remaining == 0 {
             self.remaining = if self.count.size == 0 {

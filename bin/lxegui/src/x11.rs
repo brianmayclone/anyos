@@ -13,6 +13,7 @@ static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
+mod buttons;
 mod drawable;
 mod glx;
 mod indirect;
@@ -134,6 +135,8 @@ fn keycode(key: &ui::KeyEvent) -> Option<u8> {
 type Events = Rc<RefCell<Vec<(u8, u8, i32, i32, u16)>>>;
 
 struct View {
+    restore: [Option<(i32, u32)>; 2],
+    drag_anchor: Cell<Option<(i32, i32)>>,
     display_size: Cell<(u32, u32)>,
     window: ui::Window,
     canvas: ui::Canvas,
@@ -142,6 +145,11 @@ struct View {
 }
 
 impl View {
+    fn move_client(&self, x: i32, y: i32, scale: u32) {
+        let (cx, cy) = self.canvas.get_abs_position();
+        self.window.move_to(dpi::logical_edge(x, scale) - cx, dpi::logical_edge(y, scale) - cy);
+    }
+
     fn set_pointer_lock(&self, locked: bool) {
         if self.locked.replace(locked) != locked {
             self.window.set_cursor_visible(!locked);
@@ -177,6 +185,8 @@ struct Display {
     // physical motion deltas to the warped position until the grab ends.
     pointer_offset: (i32, i32),
     // Active grabs remain local to the application's private display.
+    buttons: buttons::Buttons,
+    passive_active: bool,
     pointer_grab: Option<(u32, u16, bool)>,
     keyboard_grab: Option<(u32, bool)>,
     selection_events: protocol::SelectionEvents,
@@ -408,6 +418,8 @@ impl Display {
         self.views.insert(
             xid,
             View {
+                restore: [None; 2],
+                drag_anchor: Cell::new(None),
                 window: win,
                 display_size: Cell::new((cw, ch)),
                 canvas,
@@ -490,6 +502,7 @@ impl Display {
                     if detail == 0 {
                         Self::set_focus(&self.tree, &mut self.focus, fd, top, 1)?;
                     } else {
+                        view.drag_anchor.set(None);
                         view.set_pointer_lock(false);
                         // Desktop focus may move to another process without
                         // any X11 request. Notify the focused client so GLFW
@@ -503,6 +516,7 @@ impl Display {
                             self.pointer.2 = 0;
                             if self.pointer_grab.is_some_and(|(xid, _, _)| belongs(xid)) {
                                 self.pointer_grab = None;
+                                self.passive_active = false;
                                 self.pointer_offset = (0, 0);
                             }
                             if self.keyboard_grab.is_some_and(|(xid, _)| belongs(xid)) {
@@ -553,8 +567,18 @@ impl Display {
                     (coord(x, w, cw) + self.pointer_offset.0, coord(y, h, ch) + self.pointer_offset.1)
                 };
                 let root = (main.x + x, main.y + y);
+                if let Some((ax, ay)) = view.drag_anchor.get() {
+                    if kind == 6 {
+                        view.move_client(root.0 - ax, root.1 - ay, self.desktop.scale);
+                        continue;
+                    }
+                    if kind == 5 {
+                        view.drag_anchor.set(None);
+                    }
+                }
                 // X11 reports the button state immediately before this event.
-                let state = state | self.pointer.2;
+                let state = state | self.pointer.2
+                    | if kind >= 4 { self.state.modifiers() } else { 0 };
                 let mask = if kind == 6 {
                     (1 << 6)
                         | if state & 0x1f00 != 0 {
@@ -588,6 +612,14 @@ impl Display {
                         }
                     }
                 }
+                if kind == 4 && self.pointer_grab.is_none() {
+                    let child = self.tree.translate(top, top, x, y)?.0;
+                    self.pointer_grab = self.buttons.activate([ROOT, top, child], detail, state);
+                    self.passive_active = self.pointer_grab.is_some();
+                }
+                // Route the final release through the grab, then restore
+                // ordinary dispatch even when the event is filtered out.
+                let grab_for_event = self.pointer_grab;
                 if kind >= 4 {
                     let button = if detail > 0 && detail <= 5 {
                         1 << (7 + detail)
@@ -603,7 +635,12 @@ impl Display {
                             _ => self.pointer.2,
                         },
                     );
-                    if let Some((xid, selected, false)) = self.pointer_grab {
+                    if kind == 5 && self.passive_active && self.pointer.2 == 0 {
+                        self.passive_active = false;
+                        self.pointer_grab = None;
+                        self.pointer_offset = (0, 0);
+                    }
+                    if let Some((xid, selected, false)) = grab_for_event {
                         if selected as u32 & mask != 0 {
                             if let Ok((_, local_x, local_y)) = self.tree.translate(top, xid, x, y) {
                                 input(fd, xid, kind, detail, root, (local_x, local_y), state);
@@ -639,7 +676,7 @@ impl Display {
                     let grab = if kind < 4 {
                         self.keyboard_grab.map(|g| g.0)
                     } else {
-                        self.pointer_grab
+                        grab_for_event
                             .filter(|g| g.1 as u32 & mask != 0)
                             .map(|g| g.0)
                     };
@@ -675,6 +712,7 @@ impl Display {
     }
 
     fn release_pointer(&mut self) {
+        self.passive_active = false;
         if let Some((xid, _, _)) = self.pointer_grab.take() {
             if let Some(view) = self.views.get(&xid) {
                 view.set_pointer_lock(false);
@@ -833,6 +871,72 @@ impl Display {
         }
     }
 
+    fn wm_message(&mut self, fd: u32, b: &[u8]) -> Result<bool> {
+        if id(b, 4) != ROOT || b[12] != 33 || b[13] != 32 {
+            return Ok(false);
+        }
+        let xid = id(b, 16);
+        let Some(view) = self.views.get_mut(&xid) else { return Ok(false) };
+        let s = self.tree.get(xid)?;
+        if s.override_redirect {
+            return Ok(false);
+        }
+        let message = Some(id(b, 20));
+        if message == self.state.atom(b"_NET_WM_MOVERESIZE") {
+            match id(b, 32) {
+                8 if self.pointer.2 & 0x1f00 != 0 => {
+                    view.drag_anchor.set(Some((coord(b, 24) - s.x, coord(b, 28) - s.y)));
+                }
+                11 => view.drag_anchor.set(None),
+                _ => {}
+            }
+            return Ok(true);
+        }
+        if message != self.state.atom(b"_NET_WM_STATE") {
+            return Ok(false);
+        }
+        let Some((atom, axes, updated)) = self.state.maximize(xid, id(b, 24), [id(b, 28), id(b, 32)])
+        else { return Ok(false) };
+        let (left, top, width, height) = self.desktop.area;
+        let (cx, cy) = view.canvas.get_abs_position();
+        let dx = dpi::edge(cx, self.desktop.scale).max(0) as u32;
+        let dy = dpi::edge(cy, self.desktop.scale).max(0) as u32;
+        let area = [((left + dx) as i32, width.saturating_sub(dx)),
+                    ((top + dy) as i32, height.saturating_sub(dy))];
+        let mut geometry = [(s.x, s.w as u32), (s.y, s.h as u32)];
+        let mut restore = view.restore;
+        let events = s.events;
+        let old_size = (s.w as u32, s.h as u32);
+        for i in 0..2 {
+            if axes[i] {
+                restore[i].get_or_insert(geometry[i]);
+                geometry[i] = area[i];
+            } else if let Some(old) = restore[i].take() {
+                geometry[i] = old;
+            }
+        }
+        let [(x, w), (y, h)] = geometry;
+        if old_size != (w, h) && self.tree.resize(xid, w, h).is_err() {
+            return Ok(true);
+        }
+        view.restore = restore;
+        self.state.publish_state(xid, atom, updated);
+        if events & (1 << 22) != 0 {
+            let mut event = packet(28);
+            put32(&mut event, 4, xid);
+            put32(&mut event, 8, atom);
+            put32(&mut event, 12, sys::uptime_ms());
+            send(fd, &event)?;
+        }
+        view.move_client(x, y, self.desktop.scale);
+        let s = self.tree.get_mut(xid)?;
+        (s.x, s.y) = (x, y);
+        self.resize_window(xid, w, h)?;
+        self.configure_notify(fd, xid)?;
+        self.expose(fd, xid)?;
+        Ok(true)
+    }
+
     /// Window events may target another X11 connection. Deliver the event
     /// there, but report a failed request on its originating connection.
     fn window_event(&mut self, fd: u32, b: &[u8], recipient: u32, seq: u16) -> Result<()> {
@@ -868,6 +972,9 @@ impl Display {
                 }
             }
             25 if b.len() == 44 => {
+                if self.wm_message(recipient, b)? {
+                    return Ok(());
+                }
                 if let Some(request) = self.state.tray_request(b) {
                     use protocol::tray::Request;
                     match request {
@@ -1149,16 +1256,34 @@ impl Display {
                 send(fd, &out)?;
             }
             4 if b.len() == 8 => {
-                self.release_grabs(id(b, 4));
-                self.close_view(id(b, 4));
-                if self.focus.is_some_and(|(xid, _)| xid == id(b, 4)) {
-                    self.focus = None;
+                let xid = id(b, 4);
+                if xid == ROOT { return Ok(()); }
+                // Resolve grabs before removal changes tree.top and drops children.
+                if self.tree.get(xid).is_ok_and(|s| s.parent != 0) {
+                    self.release_grabs(xid);
+                    if self.pointer_grab.is_some_and(|g| self.tree.get(g.0).is_ok_and(|s| s.parent == xid)) {
+                        self.release_pointer();
+                    }
+                    if self.keyboard_grab.is_some_and(|g| self.tree.get(g.0).is_ok_and(|s| s.parent == xid)) {
+                        self.keyboard_grab = None;
+                    }
                 }
-                self.tray.remove(&id(b, 4));
-                self.tree.remove(id(b, 4));
+                let notifications = match protocol::destroy(
+                    &mut self.tree, &mut self.focus, xid, self.root_events, owner.1,
+                ) {
+                    Ok(events) => events,
+                    Err(code) => return send(fd, &protocol::error(
+                        SEQUENCE.load(Ordering::Relaxed), code, 4, xid)),
+                };
+                self.close_view(xid);
+                self.tray.remove(&xid);
+                for event in notifications {
+                    send(owner.0, &event)?;
+                }
                 let tree = &self.tree;
                 let valid = |win| win == ROOT || tree.surfaces.contains_key(&win);
                 self.state.retire_properties(valid);
+                self.buttons.retire(valid);
                 self.selection_events.retire(valid);
                 self.randr.retire(valid);
                 self.present_events.retire(&self.tree);
@@ -1197,6 +1322,11 @@ impl Display {
                 let s = self.tree.get_mut(xid)?;
                 s.x = x;
                 s.y = y;
+                if moved {
+                    if let Some(view) = self.views.get(&xid) {
+                        view.move_client(x, y, self.desktop.scale);
+                    }
+                }
                 if resized || moved || requested != (w, h) {
                     self.configure_notify(fd, xid)?;
                 }
@@ -1229,7 +1359,7 @@ impl Display {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
             }
-            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=95 | 97 | 101 | 119 => {
+            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=97 | 101 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                     if reply.first() == Some(&0) {
@@ -1294,6 +1424,18 @@ impl Display {
                 send(fd, &reply)?;
             }
             27 if b.len() == 8 => self.release_pointer(),
+            28 | 29 => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                if b.len() >= 8 {
+                    let win = id(b, 4);
+                    if win != ROOT && !self.tree.get(win).is_ok_and(|s| s.parent != 0) {
+                        return send(fd, &protocol::error(seq, 3, b[0], win));
+                    }
+                }
+                if let Err((code, value)) = self.buttons.request(b) {
+                    return send(fd, &protocol::error(seq, code, b[0], value));
+                }
+            }
             30 if b.len() == 16 => {
                 if let Some((_, mask, _)) = &mut self.pointer_grab {
                     *mask = word(b, 12);
@@ -1488,7 +1630,7 @@ impl Display {
                     );
                 };
                 self.tree.copy_area(b, gc)?;
-                self.dirty = true;
+                self.dirty |= self.tree.get(id(b, 8))?.mapped;
                 if gc.exposures {
                     let mut event = packet(14); // NoExpose
                     put32(&mut event, 4, id(b, 8));
@@ -1513,7 +1655,7 @@ impl Display {
                     word(b, 14)
                 };
                 s.clear(x, y, w, h);
-                self.dirty = true;
+                self.dirty |= s.mapped;
                 if b[1] != 0 {
                     self.expose(fd, id(b, 4))?;
                 }
@@ -1539,7 +1681,7 @@ impl Display {
                 } else {
                     dest.geometry(b, gc)?;
                 }
-                self.dirty = true;
+                self.dirty |= dest.mapped;
             }
             73 => self.tree.get_image(
                 SEQUENCE.load(Ordering::Relaxed),
@@ -1549,8 +1691,9 @@ impl Display {
             )?,
             72 if b.len() >= 24 => {
                 let gc = requester.map_or(&self.gc, |other| &other.gc).get(&id(b, 8)).ok_or("missing graphics context")?;
-                self.tree.get_mut(id(b, 4))?.put_image(b, gc)?;
-                self.dirty = true;
+                let s = self.tree.get_mut(id(b, 4))?;
+                s.put_image(b, gc)?;
+                self.dirty |= s.mapped;
             }
             70 if b.len() >= 12 => {
                 let gc = requester.map_or(&self.gc, |other| &other.gc).get(&id(b, 8)).ok_or("missing graphics context")?;
@@ -1558,7 +1701,7 @@ impl Display {
                 for rect in b[12..].chunks_exact(8) {
                     gc.fill(s, rect);
                 }
-                self.dirty = true;
+                self.dirty |= s.mapped;
             }
             74..=77 => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
@@ -1583,7 +1726,7 @@ impl Display {
                 if let Err((code, value)) = result {
                     return send(fd, &protocol::error(seq, code, b[0], value));
                 }
-                self.dirty = true;
+                self.dirty |= dest.mapped;
             }
             127 => {}
             op => {
@@ -1956,7 +2099,14 @@ pub(super) fn serve(
             // Avoid an entire idle interval between messages of a hot frame.
             process::sleep(1);
         } else {
-            process::sleep(if visible { 8 } else { 2 });
+            // Windowless launchers can keep a display connection open.
+            // Back off after the last frame, keeping trays responsive.
+            if visible {
+                process::sleep(8);
+            } else {
+                process::sleep(idle_ms);
+                idle_ms = (idle_ms * 2).min(32);
+            }
         }
     }
 }

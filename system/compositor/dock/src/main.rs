@@ -38,7 +38,7 @@ use render::{dock_hit_test, render_dock, DragInfo, RenderState};
 use settings::{DockSettings, POS_BOTTOM, POS_LEFT};
 use theme::{geometry, set_geometry, DockGeometry, EDGE_GAP};
 use tracking::Target;
-use types::{DockItem, STILL_RUNNING};
+use types::DockItem;
 
 /// Context menu item layouts per dock item state.
 /// Items are pipe-separated. Index order must match handle_context_menu_click().
@@ -959,8 +959,9 @@ fn activate_dock_item(idx: usize) {
     };
 
     if item.tid != 0 {
-        let status = process::try_waitpid(item.tid);
-        if status == STILL_RUNNING {
+        // A liveness probe must not reserve or consume an exit status.
+        let mut info = anyos_std::debug::ThreadInfoEx::default();
+        if anyos_std::debug::thread_info_ex(item.tid, &mut info) && info.state != 3 {
             // App running — focus its window
             let cmd: [u32; 5] = [0x100A, item.tid, 0, 0, 0]; // CMD_FOCUS_BY_TID
             anyos_std::ipc::evt_chan_emit(anyui::get_compositor_channel(), &cmd);

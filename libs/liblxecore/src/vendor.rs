@@ -21,6 +21,23 @@ pub(crate) struct Package {
 
 const PACKAGES: &[Package] = &[
     Package {
+        name: "slack-desktop",
+        version: "4.53.304",
+        directory: "https://downloads.slack-edge.com/desktop-releases/linux/x64",
+        block_xz: true,
+        size: 97199410,
+        installed_kib: 144964,
+        checksum: "5a454a99a48f062bc54926a1e0316b5984846db43a0bb3c418d4427c5bf6d309",
+        desktop: "slack.desktop",
+        folder: "lib/slack",
+        icon: "slack",
+        resource: "resources/app.asar",
+        executable: "slack",
+        launcher: "slack",
+        dependencies: "libgtk-3-0 libayatana-appindicator3-1 libnotify4 libnss3 libxss1 libxtst6 xdg-utils libatspi2.0-0 libuuid1 libglib2.0-bin apt-transport-https libasound2 libgbm1 libx11-xcb1 \
+            libxkbfile1 libgl1 libglx-mesa0 libgl1-mesa-dri libsecret-1-0 fonts-dejavu-core",
+    },
+    Package {
         name: "code",
         version: "1.151.0-1797318014",
         // Pinned target of update.code.visualstudio.com/1.151.0/linux-deb-x64/stable.
@@ -89,6 +106,12 @@ pub(crate) fn lookup(name: &str) -> Option<&'static Package> {
 
 impl Package {
     pub fn url(&self) -> String {
+        if self.name == "slack-desktop" {
+            return format!(
+                "{}/{}/{}-{}-amd64.deb",
+                self.directory, self.version, self.name, self.version
+            );
+        }
         format!(
             "{}/{}_{}_amd64.deb",
             self.directory, self.name, self.version
@@ -174,7 +197,11 @@ mod tests {
                 assert!(
                     group.split('|').any(|dep| {
                         let name = dep.split_ascii_whitespace().next().unwrap();
-                        packages.iter().any(|pkg| pkg == name)
+                        packages.iter().any(|pkg| {
+                            pkg == name
+                                || (name == "libappindicator3-1"
+                                    && pkg == "libayatana-appindicator3-1")
+                        })
                     }),
                     "missing dependency {group}"
                 );
@@ -204,10 +231,9 @@ mod tests {
         assert_eq!(release.1, format!("code_{}_amd64.deb", code.version));
         for id in ["claude-desktop", "chatgpt"] {
             let app = lookup(id).unwrap();
-            assert!(app.url().ends_with(&format!(
-                "/pool/main/c/{id}/{id}_{}_amd64.deb",
-                app.version
-            )));
+            assert!(app
+                .url()
+                .ends_with(&format!("/pool/main/c/{id}/{id}_{}_amd64.deb", app.version)));
         }
     }
 
@@ -215,9 +241,13 @@ mod tests {
     fn only_reviewed_amd64_packages() {
         for p in PACKAGES {
             assert!(p.url().starts_with("https://"));
-            assert!(p
-                .url()
-                .ends_with(&format!("{}_{}_amd64.deb", p.name, p.version)));
+            if p.name == "slack-desktop" {
+                assert_eq!(p.url(), "https://downloads.slack-edge.com/desktop-releases/linux/x64/4.53.304/slack-desktop-4.53.304-amd64.deb");
+            } else {
+                assert!(p
+                    .url()
+                    .ends_with(&format!("{}_{}_amd64.deb", p.name, p.version)));
+            }
             assert!(p.installed_kib * 1024 > p.size as u64);
             assert!(p.desktop.ends_with(".desktop"));
             assert!(!p.executable.contains('/'));

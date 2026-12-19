@@ -22,7 +22,7 @@ mod task {
     }
 }
 
-#[path = "../kernel/src/drivers/storage/ahci/polled_slot.rs"]
+#[path = "../drivers/storage/ahci/polled_slot.rs"]
 mod polled_slot;
 use polled_slot::PolledSlot;
 
@@ -74,11 +74,15 @@ fn same_port_cannot_reuse_table_or_bounce_during_io() {
                     }));
                     assert!(out.iter().all(|&b| b == 0x71));
                 }
-                "write" => assert!(slot.write(&[0x59; PAGE], || {
-                    unsafe { std::slice::from_raw_parts(dma as *const u8, PAGE) }
-                        .iter()
-                        .all(|&b| b == 0x59)
-                })),
+                "write" => assert!(slot.write_checked(
+                    &[0x59; PAGE],
+                    || true,
+                    || {
+                        unsafe { std::slice::from_raw_parts(dma as *const u8, PAGE) }
+                            .iter()
+                            .all(|&b| b == 0x59)
+                    }
+                )),
                 "flush" => assert!(slot.flush(|| true)),
                 _ => unreachable!(),
             }
@@ -91,10 +95,18 @@ fn same_port_cannot_reuse_table_or_bounce_during_io() {
     let mut out = [0xc3; PAGE];
     assert!(!slot.read(&mut out, || false));
     assert_eq!(out, [0xc3; PAGE]);
-    assert!(!slot.write(&out, || false));
+    assert!(!slot.write_checked(&out, || true, || false));
     assert!(!slot.flush(|| false));
     assert!(slot.flush(|| true));
     let mut too_large = vec![0; BOUNCE_BUF_SIZE + 1];
     assert!(!slot.read(&mut too_large, || unreachable!()));
-    assert!(!slot.write(&too_large, || unreachable!()));
+    assert!(!slot.write_checked(&too_large, || true, || unreachable!()));
+}
+
+#[test]
+fn retired_write_cannot_touch_dma_buffer() {
+    let mut buffer = vec![0x5au8; BOUNCE_BUF_SIZE];
+    let slot = unsafe { PolledSlot::new(buffer.as_mut_ptr() as u64) };
+    assert!(!slot.write_checked(&[0x42; PAGE], || false, || unreachable!()));
+    assert_eq!(&buffer[..PAGE], &[0x5a; PAGE]);
 }

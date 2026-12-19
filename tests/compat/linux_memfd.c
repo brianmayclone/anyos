@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // No on-disk files. Exercise real pages, file offsets, seals and VMA ownership.
+extern int open(const char *, int, ...);
 extern long syscall(long, ...);
 extern int close(int), dup(int), fcntl(int, int, ...), fork(void), waitpid(int, int *, int);
-extern int ftruncate(int, long);
+extern int ftruncate(int, long), fchmod(int, unsigned);
 extern long lseek(int, long, int);
 extern long write(int, const void *, unsigned long), read(int, void *, unsigned long);
 extern long pwrite(int, const void *, unsigned long, long), pread(int, void *, unsigned long, long);
@@ -16,11 +17,11 @@ extern void exit(int) __attribute__((noreturn));
 extern void _exit(int) __attribute__((noreturn));
 
 #ifdef __i386__
-enum { memfd_create_nr = 356 };
+enum { memfd_create_nr = 356, execveat_nr = 358 };
 #else
-enum { memfd_create_nr = 319 };
+enum { memfd_create_nr = 319, execveat_nr = 322 };
 #endif
-enum { cloexec = 1, allow_sealing = 2, getfd = 1, add = 1033, get = 1034,
+enum { cloexec = 1, allow_sealing = 2, noexec_seal = 8, seal_exec = 32, getfd = 1, add = 1033, get = 1034,
        seal = 1, shrink = 2, grow = 4, seal_write = 8, future = 16,
        ro = 1, rw = 3, shared = 1, private_map = 2,
        eperm = 1, efault = 14, eacces = 13, ebusy = 16, einval = 22, enospc = 28 };
@@ -34,12 +35,36 @@ static int check(void) {
     CHECK(syscall(memfd_create_nr, name, 0) == -1 && ERRNO == einval);
     CHECK(syscall(memfd_create_nr, 0, 0) == -1 && ERRNO == efault);
     CHECK(syscall(memfd_create_nr, "a", 0x80000000u) == -1 && ERRNO == einval);
+    // Firefox probes this flag before creating graphics buffers. It implies
+    // ALLOW_SEALING even when passed alone.
+    int data = syscall(memfd_create_nr, "data", noexec_seal);
+    CHECK(data >= 0 && fcntl(data, get) == seal_exec);
+    CHECK(fchmod(data, 0777) == -1 && ERRNO == eperm);
+    char *empty[] = {0};
+    CHECK(syscall(execveat_nr, data, "", empty, empty, 0x1000) == -1 && ERRNO == eacces);
+    CHECK(!ftruncate(data, 4096) && !fcntl(data, add, shrink));
+    CHECK(fcntl(data, get) == (seal_exec | shrink) && !close(data));
+    // Chromium seals the size, then passes a read-only descriptor to a
+    // renderer. The renderer must retain both the contents and the seals.
+    int buffer = syscall(memfd_create_nr, "buffer", cloexec | allow_sealing | noexec_seal);
+    CHECK(buffer >= 0 && !ftruncate(buffer, 4096));
+    CHECK(!fcntl(buffer, add, seal | shrink | grow));
+    char path[40];
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", buffer);
+    int renderer = open(path, 0x80000);
+    CHECK(renderer >= 0 && (fcntl(renderer, 3) & 3) == 0);
+    CHECK(pwrite(buffer, "R", 1, 0) == 1 && !close(buffer));
+    CHECK(fcntl(renderer, get) == (seal_exec | seal | shrink | grow));
+    unsigned char *page = mmap(0, 4096, ro, shared, renderer, 0);
+    CHECK(page != FAILED && *page == 'R' && !close(renderer));
+    CHECK(mprotect(page, 4096, rw) == -1 && ERRNO == eacces);
+    CHECK(!munmap(page, 4096));
     int plain = syscall(memfd_create_nr, "lxe", 0);
     CHECK(plain >= 0 && !fcntl(plain, getfd) && fcntl(plain, get) == seal);
     CHECK(fcntl(plain, add, grow) == -1 && ERRNO == eperm);
     int fd = syscall(memfd_create_nr, "lxe", cloexec | allow_sealing);
     CHECK(fd >= 0 && fcntl(fd, getfd) == 1 && !fcntl(fd, get));
-    char path[40], target[64] = {0};
+    char target[64] = {0};
     snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
     CHECK(readlink(path, target, sizeof(target)-1) > 0 && !strcmp(target, "/memfd:lxe (deleted)"));
     CHECK(fcntl(fd, add, 0x80000000u) == -1 && ERRNO == einval);
@@ -48,6 +73,13 @@ static int check(void) {
     CHECK(lseek(fd, 0, 1) == 1 && lseek(fd, 0, 2) == 4097 && lseek(plain, 0, 2) == 0);
     CHECK(!close(plain));
     char bytes[2] = {};
+    // A renderer receives an independent, read-only view of the same inode.
+    int reader = open(path, 0x80000); // O_RDONLY | O_CLOEXEC
+    CHECK(reader >= 0 && fcntl(reader, getfd) == 1 && (fcntl(reader, 3) & 3) == 0);
+    CHECK((fcntl(fd, 3) & 3) == 2 && read(reader, bytes, 1) == 1 && bytes[0] == 'a');
+    CHECK(lseek(fd, 0, 1) == 4097 && write(reader, "x", 1) == -1);
+    CHECK(mmap(0, 4096, rw, shared, reader, 0) == FAILED && ERRNO == eacces);
+    CHECK(!close(reader));
     CHECK(pread(fd, bytes, 2, 4095) == 2 && bytes[0] == 'b' && bytes[1] == 'c');
     CHECK(!ftruncate(fd, 2) && !ftruncate(fd, 8192));
     unsigned char *view = mmap(0, 8192, rw, shared, fd, 0);

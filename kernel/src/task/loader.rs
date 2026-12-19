@@ -669,6 +669,13 @@ fn load_elf_from(
                 0
             };
 
+        #[cfg(target_arch = "x86_64")]
+        {
+            total_pages += virtual_mem::map_elf_pages_in_pd(
+                pd_phys, VirtAddr::new(page_start), num_pages, pte_flags | PAGE_WRITABLE,
+            )?;
+        }
+        #[cfg(not(target_arch = "x86_64"))]
         for p in 0..num_pages {
             let page_virt = VirtAddr::new(page_start + p * PAGE_SIZE);
             if !virtual_mem::is_mapped_in_pd(pd_phys, page_virt) {
@@ -738,17 +745,24 @@ fn load_elf_from(
             if phdr.p_type != PT_LOAD || phdr.p_memsz == 0 { continue; }
             let start = phdr.p_vaddr + load_bias;
             let end = (start + phdr.p_memsz + PAGE_SIZE - 1) & !0xFFF;
-            for page in ((start & !0xFFF)..end).step_by(PAGE_SIZE as usize) {
-                let mut flags = phdr.p_flags;
-                if last_page == Some(page) { flags |= last_flags; }
+            let mut page = start & !0xFFF;
+            while page < end {
+                // Only the first page can share the previous segment's
+                // permissions. Protect the rest in one range operation.
+                let shared = last_page == Some(page);
+                let flags = phdr.p_flags | if shared { last_flags } else { 0 };
+                let next = if shared { page + PAGE_SIZE } else { end };
                 let final_flags = PAGE_USER
                     | if flags & PF_W != 0 { PAGE_WRITABLE } else { 0 }
                     | if flags & PF_X == 0 { virtual_mem::page_nx_flag() } else { 0 };
-                if !virtual_mem::set_page_flags_in_pd(pd_phys, VirtAddr::new(page), final_flags) {
+                if !virtual_mem::set_range_flags_in_pd(
+                    pd_phys, VirtAddr::new(page), (next - page) / PAGE_SIZE, final_flags,
+                ) {
                     return Err("Failed to protect ELF64 segment page");
                 }
-                last_page = Some(page);
+                last_page = Some(next - PAGE_SIZE);
                 last_flags = flags;
+                page = next;
             }
         }
     }

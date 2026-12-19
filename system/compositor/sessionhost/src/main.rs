@@ -83,6 +83,10 @@ fn main() {
         if ipc::evt_sys_poll(sys_sub, &mut evt) {
             if evt[0] == EVT_PROCESS_EXITED {
                 let exited_tid = evt[1];
+                // Keep live apps attached for session shutdown. Once they
+                // exit we have the status here and will never call waitpid.
+                // The kernel accepts detach only for our direct children.
+                process::detach(exited_tid);
                 let exit_code = evt[2];
                 let abi = evt[3];
                 if exit_code > 128 && exit_code < 256 && abi == ABI_ANYOS {

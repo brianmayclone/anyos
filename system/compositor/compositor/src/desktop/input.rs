@@ -1484,7 +1484,12 @@ impl Desktop {
 
             // Alt+R: Launch app runner
             if alt && !ctrl && key_code == 0x13 {
-                anyos_std::process::spawn("/System/Runner.app", "");
+                // Runner is fire-and-forget. Allow the reaper to reclaim its
+                // kernel stack after exit even while the desktop stays alive.
+                let tid = anyos_std::process::spawn("/System/Runner.app", "");
+                if tid != 0 && tid != u32::MAX {
+                    anyos_std::process::detach(tid);
+                }
                 return;
             }
 

@@ -256,18 +256,20 @@ fn release_process_pages(start: u64, end: u64) {
 
 /// Also used by failed mmap operations, before accounting was published.
 pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
-    use crate::memory::{address::VirtAddr, virtual_mem as vm, FRAME_SIZE};
+    use crate::memory::{address::VirtAddr, virtual_mem as vm};
     use crate::task::scheduler;
 
     let mut freed = 0i32;
     #[cfg(target_arch = "x86_64")]
     let (shared, mut pending, mut count) =
         (scheduler::has_live_pd_siblings(), [0u64; 128], 0usize);
-    for addr in (start..end).step_by(FRAME_SIZE) {
+    let mut addr = start;
+    while addr < end {
         let virt = VirtAddr::new(addr);
         #[cfg(target_arch = "x86_64")]
         {
-            let pte = vm::take_page(virt);
+            let (pte, next) = vm::take_page_and_next(virt);
+            addr = next;
             if pte & 1 == 0 {
                 continue;
             }
@@ -283,6 +285,7 @@ pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
         }
         #[cfg(target_arch = "aarch64")]
         {
+            addr += crate::memory::FRAME_SIZE as u64;
             let Some(phys) = vm::virt_to_phys(virt) else { continue };
             vm::unmap_page(virt);
             crate::memory::physical::free_frame(crate::memory::address::PhysAddr::new(phys));
@@ -916,8 +919,27 @@ pub fn sys_spawn_streams(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_p
     spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, false)
 }
 
+// Sessionhost and the compositor can start a bundle concurrently. Serialize
+// admission through publication of its TID, never through a permission prompt.
+// The yielding lock is taken only for bundles explicitly requesting reuse.
+struct AppInstance {
+    uid: u16,
+    path: String,
+    tid: u32,
+}
+
+static APP_INSTANCES: crate::sync::mutex::Mutex<alloc::vec::Vec<AppInstance>> =
+    crate::sync::mutex::Mutex::new(alloc::vec::Vec::new());
+
+fn activate_instance(tid: u32) {
+    use crate::ipc::event_bus::{channel_create, channel_emit, EventData};
+    const CMD_FOCUS_BY_TID: u32 = 0x100A;
+    channel_emit(channel_create(b"compositor"), EventData::new(CMD_FOCUS_BY_TID, tid, 0, 0, 0));
+}
+
 fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, terminal: bool) -> u32 {
-    let path = unsafe { read_user_str(path_ptr) };
+    let Some(owned_path) = read_user_str_safe(path_ptr).map(String::from) else { return u32::MAX; };
+    let path = owned_path.as_str();
     let args = if args_ptr != 0 {
         unsafe { read_user_str(args_ptr) }
     } else {
@@ -958,10 +980,12 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
     // On ISO 9660 (live-CD) boot the root filesystem is read-only, so permission
     // files cannot be persisted.  Skip the dialog and auto-grant all declared
     // capabilities — the user already chose to boot the live image.
+    let mut single_instance = false;
     let live_cd = crate::fs::vfs::root_is_iso9660();
 
     if path.ends_with(".app") {
         if let Some(config) = crate::task::app_config::parse_info_conf(path) {
+            single_instance = config.single_instance;
             let declared = if let Some(ref cap_str) = config.capabilities {
                 crate::task::capabilities::parse_capabilities(cap_str)
             } else {
@@ -1007,6 +1031,25 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
         }
     }
 
+    let admission = if single_instance {
+        use crate::task::scheduler;
+        let uid = scheduler::current_thread_uid();
+        let key = resolve_path(path);
+        let mut instances = APP_INSTANCES.lock();
+        instances.retain(|entry| scheduler::thread_exists(entry.tid)
+            && scheduler::thread_app_identity(entry.tid).is_some_and(|(_, user, _)| user == entry.uid));
+        if let Some(entry) = instances.iter().find(|e| e.uid == uid && e.path == key) {
+            let tid = entry.tid;
+            drop(instances);
+            // Do not overwrite another process's environment, pipes or parent.
+            activate_instance(tid);
+            return tid;
+        }
+        Some((instances, uid, key))
+    } else {
+        None
+    };
+
     let (stdio, created_pty) = if terminal {
         create_spawn_stdio(stdout_pipe, stdin_pipe, false)
     } else {
@@ -1015,6 +1058,9 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
 
     match crate::task::loader::load_and_run_with_args_stdio(path, name, args, stdio) {
         Ok(tid) => {
+            if let Some((mut instances, uid, path)) = admission {
+                instances.push(AppInstance { uid, path, tid });
+            }
             // Inherit parent's cwd — but NOT for .app bundles, which already
             // had their CWD set from Info.conf inside load_and_run_with_args.
             if !path.ends_with(".app") {

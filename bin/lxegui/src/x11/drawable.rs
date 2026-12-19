@@ -941,8 +941,17 @@ impl Drawables {
 
     pub fn compose<'a>(&'a self, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {
         let top = self.surfaces.get(&self.top)?;
-        if self.children.is_empty() {
+        // Avoid staging a whole frame when a single surface supplies every
+        // pixel. Child composition below is opaque, including for depth 32.
+        let front = self.children.iter().rev()
+            .filter_map(|id| self.surfaces.get(id))
+            .find(|s| s.mapped && s.x < top.w as i32 && s.y < top.h as i32
+                && s.x + s.w as i32 > 0 && s.y + s.h as i32 > 0);
+        let Some(front) = front else {
             return Some(&top.pixels);
+        };
+        if (front.x, front.y, front.w, front.h) == (0, 0, top.w, top.h) {
+            return Some(&front.pixels);
         }
         buffer.clone_from(&top.pixels);
         for id in &self.children {

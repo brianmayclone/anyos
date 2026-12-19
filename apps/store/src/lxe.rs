@@ -28,6 +28,11 @@ pub fn ready(config: &LxeConfig) -> bool {
 pub fn installed(config: &LxeConfig, id: &str) -> bool {
     let present = |path: &str| file(&format!("{}{path}", config.rootfs));
     match id {
+        "teams-web" => present("/usr/share/applications/teams-web.desktop")
+            && present("/usr/lib/firefox-esr/firefox-esr"),
+        "slack-desktop" => present("/usr/lib/slack/slack")
+            && present("/usr/lib/slack/resources/app.asar")
+            && present("/usr/share/applications/slack.desktop"),
         "minecraft-launcher" => present("/usr/bin/minecraft-launcher"),
         "google-chrome-stable" => present("/opt/google/chrome/chrome"),
         "mosaic" => present("/opt/mosaic"),

@@ -29,7 +29,7 @@ def run(args, monitor):
         '-serial', f'file:{log}', '-monitor', f'unix:{monitor},server=on,wait=off',
     ]
     # Independent blank media, reusing a single port. Never open host devices.
-    for index in (1, 2):
+    for index in range(1, args.cycles + 1):
         media = monitor.parent / f'disk{index}.raw'
         with media.open('xb') as f:
             f.truncate(16 << 20)
@@ -79,13 +79,13 @@ def run(args, monitor):
                     guest.send('device_add usb-mouse,bus=xhci.0,id=umouse,port=2')
                     time.sleep(2)
             print('PASS xHCI keyboard, mouse reconnect and report protocol tablet')
-            for index in (1, 2):
+            for index in range(1, args.cycles + 1):
                 guest.send(f'device_add usb-storage,drive=swap{index},bus=xhci.0,id=rem{index},port=4')
                 result = guest.wait(rb'USB Storage: registered as disk [0-9]+ ', 15)
                 disk = re.search(rb'USB Storage: registered as disk ([0-9]+) ', result)[1]
                 guest.send(f'device_del rem{index}')
                 guest.wait(rb'USB Storage: disk ' + disk + rb' .* removed', 10)
-            print('PASS xHCI two successive mass storage devices on the same port')
+            print(f'PASS xHCI {args.cycles} successive mass storage devices on the same port')
     finally:
         proc.terminate()
         proc.wait(timeout=10)
@@ -93,6 +93,8 @@ def run(args, monitor):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cycles', type=int, default=2, choices=range(1, 65), metavar='1..64',
+                        help='storage replacements, use 20 to cross USB disk ID rollover')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')

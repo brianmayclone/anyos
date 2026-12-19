@@ -13,6 +13,9 @@ pub const ASCII: &[u8] = include_bytes!("../../../../libs/stdlib/src/ui/font_8x1
 const NAMES: &[&[u8]] = &[
     b"fixed",
     b"8x16",
+    // Resolve the traditional 6x13 UXTerm alias to our fixed fallback.
+    // QueryFont reports its actual 8x16 cell for consistent text layout.
+    b"-misc-fixed-medium-r-semicondensed--13-120-75-75-c-60-iso10646-1",
     b"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso10646-1",
     b"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso8859-1",
 ];

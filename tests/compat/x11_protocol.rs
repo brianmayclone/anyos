@@ -1817,3 +1817,165 @@ fn inverted_outline_draws_each_corner_once_and_erases_without_damage() {
     surface.geometry(&rectangle, &gc).unwrap();
     assert!(surface.pixels.iter().all(|&c| c == 0xffffffff));
 }
+
+#[test]
+fn destroy_notifies_mapped_window_and_children_before_parent() {
+    let mut tree = Drawables::default();
+    for (win, parent) in [(4, 1), (5, 4), (6, 1)] {
+        tree.create(&window(win, parent, 32, 32)).unwrap();
+        let surface = tree.get_mut(win).unwrap();
+        surface.mapped = true;
+        surface.events = (1 << 17) | (1 << 19);
+    }
+    let mut focus = Some((5, 2));
+    let events = protocol::destroy(&mut tree, &mut focus, 4, 1 << 19, 456).unwrap();
+    let actual: Vec<_> = events.iter().map(|e| {
+        assert_eq!(word(e, 2), 456);
+        (e[0], id(e, 4), id(e, 8))
+    }).collect();
+    assert_eq!(actual, [(18,4,4),(18,1,4),(17,5,5),(17,4,5),(17,4,4),(17,1,4)]);
+    assert_eq!(focus, Some((1, 0)));
+    assert!(tree.get(4).is_err() && tree.get(5).is_err());
+    assert_eq!(tree.top, 6);
+    assert_eq!(protocol::destroy(&mut tree, &mut focus, 4, 0, 7), Err(3));
+    assert!(protocol::destroy(&mut tree, &mut focus, 1, 0, 7).unwrap().is_empty());
+    assert!(tree.get(6).unwrap().mapped);
+}
+
+#[test]
+fn destroy_unmapped_window_still_completes_close_handshake() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 32, 32)).unwrap();
+    tree.get_mut(4).unwrap().events = 1 << 17;
+    let events = protocol::destroy(&mut tree, &mut None, 4, 0, 55).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0][0], id(&events[0], 4), id(&events[0], 8)), (17, 4, 4));
+}
+
+#[test]
+fn maximize_toggles_requested_axes_and_preserves_other_window_state() {
+    let mut state = State::default();
+    state.set_desktop((1024, 768), (0, 25, 1024, 661));
+    let wm = intern(&mut state, b"_NET_WM_STATE", true);
+    let h = intern(&mut state, b"_NET_WM_STATE_MAXIMIZED_HORZ", true);
+    let v = intern(&mut state, b"_NET_WM_STATE_MAXIMIZED_VERT", true);
+    let other = intern(&mut state, b"_NET_WM_STATE_ABOVE", false);
+    let mut change = req(18, 0, 28);
+    put32(&mut change, 4, 42);
+    put32(&mut change, 8, wm);
+    put32(&mut change, 12, 4);
+    change[16] = 32;
+    put32(&mut change, 20, 1);
+    put32(&mut change, 24, other);
+    assert!(state.handle(1, &change).unwrap().is_none());
+    let mut apply = |action, flags| {
+        let (atom, axes, bytes) = state.maximize(42, action, flags)?;
+        state.publish_state(42, atom, bytes);
+        Some((atom, axes))
+    };
+    assert_eq!(apply(1, [v, h]), Some((wm, [true, true])));
+    assert_eq!(apply(1, [h, 0]), Some((wm, [true, true])));
+    assert_eq!(apply(2, [v, 0]), Some((wm, [true, false])));
+    assert_eq!(apply(0, [v, h]), Some((wm, [false, false])));
+    assert_eq!(apply(2, [other, 0]), None);
+    let mut get = req(20, 0, 24);
+    put32(&mut get, 4, 42);
+    put32(&mut get, 8, wm);
+    put32(&mut get, 20, 16);
+    assert_eq!(&reply(&mut state, &get)[32..], &other.to_le_bytes());
+}
+
+#[test]
+fn composition_borrows_covering_pixels_but_preserves_overlays() {
+    let mut tree = Drawables::default();
+    let mut scratch = vec![];
+    tree.create(&window(4, 1, 5, 2)).unwrap();
+    tree.create(&window(5, 4, 5, 2)).unwrap();
+    tree.create(&window(6, 4, 1, 1)).unwrap();
+    let frame = tree.compose(&mut scratch).unwrap();
+    assert_eq!(frame.as_ptr(), tree.get(4).unwrap().pixels.as_ptr());
+    tree.get_mut(5).unwrap().mapped = true;
+    tree.get_mut(5).unwrap().pixels.fill(0xff112233);
+    let frame = tree.compose(&mut scratch).unwrap();
+    assert_eq!(frame.as_ptr(), tree.get(5).unwrap().pixels.as_ptr());
+    let overlay = tree.get_mut(6).unwrap();
+    overlay.mapped = true;
+    overlay.pixels[0] = 0xffabcdef;
+    overlay.x = 5;
+    assert_eq!(tree.compose(&mut scratch).unwrap()[0], 0xff112233);
+    assert!(scratch.is_empty());
+    tree.get_mut(6).unwrap().x = 0;
+    let frame = tree.compose(&mut scratch).unwrap();
+    assert_eq!(frame[0], 0xffabcdef);
+    assert_eq!(frame[1..], [0xff112233; 9]);
+}
+
+#[test]
+fn uxterm_fixed_alias_and_recolor_cursor_lifetime() {
+    let mut state = State::default();
+    let name = b"-misc-fixed-medium-r-semicondensed--13-120-75-75-c-60-iso10646-1";
+    let mut open = req(45, 0, 12 + name.len());
+    put32(&mut open, 4, 8);
+    put16(&mut open, 8, name.len() as u16);
+    open[12..12 + name.len()].copy_from_slice(name);
+    assert!(state.handle(42, &open).unwrap().is_none());
+    assert!(state.text_fonts.contains(&8));
+
+    let mut glyph = req(94, 0, 32);
+    put32(&mut glyph, 4, 9);
+    put32(&mut glyph, 8, 8);
+    put32(&mut glyph, 12, 8);
+    put16(&mut glyph, 16, 88);
+    put16(&mut glyph, 18, 32);
+    assert!(state.handle(42, &glyph).unwrap().is_none());
+    put32(&mut glyph, 12, 99);
+    assert_eq!(state.handle(42, &glyph).unwrap().unwrap(), protocol::error(42, 7, 94, 99));
+    let mut color = req(96, 0, 20);
+    put32(&mut color, 4, 9);
+    put16(&mut color, 8, u16::MAX);
+    assert!(state.handle(42, &color).unwrap().is_none());
+    assert_eq!(state.handle(42, &req(96, 0, 16)).unwrap().unwrap()[1], 16);
+    let mut free = req(95, 0, 8);
+    put32(&mut free, 4, 9);
+    assert!(state.handle(42, &free).unwrap().is_none());
+    assert_eq!(state.handle(42, &color).unwrap().unwrap(), protocol::error(42, 6, 96, 9));
+}
+
+#[path = "../../bin/lxegui/src/x11/buttons.rs"]
+mod buttons;
+
+#[test]
+fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
+    let mut buttons = buttons::Buttons::default();
+    let mut state = State::default();
+    let mut grab = req(28, 1, 24);
+    put32(&mut grab, 4, 18);
+    put16(&mut grab, 8, 12);
+    grab[10] = 1;
+    grab[11] = 1;
+    grab[20] = 1;
+    put16(&mut grab, 22, 4);
+    buttons.request(&grab).unwrap();
+    let path = [1, 3, 18];
+    assert_eq!(buttons.activate(path, 1, state.modifiers()), None);
+    state.key_event(37, true);
+    assert_eq!(buttons.activate(path, 1, state.modifiers()), Some((18, 12, true)));
+    assert_eq!(buttons.activate(path, 1, 0x104), None);
+    assert_eq!(buttons.activate([1, 3, 17], 1, 4), None);
+    put32(&mut grab, 4, 3);
+    grab[20] = 0;
+    put16(&mut grab, 22, 0x8000);
+    buttons.request(&grab).unwrap();
+    assert_eq!(buttons.activate(path, 1, 4), Some((3, 12, true)));
+    let mut ungrab = req(29, 1, 12);
+    put32(&mut ungrab, 4, 3);
+    put16(&mut ungrab, 8, 4);
+    buttons.request(&ungrab).unwrap();
+    assert_eq!(buttons.activate(path, 1, 4), Some((18, 12, true)));
+    assert_eq!(buttons.activate(path, 2, 4), Some((3, 12, true)));
+    buttons.retire(|win| win != 18);
+    assert_eq!(buttons.activate(path, 1, 4), None);
+    assert_eq!(buttons.request(&grab[..12]), Err((16, 0)));
+    put16(&mut grab, 22, 0x100);
+    assert_eq!(buttons.request(&grab), Err((2, 0x100)));
+}

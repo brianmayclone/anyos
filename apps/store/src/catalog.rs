@@ -65,6 +65,7 @@ pub fn launcher<'a>(
     manifest: impl FnOnce() -> Option<String>,
 ) -> Option<&'a String> {
     let preferred = match id {
+        "slack-desktop" => "slack",
         "code" => "com.microsoft.VSCode",
         "google-chrome-stable" => "google-chrome",
         "libreoffice" => "libreoffice-writer",
@@ -165,7 +166,7 @@ impl Entry {
     pub fn command(&self) -> Option<String> {
         match self.id.as_str() {
             "blender" | "libreoffice" | "gimp" => Some(format!("lxe {} --setup", self.id)),
-            "chatgpt" | "claude-desktop" | "code" => Some(format!("lxe desktop-install {}", self.id)),
+            "chatgpt" | "claude-desktop" | "code" | "slack-desktop" | "teams-web" => Some(format!("lxe desktop-install {}", self.id)),
             "vulkan-tools" => Some(String::from("lxe vulkan --setup")),
             "google-chrome-stable" | "minecraft-launcher" | "geekbench" | "mosaic" => None,
             id if valid_package(id) => Some(format!("lxe apt install -y {id}")),
@@ -466,6 +467,8 @@ mod tests {
     fn desktop_clients_use_vendor_installers_even_through_aliases() {
         let apps = tested(None);
         for (query, id) in [
+            ("Slack", "slack-desktop"),
+            ("Microsoft Teams", "teams-web"),
             ("VS Code", "code"),
             ("com.microsoft.VSCode.desktop", "code"),
             ("ChatGPT", "chatgpt"),

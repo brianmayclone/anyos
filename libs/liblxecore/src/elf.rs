@@ -27,14 +27,14 @@ const ELF64_PH_SIZE: usize = 56;
 pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str) {
     let read_path =
         resolve_rootfs_symlink_path(&config.rootfs, path).unwrap_or_else(|| String::from(path));
-    let data = match fs::read_to_vec(&read_path) {
-        Ok(data) => data,
+    let file = match fs::File::open(&read_path) {
+        Ok(file) => file,
         Err(_) => {
             println!("[ERROR]\t{}: cannot read '{}'", label, path);
             return;
         }
     };
-    let Some(info) = inspect_elf(&data) else {
+    let Some(info) = inspect_elf(&file) else {
         println!(
             "[ERROR]\t{}: '{}' is not a supported little-endian x86 ELF binary",
             label, path
@@ -83,7 +83,27 @@ pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str)
     }
 }
 
-fn inspect_elf(data: &[u8]) -> Option<ElfDiag> {
+// Diagnostic reads should not duplicate the loader's file-sized I/O or
+// allocation. Use one open handle, including for non-adjacent PT_INTERP.
+fn read_at(file: &fs::File, offset: u64, mut out: &mut [u8]) -> Option<()> {
+    if fs::lseek64(file.fd(), offset.try_into().ok()?, 0)? != offset {
+        return None;
+    }
+    while !out.is_empty() {
+        let n = fs::read(file.fd(), out) as usize;
+        if n == 0 || n > out.len() {
+            return None;
+        }
+        out = &mut out[n..];
+    }
+    Some(())
+}
+
+fn inspect_elf(file: &fs::File) -> Option<ElfDiag> {
+    let mut header = [0u8; 64];
+    let len = (file.metadata().ok()?[1] as usize).min(header.len());
+    let data = &mut header[..len];
+    read_at(file, 0, data)?;
     if data.len() < 52 || &data[..4] != b"\x7FELF" || data[EI_DATA] != ELFDATA2LSB {
         return None;
     }
@@ -92,40 +112,39 @@ fn inspect_elf(data: &[u8]) -> Option<ElfDiag> {
         (ELFCLASS64, 62) if data.len() >= 64 => false,
         _ => return None,
     };
-    let width = |off| {
+    let width = |data: &[u8], off| {
         if i386 {
             read_u32(data, off).map(u64::from)
         } else {
             read_u64(data, off)
         }
     };
-    let phoff = width(if i386 { 28 } else { ELF64_E_PHOFF })? as usize;
+    let phoff = width(data, if i386 { 28 } else { ELF64_E_PHOFF })?;
     let phentsize = read_u16(data, if i386 { 42 } else { ELF64_E_PHENTSIZE })? as usize;
     let phnum = read_u16(data, if i386 { 44 } else { ELF64_E_PHNUM })? as usize;
     let min_size = if i386 { 32 } else { ELF64_PH_SIZE };
-    if phentsize < min_size || phnum == 0 || phentsize.checked_mul(phnum)? > 65536 {
+    let table_len = phentsize.checked_mul(phnum)?;
+    if phentsize < min_size || phnum == 0 || table_len > 65536 {
         return None;
     }
 
+    let mut table = alloc::vec![0; table_len];
+    read_at(file, phoff, &mut table)?;
     let mut interp_path = None;
-    for idx in 0..phnum {
-        let off = phoff.checked_add(idx.checked_mul(phentsize)?)?;
-        if off.checked_add(min_size)? > data.len() {
-            return None;
-        }
-        if read_u32(data, off + ELF64_PH_TYPE)? != PT_INTERP {
+    for ph in table.chunks_exact(phentsize) {
+        if read_u32(ph, ELF64_PH_TYPE)? != PT_INTERP {
             continue;
         }
-        let interp_off = width(off + if i386 { 4 } else { ELF64_PH_OFFSET })? as usize;
-        let interp_size = width(off + if i386 { 16 } else { ELF64_PH_FILESZ })? as usize;
-        if interp_size == 0 || interp_size > 512 {
+        let offset = width(ph, if i386 { 4 } else { ELF64_PH_OFFSET })?;
+        let size = width(ph, if i386 { 16 } else { ELF64_PH_FILESZ })?;
+        if size == 0 || size > 512 {
             continue;
         }
-        let end = interp_off.checked_add(interp_size)?;
-        if end > data.len() {
+        let mut path = [0; 512];
+        let raw = &mut path[..size as usize];
+        if read_at(file, offset, raw).is_none() {
             continue;
         }
-        let raw = &data[interp_off..end];
         let nul = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
         if let Ok(path) = core::str::from_utf8(&raw[..nul]) {
             if !path.is_empty() {
@@ -136,7 +155,7 @@ fn inspect_elf(data: &[u8]) -> Option<ElfDiag> {
 
     Some(ElfDiag {
         i386,
-        entry: width(ELF64_E_ENTRY)?,
+        entry: width(data, ELF64_E_ENTRY)?,
         is_dyn: read_u16(data, ELF64_E_TYPE)? == ET_DYN,
         interp_path,
     })

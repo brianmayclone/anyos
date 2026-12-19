@@ -10,6 +10,8 @@ use crate::memory::{physical, virtual_mem};
 use alloc::boxed::Box;
 use core::sync::atomic::{compiler_fence, fence, AtomicBool, AtomicU32, Ordering};
 
+pub(crate) mod hotplug;
+mod media;
 mod polled_slot;
 use polled_slot::PolledSlot;
 
@@ -202,7 +204,6 @@ struct PortDma {
     ctba_phys: u64,
     bounce_phys: u64,
     slot: PolledSlot,
-    total_sectors: u64,
 }
 
 /// Maximum number of additional ATA disks (beyond the primary active_port).
@@ -259,8 +260,10 @@ struct SecondaryAhci {
     disk_id: u8,
 }
 
-static mut SECONDARY_AHCI: [Option<SecondaryAhci>; MAX_SECONDARY_CONTROLLERS] =
-    [None, None, None, None];
+// Separate MMIO mappings (one per HBA) from DMA slots (one per disk).
+const MAX_SECONDARY_DISKS: usize = 10;
+static mut SECONDARY_AHCI: [Option<SecondaryAhci>; MAX_SECONDARY_DISKS] =
+    [const { None }; MAX_SECONDARY_DISKS];
 static mut SECONDARY_AHCI_COUNT: usize = 0;
 
 /// MMIO virtual base for secondary controllers (after primary at 0xD006_0000).
@@ -738,15 +741,6 @@ unsafe fn start_port(base: u64, port: u32) {
 
 // ── IRQ Handler ─────────────────────────────────────
 
-/// Port Interrupt Status bit for PhyRdy Change (device connect/disconnect).
-const PORT_IS_PRCS: u32 = 1 << 22;
-/// Port Interrupt Status bit for device-to-host register FIS (command completion).
-const PORT_IS_DHRS: u32 = 1 << 0;
-
-/// Atomically tracks ports with pending hot-plug events.
-/// Each bit corresponds to a port number (0-31). Checked by a deferred handler.
-static HOTPLUG_PENDING: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-
 fn ahci_irq_handler(_irq: u8) {
     use core::sync::atomic::Ordering;
 
@@ -760,26 +754,6 @@ fn ahci_irq_handler(_irq: u8) {
         let hba_is = mmio_read32(ahci.mmio_base, REG_IS);
         if hba_is == 0 {
             return;
-        }
-
-        // ── Hot-plug detection on ALL implemented ports ─────────────
-        // Check every port that triggered an interrupt for PhyRdy Change (PRCS).
-        let pi = mmio_read32(ahci.mmio_base, REG_PI);
-        for port in 0..32u32 {
-            if pi & (1 << port) == 0 || hba_is & (1 << port) == 0 {
-                continue;
-            }
-            let pis = port_read(ahci.mmio_base, port, PORT_IS);
-            if pis & PORT_IS_PRCS != 0 {
-                // Clear PhyRdy Change Status
-                port_write(ahci.mmio_base, port, PORT_IS, PORT_IS_PRCS);
-                // Clear SERR.DIAG.N (PhyRdy change bit in error register)
-                let serr = port_read(ahci.mmio_base, port, PORT_SERR);
-                port_write(ahci.mmio_base, port, PORT_SERR, serr);
-                // Mark port for deferred hot-plug processing
-                HOTPLUG_PENDING.fetch_or(1 << port, Ordering::Release);
-                crate::serial_println!("  AHCI: hot-plug event on port {}", port);
-            }
         }
 
         // Clear ATAPI port interrupt (polled, just ack it)
@@ -844,97 +818,6 @@ fn ahci_irq_handler(_irq: u8) {
 /// MSI doesn't require EOI to IOAPIC (LAPIC EOI is handled by the IDT stub).
 fn ahci_msi_handler(_vector: u8) {
     ahci_irq_handler(0);
-}
-
-/// Process deferred hot-plug events. Called from a non-IRQ context
-/// (e.g. periodic task or on next I/O operation).
-/// Detects newly connected or disconnected SATA devices and updates the
-/// block device registry.
-pub fn process_hotplug() {
-    use core::sync::atomic::Ordering;
-
-    let pending = HOTPLUG_PENDING.swap(0, Ordering::AcqRel);
-    if pending == 0 {
-        return;
-    }
-
-    let ahci = match unsafe { AHCI.as_ref() } {
-        Some(a) => a,
-        None => return,
-    };
-
-    for port in 0..32u32 {
-        if pending & (1 << port) == 0 {
-            continue;
-        }
-
-        let ssts = unsafe { port_read(ahci.mmio_base, port, PORT_SSTS) };
-        let det = ssts & 0x0F;
-
-        if det == 3 {
-            // Device connected — check signature
-            let sig = unsafe { port_read(ahci.mmio_base, port, PORT_SIG) };
-            if sig == SATA_SIG_ATA {
-                crate::serial_println!("  AHCI hot-plug: SATA disk connected on port {}", port);
-                // Identify the disk to get capacity
-                let sectors = unsafe { identify_disk_on_port(ahci, port) };
-                if sectors > 0 {
-                    let disk_id = (port + 1) as u8; // disk_id 0 = primary, 1+ = hot-plugged
-                    super::blockdev::register_device(super::blockdev::BlockDevice {
-                        transport: crate::drivers::storage::blockdev::Transport::Sata,
-                        id: 0, // auto-assigned
-                        disk_id,
-                        partition: None,
-                        part_type: crate::fs::partition::PartitionType::Empty,
-                        start_lba: 0,
-                        size_sectors: sectors,
-                        label: [0u8; 40],
-                    });
-                    super::blockdev::scan_and_register_partitions(disk_id);
-                    super::blockdev::auto_mount_removable(disk_id);
-                    crate::serial_println!(
-                        "  AHCI hot-plug: disk registered (port={}, {} sectors)",
-                        port,
-                        sectors
-                    );
-                }
-            } else if sig == SATA_SIG_ATAPI {
-                crate::serial_println!("  AHCI hot-plug: ATAPI device connected on port {}", port);
-            }
-        } else {
-            // Device disconnected
-            crate::serial_println!(
-                "  AHCI hot-plug: device disconnected from port {} (det={})",
-                port,
-                det
-            );
-            // Note: full hot-unplug (removing blockdev entries, unmounting) is left
-            // for future work — we only log the event for now.
-        }
-    }
-}
-
-/// Issue IDENTIFY DEVICE on a specific port to get disk capacity.
-/// Returns total sectors (0 on failure).
-unsafe fn identify_disk_on_port(ahci: &AhciController, port: u32) -> u64 {
-    // For hot-plugged disks we use the bounce buffer (serialized by IO_LOCK)
-    let identify_buf = ahci.bounce_virt as *mut u8;
-    core::ptr::write_bytes(identify_buf, 0, 512);
-
-    let ok = issue_command(ahci, ATA_CMD_IDENTIFY, 0, 0, ahci.bounce_phys, 512, false);
-
-    if !ok {
-        return 0;
-    }
-
-    // LBA48 capacity at words 100-103 (offset 200-207)
-    let word100 = core::ptr::read_unaligned((ahci.bounce_virt + 200) as *const u64);
-    if word100 > 0 {
-        return word100;
-    }
-    // LBA28 capacity at words 60-61 (offset 120-123)
-    let word60 = core::ptr::read_unaligned((ahci.bounce_virt + 120) as *const u32);
-    word60 as u64
 }
 
 // ── Command Issue (IRQ-driven, multi-slot on the primary port) ─────────
@@ -1243,6 +1126,16 @@ unsafe fn issue_command(
     issue_command_prdt(ahci, command, lba, count, prdt, write)
 }
 
+// Called with the port lease held (or before publishing the port).
+// A failed engine stop can leave DMA active after the caller returned.
+unsafe fn polled_port_idle(base: u64, port: u32) -> bool {
+    media::can_submit(
+        port_read(base, port, PORT_CMD),
+        port_read(base, port, PORT_CI),
+        port_read(base, port, PORT_SACT),
+    ) && hotplug::unchanged(base, port)
+}
+
 /// Issue a command on a specific port with given DMA structures (polled I/O).
 /// Used for extra disks that don't use the primary port's DMA.
 /// Includes a ~5 second timeout and one retry on failure.
@@ -1260,7 +1153,7 @@ unsafe fn issue_command_on_port(
 ) -> bool {
     // Secondary disks use permanent bounce pages. A prior stop failure
     // leaves ST clear. Do not reuse the command list of a disabled port.
-    if port_read(mmio_base, port, PORT_CMD) & CMD_ST == 0 {
+    if !polled_port_idle(mmio_base, port) {
         return false;
     }
     let attempts = command_max_retries(command) + 1;
@@ -1308,8 +1201,20 @@ unsafe fn issue_command_on_port(
         }
 
         port_write(mmio_base, port, PORT_IS, 0xFFFF_FFFF);
+        if !hotplug::unchanged(mmio_base, port) {
+            return false;
+        }
         dma_publish_before_command();
         port_write(mmio_base, port, PORT_CI, 1);
+
+        // A cleared CI bit alone does not guarantee that the HBA transferred
+        // all requested bytes. The buffer may still hold data from a prior disk.
+        let completed = || {
+            let tfd = port_read(mmio_base, port, PORT_TFD);
+            dma_acquire_after_command();
+            let transferred = core::ptr::read_volatile(core::ptr::addr_of!((*cmd_header).prdbc));
+            media::complete(tfd, transferred, dma_size)
+        };
 
         // Polled wait with timeout (~5 seconds).
         // Use tick-based timeout when the timer is available, otherwise fall back
@@ -1324,12 +1229,10 @@ unsafe fn issue_command_on_port(
             loop {
                 let ci = port_read(mmio_base, port, PORT_CI);
                 if ci & 1 == 0 {
-                    let tfd = port_read(mmio_base, port, PORT_TFD);
-                    if tfd & 0x01 != 0 {
-                        break; // error — will retry
+                    if completed() {
+                        return hotplug::unchanged(mmio_base, port);
                     }
-                    dma_acquire_after_command();
-                    return true;
+                    break; // fault or short transfer — recover before retrying
                 }
                 let now = crate::arch::hal::timer_current_ticks();
                 if now.wrapping_sub(start) >= timeout_ticks {
@@ -1344,6 +1247,9 @@ unsafe fn issue_command_on_port(
                 // Match primary-port polling. A slow FLUSH CACHE can take
                 // hundreds of milliseconds. Keep the port lease across yields.
                 spins = spins.wrapping_add(1);
+                if spins % AHCI_POLL_YIELD_EVERY == 0 && !hotplug::unchanged(mmio_base, port) {
+                    break;
+                }
                 if spins % AHCI_POLL_YIELD_EVERY == 0 && crate::task::scheduler::current_tid() > 0 {
                     crate::task::scheduler::contention_backoff(&mut backoff_attempts);
                 } else {
@@ -1352,26 +1258,37 @@ unsafe fn issue_command_on_port(
             }
         } else {
             // Timer not yet running (early boot) — use iteration count
-            for _ in 0..10_000_000 {
+            for spin in 0..10_000_000 {
+                if spin % AHCI_POLL_YIELD_EVERY == 0 && !hotplug::unchanged(mmio_base, port) {
+                    break;
+                }
                 let ci = port_read(mmio_base, port, PORT_CI);
                 if ci & 1 == 0 {
-                    let tfd = port_read(mmio_base, port, PORT_TFD);
-                    if tfd & 0x01 != 0 {
-                        break; // error — will retry
+                    if completed() {
+                        return hotplug::unchanged(mmio_base, port);
                     }
-                    dma_acquire_after_command();
-                    return true;
+                    break; // fault or short transfer — recover before retrying
                 }
                 core::hint::spin_loop();
             }
         }
         // Retire the last failed command too, before another caller can
         // reuse this port's bounce table.
-        if !stop_port(mmio_base, port) || port_read(mmio_base, port, PORT_CI) != 0 {
+        if !stop_port(mmio_base, port)
+            || port_read(mmio_base, port, PORT_CI) != 0
+            || port_read(mmio_base, port, PORT_SACT) != 0
+            || !hotplug::unchanged(mmio_base, port)
+        {
             return false;
         }
         dma_acquire_after_command();
-        port_write(mmio_base, port, PORT_SERR, 0xFFFF_FFFF);
+        // Preserve PHY changes even if the link bounced during recovery.
+        let clear = if mmio_base == AHCI_MMIO_VIRT && hotplug::watching(port) {
+            !media::CHANGE
+        } else {
+            u32::MAX
+        };
+        port_write(mmio_base, port, PORT_SERR, clear);
         port_write(mmio_base, port, PORT_IS, 0xFFFF_FFFF);
         start_port(mmio_base, port);
     }
@@ -1655,12 +1572,17 @@ pub fn flush_disk(disk_id: u8) -> bool {
     }
 
     if let Some(ahci) = unsafe { AHCI.as_ref() } {
-        if let Some(port_dma) = ahci.extra_disks.iter().flatten().find(|d| unsafe {
-            EXTRA_DISK_MAP
-                .iter()
-                .any(|&(did, p, _)| did == disk_id && p == d.port)
-        }) {
+        if let Some(port_dma) = ahci
+            .extra_disks
+            .iter()
+            .flatten()
+            .find(|d| hotplug::bound(d.port, disk_id))
+        {
             return port_dma.slot.flush(|| unsafe {
+                // A queued request may have outlived its original disk.
+                if !hotplug::bound(port_dma.port, disk_id) {
+                    return false;
+                }
                 issue_command_on_port(
                     ahci.mmio_base,
                     port_dma.port,
@@ -1838,43 +1760,9 @@ pub fn init_and_register(pci: &PciDevice) {
 
         // ── Allocate DMA structures ──
 
-        // Command List: 1 KiB (1 frame)
-        let clb_phys = match physical::alloc_frame() {
-            Some(f) => f.as_u64(),
-            None => {
-                crate::serial_verbose_println!("  AHCI: Failed to allocate CLB frame");
-                return;
-            }
-        };
-
-        // FIS Receive Area: 256 bytes (1 frame)
-        let fb_phys = match physical::alloc_frame() {
-            Some(f) => f.as_u64(),
-            None => {
-                crate::serial_verbose_println!("  AHCI: Failed to allocate FB frame");
-                return;
-            }
-        };
-
-        // Command Table: ~256 bytes (1 frame, 128-byte aligned by nature of 4K frame)
-        let ctba_phys = match physical::alloc_frame() {
-            Some(f) => f.as_u64(),
-            None => {
-                crate::serial_verbose_println!("  AHCI: Failed to allocate CT frame");
-                return;
-            }
-        };
-
-        // Only allocate bounce storage for slots that can actually issue.
-        let bounce_phys = match physical::alloc_contiguous(BOUNCE_BUF_FRAMES) {
-            Some(f) => f.as_u64(),
-            None => {
-                crate::serial_verbose_println!(
-                    "  AHCI: Failed to allocate bounce buffer ({} frames)",
-                    BOUNCE_BUF_FRAMES
-                );
-                return;
-            }
+        let Some((clb_phys, fb_phys, ctba_phys, bounce_phys)) = allocate_port_dma() else {
+            crate::serial_verbose_println!("  AHCI: Failed to allocate primary DMA");
+            return;
         };
 
         let cap_slots = (((cap >> 8) & 0x1F) + 1) as usize;
@@ -1960,16 +1848,8 @@ pub fn init_and_register(pci: &PciDevice) {
         found_atapi = found_atapi.filter(|&port| stop_port(mmio_base, port));
         if let Some(atapi_port) = found_atapi {
             // Each AHCI port needs its own CLB, FB, and CT
-            if let (Some(clb), Some(fb), Some(ct), Some(bounce)) = (
-                physical::alloc_frame(),
-                physical::alloc_frame(),
-                physical::alloc_frame(),
-                physical::alloc_contiguous(BOUNCE_BUF_FRAMES),
-            ) {
-                atapi_clb_phys = clb.as_u64();
-                atapi_fb_phys = fb.as_u64();
-                atapi_ctba_phys = ct.as_u64();
-                atapi_bounce_phys = bounce.as_u64();
+            if let Some(dma) = allocate_port_dma() {
+                (atapi_clb_phys, atapi_fb_phys, atapi_ctba_phys, atapi_bounce_phys) = dma;
 
                 dma_zero(atapi_clb_phys, 4096);
                 dma_zero(atapi_fb_phys, 4096);
@@ -2126,18 +2006,17 @@ pub fn init_and_register(pci: &PciDevice) {
         // wake source.
         let mut interrupt_driven = false;
         {
-            // Enable command-completion, error, and hot-plug interrupts on port
+            // Enable command completion and error interrupts.
             let port_ie = (1u32 << 0)  // D2H Register FIS Interrupt (non-NCQ command complete)
                         | (1 << 3)     // Set Device Bits FIS Interrupt (NCQ command complete)
-                        | (1 << 22)    // PhyRdy Change Status (hot-plug)
                         | (1 << 30)    // Task File Error Status
                         | (1 << 31); // Host Bus Fatal Error
             port_write(mmio_base, active_port, PORT_IE, port_ie);
 
-            // Enable hot-plug interrupts on ALL implemented ports (not just active)
+            // Polled ports retain SERR link changes for the hotplug worker.
             for hp_port in 0..32u32 {
                 if pi & (1 << hp_port) != 0 && hp_port != active_port {
-                    port_write(mmio_base, hp_port, PORT_IE, 1 << 22); // PRCS only
+                    port_write(mmio_base, hp_port, PORT_IE, 0);
                 }
             }
 
@@ -2182,6 +2061,26 @@ pub fn init_and_register(pci: &PciDevice) {
         crate::serial_verbose_println!("[OK] AHCI initialized (port {}, DMA mode)", active_port);
 
         // ── Initialize additional ATA disks ──
+        // Reserve DMA for empty hotplug bays after all attached drives.
+        let connected = extra_ata_count;
+        for port in 0..32u32 {
+            if extra_ata_count == MAX_EXTRA_DISKS {
+                break;
+            }
+            if pi & (1 << port) != 0
+                && !extra_ata_ports.contains(&Some(port))
+                && !media::present(port_read(mmio_base, port, PORT_SSTS))
+                && media::eligible(
+                    port_read(mmio_base, port, PORT_CMD),
+                    active_port,
+                    port,
+                    found_atapi,
+                )
+            {
+                extra_ata_ports[extra_ata_count] = Some(port);
+                extra_ata_count += 1;
+            }
+        }
         for i in 0..extra_ata_count {
             let extra_port = match extra_ata_ports[i] {
                 Some(p) => p,
@@ -2191,23 +2090,9 @@ pub fn init_and_register(pci: &PciDevice) {
             if !stop_port(mmio_base, extra_port) {
                 continue;
             }
-            // Allocate DMA structures for this port
-            let (e_clb, e_fb, e_ct, e_bounce) = match (
-                physical::alloc_frame(),
-                physical::alloc_frame(),
-                physical::alloc_frame(),
-                physical::alloc_contiguous(BOUNCE_BUF_FRAMES),
-            ) {
-                (Some(clb), Some(fb), Some(ct), Some(bounce)) => {
-                    (clb.as_u64(), fb.as_u64(), ct.as_u64(), bounce.as_u64())
-                }
-                _ => {
-                    crate::serial_verbose_println!(
-                        "  AHCI: Failed to allocate DMA for port {}",
-                        extra_port
-                    );
-                    continue;
-                }
+            let Some((e_clb, e_fb, e_ct, e_bounce)) = allocate_port_dma() else {
+                crate::serial_verbose_println!("  AHCI: Failed to allocate DMA for port {}", extra_port);
+                continue;
             };
 
             dma_zero(e_clb, 4096);
@@ -2227,33 +2112,37 @@ pub fn init_and_register(pci: &PciDevice) {
             port_write(mmio_base, extra_port, PORT_FBU, (e_fb >> 32) as u32);
             port_write(mmio_base, extra_port, PORT_SERR, 0xFFFF_FFFF);
             port_write(mmio_base, extra_port, PORT_IS, 0xFFFF_FFFF);
-            start_port(mmio_base, extra_port);
+            let cmd = port_read(mmio_base, extra_port, PORT_CMD);
+            if media::eligible(cmd, active_port, extra_port, found_atapi) {
+                hotplug::watch(extra_port);
+            }
+            if i < connected {
+                start_port(mmio_base, extra_port);
+            } else {
+                // Capture an insertion signature without fetching commands.
+                port_write(mmio_base, extra_port, PORT_CMD, cmd | CMD_FRE);
+            }
 
             // IDENTIFY this disk using the extra port's DMA structures
             let mut extra_total_sectors: u64 = 0;
-            let id_ok = issue_command_on_port(
-                mmio_base,
-                extra_port,
-                e_clb,
-                e_ct,
-                // Each extra disk now owns a bounce buffer. This keeps primary
-                // multi-slot I/O from racing with secondary-port DMA fallback.
-                e_bounce,
-                ATA_CMD_IDENTIFY,
-                0,
-                1,
-                512,
-                false,
-            );
+            let id_ok = i < connected
+                && issue_command_on_port(
+                    mmio_base,
+                    extra_port,
+                    e_clb,
+                    e_ct,
+                    // Each extra disk now owns a bounce buffer. This keeps primary
+                    // multi-slot I/O from racing with secondary-port DMA fallback.
+                    e_bounce,
+                    ATA_CMD_IDENTIFY,
+                    0,
+                    1,
+                    512,
+                    false,
+                );
             if id_ok {
-                let identify = dma_ptr::<u16>(e_bounce) as *const u16;
-                let lo = *identify.add(100) as u64 | ((*identify.add(101) as u64) << 16);
-                let hi = *identify.add(102) as u64 | ((*identify.add(103) as u64) << 16);
-                extra_total_sectors = lo | (hi << 32);
-                if extra_total_sectors == 0 {
-                    extra_total_sectors =
-                        (*identify.add(60) as u64) | ((*identify.add(61) as u64) << 16);
-                }
+                let identify = &*dma_ptr::<[u8; 512]>(e_bounce);
+                extra_total_sectors = media::capacity(identify).unwrap_or(0);
                 crate::serial_println!(
                     "  AHCI: port {} disk: {} sectors ({} MiB)",
                     extra_port,
@@ -2280,49 +2169,45 @@ pub fn init_and_register(pci: &PciDevice) {
                         ctba_phys: e_ct,
                         bounce_phys: e_bounce,
                         slot: PolledSlot::new(dma_ptr::<u8>(e_bounce) as u64),
-                        total_sectors: extra_total_sectors,
                     });
                     ahci.extra_disk_count += 1;
                 }
             }
 
-            // Register as block device via the per-device I/O override system.
-            // disk_id = 1 + i (primary disk is 0)
-            let disk_id = (1 + i) as u8;
-            // Store port→disk_id mapping for I/O dispatch
-            unsafe {
-                if i < MAX_EXTRA_DISKS {
-                    EXTRA_DISK_MAP[i] = (disk_id, extra_port, extra_total_sectors);
-                }
+            if extra_total_sectors != 0 {
+                hotplug::publish(extra_port, (1 + i) as u8, extra_total_sectors);
             }
-            super::register_io_handler(disk_id, extra_disk_read, extra_disk_write, true);
-
-            // Register in blockdev
-            use super::blockdev;
-            blockdev::register_device(blockdev::BlockDevice {
-                transport: crate::drivers::storage::blockdev::Transport::Sata,
-                id: disk_id,
-                disk_id,
-                partition: None,
-                part_type: crate::fs::partition::PartitionType::Empty,
-                start_lba: 0,
-                size_sectors: extra_total_sectors,
-                label: [0u8; 40],
-            });
-            blockdev::scan_and_register_partitions(disk_id);
-
-            crate::serial_println!(
-                "  AHCI: registered extra disk {} on port {}",
-                disk_id,
-                extra_port
-            );
         }
     }
 }
 
 // ── Secondary AHCI controller init ────────────────────
 
-/// Initialize a secondary AHCI controller as an additional block device.
+/// Allocate the command list, FIS area, command table and bounce buffer.
+/// Until these addresses are published to the HBA all frames can be returned.
+fn allocate_port_dma() -> Option<(u64, u64, u64, u64)> {
+    let mut frames = [0; 3];
+    for i in 0..=frames.len() {
+        let frame = if i == frames.len() {
+            physical::alloc_contiguous(BOUNCE_BUF_FRAMES)
+        } else {
+            physical::alloc_frame()
+        };
+        let Some(frame) = frame else {
+            for &addr in &frames[..i] {
+                physical::free_frame(PhysAddr::new(addr));
+            }
+            return None;
+        };
+        if i == frames.len() {
+            return Some((frames[0], frames[1], frames[2], frame.as_u64()));
+        }
+        frames[i] = frame.as_u64();
+    }
+    None
+}
+
+/// Probe all attached ATA disks on a polled secondary controller.
 /// This is called when `AHCI` (the primary controller) is already set.
 fn init_secondary_controller(pci: &PciDevice) {
     let abar_raw = pci.bars[5];
@@ -2351,152 +2236,120 @@ fn init_secondary_controller(pci: &PciDevice) {
     }
 
     unsafe {
-        // Enable AHCI mode
+        // A mapping belongs to the controller, even if it has no usable disks.
+        SECONDARY_AHCI_COUNT = sec_idx + 1;
         let ghc = mmio_read32(mmio_base, REG_GHC);
-        mmio_write32(mmio_base, REG_GHC, ghc | GHC_AE);
-
+        mmio_write32(mmio_base, REG_GHC, (ghc | GHC_AE) & !GHC_IE);
         let pi = mmio_read32(mmio_base, REG_PI);
-
-        // Find first SATA disk port
-        let mut found_port: Option<u32> = None;
         for port in 0..32u32 {
-            if pi & (1 << port) == 0 {
+            if pi & (1 << port) == 0
+                || !media::present(port_read(mmio_base, port, PORT_SSTS))
+                || port_read(mmio_base, port, PORT_SIG) != SATA_SIG_ATA
+            {
                 continue;
             }
-            let ssts = port_read(mmio_base, port, PORT_SSTS);
-            if ssts & 0x0F != 3 {
-                continue;
-            }
-            let sig = port_read(mmio_base, port, PORT_SIG);
-            if sig == SATA_SIG_ATA {
-                found_port = Some(port);
+            let Some(index) = SECONDARY_AHCI.iter().position(Option::is_none) else {
                 break;
+            };
+            let Some(disk_id) = hotplug::next_disk_id() else {
+                crate::serial_println!("AHCI: no unused SATA disk identifier");
+                break;
+            };
+            port_write(mmio_base, port, PORT_IE, 0);
+            if !stop_port(mmio_base, port) {
+                continue;
             }
-        }
+            let Some((clb_phys, fb_phys, ctba_phys, bounce_phys)) = allocate_port_dma() else {
+                continue;
+            };
 
-        let port = match found_port {
-            Some(p) => p,
-            None => {
-                crate::serial_verbose_println!("  AHCI secondary: no SATA disk found");
-                return;
-            }
-        };
+            dma_zero(clb_phys, 4096);
+            dma_zero(fb_phys, 4096);
+            dma_zero(ctba_phys, 4096);
+            dma_zero(bounce_phys, BOUNCE_BUF_SIZE);
 
-        if !stop_port(mmio_base, port) {
-            return;
-        }
-        // Allocate DMA structures
-        let clb_phys = match physical::alloc_frame() {
-            Some(f) => f.as_u64(),
-            None => return,
-        };
-        let fb_phys = match physical::alloc_frame() {
-            Some(f) => f.as_u64(),
-            None => return,
-        };
-        let ctba_phys = match physical::alloc_frame() {
-            Some(f) => f.as_u64(),
-            None => return,
-        };
-        let bounce_phys = match physical::alloc_contiguous(BOUNCE_BUF_FRAMES) {
-            Some(f) => f.as_u64(),
-            None => return,
-        };
+            let cmd_header = dma_ptr::<CmdHeader>(clb_phys);
+            (*cmd_header).ctba = ctba_phys as u32;
+            (*cmd_header).ctbau = (ctba_phys >> 32) as u32;
 
-        dma_zero(clb_phys, 4096);
-        dma_zero(fb_phys, 4096);
-        dma_zero(ctba_phys, 4096);
-        dma_zero(bounce_phys, BOUNCE_BUF_SIZE);
+            port_write(mmio_base, port, PORT_CLB, clb_phys as u32);
+            port_write(mmio_base, port, PORT_CLBU, (clb_phys >> 32) as u32);
+            port_write(mmio_base, port, PORT_FB, fb_phys as u32);
+            port_write(mmio_base, port, PORT_FBU, (fb_phys >> 32) as u32);
+            port_write(mmio_base, port, PORT_SERR, 0xFFFF_FFFF);
+            port_write(mmio_base, port, PORT_IS, 0xFFFF_FFFF);
+            start_port(mmio_base, port);
 
-        let cmd_header = dma_ptr::<CmdHeader>(clb_phys);
-        (*cmd_header).ctba = ctba_phys as u32;
-        (*cmd_header).ctbau = (ctba_phys >> 32) as u32;
-
-        port_write(mmio_base, port, PORT_CLB, clb_phys as u32);
-        port_write(mmio_base, port, PORT_CLBU, (clb_phys >> 32) as u32);
-        port_write(mmio_base, port, PORT_FB, fb_phys as u32);
-        port_write(mmio_base, port, PORT_FBU, (fb_phys >> 32) as u32);
-        port_write(mmio_base, port, PORT_SERR, 0xFFFF_FFFF);
-        port_write(mmio_base, port, PORT_IS, 0xFFFF_FFFF);
-        start_port(mmio_base, port);
-
-        // IDENTIFY
-        let mut total_sectors: u64 = 0;
-        let id_ok = issue_command_on_port(
-            mmio_base,
-            port,
-            clb_phys,
-            ctba_phys,
-            bounce_phys,
-            ATA_CMD_IDENTIFY,
-            0,
-            1,
-            512,
-            false,
-        );
-        if id_ok {
-            let identify = dma_ptr::<u16>(bounce_phys) as *const u16;
-            let lo = *identify.add(100) as u64 | ((*identify.add(101) as u64) << 16);
-            let hi = *identify.add(102) as u64 | ((*identify.add(103) as u64) << 16);
-            total_sectors = lo | (hi << 32);
-            if total_sectors == 0 {
-                total_sectors = (*identify.add(60) as u64) | ((*identify.add(61) as u64) << 16);
-            }
-            crate::serial_println!(
-                "  AHCI secondary: port {} disk: {} sectors ({} MiB)",
+            // IDENTIFY
+            let id_ok = issue_command_on_port(
+                mmio_base,
                 port,
+                clb_phys,
+                ctba_phys,
+                bounce_phys,
+                ATA_CMD_IDENTIFY,
+                0,
+                1,
+                512,
+                false,
+            );
+            port_write(mmio_base, port, PORT_IS, u32::MAX);
+            mmio_write32(mmio_base, REG_IS, 1 << port);
+            let capacity = if id_ok {
+                media::capacity(&*dma_ptr::<[u8; 512]>(bounce_phys))
+            } else {
+                None
+            };
+            let Some(total_sectors) = capacity else {
+                crate::serial_println!("AHCI secondary: invalid or unsupported disk on port {}", port);
+                if stop_port(mmio_base, port) {
+                    for reg in [PORT_CLB, PORT_CLBU, PORT_FB, PORT_FBU] {
+                        port_write(mmio_base, port, reg, 0);
+                    }
+                    for addr in [clb_phys, fb_phys, ctba_phys] {
+                        physical::free_frame(PhysAddr::new(addr));
+                    }
+                    for i in 0..BOUNCE_BUF_FRAMES {
+                        physical::free_frame(PhysAddr::new(bounce_phys + i as u64 * 4096));
+                    }
+                }
+                continue;
+            };
+
+            SECONDARY_AHCI[index] = Some(SecondaryAhci {
+                mmio_base,
+                port,
+                clb_phys,
+                ctba_phys,
+                bounce_phys,
+                slot: PolledSlot::new(dma_ptr::<u8>(bounce_phys) as u64),
                 total_sectors,
-                total_sectors / 2048
+                disk_id,
+            });
+
+            // Register I/O override and blockdev
+            super::register_io_handler(disk_id, secondary_ahci_read, secondary_ahci_write, true);
+
+            use super::blockdev;
+            blockdev::register_device(blockdev::BlockDevice {
+                transport: crate::drivers::storage::blockdev::Transport::Sata,
+                id: disk_id,
+                disk_id,
+                partition: None,
+                part_type: crate::fs::partition::PartitionType::Empty,
+                start_lba: 0,
+                size_sectors: total_sectors,
+                label: [0u8; 40],
+            });
+            blockdev::scan_and_register_partitions(disk_id);
+
+            crate::serial_println!(
+                "  AHCI secondary: registered as disk {} (ABAR={:#010x}, port {})",
+                disk_id,
+                abar_phys,
+                port
             );
         }
-
-        // A secondary controller also uses only polled command slots.
-        // The primary HBA interrupt handler cannot acknowledge this HBA.
-        port_write(mmio_base, port, PORT_IE, 0);
-        port_write(mmio_base, port, PORT_IS, u32::MAX);
-        mmio_write32(mmio_base, REG_IS, 1 << port);
-        let ghc2 = mmio_read32(mmio_base, REG_GHC);
-        mmio_write32(mmio_base, REG_GHC, ghc2 & !GHC_IE);
-
-        // Assign disk_id: primary=0, extras on primary controller use 1+, so
-        // secondary controllers start after the primary's extra disks.
-        let primary_extra = AHCI.as_ref().map_or(0, |a| a.extra_disk_count);
-        let disk_id = (1 + primary_extra + sec_idx) as u8;
-
-        SECONDARY_AHCI[sec_idx] = Some(SecondaryAhci {
-            mmio_base,
-            port,
-            clb_phys,
-            ctba_phys,
-            bounce_phys,
-            slot: PolledSlot::new(dma_ptr::<u8>(bounce_phys) as u64),
-            total_sectors,
-            disk_id,
-        });
-        SECONDARY_AHCI_COUNT = sec_idx + 1;
-
-        // Register I/O override and blockdev
-        super::register_io_handler(disk_id, secondary_ahci_read, secondary_ahci_write, true);
-
-        use super::blockdev;
-        blockdev::register_device(blockdev::BlockDevice {
-            transport: crate::drivers::storage::blockdev::Transport::Sata,
-            id: disk_id,
-            disk_id,
-            partition: None,
-            part_type: crate::fs::partition::PartitionType::Empty,
-            start_lba: 0,
-            size_sectors: total_sectors,
-            label: [0u8; 40],
-        });
-        blockdev::scan_and_register_partitions(disk_id);
-
-        crate::serial_println!(
-            "  AHCI secondary: registered as disk {} (ABAR={:#010x}, port {})",
-            disk_id,
-            abar_phys,
-            port
-        );
     }
 }
 
@@ -2521,20 +2374,22 @@ fn secondary_ahci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> boo
     while remaining > 0 {
         let batch = remaining.min(BOUNCE_BUF_SECTORS);
         let byte_count = batch as usize * 512;
-        let ok = sec.slot.read(&mut buf[offset..offset + byte_count], || unsafe {
-            issue_command_on_port(
-                sec.mmio_base,
-                sec.port,
-                sec.clb_phys,
-                sec.ctba_phys,
-                sec.bounce_phys,
-                ATA_CMD_READ_DMA_EXT,
-                cur_lba,
-                batch as u16,
-                byte_count as u32,
-                false,
-            )
-        });
+        let ok = sec
+            .slot
+            .read(&mut buf[offset..offset + byte_count], || unsafe {
+                issue_command_on_port(
+                    sec.mmio_base,
+                    sec.port,
+                    sec.clb_phys,
+                    sec.ctba_phys,
+                    sec.bounce_phys,
+                    ATA_CMD_READ_DMA_EXT,
+                    cur_lba,
+                    batch as u16,
+                    byte_count as u32,
+                    false,
+                )
+            });
         if !ok {
             return false;
         }
@@ -2567,20 +2422,24 @@ fn secondary_ahci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     while remaining > 0 {
         let batch = remaining.min(BOUNCE_BUF_SECTORS);
         let byte_count = batch as usize * 512;
-        let ok = sec.slot.write(&buf[offset..offset + byte_count], || unsafe {
-            issue_command_on_port(
-                sec.mmio_base,
-                sec.port,
-                sec.clb_phys,
-                sec.ctba_phys,
-                sec.bounce_phys,
-                ATA_CMD_WRITE_DMA_EXT,
-                cur_lba,
-                batch as u16,
-                byte_count as u32,
-                true,
-            )
-        });
+        let ok = sec.slot.write_checked(
+            &buf[offset..offset + byte_count],
+            || unsafe { polled_port_idle(sec.mmio_base, sec.port) },
+            || unsafe {
+                issue_command_on_port(
+                    sec.mmio_base,
+                    sec.port,
+                    sec.clb_phys,
+                    sec.ctba_phys,
+                    sec.bounce_phys,
+                    ATA_CMD_WRITE_DMA_EXT,
+                    cur_lba,
+                    batch as u16,
+                    byte_count as u32,
+                    true,
+                )
+            },
+        );
         if !ok {
             return false;
         }
@@ -2594,9 +2453,6 @@ fn secondary_ahci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
 
 // ── Extra disk I/O dispatch (same controller, different ports) ──
 
-/// Mapping: (disk_id, ahci_port, total_sectors) for extra disks.
-static mut EXTRA_DISK_MAP: [(u8, u32, u64); MAX_EXTRA_DISKS] = [(0, 0, 0); MAX_EXTRA_DISKS];
-
 fn extra_disk_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     if buf.len() / 512 < count as usize {
         return false;
@@ -2606,11 +2462,12 @@ fn extra_disk_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
         None => return false,
     };
     // Find the port for this disk_id
-    let port_dma = match ahci.extra_disks.iter().flatten().find(|d| unsafe {
-        EXTRA_DISK_MAP
-            .iter()
-            .any(|&(did, p, _)| did == disk_id && p == d.port)
-    }) {
+    let port_dma = match ahci
+        .extra_disks
+        .iter()
+        .flatten()
+        .find(|d| hotplug::bound(d.port, disk_id))
+    {
         Some(d) => d,
         None => return false,
     };
@@ -2622,20 +2479,26 @@ fn extra_disk_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     while remaining > 0 {
         let batch = remaining.min(BOUNCE_BUF_SECTORS);
         let byte_count = batch as usize * 512;
-        let ok = port_dma.slot.read(&mut buf[offset..offset + byte_count], || unsafe {
-            issue_command_on_port(
-                ahci.mmio_base,
-                port_dma.port,
-                port_dma.clb_phys,
-                port_dma.ctba_phys,
-                port_dma.bounce_phys,
-                ATA_CMD_READ_DMA_EXT,
-                cur_lba,
-                batch as u16,
-                byte_count as u32,
-                false,
-            )
-        });
+        let ok = port_dma
+            .slot
+            .read(&mut buf[offset..offset + byte_count], || unsafe {
+                // A queued request may have outlived its original disk.
+                if !hotplug::bound(port_dma.port, disk_id) {
+                    return false;
+                }
+                issue_command_on_port(
+                    ahci.mmio_base,
+                    port_dma.port,
+                    port_dma.clb_phys,
+                    port_dma.ctba_phys,
+                    port_dma.bounce_phys,
+                    ATA_CMD_READ_DMA_EXT,
+                    cur_lba,
+                    batch as u16,
+                    byte_count as u32,
+                    false,
+                )
+            });
         if !ok {
             return false;
         }
@@ -2655,11 +2518,12 @@ fn extra_disk_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
         Some(a) => a,
         None => return false,
     };
-    let port_dma = match ahci.extra_disks.iter().flatten().find(|d| unsafe {
-        EXTRA_DISK_MAP
-            .iter()
-            .any(|&(did, p, _)| did == disk_id && p == d.port)
-    }) {
+    let port_dma = match ahci
+        .extra_disks
+        .iter()
+        .flatten()
+        .find(|d| hotplug::bound(d.port, disk_id))
+    {
         Some(d) => d,
         None => return false,
     };
@@ -2671,20 +2535,27 @@ fn extra_disk_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     while remaining > 0 {
         let batch = remaining.min(BOUNCE_BUF_SECTORS);
         let byte_count = batch as usize * 512;
-        let ok = port_dma.slot.write(&buf[offset..offset + byte_count], || unsafe {
-            issue_command_on_port(
-                ahci.mmio_base,
-                port_dma.port,
-                port_dma.clb_phys,
-                port_dma.ctba_phys,
-                port_dma.bounce_phys,
-                ATA_CMD_WRITE_DMA_EXT,
-                cur_lba,
-                batch as u16,
-                byte_count as u32,
-                true,
-            )
-        });
+        let ok = port_dma.slot.write_checked(
+            &buf[offset..offset + byte_count],
+            || unsafe {
+                hotplug::bound(port_dma.port, disk_id)
+                    && polled_port_idle(ahci.mmio_base, port_dma.port)
+            },
+            || unsafe {
+                issue_command_on_port(
+                    ahci.mmio_base,
+                    port_dma.port,
+                    port_dma.clb_phys,
+                    port_dma.ctba_phys,
+                    port_dma.bounce_phys,
+                    ATA_CMD_WRITE_DMA_EXT,
+                    cur_lba,
+                    batch as u16,
+                    byte_count as u32,
+                    true,
+                )
+            },
+        );
         if !ok {
             return false;
         }

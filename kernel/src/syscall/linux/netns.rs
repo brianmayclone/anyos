@@ -119,15 +119,18 @@ pub(super) fn authorized() -> bool {
     identity.scope.is_none() && identity.may_admin_mounts(scheduler::current_thread_uid() as u32)
 }
 
-/// A combined NEWUSER | NEWNET request creates the user namespace
-/// first. Its local capabilities may authorize a fresh private stack,
-/// never access to an existing network namespace via setns.
-pub(super) fn create(fresh_user: Option<&crate::task::linux_identity::LinuxIdentity>) -> Result<Network, i32> {
-    let allowed = match fresh_user {
+/// A combined NEWUSER request creates the user namespace first. Its
+/// local capabilities may authorize new private namespaces in the same
+/// request, never access to an existing namespace via setns.
+pub(super) fn may_create(fresh_user: Option<&crate::task::linux_identity::LinuxIdentity>) -> bool {
+    match fresh_user {
         Some(id) => id.scope.is_some() && id.may_admin_mounts(current_linux_id(true)),
         None => authorized(),
-    };
-    if !allowed {
+    }
+}
+
+pub(super) fn create(fresh_user: Option<&crate::task::linux_identity::LinuxIdentity>) -> Result<Network, i32> {
+    if !may_create(fresh_user) {
         return Err(EPERM);
     }
     NetworkNamespace::create().ok_or(ENOMEM)

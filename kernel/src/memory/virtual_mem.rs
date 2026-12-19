@@ -731,6 +731,15 @@ pub fn unmap_page(virt: VirtAddr) {
 /// Return the PTE actually removed while holding the same lock as fork and
 /// CoW faults. A read_pte() before unmap could refer to a different frame.
 pub fn take_page(virt: VirtAddr) -> u64 {
+    take_page_and_next(virt).0
+}
+
+/// Remove one 4 KiB leaf and return the next address that might have a
+/// leaf. A sparse reservation may have entire missing subtrees. Observe
+/// the gap under the same lock as leaf removal so a range walk never
+/// skips an existing 4 KiB table based on an unlocked probe.
+pub(crate) fn take_page_and_next(virt: VirtAddr) -> (u64, u64) {
+    let next = |shift: u32| (virt.as_u64() | ((1u64 << shift) - 1)).wrapping_add(1);
     let saved_flags = lock_page_table_mutation();
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
@@ -743,7 +752,7 @@ pub fn take_page(virt: VirtAddr) -> u64 {
         let pml4e = pml4_ptr.add(pml4i).read_volatile();
         if pml4e & PAGE_PRESENT == 0 {
             unlock_page_table_mutation(saved_flags);
-            return 0;
+            return (0, next(39));
         }
 
         // Check PDPT
@@ -751,7 +760,7 @@ pub fn take_page(virt: VirtAddr) -> u64 {
         let pdpte = pdpt_ptr.add(pdpti).read_volatile();
         if pdpte & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
             unlock_page_table_mutation(saved_flags);
-            return 0;
+            return (0, next(30));
         }
 
         // Check PD
@@ -759,7 +768,7 @@ pub fn take_page(virt: VirtAddr) -> u64 {
         let pde = pd_ptr.add(pdi).read_volatile();
         if pde & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
             unlock_page_table_mutation(saved_flags);
-            return 0;
+            return (0, next(21));
         }
 
         // Clear PTE
@@ -769,7 +778,7 @@ pub fn take_page(virt: VirtAddr) -> u64 {
 
         asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags));
         unlock_page_table_mutation(saved_flags);
-        pte
+        (pte, next(12))
     }
 }
 
@@ -2331,6 +2340,21 @@ pub fn map_pages_range_in_pd(
     flags: u64,
     zero: bool,
 ) -> Result<u32, &'static str> {
+    map_range_in_pd(pd_phys, start_virt, count, flags, zero, false)
+}
+
+/// PT_LOAD segments can share boundary pages. Keep an existing page intact
+/// and count only newly allocated frames, all zeroed before publication.
+pub(crate) fn map_elf_pages_in_pd(
+    pd_phys: PhysAddr, start_virt: VirtAddr, count: u64, flags: u64,
+) -> Result<u32, &'static str> {
+    map_range_in_pd(pd_phys, start_virt, count, flags, true, true)
+}
+
+fn map_range_in_pd(
+    pd_phys: PhysAddr, start_virt: VirtAddr, count: u64, flags: u64,
+    zero: bool, preserve_present: bool,
+) -> Result<u32, &'static str> {
     // Process in chunks of 64 pages (~256 KiB). Each chunk holds interrupts
     // disabled for ~1-2ms. Between chunks, interrupts are re-enabled briefly
     // so IRQs, IPC, and timer ticks can fire on this CPU.
@@ -2353,6 +2377,9 @@ pub fn map_pages_range_in_pd(
             let mut err = false;
             for j in i..chunk_end {
                 let virt = VirtAddr::new(start_virt.as_u64() + j * FRAME_SIZE as u64);
+                if preserve_present && read_pte(virt) & PAGE_PRESENT != 0 {
+                    continue;
+                }
                 match frames.take() {
                     Some(phys) => {
                         if zero && !zero_frame(phys) {
@@ -2433,44 +2460,36 @@ pub fn is_mapped_in_pd(pd_phys: PhysAddr, virt: VirtAddr) -> bool {
 /// freshly mapped user page with kernel writes and then drop write permission
 /// before the process can execute it.
 pub fn set_page_flags_in_pd(pd_phys: PhysAddr, virt: VirtAddr, flags: u64) -> bool {
-    unsafe {
-        let rflags: u64;
-        asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-        asm!("cli", options(nomem, nostack));
-        let old_cr3 = current_cr3();
-        asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
+    set_range_flags_in_pd(pd_phys, virt, 1, flags)
+}
 
-        let pml4_ptr = RECURSIVE_PML4_BASE as *const u64;
-        let ok = if pml4_ptr.add(virt.pml4_index()).read_volatile() & PAGE_PRESENT != 0 {
-            let pdpt_ptr = recursive_pdpt_base(virt) as *const u64;
-            if pdpt_ptr.add(virt.pdpt_index()).read_volatile() & PAGE_PRESENT != 0 {
-                let pd_ptr = recursive_pd_base(virt) as *const u64;
-                if pd_ptr.add(virt.pd_index()).read_volatile() & PAGE_PRESENT != 0 {
-                    let pt_ptr = recursive_pt_base(virt) as *mut u64;
-                    let pte = pt_ptr.add(virt.pt_index()).read_volatile();
-                    if pte & PAGE_PRESENT != 0 {
-                        pt_ptr
-                            .add(virt.pt_index())
-                            .write_volatile((pte & ADDR_MASK) | flags | PAGE_PRESENT);
-                        asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags));
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            false
+/// Change permissions in bounded batches on a private loader page table.
+/// Only present 4 KiB leaves are eligible. Restore CR3 and interrupt state
+/// before reporting a missing page or starting the next batch.
+pub(crate) fn set_range_flags_in_pd(
+    pd_phys: PhysAddr, start: VirtAddr, count: u64, flags: u64,
+) -> bool {
+    for first in (0..count).step_by(64) {
+        let end = (first + 64).min(count);
+        let ok = unsafe {
+            let rflags: u64;
+            asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
+            asm!("cli", options(nomem, nostack));
+            let old_cr3 = current_cr3();
+            asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
+            let ok = (first..end).all(|i| {
+                let virt = VirtAddr::new(start.as_u64() + i * FRAME_SIZE as u64);
+                let pte = read_pte(virt);
+                pte & PAGE_PRESENT != 0
+                    && write_leaf_pte(virt, (pte & ADDR_MASK) | flags | PAGE_PRESENT)
+            });
+            asm!("mov cr3, {}", in(reg) old_cr3);
+            asm!("push {}; popfq", in(reg) rflags, options(nomem));
+            ok
         };
-
-        asm!("mov cr3, {}", in(reg) old_cr3);
-        asm!("push {}; popfq", in(reg) rflags, options(nomem));
-        ok
+        if !ok { return false; }
     }
+    true
 }
 
 /// Reclaim an inactive user PML4 after its last CPU has switched away.

@@ -19,6 +19,7 @@ extern int close(int);
 extern long read(int, void *, unsigned long);
 extern long write(int, const void *, unsigned long);
 extern int fork(void);
+extern int setsid(void);
 extern int waitpid(int, int *, int);
 extern void _exit(int) __attribute__((noreturn));
 extern void exit(int) __attribute__((noreturn));
@@ -28,6 +29,31 @@ extern int poll(struct pollfd *, unsigned long, int);
 enum { RDWR = 2, NOCTTY = 256, NONBLOCK = 2048, CLOEXEC = 524288, FLAGS = RDWR|NOCTTY|NONBLOCK|CLOEXEC };
 #define CHECK(c) do { if (!(c)) { perror("PTY FAIL " #c); return 1; } } while (0)
 #define ERROR(c,e) ((c) == -1 && *__errno_location() == (e))
+
+// A terminal emulator forks a session leader, opens the slave, and
+// expects /dev/tty and foreground job control to refer to that slave.
+static int session(const char *path, int automatic) {
+    int sid = setsid(), pgid;
+    CHECK(sid > 0 && ERROR(open("/dev/tty", FLAGS), 6));
+    int s = open(path, automatic ? RDWR : FLAGS);
+    CHECK(s >= 0);
+    if (!automatic) {
+        CHECK(ERROR(open("/dev/tty", FLAGS), 6));
+        CHECK(!ioctl(s, 0x540e, 0));
+    }
+    int tty = open("/dev/tty", FLAGS);
+    CHECK(tty >= 0 && !ioctl(tty, 0x540f, &pgid) && pgid == sid);
+    CHECK(!ioctl(s, 0x5410, &pgid));
+    int other = fork(), status;
+    CHECK(other >= 0);
+    if (!other) {
+        _exit(!(setsid() > 0 && ERROR(ioctl(s, 0x540e, 0), 1)
+                && ERROR(open("/dev/tty", FLAGS), 6)));
+    }
+    CHECK(waitpid(other, &status, 0) == other && status == 0);
+    CHECK(!close(tty) && !close(s));
+    return 0;
+}
 
 static int check(void) {
     char path[64], buf[128];
@@ -83,6 +109,16 @@ static int check(void) {
     CHECK(s >= 0 && !close(copy));
     CHECK(read(s, buf, sizeof(buf)) == 0 && ERROR(write(s, "!", 1), 5));
     CHECK(ERROR(open(path, FLAGS), 2) && !close(s));
+    for (int automatic = 0; automatic <= 1; automatic++) {
+        m = posix_openpt(FLAGS);
+        CHECK(m >= 0 && !grantpt(m) && !unlockpt(m));
+        CHECK(!ptsname_r(m, path, sizeof(path)));
+        child = fork();
+        CHECK(child >= 0);
+        if (!child) _exit(session(path, automatic));
+        CHECK(waitpid(child, &status, 0) == child && status == 0);
+        CHECK(!close(m));
+    }
     // Repeated allocate/close must not consume the bounded PTY table.
     for (int i = 0; i < 80; ++i) {
         m = open("/dev/pts/ptmx", FLAGS);

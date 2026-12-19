@@ -352,16 +352,18 @@ pub(super) fn linux_clone(
         // A fast child can clear the same futex at exit. Publishing its
         // TID after wakeup could leave pthread_join waiting forever.
         crate::task::scheduler::wake_thread(child_tid);
-        crate::serial_verbose_println!(
-            "lxe linux clone-thread: tid={} flags={:#x} child_stack={:#x} parent_tidptr={:#x} child_tidptr={:#x} tls={:#x} -> child={}",
-            crate::task::scheduler::current_tid(),
-            flags,
-            child_stack,
-            parent_tidptr,
-            child_tidptr,
-            tls,
-            child_tid
-        );
+        if super::trace::enabled() {
+            crate::serial_verbose_println!(
+                "lxe linux clone-thread: tid={} flags={:#x} child_stack={:#x} parent_tidptr={:#x} child_tidptr={:#x} tls={:#x} -> child={}",
+                crate::task::scheduler::current_tid(),
+                flags,
+                child_stack,
+                parent_tidptr,
+                child_tidptr,
+                tls,
+                child_tid
+            );
+        }
         return child_tid as u64;
     }
     // A non-VM clone can supply a private child stack too (glibc clone).
@@ -453,7 +455,10 @@ pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 
     };
 
     let flags = read_arg(0);
-    let pidfd = read_arg(8);
+    // glibc pthread_create populates pidfd with the same address as
+    // parent_tid even when no descriptor was requested. Only the flag
+    // activates the output field; otherwise leave the pointer untouched.
+    const CLONE_PIDFD: u64 = 0x1000;
     let child_tid = read_arg(16);
     let parent_tid = read_arg(24);
     let exit_signal = read_arg(32);
@@ -464,10 +469,10 @@ pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 
     let set_tid_size = read_arg(72);
     let cgroup = read_arg(80);
 
-    if pidfd != 0 || set_tid != 0 || set_tid_size != 0 || cgroup != 0 {
+    if flags & CLONE_PIDFD != 0 || set_tid != 0 || set_tid_size != 0 || cgroup != 0 {
         crate::serial_verbose_println!(
-            "lxe linux clone3: unsupported pidfd={:#x} set_tid={:#x} set_tid_size={} cgroup={:#x}",
-            pidfd,
+            "lxe linux clone3: unsupported flags={:#x} set_tid={:#x} set_tid_size={} cgroup={:#x}",
+            flags,
             set_tid,
             set_tid_size,
             cgroup
@@ -489,14 +494,16 @@ pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 
         return linux_err(EINVAL);
     }
     let clone_flags = flags | exit_signal;
-    crate::serial_verbose_println!(
-        "lxe linux clone3: flags={:#x} exit_signal={} stack={:#x} size={:#x} tls={:#x}",
-        flags,
-        exit_signal,
-        stack,
-        stack_size,
-        tls
-    );
+    if super::trace::enabled() {
+        crate::serial_verbose_println!(
+            "lxe linux clone3: flags={:#x} exit_signal={} stack={:#x} size={:#x} tls={:#x}",
+            flags,
+            exit_signal,
+            stack,
+            stack_size,
+            tls
+        );
+    }
     linux_clone(regs, clone_flags, child_stack, parent_tid, child_tid, tls)
 }
 
@@ -855,7 +862,7 @@ pub(super) fn linux_wait4(
         let Some(pid) = crate::task::scheduler::linux_pid_native(pid as u32) else { return linux_err(ECHILD) };
         pid as i64
     } else { pid };
-    let log_wait4 = should_log_wait4_debug();
+    let log_wait4 = super::trace::enabled() && should_log_wait4_debug();
     if log_wait4 {
         crate::serial_verbose_println!(
             "lxe linux wait4: enter tid={} rip={:#x} pid={} options={:#x} status={:#x} rusage={:#x} hw_fs={:#x}",
@@ -1368,17 +1375,19 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
             restorer,
             mask as u64 | (raw_mask & !0xffff_ffff),
         );
-        crate::serial_verbose_println!(
-            "lxe linux rt_sigaction: tid={} sig={} handler={:#x} flags={:#x} restorer={:#x} mask={:#x}->{:#x} old={:#x}",
-            crate::task::scheduler::current_tid(),
-            sig,
-            handler,
-            flags,
-            restorer,
-            raw_mask,
-            mask,
-            old_handler
-        );
+        if super::trace::enabled() {
+            crate::serial_verbose_println!(
+                "lxe linux rt_sigaction: tid={} sig={} handler={:#x} flags={:#x} restorer={:#x} mask={:#x}->{:#x} old={:#x}",
+                crate::task::scheduler::current_tid(),
+                sig,
+                handler,
+                flags,
+                restorer,
+                raw_mask,
+                mask,
+                old_handler
+            );
+        }
     }
 
     0
@@ -1423,14 +1432,16 @@ pub(super) fn linux_sigprocmask(how: u64, set: u64, oldset: u64, width: usize) -
             _ => old_mask,
         };
         crate::task::scheduler::current_signal_set_blocked(new_mask);
-        crate::serial_verbose_println!(
-            "lxe linux rt_sigprocmask: tid={} how={} set={:#x} old={:#x} new={:#x}",
-            crate::task::scheduler::current_tid(),
-            how,
-            set_mask,
-            old_mask,
-            new_mask
-        );
+        if super::trace::enabled() {
+            crate::serial_verbose_println!(
+                "lxe linux rt_sigprocmask: tid={} how={} set={:#x} old={:#x} new={:#x}",
+                crate::task::scheduler::current_tid(),
+                how,
+                set_mask,
+                old_mask,
+                new_mask
+            );
+        }
     }
     0
 }

@@ -242,6 +242,7 @@ const SEAL_SHRINK: u32 = 2;
 const SEAL_GROW: u32 = 4;
 const SEAL_WRITE: u32 = 8;
 const SEAL_FUTURE_WRITE: u32 = 16;
+const SEAL_EXEC: u32 = 32;
 
 /// These are display labels for procfs only. They are never resolved by the VFS.
 pub(crate) enum Label {
@@ -277,6 +278,10 @@ impl Anonymous {
 
     pub(super) fn truncate(&self, size: u64) -> Result<(), FsError> {
         self.data.lock().resize(self, size)
+    }
+
+    pub(crate) fn exec_sealed(&self) -> bool {
+        self.data.lock().seals & SEAL_EXEC != 0
     }
 
     pub(crate) fn seals(&self, add: Option<u32>) -> Result<u32, FsError> {
@@ -319,8 +324,18 @@ impl Contents {
 }
 
 pub(crate) fn create(name: &str, allow_sealing: bool) -> Result<u32, FsError> {
-    let file = Anonymous::new(Object::empty(), Label::Memfd(String::from(name)), allow_sealing);
-    description(file, FileFlags::READ_WRITE, tmpfs::encode_mode(0o777, false))
+    create_memfd(name, allow_sealing, false)
+}
+
+pub(crate) fn create_memfd(name: &str, allow_sealing: bool, noexec: bool) -> Result<u32, FsError> {
+    // MFD_NOEXEC_SEAL implies ALLOW_SEALING. Publish the inode only after
+    // both the execute bits and the initial seal are in place.
+    let file = Anonymous::new(Object::empty(), Label::Memfd(String::from(name)), allow_sealing || noexec);
+    if noexec {
+        file.data.lock().seals |= SEAL_EXEC;
+    }
+    let mode = if noexec { 0o666 } else { 0o777 };
+    description(file, FileFlags::READ_WRITE, tmpfs::encode_mode(mode, false))
 }
 
 /// An exec keeps the anonymous inode alive even after the last CLOEXEC
@@ -338,6 +353,15 @@ impl Executable {
         let file = Anonymous::new(object, Label::Memfd(String::from("axe-package")), true);
         file.seals(Some(SEAL_SEAL | SEAL_SHRINK | SEAL_GROW | SEAL_WRITE))?;
         Ok(Self { file, mode: tmpfs::encode_mode(0o400, false) })
+    }
+
+    pub(crate) fn readable_from_fd(id: u32) -> Option<Result<Self, FsError>> {
+        if LIVE.load(Ordering::Acquire) == 0 { return None; }
+        let vfs = vfs_lock();
+        let f = vfs.as_ref()?.open_files.get(id as usize)?.as_ref()?;
+        let file = f.shm.clone()?;
+        if !f.flags.read { return Some(Err(FsError::PermissionDenied)); }
+        Some(Ok(Self { file, mode: f.mode }))
     }
 
     pub fn from_fd(id: u32) -> Option<Self> {

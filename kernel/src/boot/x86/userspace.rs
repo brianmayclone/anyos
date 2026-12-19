@@ -46,6 +46,9 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
     task::scheduler::spawn(task::cpu_monitor::start, 10, "cpu_monitor");
     task::scheduler::spawn(drivers::audio::mixer::worker, 105, "audio_mix");
     task::scheduler::spawn(drivers::usb::poll_thread, 50, "usb_poll");
+    if drivers::storage::ahci::hotplug::enabled() {
+        task::scheduler::spawn(drivers::storage::ahci::hotplug::worker, 50, "ahci_hotplug");
+    }
     if drivers::input::i2c_hid::has_candidate() {
         task::scheduler::spawn(drivers::input::i2c_hid::worker, 50, "i2c_hid");
     }

@@ -123,8 +123,9 @@ and `F_ADD_SEALS` with `F_GET_SEALS`. The current limit is 128 MiB per
 object. LXE rejects shrinking mapped pages and requires all shared
 mappings to be released before adding `F_SEAL_WRITE`. The
 `F_SEAL_FUTURE_WRITE` seal preserves existing writable mappings while
-preventing new ones. Huge pages and execution-specific seals remain
-unsupported.
+preventing new ones. `MFD_NOEXEC_SEAL` creates a non-executable file with
+`F_SEAL_EXEC` and permits additional seals. Explicitly adding `F_SEAL_EXEC`
+to another file and huge pages remain unsupported.
 
 The same run executes `/opt/modes32` and `/opt/modes64`. Both check
 `open` with `O_CREAT`, `creat`, `chmod`, `fchmod`, `fchmodat`, `statx`,
@@ -221,8 +222,17 @@ wrote to stdout and stderr, and returned 42. The Unix98 multiplexer
 uses the native anyOS terminal line discipline and bounded queues.
 `linux_ptmx.c` checks glibc allocation and unlocking, `/dev/pts/N`,
 canonical and raw I/O, window size, fork, poll and last-close hangup
-on both ABIs. Controlling-terminal assignment and foreground process
-group management on these new endpoints remain unsupported.
+on both ABIs. A new session leader can acquire a controlling slave on
+open or via `TIOCSCTTY`. The test checks `O_NOCTTY`, reopening `/dev/tty`,
+foreground group queries and updates, and rejection of a claim from a
+different session. Stealing another session's terminal remains unsupported.
+
+For the Store regression in [#485](https://github.com/brianmayclone/anyos/issues/485),
+install UXTerm as a standard user, launch it and run `echo uxterm42`,
+`tty` and `exit`. Verify the echoed line, a `/dev/pts/N` path and a clean
+window close. The X11 protocol tests cover the fixed font alias, glyph
+cursors and passive asynchronous button grabs. Synchronous input freezes
+and pointer confinement for passive grabs remain unsupported.
 
 An unprivileged `pv-adverb` probe inside anyOS propagated exit statuses 0
 and 42. The full launcher reached Valve's 64-bit `steamrt64/steam` inside
@@ -341,6 +351,38 @@ The kernel regressions in `linux_gui.py` cover Linux process maps,
 shared memory resized after unlink, socket buffer sizes and inspecting
 a child exit status before reaping it. They apply
 to all LXE applications. No Mozilla-specific syscall path is required.
+
+## Slack Desktop and Microsoft Teams web
+
+Use separate disposable LXE guests for these online checks. The Store uses
+the same package IDs as the commands below. Inspect the installed launchers
+in Finder and start each application without entering credentials.
+
+```sh
+lxe desktop-install slack-desktop
+lxe desktop-run slack.desktop
+```
+
+```sh
+lxe desktop-install teams-web
+lxe desktop-run teams-web.desktop
+```
+
+On shared LXE baseline `06f15fd3c489` with the updated kernel and LXE
+launcher, the Slack 4.53.304 Debian package passed SHA-256 verification
+and installed. The renderer passed its shared-memory descriptor check,
+then the application exited with status 1 before sign-in. The memfd test
+in `linux_i386.py` checks that reopening a shared file read-only through
+procfs gives it a separate offset and rejects writable shared mappings.
+
+Teams installs a Firefox ESR shortcut. After enabling seccomp thread
+synchronization and allowing non-executable anonymous memory files in
+sealed namespaces, Firefox displayed the Teams logo and a cookie prompt
+for Microsoft sign-in. The guest namespace test verifies that shared
+buffers work while path access and executable memfds stay blocked.
+The `linux_gui.py` seccomp test checks filter enforcement and rejection of
+divergent thread filters. Sign-in, messaging and calls remain unverified
+for both applications.
 
 ## Dock icons
 
@@ -606,6 +648,16 @@ VFS handle, validates a bounded program header table and transfers PT_LOAD
 contents to the new address space in chunks of at most 256 KiB. File reads
 happen outside the temporary address-space switch. Archive file I/O is
 chunked separately at 1 MiB.
+
+On x86-64 the ELF loader maps and protects up to 64 pages per page
+table switch. Overlapping segment boundaries retain their original
+contents and combine permissions. The [memfd probe](linux_memfd.c)
+checks Chromium's read-only renderer descriptors, including a sealed
+buffer that remains readable after the writer closes. An earlier kernel
+returned a writable duplicate and Chrome repeatedly faulted after
+checking its access mode with `fcntl`. A visible first-run window alone
+does not establish that the renderer works. Use the local color and
+keyboard checks above to verify it.
 
 The version-only test passed twice in one VM with Linux exit code zero.
 With a 4-vCPU, 6 GiB standard VGA guest, Chrome also completed the local

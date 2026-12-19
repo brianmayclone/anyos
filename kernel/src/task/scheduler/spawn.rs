@@ -427,6 +427,9 @@ pub fn create_linux_clone_thread(
                     && t.state != crate::task::thread::ThreadState::Terminated
             }) {
                 if !sched.admit_task(parent, true) { return 0; }
+                // Refresh the snapshot if TSYNC ran during clone preparation.
+                thread.linux_identity.filters = parent.linux_identity.filters.clone();
+                thread.linux_identity.no_new_privs |= parent.linux_identity.no_new_privs;
                 thread.task_group = parent.task_group.clone();
                 thread.linux_identity.devices = parent.linux_identity.devices.clone();
                 thread.parent_tid = parent.tid;

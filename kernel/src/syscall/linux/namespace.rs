@@ -333,6 +333,9 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
                 linux_err(ENOENT)
             }
         }
+        // An anonymous non-executable buffer has no filesystem target.
+        // Leave validation, quotas and fd allocation to memfd_create.
+        LINUX_SYS_MEMFD_CREATE if b as u32 & io::MFD_NOEXEC_SEAL != 0 => return None,
         LINUX_SYS_READ
         | LINUX_SYS_WRITE
         | LINUX_SYS_CLOSE

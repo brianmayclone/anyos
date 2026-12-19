@@ -4142,6 +4142,10 @@ pub extern "C" fn anyui_move_window(win_id: ControlId, x: i32, y: i32) {
         let phys_x = crate::theme::scale_i32(x);
         let phys_y = crate::theme::scale_i32(y);
         compositor::move_window(st.channel_id, comp_win_id, phys_x, phys_y);
+        // CMD_MOVE_WINDOW does not echo EVT_WINDOW_MOVED. Keep the physical
+        // frame origin current for clients translating captured pointer input.
+        st.comp_windows[wi].frame_x = phys_x;
+        st.comp_windows[wi].frame_y = phys_y;
     }
 }
 

@@ -126,12 +126,29 @@ fn install(instance: Instance, master: bool, id: u32, flags: u64) -> u64 {
         },
     };
     match scheduler::current_fd_install(entry) {
-        Some(fd) => fd as u64,
+        Some(fd) => {
+            if !master && flags & 0x100 == 0 { // O_NOCTTY
+                claim(end);
+            }
+            fd as u64
+        }
         None => {
             end.decref();
             linux_err(24)
         } // EMFILE
     }
+}
+
+fn claim(end: Endpoint) -> bool {
+    let Some(job) = scheduler::linux_job(scheduler::current_tid()) else { return false };
+    job.detached && job.sid == scheduler::linux_process_id() && end.claim(job.sid, job.pgid)
+}
+
+pub(super) fn open_controlling(flags: u64) -> Option<u64> {
+    let job = scheduler::linux_job(scheduler::current_tid())?;
+    let (id, _) = Endpoint::controlling(job.sid)?;
+    let (_, _, instance, _) = Endpoint::owner(id, true)?;
+    Some(install(instance, false, id, flags | 0x100))
 }
 
 pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
@@ -321,7 +338,28 @@ pub(super) fn ioctl(fd: u32, req: u64, arg: u64) -> Option<u64> {
             ))
         } // TIOCGPTPEER
         0x541b => end.status()?.0 as u32, // FIONREAD
-        0x540f | 0x5410 | 0x540e => return Some(linux_err(ENOTTY)), // no controlling process group
+        0x540e => return Some(if claim(end) { 0 } else { linux_err(EPERM) }),
+        0x540f | 0x5410 => {
+            let job = scheduler::linux_job(scheduler::current_tid())?;
+            let Some((id, pgid)) = Endpoint::controlling(job.sid) else {
+                return Some(linux_err(ENOTTY));
+            };
+            if id != end.id { return Some(linux_err(ENOTTY)); }
+            if req == 0x5410 {
+                let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
+                    return Some(linux_err(EFAULT));
+                };
+                let group = u32::from_ne_bytes(bytes[..4].try_into().unwrap());
+                let Some(group) = scheduler::linux_pid_native(group) else {
+                    return Some(linux_err(EPERM));
+                };
+                if !scheduler::linux_job(group).is_some_and(|t| t.sid == job.sid && t.pgid == group) {
+                    return Some(linux_err(EPERM));
+                }
+                return Some(if end.foreground(job.sid, group) { 0 } else { linux_err(ENOTTY) });
+            }
+            scheduler::linux_pid_visible(pgid)
+        }
         0x5401 | 0x802c542a | 0x5413 => {
             let n = match req {
                 0x5401 => 36,

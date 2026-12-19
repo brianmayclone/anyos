@@ -64,11 +64,20 @@ impl PolledSlot {
         true
     }
 
-    pub(super) fn write(&self, src: &[u8], issue: impl FnOnce() -> bool) -> bool {
+    pub(super) fn write_checked(
+        &self,
+        src: &[u8],
+        valid: impl FnOnce() -> bool,
+        issue: impl FnOnce() -> bool,
+    ) -> bool {
         if src.len() > super::BOUNCE_BUF_SIZE {
             return false;
         }
         let _lease = self.acquire();
+        // A retired port may still have DMA in flight after a failed stop.
+        if !valid() {
+            return false;
+        }
         unsafe {
             core::ptr::copy_nonoverlapping(src.as_ptr(), self.bounce as *mut u8, src.len());
         }

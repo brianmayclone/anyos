@@ -148,6 +148,24 @@ impl LxeConfig {
         }
     }
 
+    /// Launching an installed program only needs the runtime paths.
+    /// lxed registers and migrates the schema and supplies the active paths
+    /// with the run lease. Fall back to full setup on an uninitialized base.
+    pub fn launch_paths() -> Self {
+        let (Some(root), Some(rootfs)) = (
+            LXE_SCHEMA.read_string("paths/root"),
+            LXE_SCHEMA.read_string("paths/rootfs"),
+        ) else {
+            return Self::load();
+        };
+        if root.trim().is_empty() || rootfs.trim().is_empty() {
+            return Self::load();
+        }
+        let mut cfg = Self { root, rootfs, ..Self::defaults() };
+        cfg.normalize();
+        cfg
+    }
+
     pub fn load() -> Self {
         let mut cfg = Self::defaults();
         let _ = LXE_SCHEMA.register();

@@ -496,6 +496,10 @@ pub fn detach(disk: u8, gone: bool) -> bool {
     let Some(unmounted) = crate::fs::vfs::detach_disk(disk, &ids, gone) else {
         return false;
     };
+    #[cfg(target_arch = "x86_64")]
+    if !gone {
+        super::ahci::hotplug::ejected(disk);
+    }
     super::unregister_device_io(disk);
     super::set_disk_sector_count(disk, 0);
     {

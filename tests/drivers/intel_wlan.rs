@@ -148,3 +148,149 @@ fn active_low_hardware_switch_needs_two_valid_samples() {
         );
     }
 }
+
+#[test]
+fn gen2_context_preserves_section_order_and_css() {
+    for family in [Family::Ax200, Family::Ax210, Family::Ax211, Family::Ac9260] {
+        let (file, api) = family.file();
+        let data = std::fs::read(format!("sysroot/System/Drivers/wifi/{file}")).unwrap();
+        let plan = verify(family, &data).unwrap();
+        if family == Family::Ac9260 {
+            assert!(plan.sections.is_none());
+            continue;
+        }
+        let sections = plan.sections.unwrap();
+        assert_eq!(sections.lmac.len(), plan.image.cpu_sections[0]);
+        assert_eq!(sections.umac.len(), plan.image.cpu_sections[1]);
+        assert_eq!(sections.paging.len(), plan.image.paging_sections);
+        assert_eq!(sections.paging[0].len(), plan.paging_css_bytes);
+        let mut ordered = sections
+            .lmac
+            .iter()
+            .chain(&sections.umac)
+            .chain(&sections.paging);
+        let mut seen = 0;
+        iwl_firmware::inspect_sections(&data, api, |_, _, bytes| {
+            assert!(std::ptr::eq(*ordered.next().unwrap(), bytes));
+            seen += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, sections.count());
+        assert!(ordered.next().is_none());
+    }
+}
+
+#[test]
+fn pm_status_cannot_double_as_a_capability_header() {
+    // Following the PM capability into its own control/status register
+    // must not turn a zero status word into a valid end of list.
+    for (first, pm, status) in [(0x40, 0x4401, 0), (0x44, 1, 0x4004)] {
+        let mut c = config(0x2725);
+        c[0x34 / 4] = first;
+        c[0x40 / 4] = pm;
+        c[0x44 / 4] = status;
+        assert!(candidate(0x2725, |at| c[at as usize / 4]).is_err());
+    }
+}
+
+#[test]
+fn a_different_board_cannot_reuse_the_cached_radio() {
+    let mut pci = config(0x2725);
+    let initial = candidate(0x2725, |at| pci[at as usize / 4]).unwrap();
+    pci[11] ^= 1 << 16;
+    let replacement = candidate(0x2725, |at| pci[at as usize / 4]).unwrap();
+    assert_ne!(initial, replacement);
+}
+
+#[path = "../../drivers/network/iwl_wifi/staging.rs"]
+mod staging;
+
+struct Run<'a> {
+    base: u64,
+    data: Vec<u8>,
+    live: &'a std::cell::Cell<usize>,
+}
+
+impl staging::Block for Run<'_> {
+    fn address(&self) -> u64 {
+        self.base
+    }
+    fn bytes(&mut self) -> &mut [u8] {
+        &mut self.data
+    }
+}
+
+impl Drop for Run<'_> {
+    fn drop(&mut self) {
+        self.live.set(self.live.get() - 1);
+    }
+}
+
+#[test]
+fn staged_gen2_blocks_follow_hardware_order_and_release_on_every_failure() {
+    for family in [Family::Ax200, Family::Ax210, Family::Ax211] {
+        let data =
+            std::fs::read(format!("sysroot/System/Drivers/wifi/{}", family.file().0)).unwrap();
+        let sections = verify(family, &data).unwrap().sections.unwrap();
+        let live = std::cell::Cell::new(0);
+        for fail_at in 0..=sections.count() {
+            let result = staging::stage(&sections, |pages| {
+                let index = live.get();
+                if index == fail_at {
+                    return None;
+                }
+                live.set(index + 1);
+                Some(Run {
+                    base: 0x1_0000_0000 + index as u64 * 32768,
+                    data: vec![0x5a; pages * 4096],
+                    live: &live,
+                })
+            });
+            if fail_at != sections.count() {
+                assert!(result.is_err());
+            } else {
+                let staged = result.unwrap();
+                assert_eq!(staged.map.len(), 3 * 64 * 8);
+                let mut blocks = staged.blocks.iter();
+                let mut slots = staged.map.chunks_exact(8);
+                for group in [&sections.umac, &sections.lmac, &sections.paging] {
+                    for &src in group {
+                        let run = blocks.next().unwrap();
+                        assert_eq!(slots.next().unwrap(), run.base.to_le_bytes());
+                        assert_eq!(&run.data[..src.len()], src);
+                        assert!(run.data[src.len()..].iter().all(|&b| b == 0));
+                    }
+                    for _ in group.len()..64 {
+                        assert_eq!(slots.next().unwrap(), [0; 8]);
+                    }
+                }
+                assert!(blocks.next().is_none());
+            }
+            assert_eq!(live.get(), 0);
+        }
+    }
+}
+
+#[test]
+fn invalid_or_overlapping_mappings_are_rolled_back() {
+    let sections = preflight::Sections {
+        umac: vec![&[1; 8192]],
+        lmac: vec![&[2; 128]],
+        paging: vec![&[3; 128]],
+    };
+    for second in [0, 0x1234, 0x2000, u64::MAX - 4095] {
+        let live = std::cell::Cell::new(0);
+        assert!(staging::stage(&sections, |pages| {
+            let base = if live.get() == 0 { 0x1000 } else { second };
+            live.set(live.get() + 1);
+            Some(Run {
+                base,
+                data: vec![0; pages * 4096],
+                live: &live,
+            })
+        })
+        .is_err());
+        assert_eq!(live.get(), 0);
+    }
+}

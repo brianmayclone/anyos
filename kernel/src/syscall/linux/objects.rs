@@ -80,7 +80,8 @@ pub(super) fn create(id: &mut LinuxIdentity, flags: u64) -> Result<(), i32> {
     if flags & FLAGS == 0 {
         return Ok(());
     }
-    if !netns::authorized() {
+    let fresh_user = flags & super::namespace::CLONE_NEWUSER != 0;
+    if !netns::may_create(fresh_user.then_some(id)) {
         return Err(EPERM);
     }
     if flags & NEWUTS != 0 {

@@ -207,3 +207,64 @@ fn malformed_global_stack_and_feature_data_do_not_switch_modes() {
         assert!(pointer::Pointer::parse(&[invalid, ptp_descriptor()].concat()).is_none());
     }
 }
+
+#[test]
+fn interrupted_hybrid_frame_does_not_jump_when_contact_id_is_reused() {
+    let mut pad = pointer::Pointer::parse(&ptp_descriptor()).unwrap();
+    let mut report = |x, n| {
+        pad.decode(
+            &frame(contact(1, x, 500), contact(2, 200, 300), n, false),
+            (4096, 4096),
+        )
+    };
+    assert_eq!(report(100, 1), Some((0, 0, 0, 0)));
+    assert_eq!(report(120, 3), None);
+    // Loss of the continuation packet breaks contact continuity.
+    assert_eq!(report(3000, 1), Some((0, 0, 0, 0)));
+    assert_eq!(report(3007, 1), Some((7, 0, 0, 0)));
+}
+
+fn ranged_pad(min: i16, max: i16) -> Vec<u8> {
+    let mut raw = ptp_descriptor();
+    let [lo, hi] = min.to_le_bytes();
+    let [a, b] = max.to_le_bytes();
+    for _ in 0..2 {
+        let i = raw
+            .windows(3)
+            .position(|w| w == [0x26, 0xff, 0x0f])
+            .unwrap();
+        raw.splice(i..i + 3, [0x16, lo, hi, 0x26, a, b]);
+    }
+    raw
+}
+
+#[test]
+fn signed_touchpad_coordinates_cross_zero_without_a_pointer_jump() {
+    let mut pad = pointer::Pointer::parse(&ranged_pad(-2048, 2047)).unwrap();
+    let mut update = |x: i16| {
+        pad.decode(
+            &frame(contact(1, x as u16, 0), [0; 5], 1, true),
+            (4096, 4096),
+        )
+    };
+    assert_eq!(update(-2), Some((0, 0, 0, 1)));
+    assert_eq!(update(3), Some((5, 0, 0, 1)));
+    assert_eq!(update(-3), Some((-6, 0, 0, 1)));
+}
+
+#[test]
+fn touchpad_calibration_clamps_at_both_ends_and_resets_on_resolution_change() {
+    let mut pad = pointer::Pointer::parse(&ranged_pad(100, 1100)).unwrap();
+    let mut update = |x, screen| pad.decode(&frame(contact(1, x, 500), [0; 5], 1, false), screen);
+    assert_eq!(update(50, (1001, 1001)), Some((0, 0, 0, 0)));
+    assert_eq!(update(105, (1001, 1001)), Some((5, 0, 0, 0)));
+    assert_eq!(update(1200, (1001, 1001)), Some((995, 0, 0, 0)));
+    assert_eq!(update(1100, (2001, 1501)), Some((0, 0, 0, 0)));
+    assert_eq!(update(1095, (2001, 1501)), Some((-10, 0, 0, 0)));
+    for raw in [ranged_pad(8, 8), ranged_pad(50, 40)] {
+        assert_eq!(
+            pointer::Pointer::parse(&raw).unwrap().kind,
+            pointer::Kind::Mouse
+        );
+    }
+}

@@ -580,6 +580,49 @@ pub(super) fn unmap(
     Ok(Some(events))
 }
 
+/// DestroyWindow unmaps the target first. Descendants lose visibility
+/// with it, but only the target has its map bit changed. Notify children
+/// before their parent, while the original event masks still exist.
+pub(super) fn destroy(
+    tree: &mut super::drawable::Drawables,
+    focus: &mut Option<(u32, u8)>,
+    xid: u32,
+    root_events: u32,
+    sequence: u16,
+) -> core::result::Result<Vec<[u8; 32]>, u8> {
+    if xid == ROOT {
+        return Ok(Vec::new());
+    }
+    let mut events = unmap(tree, focus, xid, root_events, sequence)?.unwrap_or_default();
+    // Drawables supports root children and one nested window level.
+    let children = tree.surfaces.iter()
+        .filter_map(|(&id, s)| (s.parent == xid).then_some(id));
+    for win in children.chain(core::iter::once(xid)) {
+        let surface = tree.get(win).map_err(|_| 3u8)?;
+        let parent = surface.parent;
+        let parent_mask = if parent == ROOT { root_events }
+            else { tree.get(parent).map_or(0, |p| p.events) };
+        for (recipient, selected) in [
+            (win, surface.events & STRUCTURE_NOTIFY),
+            (parent, parent_mask & SUBSTRUCTURE_NOTIFY),
+        ] {
+            if selected != 0 {
+                let mut event = [0; 32];
+                event[0] = 17; // DestroyNotify
+                put16(&mut event, 2, sequence);
+                put32(&mut event, 4, recipient);
+                put32(&mut event, 8, win);
+                events.push(event);
+            }
+        }
+    }
+    tree.remove(xid);
+    if focus.is_some_and(|(id, _)| id > ROOT && !tree.surfaces.contains_key(&id)) {
+        *focus = None;
+    }
+    Ok(events)
+}
+
 /// SendEvent delivers one synthetic core event to the selected window
 /// owner. Sequence numbers belong to the receiving X connection. KeymapNotify
 /// has 31 key-state bytes instead of a sequence field.
@@ -752,6 +795,12 @@ impl State {
         }
     }
 
+    pub(super) fn modifiers(&self) -> u16 {
+        [50u8, 62, 37, 105, 64, 108].into_iter()
+            .filter(|&key| self.keys[(key / 8) as usize] & (1 << (key % 8)) != 0)
+            .fold(0, |mask, key| mask | modifier_mask(key))
+    }
+
     pub(super) fn clear_keys(&mut self) {
         self.keys.fill(0);
     }
@@ -862,6 +911,10 @@ impl State {
         let window_type = self.intern(b"_NET_WM_WINDOW_TYPE");
         let splash = self.intern(b"_NET_WM_WINDOW_TYPE_SPLASH");
         let dialog = self.intern(b"_NET_WM_WINDOW_TYPE_DIALOG");
+        let state = self.intern(b"_NET_WM_STATE");
+        let horizontal = self.intern(b"_NET_WM_STATE_MAXIMIZED_HORZ");
+        let vertical = self.intern(b"_NET_WM_STATE_MAXIMIZED_VERT");
+        let moveresize = self.intern(b"_NET_WM_MOVERESIZE");
         let mut set = |name: &[u8], kind, values: &[u32]| {
             let atom = self.intern(name);
             self.properties.insert(
@@ -875,6 +928,10 @@ impl State {
             atom
         };
         let supported = [
+            state,
+            horizontal,
+            vertical,
+            moveresize,
             window_type,
             splash,
             dialog,
@@ -885,6 +942,46 @@ impl State {
             set(b"_NET_WORKAREA", CARDINAL, &work),
         ];
         set(b"_NET_SUPPORTED", ATOM, &supported);
+    }
+
+    /// Prepare a state change without publishing it until the drawable fits.
+    pub(super) fn maximize(
+        &self, xid: u32, action: u32, flags: [u32; 2],
+    ) -> Option<(u32, [bool; 2], Vec<u8>)> {
+        let state = self.atom(b"_NET_WM_STATE")?;
+        let axes = [
+            self.atom(b"_NET_WM_STATE_MAXIMIZED_HORZ")?,
+            self.atom(b"_NET_WM_STATE_MAXIMIZED_VERT")?,
+        ];
+        if action > 2 || !axes.iter().any(|a| flags.contains(a)) {
+            return None;
+        }
+        let old = self.properties.get(&(xid, state));
+        let bytes = match old {
+            Some(p) if p.kind == 4 && p.format == 32 => p.bytes.as_slice(),
+            None if self.properties.len() < 512 => &[],
+            _ => return None,
+        };
+        let mut values: Vec<_> = bytes.chunks_exact(4).map(|p| id(p, 0)).collect();
+        for atom in axes {
+            if flags.contains(&atom) {
+                let add = action == 1 || (action == 2 && !values.contains(&atom));
+                values.retain(|v| *v != atom);
+                if add {
+                    values.push(atom);
+                }
+            }
+        }
+        let total: usize = self.properties.values().map(|p| p.bytes.len()).sum();
+        if total - bytes.len() + values.len() * 4 > 2 * 1024 * 1024 {
+            return None;
+        }
+        let updated = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        Some((state, axes.map(|a| values.contains(&a)), updated))
+    }
+
+    pub(super) fn publish_state(&mut self, xid: u32, atom: u32, bytes: Vec<u8>) {
+        self.properties.insert((xid, atom), Property { kind: 4, format: 32, bytes });
     }
 
     pub(super) fn atom(&self, name: &[u8]) -> Option<u32> {
@@ -1172,14 +1269,28 @@ impl State {
                 }
             }
             49 => Ok(Some(fonts::list(seq, b))),
-            94 if b.len() == 32
-                && self.cursor_fonts.contains(&id(b, 8))
-                && (id(b, 12) == 0 || self.cursor_fonts.contains(&id(b, 12))) =>
-            {
+            // CreateGlyphCursor accepts any open core font. Xterm uses
+            // glyphs from its text face when changing the input cursor.
+            94 if b.len() == 32 => {
+                let font = |f| self.cursor_fonts.contains(&f) || self.text_fonts.contains(&f);
+                let (src, mask) = (id(b, 8), id(b, 12));
+                if !font(src) || (mask != 0 && !font(mask)) {
+                    return Ok(Some(error(seq, 7, 94, if !font(src) { src } else { mask }).to_vec()));
+                }
                 self.create_cursor(id(b, 4), None)?;
                 Ok(None)
             }
-            95 if b.len() == 8 && self.cursor_hidden.remove(&id(b, 4)).is_some() => Ok(None),
+            95 if b.len() == 8 => {
+                let cursor = id(b, 4);
+                Ok(self.cursor_hidden.remove(&cursor).is_none()
+                    .then(|| error(seq, 6, 95, cursor).to_vec()))
+            }
+            94 | 95 => Ok(Some(error(seq, 16, b[0], 0).to_vec())),
+            // RecolorCursor changes RGB only. The native pointer has no
+            // color override, and recoloring cannot change the cursor mask.
+            96 if b.len() != 20 => Ok(Some(error(seq, 16, 96, 0).to_vec())),
+            96 if self.cursor_hidden.contains_key(&id(b, 4)) => Ok(None),
+            96 => Ok(Some(error(seq, 6, 96, id(b, 4)).to_vec())),
             // TrueColor visuals share immutable RGB ramps, but colormaps
             // from different visual depths cannot be interchanged.
             78 if b.len() == 16 && (b[1] != 0 || !matches!(id(b, 12), super::VISUAL | ARGB_VISUAL)) => {

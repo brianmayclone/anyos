@@ -39,10 +39,10 @@ pub enum Part {
 /// Visit only the bounded payload of each runtime section, excluding
 /// separators, addresses and padding. Accumulate metadata locally and
 /// discard it on error. Never perform hardware I/O from the callback.
-pub fn inspect_sections(
-    buf: &[u8],
+pub fn inspect_sections<'a>(
+    buf: &'a [u8],
     api: u32,
-    mut on_section: impl FnMut(Part, u32, &[u8]) -> Result<(), &'static str>,
+    mut on_section: impl FnMut(Part, u32, &'a [u8]) -> Result<(), &'static str>,
 ) -> Result<Image, &'static str> {
     let (header, mut records) = buf.split_at_checked(88).ok_or("short header")?;
     if &header[..8] != b"\0\0\0\0IWL\n" {

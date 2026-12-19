@@ -453,6 +453,48 @@ pub(crate) fn set_current_network_namespace(next: Option<NetworkRef>) -> Option<
     core::mem::replace(&mut sched.threads[idx].linux_identity.network, next)
 }
 
+/// Validate and publish under the same lock as clone. A concurrent TSYNC
+/// can advance the caller's chain while it copies the user program.
+pub(crate) fn install_linux_filters(
+    expected: Option<&alloc::sync::Arc<crate::syscall::linux::seccomp::Filters>>,
+    next: alloc::sync::Arc<crate::syscall::linux::seccomp::Filters>,
+    sync: bool,
+) -> Result<(), u32> {
+    use alloc::sync::Arc;
+    use crate::task::thread::ThreadState;
+
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut().ok_or(0u32)?;
+    let me = sched.current_idx(get_cpu_id()).ok_or(0u32)?;
+    let caller = &sched.threads[me];
+    let id = &caller.linux_identity;
+    if id.filters.as_ref().map(Arc::as_ptr) != expected.map(Arc::as_ptr) {
+        return Err(0);
+    }
+    let pd = caller.page_directory.ok_or(0u32)?;
+    let tid = caller.tid;
+    let no_new_privs = id.no_new_privs;
+    let member = |t: &crate::task::thread::Thread| {
+        t.tid == tid || (sync && t.abi.is_linux() && t.page_directory == Some(pd)
+            && t.state != ThreadState::Terminated)
+    };
+    if sync {
+        for t in sched.threads.iter().filter(|t| member(t)) {
+            if let Some(chain) = &t.linux_identity.filters {
+                if !expected.is_some_and(|parent| parent.extends(chain)) {
+                    let init = id.pids.as_ref().is_some_and(|ns| ns.init_tid() == t.tid);
+                    return Err(if init { 1 } else { t.tid });
+                }
+            }
+        }
+    }
+    for t in sched.threads.iter_mut().filter(|t| member(t)) {
+        t.linux_identity.filters = Some(next.clone());
+        t.linux_identity.no_new_privs |= no_new_privs;
+    }
+    Ok(())
+}
+
 pub(crate) fn set_linux_identity(tid: u32, mut state: crate::task::linux_identity::LinuxIdentity) {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
@@ -461,6 +503,12 @@ pub(crate) fn set_linux_identity(tid: u32, mut state: crate::task::linux_identit
                 let _ = ns.init.compare_exchange(0, tid, core::sync::atomic::Ordering::Release,
                     core::sync::atomic::Ordering::Relaxed);
             }
+            // TSYNC may have updated this thread since the snapshot.
+            let live = &sched.threads[idx].linux_identity;
+            if live.filters.is_some() {
+                state.filters = live.filters.clone();
+            }
+            state.no_new_privs |= live.no_new_privs;
             // Credential and namespace changes must not restore a stale
             // membership when a supervisor concurrently moves this task.
             let old = &sched.threads[idx].linux_identity.devices;

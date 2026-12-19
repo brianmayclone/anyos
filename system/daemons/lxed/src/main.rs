@@ -10,7 +10,7 @@ use anyos_std::{println, process};
 use libsvc::ServiceLifecycle;
 
 use protocol::{create_or_open_pipe, handle_requests};
-use service::publish_details;
+use service::PublishedDetails;
 use state::RuntimeState;
 
 anyos_std::entry!(main);
@@ -42,7 +42,8 @@ fn main() {
 
     let mut runtime = RuntimeState::new();
     runtime.prepare();
-    publish_details(&mut lifecycle, &runtime);
+    let mut details = PublishedDetails::default();
+    details.publish(&mut lifecycle, &runtime);
 
     println!(
         "lxed: ready root={} rootfs={}",
@@ -56,7 +57,7 @@ fn main() {
     let mut buf = [0u8; 1024];
     loop {
         if handle_requests(&mut runtime, pipe_id, &mut buf) {
-            publish_details(&mut lifecycle, &runtime);
+            details.publish(&mut lifecycle, &runtime);
         }
         process::sleep(25);
     }

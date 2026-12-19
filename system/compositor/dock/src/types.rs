@@ -3,8 +3,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-pub const STILL_RUNNING: u32 = u32::MAX - 1;
-
 /// A decoded icon image ready for blitting.
 pub struct Icon {
     pub width: u32,

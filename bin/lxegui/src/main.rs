@@ -55,7 +55,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
     if !args.starts_with('/') || !ui::init() {
         return Err("expected an absolute Linux path and a running desktop");
     }
-    let mut config = LxeConfig::load();
+    let mut config = LxeConfig::launch_paths();
     let lease = daemon::acquire_run(&mut config, "gui").map_err(|_| "lxed unavailable")?;
     let display = 10 + process::getpid() % 4096;
     // Keep normal Mesa/Vulkan discovery on physical cards. Only select

@@ -82,6 +82,20 @@ pub(crate) fn visit(
                 long_name = Some(String::from_utf8(name).ok()?);
             }
             b'5' if size == 0 && file.name == "./" && long_name.is_none() => {}
+            // Never install updater scripts. The CLI link is created and
+            // verified independently from the pinned package metadata.
+            b'5' if size == 0
+                && long_name.is_none()
+                && matches!(file.name.as_str(), "./etc/" | "./etc/cron.daily/") => {}
+            b'0' | 0
+                if long_name.is_none()
+                    && file.name == "./etc/cron.daily/slack"
+                    && size <= 65536 =>
+            {
+                let mut skip = alloc::vec![0; size];
+                input.read_exact(&mut skip)?;
+            }
+            b'2' if size == 0 && long_name.is_none() && file.name == "./usr/bin/slack" => {}
             b'0' | 0 | b'5' if file.typeflag != b'5' || size == 0 => {
                 let name = long_name.take().unwrap_or_else(|| file.name.clone());
                 entry(valid_path(&name)?, &file, &mut input)?;
@@ -114,12 +128,24 @@ mod tests {
     #[test]
     #[ignore = "requires a reviewed code.deb in LXE_VENDOR_DIR"]
     fn read_code_blocks() {
+        read_blocks("code", 1000);
+    }
+
+    #[test]
+    #[ignore = "requires a reviewed slack-desktop.deb in LXE_VENDOR_DIR"]
+    fn read_slack_blocks() {
+        read_blocks("slack-desktop", 40);
+    }
+
+    fn read_blocks(id: &str, minimum: usize) {
         use std::{fs, path::PathBuf};
         let dir = PathBuf::from(std::env::var_os("LXE_VENDOR_DIR").unwrap());
-        let deb = fs::read(dir.join("code.deb")).unwrap();
+        let deb = fs::read(dir.join(alloc::format!("{id}.deb"))).unwrap();
         let mut files = 0;
-        let mut paths = crate::vendor::lookup("code").unwrap().payload();
+        let mut paths = crate::vendor::lookup(id).unwrap().payload();
         visit(&deb, |name, file, reader| {
+            assert!(name.starts_with("usr/") || name == "usr");
+            assert_ne!(name, "usr/bin/slack");
             let mut size = file.size as usize;
             while size > 0 {
                 let slice = reader.take(size)?;
@@ -133,7 +159,7 @@ mod tests {
             Some(())
         })
         .unwrap();
-        assert!(paths.is_empty() && files > 1000);
+        assert!(paths.is_empty() && files > minimum);
         assert!(visit(&deb[..deb.len() / 2], |_, _, _| Some(())).is_none());
     }
 }

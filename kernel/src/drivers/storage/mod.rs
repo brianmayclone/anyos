@@ -8,6 +8,7 @@
 //! busy-spinning when contended. Reads are accelerated by the global block
 //! cache (`fs::blockcache`).
 
+#[path = "../../../../drivers/storage/ahci/mod.rs"]
 pub mod ahci;
 pub mod async_io;
 pub mod ata;
@@ -1155,6 +1156,9 @@ pub fn flush_disk(disk_id: u8) {
 
 pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     if blockdev::is_removable(disk_id) {
+        if ahci::hotplug::owns(disk_id) {
+            return ahci::flush_disk(disk_id);
+        }
         return crate::drivers::usb::storage::flush(disk_id)
             .unwrap_or_else(|| has_io_override(disk_id));
     }

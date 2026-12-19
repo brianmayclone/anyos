@@ -320,6 +320,7 @@ struct FoundEntry {
 }
 
 const DIR_LOOKUP_CACHE_LIMIT: usize = 4096;
+const DIR_LOOKUP_BUCKETS: usize = 512;
 
 struct DirLookupCacheEntry {
     dir_cluster: u32,
@@ -329,19 +330,19 @@ struct DirLookupCacheEntry {
 }
 
 struct DirLookupCache {
-    entries: Vec<DirLookupCacheEntry>,
+    buckets: Vec<Vec<DirLookupCacheEntry>>,
     indexed_dirs: Vec<u32>,
     insert_hints: Vec<(u32, u32)>,
-    next_evict: usize,
+    count: usize,
 }
 
 impl DirLookupCache {
     fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            buckets: Vec::new(),
             indexed_dirs: Vec::new(),
             insert_hints: Vec::new(),
-            next_evict: 0,
+            count: 0,
         }
     }
 
@@ -354,22 +355,29 @@ impl DirLookupCache {
         hash
     }
 
+    // Keep the global admission limit. A complete directory index may be
+    // used to establish absence, so never evict a colliding entry silently.
+    fn bucket(dir_cluster: u32, hash: u32) -> usize {
+        ((dir_cluster.wrapping_mul(0x9e3779b1) ^ hash) as usize) % DIR_LOOKUP_BUCKETS
+    }
+
     fn lookup(&self, dir_cluster: u32, name: &str) -> Option<FoundEntry> {
         let hash = Self::name_hash(name);
-        for entry in &self.entries {
-            if entry.dir_cluster == dir_cluster
+        let bucket = self.buckets.get(Self::bucket(dir_cluster, hash))?;
+        bucket.iter().find(|entry| {
+            entry.dir_cluster == dir_cluster
                 && entry.name_hash == hash
                 && entry.name.eq_ignore_ascii_case(name)
-            {
-                return Some(entry.found);
-            }
-        }
-        None
+        }).map(|entry| entry.found)
     }
 
     fn insert(&mut self, dir_cluster: u32, name: &str, found: FoundEntry) -> bool {
+        if self.buckets.is_empty() {
+            self.buckets.resize_with(DIR_LOOKUP_BUCKETS, Vec::new);
+        }
         let hash = Self::name_hash(name);
-        for entry in &mut self.entries {
+        let bucket = &mut self.buckets[Self::bucket(dir_cluster, hash)];
+        for entry in bucket.iter_mut() {
             if entry.dir_cluster == dir_cluster
                 && entry.name_hash == hash
                 && entry.name.eq_ignore_ascii_case(name)
@@ -378,52 +386,39 @@ impl DirLookupCache {
                 return true;
             }
         }
-
-        let entry = DirLookupCacheEntry {
+        if self.count >= DIR_LOOKUP_CACHE_LIMIT {
+            self.indexed_dirs.clear();
+            return false;
+        }
+        bucket.push(DirLookupCacheEntry {
             dir_cluster,
             name_hash: hash,
             name: String::from(name),
             found,
-        };
-        if self.entries.len() < DIR_LOOKUP_CACHE_LIMIT {
-            self.entries.push(entry);
-            true
-        } else {
-            self.indexed_dirs.clear();
-            false
-        }
+        });
+        self.count += 1;
+        true
     }
 
     fn remove(&mut self, dir_cluster: u32, name: &str) {
         let hash = Self::name_hash(name);
-        let mut i = 0;
-        while i < self.entries.len() {
-            let entry = &self.entries[i];
-            if entry.dir_cluster == dir_cluster
-                && entry.name_hash == hash
-                && entry.name.eq_ignore_ascii_case(name)
-            {
-                self.entries.swap_remove(i);
-                if self.next_evict > 0 {
-                    self.next_evict -= 1;
-                }
-                continue;
+        if let Some(bucket) = self.buckets.get_mut(Self::bucket(dir_cluster, hash)) {
+            if let Some(i) = bucket.iter().position(|entry| {
+                entry.dir_cluster == dir_cluster
+                    && entry.name_hash == hash
+                    && entry.name.eq_ignore_ascii_case(name)
+            }) {
+                bucket.swap_remove(i);
+                self.count -= 1;
             }
-            i += 1;
         }
     }
 
     fn clear_dir(&mut self, dir_cluster: u32) {
-        let mut i = 0;
-        while i < self.entries.len() {
-            if self.entries[i].dir_cluster == dir_cluster {
-                self.entries.swap_remove(i);
-                if self.next_evict > 0 {
-                    self.next_evict -= 1;
-                }
-                continue;
-            }
-            i += 1;
+        for bucket in &mut self.buckets {
+            let old = bucket.len();
+            bucket.retain(|entry| entry.dir_cluster != dir_cluster);
+            self.count -= old - bucket.len();
         }
         self.indexed_dirs.retain(|&cluster| cluster != dir_cluster);
         self.insert_hints

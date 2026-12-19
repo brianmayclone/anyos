@@ -46,9 +46,10 @@ def _build_disk(root, disk, args, prepare, shared=False):
     opt = root / "System/var/lxe/rootfs/opt"
     pictures(opt)
     for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
+                          ("linux_path_cache", "checkpaths"), ("linux_clone3_pidfd", "checkclone"),
                           ("linux_opath", "opath"), ("linux_proc_maps", "maptest"),
                           ("linux_proc_exe", "exetest"), ("linux_execveat", "execat"),
-                          ("linux_devices", "devtest")]:
+                          ("linux_seccomp_tsync", "tsync"), ("linux_devices", "devtest")]:
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / f"{name}.c", "-o", opt / program],
                        check=True)
     subprocess.run(["cc", "-O2", HERE / "elf_reserve.c", "-o", opt / "reserve"], check=True)
@@ -338,10 +339,15 @@ def main():
     disk = args.image or stage(args)
     if not args.image:
         with boot(args, disk, install=True) as guest:
+            check(b"path probe passed" in guest.command("lxe run /opt/checkpaths"),
+                  "LXE path invalidation test failed")
+            check(b"clone3 and 64 pthread joins passed" in guest.command("lxe run /opt/checkclone"),
+                  "LXE clone3 and pthread test failed")
             check(b"LXE_OPATH_OK" in guest.command("lxe run /opt/opath"), "O_PATH descriptor test failed")
             check(b"LXE_MAPS_OK" in guest.command("lxe run /opt/maptest"), "Linux process maps test failed")
             check(b"LXE_PROC_EXE_OK" in guest.command("lxe run /opt/exetest"), "procfs executable test failed")
             check(b"LXE_EXECVEAT_OK" in guest.command("lxe run /opt/execat"), "descriptor execution failed")
+            check(b"LXE_TSYNC_OK" in guest.command("lxe run /opt/tsync"), "seccomp thread synchronization failed")
             check(b"LXE_DEVICES_OK" in guest.command("lxe run /opt/devtest"), "device group test failed")
             manifest = args.build / "manifest.json"
             if manifest.is_file() and json.loads(manifest.read_text()).get("flavor") == "lxe":

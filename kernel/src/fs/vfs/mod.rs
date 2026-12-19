@@ -545,6 +545,9 @@ const VFS_LOCK_LOG_LIMIT: u32 = 128;
 
 struct VfsLockGuard {
     guard: Option<MutexGuard<'static, Option<VfsState>>>,
+    waited_ms: u32,
+    owner_at_start: u32,
+    owner_line_at_start: u32,
     acquired_tick: u32,
     owner_tid: u32,
     caller_line: u32,
@@ -569,6 +572,26 @@ impl Drop for VfsLockGuard {
         let held_ms = vfs_ticks_to_ms(
             crate::arch::hal::timer_current_ticks().wrapping_sub(self.acquired_tick),
         );
+        // Clear ownership while we still own the mutex. A new owner may
+        // enter from the same call site immediately after we release it.
+        VFS_LOCK_OWNER_LINE.store(0, Ordering::Relaxed);
+        VFS_LOCK_OWNER_TID.store(0, Ordering::Relaxed);
+        drop(self.guard.take());
+
+        // Serial consoles can stall. Never charge that time to the next
+        // VFS caller or block unrelated metadata lookups behind logging.
+        if self.waited_ms >= VFS_LOCK_WAIT_WARN_MS
+            && VFS_LOCK_WAIT_LOGS.fetch_add(1, Ordering::Relaxed) < VFS_LOCK_LOG_LIMIT
+        {
+            crate::serial_println!(
+                "[vfs] VFS lock wait {} ms tid={} line={} owner_at_start={} owner_line={}",
+                self.waited_ms,
+                self.owner_tid,
+                self.caller_line,
+                self.owner_at_start,
+                self.owner_line_at_start
+            );
+        }
         if held_ms >= VFS_LOCK_HOLD_WARN_MS
             && VFS_LOCK_HOLD_LOGS.fetch_add(1, Ordering::Relaxed) < VFS_LOCK_LOG_LIMIT
         {
@@ -579,19 +602,6 @@ impl Drop for VfsLockGuard {
                 self.caller_line
             );
         }
-        self.guard.take();
-        let _ = VFS_LOCK_OWNER_TID.compare_exchange(
-            self.owner_tid,
-            0,
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        );
-        let _ = VFS_LOCK_OWNER_LINE.compare_exchange(
-            self.caller_line,
-            0,
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        );
     }
 }
 
@@ -616,19 +626,10 @@ fn vfs_lock() -> VfsLockGuard {
     let tid = crate::task::scheduler::current_tid();
     VFS_LOCK_OWNER_TID.store(tid, Ordering::Relaxed);
     VFS_LOCK_OWNER_LINE.store(caller_line, Ordering::Relaxed);
-    if waited_ms >= VFS_LOCK_WAIT_WARN_MS
-        && VFS_LOCK_WAIT_LOGS.fetch_add(1, Ordering::Relaxed) < VFS_LOCK_LOG_LIMIT
-    {
-        crate::serial_println!(
-            "[vfs] VFS lock wait {} ms tid={} line={} owner_at_start={} owner_line={}",
-            waited_ms,
-            tid,
-            caller_line,
-            owner_at_start,
-            owner_line_at_start
-        );
-    }
     VfsLockGuard {
+        waited_ms,
+        owner_at_start,
+        owner_line_at_start,
         guard: Some(guard),
         acquired_tick: acquired,
         owner_tid: tid,
@@ -4201,6 +4202,7 @@ fn finish_detached_exfat_write(
 fn snapshot_exfat_append_flush(
     state: &VfsState,
     slot_id: usize,
+    mut data: Vec<u8>,
 ) -> Result<Option<PendingExFatAppendFlush>, FsError> {
     let file = state
         .open_files
@@ -4233,6 +4235,10 @@ fn snapshot_exfat_append_flush(
         } else {
             None
         };
+    if file.append_buffer.len() > data.capacity() {
+        return Err(FsError::Busy);
+    }
+    data.extend_from_slice(&file.append_buffer);
     Ok(Some(PendingExFatAppendFlush {
         backend,
         fs_id: file.fs_id,
@@ -4241,7 +4247,7 @@ fn snapshot_exfat_append_flush(
         old_size: file.append_buffer_offset,
         offset: file.append_buffer_offset,
         seek_hint,
-        data: file.append_buffer.clone(),
+        data,
     }))
 }
 
@@ -4310,10 +4316,25 @@ fn flush_exfat_append_locked(
     slot_id: FileDescriptor,
     _writer: &MutexGuard<'_, ()>,
 ) -> Result<(), FsError> {
+    // The slot writer stays held across both snapshots. Keep the
+    // authoritative buffer intact until the disk write succeeds.
+    let bytes = {
+        let vfs = vfs_lock();
+        vfs.as_ref().ok_or(FsError::IoError)?.open_files
+            .get(slot_id as usize).and_then(Option::as_ref)
+            .ok_or(FsError::BadFd)?.append_buffer.len()
+    };
+    if bytes == 0 {
+        return Ok(());
+    }
+    // A snapshot can span 256 KiB. Allocate the backing storage
+    // without holding the global metadata mutex.
+    let mut data = Vec::new();
+    data.try_reserve_exact(bytes).map_err(|_| FsError::NoSpace)?;
     let pending = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        snapshot_exfat_append_flush(state, slot_id as usize)?
+        snapshot_exfat_append_flush(state, slot_id as usize, data)?
     };
     let Some(pending) = pending else {
         return Ok(());

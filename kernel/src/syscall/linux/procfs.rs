@@ -207,7 +207,9 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     if (linux_flags & 0o2000000) != 0 {
         crate::task::scheduler::current_fd_set_cloexec(fd, true);
     }
-    crate::serial_verbose_println!("lxe linux open-proc: ok linux='{}' fd={}", abs, fd);
+    if super::trace::enabled() {
+        crate::serial_verbose_println!("lxe linux open-proc: ok linux='{}' fd={}", abs, fd);
+    }
     fd as u64
 }
 
@@ -224,7 +226,7 @@ pub(super) fn anonymous_executable(tid: u32) -> Option<crate::fs::vfs::shm::Exec
 }
 
 #[cfg(target_arch = "x86_64")]
-fn open_anonymous_exe(exe: crate::fs::vfs::shm::Executable, flags: u64) -> u64 {
+fn open_anonymous_readonly(exe: crate::fs::vfs::shm::Executable, flags: u64) -> u64 {
     use crate::fs::{fd_table::{FdFlags, FdKind}, vfs};
     if flags & 0o200000 != 0 {
         return linux_err(ENOTDIR);
@@ -289,7 +291,7 @@ pub(super) fn linux_open_proc_fd_entry(
                 }
                 #[cfg(target_arch = "x86_64")]
                 if let Some(exe) = anonymous_executable(packed) {
-                    return Some(open_anonymous_exe(exe, linux_flags));
+                    return Some(open_anonymous_readonly(exe, linux_flags));
                 }
                 return Some(match executable_path(packed) {
                     Ok(path) => linux_open_linux_path(&path, linux_flags, 0),
@@ -335,6 +337,19 @@ pub(super) fn linux_open_proc_fd_entry(
     let output = matches!(entry.kind, FdKind::PipeWrite { .. } | FdKind::PipeReadWrite { .. } | FdKind::PtySlave { .. } | FdKind::Tty);
     if flags & (4 | 8) != 0 && !(output && linux_flags & 3 == 1) {
         return Some(linux_err(EACCES));
+    }
+    // Chromium reopens shared memory read-only before passing it to a
+    // renderer. A dup would retain write access and share the file offset.
+    #[cfg(target_arch = "x86_64")]
+    if let FdKind::File { global_id } = entry.kind {
+        if linux_flags & (opath::O_PATH | 3) == 0 {
+            if let Some(file) = crate::fs::vfs::shm::Executable::readable_from_fd(global_id) {
+                return Some(match file {
+                    Ok(file) => open_anonymous_readonly(file, linux_flags),
+                    Err(errno) => linux_fs_err(errno),
+                });
+            }
+        }
     }
     // A data open through an O_PATH handle needs a real, independent
     // description. Duplicating the handle breaks both read and readdir.

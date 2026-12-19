@@ -1393,6 +1393,19 @@ static int init_process(void *arg) {
     CHECK(openat(duplicate, "..", O_RDONLY | O_DIRECTORY) < 0 && errno == ENOENT);
     CHECK(openat(duplicate, "self/exe", O_RDONLY) < 0 && errno == ENOENT);
     CHECK(close(duplicate) == 0);
+    // A renderer can allocate a non-executable anonymous buffer after
+    // sealing its root, without obtaining any new path-based access.
+    enum { noexec_seal = 8, seal_exec = 32 };
+    int buffer = syscall(SYS_memfd_create, "ipc", MFD_CLOEXEC | MFD_ALLOW_SEALING | noexec_seal);
+    CHECK(buffer >= 0 && fcntl(buffer, F_GET_SEALS) == seal_exec);
+    CHECK(!ftruncate(buffer, 4096));
+    char *shared = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, buffer, 0);
+    CHECK(shared != MAP_FAILED);
+    shared[0] = 42;
+    CHECK(!munmap(shared, 4096) && !close(buffer));
+    CHECK(syscall(SYS_memfd_create, "ipc", 0) < 0 && errno == ENOENT);
+    CHECK(open("/dev/shm/ipc", O_CREAT | O_RDWR, 0600) < 0 && errno == ENOENT);
+    puts("SEALED MEMFD PASS");
     // Private PID creation is independent of the filesystem seal.
     pid = syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0);
     CHECK(pid >= 0);

@@ -1,8 +1,9 @@
 use super::*;
 use crate::sync::spinlock::Spinlock;
 
-const LXE_RESOLVE_CACHE_MAX: usize = 256;
-const LXE_NEGATIVE_PATH_CACHE_MAX: usize = 512;
+mod cache;
+type Resolved = cache::Cache<LxeResolveCacheEntry, 32>;
+type Negative = cache::Cache<LxeNegativePathEntry, 64>;
 
 #[derive(Clone)]
 struct LxeResolveCacheEntry {
@@ -19,8 +20,8 @@ struct LxeNegativePathEntry {
     path: String,
 }
 
-static LXE_RESOLVE_CACHE: Spinlock<Vec<LxeResolveCacheEntry>> = Spinlock::new(Vec::new());
-static LXE_NEGATIVE_PATH_CACHE: Spinlock<Vec<LxeNegativePathEntry>> = Spinlock::new(Vec::new());
+static LXE_RESOLVE_CACHE: Spinlock<Resolved> = Spinlock::new(Resolved::new());
+static LXE_NEGATIVE_PATH_CACHE: Spinlock<Negative> = Spinlock::new(Negative::new());
 
 pub(super) fn linux_translate_user_path(path_ptr: u64) -> Result<String, i32> {
     let path = super::handlers::helpers::read_user_str_safe(path_ptr).ok_or(EFAULT)?;
@@ -218,8 +219,9 @@ fn linux_resolve_cache_get(
     follow_last: bool,
     allow_missing_final: bool,
 ) -> Option<Result<String, i32>> {
+    let index = Resolved::bucket(path);
     let cache = LXE_RESOLVE_CACHE.lock();
-    cache
+    cache.entries(index)
         .iter()
         .find(|entry| {
             entry.rootfs == rootfs
@@ -237,53 +239,31 @@ fn linux_resolve_cache_put(
     allow_missing_final: bool,
     result: Result<String, i32>,
 ) {
-    let mut cache = LXE_RESOLVE_CACHE.lock();
-    if let Some(entry) = cache.iter_mut().find(|entry| {
-        entry.rootfs == rootfs
-            && entry.path == path
-            && entry.follow_last == follow_last
-            && entry.allow_missing_final == allow_missing_final
-    }) {
-        entry.result = result;
-        return;
-    }
-    if cache.len() >= LXE_RESOLVE_CACHE_MAX {
-        cache.remove(0);
-    }
-    cache.push(LxeResolveCacheEntry {
-        rootfs,
-        path,
-        follow_last,
-        allow_missing_final,
-        result,
+    let index = Resolved::bucket(&path);
+    let item = LxeResolveCacheEntry { rootfs, path, follow_last, allow_missing_final, result };
+    LXE_RESOLVE_CACHE.lock().insert(index, item, |old, new| {
+        old.rootfs == new.rootfs && old.path == new.path
+            && old.follow_last == new.follow_last
+            && old.allow_missing_final == new.allow_missing_final
     });
 }
 
 fn linux_negative_path_cache_contains(rootfs: &str, path: &str) -> bool {
-    let cache = LXE_NEGATIVE_PATH_CACHE.lock();
-    cache
+    let index = Negative::bucket(path);
+    LXE_NEGATIVE_PATH_CACHE.lock().entries(index)
         .iter()
         .any(|entry| entry.rootfs == rootfs && entry.path == path)
 }
 
 fn linux_negative_path_cache_put(rootfs: &str, path: &str) {
-    let mut cache = LXE_NEGATIVE_PATH_CACHE.lock();
-    if cache
-        .iter()
-        .any(|entry| entry.rootfs == rootfs && entry.path == path)
-    {
-        return;
-    }
-    if cache.len() >= LXE_NEGATIVE_PATH_CACHE_MAX {
-        cache.remove(0);
-    }
-    cache.push(LxeNegativePathEntry {
-        rootfs: String::from(rootfs),
-        path: String::from(path),
+    let index = Negative::bucket(path);
+    let item = LxeNegativePathEntry { rootfs: String::from(rootfs), path: String::from(path) };
+    LXE_NEGATIVE_PATH_CACHE.lock().insert(index, item, |old, new| {
+        old.rootfs == new.rootfs && old.path == new.path
     });
 }
 
-pub(super) fn linux_resolve_translated_path_inner(
+fn linux_resolve_translated_path_inner(
     rootfs: &str,
     path: &str,
     follow_last: bool,
@@ -293,21 +273,26 @@ pub(super) fn linux_resolve_translated_path_inner(
     if depth > 16 {
         return Err(ELOOP);
     }
-    let normalized = crate::fs::path::normalize(path);
-    let rel = linux_rootfs_relative(rootfs, &normalized);
+    // The initial path and each expanded symlink target are normalized by
+    // the caller. Grow one candidate in place instead of copying each prefix.
+    let rel = linux_rootfs_relative(rootfs, path);
     let components: Vec<&str> = rel
         .split('/')
         .filter(|component| !component.is_empty())
         .collect();
-    let mut current = String::from(rootfs);
+    let mut candidate = String::with_capacity(path.len());
+    candidate.push_str(rootfs);
+    let cacheable = mounts::current().is_none();
     if components.is_empty() {
-        return Ok(current);
+        return Ok(candidate);
     }
 
     for (idx, component) in components.iter().enumerate() {
         let is_last = idx == components.len() - 1;
-        let candidate = linux_join_path(&current, component);
-        let cacheable = mounts::current().is_none();
+        if !candidate.ends_with('/') {
+            candidate.push('/');
+        }
+        candidate.push_str(component);
         if cacheable && linux_negative_path_cache_contains(rootfs, &candidate) {
             if is_last && allow_missing_final {
                 return Ok(candidate);
@@ -326,7 +311,7 @@ pub(super) fn linux_resolve_translated_path_inner(
                     if !linux_path_under_rootfs(rootfs, &translated) {
                         return Err(EACCES);
                     }
-                    translated
+                    crate::fs::path::normalize(&translated)
                 } else {
                     linux_resolve_link_target(rootfs, &parent, &target, &components[idx + 1..])
                 };
@@ -338,9 +323,7 @@ pub(super) fn linux_resolve_translated_path_inner(
                     depth + 1,
                 );
             }
-            Ok(_) => {
-                current = candidate;
-            }
+            Ok(_) => {}
             Err(crate::fs::vfs::FsError::NotFound)
                 if fifo::metadata(&candidate).is_some() || socket::unix::metadata(&candidate).is_some() => {
                 return if is_last { Ok(candidate) } else { Err(ENOTDIR) };
@@ -356,7 +339,7 @@ pub(super) fn linux_resolve_translated_path_inner(
             Err(e) => return Err(fs_errno(e)),
         }
     }
-    Ok(current)
+    Ok(candidate)
 }
 
 pub(super) fn linux_path_under_rootfs(rootfs: &str, path: &str) -> bool {
@@ -419,14 +402,16 @@ pub(super) fn linux_log_path_error(
     resolved_path: &str,
     errno: i32,
 ) {
-    crate::serial_verbose_println!(
-        "lxe linux {}: failed errno={} linux='{}' translated='{}' resolved='{}'",
-        op,
-        errno,
-        linux_path,
-        translated_path,
-        resolved_path
-    );
+    if super::trace::enabled() {
+        crate::serial_verbose_println!(
+            "lxe linux {}: failed errno={} linux='{}' translated='{}' resolved='{}'",
+            op,
+            errno,
+            linux_path,
+            translated_path,
+            resolved_path
+        );
+    }
 }
 
 pub(super) fn current_linux_rootfs() -> String {

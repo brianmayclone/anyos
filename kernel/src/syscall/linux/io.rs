@@ -157,6 +157,8 @@ pub(super) fn linux_dup3(old_fd: u64, new_fd: u64, flags: u64) -> u64 {
     duplicate(old_fd as u32, DupTarget::Exact(new_fd as u32), flags & O_CLOEXEC != 0)
 }
 
+pub(super) const MFD_NOEXEC_SEAL: u32 = 8;
+
 pub(super) fn linux_memfd_create(name: u64, flags: u32) -> u64 {
     #[cfg(not(target_arch = "x86_64"))]
     return linux_err(ENOSYS);
@@ -165,10 +167,12 @@ pub(super) fn linux_memfd_create(name: u64, flags: u32) -> u64 {
         use crate::fs::{fd_table::{FdFlags, FdKind}, vfs};
         const MFD_CLOEXEC: u32 = 1;
         const MFD_ALLOW_SEALING: u32 = 2;
-        if flags & !(MFD_CLOEXEC | MFD_ALLOW_SEALING) != 0 { return linux_err(EINVAL); }
+        if flags & !(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL) != 0 {
+            return linux_err(EINVAL);
+        }
         let Some(name) = handlers::helpers::read_user_str_safe(name) else { return linux_err(EFAULT) };
         if name.len() > 249 { return linux_err(EINVAL); }
-        let global_id = match vfs::shm::create(name, flags & MFD_ALLOW_SEALING != 0) {
+        let global_id = match vfs::shm::create_memfd(name, flags & MFD_ALLOW_SEALING != 0, flags & MFD_NOEXEC_SEAL != 0) {
             Ok(id) => id,
             Err(error) => return linux_fs_err(error),
         };

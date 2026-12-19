@@ -65,6 +65,9 @@ pub(super) struct State {
     opened: bool,
     locked: bool,
     eof: bool,
+    // Native session and foreground process group IDs. The master owns
+    // the lifetime of the controlling terminal, independent of slave fds.
+    controlling: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +147,7 @@ impl Endpoint {
                 opened: false,
                 locked: true,
                 eof: false,
+                controlling: None,
             }),
         });
         Ok(Self {
@@ -197,6 +201,45 @@ impl Endpoint {
             state.instance,
             state.number,
         ))
+    }
+
+    pub(crate) fn controlling(sid: u32) -> Option<(u32, u32)> {
+        PTYS.lock().iter().find_map(|p| {
+            let state = p.dynamic.as_ref()?;
+            let (owner, group) = state.controlling?;
+            (state.masters > 0 && sid == owner).then_some((p.id, group))
+        })
+    }
+
+    pub(crate) fn claim(self, sid: u32, pgid: u32) -> bool {
+        let mut ptys = PTYS.lock();
+        if self.master || sid == 0 || ptys.iter().any(|p| {
+            p.id != self.id && p.dynamic.as_ref().is_some_and(|s| {
+                s.masters != 0 && s.controlling.is_some_and(|(owner, _)| owner == sid)
+            })
+        }) {
+            return false;
+        }
+        let Some(state) = ptys.iter_mut().find(|p| p.id == self.id)
+            .and_then(|p| p.dynamic.as_mut()).filter(|s| s.masters != 0)
+        else { return false };
+        if let Some((owner, _)) = state.controlling {
+            return owner == sid;
+        }
+        state.controlling = Some((sid, pgid));
+        true
+    }
+
+    pub(crate) fn foreground(self, sid: u32, pgid: u32) -> bool {
+        let mut ptys = PTYS.lock();
+        let Some(state) = ptys.iter_mut().find(|p| p.id == self.id)
+            .and_then(|p| p.dynamic.as_mut()).filter(|s| s.masters != 0)
+        else { return false };
+        if !state.controlling.is_some_and(|(owner, _)| owner == sid) {
+            return false;
+        }
+        state.controlling = Some((sid, pgid));
+        true
     }
 
     pub(crate) fn incref(self) -> bool {

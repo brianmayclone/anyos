@@ -27,12 +27,14 @@ pub struct AppConfig {
     pub file_associations: Option<String>,
     /// Comma-separated capabilities (e.g., "network,audio,filesystem").
     pub capabilities: Option<String>,
+    /// Reopen the current user's running bundle instead of spawning another copy.
+    pub single_instance: bool,
     /// Minimum OS version required.
     pub min_os_version: Option<String>,
 }
 
 impl AppConfig {
-    /// Create an empty config with all fields set to None.
+    /// Create an empty config with optional fields unset.
     pub fn empty() -> Self {
         AppConfig {
             id: None,
@@ -45,6 +47,7 @@ impl AppConfig {
             category: None,
             file_associations: None,
             capabilities: None,
+            single_instance: false,
             min_os_version: None,
         }
     }
@@ -81,6 +84,7 @@ pub fn parse_info_conf(bundle_path: &str) -> Option<AppConfig> {
                 "category" => config.category = Some(val_str),
                 "file_associations" => config.file_associations = Some(val_str),
                 "capabilities" => config.capabilities = Some(val_str),
+                "single_instance" => config.single_instance = val.eq_ignore_ascii_case("true"),
                 "min_os_version" => config.min_os_version = Some(val_str),
                 _ => {} // ignore unknown keys for forward compatibility
             }

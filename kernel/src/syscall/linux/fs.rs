@@ -164,6 +164,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
 }
 
 fn open_tty(linux_flags: u64) -> u64 {
+    if let Some(result) = ptmx::open_controlling(linux_flags) { return result; }
     // Existing TTY descriptors survive setsid, the controlling TTY does not.
     if linux_tty_detached() { return linux_err(6); } // ENXIO
     let pty_id = crate::task::scheduler::current_thread_pty_id();
@@ -1532,6 +1533,12 @@ pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
 }
 
 pub(super) fn chmod_file(global_id: u32, mode: u64) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    if mode & 0o111 != 0 {
+        if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
+            if file.exec_sealed() { return linux_err(EPERM); }
+        }
+    }
     if let Some(file) = tmpfs::get(global_id) {
         if file.node.readonly()
             || crate::fs::vfs::get_fd_path(global_id).is_ok_and(|path| mounts::readonly(&path))
