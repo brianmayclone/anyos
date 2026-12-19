@@ -2786,6 +2786,20 @@ fn populate_icon_view() {
         s.icon_item_ids.push(cell.id());
         s.icon_selected.push(false);
     }
+    s.icon_scroll.set_scroll_offsets(0, 0);
+    fit_icon_rows();
+}
+
+// ScrollView measures its immediate child. A fill-docked flow otherwise
+// reports exactly one viewport even when it wraps into many more rows.
+fn fit_icon_rows() {
+    let cols = icon_cols_per_row();
+    let s = app();
+    let (width, height) = s.icon_flow.get_size();
+    let needed = 16 + s.icon_item_ids.len().div_ceil(cols) as u32 * GRID_CELL_H;
+    if height != needed {
+        s.icon_flow.set_size(width, needed);
+    }
 }
 
 fn update_selection_status_multi() {
@@ -2913,7 +2927,7 @@ fn icon_cols_per_row() -> usize {
     if w == 0 {
         return 1;
     }
-    (w as usize / GRID_CELL_W as usize).max(1)
+    (w.saturating_sub(16) as usize / GRID_CELL_W as usize).max(1)
 }
 
 fn set_drag_payload_for_entry(idx: usize) {
@@ -3160,7 +3174,8 @@ fn main() {
     icon_scroll.set_color(tc.window_bg);
 
     let icon_flow = ui::FlowPanel::new();
-    icon_flow.set_dock(ui::DOCK_FILL);
+    icon_flow.set_dock(ui::DOCK_TOP);
+    icon_flow.set_margin(0, 0, 14, 0); // Keep the vertical scrollbar clear of the last column.
     icon_flow.set_color(tc.window_bg);
     icon_flow.set_padding(8, 8, 8, 8);
     icon_scroll.add(&icon_flow);
@@ -3449,6 +3464,13 @@ fn main() {
             };
             if let Some(idx) = new_idx {
                 select_icon_item_with_mods(idx, ke.modifiers);
+                let top = 8 + (idx / cols) as i32 * GRID_CELL_H as i32;
+                let bottom = top + GRID_CELL_H as i32;
+                let (_, y) = s.icon_scroll.scroll_offsets();
+                let h = s.icon_scroll.get_size().1 as i32;
+                if top < y || bottom > y + h {
+                    s.icon_scroll.set_scroll_offsets(0, if top < y { top } else { bottom - h });
+                }
             }
         }
     });
@@ -3522,6 +3544,7 @@ fn main() {
     let subscription = anyos_std::ipc::evt_sys_subscribe(0);
     let mut ticks = 0;
     ui::set_timer(500, move || {
+        if app().view_mode == VIEW_ICONS { fit_icon_rows(); }
         ticks += 1;
         if volumes::mounts_changed(subscription) || ticks >= 6 {
             ticks = 0;
