@@ -32,6 +32,8 @@ typedef struct {
 } Header;
 _Static_assert(sizeof(Paint) == 72 && sizeof(Header) == 40, "Win64 ABI");
 
+IMPORT void *MapViewOfFile(Handle, unsigned, unsigned, unsigned, size_t);
+IMPORT int UnmapViewOfFile(const void *);
 IMPORT Handle GetProcessHeap(void);
 IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
@@ -65,6 +67,9 @@ typedef struct {
   uint8_t output, clip, quality, pitch;
   uint16_t face[32];
   Header dib;
+  Handle section;
+  unsigned offset;
+  void *view;
   int monochrome;
   Handle pattern_source;
   Rect bounds;
@@ -131,7 +136,7 @@ EXPORT Handle GetStockObject(int index) {
   Object *o = (unsigned)index <= 19 ? stock(index) : NULL;
   return o ? o->id : 0;
 }
-static int allocate(Image *im, int w, int h, int bottom_up) {
+static int reserve_pixels(int w, int h) {
   if (w < 1 || h < 1 || w > MAX_EDGE || h > MAX_EDGE)
     return 0;
   unsigned used = __atomic_load_n(&pixels, __ATOMIC_RELAXED);
@@ -140,6 +145,11 @@ static int allocate(Image *im, int w, int h, int bottom_up) {
       return 0;
   } while (!__atomic_compare_exchange_n(&pixels, &used, used + w * h, 0,
                                          __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+  return 1;
+}
+static int allocate(Image *im, int w, int h, int bottom_up) {
+  if (!reserve_pixels(w, h))
+    return 0;
   Color *ptr = HeapAlloc(GetProcessHeap(), 8, (size_t)w * h * 4);
   if (!ptr) {
     __atomic_sub_fetch(&pixels, w * h, __ATOMIC_RELAXED);
@@ -408,7 +418,15 @@ EXPORT int DeleteObject(Handle id) {
   Object *o = object(id);
   if (!o || o->refs || o < objects + STOCK)
     return 0;
-  release(&o->image);
+  if (o->view) {
+    if (!UnmapViewOfFile(o->view))
+      return 0;
+    __atomic_sub_fetch(&pixels, o->image.w * o->image.h, __ATOMIC_RELAXED);
+    o->view = NULL;
+    o->image = (Image){0};
+  } else {
+    release(&o->image);
+  }
   o->kind = NONE;
   return 1;
 }
@@ -494,10 +512,35 @@ EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
     return 0;
   *out = NULL;
   if ((id && !context(id)) || !valid_dib(h) || h->depth != 32 || usage ||
-      mapping || offset)
+      (mapping && (offset & 3)))
     return 0;
-  Handle result =
-      bitmap(h->width, h->height < 0 ? -h->height : h->height, h->height > 0);
+  int height = h->height < 0 ? -h->height : h->height;
+  Handle result;
+  if (mapping) {
+    // A DIB offset is DWORD-aligned, while section views must start at
+    // the 64 KiB allocation granularity. Keep the actual view for unmap.
+    Object *o = make(BITMAP);
+    if (!o)
+      return 0;
+    if (!reserve_pixels(h->width, height)) {
+      o->kind = NONE;
+      return 0;
+    }
+    unsigned delta = offset & 0xffff;
+    size_t bytes = (size_t)h->width * height * 4;
+    o->view = MapViewOfFile(mapping, 2, 0, offset - delta, bytes + delta);
+    if (!o->view) {
+      __atomic_sub_fetch(&pixels, h->width * height, __ATOMIC_RELAXED);
+      o->kind = NONE;
+      return 0;
+    }
+    o->section = mapping;
+    o->offset = offset;
+    o->image = (Image){(Color *)((uint8_t *)o->view + delta), h->width, height, h->height > 0};
+    result = o->id;
+  } else {
+    result = bitmap(h->width, height, h->height > 0);
+  }
   if (result) {
     Object *o = object(result);
     o->dib = *h;
@@ -1232,6 +1275,8 @@ static int get_object(Handle id, int size, void *out, int wide) {
       b->bits = o->image.bits;
       if (out && size >= (int)sizeof(DibInfo)) {
         result.dib.info = o->dib;
+        result.dib.section = o->section;
+        result.dib.offset = o->offset;
         bytes = sizeof(DibInfo);
       }
     }

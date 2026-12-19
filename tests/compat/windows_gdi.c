@@ -25,6 +25,21 @@ int WideCharToMultiByte(unsigned page, unsigned flags, const uint16_t *src, int 
   }
   return n;
 }
+static Color section_pixels[8];
+static int mapped;
+void *MapViewOfFile(Handle section, unsigned access, unsigned high, unsigned low, size_t size) {
+  assert(section == 17 && access == 2 && !high && low == 65536 && !mapped);
+  if (size > sizeof(section_pixels))
+    return NULL;
+  mapped = 1;
+  return section_pixels;
+}
+int UnmapViewOfFile(const void *view) {
+  assert(mapped && view == section_pixels);
+  mapped = 0;
+  return 1;
+}
+
 static unsigned frames;
 Handle GetProcessHeap(void) { return 1; }
 void *HeapAlloc(Handle heap, unsigned flags, size_t bytes) {
@@ -249,6 +264,17 @@ int main(void) {
   assert(GetObjectA(dib, 32, &desc) == 32 && desc.bitmap.bits == bits);
   assert(GetObjectW(dib, sizeof(desc), &desc) == 104 && desc.info.bytes == 24 &&
          desc.bitmap.bits == bits && !desc.offset && !desc.section);
+  void *shared;
+  assert(!CreateDIBSection(0, &info, 0, &shared, 17, 65537) && !shared);
+  assert(!CreateDIBSection(0, &info, 0, &shared, 17, 65548) && !shared && !mapped);
+  Handle section = CreateDIBSection(0, &info, 0, &shared, 17, 65540);
+  assert(section && mapped && shared == section_pixels + 1);
+  assert(GetObjectW(section, sizeof(desc), &desc) == sizeof(desc) &&
+         desc.section == 17 && desc.offset == 65540 && desc.bitmap.bits == shared);
+  Handle previous = SelectObject(b, section);
+  assert(previous && !DeleteObject(section) && mapped);
+  assert(SetPixel(b, 1, 1, 255) == 255 && (section_pixels[2] & 0xffffff) == 0xff0000);
+  assert(SelectObject(b, previous) == section && DeleteObject(section) && !mapped);
   Handle pen = CreatePen(2, 1, 0x3498ab);
   unsigned fields[4];
   assert(GetObjectW(pen, 16, fields) == 16 && fields[0] == 2 && fields[1] == 1 &&
