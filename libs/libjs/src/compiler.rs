@@ -3234,12 +3234,18 @@ impl Compiler {
         body: &[ClassMember],
         bind_class_name: bool,
     ) {
+        // Each evaluation must capture fresh cells for its hidden bindings.
+        // Another class, or unrelated code in a later block, may reuse the
+        // physical slots once the class body has been evaluated.
+        let mut class_bindings = Vec::new();
         // Step 0: If there's a super class, evaluate it and stash it in a local named
         // "$$super$$" so that constructor/method closures can capture it as an upvalue
         // and emit correct `super()` / `super.method()` calls.
         let super_local: Option<u16> = if let Some(ref super_expr) = super_class {
             self.compile_expr(super_expr); // → [SuperClass]
             let slot = self.scope_mut().add_local(String::from("$$super$$"));
+            class_bindings.push(slot);
+            self.emit(Op::ResetLocal(slot));
             self.emit(Op::StoreLocal(slot)); // peek — leaves [SuperClass] on stack
             self.emit(Op::Pop); // → []
             Some(slot)
@@ -3257,6 +3263,8 @@ impl Compiler {
                 self.emit(Op::ToPropertyKey);
                 let local_name = alloc::format!("__class_key_{}", member_idx);
                 let slot = self.scope_mut().add_local(local_name.clone());
+                class_bindings.push(slot);
+                self.emit(Op::ResetLocal(slot));
                 self.emit(Op::StoreLocal(slot));
                 self.emit(Op::Pop);
                 computed_key_locals[member_idx] = Some(local_name);
@@ -3635,6 +3643,9 @@ impl Compiler {
             // captured binding for methods on this specific constructor.
             self.emit(Op::CloneLocal(slot));
             self.end_scope();
+        }
+        for slot in class_bindings {
+            self.emit(Op::ResetLocal(slot));
         }
     }
 

@@ -317,6 +317,41 @@ mod tests {
     }
 
     #[test]
+    fn derived_classes_keep_their_own_super_and_computed_keys_after_slot_reuse() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            function verify() {
+                class A {
+                    constructor() { this.field = "a"; }
+                    label() { return "A"; }
+                }
+                class B {
+                    constructor() { this.field = "b"; }
+                    label() { return "B"; }
+                }
+                let First, Second;
+                {
+                    First = class extends A {
+                        ["first"] = 1;
+                        getLabel() { return super.label(); }
+                    };
+                }
+                {
+                    Second = class extends B {
+                        ["second"] = 2;
+                        constructor() { super(); }
+                        getLabel() { return super.label(); }
+                    };
+                }
+                const x = new First(), y = new Second();
+                return [x.field, x.first, x.getLabel(), y.field, y.second, y.getLabel()].join("/");
+            }
+            verify()
+        "#);
+        assert_eq!(value.to_js_string(), "a/1/A/b/2/B");
+    }
+
+    #[test]
     fn super_method_calls_preserve_receiver_key_order_and_spreads() {
         let mut engine = JsEngine::new();
         let value = engine.eval(r#"
