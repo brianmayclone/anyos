@@ -119,6 +119,15 @@ fn build_graphics() {
         assert!(status.success(), "creating {lib}");
         link.arg(lib);
     }
+    println!("cargo:rerun-if-changed=schtasks.asm");
+    assert!(Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
+        .args(["-f", "win64", "schtasks.asm", "-o"])
+        .arg(dir.join("schtasks.obj"))
+        .status().expect("assembling schtasks").success());
+    assert!(Command::new(&linker).current_dir(&dir)
+        .args(["/nodefaultlib", "/entry:start", "/subsystem:console", "/timestamp:0",
+               "/out:schtasks.exe", "schtasks.obj", "kernel32.lib"])
+        .status().expect("linking schtasks").success());
     println!("cargo:rerun-if-changed=exception64.asm");
     println!("cargo:rerun-if-changed=unwind64.h");
     println!("cargo:rerun-if-changed=cxxframe.h");

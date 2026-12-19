@@ -384,6 +384,14 @@ pub(crate) fn management_loop(
                     load_profile(uid);
                     if uid as u32 == exit_uid {
                         process::publish_desktop_session(true);
+                        // The scheduler inherits the logged-in identity and stops at logout.
+                        #[cfg(target_arch = "x86_64")]
+                        {
+                            let tid = process::spawn("/System/bin/wxe", "wxe --task-session");
+                            if tid != 0 && tid != u32::MAX {
+                                service_tids.push(tid);
+                            }
+                        }
                     }
                     if let Some(username) = username {
                         anyos_std::env::set("USER", username);

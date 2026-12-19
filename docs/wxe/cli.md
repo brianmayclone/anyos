@@ -76,6 +76,7 @@ creates a missing user registry in the WXE Default profile on first use.
 | `wxe repair` | Reinstall missing WXE DLLs and repair default drive directories |
 | `wxe bootstrap-ms` | Download, unpack and install Microsoft-provided bootstrap payloads after explicit license acceptance |
 | `wxe run` | Start an x64 Windows console or GUI executable through `SYS_WXE_SPAWN` |
+| `wxe schtasks` | Manage Windows tasks for the current desktop user |
 | `wxe shell` | Open the WXE shell app or run the PTY bridge mode |
 | `wxe inspect` | Show PE32 or PE32+ architecture, subsystem, import, relocation and TLS directory metadata |
 | `wxe dlls` | List installed WXE DLLs and exported API subsets |
@@ -87,6 +88,48 @@ prints the Windows process exit code separately. Check that code when
 verifying an installer. For PE32 programs, WXE installs its own runtime in
 `C:\Windows\SysWOW64`. A `WXE32: missing` diagnostic identifies the first
 unresolved import called by the program. The process then exits with 127.
+
+## Scheduled tasks
+
+WXE installs an x64 console program at `C:\Windows\System32\schtasks.exe`.
+Windows processes can launch it with `CreateProcessW`. The native terminal
+offers the same commands through `wxe schtasks`. For example, with a Windows
+reporting tool already installed in `C:\Tools`, use the following commands.
+
+```text
+wxe schtasks /create /tn Reports /sc daily /st 09:00 /tr C:\Tools\Report.exe
+wxe schtasks /query /tn Reports
+wxe schtasks /run /tn Reports
+wxe schtasks /change /tn Reports /disable
+wxe schtasks /change /tn Reports /enable
+wxe schtasks /delete /tn Reports /f
+```
+
+Task names are case insensitive and may include folders and spaces.
+`/Create` accepts MINUTE, HOURLY, DAILY and ONCE. Use `/MO` for the
+repetition interval and `/ST HH:MM` for the start time on the current
+day. ONCE requires a start time. Use `/F` to replace an existing task or
+confirm deletion. A missing task, a disabled manual run or an unsupported
+option returns a nonzero exit code.
+
+The desktop session starts one runner under the authenticated identity.
+CONFD stores each user's definitions under `jobs/wxe/tasks` and the last
+dispatch minute under `jobs/wxe/state`. The runner checks the guest clock
+every 15 seconds. It launches absolute C-drive executables via
+`SYS_WXE_SPAWN` without invoking a shell. A successful manual run confirms
+process creation. Tasks require an active session and missed runs are
+skipped. Remote administration, account switching, XML import and COM
+registration remain unsupported. The native process argument limit is
+255 UTF-8 bytes including the launcher prefix.
+
+The [guest regression](../../tests/compat/windows_tasks.py) builds a PE
+test client, checks a real scheduled state change, restarts the guest
+and verifies persistence and deletion. Use a fresh output directory for
+each run. Add `--standard-user` to repeat the checks under UID 1000.
+
+```sh
+python3 tests/compat/windows_tasks.py --build build --output build/test-wxe-tasks
+```
 
 ## Config
 

@@ -4,13 +4,14 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libconf = { path = "../../libs/libconf" }
 anyos_std = { path = "../../libs/stdlib" }
 libwxecore = { path = "../../libs/libwxecore" }
 
 [features]
 default = ["anyos-bin"]
 anyos-bin = []
-host = ["anyos_std/host", "libwxecore/host"]
+host = ["anyos_std/host", "libwxecore/host", "libconf/host"]
 
 [[bin]]
 name = "wxe"
