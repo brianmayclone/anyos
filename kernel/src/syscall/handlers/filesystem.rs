@@ -549,8 +549,9 @@ pub fn sys_statfs(path_ptr: u64, _path_len: u32, buf_ptr: u64) -> u32 {
 }
 
 /// Private signed SMB mount. Request = nonce, IPv4, then four NUL-separated
-/// UTF-8 fields. The password is never part of a path or process arguments.
-pub fn sys_smb_mount_private(ptr: u64, len: usize) -> u32 {
+/// UTF-8 fields and an optional folder suffix. The password is never part
+/// of a path or process arguments.
+pub fn sys_smb_mount_private(ptr: u64, len: usize, output: u64, capacity: usize) -> u32 {
     use crate::fs::{smbfs::Account, vfs};
     let Some(bytes) = super::helpers::copy_user_bytes(ptr, len, 4096) else {
         return u32::MAX;
@@ -564,7 +565,7 @@ pub fn sys_smb_mount_private(ptr: u64, len: usize) -> u32 {
         return u32::MAX;
     };
     let mut fields = values.split('\0');
-    let (Some(host), Some(share), Some(login), Some(password), None) = (
+    let (Some(host), Some(share), Some(login), Some(password), suffix) = (
         fields.next(),
         fields.next(),
         fields.next(),
@@ -573,6 +574,18 @@ pub fn sys_smb_mount_private(ptr: u64, len: usize) -> u32 {
     ) else {
         return u32::MAX;
     };
+    // Legacy callers supply only four fields and leave the last two
+    // syscall registers unspecified. Never access output for that ABI.
+    if let Some(path) = suffix {
+        if output == 0 || !(8..=65536).contains(&capacity)
+            || fields.next().is_some() || path.len() > 255 || !path.starts_with('/')
+            || path.contains(['\\', ':']) || path.chars().any(|c| c.is_control())
+            || path[1..].split('/').any(|p| p.is_empty() || p.ends_with(['.', ' ']))
+            || host.len() + share.len() + path.len() + 2 > 512
+        {
+            return u32::MAX;
+        }
+    }
     let (domain, user) = login.split_once('\\').unwrap_or(("", login));
     if host.is_empty()
         || host.len() > 253
@@ -609,7 +622,29 @@ pub fn sys_smb_mount_private(ptr: u64, len: usize) -> u32 {
         user,
         password,
     };
-    match vfs::mount_private_smb(&root, &device, account) {
+    let mut smb = match crate::fs::smbfs::SmbFs::connect_as(&device, Some(account)) {
+        Ok(smb) => smb,
+        Err(e) => return fs_err(e),
+    };
+    if let Some(path) = suffix {
+        // Use the namespace server's existing signed transport. A referral
+        // is returned as data only, never connected or mounted implicitly.
+        match smb.signed_referral(host, share, path) {
+            Ok(None) => (),
+            Ok(Some(reply)) => {
+                smb.disconnect();
+                if !copy_to_user_bytes(output, &reply, capacity) {
+                    return u32::MAX;
+                }
+                return reply.len() as u32;
+            }
+            Err(e) => {
+                smb.disconnect();
+                return fs_err(e);
+            }
+        }
+    }
+    match vfs::mount_private_smb(&root, smb) {
         Ok(()) => {
             crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
                 crate::ipc::event_bus::EVT_VOLUME_MOUNTED,

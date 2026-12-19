@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 type Outcome = Result<Connected, &'static str>;
 enum Connected {
     Directory(String, String, Share, Vec<FileEntry>),
-    Referral(Share, Vec<String>),
+    Referral(Share, Vec<String>, bool),
 }
 struct Login {
     account: String,
@@ -37,11 +37,7 @@ fn worker() {
 }
 
 fn connect(job: Job) -> Outcome {
-    let Job {
-        share,
-        mut seen,
-        login,
-    } = job;
+    let Job { share, seen, login } = job;
     let mut ip = [0; 4];
     if let Ok(addr) = share.host.parse::<core::net::Ipv4Addr>() {
         ip = addr.octets()
@@ -76,7 +72,21 @@ fn connect(job: Job) -> Outcome {
             req.push(0);
         }
         req.extend_from_slice(login.password.as_bytes());
-        fs::mount_private_smb(&req) == 0
+        if share.suffix.is_empty() {
+            fs::mount_private_smb(&req) == 0
+        } else {
+            req.push(0);
+            req.extend_from_slice(share.suffix.as_bytes());
+            let mut response = vec![0; 65536];
+            let result = fs::mount_private_smb_folder(&req, &mut response);
+            drop(req);
+            drop(login);
+            match result {
+                Some(0) => true,
+                Some(n) => return referral(share, seen, &response[..n], true),
+                None => false,
+            }
+        }
     } else {
         fs::mount(&root, &device, 5) == 0
     };
@@ -92,21 +102,27 @@ fn connect(job: Job) -> Outcome {
         return Err("Cannot open a signed share. Check the account, folder and server. No guest retry was made.");
     }
     let request = share.request();
-    seen.push(request.to_ascii_lowercase());
+    let mut response = vec![0; 65536];
+    if let Some(n) = net::smb_dfs(ip, &request, &mut response) {
+        return referral(share, seen, &response[..n], false);
+    }
+    Err("Cannot open this folder. Check the path and guest access.\nFor a private share, use your server account.")
+}
+
+// Only parsed names and a security requirement cross this boundary.
+// Neither the original password nor the original account accompanies it.
+fn referral(share: Share, mut seen: Vec<String>, data: &[u8], signed: bool) -> Outcome {
+    seen.push(share.request().to_ascii_lowercase());
     if seen.len() >= 5 {
         return Err("Too many DFS redirects.");
     }
-    let mut response = vec![0; 65536];
-    if let Some(n) = net::smb_dfs(ip, &request, &mut response) {
-        if let Some(targets) = share.referrals(&response[..n]) {
-            for target in targets {
-                if !seen.contains(&target.request().to_ascii_lowercase()) {
-                    return Ok(Connected::Referral(target, seen));
-                }
-            }
+    let targets = share.referrals(data).ok_or("Invalid DFS referral.")?;
+    for target in targets {
+        if !seen.contains(&target.request().to_ascii_lowercase()) {
+            return Ok(Connected::Referral(target, seen, signed));
         }
     }
-    Err("Cannot open this folder. Check the path and guest access.\nFor a private share, use your server account.")
+    Err("No new DFS destination was found.")
 }
 
 fn alert(text: &str) {
@@ -119,22 +135,35 @@ pub fn open(text: &str) {
         return;
     };
     end_edit();
-    confirm(share, Vec::new());
+    confirm(share, Vec::new(), false);
 }
 
-fn confirm(share: Share, seen: Vec<String>) {
+fn confirm(share: Share, seen: Vec<String>, signed_only: bool) {
     let tc = ui::theme::colors();
     let title = if seen.is_empty() {
         "Connect to server"
     } else {
         "Follow DFS referral?"
     };
+    // Never truncate the referred hostname in an authentication prompt.
+    let endpoint = format!(r"\{}", share.request());
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (i, ch) in endpoint.char_indices() {
+        let end = i + ch.len_utf8();
+        if i > start && ui::measure_text(&endpoint[start..end], 0, 15).0 > 440 {
+            lines.push(&endpoint[start..i]);
+            start = i;
+        }
+    }
+    lines.push(&endpoint[start..]);
+    let extra = (lines.len() as i32 - 1) * 21;
     let win = ui::Window::new_with_flags(
         title,
         -1,
         -1,
         488,
-        304,
+        304 + extra as u32,
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
     win.set_color(tc.window_bg);
@@ -146,7 +175,6 @@ fn confirm(share: Share, seen: Vec<String>) {
         l.set_text_color(tc.text);
         win.add(&l);
     };
-    let endpoint = format!(r"\\{}\{}", share.host, share.share);
     let field = |hint: &str, y: i32| {
         let f = ui::TextField::new();
         f.set_position(20, y);
@@ -155,49 +183,57 @@ fn confirm(share: Share, seen: Vec<String>) {
         win.add(&f);
         f
     };
-    label(&endpoint, 14, 15);
+    for (i, line) in lines.iter().enumerate() {
+        label(line, 14 + i as i32 * 21, 15);
+    }
     label(
         "Your account uses SMB signing. File data is not encrypted.",
-        43,
+        43 + extra,
         13,
     );
-    let account = field(r"Username or DOMAIN\username", 76);
-    let password = field("Password", 120);
+    let account = field(r"Username or DOMAIN\username", 76 + extra);
+    let password = field("Password", 120 + extra);
     password.set_password_mode(true);
     label(
-        "Guest access is unsigned and visible to all local users.",
-        183,
+        if signed_only {
+            "Sign in separately. Your previous credentials were not sent."
+        } else {
+            "Guest access is unsigned and visible to all local users."
+        },
+        183 + extra,
         13,
     );
     let cancel = ui::Button::new("Cancel");
-    cancel.set_position(242, 244);
+    cancel.set_position(242, 244 + extra);
     cancel.set_size(98, 34);
     cancel.on_click(move |_| {
         password.set_text("");
         win.destroy()
     });
     win.add(&cancel);
-    let guest = ui::Button::new("Connect as Guest");
-    guest.set_position(20, 244);
-    guest.set_size(154, 34);
-    let target = share.clone();
-    let hops = seen.clone();
-    guest.on_click(move |_| {
-        let mut check = Zeroizing::new([0u8; 8]);
-        if password.get_text(&mut check[..]) > 0 || account.get_text(&mut check[..]) > 0 {
-            alert("Clear the account and password fields to use guest access.");
-            return;
-        }
-        win.destroy();
-        begin(Job {
-            share: target.clone(),
-            seen: hops.clone(),
-            login: None,
+    if !signed_only {
+        let guest = ui::Button::new("Connect as Guest");
+        guest.set_position(20, 244 + extra);
+        guest.set_size(154, 34);
+        let target = share.clone();
+        let hops = seen.clone();
+        guest.on_click(move |_| {
+            let mut check = Zeroizing::new([0u8; 8]);
+            if password.get_text(&mut check[..]) > 0 || account.get_text(&mut check[..]) > 0 {
+                alert("Clear the account and password fields to use guest access.");
+                return;
+            }
+            win.destroy();
+            begin(Job {
+                share: target.clone(),
+                seen: hops.clone(),
+                login: None,
+            });
         });
-    });
-    win.add(&guest);
+        win.add(&guest);
+    }
     let button = ui::Button::new("Connect");
-    button.set_position(348, 244);
+    button.set_position(348, 244 + extra);
     button.set_size(120, 34);
     button.set_color(tc.accent);
     let submit = move || {
@@ -277,7 +313,7 @@ pub fn poll() {
             super::rebuild_sidebar();
             open_directory(&path, entries);
         }
-        Ok(Connected::Referral(target, seen)) => confirm(target, seen),
+        Ok(Connected::Referral(target, seen, signed)) => confirm(target, seen, signed),
         Err(message) => alert(message),
     }
 }

@@ -15,6 +15,8 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$work"/{tmp,files,dfs}
 ln -s 'msdfs:127.0.0.1\public' "$work/dfs/link"
+ln -s 'msdfs:127.0.0.1\private' "$work/dfs/private_link"
+mkdir "$work/dfs/local"
 echo ok >"$work/files/hello.txt"
 chmod 755 "$work"/{files,dfs}
 chmod 644 "$work/files/hello.txt"
@@ -50,6 +52,11 @@ guest ok = yes
 path = $PWD/dfs
 guest ok = yes
 msdfs root = yes
+[namespace]
+path = $PWD/dfs
+guest ok = no
+msdfs root = yes
+valid users = $(id -un)
 [private]
 path = $PWD/files
 read only = yes

@@ -11,7 +11,7 @@ Open the share under **Network** in the sidebar. Use **Unmount** from its contex
 
 ## DFS and interoperability
 
-When a guest folder cannot be opened, Finder can request a [DFS referral over IPC$](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/81da0080-7f42-486e-932d-64f14f24ebcf). Enter the full namespace folder in the address field. Finder preserves the remaining path and prompts for the new destination. Each prompt starts with empty credentials. The client offers the first usable storage target, rejects repeated paths and limits redirects to four. Domain discovery, automatic target failover and authenticated DFS requests are unavailable.
+When a guest folder cannot be opened or a signed DFS namespace reports a missing link, Finder can request a [DFS referral over IPC$](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/81da0080-7f42-486e-932d-64f14f24ebcf). Enter the full namespace folder in the address field. Finder preserves the remaining path and prompts for the new destination. For a private namespace, the referral request uses the existing signed session. Finder closes that connection and asks you to sign in separately to the displayed target. It never forwards credentials or offers a guest downgrade on this route. The client offers the first usable storage target, rejects repeated paths and limits redirects to four. Domain discovery and automatic target failover are unavailable.
 
 The client uses TCP port 445 and SMB 2.0.2. Private connections [verify message signatures](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/5b570c0b-0854-4324-8fb5-d410692dde3e). Signing protects integrity. File contents remain unencrypted on the network. Servers that require SMB3 encryption, a newer dialect or Kerberos-only authentication cannot be opened with this client. Finder does not reuse an anyOS, LDAP, Active Directory or Remote Desktop password.
 
@@ -19,4 +19,4 @@ The client uses TCP port 445 and SMB 2.0.2. Private connections [verify message 
 
 Run `bash tests/smb_guest.sh` on Linux as a regular user with Samba's `smbd` and `pdbedit`, Python 3, stable Rust and the workspace dependencies available offline. The script starts a temporary server on loopback TCP port 15445. It creates a private Samba database and removes the test files and database on exit.
 
-The tests use the kernel SMB client with a host TCP adapter. They check directory enumeration, file reads, signed sessions, denial after a simulated UID change, signature integrity, Unicode paths and a live DFS storage referral. The test server runs locally and requires no production credentials.
+The tests use the kernel SMB client with a host TCP adapter. They check directory enumeration, file reads, signed sessions, denial after a simulated UID change, signature integrity, Unicode paths and live guest and signed DFS storage referrals. The test server runs locally and requires no production credentials.

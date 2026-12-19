@@ -184,7 +184,7 @@ status layout as the adapter descriptor.
 | 94 | `umount` | mount_path_ptr | 0 or error | Unmount filesystem |
 | 95 | `list_mounts` | buf_ptr, buf_len | bytes_written | List mounted filesystems ("mount_path\tfs_type\n" format) |
 | 721 | `smb_dfs` | input, len, output, capacity | bytes or error | Request [DFS referrals](smb.md) from an IPv4 server. Input is four address bytes followed by a UTF-8 path starting with one backslash. Output is a raw MS-DFSC response up to 65536 bytes. Requires network. |
-| 723 | `smb_mount_private` | request, len | 0 or error | Mount a signed SMB share for the calling UID. Input is a little-endian u64 nonce, four IPv4 bytes, then NUL-separated UTF-8 host, share, login and password without a final NUL. Limit 4096 bytes. Requires network and filesystem. Wipe the buffer after the call. |
+| 723 | `smb_mount_private` | request, len, [output, capacity] | 0 mounted, referral length or error | Mount a signed SMB share for the calling UID. Input is a little-endian u64 nonce, four IPv4 bytes, then NUL-separated UTF-8 host, share, login and password without a final NUL. For a folder, append NUL and the UTF-8 suffix beginning with / and supply an output buffer of 8 to 65536 bytes. A signed referral returns data without mounting or connecting to the target. Input limit 4096 bytes. Requires network and filesystem. Wipe the buffer after the call. |
 
 ## Networking — Configuration & Diagnostics
 

@@ -90,6 +90,10 @@ mod unc;
 #[ignore = "requires local Samba guest fixtures on 127.0.0.1:15445"]
 fn guest() {
     let mut client = smbfs::SmbFs::connect("//127.0.0.1/public").unwrap();
+    assert!(matches!(
+        client.signed_referral("127.0.0.1", "public", "/link"),
+        Err(fs::vfs::FsError::PermissionDenied)
+    ));
     let dir = client.lookup("/").unwrap();
     assert!(client
         .read_dir(dir.0)
@@ -167,4 +171,26 @@ fn signed() {
     let n = client.read_file(file.0, 0, &mut buf).unwrap();
     assert_eq!(&buf[..n], b"ok\n");
     client.disconnect();
+}
+
+#[test]
+#[ignore = "requires local Samba"]
+fn signed_dfs() {
+    let pass = std::fs::read_to_string(std::env::var("SMB_FIXTURE_PASS").unwrap()).unwrap();
+    let user = std::env::var("SMB_FIXTURE_USER").unwrap();
+    let account = smbfs::Account {
+        host: "127.0.0.1",
+        domain: "WORKGROUP",
+        user: &user,
+        password: pass.trim(),
+    };
+    let q = unc::Share::parse("//127.0.0.1/namespace/private_link/hello.txt").unwrap();
+    let mut client = smbfs::SmbFs::connect_as("//127.0.0.1/namespace", Some(account)).unwrap();
+    assert!(client.signed_referral(&q.host, &q.share, "/local").unwrap().is_none());
+    let data = client.signed_referral(&q.host, &q.share, &q.suffix).unwrap().unwrap();
+    client.disconnect();
+    assert_eq!(
+        q.referrals(&data).unwrap(),
+        [unc::Share::parse("//127.0.0.1/private/hello.txt").unwrap()]
+    );
 }

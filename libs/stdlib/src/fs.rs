@@ -728,3 +728,17 @@ pub fn read_dir(path: &str) -> error::Result<ReadDir> {
 pub fn mount_private_smb(request: &[u8]) -> u32 {
     sys_err(syscall2(SYS_SMB_MOUNT_PRIVATE, request.as_ptr() as u64, request.len() as u64))
 }
+
+/// As mount_private_smb, with an additional NUL followed by the folder
+/// suffix (e.g. /link/team). Zero means mounted. A nonzero byte count
+/// returns a signed DFS referral without a mount. Errors return None.
+pub fn mount_private_smb_folder(request: &[u8], reply: &mut [u8]) -> Option<usize> {
+    let n = syscall4(
+        SYS_SMB_MOUNT_PRIVATE,
+        request.as_ptr() as u64,
+        request.len() as u64,
+        reply.as_mut_ptr() as u64,
+        reply.len() as u64,
+    ) as usize;
+    (n == 0 || (8..=reply.len().min(65536)).contains(&n)).then_some(n)
+}

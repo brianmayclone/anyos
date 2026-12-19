@@ -6614,12 +6614,7 @@ fn resolve_mount_device(
 
 /// Publish only a fully authenticated, signed tree. Network setup runs
 /// outside the global VFS lock. The user cannot supply a local mount path.
-pub fn mount_private_smb(
-    root: &str,
-    device: &str,
-    account: crate::fs::smbfs::Account<'_>,
-) -> Result<(), FsError> {
-    let smb = SmbFs::connect_as(device, Some(account))?;
+pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     if state

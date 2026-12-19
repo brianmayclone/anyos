@@ -106,6 +106,7 @@ struct SmbHandle {
 
 /// SMB2 network filesystem instance.
 pub struct SmbFs {
+    namespace: bool,
     owner: Option<u16>,
     key: Option<signing::Key>,
     /// Kernel TCP socket id.
@@ -144,6 +145,33 @@ impl SmbFs {
         let result = ipc.get_referrals(path);
         ipc.disconnect();
         result
+    }
+
+    /// Before publishing a private volume, resolve a missing link in a
+    /// DFS tree over the same signed session. Only a direct folder returns
+    /// None. Otherwise the caller closes this connection without publishing.
+    pub fn signed_referral(
+        &mut self,
+        host: &str,
+        share: &str,
+        suffix: &str,
+    ) -> Result<Option<Vec<u8>>, FsError> {
+        self.authorize()?;
+        if self.key.is_none() {
+            return Err(FsError::PermissionDenied);
+        }
+        if !self.namespace || suffix.is_empty() {
+            return Ok(None);
+        }
+        match self.lookup(suffix) {
+            Ok(_) => return Ok(None),
+            Err(FsError::NotFound) => (),
+            Err(e) => return Err(e),
+        }
+        self.tree_id = 0;
+        self.tree_connect(&alloc::format!(r"\\{host}\IPC$"))?;
+        let path = alloc::format!(r"\{host}\{share}{}", suffix.replace('/', "\\"));
+        self.get_referrals(&path).map(Some)
     }
 
     fn get_referrals(&mut self, path: &str) -> Result<Vec<u8>, FsError> {
@@ -213,6 +241,7 @@ impl SmbFs {
         crate::serial_verbose_println!("[SMBFS] TCP connected, socket={}", socket_id);
 
         let mut fs = SmbFs {
+            namespace: false,
             owner: account
                 .as_ref()
                 .map(|_| crate::task::scheduler::current_thread_uid()),
@@ -590,6 +619,11 @@ impl SmbFs {
             return Err(FsError::IoError);
         }
 
+        if resp.len() < 80 || get_u16_le(&resp[64..]) != 16 {
+            return Err(FsError::IoError);
+        }
+        // SMB2_SHAREFLAG_DFS / DFS_ROOT or SMB2_SHARE_CAP_DFS.
+        self.namespace = get_u32_le(&resp[68..]) & 3 != 0 || get_u32_le(&resp[72..]) & 8 != 0;
         self.tree_id = Self::response_tree_id(&resp);
         crate::serial_verbose_println!("[SMBFS] Tree connect OK, tree_id={}", self.tree_id);
         Ok(())
@@ -646,6 +680,7 @@ impl SmbFs {
         if status != STATUS_SUCCESS {
             // Map to VFS errors
             return match status {
+                0xC0000257 => Err(FsError::NotFound), // STATUS_PATH_NOT_COVERED
                 0xC0000034 => Err(FsError::NotFound), // STATUS_OBJECT_NAME_NOT_FOUND
                 0xC000003A => Err(FsError::NotFound), // STATUS_OBJECT_PATH_NOT_FOUND
                 0xC0000035 => Err(FsError::AlreadyExists), // STATUS_OBJECT_NAME_COLLISION
