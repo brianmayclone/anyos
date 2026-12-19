@@ -88,12 +88,18 @@ Create a new window at position (x, y) with the given content dimensions.
 |-----------|------|-------------|
 | x, y | `i32` | Window position in pixels, or -1 for compositor auto-placement (CW_USEDEFAULT) |
 | width, height | `u32` | Window client area size in pixels |
-| flags | `u32` | Reserved (pass 0) |
+| flags | `u32` | Window flags combined with bitwise OR. Use 0 for a standard window. |
 | out_shm_id | `*mut u32` | Receives SHM region ID |
 | out_surface | `*mut *mut u32` | Receives pointer to ARGB8888 pixel buffer |
 | **Returns** | `u32` | Window ID (>0) or 0 on failure |
 
 The pixel buffer is `width * height` u32 values in ARGB8888 format. Draw directly into this buffer, then call `present()`.
+
+For a transient menu that should leave keyboard focus on its owner, combine
+`WIN_FLAG_BORDERLESS` (0x0001), `WIN_FLAG_NO_ACTIVATE` (0x1000) and
+`WIN_FLAG_NO_FOCUS_ON_CLICK` (0x4000). The second flag controls initial
+activation. The third controls pointer clicks and keeps mouse down and up
+events routed to the menu. Explicit focus requests still work.
 
 ### `destroy_window(channel_id, window_id, shm_id)`
 

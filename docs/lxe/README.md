@@ -55,7 +55,7 @@ cover these additional workflows on x86-64.
 | Package | Verified in anyOS | Remaining checks |
 | --- | --- | --- |
 | `inkscape` | Open an SVG, drag a rectangle, save and export the edited file to PNG. The exported pixels matched the new position. | Complex documents and extensions |
-| `sqlitebrowser` | Create a database in Home, import CSV, run SQL and read back a committed row after restart. SQLite’s integrity check passed. | Use **Alt+F** and the arrow keys to select **Import**. The [pointer can miss the submenu](https://github.com/brianmayclone/anyos/issues/766). |
+| `sqlitebrowser` | Create a database in Home, import CSV using the mouse or keyboard, run SQL and read back a committed row after restart. SQLite’s integrity check passed. | Large imports and simultaneous writers |
 | `kicad` | Create a project, edit and save a two-pad PCB, then rotate and zoom the board in 3D. | The test covered a copper trace, drill holes and silkscreen. Component models and hardware acceleration remain unverified. |
 | `kdenlive` | Import a clip, insert its video and audio on the timeline and render an H.264/AAC MP4. | [Frame count](https://github.com/brianmayclone/anyos/issues/773) and [exit after rendering](https://github.com/brianmayclone/anyos/issues/774) need further checks. |
 

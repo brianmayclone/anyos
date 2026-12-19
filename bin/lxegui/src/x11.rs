@@ -89,16 +89,13 @@ fn packet(kind: u8) -> [u8; 32] {
     b
 }
 
-fn input(fd: u32, win: u32, kind: u8, detail: u8, x: i32, y: i32, state: u16) {
+fn input(fd: u32, win: u32, kind: u8, detail: u8, root: (i32, i32), local: (i32, i32), state: u16) {
     let mut b = packet(kind);
     b[1] = detail;
     put32(&mut b, 4, sys::uptime_ms());
     put32(&mut b, 8, ROOT);
     put32(&mut b, 12, win);
-    for offset in [20, 24] {
-        put16(&mut b, offset, x as u16);
-        put16(&mut b, offset + 2, y as u16);
-    }
+    protocol::input_positions(&mut b, root, local);
     put16(&mut b, 28, state);
     b[30] = 1;
     let _ = send(fd, &b);
@@ -285,7 +282,9 @@ impl Display {
         // Override-redirect windows include tooltips and completion lists.
         // Mapping one must not take the keyboard away from the editor.
         let (x, y) = if surface.override_redirect {
-            flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NO_ACTIVATE;
+            flags |= ui::WIN_FLAG_BORDERLESS
+                | ui::WIN_FLAG_NO_ACTIVATE
+                | ui::WIN_FLAG_NO_FOCUS_ON_CLICK;
             let position = |v: i32| dpi::logical_size(v.max(0) as u32, self.desktop.scale) as i32;
             (position(surface.x), position(surface.y))
         } else {
@@ -451,6 +450,22 @@ impl Display {
                 continue;
             }
             self.tree.select_top(xid);
+            // Managed windows are placed by the compositor. Keep X11's
+            // client origin in sync before a menu can query its anchor.
+            let surface = self.tree.get_mut(xid)?;
+            if !surface.override_redirect {
+                // Window position is physical, canvas offsets are logical.
+                let (wx, wy) = view.window.get_position();
+                let (cx, cy) = view.canvas.get_abs_position();
+                let origin = (
+                    wx + dpi::edge(cx, self.desktop.scale),
+                    wy + dpi::edge(cy, self.desktop.scale),
+                );
+                if (surface.x, surface.y) != origin {
+                    (surface.x, surface.y) = origin;
+                    self.configure_notify(fd, xid)?;
+                }
+            }
             let main = self.tree.get(xid)?;
             let top = xid;
             for (kind, detail, x, y, state) in view.inputs.borrow_mut().drain(..) {
@@ -491,8 +506,8 @@ impl Display {
                         put32(&mut event, 16, sys::uptime_ms());
                         send(fd, &event)?;
                     } else if self.views.len() > 1 {
-                        input(fd, top, 2, 9, 0, 0, 0);
-                        input(fd, top, 3, 9, 0, 0, 0);
+                        input(fd, top, 2, 9, (self.pointer.0, self.pointer.1), (0, 0), 0);
+                        input(fd, top, 3, 9, (self.pointer.0, self.pointer.1), (0, 0), 0);
                     } else {
                         ui::quit();
                     }
@@ -520,6 +535,7 @@ impl Display {
                     };
                     (coord(x, w, cw) + self.pointer_offset.0, coord(y, h, ch) + self.pointer_offset.1)
                 };
+                let root = (main.x + x, main.y + y);
                 // X11 reports the button state immediately before this event.
                 let state = state | self.pointer.2;
                 let mask = if kind == 6 {
@@ -535,7 +551,7 @@ impl Display {
                 if kind < 4 {
                     self.state.key_event(detail, kind == 2);
                     if let Some((xid, false)) = self.keyboard_grab {
-                        input(fd, xid, kind, detail, x, y, state);
+                        input(fd, xid, kind, detail, root, (x, y), state);
                         continue;
                     }
                     if let Some((xid, _)) = self.focus {
@@ -550,7 +566,7 @@ impl Display {
                                 .get(xid)
                                 .is_ok_and(|s| s.mapped && s.events & mask != 0)
                         {
-                            input(fd, xid, kind, detail, x, y, state);
+                            input(fd, xid, kind, detail, root, (x, y), state);
                             continue;
                         }
                     }
@@ -573,7 +589,7 @@ impl Display {
                     if let Some((xid, selected, false)) = self.pointer_grab {
                         if selected as u32 & mask != 0 {
                             if let Ok((_, local_x, local_y)) = self.tree.translate(top, xid, x, y) {
-                                input(fd, xid, kind, detail, local_x, local_y, state);
+                                input(fd, xid, kind, detail, root, (local_x, local_y), state);
                             }
                         }
                         continue;
@@ -593,13 +609,13 @@ impl Display {
                         })
                     {
                         if s.events & mask != 0 {
-                            input(fd, id, kind, detail, x - s.x, y - s.y, state);
+                            input(fd, id, kind, detail, root, (x - s.x, y - s.y), state);
                             continue;
                         }
                     }
                 }
                 if main.events & mask != 0 {
-                    input(fd, top, kind, detail, x, y, state);
+                    input(fd, top, kind, detail, root, (x, y), state);
                 } else {
                     // With owner_events set, fall back to the grab window if the
                     // client would not ordinarily receive this event.
@@ -612,7 +628,7 @@ impl Display {
                     };
                     if let Some(xid) = grab {
                         if let Ok((_, x, y)) = self.tree.translate(top, xid, x, y) {
-                            input(fd, xid, kind, detail, x, y, state);
+                            input(fd, xid, kind, detail, root, (x, y), state);
                         }
                     }
                 }
@@ -1226,7 +1242,7 @@ impl Display {
                     _ => return Ok(()),
                 };
                 let (_, local_x, local_y) = self.tree.translate(ROOT, target, x, y)?;
-                input(fd, target, 6, 0, local_x, local_y, buttons);
+                input(fd, target, 6, 0, (x, y), (local_x, local_y), buttons);
             }
             117 if b.len() == 4 => {
                 // Three physical buttons and vertical wheel directions.

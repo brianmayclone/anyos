@@ -452,6 +452,15 @@ pub(super) fn coord(data: &[u8], offset: usize) -> i32 {
 pub(super) fn id(data: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
 }
+/// Core input events carry both screen and target-relative coordinates.
+/// Grabs may deliver an event outside the target, so both axes are signed.
+pub(super) fn input_positions(b: &mut [u8; 32], root: (i32, i32), local: (i32, i32)) {
+    for (offset, (x, y)) in [(20, root), (24, local)] {
+        put16(b, offset, x as u16);
+        put16(b, offset + 2, y as u16);
+    }
+}
+
 pub(super) fn put16(b: &mut [u8], offset: usize, n: u16) {
     b[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
 }

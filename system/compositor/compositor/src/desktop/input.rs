@@ -932,7 +932,13 @@ impl Desktop {
                     return;
                 }
 
-                if self.focused_window != Some(win_id) {
+                // Popup menus must receive the complete click without
+                // blurring their owner before the release can be delivered.
+                if self.focused_window != Some(win_id)
+                    && !self.windows.iter().any(|w| {
+                        w.id == win_id && w.flags & WIN_FLAG_NO_FOCUS_ON_CLICK != 0
+                    })
+                {
                     self.focus_window(win_id);
                 }
 

@@ -10,6 +10,16 @@ use drawable::{Drawables, GraphicsContext};
 use protocol::{id, put16, put32, word, State};
 
 #[test]
+fn popup_input_distinguishes_root_and_local_positions() {
+    let mut event = [0; 32];
+    protocol::input_positions(&mut event, (335, 224), (323, 147));
+    assert_eq!((word(&event, 20), word(&event, 22)), (335, 224));
+    assert_eq!((word(&event, 24), word(&event, 26)), (323, 147));
+    protocol::input_positions(&mut event, (5, 6), (-7, -71));
+    assert_eq!((word(&event, 24) as i16, word(&event, 26) as i16), (-7, -71));
+}
+
+#[test]
 fn rejected_pixmap_requests_keep_their_sequence_and_invalid_value() {
     let bad_value = protocol::error(0xfffe, 2, 53, 4);
     assert_eq!(&bad_value[..11], &[0, 2, 254, 255, 4, 0, 0, 0, 0, 0, 53]);
