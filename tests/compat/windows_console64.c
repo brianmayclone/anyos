@@ -6,6 +6,8 @@ typedef int (*Handler)(unsigned);
 API int SetConsoleCtrlHandler(Handler, int);
 API unsigned GetLastError(void);
 API __declspec(noreturn) void ExitProcess(unsigned);
+API uint16_t *PathFindExtensionW(const uint16_t *);
+API void PathRemoveExtensionW(uint16_t *);
 API int PathAppendW(uint16_t *, const uint16_t *);
 API int PathRemoveFileSpecW(uint16_t *);
 API uint16_t *PathCombineW(uint16_t *, const uint16_t *, const uint16_t *);
@@ -28,5 +30,11 @@ void mainCRTStartup(void) {
         PathFindFileNameW(path) != path + 13 || !PathRemoveFileSpecW(path) ||
         path[12] || path[11] != 'k')
         ExitProcess(3);
+    if (PathFindExtensionW(path) != path + 12 || !PathAppendW(path, L"a.tar.gz") ||
+        PathFindExtensionW(path) != path + 18)
+        ExitProcess(4);
+    PathRemoveExtensionW(path);
+    if (path[18] || PathFindExtensionW(path) != path + 14)
+        ExitProcess(5);
     ExitProcess(0);
 }

@@ -242,4 +242,23 @@ int DOS_PATH(PathAppendW, 8) PathAppendW(uint16_t *path, const uint16_t *part) {
     return PathCombineW(path, path, part) != NULL;
 }
 
+DOS_PATH(PathFindExtensionW, 4) uint16_t *PathFindExtensionW(const uint16_t *path) {
+    if (!path)
+        return NULL;
+    const uint16_t *dot = NULL;
+    while (*path) {
+        if (*path == '\\' || *path == ' ')
+            dot = NULL;
+        else if (*path == '.')
+            dot = path;
+        ++path;
+    }
+    return (uint16_t *)(dot ? dot : path);
+}
+void DOS_PATH(PathRemoveExtensionW, 4) PathRemoveExtensionW(uint16_t *path) {
+    uint16_t *dot = PathFindExtensionW(path);
+    if (dot && *dot)
+        *dot = 0;
+}
+
 #undef DOS_PATH
