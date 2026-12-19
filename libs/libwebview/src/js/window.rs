@@ -1049,6 +1049,7 @@ pub fn make_window(
         "HTMLPictureElement",
         html_element_proto.clone(),
     );
+    install_html_element_constructor(vm, &mut obj, "HTMLTitleElement", html_element_proto.clone());
     install_html_element_constructor(
         vm,
         &mut obj,
@@ -1337,8 +1338,14 @@ fn install_html_element_constructor(
             let proto_val = JsValue::Object(proto);
             super::element::install_event_handler_accessors_value(&proto_val);
             match name {
-                "HTMLAnchorElement" | "HTMLAreaElement" => {
+                "HTMLAnchorElement" => {
+                    super::element::install_reflected_accessors_value(&proto_val, &["href", "text"]);
+                }
+                "HTMLAreaElement" => {
                     super::element::install_reflected_accessors_value(&proto_val, &["href"]);
+                }
+                "HTMLOptionElement" | "HTMLTitleElement" => {
+                    super::element::install_reflected_accessors_value(&proto_val, &["text"]);
                 }
                 "HTMLIFrameElement" => {
                     super::element::install_reflected_accessors_value(

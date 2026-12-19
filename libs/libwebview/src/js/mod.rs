@@ -2378,6 +2378,7 @@ impl JsRuntime {
             "HTMLSourceElement",
             "HTMLPictureElement",
             "HTMLOptionElement",
+            "HTMLTitleElement",
             "HTMLParagraphElement",
             "HTMLScriptElement",
             "HTMLSelectElement",

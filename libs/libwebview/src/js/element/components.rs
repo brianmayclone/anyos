@@ -659,6 +659,26 @@ mod tests {
     }
 
     #[test]
+    fn component_text_is_not_a_native_dom_property() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[String::from(r#"
+            const card = document.createElement("test-title");
+            const model = {runs:[{text:"Title"}]};
+            console.log("text" in card, "text" in document.createElement("span"));
+            card.text = model;
+            console.log(card.text === model, card.textContent === "");
+            for (const tag of ["a", "option", "script", "title"]) {
+                const node = document.createElement(tag);
+                const reflected = "text" in node;
+                node.text = "Hello";
+                console.log(reflected && node.text === "Hello");
+            }
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "false false true true true true true true");
+    }
+
+    #[test]
     fn fragment_selectors_are_shared_and_support_shadow_receivers() {
         let mut page = crate::WebView::new(300, 200);
         page.set_html_no_js("<main></main>");
