@@ -260,6 +260,15 @@ SLUninstallProofOfPurchase(Handle id, const void *key_id) {
     return unavailable_key_operation(id);
 }
 
+u32 WIN(SLPersistRTSPayloadOverride, 20)
+SLPersistRTSPayloadOverride(Handle id, const void *app, const void *sku,
+                            const unsigned char *data, u32 bytes) {
+    (void)sku; // Optional product scope.
+    // slpublic specifies three bytes containing a big-endian 20-bit value.
+    if (!app || !data || bytes != 3 || (data[0] & 0xf0)) return BAD_ARGUMENT;
+    return unavailable_key_operation(id);
+}
+
 u32 WIN(SLGenerateOfflineInstallationId, 12)
 SLGenerateOfflineInstallationId(Handle id, const void *sku, u16 **out) {
     if (!out) return BAD_ARGUMENT;

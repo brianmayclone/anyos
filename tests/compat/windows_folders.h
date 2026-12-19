@@ -47,6 +47,9 @@ static int user_environment_test(void) {
     unsigned (__stdcall *offline_deposit)(uintptr_t, const void *, const uint16_t *, const uint16_t *) =
         GetProcAddress(slc, "SLDepositOfflineConfirmationId");
     uint16_t *out_id = (uint16_t *)1;
+    unsigned (__stdcall *persist_rts)(uintptr_t, const void *, const void *, const void *, unsigned) =
+        GetProcAddress(slc, "SLPersistRTSPayloadOverride");
+    static const unsigned char rts[] = {15, 255, 255};
     unsigned missing[4] = {23,24,25,26};
     typedef unsigned (__stdcall *PolicyInfo)(uintptr_t, const uint16_t *, unsigned *, unsigned *, void **);
     PolicyInfo policy_info = GetProcAddress(slc, "SLGetPolicyInformation");
@@ -87,6 +90,9 @@ static int user_environment_test(void) {
         dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
         info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
         !finish || !status || connect(0) != 0x80070057u || connect(&context) || !context ||
+        !persist_rts || persist_rts(context,missing,0,rts,3) != 0xc004f014u ||
+        persist_rts(context,missing,0,rts,2) != 0x80070057u ||
+        persist_rts(context,missing,0,"bad",3) != 0x80070057u ||
         !offline_id || !offline_deposit || offline_id(context,missing,&out_id) != 0xc004f014u ||
         out_id || offline_id(context,0,&out_id) != 0x80070057u ||
         offline_deposit(context,missing,L"test",L"absent") != 0xc004f014u ||
@@ -160,6 +166,7 @@ static int user_environment_test(void) {
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
     finish = GetProcAddress(spp, "SLClose");
+    persist_rts = GetProcAddress(spp, "SLPersistRTSPayloadOverride");
     offline_id = GetProcAddress(spp, "SLGenerateOfflineInstallationId");
     offline_deposit = GetProcAddress(spp, "SLDepositOfflineConfirmationId");
     out_id = (uint16_t *)1;
@@ -177,6 +184,9 @@ static int user_environment_test(void) {
     deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
     if (!spp || !finish || !deposit || deposit(0) != 0x80070057u || !connect ||
         connect(&context) || !context || !consume || consume(context,app_id,sku_id,0,0) != 0xc004f015u ||
+        !persist_rts || persist_rts(context,missing,0,rts,3) != 0xc004f014u ||
+        persist_rts(context,missing,0,rts,2) != 0x80070057u ||
+        persist_rts(context,missing,0,"bad",3) != 0x80070057u ||
         !offline_id || !offline_deposit || offline_id(context,missing,&out_id) != 0xc004f014u ||
         out_id || offline_id(context,0,&out_id) != 0x80070057u ||
         offline_deposit(context,missing,L"test",L"absent") != 0xc004f014u ||
