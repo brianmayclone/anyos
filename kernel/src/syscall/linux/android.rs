@@ -395,6 +395,10 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         // table. create_linux_clone_thread preserves the AXE personality.
         LINUX_SYS_CLONE => regs.rdi == 0x003d_0f00 && regs.r8 < 1u64 << 47,
         LINUX_SYS_MADVISE => regs.rdx == 4, // MADV_DONTNEED through the pager
+        LINUX_SYS_READ if regs.rdi == 5 && matches!(
+            crate::task::scheduler::current_fd_get(5).map(|entry| entry.kind),
+            Some(crate::fs::fd_table::FdKind::PipeRead { .. })
+        ) => regs.rdx <= 65536,
         LINUX_SYS_READ => {
             regs.rdi == 0
                 || profile::file(regs.rdi)
@@ -416,6 +420,10 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         | LINUX_SYS_GETUID => true,
         LINUX_SYS_SCHED_GETAFFINITY => regs.rdi == 0,
         LINUX_SYS_FUTEX => regs.rsi & 128 != 0, // private to this process
+        LINUX_SYS_WRITE if regs.rdi == 6 && matches!(
+            crate::task::scheduler::current_fd_get(6).map(|entry| entry.kind),
+            Some(crate::fs::fd_table::FdKind::PipeWrite { .. })
+        ) => regs.rdx <= 65536,
         LINUX_SYS_WRITE if matches!(regs.rdi, 3 | 4) && matches!(
             crate::task::scheduler::current_fd_get(regs.rdi as u32).map(|entry| entry.kind),
             Some(crate::fs::fd_table::FdKind::PipeWrite { .. })

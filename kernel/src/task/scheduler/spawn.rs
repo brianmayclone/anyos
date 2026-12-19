@@ -511,13 +511,17 @@ impl InheritedFiles {
         })
     }
 
+    pub(crate) fn axe_has_storage(&self) -> bool {
+        self.0.as_ref().is_some_and(|files| files.get(5).is_some() && files.get(6).is_some())
+    }
+
     /// One reader for input, separate writers for video and notifications.
     /// No other parent descriptors cross the window launch boundary.
-    pub(crate) fn axe_window(input: u32, frames: u32, notices: u32) -> Option<Self> {
+    pub(crate) fn axe_window(input: u32, frames: u32, channels: u64) -> Option<Self> {
         Self::snapshot(|source| {
             let input = *source.get(input)?;
             let frames = *source.get(frames)?;
-            let notices = *source.get(notices)?;
+            let notices = *source.get(channels as u32)?;
             let FdKind::PipeRead { pipe_id: a } = input.kind else { return None };
             let FdKind::PipeWrite { pipe_id: b } = frames.kind else { return None };
             let FdKind::PipeWrite { pipe_id: c } = notices.kind else { return None };
@@ -529,6 +533,20 @@ impl InheritedFiles {
             files.entries[0] = input;
             files.entries[3] = frames;
             files.entries[4] = notices;
+            // Keep the original three-channel ABI when the high word is zero.
+            // Additional read/write fds are each encoded as (fd + 1).
+            if channels >> 32 != 0 {
+                let restore = ((channels >> 32) as u16).checked_sub(1)? as u32;
+                let save = ((channels >> 48) as u16).checked_sub(1)? as u32;
+                let reader = *source.get(restore)?;
+                let writer = *source.get(save)?;
+                let FdKind::PipeRead { pipe_id: d } = reader.kind else { return None };
+                let FdKind::PipeWrite { pipe_id: e } = writer.kind else { return None };
+                if [a,b,c].contains(&d) || [a,b,c,d].contains(&e)
+                    || reader.flags.nonblock || writer.flags.nonblock { return None; }
+                files.entries[5] = reader;
+                files.entries[6] = writer;
+            }
             if !files.alloc_at(1, FdKind::Tty) || !files.alloc_at(2, FdKind::Tty) {
                 return None;
             }

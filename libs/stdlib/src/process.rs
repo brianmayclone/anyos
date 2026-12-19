@@ -260,6 +260,38 @@ impl Drop for AxeWindow {
 }
 
 pub fn axe_window(package: &str) -> Option<AxeWindow> {
+    axe_window_inner(package, 0)
+}
+
+/// Connected anonymous profile streams. Only the authenticated system runtime
+/// inherits the opposite ends. They never share the video, log or event pipes.
+pub struct AxeProfile {
+    pub restore: u32,
+    pub save: u32,
+}
+impl Drop for AxeProfile {
+    fn drop(&mut self) {
+        crate::fs::close(self.restore);
+        crate::fs::close(self.save);
+    }
+}
+
+pub fn axe_window_with_profile(package: &str) -> Option<(AxeWindow, AxeProfile)> {
+    let mut restore = [0; 2];
+    let mut save = [0; 2];
+    if syscall2(SYS_PIPE2, restore.as_mut_ptr() as u64, 0x10) != 0 { return None; }
+    if syscall2(SYS_PIPE2, save.as_mut_ptr() as u64, 0x10) != 0 {
+        for fd in restore { crate::fs::close(fd); }
+        return None;
+    }
+    let host = AxeProfile { restore: restore[1], save: save[0] };
+    let child = AxeProfile { restore: restore[0], save: save[1] };
+    if child.restore >= u16::MAX as u32 || child.save >= u16::MAX as u32 { return None; }
+    let channels = ((child.restore as u64 + 1) << 32) | ((child.save as u64 + 1) << 48);
+    Some((axe_window_inner(package, channels)?, host))
+}
+
+fn axe_window_inner(package: &str, channels: u64) -> Option<AxeWindow> {
     if package.is_empty() || package.len() > 120 || package.contains('\0') {
         return None;
     }
@@ -283,7 +315,7 @@ pub fn axe_window(package: &str) -> Option<AxeWindow> {
         return None;
     }
     let tid = syscall4(SYS_AXE_WINDOW, events[0] as u64, frames[1] as u64,
-                       name.as_ptr() as u64, notices[1] as u64);
+                       name.as_ptr() as u64, notices[1] as u64 | channels);
     crate::fs::close(notices[1]);
     crate::fs::close(events[0]);
     crate::fs::close(frames[1]);

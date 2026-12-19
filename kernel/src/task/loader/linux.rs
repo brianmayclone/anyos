@@ -785,6 +785,9 @@ fn load_and_run_with_args_x86_64(
                 .ok_or("AXE: invalid runtime package")?;
             env.push(alloc::format!("AXE_PACKAGE={}", id));
             env.push("AXE_FRAME_FD=3".into());
+            if files.as_ref().is_some_and(|files| files.axe_has_storage()) {
+                env.push("AXE_PROFILE_PIPE=1".into());
+            }
         }
         env
     } else { default_envp() };
