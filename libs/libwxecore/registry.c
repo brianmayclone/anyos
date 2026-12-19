@@ -1141,3 +1141,5 @@ long API(RegEnumValueA, 32)
     *units = n - 1;
     return query_ansi(h, NULL, label, 0, type, data, bytes, 0);
 }
+
+#include "win32/sip_registry.h"
