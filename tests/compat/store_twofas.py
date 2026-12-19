@@ -24,17 +24,22 @@ def token_row(guest, name, top):
     # The account label and six digits are in different positions on
     # the pairing sheet and the restored home screen. Do not retain or
     # print any recognized token value.
-    guest.screenshot(name)
-    path = guest.log.with_name(f"{guest.log.stem}-{name}.png")
-    with Image.open(path) as image:
-        region = image.convert("RGB").crop((408, top, 512, top + 21))
-        # 2FAS turns the digits red near the end of each period.
-        ink = sum(min(region.getpixel((x, y))) < 140
-                  for y in range(region.height) for x in range(region.width))
-        check(ink > 140, f"missing token row on {name}")
+    # AXE_WINDOW_SENT may still show the loading spinner while Room opens.
+    for _ in range(10):
+        guest.screenshot(name)
+        path = guest.log.with_name(f"{guest.log.stem}-{name}.png")
+        with Image.open(path) as image:
+            region = image.convert("RGB").crop((408, top, 512, top + 21))
+            # 2FAS turns the digits red near the end of each period.
+            ink = sum(min(region.getpixel((x, y))) < 140
+                      for y in range(region.height) for x in range(region.width))
+            if ink > 140:
+                return
+        time.sleep(.5)
+    check(False, f"missing token row on {name}")
 
 
-def exercise(guest, socket):
+def exercise(guest, socket, second_service=False):
     with pointer(guest, socket) as mouse:
         def click(x, y):
             mouse((x, y), "left-down", "left-up", (804, 410))
@@ -80,20 +85,24 @@ def exercise(guest, socket):
         click(578, 568)
         time.sleep(3)
         guest.screenshot("pair")
-        click(512, 683)
-        time.sleep(2)
-        for key in "test":
-            guest.key(key)
-        time.sleep(1)
-        click(413, 532)
-        # Public RFC 6238 test bytes. The stock desktop uses German Y/Z.
-        for key in base64.b32encode(b"12345678901234567890").decode().lower():
-            guest.key("shift-"+{"y":"z","z":"y"}.get(key,key) if key.isalpha() else key)
-            time.sleep(.14)
-        time.sleep(2)
-        click(513, 648)
-        time.sleep(3)
-        token_row(guest, "saved", 560)
+
+        def pair(title, fixture, name):
+            click(512, 683)
+            time.sleep(2)
+            for key in title:
+                guest.key(key)
+            time.sleep(1)
+            click(413, 532)
+            # The stock desktop uses German Y/Z.
+            for key in base64.b32encode(fixture).decode().lower():
+                guest.key("shift-" + {"y": "z", "z": "y"}.get(key, key) if key.isalpha() else key)
+                time.sleep(.14)
+            time.sleep(2)
+            click(513, 648)
+            time.sleep(3)
+            token_row(guest, name, 560)
+
+        pair("test", b"12345678901234567890", "saved")  # public RFC 6238 vector
         click(346, 40)
         guest.wait(rb"AXE_PROFILE_SAVED", 20)
         time.sleep(2)
@@ -104,6 +113,19 @@ def exercise(guest, socket):
         guest.wait(rb"AXE_WINDOW_SENT", 90)
         time.sleep(3)
         token_row(guest, "reopened", 386)
+        if second_service:
+            click(647, 569)
+            time.sleep(3)
+            pair("demo", bytes(20), "saved-second")
+            click(346, 40)
+            guest.wait(rb"AXE_PROFILE_SAVED", 25)
+            time.sleep(2)
+            click(552, 190)
+            guest.wait(rb"AXE_PROFILE_AUTHENTICATED", 45)
+            guest.wait(rb"AXE_PACKAGE_VERIFIED", 90)
+            guest.wait(rb"AXE_WINDOW_SENT", 90)
+            token_row(guest, "restored-first", 386)
+            token_row(guest, "restored-both", 484)
         click(346, 40)
         guest.wait(rb"AXE_PROFILE_SAVED", 20)
         print("PASS 2FAS Store launch and restart")
@@ -114,12 +136,28 @@ def cold_restart(args, disk, socket):
     # bytes and restore the local profile without a catalog refresh.
     with boot(args, disk, qmp=socket, standard_user=True) as guest:
         guest.open_terminal()
-        guest.enter("axe open com.twofasapp")
+        if args.finder:
+            guest.enter("/applications/finder.app/finder")
+            guest.wait(rb"first_present tid=.*size=750x480", 45)
+            time.sleep(2)
+            with pointer(guest, socket) as mouse:
+                mouse((215, 326), "left-down", "left-up")
+                time.sleep(1)
+                guest.screenshot("folder")
+                mouse((383, 252), "left-down", "left-up", "left-down", "left-up", (804, 410))
+                guest.wait(rb"PERM_NEEDED for '.*/Applications/2FAS Auth.app'", 25)
+                time.sleep(2)
+                guest.screenshot("permission")
+                guest.key("ret")
+        else:
+            guest.enter("axe open com.twofasapp")
         guest.wait(rb"AXE_PROFILE_AUTHENTICATED", 45)
         guest.wait(rb"AXE_PACKAGE_VERIFIED", 90)
         guest.wait(rb"AXE_WINDOW_SENT", 90)
         time.sleep(3)
         token_row(guest, "cold", 386)
+        if args.second_service:
+            token_row(guest, "cold-both", 484)
         with pointer(guest, socket) as mouse:
             mouse((346, 40), "left-down", "left-up")
         guest.wait(rb"AXE_PROFILE_SAVED", 25)
@@ -131,7 +169,13 @@ if __name__ == "__main__":
     cli.description = __doc__
     cli.add_argument("--cold-restart", action="store_true",
                      help="also reboot a disposable overlay and reopen 2FAS offline")
+    cli.add_argument("--second-service", action="store_true",
+                     help="pair another synthetic service and verify both restored rows")
+    cli.add_argument("--finder", action="store_true",
+                     help="open via the personal Finder application on the offline boot")
     args = cli.parse_args()
+    if args.finder and not args.cold_restart:
+        cli.error("--finder requires --cold-restart")
     if not args.image:
         cli.error("--image is required")
     args.output = args.output.resolve()
@@ -148,7 +192,7 @@ if __name__ == "__main__":
             disk = overlay
         with boot(args, disk, install=args.cold_restart, fresh=True, qmp=socket,
                   online=True, standard_user=True) as guest:
-            exercise(guest, socket)
+            exercise(guest, socket, args.second_service)
             if args.cold_restart:
                 time.sleep(5)
         if args.cold_restart:
