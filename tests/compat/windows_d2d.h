@@ -14,6 +14,30 @@ typedef struct { unsigned width, height; } D2Size;
 #include "windows_d3d11.h"
 #include "windows_swap.h"
 
+static int test_factory_device(D2Object *f) {
+    static const unsigned dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};
+    static const unsigned device[] = {0x47dd575d,0x4cddac05,0x029b4980,0x4cf416cd};
+    D3Create make = GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice");
+    D2Object *d = NULL, *dx = NULL, *a = (void *)1, *b = NULL, *copy = NULL;
+    unsigned (*create)(D2Object *, D2Object *, D2Object **) =
+        D2_FN(f, 17, unsigned, D2Object *, D2Object **);
+    if (!make || make(NULL, 5, 0, 0x20, NULL, 0, 7, (void **)&d, NULL, NULL) ||
+        D2_QUERY(d, dxgi, &dx) || create(f, NULL, &a) != 0x80070057 || a ||
+        create(f, f, &a) != 0x80004002 || a || create(f, dx, &a) || !a ||
+        create(f, dx, &b) || !b || a == b || D2_QUERY(a, device, &copy) || copy != a)
+        return 0;
+    D2_DROP(copy);
+    D2_DROP(dx);
+    D2_DROP(d);
+    D2_FN(a, 3, void, D2Object **)(a, &copy);
+    if (copy != f) return 0;
+    D2_DROP(copy);
+    D2_FN(a, 6, void, uint64_t)(a, 0x102030405ull);
+    D2_FN(a, 8, void, unsigned)(a, 0);
+    return D2_FN(a, 7, uint64_t)(a) == 0x102030405ull &&
+           D2_FN(b, 7, uint64_t)(b) != 0x102030405ull && !D2_DROP(b) && !D2_DROP(a);
+}
+
 static int test_dxgi(void) {
     static const unsigned factory[] = {0x7b7166ec,0x44ae21c7,0xaec91ab2,0x69e31a32};
     static const unsigned factory1[] = {0x770aae78,0x4dbaf26f,0x3c2529a8,0x87b3d183};
@@ -97,6 +121,7 @@ int test_d2d(int visible) {
     D2_FN(m, 5, void)(m);
     if (x <= 0 || y <= 0 || D2_DROP(m) != 1)
         return 104;
+    if (!test_factory_device(f)) return 191;
     int surface_status = test_dxgi_surface(f);
     if (surface_status) return surface_status;
 

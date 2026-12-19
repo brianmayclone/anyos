@@ -56,6 +56,8 @@ typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } Guid;
 static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid factory = {0x06152247,0x6f50,0x465a,{0x92,0x45,0x11,0x8b,0xfd,0x3b,0x60,7}};
 static const Guid factory1 = {0xbb12d362,0xdaee,0x4b9a,{0xaa,0x1d,0x14,0xba,0x40,0x1c,0xfa,0x1f}};
+static const Guid device_id = {0x47dd575d,0xac05,0x4cdd,{0x80,0x49,0x9b,0x02,0xcd,0x16,0xf4,0x4c}};
+static const Guid dxgi_id = {0x54ec77fa,0x1377,0x44e6,{0x8c,0x32,0x88,0xfd,0x5f,0x44,0xc8,0x4c}};
 static const Guid multithread = {0x31e6e7bc,0xe0ff,0x4d46,{0x8c,0x64,0xa0,0xa8,0xc4,0x1c,0x15,0xd3}};
 static const Guid dc_target = {0x1c51bc64,0xde61,0x46fd,{0x98,0x99,0x63,0xa5,0xd8,0xf0,0x39,0x50}};
 #define RESOURCE_ID(n) {n,0x12e2,0x11dc,{0x9f,0xed,0,0x11,0x43,0xa0,0x55,0xf9}}
@@ -71,6 +73,12 @@ typedef const void *const *Table;
 typedef struct Factory Factory;
 typedef struct { Table methods; unsigned refs; Factory *owner; } Object;
 typedef struct { Table methods; Factory *owner; } Threading;
+typedef struct {
+    Object base;
+    Surface *dxgi;
+    uint64_t cache_limit;
+} Device;
+static const void *const device_methods[9];
 struct Factory {
     Object base;
     Threading threading;
@@ -140,7 +148,10 @@ static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (n) return n;
     Factory *f = o->owner;
-    if (o->methods == brush_methods) {
+    if (o->methods == device_methods) {
+        Device *d = (Device *)o;
+        SURFACE_FN(d->dxgi, 2)(d->dxgi);
+    } else if (o->methods == brush_methods) {
         release(&((Brush *)o)->target->base);
     } else if (o->methods == surface_methods) {
         Target *t = (Target *)o;
@@ -166,7 +177,9 @@ static Hr query(Object *o, const Guid *iid, void **out) {
         if (same(iid, &multithread)) *out = &((Factory *)o)->threading;
     } else {
         ok |= same(iid, &resource);
-        if (o->methods == brush_methods)
+        if (o->methods == device_methods)
+            ok |= same(iid, &device_id);
+        else if (o->methods == brush_methods)
             ok |= same(iid, &brush) || same(iid, &solid);
         else
             ok |= same(iid, &render) ||
@@ -684,13 +697,47 @@ static void text_params(Target *t, void *p) {
 }
 static void get_text_params(Target *t, void **out) { (void)t; if (out) *out = NULL; }
 
+// A factory creates an independent resource domain on every call, even
+// for the same DXGI device. QueryInterface retains that device until release.
+static Hr create_device(Factory *f, Surface *dxgi, Device **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!dxgi) return BAD_ARG;
+    Surface *held = NULL;
+    Hr result = SURFACE_FN(dxgi, 0, const Guid *, Surface **)(dxgi, &dxgi_id, &held);
+    if (result) return result;
+    if (!held) return NO_INTERFACE;
+    Device *d = create(f, device_methods, sizeof *d);
+    if (!d) {
+        SURFACE_FN(held, 2)(held);
+        return NO_MEMORY;
+    }
+    d->dxgi = held;
+    *out = d;
+    return 0;
+}
+static void set_texture_limit(Device *d, uint64_t bytes) {
+    __atomic_store_n(&d->cache_limit, bytes, __ATOMIC_RELAXED);
+}
+static uint64_t get_texture_limit(Device *d) {
+    return __atomic_load_n(&d->cache_limit, __ATOMIC_RELAXED);
+}
+static void purge_resources(Device *d, unsigned age) {
+    // Surface storage is directly owned by live render targets, no cache yet.
+    (void)d;
+    (void)age;
+}
+static const void *const device_methods[] = {
+    query, retain, release, get_factory, absent1, absent3,
+    set_texture_limit, get_texture_limit, purge_resources
+};
 static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
     absent1, absent1, absent1, absent3, absent2, absent, absent3, absent2,
     absent2, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
-    absent1, absent3, absent, absent2, absent1, no_effect, no_effect, no_effect, effects, absent1
+    create_device, absent3, absent, absent2, absent1, no_effect, no_effect, no_effect, effects, absent1
 };
 static const void *const brush_methods[] = {
     query, retain, release, get_factory, set_opacity, set_brush_matrix,
