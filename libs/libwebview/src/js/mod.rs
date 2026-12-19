@@ -4958,6 +4958,28 @@ mod tests {
     use libjs::JsValue;
 
     #[test]
+    fn detached_inner_html_is_traversable_and_commits_the_same_children() {
+        let mut dom = html::parse("<!doctype html><body><main></main></body>");
+        let mut runtime = JsRuntime::new();
+        let script = r##"
+            const container = document.createElement("section");
+            container.innerHTML = "<div id='old'></div>";
+            const old = container.firstChild;
+            container.innerHTML = "<div><button id='guide'>Guide</button></div>";
+            const button = container.querySelector("#guide");
+            var outcome = old !== null && old.parentNode === null
+                && container.childNodes.length === 1 && !container.querySelector("#old")
+                && container.firstElementChild.firstChild === button && button !== null;
+            document.querySelector("main").appendChild(container);
+        "##;
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.to_string()]);
+        assert!(runtime.engine.vm().get_global("outcome").to_boolean());
+        runtime.apply_mutations(&mut dom);
+        assert_eq!(super::selector::find_all(&dom, "main > section > div > #guide").len(), 1);
+        assert!(super::selector::find_all(&dom, "main #old").is_empty());
+    }
+
+    #[test]
     fn matches_and_closest_work_before_committing_detached_nodes() {
         let dom = html::parse("<!doctype html><body><main><span></span></main></body>");
         let mut runtime = JsRuntime::new();

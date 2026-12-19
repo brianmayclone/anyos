@@ -1283,10 +1283,21 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .set_property(reflected_storage_name(&name), value.clone());
 
     let nid = this_node_id(vm);
-    if name == "innerHTML" && read_tag_name(vm,nid).eq_ignore_ascii_case("template") {
-        let fragment=components::parse_template(vm,&value.to_js_string());
-        vm.current_this.set_property("content".into(),fragment);
-        return JsValue::Undefined;
+    if name == "innerHTML" {
+        let tag = read_tag_name(vm, nid);
+        if tag.eq_ignore_ascii_case("template") {
+            let fragment = components::parse_template(vm, &value.to_js_string());
+            vm.current_this.set_property("content".into(), fragment);
+            return JsValue::Undefined;
+        }
+        // Detached component builders traverse and move children immediately.
+        // Materialize the fragment once and commit those same node identities.
+        if nid < 0 && get_bridge(vm).is_some_and(|bridge| {
+            bridge.resolve_node_id(nid).is_none() && bridge.get_virtual(nid).is_some()
+        }) && !matches!(tag.as_str(), "SCRIPT" | "STYLE" | "TITLE" | "TEXTAREA") {
+            let fragment = components::parse_template(vm, &value.to_js_string());
+            return el_replace_children(vm, &[fragment]);
+        }
     }
     if let Some(bridge) = get_bridge(vm) {
         match name.as_str() {
