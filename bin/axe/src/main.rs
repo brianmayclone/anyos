@@ -96,6 +96,15 @@ fn main() {
                 process::exit(1)
             }
         }
+        ["java"] => run("/System/axe/system/bin/linker64", "/system/bin/art-probe"),
+        ["art"] => run(
+            "/System/axe/system/bin/linker64",
+            "/system/bin/dalvikvm64 -help",
+        ),
+        ["dex"] => run(
+            "/System/axe/system/bin/linker64",
+            "/system/bin/dexdump -c /system/framework/core-libart.jar",
+        ),
         ["binder"] => binder_test(),
         ["linker"] => run("/System/axe/system/bin/linker64", "--help"),
         ["bionic"] => run(
@@ -111,7 +120,7 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe doctor | inspect FILE.apk | linker | bionic | binder | run NAME | play | sample"
+                "Usage: axe doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | run NAME | play | sample"
             );
             process::exit(2)
         }

@@ -75,3 +75,33 @@ This subset has one context manager per effective UID, handle zero only,
 one pending transaction per endpoint, one active mapped parcel at a time
 and up to one runtime file per parcel. It lacks general object handles,
 worker pools, nested calls and the Android service manager.
+
+## Android 14 ART and libcore probes
+
+Run `python3 tests/axe/art.py /path/to/x86_64-34_r04.zip "$out"` after
+the Bionic preparation step. This optional helper requires Python 3.11+,
+the [Android SDK x86-64 API 34 revision 4 archive](https://dl.google.com/android/repository/sys-img/android/x86_64-34_r04.zip)
+and roughly 2 GiB of temporary space. It checks the SDK archive against
+the repository checksum, reads the ext4 image and APEX packages with
+debugfs and fetches hash-pinned platform libraries from AOSP. It never
+boots the Android image. Use only a private test overlay, adding the
+contents of `$out/system` and `$out/linkerconfig` at the corresponding
+paths under `/System/axe`. Keep the extracted runtime out of git.
+
+Use `axe dex` to verify the DEX checksum of the Android core library and
+`axe art` to load the ART launcher and print its supported flags. The
+guest test accepts `--art` to perform both checks. A checksum pass tests
+DEX parsing and does not verify a package signature. ART help does not
+exercise Java execution, Android framework services or app launch.
+
+The helper also builds a JNI invocation probe using the Android JNI
+header and the Bionic toolchain. Run `axe java` to initialize ART with
+a 48 MiB test heap in interpreter mode, the six core JARs and ICU data.
+The probe looks up `java.lang.Integer`, calls `parseInt("699")`, checks for
+exceptions and requires the return value 699 before printing
+`AXE_JAVA_OK Integer.parseInt=699`. The process then calls `_exit`. This
+tests process-group cleanup, not a graceful JNI DestroyJavaVM shutdown.
+The `--art` test includes two consecutive Java runs. The minimal runtime
+does not include a compiled boot image and logs its fallback to loading
+DEX from the JARs directly. It still lacks the Android app framework,
+activity services and a general-purpose application sandbox.

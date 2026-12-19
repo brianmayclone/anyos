@@ -1629,8 +1629,20 @@ fn linux_proc_pid_stat(pid: u32) -> String {
     let starttime = thread.created_ticks.saturating_mul(100) / hz;
     let rss = thread.user_pages as u64;
     let vsize = rss.saturating_mul(4096);
+    // Bionic reads field 28 to find the start of its own main stack.
+    // Never return stack addresses for another process.
+    let mut startstack = 0;
+    if crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AndroidX86_64
+        && same_address_space(pid)
+    {
+        if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+            crate::memory::vma::edit_maps(pd, |maps| {
+                startstack = maps.argv.map_or(0, |(addr, _)| addr);
+            });
+        }
+    }
     format!(
-        "{} ({}) {} {} {} {} 0 -1 0 0 0 0 0 {} 0 0 0 20 0 1 0 {} {} {} 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+        "{} ({}) {} {} {} {} 0 -1 0 0 0 0 0 {} 0 0 0 20 0 1 0 {} {} {} 18446744073709551615 0 0 {} 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
         thread.tid,
         name,
         state,
@@ -1640,7 +1652,8 @@ fn linux_proc_pid_stat(pid: u32) -> String {
         utime,
         starttime,
         vsize,
-        rss
+        rss,
+        startstack
     )
 }
 

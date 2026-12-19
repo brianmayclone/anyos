@@ -2,7 +2,39 @@
 use super::*;
 pub(super) mod binder;
 
+fn runtime_data(path: &str) -> bool {
+    matches!(
+        path,
+        "/system/framework/core-oj.jar"
+            | "/system/framework/core-libart.jar"
+            | "/system/framework/okhttp.jar"
+            | "/system/framework/bouncycastle.jar"
+            | "/system/framework/apache-xml.jar"
+            | "/system/framework/core-icu4j.jar"
+            | "/system/etc/icu/icudt72l.dat"
+            | "/system/etc/icu/icu_tzdata.dat"
+            | "/system/etc/tz/tzdata"
+            | "/system/etc/tz/tz_version"
+    )
+}
+
+fn runtime_directory(path: &str) -> bool {
+    matches!(path, "/system/bin" | "/system/lib64" | "/system/framework")
+}
+
 fn system_member(path: &str) -> bool {
+    if runtime_data(path)
+        || matches!(
+            path,
+            "/linkerconfig/ld.config.txt" | "/system/etc/public.libraries.txt"
+        )
+    {
+        return true;
+    }
+    runtime_code(path)
+}
+
+fn runtime_code(path: &str) -> bool {
     let Some(name) = path
         .strip_prefix("/system/lib64/")
         .or_else(|| path.strip_prefix("/system/bin/"))
@@ -14,7 +46,7 @@ fn system_member(path: &str) -> bool {
         && name.len() <= 120
         && name
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
 }
 
 fn runtime_fd(fd: u64) -> bool {
@@ -36,10 +68,28 @@ fn open(ptr: u64, flags: u64) -> u64 {
     if flags & !(CLOEXEC | NOFOLLOW | DIRECTORY | opath::O_PATH) != 0 {
         return linux_err(EACCES);
     }
-    let path = String::from(raw);
-    if !system_member(&path) && !(path == "/system/lib64" && flags & opath::O_PATH != 0) {
-        return linux_err(ENOENT);
+    if matches!(
+        raw,
+        "/proc/self/cmdline" | "/proc/self/maps" | "/proc/self/stat"
+    ) && flags & !(CLOEXEC | NOFOLLOW) == 0
+    {
+        let file = if raw.ends_with("/maps") {
+            LINUX_PROC_MAPS
+        } else if raw.ends_with("/stat") {
+            LINUX_PROC_PID_STAT
+        } else {
+            LINUX_PROC_PID_CMDLINE
+        };
+        return linux_open_proc_file(raw, file, crate::task::scheduler::linux_process_id(), flags);
     }
+    let path = String::from(raw);
+    let flags = if runtime_directory(&path) {
+        flags | opath::O_PATH
+    } else if system_member(&path) {
+        flags
+    } else {
+        return linux_err(ENOENT);
+    };
     let native = alloc::format!("/System/axe{}", path);
     if !crate::fs::vfs::tmpfs::native_path(&native)
         || !matches!(linux_resolve_translated_path(&native, true, false),Ok(real) if real == native)
@@ -63,11 +113,37 @@ fn readlink(ptr: u64, dst: u64, len: u64) -> u64 {
         return linux_err(EINVAL);
     }
     if let Some(Ok(target)) = linux_proc_readlink(path) {
-        if system_member(&target) || target == "/system/lib64" {
+        if system_member(&target) || runtime_directory(&target) {
             return linux_copy_readlink_target(&target, dst, len);
         }
     }
     linux_err(ENOENT)
+}
+
+// ART uses compressed references and requests a managed heap below 2 GiB.
+// Reserve a free low range without replacing any pre-existing user mapping.
+// The normal anyOS fault handler commits pages on first access.
+fn low_heap(length: u64, prot: u64) -> u64 {
+    use crate::memory::{user_vmap::MMAP_BASE, vma};
+    const LIMIT: u64 = 1 << 31;
+    if length == 0 || length > LIMIT - MMAP_BASE {
+        return linux_err(ENOMEM);
+    }
+    let size = length.next_multiple_of(4096);
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+        return linux_err(ENOMEM);
+    };
+    for base in (MMAP_BASE..=LIMIT - size).step_by(65536) {
+        if vma::alloc_fixed_region64(pd, base, size) {
+            vma::edit_maps(pd, |maps| {
+                maps.insert(base, size, prot as u8, false, 0, None)
+            });
+            #[cfg(target_arch = "x86_64")]
+            crate::memory::pager::track(base, size);
+            return base;
+        }
+    }
+    linux_err(ENOMEM)
 }
 
 pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
@@ -76,18 +152,85 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
     }
     // Only the trusted system runtime is visible during bootstrap.
     let allowed = match regs.rax {
+        LINUX_SYS_UNAME | LINUX_SYS_GETTIMEOFDAY | LINUX_SYS_GETCWD => true,
+        LINUX_SYS_PRCTL => matches!(regs.rdi, 3 | 15 | 16),
+        LINUX_SYS_FACCESSAT | LINUX_SYS_NEWFSTATAT => {
+            if regs.rax == LINUX_SYS_FACCESSAT && !matches!(regs.rdx, 0 | 4) {
+                return linux_err(EACCES);
+            }
+            if regs.rax == LINUX_SYS_NEWFSTATAT && regs.r10 & !LINUX_AT_SYMLINK_NOFOLLOW != 0 {
+                return linux_err(EINVAL);
+            }
+            // Resolve once using exactly the same policy as read-only open.
+            let fd = open(regs.rsi, 0);
+            if linux_is_err(fd) {
+                return fd;
+            }
+            let result = if regs.rax == LINUX_SYS_NEWFSTATAT {
+                linux_fstat(fd as u32, regs.rdx)
+            } else {
+                0
+            };
+            linux_close(fd);
+            return result;
+        }
         LINUX_SYS_OPENAT => return open(regs.rsi, regs.rdx),
         LINUX_SYS_READLINKAT => return readlink(regs.rsi, regs.rdx, regs.r10),
-        LINUX_SYS_READ => regs.rdi == 0 || runtime_fd(regs.rdi),
+        LINUX_SYS_GETRLIMIT => matches!(regs.rdi, 3 | 7),
+        // Shared runtime data is populated in full at mmap time. It
+        // already requires no readahead (MADV_RANDOM), and satisfies
+        // MADV_WILLNEED only if every requested page is accessible.
+        LINUX_SYS_MADVISE if matches!(regs.rdx, 1 | 3) => {
+            if regs.rdi & 4095 != 0 {
+                return linux_err(EINVAL);
+            }
+            if regs.rsi > 64 * 1024 * 1024
+                || !handlers::helpers::is_user_range_accessible(regs.rdi, regs.rsi)
+            {
+                return linux_err(ENOMEM);
+            }
+            return 0;
+        }
+        // Only Bionic pthreads sharing this process and its descriptor
+        // table. create_linux_clone_thread preserves the AXE personality.
+        LINUX_SYS_CLONE => regs.rdi == 0x003d_0f00 && regs.r8 < 1u64 << 47,
+        LINUX_SYS_MADVISE => regs.rdx == 4, // MADV_DONTNEED through the pager
+        LINUX_SYS_READ => {
+            regs.rdi == 0
+                || runtime_fd(regs.rdi)
+                || ((3..=u32::MAX as u64).contains(&regs.rdi)
+                    && matches!(crate::task::scheduler::current_fd_get(regs.rdi as u32).map(|entry| entry.kind),
+                    Some(crate::fs::fd_table::FdKind::LinuxProc {
+                        file: LINUX_PROC_MAPS | LINUX_PROC_PID_CMDLINE | LINUX_PROC_PID_STAT,
+                        pid, ..
+                    }) if pid == crate::task::scheduler::linux_process_id()))
+        }
         LINUX_SYS_CLOSE | LINUX_SYS_FSTAT | LINUX_SYS_FSTATFS => regs.rdi >= 3,
-        LINUX_SYS_PREAD64 => runtime_fd(regs.rdi),
-        LINUX_SYS_FCNTL => regs.rsi == 3, // F_GETFL
-        LINUX_SYS_RT_SIGACTION | LINUX_SYS_RT_SIGPROCMASK | LINUX_SYS_GETUID => true,
+        LINUX_SYS_LSEEK | LINUX_SYS_PREAD64 => runtime_fd(regs.rdi),
+        LINUX_SYS_FCNTL => {
+            matches!(regs.rsi, 1 | 3) || (regs.rsi == 2 && regs.rdx <= 1 && runtime_fd(regs.rdi))
+        }
+        LINUX_SYS_RT_SIGACTION | LINUX_SYS_RT_SIGPROCMASK | LINUX_SYS_RT_SIGTIMEDWAIT
+        | LINUX_SYS_GETUID => true,
         LINUX_SYS_SCHED_GETAFFINITY => regs.rdi == 0,
         LINUX_SYS_FUTEX => regs.rsi & 128 != 0, // private to this process
         LINUX_SYS_WRITE | LINUX_SYS_WRITEV => matches!(regs.rdi, 1 | 2),
         // Bionic sets up thread-local storage, alternate signal stack and
         // read-only relocations before invoking an activity.
+        // Bionic owns FS. ART uses a separate, per-thread GS base.
+        #[cfg(target_arch = "x86_64")]
+        LINUX_SYS_ARCH_PRCTL if regs.rdi == 0x1001 => {
+            use crate::{arch::hal, task::scheduler};
+            if regs.rsi >= 1u64 << 47 {
+                return linux_err(EINVAL);
+            }
+            let irq = hal::save_and_disable_interrupts();
+            scheduler::set_thread_user_gs_base(scheduler::current_tid(), regs.rsi);
+            // The ring-3 SWAPGS restores this value. Never change active GS.
+            unsafe { crate::arch::x86::power::wrmsr(0xC000_0102, regs.rsi) };
+            hal::restore_interrupt_state(irq);
+            return 0;
+        }
         LINUX_SYS_ARCH_PRCTL => regs.rdi == LINUX_ARCH_SET_FS && regs.rsi < (1u64 << 47),
         LINUX_SYS_MPROTECT => regs.rdx & !(LINUX_PROT_READ | LINUX_PROT_WRITE) == 0,
         LINUX_SYS_SET_TID_ADDRESS | LINUX_SYS_SIGALTSTACK => true,
@@ -96,12 +239,34 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
             const MAP_NORESERVE: u64 = 0x4000;
             let flags = regs.r10 & !(MAP_NORESERVE | LINUX_MAP_FIXED);
             let rw = LINUX_PROT_READ | LINUX_PROT_WRITE;
-            if flags == (LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS) {
+            const MAP_32BIT: u64 = 0x40;
+            if flags == (LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS | MAP_32BIT)
+                && regs.r10 & LINUX_MAP_FIXED == 0
+                && regs.rdx & !rw == 0
+            {
+                return low_heap(regs.rsi, regs.rdx);
+            }
+            if flags == LINUX_MAP_SHARED {
+                // Android shares ZIP directories and read-only ICU data.
+                regs.rdx == LINUX_PROT_READ
+                    && regs.r10 & LINUX_MAP_FIXED == 0
+                    && runtime_fd(regs.r8)
+                    && linux_fd_path(regs.r8 as u32)
+                        .is_ok_and(|p| p.strip_prefix("/System/axe").is_some_and(runtime_data))
+            } else if flags == (LINUX_MAP_SHARED | LINUX_MAP_ANONYMOUS) {
+                // ART allocates a process-shared control page. Disallow
+                // fixed replacement and executable pages.
+                regs.rsi <= 1024 * 1024 && regs.r10 & LINUX_MAP_FIXED == 0 && regs.rdx & !rw == 0
+            } else if flags == (LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS) {
                 regs.rdx & !rw == 0
             } else {
                 flags == LINUX_MAP_PRIVATE
-                    && (regs.rdx & !rw == 0 || regs.rdx == (LINUX_PROT_READ | LINUX_PROT_EXEC))
                     && runtime_fd(regs.r8)
+                    && (regs.rdx & !rw == 0
+                        || (regs.rdx == (LINUX_PROT_READ | LINUX_PROT_EXEC)
+                            && linux_fd_path(regs.r8 as u32).is_ok_and(|p| {
+                                p.strip_prefix("/System/axe").is_some_and(runtime_code)
+                            })))
             }
         }
         LINUX_SYS_MUNMAP
@@ -117,6 +282,15 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         _ => false,
     };
     if !allowed {
+        if regs.rax == LINUX_SYS_MMAP {
+            crate::serial_verbose_println!(
+                "axe: denied mmap len={:#x} prot={:#x} flags={:#x} fd={}",
+                regs.rsi,
+                regs.rdx,
+                regs.r10,
+                regs.r8
+            );
+        }
         crate::serial_verbose_println!("axe: denied syscall {}", regs.rax);
         return linux_err(ENOSYS);
     }

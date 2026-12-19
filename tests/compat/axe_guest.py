@@ -46,6 +46,21 @@ def bionic(guest):
     print("PASS AXE Android linker, Bionic allocation, formatting and stdio")
 
 
+def art(guest):
+    dex = guest.command("axe dex", 45)
+    check(b"Processing '/system/framework/core-libart.jar'" in dex
+          and b"Checksum verified" in dex, "DEX verification failed")
+    help_text = guest.command("axe art", 45)
+    check(b"dalvikvm: [options] class [argument ...]" in help_text
+          and b"-Xbootclasspath:" in help_text, "ART help failed")
+    for _ in range(2):
+        java = guest.command("axe java", 60)
+        check(b"AXE_JAVA_OK Integer.parseInt=699" in java
+              and b"art-probe F " not in java and b"EXCEPTION:" not in java,
+              "ART initialization, Java call or shutdown failed")
+    print("PASS AXE libcore DEX, ART startup and repeated Integer.parseInt via JNI")
+
+
 def binder(guest):
     for _ in range(2):
         probe = guest.command("axe binder", 45)
@@ -104,6 +119,7 @@ if __name__ == "__main__":
     cli.add_argument("--colors", action="store_true", help="also test the optional Colors.apk")
     cli.add_argument("--bionic", action="store_true", help="also test the optional Android runtime")
     cli.add_argument("--binder", action="store_true", help="test Binder with the Bionic fixtures")
+    cli.add_argument("--art", action="store_true", help="verify libcore and load the ART launcher")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -114,6 +130,8 @@ if __name__ == "__main__":
                 bionic(vm)
             if args.binder:
                 binder(vm)
+            if args.art:
+                art(vm)
             if args.colors:
                 colors(vm, qmp)
             exercise(vm, qmp, args.bootstrap)

@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Stage Android 14 ART and libcore for a private AXE overlay. No system install."""
+import argparse
+import base64
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+SDK_SHA1 = "5f6a249f9bc3b1b4c459b13ce2eb646c9680bed1"
+AOSP = ("https://android.googlesource.com/platform/prebuilts/runtime/+/"
+        "android-14.0.0_r1/mainline/platform/impl/x86_64/")
+# Android 14 platform implementations for the APEX libraries.
+PLATFORM = {
+    "libandroid_runtime_lazy": "7adb65ec5345a05704b9efa78049fed08957bb69f6647697471a0913df0499c0",
+    "libartpalette-system": "aa3955d041d84242e65ca5b02f51367f93af3c438e17273c5f893f6b070ed23f",
+    "libbinder": "c0a5437a7a125f6f2386a86436f9e2d98800f039dd1aecead13b934c8e6851fe",
+    "libbinder_ndk": "5f101178406c9608161201cb3cf3095f0d8838718b315ca303ec3feb7a0adbe8",
+    "libcutils": "63c54635eaa57c46ae8f39706283a54e334d26ba7c1273fe808c32dc249ad8df",
+    "liblog": "cbadce2a174bdbe9745ba1a08b3025b9f348464314f66abb67a4236ddab79f76",
+    "libutils": "fc7236a41703d2aab3a2bf98357ce62eb6c00712bee856c1ddbef6a5f9de77df",
+    "libvndksupport": "074085a9433b17f8a9a27d8d10f26b4da19fee4b1160a01d1292ca7e79a95f85",
+}
+
+
+def dump(image, src, dest):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["debugfs", "-R", f'dump {src} "{dest.name}"', str(image)],
+                   cwd=dest.parent, check=True, capture_output=True)
+    if not dest.is_file() or not dest.stat().st_size:
+        raise RuntimeError(f"cannot extract {src}")
+
+
+def unpack(archive, member, dest):
+    with ZipFile(archive) as z, z.open(member) as src, dest.open("wb") as target:
+        shutil.copyfileobj(src, target)
+
+
+def stage(image, work, out):
+    with (out / "runtime.apex").open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != (
+                "f5c29f27b3d0cd0fe297e6f46dcbfba89485549086599348d90ca075f2eab3fa"):
+            raise RuntimeError("expected the Android 14 Bionic test runtime")
+    lib = out / "system/lib64"
+    for name in ("heapprofd_client_api libprocinfo libz libpackagelistparser libpcre2 "
+                 "libprocessgroup libcgrouprc libselinux libtombstoned_client").split():
+        dump(image, f"/system/lib64/{name}.so", lib / f"{name}.so")
+    payload = work / "payload.img"
+    for apex, libs in {
+        "art.capex": ("libsigchain libprofile libopenjdkjvm libopenjdk libnativeloader "
+                      "libnativehelper libnativebridge liblz4 libjavacore libexpat "
+                      "libdexfile libcrypto libartpalette libartbase libart libandroidio "
+                      "libunwindstack liblzma libbase libc++"),
+        "i18n.apex": "libandroidicu libicu libicui18n libicuuc libicu_jni",
+        "tzdata.apex": "",
+        "os.statsd.apex": "libstatssocket",
+    }.items():
+        dump(image, "/system/apex/com.android." + apex, work / apex)
+        source = work / apex
+        if apex.endswith(".capex"):
+            unpack(source, "original_apex", work / "art.apex")
+            source = work / "art.apex"
+        unpack(source, "apex_payload.img", payload)
+        for name in libs.split():
+            dump(payload, f"/lib64/{name}.so", lib / f"{name}.so")
+        if apex == "i18n.apex":
+            dump(payload, "/javalib/core-icu4j.jar", out / "system/framework/core-icu4j.jar")
+            dump(payload, "/etc/icu/icudt72l.dat", out / "system/etc/icu/icudt72l.dat")
+        if apex == "tzdata.apex":
+            for name in ("icu/icu_tzdata.dat", "tz/tzdata", "tz/tz_version"):
+                dump(payload, "/etc/" + name, out / "system/etc" / name)
+        if apex == "art.capex":
+            for name in ("dexdump", "dalvikvm64"):
+                dump(payload, "/bin/" + name, out / "system/bin" / name)
+            for name in ("core-oj", "core-libart", "okhttp", "bouncycastle", "apache-xml"):
+                dump(payload, f"/javalib/{name}.jar", out / f"system/framework/{name}.jar")
+    unpack(out / "runtime.apex", "apex_payload.img", payload)
+    dump(payload, "/lib64/bionic/libdl_android.so", lib / "libdl_android.so")
+    for name, digest in PLATFORM.items():
+        data = base64.b64decode(subprocess.check_output(
+            ["curl", "-fsSL", AOSP + name + ".so?format=TEXT"]))
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise RuntimeError(f"invalid Android platform library {name}")
+        (lib / f"{name}.so").write_bytes(data)
+    jni = base64.b64decode(subprocess.check_output([
+        "curl", "-fsSL", "https://android.googlesource.com/platform/libnativehelper/"
+        "+/android-14.0.0_r1/include_jni/jni.h?format=TEXT"]))
+    if hashlib.sha256(jni).hexdigest() != "c88ce2cb6ce10378cd4c706a3a2ad017794aedb9314ddcc341e39b470cdb601a":
+        raise RuntimeError("invalid JNI header")
+    (work / "jni.h").write_bytes(jni)
+    subprocess.run([
+        "clang", "--target=x86_64-linux-android34", "-D_GNU_SOURCE",
+        "-isystem", "/usr/include/x86_64-linux-gnu", "-I", str(work),
+        "-fPIE", "-pie", "-nostdlib", "-ffreestanding", "-fno-stack-protector",
+        "-fuse-ld=lld", "-O2", "-Wl,-e,_start,--dynamic-linker=/system/bin/linker64",
+        "-L", str(lib), str(Path(__file__).with_name("art-probe.c")),
+        "-lc", "-llog", "-lnativehelper", "-o", str(out / "system/bin/art-probe")
+    ], check=True)
+    (out / "linkerconfig").mkdir(exist_ok=True)
+    (out / "linkerconfig/ld.config.txt").write_text(
+        "dir.system = /system/bin\n[system]\nnamespace.default.isolated = false\n"
+        "namespace.default.visible = true\nnamespace.default.search.paths = /system/${LIB}\n")
+    (out / "system/etc").mkdir(exist_ok=True)
+    (out / "system/etc/public.libraries.txt").write_text(
+        "libc.so\nlibm.so\nlibdl.so\nliblog.so\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sdk", type=Path, help="local x86_64-34_r04.zip from the Android SDK")
+    parser.add_argument("out", type=Path, help="existing Bionic test directory")
+    args = parser.parse_args()
+    with args.sdk.open("rb") as f:
+        if hashlib.file_digest(f, "sha1").hexdigest() != SDK_SHA1:
+            parser.error("expected the Android SDK x86_64-34_r04.zip archive")
+    with tempfile.TemporaryDirectory(dir=args.out) as tmp:
+        work = Path(tmp).resolve()
+        image = work / "system.ext4"
+        with ZipFile(args.sdk) as z, z.open("x86_64/system.img") as src, image.open("wb") as dest:
+            src.seek(3 * 1024 * 1024)  # Offset of the ext4 partition in this SDK revision.
+            shutil.copyfileobj(src, dest)
+        stage(image, work, args.out.resolve())
+
+
+if __name__ == "__main__":
+    main()
