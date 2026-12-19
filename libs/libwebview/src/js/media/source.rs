@@ -413,7 +413,7 @@ fn end(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         .object
         .set_property("readyState".into(), JsValue::String("ended".into()));
     notify(vm, &source.object, "sourceended");
-    if source.waiting {
+    if core::mem::take(&mut source.waiting) {
         if let (Some(node), Some(bridge)) = (source.node, get_bridge(vm)) {
             bridge.media.borrow_mut().requests.push((node, true));
         }
@@ -431,6 +431,23 @@ pub enum MediaInput {
 }
 
 impl WebView {
+    /// A pause while buffering must prevent endOfStream from resuming the video.
+    pub fn cancel_media_wait(&self, id: usize) -> bool {
+        let runtime = &self.js_runtime;
+        let queue = runtime.media.borrow();
+        let mut store = queue.store.borrow_mut();
+        let mut cancelled = false;
+        for source in &mut store.sources {
+            if source.waiting
+                && source.node.and_then(|key| runtime.resolve_style_node(key)) == Some(id)
+            {
+                source.waiting = false;
+                cancelled = true;
+            }
+        }
+        cancelled
+    }
+
     pub fn media_input(&self, id: usize, url: &str) -> MediaInput {
         let runtime = &self.js_runtime;
         let queue = runtime.media.borrow();
@@ -507,4 +524,32 @@ fn media_source_preserves_order_and_view_offsets() {
         .js_console()
         .join(" ")
         .contains("open open end 0 false end 1 false"));
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_pause_before_end_cancels_pending_start() {
+    let mut page = WebView::new(300, 200);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[String::from(
+        r#"
+        var v=document.querySelector('video');
+        var s=new MediaSource();
+        v.src=URL.createObjectURL(s);
+        v.play();
+        "#,
+    )]);
+    let commands = page.take_video_commands();
+    assert_eq!(commands.len(), 1);
+    let id = commands[0].0;
+    let url = page.video_source(id).unwrap();
+    assert!(matches!(page.media_input(id, url), MediaInput::Pending));
+    page.eval_js_for_devtools("v.pause()");
+    assert_eq!(page.take_video_commands(), vec![(id, false)]);
+    assert!(page.cancel_media_wait(id));
+    assert!(!page.cancel_media_wait(id));
+    page.eval_js_for_devtools("s.endOfStream(); console.log(s.readyState);");
+    assert!(page.js_console().join(" ").contains("ended"));
+    assert!(page.take_video_commands().is_empty());
 }

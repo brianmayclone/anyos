@@ -418,6 +418,9 @@ pub fn drain_commands(index: usize) {
     for (id, play) in commands {
         let tab = &mut state().tabs[index];
         if !play {
+            if tab.webview.cancel_media_wait(id) {
+                signal(&mut tab.webview, id, VideoEvent::Paused);
+            }
             if tab
                 .pending_video
                 .as_ref()
