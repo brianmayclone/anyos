@@ -61,6 +61,16 @@ def art(guest):
     print("PASS AXE libcore DEX, ART startup and repeated Integer.parseInt via JNI")
 
 
+def aegis(guest):
+    output = guest.command("axe aegis", 90)
+    for marker in (b"AXE_FRAMEWORK_OK android.net.Uri", b"AXE_AEGIS_LOADED TotpInfo",
+                   b"AXE_AEGIS_TOTP_OK RFC6238"):
+        check(marker in output, f"Aegis compatibility probe failed at {marker!r}")
+    check(b"aegis-probe F " not in output and b"EXCEPTION:" not in output,
+          "Aegis probe reported a fatal error")
+    print("PASS AXE Android Uri and Aegis APK TotpInfo via ART")
+
+
 def binder(guest):
     for _ in range(2):
         probe = guest.command("axe binder", 45)
@@ -120,6 +130,7 @@ if __name__ == "__main__":
     cli.add_argument("--bionic", action="store_true", help="also test the optional Android runtime")
     cli.add_argument("--binder", action="store_true", help="test Binder with the Bionic fixtures")
     cli.add_argument("--art", action="store_true", help="verify libcore and load the ART launcher")
+    cli.add_argument("--aegis", action="store_true", help="run the pinned Aegis APK compatibility test")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -132,6 +143,8 @@ if __name__ == "__main__":
                 binder(vm)
             if args.art:
                 art(vm)
+            if args.aegis:
+                aegis(vm)
             if args.colors:
                 colors(vm, qmp)
             exercise(vm, qmp, args.bootstrap)

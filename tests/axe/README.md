@@ -105,3 +105,21 @@ The `--art` test includes two consecutive Java runs. The minimal runtime
 does not include a compiled boot image and logs its fallback to loading
 DEX from the JARs directly. It still lacks the Android app framework,
 activity services and a general-purpose application sandbox.
+
+## Optional Aegis method test
+
+Pass `--aegis /path/to/aegis-v3.4.3.apk` to `art.py`. The helper checks
+the whole-file SHA-256 against the [official release](https://github.com/beemdevelopment/Aegis/releases/tag/v3.4.3)
+before staging the APK. This pin only covers that version. It is not a
+general APK signature verifier. Use the resulting files only in a private
+test overlay. The guest trusts the system image.
+
+Run `axe aegis` in the guest or add `--aegis` to the guest test. The probe
+loads the Android framework and Conscrypt, checks an `android.net.Uri`
+without credentials, then uses a separate `PathClassLoader` for the
+original APK. It calls Aegis's `TotpInfo.getOtp(long)` with a public
+[RFC 6238 test vector](https://www.rfc-editor.org/rfc/rfc6238.html#appendix-B)
+at 59 seconds and checks the six-digit result in memory. It accepts no
+user input and writes no secrets. Expect `AXE_AEGIS_TOTP_OK RFC6238`.
+This tests an individual Aegis method. It does not initialize its
+Application, render its Activity or open a vault.

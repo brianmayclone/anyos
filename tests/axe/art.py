@@ -38,7 +38,18 @@ def unpack(archive, member, dest):
         shutil.copyfileobj(src, target)
 
 
-def stage(image, work, out):
+def verified_aegis(apk):
+    # Pin this specific upstream release. Its optimized class and method
+    # descriptors are version-dependent. Reject arbitrary input before copying.
+    expected = "fa091c91912c0d56ec3553394fac4158f9a9d178e93bcbb35419601d788cb528"
+    with apk.open("rb") as f:
+        data = f.read(6881897 + 1)
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("expected the official Aegis v3.4.3 release APK")
+    return data
+
+
+def stage(image, work, out, aegis=None):
     with (out / "runtime.apex").open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != (
                 "f5c29f27b3d0cd0fe297e6f46dcbfba89485549086599348d90ca075f2eab3fa"):
@@ -90,14 +101,29 @@ def stage(image, work, out):
     if hashlib.sha256(jni).hexdigest() != "c88ce2cb6ce10378cd4c706a3a2ad017794aedb9314ddcc341e39b470cdb601a":
         raise RuntimeError("invalid JNI header")
     (work / "jni.h").write_bytes(jni)
-    subprocess.run([
+    compiler = [
         "clang", "--target=x86_64-linux-android34", "-D_GNU_SOURCE",
         "-isystem", "/usr/include/x86_64-linux-gnu", "-I", str(work),
         "-fPIE", "-pie", "-nostdlib", "-ffreestanding", "-fno-stack-protector",
         "-fuse-ld=lld", "-O2", "-Wl,-e,_start,--dynamic-linker=/system/bin/linker64",
         "-L", str(lib), str(Path(__file__).with_name("art-probe.c")),
-        "-lc", "-llog", "-lnativehelper", "-o", str(out / "system/bin/art-probe")
-    ], check=True)
+        "-lc", "-llog", "-lnativehelper"
+    ]
+    subprocess.run(compiler + ["-o", str(out / "system/bin/art-probe")], check=True)
+    if aegis is not None:
+        data = verified_aegis(aegis)
+        dump(image, "/system/framework/framework.jar", out / "system/framework/framework.jar")
+        dump(image, "/system/apex/com.android.conscrypt.capex", work / "conscrypt.capex")
+        unpack(work / "conscrypt.capex", "original_apex", work / "conscrypt.apex")
+        unpack(work / "conscrypt.apex", "apex_payload.img", payload)
+        for name in ("libssl.so", "libjavacrypto.so"):
+            dump(payload, "/lib64/" + name, lib / name)
+        dump(payload, "/javalib/conscrypt.jar", out / "system/framework/conscrypt.jar")
+        app = out / "system/app/Aegis"
+        app.mkdir(parents=True, exist_ok=True)
+        (app / "Aegis.apk").write_bytes(data)
+        subprocess.run(compiler + ["-DAXE_AEGIS", "-o", str(out / "system/bin/aegis-probe")],
+                       check=True)
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(
         "dir.system = /system/bin\n[system]\nnamespace.default.isolated = false\n"
@@ -111,6 +137,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sdk", type=Path, help="local x86_64-34_r04.zip from the Android SDK")
     parser.add_argument("out", type=Path, help="existing Bionic test directory")
+    parser.add_argument("--aegis", type=Path, help="also stage the official v3.4.3 APK for testing")
     args = parser.parse_args()
     with args.sdk.open("rb") as f:
         if hashlib.file_digest(f, "sha1").hexdigest() != SDK_SHA1:
@@ -121,7 +148,7 @@ def main():
         with ZipFile(args.sdk) as z, z.open("x86_64/system.img") as src, image.open("wb") as dest:
             src.seek(3 * 1024 * 1024)  # Offset of the ext4 partition in this SDK revision.
             shutil.copyfileobj(src, dest)
-        stage(image, work, args.out.resolve())
+        stage(image, work, args.out.resolve(), args.aegis)
 
 
 if __name__ == "__main__":

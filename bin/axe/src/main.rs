@@ -96,6 +96,10 @@ fn main() {
                 process::exit(1)
             }
         }
+        ["aegis"] => {
+            println!("AXE Aegis compatibility test (synthetic account only)");
+            run("/System/axe/system/bin/linker64", "/system/bin/aegis-probe")
+        }
         ["java"] => run("/System/axe/system/bin/linker64", "/system/bin/art-probe"),
         ["art"] => run(
             "/System/axe/system/bin/linker64",
@@ -120,7 +124,7 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | run NAME | play | sample"
+                "Usage: axe doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis | run NAME | play | sample"
             );
             process::exit(2)
         }

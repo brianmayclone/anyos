@@ -33,7 +33,12 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
       {"-verbose:startup,image"},
       {"-Xbootclasspath:/system/framework/core-oj.jar:/system/framework/"
        "core-libart.jar:/system/framework/okhttp.jar:/system/framework/"
-       "bouncycastle.jar:/system/framework/apache-xml.jar:/system/framework/core-icu4j.jar"}};
+       "bouncycastle.jar:/system/framework/apache-xml.jar:/system/framework/"
+       "core-icu4j.jar"
+#ifdef AXE_AEGIS
+       ":/system/framework/conscrypt.jar:/system/framework/framework.jar"
+#endif
+      }};
   JavaVMInitArgs args = {JNI_VERSION_1_6, sizeof options / sizeof options[0],
                          options, JNI_FALSE};
   JavaVM *vm;
@@ -55,5 +60,107 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     _exit(6);
   const char ok[] = "AXE_JAVA_OK Integer.parseInt=699\n";
   write(1, ok, sizeof ok - 1);
+#ifdef AXE_AEGIS
+  // Exercise an Android framework API on a URI without credentials.
+  jclass uri = (*env)->FindClass(env, "android/net/Uri");
+  if (!uri)
+    goto failure;
+  jmethodID parse_uri = (*env)->GetStaticMethodID(
+      env, uri, "parse", "(Ljava/lang/String;)Landroid/net/Uri;");
+  if (!parse_uri)
+    goto failure;
+  jstring input = (*env)->NewStringUTF(env, "otpauth://totp/AXE%20Test");
+  if (!input)
+    goto failure;
+  jobject parsed = (*env)->CallStaticObjectMethod(env, uri, parse_uri, input);
+  if (!parsed || (*env)->ExceptionCheck(env))
+    goto failure;
+  const char *names[] = {"getScheme", "getHost", "getLastPathSegment"};
+  const char *expected[] = {"otpauth", "totp", "AXE Test"};
+  for (int i = 0; i < 3; i++) {
+    jmethodID get =
+        (*env)->GetMethodID(env, uri, names[i], "()Ljava/lang/String;");
+    if (!get)
+      goto failure;
+    jstring text = (*env)->CallObjectMethod(env, parsed, get);
+    if (!text || (*env)->ExceptionCheck(env))
+      goto failure;
+    const char *value = (*env)->GetStringUTFChars(env, text, NULL);
+    if (!value)
+      goto failure;
+    int error = __builtin_strcmp(value, expected[i]);
+    (*env)->ReleaseStringUTFChars(env, text, value);
+    if (error)
+      goto failure;
+  }
+  const char framework_ok[] = "AXE_FRAMEWORK_OK android.net.Uri\n";
+  write(1, framework_ok, sizeof framework_ok - 1);
+  // Load release DEX with a separate application loader. Never add app
+  // classes to the trusted Android boot class path.
+  jclass path_loader = (*env)->FindClass(env, "dalvik/system/PathClassLoader");
+  if (!path_loader)
+    goto failure;
+  jmethodID ctor =
+      (*env)->GetMethodID(env, path_loader, "<init>",
+                          "(Ljava/lang/String;Ljava/lang/ClassLoader;)V");
+  if (!ctor)
+    goto failure;
+  jstring apk = (*env)->NewStringUTF(env, "/system/app/Aegis/Aegis.apk");
+  if (!apk)
+    goto failure;
+  jobject loader = (*env)->NewObject(env, path_loader, ctor, apk, NULL);
+  if (!loader || (*env)->ExceptionCheck(env))
+    goto failure;
+  jmethodID load = (*env)->GetMethodID(env, path_loader, "loadClass",
+                                       "(Ljava/lang/String;)Ljava/lang/Class;");
+  if (!load)
+    goto failure;
+  jstring name =
+      (*env)->NewStringUTF(env, "com.beemdevelopment.aegis.otp.TotpInfo");
+  if (!name)
+    goto failure;
+  jclass totp = (*env)->CallObjectMethod(env, loader, load, name);
+  if (!totp || (*env)->ExceptionCheck(env))
+    goto failure;
+  jmethodID create = (*env)->GetMethodID(env, totp, "<init>", "([B)V");
+  if (!create)
+    goto failure;
+  jmethodID get_otp =
+      (*env)->GetMethodID(env, totp, "getOtp", "(J)Ljava/lang/String;");
+  if (!get_otp)
+    goto failure;
+
+  // RFC 6238, Appendix B. Aegis defaults to six digits.
+  const jbyte vector[] = "12345678901234567890";
+  jbyteArray seed = (*env)->NewByteArray(env, sizeof vector - 1);
+  if (!seed)
+    goto failure;
+  (*env)->SetByteArrayRegion(env, seed, 0, sizeof vector - 1, vector);
+  if ((*env)->ExceptionCheck(env))
+    goto failure;
+  jobject account = (*env)->NewObject(env, totp, create, seed);
+  if (!account || (*env)->ExceptionCheck(env))
+    goto failure;
+  const char loaded[] = "AXE_AEGIS_LOADED TotpInfo\n";
+  write(1, loaded, sizeof loaded - 1);
+  jstring code = (*env)->CallObjectMethod(env, account, get_otp, (jlong)59);
+  if (!code || (*env)->ExceptionCheck(env))
+    goto failure;
+  const char *digits = (*env)->GetStringUTFChars(env, code, NULL);
+  if (!digits)
+    goto failure;
+  int mismatch = __builtin_strcmp(digits, "287082");
+  (*env)->ReleaseStringUTFChars(env, code, digits);
+  if (mismatch)
+    goto failure;
+  const char aegis_ok[] = "AXE_AEGIS_TOTP_OK RFC6238\n";
+  write(1, aegis_ok, sizeof aegis_ok - 1);
+#endif
   _exit(0);
+#ifdef AXE_AEGIS
+failure:
+  if ((*env)->ExceptionCheck(env))
+    (*env)->ExceptionDescribe(env);
+  _exit(8);
+#endif
 }
