@@ -1002,6 +1002,31 @@ add_rust_user_program(speedtest)
 add_rust_user_program(tcpstress)
 add_rust_user_program(httpstress)
 add_rust_user_program(lxediag)
+add_rust_user_program(axe)
+if(ANYOS_ARCH STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+  find_program(AXE_CLANG clang)
+  find_program(AXE_LLD ld.lld)
+  if(AXE_CLANG AND AXE_LLD AND EXISTS "/usr/include/x86_64-linux-gnu")
+    set(AXE_SOURCE "${CMAKE_SOURCE_DIR}/tests/axe")
+    set(AXE_OUTPUT "${CMAKE_BINARY_DIR}/axe-runtime")
+    set(AXE_ROOT "${SYSROOT_DIR}/System/axe/system")
+    set(AXE_ACTIVITY "${AXE_ROOT}/bin/activity")
+    set(AXE_ORBIT "${AXE_ROOT}/app/Orbit/Orbit.apk")
+    add_custom_command(
+      OUTPUT ${AXE_ACTIVITY} ${AXE_ORBIT}
+      COMMAND sh ${AXE_SOURCE}/build.sh ${AXE_OUTPUT}
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${AXE_ROOT}/bin ${AXE_ROOT}/app/Orbit
+      COMMAND ${CMAKE_COMMAND} -E copy ${AXE_OUTPUT}/activity ${AXE_ACTIVITY}
+      COMMAND ${CMAKE_COMMAND} -E copy ${AXE_OUTPUT}/Orbit.apk ${AXE_ORBIT}
+      DEPENDS ${AXE_SOURCE}/build.sh ${AXE_SOURCE}/activity.c ${AXE_SOURCE}/linker.h
+              ${AXE_SOURCE}/ndk.h ${AXE_SOURCE}/orbit.c ${AXE_SOURCE}/package.py
+              ${AXE_SOURCE}/AndroidManifest.xml
+      COMMENT "Building experimental AXE NativeActivity and Orbit system APK"
+      VERBATIM
+    )
+    list(APPEND RUST_USER_BINS ${AXE_ACTIVITY} ${AXE_ORBIT})
+  endif()
+endif()
 add_rust_user_program(vfsstress)
 add_rust_user_program(kstress)
 add_rust_user_program(play)

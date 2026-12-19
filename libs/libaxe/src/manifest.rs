@@ -1,0 +1,111 @@
+//! Read only the unqualified package attribute on the binary XML root.
+use alloc::{string::String, vec::Vec};
+fn word(d: &[u8], p: usize) -> Option<usize> {
+    Some(u16::from_le_bytes(d.get(p..p + 2)?.try_into().ok()?) as usize)
+}
+fn int(d: &[u8], p: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(d.get(p..p + 4)?.try_into().ok()?) as usize)
+}
+fn string(pool: &[u8], idx: usize) -> Option<String> {
+    let header = word(pool, 2)?;
+    let count = int(pool, 8)?;
+    let start = int(pool, 20)?;
+    if header < 28 || idx >= count || count > pool.len() / 4 || start < header + count * 4 {
+        return None;
+    }
+    let s = pool.get(start + int(pool, header + 4 * idx)?..)?;
+    if int(pool, 16)? & 256 != 0 {
+        // Modified length prefixes for UTF-16 code units and UTF-8 bytes.
+        let p = if *s.first()? & 128 == 0 { 1 } else { 2 };
+        let b = *s.get(p)? as usize;
+        let (p, n) = if b < 128 {
+            (p + 1, b)
+        } else {
+            (p + 2, ((b & 127) << 8) + *s.get(p + 1)? as usize)
+        };
+        if n > 255 || *s.get(p + n)? != 0 {
+            return None;
+        }
+        Some(core::str::from_utf8(&s[p..p + n]).ok()?.into())
+    } else {
+        let n = word(s, 0)?;
+        if n > 255 || word(s, 2 + n * 2)? != 0 {
+            return None;
+        }
+        let units: Vec<_> = s[2..2 + 2 * n]
+            .chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .collect();
+        String::from_utf16(&units).ok()
+    }
+}
+pub fn package(xml: &[u8]) -> Option<String> {
+    if word(xml, 0)? != 3 || word(xml, 2)? != 8 || int(xml, 4)? != xml.len() {
+        return None;
+    }
+    let mut rest = &xml[8..];
+    let mut pool = None;
+    let mut result = None;
+    let mut depth = 0usize;
+    while !rest.is_empty() {
+        let h = word(rest, 2)?;
+        let n = int(rest, 4)?;
+        if h < 8 || n < h {
+            return None;
+        }
+        let c = rest.get(..n)?;
+        rest = &rest[n..];
+        match word(c, 0)? {
+            1 => {
+                if pool.replace(c).is_some() {
+                    return None;
+                }
+            }
+            0x102 => {
+                depth += 1;
+                if depth != 1 {
+                    continue;
+                }
+                let pool = pool?;
+                let ext = &c[h..];
+                if result.is_some() || h != 16 || string(pool, int(ext, 4)?)? != "manifest" {
+                    return None;
+                }
+                let start = word(ext, 8)?;
+                let stride = word(ext, 10)?;
+                let count = word(ext, 12)?;
+                if start < 20 || stride < 20 || count > 256 {
+                    return None;
+                }
+                for attr in ext.get(start..start + stride * count)?.chunks_exact(stride) {
+                    if int(attr, 0)? != 0xffffffff || string(pool, int(attr, 4)?)? != "package" {
+                        continue;
+                    }
+                    if attr[15] != 3 || result.is_some() {
+                        return None;
+                    }
+                    let id = string(pool, int(attr, 16)?)?;
+                    if !id.split('.').all(|s| {
+                        s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    }) {
+                        return None;
+                    }
+                    result = Some(id);
+                }
+            }
+            0x103 => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 && string(pool?, int(c, h + 4)?)? != "manifest" {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 {
+        result
+    } else {
+        None
+    }
+}

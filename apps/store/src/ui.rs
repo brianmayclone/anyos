@@ -388,7 +388,17 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     } else {
         t(NAV[state.tab].0)
     };
-    view.add(&text(title, M as i32, 14, inner - 136, 28, tc.text, true));
+    let orbit = discover && libaxe::probe(libaxe::ACTIVITY) == Some(true) && anyos_std::fs::stat(libaxe::ORBIT,&mut [0;7])==0;
+    let reserved = if orbit { 270 } else { 136 };
+    view.add(&text(title, M as i32, 14, inner - reserved, 28, tc.text, true));
+    if discover {
+        pill(view, (w - M - 136) as i32, 19, 136, t("AXE · Inspect APK"),
+             tc.accent, 0xffffffff, |_| crate::axe::inspect());
+        if orbit {
+            pill(view, (w - M - 264) as i32, 19, 120, t("Orbit · AXE test"),
+                 tc.accent, 0xffffffff, |_| crate::axe::play());
+        }
+    }
     let rows = state.results();
     let mut top = 68;
     if discover {

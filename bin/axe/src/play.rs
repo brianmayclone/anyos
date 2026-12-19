@@ -1,0 +1,191 @@
+//! Native window for the bundled AXE test activity. Only the child renders.
+use anyos_std::{format, ipc, println, process, vec, Vec};
+use libanyui_client as ui;
+const WIDTH: u32 = 256;
+const HEIGHT: u32 = 160;
+const PIXELS: usize = (WIDTH * HEIGHT) as usize;
+struct State {
+    canvas: ui::Canvas,
+    input: u32,
+    output: u32,
+    tid: u32,
+    bytes: Vec<u8>,
+    pixels: Vec<u32>,
+    received: usize,
+    pending: bool,
+    focused: bool,
+    frame: u32,
+}
+anyos_std::global_app_state!(State);
+
+fn send(kind: i32, x: i32, y: i32) {
+    let mut event = [0; 12];
+    for (dst, value) in event.chunks_exact_mut(4).zip([kind, x, y]) {
+        dst.copy_from_slice(&value.to_le_bytes());
+    }
+    if ipc::pipe_write(app().input, &event) != 12 {
+        ui::quit();
+    }
+}
+fn pointer(kind: i32, x: i32, y: i32) {
+    if !app().focused {
+        return;
+    }
+    let (w, h) = app().canvas.get_size();
+    if (x as u32) < w && (y as u32) < h {
+        send(
+            kind,
+            x * WIDTH as i32 / w as i32,
+            y * HEIGHT as i32 / h as i32,
+        );
+    }
+}
+fn poll() {
+    let a = app();
+    let status = process::try_waitpid(a.tid);
+    if status != process::STILL_RUNNING {
+        a.tid = 0;
+        println!("AXE activity exited ({})", status);
+        ui::quit();
+        return;
+    }
+    while a.pending {
+        let n = ipc::pipe_read(a.output, &mut a.bytes[a.received..]);
+        if n == 0 {
+            break;
+        }
+        if n == u32::MAX {
+            ui::quit();
+            return;
+        }
+        a.received += n as usize;
+        if a.received == a.bytes.len() {
+            for (dst, src) in a.pixels.iter_mut().zip(a.bytes.chunks_exact(4)) {
+                *dst = u32::from_le_bytes([src[2], src[1], src[0], src[3]]);
+            }
+            a.canvas.copy_pixels_from(&a.pixels);
+            a.frame = a.frame.wrapping_add(1);
+            a.canvas.set_state(a.frame);
+            a.received = 0;
+            a.pending = false;
+        }
+    }
+    if a.focused && !a.pending {
+        a.pending = true;
+        send(1, 0, 0);
+    }
+}
+pub fn start() {
+    let Some((offset, length)) = libaxe::orbit_library() else {
+        println!("axe: missing or invalid system Orbit APK");
+        process::exit(1)
+    };
+    if !ui::init() {
+        println!("axe: display unavailable");
+        process::exit(1)
+    }
+    let win = ui::Window::new(
+        "Orbit · AXE (experimental) — Tap the planet",
+        -1,
+        -1,
+        512,
+        320,
+    );
+    win.set_min_size(WIDTH, HEIGHT);
+    let canvas = ui::Canvas::new(512, 320);
+    canvas.set_dock(ui::DOCK_FILL);
+    canvas.set_interactive(true);
+    win.add(&canvas);
+    if !canvas.set_pixel_size(WIDTH, HEIGHT) {
+        println!("axe: canvas unavailable");
+        process::exit(1)
+    }
+    let pid = process::getpid();
+    let input = ipc::pipe_create(&format!("axe-i-{pid}"));
+    let output = ipc::pipe_create(&format!("axe-o-{pid}"));
+    let tid = if input == 0 || output == 0 {
+        0
+    } else {
+        process::axe_spawn_activity(libaxe::ACTIVITY, "Orbit", offset, length, input, output)
+    };
+    if tid == 0 || tid == u32::MAX {
+        if input != 0 {
+            ipc::pipe_close(input);
+        }
+        if output != 0 {
+            ipc::pipe_close(output);
+        }
+        println!("axe: cannot start Orbit");
+        process::exit(1)
+    }
+    canvas.on_mouse_down(|x, y, _| pointer(4, x, y));
+    canvas.on_mouse_up(|x, y, _| pointer(5, x, y));
+    unsafe {
+        APP = Some(State {
+            canvas,
+            input,
+            output,
+            tid,
+            bytes: vec![0; 4 * PIXELS],
+            pixels: vec![0; PIXELS],
+            received: 0,
+            pending: false,
+            focused: true,
+            frame: 0,
+        });
+    }
+    win.on_focus(|_| {
+        app().focused = true;
+        send(2, 0, 0);
+    });
+    win.on_blur(|_| {
+        app().focused = false;
+        send(3, 0, 0);
+    });
+    win.on_close(|_| ui::quit());
+    ui::set_timer(33, poll);
+    let _dock = orbit_icon();
+    ui::run();
+    if app().tid != 0 {
+        send(6, 0, 0);
+        for _ in 0..50 {
+            if process::try_waitpid(tid) != process::STILL_RUNNING {
+                app().tid = 0;
+                break;
+            }
+            process::sleep(5);
+        }
+        if app().tid != 0 {
+            process::kill(tid);
+        }
+    }
+    ipc::pipe_close(input);
+    ipc::pipe_close(output);
+}
+
+fn orbit_icon() -> Option<crate::dock_icon::Published> {
+    let mut pixels = Vec::with_capacity(128 * 128 * 4);
+    for y in -64i32..64 {
+        for x in -64i32..64 {
+            let u = (x.abs() - 36).max(0);
+            let v = (y.abs() - 36).max(0);
+            let r = x * x + y * y;
+            let ring = x * x + 16 * (y + x / 3) * (y + x / 3);
+            let color: u32 = if u * u + v * v > 26 * 26 {
+                0
+            } else if (2000..3200).contains(&ring) && (y + x / 3 > 0 || r > 32 * 32) {
+                0xffffffaa
+            } else if (x + 11) * (x + 11) + (y + 14) * (y + 14) < 45 {
+                0xffffffce
+            } else if r < 32 * 32 {
+                0xffffaa32
+            } else if (x - 35) * (x - 35) + (y + 37) * (y + 37) < 26 {
+                0xff96fada
+            } else {
+                0xff100f2b
+            };
+            pixels.extend_from_slice(&color.to_le_bytes());
+        }
+    }
+    crate::dock_icon::publish(128, 128, &pixels)
+}

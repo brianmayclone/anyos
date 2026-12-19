@@ -6,6 +6,7 @@ anyos_std::entry!(main);
 
 mod apkg;
 mod art;
+mod axe;
 mod catalog;
 mod feed;
 mod lxe;

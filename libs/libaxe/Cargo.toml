@@ -1,0 +1,10 @@
+[package]
+name = "libaxe"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libzip = { path = "../libzip", features = ["embedded"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+anyos_std = { path = "../stdlib" }

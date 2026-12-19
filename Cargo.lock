@@ -464,6 +464,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "axe"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libaxe",
+]
+
+[[package]]
 name = "backuprestore"
 version = "0.1.0"
 dependencies = [
@@ -1751,6 +1760,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libaxe"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libzip",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.184"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3017,6 +3034,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libaxe",
  "libhttp_client",
  "libimage_client",
  "liblxecore",
