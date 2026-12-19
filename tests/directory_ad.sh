@@ -8,11 +8,13 @@ if [[ ${1:-} != --isolated ]]; then
     trap 'rm -r -- "$work"' EXIT
     ssl=$PWD/third_party/bearssl
     cc -I"$ssl/inc" -c system/compositor/login/tls.c -o "$work/tls.o"
-    rustc +stable --edition 2021 --test tests/directory_login.rs -o "$work/test" \
+    suite=tests/directory_login.rs
+    if [[ ${1:-} = --join ]]; then suite=tests/domain_join.rs; fi
+    rustc +stable --edition 2021 --test "$suite" -o "$work/test" \
         -C relocation-model=static -C link-arg="$work/tls.o" \
         -C link-arg="$ssl/build_x64/libbearssl_x64.a"
     unshare --user --map-root-user --net --mount --pid --fork --mount-proc \
-        bash tests/directory_ad.sh --isolated "$work/test"
+        bash tests/directory_ad.sh --isolated "$work/test" "${1:-}"
     exit
 fi
 [[ $$ = 1 ]]
@@ -46,6 +48,11 @@ db.newuser('alice', password)
 Path('pass').write_text(password)
 PY
 samba-tool group addmembers allowed alice -s "$conf"
+if [[ ${3:-} = --join ]]; then
+    # Synthetic directory in the isolated lab only.
+    samba-tool group addmembers 'Domain Admins' alice -s "$conf"
+    python3 -c 'import secrets; print(secrets.token_hex(30)+"Mm2!",end="")' >machine
+fi
 samba -i -M single -s "$conf" --option='server services=ldap' --option="pid directory=$d" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -55,6 +62,10 @@ for i in {1..100}; do
     sleep .1
 done
 openssl x509 -in dc/private/tls/cert.pem -outform DER | sha256sum | cut -d' ' -f1 >pin
+if [[ ${3:-} = --join ]]; then
+    ./test --exact domain::private_join --ignored
+    exit
+fi
 for mode in missing allowed closed; do
     python3 - "$mode" <<'PY'
 import sys

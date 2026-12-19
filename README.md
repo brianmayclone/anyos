@@ -219,11 +219,11 @@ an isolated network because it lacks NLA.
 ### Directory accounts and shared folders
 
 Choose directory setup in the installer or open **Settings → Profile → AD / LDAP**
-as the local administrator. [Import an account profile](docs/directory-login.md)
-to create a private home directory. Sign in with a directory password and use
-the same account name in compatible Windows apps. The login screen checks
-group membership and can enforce AD sign-in hours and
-[console sign-in rights from SYSVOL](docs/directory-login.md#read-a-policy-from-sysvol).
+as the local administrator. Enter a domain, username and password to
+[join Active Directory](docs/directory-login.md#join-active-directory).
+anyOS discovers the controller, creates the computer account and sets up
+a private home for the user. It checks current group membership at sign-in and
+[refreshes console sign-in rights from SYSVOL](docs/directory-login.md#automatic-computer-policy).
 WXE receives the account identity without the password.
 
 In Finder, press **Ctrl+L** and enter `\\server\share` to open a

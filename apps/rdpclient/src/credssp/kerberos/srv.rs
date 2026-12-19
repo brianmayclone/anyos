@@ -1,4 +1,4 @@
-//! DNS SRV for Kerberos over TCP. Resolve selected hosts via the OS resolver,
+//! DNS SRV for Kerberos and AD controller discovery. Resolve selected hosts via the OS resolver,
 //! never trust additional address records in a service response.
 use super::{dns, format, vec, Result, String, Vec};
 const BAD: &str = "Ungültige DNS-SRV-Antwort";
@@ -11,12 +11,21 @@ pub(crate) struct Target {
     weight: u16,
 }
 pub(crate) fn query(domain: &str, id: u16) -> Result<Vec<u8>> {
-    if !dns(domain) || domain.len() > 238 {
+    query_for("_kerberos._tcp", domain, id)
+}
+
+pub(crate) fn query_for(service: &str, domain: &str, id: u16) -> Result<Vec<u8>> {
+    if !dns(domain)
+        || service.len() + 1 + domain.len() > 253
+        || !service
+            .split('.')
+            .all(|label| (1..=63).contains(&label.len()))
+    {
         return Err(BAD);
     }
     let mut q = id.to_be_bytes().to_vec();
     q.extend([1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
-    for label in format!("_kerberos._tcp.{domain}").split('.') {
+    for label in format!("{service}.{domain}").split('.') {
         q.push(label.len() as u8);
         q.extend(label.as_bytes());
     }
@@ -75,13 +84,24 @@ pub(crate) fn parse(
     p: &[u8],
     domain: &str,
     id: u16,
+    random: impl FnMut() -> Result<u32>,
+) -> Result<Vec<Target>> {
+    parse_for(p, "_kerberos._tcp", domain, id, random, |_, _| true)
+}
+
+pub(crate) fn parse_for(
+    p: &[u8],
+    service: &str,
+    domain: &str,
+    id: u16,
     mut random: impl FnMut() -> Result<u32>,
+    accept: impl Fn(&str, u16) -> bool,
 ) -> Result<Vec<Target>> {
     if word(p, 0)? != id || word(p, 2)? & 0xfa00 != 0x8000 || word(p, 4)? != 1 {
         return Err(BAD);
     }
     let mut i = 12;
-    let expected = format!("_kerberos._tcp.{domain}");
+    let expected = format!("{service}.{domain}");
     if !name(p, &mut i)?.eq_ignore_ascii_case(&expected)
         || word(p, i)? != 33
         || word(p, i + 2)? != 1
@@ -95,6 +115,9 @@ pub(crate) fn parse(
         _ => return Err(BAD),
     }
     let mut candidates = Vec::new();
+    if word(p, 6)? > 128 {
+        return Err(BAD);
+    }
     for _ in 0..word(p, 6)? {
         let owner = name(p, &mut i)?;
         let srv =
@@ -117,8 +140,11 @@ pub(crate) fn parse(
             if host.is_empty() {
                 return Err(UNAVAILABLE);
             }
-            if port == 0 || !dns(&host) || candidates.len() >= 128 {
+            if port == 0 || !dns(&host) {
                 return Err(BAD);
+            }
+            if !accept(&host, port) {
+                continue;
             }
             candidates.push(Target {
                 name: host,
@@ -128,6 +154,10 @@ pub(crate) fn parse(
             });
         }
         i = end;
+    }
+    if candidates.is_empty() && word(p, 6)? != 0 {
+        // A redirection or rejected target is not an absent SRV record.
+        return Err(BAD);
     }
     // RFC 2782. Exhaust the lowest priority group first, redrawing weights
     // without replacement. Bound the total number of connection attempts.

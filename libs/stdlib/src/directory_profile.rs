@@ -87,7 +87,7 @@ impl<'a> Profile<'a> {
             || domain.is_empty()
             || domain.contains('@')
             || !dn.contains('=')
-            || !group.contains('=')
+            || !(group.contains('=') || (backend == "ad" && group == "@tokenGroups"))
             || host.len() > 253
             || !host.split('.').all(|l| {
                 !l.is_empty()

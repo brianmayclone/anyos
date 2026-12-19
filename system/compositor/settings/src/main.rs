@@ -7,6 +7,9 @@ use libanyui_client as ui;
 use ui::Widget;
 
 mod directory;
+mod domain;
+mod locator;
+mod gpo;
 mod sysvol;
 mod layout;
 mod module_loader;
@@ -74,8 +77,12 @@ fn main() {
     let len = anyos_std::process::getargs(&mut args);
     let command = core::str::from_utf8(&args[..len]).unwrap_or("");
     let mode = command.split_whitespace().last().unwrap_or("");
-    if matches!(mode, "--directory" | "--directory-setup") && anyos_std::process::getuid() == 0 {
-        directory::run(mode == "--directory-setup");
+    if matches!(mode, "--machine" | "--directory" | "--directory-setup") && anyos_std::process::getuid() == 0 {
+        directory::machine::run(mode == "--directory-setup");
+        return;
+    }
+    if mode == "--directory-advanced" && anyos_std::process::getuid() == 0 {
+        directory::run();
         return;
     }
     let start_page = match mode {

@@ -8,6 +8,8 @@ use core::{
 };
 use libanyui_client as ui;
 use ui::Widget;
+#[path = "machine.rs"]
+pub mod machine;
 
 #[allow(dead_code)]
 mod syntax {
@@ -246,7 +248,11 @@ impl Form {
         for (i, j) in [(0, 3), (2, 1), (3, 2), (4, 4), (5, 5)] {
             self.fields[i].set_text(fields[j]);
         }
-        self.group_field.set_text(fields[6]);
+        self.group_field.set_text(if fields[6] == "@tokenGroups" {
+            ""
+        } else {
+            fields[6]
+        });
         self.domain
             .set_text(fields[3].split_once('@').map(|x| x.1).unwrap_or(""));
         for &opt in &fields[7..] {
@@ -315,8 +321,11 @@ impl Form {
             }
         }
         let [upn, netbios, host, pin, dn, id] = self.fields.map(read);
-        let group = read(self.group_field);
         let ad = self.backend.selected_index() == Some(0);
+        let mut group = read(self.group_field);
+        if ad && group.is_empty() {
+            group = String::from("@tokenGroups");
+        }
         if [&upn, &netbios, &host, &pin, &dn, &id, &group]
             .iter()
             .any(|x| {
@@ -475,7 +484,7 @@ impl Form {
     }
 }
 
-pub fn run(first: bool) {
+pub fn run() {
     let win = ui::Window::new_with_flags(
         tr("Directory accounts", "Domänenkonten"),
         -1,
@@ -485,13 +494,7 @@ pub fn run(first: bool) {
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
     let tc = ui::theme::colors();
-    win.add(&label(
-        tr("Work or school", "Arbeit oder Schule"),
-        28,
-        16,
-        268,
-        22,
-    ));
+    win.add(&label("AD / LDAP", 28, 16, 268, 22));
     let selector = ui::ComboBox::new();
     selector.set_position(308, 18);
     selector.set_size(320, 32);
@@ -551,8 +554,11 @@ pub fn run(first: bool) {
     ];
     let group_field = field(
         &account,
-        tr("Required group DN", "Gruppen-DN"),
-        "CN=Allowed,OU=Groups,DC=lab,DC=test",
+        tr("Group DN", "Gruppen-DN"),
+        tr(
+            "AD uses domain policy by default",
+            "AD nutzt standardmäßig die Domänenrichtlinie",
+        ),
         322,
         1024,
     );
@@ -755,8 +761,5 @@ pub fn run(first: bool) {
             ui::quit();
         }
     });
-    if first {
-        anyos_std::fs::unlink("/System/users/directory-setup");
-    }
     ui::run();
 }

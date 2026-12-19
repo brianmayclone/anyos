@@ -5,7 +5,7 @@
 
 mod profile_digest;
 mod provision;
-pub use provision::{configure, disable, disabled_profile, domain};
+pub use provision::{configure, disable, disabled_profile, domain, sync_rights};
 use crate::sync::spinlock::Spinlock;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -314,7 +314,15 @@ fn checked_profile(entry: &UserEntry) -> Option<Vec<u8>> {
     if st.file_type != crate::fs::file::FileType::Directory || st.is_symlink ||
         (st.uid, st.gid, st.mode) != (uid, uid, 0xF00) { return None; }
     let path = alloc::format!("/System/users/directory/{}.conf", uid);
-    let st = crate::fs::vfs::lstat(&path).ok()?;
+    // During a policy transaction the passwd digest selects one of two
+    // immutable generations. Only the matching file can authorize login.
+    read_profile(&path, digest).or_else(|| {
+        read_profile(&alloc::format!("/System/users/directory/{}.policy.conf", uid), digest)
+    })
+}
+
+fn read_profile(path: &str, digest: &str) -> Option<Vec<u8>> {
+    let st = crate::fs::vfs::lstat(path).ok()?;
     if st.size > 4096 || st.uid != 0 || st.is_symlink ||
         st.file_type != crate::fs::file::FileType::Regular || st.mode & 0xEE != 0 { return None; }
     let bytes = crate::fs::vfs::read_file_to_vec(&path).ok()?;

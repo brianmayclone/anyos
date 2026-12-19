@@ -1,51 +1,14 @@
 //! RFC 4511 LDAPv3 over pinned TLS. Only base-object searches with a configured
-//! immutable ID and mandatory direct group membership are accepted.
+//! immutable ID and either direct membership or a verified AD token are accepted.
 use alloc::{vec, vec::Vec};
 
 include!("../../../../libs/stdlib/src/directory_profile.rs");
-pub trait Transport {
-    fn send(&mut self, bytes: &[u8]) -> Option<()>;
-    fn read(&mut self, bytes: &mut [u8]) -> Option<()>;
-}
-
-fn header(v: &mut Vec<u8>, tag: u8, n: usize) {
-    v.push(tag);
-    if n < 128 {
-        v.push(n as u8)
-    } else if n < 256 {
-        v.extend([129, n as u8])
-    } else {
-        v.push(130);
-        v.extend((n as u16).to_be_bytes())
-    }
-}
-fn tlv(tag: u8, data: &[u8]) -> Vec<u8> {
-    let mut v = vec![];
-    header(&mut v, tag, data.len());
-    v.extend(data);
-    v
-}
-fn packet(id: u8, op: u8, data: &[u8]) -> Vec<u8> {
-    let mut v = vec![2, 1, id];
-    v.extend(tlv(op, data));
-    tlv(48, &v)
-}
-fn take<'a>(p: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
-    if p.first() != Some(&tag) {
-        return None;
-    }
-    let (n, i) = match *p.get(1)? {
-        n @ 0..=127 => (n as usize, 2),
-        129 => (*p.get(2)? as usize, 3),
-        130 => (u16::from_be_bytes([*p.get(2)?, *p.get(3)?]) as usize, 4),
-        _ => return None,
-    };
-    let (body, next) = p.split_at_checked(i + n)?;
-    *p = next;
-    Some(&body[i..])
-}
+#[path = "ldap_wire.rs"]
+mod wire;
+pub use wire::Transport;
+use wire::{header, packet, take, tlv};
 fn response(io: &mut impl Transport, id: u8, op: u8, expected: &[u8]) -> Option<Vec<u8>> {
-    let values = read_values(io, id, op, expected)?;
+    let values = read_values(io, id, op, expected, false)?;
     if expected.is_empty() {
         return values.is_empty().then(Vec::new);
     }
@@ -54,7 +17,13 @@ fn response(io: &mut impl Transport, id: u8, op: u8, expected: &[u8]) -> Option<
     }
     values.into_iter().next()
 }
-fn read_values(io: &mut impl Transport, id: u8, op: u8, expected: &[u8]) -> Option<Vec<Vec<u8>>> {
+fn read_values(
+    io: &mut impl Transport,
+    id: u8,
+    op: u8,
+    expected: &[u8],
+    optional: bool,
+) -> Option<Vec<Vec<u8>>> {
     let mut h = [0; 2];
     io.read(&mut h)?;
     if h[0] != 48 {
@@ -91,7 +60,7 @@ fn read_values(io: &mut impl Transport, id: u8, op: u8, expected: &[u8]) -> Opti
             return None;
         }
         let mut attrs = take(&mut body, 48)?;
-        if !expected.is_empty() {
+        if !expected.is_empty() && !(optional && attrs.is_empty()) {
             let mut attr = take(&mut attrs, 48)?;
             if !take(&mut attr, 4)?.eq_ignore_ascii_case(expected) {
                 return None;
@@ -151,17 +120,21 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
     let mut search = tlv(4, p.dn);
     // baseObject, neverDerefAliases, one entry, five seconds, typesOnly false.
     search.extend([10, 1, 0, 10, 1, 0, 2, 1, 1, 2, 1, 5, 1, 1, 0]);
+    let managed = p.group == b"@tokenGroups";
     let mut tests = vec![];
     for (name, value) in [
         (p.attribute, p.id.as_slice()),
         (b"memberOf" as &[u8], p.group),
     ] {
+        if managed && name == b"memberOf" {
+            continue;
+        }
         let mut term = tlv(4, name);
         term.extend(tlv(4, value));
         tests.extend(tlv(0xa3, &term))
     }
     search.extend(tlv(0xa0, &tests));
-    let attribute: &[u8] = if p.require_hours {
+    let attribute: &[u8] = if p.require_hours || managed {
         b"logonHours"
     } else {
         b"1.1"
@@ -169,9 +142,22 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
     let filter = search.len();
     search.extend(tlv(48, &tlv(4, attribute)));
     io.send(&packet(2, 0x63, &search))?;
-    let hours = response(io, 2, 0x64, if p.require_hours { attribute } else { &[] })?;
+    // A managed AD account has unrestricted hours only when the attribute
+    // is absent. Empty, malformed, duplicate or ranged values are errors.
+    let hours = if managed {
+        let values = read_values(io, 2, 0x64, attribute, true)?;
+        if values.len() > 1 || (p.require_hours && values.is_empty()) {
+            return None;
+        }
+        values.into_iter().next()
+    } else if p.require_hours {
+        Some(response(io, 2, 0x64, attribute)?)
+    } else {
+        response(io, 2, 0x64, &[])?;
+        None
+    };
     response(io, 2, 0x65, &[])?;
-    if p.require_hours {
+    if let Some(hours) = hours {
         // Use the time on this authenticated controller, never a user-set timezone.
         let mut root = tlv(4, &[]);
         root.extend([10, 1, 0, 10, 1, 0, 2, 1, 1, 2, 1, 5, 1, 1, 0]);
@@ -182,13 +168,13 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
         response(io, 3, 0x65, &[])?;
         allowed(&hours, &time)?;
     }
-    if p.allow.is_some() || p.deny.is_some() {
+    if managed || p.allow.is_some() || p.deny.is_some() {
         // Reuse the same base DN, immutable objectGUID and membership filter.
         let mut query = |id, attr: &[u8]| {
             search.truncate(filter);
             search.extend(tlv(48, &tlv(4, attr)));
             io.send(&packet(id, 0x63, &search))?;
-            let result = read_values(io, id, 0x64, attr)?;
+            let result = read_values(io, id, 0x64, attr, false)?;
             response(io, id, 0x65, &[])?;
             Some(result)
         };
@@ -199,7 +185,7 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
         let groups = query(5, b"tokenGroups")?;
         if groups.is_empty()
             || groups.iter().any(|g| {
-                g.len() < 8 || g[0] != 1 || g[1] > 15 || g.len() != 8 + 4 * usize::from(g[1])
+                g.len() < 12 || g[0] != 1 || g[1] > 15 || g.len() != 8 + 4 * usize::from(g[1])
             })
         {
             return None;
@@ -353,6 +339,44 @@ mod ad_responses {
         for extra in ["|deny=", "|allow=bad", "|logonHours"] {
             assert!(Profile::parse(&format!("{line}{extra}"), "alice@lab.test").is_none());
         }
+    }
+
+    #[test]
+    fn managed_profiles_require_a_complete_ad_token_even_without_gpo() {
+        let line = format!(
+            "ad|dc.lab.test|{}|alice@lab.test|CN=Alice|{}|@tokenGroups",
+            "11".repeat(32),
+            "aa".repeat(16)
+        );
+        let p = Profile::parse(&line, "alice@lab.test").unwrap();
+        let ldap = format!("ldap|dc.lab.test|{}|alice@lab.test|CN=Alice|00000000-0000-0000-0000-000000000001|@tokenGroups","11".repeat(32));
+        assert!(Profile::parse(&ldap, "alice@lab.test").is_none());
+        let mut sid = vec![1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0];
+        sid.extend([1u32, 2, 3, 513].iter().flat_map(|n| n.to_le_bytes()));
+        let mut user = sid.clone();
+        user[24..].copy_from_slice(&1001u32.to_le_bytes());
+        let check = |hours: Vec<u8>, id: &[u8], groups: Vec<u8>| {
+            let ok = [10, 1, 0, 4, 0, 4, 0];
+            let mut r = Reply(packet(1, 0x61, &ok));
+            for (n, attr) in [(2, hours), (4, attribute(b"objectSid", id)), (5, groups)] {
+                let mut e = tlv(4, b"CN=Alice");
+                e.extend(tlv(48, &attr));
+                r.0.extend(packet(n, 0x64, &e));
+                r.0.extend(packet(n, 0x65, &ok));
+            }
+            verify(&mut r, &p, b"test").is_some()
+        };
+        let groups = attribute(b"tokenGroups", &sid);
+        assert!(check(vec![], &user, groups.clone()));
+        assert!(!check(vec![], &user[..16], groups.clone()));
+        assert!(!check(vec![], &user, vec![]));
+        assert!(!check(vec![], &user, attribute(b"tokenGroups", &sid[..8])));
+        assert!(!check(
+            vec![],
+            &user,
+            attribute(b"tokenGroups;range=0-1", &sid)
+        ));
+        assert!(!check(attribute(b"logonHours", &[]), &user, groups));
     }
 
     #[test]

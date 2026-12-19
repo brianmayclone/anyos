@@ -1,4 +1,5 @@
-//! Read one explicitly selected computer policy. The caller must separately
+//! Read a selected policy or a versioned set over one signed connection.
+//! The caller must separately
 //! authorize the operation locally, clear its input fields and validate the
 //! final profile (including its 4096-byte limit) before an atomic update.
 //! No GPO discovery, filter evaluation, DFS redirects or cached credentials.
@@ -196,9 +197,7 @@ fn rights(text: &str) -> ResultOf<String> {
             }
         }
     }
-    if out.is_empty() {
-        return Err("No supported interactive logon rights found.");
-    }
+
     if out.len() >= 4096 {
         return Err("Policy exceeds the profile limit.");
     }
@@ -216,7 +215,11 @@ fn snapshot(
     if before != after {
         return Err("The policy changed during download. Try again.");
     }
-    Ok((before, rights(&inf)?))
+    let suffix = rights(&inf)?;
+    if suffix.is_empty() {
+        return Err("No supported interactive logon rights found.");
+    }
+    Ok((before, suffix))
 }
 
 #[cfg(not(test))]
@@ -258,6 +261,67 @@ pub fn fetch(
     user: &str,
     password: &str,
 ) -> Result<(u32, anyos_std::String), &'static str> {
+    policy_dir("", domain, guid)?;
+    with_share(host, user, password, |root| {
+        snapshot(&policy_dir(root, domain, guid)?, read_text)
+    })
+}
+
+pub(crate) fn batch(
+    root: &str,
+    domain: &str,
+    policies: &[(String, u32)],
+    mut read: impl FnMut(&str, usize) -> ResultOf<String>,
+) -> ResultOf<Vec<String>> {
+    let mut result = Vec::new();
+    let mut versions = Vec::new();
+    for (guid, expected) in policies {
+        let base = policy_dir(root, domain, guid)?;
+        let ini = format!("{base}/GPT.INI");
+        if version(&read(&ini, 16384)?)? != *expected {
+            return Err("Directory and SYSVOL policy versions differ.");
+        }
+        versions.push((ini, *expected));
+        // A policy is empty only when both directory and disk versions are zero.
+        let suffix = if *expected == 0 {
+            String::new()
+        } else {
+            rights(&read(&format!("{base}{TEMPLATE}"), MAX_TEMPLATE)?)?
+        };
+        result.push(suffix);
+    }
+    // A previous template can change while a later one is downloading.
+    for (ini, expected) in versions {
+        if version(&read(&ini, 16384)?)? != expected {
+            return Err("The policy changed during download. Try again.");
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(not(test))]
+pub fn fetch_set(
+    host: &str,
+    domain: &str,
+    policies: &[(String, u32)],
+    user: &str,
+    password: &str,
+) -> ResultOf<Vec<String>> {
+    for (guid, _) in policies {
+        policy_dir("", domain, guid)?;
+    }
+    with_share(host, user, password, |root| {
+        batch(root, domain, policies, read_text)
+    })
+}
+
+#[cfg(not(test))]
+fn with_share<T>(
+    host: &str,
+    user: &str,
+    password: &str,
+    read: impl FnOnce(&str) -> ResultOf<T>,
+) -> ResultOf<T> {
     use anyos_std::{fs, net, process, sys};
     if !dns_name(host)
         || user.trim().is_empty()
@@ -278,7 +342,7 @@ pub fn fetch(
         process::getuid(),
         u64::from_le_bytes(nonce)
     );
-    let base = policy_dir(&root, domain, guid)?;
+
     let mut ip = [0; 4];
     if let Ok(addr) = host.parse::<core::net::Ipv4Addr>() {
         ip = addr.octets();
@@ -306,7 +370,7 @@ pub fn fetch(
     if mounted != 0 {
         return Err("Cannot open a signed SYSVOL connection.");
     }
-    let result = snapshot(&base, read_text);
+    let result = read(&root);
     if fs::umount(&root) != 0 {
         return Err("Cannot unmount SYSVOL. Disconnect it from Finder.");
     }
@@ -388,7 +452,10 @@ mod tests {
         ] {
             assert!(rights(&format!("{INF}{extra}")).is_err());
         }
-        assert!(rights("[Privilege Rights]\nSeNetworkLogonRight=*S-1-1-0").is_err());
+        assert_eq!(
+            rights("[Privilege Rights]\nSeNetworkLogonRight=*S-1-1-0").unwrap(),
+            ""
+        );
         assert!(rights(&format!(
             "[Privilege Rights]\nSeInteractiveLogonRight={}*S-1-1-0",
             "*S-1-1-0,".repeat(200)

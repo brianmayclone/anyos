@@ -31,6 +31,7 @@ The following services are configured in `/System/etc/svc/` and started at boot 
 | **vncd** | VNC server (remote desktop) |
 | **vdagent** | SPICE guest agent (clipboard / host integration) |
 | **networkd** | Network configuration daemon (DHCP/static apply, link monitoring) |
+| **domain-sync** | Refresh supported interactive AD logon rights on enrolled machines |
 | **dnsd** | DNS resolver daemon (cache, hosts integration, stats/reload IPC) |
 
 ### System Daemons (non-svc)
@@ -273,6 +274,7 @@ The following daemons already publish lifecycle state through `libsvc`:
 - `vdagent`
 - `networkd`
 - `dnsd`
+- `domain-sync`
 
 `sshd` is still a legacy non-Rust daemon and currently remains thread-liveness based.
 
@@ -657,3 +659,33 @@ fn main() {
 ```
 
 Messages appear in `/System/logs/system.log` and the Event Viewer within the configured flush interval (default 5 seconds).
+
+## Domain policy refresh
+
+`domain-sync` starts after the network and DNS services. Readiness reports
+that the process has started. It does not delay local sign-in while waiting
+for the domain controller. A joined machine attempts a refresh at boot and
+every 90–120 minutes thereafter. Failures retry after 1, 2, 4, 8 and then
+15 minutes. A change to the machine record's size or modification time
+wakes the timer within 30 seconds.
+
+An administrator can run `/System/bin/domain-sync --once` to request an
+immediate refresh. No arguments carry credentials. The command returns 1
+on failure and 0 for a successful refresh or an unconfigured machine.
+AMI reports `svc.domain-sync.health` as `current`, `unconfigured`,
+`refresh-failed` or `update-failed`. A successful refresh also records
+`svc.domain-sync.last_success` in RTC time and
+`svc.domain-sync.profiles_changed` for the current boot.
+
+Only active AD profiles matching the DNS suffix, NetBIOS domain, controller
+and certificate pin take part. Each explicitly defined console right replaces
+its previous assignment, including an explicit empty list. Omitted rights
+and logon hours stay unchanged. Local accounts, LDAP accounts and disabled
+profiles remain outside the update. An empty or unresolved policy selection
+leaves the previous rights in place.
+
+During a batch update the kernel writes the inactive profile generation
+(`UID.conf` or `UID.policy.conf`) for every changed account before replacing
+the password database once. Its recorded digest identifies the active
+generation. Use Settings to edit the active profile. See
+[directory login](directory-login.md) for scope and recovery.

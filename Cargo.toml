@@ -22,6 +22,7 @@ members = [
   "system/daemons/httpd",
   "system/daemons/keyringd",
   "system/daemons/spoold",
+  "system/daemons/domain-sync",
   "system/daemons/logd",
   "system/daemons/lxed",
   "system/daemons/networkd",

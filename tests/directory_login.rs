@@ -91,6 +91,13 @@ fn private_ad() {
     let policy = format!("{}|logonHours", line.trim_end());
     let mode = std::env::var("AD_TEST_MODE").unwrap();
     assert!(matches!(mode.as_str(), "missing" | "allowed" | "closed"));
+    let managed = |text: &str| {
+        let mut fields = text.trim_end().split('|').collect::<Vec<_>>();
+        fields[6] = "@tokenGroups";
+        fields.join("|")
+    };
+    assert_eq!(check_port(&managed(&line), &pass, 636), mode != "closed");
+    assert_eq!(check_port(&managed(&policy), &pass, 636), mode == "allowed");
     if mode != "closed" {
         assert!(check_port(&line, &pass, 636), "base AD bind and search");
     }
@@ -112,6 +119,11 @@ fn private_ad() {
         ] {
             let imported = std::fs::read_to_string(case).unwrap();
             assert_eq!(check_port(&imported, &pass, 636), expected, "{case}");
+            assert_eq!(
+                check_port(&managed(&imported), &pass, 636),
+                expected,
+                "managed {case}"
+            );
         }
         assert!(!check_port(
             &policy.replace("CN=allowed,", "CN=denied,"),

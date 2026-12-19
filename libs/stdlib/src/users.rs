@@ -124,3 +124,13 @@ pub fn directory_domain(uid: u16, buf: &mut [u8]) -> Option<&str> {
     let n = syscall5(SYS_CONFIGURE_DIRECTORY, uid as u64, 0, 1, buf.as_mut_ptr() as u64, buf.len() as u64);
     core::str::from_utf8(buf.get(..n as usize)?).ok()
 }
+
+/// Replace supported interactive rights on matching active AD accounts as
+/// one database update. Returns changed count or u32::MAX. Root only.
+pub fn sync_directory_rights(dns: &str, domain: &str, dc: &str, pin: &str, rights: &str) -> u32 {
+    if [dns, domain, dc, pin, rights].iter().any(|v| v.is_empty() || v.len() > 4096 || v.contains('\0')) {
+        return u32::MAX;
+    }
+    let request = [dns, domain, dc, pin, rights].join("\0");
+    syscall5(SYS_CONFIGURE_DIRECTORY, 0, 0, 2, request.as_ptr() as u64, request.len() as u64)
+}

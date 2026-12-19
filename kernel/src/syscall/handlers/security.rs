@@ -561,6 +561,11 @@ pub fn sys_configure_directory(id: u64, domain_ptr: u64, len: u64, ptr: u64, siz
     }
     let uid = id as u16;
     if domain_ptr == 0 {
+        if id == 0 && len == 2 {
+            return copy_user_bytes(ptr, size as usize, 4800)
+                .and_then(|bytes| users::sync_rights(core::str::from_utf8(&bytes).ok()?))
+                .unwrap_or(u32::MAX);
+        }
         if ptr == 0 && size == 0 && len == 0 {
             return if users::disable(uid) { 0 } else { u32::MAX };
         }

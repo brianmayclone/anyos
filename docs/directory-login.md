@@ -6,9 +6,9 @@ The graphical login picker supports provisioned accounts from LDAP and Active Di
 
 ## Set up a directory account
 
-| Installation assistant | Directory accounts in Settings |
+| Installation assistant | Automatic controller discovery |
 |:---:|:---:|
-| [![Welcome screen with the three setup steps](../assets/screenshots/anyos-installer-welcome.png)](../assets/screenshots/anyos-installer-welcome.png) | [![Settings showing the AD account form and profile import](../assets/screenshots/anyos-directory-accounts.png)](../assets/screenshots/anyos-directory-accounts.png) |
+| [![Welcome screen with the three setup steps](../assets/screenshots/anyos-installer-welcome.png)](../assets/screenshots/anyos-installer-welcome.png) | [![Settings after entering a domain with a trusted enterprise CA](../assets/screenshots/anyos-domain-join.png)](../assets/screenshots/anyos-domain-join.png) |
 
 On a fresh **legacy BIOS** installation, create the local administrator
 password and select **Set up Active Directory or LDAP after first sign-in**.
@@ -19,6 +19,75 @@ On an installed system, sign in as **root** and open **Settings → Profile →
 AD / LDAP**. Scroll below the password controls if necessary. Only the local
 administrator can manage these accounts. Use a protected administrator
 account and retain local access for recovery.
+
+### Join Active Directory
+
+1. Connect to the organization’s network and use its DNS server. Enter the
+   DNS domain, for example `lab.test`, and choose **Continue**.
+2. Check the discovered controller and computer name. A managed CA verifies
+   the server automatically. Without one, confirm the certificate with IT
+   over an independent channel before selecting **Trust this server certificate**.
+   Discovery sends no password.
+3. Enter a username or its principal name and the domain password. Choose
+   **Join**. The account needs permission to create a computer in the domain's
+   default computer container. anyOS discovers the NetBIOS domain, container,
+   user DN and object GUID. It creates a new workstation account, authenticates
+   as that computer and reads the applicable policies before enabling login.
+   An existing computer account is never overwritten.
+4. Sign out and select the account. The same account remains available after
+   restart. **Add account** on a joined computer enrolls another user.
+   A separate local administrator still manages this list.
+
+The controller validates credentials at sign-in. anyOS checks the user's
+immutable object identity, current group SIDs from `tokenGroups`, any assigned
+logon hours and the computer's interactive logon rights. A deny takes
+precedence. No local group filter is needed. Domain group names do not
+grant local administrator privileges. Each account gets a private UID and
+home. Login requires connectivity, even when policies are cached.
+
+### Managed deployment
+
+- Provide DNS SRV records for `_ldap._tcp.dc._msdcs.<domain>` or the
+  fallback `_ldap._tcp.<domain>` and an IPv4 address for each controller.
+  The client selects in-domain LDAP targets, then uses LDAPS on TCP 636.
+  Allow signed SMB2 on TCP 445 to the same controller.
+- Deploy the trusted issuing CA as a DER certificate at
+  `/System/users/directory/ca.der` before enrollment. Use root ownership
+  and mode `0xF00` on the directory and file. With this file present, a
+  failed certificate chain, name or time check stops discovery. Set the
+  system clock first. After enrollment the controller and leaf are pinned.
+  Certificate rotation and controller migration need administrator planning.
+- Use the computer hostname or let the wizard generate a unique name.
+  User principal names currently require the same DNS suffix, ASCII and
+  at most 31 bytes. Use a user with a populated userPrincipalName.
+- The [computer password](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/6e803168-f140-4d23-b2d3-c3a8ab5917d2)
+  is randomly generated. Treat the root-only `machine.conf` and any
+  `machine.pending` as secrets. Do not copy enrolled machines into images.
+  A pending join can resume by checking the saved machine identity.
+  Resolve ambiguous server failures with the domain administrator before
+  reusing a computer name. The joining user's password is never persisted.
+
+### Automatic computer policy
+
+At enrollment, at startup and every 90–120 minutes, anyOS evaluates domain
+and OU links, link order, blocked inheritance, enforced links, computer
+flags, and the computer's Read and Apply permissions. After checking version
+numbers in AD and SYSVOL it merges the supported assignments from
+`GptTmpl.inf` in precedence order. Choose **Sync policies** for an immediate
+refresh. See [service health and retries](services.md#domain-policy-refresh).
+
+The supported assignments are `SeInteractiveLogonRight` and
+`SeDenyInteractiveLogonRight`. An explicit empty allow list denies everyone.
+An omitted right retains its last assignment on existing profiles. Failed
+or ambiguous refreshes keep the last applied rights. Review stale policies
+after a failed refresh. The service updates matching active profiles in
+one batch. Changes apply at the next login. It does not terminate sessions.
+Site links, WMI filters, cross-forest policies and general Windows client
+extensions are outside this scope. Unsupported filters can block refresh.
+
+### Advanced LDAP and manual profiles
+
+Choose **Advanced** for standalone LDAP, manual profiles or maintenance.
 
 1. Choose **Add account**. Use **Import profile** with a trusted, password-free
    configuration from your administrator, or enter the fields manually.
@@ -38,12 +107,12 @@ Select an existing profile to change its server, certificate pin, user DN,
 required group or policy. The provider, principal, object identifier and
 NetBIOS domain stay bound to the identity. **Disable** requires confirmation
 and prevents future sign-ins. **Reactivate** keeps the original UID and home.
-An active desktop remains open until sign-out. The device does not acquire
-an AD computer account or a Kerberos single sign-on session.
+An active desktop remains open until sign-out. Manual enrollment alone does
+not join the computer.
 
 ## Read a policy from SYSVOL
 
-Open **Group Policy** from an AD profile. Check the server shown at the
+Under **Advanced**, open **Group Policy** from an AD profile. Check the server shown at the
 top. Enter the DNS domain, the GUID of one applicable computer GPO and
 a separate account with read access to SYSVOL. Confirm the trusted source,
 then choose **Read SYSVOL**. Return to the account and choose **Save**
@@ -61,8 +130,7 @@ aborts the import. The result shows the template version and assignment
 counts. Zero means an explicit empty list. A dash means the right is absent.
 
 This is a manual snapshot of one policy. Select the effective policy with
-the domain administrator. The device does not combine GPOs or follow later
-edits automatically. Repeat the read and save operation to refresh the rights.
+the domain administrator. On a standalone device repeat the read and save operation to refresh the rights. A joined device can replace this snapshot at its next automatic refresh.
 Use the [offline importer](#prepare-a-deployment) for a merged export.
 
 ## Provision an account
@@ -77,7 +145,10 @@ For offline image provisioning, use an administrator-controlled image or mainten
 ldap|dc.lab.test|PIN|alice@lab.test|uid=alice,dc=lab,dc=test|UUID|cn=allowed,dc=lab,dc=test
 ```
 
-For an AD account the line has this form.
+For an AD account the line can include a legacy direct group requirement.
+The wizard uses `@tokenGroups` in the final field instead. Leave the AD group
+field empty in **Advanced** to use the current AD security token. Plain
+LDAP profiles still require a group DN.
 
 ```text
 ad|dc.lab.test|PIN|alice@lab.test|CN=Alice,OU=People,DC=lab,DC=test|GUID|CN=Allowed,OU=Groups,DC=lab,DC=test
@@ -169,15 +240,14 @@ SID belongs to the domain. Check each SID against the intended AD object.
 Unrelated settings are ignored. Missing rights add no restriction. Import
 a complete effective export from the base profile on each change to
 avoid dropping a previous restriction. Treat the export as administrator
-input and protect its provenance. There is no [automatic SYSVOL fetch](https://github.com/brianmayclone/anyos/issues/993),
-periodic refresh or offline login cache. Membership is read again at each
+input and protect its provenance. Joined computers use [automatic policy refresh](#automatic-computer-policy). There is no offline login cache. Membership is read again at each
 new login. Existing sessions are unaffected.
 
 ## Policy coverage
 
 | Control | Current behavior | Integration still required |
 |---|---|---|
-| Interactive logon rights | Imported from SYSVOL or file per AD profile, checked online | Domain-wide assignment and refresh |
+| Interactive logon rights | Automatic computer policy or manual import, checked online | Site and cross-forest policy |
 | Sign-in hours and direct group membership | Directory attributes checked online | Active session revocation |
 | Domain password and lockout rules | The directory decides whether a bind succeeds | Password changes and expiration prompts in anyOS |
 | SMB client signing | Required for private [Finder connections](smb.md) | Machine policy controlling guest access and encryption |
@@ -206,7 +276,7 @@ new login. Existing sessions are unaffected.
 
 The kernel rejects local password checks and local password changes on directory records. The root login process retrieves only a matching, bounded profile. It checks the pinned TLS connection on port 636 before attempting a [simple LDAP bind](https://www.rfc-editor.org/rfc/rfc4513.html). A [base-object search](https://www.rfc-editor.org/rfc/rfc4511.html) checks the immutable object identifier and direct memberOf value. A missing group, inaccessible attribute, referral, server error or offline controller denies access. The server must support memberOf and permit the user to evaluate this filter. The profile membership filter requires a direct match.
 
-WXE exposes the effective account through GetUserNameW and both SAM-compatible and principal-name forms of GetUserNameExW. Passwords and login tickets are not forwarded to Windows programs. Machine domain join, Kerberos SSO, Windows filesystem SID mapping, full GPO processing and live revocation of active sessions are outside this implementation.
+WXE exposes the effective account through GetUserNameW and both SAM-compatible and principal-name forms of GetUserNameExW. Passwords and login tickets are not forwarded to Windows programs. Windows Netlogon secure channels, automatic machine password rotation, Kerberos SSO, Windows filesystem SID mapping, full GPO processing and live revocation of active sessions are outside this implementation.
 
 Run `bash tests/directory_login.sh` on a Linux host with Clang, stable Rust, OpenSSL, slapd with MDB and memberOf, LDAP utilities and the built BearSSL archive. The test starts an isolated loopback directory, checks login and denial cases, and exercises WXE name formatting.
 
@@ -226,3 +296,12 @@ separate signed Samba SYSVOL test matched the offline import and rejected
 an unsupported assignment and a mid-read version change. The firmware
 test used a prepared first-login request on a UEFI overlay. A complete
 legacy BIOS install with the new option remains unverified.
+
+
+Run `bash tests/directory_ad.sh --join` for account creation, duplicate
+rejection and machine authentication. The integrated guest test on
+`06f15fd3c489` with updated components used a private DNS fixture, a
+Samba AD controller and its signed SYSVOL. A managed CA allowed enrollment
+without manual trust. After reboot, sign-in opened a private desktop.
+A server-side deny for the user's group blocked the next sign-in after
+boot refresh. Removing the deny restored access on the following boot.

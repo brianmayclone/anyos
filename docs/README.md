@@ -8,7 +8,7 @@
 |---|---|
 | Set up a desktop | [Account pictures](profile-art.md) · [Applications](applications.md) · [System updates](system-updates.md) |
 | Check app compatibility | [Linux, Windows and Android test results](app-compatibility.md) |
-| Configure a managed desktop | [LDAP and AD sign-in](directory-login.md) · [Console policy](directory-login.md#import-interactive-logon-rights) · [Network folders](smb.md) |
+| Configure a managed desktop | [Join Active Directory](directory-login.md#join-active-directory) · [Automatic console policy](directory-login.md#automatic-computer-policy) · [LDAP](directory-login.md#advanced-ldap-and-manual-profiles) · [Network folders](smb.md) |
 | Install apps | [App Store](app-store.md) · [Open installed Linux apps in Finder](lxe/cli.md#desktop-applications-in-finder) |
 | Run Linux software | [LXE setup](lxe/README.md) · [App guides](lxe/cli.md) · [OpenGL](lxe/glx.md) |
 | Run Android apps and games | [AXE preview and compatibility](axe/README.md) |

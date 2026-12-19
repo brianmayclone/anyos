@@ -469,7 +469,7 @@ These syscalls require prior `register_compositor()` call (first caller wins).
 | 233 | `set_identity` | uid | 0 or error | Set uid/gid on calling process. Root only |
 | 234 | `chpasswd` | data_ptr | 0 or error | Change password. data_ptr: 3 u64 pointers [username, old_pass, new_pass] |
 | 722 | `directory_profile` | uid, output, capacity | bytes or error | Root only. Read the verified active login profile. A null output and zero capacity query active directory status. |
-| 724 | `configure_directory` | uid, domain, domain_len, data, size | UID, zero, bytes or error | Root and system capability required. Enroll with UID zero or update the same identity with an existing UID. Pass a UTF-8 [directory profile](directory-login.md) up to 4096 bytes. Zero all arguments after a nonzero UID to disable without releasing its home or UID. With null domain and a writable buffer, domain_len zero reads a disabled profile and one reads the NetBIOS domain. |
+| 724 | `configure_directory` | uid, domain, domain_len, data, size | UID, zero, bytes or error | Root and system capability required. Enroll with UID zero or update the same identity with an existing UID. Pass a UTF-8 [directory profile](directory-login.md) up to 4096 bytes. Zero all arguments after a nonzero UID to disable without releasing its home or UID. With null domain and a writable buffer, domain_len zero reads a disabled profile and one reads the NetBIOS domain. With UID zero, null domain and domain_len two, data contains NUL-separated DNS domain, NetBIOS domain, controller, pin and rights suffix without a trailing NUL. The return value is the number of updated profiles or an error. |
 
 ## App Permissions
 

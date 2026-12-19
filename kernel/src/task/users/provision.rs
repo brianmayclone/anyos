@@ -96,6 +96,9 @@ fn stage(path: &str, data: &[u8], mode: u16) -> Option<()> {
         .then_some(())
 }
 fn publish(path: &str, data: &[u8], mode: u16) -> Option<()> {
+    if !missing(path) && !protected(path, FileType::Regular) {
+        return None;
+    }
     let tmp = format!("{DIR}/record.tmp");
     stage(&tmp, data, mode)?;
     vfs::rename(&tmp, path).ok()?;
@@ -289,4 +292,142 @@ pub(super) fn protect_database() {
             }
         }
     }
+}
+
+/// Stage inactive profile generations, then switch all bindings in one
+/// passwd replacement. A failed stage leaves every previous digest valid.
+pub fn sync_rights(request: &str) -> Option<u32> {
+    use sha2::{Digest, Sha256};
+    let _guard = begin()?;
+    let fields = request.split('\0').collect::<Vec<_>>();
+    let &[dns, domain, dc, pin, suffix] = fields.as_slice() else {
+        return None;
+    };
+    if [dns, domain, dc, pin]
+        .iter()
+        .any(|s| s.is_empty() || s.contains('|') || s.chars().any(char::is_control))
+        || pin.len() != 64
+        || !pin.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let mut allow = None;
+    let mut deny = None;
+    for part in suffix.strip_prefix('|')?.split('|') {
+        match part {
+            _ if part.starts_with("allow=") && allow.is_none() => allow = Some(part),
+            _ if part.starts_with("deny=") && deny.is_none() => deny = Some(part),
+            _ => return None,
+        }
+    }
+    if suffix.chars().any(char::is_control) {
+        return None;
+    }
+    prepare()?;
+    let mut changes = Vec::new();
+    for slot in 0..MAX_USERS {
+        let user = USERS.lock()[slot].clone();
+        if !user.used
+            || !user
+                .directory_domain()
+                .is_some_and(|d| d.eq_ignore_ascii_case(domain))
+            || !user
+                .username_str()
+                .split_once('@')
+                .is_some_and(|(_, d)| d.eq_ignore_ascii_case(dns))
+        {
+            continue;
+        }
+        let bytes = checked_profile(&user)?;
+        let text = core::str::from_utf8(&bytes).ok()?;
+        let mut parts = text.trim_end_matches('\n').split('|');
+        if parts.next()? != "ad"
+            || !parts.next()?.eq_ignore_ascii_case(dc)
+            || !parts.next()?.eq_ignore_ascii_case(pin)
+        {
+            continue;
+        }
+        syntax::Profile::parse(text, user.username_str())?;
+        let mut next = text
+            .trim_end_matches('\n')
+            .split('|')
+            .filter(|s| {
+                !(allow.is_some() && s.starts_with("allow=")
+                    || deny.is_some() && s.starts_with("deny="))
+            })
+            .collect::<Vec<_>>()
+            .join("|");
+        next.push_str(suffix);
+        if text.ends_with('\n') {
+            next.push('\n');
+        }
+        if next.len() > 4096 {
+            return None;
+        }
+        syntax::Profile::parse(&next, user.username_str())?;
+        if next == text {
+            continue;
+        }
+        let digest = user.hash_str().rsplit_once('$')?.1;
+        let primary = format!("{DIR}/{}.conf", user.uid);
+        let path = if read_profile(&primary, digest).is_some() {
+            format!("{DIR}/{}.policy.conf", user.uid)
+        } else {
+            primary
+        };
+        let marker = format!(
+            "!directory${}${:x}",
+            user.directory_domain()?,
+            Sha256::digest(next.as_bytes())
+        );
+        changes.push((slot, user, path, next, marker));
+    }
+    if changes.is_empty() {
+        return Some(0);
+    }
+    let old = vfs::read_file_to_vec(PASS).ok()?;
+    let mode = vfs::lstat(PASS).ok()?.mode;
+    let mut next = String::new();
+    let mut seen = [false; MAX_USERS];
+    for line in core::str::from_utf8(&old).ok()?.lines() {
+        let mut output = String::from(line);
+        if !line.trim().is_empty() && !line.trim().starts_with('#') {
+            let item = parse_passwd_line(line.trim())?;
+            if let Some((slot, user, _, _, marker)) =
+                changes.iter().find(|(_, u, _, _, _)| u.uid == item.uid)
+            {
+                if seen[*slot]
+                    || item.hash_str() != user.hash_str()
+                    || item.username_str() != user.username_str()
+                    || item.gid != user.gid
+                    || item.homedir_str() != user.homedir_str()
+                {
+                    return None;
+                }
+                seen[*slot] = true;
+                output = line.replacen(user.hash_str(), marker, 1);
+            }
+        }
+        next.push_str(&output);
+        next.push('\n');
+    }
+    for (slot, _, path, profile, _) in &changes {
+        if !seen[*slot] {
+            return None;
+        }
+        publish(path, profile.as_bytes(), 0x100)?;
+    }
+    stage(BACKUP, &old, 0x100)?;
+    if publish(PASS, next.as_bytes(), mode).is_none() {
+        let _ = publish(PASS, &old, mode);
+        return None;
+    }
+    {
+        let mut users = USERS.lock();
+        for (slot, _, _, _, marker) in &changes {
+            copy_str_to_buf(marker, &mut users[*slot].password_hash);
+        }
+    }
+    let _ = vfs::delete(BACKUP);
+    Some(changes.len() as u32)
 }

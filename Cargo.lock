@@ -1208,6 +1208,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-sync"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libsvc",
+]
+
+[[package]]
 name = "du"
 version = "0.1.0"
 dependencies = [

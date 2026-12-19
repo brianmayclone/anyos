@@ -410,6 +410,7 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/daemons/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/daemons/rdpd/tls.c"
+  "${CMAKE_SOURCE_DIR}/system/daemons/domain-sync/tls.c"
   "${CMAKE_SOURCE_DIR}/apps/rdpclient/tls.c"
   "${CMAKE_SOURCE_DIR}/third_party/bearssl/inc/*.h"
   "${CMAKE_SOURCE_DIR}/third_party/bearssl/src/*.c"
@@ -1339,6 +1340,7 @@ endif()
 add_rust_user_program(confd)
 add_rust_user_program(keyringd)
 add_rust_user_program(spoold)
+add_rust_user_program(domain-sync)
 add_rust_user_program(contactsd)
 add_rust_user_program(contactmcpd)
 add_rust_user_program(mailmcpd)
