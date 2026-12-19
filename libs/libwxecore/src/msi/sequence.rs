@@ -1,6 +1,6 @@
 //! Component costing for Windows Installer previews and file transactions.
 //! Never run a custom-action binary or assume an unknown condition is true.
-use super::{word, Streams};
+use super::{folders, word, Streams};
 use alloc::{collections::BTreeMap, vec::Vec};
 
 pub(super) struct Step<'a> {
@@ -9,12 +9,17 @@ pub(super) struct Step<'a> {
     pub order: i16,
 }
 
-pub(super) fn steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
+pub(super) fn steps<'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    aliases: &folders::Aliases,
+) -> Option<Vec<Step<'a>>> {
     let steps = ordered_steps(db, pool)?;
-    if steps
-        .windows(2)
-        .any(|p| p[0].order > 0 && p[0].order == p[1].order)
-    {
+    if steps.windows(2).any(|p| {
+        p[0].order > 0
+            && p[0].order == p[1].order
+            && !(aliases.contains_key(p[0].name) && aliases.contains_key(p[1].name))
+    }) {
         return None;
     }
     Some(steps)
@@ -335,6 +340,8 @@ impl Deferred {
 pub struct Preview<'a> {
     pub(super) deferred: Deferred,
     pub(super) script: Vec<super::deferred::Action>,
+    pub(super) aliases: folders::Aliases<'a>,
+    pub(super) assignments: folders::Aliases<'a>,
     pub(super) handled_actions: Vec<&'a str>,
     pub actions: usize,
     pub custom_actions: usize,
@@ -418,6 +425,8 @@ pub(super) fn cost<'a>(
             }
         }
     }
+    let mut aliases = folders::Aliases::new();
+    let mut assignments = folders::Aliases::new();
     let mut handled_actions = Vec::new();
     let mut searched = false;
     for action in &actions {
@@ -452,6 +461,46 @@ pub(super) fn cost<'a>(
             continue;
         }
         if ty != 51 || !identifier(key) || matches!(key, "VersionNT" | "VersionNT64") {
+            continue;
+        }
+        if let Some(folder) = folders::reference(value) {
+            if key == "TARGETDIR"
+                || key == "INSTALLDIR"
+                || (folders::resolve(key).is_some() && key != folder)
+                || matches!(
+                    key,
+                    "ADDLOCAL"
+                        | "ADVERTISE"
+                        | "REMOVE"
+                        | "REINSTALL"
+                        | "INSTALLLEVEL"
+                        | "ALLUSERS"
+                        | "REBOOT"
+                )
+            {
+                if strict {
+                    return None;
+                }
+                continue;
+            }
+            match condition(action.condition, &props) {
+                Some(true) => {
+                    if strict && aliases.contains_key(key) {
+                        return None;
+                    }
+                    aliases.insert(key, folder);
+                    if action.condition.is_empty() {
+                        assignments.insert(action.name, folder);
+                    }
+                    props.insert(key, folders::resolve(folder)?);
+                }
+                Some(false) => (),
+                None if strict => return None,
+                None => {
+                    props.remove(key);
+                }
+            }
+            handled_actions.push(action.name);
             continue;
         }
         if strict {
@@ -518,6 +567,8 @@ pub(super) fn cost<'a>(
     let mut result = Preview {
         deferred: Deferred::default(),
         script: Vec::new(),
+        aliases,
+        assignments,
         advertised,
         handled_actions,
         actions: actions.len(),
@@ -576,6 +627,22 @@ pub(super) fn cost<'a>(
             }
             let active = condition(step.condition, &after);
             if ty == 51 {
+                if strict {
+                    // After CostFinalize, allow only data for a later DLL
+                    // action or a condition proven inactive. An unresolved
+                    // template must never turn into empty CustomActionData.
+                    if active?
+                        && !custom.get(key).is_some_and(|(kind, _, _)| {
+                            super::deferred::supported(*kind)
+                                && actions
+                                    .iter()
+                                    .any(|a| a.name == key && a.order > step.order)
+                        })
+                    {
+                        return None;
+                    }
+                    result.handled_actions.push(step.name);
+                }
                 let first = written.insert(key);
                 match (active, formatted(value, &after)) {
                     (Some(false), _) if known_inputs && first => {
@@ -614,6 +681,9 @@ pub(super) fn cost<'a>(
                         {
                             return None;
                         }
+                        if written.contains(step.name) && !after.contains_key(step.name) {
+                            return None;
+                        }
                         let data = after.get(step.name).copied().unwrap_or("");
                         result
                             .script
@@ -628,7 +698,11 @@ pub(super) fn cost<'a>(
         }
     }
     if strict
-        && (result.handled_actions.len() != custom.len()
+        && (result.handled_actions.len()
+            != actions
+                .iter()
+                .filter(|s| custom.contains_key(s.name))
+                .count()
             || (!result.script.is_empty() && !actions.iter().any(|s| s.name == "InstallFinalize")))
     {
         return None;

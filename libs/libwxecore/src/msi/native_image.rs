@@ -198,6 +198,12 @@ mod tests {
             (d.execute, d.rollback, d.commit, d.inactive, d.unresolved),
             (1, 1, 0, 5, 0)
         );
+        planned.immediate = true;
+        planned.deferred = true;
+        let strict = sequence::cost(&db, &planned, true).unwrap();
+        assert_eq!(strict.script.len(), 2);
+        assert!(strict.aliases.values().any(|id| *id == "ProgramFiles64Folder"));
+        assert!(sequence::steps(&db, &super::super::strings(&db).unwrap(), &strict.assignments).is_some());
         let opts = planned;
         let table = db.get_mut(TABLE).unwrap();
         table[2..4].copy_from_slice(&0u16.to_le_bytes());

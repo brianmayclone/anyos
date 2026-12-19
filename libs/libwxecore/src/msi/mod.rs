@@ -5,6 +5,7 @@ mod appsearch;
 mod assembly;
 mod compound;
 mod deferred;
+mod folders;
 mod native_image;
 mod options;
 mod registry;
@@ -338,9 +339,16 @@ fn relative_dir<'a>(
     tree: &BTreeMap<&'a str, (&'a str, &'a str)>,
     mut dir: &'a str,
     root: &mut Option<&'a str>,
+    aliases: &folders::Aliases,
 ) -> Option<String> {
     let mut parts = Vec::new();
     for _ in 0..16 {
+        if let Some(alias) = aliases.get(dir) {
+            // A package can alias a known root, never redefine it with a
+            // literal path. Unsupported roots fail before the transaction.
+            if *alias != "ProgramFilesFolder" { return None; }
+            dir = "ProgramFilesFolder";
+        }
         if dir == "ProgramFilesFolder" { break; }
         let &(parent, name) = tree.get(dir)?;
         if name != "." {
@@ -364,6 +372,7 @@ fn targets<'a>(
     pool: &[&'a str],
     selected: &BTreeMap<&str, bool>,
     components: &[(&str, Option<bool>)],
+    aliases: &folders::Aliases,
 ) -> Option<(String, ComponentPaths<'a>, Vec<String>)> {
     let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
     let feature = db.get("!Feature")?;
@@ -431,7 +440,7 @@ fn targets<'a>(
         }
         let key = text(comp, 2 * (5 * count + r))?;
         let dir = text(comp, 2 * (2 * count + r))?;
-        paths.insert(id, (relative_dir(&tree, dir, &mut root)?, key, active));
+        paths.insert(id, (relative_dir(&tree, dir, &mut root, aliases)?, key, active));
     }
     if !members.is_empty() {
         return None;
@@ -446,7 +455,7 @@ fn targets<'a>(
             let component = text(table, 2 * (n + r))?;
             if !keys.insert((dir, component)) { return None; }
             let (_, _, active) = paths.get(component)?;
-            let path = relative_dir(&tree, dir, &mut root)?;
+            let path = relative_dir(&tree, dir, &mut root, aliases)?;
             if *active && !path.is_empty() { folders.insert(path); }
         }
     }
@@ -534,7 +543,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let (mut publish_assembly, mut unpublish_assembly) = (false, false);
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
-    for step in sequence::steps(db, &pool)? {
+    for step in sequence::steps(db, &pool, &preview.assignments)? {
         if options.empty_native_schedule && native_image::action(step.name) {
             continue;
         }
@@ -561,6 +570,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             "UnregisterClassInfo" if !install => unregister_class = true,
             "RegisterProgIdInfo" if install => register_progid = true,
             "UnregisterProgIdInfo" if !install => unregister_progid = true,
+            // Nonempty Upgrade and LaunchCondition tables already fail preflight.
+            "FindRelatedProducts" | "LaunchConditions" if !finalized => {}
             "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
             | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures" | "RemoveFiles"
             | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
@@ -603,7 +614,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                 .insert("ADVERTISE".into(), preview.advertised.join(","));
         }
         let replayed = sequence::cost(db, &replay, true)?;
-        if replayed.components != preview.components
+        if replayed.aliases != preview.aliases
+            || replayed.components != preview.components
             || replayed.advertised != preview.advertised
             || replayed
                 .features
@@ -616,7 +628,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     if db.get("!CreateFolder").is_some_and(|t| !t.is_empty()) && !(remove_folders && create_folders) {
         return None;
     }
-    let (directory, paths, folders) = targets(db, &pool, &selection, &preview.components)?;
+    let (directory, paths, folders) = targets(db, &pool, &selection, &preview.components, &preview.aliases)?;
     let registry_rows = db.get("!Registry").is_some_and(|t| !t.is_empty());
     if registry_rows && (!options.registry || !publish || !unpublish) {
         return None;
