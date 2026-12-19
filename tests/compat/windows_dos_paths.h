@@ -11,6 +11,7 @@ static int test_dos_paths(void) {
     if (!name) return 0
     PATH_FUNCTION(int, PathIsRelativeW, (const uint16_t *));
     PATH_FUNCTION(int, PathIsUNCW, (const uint16_t *));
+    PATH_FUNCTION(int, PathIsNetworkPathW, (const uint16_t *));
     PATH_FUNCTION(int, PathGetDriveNumberW, (const uint16_t *));
     PATH_FUNCTION(uint16_t *, PathBuildRootW, (uint16_t *, int));
     PATH_FUNCTION(const uint16_t *, PathGetArgsW, (const uint16_t *));
@@ -32,6 +33,9 @@ static int test_dos_paths(void) {
         PathGetDriveNumberW(L"\\\\?\\") != -1 ||
         PathGetDriveNumberW(L"f:\\") != 5 || PathGetDriveNumberW(L"9:") != -1 ||
         PathIsUNCW(L"\\server") || !PathIsUNCW(L"\\\\server\\share") ||
+        PathIsNetworkPathW(NULL) || PathIsNetworkPathW(L"C:\\local") ||
+        PathIsNetworkPathW(L"\\\\?\\C:\\local") || PathIsNetworkPathW(L"\\\\.\\pipe\\name") ||
+        !PathIsNetworkPathW(L"\\\\server\\share") || !PathIsNetworkPathW(L"\\\\?\\uNc\\server\\share") ||
         PathGetCharTypeW('*') != 4 || PathGetCharTypeW('\\') != 8 || PathGetCharTypeW('A') != 3 ||
         PathGetCharTypeW(' ') != 1 || PathGetCharTypeW('<'))
         return 0;

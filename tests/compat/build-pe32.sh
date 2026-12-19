@@ -184,6 +184,7 @@ EXPORTS
  PathIsRelativeW@4
  PathGetArgsW@4
  PathIsUNCW@4
+ PathIsNetworkPathW@4
  PathGetCharTypeW@4
  PathGetDriveNumberW@4
  StrRetToBufW@16

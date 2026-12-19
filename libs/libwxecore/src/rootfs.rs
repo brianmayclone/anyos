@@ -1647,6 +1647,7 @@ shlwapi.dll!PathBuildRootW=forward:wxegdi.dll!PathBuildRootW
 shlwapi.dll!PathGetDriveNumberW=forward:wxegdi.dll!PathGetDriveNumberW
 shlwapi.dll!PathIsRelativeW=forward:wxegdi.dll!PathIsRelativeW
 shlwapi.dll!PathIsUNCW=forward:wxegdi.dll!PathIsUNCW
+shlwapi.dll!PathIsNetworkPathW=forward:wxegdi.dll!PathIsNetworkPathW
 shlwapi.dll!PathGetArgsW=forward:wxegdi.dll!PathGetArgsW
 shlwapi.dll!PathGetCharTypeW=forward:wxegdi.dll!PathGetCharTypeW
 shlwapi.dll!PathFindFileNameW=forward:wxegdi.dll!PathFindFileNameW

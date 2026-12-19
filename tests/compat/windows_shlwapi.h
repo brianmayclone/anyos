@@ -4,6 +4,7 @@ API uint16_t *PathBuildRootW(uint16_t *, int);
 API int PathIsRelativeW(const uint16_t *);
 API int PathGetDriveNumberW(const uint16_t *);
 API int PathIsUNCW(const uint16_t *);
+API int PathIsNetworkPathW(const uint16_t *);
 API unsigned PathGetCharTypeW(uint16_t);
 API const uint16_t *PathGetArgsW(const uint16_t *);
 API u32 StrRetToBufW(void *, const uint16_t *, uint16_t *, u32);
