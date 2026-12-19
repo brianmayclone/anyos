@@ -82,7 +82,7 @@ are limited to 32 MiB, a header-resident DIFAT and 16-bit string references.
 | `MsiDatabaseIsTablePersistentW`, `MsiDatabaseOpenViewW` | 165, 32 | Catalog and column lookup |
 | `MsiViewExecute`, `MsiViewFetch`, `MsiRecordGetStringW` | 159, 160, 118 | Row iteration and UTF-16 values |
 | `MsiInstallProductW`, `MsiConfigureProductExW` | 88, 190 | Install a supported file package and remove it by product code |
-| `MsiGetProductInfoW`, `MsiQueryProductStateW`, `MsiQueryFeatureStateW` | 70, 113, 111 | Inspect a validated local package and its single feature |
+| `MsiGetProductInfoW`, `MsiQueryProductStateW`, `MsiQueryFeatureStateW` | 70, 113, 111 | Inspect a validated local package and its selected features |
 | `MsiLocateComponentW` | 90 | Resolve a registered component through the component inventory |
 | `MsiSetInternalUI` | 141 | Exchange process-local UI level and owner window |
 | `MsiApplyPatchW` | 175 | Check file availability, compound storage and MSP class. Patch transforms remain unsupported |
@@ -94,10 +94,11 @@ as in the [native installer](README.md#windows-installer-packages).
 PE64 installations store the original package and its receipt alongside
 the application in one transaction. Removal verifies the cached package
 and installed files before deleting them. The worker accepts explicit feature selection, install level, reboot
-suppression, restart manager control and boolean public flags. The current
-transaction requires every component of the single local feature. It
-rejects unknown feature names and unsupported transforms before writing
-files. Repair, binary custom actions and partial installs remain unsupported.
+suppression, restart manager control and boolean public flags.
+Components shared by selected features install once. For packages with
+multiple features the receipt binds the selection to the package digest.
+The worker rejects unknown feature names and unsupported transforms before
+writing files. Repair, binary custom actions and nested features remain unsupported.
 
 Published assemblies use `C:\Windows\Installer\wxe-assemblies.tsv` with
 the component inventory's encoding and size limits. Each tab-separated
@@ -118,3 +119,11 @@ disposable WXE drive. Run the probes sequentially. The first inspects
 Property, Feature and FeatureComponents. The second installs the files,
 checks metadata, assembly lookup and invalid patch handling, removes the
 product and checks that its registration is gone.
+
+
+The [multiple-feature fixture](../../tests/compat/windows_msi_features.wxs)
+uses `hello.txt`, `second.txt` and `shared.txt`. Place its compiled MSI at
+`C:\multi.msi`. Build the PE64 probe with
+`bash tests/compat/build-pe-msi-database.sh features.exe --features`.
+It verifies default selection, `ADDLOCAL=Extra` and `ADDLOCAL=ALL`,
+checks the installed files and feature states and removes each installation.

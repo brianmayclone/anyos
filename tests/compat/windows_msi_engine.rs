@@ -154,3 +154,15 @@ fn feature_selection() {
         assert!(!p.features.is_empty());
     }).unwrap();
 }
+
+#[test]
+#[ignore = "Set WXE_TEST_FEATURE_MSI to the package generated from windows_msi_features.wxs"]
+fn shared_component() {
+    let input = std::fs::read(std::env::var("WXE_TEST_FEATURE_MSI").unwrap()).unwrap();
+    let pkg = msi::parse(&input).unwrap();
+    assert_eq!(pkg.features, [("Extra".into(),false),("Main".into(),true)]);
+    assert_eq!(pkg.files.len(), 2);
+    for name in ["shared.txt","hello.txt"] {
+        assert!(pkg.files.iter().any(|(path,_)| path==name));
+    }
+}

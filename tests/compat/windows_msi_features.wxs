@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product UpgradeCode="0D75C738-9CA0-4FBC-B79D-43FD1DAC4747" Id="72EA19D2-8A74-46C9-BDE8-AB876113ADB1" Name="anyOS MSI Features" Language="1033" Version="1.0.0" Manufacturer="anyOS">
+    <Package InstallerVersion="200" Compressed="yes"/>
+    <Media Id="1" Cabinet="demo.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFilesFolder">
+        <Directory Id="INSTALLDIR" Name="MsiFeatures">
+          <Component Id="Example" Guid="4E08583D-7783-43A7-87C4-DF9B68715533">
+            <File Id="Hello" Source="hello.txt" KeyPath="yes"/>
+          </Component>
+          <Component Id="Optional" Guid="06520DCD-0D0A-4904-9E1E-406C29CF25A5">
+            <File Id="Second" Source="second.txt" KeyPath="yes"/>
+          </Component>
+          <Component Id="Shared" Guid="813A126E-73A4-48BF-9F85-B1F50E1AA5F3">
+            <File Id="SharedFile" Source="shared.txt" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Demo" Level="1"><ComponentRef Id="Example"/><ComponentRef Id="Shared"/></Feature>
+    <Feature Id="Extra" Title="Extra" Level="20"><ComponentRef Id="Optional"/><ComponentRef Id="Shared"/></Feature>
+  </Product>
+</Wix>

@@ -20,6 +20,7 @@ out=$1
 shift
 source=windows_msi_database.c
 if [[ ${1:-} == --install ]]; then source=windows_msi_install.c; shift; fi
+if [[ ${1:-} == --features ]]; then source=windows_msi_features.c; shift; fi
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror "$@" -c "$(dirname "$0")/$source" -o "$work/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \

@@ -167,13 +167,13 @@ int API MsiQueryProductStateW(const Unit *product) {
 
 // Read only from a worker-validated product cache. A random MSI opened with
 // MsiOpenDatabase does not make its product or features installed.
-static unsigned property_row(const Unit *package, const Unit *key, int feature, Unit *out,
+static unsigned property_row(const Unit *package, const Unit *key, Unit *out,
                              unsigned *size) {
     unsigned db = 0, view = 0, row = 0;
     unsigned status = MsiOpenDatabaseW(package, NULL, &db);
     if (!status)
         status = MsiDatabaseOpenViewW(
-            db, feature ? L"SELECT * FROM `Feature`" : L"SELECT * FROM `Property`", &view);
+            db, L"SELECT * FROM `Property`", &view);
     if (!status)
         status = MsiViewExecute(view, 0);
     while (!status && !(status = MsiViewFetch(view, &row))) {
@@ -181,7 +181,7 @@ static unsigned property_row(const Unit *package, const Unit *key, int feature, 
         unsigned n = 256;
         status = MsiRecordGetStringW(row, 1, name, &n);
         if (!status && !compare(name, key)) {
-            if (!feature && size)
+            if (size)
                 status = MsiRecordGetStringW(row, 2, out, size);
             MsiCloseHandle(row);
             break;
@@ -196,11 +196,11 @@ static unsigned property_row(const Unit *package, const Unit *key, int feature, 
 int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     if (!guid(product) || !feature || !*feature)
         return STATE_INVALID;
-    Unit package[256];
-    if (local_package(product, package))
-        return STATE_UNKNOWN;
-    // The declarative installer admits one mandatory local feature.
-    return property_row(package, feature, 1, NULL, NULL) ? STATE_UNKNOWN : STATE_LOCAL;
+    Byte code[38];
+    for (unsigned i = 0; i < 38; ++i)
+        code[i] = (Byte)product[i];
+    unsigned status = transact(4, code, sizeof(code), NULL, feature);
+    return status == 0 ? STATE_LOCAL : status == 1611 ? STATE_ABSENT : STATE_UNKNOWN;
 }
 
 unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit *out,
@@ -236,5 +236,5 @@ unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit 
         property = L"Manufacturer";
     else if (!compare(property, L"Language"))
         property = L"ProductLanguage";
-    return property_row(package, property, 0, out, size);
+    return property_row(package, property, out, size);
 }

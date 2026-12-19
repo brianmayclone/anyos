@@ -75,7 +75,7 @@ wxe msi /x /check/Package Demo.MsI
 ```
 
 [WXE's native installer](https://github.com/brianmayclone/anyos/issues/577)
-accepts file-only packages with one level-one feature and up to 512
+accepts file-only packages with up to 512 top-level local features and 512
 [unconditional components](https://github.com/brianmayclone/anyos/issues/602).
 The [nested sample](../../tests/compat/windows_msi_nested.wxs) places
 the second component under `Assets/Local`. All files must share a new

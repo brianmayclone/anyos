@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT
+// Build windows_msi_features.wxs with hello.txt, second.txt and shared.txt.
+#include <stdint.h>
+typedef uint16_t Unit;
+#define IMPORT __declspec(dllimport)
+IMPORT unsigned MsiInstallProductW(const Unit *, const Unit *);
+IMPORT unsigned MsiConfigureProductExW(const Unit *, int, int, const Unit *);
+IMPORT int MsiQueryFeatureStateW(const Unit *, const Unit *);
+IMPORT unsigned GetFileAttributesW(const Unit *);
+IMPORT __declspec(noreturn) void ExitProcess(unsigned);
+#define PRODUCT L"{72EA19D2-8A74-46C9-BDE8-AB876113ADB1}"
+#define BASE L"C:\\Program Files (x86)\\MsiFeatures"
+#define MSI L"C:\\multi.msi"
+static void check(const Unit *properties, int main, int extra, unsigned stage) {
+    unsigned result = MsiInstallProductW(MSI, properties);
+    if (result)
+        ExitProcess(result);
+    if ((GetFileAttributesW(BASE L"\\hello.txt") != UINT32_MAX) != main)
+        ExitProcess(stage + 1);
+    if ((GetFileAttributesW(BASE L"\\second.txt") != UINT32_MAX) != extra)
+        ExitProcess(stage + 2);
+    if (GetFileAttributesW(BASE L"\\shared.txt") == UINT32_MAX)
+        ExitProcess(stage + 3);
+    if (MsiQueryFeatureStateW(PRODUCT, L"Main") != (main ? 3 : 2))
+        ExitProcess(stage + 4);
+    if (MsiQueryFeatureStateW(PRODUCT, L"Extra") != (extra ? 3 : 2))
+        ExitProcess(stage + 5);
+    if (MsiConfigureProductExW(PRODUCT, 0, 2, L"REMOVE=ALL"))
+        ExitProcess(stage + 6);
+    if (GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(stage + 7);
+}
+void mainCRTStartup(void) {
+    if (GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(1);
+    check(0, 1, 0, 10);
+    check(L"ADDLOCAL=Extra", 0, 1, 20);
+    check(L"ADDLOCAL=ALL", 1, 1, 30);
+    ExitProcess(0);
+}

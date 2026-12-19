@@ -25,7 +25,19 @@ fn cache_name(code: &str) -> String {
     format!("wxe-{}.msi", code[1..37].to_ascii_lowercase())
 }
 
-fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>)>, u32> {
+// Single-feature receipts remain byte-compatible. For multiple features,
+// bind the exact selection to the package digest and keep it for removal.
+fn receipt(data: &[u8], selection: &str) -> Vec<u8> {
+    let mut result = libtls::crypto::sha256::sha256(data).to_vec();
+    if !selection.is_empty() {
+        result.extend_from_slice(selection.as_bytes());
+        let hash = libtls::crypto::sha256::sha256(&result);
+        result[..32].copy_from_slice(&hash);
+    }
+    result
+}
+
+fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>, String)>, u32> {
     let cache = cache_name(code);
     let mut found = None;
     for entry in fs::read_dir(base).map_err(|_| FAILED)? {
@@ -41,11 +53,13 @@ fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>)>, u32> {
             return Err(FAILED);
         }
         let data = read(&path, MAX_PACKAGE).ok_or(FAILED)?;
-        let receipt = read(&format!("{dir}/{RECEIPT}"), 32).ok_or(FAILED)?;
-        if receipt.as_slice() != libtls::crypto::sha256::sha256(&data) {
+        let stored = read(&format!("{dir}/{RECEIPT}"), 32 + 512 * 129).ok_or(FAILED)?;
+        let selection =
+            core::str::from_utf8(stored.get(32..).ok_or(FAILED)?).map_err(|_| FAILED)?;
+        if stored != receipt(&data, selection) {
             return Err(FAILED);
         }
-        found = Some((entry.name, data));
+        found = Some((entry.name, data, selection.into()));
     }
     Ok(found)
 }
@@ -59,7 +73,7 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
         return Err(INVALID);
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if !matches!((op, size), (1, 512..=MAX_PACKAGE) | (2 | 3, 38)) {
+    if !matches!((op, size), (1, 512..=MAX_PACKAGE) | (2 | 3 | 4, 38)) {
         return Err(INVALID);
     }
     let mut bytes = vec![0; size];
@@ -72,7 +86,14 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
             .collect::<Vec<_>>(),
     )
     .map_err(|_| 1639u32)?;
-    let options = super::options::Options::parse(&line)?;
+    let mut options = if op == 4 {
+        if !super::sequence::identifier(&line) {
+            return Err(INVALID);
+        }
+        super::options::Options::default()
+    } else {
+        super::options::Options::parse(&line)?
+    };
     options.validate_install(op == 2)?;
     let drive = crate::config::WxeConfig::defaults().drive_c;
     let base = format!("{drive}/Program Files (x86)");
@@ -84,8 +105,12 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
         if !super::product_code(code) {
             return Err(INVALID);
         }
-        let (dir, data) = cached(&base, code)?.ok_or(UNKNOWN)?;
-        let existing = (dir, code.to_ascii_uppercase());
+        let (dir, data, selected) = cached(&base, code)?.ok_or(UNKNOWN)?;
+        options.values.clear();
+        if !selected.is_empty() {
+            options.values.insert("ADDLOCAL".into(), selected.clone());
+        }
+        let existing = (dir, code.to_ascii_uppercase(), selected);
         bytes = data;
         Some(existing)
     } else {
@@ -103,28 +128,36 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
                 return Err(1606);
             }
         }
-        // The transactional file plan currently represents one complete
-        // feature only. Never silently install an excluded component.
-        if selection
-            .features
-            .iter()
-            .any(|(_, selected)| *selected != Some(true))
-            || selection
-                .components
-                .iter()
-                .any(|(_, selected)| *selected != Some(true))
-        {
-            return Err(50);
+    }
+    let mut package = super::plan(&db, &options).ok_or(BAD_PACKAGE)?;
+    drop(db);
+    let mut selected = String::new();
+    if package.features.len() > 1 {
+        for (id, active) in &package.features {
+            if *active {
+                if !selected.is_empty() {
+                    selected.push(',');
+                }
+                selected.push_str(id);
+            }
         }
     }
-    let mut package = super::plan(&db).ok_or(BAD_PACKAGE)?;
-    drop(db);
-    if let Some((dir, code)) = existing {
-        if !package.code.eq_ignore_ascii_case(&code) || dir != package.directory {
+    if let Some((dir, code, stored)) = existing {
+        if !package.code.eq_ignore_ascii_case(&code)
+            || dir != package.directory
+            || stored != selected
+        {
             return Err(FAILED);
         }
     } else if cached(&base, &package.code)?.is_some() {
         return Err(1638);
+    }
+    if op == 4 {
+        return match package.features.iter().find(|(id, _)| id == &line) {
+            Some((_, true)) => Ok(()),
+            Some((_, false)) => Err(1611),
+            None => Err(1606),
+        };
     }
     if op == 3 {
         let path = format!(
@@ -136,10 +169,9 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
         return Ok(());
     }
     let dir = format!("{base}/{}", package.directory);
-    package.files.push((
-        RECEIPT.into(),
-        libtls::crypto::sha256::sha256(&bytes).to_vec(),
-    ));
+    package
+        .files
+        .push((RECEIPT.into(), receipt(&bytes, &selected)));
     // Keep the source in the same transaction. Removal verifies every file,
     // the product code, cache, installation directory and receipt before unlink.
     package.files.push((cache_name(&package.code), bytes));

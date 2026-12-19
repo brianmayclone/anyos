@@ -34,6 +34,7 @@ pub(crate) mod worker;
 pub struct Package {
     pub name: String,
     pub code: String,
+    pub features: Vec<(String, bool)>,
     pub directory: String,
     pub files: Vec<(String, Vec<u8>)>,
 }
@@ -275,31 +276,41 @@ fn strings(db: &Streams) -> Option<Vec<&str>> {
 fn targets<'a>(
     db: &Streams,
     pool: &[&'a str],
-) -> Option<(String, BTreeMap<&'a str, (String, &'a str)>)> {
+    selected: &BTreeMap<&str, bool>,
+) -> Option<(String, BTreeMap<&'a str, (String, &'a str, bool)>)> {
     let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
     let feature = db.get("!Feature")?;
     let links = db.get("!FeatureComponents")?;
     let comp = db.get("!Component")?;
     let count = comp.len() / 12;
+    let features = selected.len();
+    let pairs = links.len() / 4;
     if !(1..=512).contains(&count)
         || comp.len() != count * 12
-        || feature.len() != 16
-        || word(feature, 2)? != 0
-        || word(feature, 10)? != 0x8001
-        || word(feature, 14)? != 0x8000
-        || links.len() != count * 4
+        || !(1..=512).contains(&features)
+        || feature.len() != 16 * features
+        || !(count..=16384).contains(&pairs)
+        || links.len() != pairs * 4
     {
         return None;
     }
-    let mut members = BTreeMap::new();
-    for row in 0..count {
-        if word(links, 2 * row)? != word(feature, 0)?
-            || members
-                .insert(text(links, 2 * (count + row))?, ())
-                .is_some()
+    for i in 0..features {
+        // Child features and run-from-source semantics require a different plan.
+        if word(feature, 2 * (features + i))? != 0
+            || word(feature, 2 * (7 * features + i))? != 0x8000
         {
             return None;
         }
+    }
+    let mut members = BTreeMap::new();
+    let mut seen = alloc::collections::BTreeSet::new();
+    for row in 0..pairs {
+        let feature = text(links, 2 * row)?;
+        let component = text(links, 2 * (pairs + row))?;
+        if !seen.insert((feature, component)) {
+            return None;
+        }
+        *members.entry(component).or_insert(false) |= *selected.get(feature)?;
     }
     let dirs = db.get("!Directory")?;
     let rows = dirs.len() / 6;
@@ -324,7 +335,7 @@ fn targets<'a>(
     let mut paths = BTreeMap::new();
     for r in 0..count {
         let id = text(comp, 2 * r)?;
-        members.remove(id)?;
+        let active = members.remove(id)?;
         if id.is_empty()
             || word(comp, 2 * (3 * count + r))? != 0x8000
             || word(comp, 2 * (4 * count + r))? != 0
@@ -353,7 +364,10 @@ fn targets<'a>(
             return None;
         }
         parts.reverse();
-        paths.insert(id, (parts.join("/"), key));
+        paths.insert(id, (parts.join("/"), key, active));
+    }
+    if !members.is_empty() {
+        return None;
     }
     Some((root?.into(), paths))
 }
@@ -371,7 +385,7 @@ fn product_code(code: &str) -> bool {
         })
 }
 
-fn plan(db: &Streams) -> Option<Package> {
+fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     for (key, value) in db {
         if !value.is_empty()
             && key.starts_with('!')
@@ -431,7 +445,13 @@ fn plan(db: &Streams) -> Option<Package> {
     if !install {
         return None;
     }
-    let (directory, paths) = targets(db, &pool)?;
+    let preview = sequence::with_options(db, options)?;
+    let selection = preview
+        .features
+        .into_iter()
+        .map(|(id, active)| Some((id, active?)))
+        .collect::<Option<BTreeMap<_, _>>>()?;
+    let (directory, paths) = targets(db, &pool, &selection)?;
     let mut missing = paths.clone();
     let media = db.get("!Media")?;
     if !matches!(media.len(), 12 | 14) || word(media, 0)? != 0x8001 {
@@ -472,7 +492,7 @@ fn plan(db: &Streams) -> Option<Package> {
         let id = text(table, 2 * r)?;
         let file = text(table, 4 * rows + 2 * r)?;
         let owner = text(table, 2 * rows + 2 * r)?;
-        let (subdir, key) = paths.get(owner)?;
+        let (subdir, key, active) = paths.get(owner)?;
         if key.is_empty() || *key == id {
             missing.remove(owner);
         }
@@ -507,21 +527,27 @@ fn plan(db: &Streams) -> Option<Package> {
                 }
             }
         }
-        files.push((path, bytes));
+        if *active {
+            files.push((path, bytes));
+        }
     }
-    if !missing.is_empty() {
+    if files.is_empty() || !missing.is_empty() {
         return None;
     }
     Some(Package {
         name: name.into(),
         code: code.into(),
+        features: selection
+            .into_iter()
+            .map(|(id, active)| (id.into(), active))
+            .collect(),
         directory,
         files,
     })
 }
 
 pub fn parse(input: &[u8]) -> Option<Package> {
-    plan(&compound::decode(input)?)
+    plan(&compound::decode(input)?, &options::Options::default())
 }
 
 #[cfg(test)]
