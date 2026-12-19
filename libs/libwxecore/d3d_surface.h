@@ -312,6 +312,55 @@ static void d3d_copy(void *ctx, void *dst, void *src) {
     }
     tex_finish(b->storage, TEX_RENDER);
 }
+// Both generations pass a D3D_BOX of unsigned, half-open coordinates.
+// Source data starts at the origin of the update, not at the destination
+// offset. The depth pitch is unused for a two-dimensional texture.
+typedef struct { unsigned left, top, front, right, bottom, back; } TextureBox;
+static void d3d_update(void *ctx, D3DTexture *dst, unsigned sub, const TextureBox *box,
+                       const unsigned char *src, unsigned pitch, unsigned depth_pitch) {
+    (void)depth_pitch;
+    if (!src || sub || !tex_owned(dst, d3d_context_device(ctx)) || dst->desc.usage != TEX_DEFAULT)
+        return;
+    CpuSurface *s = dst->storage;
+    TextureBox r = {0, 0, 0, s->desc.width, s->desc.height, 1};
+    if (box) r = *box;
+    if (r.front || r.back != 1 || r.left >= r.right || r.top >= r.bottom ||
+        r.right > s->desc.width || r.bottom > s->desc.height)
+        return;
+    unsigned bytes = (r.right - r.left) * 4;
+    if (pitch < bytes || !tex_acquire(s, TEX_RENDER)) return;
+    for (unsigned y = r.top; y < r.bottom; ++y)
+        __builtin_memcpy(s->pixels + (size_t)y * s->pitch + r.left * 4,
+                         src + (size_t)(y - r.top) * pitch, bytes);
+    tex_finish(s, TEX_RENDER);
+}
+
+static void d3d_copy_region(void *ctx, D3DTexture *dst, unsigned dst_sub,
+                            unsigned x, unsigned y, unsigned z,
+                            D3DTexture *src, unsigned src_sub, const TextureBox *box) {
+    Object *device = d3d_context_device(ctx);
+    if (dst == src || dst_sub || src_sub || z || !tex_owned(dst, device) ||
+        !tex_owned(src, device) || dst->desc.usage == TEX_IMMUTABLE)
+        return;
+    CpuSurface *from = src->storage, *to = dst->storage;
+    TextureBox r = {0, 0, 0, from->desc.width, from->desc.height, 1};
+    if (box) r = *box;
+    if (r.front || r.back != 1 || r.left >= r.right || r.top >= r.bottom ||
+        r.right > from->desc.width || r.bottom > from->desc.height ||
+        x >= to->desc.width || y >= to->desc.height ||
+        r.right - r.left > to->desc.width - x || r.bottom - r.top > to->desc.height - y ||
+        !tex_acquire(from, TEX_RENDER))
+        return;
+    if (tex_acquire(to, TEX_RENDER)) {
+        for (unsigned i = 0; i < r.bottom - r.top; ++i)
+            __builtin_memcpy(to->pixels + (size_t)(y + i) * to->pitch + x * 4,
+                             from->pixels + (size_t)(r.top + i) * from->pitch + r.left * 4,
+                             (r.right - r.left) * 4);
+        tex_finish(to, TEX_RENDER);
+    }
+    tex_finish(from, TEX_RENDER);
+}
+
 static unsigned tex_unorm(float v) {
     if (!(v > 0)) return 0; // includes NaN
     if (v >= 1) return 255;

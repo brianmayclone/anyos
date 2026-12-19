@@ -63,14 +63,25 @@ static void ten_copy(D3DDevice *d, void *dst, void *src) {
     TEN_GUARD(d);
     d3d_copy(&d->immediate, dst, src);
 }
+static void ten_copy_region(D3DDevice *d, D3DTexture *dst, unsigned dst_sub,
+                            unsigned x, unsigned y, unsigned z,
+                            D3DTexture *src, unsigned src_sub, const TextureBox *box) {
+    TEN_GUARD(d);
+    d3d_copy_region(&d->immediate, dst, dst_sub, x, y, z, src, src_sub, box);
+}
+static void ten_update(D3DDevice *d, D3DTexture *dst, unsigned sub, const TextureBox *box,
+                       const unsigned char *src, unsigned pitch, unsigned depth_pitch) {
+    TEN_GUARD(d);
+    d3d_update(&d->immediate, dst, sub, box, src, pitch, depth_pitch);
+}
 static void ten_reset(D3DDevice *d) { TEN_GUARD(d); clear_state(&d->immediate); }
 static void ten_topology(D3DDevice *d, unsigned value) { TEN_GUARD(d); set_topology(&d->immediate, value); }
 static void ten_read_topology(D3DDevice *d, unsigned *out) { TEN_GUARD(d); get_topology(&d->immediate, out); }
 
 static const void *const d3d10_device_methods[101] = {
     device_query, retain, release, [3 ... 17] = d3d_unsupported,
-    [18] = ten_topology, [19 ... 32] = d3d_unsupported,
-    [33] = ten_copy, [34] = d3d_unsupported, [35] = ten_clear,
+    [18] = ten_topology, [19 ... 31] = d3d_unsupported, [32] = ten_copy_region,
+    [33] = ten_copy, [34] = ten_update, [35] = ten_clear,
     [36 ... 49] = d3d_unsupported, [50] = ten_read_topology,
     [51 ... 62] = d3d_unsupported, [63] = device_error,
     [64 ... 65] = d3d_unsupported, [66] = read_data,

@@ -173,13 +173,35 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     const float color[] = {1,0,0,1};
     D2_FN(c,50,void,D2Object *,const float *)(c,rtv,color);
     if (D2_FN(d,39,unsigned)(d)) return 0;
+    static const unsigned box[] = {7, 9, 0, 9, 11, 1};
+    static const unsigned pixels[] = {0xff112233, 0xff334455, 0xdeadbeef,
+                                      0xff556677, 0xff778899, 0xdeadbeef};
+    static const unsigned invalid[] = {0, 0, 0, 2, 1, 2};
+    void (*update)(D2Object *,D2Object *,unsigned,const unsigned *,const void *,unsigned,unsigned) =
+        D2_FN(c,48,void,D2Object *,unsigned,const unsigned *,const void *,unsigned,unsigned);
+    update(c,tex,0,box,pixels,12,0);
+    update(c,tex,0,invalid,pixels,12,0);
+    update(c,tex,1,box,pixels+1,12,0);
+    update(c,tex,0,box,pixels+1,4,0);
     D2_FN(c,47,void,D2Object *,D2Object *)(c,read,tex);
+    void (*copy_region)(D2Object *,D2Object *,unsigned,unsigned,unsigned,unsigned,
+                        D2Object *,unsigned,const unsigned *) =
+        D2_FN(c,46,void,D2Object *,unsigned,unsigned,unsigned,unsigned,D2Object *,unsigned,const unsigned *);
+    copy_region(c,read,0,3,1,0,tex,0,box);
+    copy_region(c,read,0,desc[0]-1,0,0,tex,0,box);
+    copy_region(c,read,0,~0u,0,0,tex,0,box);
     if (D2_FN(c,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(c,read,0,1,0,&view) ||
         !view.data || view.pitch < desc[0] * 4) return 0;
+    copy_region(c,read,0,0,0,0,tex,0,box); // Mapped destination, no write.
     for (unsigned y = 0; y < desc[1]; ++y) {
         const unsigned *row = (const unsigned *)((const char *)view.data + view.pitch*y);
-        for (unsigned x = 0; x < desc[0]; ++x)
-            if (row[x] != 0xffff0000) return 0;
+        for (unsigned x = 0; x < desc[0]; ++x) {
+            unsigned wanted = x >= 7 && x < 9 && y >= 9 && y < 11
+                ? pixels[(y - 9) * 3 + x - 7] : 0xffff0000;
+            if (x >= 3 && x < 5 && y >= 1 && y < 3)
+                wanted = pixels[(y - 1) * 3 + x - 3];
+            if (row[x] != wanted) return 0;
+        }
     }
     D2_FN(c,15,void,D2Object *,unsigned)(c,read,0);
     D2_DROP(read); D2_DROP(rtv); D2_DROP(tex); D2_DROP(d);

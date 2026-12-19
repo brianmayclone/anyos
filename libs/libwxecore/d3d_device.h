@@ -132,9 +132,9 @@ static const void *const d3d_context_methods[115] = {
     ctx_query, ctx_retain, ctx_release, ctx_device, read_data, private_data, private_interface,
     [7 ... 13] = d3d_unsupported, [14] = d3d_map, [15] = d3d_unmap,
     [16 ... 23] = d3d_unsupported, [24] = set_topology, [25 ... 34] = d3d_unsupported,
-    [35] = set_blend, [36 ... 46] = d3d_unsupported,
+    [35] = set_blend, [36 ... 45] = d3d_unsupported, [46] = d3d_copy_region,
     [47] = d3d_copy,
-    [48 ... 49] = d3d_unsupported, [50] = d3d_clear,
+    [48] = d3d_update, [49] = d3d_unsupported, [50] = d3d_clear,
     [51 ... 82] = d3d_unsupported, [83] = get_topology, [84 ... 90] = d3d_unsupported,
     [91] = get_blend, [92 ... 109] = d3d_unsupported,
     [110] = clear_state, [111 ... 113] = d3d_zero, [114] = d3d_unsupported

@@ -37,7 +37,13 @@ static int test_d3d10(unsigned (*create)(void *, unsigned, uintptr_t, unsigned,
     D2_FN(dev, 35, void, D2Object *, const float *)(dev, target, red);
     desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
     if (make(dev, desc, NULL, &staging)) return 0;
+    static const unsigned box[] = {258, 144, 0, 259, 145, 1};
+    unsigned pixel = 0xff357911;
+    D2_FN(dev, 34, void, D2Object *, unsigned, const unsigned *, void *, unsigned, unsigned)
+        (dev, tex, 0, box, &pixel, 4, 0);
     D2_FN(dev, 33, void, D2Object *, D2Object *)(dev, staging, tex);
+    D2_FN(dev, 32, void, D2Object *, unsigned, unsigned, unsigned, unsigned,
+          D2Object *, unsigned, const unsigned *)(dev, staging, 0, 1, 0, 0, tex, 0, box);
     D2_FN(mt, 4, void)(mt);
     D2_FN(mt, 4, void)(mt);
     D2_DROP(mt);
@@ -48,8 +54,8 @@ static int test_d3d10(unsigned (*create)(void *, unsigned, uintptr_t, unsigned,
     unsigned (*map)(D2Object *, unsigned, unsigned, unsigned, void *) =
         D2_FN(staging, 10, unsigned, unsigned, unsigned, unsigned, void *);
     if (map(staging, 0, 1, 0, &mapped) || !mapped.data || mapped.pitch < desc[0] * 4 ||
-        *(unsigned *)mapped.data != 0xffff0000 ||
-        *(unsigned *)(mapped.data + 144 * mapped.pitch + 258 * 4) != 0xffff0000)
+        *(unsigned *)mapped.data != 0xffff0000 || ((unsigned *)mapped.data)[1] != pixel ||
+        *(unsigned *)(mapped.data + 144 * mapped.pitch + 258 * 4) != pixel)
         return 0;
     D2_FN(staging, 11, void, unsigned)(staging, 0);
     return D2_DROP(staging) == 0;
