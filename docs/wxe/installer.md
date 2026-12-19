@@ -108,7 +108,7 @@ database writes remain unsupported. Database files are limited to
 | `MsiRecordGetInteger`, `MsiRecordIsNull`, `MsiRecordSetInteger` | 116, 119, 121 | Signed integers, text conversion and null handling |
 | `MsiRecordSetStringA/W`, `MsiGetPropertyA` | 124, 125, 73 | ANSI and Unicode record values and ANSI session lookups |
 | `MsiRecordReadStream` | 120 | Chunk reads and remaining sizes for single-table binary objects with text keys |
-| `MsiDoActionW` | 34 | Immediate type 1 DLL calls and type 51 property assignments in the caller's x64 package session |
+| `MsiDoActionW` | 34 | AppSearch, immediate type 1 DLL calls and type 51 property assignments in the caller's x64 package session |
 | `MsiFormatRecordW`, `MsiProcessMessage` | 171, 103 | Field and property expansion and delivery to a subscribed external UI handler |
 | `MsiGetComponentStateW` | 51 | Installed state from the product inventory. A newly opened package has no costed action yet |
 | `MsiInstallProductW`, `MsiConfigureProductExW` | 88, 190 | Install a supported file package and remove it by product code |
@@ -143,6 +143,13 @@ Deferred actions and automatic scheduling remain unsupported.
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.
+
+Calling `MsiDoActionW(session, L"AppSearch")` uses the same lookup engine
+as package installation. The caller handles read-only folder queries and
+registry lookups in the requested 32-bit or 64-bit view. Found values
+return to that session, while a missing result leaves the property alone.
+The worker rejects unsupported searches and stale snapshots. Session
+overrides sent to the worker are limited to 8192 UTF-16 code units.
 
 To test this path, use a host with `wixl`, Clang and LLVM tools.
 

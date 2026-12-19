@@ -36,6 +36,35 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
         ExitProcess(stage + 7);
 }
 #ifdef WXE_APPSEARCH
+IMPORT unsigned MsiOpenPackageW(const Unit *, unsigned *);
+IMPORT unsigned MsiDoActionW(unsigned, const Unit *);
+IMPORT unsigned MsiGetPropertyW(unsigned, const Unit *, Unit *, unsigned *);
+IMPORT unsigned MsiSetPropertyW(unsigned, const Unit *, const Unit *);
+IMPORT unsigned MsiCloseHandle(unsigned);
+static int property(unsigned package, const Unit *name, const Unit *expected) {
+    Unit value[256];
+    unsigned n = 256;
+    if (MsiGetPropertyW(package, name, value, &n))
+        return 0;
+    for (unsigned i = 0; i <= n; ++i)
+        if (value[i] != expected[i])
+            return 0;
+    return 1;
+}
+static void search(void) {
+    unsigned package;
+    if (MsiOpenPackageW(MSI, &package) ||
+        MsiSetPropertyW(package, L"ABSENT", L"existing") ||
+        MsiSetPropertyW(package, L"ProductName", 0) ||
+        MsiDoActionW(package, L"AppSearch") ||
+        !property(package, L"VIEW32", L"#32") || !property(package, L"VIEW64", L"#64") ||
+        !property(package, L"ABSENT", L"existing") || !property(package, L"ProductName", L"") ||
+        !property(package, L"WINFOUND", L"C:\\Windows\\") ||
+        !property(package, L"NOTHERE", L"") || !property(package, L"PARENTDIR", L"C:\\") ||
+        MsiCloseHandle(package))
+        ExitProcess(3);
+}
+
 IMPORT long RegCreateKeyExW(uintptr_t, const Unit *, unsigned, void *, unsigned, unsigned, void *,
                             uintptr_t *, unsigned *);
 IMPORT long RegSetValueExW(uintptr_t, const Unit *, unsigned, unsigned, const void *, unsigned);
@@ -52,6 +81,7 @@ void mainCRTStartup(void) {
 #ifdef WXE_APPSEARCH
     prepare(0x200, 32);
     prepare(0x100, 64);
+    search();
 #endif
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(1);

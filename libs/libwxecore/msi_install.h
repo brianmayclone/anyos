@@ -106,16 +106,9 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     return ok;
 }
 
-static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
-                         const Unit *properties) {
-    unsigned length = 0;
-    while (properties && properties[length]) {
-        if (length == 8192) {
-            OutputDebugStringA("[wxe-msi] property list exceeds 8192 UTF-16 units\n");
-            return 1639;
-        }
-        ++length;
-    }
+static unsigned worker_request(unsigned action, const Byte *data, unsigned size, Unit *local,
+                               const Unit *properties, unsigned length, unsigned session,
+                               unsigned revision) {
     unsigned in[2], out[2], header[2] = {action | (length << 16), size};
     if (WxePipe(in, 0x10))
         return 1601;
@@ -149,6 +142,11 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
         status = 1601;
     if (status == 1639)
         OutputDebugStringA("[wxe-msi] worker rejected property list\n");
+    if (!status && session) {
+        unsigned units = 0;
+        status = read_bytes(out[0], &units, sizeof units)
+                     ? receive_changes(session, out[0], units, revision) : 1601;
+    }
     if (!status && local) {
         Byte path[256];
         unsigned got = 0;
@@ -168,6 +166,33 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
     }
     CloseHandle(out[0]);
     return status;
+}
+
+static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
+                         const Unit *properties) {
+    unsigned length = 0;
+    while (properties && properties[length]) {
+        if (length == 8192) {
+            OutputDebugStringA("[wxe-msi] property list exceeds 8192 UTF-16 units\n");
+            return 1639;
+        }
+        ++length;
+    }
+    return worker_request(action, data, size, local, properties, length, 0, 0);
+}
+
+// A read-only AppSearch request has no file transaction and is not
+// allowed to publish or remove registry values.
+static unsigned session_search(unsigned session) {
+    struct PropertyBlock props = {0};
+    unsigned result = snapshot_changes(session, &props);
+    if (result)
+        return result;
+    const struct Database *db = slots[session % SLOTS].db;
+    result = props.units > 8192 ? NOT_SUPPORTED :
+        worker_request(5, db->bytes, db->size, NULL, props.text, props.units, session, props.revision);
+    discard(props.text);
+    return result;
 }
 
 unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {

@@ -99,14 +99,7 @@ fn registry_message(
         request.extend_from_slice(&(v.data.len() as u32).to_le_bytes());
         request.extend_from_slice(&v.data);
     }
-    let mut data = request.as_slice();
-    while !data.is_empty() {
-        let n = fs::write(1, data) as usize;
-        if n == 0 || n > data.len() {
-            return Err(FAILED);
-        }
-        data = &data[n..];
-    }
+    send(&request)?;
     let mut reply = [0; 12];
     receive(&mut reply)?;
     let status = u32::from_le_bytes(reply[..4].try_into().unwrap());
@@ -126,7 +119,61 @@ fn registry_message(
     }
 }
 
-fn request(response: &mut [u8; 256]) -> Result<(), u32> {
+fn send(mut data: &[u8]) -> Result<(), u32> {
+    while !data.is_empty() {
+        let n = fs::write(1, data) as usize;
+        if n == 0 || n > data.len() {
+            return Err(FAILED);
+        }
+        data = &data[n..];
+    }
+    Ok(())
+}
+
+fn session_search(bytes: &[u8], line: &str, response: &mut Vec<u8>) -> Result<(), u32> {
+    let db = super::compound::decode(bytes).ok_or(BAD_PACKAGE)?;
+    let mut options = super::options::Options::default();
+    let mut pairs = line.split_terminator('\0');
+    while let Some(key) = pairs.next() {
+        let value = pairs.next().ok_or(INVALID)?;
+        if key.is_empty()
+            || key.encode_utf16().count() > 255
+            || options.values.insert(key.into(), value.into()).is_some()
+        {
+            return Err(INVALID);
+        }
+    }
+    let search = super::appsearch::query(&db, &options, query_registry)?;
+    if search.unsupported != 0 {
+        return Err(50);
+    }
+    for (key, value) in search.values {
+        if let Some(value) = value {
+            options.values.insert(key, value);
+        }
+    }
+    // Preserve all overrides, including deletions. The PE caller swaps
+    // the complete response only if its snapshot is still current.
+    response.extend_from_slice(&0u32.to_le_bytes());
+    for (key, value) in options.values {
+        if value.encode_utf16().count() > 32767 {
+            return Err(INVALID);
+        }
+        for item in [key, value] {
+            for unit in item.encode_utf16().chain(core::iter::once(0)) {
+                if response.len() >= 4 + 1024 * 1024 {
+                    return Err(8);
+                }
+                response.extend_from_slice(&unit.to_le_bytes());
+            }
+        }
+    }
+    let units = ((response.len() - 4) / 2) as u32;
+    response[..4].copy_from_slice(&units.to_le_bytes());
+    Ok(())
+}
+
+fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     let mut header = [0; 8];
     receive(&mut header)?;
     let op = u16::from_le_bytes(header[..2].try_into().unwrap());
@@ -135,7 +182,7 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
         return Err(INVALID);
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if !matches!((op, size), (1, 512..=MAX_PACKAGE) | (2 | 3 | 4, 38)) {
+    if !matches!((op, size), (1 | 5, 512..=MAX_PACKAGE) | (2 | 3 | 4, 38)) {
         return Err(INVALID);
     }
     let mut bytes = vec![0; size];
@@ -151,6 +198,9 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
         fs::write(2, b"[wxe-msi] invalid UTF-16 properties\n");
         1639u32
     })?;
+    if op == 5 {
+        return session_search(&bytes, &line, response);
+    }
     let mut options = if op == 4 {
         if !super::sequence::identifier(&line) {
             return Err(INVALID);
@@ -248,6 +298,10 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
             package.directory,
             cache_name(&package.code)
         );
+        if path.len() >= 256 {
+            return Err(FAILED);
+        }
+        response.resize(256, 0);
         response[..path.len()].copy_from_slice(path.as_bytes());
         return Ok(());
     }
@@ -273,9 +327,9 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
 }
 
 pub(crate) fn run() {
-    let mut response = [0; 256];
+    let mut response = Vec::new();
     let status = request(&mut response).err().unwrap_or(0);
-    if fs::write(1, &status.to_le_bytes()) == 4 && status == 0 && response[0] != 0 {
-        fs::write(1, &response);
+    if send(&status.to_le_bytes()).is_ok() && status == 0 {
+        let _ = send(&response);
     }
 }

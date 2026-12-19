@@ -50,6 +50,11 @@ void mainCRTStartup(void) {
     if (MsiDoActionW(package, L"CancelAction") != 1602)
         ExitProcess(12);
 #endif
+#ifdef CHECK_SEARCH
+    status = MsiDoActionW(package, L"AppSearch");
+    if (status)
+        ExitProcess(status);
+#endif
 #ifdef CHECK_BOOLEAN
     Unit checked[8];
     unsigned n_checked = 8;

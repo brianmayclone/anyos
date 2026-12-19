@@ -232,6 +232,13 @@ unsigned API MsiDoActionW(unsigned session, const Unit *name) {
     slot->action_running = 1;
     struct Session *state = slot->session;
     finish(0);
+    if (same_property(name, L"AppSearch")) {
+        unsigned status = session_search(session);
+        MsiCloseHandle(db);
+        lock_slots();
+        slot->action_running = 0;
+        return finish(status);
+    }
     unsigned row = 0;
     unsigned result = action_row(db, L"SELECT * FROM `CustomAction` WHERE `Action`=?", name, &row);
     if (result == NO_MORE)
