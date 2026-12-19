@@ -229,7 +229,7 @@ printf 'LIBRARY api-ms-win-crt-runtime-l1-1-0.dll\nEXPORTS\n _initialize_onexit_
 printf 'LIBRARY api-ms-win-crt-utility-l1-1-0.dll\nEXPORTS\n qsort\n rand_s\n' > "$tmp/util_utility.def"
 printf 'LIBRARY api-ms-win-crt-time-l1-1-0.dll\nEXPORTS\n _time64\n _gmtime64_s\n _localtime64_s\n' > "$tmp/util_time.def"
 printf 'LIBRARY api-ms-win-crt-locale-l1-1-0.dll\nEXPORTS\n _lock_locales\n _unlock_locales\n setlocale\n' > "$tmp/locale.def"
-printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n round\n log\n log10\n exp\n pow\n' > "$tmp/util_math.def"
+printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n floorf\n sqrt\n _isnan\n _fdclass\n _fdsign\n round\n log\n log10\n exp\n pow\n' > "$tmp/util_math.def"
 printf 'LIBRARY api-ms-win-crt-heap-l1-1-0.dll\nEXPORTS\n _msize\n malloc\n realloc\n free\n' > "$tmp/util_heap.def"
 cat > "$tmp/rpc.def" <<'DEF'
 LIBRARY rpcrt4.dll

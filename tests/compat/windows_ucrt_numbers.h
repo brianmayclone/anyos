@@ -5,6 +5,11 @@ int _fltused = 0;
 IMPORT double pow(double, double);
 IMPORT double floor(double);
 IMPORT double ceil(double);
+IMPORT float floorf(float);
+IMPORT double sqrt(double);
+IMPORT int _isnan(double);
+IMPORT short _fdclass(float);
+IMPORT int _fdsign(float);
 IMPORT double round(double);
 IMPORT double log(double);
 IMPORT double log10(double);
@@ -40,6 +45,24 @@ static int test_crt_numbers(void) {
     value.x = pow(-2, 0.5);
     if (value.x == value.x || *_errno() != 33)
         return 2265;
+
+    union { uint32_t bits; float x; } single = {1};
+    if (_fdclass(single.x) != -2 || _fdclass(1.0f) != -1 || _fdclass(-0.0f) ||
+        _fdsign(-0.0f) != 0x8000 || _fdsign(0.0f) ||
+        floorf(-0.125f) != -1 || floorf(3.75f) != 3 || !_fdsign(floorf(-0.0f)))
+        return 2281;
+    single.bits = 0xff800000u;
+    if (_fdclass(single.x) != 1 || !_fdsign(single.x))
+        return 2282;
+    single.bits = 0x7fc00000u;
+    if (_fdclass(single.x) != 2)
+        return 2283;
+
+    *_errno() = 0;
+    if (sqrt(2.25) != 1.5 || _isnan(0) || _isnan(1.0) ||
+        !_isnan(sqrt(-1.0)) || *_errno() != 33)
+        return 2284;
+    *_errno() = 0;
 
     unsigned draws[4];
     if (rand_s(NULL) != 22 || *_errno() != 22 || SystemFunction036(NULL, 4))

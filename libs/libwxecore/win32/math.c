@@ -121,6 +121,29 @@ static double integral(double x, u16 mode) {
 }
 CRT double ceil(double x) { return integral(x, 0x800); }
 CRT double floor(double x) { return integral(x, 0x400); }
+CRT int _isnan(double x) { return ((Real){.x = x}.bits & ~SIGN) > INF; }
+CRT double sqrt(double x) {
+    if (x < 0) return domain();
+    double out;
+    __asm__ volatile("fldl %1; fsqrt; fstpl %0" : "=m"(out) : "m"(x) : "st");
+    return out;
+}
+CRT float floorf(float x) { return (float)integral(x, 0x400); }
+
+// The UCRT returns the sign in bit 15, including for signed zero and NaN.
+// Classify in integer registers so a subnormal is not flushed to zero.
+typedef union { float x; u32 bits; } Single;
+CRT int _fdsign(float x) {
+    return ((Single){.x = x}.bits >> 16) & 0x8000;
+}
+CRT short _fdclass(float x) {
+    u32 magnitude = (Single){.x = x}.bits & 0x7fffffffu;
+    if (magnitude < 0x00800000u)
+        return magnitude ? -2 : 0; // subnormal or zero
+    if (magnitude < 0x7f800000u)
+        return -1; // normal
+    return magnitude == 0x7f800000u ? 1 : 2; // infinity or NaN
+}
 CRT double round(double x) {
     double whole = integral(x, 0xc00);
     if (whole == x)
