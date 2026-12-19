@@ -68,19 +68,48 @@ Run them sequentially in a disposable WXE drive. They additionally
 exercise static ordinals 179 and 205, patch path length queries,
 short buffers and invalid upgrade or patch registrations.
 
+## Package sessions
+
+Both x86 and x64 applications can open an MSI package with
+`MsiOpenPackageW` (94), obtain a separate database handle with
+`MsiGetActiveDatabase` (49) and use `MsiGetPropertyW` (74) and
+`MsiSetPropertyW` (145). Each session owns its property changes.
+Clearing a value hides its original default for that session. Closing the
+session discards those changes and leaves the source MSI intact.
+
+Build both architecture probes from the repository root.
+
+```sh
+bash tests/compat/build-pe-msi-session.sh session32.exe session64.exe
+```
+
+Place a trusted MSI that contains a ProductName at `C:\Session.msi` on a
+disposable WXE drive and run both executables. They verify property
+sizing, case sensitivity, Unicode, deletion and stale handles.
+
 ## PE64 database and installation APIs
 
 The x64 MSI runtime can open read-only MSI databases, list persistent
 tables and fetch fields through views. It accepts a single table with
-a wildcard or a list of columns, including qualified identifiers.
-Filters, joins, writes and SQL parameters are unsupported. Database files
-are limited to 32 MiB, a header-resident DIFAT and 16-bit string references.
+a wildcard or a list of columns, and explicit qualified columns from
+two tables joined on equal keys. A text column can be compared with
+one bound parameter, including after a join. Executing a view again
+preserves the records fetched earlier. General SQL expressions and
+database writes remain unsupported. Database files are limited to
+32 MiB, a header-resident DIFAT and 16-bit string references.
 
 | Entry points | Ordinals | Coverage |
 | --- | --- | --- |
 | `MsiOpenDatabaseW`, `MsiCloseHandle` | 92, 8 | Read-only database, view and record lifetimes |
 | `MsiDatabaseIsTablePersistentW`, `MsiDatabaseOpenViewW` | 165, 32 | Catalog and column lookup |
 | `MsiViewExecute`, `MsiViewFetch`, `MsiRecordGetStringW` | 159, 160, 118 | Row iteration and UTF-16 values |
+| `MsiDatabaseGetPrimaryKeysW` | 26 | Table name at field zero and key columns in schema order |
+| `MsiCreateRecord`, `MsiRecordGetFieldCount`, `MsiRecordClearData` | 17, 115, 167 | Mutable fields on new records and private changes to fetched records |
+| `MsiRecordGetInteger`, `MsiRecordIsNull`, `MsiRecordSetInteger` | 116, 119, 121 | Signed integers, text conversion and null handling |
+| `MsiRecordSetStringA/W`, `MsiGetPropertyA` | 124, 125, 73 | ANSI and Unicode record values and ANSI session lookups |
+| `MsiRecordReadStream` | 120 | Chunk reads and remaining sizes for single-table binary objects with text keys |
+| `MsiFormatRecordW`, `MsiProcessMessage` | 171, 103 | Field and property expansion and delivery to a subscribed external UI handler |
+| `MsiGetComponentStateW` | 51 | Installed state from the product inventory. A newly opened package has no costed action yet |
 | `MsiInstallProductW`, `MsiConfigureProductExW` | 88, 190 | Install a supported file package and remove it by product code |
 | `MsiGetProductInfoW`, `MsiQueryProductStateW`, `MsiQueryFeatureStateW` | 70, 113, 111 | Inspect a validated local package and its selected features |
 | `MsiLocateComponentW` | 90 | Resolve a registered component through the component inventory |
@@ -89,8 +118,9 @@ are limited to 32 MiB, a header-resident DIFAT and 16-bit string references.
 | `MsiProvideAssemblyW` | 226 | Query published assembly paths without installing new assemblies |
 
 The installation worker runs with the caller's identity and receives package
-bytes or a product code and bounded UTF-16 installation properties over pipes. The same file-only package rules apply
-as in the [native installer](README.md#windows-installer-packages).
+bytes or a product code and bounded UTF-16 installation properties over pipes.
+The [native installer guide](README.md#windows-installer-packages) covers
+the supported file transactions, registry updates and AppSearch lookups.
 PE64 installations store the original package and its receipt alongside
 the application in one transaction. Removal verifies the cached package
 and installed files before deleting them. The worker accepts explicit feature selection, install level, reboot
@@ -98,7 +128,15 @@ suppression, restart manager control and boolean public flags.
 Components shared by selected features install once. For packages with
 multiple features the receipt binds the selection to the package digest.
 The worker rejects unknown feature names and unsupported transforms before
-writing files. Repair, binary custom actions and nested features remain unsupported.
+writing files. Repair, automatic scheduling of binary custom actions and
+nested features remain unsupported.
+
+Two original Office integration actions have completed in isolated guest
+probes with package-backed sessions. The 32-bit tablet check set its
+property. The 64-bit native-image scheduler processed the package and
+skipped compilation because the guest lacked the .NET native image
+generator. These checks cover individual actions. They do not establish
+a complete Office installation.
 
 Published assemblies use `C:\Windows\Installer\wxe-assemblies.tsv` with
 the component inventory's encoding and size limits. Each tab-separated
