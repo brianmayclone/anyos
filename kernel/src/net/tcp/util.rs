@@ -73,13 +73,19 @@ pub(crate) fn remove_slot_hash(stack: &NetworkNamespace, table: &[Option<Tcb>], 
 
 /// Send a RST for an unexpected segment (no matching connection).
 pub(crate) fn send_rst(stack: &NetworkNamespace, seg: &TcpSegment) {
-    let cfg = stack.config();
     if seg.flags & RST != 0 {
         return; // Never RST a RST
     }
+    // A loopback client expects the same peer address for a refusal as
+    // for a SYN-ACK. The interface address would miss its connection.
+    let local_ip = if seg.dst_ip.0[0] == 127 {
+        seg.dst_ip
+    } else {
+        stack.config().ip
+    };
     if seg.flags & ACK != 0 {
         send_segment(stack,
-            cfg.ip,
+            local_ip,
             seg.dst_port,
             seg.src_ip,
             seg.src_port,
@@ -96,7 +102,7 @@ pub(crate) fn send_rst(stack: &NetworkNamespace, seg: &TcpSegment) {
             .wrapping_add(if seg.flags & SYN != 0 { 1 } else { 0 })
             .wrapping_add(if seg.flags & FIN != 0 { 1 } else { 0 });
         send_segment(stack,
-            cfg.ip,
+            local_ip,
             seg.dst_port,
             seg.src_ip,
             seg.src_port,
