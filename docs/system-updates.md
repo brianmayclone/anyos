@@ -40,7 +40,7 @@ configuration, LXE state, build sources under /Libraries/sources and symlinks.
 There is no automatic deletion of obsolete files. The updater does not
 replace a bootloader, change partitions or migrate data between filesystems.
 
-The native client verifies an RSA-3072 signature on the manifest using its
+The native client verifies an RSA-3072 signature on the manifest using either
 embedded public key. It checks paths, sizes, architecture and per-file
 SHA-256 hashes, stages changed files and reads them back before publishing.
 Renames preserve backups during replacement. On failure it tries to roll
@@ -69,13 +69,49 @@ sysupdate install-local /pkg VERSION
 
 ## Building and verification
 
-GitHub Actions runs scripts/ci-x86.sh on main, version tags, pull requests
-and manual dispatch. The workflow pins CoreFS and the Rust toolchain.
-It builds the ISO and both disk images, verifies the boot catalog and
-compressed streams, and uploads an unsigned build artifact. Only a
-publisher with the matching private key can produce a signed update.
-Keep that key outside the checkout and the CI artifact. The signature
-covers the exact bytes of the manifest with RSA PKCS#1 v1.5 and SHA-256.
+Run [anyOS Release](https://github.com/brianmayclone/anyos/actions/workflows/build.yml)
+from **Actions → Run workflow** and select the source revision. Pushes,
+pull requests and tags do not start builds. The workflow pins CoreFS and
+Rust, runs the test suite, checks the ISO boot catalog and verifies both
+compressed disk images. Each run also retains a downloadable artifact.
+
+* **draft** prepares a GitHub release with the ISO, BIOS and UEFI images,
+  Store catalog, SHA256SUMS, update manifest and payload. Review and sign
+  the update locally before publishing.
+* **installation-media** publishes the ISO, disk images, catalog and
+  checksums as a pre-release tagged `v<version>-media`. No signing key
+  is required. This keeps the latest stable release available to the
+  system updater.
+
+### Version numbers
+
+`python3 scripts/version.py` prints the version used by local builds and
+GitHub. The patch number is the value in VERSION plus the count of commits
+since VERSION last changed. Rebuilding the same revision keeps its version.
+Use a full checkout. Source archives and shallow clones use VERSION alone.
+The major and minor options in the build scripts still change the base.
+Commit that change before preparing a release.
+
+### Signing a draft
+
+Download the draft assets to a clean directory and review the manifest,
+payload and checksums. On the signing host, run the following command.
+
+```sh
+bash scripts/sign-update.sh /path/to/release
+```
+
+Upload the detached `anyos-x86_64.sig` and replace `SHA256SUMS` in the
+draft. Verify the complete set before publication. The signing tool uses
+a user-scoped systemd credential and streams the key directly to OpenSSL.
+The private key stays off GitHub. The signature covers the exact manifest
+bytes with RSA PKCS#1 v1.5 and SHA-256.
+
+Older installations trust only the original public key. To migrate them
+over the air, sign a transition release containing the dual-key updater
+with the original key first. Reinstalling from a new image also enables
+both keys. A signature made only with the new key cannot bootstrap an
+older client.
 
 The host tests validate version comparison, manifest rules, UI message
 parsing and the installer target list. On Linux with KVM and OVMF, run

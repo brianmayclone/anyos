@@ -24,26 +24,21 @@ def setup(args, tmp):
     root = tmp / "root"
     tools = root / "System/bin"
     tools.mkdir(parents=True)
-    key = tmp / "test.pem"
-    run(
-        "openssl",
-        "genpkey",
-        "-algorithm",
-        "RSA",
-        "-pkeyopt",
-        "rsa_keygen_bits:3072",
-        "-out",
-        key,
-    )
-    modulus = bytes.fromhex(
-        subprocess.check_output(["openssl", "rsa", "-in", key, "-modulus", "-noout"])
-        .decode()
-        .split("=")[1]
-    )
-    trusted = Path("bin/sysupdate/src/release.modulus").read_bytes()
     exe = Path("build/sysroot/System/bin/sysupdate").read_bytes()
-    assert exe.count(trusted) == 1
-    (tools / "sysupdate").write_bytes(exe.replace(trusted, modulus))
+    keys = []
+    for name in ("release", "release-next"):
+        key = tmp / (name + ".pem")
+        run("openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
+            "rsa_keygen_bits:3072", "-out", key)
+        keys.append(key)
+        modulus = bytes.fromhex(
+            subprocess.check_output(["openssl", "rsa", "-in", key, "-modulus", "-noout"])
+            .decode().split("=")[1]
+        )
+        trusted = Path("bin/sysupdate/src", name + ".modulus").read_bytes()
+        assert len(trusted) == len(modulus) == 384 and exe.count(trusted) == 1
+        exe = exe.replace(trusted, modulus)
+    (tools / "sysupdate").write_bytes(exe)
     (tools / "first").write_text("old")
     release = tmp / "release/System/bin"
     release.mkdir(parents=True)
@@ -72,16 +67,10 @@ def setup(args, tmp):
         root / "pkg",
         tag,
     )
-    run(
-        "openssl",
-        "dgst",
-        "-sha256",
-        "-sign",
-        key,
-        "-out",
-        root / "pkg/anyos-x86_64.sig",
-        root / "pkg/anyos-x86_64.manifest",
-    )
+    shutil.copytree(root / "pkg", root / "oldkey")
+    for folder, key in zip(("oldkey", "pkg"), keys):
+        run("openssl", "dgst", "-sha256", "-sign", key, "-out",
+            root / folder / "anyos-x86_64.sig", root / folder / "anyos-x86_64.manifest")
     shutil.copytree(root / "pkg", root / "bad")
     (root / "bad/anyos-x86_64.sig").write_bytes(bytes(len(modulus)))
     shutil.copytree(root / "pkg", root / "broken")
@@ -118,6 +107,7 @@ def test(args, tag):
                 time.sleep(0.6)
 
             if not boot:
+                command("check-local /oldkey", rb"UPDATE PLAN 1.0.99999 3 ")
                 command("check-local /bad", rb"UPDATE ERROR signature")
                 command("check-local /pkg", rb"UPDATE PLAN 1.0.99999 3 ")
                 command("install-local /broken " + tag, rb"UPDATE ERROR signature")
