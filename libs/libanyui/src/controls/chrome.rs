@@ -446,6 +446,7 @@ pub(super) enum Symbol {
     Right,
     Left,
     Search,
+    Plus,
     Close,
 }
 
@@ -461,6 +462,10 @@ fn symbol_ink(symbol: Symbol, x: i32, y: i32) -> bool {
         Symbol::Down => diagonal(-x.abs(), y - 16, -32, 0),
         Symbol::Left => diagonal(-x - 16, -y.abs(), -32, 0),
         Symbol::Right => diagonal(x - 16, -y.abs(), -32, 0),
+        Symbol::Plus => {
+            let (a,b) = (x.abs(),y.abs());
+            a.min(b).pow(2) + (a.max(b)-37).max(0).pow(2) <= 42
+        }
         Symbol::Close => diagonal(x.abs(), y.abs(), 0, 27),
         Symbol::Search => {
             let r2 = (x + 10) * (x + 10) + (y + 10) * (y + 10);

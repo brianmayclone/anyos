@@ -1379,6 +1379,15 @@ pub fn run_once() -> u32 {
                                             &mut pending_cbs,
                                         );
 
+                                        if click_resp.fire_click && st.controls[idx2].kind() == ControlKind::TabBar {
+                                            fire_event_callback(
+                                                &st.controls,
+                                                target_id,
+                                                control::EVENT_NEW_TAB,
+                                                &mut pending_cbs,
+                                            );
+                                        }
+
                                         if click_resp.fire_change {
                                             fire_event_callback(
                                                 &st.controls,

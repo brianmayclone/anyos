@@ -65,9 +65,10 @@ pub const EVENT_MOUSE_DELTA: u32 = 27;
 pub const EVENT_THEME_CHANGED: u32 = 28;
 
 pub const EVENT_TITLE_ACTION: u32 = 29;
+pub const EVENT_NEW_TAB: u32 = 30;
 
 /// One-based event IDs map to zero-based slots.
-const NUM_CALLBACK_SLOTS: usize = EVENT_TITLE_ACTION as usize;
+const NUM_CALLBACK_SLOTS: usize = EVENT_NEW_TAB as usize;
 
 // ── Key codes (must match compositor's encode_scancode output) ───────
 

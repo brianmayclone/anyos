@@ -1,16 +1,16 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 use alloc::vec::Vec;
 
-const TAB_PAD_X: i32 = 14;
-const CLOSE_BTN_SIZE: i32 = 16;
+const TAB_PAD_X: i32 = 12;
+const CLOSE_BTN_SIZE: i32 = 18;
 const CLOSE_BTN_PAD: i32 = 8;
 const TAB_FONT_SIZE: u16 = 12;
-const TAB_GAP: i32 = 1;
-const TAB_TOP_MARGIN: i32 = 2;
+const TAB_GAP: i32 = 3;
+const TAB_TOP_MARGIN: i32 = 0;
 const MAX_TAB_WIDTH: i32 = 200;
 const MIN_TAB_WIDTH: i32 = 80;
 /// Size of the navigation / "+" buttons on the right side.
-const NAV_BTN_SIZE: i32 = 24;
+const NAV_BTN_SIZE: i32 = 30;
 
 struct TabIcon {
     pixels: Vec<u32>,
@@ -143,7 +143,7 @@ impl TabBar {
         let arrow_reserve = (NAV_BTN_SIZE + TAB_GAP) * 2; // ◀ ▶
         let tab_area = total_w - arrow_reserve - plus_reserve;
         let visible = ((tab_area - TAB_GAP) / (MIN_TAB_WIDTH + TAB_GAP)).max(1) as usize;
-        let visible = visible.min(n - self.scroll_offset);
+        let visible = visible.min(n.saturating_sub(self.scroll_offset).max(1));
         let show_left = self.scroll_offset > 0;
         let show_right = self.scroll_offset + visible < n;
 
@@ -194,6 +194,11 @@ impl TabBar {
         rects
     }
 
+    fn can_close(&self) -> bool {
+        self.get_event_callback(crate::control::EVENT_SUBMIT).is_some()
+            && (self.labels.len() > 1 || self.get_event_callback(crate::control::EVENT_NEW_TAB).is_none())
+    }
+
     /// Find which tab (and if close button) is at the given local coordinates.
     /// Returns (tab_index or -1, is_close_btn).
     fn hit_tab(&self, lx: i32, ly: i32) -> (i32, bool) {
@@ -209,7 +214,7 @@ impl TabBar {
                 let close_x = tx + tw - TAB_PAD_X - CLOSE_BTN_SIZE;
                 let close_y = TAB_TOP_MARGIN
                     + (self.text_base.base.h as i32 - TAB_TOP_MARGIN - CLOSE_BTN_SIZE) / 2;
-                if self.get_event_callback(crate::control::EVENT_SUBMIT).is_some()
+                if self.can_close()
                     && lx >= close_x
                     && lx < close_x + CLOSE_BTN_SIZE
                     && ly >= close_y
@@ -261,8 +266,8 @@ impl TabBar {
 
     /// Ensure the active tab is visible by adjusting scroll_offset.
     fn ensure_active_visible(&mut self) {
-        let active = self.text_base.base.state as usize;
         let n = self.labels.len();
+        let active = (self.text_base.base.state as usize).min(n.saturating_sub(1));
         if n == 0 {
             return;
         }
@@ -296,6 +301,14 @@ impl Control for TabBar {
         ControlKind::TabBar
     }
 
+    fn set_state(&mut self, state: u32) {
+        if self.text_base.base.state != state {
+            self.text_base.base.state = state;
+            self.ensure_active_visible();
+            self.text_base.base.mark_dirty();
+        }
+    }
+
     fn set_text(&mut self, t: &[u8]) {
         self.text_base.set_text(t);
         self.parse_labels();
@@ -319,15 +332,16 @@ impl Control for TabBar {
         let top_margin = crate::theme::scale_i32(TAB_TOP_MARGIN);
         let max_tab_w = crate::theme::scale_i32(MAX_TAB_WIDTH);
         let nav_btn_size = crate::theme::scale_i32(NAV_BTN_SIZE);
-        let nav_font = crate::draw::scale_font(11);
+
         let style = b.style;
         // Fixed page selectors use equal, centered tabs. Preserve the document
         // layout for closable tabs, icon tabs and explicit application styles.
         let pages = !self.show_plus
             && self.get_event_callback(crate::control::EVENT_SUBMIT).is_none()
-            && !self.icons.iter().any(Option::is_some)
-            && style.bg == 0 && style.active_bg == 0 && style.inactive_bg == 0
+            && !self.icons.iter().any(Option::is_some);
+        let standard = style.bg == 0 && style.active_bg == 0 && style.inactive_bg == 0
             && style.accent == 0 && style.radius == 0 && style.border == 0;
+        let pages = pages && standard;
         let track_bg = if style.bg != 0 {
             style.bg
         } else {
@@ -370,7 +384,7 @@ impl Control for TabBar {
         };
         let track_corner = crate::theme::scale(if style.radius != 0 { style.radius } else { 2 })
             .min(h.saturating_sub(2) / 2);
-        let nav_corner = track_corner.saturating_sub(crate::theme::scale(1));
+
 
         let (has_overflow, show_left, show_right, visible, _, _) = self.overflow_info();
 
@@ -437,12 +451,17 @@ impl Control for TabBar {
             } else {
                 inactive_bg
             };
-            if pages {
+            if standard {
                 let inset = crate::theme::scale(3);
                 let page_bg = if is_active {
                     if crate::theme::is_light() { 0xffffffff }
                     else { super::chrome::blend(track_bg, tc.text, 38) }
                 } else { tab_fill };
+                if !is_active && !is_hovered && i != active + 1 && vi > 0 {
+                    let line = crate::theme::scale(8).min(h / 2);
+                    crate::draw::fill_rect(surface, tab_x - tab_gap / 2, y + line as i32,
+                        crate::theme::scale(1), h - line * 2, border);
+                }
                 if is_active || is_hovered {
                     crate::draw::fill_rounded_rect(
                         surface, tab_x + inset as i32, y + inset as i32,
@@ -487,12 +506,12 @@ impl Control for TabBar {
             // Close button
             let close_x = tab_x + tab_w - tab_pad_x - close_btn_size;
             let close_y = tab_y + (tab_h as i32 - close_btn_size) / 2;
-            let show_close = (is_active || is_hovered)
-                && self.get_event_callback(crate::control::EVENT_SUBMIT).is_some();
+            let closable = self.can_close();
+            let show_close = closable && (is_active || is_hovered);
 
             // Text area
             let mut text_area_left = tab_x + tab_pad_x;
-            let text_area_right = if show_close {
+            let text_area_right = if closable {
                 close_x - close_btn_pad
             } else {
                 tab_x + tab_w - tab_pad_x
@@ -530,8 +549,8 @@ impl Control for TabBar {
             };
 
             if (full_tw as i32) <= text_area_w {
-                let text_x = if pages {
-                    tab_x + (tab_w - full_tw as i32) / 2
+                let text_x = if pages || (standard && self.show_plus && !self.icons.iter().any(Option::is_some)) {
+                    (tab_x + (tab_w - full_tw as i32) / 2).min(text_area_right - full_tw as i32)
                 } else {
                     text_area_left
                 };
@@ -604,83 +623,26 @@ impl Control for TabBar {
             cx += tab_w + tab_gap;
         }
 
-        // ── Right-side navigation buttons ──────────────────────────────
-        // Layout: [...tabs...] [◀] [▶] [+]  (all right-aligned)
-        let mut btn_x = x + w as i32;
-
-        // Plus button (rightmost)
-        if self.show_plus {
-            btn_x -= nav_btn_size + tab_gap;
-            let btn_y = y + top_margin;
-            crate::controls::chrome::draw_surface(
-                surface,
-                btn_x,
-                btn_y,
-                nav_btn_size as u32,
-                tab_h,
-                nav_corner,
-                crate::controls::chrome::neutral_palette(self.nav_hover == 2, false, false),
-            );
-            let (tw, _) = crate::draw::text_size_at(b"+", nav_font);
-            let tx = btn_x + (nav_btn_size - tw as i32) / 2;
-            let ty = crate::draw::caption_y(btn_y, tab_h, 0, nav_font);
-            crate::draw::draw_text_sized(surface, tx, ty, tc.text_secondary, b"+", nav_font);
-        }
-
-        // Right arrow (▶)
+        // Position and hit testing use the same logical slot widths.
+        let mut bx = x + w as i32;
+        let mut nav = |index, symbol, enabled| {
+            bx -= nav_btn_size + tab_gap;
+            let cx = bx + nav_btn_size / 2;
+            let cy = y + h as i32 / 2;
+            let hot = self.nav_hover == index && enabled;
+            if hot {
+                let side = h.saturating_sub(crate::theme::scale(6)).min(nav_btn_size as u32);
+                crate::draw::fill_rounded_rect(surface, cx - side as i32 / 2,
+                    cy - side as i32 / 2, side, side, crate::theme::scale(7).min(side / 2), hover_bg);
+            }
+            let color = if !enabled { tc.text_disabled } else if hot || index == 2 { tc.text } else { tc.text_secondary };
+            super::chrome::draw_symbol(surface, cx, cy, symbol, color);
+        };
+        use super::chrome::Symbol;
+        if self.show_plus { nav(2, Symbol::Plus, true); }
         if has_overflow {
-            btn_x -= nav_btn_size + tab_gap;
-            let btn_y = y + top_margin;
-            let enabled = show_right;
-            crate::controls::chrome::draw_surface(
-                surface,
-                btn_x,
-                btn_y,
-                nav_btn_size as u32,
-                tab_h,
-                nav_corner,
-                crate::controls::chrome::neutral_palette(
-                    self.nav_hover == 1 && enabled,
-                    false,
-                    false,
-                ),
-            );
-            let fg = if enabled {
-                tc.text_secondary
-            } else {
-                crate::controls::chrome::blend(tc.tab_inactive_bg, tc.text_secondary, 80)
-            };
-            super::chrome::draw_symbol(
-                surface, btn_x + nav_btn_size / 2, btn_y + tab_h as i32 / 2,
-                super::chrome::Symbol::Right, fg,
-            );
-
-            // Left arrow (◀)
-            btn_x -= nav_btn_size + tab_gap;
-            let btn_y = y + top_margin;
-            let enabled = show_left;
-            crate::controls::chrome::draw_surface(
-                surface,
-                btn_x,
-                btn_y,
-                nav_btn_size as u32,
-                tab_h,
-                nav_corner,
-                crate::controls::chrome::neutral_palette(
-                    self.nav_hover == 0 && enabled,
-                    false,
-                    false,
-                ),
-            );
-            let fg = if enabled {
-                tc.text_secondary
-            } else {
-                crate::controls::chrome::blend(tc.tab_inactive_bg, tc.text_secondary, 80)
-            };
-            super::chrome::draw_symbol(
-                surface, btn_x + nav_btn_size / 2, btn_y + tab_h as i32 / 2,
-                super::chrome::Symbol::Left, fg,
-            );
+            nav(1, Symbol::Right, show_right);
+            nav(0, Symbol::Left, show_left);
         }
     }
 
@@ -707,8 +669,12 @@ impl Control for TabBar {
             }
             return EventResponse::CONSUMED;
         } else if nav == 2 {
-            // Plus button — fire submit event for "new tab"
-            return EventResponse::SUBMIT;
+            // Preserve legacy submit-only clients.
+            return if self.get_event_callback(crate::control::EVENT_NEW_TAB).is_some() {
+                EventResponse::CLICK
+            } else {
+                EventResponse::SUBMIT
+            };
         }
 
         let (tab, is_close) = self.hit_tab(lx, ly);

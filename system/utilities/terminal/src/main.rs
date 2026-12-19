@@ -6749,6 +6749,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
 
 anyos_std::global_app_state!(TerminalApp);
 static mut CANVAS: Option<anyui::Canvas> = None;
+const TAB_STRIP_HEIGHT: u32 = 36;
 static mut TAB_BAR: Option<anyui::TabBar> = None;
 
 fn get_canvas() -> anyui::Canvas {
@@ -7893,29 +7894,13 @@ fn main() {
 
     let win = anyui::Window::new("Terminal", -1, -1, init_w, init_h);
 
-    // Tab row: TabBar + "+" button (DOCK_TOP)
-    let tab_row = anyui::View::new();
-    tab_row.set_dock(anyui::DOCK_TOP);
-    tab_row.set_size(init_w, 28);
-    tab_row.set_color(0xFF2D2D2D);
-
-    let new_tab_btn = anyui::Button::new("+");
-    new_tab_btn.set_dock(anyui::DOCK_RIGHT);
-    new_tab_btn.set_size(28, 28);
-    new_tab_btn.set_color(0xFF3C3C3C);
-    new_tab_btn.set_text_color(0xFFCCCCCC);
-    new_tab_btn.set_tooltip("Neuer Tab");
-    tab_row.add(&new_tab_btn);
-
     let tab_bar = anyui::TabBar::new("Tab 1");
-    tab_bar.set_dock(anyui::DOCK_FILL);
-    tab_bar.set_size(init_w - 28, 28);
-    tab_row.add(&tab_bar);
-
-    win.add(&tab_row);
+    tab_bar.set_dock(anyui::DOCK_TOP);
+    tab_bar.set_size(init_w, TAB_STRIP_HEIGHT);
+    win.add(&tab_bar);
 
     // Canvas (DOCK_FILL) for terminal rendering
-    let canvas_h = init_h.saturating_sub(28);
+    let canvas_h = init_h.saturating_sub(TAB_STRIP_HEIGHT);
     let canvas = anyui::Canvas::new(init_w, canvas_h);
     canvas.set_dock(anyui::DOCK_FILL);
     canvas.set_interactive(true);
@@ -8217,7 +8202,7 @@ fn main() {
     });
 
     // "+" button to create new tab
-    new_tab_btn.on_click(|_| {
+    tab_bar.on_new_tab(|| {
         let a = app();
         a.new_tab();
         a.update_pane_sizes();
@@ -8933,7 +8918,7 @@ fn main() {
             a.canvas_w = w;
             a.canvas_h = h;
             a.active_profile.win_w = w;
-            a.active_profile.win_h = h + 28;
+            a.active_profile.win_h = h + TAB_STRIP_HEIGHT;
         }
         a.update_pane_sizes();
         let (new_cols, new_rows) = a.content_cols_rows();

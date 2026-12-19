@@ -30,6 +30,13 @@ impl TabBar {
         (lib().on_submit_fn)(self.container.ctrl.id, thunk, ud);
     }
 
+    /// Use the built-in new-tab action independently of close requests.
+    pub fn on_new_tab(&self, mut f: impl FnMut() + 'static) {
+        let (thunk, ud) = events::register(move |_, _| f());
+        (lib().on_event_fn)(self.container.ctrl.id, crate::EVENT_NEW_TAB, thunk, ud);
+        self.show_plus(true);
+    }
+
     /// Show or hide the "+" (new-tab) button on the right side of the tab bar.
     pub fn show_plus(&self, show: bool) {
         (lib().tabbar_show_plus)(self.container.ctrl.id, if show { 1 } else { 0 });
