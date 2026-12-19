@@ -228,7 +228,9 @@ impl Link for Transport<'_> {
 // A separate TCP socket for the KDC must never clear the live RDP TLS context.
 #[derive(Default)]
 struct Kdc {
-    address: Option<[u8; 4]>,
+    realm: String,
+    targets: Vec<(String, u16)>,
+    cached: Option<[u8; 4]>,
 }
 impl crate::credssp::kerberos::Realm for Kdc {
     fn random(&mut self, out: &mut [u8]) -> Result<()> {
@@ -253,53 +255,122 @@ impl crate::credssp::kerberos::Realm for Kdc {
         ))
     }
     fn exchange(&mut self, domain: &str, msg: &[u8]) -> Result<Vec<u8>> {
-        const ERR: &str = "Kerberos nicht erreichbar. DNS und TCP-Port 88 prüfen.";
-        let mut ip = [0; 4];
-        if let Some(addr) = self.address {
-            ip = addr
-        } else {
-            if net::dns(&domain.to_ascii_lowercase(), &mut ip) != 0 {
+        if self.realm != domain {
+            self.targets = discover(domain)?;
+            self.realm = String::from(domain);
+            self.cached = None;
+        }
+        while let Some((host, port)) = self.targets.first() {
+            if STOP.load(Acquire) {
+                return Err(CLOSED);
+            }
+            let mut ip = [0; 4];
+            if let Some(addr) = self.cached {
+                ip = addr
+            }
+            if self.cached.is_some() || net::dns(host, &mut ip) == 0 {
+                if let Ok(reply) = framed_exchange(&ip, *port, msg, false) {
+                    self.cached = Some(ip);
+                    return Ok(reply);
+                }
+            }
+            self.targets.remove(0);
+            self.cached = None;
+        }
+        Err("Kerberos nicht erreichbar. DNS und KDC prüfen.")
+    }
+}
+
+fn discover(domain: &str) -> Result<Vec<(String, u16)>> {
+    use crate::credssp::kerberos::srv;
+    let domain = domain.to_ascii_lowercase();
+    let mut config = [0; 24];
+    let mut seed = [0; 4];
+    if !sys::random_strong(&mut seed) {
+        return Err("Zufallsquelle nicht verfügbar");
+    }
+    let id = u16::from_be_bytes([seed[0], seed[1]]);
+    let query = srv::query(&domain, id)?;
+    let server: [u8; 4] = if net::get_config(&mut config) == 0 {
+        config[12..16].try_into().unwrap()
+    } else {
+        [0; 4]
+    };
+    if server != [0; 4] {
+        let local = 49152 + (u16::from_be_bytes([seed[2], seed[3]]) % 16384);
+        let mut reply = None;
+        if net::udp_bind(local) == 0 {
+            net::udp_set_opt(local, 2, 900);
+            let mut buf = [0; 4104];
+            if net::udp_sendto(&server, 53, local, &query, 0) != u32::MAX {
+                let n = net::udp_recvfrom(local, &mut buf) as usize;
+                if (20..=buf.len()).contains(&n)
+                    && buf[..4] == server
+                    && buf[4..6] == 53u16.to_le_bytes()
+                    && buf[8..10] == id.to_be_bytes()
+                    && buf[10] & 2 == 0
+                {
+                    reply = Some(buf[8..n].to_vec());
+                }
+            }
+            net::udp_unbind(local);
+        }
+        if let Some(packet) = reply.or_else(|| framed_exchange(&server, 53, &query, true).ok()) {
+            let records = srv::parse(&packet, &domain, id, || {
+                if !sys::random_strong(&mut seed) {
+                    return Err("Zufallsquelle nicht verfügbar");
+                }
+                Ok(u32::from_be_bytes(seed))
+            })?;
+            if !records.is_empty() {
+                return Ok(records.into_iter().map(|t| (t.name, t.port)).collect());
+            }
+        }
+    }
+    // Preserve installations using static hosts or a realm A record.
+    Ok(vec![(domain, 88)])
+}
+
+// DNS over TCP uses a two-byte length, Kerberos uses four.
+fn framed_exchange(ip: &[u8; 4], port: u16, msg: &[u8], dns: bool) -> Result<Vec<u8>> {
+    const ERR: &str = "Namens- oder Kerberos-Dienst nicht erreichbar";
+    let offset = if dns { 2 } else { 0 };
+    let fd = net::tcp_connect(ip, port, if dns { 900 } else { 2300 });
+    if fd == u32::MAX {
+        return Err(ERR);
+    }
+    let socket = Socket {
+        fd,
+        start: core::cell::Cell::new(sys::uptime_ms()),
+    };
+    for mut chunk in [&(msg.len() as u32).to_be_bytes()[offset..], msg] {
+        while !chunk.is_empty() {
+            let n = socket.write(chunk);
+            if n <= 0 {
                 return Err(ERR);
             }
-            self.address = Some(ip);
+            chunk = &chunk[n as usize..];
         }
-        let fd = net::tcp_connect(&ip, 88, 5000);
-        if fd == u32::MAX {
-            return Err(ERR);
-        }
-        let socket = Socket {
-            fd,
-            start: core::cell::Cell::new(sys::uptime_ms()),
-        };
-        for mut chunk in [&(msg.len() as u32).to_be_bytes()[..], msg] {
-            while !chunk.is_empty() {
-                let n = socket.write(chunk);
-                if n <= 0 {
-                    return Err(ERR);
-                }
-                chunk = &chunk[n as usize..];
-            }
-        }
-        let read = |mut p: &mut [u8]| -> Result<()> {
-            while !p.is_empty() {
-                let n = socket.recv(p);
-                if n <= 0 {
-                    return Err(ERR);
-                }
-                p = &mut p[n as usize..];
-            }
-            Ok(())
-        };
-        let mut header = [0; 4];
-        read(&mut header)?;
-        let n = u32::from_be_bytes(header) as usize;
-        if !(1..=65535).contains(&n) {
-            return Err("Ungültige Kerberos-Nachrichtenlänge");
-        }
-        let mut response = vec![0; n];
-        read(&mut response)?;
-        Ok(response)
     }
+    let read = |mut p: &mut [u8]| -> Result<()> {
+        while !p.is_empty() {
+            let n = socket.recv(p);
+            if n <= 0 {
+                return Err(ERR);
+            }
+            p = &mut p[n as usize..];
+        }
+        Ok(())
+    };
+    let mut header = [0; 4];
+    read(&mut header[offset..])?;
+    let n = u32::from_be_bytes(header) as usize;
+    if !(1..=65535).contains(&n) {
+        return Err("Ungültige Kerberos-Nachrichtenlänge");
+    }
+    let mut response = vec![0; n];
+    read(&mut response)?;
+    Ok(response)
 }
 
 fn run(job: Job) -> Result<()> {

@@ -2,6 +2,7 @@
 use super::*;
 use alloc::{format, string::String};
 mod profile;
+pub(crate) mod srv;
 use profile::*;
 const INVALID: &str = "Ungültige Kerberos-Antwort";
 const AES: &str = "Kerberos benötigt AES256-CTS-HMAC-SHA1-96";
@@ -122,6 +123,7 @@ fn hints<'a>(p: &'a [u8], default: &'a [u8]) -> Result<(&'a [u8], u32)> {
     Err(AES)
 }
 struct Ticket {
+    referral: Option<String>,
     raw: Vec<u8>,
     key: Key,
 }
@@ -136,14 +138,36 @@ fn random_u31(r: &mut impl Realm) -> Result<u32> {
     r.random(&mut b)?;
     Ok(u32::from_be_bytes(b) & 0x7fff_ffff)
 }
+fn referral_realm(names: &[u8]) -> Result<String> {
+    let mut parts = only(names, 48)?;
+    if tlv(&mut parts, 27)? != b"krbtgt" {
+        return Err(BIND);
+    }
+    let next = core::str::from_utf8(only(parts, 27)?).map_err(|_| BIND)?;
+    if !dns(next) {
+        return Err(BIND);
+    }
+    Ok(String::from(next))
+}
+
+fn follow(visited: &mut Vec<String>, next: String) -> Result<()> {
+    if visited.len() >= 8 || visited.iter().any(|r| r.eq_ignore_ascii_case(&next)) {
+        return Err("Kerberos-Verweiskette zu lang oder zyklisch.");
+    }
+    visited.push(next);
+    Ok(())
+}
+
 impl Login<'_> {
-    fn body(&self, service: &[u8], nonce: u32, initial: bool) -> Vec<u8> {
-        let mut v = vec![field(0, &der(3, &[0; 5]))];
+    fn body(&self, realm: &str, service: &[u8], nonce: u32, initial: bool) -> Vec<u8> {
+        // RFC 6806 canonicalize, only for service ticket referrals.
+        let flags = if initial { [0; 5] } else { [0, 0, 1, 0, 0] };
+        let mut v = vec![field(0, &der(3, &flags))];
         if initial {
             v.push(field(1, &self.user))
         }
         v.extend([
-            field(2, &string(self.realm)),
+            field(2, &string(realm)),
             field(3, service),
             // All-zero Kerberos lifetime requests the KDC policy limit (RFC 4120 §3.1.3).
             field(5, &der(24, b"19700101000000Z")),
@@ -155,6 +179,7 @@ impl Login<'_> {
     fn request(
         &self,
         r: &mut impl Realm,
+        realm: &str,
         kind: u8,
         pre: Option<Vec<u8>>,
         body: &[u8],
@@ -164,10 +189,11 @@ impl Login<'_> {
             v.push(field(3, &seq(&[p])))
         }
         v.push(field(4, body));
-        r.exchange(self.realm, &der(96 + kind, &seq(&v)))
+        r.exchange(realm, &der(96 + kind, &seq(&v)))
     }
     fn accept(
         &self,
+        realm: &str,
         msg: &[u8],
         key: &Key,
         service: &[u8],
@@ -200,15 +226,25 @@ impl Login<'_> {
         };
         // Name types are hints, compare the actual name components.
         let names = get(only(service, 48)?, 1)?;
+        let actual = get(only(get(body, 10)?, 48)?, 1)?;
         if number(body, 2)? != nonce
-            || get(body, 9)? != string(self.realm)
-            || get(ticket, 1)? != string(self.realm)
-            || get(only(get(body, 10)?, 48)?, 1)? != names
-            || get(only(get(ticket, 2)?, 48)?, 1)? != names
+            || get(body, 9)? != string(realm)
+            || get(ticket, 1)? != string(realm)
+            || get(only(get(ticket, 2)?, 48)?, 1)? != actual
         {
             return Err(BIND);
         }
+        let referral = if actual == names {
+            None
+        } else if initial {
+            return Err(BIND);
+        } else {
+            // Only a krbtgt named inside the authenticated reply can redirect
+            // this request. Never send AS preauthentication to another realm.
+            Some(referral_realm(actual)?)
+        };
         Ok(Ticket {
+            referral,
             raw: raw.to_vec(),
             key: read_key(get(body, 0)?)?,
         })
@@ -253,22 +289,31 @@ impl Login<'_> {
     fn ticket(&self, r: &mut impl Realm, host: &str, user: &str, password: &str) -> Result<Ticket> {
         let tgt = principal(2, &["krbtgt", self.realm]);
         let nonce = random_u31(r)?;
-        let body = self.body(&tgt, nonce, true);
-        let pre = self.request(r, 10, None, &body)?;
+        let body = self.body(self.realm, &tgt, nonce, true);
+        let pre = self.request(r, self.realm, 10, None, &body)?;
         let default = format!("{}{user}", self.realm);
         let (salt, rounds) = hints(&pre, default.as_bytes())?;
         let key = password_key(password, salt, rounds)?;
         let stamp = seq(&[field(0, &self.time), num(1, self.usec)]);
         let enc = encrypted(&seal(&key, 1, &stamp, r)?);
-        let msg = self.request(r, 10, Some(pa(2, &enc)), &body)?;
-        let t = self.accept(&msg, &key, &tgt, nonce, true)?;
-        let service = principal(2, &["TERMSRV", host]);
-        let nonce = random_u31(r)?;
-        let body = self.body(&service, nonce, false);
-        let check = seq(&[num(0, 16), explicit(1, &checksum(&t.key, 6, &body))]);
-        let ap = self.ap(r, &t, &check, None)?;
-        let msg = self.request(r, 12, Some(pa(1, &ap)), &body)?;
-        self.accept(&msg, &t.key, &service, nonce, false)
+        let msg = self.request(r, self.realm, 10, Some(pa(2, &enc)), &body)?;
+        let mut t = self.accept(self.realm, &msg, &key, &tgt, nonce, true)?;
+        drop(key);
+        let service = principal(3, &["TERMSRV", host]);
+        let mut visited = vec![String::from(self.realm)];
+        loop {
+            let realm = visited.last().ok_or(INVALID)?;
+            let nonce = random_u31(r)?;
+            let body = self.body(realm, &service, nonce, false);
+            let check = seq(&[num(0, 16), explicit(1, &checksum(&t.key, 6, &body))]);
+            let ap = self.ap(r, &t, &check, None)?;
+            let msg = self.request(r, realm, 12, Some(pa(1, &ap)), &body)?;
+            t = self.accept(realm, &msg, &t.key, &service, nonce, false)?;
+            let Some(next) = t.referral.take() else {
+                return Ok(t);
+            };
+            follow(&mut visited, next)?;
+        }
     }
 }
 #[cfg(test)]

@@ -21,8 +21,13 @@ impl Realm for Lab {
         .trim()
         .into())
     }
-    fn exchange(&mut self, _: &str, p: &[u8]) -> Result<Vec<u8>> {
-        let mut s = std::net::TcpStream::connect("127.0.0.1:19888").unwrap();
+    fn exchange(&mut self, realm: &str, p: &[u8]) -> Result<Vec<u8>> {
+        let mut s = std::net::TcpStream::connect(match realm {
+            "LAB.TEST" => "127.0.0.1:19888",
+            "EAST.TEST" => "127.0.0.1:19889",
+            _ => panic!("unexpected referral"),
+        })
+        .unwrap();
         s.write_all(&(p.len() as u32).to_be_bytes()).unwrap();
         s.write_all(p).unwrap();
         let mut b = [0; 4];
@@ -37,6 +42,11 @@ impl Realm for Lab {
 #[test]
 #[ignore = "requires an isolated MIT KDC and a GSSAPI acceptor"]
 fn kerberos_lab() {
+    lab_login("server.lab.test");
+    lab_login("server.east.test");
+}
+
+fn lab_login(host: &str) {
     let pass =
         Zeroizing::new(std::fs::read_to_string(std::env::var("RDP_KRB_LAB").unwrap()).unwrap());
     let login = Login {
@@ -45,9 +55,7 @@ fn kerberos_lab() {
         time: der(24, Lab.utc().unwrap().as_bytes()),
         usec: random_u31(&mut Lab).unwrap() % 1000000,
     };
-    let ticket = login
-        .ticket(&mut Lab, "server.lab.test", "alice", pass.trim())
-        .unwrap();
+    let ticket = login.ticket(&mut Lab, host, "alice", pass.trim()).unwrap();
     use std::io::BufRead;
     use std::process::{Command, Stdio};
     let mut child = Command::new("python3")
@@ -133,6 +141,7 @@ fn invalid_negotiation_and_truncated_tokens_are_rejected() {
         usec: 0,
     };
     let ticket = Ticket {
+        referral: None,
         raw: vec![],
         key: Key::new([0; 32]),
     };
@@ -146,4 +155,74 @@ fn invalid_negotiation_and_truncated_tokens_are_rejected() {
     }
     assert!(password_key("test", b"salt", 0).is_err());
     assert!(password_key("test", b"salt", u32::MAX).is_err());
+}
+
+fn dns_answer(records: &[(u16, u16, u16, &[u8])]) -> Vec<u8> {
+    let mut p = srv::query("lab.test", 123).unwrap();
+    p[2] = 0x81;
+    p[7] = records.len() as u8;
+    for &(priority, weight, port, target) in records {
+        p.extend([0xc0, 12, 0, 33, 0, 1, 0, 0, 0, 60]);
+        for x in [6 + target.len() as u16, priority, weight, port] {
+            p.extend(x.to_be_bytes())
+        }
+        p.extend(target);
+    }
+    p
+}
+#[test]
+fn srv_uses_port_priority_weight_and_compressed_names() {
+    let msg = dns_answer(&[
+        (20, 50, 88, b"\x03alt\xc0\x1b"),
+        (0, 1, 88, b"\x03dc1\xc0\x1b"),
+        (0, 9, 8888, b"\x03dc2\xc0\x1b"),
+    ]);
+    let r = srv::parse(&msg, "LAB.TEST", 123, || Ok(7)).unwrap();
+    assert_eq!(
+        r.iter()
+            .map(|t| (t.name.as_str(), t.port))
+            .collect::<Vec<_>>(),
+        [
+            ("dc2.lab.test", 8888),
+            ("dc1.lab.test", 88),
+            ("alt.lab.test", 88)
+        ]
+    );
+    for n in 0..msg.len() {
+        assert!(srv::parse(&msg[..n], "lab.test", 123, || Ok(0)).is_err())
+    }
+    assert!(srv::parse(&msg, "lab.test", 321, || Ok(0)).is_err());
+    assert!(srv::parse(&msg, "east.test", 123, || Ok(0)).is_err());
+}
+#[test]
+fn srv_distinguishes_absence_from_explicit_unavailability() {
+    let empty = dns_answer(&[]);
+    assert!(srv::parse(&empty, "lab.test", 123, || Ok(0))
+        .unwrap()
+        .is_empty());
+    let disabled = dns_answer(&[(0, 0, 0, b"\0")]);
+    assert_eq!(
+        srv::parse(&disabled, "lab.test", 123, || Ok(0)).unwrap_err(),
+        srv::UNAVAILABLE
+    );
+    let pointer = dns_answer(&[(0, 0, 88, b"\xc0\xff")]);
+    assert!(srv::parse(&pointer, "lab.test", 123, || Ok(0)).is_err());
+}
+#[test]
+fn only_follow_bounded_tgt_referrals() {
+    let mut visited = vec![String::from("LAB.TEST")];
+    for bad in [
+        ["OTHER", "EAST.TEST"],
+        ["krbtgt", "127.0.0.1"],
+        ["krbtgt", "east..test"],
+    ] {
+        assert!(referral_realm(&seq(&[string(bad[0]), string(bad[1])])).is_err());
+    }
+    let next = referral_realm(&seq(&[string("krbtgt"), string("EAST.TEST")])).unwrap();
+    follow(&mut visited, next).unwrap();
+    assert!(follow(&mut visited, "lab.test".into()).is_err());
+    for i in 0..6 {
+        follow(&mut visited, format!("D{i}.TEST")).unwrap();
+    }
+    assert!(follow(&mut visited, "NINTH.TEST".into()).is_err());
 }
