@@ -80,6 +80,47 @@ public final class LocalRegistry implements InvocationHandler {
     private static volatile Object taskToken;
     private static volatile Object mainActivity;
     private static volatile Object taskDescription;
+    public static boolean checkLayout(Object activity) throws Exception {
+        Object resources = activity.getClass().getMethod("getResources").invoke(activity);
+        Object parser = resources.getClass().getMethod("getLayout", int.class).invoke(resources, 0x7f0c0023);
+        Class<?> api = Class.forName("android.content.res.XmlResourceParser");
+        try {
+            int starts = 0, ends = 0;
+            boolean toolbar = false, fragment = false;
+            for (int count = 0; count < 128; count++) {
+                int event = (Integer) api.getMethod("next").invoke(parser);
+                if (event == 1) return starts == 8 && ends == starts && toolbar && fragment;
+                if (event == 3) ends++;
+                if (event != 2) continue;
+                String name = (String) api.getMethod("getName").invoke(parser);
+                if (starts == 0 && !"androidx.coordinatorlayout.widget.CoordinatorLayout".equals(name)) return false;
+                if ("com.google.android.material.appbar.MaterialToolbar".equals(name)) toolbar = true;
+                if ("fragment".equals(name)) fragment = true;
+                starts++;
+            }
+            return false;
+        } finally {
+            api.getMethod("close").invoke(parser);
+        }
+    }
+    // Android resources are binary XML entries in the two pinned read-only APKs.
+    public static byte[] readXml(int cookie, String path) throws java.io.IOException {
+        if ((cookie != 1 && cookie != 2) || !path.startsWith("res/") || !path.endsWith(".xml")
+                || path.contains("..")) throw new java.io.IOException("Not an XML asset");
+        String apk = cookie == 1 ? "/system/framework/framework-res.apk" : "/system/app/Aegis/Aegis.apk";
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk)) {
+            java.util.zip.ZipEntry entry = zip.getEntry(path);
+            if (entry == null || entry.getSize() < 8 || entry.getSize() > 262144) {
+                throw new java.io.IOException("Invalid XML asset");
+            }
+            byte[] data = new byte[(int) entry.getSize()];
+            try (java.io.DataInputStream in = new java.io.DataInputStream(zip.getInputStream(entry))) {
+                in.readFully(data);
+                if (in.read() != -1) throw new java.io.IOException("Extra XML data");
+            }
+            return data;
+        }
+    }
     public static int taskColor() throws Exception {
         Object detail = taskDescription;
         if (detail == null) throw new IllegalStateException();

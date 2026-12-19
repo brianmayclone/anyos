@@ -1,6 +1,5 @@
 #include "registry.dex.h"
 static jobject registry;
-static jclass registry_class;
 static jobject binder_context(JNIEnv *e, jclass c) {
   return (*e)->NewLocalRef(e, registry);
 }

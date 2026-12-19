@@ -157,26 +157,33 @@ static jlong block(JNIEnv *e, jclass c, jlong id) {
 static jstring debug_name(JNIEnv *e, jclass c, jlong id) {
   return asset(e, id) ? (*e)->NewStringUTF(e, paths[(id - 1) % 2]) : NULL;
 }
-static jint pool_size(JNIEnv *e, jclass c, jlong id) {
+static const void *xml_pool(JNIEnv *, jlong);
+static const void *resource_pool(JNIEnv *e, jlong id) {
+  if (id >= 100)
+    return xml_pool(e, id);
   AxApk *a = asset(e, id);
-  return a ? (jint)ax_size(a->pool) : 0;
+  return a ? a->pool : NULL;
+}
+static jint pool_size(JNIEnv *e, jclass c, jlong id) {
+  const void *a = resource_pool(e, id);
+  return a ? (jint)ax_size(a) : 0;
 }
 static jstring pool_string(JNIEnv *e, jclass c, jlong id, jint index) {
-  AxApk *a = asset(e, id);
+  const void *a = resource_pool(e, id);
   if (!a)
     return NULL;
-  if (index < 0 || (size_t)index >= ax_size(a->pool)) {
+  if (index < 0 || (size_t)index >= ax_size(a)) {
     exception(e, "java/lang/IndexOutOfBoundsException", "Invalid string index");
     return NULL;
   }
-  AxText value = ax_text(a->pool, index);
+  AxText value = ax_text(a, index);
   if (value.error || !value.text || value.len > 0x7fffffff)
     return NULL;
   return (*e)->NewString(e, value.text, value.len);
 }
 static jintArray pool_style(JNIEnv *e, jclass c, jlong id, jint index) {
-  AxApk *a = asset(e, id);
-  if (a && (size_t)index < ax_styles(a->pool))
+  const void *a = resource_pool(e, id);
+  if (a && (size_t)index < ax_styles(a))
     exception(e, "java/lang/UnsupportedOperationException",
               "Styled strings unavailable");
   return NULL;
@@ -571,6 +578,293 @@ static jstring resource_type(JNIEnv *e, jclass c, jlong id, jint resid) {
   return (*e)->NewString(e, r.type, r.type_len);
 }
 
+static jclass registry_class;
+typedef struct {
+  _Alignas(16) unsigned char storage[1024];
+} AxTree;
+typedef struct {
+  _Alignas(16) unsigned char storage[128];
+} AxParser;
+extern void ax_tree(AxTree *) __asm__("_ZN7android10ResXMLTreeC1Ev");
+extern void ax_tree_done(AxTree *) __asm__("_ZN7android10ResXMLTreeD1Ev");
+extern int ax_tree_set(AxTree *, const void *, size_t,
+                       bool) __asm__("_ZN7android10ResXMLTree5setToEPKvmb");
+extern const void *
+ax_strings(const void *) __asm__("_ZNK7android12ResXMLParser10getStringsEv");
+extern void ax_parser(AxParser *, const AxTree *) __asm__(
+    "_ZN7android12ResXMLParserC1ERKNS_10ResXMLTreeE");
+extern void
+ax_restart(AxParser *) __asm__("_ZN7android12ResXMLParser7restartEv");
+extern void
+ax_source(AxParser *,
+          uint32_t) __asm__("_ZN7android12ResXMLParser19setSourceResourceIdEj");
+extern int ax_next(AxParser *) __asm__("_ZN7android12ResXMLParser4nextEv");
+enum { TREE_BASE = 100, PARSER_BASE = 1000, MAX_XML = 128 };
+static AxTree trees[MAX_XML];
+static AxParser parsers[MAX_XML];
+static atomic_int next_tree, next_parser, tree_live[MAX_XML],
+    parser_owner[MAX_XML];
+static AxTree *xml_tree(JNIEnv *e, jlong id) {
+  if (id < TREE_BASE || id >= TREE_BASE + MAX_XML ||
+      !atomic_load(&tree_live[id - TREE_BASE])) {
+    exception(e, "java/lang/IllegalStateException", "Unknown XML tree");
+    return NULL;
+  }
+  return trees + (id - TREE_BASE);
+}
+static const void *xml_pool(JNIEnv *e, jlong id) {
+  AxTree *tree = xml_tree(e, id);
+  return tree ? ax_strings(tree) : NULL;
+}
+static AxParser *xml_parser(JNIEnv *e, jlong id) {
+  if (id < PARSER_BASE || id >= PARSER_BASE + MAX_XML) {
+    exception(e, "java/lang/IllegalStateException", "Unknown XML parser");
+    return NULL;
+  }
+  int n = id - PARSER_BASE;
+  if (!xml_tree(e, atomic_load(&parser_owner[n])))
+    return NULL;
+  return parsers + n;
+}
+static jlong xml_open(JNIEnv *e, jclass c, jlong id, jint cookie,
+                      jstring path) {
+  if (!valid_manager(id, 2) || !registry_class || !path || cookie < 1 ||
+      cookie > 2) {
+    exception(e, "java/io/IOException", "Unknown resource");
+    return 0;
+  }
+  jmethodID read = (*e)->GetStaticMethodID(e, registry_class, "readXml",
+                                           "(ILjava/lang/String;)[B");
+  if (!read)
+    return 0;
+  jbyteArray bytes =
+      (*e)->CallStaticObjectMethod(e, registry_class, read, cookie, path);
+  if (!bytes || (*e)->ExceptionCheck(e))
+    return 0;
+  jsize len = (*e)->GetArrayLength(e, bytes);
+  int n = atomic_fetch_add(&next_tree, 1);
+  if (n >= MAX_XML) {
+    exception(e, "java/io/IOException", "XML tree limit");
+    return 0;
+  }
+  jbyte *data = (*e)->GetByteArrayElements(e, bytes, NULL);
+  if (!data)
+    return 0;
+  ax_tree(trees + n);
+  int err = ax_tree_set(trees + n, data, len, true);
+  (*e)->ReleaseByteArrayElements(e, bytes, data, JNI_ABORT);
+  if (err) {
+    ax_tree_done(trees + n);
+    exception(e, "java/io/IOException", "Invalid XML");
+    return 0;
+  }
+  atomic_store(&tree_live[n], 1);
+  return TREE_BASE + n;
+}
+static void xml_close(JNIEnv *e, jclass c, jlong id) {
+  AxTree *tree = xml_tree(e, id);
+  if (!tree)
+    return;
+  if (atomic_exchange(&tree_live[id - TREE_BASE], 0))
+    ax_tree_done(tree);
+}
+static jlong xml_strings(JNIEnv *e, jclass c, jlong id) {
+  return xml_pool(e, id) ? id : 0;
+}
+static jlong xml_start(JNIEnv *e, jclass c, jlong id, jint source) {
+  AxTree *tree = xml_tree(e, id);
+  if (!tree)
+    return 0;
+  int n = atomic_fetch_add(&next_parser, 1);
+  if (n >= MAX_XML) {
+    exception(e, "java/lang/IllegalStateException", "XML parser limit");
+    return 0;
+  }
+  ax_parser(parsers + n, tree);
+  ax_restart(parsers + n);
+  ax_source(parsers + n, source);
+  atomic_store(&parser_owner[n], id);
+  return PARSER_BASE + n;
+}
+static void xml_stop(JNIEnv *e, jclass c, jlong id) {
+  if (xml_parser(e, id))
+    atomic_store(&parser_owner[id - PARSER_BASE], 0);
+}
+// XmlBlock primitive queries use ART's CriticalNative ABI without JNI
+// arguments.
+static AxParser *xml_critical(jlong id) {
+  if (id < PARSER_BASE || id >= PARSER_BASE + MAX_XML)
+    return NULL;
+  int n = id - PARSER_BASE;
+  int tree = atomic_load(&parser_owner[n]);
+  if (tree < TREE_BASE || tree >= TREE_BASE + MAX_XML ||
+      !atomic_load(&tree_live[tree - TREE_BASE]))
+    return NULL;
+  return parsers + n;
+}
+static jint xml_next(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  for (;;)
+    switch (ax_next(p)) {
+    case 0x100:
+    case 0x101:
+      continue;
+    case 0x102:
+      return 2;
+    case 0x103:
+      return 3;
+    case 0x104:
+      return 4;
+    case 1:
+      return 1;
+    default:
+      return -1;
+    }
+}
+// XML query functions
+extern int32_t ax_getElementNameID(const AxParser *) __asm__(
+    "_ZNK7android12ResXMLParser16getElementNameIDEv");
+static jint xml_getElementNameID(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  return ax_getElementNameID(p);
+}
+extern int32_t ax_getElementNamespaceID(const AxParser *) __asm__(
+    "_ZNK7android12ResXMLParser21getElementNamespaceIDEv");
+static jint xml_getElementNamespaceID(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  return ax_getElementNamespaceID(p);
+}
+extern int32_t ax_getTextID(const AxParser *) __asm__(
+    "_ZNK7android12ResXMLParser9getTextIDEv");
+static jint xml_getTextID(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  return ax_getTextID(p);
+}
+extern uint32_t ax_getLineNumber(const AxParser *) __asm__(
+    "_ZNK7android12ResXMLParser13getLineNumberEv");
+static jint xml_getLineNumber(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  return ax_getLineNumber(p);
+}
+extern uint32_t ax_getSourceResourceId(const AxParser *) __asm__(
+    "_ZNK7android12ResXMLParser19getSourceResourceIdEv");
+static jint xml_getSourceResourceId(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  return ax_getSourceResourceId(p);
+}
+extern size_t ax_getAttributeCount(const AxParser *) __asm__(
+    "_ZNK7android12ResXMLParser17getAttributeCountEv");
+static jint xml_getAttributeCount(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  return ax_getAttributeCount(p);
+}
+extern int32_t ax_getAttributeData(const AxParser *, size_t) __asm__(
+    "_ZNK7android12ResXMLParser16getAttributeDataEm");
+static jint xml_getAttributeData(jlong id, jint index) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  if ((size_t)index >= ax_getAttributeCount(p)) {
+    return -1;
+  }
+  return ax_getAttributeData(p, index);
+}
+extern int32_t ax_getAttributeDataType(const AxParser *, size_t) __asm__(
+    "_ZNK7android12ResXMLParser20getAttributeDataTypeEm");
+static jint xml_getAttributeDataType(jlong id, jint index) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  if ((size_t)index >= ax_getAttributeCount(p)) {
+    return -1;
+  }
+  return ax_getAttributeDataType(p, index);
+}
+extern int32_t ax_getAttributeNameID(const AxParser *, size_t) __asm__(
+    "_ZNK7android12ResXMLParser18getAttributeNameIDEm");
+static jint xml_getAttributeNameID(jlong id, jint index) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  if ((size_t)index >= ax_getAttributeCount(p)) {
+    return -1;
+  }
+  return ax_getAttributeNameID(p, index);
+}
+extern int32_t ax_getAttributeNamespaceID(const AxParser *, size_t) __asm__(
+    "_ZNK7android12ResXMLParser23getAttributeNamespaceIDEm");
+static jint xml_getAttributeNamespaceID(jlong id, jint index) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  if ((size_t)index >= ax_getAttributeCount(p)) {
+    return -1;
+  }
+  return ax_getAttributeNamespaceID(p, index);
+}
+extern uint32_t ax_getAttributeNameResID(const AxParser *, size_t) __asm__(
+    "_ZNK7android12ResXMLParser21getAttributeNameResIDEm");
+static jint xml_getAttributeNameResID(jlong id, jint index) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  if ((size_t)index >= ax_getAttributeCount(p)) {
+    return -1;
+  }
+  return ax_getAttributeNameResID(p, index);
+}
+extern int32_t ax_getAttributeValueStringID(const AxParser *, size_t) __asm__(
+    "_ZNK7android12ResXMLParser25getAttributeValueStringIDEm");
+static jint xml_getAttributeValueStringID(jlong id, jint index) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  if ((size_t)index >= ax_getAttributeCount(p)) {
+    return -1;
+  }
+  return ax_getAttributeValueStringID(p, index);
+}
+static int register_xml(JNIEnv *e) {
+  jclass klass = (*e)->FindClass(e, "android/content/res/XmlBlock");
+  if (!klass)
+    return 0;
+  JNINativeMethod methods[] = {
+      {"nativeCreateParseState", "(JI)J", xml_start},
+      {"nativeDestroy", "(J)V", xml_close},
+      {"nativeDestroyParseState", "(J)V", xml_stop},
+      {"nativeGetStringBlock", "(J)J", xml_strings},
+      {"nativeNext", "(J)I", xml_next},
+      {"nativeGetName", "(J)I", xml_getElementNameID},
+      {"nativeGetNamespace", "(J)I", xml_getElementNamespaceID},
+      {"nativeGetText", "(J)I", xml_getTextID},
+      {"nativeGetLineNumber", "(J)I", xml_getLineNumber},
+      {"nativeGetSourceResId", "(J)I", xml_getSourceResourceId},
+      {"nativeGetAttributeCount", "(J)I", xml_getAttributeCount},
+      {"nativeGetAttributeData", "(JI)I", xml_getAttributeData},
+      {"nativeGetAttributeDataType", "(JI)I", xml_getAttributeDataType},
+      {"nativeGetAttributeName", "(JI)I", xml_getAttributeNameID},
+      {"nativeGetAttributeNamespace", "(JI)I", xml_getAttributeNamespaceID},
+      {"nativeGetAttributeResource", "(JI)I", xml_getAttributeNameResID},
+      {"nativeGetAttributeStringValue", "(JI)I", xml_getAttributeValueStringID},
+  };
+  return (*e)->RegisterNatives(e, klass, methods,
+                               sizeof methods / sizeof methods[0]) == JNI_OK;
+}
+
 static jlong theme_finalizer(JNIEnv *e, jclass c) {
   return (jlong)(intptr_t)drop_theme;
 }
@@ -598,10 +892,13 @@ static jlong theme_create(JNIEnv *e, jclass c, jlong ptr) {
   return slot + 1;
 }
 static int check_theme(JNIEnv *e) {
+  if (!register_xml(e))
+    return 0;
   jclass c = (*e)->FindClass(e, "android/content/res/AssetManager");
   if (!c)
     return 0;
   JNINativeMethod methods[] = {
+      {"nativeOpenXmlAsset", "(JILjava/lang/String;)J", xml_open},
       {"nativeGetResourceTypeName", "(JI)Ljava/lang/String;", resource_type},
       {"nativeApplyStyle", "(JJIIJ[IJJ)V", typed_array},
       {"nativeThemeGetChangingConfigurations", "(J)I", changing},

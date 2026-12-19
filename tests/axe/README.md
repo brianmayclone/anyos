@@ -218,3 +218,12 @@ Android task description. A fully opaque primary color is required
 for `AXE_ACTIVITY_THEME_OK`. Only direct theme attributes are supported.
 XML and default styles raise exceptions. This step stops before Activity.onCreate.
 It does not create a visible anyOS window or render app content.
+
+The Activity's Resources.getLayout opens the binary XML for activity_main.
+The local loader reads at most 256 KiB from one resource entry in the two
+pinned APKs. SDK libandroidfw owns the binary XML tree and parsers. The
+primitive XmlBlock queries use Android 14's CriticalNative calling
+convention. This test permits up to 128 trees and 128 parsers per launch.
+It checks all eight elements, including the CoordinatorLayout root, the
+MaterialToolbar and the fragment, through Android's XmlResourceParser.
+Expect `AXE_LAYOUT_XML_OK`. Parsing does not instantiate the views.

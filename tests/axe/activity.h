@@ -203,5 +203,14 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     return 0;
   const char themed[] = "AXE_ACTIVITY_THEME_OK\n";
   write(1, themed, sizeof themed - 1);
+  jmethodID layout = (*e)->GetStaticMethodID(e, registry_class, "checkLayout",
+                                             "(Ljava/lang/Object;)Z");
+  if (!layout)
+    return 0;
+  if (!(*e)->CallStaticBooleanMethod(e, registry_class, layout, activity) ||
+      (*e)->ExceptionCheck(e))
+    return 0;
+  const char parsed[] = "AXE_LAYOUT_XML_OK\n";
+  write(1, parsed, sizeof parsed - 1);
   return 1;
 }
