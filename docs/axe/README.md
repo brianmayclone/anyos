@@ -19,8 +19,14 @@ a Google account or an Android virtual machine.
 | Bundled Orbit APK | Tested launch, moving frames, pointer input, score changes, focus, Dock restore and clean exit |
 | [Optional C++ NDK sample](../../tests/axe/README.md) | Tested red, green and blue frames and clean exit with the original sample source and AXE app glue |
 | [Optional Android 14 Bionic probe](../../tests/axe/README.md#android-14-bionic-probe) | The upstream dynamic linker starts a C program using Android libc in an isolated test image. |
+| Android 14 ART and Binder | The test image executes Java bytecode and exchanges Binder messages and read-only file descriptors between two processes. |
+| Aegis 3.4.3 | In the private test image, the original APK reaches `Application.onCreate`. Its OTP implementation passes a public test vector and its vault round-trips an encrypted synthetic entry in RAM. |
 | Local APK | **AXE · Inspect APK** or `axe inspect FILE.apk` reads metadata only. Signatures remain unverified. |
 | Other Android apps | Installation, updates, Java/Kotlin activities, Android authenticators and Play services are unavailable. |
+
+**Aegis is not ready for personal accounts.** The automated probe exercises
+startup without an interactive activity. Its 2 MiB private data volume
+disappears on process exit. No authenticator accounts can be retained.
 
 The Store shows the game when the system image includes the activity host
 and Orbit APK. Run `axe doctor` to check runtime components. The preview
@@ -58,5 +64,6 @@ anyOS desktop. Use `--colors` with the optional Colors APK to check the RGB cycl
 a trusted test executable in that directory.
 
 [Track AXE development in #699](https://github.com/brianmayclone/anyos/issues/699).
-Remaining work includes broader Bionic coverage, ART, Binder, per-app storage and permissions,
+Remaining work includes interactive Android activities, broader runtime and
+Binder coverage, persistent per-app storage and permissions,
 signer verification and Store package management.

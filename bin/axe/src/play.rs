@@ -96,7 +96,7 @@ pub fn start(sample: libaxe::Sample) {
     );
     win.set_min_size(WIDTH, HEIGHT);
     let canvas = ui::Canvas::new(512, 320);
-    canvas.set_dock(ui::DOCK_FILL);
+    win.set_color(0xff101018);
     canvas.set_interactive(true);
     win.add(&canvas);
     if !canvas.set_pixel_size(WIDTH, HEIGHT) {
@@ -144,6 +144,19 @@ pub fn start(sample: libaxe::Sample) {
             frame: 0,
         });
     }
+    win.on_resize(|event| {
+        // Keep the Android surface in its native aspect ratio. Pointer events
+        // are canvas-local, so the margins cannot generate Android taps.
+        let (w, h) = ui::Window::from_id(event.id).get_size();
+        if w == 0 || h == 0 {
+            return;
+        }
+        let width = w.min(h.saturating_mul(WIDTH) / HEIGHT).max(1);
+        let height = h.min(w.saturating_mul(HEIGHT) / WIDTH).max(1);
+        let canvas = &app().canvas;
+        canvas.set_position(((w - width) / 2) as i32, ((h - height) / 2) as i32);
+        canvas.set_size(width, height);
+    });
     win.on_focus(|_| {
         app().focused = true;
         send(2, 0, 0);

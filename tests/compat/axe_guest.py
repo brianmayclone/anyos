@@ -20,7 +20,7 @@ def picture(guest, name):
 
 
 def planet(image):
-    points = [(x, y) for y in range(268, 565, 3) for x in range(260, 765, 3)
+    points = [(x, y) for y in range(268, 565, 3) for x in range(260, 845, 3)
               if image.getpixel((x, y)) == (255, 170, 50)]
     check(len(points) > 40, "no rendered planet in the activity window")
     return tuple(sum(axis) // len(axis) for axis in zip(*points))
@@ -136,6 +136,23 @@ def exercise(guest, socket, bootstrap):
         restored = picture(guest, "restored")
         check(restored.getpixel((300, 272)) == (210, 255, 129), "score lost after Dock restore")
         check(planet(restored) != planet(picture(guest, "resumed")), "game did not resume")
+        # Extend only the right edge. The 512x320 surface should move 64 px
+        # to the right, with unchanged pixel scale and canvas-local taps.
+        mouse((767, 416), "left-down", (799, 416), (895, 416), "left-up")
+        time.sleep(.45)
+        wide = picture(guest, "wider")
+        green = (210, 255, 129)
+        check(wide.getpixel((364, 272)) == green and wide.getpixel((300, 272)) != green,
+              "score not centered after horizontal resize")
+        mouse((290, 330), "left-down", "left-up")
+        check(picture(guest, "margin").getpixel((364, 272)) == green,
+              "tap in margin reached the activity")
+        for _ in range(5):
+            mouse(planet(picture(guest, "target")), "left-down", "left-up")
+            if picture(guest, "hit").getpixel((410, 272)) == green:
+                break
+        else:
+            raise RuntimeError("no second score after resize")
         close(guest, mouse, tid)
     print("PASS AXE activity, animation, input, Dock restore, lifecycle and clean exit")
 
