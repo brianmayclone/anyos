@@ -23,6 +23,12 @@ void wxe_link_click(uintptr_t parent, uintptr_t child, u32 index) {
 #else
     event->header.id = GetWindowLongPtrW(child, -12);
 #endif
+    if (index == UINT32_MAX) {
+        event->header.code = (u32)-551; // TCN_SELCHANGE
+        SendMessageW(parent, 0x4e, event->header.id, (uintptr_t)event);
+        free(event);
+        return;
+    }
     event->header.code = (u32)-2; // NM_CLICK
     event->item.mask = 15;
     event->item.index = index;

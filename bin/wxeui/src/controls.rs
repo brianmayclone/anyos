@@ -401,6 +401,14 @@ impl Controls {
             let text = if source.is_some() { display.as_str() } else { text };
             let ctrl = match kind {
                 REBAR | SYSLINK | CUSTOM_CHILD => **ui::View::new(),
+                TAB_CONTROL => {
+                    let tabs = ui::TabBar::new("");
+                    tabs.show_plus(false);
+                    // Link notifications use a zero-based link index. Reserve
+                    // the all-ones value for the tab selection notification.
+                    tabs.on_active_changed(move |_| surface.push(WM_NOTIFY, u32::MAX, hwnd));
+                    **tabs
+                }
                 COMBO => {
                     let list = ui::ComboBox::new();
                     list.set_editable(true);
@@ -665,6 +673,64 @@ impl Controls {
                     links.font = font;
                     links.render(ctrl, target, surface);
                 }
+            }
+            SEND_W if child.kind == TAB_CONTROL => {
+                let items = &mut child.items;
+                let mut selected = ctrl.get_state();
+                let index = b as usize;
+                match a {
+                    TCM_GETITEMCOUNT => return Some(items.len() as u32),
+                    TCM_GETCURSEL => return Some(if items.is_empty() { u32::MAX } else { selected }),
+                    TCM_SETCURSEL => {
+                        if index >= items.len() {
+                            return Some(u32::MAX);
+                        }
+                        ctrl.set_state(b);
+                        return Some(selected);
+                    }
+                    TCM_GETITEMW => {
+                        let (text, lo, hi) = items.get(index)?;
+                        cmd.set_args(&[*lo, *hi]);
+                        return Some(cmd.set_text(text) as u32);
+                    }
+                    TCM_DELETEALLITEMS => {
+                        items.clear();
+                        selected = 0;
+                    }
+                    TCM_DELETEITEM => {
+                        if index >= items.len() {
+                            return Some(0);
+                        }
+                        items.remove(index);
+                        if b < selected || selected as usize >= items.len() {
+                            selected = selected.saturating_sub(1);
+                        }
+                    }
+                    TCM_INSERTITEMW | TCM_SETITEMW => {
+                        let text = cmd.read_text(&mut self.buf)?;
+                        if text.len() > 1024 || text.contains('|') {
+                            return Some(if a == TCM_INSERTITEMW { u32::MAX } else { 0 });
+                        }
+                        if a == TCM_INSERTITEMW {
+                            if index > items.len() || items.len() >= 256 {
+                                return Some(u32::MAX);
+                            }
+                            if !items.is_empty() && b <= selected {
+                                selected += 1;
+                            }
+                            items.insert(index, (String::from(text), d, e));
+                        } else {
+                            let item = items.get_mut(index)?;
+                            if c & 1 != 0 { item.0 = String::from(text); }
+                            if c & 8 != 0 { item.1 = d; item.2 = e; }
+                        }
+                    }
+                    _ => return None,
+                }
+                let labels = items.iter().map(|item| item.0.as_str()).collect::<Vec<_>>().join("|");
+                ctrl.set_text(&labels);
+                ctrl.set_state(selected);
+                return Some(if a == TCM_INSERTITEMW { b } else { 1 });
             }
             SEND_W if child.kind == SYSLINK => {
                 let links = child.links.as_mut()?;

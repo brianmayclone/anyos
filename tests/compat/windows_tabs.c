@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT
+#include <stddef.h>
+#include <stdint.h>
+typedef uint32_t U;
+typedef uintptr_t H;
+typedef uint16_t W;
+#define API __declspec(dllimport) __stdcall
+API __declspec(noreturn) void ExitProcess(U);
+API H GetModuleHandleA(const char *);
+API W RegisterClassExW(const void *);
+API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
+API H DefWindowProcW(H, U, H, H);
+API H SendMessageW(H, U, H, H);
+API int DestroyWindow(H);
+
+static H __stdcall proc(H hwnd, U message, H w, H l) {
+    return message == 0x81 ? 1 : DefWindowProcW(hwnd, message, w, l);
+}
+typedef struct {
+    U mask, state, state_mask;
+    W *text;
+    int capacity, image;
+    H param;
+} Item;
+void mainCRTStartup(void) {
+    H module = GetModuleHandleA(NULL);
+#ifdef _WIN64
+    H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"TabsTest", 0};
+#else
+    U wc[12] = {48, 0, (U)proc, 0, 0, module, 0, 0, 0, 0, (U)L"TabsTest", 0};
+#endif
+    U atom = RegisterClassExW(wc);
+    H h = CreateWindowExW(0, atom, L"test", 0x90000000, 0, 0, 320, 100, 0, 0, module, 0);
+    if (!atom || !h)
+        ExitProcess(1);
+    H tabs = CreateWindowExW(0, (H)L"SysTabControl32", NULL, 0x50000000, 0, 0,
+                             300, 30, h, 99, module, 0);
+    if (!tabs || SendMessageW(tabs, 0x1304, 0, 0))
+        ExitProcess(2);
+    Item item = {.mask = 9, .text = L"One", .param = UINTPTR_MAX - 100};
+    if (SendMessageW(tabs, 0x133e, 0, (H)&item))
+        ExitProcess(3);
+    item.text = L"Zwei";
+    if (SendMessageW(tabs, 0x133e, 1, (H)&item) != 1 || SendMessageW(tabs, 0x1304, 0, 0) != 2)
+        ExitProcess(4);
+    if (SendMessageW(tabs, 0x130b, 1, 0) || SendMessageW(tabs, 0x130a, 0, 0) != 1)
+        ExitProcess(5);
+    W text[5] = {0};
+    item = (Item){.mask = 9, .text = text, .capacity = 5};
+    if (!SendMessageW(tabs, 0x133c, 1, (H)&item) || text[0] != 'Z' ||
+        text[3] != 'i' || text[4] || item.param != UINTPTR_MAX - 100)
+        ExitProcess(6);
+    if (!SendMessageW(tabs, 0x1308, 0, 0) || SendMessageW(tabs, 0x130a, 0, 0) ||
+        !SendMessageW(tabs, 0x1309, 0, 0) || SendMessageW(tabs, 0x1304, 0, 0))
+        ExitProcess(7);
+    DestroyWindow(h);
+    ExitProcess(0);
+}

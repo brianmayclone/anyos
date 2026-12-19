@@ -384,6 +384,7 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         "msctls_statusbar32" => STATUS,
         "msctls_progress32" => PROGRESS,
         "syslink" => SYSLINK,
+        "systabcontrol32" => TAB_CONTROL,
         _ if parent == s.shm || (parent.wrapping_sub(s.control_base) < CONTROL_LIMIT
             && desktop(pd, |d| d.children.iter().any(|c| {
                 c.owner == s.owner && c.hwnd == parent
@@ -487,6 +488,10 @@ fn window_text(
     if request(surface, target, GET_TEXT_W, &[], "")? == 0 {
         return None;
     }
+    command_text(surface, wide, dest)
+}
+
+fn command_text(surface: &Surface, wide: bool, dest: Option<(u64, u32)>) -> Option<u64> {
     let mut storage = alloc::vec![0; TEXT_CAP];
     let value = surface.command.read_text(&mut storage)?;
     let Some((dst, cap)) = dest else {
@@ -698,6 +703,55 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             0xc => set_control_text(surface, target, c, nr == SEND_W), // WM_SETTEXT
             0xd => window_text(surface, target, nr == SEND_W, Some((c, b as u32))),
             0xe => window_text(surface, target, nr == SEND_W, None),
+            TCM_GETITEMCOUNT | TCM_DELETEITEM | TCM_DELETEALLITEMS | TCM_GETCURSEL
+            | TCM_SETCURSEL if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
+                let value = send(SEND_W, &[a as u32, b as u32], "")?;
+                Some(value as i32 as i64 as u64)
+            }
+            TCM_INSERTITEMA | TCM_INSERTITEMW | TCM_SETITEMA | TCM_SETITEMW
+            | TCM_GETITEMA | TCM_GETITEMW if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
+                let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+                let ptr = |off| {
+                    let field = c.checked_add(off)?;
+                    if compat { read_user_u32(field).map(u64::from) } else { read_user_u64(field) }
+                };
+                let msg = a as u32;
+                let wide = msg >= TCM_GETITEMW;
+                let mask = read_user_u32(c)?;
+                let text_field = if compat { 12 } else { 16 };
+                let param_field = if compat { 24 } else { 32 };
+                if matches!(msg, TCM_GETITEMA | TCM_GETITEMW) {
+                    if send(SEND_W, &[TCM_GETITEMW, b as u32], "")? == 0 {
+                        return Some(0);
+                    }
+                    if mask & 1 != 0 {
+                        let cap = read_user_u32(c.checked_add(if compat { 16 } else { 24 })?)?;
+                        command_text(surface, wide, Some((ptr(text_field)?, cap)))?;
+                    }
+                    if mask & 8 != 0 {
+                        let [lo, hi, ..] = surface.command.args();
+                        let dst = c.checked_add(param_field)?;
+                        let ok = if compat { write_user_u32(dst, lo) } else {
+                            write_user_u64(dst, lo as u64 | (hi as u64) << 32)
+                        };
+                        if !ok { return None; }
+                    }
+                    return Some(1);
+                }
+                let param = if mask & 8 != 0 { ptr(param_field)? } else { 0 };
+                let text = if mask & 1 != 0 {
+                    read_control_text(ptr(text_field)?, wide)?
+                } else {
+                    String::new()
+                };
+                let op = if matches!(msg, TCM_INSERTITEMA | TCM_INSERTITEMW) {
+                    TCM_INSERTITEMW
+                } else {
+                    TCM_SETITEMW
+                };
+                let result = send(SEND_W, &[op, b as u32, mask, param as u32, (param >> 32) as u32], &text)?;
+                Some(result as i32 as i64 as u64)
+            }
             LM_GETIDEALHEIGHT if send(CONTROL_KIND, &[], "")? == SYSLINK as u64 => {
                 let height = send(SEND_W, &[LM_GETIDEALHEIGHT, b as u32], "")?;
                 if c != 0 && height != 0 {
