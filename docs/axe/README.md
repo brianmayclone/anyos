@@ -33,6 +33,24 @@ Run `axe doctor` to check the installed components. The Android userspace
 is prepared at boot. Launching a supported app starts its own process.
 Android framework coverage is partial.
 
+## F-Droid downloads
+
+The Store retains verified F-Droid APKs in the current user's
+`~/.axe-store/fdroid-cache`. The cache holds up to 24 packages and
+128 MiB. Removing an app can leave its APK cached for reinstallation.
+This cache contains no account data. The separate 2FAS publisher release
+uses its own pinned download.
+
+On reinstall AXE requires a signed, unexpired index and checks the file
+length, SHA-256 digest, APK signer and package identity again. Refresh
+fetches the signed repository entry, downloads a changed index when needed
+and drops superseded APKs from the cache. Use **Refresh** while online
+if the cached index expires.
+
+Run the [Aegis desktop test](../../tests/compat/store_axe.py) with
+`--offline-reinstall` to install, remove, cold boot offline, reinstall
+from the cache and open an empty vault in a disposable overlay.
+
 ## How a frame reaches the desktop
 
 For NativeActivity games the kernel starts a dedicated AXE process
