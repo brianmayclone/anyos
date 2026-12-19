@@ -49,6 +49,11 @@ pub fn run(args: &str) {
     if !listed {
         flags |= ui::WIN_FLAG_SKIP_TASKBAR;
     }
+    // Hidden Win32 helpers must not take keyboard focus during creation.
+    let mut visible = style & WS_VISIBLE != 0;
+    if !visible {
+        flags |= ui::WIN_FLAG_NO_ACTIVATE;
+    }
     let win = ui::Window::new_with_flags(
         title,
         -1,
@@ -57,6 +62,9 @@ pub fn run(args: &str) {
         lh,
         flags,
     );
+    if !visible {
+        win.minimize();
+    }
     win.on_focus(move |_| surface.foreground.store(1, Ordering::Release));
     win.on_blur(move |_| {
         surface.foreground.store(0, Ordering::Release);
@@ -162,7 +170,6 @@ pub fn run(args: &str) {
     });
     let mut pixels = anyos_std::vec![0u32; (width * height) as usize];
     let mut dimensions = (width, height);
-    let mut visible = true;
     let mut moved_while_hidden = false;
     let mut native_position = win.get_position();
     let desktop_scale = ui::theme::get_scale_factor();
