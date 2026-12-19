@@ -40,6 +40,7 @@ OS unsigned GetTempFileNameW(const Unit *, const Unit *, unsigned, Unit *);
 
 enum {
     MISSING = 2,
+    PATH_NOT_FOUND = 3,
     DENIED = 5,
     INVALID_HANDLE = 6,
     CORRUPT = 13,
@@ -587,7 +588,20 @@ static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
     Handle search = FindFirstFileW(pattern, &data);
     if (search == (Handle)-1) {
         unsigned err = GetLastError();
-        // Empty keys, including never-written root keys, have no matches.
+        // A predefined hive exists before the first write materializes
+        // its backing directory. Do not mask a disappeared descendant
+        // or a malformed hive stored as a regular file.
+        if (err == PATH_NOT_FOUND && !shadow) {
+            unsigned i = ROOT_UNITS + 1;
+            while (key->path[i] && key->path[i] != '\\')
+                ++i;
+            if (!key->path[i] && GetFileAttributesW(key->path) == ~0u) {
+                unsigned missing = GetLastError();
+                if (missing == MISSING || missing == PATH_NOT_FOUND)
+                    return 0;
+            }
+        }
+        // Empty directories may have no matches.
         return err == MISSING ? 0 : (err ? (int)err : DENIED);
     }
     int err;

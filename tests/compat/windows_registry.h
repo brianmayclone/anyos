@@ -145,6 +145,21 @@ static int test_temporary_keys(void) {
 }
 
 static int test_inventory(void) {
+    // HKEY_USERS has no backing directory on a fresh setup. Both the
+    // predefined handle and an explicitly opened root must be enumerable.
+    TestKey users = (TestKey)(int32_t)0x80000003u, opened;
+    unsigned count = ~0u, again = ~0u;
+    if (RegQueryInfoKeyW(users, NULL, NULL, NULL, &count, NULL, NULL, NULL, NULL, NULL, NULL, NULL) ||
+        count == ~0u || RegOpenKeyExW(users, NULL, 0, 0x20019u, &opened) ||
+        RegQueryInfoKeyW(opened, NULL, NULL, NULL, &again, NULL, NULL, NULL, NULL, NULL, NULL, NULL) ||
+        count != again || RegCloseKey(opened))
+        return 139;
+    if (!count) {
+        uint16_t name[2];
+        unsigned capacity = 2;
+        if (RegEnumKeyExW(users, 0, name, &capacity, NULL, NULL, NULL, NULL) != 259)
+            return 139;
+    }
     int temporary = test_temporary_keys();
     if (temporary)
         return temporary;
