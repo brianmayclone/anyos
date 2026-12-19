@@ -1024,8 +1024,12 @@ pub fn make_window(
     install_html_element_constructor(vm, &mut obj, "HTMLLinkElement", html_element_proto.clone());
     install_html_element_constructor(vm, &mut obj, "HTMLMediaElement", html_element_proto.clone());
     install_html_element_constructor(vm, &mut obj, "HTMLMetaElement", html_element_proto.clone());
-    install_html_element_constructor(vm, &mut obj, "HTMLAudioElement", html_element_proto.clone());
-    install_html_element_constructor(vm, &mut obj, "HTMLVideoElement", html_element_proto.clone());
+    let media_proto = match obj.get("HTMLMediaElement") {
+        JsValue::Function(ctor) => ctor.borrow().prototype.clone(),
+        _ => None,
+    };
+    install_html_element_constructor(vm, &mut obj, "HTMLAudioElement", media_proto.clone());
+    install_html_element_constructor(vm, &mut obj, "HTMLVideoElement", media_proto);
     install_html_element_constructor(
         vm,
         &mut obj,
@@ -1338,10 +1342,13 @@ fn install_html_element_constructor(
                 "HTMLImageElement" => {
                     super::element::install_reflected_accessors_value(&proto_val, &["src"]);
                 }
-                "HTMLMediaElement" | "HTMLAudioElement" | "HTMLVideoElement" => {
+                "HTMLVideoElement" => {
+                    super::element::install_reflected_accessors_value(&proto_val, &["poster"]);
+                }
+                "HTMLMediaElement" => {
                     super::element::install_reflected_accessors_value(
                         &proto_val,
-                        &["src", "currentSrc", "poster", "preload"],
+                        &["src", "currentSrc", "preload"],
                     );
                     proto_val.set_property(String::from("mediaKeys"), JsValue::Null);
                     proto_val.set_property(String::from("currentTime"), JsValue::Number(0.0));
@@ -1393,6 +1400,25 @@ fn install_html_element_constructor(
         }
     }
     window.set(String::from(name), ctor);
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_elements_share_playback_prototype_on_parsed_and_dynamic_nodes() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main><video></video><audio></audio></main>");
+    page.execute_js(&[String::from(r#"
+        const proto = HTMLMediaElement.prototype;
+        const nodes = [document.querySelector('video'), document.querySelector('audio'),
+            document.createElement('video'), document.createElement('audio')];
+        console.log(nodes.every(n => n instanceof HTMLMediaElement && n instanceof HTMLElement &&
+            n.play===proto.play && n.pause===proto.pause && n.canPlayType===proto.canPlayType));
+        console.log(nodes[0] instanceof HTMLVideoElement, nodes[1] instanceof HTMLAudioElement,
+            'poster' in nodes[2], !('poster' in nodes[3]));
+        proto.play = function(){return this;};
+        console.log(nodes.every(n => n.play()===n));
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true true true true true true");
 }
 
 fn win_attr_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
