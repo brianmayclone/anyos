@@ -25,6 +25,7 @@ static u32 class_atom;
 #include "class_storage.h"
 _Static_assert(sizeof(Extended) == 48, "WNDCLASSEXW");
 static u32 WxeWindowClassAtom(u32 h, int kind) { return wxe_call(0x14f, h, kind, 0, 0); }
+static u16 WxeLookupClassW(const u16 *key) { return wxe_call(0x15d, U(key), 0, 0, 0); }
 #include "class_fields.h"
 extern void bind_class_icon(u32 window, u32 icon);
 extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);

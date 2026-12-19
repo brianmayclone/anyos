@@ -97,3 +97,67 @@ int WIN(GetClassNameA, 12) GetClassNameA(Handle hwnd, char *out, int capacity) {
 int WIN(GetClassNameW, 12) GetClassNameW(Handle hwnd, u16 *out, int capacity) {
     return window_class_name(hwnd, out, capacity, 1);
 }
+
+// Class metadata is local to the PE process. Keep converted strings alive
+// until the slot is reused, including when the lookup key was an atom.
+static char ansi_name[COUNT][1024], ansi_menu[COUNT][1024];
+static int query_class(Handle instance, const void *key, void *out, int wide, int extended) {
+    u16 name[256];
+    if (!key || !out) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!wide && (Handle)key >= 65536) {
+        if (!copy_name(name, (Handle)key, 0)) {
+            SetLastError(1411);
+            return 0;
+        }
+        key = name;
+    }
+    lock();
+    u32 index = WxeLookupClassW(key) - FIRST_ATOM;
+    if (index >= COUNT || !classes[index].wc.proc || classes[index].wc.instance != instance) {
+        unlock();
+        SetLastError(1411);
+        return 0;
+    }
+    Class *slot = &classes[index];
+    Extended result = slot->wc;
+    if (!wide && (!WideCharToMultiByte(0, 0, slot->name, -1, ansi_name[index], 1024, NULL, NULL) ||
+        (result.menu >= 65536 && !WideCharToMultiByte(0, 0, slot->menu, -1, ansi_menu[index], 1024, NULL, NULL)))) {
+        unlock();
+        SetLastError(1113);
+        return 0;
+    }
+    result.name = wide ? (Handle)slot->name : (Handle)ansi_name[index];
+    if (result.menu >= 65536)
+        result.menu = wide ? (Handle)slot->menu : (Handle)ansi_menu[index];
+    unlock();
+    if (extended) {
+        *(Extended *)out = result;
+    } else {
+        // WNDCLASS lacks cbSize and hIconSm. Win64 retains four padding
+        // bytes between style and the first pointer, Win32 has none.
+#ifdef _M_IX86
+        __builtin_memcpy(out, &result.style, 40);
+#else
+        result.size = result.style;
+        result.style = 0;
+        __builtin_memcpy(out, &result, 72);
+#endif
+    }
+    return 1;
+}
+
+int WIN(GetClassInfoA, 12) GetClassInfoA(Handle instance, const char *key, void *out) {
+    return query_class(instance, key, out, 0, 0);
+}
+int WIN(GetClassInfoW, 12) GetClassInfoW(Handle instance, const u16 *key, void *out) {
+    return query_class(instance, key, out, 1, 0);
+}
+int WIN(GetClassInfoExA, 12) GetClassInfoExA(Handle instance, const char *key, Extended *out) {
+    return query_class(instance, key, out, 0, 1);
+}
+int WIN(GetClassInfoExW, 12) GetClassInfoExW(Handle instance, const u16 *key, Extended *out) {
+    return query_class(instance, key, out, 1, 1);
+}

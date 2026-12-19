@@ -22,6 +22,10 @@ API(int) MoveWindow(H, int, int, int, int, int);
 API(int) UpdateWindow(H);
 API(H) GetDC(H);
 API(int) ReleaseDC(H, H);
+API(int) GetClassInfoA(H, const char *, void *);
+API(int) GetClassInfoW(H, Text, void *);
+API(int) GetClassInfoExA(H, const char *, void *);
+API(int) GetClassInfoExW(H, Text, void *);
 API(int) GetClassNameA(H, char *, int);
 API(int) GetClassNameW(H, uint16_t *, int);
 API(int) GetTextMetricsA(H, int *);
@@ -79,7 +83,28 @@ void mainCRTStartup(void) {
 #else
     H wc[12] = {48, 0, (H)proc, 0, 0, module, 0, 0, 0, 0, (H)L"OwnerProbe", 0};
 #endif
-    if (!RegisterClassExW(wc)) ExitProcess(1);
+    H atom = RegisterClassExW(wc);
+    if (!atom) ExitProcess(1);
+    struct ClassInfo {
+        U style;
+        H callback;
+        int cls, wnd;
+        H instance, icon, cursor, background, menu, name;
+    };
+    struct { struct ClassInfo info; H guard; } result;
+    result.guard = 0xabcdef;
+    if (!GetClassInfoA(module, "OwnerProbe", &result.info) ||
+        result.info.callback != (H)proc || result.info.instance != module ||
+        !result.info.name || ((char *)result.info.name)[1] != 'w' ||
+        result.guard != 0xabcdef) ExitProcess(68);
+    if (!GetClassInfoW(module, (Text)atom, &result.info) ||
+        !result.info.name || ((Text)result.info.name)[1] != 'w' ||
+        result.guard != 0xabcdef || GetClassInfoA(module, "UnknownProbe", &result.info) ||
+        GetClassInfoW(module+1, L"OwnerProbe", &result.info)) ExitProcess(69);
+    H ex[sizeof wc / sizeof(H)];
+    if (!GetClassInfoExA(module, (const char *)atom, ex) || (U)ex[0] != sizeof wc ||
+        !GetClassInfoExW(module, L"OwnerProbe", ex) || (U)ex[0] != sizeof wc)
+        ExitProcess(70);
     H root = CreateWindowExW(0, L"OwnerProbe", L"Owner probe", 0x92000000, 120, 110, 340, 0,
                              0, 0, module, NULL);
     if (!root) ExitProcess(2);

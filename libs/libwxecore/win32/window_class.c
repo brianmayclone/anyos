@@ -57,30 +57,6 @@ u16 WIN(RegisterClassW, 4) RegisterClassW(const void *p) { return register_class
 u16 WIN(RegisterClassExA, 4) RegisterClassExA(const void *p) { return register_class(p, 0, 1); }
 u16 WIN(RegisterClassExW, 4) RegisterClassExW(const void *p) { return register_class(p, 1, 1); }
 
-int WIN(GetClassInfoExW, 12) GetClassInfoExW(Handle instance, const u16 *key, Extended *out) {
-    if (!key || !out) {
-        SetLastError(87);
-        return 0;
-    }
-    // Serialize the atom lookup with the publication of a new registration.
-    // The kernel removes the atom on UnregisterClass, even for empty slots.
-    lock();
-    u32 index = WxeLookupClassW(key) - FIRST_ATOM;
-    if (index >= COUNT || !classes[index].wc.proc || classes[index].wc.instance != instance) {
-        unlock();
-        SetLastError(1411);
-        return 0;
-    }
-    Class *slot = &classes[index];
-    Extended result = slot->wc;
-    result.name = (Handle)slot->name;
-    if (result.menu >= 65536)
-        result.menu = (Handle)slot->menu;
-    unlock();
-    *out = result;
-    return 1;
-}
-
 Handle wxe_class_background(Handle h) {
     u32 index = WxeWindowClassAtom(h, 1) - FIRST_ATOM;
     if (index >= COUNT)
