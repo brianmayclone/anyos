@@ -57,11 +57,11 @@ cover these additional workflows on x86-64.
 | `inkscape` | Open an SVG, drag a rectangle, save and export the edited file to PNG. The exported pixels matched the new position. | Complex documents and extensions |
 | `sqlitebrowser` | Create a database and verify the resulting file with SQLite’s integrity check. | [The display connection closed while editing SQL](https://github.com/brianmayclone/anyos/issues/741). |
 | `kicad` | Create a project, open the PCB editor, rotate and zoom the 3D preview. | The empty board produced a placeholder. A populated design and hardware acceleration remain unverified. |
-| `kdenlive` | With a D-Bus session, the editor opens with its timeline, clip and project monitors and audio mixer. | Direct launch exits at the splash screen. Editing and export remain unverified. |
+| `kdenlive` | With a D-Bus session, the editor opens with its timeline, clip and project monitors and audio mixer. | Editing and export remain unverified. |
 
 Kdenlive requires a [session bus](https://github.com/brianmayclone/anyos/issues/750).
-After installing the Debian package, start the editor from Terminal with
-`lxe gui /usr/bin/dbus-run-session /usr/bin/kdenlive`. The first launch
+LXE starts it automatically when you open the installed desktop entry with
+`lxe desktop-run org.kde.kdenlive.desktop`. The first launch
 reports missing MediaInfo and Frei0r packages. Choose **OK** to continue
 without their optional features.
 

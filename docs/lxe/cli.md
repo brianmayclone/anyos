@@ -460,6 +460,12 @@ caller keeps its nonzero UID and GID. The launcher sets
 `PR_SET_NO_NEW_PRIVS` before executing the application. It refuses to
 launch if the credential checks or home directory setup fail.
 
+For graphical user launches, LXE starts a private D-Bus session after
+dropping privileges when Debian provides dbus-run-session, dbus-daemon
+and the session configuration. An existing session address takes precedence.
+Console launches without a display and bases without D-Bus keep the direct
+launch path. The private bus shuts down when the application exits.
+
 The home directory is `/home/lxe-<original UID>` inside the Linux base.
 For example, the desktop root account uses `/home/lxe-0`, separate
 from `/root` and `/home/lxe-1000`. These directories separate profiles.

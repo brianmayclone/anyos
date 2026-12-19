@@ -2,7 +2,7 @@
 // Freestanding Linux x86-64 ELF for LXE. Keep the privilege drop independent
 // of the installed distribution, account database, libc and shell.
 enum {
-    SYS_write = 1, SYS_lstat = 6, SYS_execve = 59, SYS_exit = 60,
+    SYS_write = 1, SYS_lstat = 6, SYS_access = 21, SYS_execve = 59, SYS_exit = 60,
     SYS_mkdir = 83, SYS_umask = 95, SYS_getuid = 102, SYS_getgid = 104,
     SYS_getgroups = 115, SYS_setgroups = 116, SYS_setresuid = 117,
     SYS_getresuid = 118, SYS_setresgid = 119, SYS_getresgid = 120,
@@ -107,9 +107,12 @@ __attribute__((noreturn)) void launch(long *stack) {
         die("lxe --user: private runtime directory unavailable\n");
 
     unsigned size = 0, used = 0;
+    int graphical = 0, session = 0;
     while (env[size]) ++size;
     char *child_env[size + 5];
     for (char **p = env; *p; ++p) {
+        if (starts_with(*p, "DISPLAY=") && (*p)[sizeof("DISPLAY=") - 1]) graphical = 1;
+        if (starts_with(*p, "DBUS_SESSION_BUS_ADDRESS=") && (*p)[sizeof("DBUS_SESSION_BUS_ADDRESS=") - 1]) session = 1;
         if (starts_with(*p, "HOME=") || starts_with(*p, "USER=") ||
             starts_with(*p, "LOGNAME=") || starts_with(*p, "XDG_RUNTIME_DIR=")) continue;
         child_env[used++] = *p;
@@ -119,6 +122,18 @@ __attribute__((noreturn)) void launch(long *stack) {
     child_env[used++] = login;
     child_env[used++] = runtime;
     child_env[used] = 0;
+    // LXE gives each GUI launch its own display. Start its bus after the
+    // privilege drop and let dbus-run-session reap it when the app exits.
+    // Reuse argv[0] so long desktop entries need no extra command-line space.
+    static char runner[] = "/usr/bin/dbus-run-session";
+    if (graphical && !session && !starts_with(argv[1], runner) &&
+        !call(SYS_access, (long)runner, 0, 0) &&
+        !call(SYS_access, (long)"/usr/bin/dbus-daemon", 0, 0) &&
+        !call(SYS_access, (long)"/usr/share/dbus-1/session.conf", 0, 0)) {
+        argv[0] = runner;
+        call(SYS_execve, (long)runner, (long)argv, (long)child_env);
+        die("lxe --user: cannot start D-Bus session\n");
+    }
     call(SYS_execve, (long)argv[1], (long)(argv + 1), (long)child_env);
     die("lxe --user: cannot execute Linux program\n");
 }
