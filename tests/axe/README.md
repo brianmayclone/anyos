@@ -35,3 +35,23 @@ The runtime supports one surface, one pending frame callback, a blocking
 poll, and a narrow clock adapter for this C++ toolchain. Formatted error
 messages and logcat are unavailable. This test does not cover an Android
 framework, Bionic, ART, package signing or general APK installation.
+
+## Android 14 Bionic probe
+
+On x86-64 Linux, run `tests/axe/bionic.sh "$out"` in a fresh scratch
+directory. This optional test needs curl, base64, sha256sum, unzip and
+debugfs in addition to the base toolchain. The script checks the AOSP
+runtime archive digest, extracts the original dynamic linker and shared
+libraries, builds a small C executable and runs a host check.
+
+Add the contents of `$out/system/` under `/System/axe/system/` in a
+private anyOS test overlay. Run `axe linker` for the Android linker help
+and `axe bionic` for the dynamic executable. Expect `AXE_BIONIC_OK pid=`
+followed by a positive process ID. The probe exercises Bionic allocation,
+formatting, string length, process ID, standard output and deallocation.
+The minimal test image lacks the generated linker configuration and can
+emit a warning before the marker.
+
+Use `--bionic` with [the guest test](../compat/axe_guest.py) to run both
+commands before the window tests. The standard image does not bundle the
+AOSP runtime. Orbit and Colors still use the small AXE activity host.

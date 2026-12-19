@@ -38,6 +38,14 @@ def close(guest, mouse, tid):
     guest.wait(guest.done, 10)
 
 
+def bionic(guest):
+    help_text = guest.command("axe linker", 45)
+    check(b"PROGRAM [ARGS-FOR-PROGRAM...]" in help_text, "missing Android linker help")
+    probe = guest.command("axe bionic", 45)
+    check(re.search(rb"AXE_BIONIC_OK pid=[1-9][0-9]*", probe), "Bionic probe failed")
+    print("PASS AXE Android linker, Bionic allocation, formatting and stdio")
+
+
 def colors(guest, socket):
     tid = launch(guest, "axe sample")
     missing = {(255, 0, 0), (0, 255, 0), (0, 0, 255)}
@@ -85,12 +93,15 @@ if __name__ == "__main__":
     cli = parser()
     cli.add_argument("--bootstrap", action="store_true", help="also run the installed bootstrap probe")
     cli.add_argument("--colors", action="store_true", help="also test the optional Colors.apk")
+    cli.add_argument("--bionic", action="store_true", help="also test the optional Android runtime")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         qmp = str(Path(work) / "q")
         with boot(args, args.image or args.build / "anyos-uefi.img", fresh=True, qmp=qmp, cpus=2) as vm:
+            if args.bionic:
+                bionic(vm)
             if args.colors:
                 colors(vm, qmp)
             exercise(vm, qmp, args.bootstrap)

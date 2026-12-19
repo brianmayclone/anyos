@@ -6,6 +6,15 @@ mod dock_icon;
 mod play;
 use anyos_std::{println, process};
 
+fn run(path: &str, args: &str) -> ! {
+    let tid = process::axe_spawn(path, args);
+    if tid == 0 || tid == u32::MAX {
+        println!("axe: cannot start {}", path);
+        process::exit(1)
+    }
+    process::exit(process::waitpid(tid));
+}
+
 fn main() {
     let mut buf = [0; 512];
     let raw = process::args(&mut buf);
@@ -43,20 +52,22 @@ fn main() {
                 process::exit(1)
             }
         }
+        ["linker"] => run("/System/axe/system/bin/linker64", "--help"),
+        ["bionic"] => run(
+            "/System/axe/system/bin/linker64",
+            "/system/bin/bionic-probe",
+        ),
         ["run", name] => {
             let Some(path) = libaxe::executable(name) else {
                 println!("axe: invalid system executable name");
                 process::exit(2)
             };
-            let tid = process::axe_spawn(&path, "");
-            if tid == 0 || tid == u32::MAX {
-                println!("axe: cannot start {}", path);
-                process::exit(1)
-            }
-            process::exit(process::waitpid(tid));
+            run(&path, "")
         }
         _ => {
-            println!("Usage: axe doctor | inspect FILE.apk | run NAME | play | sample");
+            println!(
+                "Usage: axe doctor | inspect FILE.apk | linker | bionic | run NAME | play | sample"
+            );
             process::exit(2)
         }
     }

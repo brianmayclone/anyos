@@ -429,26 +429,8 @@ fn linux_u32_arg(value: u64) -> u32 {
     value as u32
 }
 
-pub(super) fn dispatch_android(regs: &mut SyscallRegs) -> u64 {
-    // Bootstrap system images can use only their inherited streams, process
-    // metadata, timing, anonymous non-executable memory and normal teardown.
-    let allowed = match regs.rax {
-        LINUX_SYS_READ => regs.rdi == 0,
-        LINUX_SYS_WRITE => matches!(regs.rdi, 1 | 2),
-        LINUX_SYS_MMAP => {
-            const MAP_NORESERVE: u64 = 0x4000;
-            const FLAGS: u64 = LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS;
-            regs.r10 & !MAP_NORESERVE == FLAGS
-                && regs.rdx & !(LINUX_PROT_READ | LINUX_PROT_WRITE) == 0
-        }
-        LINUX_SYS_MUNMAP | LINUX_SYS_BRK | LINUX_SYS_EXIT | LINUX_SYS_EXIT_GROUP
-        | LINUX_SYS_GETPID | LINUX_SYS_GETTID | LINUX_SYS_CLOCK_GETTIME
-        | LINUX_SYS_NANOSLEEP | LINUX_SYS_GETRANDOM | LINUX_SYS_SCHED_YIELD => true,
-        _ => false,
-    };
-    if !allowed { return linux_err(ENOSYS); }
-    dispatch(regs)
-}
+mod android;
+pub(super) use android::dispatch as dispatch_android;
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     let args = [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9];

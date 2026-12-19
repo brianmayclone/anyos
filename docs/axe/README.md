@@ -18,6 +18,7 @@ a Google account or an Android virtual machine.
 |---|---|
 | Bundled Orbit APK | Tested launch, moving frames, pointer input, score changes, focus, Dock restore and clean exit |
 | [Optional C++ NDK sample](../../tests/axe/README.md) | Tested red, green and blue frames and clean exit with the original sample source and AXE app glue |
+| [Optional Android 14 Bionic probe](../../tests/axe/README.md#android-14-bionic-probe) | The upstream dynamic linker starts a C program using Android libc in an isolated test image. |
 | Local APK | **AXE · Inspect APK** or `axe inspect FILE.apk` reads metadata only. Signatures remain unverified. |
 | Other Android apps | Installation, updates, Java/Kotlin activities, Android authenticators and Play services are unavailable. |
 
@@ -32,7 +33,8 @@ The kernel starts a dedicated AXE process from the protected system tree.
 It checks the bounds and permissions of the host ELF and the stored
 x86-64 shared library inside the APK. The loader shares ELF and memory
 management code with LXE. AXE uses a separate syscall allowlist for
-standard streams, timing, anonymous memory and process operations.
+standard streams, timing, memory and process operations. The linker can
+read runtime files directly under `/system/bin` and `/system/lib64`.
 
 The host calls `ANativeActivity_onCreate`. The game draws into an
 `ANativeWindow` buffer and receives input through an `AInputQueue`.
@@ -56,5 +58,5 @@ anyOS desktop. Use `--colors` with the optional Colors APK to check the RGB cycl
 a trusted test executable in that directory.
 
 [Track AXE development in #699](https://github.com/brianmayclone/anyos/issues/699).
-Remaining work includes Bionic, ART, Binder, per-app storage and permissions,
+Remaining work includes broader Bionic coverage, ART, Binder, per-app storage and permissions,
 signer verification and Store package management.

@@ -204,7 +204,7 @@ pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> 
     linux_open_translated(&translated, linux_flags, &abs, mode)
 }
 
-fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u64) -> u64 {
+pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u64) -> u64 {
     if path.contains(devices::MOUNT) {
         if let Some((file, id)) = devices::lookup(&mounts::pseudo(&linux_strip_rootfs(path))) {
             return devices::open(&linux_strip_rootfs(path), file, id, linux_flags);

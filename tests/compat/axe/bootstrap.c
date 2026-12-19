@@ -24,6 +24,11 @@ __attribute__((noreturn)) void check(long *stack) {
     long ts[2];
     ok &= root && data && call(228, 1, (long)ts, 0) == 0;
     ok &= call(39, 0, 0, 0) > 0;
+    // Runtime members are read-only and limited to a single path component.
+    ok &= call(257, -100, (long)"/system/bin/bootstrap", 1) == -13;
+    ok &= call(257, -100, (long)"/system/bin/../bin/bootstrap", 0) == -2;
+    ok &= call(257, -100, (long)"/proc/self/exe", 0) == -2;
+    ok &= call(10, 0, 4096, 7) == -38; // executable mprotect is unavailable
     static const char message[] = "AXE_BOOTSTRAP_OK\n";
     if (ok) ok = call(1, 1, (long)message, sizeof(message)-1) == sizeof(message)-1;
     call(231, ok ? 0 : 31, 0, 0);
