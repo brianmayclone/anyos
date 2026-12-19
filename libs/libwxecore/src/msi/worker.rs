@@ -132,6 +132,33 @@ fn send(mut data: &[u8]) -> Result<(), u32> {
 
 // Messages carry only action names and a bounded property snapshot.
 // The PE caller resolves DLLs from the original in-memory database.
+// A fresh restricted session is created for each deferred request. No
+// property changes are accepted back from the deferred DLL.
+fn run_deferred(action: &super::deferred::Action) -> Result<u32, u32> {
+    let mut request = Vec::new();
+    for field in [
+        0x52564736u32,
+        action.kind as u32,
+        action.name.len() as u32,
+        action.data.encode_utf16().count() as u32,
+    ] {
+        request.extend_from_slice(&field.to_le_bytes());
+    }
+    for word in action.name.encode_utf16().chain(action.data.encode_utf16()) {
+        request.extend_from_slice(&word.to_le_bytes());
+    }
+    send(&request)?;
+    let mut reply = [0; 8];
+    receive(&mut reply)?;
+    let status = u32::from_le_bytes(reply[..4].try_into().unwrap());
+    // Distinguish an actual DLL return code from a failed dispatch. The
+    // Continue flag only applies once the requested export actually ran.
+    if reply[4..] != 1u32.to_le_bytes() {
+        return Err(FAILED);
+    }
+    Ok(status)
+}
+
 fn run_early(
     db: &super::Streams,
     options: &mut super::options::Options,
@@ -369,6 +396,8 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         run_early(&db, &mut options, op == 1)?;
     }
     options.registry = true;
+    options.deferred = true;
+    options.replay = op != 1;
     if db
         .get(super::native_image::TABLE)
         .is_some_and(|t| !t.is_empty())
@@ -472,6 +501,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     // Keep the source in the same transaction. Removal verifies every file,
     // the product code, cache, installation directory and receipt before unlink.
     package.files.push((cache_name(&package.code), bytes));
+    let mut failure = FAILED;
     transaction_with_publish(
         &dir,
         &package.files,
@@ -479,12 +509,25 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         op == 2,
         |_| true,
         || {
-            super::registry::apply(&package.registry, op == 2, |v, remove| {
+            let update = |v: &super::registry::Value, remove| {
                 registry_message(v.root, &v.key, &v.name, Some((v, remove))).is_ok()
-            })
+            };
+            if !super::registry::apply(&package.registry, op == 2, update) {
+                return false;
+            }
+            if op == 1 {
+                if let Err(status) = super::deferred::execute(&package.script, run_deferred) {
+                    failure = status;
+                    for v in package.registry.iter().rev() {
+                        update(v, true);
+                    }
+                    return false;
+                }
+            }
+            true
         },
     )
-    .map_err(|_| FAILED)
+    .map_err(|_| failure)
 }
 
 pub(crate) fn run() {

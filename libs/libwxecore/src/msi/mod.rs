@@ -4,6 +4,7 @@ use compound::{long, word, Streams};
 mod appsearch;
 mod assembly;
 mod compound;
+mod deferred;
 mod native_image;
 mod options;
 mod registry;
@@ -37,6 +38,7 @@ pub(crate) mod transaction;
 pub(crate) mod worker;
 
 pub struct Package {
+    script: Vec<deferred::Action>,
     registry: Vec<registry::Value>,
     pub name: String,
     pub code: String,
@@ -469,7 +471,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         if !value.is_empty()
             && key.starts_with('!')
             && !(key == native_image::TABLE && options.empty_native_schedule)
-            && !(key == "!Binary" && options.immediate)
+            && !(key == "!Binary" && (options.immediate || options.deferred))
             && !matches!(
                 key.as_str(),
                 "!_Columns"
@@ -536,8 +538,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         if options.empty_native_schedule && native_image::action(step.name) {
             continue;
         }
-        let property = preview.immediate_actions.contains(&step.name);
-        if (!property && !step.condition.is_empty()) || step.order <= 0 {
+        let custom_action = preview.handled_actions.contains(&step.name);
+        if (!custom_action && !step.condition.is_empty()) || step.order <= 0 {
             return None;
         }
         match step.name {
@@ -563,10 +565,10 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures" | "RemoveFiles"
             | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
             | "InstallFinalize" => {}
-            _ if property => continue,
+            _ if custom_action => continue,
             _ => return None,
         }
-        if property {
+        if custom_action {
             // A custom action cannot shadow a standard action.
             return None;
         }
@@ -585,6 +587,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         let mut replay = options::Options::default();
         replay.search = options.search.clone();
         replay.immediate = options.immediate;
+        replay.deferred = options.deferred;
+        replay.replay = true;
         replay.empty_native_schedule = options.empty_native_schedule;
         if selection.len() > 1 {
             let ids = selection
@@ -738,6 +742,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         assembly::publish(db, &pool, prop("ALLUSERS"), &paths, &selection, &installed, &mut registry)?;
     }
     Some(Package {
+        script: preview.script,
         registry,
         name: name.into(),
         code: code.into(),

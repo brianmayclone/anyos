@@ -117,6 +117,16 @@ void mainCRTStartup(void) {
 #endif
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(1);
+#ifdef WXE_DEFERRED
+    unsigned status = MsiInstallProductW(MSI, L"PUBLIC_FLAG=1");
+    if (status != 1602) ExitProcess(status ? status : 94);
+    if (GetFileAttributesW(BASE) != UINT32_MAX ||
+        GetFileAttributesW(L"C:\\probe.undo") == UINT32_MAX ||
+        GetFileAttributesW(L"C:\\probe.commit") != UINT32_MAX) ExitProcess(95);
+    check(L"PUBLIC_FLAG=0 ADDLOCAL=ALL", 1, 1, 10);
+    if (GetFileAttributesW(L"C:\\probe.commit") == UINT32_MAX) ExitProcess(96);
+    ExitProcess(0);
+#endif
 #ifdef WXE_SCHEDULED
     if (MsiInstallProductW(L"C:\\CancelAction.msi", 0) != 1602 ||
         GetFileAttributesW(BASE) != UINT32_MAX)

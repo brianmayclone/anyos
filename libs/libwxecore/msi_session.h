@@ -20,7 +20,7 @@ struct Session {
 #endif
     struct Stream properties;
     struct Override *changes;
-    unsigned storage, revision;
+    unsigned storage, revision, script_mode, invoked;
 };
 static void release_session(struct Session *session) {
     if (!session)
@@ -77,7 +77,13 @@ unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
 unsigned API MsiGetActiveDatabase(unsigned handle) {
     lock_slots();
     struct Slot *s = lookup(handle, SESSION);
-    return finish(s ? add_slot(DATABASE, s->db, NULL, 0) : 0);
+    return finish(s && !s->session->script_mode ? add_slot(DATABASE, s->db, NULL, 0) : 0);
+}
+
+int API MsiGetMode(unsigned handle, int mode) {
+    lock_slots();
+    struct Slot *s = lookup(handle, SESSION);
+    return finish(s && mode >= 16 && mode <= 18 && s->session->script_mode == (unsigned)mode);
 }
 
 static struct Override **find_change(struct Session *session, const Unit *name) {
@@ -108,6 +114,7 @@ unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *valu
     if (!s)
         return finish(BAD_HANDLE);
     struct Session *session = s->session;
+    if (session->script_mode) return finish(NOT_SUPPORTED);
     struct Override **link = find_change(session, name);
     struct Override *old = *link;
     unsigned units = key + len + 2;
@@ -187,6 +194,12 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
     if (!s)
         return finish(BAD_HANDLE);
     struct Session *session = s->session;
+    if (session->script_mode && !same_property(name, L"CustomActionData") &&
+        !(session->script_mode != 18 && same_property(name, L"ProductCode"))) {
+        // No Windows SID is available. Do not expose package defaults,
+        // native environment data or properties from the immediate session.
+        return finish(copy(L"", out, size) ? 0 : MORE_DATA);
+    }
     struct Override *change = *find_change(session, name);
     const Unit *value = L"";
     Unit *buffer = NULL;

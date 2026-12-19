@@ -108,6 +108,12 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
     if (pe > size - 26 || u32(image + pe) != 0x4550 || !(u16(image + pe + 22) & 0x2000))
         return OPEN_FAILED;
     if (u16(image + pe + 4) == 0x14c && u16(image + pe + 24) == 0x10b) {
+        // The PE32 helper has no restricted deferred-session protocol.
+        lock_slots();
+        struct Slot *slot = lookup(session, SESSION);
+        unsigned blocked = !slot || slot->session->script_mode;
+        finish(0);
+        if (blocked) return BAD_PLATFORM;
         *hosted = 1;
         return run_host32(session, entry, image, size);
     }
@@ -197,6 +203,7 @@ static unsigned run_dll_action(unsigned session, struct Session *state, unsigned
     MsiCloseHandle(binary);
     if (!result) {
         ActionProc action = (ActionProc)GetProcAddress(module->module, entry);
+        if (action) state->invoked = 1;
         result = action ? action(session) : ACTION_FAILED;
     }
     return result;
@@ -220,11 +227,15 @@ static unsigned run_property_action(unsigned session, unsigned row) {
 }
 
 unsigned API MsiDoActionW(unsigned session, const Unit *name) {
+    return dispatch_action(session, name, 0);
+}
+
+static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kind) {
     if (!name || !*name)
         return NOT_SUPPORTED;
     lock_slots();
     struct Slot *slot = lookup(session, SESSION);
-    if (!slot || slot->action_running)
+    if (!slot || slot->action_running || (slot->session->script_mode != 0) != (kind != 0))
         return finish(slot ? 170 : BAD_HANDLE);
     unsigned db = add_slot(DATABASE, slot->db, NULL, 0);
     if (!db)
@@ -232,7 +243,7 @@ unsigned API MsiDoActionW(unsigned session, const Unit *name) {
     slot->action_running = 1;
     struct Session *state = slot->session;
     finish(0);
-    if (same_property(name, L"AppSearch")) {
+    if (!kind && same_property(name, L"AppSearch")) {
         unsigned status = session_search(session);
         MsiCloseHandle(db);
         lock_slots();
@@ -243,10 +254,13 @@ unsigned API MsiDoActionW(unsigned session, const Unit *name) {
     unsigned result = action_row(db, L"SELECT * FROM `CustomAction` WHERE `Action`=?", name, &row);
     if (result == NO_MORE)
         result = NOT_SUPPORTED;
-    // Reject deferred, asynchronous and impersonation flags.
+    // The private transaction callback must match the exact scheduled row.
     if (!result && MsiRecordGetFieldCount(row) > 4 && !MsiRecordIsNull(row, 5))
         result = NOT_SUPPORTED;
-    if (!result) {
+    if (!result && kind) {
+        result = (unsigned)MsiRecordGetInteger(row, 2) == kind
+            ? run_dll_action(session, state, db, row) : NOT_SUPPORTED;
+    } else if (!result) {
         switch (MsiRecordGetInteger(row, 2)) {
         case 1:
             result = run_dll_action(session, state, db, row);

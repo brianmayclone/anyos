@@ -10,6 +10,7 @@ EXPORTS
     MsiEnumProductsW @45
     MsiGetActiveDatabase @49
     MsiGetComponentStateW @51
+    MsiGetMode @64
     MsiGetProductCodeW @66
     MsiGetProductInfoW @70
     MsiGetPropertyA @73

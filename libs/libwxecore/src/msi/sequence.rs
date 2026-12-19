@@ -334,7 +334,8 @@ impl Deferred {
 
 pub struct Preview<'a> {
     pub(super) deferred: Deferred,
-    pub(super) immediate_actions: Vec<&'a str>,
+    pub(super) script: Vec<super::deferred::Action>,
+    pub(super) handled_actions: Vec<&'a str>,
     pub actions: usize,
     pub custom_actions: usize,
     pub(super) advertised: Vec<&'a str>,
@@ -405,7 +406,9 @@ pub(super) fn cost<'a>(
             let source = *pool.get(word(table, 2 * (2 * rows + r))?)?;
             let target = *pool.get(word(table, 2 * (3 * rows + r))?)?;
             if strict
-                && ((ty != 51 && !(ty == 1 && options.immediate))
+                && ((ty != 51
+                    && !(ty == 1 && options.immediate)
+                    && !(options.deferred && super::deferred::supported(ty)))
                     || super::long(table, 8 * rows + r * 4)? != 0)
             {
                 return None;
@@ -415,7 +418,7 @@ pub(super) fn cost<'a>(
             }
         }
     }
-    let mut immediate_actions = Vec::new();
+    let mut handled_actions = Vec::new();
     let mut searched = false;
     for action in &actions {
         if action.order <= 0 {
@@ -445,7 +448,7 @@ pub(super) fn cost<'a>(
             continue;
         };
         if ty == 1 && options.immediate {
-            immediate_actions.push(action.name);
+            handled_actions.push(action.name);
             continue;
         }
         if ty != 51 || !identifier(key) || matches!(key, "VersionNT" | "VersionNT64") {
@@ -486,12 +489,9 @@ pub(super) fn cost<'a>(
                 props.remove(key);
             }
         }
-        immediate_actions.push(action.name);
+        handled_actions.push(action.name);
     }
     if strict && !searched && db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
-        return None;
-    }
-    if strict && immediate_actions.len() != custom.len() {
         return None;
     }
     let table = db.get("!Component")?;
@@ -517,8 +517,9 @@ pub(super) fn cost<'a>(
     )?;
     let mut result = Preview {
         deferred: Deferred::default(),
+        script: Vec::new(),
         advertised,
-        immediate_actions,
+        handled_actions,
         actions: actions.len(),
         custom_actions: custom.len(),
         features,
@@ -526,7 +527,7 @@ pub(super) fn cost<'a>(
     };
     // This is a read-only forecast of a fresh installation. An absent
     // feature does not imply a removal. Leave such action states unknown.
-    if !strict && custom.values().any(|(ty, _, _)| ty & 1024 != 0) {
+    if (!strict || options.deferred) && custom.values().any(|(ty, _, _)| ty & 1024 != 0) {
         let local = local_components(db, &pool, &result).unwrap_or_default();
         let states = result
             .components
@@ -553,11 +554,20 @@ pub(super) fn cost<'a>(
         for key in &states {
             after.insert(key.as_str(), "3");
         }
+        let mut initialized = false;
+        let mut installed = false;
+        let mut finished = false;
         for step in actions
             .iter()
             .skip_while(|s| s.name != "CostFinalize")
             .skip(1)
         {
+            match step.name {
+                "InstallInitialize" => initialized = true,
+                "InstallFiles" => installed = true,
+                "InstallFinalize" => finished = true,
+                _ => (),
+            }
             let Some(&(ty, key, value)) = custom.get(step.name) else {
                 continue;
             };
@@ -581,12 +591,47 @@ pub(super) fn cost<'a>(
                 }
             } else if ty & 1024 != 0 {
                 result.deferred.record(ty, active);
+                if strict {
+                    if !initialized || finished || !super::deferred::supported(ty) {
+                        return None;
+                    }
+                    result.handled_actions.push(step.name);
+                    if !options.replay && active? {
+                        // Only handle the late phase. Earlier DLLs must not
+                        // observe files or registry writes from later rows.
+                        if !installed
+                            || result.script.len() >= 128
+                            || actions.iter().any(|a| {
+                                a.order > step.order
+                                    && matches!(
+                                        a.name,
+                                        "WriteRegistryValues"
+                                            | "RegisterClassInfo"
+                                            | "RegisterProgIdInfo"
+                                            | "MsiPublishAssemblies"
+                                    )
+                            })
+                        {
+                            return None;
+                        }
+                        let data = after.get(step.name).copied().unwrap_or("");
+                        result
+                            .script
+                            .push(super::deferred::Action::new(step.name, ty, data)?);
+                    }
+                }
             } else if active != Some(false) {
                 // A later immediate DLL can change arbitrary properties.
                 known_inputs = false;
                 after.clear();
             }
         }
+    }
+    if strict
+        && (result.handled_actions.len() != custom.len()
+            || (!result.script.is_empty() && !actions.iter().any(|s| s.name == "InstallFinalize")))
+    {
+        return None;
     }
     Some(result)
 }

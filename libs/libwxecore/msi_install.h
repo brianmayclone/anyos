@@ -131,6 +131,10 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
             ok = 0;
             break;
         }
+        if (status == 0x52564736u) {
+            ok = action == 1 && deferred_request(out[0], in[1], data, size);
+            continue;
+        }
         if (status == 0x52564735u) {
             ok = action == 1 && action_request(out[0], in[1], data, size, &live);
             continue;
