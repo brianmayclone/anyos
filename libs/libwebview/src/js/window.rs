@@ -2124,16 +2124,24 @@ fn navigator_share(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     promise_resolve_value(vm, JsValue::Undefined)
 }
 
-fn navigator_media_capabilities_decoding_info(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+fn navigator_media_capabilities_decoding_info(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let supported = args.first().is_some_and(|config| {
+        super::media::source::decoding_supported(vm, config)
+    });
+    media_capability_result(vm, supported)
+}
+
+fn navigator_media_capabilities_encoding_info(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    media_capability_result(vm, false)
+}
+
+fn media_capability_result(vm: &mut Vm, supported: bool) -> JsValue {
     let result = JsValue::new_object();
-    result.set_property(String::from("supported"), JsValue::Bool(false));
+    result.set_property(String::from("supported"), JsValue::Bool(supported));
+    // Codec availability alone cannot predict sustained playback or power usage.
     result.set_property(String::from("smooth"), JsValue::Bool(false));
     result.set_property(String::from("powerEfficient"), JsValue::Bool(false));
     promise_resolve_value(vm, result)
-}
-
-fn navigator_media_capabilities_encoding_info(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    navigator_media_capabilities_decoding_info(vm, args)
 }
 
 fn navigator_request_media_key_system_access(vm: &mut Vm, _args: &[JsValue]) -> JsValue {

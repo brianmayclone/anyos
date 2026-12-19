@@ -239,6 +239,39 @@ fn accepts(mime: &str) -> bool {
     }
 }
 
+/// Report the same clear video formats as the playback path. The current
+/// software provider limits decoded frames to 4096 * 2304 pixels.
+pub(in crate::js) fn decoding_supported(vm: &mut Vm, config: &JsValue) -> bool {
+    if store(vm).is_none()
+        || !matches!(
+            config.get_property("type").to_js_string().as_str(),
+            "file" | "media-source"
+        )
+        || !config.get_property("keySystemConfiguration").is_nullish()
+    {
+        return false;
+    }
+    let video = config.get_property("video");
+    let mime = video.get_property("contentType").to_js_string();
+    let w = video.get_property("width").to_number();
+    let h = video.get_property("height").to_number();
+    let fps = video.get_property("framerate").to_number();
+    if !mime.trim().to_ascii_lowercase().starts_with("video/")
+        || !accepts(&mime)
+        || !(w >= 1. && h >= 1. && w * h <= 4096. * 2304.)
+        || !fps.is_finite()
+        || fps <= 0.
+    {
+        return false;
+    }
+    let audio = config.get_property("audio");
+    if audio.is_nullish() {
+        return true;
+    }
+    let mime = audio.get_property("contentType").to_js_string();
+    mime.trim().to_ascii_lowercase().starts_with("audio/") && accepts(&mime)
+}
+
 fn supported(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(store(vm).is_some() && args.first().is_some_and(|v| accepts(&v.to_js_string())))
 }
@@ -552,4 +585,40 @@ fn media_source_pause_before_end_cancels_pending_start() {
     page.eval_js_for_devtools("s.endOfStream(); console.log(s.readyState);");
     assert!(page.js_console().join(" ").contains("ended"));
     assert!(page.take_video_commands().is_empty());
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn decoding_info_checks_actual_video_and_audio_capabilities() {
+    for enabled in [false, true] {
+        let mut page = WebView::new(300, 200);
+        page.set_html_no_js("<video></video>");
+        page.enable_video_playback(enabled);
+        page.execute_js(&[String::from(
+            r#"
+            const c = navigator.mediaCapabilities;
+            const config = {
+                type: "media-source",
+                video: {contentType: 'video/webm; codecs="vp9"', width:480, height:270,
+                        framerate:30, bitrate:350000},
+                audio: {contentType: 'audio/webm; codecs="opus"', bitrate:64000}
+            };
+            c.decodingInfo(config).then(v => console.log(v.supported, v.powerEfficient));
+            c.encodingInfo(config).then(v => console.log(v.supported));
+            config.video.width = 100000;
+            c.decodingInfo(config).then(v => console.log(v.supported));
+            config.video.width = 480;
+            config.keySystemConfiguration = {};
+            c.decodingInfo(config).then(v => console.log(v.supported));
+            delete config.keySystemConfiguration;
+            config.audio.contentType = 'audio/webm; codecs="unknown"';
+            c.decodingInfo(config).then(v => console.log(v.supported));
+            "#,
+        )]);
+        let result = page.js_console().join(" ");
+        assert_eq!(
+            result,
+            alloc::format!("{enabled} false false false false false")
+        );
+    }
 }
