@@ -337,12 +337,12 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
     tab.webview.navigate_clear();
     tab.is_loading = false;
     let text = ui::format_url(&url);
-    if tab.history.get(tab.history_pos) != Some(&text) {
+    if !libwebview::url_privacy::sign_in(&text) && tab.history.get(tab.history_pos) != Some(&text) {
         tab.history.truncate(tab.history_pos + 1);
         tab.history.push(text.clone());
         tab.history_pos = tab.history.len() - 1;
     }
-    tab.url_text = text;
+    tab.url_text = libwebview::url_privacy::display_url(&text);
     tab.current_url = Some(url);
     tab.page_title = String::from("Video");
     if let Some((decoder, audio, frame)) = source.decode() {

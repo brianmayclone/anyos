@@ -248,7 +248,7 @@ fn configured_timer_callback_step_limit() -> u64 {
 macro_rules! js_trace {
     ($($arg:tt)*) => {{
         if JS_TRACE {
-            anyos_std::println!($($arg)*);
+            anyos_std::println!("{}", crate::url_privacy::diagnostic(&alloc::format!($($arg)*)));
         }
     }};
 }
@@ -2060,9 +2060,8 @@ impl JsRuntime {
             }
 
             // Check for unhandled exceptions.
-            if let Some(ref exc) = self.engine.vm().last_exception {
-                let exc_str = js_exception_summary(exc);
-                anyos_std::println!("[js] !! script #{} EXCEPTION: {}", idx, exc_str);
+            if self.engine.vm().last_exception.is_some() {
+                anyos_std::println!("[js] !! script #{} EXCEPTION", idx);
                 // Clear last_exception so next script can run fresh.
                 self.engine.vm().last_exception = None;
             }

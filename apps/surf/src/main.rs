@@ -27,7 +27,8 @@ pub(crate) fn surf_log_times() -> (u32, u32) {
 
 pub(crate) fn surf_log_print(args: fmt::Arguments<'_>) {
     let (now_ms, elapsed_ms) = surf_log_times();
-    anyos_std::println!("[surf +{}ms @{}ms] {}", elapsed_ms, now_ms, args);
+    let message = alloc::fmt::format(args);
+    anyos_std::println!("[surf +{}ms @{}ms] {}", elapsed_ms, now_ms, libwebview::url_privacy::diagnostic(&message));
 }
 
 extern "C" fn deferred_kill_timer_cb(userdata: u64) {
@@ -1623,8 +1624,8 @@ fn run_pending_start_navigation() {
     };
     if let Some(url) = start_url {
         let st = state();
-        st.tabs[st.active_tab].url_text = url.clone();
-        st.url_field.set_text(&url);
+        st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
+        st.url_field.set_text(&st.tabs[st.active_tab].url_text);
         crate::surf_log!("[surf] startup navigation after initial viewport resize");
         tab::navigate(&url);
     }
@@ -2474,7 +2475,7 @@ fn handle_nav_done(
         false
     };
 
-    if !at_same {
+    if !at_same && !libwebview::url_privacy::sign_in(&url_str) {
         // Truncate any forward history.
         if !st.tabs[tab_idx].history.is_empty() {
             let pos = st.tabs[tab_idx].history_pos;
@@ -2485,7 +2486,7 @@ fn handle_nav_done(
     }
 
     st.tabs[tab_idx].page_title = title;
-    st.tabs[tab_idx].url_text = url_str;
+    st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&url_str);
     st.tabs[tab_idx].current_url = Some(base_url.clone());
     st.tabs[tab_idx].status_text = String::from("Done");
     st.tabs[tab_idx].is_loading = false;
@@ -3675,7 +3676,7 @@ fn main() {
         if len > 0 {
             if let Ok(url_str) = core::str::from_utf8(&buf[..len as usize]) {
                 let url = String::from(url_str);
-                st.tabs[st.active_tab].url_text = url.clone();
+                st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
                 tab::navigate(&url);
             }
         }

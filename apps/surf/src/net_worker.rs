@@ -32,7 +32,7 @@ macro_rules! surf_net_log {
         anyos_std::println!(
             "[surf-net {:>8}ms] {}",
             anyos_std::sys::uptime_ms(),
-            alloc::format!($($arg)*)
+            libwebview::url_privacy::diagnostic(&alloc::format!($($arg)*))
         )
     };
 }
@@ -906,6 +906,7 @@ impl SubResourceCache {
 }
 
 fn cache_get(url_key: &str) -> Option<(Vec<u8>, String)> {
+    if libwebview::url_privacy::sign_in(url_key) { return None; }
     acquire(&CACHE_LOCK);
     let hit = unsafe {
         SUBRESOURCE_CACHE
@@ -923,6 +924,7 @@ fn cache_get(url_key: &str) -> Option<(Vec<u8>, String)> {
 }
 
 fn cache_put(url_key: String, body: Vec<u8>, headers: String) {
+    if libwebview::url_privacy::sign_in(&url_key) { return; }
     if body.is_empty() || !headers_cacheable(&headers) {
         return;
     }

@@ -53,7 +53,7 @@ pub fn handle_connect(
         match build_upgrade_request(&req.url, req.id, &req.protocols) {
             Some(t) => t,
             None => {
-                anyos_std::println!("[ws] invalid ws URL: {}", req.url);
+                anyos_std::println!("[ws] invalid ws URL");
                 runtime.ws_error(req.id);
                 return;
             }
@@ -62,7 +62,7 @@ pub fn handle_connect(
     // DNS.
     let mut ip = [0u8; 4];
     if net::dns(&host, &mut ip) != 0 {
-        anyos_std::println!("[ws] DNS failed for {}", host);
+        anyos_std::println!("[ws] DNS failed");
         runtime.ws_error(req.id);
         return;
     }
@@ -70,7 +70,7 @@ pub fn handle_connect(
     // TCP connect.
     let sock = net::tcp_connect(&ip, port, 5000);
     if sock == u32::MAX {
-        anyos_std::println!("[ws] TCP connect failed to {}:{}", host, port);
+        anyos_std::println!("[ws] TCP connect failed");
         runtime.ws_error(req.id);
         return;
     }
@@ -79,7 +79,7 @@ pub fn handle_connect(
     let tls_handle = if is_tls {
         let ret = crate::tls::connect(sock, &host);
         if ret <= 0 {
-            anyos_std::println!("[ws] TLS handshake failed for {}", host);
+            anyos_std::println!("[ws] TLS handshake failed");
             net::tcp_close(sock);
             runtime.ws_error(req.id);
             return;
@@ -117,7 +117,7 @@ pub fn handle_connect(
 
     match parse_upgrade_response(&resp_buf) {
         Some(protocol) => {
-            anyos_std::println!("[ws] connected to {} (proto='{}')", req.url, protocol);
+            anyos_std::println!("[ws] connected");
             runtime.ws_opened(req.id, &protocol);
             conns.push(WsConn {
                 id: req.id,
@@ -129,7 +129,7 @@ pub fn handle_connect(
             });
         }
         None => {
-            anyos_std::println!("[ws] Upgrade handshake rejected for {}", req.url);
+            anyos_std::println!("[ws] Upgrade handshake rejected");
             if let Some(handle) = tls_handle {
                 crate::tls::close(handle);
             }

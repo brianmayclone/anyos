@@ -601,7 +601,7 @@ fn connect_fresh(
     let ip = match pool.resolve_cached(host) {
         Some(ip) => ip,
         None => {
-            anyos_std::println!("[http] DNS failed for {}", host);
+            anyos_std::println!("[http] DNS failed");
             timing.dns_ms = timing
                 .dns_ms
                 .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(dns_start));
@@ -613,14 +613,7 @@ fn connect_fresh(
         .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(dns_start));
     let attempts = if is_https { 2 } else { 1 };
     for attempt in 0..attempts {
-        anyos_std::println!(
-            "[http] connect attempt {}/{} to {}:{} ({})",
-            attempt + 1,
-            attempts,
-            host,
-            port,
-            if is_https { "https" } else { "http" }
-        );
+        anyos_std::println!("[http] connect attempt {}/{}", attempt + 1, attempts);
         let connect_start = anyos_std::sys::uptime_ms();
         let sock = net::tcp_connect(&ip, port, CONNECT_TIMEOUT_MS);
         timing.connect_ms = timing
@@ -632,12 +625,7 @@ fn connect_fresh(
         }
         if !is_https {
             if attempt > 0 {
-                anyos_std::println!(
-                    "[http] retry succeeded for {}:{} on attempt {}",
-                    host,
-                    port,
-                    attempt + 1
-                );
+                anyos_std::println!("[http] retry succeeded");
             }
             return Ok((sock, None));
         }
@@ -649,14 +637,9 @@ fn connect_fresh(
         if ret > 0 {
             let tls_handle = ret as crate::tls::TlsHandle;
             if attempt > 0 {
-                anyos_std::println!(
-                    "[http] TLS retry succeeded for {}:{} on attempt {}",
-                    host,
-                    port,
-                    attempt + 1
-                );
+                anyos_std::println!("[http] TLS retry succeeded");
             } else {
-                anyos_std::println!("[http] TLS handshake OK for {}:{}", host, port);
+                anyos_std::println!("[http] TLS handshake OK");
             }
             return Ok((sock, Some(tls_handle)));
         }
@@ -672,21 +655,12 @@ fn connect_fresh(
         net::tcp_close(sock);
 
         if attempt + 1 < attempts {
-            anyos_std::println!(
-                "[http] retrying TLS connection to {}:{} after handshake failure",
-                host,
-                port
-            );
+            anyos_std::println!("[http] retrying TLS connection");
             anyos_std::process::sleep(20);
         }
     }
 
-    anyos_std::println!(
-        "[http] giving up TLS connection to {}:{} after {} attempt(s)",
-        host,
-        port,
-        attempts
-    );
+    anyos_std::println!("[http] giving up TLS connection");
     Err(FetchError::TlsHandshakeFailed)
 }
 
@@ -766,9 +740,8 @@ fn decompress_body(raw: Vec<u8>, content_encoding: &Option<String>) -> Vec<u8> {
                 Some(decoded) => return decoded,
                 None => {
                     anyos_std::println!(
-                        "[http] gzip decompression FAILED ({}B, header: {:02X?})",
+                        "[http] gzip decompression FAILED ({}B)",
                         raw.len(),
-                        &raw[..raw.len().min(10)]
                     );
                     if !looks_like_text(&raw) {
                         anyos_std::println!("[http] raw data is binary, returning empty body");
@@ -1101,23 +1074,17 @@ fn fetch_inner(
         timing.redirects = redirect_n as u32;
         let is_https = current.scheme == "https";
         anyos_std::println!(
-            "[http] {} {} {}:{}{}",
+            "[http] {} {} hop={}",
             if is_https { "HTTPS" } else { "HTTP" },
             method,
-            current.host,
-            current.port,
-            current.path
+            redirect_n
         );
 
         // 1. Get connection from pool or create fresh.
         let (mut sock, mut tls_handle, from_pool) =
             match pool.take(&current.host, current.port, is_https) {
                 Some(entry) => {
-                    anyos_std::println!(
-                        "[http] reusing connection to {}:{}",
-                        current.host,
-                        current.port
-                    );
+                    anyos_std::println!("[http] reusing connection");
                     (entry.sock, entry.tls_handle, true)
                 }
                 None => {
@@ -1167,11 +1134,7 @@ fn fetch_inner(
             let n = recv_some(sock, tls_handle, &mut recv_buf);
             if n == 0 {
                 if from_pool && !retried_stale_pool && response_buf.is_empty() && method == "GET" {
-                    anyos_std::println!(
-                        "[http] pooled connection stale while waiting for headers; reconnecting to {}:{}",
-                        current.host,
-                        current.port
-                    );
+                    anyos_std::println!("[http] pooled connection stale while waiting");
                     close_conn(sock, tls_handle);
                     let (new_sock, new_tls_handle) =
                         connect_fresh(pool, &current.host, current.port, is_https, &mut timing)?;
@@ -1212,7 +1175,7 @@ fn fetch_inner(
         let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
         let (status, _reason) = parse_status_line(header_str);
         let headers = String::from(header_str);
-        anyos_std::println!("[http] HTTP {} {}", status, _reason);
+        anyos_std::println!("[http] HTTP {}", status);
 
         if destination != FetchDestination::SameOriginGet {
             cookies.store_from_headers(header_str, &current.host, target::request_target(&current.path));
@@ -1264,8 +1227,7 @@ fn fetch_inner(
 
         if should_log_body_details(&current) {
             anyos_std::println!(
-                "[http] body read start: path={} mode={} content-length={} transfer-encoding={} content-encoding={} trailing={}B",
-                current.path,
+                "[http] body read start: mode={} content-length={} trailing={}B",
                 if is_chunked {
                     "chunked"
                 } else if let Some(cl) = content_length {
@@ -1274,8 +1236,6 @@ fn fetch_inner(
                     "until-close"
                 },
                 content_length.unwrap_or(0),
-                transfer_encoding.as_deref().unwrap_or(""),
-                content_encoding.as_deref().unwrap_or(""),
                 trailing.len()
             );
         }
@@ -1298,8 +1258,7 @@ fn fetch_inner(
 
         if should_log_body_details(&current) {
             anyos_std::println!(
-                "[http] body read done: path={} raw={}B",
-                current.path,
+                "[http] body read done: raw={}B",
                 raw_body.len()
             );
         }
@@ -1362,22 +1321,17 @@ pub fn fetch_post(
         timing.redirects = redirect_n as u32;
         let is_https = current.scheme == "https";
         anyos_std::println!(
-            "[http] {} POST {}:{}{}",
+            "[http] {} {} hop={}",
             if is_https { "HTTPS" } else { "HTTP" },
-            current.host,
-            current.port,
-            current.path
+            if redirect_n == 0 { "POST" } else { "GET" },
+            redirect_n
         );
 
         // 1. Get connection from pool or create fresh.
         let (mut sock, mut tls_handle, from_pool) =
             match pool.take(&current.host, current.port, is_https) {
                 Some(entry) => {
-                    anyos_std::println!(
-                        "[http] reusing connection to {}:{}",
-                        current.host,
-                        current.port
-                    );
+                    anyos_std::println!("[http] reusing connection");
                     (entry.sock, entry.tls_handle, true)
                 }
                 None => {
@@ -1447,7 +1401,7 @@ pub fn fetch_post(
         let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
         let (status, _reason) = parse_status_line(header_str);
         let headers = String::from(header_str);
-        anyos_std::println!("[http] HTTP {} {}", status, _reason);
+        anyos_std::println!("[http] HTTP {}", status);
 
         cookies.store_from_headers(header_str, &current.host, target::request_target(&current.path));
 
@@ -1487,8 +1441,7 @@ pub fn fetch_post(
 
         if should_log_body_details(&current) {
             anyos_std::println!(
-                "[http] body read start: path={} mode={} content-length={} transfer-encoding={} content-encoding={} trailing={}B",
-                current.path,
+                "[http] body read start: mode={} content-length={} trailing={}B",
                 if is_chunked {
                     "chunked"
                 } else if let Some(cl) = content_length {
@@ -1497,8 +1450,6 @@ pub fn fetch_post(
                     "until-close"
                 },
                 content_length.unwrap_or(0),
-                transfer_encoding.as_deref().unwrap_or(""),
-                content_encoding.as_deref().unwrap_or(""),
                 trailing.len()
             );
         }
@@ -1521,8 +1472,7 @@ pub fn fetch_post(
 
         if should_log_body_details(&current) {
             anyos_std::println!(
-                "[http] body read done: path={} raw={}B",
-                current.path,
+                "[http] body read done: raw={}B",
                 raw_body.len()
             );
         }

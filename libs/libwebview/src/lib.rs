@@ -17,6 +17,7 @@
 #![cfg_attr(not(feature = "host"), no_std)]
 
 extern crate alloc;
+pub mod url_privacy;
 #[cfg(all(test, feature = "host"))]
 mod frame_time;
 #[cfg(all(test, feature = "host"))]
@@ -36,7 +37,7 @@ mod layout_metrics_tests;
 #[macro_export]
 macro_rules! debug_surf {
     ($($arg:tt)*) => {
-        anyos_std::println!($($arg)*);
+        anyos_std::println!("{}", $crate::url_privacy::diagnostic(&alloc::format!($($arg)*)));
     };
 }
 

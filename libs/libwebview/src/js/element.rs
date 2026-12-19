@@ -1938,7 +1938,7 @@ fn iframe_src_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = arg_string(args, 0);
     let frame = vm.current_this.clone();
     if option_env!("SURF_TRACE_FRAMES").is_some() {
-        anyos_std::println!("[js-frame] src={}",value);
+        anyos_std::println!("[js-frame] source changed");
     }
     frame.set_hidden_property(String::from("_src"), JsValue::String(value.clone()));
 
