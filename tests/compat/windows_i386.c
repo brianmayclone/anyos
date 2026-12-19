@@ -599,10 +599,13 @@ static int package_manager(const uint16_t *family, const uint16_t *full, u32 uni
 static int package_test(void) {
     u32 base = LoadLibraryExA("api-ms-win-appmodel-runtime-l1-1-2", 0, 0x800);
     PackageNames list = GetProcAddress(base, "GetPackagesByPackageFamily");
+    int (__stdcall *id)(u32 *, void *) = GetProcAddress(base, "GetCurrentPackageId");
     PackageIdentity current = GetProcAddress(base, "GetCurrentPackageFullName");
     const uint16_t family[] = L"WXE.Sample_abcdefghjkmnp";
     const uint16_t full[] = L"WXE.SAMPLE_1.2.3.4_X86__ABCDEFGHJKMNP";
     u32 n = 0, bytes = 0, key;
+    if (!id || id(0, 0) != 87 || id(&n, 0) != 15700 || n)
+        return 0;
     if (!base || !list || !current || current(&n, 0) != 15700 || n ||
         list(L"bad", &n, 0, &bytes, 0) != 87 ||
         list(L"WXE.Missing_abcdefghjkmnp", &n, 0, &bytes, 0) || n || bytes)
@@ -625,6 +628,8 @@ static int package_test(void) {
     for (u32 j = 0; j < bytes; j++)
         if (buffer[j] != full[j])
             return 0;
+    if (id(&bytes, buffer) != 15700 || bytes != sizeof full / 2 || buffer[0] != full[0])
+        return 0;
     return package_manager(family, full, bytes);
 }
 

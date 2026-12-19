@@ -316,6 +316,7 @@ void test_runtime(void) {
         {"api-ms-win-core-localization-l1-2-1.dll", "kernel32.dll", "GetLocaleInfoEx"},
         {"api-ms-win-core-localization-obsolete-l1-2-0.dll", "kernel32.dll", "GetThreadLocale"},
         {"api-ms-win-appmodel-runtime-l1-1-2.dll", "kernel32.dll", "GetCurrentPackageFullName"},
+        {"api-ms-win-appmodel-runtime-l1-1-0.dll", "kernel32.dll", "GetCurrentPackageId"},
         {"api-ms-win-security-systemfunctions-l1-1-0.dll", "advapi32.dll", "SystemFunction036"},
     };
     for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
@@ -324,6 +325,13 @@ void test_runtime(void) {
         if (!api || !target || GetProcAddress(api, contracts[i].symbol) != target || !release(api))
             ExitProcess(600 + i);
     }
+    int (*package_id)(unsigned *, void *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetCurrentPackageId");
+    unsigned size_bytes = 0, sentinel = 123;
+    if (!package_id || package_id(0, 0) != 87 || package_id(&size_bytes, 0) != 15700 || size_bytes)
+        ExitProcess(620);
+    size_bytes = sizeof sentinel;
+    if (package_id(&size_bytes, &sentinel) != 15700 || size_bytes != sizeof sentinel || sentinel != 123)
+        ExitProcess(621);
     if (!test_nested_worker()) ExitProcess(199);
     if (!test_wcsftime()) ExitProcess(200);
     if (!test_timer_queue()) ExitProcess(198);

@@ -128,6 +128,12 @@ int WIN(GetPackagesByPackageFamily, 20)
     }
     return err;
 }
+int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
+    // All current WXE launches are unpackaged. A registered package
+    // or an App-V manifest does not give a process an MSIX identity.
+    (void)buffer;
+    return len ? NO_PACKAGE : INVALID;
+}
 int WIN(GetCurrentPackageFamilyName, 8) GetCurrentPackageFamilyName(u32 *len, u16 *name) {
     return !len || (*len && !name) ? INVALID : NO_PACKAGE;
 }

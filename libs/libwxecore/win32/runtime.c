@@ -1311,11 +1311,6 @@ void *WIN(LocalAlloc, 8) LocalAlloc(u32 flags, u32 n) {
 }
 
 u32 WIN(GetTempPath2W, 8) GetTempPath2W(u32 cap, u16 *out) { return GetTempPathW(cap, out); }
-int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
-    (void)buffer;
-    // WXE starts unpackaged desktop executables.
-    return len ? 15700 : 87;
-}
 int __stdcall WxeLookupAddress(const char *node, u32 family, u8 *out) {
     return wxe_call(0x2a1, U(node), family, U(out), 0);
 }
