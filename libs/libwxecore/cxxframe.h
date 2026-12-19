@@ -28,17 +28,43 @@ static int same_type(const Image *lhs, U32 left, const Image *rhs, U32 right) {
     return 0;
 }
 
-static int match_object(Record *record, Frame *f, const CatchBlock *block) {
+static const U32 *throw_types(const Record *record, Image *img, const ThrowInfo **metadata) {
     Image thrown;
     if (record->count != 4 || record->params[0] != 0x19930520 || !record->params[1] ||
         !image_at(record->params[2], &thrown) || record->params[3] != (U64)thrown.base)
-        return -1;
+        return NULL;
     const ThrowInfo *info = span(&thrown, record->params[2] - record->params[3], sizeof(*info));
     if (!info || info->forward || !info->types)
-        return -1;
+        return NULL;
     const U32 *types = span(&thrown, info->types, 8);
     if (!types || !types[0] || types[0] > 4096 ||
         !span(&thrown, info->types, (types[0] + 1) * sizeof(*types)))
+        return NULL;
+    *img = thrown;
+    *metadata = info;
+    return types;
+}
+
+// Restrict diagnostics to the first TypeDescriptor's decorated name. No
+// access to the thrown object, exception text or arbitrary pointer strings.
+static U32 thrown_name(const Record *record, char *out) {
+    Image img;
+    const ThrowInfo *metadata;
+    const U32 *types = throw_types(record, &img, &metadata);
+    if (!types || !types[1])
+        return 0;
+    const Catchable *root = span(&img, types[1], sizeof(*root));
+    if (!root || !root->type || !span(&img, root->type, 17))
+        return 0;
+    U32 n = import_name(&img, (U64)img.base + root->type + 16, out);
+    return n > 1 && out[0] == '.' ? n : 0;
+}
+
+static int match_object(Record *record, Frame *f, const CatchBlock *block) {
+    Image thrown;
+    const ThrowInfo *info;
+    const U32 *types = throw_types(record, &thrown, &info);
+    if (!types)
         return -1;
     const Catchable *root = span(&thrown, types[1], sizeof(*root));
     if (!root || !root->size || root->offset || root->vbptr != -1 ||

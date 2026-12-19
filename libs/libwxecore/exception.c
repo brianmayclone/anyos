@@ -120,6 +120,8 @@ static U32 delay_import(U32 status, const Record *record, char *out) {
     return n;
 }
 
+static U32 thrown_name(const Record *record, char *out);
+
 static __declspec(noreturn) void fatal_record(U32 status, const Record *record) {
     static const char prefix[] = "WXE64: unhandled exception 0x";
     static const char delay[] = " delay import ";
@@ -132,6 +134,13 @@ static __declspec(noreturn) void fatal_record(U32 status, const Record *record) 
     if (len) {
         duplicate(text + n, delay, sizeof delay - 1);
         n += sizeof delay - 1 + len;
+    } else if (status == CXX && record) {
+        static const char type[] = " C++ type ";
+        len = thrown_name(record, text + n + sizeof type - 1);
+        if (len) {
+            duplicate(text + n, type, sizeof type - 1);
+            n += sizeof type - 1 + len;
+        }
     }
     text[n++] = '\n';
     U32 written;

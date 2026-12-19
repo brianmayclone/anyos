@@ -224,6 +224,11 @@ static int run(void) {
         RaiseException(arg[1] == 'm' ? 0xc06d007e : 0xc06d007f, 0, 1, &param);
         return 95;
     }
+    if (*arg && arg[1] == 'f') {
+        U64 malformed[] = {0x19930520, 1, 1, 1};
+        RaiseException(0xe06d7363, 1, 4, malformed);
+        return 99;
+    }
     if (*arg && arg[1] == 'c') {
         SetUnhandledExceptionFilter(inspect_cpp);
         throw_integer();

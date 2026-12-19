@@ -237,13 +237,17 @@ class Guest:
                               ("noncontinuable", 0xC0000025), ("cpp", 0xE06D7363),
                               ("delay", 0xC06D007F), ("module", 0xC06D007E),
                               ("ordinal", 0xC06D007F), ("badptr", 0xC06D007F),
-                              ("path", 0xC06D007F)):
+                              ("path", 0xC06D007F), ("forged", 0xE06D7363)):
             eh = self.command(("wxe run /system/bin/exceptions.exe " + arg).rstrip())
             result = re.search(rb"wxe run: process \d+ exited with (\d+)", eh)
             check(result and int(result[1]) == expected, f"Win64 exception test {arg!r} failed")
             if expected != 57:
                 check(f"WXE64: unhandled exception {expected:#x}".encode() in eh,
                       f"missing Win64 exception status for {arg}")
+            if arg == "cpp":
+                check(b" C++ type .H\n" in eh.replace(b"\r", b""), "missing integer throw type")
+            elif arg == "forged":
+                check(b" C++ type " not in eh, "malformed C++ metadata in diagnostics")
             detail = {"delay": b"example.dll!LoadIt", "module": b"example.dll",
                       "ordinal": b"example.dll!#218"}.get(arg)
             if detail:
