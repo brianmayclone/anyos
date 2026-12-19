@@ -2,7 +2,7 @@
 # Produce only public catalog data, suitable for a static HTTPS origin.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-version=${2:-$(tr -d '[:space:]' < "$root/VERSION")}
+version=${2:-$(python3 "$root/scripts/version.py")}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release version" >&2; exit 1; }
 dest="${1:?supply an output directory}/v$version"
 mkdir -p "$dest"

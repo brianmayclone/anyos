@@ -134,7 +134,7 @@ run_kunit_tests() {
     echo -e "${BOLD}  [1/3] Building kernel with --features kunit ...${NC}"
 
     local version
-    version="$(tr -d '[:space:]' < "${PROJECT_DIR}/VERSION" 2>/dev/null || echo "0.0.0")"
+    version="$(python3 "${PROJECT_DIR}/scripts/version.py")"
 
     # Configure (or reconfigure) with ANYOS_KUNIT=ON and --nover semantics.
     cmake -B "$BUILD_DIR" -G Ninja \

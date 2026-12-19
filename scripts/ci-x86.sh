@@ -2,7 +2,7 @@
 # Run from the repository root with CoreFS checked out beside anyOS.
 set -euo pipefail
 export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-11}"
-version=$(tr -d '[:space:]' < VERSION)
+version=$(python3 scripts/version.py)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; then
     echo "Tag does not match VERSION" >&2
@@ -39,10 +39,11 @@ grep -q 'El Torito boot img' build/ci-tests/boot.log
 rm -f build/ci-tests/krnl64
 xorriso -osirrox on -indev build/anyos.iso -extract /SYSTEM/KRNL64 build/ci-tests/krnl64
 bash scripts/export-store.sh dist/store "$version"
+tar -czf "dist/store-v$version.tar.gz" -C dist/store "v$version"
 python3 scripts/pack_update.py build/sysroot build/ci-tests/krnl64 dist "$version"
 cp build/anyos.iso dist/anyos-x86_64.iso
 for image in anyos anyos-uefi; do
     zstd -q -f -T2 -3 "build/$image.img" -o "dist/$image.img.zst"
     zstd -t "dist/$image.img.zst"
 done
-(cd dist && sha256sum ./*.iso ./*.img.zst ./*.manifest ./*.payload >SHA256SUMS && sha256sum -c SHA256SUMS)
+(cd dist && sha256sum ./*.iso ./*.img.zst ./*.manifest ./*.payload ./*.tar.gz >SHA256SUMS && sha256sum -c SHA256SUMS)

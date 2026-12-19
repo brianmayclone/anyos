@@ -73,11 +73,39 @@ else()
   message(STATUS "Image layout: single-partition (legacy)")
 endif()
 
-# Version — passed from build.sh/build.ps1 via -DANYOS_VERSION or read from VERSION file
-if(NOT ANYOS_VERSION)
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
-  file(READ "${CMAKE_SOURCE_DIR}/VERSION" ANYOS_VERSION)
-  string(STRIP "${ANYOS_VERSION}" ANYOS_VERSION)
+# Follow commits even when rebuilding an existing Ninja tree. Command-line
+# overrides are scoped to this configuration so a cached build script version
+# cannot pin future automatic builds.
+if(ANYOS_VERSION)
+  set(ANYOS_VERSION "${ANYOS_VERSION}")
+  unset(ANYOS_VERSION CACHE)
+else()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/VERSION" "${CMAKE_SOURCE_DIR}/scripts/version.py")
+  if(EXISTS "${CMAKE_SOURCE_DIR}/.git")
+    find_package(Git REQUIRED)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" symbolic-ref -q HEAD
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE version_ref
+      OUTPUT_STRIP_TRAILING_WHITESPACE)
+    foreach(ref IN ITEMS HEAD "${version_ref}" packed-refs)
+      if(ref)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --git-path "${ref}"
+          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE ref_path
+          OUTPUT_STRIP_TRAILING_WHITESPACE)
+        get_filename_component(ref_path "${ref_path}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+        if(EXISTS "${ref_path}")
+          set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ref_path}")
+        endif()
+      endif()
+    endforeach()
+  endif()
+  if(PYTHON_EXECUTABLE)
+    execute_process(COMMAND "${PYTHON_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/version.py"
+      OUTPUT_VARIABLE ANYOS_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+      COMMAND_ERROR_IS_FATAL ANY)
+  else()
+    file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" ANYOS_VERSION LIMIT_COUNT 1)
+  endif()
 endif()
 message(STATUS "anyOS version: ${ANYOS_VERSION}")
 

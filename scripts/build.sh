@@ -186,7 +186,7 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "  --no-cross    Disable cross-compilation (skip libc, TCC, games, curl)"
             echo "  --iminor      Increment minor version (reset patch to 0)"
             echo "  --imajor      Increment major version (reset minor and patch to 0)"
-            echo "  --nover       Skip version increment"
+            echo "  --nover       Use the base VERSION without commit numbering"
             echo "  --arm64       Build for AArch64 (ARM64) instead of x86_64"
             echo "  --image-size  Disk image size: bare/M/MiB = MiB, G/GiB = GiB (default 4096M)"
             echo "  --system-fs   System filesystem: exfat (default; CoreFS rollout disabled)"
@@ -204,62 +204,18 @@ else
 fi
 
 # ── Version management ──────────────────────────────────────────────────
-VERSION_FILE="${PROJECT_DIR}/VERSION"
-if [ ! -f "$VERSION_FILE" ]; then
-    echo "0.1.0" > "$VERSION_FILE"
-fi
-
-CURRENT_VERSION=$(tr -d '[:space:]' < "$VERSION_FILE")
-IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "$CURRENT_VERSION"
-
-if [ "$VER_MODE" = "none" ]; then
-    # --nover: keep current version
-    export ANYOS_VERSION="${CURRENT_VERSION}"
-else
-    # Auto-detect: only increment if there are uncommitted git changes or
-    # if explicitly requesting a minor/major bump.
-    # For "patch" mode, skip the increment when there are no staged/unstaged changes.
-    HAS_CHANGES=0
-    if [ "$VER_MODE" = "patch" ]; then
-        if git -C "$PROJECT_DIR" diff --quiet HEAD 2>/dev/null && \
-           git -C "$PROJECT_DIR" diff --cached --quiet 2>/dev/null; then
-            HAS_CHANGES=0
-        else
-            HAS_CHANGES=1
-        fi
-    else
-        # minor/major always bump
-        HAS_CHANGES=1
-    fi
-
-    if [ "$HAS_CHANGES" -eq 1 ]; then
-        case "$VER_MODE" in
-            patch)
-                V_PATCH=$((V_PATCH + 1))
-                ;;
-            minor)
-                V_MINOR=$((V_MINOR + 1))
-                V_PATCH=0
-                ;;
-            major)
-                V_MAJOR=$((V_MAJOR + 1))
-                V_MINOR=0
-                V_PATCH=0
-                ;;
-        esac
-        export ANYOS_VERSION="${V_MAJOR}.${V_MINOR}.${V_PATCH}"
-        echo "${ANYOS_VERSION}" > "$VERSION_FILE"
-    else
-        export ANYOS_VERSION="${CURRENT_VERSION}"
-    fi
-fi
+ANYOS_VERSION=$(python3 "${PROJECT_DIR}/scripts/version.py" "$VER_MODE") || exit 1
+export ANYOS_VERSION
 echo "Version: ${ANYOS_VERSION}"
 
 # CMake flags
-CMAKE_EXTRA_FLAGS="-DANYOS_DEBUG_VERBOSE=$([ "$DEBUG_VERBOSE" -eq 1 ] && echo ON || echo OFF) -DANYOS_DEBUG_SURF=$([ "$DEBUG_SURF" -eq 1 ] && echo ON || echo OFF) -DANYOS_RESET=$([ "$RESET" -eq 1 ] && echo ON || echo OFF) -DANYOS_VERSION=${ANYOS_VERSION} -DANYOS_ARCH=${ANYOS_ARCH} -DANYOS_IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB} -DANYOS_BOOT_MODE=uefi"
+CMAKE_EXTRA_FLAGS="-DANYOS_DEBUG_VERBOSE=$([ "$DEBUG_VERBOSE" -eq 1 ] && echo ON || echo OFF) -DANYOS_DEBUG_SURF=$([ "$DEBUG_SURF" -eq 1 ] && echo ON || echo OFF) -DANYOS_RESET=$([ "$RESET" -eq 1 ] && echo ON || echo OFF) -UANYOS_VERSION -DANYOS_ARCH=${ANYOS_ARCH} -DANYOS_IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB} -DANYOS_BOOT_MODE=uefi"
 
 # System filesystem.  Force exFAT back into CMake so existing CoreFS caches
 # do not keep using the withdrawn CoreFS-root rollout.
+if [ "$VER_MODE" = none ]; then
+    CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DANYOS_VERSION=$ANYOS_VERSION"
+fi
 CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DANYOS_SYSTEM_FS=${SYSTEM_FS}"
 CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DANYOS_DUAL_PARTITION=OFF"
 if [ -n "$SYSTEM_FS_SIZE_MIB" ]; then

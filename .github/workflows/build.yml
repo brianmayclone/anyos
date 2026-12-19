@@ -1,23 +1,29 @@
-name: anyOS x86-64
+name: anyOS Release
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Full release draft for local signing or public installation media
+        type: choice
+        options:
+          - draft
+          - installation-media
+        required: true
+        default: draft
 
 permissions:
   contents: read
 
 concurrency:
-  group: x86-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   images:
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-06-11
     defaults:
@@ -28,7 +34,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: anyos
+          fetch-depth: 0
           persist-credentials: false
+      - name: Resolve release version
+        id: version
+        run: |
+          test "$(git rev-parse --is-shallow-repository)" = false
+          version=$(python3 scripts/version.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Check out CoreFS beside anyOS
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -46,8 +59,15 @@ jobs:
           sudo apt-get "${apt_opts[@]}" update -q
           sudo apt-get "${apt_opts[@]}" install -y cmake ninja-build nasm clang lld llvm zstd xorriso python3-pil exfatprogs libasound2-dev acpica-tools
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --component llvm-tools-preview
+          # Use matching COFF import-library and linker implementations.
+          ln -s "$(rustc --print target-libdir)/../bin/rust-lld" "$RUNNER_TEMP/lld-link"
+          "$RUNNER_TEMP/lld-link" --version
+          echo "LLD_LINK=$RUNNER_TEMP/lld-link" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
       - name: Test, build and package
-        run: bash scripts/ci-x86.sh
+        run: |
+          python3 tests/release_version.py
+          bash scripts/ci-x86.sh
       - name: Store tested installation media
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -57,44 +77,56 @@ jobs:
           compression-level: 0
           retention-days: 10
 
-  build-issue:
-    name: Track main build failures
+  release:
     needs: images
-    if: >-
-      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.images.result == 'success' || needs.images.result == 'failure')
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
     permissions:
-      contents: read
-      issues: write
+      contents: write
+    env:
+      MODE: ${{ inputs.mode }}
+      VERSION: ${{ needs.images.outputs.version }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - name: Update the build issue
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: anyos-x86_64
+          path: dist
+      - name: Validate release files and version
+        working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.images.result }}
-        shell: bash
         run: |
           set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          # Ignore reruns of old commits. Never act on reports by contributors.
-          current=$(gh api "$repo/commits/main" --jq .sha)
-          [[ "$current" == "$GITHUB_SHA" ]] || exit 0
-          marker='<!-- anyos-ci-x86-main -->'
-          issues=$(gh api --paginate "$repo/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")
-          number=$(jq -sr --arg marker "$marker" '
-            [ .[][] | select(.pull_request == null and .user.login == "github-actions[bot]"
-              and ((.body // "") | startswith($marker))) ][0].number // empty' <<< "$issues")
-          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          report="[Build $GITHUB_RUN_NUMBER]($link) at $GITHUB_SHA"
-          if [[ "$RESULT" == failure ]]; then
-            body=$(printf '%s\n\n%s failed. Check the first failing step and reproduce locally with `bash scripts/ci-x86.sh`. A successful build on main closes this issue.' "$marker" "$report")
-            if [[ -z "$number" ]]; then
-              gh api "$repo/issues" -f title="CI: x86-64 build failed on main" -f body="$body" -f 'labels[]=bug' --silent
-            else
-              gh api -X PATCH "$repo/issues/$number" -f body="$body" --silent
-            fi
-          elif [[ -n "$number" ]]; then
-            gh api "$repo/issues/$number/comments" -f body="$report passed." --silent
-            gh api -X PATCH "$repo/issues/$number" -f state=closed -f state_reason=completed --silent
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(head -1 anyos-x86_64.manifest | cut -f3)" = "$VERSION"
+          sha256sum -c SHA256SUMS
+          tag="v$VERSION"
+          if [[ $MODE == installation-media ]]; then tag="$tag-media"; fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Existing assets will be preserved." >&2
+            exit 1
           fi
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          assets=(anyos-x86_64.iso anyos.img.zst anyos-uefi.img.zst "store-v$VERSION.tar.gz")
+          tag="v$VERSION"
+          args=()
+          case "$MODE" in
+            installation-media)
+              # Keep the updater on the latest signed version.
+              args=(--prerelease)
+              tag="v$VERSION-media"
+              ;;
+            draft) args=(--draft) ;;
+            *) exit 1 ;;
+          esac
+          if [[ $MODE != installation-media ]]; then
+            assets+=(anyos-x86_64.manifest anyos-x86_64.payload)
+          fi
+          sha256sum "${assets[@]}" > SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "anyOS $VERSION · x86-64" \
+            --generate-notes "${args[@]}" SHA256SUMS "${assets[@]}"

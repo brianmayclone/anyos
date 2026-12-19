@@ -40,30 +40,9 @@ if (Test-Path $cargoDir) {
 }
 
 # ── Version management ──────────────────────────────────────────────────
-$VersionFile = Join-Path $ProjectDir "VERSION"
-if (-not (Test-Path $VersionFile)) {
-    "0.1.0" | Set-Content $VersionFile -NoNewline
-}
-
-$currentVersion = (Get-Content $VersionFile -Raw).Trim()
-$parts = $currentVersion.Split('.')
-[int]$vMajor = $parts[0]
-[int]$vMinor = $parts[1]
-[int]$vPatch = $parts[2]
-
-if ($IMajor) {
-    $vMajor++
-    $vMinor = 0
-    $vPatch = 0
-} elseif ($IMinor) {
-    $vMinor++
-    $vPatch = 0
-} elseif (-not $NoVer) {
-    $vPatch++
-}
-
-$env:ANYOS_VERSION = "$vMajor.$vMinor.$vPatch"
-"$($env:ANYOS_VERSION)" | Set-Content $VersionFile -NoNewline
+$mode = if ($IMajor) { "major" } elseif ($IMinor) { "minor" } elseif ($NoVer) { "none" } else { "patch" }
+$env:ANYOS_VERSION = python (Join-Path $ScriptDir "version.py") $mode
+if ($LASTEXITCODE -ne 0) { throw "Cannot resolve anyOS version" }
 Write-Host "Version: $($env:ANYOS_VERSION)" -ForegroundColor Cyan
 
 # CMake flags
@@ -71,7 +50,8 @@ $debugFlag     = if ($Debug)     { "ON" } else { "OFF" }
 $debugSurfFlag = if ($DebugSurf) { "ON" } else { "OFF" }
 $noCrossFlag   = if ($NoCross)   { "ON" } else { "OFF" }
 $resetFlag     = if ($Reset)     { "ON" } else { "OFF" }
-$cmakeExtra    = "-DANYOS_DEBUG_VERBOSE=$debugFlag", "-DANYOS_DEBUG_SURF=$debugSurfFlag", "-DANYOS_NO_CROSS=$noCrossFlag", "-DANYOS_RESET=$resetFlag", "-DANYOS_VERSION=$($env:ANYOS_VERSION)"
+$cmakeExtra    = "-DANYOS_DEBUG_VERBOSE=$debugFlag", "-DANYOS_DEBUG_SURF=$debugSurfFlag", "-DANYOS_NO_CROSS=$noCrossFlag", "-DANYOS_RESET=$resetFlag", "-UANYOS_VERSION"
+if ($NoVer) { $cmakeExtra += "-DANYOS_VERSION=$($env:ANYOS_VERSION)" }
 
 # Ensure build directory exists and is configured
 if (-not (Test-Path (Join-Path $BuildDir "build.ninja"))) {

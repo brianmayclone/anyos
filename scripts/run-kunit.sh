@@ -47,7 +47,7 @@ for c in /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/qemu
 done
 [ -z "$OVMF" ] && { echo -e "${RED}OVMF UEFI firmware not found — install the 'ovmf' package${NC}"; exit 2; }
 
-version="$(tr -d '[:space:]' < "${PROJECT_DIR}/VERSION" 2>/dev/null || echo 0.0.0)"
+version="$(python3 "${PROJECT_DIR}/scripts/version.py")"
 
 echo -e "${BOLD}[run-kunit] configure (ANYOS_KUNIT=ON)…${NC}"
 cmake -B "$BUILD_DIR" -G Ninja \
