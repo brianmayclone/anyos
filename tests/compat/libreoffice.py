@@ -60,6 +60,13 @@ def verify(guest, path, before):
     print("Calc: compare =A1+A2 to the literal 42", flush=True)
     guest.enter("lxe libreoffice --calc")
     time.sleep(18)
+    enter_formula(guest)
+    save(guest, "/home/lxe-0/formula.ods")
+    close(guest)
+    print("PASS Writer ODT round trip, Calc formula and ODS save", flush=True)
+
+
+def enter_formula(guest):
     def wait_row(row):
         # Wait for the selection to advance. Formula completion and repaint
         # can outlast the keyboard queue on a busy guest.
@@ -85,9 +92,66 @@ def verify(guest, path, before):
         return image.crop((42, y, 117, y + 13))
     check(sum(cell(214).histogram()[:128]) > 10 and cell(214) == cell(231)
           and cell(214) != cell(197), "Calc did not evaluate 12 + 30 to 42")
-    save(guest, "/home/lxe-0/formula.ods")
-    close(guest)
-    print("PASS Writer ODT round trip, Calc formula and ODS save", flush=True)
+
+
+def store_calc(guest, click):
+    """First-run desktop, formula, save, full restart, reload and recalculate."""
+    path = "/home/lxe-1000/formula.ods"
+
+    def launch(first):
+        click(552, 189)
+        if first:
+            guest.wait(rb"PERM_NEEDED for '/Applications/LibreOffice Calc.app'")
+            time.sleep(1)
+            guest.key("ret")
+        guest.wait(rb"execve: .*linux='/usr/lib/libreoffice/program/oosplash'")
+        output = guest.wait(rb"first_present tid=.*size=1024x768|no valid pipe path found", 90)
+        check(b"no valid pipe path" not in output, "unwritable desktop IPC directory")
+        if first:
+            guest.wait(rb"first_present tid=.*size=535x215", 45)
+            guest.screenshot("tip")
+            guest.key("ret")
+            time.sleep(1)
+            click(965, 178)  # Dismiss the release notes bar.
+        time.sleep(3)
+
+    launch(True)
+    enter_formula(guest)
+    save(guest, path)
+    guest.screenshot("saved")
+    guest.key("ctrl-q")
+    time.sleep(4)
+    launch(False)
+    guest.key("ctrl-o")
+    time.sleep(5)
+    guest.key("ctrl-a")
+    guest.enter(path)
+    # Reading an ODS can block for several seconds during first use.
+    # Do not send cell navigation to the previous, still blank sheet.
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        loaded = screen(guest, "loading")
+        result = loaded.crop((42, 214, 116, 227))
+        if result == loaded.crop((42, 231, 116, 244)) and sum(result.histogram()[:128]) > 10:
+            break
+    else:
+        raise TimeoutError("saved formula did not reopen with the expected result")
+    for key in ("ctrl-home", "down", "down"):
+        guest.key(key)
+    time.sleep(1)
+    sheet = screen(guest, "reopened")
+    guest.key("ctrl-home")
+    time.sleep(.6)
+    guest.enter("15")
+    time.sleep(2)
+    edited = screen(guest, "edited")
+    check(edited.crop((42, 214, 116, 227)) != sheet.crop((42, 214, 116, 227))
+          and edited.crop((42, 231, 116, 244)) == sheet.crop((42, 231, 116, 244)),
+          "editing A1 did not recalculate A3 independently of the literal A4")
+    guest.key("ctrl-s")
+    time.sleep(3)
+    guest.key("ctrl-q")
+    print("PASS Store Calc under UID 1000, formula, save, restart and recalculation", flush=True)
 
 
 def main():

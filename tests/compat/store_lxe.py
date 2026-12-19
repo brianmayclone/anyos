@@ -4,6 +4,7 @@
 Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
 image's passwordless test administrator and access to Debian mirrors.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
+The calc variant requires a preloaded LXE base with Pillow on the host.
 The XZoom check covers opening a window. It does not check magnification.
 """
 import argparse
@@ -38,7 +39,7 @@ def wait_for_code(guest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code"), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "calc"), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -73,6 +74,22 @@ def main():
                 guest.key("ret")
                 guest.wait(rb"first_present tid=.*size=964x644")
                 time.sleep(1)
+                if args.package == "calc":
+                    action = (552, 189)
+                    click(85, 87)
+                    for key in "libreoffice calc":
+                        guest.key("spc" if key == " " else key)
+                    time.sleep(1)
+                    guest.screenshot("find")
+                    install()
+                    guest.screenshot("package-approval")
+                    click(620, 505)
+                    guest.wait(rb"lxe libreoffice: ready", 900)
+                    time.sleep(3)
+                    guest.screenshot("installed")
+                    from libreoffice import store_calc
+                    store_calc(guest, click)
+                    return
                 if args.package == "code":
                     action = (553, 410)  # Discover, first editor's pick
                     guest.screenshot("discover")

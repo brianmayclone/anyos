@@ -208,6 +208,38 @@ arbeitet in einem temporären Snapshot. In diesem Modus wird Writer in
 derselben Sitzung neu gestartet. Die Dateinamen `roundtrip.odt` und
 `formula.ods` müssen im Testprofil frei sein.
 
+Der [Store-Test für Calc](https://github.com/brianmayclone/anyos/issues/921)
+benötigt ein frisches Image mit vorinstallierter LXE-Basis, Pillow, Netzwerk
+und das Standard-Testkonto. Der Test läuft in einem temporären Snapshot.
+Er installiert die Suite über die Suche, öffnet Calc, speichert eine Formel
+im privaten Benutzerverzeichnis und prüft nach einem Neustart von Calc die
+Neuberechnung beim Bearbeiten. Die feste Testoberfläche verwendet 1024 × 768
+Pixel, englische Menüs und die deutsche Tastaturbelegung.
+
+```bash
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package calc
+```
+
+Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
+`/tmp` und `/var/tmp` in einem separaten Overlay. Er erwartet zwei vom
+Image-Ersteller angelegte Testdateien, die dem Systemkonto gehören. Die
+Testdateien enthalten keine Benutzerdaten.
+
+```bash
+work=$(mktemp -d)
+cc -static -O2 tests/compat/lxe_sticky.c -o "$work/sticky"
+printf 'test\n' >"$work/package-file"
+python3 tests/compat/common_base.py overlay "$work/permissions.qcow2" \
+  --put "$work/sticky" /System/var/lxe/rootfs/opt/sticky \
+  --put "$work/package-file" /System/var/lxe/rootfs/tmp/package-file \
+  --put "$work/package-file" /System/var/lxe/rootfs/var/tmp/package-file
+```
+
+Im Gast als Standardbenutzer mit UID 1000 `lxe gui --user /opt/sticky`
+starten. Im seriellen Protokoll muss `LXE_STICKY_OK` erscheinen. Das
+Programm prüft den Modus 01777, eigene Dateien und Verzeichnisse sowie
+den Schutz gegen fremdes Löschen, Umbenennen und Ersetzen.
+
 Für den zusätzlichen [Calc-Test im App Store](https://github.com/brianmayclone/anyos/issues/568)
 zwei Testdateien mit denselben Zellen als XLSX und ODS vorbereiten. In A1
 steht `12`, in A2 `30` und in A3 die Formel `=A1+A2`.
