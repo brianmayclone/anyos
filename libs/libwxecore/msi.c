@@ -50,7 +50,9 @@ enum {
     INVALID = 87,
     MORE_DATA = 234,
     NO_MORE = 259,
+    UNKNOWN_PRODUCT = 1605,
     UNKNOWN_COMPONENT = 1607,
+    UNKNOWN_PROPERTY = 1608,
     BAD_CONFIG = 1610,
     INDEX_ABSENT = 1611,
     LIMIT = 1024 * 1024,
@@ -63,10 +65,15 @@ enum {
 };
 static const Unit path[] = L"C:\\Windows\\Installer\\wxe-components.tsv";
 
-// Each UTF-16LE row is sorted by product code. The optional qualifier
+static const Unit patch_path[] = L"C:\\Windows\\Installer\\wxe-patches.tsv";
+
+// The two inventories share the bounded UTF-16LE reader and store
+// distinct records. Component rows are sorted by product code. The optional qualifier
 // fields distinguish the published group from the component key GUID.
 struct Row {
-    const Unit *product, *component, *key, *group, *qualifier, *data;
+    union { const Unit *product; const Unit *patch; };
+    union { const Unit *key; const Unit *local_package; };
+    const Unit *component, *group, *qualifier, *data, *upgrade;
 };
 struct Index {
     Unit *text;
@@ -119,7 +126,7 @@ static void release(struct Index *index) {
         HeapFree(GetProcessHeap(), 0, index->rows);
 }
 
-static unsigned parse(struct Index *index, unsigned units) {
+static unsigned parse(struct Index *index, unsigned units, int patches) {
     Unit *text = index->text;
     if (!units || text[0] != 0xfeff)
         return BAD_CONFIG;
@@ -138,7 +145,7 @@ static unsigned parse(struct Index *index, unsigned units) {
     if (!index->rows)
         return NO_MEMORY;
 
-    Unit *field[6] = {text + 1};
+    Unit *field[7] = {text + 1};
     unsigned column = 0;
     for (unsigned i = 1; i < units; i++) {
         Unit c = text[i];
@@ -153,16 +160,36 @@ static unsigned parse(struct Index *index, unsigned units) {
         }
         text[i] = 0;
         if (c == '\t') {
-            if (++column >= 6)
+            if (++column >= 7)
                 return BAD_CONFIG;
             field[column] = text + i + 1;
             continue;
         }
-        if (column != 5 || !guid(field[0]) || !guid(field[1]) || !key_path(field[2]) ||
+        if (patches) {
+            if (column != 1 || !guid(field[0]) || !key_path(field[1]) ||
+                (index->count && compare(index->rows[index->count - 1].patch, field[0]) >= 0))
+                return BAD_CONFIG;
+            struct Row *row = &index->rows[index->count++];
+            row->patch = field[0];
+            row->local_package = field[1];
+            column = 0;
+            field[0] = text + i + 1;
+            continue;
+        }
+        if (column < 5 || !guid(field[0]) || !guid(field[1]) || !key_path(field[2]) ||
             (*field[3] ? (!guid(field[3]) || !*field[4]) : (*field[4] || *field[5])))
             return BAD_CONFIG;
-        if (index->count && compare(index->rows[index->count - 1].product, field[0]) > 0)
+        // An older six-column catalog contains no UpgradeCode. Never
+        // infer a relationship from a component or qualifier group GUID.
+        const Unit *upgrade = column == 6 ? field[6] : L"";
+        if (*upgrade && !guid(upgrade))
             return BAD_CONFIG;
+        if (index->count) {
+            const struct Row *prev = &index->rows[index->count - 1];
+            int order = compare(prev->product, field[0]);
+            if (order > 0 || (!order && compare(prev->upgrade, upgrade)))
+                return BAD_CONFIG;
+        }
         struct Row *row = &index->rows[index->count++];
         row->product = field[0];
         row->component = field[1];
@@ -170,17 +197,18 @@ static unsigned parse(struct Index *index, unsigned units) {
         row->group = field[3];
         row->qualifier = field[4];
         row->data = field[5];
+        row->upgrade = upgrade;
         column = 0;
         field[0] = text + i + 1;
     }
     return 0;
 }
 
-static unsigned load(struct Index *index) {
+static unsigned load_inventory(struct Index *index, int patches) {
     index->text = NULL;
     index->rows = NULL;
     index->count = 0;
-    uintptr_t f = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
+    uintptr_t f = CreateFileW(patches ? patch_path : path, 0x80000000u, 1, NULL, 3, 0, 0);
     if (f == UINTPTR_MAX) {
         unsigned error = GetLastError();
         if (error == MISSING_FILE || error == 3)
@@ -204,12 +232,16 @@ static unsigned load(struct Index *index) {
             goto done;
         pos += got;
     }
-    status = parse(index, pos / 2);
+    status = parse(index, pos / 2, patches);
 done:
     CloseHandle(f);
     if (status)
         release(index);
     return status;
+}
+
+static unsigned load(struct Index *index) {
+    return load_inventory(index, 0);
 }
 
 // Counts are UTF-16 units. The input capacity includes the terminator,
@@ -229,6 +261,27 @@ static int copy(const Unit *s, Unit *out, unsigned *size) {
     for (unsigned i = 0; i <= length; i++)
         out[i] = s[i];
     return 1;
+}
+
+unsigned API MsiGetPatchInfoW(const Unit *patch, const Unit *property, Unit *value, unsigned *size) {
+    if (!guid(patch) || !property || (value && !size))
+        return INVALID;
+    if (compare(property, L"LocalPackage"))
+        return UNKNOWN_PROPERTY;
+    struct Index index;
+    unsigned status = load_inventory(&index, 1);
+    if (status)
+        return status;
+    status = UNKNOWN_PRODUCT;
+    for (unsigned i = 0; i < index.count; i++) {
+        const struct Row *row = &index.rows[i];
+        if (!compare(row->patch, patch)) {
+            status = copy(row->local_package, value, size) ? 0 : MORE_DATA;
+            break;
+        }
+    }
+    release(&index);
+    return status;
 }
 
 unsigned API MsiEnumClientsW(const Unit *component, unsigned n, Unit *product) {
@@ -262,7 +315,7 @@ unsigned API MsiGetProductCodeW(const Unit *component, Unit *product) {
     return MsiEnumClientsW(component, 0, product);
 }
 
-unsigned API MsiEnumProductsW(unsigned n, Unit *product) {
+static unsigned enum_products(const Unit *upgrade, unsigned n, Unit *product) {
     if (!product)
         return INVALID;
     struct Index index;
@@ -274,6 +327,8 @@ unsigned API MsiEnumProductsW(unsigned n, Unit *product) {
         const Unit *code = index.rows[i].product;
         if (i && !compare(code, index.rows[i - 1].product))
             continue;
+        if (upgrade && compare(upgrade, index.rows[i].upgrade))
+            continue;
         if (!n--) {
             for (unsigned j = 0; j < 39; j++)
                 product[j] = upper(code[j]);
@@ -283,6 +338,17 @@ unsigned API MsiEnumProductsW(unsigned n, Unit *product) {
     }
     release(&index);
     return status;
+}
+
+unsigned API MsiEnumProductsW(unsigned n, Unit *product) {
+    return enum_products(NULL, n, product);
+}
+
+unsigned API MsiEnumRelatedProductsW(const Unit *upgrade, unsigned reserved, unsigned n,
+                                     Unit *product) {
+    if (reserved || !guid(upgrade))
+        return INVALID;
+    return enum_products(upgrade, n, product);
 }
 
 unsigned API MsiEnumComponentQualifiersW(const Unit *group, unsigned n, Unit *qualifier, unsigned *size,

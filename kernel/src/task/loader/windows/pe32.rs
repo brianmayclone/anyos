@@ -233,8 +233,10 @@ fn link(
                     66 => exports.get("MsiGetProductCodeW"),
                     137 => exports.get("MsiSetExternalUIW"),
                     173 => exports.get("MsiGetComponentPathW"),
+                    179 => exports.get("MsiGetPatchInfoW"),
                     195 => exports.get("MsiGetFileVersionW"),
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
+                    205 => exports.get("MsiEnumRelatedProductsW"),
                     _ => None,
                 }
                 .copied()
