@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.List;
 
 /** Binder services private to the synthetic test process. */
-public final class LocalRegistry implements InvocationHandler {
+public final class LocalRegistry implements InvocationHandler, Runnable {
     private final Map<String, Object> services = new LinkedHashMap<>();
     private final Map<Object, Object> receivers = new LinkedHashMap<>();
     private static LocalRegistry activity;
@@ -115,6 +115,162 @@ public final class LocalRegistry implements InvocationHandler {
     private static volatile Object taskToken;
     private static volatile Object mainActivity;
     private static volatile Object taskDescription;
+    private static Object frameImage, frameCanvas;
+    private static java.nio.ByteBuffer frameBuffer;
+    private static long touchStart;
+    // Bound a host frame to the messages ahead of an asynchronous marker.
+    // The marker is deliverable even in the presence of a sync barrier.
+    private static Object frameHandler;
+    private static Method post, loopOnce;
+    private static Object mainLooper;
+    private static long identity;
+    private static boolean drained;
+    @Override public void run() { drained = true; }
+    private static int frameIndex;
+    // Android 14's software timer submits an empty VsyncEventData, which
+    // FrameData rejects. Drive the pending callbacks from the host refresh
+    // instead, with one timeline and a monotonic presentation deadline.
+    private static void vsync() throws Exception {
+        Class<?> choreographer = Class.forName("android.view.Choreographer");
+        Object owner = choreographer.getMethod("getInstance").invoke(null);
+        java.lang.reflect.Field field = choreographer.getDeclaredField("mHandler");
+        field.setAccessible(true);
+        Object handler = field.get(owner);
+        Class<?> api = Class.forName("android.os.Handler");
+        if (!(Boolean) api.getMethod("hasMessages", int.class).invoke(handler, 0)) return;
+        api.getMethod("removeMessages", int.class).invoke(handler, 0);
+        Class<?> data = Class.forName("android.view.DisplayEventReceiver$VsyncEventData");
+        java.lang.reflect.Constructor<?> create = data.getDeclaredConstructor();
+        create.setAccessible(true);
+        Object event = create.newInstance();
+        long interval = 1_000_000_000L / 60;
+        data.getField("frameInterval").setLong(event, interval);
+        data.getField("frameTimelinesLength").setInt(event, 1);
+        Object timeline = java.lang.reflect.Array.get(data.getField("frameTimelines").get(event), 0);
+        Class<?> type = timeline.getClass();
+        type.getField("vsyncId").setLong(timeline, ++frameIndex);
+        Method run = choreographer.getDeclaredMethod("doFrame", long.class, int.class, data);
+        run.setAccessible(true);
+        long now = System.nanoTime();
+        type.getField("expectedPresentationTime").setLong(timeline, now + 2 * interval);
+        type.getField("deadline").setLong(timeline, now + interval);
+        run.invoke(owner, now, frameIndex, event);
+    }
+    public static void pump() throws Exception {
+        if (frameHandler == null) {
+            Class<?> looper = Class.forName("android.os.Looper");
+            Class<?> handler = Class.forName("android.os.Handler");
+            mainLooper = looper.getMethod("getMainLooper").invoke(null);
+            frameHandler = handler.getMethod("createAsync", looper).invoke(null, mainLooper);
+            post = handler.getMethod("post", Runnable.class);
+            loopOnce = looper.getDeclaredMethod("loopOnce", looper, long.class, int.class);
+            loopOnce.setAccessible(true);
+            // Match Looper.loop() before comparing subsequent dispatch identities.
+            Class.forName("android.os.Binder").getMethod("clearCallingIdentity").invoke(null);
+            identity = (Long) Class.forName("android.os.Binder")
+                    .getMethod("clearCallingIdentity").invoke(null);
+        }
+        vsync();
+        drained = false;
+        if (!(Boolean) post.invoke(frameHandler, activity)) {
+            throw new IllegalStateException("Android main Looper stopped");
+        }
+        for (int i = 0; i < 128 && !drained; i++) {
+            if (!(Boolean) loopOnce.invoke(null, mainLooper, identity, -1)) {
+                throw new IllegalStateException("Android message queue stopped");
+            }
+        }
+        if (!drained) throw new IllegalStateException("Android main queue limit");
+    }
+    public static boolean dispatch(Object activity, int kind, int x, int y) throws Exception {
+        Class<?> type = Class.forName("android.app.Activity");
+        if (kind == 2 || kind == 3) {
+            type.getMethod("onWindowFocusChanged", boolean.class).invoke(activity, kind == 2);
+            return true;
+        }
+        if (kind != 4 && kind != 5) throw new IllegalArgumentException("Invalid window event");
+        Class<?> motion = Class.forName("android.view.MotionEvent");
+        long now = (Long) Class.forName("android.os.SystemClock").getMethod("uptimeMillis").invoke(null);
+        if (kind == 4) touchStart = now;
+        Object event = motion.getMethod("obtain", long.class, long.class, int.class,
+                float.class, float.class, int.class).invoke(null, touchStart, now,
+                        kind - 4, (float) x, (float) y, 0);
+        try {
+            return (Boolean) type.getMethod("dispatchTouchEvent", motion).invoke(activity, event);
+        } finally {
+            motion.getMethod("recycle").invoke(event);
+        }
+    }
+    public static java.nio.ByteBuffer render(Object activity) throws Exception {
+        Class<?> activityClass = Class.forName("android.app.Activity");
+        Object window = activityClass.getMethod("getWindow").invoke(activity);
+        Object decor = Class.forName("android.view.Window").getMethod("getDecorView").invoke(window);
+        Class<?> bitmap = Class.forName("android.graphics.Bitmap");
+        Class<?> canvas = Class.forName("android.graphics.Canvas");
+        if (frameBuffer == null) {
+            Class<?> config = Class.forName("android.graphics.Bitmap$Config");
+            frameImage = bitmap.getMethod("createBitmap", int.class, int.class, config)
+                    .invoke(null, WIDTH, HEIGHT, config.getField("ARGB_8888").get(null));
+            frameCanvas = canvas.getConstructor(bitmap).newInstance(frameImage);
+            frameBuffer = java.nio.ByteBuffer.allocateDirect(WIDTH * HEIGHT * 4);
+        }
+        bitmap.getMethod("eraseColor", int.class).invoke(frameImage, 0);
+        Class.forName("android.view.View").getMethod("draw", canvas).invoke(decor, frameCanvas);
+        frameBuffer.clear();
+        bitmap.getMethod("copyPixelsToBuffer", java.nio.Buffer.class).invoke(frameImage, frameBuffer);
+        return frameBuffer;
+    }
+    // Detached views have no AttachInfo drawing time. Suppress layout
+    // animations on this CPU-only profile so that they cannot remain at t=0.
+    private static void reduceMotion(Object node) throws Exception {
+        Class<?> group = Class.forName("android.view.ViewGroup");
+        if (!group.isInstance(node)) return;
+        // RecyclerView defers item transitions until its first attached
+        // traversal. End pending transitions via its public API.
+        if (node.getClass().getName().equals("androidx.recyclerview.widget.RecyclerView")) {
+            Object animator = node.getClass().getMethod("getItemAnimator").invoke(node);
+            if (animator != null) animator.getClass().getMethod("endAnimations").invoke(animator);
+        }
+        if (group.getMethod("getLayoutAnimation").invoke(node) != null) {
+            group.getMethod("setLayoutAnimation", Class.forName("android.view.animation.LayoutAnimationController"))
+                    .invoke(node, new Object[]{null});
+        }
+        int count = (Integer) group.getMethod("getChildCount").invoke(node);
+        Method child = group.getMethod("getChildAt", int.class);
+        for (int i = 0; i < count; i++) reduceMotion(child.invoke(node, i));
+    }
+    public static boolean checkDecor(Object activity) throws Exception {
+        Class<?> activityClass = Class.forName("android.app.Activity");
+        Object window = activityClass.getMethod("getWindow").invoke(activity);
+        Class<?> windowClass = Class.forName("android.view.Window");
+        Object decor = windowClass.getMethod("getDecorView").invoke(window);
+        if (!Class.forName("com.android.internal.policy.DecorView").isInstance(decor) ||
+                decor != windowClass.getMethod("peekDecorView").invoke(window)) return false;
+        Class<?> view = Class.forName("android.view.View");
+        int contentId = Class.forName("android.R$id").getField("content").getInt(null);
+        Object content = view.getMethod("findViewById", int.class).invoke(decor, contentId);
+        if (!Class.forName("android.view.ViewGroup").isInstance(content)) return false;
+        Class<?> spec = Class.forName("android.view.View$MeasureSpec");
+        Method exact = spec.getMethod("makeMeasureSpec", int.class, int.class);
+        int mode = spec.getField("EXACTLY").getInt(null);
+        view.getMethod("measure", int.class, int.class)
+                .invoke(decor, exact.invoke(null, WIDTH, mode), exact.invoke(null, HEIGHT, mode));
+        view.getMethod("layout", int.class, int.class, int.class, int.class)
+                .invoke(decor, 0, 0, WIDTH, HEIGHT);
+        reduceMotion(decor);
+        return (Integer) view.getMethod("getWidth").invoke(decor) == WIDTH &&
+                (Integer) view.getMethod("getHeight").invoke(decor) == HEIGHT;
+    }
+    public static boolean loadFonts() throws Exception {
+        Class<?> typeface = Class.forName("android.graphics.Typeface");
+        typeface.getMethod("loadPreinstalledSystemFontMap").invoke(null);
+        if (typeface.getField("DEFAULT").get(null) == null) return false;
+        Class<?> paint = Class.forName("android.graphics.Paint");
+        Object brush = paint.getConstructor().newInstance();
+        paint.getMethod("setTextSize", float.class).invoke(brush, 16f);
+        float width = (Float) paint.getMethod("measureText", String.class).invoke(brush, "Aegis");
+        return width > 0 && width < WIDTH;
+    }
     public static boolean checkDisplay(Object activity) throws Exception {
         Class<?> context = Class.forName("android.content.Context");
         Object display = context.getMethod("getDisplay").invoke(activity);
@@ -387,9 +543,28 @@ public final class LocalRegistry implements InvocationHandler {
             return settingsHolder;
         }
         if (descriptor.equals("android.content.IContentProvider") && op.equals("call") &&
+                "settings".equals(args[1]) && "LIST_config".equals(args[2])) {
+            // No DeviceConfig overrides in the private SDK profile.
+            Class<?> bundle = Class.forName("android.os.Bundle");
+            Object result = bundle.getConstructor().newInstance();
+            bundle.getMethod("putSerializable", String.class, java.io.Serializable.class)
+                    .invoke(result, "value", new java.util.HashMap<String, String>());
+            return result;
+        }
+        if (descriptor.equals("android.content.IContentProvider") && op.equals("call") &&
                 "settings".equals(args[1]) && ("GET_global".equals(args[2]) ||
                         "GET_secure".equals(args[2]) || "GET_system".equals(args[2]))) {
-            // No overrides in the fresh local profile. Settings uses the
+            // The software display has no ViewRootImpl drawing clock.
+            // Use Android's reduced-motion preference for layout animations.
+            if ("GET_global".equals(args[2]) &&
+                    ("animator_duration_scale".equals(args[3]) ||
+                     "transition_animation_scale".equals(args[3]))) {
+                Class<?> bundle = Class.forName("android.os.Bundle");
+                Object result = bundle.getConstructor().newInstance();
+                bundle.getMethod("putString", String.class, String.class).invoke(result, "value", "0");
+                return result;
+            }
+            // No other overrides in the fresh local profile. Settings uses the
             // default supplied by the framework for an absent value.
             return Class.forName("android.os.Bundle").getConstructor().newInstance();
         }

@@ -1,7 +1,7 @@
 // Volatile exercise of the upstream Aegis vault classes, with a synthetic
 // account only. The caller has already checked the APK and its TOTP result.
 static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
-                       jobject account) {
+                       jobject account, jobject *file, jobject *key) {
 // Serialize one synthetic Aegis entry with a fresh in-memory vault key.
 // Never write the serialized record or its plaintext to disk or stdout.
 #define REQUIRE_REF(var, expr)                                                 \
@@ -70,7 +70,31 @@ static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
     goto failure;
   REQUIRE_REF(vault_file, (*env)->CallStaticObjectMethod(env, file_class,
                                                          from_bytes, empty));
-  (*env)->CallVoidMethod(env, vault_file, encrypt, json_entry, credentials);
+  jmethodID database_ctor, array_get, put, get;
+  jobject db_json, entries, appended;
+  jclass dbtype, arraytype;
+  REQUIRE_REF(dbtype, (*env)->GetObjectClass(env, json_entry));
+  REQUIRE_REF(database_ctor, (*env)->GetMethodID(env, dbtype, "<init>",
+                                                 "(Ljava/lang/String;)V"));
+  jstring schema;
+  REQUIRE_REF(schema, (*env)->NewStringUTF(
+                          env, "{\"version\":3,\"entries\":[],\"groups\":[],"
+                               "\"icons_optimized\":true}"));
+  REQUIRE_REF(db_json, (*env)->NewObject(env, dbtype, database_ctor, schema));
+  REQUIRE_REF(array_get,
+              (*env)->GetMethodID(env, dbtype, "getJSONArray",
+                                  "(Ljava/lang/String;)Lorg/json/JSONArray;"));
+  jstring field;
+  REQUIRE_REF(field, (*env)->NewStringUTF(env, "entries"));
+  REQUIRE_REF(entries,
+              (*env)->CallObjectMethod(env, db_json, array_get, field));
+  REQUIRE_REF(arraytype, (*env)->GetObjectClass(env, entries));
+  REQUIRE_REF(put,
+              (*env)->GetMethodID(env, arraytype, "put",
+                                  "(Ljava/lang/Object;)Lorg/json/JSONArray;"));
+  REQUIRE_REF(appended,
+              (*env)->CallObjectMethod(env, entries, put, json_entry));
+  (*env)->CallVoidMethod(env, vault_file, encrypt, db_json, credentials);
   if ((*env)->ExceptionCheck(env))
     goto failure;
   jbyteArray bytes;
@@ -81,6 +105,11 @@ static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
                                                        from_bytes, bytes));
   REQUIRE_REF(recovered,
               (*env)->CallObjectMethod(env, reopened, decrypt, credentials));
+  REQUIRE_REF(entries,
+              (*env)->CallObjectMethod(env, recovered, array_get, field));
+  REQUIRE_REF(get, (*env)->GetMethodID(env, arraytype, "getJSONObject",
+                                       "(I)Lorg/json/JSONObject;"));
+  REQUIRE_REF(recovered, (*env)->CallObjectMethod(env, entries, get, 0));
   REQUIRE_REF(restored, (*env)->CallStaticObjectMethod(env, entry_class,
                                                        read_entry, recovered));
   if (!(*env)->CallBooleanMethod(env, entry_obj, equal, restored) ||
@@ -90,7 +119,8 @@ static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
   write(1, vault_ok, sizeof vault_ok - 1);
 #undef REQUIRE_REF
 #undef LOAD_APP
-
+  *file = reopened;
+  *key = credentials;
   return 1;
 failure:
   return 0;

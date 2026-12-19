@@ -701,7 +701,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, false, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, false, None, None)
 }
 
 #[path = "android.rs"]
@@ -711,6 +711,7 @@ const AXE_ROOT: &str = "/System/axe";
 pub(crate) fn spawn_android(
     path: &str, args: &str, stdio: super::SpawnStdio,
     package: Option<(&str, u32, u32)>,
+    files: Option<crate::task::scheduler::InheritedFiles>,
 ) -> Result<u32, &'static str> {
     let name = path.strip_prefix("/System/axe/system/bin/").ok_or("AXE: invalid location")?;
     if name.eq_ignore_ascii_case("activity") != package.is_some() {
@@ -723,7 +724,7 @@ pub(crate) fn spawn_android(
         return Err("AXE: invalid system image");
     }
     #[cfg(target_arch = "x86_64")]
-    return load_and_run_with_args_x86_64(path, name, args, stdio, true, package);
+    return load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files);
     #[cfg(not(target_arch = "x86_64"))]
     Err("AXE: x86-64 required")
 }
@@ -736,6 +737,7 @@ fn load_and_run_with_args_x86_64(
     stdio: super::SpawnStdio,
     android: bool,
     package: Option<(&str, u32, u32)>,
+    files: Option<crate::task::scheduler::InheritedFiles>,
 ) -> Result<u32, &'static str> {
     let linux_rootfs = if android { AXE_ROOT.into() } else { lxe_rootfs_for_binary(path) };
     let load_path = match lxe_resolve_rootfs_path(&linux_rootfs, path) {
@@ -775,8 +777,16 @@ fn load_and_run_with_args_x86_64(
     let argv0 = path.strip_prefix(&linux_rootfs).filter(|p| p.starts_with('/')).unwrap_or(path);
     let argv = build_spawn_argv(argv0, args);
     let envp = if android {
-        alloc::vec!["ANDROID_ROOT=/system".into(), "ANDROID_DATA=/data".into(),
-            "PATH=/system/bin".into(), "AXE=1".into()]
+        let mut env = alloc::vec!["ANDROID_ROOT=/system".into(), "ANDROID_DATA=/data".into(),
+            "PATH=/system/bin".into(), "AXE=1".into()];
+        if files.is_some() {
+            let id = args.strip_prefix("/system/bin/axe-runtime ")
+                .filter(|id| crate::task::abi::valid_android_package(id))
+                .ok_or("AXE: invalid runtime package")?;
+            env.push(alloc::format!("AXE_PACKAGE={}", id));
+            env.push("AXE_FRAME_FD=3".into());
+        }
+        env
     } else { default_envp() };
     let abi = if android {
         crate::task::abi::AbiPersonality::AndroidX86_64
@@ -879,6 +889,9 @@ fn load_and_run_with_args_x86_64(
     // Linux userspace probes terminal state very early (isatty/ioctl TCGETS).
     // Attach PTY stdio before wake so bash/readline never observes legacy fds.
     super::apply_spawn_stdio(tid, stdio);
+    if let Some(files) = files {
+        files.install(tid);
+    }
 
     crate::task::scheduler::wake_thread(tid);
     Ok(tid)

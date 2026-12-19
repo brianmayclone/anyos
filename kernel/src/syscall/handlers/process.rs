@@ -1096,7 +1096,7 @@ pub fn sys_axe_spawn(path_ptr: u64, args_ptr: u64, input: u32, output: u32) -> u
         stdout_pipe: if output == 0 { crate::task::scheduler::current_thread_stdout_pipe() } else { output },
         pty_id: if input == 0 && output == 0 { crate::task::scheduler::current_thread_pty_id() } else { 0 },
     };
-    crate::task::loader::spawn_android(&path, &alloc::string::String::from(args), stdio, None).unwrap_or(u32::MAX)
+    crate::task::loader::spawn_android(&path, &alloc::string::String::from(args), stdio, None, None).unwrap_or(u32::MAX)
 }
 
 /// Start the fixed activity host. The request names a system package, never
@@ -1111,7 +1111,25 @@ pub fn sys_axe_activity(package: u64, offset: u32, len: u32, input: u32, output:
         stdin_pipe: input, stdout_pipe: output, pty_id: 0,
     };
     crate::task::loader::spawn_android(
-        "/System/axe/system/bin/activity", "", streams, Some((&name, offset, len)),
+        "/System/axe/system/bin/activity", "", streams, Some((&name, offset, len)), None,
+    ).unwrap_or(u32::MAX)
+}
+
+/// Only the system runtime can launch an Android framework window.
+/// Userspace selects a registered package by ID, never by executable path.
+pub fn sys_axe_window(input: u32, frames: u32, id: u64) -> u32 {
+    let Some(package) = read_user_str_safe(id).map(alloc::string::String::from) else {
+        return u32::MAX;
+    };
+    if !crate::task::abi::valid_android_package(&package) {
+        return u32::MAX;
+    }
+    let Some(files) = crate::task::scheduler::InheritedFiles::axe_window(input, frames) else {
+        return u32::MAX;
+    };
+    crate::task::loader::spawn_android(
+        "/System/axe/system/bin/linker64", &alloc::format!("/system/bin/axe-runtime {}", package),
+        crate::task::loader::SpawnStdio::NONE, None, Some(files),
     ).unwrap_or(u32::MAX)
 }
 

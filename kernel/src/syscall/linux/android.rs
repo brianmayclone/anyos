@@ -4,6 +4,14 @@ pub(super) mod binder;
 mod profile;
 
 fn runtime_data(path: &str) -> bool {
+    // Match system APKs only under /system/app/<name>/<name>.apk.
+    if let Some(member) = path.strip_prefix("/system/app/") {
+        let Some((name, apk)) = member.split_once('/') else { return false };
+        return !name.is_empty() && name.len() <= 120
+            && name.as_bytes()[0].is_ascii_alphabetic()
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && apk.strip_suffix(".apk") == Some(name);
+    }
     matches!(
         path,
         "/system/framework/core-oj.jar"
@@ -36,7 +44,13 @@ fn runtime_data(path: &str) -> bool {
             | "/system/framework/framework-virtualization.jar"
             | "/system/framework/framework-wifi.jar"
             | "/system/framework/updatable-media.jar"
-            | "/system/app/Aegis/Aegis.apk"
+            | "/system/etc/fonts.xml"
+            | "/system/fonts/Roboto-Regular.ttf"
+            | "/system/fonts/DroidSansMono.ttf"
+            | "/system/fonts/NotoSerif-Regular.ttf"
+            | "/system/fonts/NotoSerif-Bold.ttf"
+            | "/system/fonts/NotoSerif-Italic.ttf"
+            | "/system/fonts/NotoSerif-BoldItalic.ttf"
             | "/system/etc/icu/icudt72l.dat"
             | "/system/etc/icu/icu_tzdata.dat"
             | "/system/etc/tz/tzdata"
@@ -345,6 +359,10 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         | LINUX_SYS_GETUID => true,
         LINUX_SYS_SCHED_GETAFFINITY => regs.rdi == 0,
         LINUX_SYS_FUTEX => regs.rsi & 128 != 0, // private to this process
+        LINUX_SYS_WRITE if regs.rdi == 3 && matches!(
+            crate::task::scheduler::current_fd_get(3).map(|entry| entry.kind),
+            Some(crate::fs::fd_table::FdKind::PipeWrite { .. })
+        ) => regs.rdx <= 360 * 640 * 4,
         LINUX_SYS_WRITE | LINUX_SYS_WRITEV => matches!(regs.rdi, 1 | 2) || profile::file(regs.rdi),
         // Bionic sets up thread-local storage, alternate signal stack and
         // read-only relocations before invoking an activity.

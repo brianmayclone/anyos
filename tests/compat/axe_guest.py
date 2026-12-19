@@ -38,6 +38,46 @@ def close(guest, mouse, tid):
     guest.wait(guest.done, 10)
 
 
+def aegis_window(guest, socket):
+    check(b"AXE_WINDOW_VALIDATION_OK" in guest.command("axe window-check", 30),
+          "runtime accepted an invalid window request")
+    guest.enter("axe aegis window")
+    started = guest.wait(rb"AXE_WINDOW_SENT", 90)
+    for marker in (b"AXE_ACTIVITY_CREATE_OK", b"AXE_DECOR_OK 360x640",
+                   b"AXE_WINDOW_REPOSITORY_OK", b"AXE_WINDOW_STARTED", b"AXE_WINDOW_RESUMED",
+                   b"AXE_FRAME_OK", b"AXE_WINDOW_OPEN"):
+        check(marker in started, f"missing Android milestone {marker!r}")
+    tid = re.search(rb"spawn: '/System/axe/system/bin/linker64' -> T([0-9]+) ", started)[1]
+    time.sleep(1.5)
+    def check_view(label):
+        screen = picture(guest, label)
+        check(screen.getpixel((638, 641)) == (217, 226, 255), "missing Android add button")
+        check(screen.getpixel((662, 716)) == (255, 255, 255), "missing AXE shield")
+        check(screen.getpixel((374, 190)) == (48, 63, 159), "no synthetic account card")
+        return screen.crop((332, 118, 692, 122)).tobytes()
+    progress = check_view("aegis-window")
+    time.sleep(2)
+    check(check_view("aegis-next") != progress, "Android timer did not advance")
+    with pointer(guest, socket) as mouse:
+        mouse((234, 252), "left-down", "left-up")
+        guest.wait(rb"AXE_WINDOW_EVENT_OK", 10)
+        time.sleep(1.5)
+        mouse((666, 728), "left-down", "left-up")
+        guest.wait(rb"AXE_WINDOW_EVENT_OK", 10)
+        time.sleep(1.5)
+        check_view("aegis-restored")
+        mouse((648, 650), "left-down", "left-up")
+        for _ in range(2):
+            guest.wait(rb"AXE_WINDOW_EVENT_OK", 10)
+        picture(guest, "aegis-click")
+        mouse((346, 40), "left-down", "left-up")
+        guest.wait(rb"AXE_WINDOW_CLOSED", 10)
+        guest.wait(rb"exit: tid=" + tid + rb" parent=\d+ code=0 ", 10)
+        guest.wait(guest.done, 10)
+        picture(guest, "aegis-closed")
+    print("PASS AXE Android window, focus, Dock, touch dispatch and clean exit")
+
+
 def bionic(guest):
     help_text = guest.command("axe linker", 45)
     check(b"PROGRAM [ARGS-FOR-PROGRAM...]" in help_text, "missing Android linker help")
@@ -77,6 +117,10 @@ def check_aegis_launch(output):
                    b"AXE_APP_CONTEXT_OK", b"AXE_APP_ATTACHED", b"AXE_APP_TITLE_OK",
                    b"AXE_PROFILE_OK private RAM", b"AXE_APP_ONCREATE_OK",
                    b"AXE_APP_RECEIVER_SHORTCUT_OK",
+                   b"AXE_ACTIVITY_ATTACH_OK", b"AXE_ACTIVITY_THEME_OK", b"AXE_LAYOUT_XML_OK",
+                   b"AXE_HWUI_REGISTER_OK", b"AXE_CANVAS_OK", b"AXE_INPUT_EVENTS_OK",
+                   b"AXE_DRAWABLE_OK", b"AXE_DISPLAY_OK 360x640 160dpi", b"AXE_FONTS_OK",
+                   b"AXE_ACTIVITY_CREATE_OK", b"AXE_DECOR_OK 360x640", b"AXE_FRAME_OK",
                    b"AXE_AEGIS_TOTP_OK RFC6238", b"AXE_AEGIS_VAULT_OK encrypted roundtrip"):
         check(marker in output, f"Aegis compatibility probe failed at {marker!r}")
     check(b"aegis-probe F " not in output and b"EXCEPTION:" not in output,
@@ -165,12 +209,16 @@ if __name__ == "__main__":
     cli.add_argument("--binder", action="store_true", help="test Binder with the Bionic fixtures")
     cli.add_argument("--art", action="store_true", help="verify libcore and load the ART launcher")
     cli.add_argument("--aegis", action="store_true", help="run the pinned Aegis APK compatibility test")
+    cli.add_argument("--aegis-window", action="store_true", help="run the standalone Aegis window test")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         qmp = str(Path(work) / "q")
         with boot(args, args.image or args.build / "anyos-uefi.img", fresh=True, qmp=qmp, cpus=2) as vm:
+            if args.aegis_window:
+                aegis_window(vm, qmp)
+                raise SystemExit(0)
             if args.bionic:
                 bionic(vm)
             if args.binder:

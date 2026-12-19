@@ -354,6 +354,7 @@ pub const SYS_MMAP_PAGEABLE: u32 = 635;
 pub const SYS_LXE_SPAWN: u32 = 710;
 pub const SYS_AXE_SPAWN: u32 = 715;
 pub const SYS_AXE_ACTIVITY: u32 = 716;
+pub const SYS_AXE_WINDOW: u32 = 717;
 pub const SYS_LXE_UNIX: u32 = 712;
 
 // wxe - Windows Experience Extension

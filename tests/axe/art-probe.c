@@ -24,6 +24,16 @@ extern struct JniInvocation *JniInvocationCreate(void);
 extern bool JniInvocationInit(struct JniInvocation *, const char *);
 
 __attribute__((force_align_arg_pointer)) void _start(void) {
+#ifdef AXE_AEGIS
+  // Only accepted package IDs may enter a preverified runtime profile.
+  // Never construct a class path or native library path from a request.
+  extern char *getenv(const char *);
+  if (getenv("AXE_FRAME_FD")) {
+    const char *package = getenv("AXE_PACKAGE");
+    if (!package || __builtin_strcmp(package, "com.beemdevelopment.aegis"))
+      _exit(64);
+  }
+#endif
   if (setenv("ANDROID_I18N_ROOT", "/system", 1) != 0 ||
       setenv("ANDROID_TZDATA_ROOT", "/system", 1) != 0 ||
       setenv("ANDROID_ART_ROOT", "/system", 1) != 0)
@@ -167,16 +177,16 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     goto failure;
   const char aegis_ok[] = "AXE_AEGIS_TOTP_OK RFC6238\n";
   write(1, aegis_ok, sizeof aegis_ok - 1);
-  jobject objects[2];
-  if (!check_vault(env, loader, load, account) ||
+  jobject objects[2], file, key;
+  if (!check_vault(env, loader, load, account, &file, &key) ||
       !check_constructors(env, loader, load, objects))
     goto failure;
   jobject thread = check_activity_thread(env);
   if (!thread || !check_assets(env) || !check_registry(env) ||
       !check_system_resources(env) || !check_context(env, thread) ||
       !check_application(env, thread, loader, objects) ||
-      !check_startup(env, objects[0]) ||
-      !attach_activity(env, thread, objects[0], objects[1]))
+      !check_startup(env, thread, objects[0]) ||
+      !attach_activity(env, thread, objects[0], objects[1], file, key))
     goto failure;
 #endif
   _exit(0);

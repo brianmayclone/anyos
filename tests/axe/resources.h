@@ -502,69 +502,6 @@ static jint attr(JNIEnv *e, jclass c, jlong id, jlong token, jint key,
     return -1;
   return cookie;
 }
-static jint changing(JNIEnv *e, jclass c, jlong token) {
-  if (token < 1 || token > 128 || !atomic_load(&owner[token - 1])) {
-    exception(e, "java/lang/IllegalStateException", "Unknown theme");
-    return 0;
-  }
-  return ax_changes(&themes[token - 1]);
-}
-// Android 14 TypedArray stores seven words per requested attribute. Its
-// framework caller supplies addresses of non-movable arrays on the ART heap.
-static void typed_array(JNIEnv *e, jclass c, jlong id, jlong token,
-                        jint defattr, jint defres, jlong parser,
-                        jintArray attrs, jlong values, jlong indices) {
-  AxTheme *t = lookup_theme(e, id, token);
-  if (!t)
-    return;
-  if (defattr || defres || parser) {
-    exception(e, "java/lang/UnsupportedOperationException",
-              "XML or default style requested");
-    return;
-  }
-  if (!attrs || values <= 0 || indices <= 0 || ((values | indices) & 3)) {
-    exception(e, "java/lang/IllegalArgumentException", "Invalid typed array");
-    return;
-  }
-  jsize n = (*e)->GetArrayLength(e, attrs);
-  if (n > 4096 || values > 0x80000000LL - n * 28 ||
-      indices > 0x80000000LL - (n + 1) * 4) {
-    exception(e, "java/lang/IllegalArgumentException", "Oversized typed array");
-    return;
-  }
-  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
-  if (!table) {
-    exception(e, "java/lang/IllegalStateException", "Missing resource table");
-    return;
-  }
-  jint *out = (jint *)(intptr_t)values, *list = (jint *)(intptr_t)indices;
-  int used = 0;
-  for (int i = 0; i < n; i++, out += 7) {
-    jint key;
-    (*e)->GetIntArrayRegion(e, attrs, i, 1, &key);
-    if ((*e)->ExceptionCheck(e))
-      return;
-    AxConfig config = {0};
-    AxValue value = {0};
-    uint32_t flags = 0, final = 0;
-    long block = ax_attr(t, key, &value, &flags);
-    if (block >= 0)
-      block = ax_attr_resolve(t, &value, block, &final, &flags, &config);
-    if (block < 0 || (value.type == 1 && !value.data))
-      value = (AxValue){0};
-    out[0] = value.type;
-    out[1] = value.data;
-    out[2] = block < 0 ? -1 : ax_cookie(table, block);
-    out[3] = final;
-    out[4] = flags;
-    out[5] = config.density;
-    out[6] = 0;
-    if (value.type || value.data == 1)
-      list[++used] = i;
-  }
-  list[0] = used;
-}
-
 static jstring resource_type(JNIEnv *e, jclass c, jlong id, jint resid) {
   if (!valid_manager(id, 2)) {
     exception(e, "java/lang/IllegalStateException", "Unknown asset manager");
@@ -861,11 +798,67 @@ static jint xml_getAttributeValueStringID(jlong id, jint index) {
   }
   return ax_getAttributeValueStringID(p, index);
 }
+extern long ax_index(
+    const AxParser *, const uint16_t *, size_t, const uint16_t *,
+    size_t) __asm__("_ZNK7android12ResXMLParser16indexOfAttributeEPKDsmS2_m");
+extern long
+ax_id_index(const AxParser *) __asm__("_ZNK7android12ResXMLParser9indexOfIDEv");
+extern long ax_class_index(const AxParser *) __asm__(
+    "_ZNK7android12ResXMLParser12indexOfClassEv");
+extern long ax_style_index(const AxParser *) __asm__(
+    "_ZNK7android12ResXMLParser12indexOfStyleEv");
+static jint xml_index(JNIEnv *e, jclass c, jlong parser, jstring ns,
+                      jstring name) {
+  AxParser *p = xml_parser(e, parser);
+  if (!p || !name)
+    return -1;
+  jsize a = ns ? (*e)->GetStringLength(e, ns) : 0,
+        b = (*e)->GetStringLength(e, name);
+  const jchar *space = a ? (*e)->GetStringChars(e, ns, NULL) : NULL;
+  if (a && !space)
+    return -1;
+  const jchar *attr = (*e)->GetStringChars(e, name, NULL);
+  long n = attr ? ax_index(p, space, a, attr, b) : -1;
+  if (attr)
+    (*e)->ReleaseStringChars(e, name, attr);
+  if (space)
+    (*e)->ReleaseStringChars(e, ns, space);
+  return n < 0 ? -1 : n;
+}
+static jint xml_id(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  long n = ax_id_index(p);
+  return n < 0 ? -1 : ax_getAttributeValueStringID(p, n);
+}
+static jint xml_class(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return -1;
+  long n = ax_class_index(p);
+  return n < 0 ? -1 : ax_getAttributeValueStringID(p, n);
+}
+static jint xml_style(jlong id) {
+  AxParser *p = xml_critical(id);
+  if (!p)
+    return 0;
+  long n = ax_style_index(p);
+  if (n < 0)
+    return 0;
+  int type = ax_getAttributeDataType(p, n);
+  return type == 1 || type == 2 ? ax_getAttributeData(p, n) : 0;
+}
 static int register_xml(JNIEnv *e) {
   jclass klass = (*e)->FindClass(e, "android/content/res/XmlBlock");
   if (!klass)
     return 0;
   JNINativeMethod methods[] = {
+      {"nativeGetAttributeIndex", "(JLjava/lang/String;Ljava/lang/String;)I",
+       xml_index},
+      {"nativeGetIdAttribute", "(J)I", xml_id},
+      {"nativeGetClassAttribute", "(J)I", xml_class},
+      {"nativeGetStyleAttribute", "(J)I", xml_style},
       {"nativeCreateParseState", "(JI)J", xml_start},
       {"nativeDestroy", "(J)V", xml_close},
       {"nativeDestroyParseState", "(J)V", xml_stop},
@@ -950,6 +943,239 @@ static jboolean xml_retrieve(JNIEnv *e, jclass c, jlong id, jlong parser,
   (*e)->SetIntArrayRegion(e, indices, 0, 1, &used);
   return !(*e)->ExceptionCheck(e);
 }
+typedef struct {
+  long block;
+  uint32_t key;
+  AxValue value;
+} AxBagEntry;
+_Static_assert(sizeof(AxBagEntry) == 24, "Android 14 x86_64 bag layout");
+extern long
+ax_bag(const void *, uint32_t, const AxBagEntry **, uint32_t *) __asm__(
+    "_ZNK7android8ResTable12getBagLockedEjPPKNS0_9bag_entryEPj");
+extern void ax_table_lock(const void *) __asm__("_ZNK7android8ResTable4lockEv");
+extern void
+ax_table_unlock(const void *) __asm__("_ZNK7android8ResTable6unlockEv");
+// Resource bag memory is owned by ResTable. Copy a single selected value
+// while locked and release the lock before resolving further references.
+static long bag_attr(const void *table, uint32_t style, uint32_t key,
+                     AxValue *out, uint32_t *flags) {
+  const AxBagEntry *entries = NULL;
+  uint32_t mask = 0;
+  long block = -1;
+  ax_table_lock(table);
+  long count = ax_bag(table, style, &entries, &mask);
+  for (long i = 0; i < count; i++) {
+    if (entries[i].key == key) {
+      *out = entries[i].value;
+      block = entries[i].block;
+      *flags |= mask;
+      break;
+    }
+  }
+  ax_table_unlock(table);
+  return block;
+}
+static jint get_bag_value(JNIEnv *e, jclass c, jlong id, jint resid, jint key,
+                          jobject output) {
+  if (!valid_manager(id, 2) || !output)
+    return -1;
+  const void *t = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  if (!t)
+    return -1;
+  AxConfig config = {0};
+  AxValue value = {0};
+  uint32_t flags = 0, final = resid;
+  long block = bag_attr(t, resid, key, &value, &flags);
+  if (block < 0)
+    return -1;
+  block = ax_resolve(t, &value, block, &final, &flags, &config);
+  if (block < 0)
+    return -1;
+  int32_t cookie = ax_cookie(t, block);
+  jclass type = (*e)->GetObjectClass(e, output);
+  if (!type)
+    return -1;
+  if (!set_int_field(e, type, output, "type", value.type) ||
+      !set_int_field(e, type, output, "data", value.data) ||
+      !set_int_field(e, type, output, "assetCookie", cookie) ||
+      !set_int_field(e, type, output, "resourceId", final) ||
+      !set_int_field(e, type, output, "changingConfigurations", flags) ||
+      !set_int_field(e, type, output, "density", config.density))
+    return -1;
+  return cookie;
+}
+static uint32_t style_from_theme(AxTheme *t, uint32_t attr, uint32_t fallback,
+                                 uint32_t *flags) {
+  AxValue value = {0};
+  if (attr && ax_attr(t, attr, &value, flags) >= 0 && value.type == 1)
+    return value.data;
+  return fallback;
+}
+static uint32_t style_from_xml(AxTheme *t, AxParser *p, uint32_t *flags) {
+  if (!p)
+    return 0;
+  long idx = ax_style_index(p);
+  AxValue v = {0};
+  if (idx < 0 || ax_xml_value(p, idx, &v) < 0)
+    return 0;
+  if (v.type == 2)
+    return style_from_theme(t, v.data, 0, flags);
+  return v.type == 1 ? v.data : 0;
+}
+static int styled_value(const void *table, AxTheme *t, AxParser *p,
+                        uint32_t requested, uint32_t key, uint32_t style,
+                        uint32_t style_flags, uint32_t defaults,
+                        uint32_t default_flags, jint *out) {
+  AxValue value = {0};
+  AxConfig config = {0};
+  uint32_t flags = 0, final = 0, source = 0;
+  long block = -1;
+  bool raw = false;
+  if (requested) {
+    value.type = 2;
+    value.data = requested;
+    block = 0;
+  }
+  if (p && key && !requested) {
+    size_t count = ax_getAttributeCount(p);
+    if (count > 4096)
+      return 0;
+    for (size_t j = 0; j < count; j++) {
+      if (ax_getAttributeNameResID(p, j) != key)
+        continue;
+      if (ax_xml_value(p, j, &value) < 0)
+        return 0;
+      raw = value.type != 1 && value.type != 2;
+      block = 0;
+      source = ax_getSourceResourceId(p);
+      break;
+    }
+  }
+  if (block < 0 && style) {
+    block = bag_attr(table, style, key, &value, &flags);
+    if (block >= 0) {
+      flags |= style_flags;
+      source = style;
+    }
+  }
+  if (block < 0 && defaults) {
+    block = bag_attr(table, defaults, key, &value, &flags);
+    if (block >= 0) {
+      flags |= default_flags;
+      source = defaults;
+    }
+  }
+  if (block < 0 && key)
+    block = ax_attr(t, key, &value, &flags);
+  if (block >= 0 && !raw)
+    block = ax_attr_resolve(t, &value, block, &final, &flags, &config);
+  if (block < 0 || (value.type == 1 && !value.data))
+    value = (AxValue){0};
+  out[0] = value.type;
+  out[1] = value.data;
+  out[2] = (raw || block < 0) ? -1 : ax_cookie(table, block);
+  out[3] = final;
+  out[4] = flags;
+  out[5] = config.density;
+  out[6] = source;
+  return 1;
+}
+static jint changing(JNIEnv *e, jclass c, jlong token) {
+  if (token < 1 || token > 128 || !atomic_load(&owner[token - 1])) {
+    exception(e, "java/lang/IllegalStateException", "Unknown theme");
+    return 0;
+  }
+  return ax_changes(&themes[token - 1]);
+}
+// Android 14 TypedArray stores seven words per requested attribute. Its
+// framework caller supplies addresses of non-movable arrays on the ART heap.
+static void typed_array(JNIEnv *e, jclass c, jlong id, jlong token,
+                        jint defattr, jint defres, jlong parser,
+                        jintArray attrs, jlong values, jlong indices) {
+  AxTheme *t = lookup_theme(e, id, token);
+  if (!t)
+    return;
+  AxParser *p = parser ? xml_parser(e, parser) : NULL;
+  if (parser && !p)
+    return;
+  uint32_t style_flags = 0, default_flags = 0;
+  uint32_t style = style_from_xml(t, p, &style_flags);
+  uint32_t defaults = style_from_theme(t, defattr, defres, &default_flags);
+  if (!attrs || values <= 0 || indices <= 0 || ((values | indices) & 3)) {
+    exception(e, "java/lang/IllegalArgumentException", "Invalid typed array");
+    return;
+  }
+  jsize n = (*e)->GetArrayLength(e, attrs);
+  if (n > 4096 || values > 0x80000000LL - n * 28 ||
+      indices > 0x80000000LL - (n + 1) * 4) {
+    exception(e, "java/lang/IllegalArgumentException", "Oversized typed array");
+    return;
+  }
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  if (!table) {
+    exception(e, "java/lang/IllegalStateException", "Missing resource table");
+    return;
+  }
+  jint *out = (jint *)(intptr_t)values, *list = (jint *)(intptr_t)indices;
+  int used = 0;
+  for (int i = 0; i < n; i++, out += 7) {
+    jint key;
+    (*e)->GetIntArrayRegion(e, attrs, i, 1, &key);
+    if ((*e)->ExceptionCheck(e))
+      return;
+    if (!styled_value(table, t, p, 0, key, style, style_flags, defaults,
+                      default_flags, out)) {
+      exception(e, "java/lang/IllegalArgumentException",
+                "Invalid XML attribute");
+      return;
+    }
+    if (out[0] || out[1] == 1)
+      list[++used] = i;
+  }
+  list[0] = used;
+}
+static jboolean resolve_attrs(JNIEnv *e, jclass c, jlong id, jlong token,
+                              jint defattr, jint defres, jintArray in,
+                              jintArray attrs, jintArray data,
+                              jintArray indices) {
+  AxTheme *t = lookup_theme(e, id, token);
+  if (!t || !attrs || !data || !indices)
+    return JNI_FALSE;
+  jsize count = (*e)->GetArrayLength(e, attrs);
+  if (count > 4096 || (*e)->GetArrayLength(e, data) < count * 7 ||
+      (*e)->GetArrayLength(e, indices) < 1 + count ||
+      (in && (*e)->GetArrayLength(e, in) < count))
+    return JNI_FALSE;
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  if (!table)
+    return JNI_FALSE;
+  uint32_t flags = 0, defaults = style_from_theme(t, defattr, defres, &flags);
+  jint used = 0;
+  for (jint i = 0; i < count; i++) {
+    jint key, requested = 0, out[7];
+    (*e)->GetIntArrayRegion(e, attrs, i, 1, &key);
+    if ((*e)->ExceptionCheck(e))
+      return JNI_FALSE;
+    if (in) {
+      (*e)->GetIntArrayRegion(e, in, i, 1, &requested);
+      if ((*e)->ExceptionCheck(e))
+        return JNI_FALSE;
+    }
+    if (!styled_value(table, t, NULL, requested, key, 0, 0, defaults, flags,
+                      out))
+      return JNI_FALSE;
+    (*e)->SetIntArrayRegion(e, data, i * 7, 7, out);
+    if ((*e)->ExceptionCheck(e))
+      return JNI_FALSE;
+    if (out[0] || out[1] == 1) {
+      (*e)->SetIntArrayRegion(e, indices, ++used, 1, &i);
+      if ((*e)->ExceptionCheck(e))
+        return JNI_FALSE;
+    }
+  }
+  (*e)->SetIntArrayRegion(e, indices, 0, 1, &used);
+  return !(*e)->ExceptionCheck(e);
+}
 static jlong theme_finalizer(JNIEnv *e, jclass c) {
   return (jlong)(intptr_t)drop_theme;
 }
@@ -983,6 +1209,7 @@ static int check_theme(JNIEnv *e) {
   if (!c)
     return 0;
   JNINativeMethod methods[] = {
+      {"nativeResolveAttrs", "(JJII[I[I[I[I)Z", resolve_attrs},
       {"nativeRetrieveAttributes", "(JJ[I[I[I)Z", xml_retrieve},
       {"nativeGetResourceName", "(JI)Ljava/lang/String;", resource_name},
       {"nativeOpenXmlAsset", "(JILjava/lang/String;)J", xml_open},
@@ -994,6 +1221,8 @@ static int check_theme(JNIEnv *e) {
       {"nativeThemeRebase", "(JJ[I[ZI)V", rebase},
       {"nativeThemeGetAttributeValue", "(JJILandroid/util/TypedValue;Z)I",
        attr},
+      {"nativeGetResourceBagValue", "(JIILandroid/util/TypedValue;)I",
+       get_bag_value},
       {"nativeGetResourceValue", "(JISLandroid/util/TypedValue;Z)I", get_value},
       {"nativeSetConfiguration", "(JIILjava/lang/String;IIIIIIIIIIIIIIII)V",
        configure},

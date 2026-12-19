@@ -511,6 +511,18 @@ impl InheritedFiles {
         })
     }
 
+    /// Android window sessions keep stdout and stderr for diagnostics.
+    /// The anonymous writer moves to fd 3 without duplicating its reference.
+    pub(crate) fn axe_window(input: u32, frames: u32) -> Option<Self> {
+        let mut pair = Self::pipe_pair(input, frames)?;
+        let files = pair.0.as_mut()?;
+        files.entries.swap(1, 3);
+        if !files.alloc_at(1, FdKind::Tty) || !files.alloc_at(2, FdKind::Tty) {
+            return None;
+        }
+        Some(pair)
+    }
+
     pub(crate) fn capture(streams: [u32; 3]) -> Option<Self> {
         Self::snapshot(|source| {
             let mut files = FdTable::new();

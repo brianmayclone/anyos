@@ -242,6 +242,44 @@ pub fn axe_spawn_piped(path: &str, args: &str, stdin_pipe: u32, stdout_pipe: u32
     spawn_elf(SYS_AXE_SPAWN, path, args, stdin_pipe, stdout_pipe)
 }
 
+/// Anonymous streams for a staged Android framework window. The caller
+/// keeps the event writer and frame reader. Diagnostic output stays separate.
+pub struct AxeWindow {
+    pub tid: u32,
+    pub events: u32,
+    pub frames: u32,
+}
+
+impl Drop for AxeWindow {
+    fn drop(&mut self) {
+        crate::fs::close(self.events);
+        crate::fs::close(self.frames);
+    }
+}
+
+pub fn axe_window(package: &str) -> Option<AxeWindow> {
+    if package.is_empty() || package.len() > 120 || package.contains('\0') {
+        return None;
+    }
+    let mut name = [0u8; 121];
+    name[..package.len()].copy_from_slice(package.as_bytes());
+    let mut events = [0u32; 2];
+    let mut frames = [0u32; 2];
+    if syscall2(SYS_PIPE2, events.as_mut_ptr() as u64, 0x10) != 0 {
+        return None;
+    }
+    if syscall2(SYS_PIPE2, frames.as_mut_ptr() as u64, 0x10) != 0 {
+        crate::fs::close(events[0]);
+        crate::fs::close(events[1]);
+        return None;
+    }
+    let tid = syscall3(SYS_AXE_WINDOW, events[0] as u64, frames[1] as u64, name.as_ptr() as u64);
+    crate::fs::close(events[0]);
+    crate::fs::close(frames[1]);
+    let streams = AxeWindow { tid, events: events[1], frames: frames[0] };
+    if tid == 0 || tid == u32::MAX { None } else { Some(streams) }
+}
+
 /// Launch an activity host with the native library from a system APK.
 pub fn axe_spawn_activity(
     path: &str, package: &str, offset: u32, length: u32, stdin_pipe: u32, stdout_pipe: u32,

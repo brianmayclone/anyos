@@ -286,11 +286,29 @@ static int register_workers(JNIEnv *e) {
   return c && (*e)->RegisterNatives(e, c, &def, 1) == JNI_OK;
 }
 
-static int check_startup(JNIEnv *env, jobject application) {
+static int check_startup(JNIEnv *env, jobject thread, jobject application) {
   if (!register_workers(env))
     return 0;
   jclass ct = (*env)->GetObjectClass(env, application);
   if (!ct)
+    return 0;
+  jclass activity_thread = (*env)->GetObjectClass(env, thread);
+  if (!activity_thread)
+    return 0;
+  jfieldID current_thread =
+      (*env)->GetStaticFieldID(env, activity_thread, "sCurrentActivityThread",
+                               "Landroid/app/ActivityThread;");
+  if (!current_thread)
+    return 0;
+  (*env)->SetStaticObjectField(env, activity_thread, current_thread, thread);
+  if ((*env)->ExceptionCheck(env))
+    return 0;
+  jfieldID initial_app = (*env)->GetFieldID(
+      env, activity_thread, "mInitialApplication", "Landroid/app/Application;");
+  if (!initial_app)
+    return 0;
+  (*env)->SetObjectField(env, thread, initial_app, application);
+  if ((*env)->ExceptionCheck(env))
     return 0;
   jmethodID oncreate = (*env)->GetMethodID(env, ct, "onCreate", "()V");
   if (!oncreate)

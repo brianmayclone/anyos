@@ -259,6 +259,14 @@ static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
   if (register_ref(env) < 0 || register_motion(env) < 0 ||
       register_key(env) < 0 || (*env)->ExceptionCheck(env))
     goto failure;
+  extern int register_event_log(JNIEnv *) __asm__(
+      "_ZN7android30register_android_util_EventLogEP7_JNIEnv");
+  if (register_event_log(env) < 0 || (*env)->ExceptionCheck(env))
+    goto failure;
+  extern int register_animation(JNIEnv *) __asm__(
+      "_ZN7android47register_android_animation_PropertyValuesHolderEP7_JNIEnv");
+  if (register_animation(env) < 0 || (*env)->ExceptionCheck(env))
+    goto failure;
   init_android_graphics();
   if (register_android_graphics_classes(env) != 0 ||
       (*env)->ExceptionCheck(env))

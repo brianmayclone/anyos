@@ -286,6 +286,19 @@ fn worker_entry() {
         }
     }
 
+    // AXE is optional. Only warm locally installed runtime files. There
+    // is no network access, package execution or login dependency here.
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut info = [0; 7];
+        if anyos_std::fs::stat("/System/axe/system/bin/activity", &mut info) == 0 {
+            let tid = process::spawn("/System/bin/axe", "axe prepare");
+            if tid == 0 || tid == u32::MAX || !process::detach(tid) {
+                println!("init: AXE preparation deferred to first launch");
+            }
+        }
+    }
+
     // Done
     set_status("Ready");
     PROGRESS.store(100, Ordering::Release);

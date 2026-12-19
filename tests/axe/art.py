@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 SDK_SHA1 = "5f6a249f9bc3b1b4c459b13ce2eb646c9680bed1"
@@ -66,6 +67,40 @@ def build_registry(work):
         for i in range(0, len(dex), 16):
             f.write("".join(f"{b}," for b in dex[i:i+16]) + "\n")
         f.write("};\n")
+
+
+def stage_fonts(image, work, out):
+    # Limit the software display profile to four Latin font families.
+    config = work / "fonts.xml"
+    dump(image, "/system/etc/fonts.xml", config)
+    if hashlib.sha256(config.read_bytes()).hexdigest() != (
+            "1f1da3e5a27e34e2b8fdf622526152b9cca7c081877268a7f0bc5a64760da98a"):
+        raise RuntimeError("invalid SDK font configuration")
+    tree = ET.parse(config)
+    families = {"sans-serif", "sans-serif-condensed", "serif", "monospace"}
+    for node in list(tree.getroot()):
+        if node.tag == "family" and node.get("name") in families:
+            continue
+        if node.tag == "alias" and node.get("to") in families:
+            continue
+        tree.getroot().remove(node)
+    fonts = {
+        "DroidSansMono.ttf": "db19a1fdaba41cc4a2fec0330e5c15e71c6dd68a3ef074f4f28268828b45c862",
+        "NotoSerif-Bold.ttf": "d245c6187216b7e2f943431525beb29a22c2141dd1c9e4a9de14f3899e6ab699",
+        "NotoSerif-BoldItalic.ttf": "e9421c1ca461ff0e5c9c3149e05a9880f92378def342dd09a567ee104330eef5",
+        "NotoSerif-Italic.ttf": "bb2ad30a8b95b367ed9576cea42bc085b7e69a6f81e6fe53ac3db6f10c7ff5f3",
+        "NotoSerif-Regular.ttf": "1e65d9bbb6864fd4a32b96a8f0de3739b667c9eac793ec2d6d00bab7adb5a965",
+        "Roboto-Regular.ttf": "9ca9debb09459bf4e3e7f826f5cd0f35f253902b85684921fce2ba3f28dd0f50",
+    }
+    if {node.text.strip() for node in tree.iter("font")} != set(fonts):
+        raise RuntimeError("unexpected SDK font inventory")
+    for name, digest in fonts.items():
+        dest = out / "system/fonts" / name
+        dump(image, "/system/fonts/" + name, dest)
+        if hashlib.sha256(dest.read_bytes()).hexdigest() != digest:
+            raise RuntimeError(f"invalid SDK font {name}")
+    (out / "system/etc").mkdir(exist_ok=True)
+    tree.write(out / "system/etc/fonts.xml")
 
 
 def stage_graphics(image, lib):
@@ -149,6 +184,7 @@ def stage(image, work, out, aegis=None):
     if aegis is not None:
         data = verified_aegis(aegis)
         stage_graphics(image, lib)
+        stage_fonts(image, work, out)
         build_registry(work)
         # The resource adapter uses this exact x86_64 C++ ABI.
         resources = {
@@ -205,6 +241,7 @@ def stage(image, work, out, aegis=None):
                 props[key] = value
         for key in ("ro.product.cpu.abilist", "ro.product.cpu.abilist64"):
             props[key] = props["ro.product.cpu.abi"]
+        props["debug.choreographer.vsync"] = "false"
         (work / "props.h").write_text("".join(
             f"{{{json.dumps(k)}, {json.dumps(v)}}},\n" for k, v in props.items()
         ))
@@ -221,6 +258,8 @@ def stage(image, work, out, aegis=None):
         subprocess.run(compiler + ["-DAXE_AEGIS", "-lbinder_ndk", "-lbinder", "-landroidfw", "-lutils",
                                    "-lcutils", "-lhwui", "-landroid_runtime", "-o", str(out / "system/bin/aegis-probe")],
                        check=True)
+        # Install the fixed runtime independently of the CLI diagnostic.
+        shutil.copyfile(out / "system/bin/aegis-probe", out / "system/bin/axe-runtime")
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(
         "dir.system = /system/bin\n[system]\nnamespace.default.isolated = false\n"

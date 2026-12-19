@@ -1,4 +1,4 @@
-//! A disposable data directory for the pinned Aegis test. Each AXE process
+//! A disposable data directory for Android applications. Each AXE process
 //! owns its mount namespace. Threads share it and the last reference drops
 //! the RAM volume. No file is ever created on the underlying disk.
 use super::*;
@@ -11,7 +11,15 @@ use crate::{
 };
 use alloc::sync::Arc;
 
-const ROOT: &str = "/data/user/0/com.beemdevelopment.aegis";
+const PREFIX: &str = "/data/user/0/";
+
+fn package_root(raw: &str) -> Result<&str> {
+    let id = raw.strip_prefix(PREFIX).ok_or(EACCES)?.split('/').next().ok_or(EACCES)?;
+    if !crate::task::abi::valid_android_package(id) {
+        return Err(EACCES);
+    }
+    Ok(&raw[..PREFIX.len() + id.len()])
+}
 const NATIVE: &str = "/System/axe/data";
 type Result<T> = core::result::Result<T, i32>;
 
@@ -59,7 +67,8 @@ fn volume() -> Result<Arc<tmpfs::Volume>> {
 }
 
 fn private_path(raw: &str) -> Result<String> {
-    let tail = raw.strip_prefix(ROOT).ok_or(EACCES)?;
+    let root = package_root(raw)?;
+    let tail = &raw[root.len()..];
     if !tail.is_empty()
         && (!tail.starts_with('/')
             || tail.len() > 384
@@ -82,10 +91,11 @@ fn private_path(raw: &str) -> Result<String> {
     if !check(NATIVE) {
         return Err(EACCES);
     }
+    let dir = alloc::format!("/System/axe{}", root);
     for parent in [
         "/System/axe/data/user",
         "/System/axe/data/user/0",
-        "/System/axe/data/user/0/com.beemdevelopment.aegis",
+        dir.as_str(),
     ] {
         if !check(parent) {
             return Err(EACCES);
@@ -135,7 +145,7 @@ pub(super) fn dispatch(r: &SyscallRegs) -> Option<u64> {
         Ok(p) => p,
         Err(e) => return Some(linux_err(e)),
     };
-    if !raw.starts_with(ROOT) {
+    if !raw.starts_with(PREFIX) {
         return None;
     }
     Some(handle(r, &raw).unwrap_or_else(linux_err))
@@ -213,7 +223,7 @@ fn handle(r: &SyscallRegs, raw: &str) -> Result<u64> {
             .map_err(fs_errno)?;
         }
         LINUX_SYS_UNLINK | LINUX_SYS_UNLINKAT => {
-            if raw == ROOT || r.rax == LINUX_SYS_UNLINKAT && r.rdx != 0 {
+            if raw == package_root(raw)? || r.rax == LINUX_SYS_UNLINKAT && r.rdx != 0 {
                 return Err(EACCES);
             }
             if vfs::stat(&native).map_err(fs_errno)?.file_type
@@ -229,7 +239,8 @@ fn handle(r: &SyscallRegs, raw: &str) -> Result<u64> {
             } else {
                 r.r10
             })?;
-            if raw == ROOT || new == ROOT {
+            let root = package_root(raw)?;
+            if raw == root || new == root || package_root(&new)? != root {
                 return Err(EACCES);
             }
             let other = private_path(&new)?;

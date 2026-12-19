@@ -3,9 +3,13 @@ use anyos_std::{format, ipc, println, process, vec, Vec};
 use libanyui_client as ui;
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 160;
-const PIXELS: usize = (WIDTH * HEIGHT) as usize;
+
 struct State {
     canvas: ui::Canvas,
+    size: (u32, u32),
+    session: Option<process::AxeWindow>,
+    dirty: bool,
+    next_frame: u32,
     input: u32,
     output: u32,
     tid: u32,
@@ -23,7 +27,16 @@ fn send(kind: i32, x: i32, y: i32) {
     for (dst, value) in event.chunks_exact_mut(4).zip([kind, x, y]) {
         dst.copy_from_slice(&value.to_le_bytes());
     }
-    if ipc::pipe_write(app().input, &event) != 12 {
+    let a = app();
+    let written = if let Some(session) = &a.session {
+        if kind != 1 {
+            a.dirty = true;
+        }
+        anyos_std::fs::write(session.events, &event)
+    } else {
+        ipc::pipe_write(a.input, &event)
+    };
+    if written != 12 {
         ui::quit();
     }
 }
@@ -35,8 +48,8 @@ fn pointer(kind: i32, x: i32, y: i32) {
     if (x as u32) < w && (y as u32) < h {
         send(
             kind,
-            x * WIDTH as i32 / w as i32,
-            y * HEIGHT as i32 / h as i32,
+            x * app().size.0 as i32 / w as i32,
+            y * app().size.1 as i32 / h as i32,
         );
     }
 }
@@ -49,8 +62,27 @@ fn poll() {
         ui::quit();
         return;
     }
-    while a.pending {
-        let n = ipc::pipe_read(a.output, &mut a.bytes[a.received..]);
+    for _ in 0..512 {
+        if !a.pending {
+            break;
+        }
+        let n = if let Some(session) = &a.session {
+            let count = ipc::pipe_bytes_available_fd(session.frames);
+            if count >= u32::MAX - 1 {
+                break;
+            }
+            if count == 0 {
+                if a.received == 0 {
+                    break;
+                }
+                process::yield_cpu();
+                continue;
+            }
+            let end = (a.received + count as usize).min(a.bytes.len());
+            anyos_std::fs::read(session.frames, &mut a.bytes[a.received..end])
+        } else {
+            ipc::pipe_read(a.output, &mut a.bytes[a.received..])
+        };
         if n == 0 {
             break;
         }
@@ -70,39 +102,28 @@ fn poll() {
             a.pending = false;
         }
     }
-    if a.focused && !a.pending {
+    let now = anyos_std::sys::uptime_ms();
+    if a.focused
+        && !a.pending
+        && (a.session.is_none() || a.dirty || now.wrapping_sub(a.next_frame) as i32 >= 0)
+    {
+        a.next_frame = now.wrapping_add(100);
+        a.dirty = false;
         a.pending = true;
         send(1, 0, 0);
     }
 }
+pub fn aegis() {
+    window(None)
+}
 pub fn start(sample: libaxe::Sample) {
+    window(Some(sample))
+}
+fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
     let Some((offset, length)) = sample.library() else {
         println!("axe: missing or invalid system APK");
         process::exit(1)
     };
-    if !ui::init() {
-        println!("axe: display unavailable");
-        process::exit(1)
-    }
-    let win = ui::Window::new(
-        match sample {
-            libaxe::Sample::Orbit => "Orbit · AXE (experimental) — Tap the planet",
-            libaxe::Sample::Colors => "NDK Native Activity · AXE (experimental)",
-        },
-        -1,
-        -1,
-        512,
-        320,
-    );
-    win.set_min_size(WIDTH, HEIGHT);
-    let canvas = ui::Canvas::new(512, 320);
-    win.set_color(0xff101018);
-    canvas.set_interactive(true);
-    win.add(&canvas);
-    if !canvas.set_pixel_size(WIDTH, HEIGHT) {
-        println!("axe: canvas unavailable");
-        process::exit(1)
-    }
     let pid = process::getpid();
     let input = ipc::pipe_create(&format!("axe-i-{pid}"));
     let output = ipc::pipe_create(&format!("axe-o-{pid}"));
@@ -128,16 +149,61 @@ pub fn start(sample: libaxe::Sample) {
         println!("axe: cannot start activity");
         process::exit(1)
     }
+    (input, output, tid)
+}
+fn window(sample: Option<libaxe::Sample>) {
+    let java = sample.is_none();
+    let (width, height) = if java { (360, 640) } else { (WIDTH, HEIGHT) };
+    let (w, h) = if java { (width, height) } else { (512, 320) };
+    let pixels = (width * height) as usize;
+    if !ui::init() {
+        println!("axe: display unavailable");
+        process::exit(1)
+    }
+    let win = ui::Window::new(
+        match sample {
+            None => "Aegis · AXE (experimental)",
+            Some(libaxe::Sample::Orbit) => "Orbit · AXE (experimental) — Tap the planet",
+            Some(libaxe::Sample::Colors) => "NDK Native Activity · AXE (experimental)",
+        },
+        -1,
+        -1,
+        w,
+        h,
+    );
+    win.set_min_size(width, height);
+    let canvas = ui::Canvas::new(w, h);
+    win.set_color(0xff101018);
+    canvas.set_interactive(true);
+    win.add(&canvas);
+    if !canvas.set_pixel_size(width, height) {
+        println!("axe: canvas unavailable");
+        process::exit(1)
+    }
+    let (input, output, tid, session) = if let Some(sample) = sample {
+        let (input, output, tid) = native(sample);
+        (input, output, tid, None)
+    } else {
+        let Some(streams) = process::axe_window("com.beemdevelopment.aegis") else {
+            println!("axe: cannot start Aegis window");
+            process::exit(1)
+        };
+        (0, 0, streams.tid, Some(streams))
+    };
     canvas.on_mouse_down(|x, y, _| pointer(4, x, y));
     canvas.on_mouse_up(|x, y, _| pointer(5, x, y));
     unsafe {
         APP = Some(State {
             canvas,
+            session,
+            size: (width, height),
+            dirty: true,
+            next_frame: 0,
             input,
             output,
             tid,
-            bytes: vec![0; 4 * PIXELS],
-            pixels: vec![0; PIXELS],
+            bytes: vec![0; 4 * pixels],
+            pixels: vec![0; pixels],
             received: 0,
             pending: false,
             focused: true,
@@ -151,8 +217,9 @@ pub fn start(sample: libaxe::Sample) {
         if w == 0 || h == 0 {
             return;
         }
-        let width = w.min(h.saturating_mul(WIDTH) / HEIGHT).max(1);
-        let height = h.min(w.saturating_mul(HEIGHT) / WIDTH).max(1);
+        let (sw, sh) = app().size;
+        let width = w.min(h.saturating_mul(sw) / sh).max(1);
+        let height = h.min(w.saturating_mul(sh) / sw).max(1);
         let canvas = &app().canvas;
         canvas.set_position(((w - width) / 2) as i32, ((h - height) / 2) as i32);
         canvas.set_size(width, height);
@@ -166,12 +233,19 @@ pub fn start(sample: libaxe::Sample) {
         send(3, 0, 0);
     });
     win.on_close(|_| ui::quit());
-    ui::set_timer(33, poll);
-    let _dock = orbit_icon();
+    ui::set_timer(if java { 5 } else { 33 }, poll);
+    let _dock = dock_icon(java);
     ui::run();
     if app().tid != 0 {
         send(6, 0, 0);
-        for _ in 0..50 {
+        app().focused = false;
+        for _ in 0..if java { 400 } else { 50 } {
+            if java && app().pending {
+                poll();
+                if app().tid == 0 {
+                    break;
+                }
+            }
             if process::try_waitpid(tid) != process::STILL_RUNNING {
                 app().tid = 0;
                 break;
@@ -182,11 +256,13 @@ pub fn start(sample: libaxe::Sample) {
             process::kill(tid);
         }
     }
-    ipc::pipe_close(input);
-    ipc::pipe_close(output);
+    if app().session.take().is_none() {
+        ipc::pipe_close(input);
+        ipc::pipe_close(output);
+    }
 }
 
-fn orbit_icon() -> Option<crate::dock_icon::Published> {
+fn dock_icon(java: bool) -> Option<crate::dock_icon::Published> {
     let mut pixels = Vec::with_capacity(128 * 128 * 4);
     for y in -64i32..64 {
         for x in -64i32..64 {
@@ -196,6 +272,15 @@ fn orbit_icon() -> Option<crate::dock_icon::Published> {
             let ring = x * x + 16 * (y + x / 3) * (y + x / 3);
             let color: u32 = if u * u + v * v > 26 * 26 {
                 0
+            } else if java {
+                let key =
+                    x * x + (y + 6) * (y + 6) < 110 || (x.abs() <= 5 && (0..=17).contains(&y));
+                if !key && x.abs() < 35 && y >= -43 + x.abs() / 3 && y < 45 - x.abs() * x.abs() / 35
+                {
+                    0xffffffff
+                } else {
+                    0xff2856bd
+                }
             } else if (2000..3200).contains(&ring) && (y + x / 3 > 0 || r > 32 * 32) {
                 0xffffffaa
             } else if (x + 11) * (x + 11) + (y + 14) * (y + 14) < 45 {

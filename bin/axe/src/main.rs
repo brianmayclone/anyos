@@ -76,6 +76,21 @@ fn main() {
         },
         ["play"] => play::start(libaxe::Sample::Orbit),
         ["sample"] => play::start(libaxe::Sample::Colors),
+        ["prepare"] => {
+            // Warm and validate the small stock host and packaged native
+            // library. The kernel repeats validation before every launch.
+            // Avoid large allocations even if the system APK is corrupt.
+            let mut info = [0; 7];
+            if libaxe::probe(libaxe::ACTIVITY) != Some(true)
+                || anyos_std::fs::stat(libaxe::ORBIT, &mut info) != 0
+                || info[1] > 256 * 1024
+                || libaxe::Sample::Orbit.library().is_none()
+            {
+                println!("axe: local NativeActivity runtime incomplete");
+                process::exit(1)
+            }
+            println!("AXE: local NativeActivity runtime prepared");
+        }
         ["doctor"] => {
             println!("AXE experimental. Runtime ELF headers only.");
             let mut ok = true;
@@ -95,6 +110,25 @@ fn main() {
             if !ok {
                 process::exit(1)
             }
+        }
+        ["aegis", "window"] => play::aegis(),
+        ["window-check"] => {
+            for id in ["bad", "a..b", "a./b", "a.b c", "a.3"] {
+                if let Some(window) = process::axe_window(id) {
+                    process::kill(window.tid);
+                    println!("axe: malformed package accepted");
+                    process::exit(1)
+                }
+            }
+            let Some(window) = process::axe_window("org.anyos.axe.unregistered") else {
+                println!("axe: staged window runtime unavailable");
+                process::exit(1)
+            };
+            if process::waitpid(window.tid) != 64 {
+                println!("axe: unexpected runtime rejection status");
+                process::exit(1)
+            }
+            println!("AXE_WINDOW_VALIDATION_OK");
         }
         ["aegis"] => {
             println!("AXE Aegis compatibility test (synthetic account only)");
@@ -124,7 +158,7 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis | run NAME | play | sample"
+                "Usage: axe prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window] | run NAME | play | sample"
             );
             process::exit(2)
         }

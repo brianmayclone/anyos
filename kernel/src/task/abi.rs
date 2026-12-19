@@ -6,6 +6,16 @@
 //! processes use the Windows x86_64 NT syscall ABI profile exposed by WXE's
 //! own `ntdll.dll`.
 
+/// Android application IDs accepted as a single path component and
+/// runtime argument. Keep the 120-byte component limit of the AXE loader.
+pub(crate) fn valid_android_package(id: &str) -> bool {
+    id.len() <= 120 && id.contains('.') && id.split('.').all(|segment| {
+        let mut bytes = segment.bytes();
+        bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
+}
+
 /// FIFO scheduling band shared by normal applications and the workers
 /// completing synchronous requests on their behalf.
 pub const NORMAL_USER_PRIORITY: u8 = 100;

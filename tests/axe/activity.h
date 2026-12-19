@@ -12,7 +12,8 @@ static jobject construct_activity_object(JNIEnv *e, const char *name) {
   return (*e)->ExceptionCheck(e) ? NULL : obj;
 }
 static int attach_activity(JNIEnv *e, jobject thread, jobject app,
-                           jobject activity) {
+                           jobject activity, jobject synthetic_file,
+                           jobject synthetic_key) {
   jclass appclass = (*e)->GetObjectClass(e, app);
   if (!appclass)
     return 0;
@@ -250,5 +251,197 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     return 0;
   const char measured[] = "AXE_DISPLAY_OK 360x640 160dpi\n";
   write(1, measured, sizeof measured - 1);
+  jmethodID font_check =
+      (*e)->GetStaticMethodID(e, registry_class, "loadFonts", "()Z");
+  if (!font_check)
+    return 0;
+  if (!(*e)->CallStaticBooleanMethod(e, registry_class, font_check) ||
+      (*e)->ExceptionCheck(e))
+    return 0;
+  const char font_marker[] = "AXE_FONTS_OK\n";
+  write(1, font_marker, sizeof font_marker - 1);
+  jclass instr = (*e)->GetObjectClass(e, inst);
+  if (!instr)
+    return 0;
+  jmethodID create_activity =
+      (*e)->GetMethodID(e, instr, "callActivityOnCreate",
+                        "(Landroid/app/Activity;Landroid/os/Bundle;)V");
+  if (!create_activity)
+    return 0;
+  (*e)->CallVoidMethod(e, inst, create_activity, activity, NULL);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
+  const char active[] = "AXE_ACTIVITY_CREATE_OK\n";
+  write(1, active, sizeof active - 1);
+  jmethodID decor_check = (*e)->GetStaticMethodID(
+      e, registry_class, "checkDecor", "(Ljava/lang/Object;)Z");
+  if (!decor_check)
+    return 0;
+  if (!(*e)->CallStaticBooleanMethod(e, registry_class, decor_check,
+                                     activity) ||
+      (*e)->ExceptionCheck(e))
+    return 0;
+  const char measured_decor[] = "AXE_DECOR_OK 360x640\n";
+  write(1, measured_decor, sizeof measured_decor - 1);
+  jmethodID render = (*e)->GetStaticMethodID(
+      e, registry_class, "render", "(Ljava/lang/Object;)Ljava/nio/ByteBuffer;");
+  if (!render)
+    return 0;
+  jobject bytes =
+      (*e)->CallStaticObjectMethod(e, registry_class, render, activity);
+  if (!bytes || (*e)->ExceptionCheck(e))
+    return 0;
+  if ((*e)->GetDirectBufferCapacity(e, bytes) != 360 * 640 * 4)
+    return 0;
+  const uint32_t *rgba = (*e)->GetDirectBufferAddress(e, bytes);
+  if (!rgba)
+    return 0;
+  int other = 0;
+  for (int i = 1; i < 360 * 640; i++)
+    if (rgba[i] != rgba[0])
+      other++;
+  if (!other)
+    return 0;
+  const char drawn_frame[] = "AXE_FRAME_OK\n";
+  write(1, drawn_frame, sizeof drawn_frame - 1);
+  extern char *getenv(const char *);
+  if (getenv("AXE_FRAME_FD")) {
+    // R8 merges VaultRepository with androidx.core.util.AtomicFile in
+    // the pinned release. Verify the encrypted repository before onStart.
+    jclass main = (*e)->GetObjectClass(e, activity);
+    if (!main)
+      return 0;
+    jfieldID manager =
+        (*e)->GetFieldID(e, main, "_vaultManager",
+                         "Lcom/beemdevelopment/aegis/vault/VaultManager;");
+    if (!manager)
+      return 0;
+    jobject service = (*e)->GetObjectField(e, activity, manager);
+    if (!service)
+      return 0;
+    jclass vault_manager = (*e)->GetObjectClass(e, service);
+    if (!vault_manager)
+      return 0;
+    jmethodID load_file = (*e)->GetMethodID(
+        e, vault_manager, "loadFrom",
+        "(Lcom/beemdevelopment/aegis/vault/VaultFile;Lcom/beemdevelopment/"
+        "aegis/vault/VaultFileCredentials;)Landroidx/core/util/AtomicFile;");
+    if (!load_file)
+      return 0;
+    jobject repo = (*e)->CallObjectMethod(e, service, load_file, synthetic_file,
+                                          synthetic_key);
+    if (!repo || (*e)->ExceptionCheck(e))
+      return 0;
+    jclass repository = (*e)->GetObjectClass(e, repo);
+    if (!repository)
+      return 0;
+    jmethodID encrypted =
+        (*e)->GetMethodID(e, repository, "isEncryptionEnabled", "()Z");
+    if (!encrypted)
+      return 0;
+    if (!(*e)->CallBooleanMethod(e, repo, encrypted) || (*e)->ExceptionCheck(e))
+      return 0;
+    const char loaded[] = "AXE_WINDOW_REPOSITORY_OK\n";
+    write(1, loaded, sizeof loaded - 1);
+    jmethodID start = (*e)->GetMethodID(e, instr, "callActivityOnStart",
+                                        "(Landroid/app/Activity;)V");
+    if (!start)
+      return 0;
+    (*e)->CallVoidMethod(e, inst, start, activity);
+    if ((*e)->ExceptionCheck(e))
+      return 0;
+    const char started[] = "AXE_WINDOW_STARTED\n";
+    write(1, started, sizeof started - 1);
+    jmethodID resume = (*e)->GetMethodID(e, instr, "callActivityOnResume",
+                                         "(Landroid/app/Activity;)V");
+    if (!resume)
+      return 0;
+    (*e)->CallVoidMethod(e, inst, resume, activity);
+    if ((*e)->ExceptionCheck(e))
+      return 0;
+    const char resumed[] = "AXE_WINDOW_RESUMED\n";
+    write(1, resumed, sizeof resumed - 1);
+
+    const char marker[] = "AXE_WINDOW_OPEN\n";
+    write(1, marker, sizeof marker - 1);
+    jmethodID dispatch = (*e)->GetStaticMethodID(e, registry_class, "dispatch",
+                                                 "(Ljava/lang/Object;III)Z");
+    if (!dispatch)
+      return 0;
+    jmethodID pump = (*e)->GetStaticMethodID(e, registry_class, "pump", "()V");
+    if (!pump)
+      return 0;
+    int first_frame = 1;
+    while (1) {
+      int32_t event[3];
+      for (size_t n = 0; n < sizeof event;) {
+        ssize_t r = read(0, (char *)event + n, sizeof event - n);
+        if (r <= 0)
+          return 0;
+        n += r;
+      }
+      if (event[0] == 6)
+        break;
+      if (event[0] != 1) {
+        jboolean consumed =
+            (*e)->CallStaticBooleanMethod(e, registry_class, dispatch, activity,
+                                          event[0], event[1], event[2]);
+        if ((*e)->ExceptionCheck(e))
+          return 0;
+        if (consumed) {
+          const char ok[] = "AXE_WINDOW_EVENT_OK\n";
+          write(1, ok, sizeof ok - 1);
+        }
+        continue;
+      }
+      (*e)->CallStaticVoidMethod(e, registry_class, pump);
+      if ((*e)->ExceptionCheck(e))
+        return 0;
+      if (!(*e)->CallStaticBooleanMethod(e, registry_class, decor_check,
+                                         activity) ||
+          (*e)->ExceptionCheck(e))
+        return 0;
+      jobject redraw =
+          (*e)->CallStaticObjectMethod(e, registry_class, render, activity);
+      if (!redraw || (*e)->ExceptionCheck(e) ||
+          !(*e)->IsSameObject(e, redraw, bytes))
+        return 0;
+      (*e)->DeleteLocalRef(e, redraw);
+      for (size_t n = 0; n < 360 * 640 * 4;) {
+        ssize_t r = write(3, (const char *)rgba + n, 360 * 640 * 4 - n);
+        if (r <= 0)
+          return 0;
+        n += r;
+      }
+      if (first_frame) {
+        first_frame = 0;
+        const char sent[] = "AXE_WINDOW_SENT\n";
+        write(1, sent, sizeof sent - 1);
+      }
+    }
+    jmethodID pause_activity = (*e)->GetMethodID(
+        e, instr, "callActivityOnPause", "(Landroid/app/Activity;)V");
+    if (!pause_activity)
+      return 0;
+    (*e)->CallVoidMethod(e, inst, pause_activity, activity);
+    if ((*e)->ExceptionCheck(e))
+      return 0;
+    jmethodID stop_activity = (*e)->GetMethodID(e, instr, "callActivityOnStop",
+                                                "(Landroid/app/Activity;)V");
+    if (!stop_activity)
+      return 0;
+    (*e)->CallVoidMethod(e, inst, stop_activity, activity);
+    if ((*e)->ExceptionCheck(e))
+      return 0;
+    jmethodID destroy = (*e)->GetMethodID(e, instr, "callActivityOnDestroy",
+                                          "(Landroid/app/Activity;)V");
+    if (!destroy)
+      return 0;
+    (*e)->CallVoidMethod(e, inst, destroy, activity);
+    if ((*e)->ExceptionCheck(e))
+      return 0;
+    const char closed[] = "AXE_WINDOW_CLOSED\n";
+    write(1, closed, sizeof closed - 1);
+  }
   return 1;
 }

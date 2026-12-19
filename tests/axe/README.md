@@ -124,13 +124,13 @@ at 59 seconds and checks the six-digit result in memory. It accepts no
 user input and writes no secrets. Expect `AXE_AEGIS_TOTP_OK RFC6238`.
 
 The probe creates a synthetic VaultEntry and fresh, in-memory
-VaultFileCredentials. It encrypts the entry JSON using Aegis's VaultFile
+VaultFileCredentials. It encrypts a one-entry version 3 database using Aegis's VaultFile
 API, serializes and reads it back, decrypts and compares the resulting
-entry. Expect `AXE_AEGIS_VAULT_OK encrypted roundtrip`. The test uses an
-fresh key and a single entry payload. The ciphertext passes through a
+entry. Expect `AXE_AEGIS_VAULT_OK encrypted roundtrip`. The test uses a
+fresh key and a single synthetic entry. The ciphertext passes through a
 temporary file on a private RAM volume before it is read back. Its key
 stays in memory. The test does not exercise password unlock, persistent
-storage or a complete database.
+storage or export.
 
 The probe prepares an Android main Looper and constructs the actual
 AegisApplication and MainActivity classes. The JNI support in
@@ -138,8 +138,7 @@ AegisApplication and MainActivity classes. The JNI support in
 monotonic clock, Android logging and selected read-only SDK properties.
 It supports at most 32 queues per probe process and rejects descriptor
 event registration. The two `AXE_APP_CONSTRUCTOR_OK` markers confirm
-constructor completion. Activity attachment, Activity.onCreate, layout inflation and
-an interactive Aegis window are still pending.
+constructor completion.
 
 The same command exercises a local NDK Binder instance, checks the
 create and destroy callbacks and ping, then constructs Android's
@@ -215,9 +214,8 @@ so framework callers can use their defaults. Theme lookups and rebasing
 use the SDK resource tables. The probe applies the manifest theme via Activity.setTheme.
 The local task controller verifies the calling token and records the
 Android task description. A fully opaque primary color is required
-for `AXE_ACTIVITY_THEME_OK`. Only direct theme attributes are supported.
-XML and default styles raise exceptions. This step stops before Activity.onCreate.
-It does not create a visible anyOS window or render app content.
+for `AXE_ACTIVITY_THEME_OK`. The resource adapter resolves theme, XML and
+default attributes used by the pinned layout.
 
 The Activity's Resources.getLayout opens the binary XML for activity_main.
 The local loader reads at most 256 KiB from one resource entry in the two
@@ -246,9 +244,7 @@ This only accepts private writable anonymous regions. Checks cover preservation 
 reference-count and input natives. `AXE_CANVAS_OK` requires all 64 pixels
 of an Android software Canvas test to match the expected rectangle and
 transparent border. `AXE_INPUT_EVENTS_OK` checks MotionEvent coordinates,
-action, timestamp and a KeyEvent for Enter. These are isolated graphics
-and input checks. The probe does not yet draw Aegis into a visible window
-or dispatch user events to its views.
+action, timestamp and a KeyEvent for Enter.
 
 The fixed Android software display exposes one mode at 360 by 640
 logical pixels and 160 dpi. The probe checks the values through
@@ -261,3 +257,48 @@ AppCompat vector test drawable, resolve its XML attributes and framework
 color reference, draw it onto an Android Bitmap and read back a white
 pixel and a transparent corner. These checks do not start a system
 compositor or attach an Android View hierarchy to the host window.
+
+### Optional Android window
+
+The Aegis overlay includes six pinned SDK fonts and a restricted Latin
+font configuration. Expect `AXE_FONTS_OK`, `AXE_ACTIVITY_CREATE_OK`,
+`AXE_DECOR_OK` and `AXE_FRAME_OK` after Instrumentation calls the
+original MainActivity.onCreate, measures its DecorView and draws it into
+a 360 × 640 ARGB_8888 Bitmap. The software Canvas uses timer-based
+Choreographer scheduling with hardware vsync disabled.
+
+Use `axe aegis window` on this private overlay to display the same
+content in anyUI. The kernel launches the fixed probe with two anonymous
+pipes. Input arrives on FD 0 in the 12-byte format used by the native
+samples. FD 3 returns one RGBA8888 image per request. Diagnostics
+remain on stdout and stderr. The client centers the surface on resize
+and maps pointer coordinates back to Android pixels.
+
+Check the RFC 6238 test card and moving progress bar, switch to Terminal, restore from the shield
+icon in the Dock, click the plus button and close the window. Focus and
+touch dispatch report `AXE_WINDOW_EVENT_OK` when consumed. Closing calls
+onPause, onStop and onDestroy before reporting `AXE_WINDOW_CLOSED`.
+
+In window mode the application loads the encrypted synthetic database
+through VaultManager.loadFrom before Instrumentation calls onStart and
+onResume. Expect `AXE_WINDOW_REPOSITORY_OK`, `AXE_WINDOW_STARTED`
+and `AXE_WINDOW_RESUMED`. The real application draws the account card
+and computes the current code. Only use this disposable test profile.
+No password enrollment, durable key, screen lock or personal secrets.
+
+The host polls for software frames at up to 10 Hz while focused.
+Each tick drains up to 128 main Looper messages through an asynchronous
+marker and supplies a monotonic timeline to pending Choreographer work.
+The detached DecorView has no ViewRootImpl drawing clock. This profile
+requests reduced motion and ends pending RecyclerView item animations
+through AndroidX. Full window attachment and the plus menu remain open.
+`tests/compat/axe_guest.py --aegis-window` checks the account, moving
+timer, touch dispatch, Dock restoration and clean shutdown.
+
+`axe window-check` verifies that the kernel rejects malformed package IDs
+and that the staged `/system/bin/axe-runtime` rejects unregistered IDs
+before creating a VM. The kernel passes the validated package to the
+fixed system launcher. The runtime still has only the Aegis test profile.
+The launcher never uses a supplied path as a class or native library
+location. Android data directories are per-process RAM volumes, with
+package ID syntax checks and no cross-directory rename.
