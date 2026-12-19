@@ -14,6 +14,8 @@ use anyui::{IconType, Widget};
 use libanyui_client as anyui;
 use libconf_schema::{default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
+mod quick;
+
 anyos_std::entry!(main);
 
 // ─── FTP Constants ────────────────────────────────────────────────────────────
@@ -41,8 +43,8 @@ const ANYZILLA_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/prefs_json", ""),
     default_int("config/win_x", -1),
     default_int("config/win_y", -1),
-    default_int("config/win_w", 1100),
-    default_int("config/win_h", 680),
+    default_int("config/win_w", 960),
+    default_int("config/win_h", 610),
 ];
 const ANYZILLA_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const ANYZILLA_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
@@ -262,8 +264,8 @@ fn parse_prefs_json(text: &str) -> Prefs {
     let mut p = Prefs {
         win_x: val["win_x"].as_i64().unwrap_or(-1) as i32,
         win_y: val["win_y"].as_i64().unwrap_or(-1) as i32,
-        win_w: val["win_w"].as_i64().unwrap_or(1100) as u32,
-        win_h: val["win_h"].as_i64().unwrap_or(680) as u32,
+        win_w: val["win_w"].as_i64().unwrap_or(960) as u32,
+        win_h: val["win_h"].as_i64().unwrap_or(610) as u32,
         last_host: val["last_host"].as_str().unwrap_or("").to_string(),
         last_port: val["last_port"].as_i64().unwrap_or(21) as u16,
         last_user: val["last_user"].as_str().unwrap_or("").to_string(),
@@ -271,10 +273,10 @@ fn parse_prefs_json(text: &str) -> Prefs {
     };
     // Guard against 0×0 window (can happen if prefs were saved during teardown)
     if p.win_w < 200 {
-        p.win_w = 1100;
+        p.win_w = 960;
     }
     if p.win_h < 100 {
-        p.win_h = 680;
+        p.win_h = 610;
     }
     p
 }
@@ -328,8 +330,8 @@ fn default_prefs() -> Prefs {
     Prefs {
         win_x: -1,
         win_y: -1,
-        win_w: 1100,
-        win_h: 680,
+        win_w: 960,
+        win_h: 610,
         last_host: String::new(),
         last_port: 21,
         last_user: String::new(),
@@ -777,298 +779,6 @@ fn icon_for_name(name: &str, is_dir: bool) -> FileIcon {
     }
 }
 
-/// Generate a 14×14 ARGB icon for the given file type.
-fn generate_icon(icon: FileIcon) -> [u32; 196] {
-    const W: usize = 14;
-    const H: usize = 14;
-    let mut px = [0u32; W * H];
-
-    match icon {
-        FileIcon::ParentDir => {
-            // Gray up-arrow
-            let c = 0xFF888888u32;
-            // Arrow shaft: col 6-7, rows 4-12
-            for y in 4..12 {
-                px[y * W + 6] = c;
-                px[y * W + 7] = c;
-            }
-            // Arrow head: row 2-6
-            for i in 0..5u32 {
-                let y = (2 + i) as usize;
-                let left = 7i32 - i as i32 - 1;
-                let right = 6i32 + i as i32 + 1;
-                if left >= 0 {
-                    px[y * W + left as usize] = c;
-                }
-                if (right as usize) < W {
-                    px[y * W + right as usize] = c;
-                }
-            }
-        }
-        FileIcon::Folder => {
-            let c = 0xFFDDAA44u32;
-            let cd = 0xFFBB8822u32;
-            // Tab: row 2, cols 1-5
-            for x in 1..6 {
-                px[2 * W + x] = c;
-            }
-            // Top edge: row 3, cols 1-12
-            for x in 1..13 {
-                px[3 * W + x] = c;
-            }
-            // Body: rows 4-11
-            for y in 4..12 {
-                px[y * W + 1] = c;
-                px[y * W + 12] = c;
-                for x in 2..12 {
-                    px[y * W + x] = cd;
-                }
-            }
-            // Bottom: row 12
-            for x in 1..13 {
-                px[12 * W + x] = c;
-            }
-        }
-        FileIcon::Text => {
-            let border = 0xFFAAAACCu32;
-            let fill = 0xFF333344u32;
-            let line_c = 0xFF8888AAu32;
-            // Document outline: rows 1-12, cols 2-11
-            for y in 1..13 {
-                px[y * W + 2] = border;
-                px[y * W + 11] = border;
-            }
-            for x in 2..12 {
-                px[1 * W + x] = border;
-                px[12 * W + x] = border;
-            }
-            // Fill
-            for y in 2..12 {
-                for x in 3..11 {
-                    px[y * W + x] = fill;
-                }
-            }
-            // Text lines
-            for x in 4..10 {
-                px[4 * W + x] = line_c;
-            }
-            for x in 4..9 {
-                px[6 * W + x] = line_c;
-            }
-            for x in 4..10 {
-                px[8 * W + x] = line_c;
-            }
-            for x in 4..7 {
-                px[10 * W + x] = line_c;
-            }
-        }
-        FileIcon::Image => {
-            let border = 0xFF44AA44u32;
-            let fill = 0xFF223322u32;
-            let mtn = 0xFF66CC66u32;
-            let sun = 0xFFEEDD44u32;
-            // Frame
-            for y in 1..13 {
-                px[y * W + 1] = border;
-                px[y * W + 12] = border;
-            }
-            for x in 1..13 {
-                px[1 * W + x] = border;
-                px[12 * W + x] = border;
-            }
-            for y in 2..12 {
-                for x in 2..12 {
-                    px[y * W + x] = fill;
-                }
-            }
-            // Sun (circle-ish at 4,4)
-            px[3 * W + 4] = sun;
-            px[3 * W + 5] = sun;
-            px[4 * W + 3] = sun;
-            px[4 * W + 4] = sun;
-            px[4 * W + 5] = sun;
-            px[4 * W + 6] = sun;
-            px[5 * W + 4] = sun;
-            px[5 * W + 5] = sun;
-            // Mountain
-            for i in 0..5u32 {
-                let y = (11 - i) as usize;
-                let cx = 7;
-                let left = cx - i as usize;
-                let right = cx + i as usize;
-                if left >= 2 && right < 12 {
-                    px[y * W + left] = mtn;
-                    px[y * W + right] = mtn;
-                    for x in (left + 1)..right {
-                        px[y * W + x] = mtn;
-                    }
-                }
-            }
-        }
-        FileIcon::Archive => {
-            let border = 0xFFCC6644u32;
-            let fill = 0xFF442211u32;
-            let stripe = 0xFFCC6644u32;
-            // Box outline
-            for y in 2..12 {
-                px[y * W + 2] = border;
-                px[y * W + 11] = border;
-            }
-            for x in 2..12 {
-                px[2 * W + x] = border;
-                px[11 * W + x] = border;
-            }
-            for y in 3..11 {
-                for x in 3..11 {
-                    px[y * W + x] = fill;
-                }
-            }
-            // Horizontal stripes
-            for x in 3..11 {
-                px[5 * W + x] = stripe;
-                px[8 * W + x] = stripe;
-            }
-            // Zipper (center vertical)
-            for y in 3..11 {
-                px[y * W + 6] = stripe;
-                px[y * W + 7] = stripe;
-            }
-        }
-        FileIcon::Executable => {
-            let c = 0xFF4488CCu32;
-            let fill = 0xFF223344u32;
-            // Gear shape: circle with teeth
-            for y in 2..12 {
-                for x in 2..12 {
-                    let dx = x as i32 - 7;
-                    let dy = y as i32 - 7;
-                    let d = dx * dx + dy * dy;
-                    if d <= 20 && d >= 4 {
-                        px[y * W + x] = c;
-                    } else if d < 4 {
-                        px[y * W + x] = fill;
-                    }
-                }
-            }
-            // Teeth (N/S/E/W)
-            px[1 * W + 6] = c;
-            px[1 * W + 7] = c;
-            px[12 * W + 6] = c;
-            px[12 * W + 7] = c;
-            px[6 * W + 1] = c;
-            px[7 * W + 1] = c;
-            px[6 * W + 12] = c;
-            px[7 * W + 12] = c;
-        }
-        FileIcon::Audio => {
-            let c = 0xFF44AACC;
-            // Musical note shape
-            // Note head at (4,10)-(6,11)
-            for y in 9..12 {
-                for x in 3..7 {
-                    px[y * W + x] = c;
-                }
-            }
-            // Stem: col 6, rows 3-9
-            for y in 3..10 {
-                px[y * W + 6] = c;
-            }
-            // Flag: rows 3-5, cols 7-9
-            px[3 * W + 7] = c;
-            px[3 * W + 8] = c;
-            px[3 * W + 9] = c;
-            px[4 * W + 8] = c;
-            px[4 * W + 9] = c;
-            px[5 * W + 9] = c;
-        }
-        FileIcon::Video => {
-            let c = 0xFFCC44AA;
-            let fill = 0xFF331133;
-            // Film frame outline
-            for y in 2..12 {
-                px[y * W + 1] = c;
-                px[y * W + 12] = c;
-            }
-            for x in 1..13 {
-                px[2 * W + x] = c;
-                px[11 * W + x] = c;
-            }
-            for y in 3..11 {
-                for x in 2..12 {
-                    px[y * W + x] = fill;
-                }
-            }
-            // Play triangle in center
-            px[5 * W + 5] = c;
-            px[5 * W + 6] = c;
-            px[6 * W + 5] = c;
-            px[6 * W + 6] = c;
-            px[6 * W + 7] = c;
-            px[6 * W + 8] = c;
-            px[7 * W + 5] = c;
-            px[7 * W + 6] = c;
-            px[7 * W + 7] = c;
-            px[7 * W + 8] = c;
-            px[8 * W + 5] = c;
-            px[8 * W + 6] = c;
-            // Sprocket holes
-            for &y in &[3usize, 5, 7, 9] {
-                px[y * W + 2] = c;
-                px[y * W + 11] = c;
-            }
-        }
-        FileIcon::Default => {
-            let border = 0xFF888888u32;
-            let fill = 0xFF333333u32;
-            // Generic document
-            for y in 1..13 {
-                px[y * W + 3] = border;
-                px[y * W + 10] = border;
-            }
-            for x in 3..11 {
-                px[1 * W + x] = border;
-                px[12 * W + x] = border;
-            }
-            for y in 2..12 {
-                for x in 4..10 {
-                    px[y * W + x] = fill;
-                }
-            }
-            // Dog-ear at top-right
-            px[1 * W + 8] = 0;
-            px[1 * W + 9] = 0;
-            px[1 * W + 10] = 0;
-            px[2 * W + 9] = border;
-            px[2 * W + 10] = border;
-            px[3 * W + 10] = border;
-        }
-    }
-
-    px
-}
-
-/// Cached icon pixel arrays — generated once, reused for every grid refresh.
-static mut ICON_CACHE: Option<[[u32; 196]; 9]> = None;
-
-fn get_icon_cache() -> &'static [[u32; 196]; 9] {
-    unsafe {
-        if ICON_CACHE.is_none() {
-            ICON_CACHE = Some([
-                generate_icon(FileIcon::ParentDir),
-                generate_icon(FileIcon::Folder),
-                generate_icon(FileIcon::Text),
-                generate_icon(FileIcon::Image),
-                generate_icon(FileIcon::Archive),
-                generate_icon(FileIcon::Executable),
-                generate_icon(FileIcon::Audio),
-                generate_icon(FileIcon::Video),
-                generate_icon(FileIcon::Default),
-            ]);
-        }
-        ICON_CACHE.as_ref().unwrap()
-    }
-}
-
 fn icon_index(icon: FileIcon) -> usize {
     match icon {
         FileIcon::ParentDir => 0,
@@ -1085,11 +795,18 @@ fn icon_index(icon: FileIcon) -> usize {
 
 /// Apply file type icons to all rows in a grid after populate_grid.
 fn apply_file_icons(grid: &anyui::DataGrid, files: &[FileEntry]) {
-    let cache = get_icon_cache();
+    let tc = anyui::theme::colors();
+    let cache = ["arrow-up", "folder", "file-text", "photo", "file-zip", "terminal",
+        "music", "video", "file"].map(|name| {
+        let color = if name == "folder" { tc.accent } else { tc.text_secondary };
+        anyui::Icon::system(name, IconType::Outline, color, 18)
+            .or_else(|| anyui::Icon::system("file", IconType::Outline, color, 18))
+    });
     for (row, entry) in files.iter().enumerate() {
-        let icon_type = icon_for_name(&entry.name, entry.is_dir);
-        let pixels = &cache[icon_index(icon_type)];
-        grid.set_cell_icon(row as u32, 0, pixels, 14, 14);
+        let idx = icon_index(icon_for_name(&entry.name, entry.is_dir));
+        if let Some(icon) = &cache[idx] {
+            grid.set_cell_icon(row as u32, 0, &icon.pixels, 18, 18);
+        }
     }
 }
 
@@ -1099,18 +816,7 @@ fn format_mtime(ts: u32) -> String {
     if ts == 0 {
         return String::new();
     }
-    let months = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let mut secs = ts;
-    let sec = secs % 60;
-    let _ = sec;
-    secs /= 60;
-    let min = secs % 60;
-    secs /= 60;
-    let hour = secs % 24;
-    secs /= 24;
-    let mut days = secs;
+    let mut days = ts / 86400;
     let mut year = 1970u32;
     loop {
         let ydays = if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
@@ -1152,8 +858,7 @@ fn format_mtime(ts: u32) -> String {
     }
     let day = days + 1;
     format!(
-        "{} {:02} {:02}:{:02} {}",
-        months[month], day, hour, min, year
+        "{:02}.{:02}.{}", day, month + 1, year
     )
 }
 
@@ -1487,7 +1192,7 @@ fn worker_entry() {
                         WORKER_RESULT.store(RES_OK, Ordering::Release);
                     } else {
                         unsafe {
-                            write_result_str(&format!("Loeschen fehlgeschlagen: {}", name));
+                            write_result_str(&format!("Löschen fehlgeschlagen: {}", name));
                         }
                         WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                     }
@@ -1673,7 +1378,10 @@ struct AppState {
     // Path editing
     local_path_editing: bool,
     remote_path_editing: bool,
-    // Quick connect bar
+    sidebar: anyui::View,
+    form: anyui::View,
+    remote_pane: anyui::View,
+    // Connection fields
     qc_host: anyui::TextField,
     qc_port: anyui::TextField,
     qc_user: anyui::TextField,
@@ -1708,41 +1416,24 @@ fn populate_grid(grid: &anyui::DataGrid, files: &[FileEntry]) {
     let mut data: Vec<u8> = Vec::new();
     let mut colors: Vec<u32> = Vec::new();
 
+    let tc = anyui::theme::colors();
     for entry in files {
-        let col = if entry.name == ".." {
-            0xFF888888u32
-        } else if entry.is_dir {
-            0xFFDDAA44u32
-        } else {
-            0xFFCCCCCCu32
-        };
-
-        if entry.name == ".." {
-            data.extend_from_slice(b"[..] Ordner hoch");
-        } else if entry.is_dir {
-            data.push(b'[');
-            data.extend_from_slice(entry.name.as_bytes());
-            data.push(b']');
-        } else {
-            data.extend_from_slice(entry.name.as_bytes());
-        }
+        let name = if entry.name == ".." { "Eine Ebene höher" } else { &entry.name };
+        data.extend_from_slice(name.as_bytes());
         data.push(0x1F);
-        if entry.is_dir || entry.name == ".." {
-            data.extend_from_slice(b"<DIR>");
-        } else {
+        if !entry.is_dir && entry.name != ".." {
             data.extend_from_slice(format_size(entry.size).as_bytes());
         }
         data.push(0x1F);
         data.extend_from_slice(entry.modified.as_bytes());
         data.push(0x1E);
 
-        colors.push(col);
-        colors.push(col);
-        colors.push(col);
+        colors.extend_from_slice(&[tc.text, tc.text_secondary, tc.text_secondary]);
     }
 
-    grid.set_row_count(files.len() as u32);
+    data.pop(); // The final row has no separator.
     grid.set_data_raw(&data);
+    grid.set_row_count(files.len() as u32);
     grid.set_cell_colors(&colors);
     apply_file_icons(grid, files);
 }
@@ -1753,7 +1444,7 @@ fn refresh_local() {
     let col = a.local_sort_col;
     let order = a.local_sort_order;
     sort_entries(&mut a.local_files, col, order);
-    let label = format!("Lokal: {}", a.local_dir);
+    let label = format!("Lokal · {}", a.local_dir);
     a.local_path_label.set_text(&label);
     let files = a.local_files.clone();
     populate_grid(&a.local_grid, &files);
@@ -1803,7 +1494,7 @@ fn cycle_sort(pane: u8, col: SortColumn) {
     };
     let col_name = match col {
         SortColumn::Name => "Name",
-        SortColumn::Size => "Groesse",
+        SortColumn::Size => "Größe",
         SortColumn::Date => "Datum",
     };
     let side = if pane == 0 { "Lokal" } else { "Remote" };
@@ -1847,7 +1538,7 @@ fn update_status() {
             a.remote_host, rc, lc
         )
     } else {
-        "Nicht verbunden".to_string()
+        format!("{} Objekte   ·   Offline", a.local_files.iter().filter(|f| f.name != "..").count())
     };
     a.status_label.set_text(&text);
 }
@@ -1866,6 +1557,9 @@ fn log_line(msg: &str) {
 fn set_connected_state(connected: bool) {
     let a = app();
     a.is_connected = connected;
+    a.form.set_visible(!connected);
+    a.remote_grid.set_visible(connected);
+    a.remote_path_bar.set_visible(connected);
     a.btn_disconnect.set_enabled(connected);
     a.btn_upload.set_enabled(connected);
     a.btn_download.set_enabled(connected);
@@ -1919,7 +1613,7 @@ fn poll_worker() {
                 let col = a.remote_sort_col;
                 let order = a.remote_sort_order;
                 sort_entries(&mut a.remote_files, col, order);
-                let label = format!("Remote: {}", pwd);
+                let label = format!("{} · {}", a.remote_host, pwd);
                 a.remote_path_label.set_text(&label);
                 let sorted_files = a.remote_files.clone();
                 populate_grid(&a.remote_grid, &sorted_files);
@@ -1959,6 +1653,7 @@ fn poll_worker() {
             refresh_local();
         }
         RES_ERROR => {
+            app().status_label.set_text(&format!("Fehler · {}", msg));
             log_line(&format!("Fehler: {}", msg));
             // Check if this is a connection loss while connected → try reconnect
             let a = app();
@@ -2030,6 +1725,7 @@ fn do_connect(host: &str, port: u16, user: &str, pass: &str) {
         last_pass: a.last_pass.clone(),
     });
 
+    a.status_label.set_text(&format!("Verbindung mit {} …", host));
     log_line(&format!("Verbinde mit {}:{}...", host, port));
     WORKER_CMD.store(CMD_CONNECT, Ordering::Release);
     spawn_worker();
@@ -2041,7 +1737,12 @@ fn do_quick_connect() {
     let port_str = get_field_text(&a.qc_port);
     let user = get_field_text(&a.qc_user);
     let pass = get_field_text(&a.qc_pass);
-    let port: u16 = port_str.parse().unwrap_or(21);
+    let Some(port) = port_str.parse::<u16>().ok().filter(|p| *p != 0) else {
+        a.status_label.set_text("Bitte einen Port von 1 bis 65535 eingeben.");
+        a.qc_port.focus();
+        return;
+    };
+    a.initial_remote_dir.clear();
     do_connect(&host, port, &user, &pass);
 }
 
@@ -2050,24 +1751,26 @@ fn do_quick_connect() {
 fn show_site_manager() {
     let sites = load_sites();
     let dlg = anyui::Window::new_with_flags(
-        "Site Manager",
+        "Server verwalten",
         -1,
         -1,
         540,
-        420,
+        360,
         anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_NO_MAXIMIZE,
     );
 
     let panel = anyui::View::new();
     panel.set_dock(anyui::DOCK_FILL);
-    panel.set_color(0xFF2D2D30);
+    panel.set_color(anyui::theme::colors().window_bg);
     dlg.add(&panel);
 
     // Site list grid
     let grid = anyui::DataGrid::new(510, 280);
+    grid.set_style(anyui::STYLE_PLAIN_LIST, 1);
+    grid.set_row_height(34);
     grid.set_size(510, 280);
     grid.set_position(14, 14);
-    grid.set_color(0xFF1E1E1E);
+    grid.set_color(anyui::theme::colors().window_bg);
     grid.set_columns(&[
         anyui::ColumnDef::new("Name").width(140),
         anyui::ColumnDef::new("Host").width(160),
@@ -2098,28 +1801,29 @@ fn show_site_manager() {
 
     // Buttons
     let btn_connect = anyui::Button::new("Verbinden");
+    btn_connect.set_color(anyui::theme::colors().accent);
     btn_connect.set_size(100, 30);
-    btn_connect.set_position(14, 306);
+    btn_connect.set_position(332, 310);
     panel.add(&btn_connect);
 
-    let btn_add = anyui::Button::new("Hinzufuegen");
+    let btn_add = anyui::Button::new("Hinzufügen");
     btn_add.set_size(100, 30);
-    btn_add.set_position(124, 306);
+    btn_add.set_position(10, 310);
     panel.add(&btn_add);
 
     let btn_edit = anyui::Button::new("Bearbeiten");
     btn_edit.set_size(100, 30);
-    btn_edit.set_position(234, 306);
+    btn_edit.set_position(116, 310);
     panel.add(&btn_edit);
 
-    let btn_delete = anyui::Button::new("Loeschen");
+    let btn_delete = anyui::Button::new("Löschen");
     btn_delete.set_size(100, 30);
-    btn_delete.set_position(344, 306);
+    btn_delete.set_position(222, 310);
     panel.add(&btn_delete);
 
-    let btn_close = anyui::Button::new("Schliessen");
+    let btn_close = anyui::Button::new("Schließen");
     btn_close.set_size(100, 30);
-    btn_close.set_position(14, 380);
+    btn_close.set_position(434, 310);
     panel.add(&btn_close);
 
     // Store sites in global static buffer for callbacks
@@ -2203,6 +1907,7 @@ fn show_site_manager() {
         populate_site_grid(&grid_c4, sites);
         // Update app state
         app().sites = sites.clone();
+        quick::sidebar();
     });
 
     dlg.on_close(|_| {});
@@ -2213,7 +1918,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
     let title = if editing {
         "Profil bearbeiten"
     } else {
-        "Neues Profil"
+        "Neuer Server"
     };
     let dlg = anyui::Window::new_with_flags(
         title,
@@ -2226,7 +1931,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
 
     let panel = anyui::View::new();
     panel.set_dock(anyui::DOCK_FILL);
-    panel.set_color(0xFF2D2D30);
+    panel.set_color(anyui::theme::colors().window_bg);
     dlg.add(&panel);
 
     let lbl_name = anyui::Label::new("Name:");
@@ -2386,6 +2091,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
         }
         populate_site_grid_inner(&pg, sites);
         app().sites = sites.clone();
+        quick::sidebar();
         dlg_c2.destroy();
     });
 
@@ -2398,75 +2104,18 @@ static mut SM_SITES: Option<Vec<SiteProfile>> = None;
 // ─── Connect Dialog ───────────────────────────────────────────────────────────
 
 fn show_connect_dialog() {
+    if !app().is_connected {
+        app().qc_host.focus();
+        return;
+    }
     let dlg = anyui::Window::new_with_flags(
-        "FTP Verbinden",
-        -1,
-        -1,
-        420,
-        270,
+        "Neue Verbindung", -1, -1, 332, 368,
         anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_NO_MAXIMIZE,
     );
-
-    let panel = anyui::View::new();
-    panel.set_dock(anyui::DOCK_FILL);
-    panel.set_color(0xFF2D2D30);
+    let quick::Connection { panel, host: fld_host, port: fld_port, user: fld_user,
+        pass: fld_pass, primary: btn_ok, secondary: btn_cancel } = quick::connection(&default_prefs(), "Abbrechen");
+    panel.set_position(28, 20);
     dlg.add(&panel);
-
-    let lbl_host = anyui::Label::new("Host:");
-    lbl_host.set_size(90, 24);
-    lbl_host.set_position(16, 20);
-    panel.add(&lbl_host);
-
-    let fld_host = anyui::TextField::new();
-    fld_host.set_size(290, 26);
-    fld_host.set_position(112, 18);
-    fld_host.set_placeholder("ftp.example.com");
-    panel.add(&fld_host);
-
-    let lbl_port = anyui::Label::new("Port:");
-    lbl_port.set_size(90, 24);
-    lbl_port.set_position(16, 58);
-    panel.add(&lbl_port);
-
-    let fld_port = anyui::TextField::new();
-    fld_port.set_size(80, 26);
-    fld_port.set_position(112, 56);
-    fld_port.set_text("21");
-    panel.add(&fld_port);
-
-    let lbl_user = anyui::Label::new("Benutzer:");
-    lbl_user.set_size(90, 24);
-    lbl_user.set_position(16, 98);
-    panel.add(&lbl_user);
-
-    let fld_user = anyui::TextField::new();
-    fld_user.set_size(290, 26);
-    fld_user.set_position(112, 96);
-    fld_user.set_placeholder("anonymous");
-    panel.add(&fld_user);
-
-    let lbl_pass = anyui::Label::new("Passwort:");
-    lbl_pass.set_size(90, 24);
-    lbl_pass.set_position(16, 138);
-    panel.add(&lbl_pass);
-
-    let fld_pass = anyui::TextField::new();
-    fld_pass.set_size(290, 26);
-    fld_pass.set_position(112, 136);
-    fld_pass.set_placeholder("(leer = anonym)");
-    fld_pass.set_password_mode(true);
-    panel.add(&fld_pass);
-
-    let btn_cancel = anyui::Button::new("Abbrechen");
-    btn_cancel.set_size(120, 32);
-    btn_cancel.set_position(16, 196);
-    panel.add(&btn_cancel);
-
-    let btn_ok = anyui::Button::new("Verbinden");
-    btn_ok.set_size(120, 32);
-    btn_ok.set_position(280, 196);
-    panel.add(&btn_ok);
-
     let dlg_c = dlg.clone();
     btn_cancel.on_click(move |_| {
         dlg_c.destroy();
@@ -2482,7 +2131,11 @@ fn show_connect_dialog() {
         let port_str = get_field_text(&fp);
         let user = get_field_text(&fu);
         let pass = get_field_text(&fpw);
-        let port: u16 = port_str.parse().unwrap_or(21);
+        let Some(port) = port_str.parse::<u16>().ok().filter(|v| *v != 0) else {
+            fp.focus();
+            return;
+        };
+        if host.is_empty() { fh.focus(); return; }
         do_connect(&host, port, &user, &pass);
         // Update quick connect fields
         let a = app();
@@ -2509,7 +2162,7 @@ fn show_rename_dialog(current_name: String, is_remote: bool) {
     );
     let panel = anyui::View::new();
     panel.set_dock(anyui::DOCK_FILL);
-    panel.set_color(0xFF2D2D30);
+    panel.set_color(anyui::theme::colors().window_bg);
     dlg.add(&panel);
 
     let lbl = anyui::Label::new("Neuer Name:");
@@ -2590,7 +2243,7 @@ fn show_new_folder_dialog(is_remote: bool) {
     );
     let panel = anyui::View::new();
     panel.set_dock(anyui::DOCK_FILL);
-    panel.set_color(0xFF2D2D30);
+    panel.set_color(anyui::theme::colors().window_bg);
     dlg.add(&panel);
 
     let lbl = anyui::Label::new("Ordnername:");
@@ -2755,7 +2408,7 @@ fn do_delete() {
         } else {
             anyui::MessageBox::show(
                 anyui::MessageBoxType::Alert,
-                "Loeschen fehlgeschlagen.",
+                "Löschen fehlgeschlagen.",
                 None,
             );
         }
@@ -2799,128 +2452,150 @@ fn main() {
 
     let prefs = load_prefs();
     let win = anyui::Window::new(
-        "anyzilla",
+        "anyZilla",
         prefs.win_x,
         prefs.win_y,
-        prefs.win_w,
-        prefs.win_h,
+        prefs.win_w.max(340),
+        prefs.win_h.max(400),
     );
 
+    win.set_min_size(340, 400);
+    let tc = anyui::theme::colors();
+
+    let sidebar = anyui::View::new();
+    sidebar.set_color(tc.sidebar_bg);
+    sidebar.set_dock(anyui::DOCK_LEFT);
+    sidebar.set_size(188, 610);
+    win.add(&sidebar);
     // ── Toolbar ───────────────────────────────────────────────────────────────
     let toolbar = anyui::Toolbar::new();
     toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(1100, 46);
-    toolbar.set_color(0xFF252526);
-    toolbar.set_padding(4, 4, 4, 4);
+    toolbar.set_size(960, 42);
+    toolbar.set_color(tc.window_bg);
+    toolbar.set_padding(9, 5, 9, 5);
 
+    let heading = toolbar.add_label("Dateien");
+    heading.set_size(132, 32);
+    heading.set_font_size(18);
+    heading.set_font(1);
+    heading.set_padding(6, 5, 0, 0);
+    let swap = toolbar.add_icon_button("");
+    swap.set_size(34, 32);
+    swap.set_flat_style(true);
+    swap.set_system_icon("arrows-exchange", IconType::Outline, tc.accent, 19);
+    swap.set_tooltip("Lokale Dateien oder Server anzeigen");
     let btn_sites = toolbar.add_icon_button("");
-    btn_sites.set_size(34, 34);
-    btn_sites.set_system_icon("server", IconType::Outline, 0xFF88AACC, 24);
-    btn_sites.set_tooltip("Site Manager");
+    btn_sites.set_size(34, 32);
+    btn_sites.set_flat_style(true);
+    btn_sites.set_system_icon("server", IconType::Outline, tc.text, 19);
+    btn_sites.set_tooltip("Server verwalten");
 
     let btn_connect = toolbar.add_icon_button("");
-    btn_connect.set_size(34, 34);
-    btn_connect.set_system_icon("plug", IconType::Outline, 0xFF88CC44, 24);
+    btn_connect.set_size(34, 32);
+    btn_connect.set_flat_style(true);
+    btn_connect.set_system_icon("plug", IconType::Outline, tc.text, 19);
     btn_connect.set_tooltip("Verbinden");
 
     let btn_disconnect = toolbar.add_icon_button("");
-    btn_disconnect.set_size(34, 34);
-    btn_disconnect.set_system_icon("plug-x", IconType::Outline, 0xFFCC4444, 24);
+    btn_disconnect.set_size(34, 32);
+    btn_disconnect.set_flat_style(true);
+    btn_disconnect.set_system_icon("plug-x", IconType::Outline, tc.text, 19);
     btn_disconnect.set_tooltip("Trennen");
     btn_disconnect.set_enabled(false);
 
-    let _ = toolbar.add_separator();
+    toolbar.add_label("").set_size(10, 32);
 
     let btn_upload = toolbar.add_icon_button("");
-    btn_upload.set_size(34, 34);
-    btn_upload.set_system_icon("upload", IconType::Outline, 0xFF4488CC, 24);
+    btn_upload.set_size(34, 32);
+    btn_upload.set_flat_style(true);
+    btn_upload.set_system_icon("upload", IconType::Outline, tc.accent, 19);
     btn_upload.set_tooltip("Hochladen (lokal -> remote)");
     btn_upload.set_enabled(false);
 
     let btn_download = toolbar.add_icon_button("");
-    btn_download.set_size(34, 34);
-    btn_download.set_system_icon("download", IconType::Outline, 0xFF44AACC, 24);
+    btn_download.set_size(34, 32);
+    btn_download.set_flat_style(true);
+    btn_download.set_system_icon("download", IconType::Outline, tc.accent, 19);
     btn_download.set_tooltip("Herunterladen (remote -> lokal)");
     btn_download.set_enabled(false);
 
-    let _ = toolbar.add_separator();
+    toolbar.add_label("").set_size(10, 32);
 
     let btn_delete = toolbar.add_icon_button("");
-    btn_delete.set_size(34, 34);
-    btn_delete.set_system_icon("trash", IconType::Outline, 0xFFCC6644, 24);
-    btn_delete.set_tooltip("Loeschen (Entf)");
+    btn_delete.set_size(34, 32);
+    btn_delete.set_flat_style(true);
+    btn_delete.set_system_icon("trash", IconType::Outline, tc.destructive, 19);
+    btn_delete.set_tooltip("Löschen (Entf)");
     btn_delete.set_enabled(false);
 
     let btn_rename = toolbar.add_icon_button("");
-    btn_rename.set_size(34, 34);
-    btn_rename.set_system_icon("pencil", IconType::Outline, 0xFFCCCCCC, 24);
+    btn_rename.set_size(34, 32);
+    btn_rename.set_flat_style(true);
+    btn_rename.set_system_icon("pencil", IconType::Outline, tc.text, 19);
     btn_rename.set_tooltip("Umbenennen (F2)");
     btn_rename.set_enabled(false);
 
     let btn_newfolder = toolbar.add_icon_button("");
-    btn_newfolder.set_size(34, 34);
-    btn_newfolder.set_system_icon("folder-plus", IconType::Outline, 0xFFDDAA44, 24);
+    btn_newfolder.set_size(34, 32);
+    btn_newfolder.set_flat_style(true);
+    btn_newfolder.set_system_icon("folder-plus", IconType::Outline, tc.text, 19);
     btn_newfolder.set_tooltip("Neuer Ordner (F7)");
     btn_newfolder.set_enabled(false);
 
-    let _ = toolbar.add_separator();
+    toolbar.add_label("").set_size(10, 32);
 
     let btn_refresh = toolbar.add_icon_button("");
-    btn_refresh.set_size(34, 34);
-    btn_refresh.set_system_icon("refresh", IconType::Outline, 0xFFAAAAAA, 24);
+    btn_refresh.set_size(34, 32);
+    btn_refresh.set_flat_style(true);
+    btn_refresh.set_system_icon("refresh", IconType::Outline, tc.text, 19);
     btn_refresh.set_tooltip("Aktualisieren");
 
-    let _ = toolbar.add_separator();
+    toolbar.add_label("").set_size(10, 32);
 
     let btn_log_toggle = toolbar.add_icon_button("");
-    btn_log_toggle.set_size(34, 34);
-    btn_log_toggle.set_system_icon("terminal", IconType::Outline, 0xFF888888, 24);
+    btn_log_toggle.set_size(34, 32);
+    btn_log_toggle.set_flat_style(true);
+    btn_log_toggle.set_system_icon("terminal", IconType::Outline, tc.text, 19);
     btn_log_toggle.set_tooltip("Log ein-/ausblenden");
 
-    let _ = toolbar.add_separator();
+    toolbar.add_label("").set_size(10, 32);
 
     let btn_hidden = toolbar.add_icon_button("");
-    btn_hidden.set_size(34, 34);
-    btn_hidden.set_system_icon("eye", IconType::Outline, 0xFF888888, 24);
+    btn_hidden.set_size(34, 32);
+    btn_hidden.set_flat_style(true);
+    btn_hidden.set_system_icon("eye", IconType::Outline, tc.text, 19);
     btn_hidden.set_tooltip("Versteckte Dateien ein-/ausblenden");
-
-    let btn_sort_name = toolbar.add_icon_button("");
-    btn_sort_name.set_size(34, 34);
-    btn_sort_name.set_system_icon("sort-ascending-letters", IconType::Outline, 0xFF888888, 24);
-    btn_sort_name.set_tooltip("Nach Name sortieren");
-
-    let btn_sort_size = toolbar.add_icon_button("");
-    btn_sort_size.set_size(34, 34);
-    btn_sort_size.set_system_icon("sort-ascending-numbers", IconType::Outline, 0xFF888888, 24);
-    btn_sort_size.set_tooltip("Nach Groesse sortieren");
-
-    let btn_sort_date = toolbar.add_icon_button("");
-    btn_sort_date.set_size(34, 34);
-    btn_sort_date.set_system_icon("calendar-event", IconType::Outline, 0xFF888888, 24);
-    btn_sort_date.set_tooltip("Nach Datum sortieren");
 
     win.add(&toolbar);
 
     // ── Menu Bar ─────────────────────────────────────────────────────────────
     let mut mb = anyui::MenuBarBuilder::new()
-        .menu("File")
-        .item(1, "Site Manager", 0)
+        .menu("Datei")
+        .item(1, "Server verwalten", 0)
         .separator()
-        .item(2, "Quit", 0)
+        .item(2, "Beenden", 0)
         .end_menu()
         .menu("Server")
-        .item(10, "Connect", 0)
-        .item(11, "Disconnect", 0)
+        .item(10, "Verbinden", 0)
+        .item(11, "Trennen", 0)
         .separator()
-        .item(12, "Refresh", 0)
+        .item(12, "Aktualisieren", 0)
         .end_menu()
         .menu("Transfer")
         .item(20, "Upload", 0)
         .item(21, "Download", 0)
+        .end_menu()
+        .menu("Sortieren")
+        .item(30, "Name", 0)
+        .item(31, "Größe", 0)
+        .item(32, "Datum", 0)
         .end_menu();
     let menu_data = mb.build();
     let menu = anyui::MenuBar::set(win.id(), menu_data);
     menu.on_item(|e| match e.item_id {
+        30 => cycle_sort(app().focus_pane, SortColumn::Name),
+        31 => cycle_sort(app().focus_pane, SortColumn::Size),
+        32 => cycle_sort(app().focus_pane, SortColumn::Date),
         1 => {
             show_site_manager();
         }
@@ -2961,102 +2636,34 @@ fn main() {
     });
 
     // ── Quick Connect Bar ────────────────────────────────────────────────────
-    let qc_bar = anyui::View::new();
-    qc_bar.set_dock(anyui::DOCK_TOP);
-    qc_bar.set_size(1100, 34);
-    qc_bar.set_color(0xFF2D2D30);
-
-    let qc_lbl_host = anyui::Label::new("Host:");
-    qc_lbl_host.set_size(36, 24);
-    qc_lbl_host.set_position(8, 5);
-    qc_lbl_host.set_text_color(0xFFAAAAAA);
-    qc_bar.add(&qc_lbl_host);
-
-    let qc_host = anyui::TextField::new();
-    qc_host.set_size(200, 24);
-    qc_host.set_position(48, 5);
-    qc_host.set_placeholder("ftp.example.com");
-    if !prefs.last_host.is_empty() {
-        qc_host.set_text(&prefs.last_host);
-    }
-    qc_bar.add(&qc_host);
-
-    let qc_lbl_port = anyui::Label::new("Port:");
-    qc_lbl_port.set_size(32, 24);
-    qc_lbl_port.set_position(258, 5);
-    qc_lbl_port.set_text_color(0xFFAAAAAA);
-    qc_bar.add(&qc_lbl_port);
-
-    let qc_port = anyui::TextField::new();
-    qc_port.set_size(50, 24);
-    qc_port.set_position(294, 5);
-    qc_port.set_text(&format!("{}", prefs.last_port));
-    qc_bar.add(&qc_port);
-
-    let qc_lbl_user = anyui::Label::new("User:");
-    qc_lbl_user.set_size(36, 24);
-    qc_lbl_user.set_position(354, 5);
-    qc_lbl_user.set_text_color(0xFFAAAAAA);
-    qc_bar.add(&qc_lbl_user);
-
-    let qc_user = anyui::TextField::new();
-    qc_user.set_size(140, 24);
-    qc_user.set_position(394, 5);
-    qc_user.set_placeholder("anonymous");
-    if !prefs.last_user.is_empty() {
-        qc_user.set_text(&prefs.last_user);
-    }
-    qc_bar.add(&qc_user);
-
-    let qc_lbl_pass = anyui::Label::new("Pass:");
-    qc_lbl_pass.set_size(36, 24);
-    qc_lbl_pass.set_position(544, 5);
-    qc_lbl_pass.set_text_color(0xFFAAAAAA);
-    qc_bar.add(&qc_lbl_pass);
-
-    let qc_pass = anyui::TextField::new();
-    qc_pass.set_size(140, 24);
-    qc_pass.set_position(584, 5);
-    qc_pass.set_password_mode(true);
-    if !prefs.last_pass.is_empty() {
-        qc_pass.set_text(&prefs.last_pass);
-    }
-    qc_bar.add(&qc_pass);
-
-    let qc_btn = anyui::Button::new("Verbinden");
-    qc_btn.set_size(90, 24);
-    qc_btn.set_position(738, 5);
-    qc_bar.add(&qc_btn);
-
-    let qc_btn_save = anyui::Button::new("Speichern");
-    qc_btn_save.set_size(80, 24);
-    qc_btn_save.set_position(838, 5);
-    qc_bar.add(&qc_btn_save);
-
-    win.add(&qc_bar);
-
+    let quick::Connection { panel: qc_bar, host: qc_host, port: qc_port, user: qc_user,
+        pass: qc_pass, primary: qc_btn, secondary: qc_btn_save } = quick::connection(&prefs, "Speichern");
     // ── Status bar ────────────────────────────────────────────────────────────
     let status_bar = anyui::View::new();
     status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(1100, 24);
-    status_bar.set_color(0xFF252525);
+    status_bar.set_size(960, 24);
+    status_bar.set_color(tc.sidebar_bg);
     let status_label = anyui::Label::new("Nicht verbunden");
     status_label.set_dock(anyui::DOCK_FILL);
-    status_label.set_color(0xFF252525);
-    status_label.set_text_color(0xFF888888);
-    status_label.set_padding(8, 0, 0, 0);
+    status_label.set_color(tc.sidebar_bg);
+    status_label.set_text_color(tc.text_secondary);
+    status_label.set_padding(12, 4, 0, 0);
     status_bar.add(&status_label);
     win.add(&status_bar);
 
     // ── Log panel ─────────────────────────────────────────────────────────────
     let log_view = anyui::View::new();
-    log_view.set_color(0xFF1A1A1A);
-    let log_editor = anyui::TextEditor::new(1100, 120);
+    log_view.set_color(tc.window_bg);
+    let log_editor = anyui::TextEditor::new(960, 120);
     log_editor.set_dock(anyui::DOCK_FILL);
-    log_editor.set_color(0xFF1A1A1A);
-    log_editor.set_text_color(0xFF88CC88);
+    log_editor.set_color(tc.window_bg);
+    log_editor.set_text_color(tc.text_secondary);
     log_editor.set_read_only(true);
     log_view.add(&log_editor);
+    log_view.set_dock(anyui::DOCK_BOTTOM);
+    log_view.set_size(960, 102);
+    log_view.set_visible(false);
+    win.add(&log_view);
 
     // ── Main split view (local / remote) ─────────────────────────────────────
     let split = anyui::SplitView::new();
@@ -3066,16 +2673,16 @@ fn main() {
 
     // Local pane
     let local_pane = anyui::View::new();
-    local_pane.set_color(0xFF1E1E1E);
+    local_pane.set_color(tc.window_bg);
     let local_path_bar = anyui::View::new();
     local_path_bar.set_dock(anyui::DOCK_TOP);
-    local_path_bar.set_size(500, 28);
-    local_path_bar.set_color(0xFF2D2D30);
+    local_path_bar.set_size(500, 34);
+    local_path_bar.set_color(tc.sidebar_bg);
     let local_path_label = anyui::Label::new("Lokal: /");
     local_path_label.set_dock(anyui::DOCK_FILL);
-    local_path_label.set_color(0xFF2D2D30);
-    local_path_label.set_text_color(0xFFCCCCCC);
-    local_path_label.set_padding(8, 0, 0, 0);
+    local_path_label.set_color(tc.sidebar_bg);
+    local_path_label.set_text_color(tc.text);
+    local_path_label.set_padding(12, 8, 0, 0);
     local_path_bar.add(&local_path_label);
     let local_path_field = anyui::TextField::new();
     local_path_field.set_dock(anyui::DOCK_FILL);
@@ -3084,29 +2691,31 @@ fn main() {
     local_pane.add(&local_path_bar);
     let local_grid = anyui::DataGrid::new(500, 500);
     local_grid.set_dock(anyui::DOCK_FILL);
-    local_grid.set_color(0xFF1E1E1E);
+    local_grid.set_color(tc.window_bg);
+    local_grid.set_style(anyui::STYLE_PLAIN_LIST, 1);
+    local_grid.set_row_height(34);
     local_grid.set_columns(&[
-        anyui::ColumnDef::new("Name").width(280),
-        anyui::ColumnDef::new("Groesse")
+        anyui::ColumnDef::new("Name").width(206),
+        anyui::ColumnDef::new("Größe")
             .width(80)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new("Datum").width(110),
+        anyui::ColumnDef::new("Datum").width(94),
     ]);
     local_pane.add(&local_grid);
     split.add(&local_pane);
 
     // Remote pane
     let remote_pane = anyui::View::new();
-    remote_pane.set_color(0xFF1E1E1E);
+    remote_pane.set_color(tc.window_bg);
     let remote_path_bar = anyui::View::new();
     remote_path_bar.set_dock(anyui::DOCK_TOP);
-    remote_path_bar.set_size(500, 28);
-    remote_path_bar.set_color(0xFF2D2D30);
+    remote_path_bar.set_size(500, 34);
+    remote_path_bar.set_color(tc.sidebar_bg);
     let remote_path_label = anyui::Label::new("Remote: (nicht verbunden)");
     remote_path_label.set_dock(anyui::DOCK_FILL);
-    remote_path_label.set_color(0xFF2D2D30);
-    remote_path_label.set_text_color(0xFFCCCCCC);
-    remote_path_label.set_padding(8, 0, 0, 0);
+    remote_path_label.set_color(tc.sidebar_bg);
+    remote_path_label.set_text_color(tc.text);
+    remote_path_label.set_padding(12, 8, 0, 0);
     remote_path_bar.add(&remote_path_label);
     let remote_path_field = anyui::TextField::new();
     remote_path_field.set_dock(anyui::DOCK_FILL);
@@ -3115,33 +2724,73 @@ fn main() {
     remote_pane.add(&remote_path_bar);
     let remote_grid = anyui::DataGrid::new(500, 500);
     remote_grid.set_dock(anyui::DOCK_FILL);
-    remote_grid.set_color(0xFF1E1E1E);
+    remote_grid.set_color(tc.window_bg);
+    remote_grid.set_style(anyui::STYLE_PLAIN_LIST, 1);
+    remote_grid.set_row_height(34);
     remote_grid.set_columns(&[
-        anyui::ColumnDef::new("Name").width(280),
-        anyui::ColumnDef::new("Groesse")
+        anyui::ColumnDef::new("Name").width(206),
+        anyui::ColumnDef::new("Größe")
             .width(80)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new("Datum").width(110),
+        anyui::ColumnDef::new("Datum").width(94),
     ]);
+    remote_grid.set_visible(false);
+    remote_path_bar.set_visible(false);
     remote_pane.add(&remote_grid);
+    remote_pane.add(&qc_bar);
     split.add(&remote_pane);
 
-    // ── Vertical split: file panes (top) + log (bottom) ─────────────────────
-    let vsplit = anyui::SplitView::new();
-    vsplit.set_dock(anyui::DOCK_FILL);
-    vsplit.set_orientation(anyui::ORIENTATION_VERTICAL);
-    vsplit.set_split_ratio(75);
-    vsplit.set_min_split(30);
-    vsplit.set_max_split(95);
-    vsplit.set_resizable(true);
-    vsplit.add(&split);
-    vsplit.add(&log_view);
-    win.add(&vsplit);
+    win.add(&split);
+    let compact = split.clone();
+    let local_pane_c = local_pane.clone();
+
+    swap.on_click(move |_| {
+        let local_only = local_pane_c.get_size().0 == 0;
+        compact.set_split_ratio(if local_only { 100 } else { 0 });
+        local_pane_c.set_visible(local_only);
+    });
+    let layout_split = split.clone();
+    let local = local_grid.clone();
+    let remote = remote_grid.clone();
+    let fit = move || {
+        for grid in [&local, &remote] {
+            let width = grid.get_size().0;
+            if width > 0 {
+                grid.set_column_width(0, width.saturating_sub(190).max(125));
+            }
+        }
+        quick::position();
+    };
+    let mut last_sizes = (0,(0,0));
+    let on_split = fit.clone();
+    split.on_split_changed(move |_| on_split());
+    let first = fit.clone();
+    let after_layout = fit.clone();
+    let side = sidebar.clone();
+    let arrange = move |w: u32| {
+        side.set_visible(w >= 820);
+        swap.set_visible(w < 620);
+        local_pane.set_visible(w >= 620);
+        layout_split.set_split_ratio(if w < 620 { 0 } else { 50 });
+        layout_split.set_resizable(w >= 620);
+        layout_split.set_max_split(100 - (29500 / (w - if w >= 820 {188} else {0}).max(620)));
+    };
+    arrange(prefs.win_w.max(340));
+    let window = win.clone();
+    win.on_resize(move |_| {
+        let (w,h) = window.get_size();
+        if h < 510 && app().log_visible {
+            app().log_visible = false;
+            app().log_view.set_visible(false);
+        }
+        arrange(w);
+        fit();
+    });
 
     // Context menus (extended with sort options)
-    let local_menu = anyui::ContextMenu::new("Hochladen|Umbenennen|Loeschen|Neuer Ordner|Aktualisieren|-|Sort: Name|Sort: Groesse|Sort: Datum|Pfad bearbeiten");
+    let local_menu = anyui::ContextMenu::new("Hochladen|Umbenennen|Löschen|Neuer Ordner|Aktualisieren|-|Sort: Name|Sort: Größe|Sort: Datum|Pfad bearbeiten");
     local_grid.set_context_menu(&local_menu);
-    let remote_menu = anyui::ContextMenu::new("Herunterladen|Umbenennen|Loeschen|Neuer Ordner|Aktualisieren|-|Sort: Name|Sort: Groesse|Sort: Datum|Pfad bearbeiten");
+    let remote_menu = anyui::ContextMenu::new("Herunterladen|Umbenennen|Löschen|Neuer Ordner|Aktualisieren|-|Sort: Name|Sort: Größe|Sort: Datum|Pfad bearbeiten");
     remote_grid.set_context_menu(&remote_menu);
 
     // ── Initialize App State ──────────────────────────────────────────────────
@@ -3155,7 +2804,10 @@ fn main() {
             local_dir: home.clone(),
             local_files: Vec::new(),
             focus_pane: 0,
-            log_visible: true,
+            log_visible: false,
+            sidebar: sidebar.clone(),
+            form: qc_bar.clone(),
+            remote_pane: remote_pane.clone(),
             is_connected: false,
             startup_timer_id: 0,
             poll_timer_id: 0,
@@ -3200,6 +2852,7 @@ fn main() {
 
     // ── Toolbar Callbacks ─────────────────────────────────────────────────────
 
+    quick::sidebar();
     btn_sites.on_click(|_| {
         show_site_manager();
     });
@@ -3236,7 +2889,10 @@ fn main() {
             );
             return;
         }
-        let port: u16 = port_str.parse().unwrap_or(21);
+        let Some(port) = port_str.parse::<u16>().ok().filter(|v| *v > 0) else {
+            anyui::MessageBox::show(anyui::MessageBoxType::Alert, "Ungültiger Port", None);
+            return;
+        };
         let profile = SiteProfile {
             name: host.clone(),
             host: host.clone(),
@@ -3248,6 +2904,7 @@ fn main() {
         let a = app();
         a.sites.push(profile);
         save_sites(&a.sites);
+        quick::sidebar();
         log_line(&format!("Profil gespeichert: {}", host));
     });
 
@@ -3293,8 +2950,13 @@ fn main() {
 
     btn_log_toggle.on_click(|_| {
         let a = app();
+        if !a.log_visible && !a.is_connected && a.win.get_size().1 < 510 {
+            a.status_label.set_text("Für das Protokoll das Fenster höher ziehen.");
+            return;
+        }
         a.log_visible = !a.log_visible;
         a.log_view.set_visible(a.log_visible);
+        quick::position();
     });
 
     btn_hidden.on_click(|_| {
@@ -3308,16 +2970,6 @@ fn main() {
             WORKER_CMD.store(CMD_LIST, Ordering::Release);
             spawn_worker();
         }
-    });
-
-    btn_sort_name.on_click(|_| {
-        cycle_sort(app().focus_pane, SortColumn::Name);
-    });
-    btn_sort_size.on_click(|_| {
-        cycle_sort(app().focus_pane, SortColumn::Size);
-    });
-    btn_sort_date.on_click(|_| {
-        cycle_sort(app().focus_pane, SortColumn::Date);
     });
 
     // Path label click → toggle path editing
@@ -3548,18 +3200,25 @@ fn main() {
     });
 
     // ── Initial Load + Poll Timer ─────────────────────────────────────────────
-    let startup_timer_id = anyui::set_timer(100, || {
+    let startup_timer_id = anyui::set_timer(100, move || {
         let tid = app().startup_timer_id;
         anyui::kill_timer(tid);
         app().startup_timer_id = 0;
+        first();
         refresh_local();
-        log_line("anyzilla bereit. Verbindung ueber Toolbar herstellen.");
+        log_line("Bereit für eine Verbindung.");
     });
     app().startup_timer_id = startup_timer_id;
 
     // Poll worker results every 200ms
-    let poll_id = anyui::set_timer(200, || {
+    let poll_id = anyui::set_timer(200, move || {
+        let sizes = (app().local_grid.get_size().0, app().remote_pane.get_size());
+        if sizes != last_sizes {
+            last_sizes = sizes;
+            after_layout();
+        }
         poll_worker();
+
     });
     app().poll_timer_id = poll_id;
 

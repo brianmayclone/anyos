@@ -80,6 +80,8 @@ pub const STYLE_FILTER_STRENGTH: u32 = 10;
 pub const STYLE_FILTER_QUALITY: u32 = 11;
 /// One-based UTF-8 byte position of a caption's access key. Zero hides the cue.
 pub const STYLE_MNEMONIC: u32 = 12;
+/// Display a DataGrid as a list with rounded selection and no grid lines.
+pub const STYLE_PLAIN_LIST: u32 = 13;
 
 // ── Orientation constants ───────────────────────────────────────────
 

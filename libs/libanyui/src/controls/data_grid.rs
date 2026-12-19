@@ -1019,6 +1019,7 @@ impl Control for DataGrid {
 
         let col_count = self.columns.len();
         let summary = hdr_h == 0 && col_count == 1;
+        let plain = self.base.style.plain_list;
 
         // ── Data rows (scrolled) ──
         let viewport_h = data_view_h as i32;
@@ -1034,7 +1035,7 @@ impl Control for DataGrid {
 
                 // Row background
                 let selected = self.is_row_selected(data_row);
-                if summary && (selected || Some(vis_row) == self.hovered_row) {
+                if (summary || plain) && (selected || Some(vis_row) == self.hovered_row) {
                     let inset = crate::theme::scale(5);
                     let color = if selected { tc.selection } else { tc.control_hover };
                     crate::draw::fill_rounded_rect(
@@ -1053,7 +1054,7 @@ impl Control for DataGrid {
                         rh_u,
                         tc.control_hover,
                     );
-                } else if !summary && vis_row % 2 == 1 {
+                } else if !summary && !plain && vis_row % 2 == 1 {
                     crate::draw::fill_rect(&data_clip, x, row_y, data_view_w, rh_u, tc.alt_row_bg);
                 }
 
@@ -1306,6 +1307,7 @@ impl Control for DataGrid {
                     col_x += col_w_s as i32;
                 }
 
+                if plain { continue; }
                 // Row separator
                 let inset = if summary { crate::theme::scale(16) } else { 0 };
                 crate::draw::fill_rect(
@@ -1355,6 +1357,7 @@ impl Control for DataGrid {
             }
 
             col_x += col_w_s as i32;
+            if plain { continue; }
             // Column separator line
             let sep_h = (hdr_h + self.row_count as u32 * crate::theme::scale(self.row_height))
                 .min(hdr_h + data_view_h);
