@@ -79,7 +79,7 @@ fn main() {
                 if next.is_none() && !uri.is_empty() {
                     return error(BAD_ADDRESS);
                 }
-                if let Some(Driver::Usb(id)) = &next {
+                if let Some(Driver::Usb(id, _)) = &next {
                     if printing::usb_printers().iter().filter(|n| *n == id).count() != 1 {
                         return error(BAD_ADDRESS);
                     }
@@ -164,25 +164,35 @@ fn deliver() {
     let id = (item.id & 0x7fff_ffff).max(1);
     let rendered;
     let data = if item.printer.text() {
-        let Some(ps) = driver::postscript(&item.document.0) else {
+        let encode = match item.printer.format() {
+            ipp::Format::PostScript => driver::postscript,
+            ipp::Format::Pcl5 => driver::pcl5,
+            ipp::Format::Pdf => return,
+        };
+        let Some(encoded) = encode(&item.document.0) else {
             return;
         };
-        rendered = queue::Document(ps);
+        rendered = queue::Document(encoded);
         rendered.0.as_slice()
     } else {
         item.document.0.as_slice()
     };
     let (ip, port, header) = match &item.printer {
-        Driver::Usb(device) => {
+        Driver::Usb(device, _) => {
             DELIVERED.store(printing::usb_send(*device, data), Ordering::Release);
             return;
         }
-        Driver::Socket(ip, port) => (*ip, *port, alloc::vec![]),
-        Driver::Ipp(p, ps) => {
+        Driver::Socket(ip, port, _) => (*ip, *port, alloc::vec![]),
+        Driver::Ipp(p, format) => {
             let Some(ip) = p.resolve(net::dns) else {
                 return;
             };
-            (ip, p.port, p.header(id, data.len(), *ps))
+            // The configured queue may point at a different printer now.
+            if *format == ipp::Format::Pcl5 && !printing::probe_resolved(p, ip).is_ok_and(|a| a.pcl)
+            {
+                return;
+            }
+            (ip, p.port, p.header(id, data.len(), *format))
         }
     };
     let sock = net::tcp_connect(&ip, port, 3000);

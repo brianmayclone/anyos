@@ -8,6 +8,8 @@ FORMATS = {
     "/ps": (b"application/postscript",),
     "/pdf": (b"application/pdf",),
     "/both": (b"application/postscript", b"application/pdf"),
+    "/pcl": (b"application/vnd.hp-PCL",),
+    "/pclxl": (b"application/vnd.hp-PCLXL",),
     "/raster": (b"image/pwg-raster",),
 }
 

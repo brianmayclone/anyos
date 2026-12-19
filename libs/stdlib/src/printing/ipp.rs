@@ -7,6 +7,21 @@ use alloc::{
     vec,
     vec::Vec,
 };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Pdf,
+    PostScript,
+    Pcl5,
+}
+impl Format {
+    fn mime(self) -> &'static str {
+        match self {
+            Self::Pdf => "application/pdf",
+            Self::PostScript => "application/postscript",
+            Self::Pcl5 => "application/vnd.hp-PCL",
+        }
+    }
+}
 #[derive(Clone)]
 pub struct Printer {
     host: String,
@@ -54,10 +69,10 @@ impl Printer {
     }
     #[cfg(test)]
     pub fn prefix(&self, id: u32, size: usize) -> Vec<u8> {
-        self.header(id, size, false)
+        self.header(id, size, Format::Pdf)
     }
-    pub fn header(&self, id: u32, size: usize, ps: bool) -> Vec<u8> {
-        self.request(id, size, Some(ps))
+    pub fn header(&self, id: u32, size: usize, format: Format) -> Vec<u8> {
+        self.request(id, size, Some(format))
     }
     pub fn query(&self, id: u32) -> Vec<u8> {
         self.request(id, 0, None)
@@ -75,9 +90,9 @@ impl Printer {
         let mut ip = [0; 4];
         (dns(&self.host, &mut ip) == 0 && unicast(ip.into())).then_some(ip)
     }
-    fn request(&self, id: u32, size: usize, postscript: Option<bool>) -> Vec<u8> {
+    fn request(&self, id: u32, size: usize, document: Option<Format>) -> Vec<u8> {
         let host = format!("{}:{}", self.host, self.port);
-        let mut op = vec![1, 1, 0, if postscript.is_some() { 2 } else { 11 }];
+        let mut op = vec![1, 1, 0, if document.is_some() { 2 } else { 11 }];
         op.extend_from_slice(&id.to_be_bytes());
         op.push(1);
         attr(&mut op, 0x47, "attributes-charset", "utf-8");
@@ -88,17 +103,8 @@ impl Printer {
             "printer-uri",
             &format!("ipp://{}/{}", host, self.path),
         );
-        if let Some(ps) = postscript {
-            attr(
-                &mut op,
-                0x49,
-                "document-format",
-                if ps {
-                    "application/postscript"
-                } else {
-                    "application/pdf"
-                },
-            );
+        if let Some(format) = document {
+            attr(&mut op, 0x49, "document-format", format.mime());
         } else {
             attr(
                 &mut op,
@@ -136,6 +142,7 @@ fn unicast(ip: core::net::Ipv4Addr) -> bool {
 pub struct Attributes {
     pub pdf: bool,
     pub postscript: bool,
+    pub pcl: bool,
     pub job: bool,
 }
 
@@ -208,8 +215,9 @@ fn parse(body: &[u8], id: u32) -> Option<Attributes> {
             && tag == 0x49
             && (name == b"document-format-supported" || (name.is_empty() && formats));
         if formats {
-            result.pdf |= value.eq_ignore_ascii_case(b"application/pdf");
-            result.postscript |= value.eq_ignore_ascii_case(b"application/postscript");
+            result.pdf |= value.eq_ignore_ascii_case(Format::Pdf.mime().as_bytes());
+            result.postscript |= value.eq_ignore_ascii_case(Format::PostScript.mime().as_bytes());
+            result.pcl |= value.eq_ignore_ascii_case(Format::Pcl5.mime().as_bytes());
         }
         if group == 2 && tag == 0x21 && name == b"job-id" {
             result.job = i32::from_be_bytes(value.try_into().ok()?) > 0;

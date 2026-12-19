@@ -167,17 +167,23 @@ fn choose_explicit_driver() {
     }
     assert!(matches!(
         Driver::parse("usb://1234:ABcd"),
-        Some(Driver::Usb(0x1234abcd))
+        Some(Driver::Usb(0x1234abcd, ipp::Format::PostScript))
     ));
     assert!(matches!(
         Driver::parse("socket://192.0.2.1"),
-        Some(Driver::Socket([192, 0, 2, 1], 9100))
+        Some(Driver::Socket(
+            [192, 0, 2, 1],
+            9100,
+            ipp::Format::PostScript
+        ))
     ));
-    let Driver::Ipp(p, true) = Driver::parse("ps+ipp://192.0.2.1/ipp/print").unwrap() else {
+    let Driver::Ipp(p, ipp::Format::PostScript) =
+        Driver::parse("ps+ipp://192.0.2.1/ipp/print").unwrap()
+    else {
         panic!()
     };
     assert!(p
-        .header(1, 10, true)
+        .header(1, 10, ipp::Format::PostScript)
         .windows(b"application/postscript".len())
         .any(|x| x == b"application/postscript"));
 }
@@ -249,7 +255,7 @@ fn ipp_name_resolution_preserves_authority() {
         }),
         None
     );
-    for req in [p.header(1, 10, true), p.query(2)] {
+    for req in [p.header(1, 10, ipp::Format::PostScript), p.query(2)] {
         let contents = String::from_utf8_lossy(&req);
         assert!(contents.contains("Host: laser-01.example.org:8631\r\n"));
         assert!(contents.contains("ipp://laser-01.example.org:8631/ipp/print"));
@@ -299,6 +305,7 @@ fn ipp_format_groups_and_continuations() {
         Some(Ok(ipp::Attributes {
             pdf: true,
             postscript: true,
+            pcl: false,
             job: false
         }))
     );
@@ -311,4 +318,85 @@ fn ipp_format_groups_and_continuations() {
     assert!(!ipp::attributes(&reply(4, false), 11).unwrap().unwrap().pdf);
     *msg.last_mut().unwrap() = 0x49;
     assert_eq!(ipp::attributes(&msg, 11), Some(Err(())));
+}
+
+#[test]
+fn pcl5_text_only_and_page_boundaries() {
+    use driver::pcl5;
+    let header = b"\x1bE\x1b(0N\x1b(s0p10h12v0s0b3T\x1b&l6D";
+    let job = pcl5("größer\tü\r\nOK\n".as_bytes()).unwrap();
+    assert_eq!(
+        job.strip_prefix(header.as_slice()).unwrap(),
+        b"gr\xf6\xdfer  \xfc\r\nOK\x0c\x1bE"
+    );
+    for invalid in [
+        b"".as_slice(),
+        b"\x1bE",
+        b"a\x0cb",
+        b"\0",
+        "€".as_bytes(),
+        b"\xff",
+    ] {
+        assert!(pcl5(invalid).is_none());
+    }
+    for (lines, pages) in [(1, 1), (57, 1), (58, 1), (59, 2), (116, 2), (5800, 100)] {
+        let job = pcl5("row\n".repeat(lines).as_bytes()).unwrap();
+        assert_eq!(job.iter().filter(|&&b| b == 12).count(), pages);
+    }
+    assert!(pcl5(&[10; 5801]).is_none());
+    let wide = pcl5(&[b'x'; 77]).unwrap();
+    assert!(wide.ends_with(b"x\r\nx\x0c\x1bE"));
+}
+#[test]
+fn pcl5_requires_explicit_selection() {
+    use driver::Driver;
+    use ipp::Format;
+    for uri in [
+        "pcl5+usb://ab01:1234",
+        "pcl5+socket://192.0.2.1:9100",
+        "pcl5+ipp://printer.example.org/ipp/print",
+    ] {
+        let d = Driver::parse(uri).unwrap();
+        assert_eq!(d.format(), Format::Pcl5);
+        assert!(d.text());
+        assert_ne!(Driver::parse(&uri[5..]).unwrap().format(), Format::Pcl5);
+    }
+    for uri in [
+        "pcl5+ps+ipp://laser/p",
+        "pcl5+pcl5+socket://192.0.2.1",
+        "pcl5+usb://aa:bb",
+        "pcl5+ipp://laser",
+        "pcl5+socket://192.0.2.1/print",
+    ] {
+        assert!(Driver::parse(uri).is_none());
+    }
+    let header = ipp::Printer::parse("ipp://laser/p")
+        .unwrap()
+        .header(23, 7, Format::Pcl5);
+    assert!(header.ends_with(b"application/vnd.hp-PCL\x03"));
+}
+#[test]
+fn pcl_format_is_not_pclxl_or_a_generic_raw_queue() {
+    for (fmt, ok) in [
+        ("application/vnd.hp-PCL", true),
+        ("application/vnd.hp-pcl", true),
+        ("application/vnd.hp-PCLXL", false),
+        ("application/octet-stream", false),
+        ("application/pcl", false),
+    ] {
+        let mut body =
+            b"\x01\x01\0\0\0\0\0\x0b\x01\x04\x49\0\x19document-format-supported".to_vec();
+        body.extend_from_slice(&(fmt.len() as u16).to_be_bytes());
+        body.extend_from_slice(fmt.as_bytes());
+        body.push(3);
+        let mut reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        reply.extend(body);
+        let data = ipp::attributes(&reply, 11).unwrap().unwrap();
+        assert_eq!(data.pcl, ok);
+        assert!(!data.pdf && !data.postscript);
+    }
 }

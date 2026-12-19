@@ -8,7 +8,8 @@ or IPv4 address and click **Apply**. The system asks the selected printer
 for its supported formats without sending a document. It selects PDF when
 available, otherwise PostScript. If the printer reports neither format or
 the query fails, the previous default stays in place. Choose a specific
-driver manually to override this preference or configure an offline printer.
+driver manually to override this preference. An IPP printer using PCL 5
+must be reachable during setup.
 
 The system keeps one default printer across restarts. Choosing **None**
 disables delivery.
@@ -17,9 +18,9 @@ Configuration changes wait until there are no queued or sending jobs.
 | Driver | Address in Settings | Input |
 | --- | --- | --- |
 | IPP · PDF | DNS name or IPv4 address, optionally with port and queue path | Printer-ready PDF |
-| IPP · PostScript | DNS name or IPv4 address, optionally with port and queue path | Plain text |
-| JetDirect · PostScript | Numeric IPv4 address, optionally with port | Plain text |
-| USB · PostScript | Connect the printer and select its vendor and product ID | Plain text |
+| IPP · PostScript or PCL 5 | DNS name or IPv4 address, optionally with port and queue path | Plain text |
+| JetDirect · PostScript or PCL 5 | Numeric IPv4 address, optionally with port | Plain text |
+| USB · PostScript or PCL 5 | Connect the printer and select its vendor and product ID | Plain text |
 
 IPP defaults to port 631 and path `/ipp/print`. For example, enter
 `printer.example.org` or `printer.example.org:8631/printers/laser`.
@@ -36,12 +37,25 @@ USB enumeration on x86-64 covers printer class 7, subclass 1, protocols 1
 and 2 with a bulk OUT endpoint on the default interface setting. Reopen
 the page after connecting a printer. Two connected printers with the same
 vendor and product IDs cannot be addressed separately. Disconnect one to
-continue. A listed USB interface does not guarantee PostScript support.
-IPP-over-USB, vendor raster protocols and PCL require other drivers.
+continue. Check the manual for PostScript or PCL 5 support before selecting
+a USB or JetDirect driver. IPP-over-USB, vendor raster protocols and
+PCL XL require other drivers.
+
+### Use a PCL 5 printer
+
+Select **PCL 5** explicitly when the printer manual confirms this language.
+Automatic detection never assumes PCL 5 support. For IPP, the printer must
+also advertise [application/vnd.hp-PCL](https://www.iana.org/assignments/media-types/application/vnd.hp-PCL).
+That format alone does not identify a PCL version. If the printer reports
+only PCL XL or raw binary data, setup fails. The spooler repeats the
+check at the resolved address for each IPP job. If it fails, the job is
+marked Failed before any document bytes leave the spooler.
+
+### Command line
 
 Administrators can also run one of these commands with their own address.
-The documentation addresses are examples. Use `probe` to check PDF and
-PostScript support without saving. Use `auto` to query and save.
+The documentation addresses are examples. Use `probe` to check PDF,
+PostScript and PCL support without saving. Use `auto` to query and save.
 
 ```sh
 print probe ipp://printer.example.org/ipp/print
@@ -49,8 +63,11 @@ print auto ipp://printer.example.org/ipp/print
 print setup ipp://192.0.2.10:631/ipp/print
 print setup ps+ipp://192.0.2.11/ipp/print
 print setup socket://192.0.2.12:9100
+print setup pcl5+ipp://printer.example.org/ipp/print
+print setup pcl5+socket://192.0.2.13:9100
 print usb
 print setup usb://1234:abcd
+print setup pcl5+usb://1234:abcd
 print setup off
 ```
 
@@ -91,11 +108,15 @@ retries automatically.
 ## Formats and limits
 
 The PDF driver forwards up to 8 MiB after checking the header and end
-marker. The PostScript driver creates pages from UTF-8 text with printable
-Latin-1 characters, tabs and line breaks. It uses Courier, wraps at 80
-columns and fits 60 lines per page. Input is limited to 256 KiB. Documents
-over 100 generated pages fail before transmission. PDF conversion and
-arbitrary PostScript submission are unavailable.
+marker. Both text drivers accept UTF-8 text with printable Latin-1
+characters, tabs and line breaks. PostScript uses Courier with 80 columns
+and 60 lines per page. The [PCL 5 driver](https://www.hp.com/ctg/Manual/bpl13205.pdf)
+selects ISO Latin-1, fixed-pitch Courier and six lines per inch. It wraps at
+76 columns and starts a new page after 58 lines, keeping the printer’s
+paper size. Use A4 or Letter. Text input is limited to 256 KiB. Documents
+over 100 generated pages fail before transmission. The spooler rejects
+embedded printer control characters. PDF conversion and arbitrary
+PostScript or PCL submission are unavailable.
 
 Jobs disappear when `spoold` stops. Incomplete uploads expire after
 one minute, held documents after 15 minutes and finished records after
@@ -132,7 +153,7 @@ response with the received request ID and a positive job ID before checking
 for Accepted. These tests require no physical output.
 
 For a local IPP fixture, start `python3 tests/printing/ipp_sink.py` on
-the host. It prints a random loopback port and four queue paths. Use a
+the host. It prints a random loopback port and six queue paths. Use a
 disposable QEMU guest with user networking and access to host loopback.
 In the following commands replace PORT with the printed number.
 
@@ -143,8 +164,12 @@ print printer
 print auto ipp://10.0.2.2:PORT/both
 print auto ipp://10.0.2.2:PORT/raster
 print printer
+print setup pcl5+ipp://10.0.2.2:PORT/pcl
+print setup pcl5+ipp://10.0.2.2:PORT/pclxl
+print printer
 ```
 
 The first saved queue should use PostScript. The dual-format queue should
 select PDF. The raster-only queue should fail and leave the dual-format
-queue selected. The fixture discards documents. Stop it with Ctrl+C.
+queue selected. Explicit PCL 5 setup should accept `/pcl` and reject
+`/pclxl` while keeping `/pcl` selected. The fixture discards documents. Stop it with Ctrl+C.

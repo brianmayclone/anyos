@@ -22,7 +22,10 @@ fn run() -> Result<(), &'static str> {
             } else {
                 printing::probe(arg)?
             };
-            println!("PDF {} · PostScript {}", attrs.pdf, attrs.postscript);
+            println!(
+                "PDF {} · PostScript {} · PCL {}",
+                attrs.pdf, attrs.postscript, attrs.pcl
+            );
             if cmd == "auto" {
                 println!("Printer saved")
             }

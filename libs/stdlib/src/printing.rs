@@ -164,6 +164,14 @@ pub fn serve(buf: &mut [u8], handle: impl FnOnce(u16, &[u8]) -> Vec<u8>) -> Resu
 
 /// Configure the system default. Empty disconnects the printer.
 pub fn configure(endpoint: &str) -> Result<(), &'static str> {
+    if let Some(addr) = endpoint.strip_prefix("pcl5+ipp://") {
+        if crate::process::getuid() != 0 {
+            return Err("Administrator account required");
+        }
+        if !probe(&alloc::format!("ipp://{}", addr))?.pcl {
+            return Err("Printer does not advertise PCL");
+        }
+    }
     let mut message = vec![SET_PRINTER];
     message.extend_from_slice(endpoint.as_bytes());
     call(&message).map(|_| ())
@@ -195,9 +203,16 @@ pub fn usb_send(id: u32, data: &[u8]) -> bool {
 /// Ask only the selected destination about its document formats. This sends
 /// no job and does not change any system settings. Run on a worker thread.
 pub fn probe(uri: &str) -> Result<ipp::Attributes, &'static str> {
-    use crate::{net, sys};
+    use crate::net;
     let p = ipp::Printer::parse(uri).ok_or("Invalid IPP address")?;
     let ip = p.resolve(net::dns).ok_or("Cannot resolve printer name")?;
+    probe_resolved(&p, ip)
+}
+
+/// Allow the spooler to check the same resolved address it will send to.
+#[doc(hidden)]
+pub fn probe_resolved(p: &ipp::Printer, ip: [u8; 4]) -> Result<ipp::Attributes, &'static str> {
+    use crate::{net, sys};
     let id = (sys::uptime_ms() & 0x7fff_ffff).max(1);
     let request = p.query(id);
     let sock = net::tcp_connect(&ip, p.port, 3000);

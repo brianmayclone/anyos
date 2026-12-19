@@ -14,7 +14,7 @@ pub(super) fn build(panel: &ui::View) {
     let address = address.trim();
     let editable = process::getuid() == 0;
     let mut items = format!(
-        "{}|IPP · {}|IPP · PDF|IPP · PostScript|JetDirect · PostScript",
+        "{}|IPP · {}|IPP · PDF|IPP · PostScript|IPP · PCL 5|JetDirect · PostScript|JetDirect · PCL 5",
         t("None"),
         t("Automatic")
     );
@@ -22,22 +22,33 @@ pub(super) fn build(panel: &ui::View) {
     for id in printing::usb_printers() {
         let suffix = format!("{:04x}:{:04x}", id >> 16, id & 65535);
         items.push_str(&format!("|USB {} · PostScript", suffix));
-        usb.push(format!("usb://{}", suffix))
+        usb.push(format!("usb://{}", suffix));
+        items.push_str(&format!("|USB {} · PCL 5", suffix));
+        usb.push(format!("pcl5+usb://{}", suffix));
     }
     let mut index = 0;
     let mut host = "";
-    for (i, prefix) in ["ipp://", "ps+ipp://", "socket://"].iter().enumerate() {
+    for (i, prefix) in [
+        "ipp://",
+        "ps+ipp://",
+        "pcl5+ipp://",
+        "socket://",
+        "pcl5+socket://",
+    ]
+    .iter()
+    .enumerate()
+    {
         if let Some(rest) = address.strip_prefix(prefix) {
             index = i + 2;
             host = rest;
         }
     }
-    if address.starts_with("usb://") {
+    if address.starts_with("usb://") || address.starts_with("pcl5+usb://") {
         if let Some(pos) = usb.iter().position(|u| u == address) {
-            index = pos + 5;
+            index = pos + 7;
         } else {
             items.push_str(&format!("|USB · {}", t("Disconnected")));
-            index = usb.len() + 5;
+            index = usb.len() + 7;
             usb.push(String::from(address))
         }
     }
@@ -74,10 +85,10 @@ pub(super) fn build(panel: &ui::View) {
     status.set_text_color(layout::text_dim());
     actions.add(&status);
     let update = move |idx| {
-        field.set_enabled(editable && matches!(idx, 1..=4));
+        field.set_enabled(editable && matches!(idx, 1..=6));
         field.set_placeholder(match idx {
-            1..=3 => "printer.example.org/ipp/print",
-            4 => "192.0.2.10:9100",
+            1..=4 => "printer.example.org/ipp/print",
+            5 | 6 => "192.0.2.10:9100",
             _ => "",
         });
         status.set_text(t(if !editable {
@@ -87,7 +98,9 @@ pub(super) fn build(panel: &ui::View) {
                 0 => "Select a printer to enable delivery",
                 1 => "Detect formats · unencrypted network",
                 2 => "PDF documents · unencrypted network",
-                3 | 4 => "Text documents · unencrypted network",
+                3 | 5 => "Text documents · unencrypted network",
+                4 | 6 => "Requires PCL 5 · unencrypted network",
+                n if n % 2 == 0 => "Text documents · USB PCL 5 printer",
                 _ => "Text documents · USB PostScript printer",
             }
         }));
@@ -107,9 +120,13 @@ pub(super) fn build(panel: &ui::View) {
             .trim();
         let endpoint = match dd.selected_index() {
             0 => String::new(),
-            1..=3 => format!(
+            1..=4 => format!(
                 "{}ipp://{}{}",
-                if dd.selected_index() == 3 { "ps+" } else { "" },
+                match dd.selected_index() {
+                    3 => "ps+",
+                    4 => "pcl5+",
+                    _ => "",
+                },
                 value,
                 if value.contains('/') {
                     ""
@@ -117,13 +134,14 @@ pub(super) fn build(panel: &ui::View) {
                     "/ipp/print"
                 }
             ),
-            4 => format!("socket://{}", value),
-            idx => match usb.get(idx as usize - 5) {
+            5 => format!("socket://{}", value),
+            6 => format!("pcl5+socket://{}", value),
+            idx => match usb.get(idx as usize - 7) {
                 Some(s) => s.clone(),
                 None => return,
             },
         };
-        if dd.selected_index() == 1 {
+        if matches!(dd.selected_index(), 1 | 4) {
             start(endpoint, dd, field, save, status);
             return;
         }
@@ -140,14 +158,18 @@ pub(super) fn build(panel: &ui::View) {
 // the URI. UI controls stay on the main thread.
 struct Task {
     uri: String,
-    result: Result<printing::ipp::Attributes, &'static str>,
+    result: Result<Option<printing::ipp::Attributes>, &'static str>,
 }
 static TASK: AtomicPtr<Task> = AtomicPtr::new(core::ptr::null_mut());
 fn work() {
     let task = TASK.load(Ordering::Acquire);
     // The event loop retains this allocation until the worker has joined.
     let task_ref = unsafe { &mut *task };
-    task_ref.result = printing::configure_ipp(&task_ref.uri);
+    task_ref.result = if task_ref.uri.starts_with("pcl5+ipp://") {
+        printing::configure(&task_ref.uri).map(|_| None)
+    } else {
+        printing::configure_ipp(&task_ref.uri).map(Some)
+    };
     TASK.store(task, Ordering::Release);
 }
 struct Pending {
@@ -206,7 +228,8 @@ extern "C" fn poll(_: u32, _: u32, user: u64) {
     p.field.set_enabled(true);
     p.save.set_enabled(true);
     let msg = match task.result {
-        Ok(a) if a.pdf => {
+        Ok(None) => "Printer saved · PCL 5",
+        Ok(Some(a)) if a.pdf => {
             p.dd.set_selected_index(2);
             if a.postscript {
                 "PDF selected · PostScript also available"
@@ -214,7 +237,7 @@ extern "C" fn poll(_: u32, _: u32, user: u64) {
                 "Printer saved · PDF"
             }
         }
-        Ok(_) => {
+        Ok(Some(_)) => {
             p.dd.set_selected_index(3);
             "Printer saved · PostScript"
         }
