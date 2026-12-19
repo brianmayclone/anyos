@@ -12,7 +12,7 @@ pub(super) fn finish(pd: u64, owner: u32) {
 }
 
 fn start(pd: u64, owner: u32) -> Option<WindowState> {
-    let region = shm::create(PIXELS, owner)?;
+    let region = shm::create_with_close_flag(PIXELS, owner, core::mem::offset_of!(Surface, closed))?;
     let address = shm::map_into_current(region);
     if address == 0 {
         shm::destroy(region, owner);

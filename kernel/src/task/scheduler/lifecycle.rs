@@ -194,6 +194,7 @@ pub(crate) fn release_fd_kind(kind: &crate::fs::fd_table::FdKind) {
 }
 
 pub(super) fn cleanup_thread_resources(tid: u32) {
+    crate::ipc::shared_memory::owner_exited(tid);
     crate::syscall::linux::cancel_futex_wait(tid);
     crate::syscall::linux::cancel_semaphore_wait(tid);
     // Pipeline stages: the downstream reader sees EOF once this writer is gone.

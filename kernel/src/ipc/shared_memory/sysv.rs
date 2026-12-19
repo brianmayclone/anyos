@@ -70,6 +70,7 @@ pub(crate) fn get(ns: u32, uid: u32, key: u32, bytes: usize, flags: u32) -> Resu
         size: pages * FRAME_SIZE,
         owner_pd: None,
         owner_tid: 0,
+        close_offset: None,
         sysv: Some(Segment {
             ns,
             uid,

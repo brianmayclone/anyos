@@ -39,6 +39,7 @@ pub struct SharedRegion {
     pub size: usize,
     /// TID of the creating process (0 = owner released / destroyed).
     pub owner_tid: u32,
+    close_offset: Option<usize>,
     owner_pd: Option<PhysAddr>,
     #[cfg(target_arch = "x86_64")]
     sysv: Option<sysv::Segment>,
@@ -84,6 +85,42 @@ fn allocate_zeroed(pages: usize) -> Option<Vec<PhysAddr>> {
 /// Create a new shared memory region of the given size (rounded up to page size).
 /// Returns the region ID (>0), or `None` on allocation failure or limit exceeded.
 pub fn create(size: usize, owner_tid: u32) -> Option<u32> {
+    create_region(size, owner_tid, None)
+}
+
+/// The kernel protocol selects an aligned AtomicU32, never a user pointer.
+/// A surviving reader can then observe an abnormal writer exit as EOF.
+pub(crate) fn create_with_close_flag(size: usize, owner_tid: u32, offset: usize) -> Option<u32> {
+    if offset % 4 != 0 || offset.checked_add(4)? > size {
+        return None;
+    }
+    create_region(size, owner_tid, Some(offset))
+}
+
+impl SharedRegion {
+    fn signal_close(&mut self) {
+        let Some(offset) = self.close_offset.take() else { return };
+        let frame = self.physical_frames.0[offset / FRAME_SIZE];
+        if let Some(page) = crate::memory::physmap::phys_to_virt(frame) {
+            // SHARED_REGIONS keeps the backing frame alive through this store,
+            // even if the reaper is using a different address space.
+            let flag = unsafe {
+                &*page.add(offset % FRAME_SIZE).cast::<core::sync::atomic::AtomicU32>()
+            };
+            flag.store(1, core::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+pub(crate) fn owner_exited(tid: u32) {
+    for region in SHARED_REGIONS.lock().iter_mut() {
+        if region.owner_tid == tid && region.close_offset.is_some() {
+            region.signal_close();
+        }
+    }
+}
+
+fn create_region(size: usize, owner_tid: u32, close_offset: Option<usize>) -> Option<u32> {
     let pages = size.checked_add(FRAME_SIZE - 1)? / FRAME_SIZE;
     if pages == 0 {
         return None;
@@ -129,6 +166,7 @@ pub fn create(size: usize, owner_tid: u32) -> Option<u32> {
         physical_frames: Arc::new(RegionPages(frames)),
         size: pages * FRAME_SIZE,
         owner_tid,
+        close_offset,
         owner_pd: Some(owner_pd),
         #[cfg(target_arch = "x86_64")]
         sysv: None,
@@ -171,6 +209,7 @@ pub fn create_kernel(size: usize) -> Option<u32> {
         physical_frames: Arc::new(RegionPages(frames)),
         size: pages * FRAME_SIZE,
         owner_tid: 0,
+        close_offset: None,
         owner_pd: None,
         #[cfg(target_arch = "x86_64")]
         sysv: None,
@@ -344,6 +383,7 @@ pub fn destroy(region_id: u32, _caller_tid: u32) -> bool {
     else {
         return false;
     };
+    regions[idx].signal_close();
     regions[idx].owner_tid = 0;
     regions[idx].owner_pd = None;
     if let Some(dead) = take_unused(&mut regions, idx) {
@@ -376,6 +416,7 @@ pub(crate) fn cleanup_address_space(pd: PhysAddr) {
         let count = region.mappings.len();
         region.mappings.retain(|m| m.pd != pd);
         if region.owner_pd == Some(pd) {
+            region.signal_close();
             region.owner_pd = None;
             region.owner_tid = 0;
         } else if count == region.mappings.len() {

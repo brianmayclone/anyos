@@ -1243,7 +1243,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         read_wxe_string(regs.r8, wide)?
     };
     let owner = scheduler::current_tid();
-    let region = shm::create(size, owner)?;
+    let region = shm::create_with_close_flag(size, owner, core::mem::offset_of!(Surface, closed))?;
     let args = alloc::format!("wxeui window {} {} {} {}", region, width, height, title);
     if args.len() > 255 || region >= 0x4000_0000 {
         shm::destroy(region, owner);

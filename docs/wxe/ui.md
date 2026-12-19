@@ -10,13 +10,28 @@ LLVM and runs both programs from the guest terminal.
 * `MessageBoxA` and `MessageBoxW` start a native `wxeui` dialog and wait
   for its Win32 button ID. The guest test checks Yes and Cancel with Enter
   and Escape. The helper accepts button groups 0 through 6.
-* A registered window procedure and a single top-level window belong to
-  one WXE process. The Windows UI thread calls the generated USER32 exports.
+* Each Windows UI thread can own up to 32 top-level windows. Each window
+  has its own native host and shared surface. The Windows UI thread calls
+  the generated USER32 exports.
   The kernel stores the procedure address. The dispatch thunk invokes the
   procedure in user mode with the Windows x64 calling convention.
 * The native host opens a compositor window and publishes paint, keyboard,
   pointer and close events in a bounded queue. The guest consumes them via
   `GetMessage`. The two sides share the layout in `libs/libwxeui`.
+* Creating a hidden window leaves keyboard focus with the active app.
+  The Dock lists visible top-level windows, including minimized windows.
+  Tool windows stay out of the list. Owned windows require
+  `WS_EX_APPWINDOW` to appear. Calling `ShowWindow` or changing visibility
+  with `SetWindowPos` updates the entry.
+* If a Windows UI thread exits unexpectedly, the kernel sets the close
+  flag on its window and tray surfaces. The native hosts can leave their
+  event loops even when the owner never calls `DestroyWindow`.
+* `SetTimer` and `SetCoalescableTimer` schedule low-priority `WM_TIMER`
+  messages on the owning thread. `DispatchMessage` invokes the callback
+  when supplied. `KillTimer` stops further scheduling. A message already
+  queued by a peek can still be dispatched.
+* On x64, `LoadImageW` reads embedded uncompressed Windows bitmap resources
+  with 1, 4, 8, 24 or 32 bits per pixel. Indexed resources use their palette.
 * The window DC accepts a full 32-bit BI_RGB image via `SetDIBitsToDevice`.
   Both top-down and bottom-up rows are handled. The producer waits for the
   host to acknowledge the previous frame before writing the next one.
@@ -90,10 +105,10 @@ buffer. GdiFlush submits dirty window pixels through SetDIBitsToDevice.
 For oversized resizable windows using default placement, WXE caps
 the initial canvas to the screen width and reserves 144 logical
 pixels for native chrome. The host still uses a fixed-size canvas.
-Screen coordinates currently use a virtual window origin of (0,0).
+The native host synchronizes the window origin with the compositor.
 
-Import resolution alone does not demonstrate a working API. Multiple
-top-level windows, general controls, full GDI raster operations,
+Import resolution alone does not demonstrate a working API. General
+control coverage, full GDI raster operations,
 OpenGL and complex application frameworks remain outside this tested
 subset. The tables below describe the intended extended API.
 
