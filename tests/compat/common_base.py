@@ -48,6 +48,12 @@ def refresh(root, args):
                                 "-DANYOS_BOOT_MODE=uefi", f"-DANYOS_IMAGE_SIZE_MIB={SIZE_MIB}",
                                 *["-D" + option for option in args.define]], check=True)
                 subprocess.run(["ninja", "-C", build, "-j", str(args.jobs), "uefi-image"], check=True)
+                # Ninja has finished. Only its sysroot, boot files and host tools
+                # are needed while both new and old images coexist.
+                for name in ("user-target", "drv-target", "shlib-target", "dll-target"):
+                    cache = build / name
+                    if cache.is_dir() and not cache.is_symlink():
+                        shutil.rmtree(cache)
                 staged = None
                 if not args.clean:
                     staged = folder / "staged"
@@ -63,6 +69,35 @@ def refresh(root, args):
                 subprocess.run(["git", "worktree", "remove", "--force", source], cwd=repo, check=True)
 
 
+def share_models(previous, incoming):
+    """Reuse identical read-only models without linking any guest disks."""
+    relative = Path("sysroot/System/Library/Models")
+    source, target = previous / relative, incoming / relative
+    if source.resolve() != source or target.resolve() != target:
+        return
+    for new in target.glob("*.gguf"):
+        old = source / new.name
+        if new.is_symlink() or old.is_symlink() or not new.is_file() or not old.is_file():
+            continue
+        a, b = old.stat(), new.stat()
+        if (a.st_mode & 0o222 or a.st_size != b.st_size or a.st_dev != b.st_dev or
+                a.st_uid != b.st_uid or a.st_gid != b.st_gid or
+                a.st_mode != b.st_mode & ~0o222 or new.samefile(old)):
+            continue
+        with old.open("rb") as left, new.open("rb") as right:
+            if hashlib.file_digest(left, "sha256").digest() != hashlib.file_digest(right, "sha256").digest():
+                continue
+        # The staging directory is private. Atomic replacement leaves the
+        # independent copy intact on filesystems without hard link support.
+        with tempfile.TemporaryDirectory(dir=incoming) as temp:
+            link = Path(temp) / "model"
+            try:
+                os.link(old, link)
+                link.replace(new)
+            except OSError:
+                continue
+
+
 def publish(root, source, build, staged, current=True):
     commit = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
     versions = root / "versions"
@@ -76,6 +111,7 @@ def publish(root, source, build, staged, current=True):
         # The private build and staging trees live on this filesystem and
         # are discarded after publication. Move them without a second copy.
         (staged or build / "sysroot").rename(tmp / "sysroot")
+        share_models((root / "clean").resolve(), tmp)
         disk = tmp / DISK
         if staged:
             if not (tmp / "sysroot/System/var/lxe/rootfs/usr/bin/apt").is_file():

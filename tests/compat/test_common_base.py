@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from common_base import DISK, overlay
+from common_base import DISK, overlay, share_models
 
 
 class CommonBaseTest(unittest.TestCase):
@@ -24,6 +24,26 @@ class CommonBaseTest(unittest.TestCase):
             image.chmod(0o444)
             (version / "manifest.json").write_text(json.dumps({"size": image.stat().st_size}))
         self.current.symlink_to("before")
+
+    def test_share_only_equal_read_only_models(self):
+        path = Path("sysroot/System/Library/Models")
+        old, new = self.root / "before" / path, self.root / "after" / path
+        for directory in (old, new):
+            directory.mkdir(parents=True)
+            for name in ("equal", "changed", "writable"):
+                f = directory / (name + ".gguf")
+                f.write_bytes(b"abcd")
+                f.chmod(0o600)
+        (old / "equal.gguf").chmod(0o400)
+        (old / "changed.gguf").chmod(0o400)
+        (new / "changed.gguf").write_bytes(b"efgh")
+        (old / "redirect.gguf").symlink_to("equal.gguf")
+        (new / "redirect.gguf").write_bytes(b"abcd")
+        share_models(self.root / "before", self.root / "after")
+        self.assertTrue((old / "equal.gguf").samefile(new / "equal.gguf"))
+        for name in ("changed", "writable", "redirect"):
+            self.assertFalse((old / (name + ".gguf")).samefile(new / (name + ".gguf")))
+        self.assertEqual((new / "changed.gguf").read_bytes(), b"efgh")
 
     def test_isolation_and_pinning(self):
         overlay(self.current, self.disk, [])
