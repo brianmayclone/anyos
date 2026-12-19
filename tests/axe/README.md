@@ -55,3 +55,23 @@ emit a warning before the marker.
 Use `--bionic` with [the guest test](../compat/axe_guest.py) to run both
 commands before the window tests. The standard image does not bundle the
 AOSP runtime. Orbit and Colors still use the small AXE activity host.
+
+## AXE Binder probe
+
+After building the Bionic probe on x86-64 Linux, run
+`tests/axe/build-binder.sh "$out"` with the same absolute scratch path.
+The build needs Linux UAPI headers including `linux/android/binder.h`.
+Include both additional executables in the same private overlay. Run
+`axe binder` or add `--binder` to the guest test for two consecutive runs.
+
+Two separate Bionic processes use Binder protocol 8 on `/dev/binder`.
+The server receives an open read-only runtime file, checks its ELF magic
+and replies with the kernel-supplied caller PID. A one-way call ends the
+server. The client checks and acknowledges its death notification. Tests
+also reject bad offsets, transferring stdout, double frees, duplicate
+managers, writable mappings and reads from empty nonblocking endpoints.
+
+This subset has one context manager per effective UID, handle zero only,
+one pending transaction per endpoint, one active mapped parcel at a time
+and up to one runtime file per parcel. It lacks general object handles,
+worker pools, nested calls and the Android service manager.

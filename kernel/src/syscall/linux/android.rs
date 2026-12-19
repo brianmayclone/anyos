@@ -1,5 +1,6 @@
 //! Restricted AXE process interface for the read-only system runtime.
 use super::*;
+pub(super) mod binder;
 
 fn system_member(path: &str) -> bool {
     let Some(name) = path
@@ -26,12 +27,15 @@ fn open(ptr: u64, flags: u64) -> u64 {
     const CLOEXEC: u64 = 0o2000000;
     const NOFOLLOW: u64 = 0o400000;
     const DIRECTORY: u64 = 0o200000;
-    if flags & !(CLOEXEC | NOFOLLOW | DIRECTORY | opath::O_PATH) != 0 {
-        return linux_err(EACCES);
-    }
     let Some(raw) = handlers::helpers::read_user_str_safe(ptr) else {
         return linux_err(EFAULT);
     };
+    if raw == "/dev/binder" {
+        return binder::open(flags).unwrap_or_else(linux_err);
+    }
+    if flags & !(CLOEXEC | NOFOLLOW | DIRECTORY | opath::O_PATH) != 0 {
+        return linux_err(EACCES);
+    }
     let path = String::from(raw);
     if !system_member(&path) && !(path == "/system/lib64" && flags & opath::O_PATH != 0) {
         return linux_err(ENOENT);
@@ -67,6 +71,9 @@ fn readlink(ptr: u64, dst: u64, len: u64) -> u64 {
 }
 
 pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
+    if let Some(result) = binder::dispatch(regs) {
+        return result.unwrap_or_else(linux_err);
+    }
     // Only the trusted system runtime is visible during bootstrap.
     let allowed = match regs.rax {
         LINUX_SYS_OPENAT => return open(regs.rsi, regs.rdx),

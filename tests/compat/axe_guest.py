@@ -46,6 +46,15 @@ def bionic(guest):
     print("PASS AXE Android linker, Bionic allocation, formatting and stdio")
 
 
+def binder(guest):
+    for _ in range(2):
+        probe = guest.command("axe binder", 45)
+        check(b"AXE_BINDER_OK protocol=8 identity fd reply death" in probe
+              and b"AXE_BINDER_FAIL" not in probe and b"Binder test failed" not in probe,
+              "Binder transaction or cleanup failed")
+    print("PASS AXE Binder IPC, ownership, FD transfer, reply, death and context reuse")
+
+
 def colors(guest, socket):
     tid = launch(guest, "axe sample")
     missing = {(255, 0, 0), (0, 255, 0), (0, 0, 255)}
@@ -94,6 +103,7 @@ if __name__ == "__main__":
     cli.add_argument("--bootstrap", action="store_true", help="also run the installed bootstrap probe")
     cli.add_argument("--colors", action="store_true", help="also test the optional Colors.apk")
     cli.add_argument("--bionic", action="store_true", help="also test the optional Android runtime")
+    cli.add_argument("--binder", action="store_true", help="test Binder with the Bionic fixtures")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -102,6 +112,8 @@ if __name__ == "__main__":
         with boot(args, args.image or args.build / "anyos-uefi.img", fresh=True, qmp=qmp, cpus=2) as vm:
             if args.bionic:
                 bionic(vm)
+            if args.binder:
+                binder(vm)
             if args.colors:
                 colors(vm, qmp)
             exercise(vm, qmp, args.bootstrap)

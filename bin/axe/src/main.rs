@@ -15,6 +15,50 @@ fn run(path: &str, args: &str) -> ! {
     process::exit(process::waitpid(tid));
 }
 
+// Exercise two independently linked Bionic processes. Bound the total wait
+// so a failed endpoint never leaves a test server running in the background.
+fn binder_test() -> ! {
+    let mut tids = [0u32; 2];
+    let mut failed = false;
+    for (i, name) in ["/system/bin/binder-server", "/system/bin/binder-client"]
+        .iter()
+        .enumerate()
+    {
+        let tid = process::axe_spawn("/System/axe/system/bin/linker64", name);
+        if tid == 0 || tid == u32::MAX {
+            failed = true;
+            break;
+        }
+        tids[i] = tid;
+    }
+    for _ in 0..500 {
+        if failed {
+            break;
+        }
+        for tid in &mut tids {
+            if *tid == 0 {
+                continue;
+            }
+            let status = process::try_waitpid(*tid);
+            if status != process::STILL_RUNNING {
+                *tid = 0;
+                failed |= status != 0;
+            }
+        }
+        if tids == [0, 0] {
+            process::exit(u32::from(failed));
+        }
+        process::sleep(20);
+    }
+    for tid in tids {
+        if tid != 0 {
+            process::kill(tid);
+        }
+    }
+    println!("axe: Binder test failed or timed out");
+    process::exit(1)
+}
+
 fn main() {
     let mut buf = [0; 512];
     let raw = process::args(&mut buf);
@@ -52,6 +96,7 @@ fn main() {
                 process::exit(1)
             }
         }
+        ["binder"] => binder_test(),
         ["linker"] => run("/System/axe/system/bin/linker64", "--help"),
         ["bionic"] => run(
             "/System/axe/system/bin/linker64",
@@ -66,7 +111,7 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe doctor | inspect FILE.apk | linker | bionic | run NAME | play | sample"
+                "Usage: axe doctor | inspect FILE.apk | linker | bionic | binder | run NAME | play | sample"
             );
             process::exit(2)
         }

@@ -65,6 +65,7 @@ pub(crate) use socket::{native_unix, socket_decref, socket_incref, try_socket_in
 /// Synthetic file descriptions can pin either a namespace or a private
 /// loop device. Dup, fork, exec and final close must use the same dispatch.
 pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
+    if file == android::binder::FD { return android::binder::retain(id); }
     if file == mqueue::FD { return mqueue::retain(id); }
     if matches!(file, objects::UTS | objects::IPC) {
         objects::retain(file, id)
@@ -76,6 +77,7 @@ pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
 }
 
 pub(crate) fn release_proc_fd(file: u16, id: u32) {
+    if file == android::binder::FD { return android::binder::release(id); }
     if file == mqueue::FD { return mqueue::release(id); }
     if matches!(file, objects::UTS | objects::IPC) {
         objects::release(file, id);
