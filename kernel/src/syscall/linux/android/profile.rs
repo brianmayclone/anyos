@@ -148,6 +148,20 @@ pub(super) fn canonical(fd: u32) -> Option<String> {
 }
 
 pub(super) fn dispatch(r: &SyscallRegs) -> Option<u64> {
+    // FileInputStream.available on regular, app-private files.
+    if r.rax == LINUX_SYS_IOCTL && r.rsi == 0x541b && file(r.rdi) {
+        let available = || -> Result<u64> {
+            let FdKind::File { global_id } = scheduler::current_fd_get(r.rdi as u32).ok_or(EBADF)?.kind
+                else { return Err(EBADF) };
+            let (_, size, pos, _, _) = vfs::fstat_with_metadata(global_id).map_err(fs_errno)?;
+            let n = size.saturating_sub(pos).min(i32::MAX as u64) as u32;
+            if !handlers::helpers::copy_to_user_bytes(r.rdx, &n.to_ne_bytes(), 4) {
+                return Err(EFAULT);
+            }
+            Ok(0)
+        };
+        return Some(available().unwrap_or_else(linux_err));
+    }
     // SQLite WAL and AndroidX DataStore share pages between worker threads.
     // Grant no fixed mappings or execution, including later mprotect calls.
     #[cfg(target_arch = "x86_64")]

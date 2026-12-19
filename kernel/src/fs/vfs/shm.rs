@@ -332,6 +332,14 @@ pub(crate) struct Executable {
 }
 
 impl Executable {
+    /// Seal an unpublished object. All write, resize and further-sealing
+    /// bans take effect before any descriptors can be opened.
+    pub(crate) fn sealed_snapshot(object: Object) -> Result<Self, FsError> {
+        let file = Anonymous::new(object, Label::Memfd(String::from("axe-package")), true);
+        file.seals(Some(SEAL_SEAL | SEAL_SHRINK | SEAL_GROW | SEAL_WRITE))?;
+        Ok(Self { file, mode: tmpfs::encode_mode(0o400, false) })
+    }
+
     pub fn from_fd(id: u32) -> Option<Self> {
         let (file, _) = get(id)?;
         let mode = super::fstat_with_metadata(id).ok()?.4;

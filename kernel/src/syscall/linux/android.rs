@@ -2,6 +2,8 @@
 use super::*;
 pub(super) mod binder;
 mod profile;
+#[cfg(target_arch = "x86_64")]
+mod package;
 
 fn runtime_data(path: &str) -> bool {
     // Match system APKs only under /system/app/<name>/<name>.apk.
@@ -94,6 +96,9 @@ fn runtime_code(path: &str) -> bool {
 // account's package may back this slot. Never treat it as executable code.
 const STORE_SLOT: &str = "/system/app/AXEStore/AXEStore.apk";
 fn store_file() -> Option<String> {
+    package_file("AXEStore.apk")
+}
+fn package_file(name: &str) -> Option<String> {
     let uid = crate::task::scheduler::current_thread_uid();
     let dir = if uid == 0 {
         String::from("/System/axe/store")
@@ -105,7 +110,7 @@ fn store_file() -> Option<String> {
         }
         alloc::format!("{home}/.axe-store")
     };
-    Some(alloc::format!("{dir}/AXEStore.apk"))
+    Some(alloc::format!("{dir}/{name}"))
 }
 
 fn store_data(path: &str) -> bool {
@@ -127,6 +132,8 @@ fn open_store(flags: u64) -> u64 {
 }
 
 fn runtime_fd(fd: u64) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if package::snapshot(fd).is_some() { return true; }
     (3..=u32::MAX as u64).contains(&fd)
         && linux_fd_path(fd as u32)
             .is_ok_and(|p| p.strip_prefix("/System/axe").is_some_and(system_member) || store_data(&p))
@@ -167,6 +174,8 @@ fn open(ptr: u64, flags: u64) -> u64 {
     } else {
         return linux_err(ENOENT);
     };
+    #[cfg(target_arch = "x86_64")]
+    if path == package::SLOT { return package::open(flags).unwrap_or_else(linux_err); }
     if path == STORE_SLOT { return open_store(flags); }
     let native = alloc::format!("/System/axe{}", path);
     if !crate::fs::vfs::tmpfs::native_path(&native)
@@ -189,6 +198,10 @@ fn readlink(ptr: u64, dst: u64, len: u64) -> u64 {
     };
     if fd < 3 || len == 0 {
         return linux_err(EINVAL);
+    }
+    #[cfg(target_arch = "x86_64")]
+    if package::snapshot(u64::from(fd)).is_some() {
+        return linux_copy_readlink_target(package::SLOT, dst, len);
     }
     if let Some(target) = profile::canonical(fd) {
         return linux_copy_readlink_target(&target, dst, len);
@@ -442,6 +455,14 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 && regs.rdx & !rw == 0
             {
                 return low_heap(regs.rsi, regs.rdx);
+            }
+            #[cfg(target_arch = "x86_64")]
+            if flags == LINUX_MAP_PRIVATE || flags == LINUX_MAP_SHARED {
+                if let Some(apk) = package::snapshot(regs.r8) {
+                    if regs.rdx & LINUX_PROT_EXEC != 0 || flags == LINUX_MAP_SHARED {
+                        return package::map(regs, &apk);
+                    }
+                }
             }
             if flags == LINUX_MAP_SHARED {
                 // Android shares ZIP directories and read-only ICU data.
