@@ -59,3 +59,21 @@ starts WXE in a disposable guest and checks the desktop framebuffer for
 a red marker. It sends Page Down, Home and End and checks that the markers
 change from red to blue, back to red and finally blue again. The build
 directory retains screenshots and the serial log.
+
+## Repeat the WXE API probes
+
+The [probe runner](../../tests/compat/windows_wxe_probes.py) builds twelve
+small programs with LLVM and runs them in a single clean guest. The
+programs exercise dialogs, thread hooks, toolbar commands, window placement,
+tab geometry and text conversion. The SIP tests register provider metadata,
+then check and remove it from a second process in each registry view. They
+do not load or verify a provider DLL.
+
+```sh
+python3 tests/compat/windows_wxe_probes.py
+python3 tests/compat/windows_wxe_probes.py --sip-only
+```
+
+The runner uses the kernel, WXE and WXEUI bundled in the shared clean image.
+It checks each Windows process exit code and keeps the guest log under
+`build/wxe-probes-*`.
