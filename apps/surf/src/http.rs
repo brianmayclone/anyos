@@ -1855,7 +1855,12 @@ fn build_request_with_method(
     if !supplied("accept-language") {
         req.push_str("\r\nAccept-Language: de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7");
     }
-    req.push_str("\r\nAccept-Encoding: gzip, deflate");
+    // Range offsets refer to the unencoded representation.
+    req.push_str(if supplied("range") {
+        "\r\nAccept-Encoding: identity"
+    } else {
+        "\r\nAccept-Encoding: gzip, deflate"
+    });
     if destination == FetchDestination::Document {
         req.push_str("\r\nUpgrade-Insecure-Requests: 1");
     }

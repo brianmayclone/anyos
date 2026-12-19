@@ -154,6 +154,12 @@ fn repeated_gets_and_cache_bypasses() {
                         "Access-Control-Allow-Origin: https://example.test\r\n",
                     )
                 }
+                "/range" => {
+                    assert!(fields.iter().any(|line| line == "range: bytes=0-5"));
+                    assert!(fields.iter().any(|line| line == "Accept-Encoding: identity"));
+                    assert!(fields.iter().any(|line| line == "Origin: https://example.test"));
+                    ("206 Partial Content", "Content-Range: bytes 0-5/10\r\nAccess-Control-Allow-Origin: https://example.test\r\n")
+                }
                 "/private" => ("200 OK", "Cache-Control: no-store\r\n"),
                 "/cookie" => ("200 OK", "Set-Cookie: id=abc\r\n"),
                 "/vary" => ("200 OK", "Vary: Cookie\r\n"),
@@ -250,6 +256,14 @@ fn repeated_gets_and_cache_bypasses() {
     let before = count();
     assert!(http::script_request(&request).is_none());
     assert_eq!(count() - before, 1);
+    request.url = format!("{base}/range");
+    request.method = "GET".into();
+    request.body.clear();
+    request.headers = vec![("range".into(), "bytes=0-5".into())];
+    let partial = http::script_request(&request).unwrap();
+    assert_eq!(partial.status, 206);
+    assert_eq!(partial.body, b"/range");
+    request.headers.clear();
     request.url = format!("{base}/mutable");
     request.cross_origin = false;
     request.origin = None;

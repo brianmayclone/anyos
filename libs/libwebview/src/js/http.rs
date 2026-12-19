@@ -181,11 +181,29 @@ fn serialized_origin(url: &str) -> Option<String> {
     Some(result)
 }
 
+// Fetch §2.2.2 permits a single range with an explicit start. Compare
+// decimal strings without truncating large, otherwise valid offsets.
+fn simple_range(value: &str) -> bool {
+    let Some((start, end)) = value.strip_prefix("bytes=").and_then(|v| v.split_once('-')) else {
+        return false;
+    };
+    if start.is_empty() || !start.bytes().chain(end.bytes()).all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    if end.is_empty() {
+        return true;
+    }
+    let start = start.trim_start_matches('0');
+    let end = end.trim_start_matches('0');
+    (start.len(), start) <= (end.len(), end)
+}
+
 fn simple_header(name: &str, value: &str) -> bool {
     if value.len() > 128 {
         return false;
     }
     match name {
+        "range" => simple_range(value),
         "accept-language" | "content-language" => value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b" *,-.;=".contains(&b)),
@@ -357,6 +375,11 @@ pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<R
         return None;
     }
     let headers = request_headers(options.headers, cross_origin || no_cors, body.content_type)?;
+    // Range is a privileged no-CORS header. Do not grant scripts that
+    // privilege when they request an opaque response.
+    if no_cors && headers.iter().any(|(name, _)| name == "range") {
+        return None;
+    }
     if method == "GET" && !cross_origin {
         // Preserve the existing same-origin read cache for plain GETs.
         // Never drop custom headers where the full transport is available.
@@ -584,6 +607,43 @@ mod tests {
             win.get_property("encoded").to_js_string(),
             "a=1&a=2&b=%26%3D%2B+%C3%A4&x=%7E/4"
         );
+    }
+
+    #[test]
+    fn cors_allows_simple_ranges_and_still_requires_response_permission() {
+        for value in ["bytes=0-", "bytes=0-0", "bytes=002-10", "bytes=123456789012345678901-"] {
+            assert!(super::simple_header("range", value));
+        }
+        for value in ["bytes=-20", "bytes=4-03", "bytes=1-3,5-9", "bytes =0-1",
+                      "bytes=1- 2", "bytes=+1-", "other=0-1", "bytes=-"] {
+            assert!(!super::simple_header("range", value));
+        }
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/";
+        runtime.set_script_transport(base, |req| {
+            assert!(req.cross_origin && !req.no_cors);
+            assert_eq!(req.origin.as_deref(), Some("https://example.test"));
+            assert_eq!(req.headers, vec![("range".into(), "bytes=1-2".into())]);
+            let headers = if req.url.ends_with("/allowed") {
+                vec![("Access-Control-Allow-Origin".into(), "https://example.test".into())]
+            } else {
+                vec![]
+            };
+            Some(ScriptResponse { status: 206, body: vec![4,5], headers, ..ScriptResponse::default() })
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            window.rejected = 0;
+            const url = "https://media.test/allowed";
+            const headers = {Range:"bytes=1-2"};
+            fetch(url, {headers}).then(r => window.partial = r.status);
+            fetch("https://media.test/denied", {headers}).catch(() => window.rejected++);
+            fetch(url, {mode:"no-cors",headers}).catch(() => window.rejected++);
+            fetch(url, {headers:{Range:"bytes=2-1"}}).catch(() => window.rejected++);
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("partial").to_number(), 206.);
+        assert_eq!(win.get_property("rejected").to_number(), 3.);
     }
 
     #[test]
