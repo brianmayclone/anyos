@@ -10,6 +10,44 @@ const FAILED: u32 = 1603;
 const UNKNOWN: u32 = 1605;
 const BAD_PACKAGE: u32 = 1620;
 
+// Packages can install assemblies below Framework[64] without providing
+// a runtime. Only a matching NGen executable constitutes a generator.
+// Stop on unreadable directories rather than assuming they are empty.
+fn has_generator(drive: &str, jobs: [usize; 2]) -> Result<bool, u32> {
+    let windows = format!("{drive}/Windows");
+    let Some(runtime) = fs::read_dir(&windows)
+        .map_err(|_| FAILED)?
+        .find(|e| e.name.eq_ignore_ascii_case("Microsoft.NET"))
+    else {
+        return Ok(false);
+    };
+    let base = format!("{windows}/{}", runtime.name);
+    for arch in fs::read_dir(&base).map_err(|_| FAILED)? {
+        if !(jobs[0] != 0 && arch.name.eq_ignore_ascii_case("Framework")
+            || jobs[1] != 0 && arch.name.eq_ignore_ascii_case("Framework64"))
+        {
+            continue;
+        }
+        let root = format!("{base}/{}", arch.name);
+        for version in fs::read_dir(&root).map_err(|_| FAILED)? {
+            if version.name.eq_ignore_ascii_case("ngen.exe") {
+                return Ok(true);
+            }
+            if !version.is_dir() || matches!(version.name.as_str(), "." | "..") {
+                continue;
+            }
+            let path = format!("{root}/{}", version.name);
+            if fs::read_dir(&path)
+                .map_err(|_| FAILED)?
+                .any(|e| e.name.eq_ignore_ascii_case("ngen.exe"))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn receive(mut dst: &mut [u8]) -> Result<(), u32> {
     while !dst.is_empty() {
         let n = fs::read(0, dst) as usize;
@@ -409,20 +447,12 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             );
             BAD_PACKAGE
         })?;
-        // A runtime directory may contain NGen. Conservatively stop before
-        // committing any files until native image execution is supported.
-        if jobs != [0, 0] {
-            let windows = fs::read_dir(&format!("{drive}/Windows")).map_err(|_| FAILED)?;
-            if windows
-                .into_iter()
-                .any(|entry| entry.name.eq_ignore_ascii_case("Microsoft.NET"))
-            {
-                fs::write(
-                    2,
-                    b"[wxe-msi] native image execution requires framework support\n",
-                );
-                return Err(BAD_PACKAGE);
-            }
+        if jobs != [0, 0] && has_generator(&drive, jobs)? {
+            fs::write(
+                2,
+                b"[wxe-msi] native image execution requires framework support\n",
+            );
+            return Err(BAD_PACKAGE);
         }
         options.empty_native_schedule = true;
         fs::write(

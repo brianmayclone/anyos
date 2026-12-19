@@ -7,39 +7,33 @@ pub(super) const TABLE: &str = "!Wix4NetFxNativeImage";
 const COMMIT: &str = "RollbackDisabled <> 1";
 const EXECUTE: &str = "RollbackDisabled = 1";
 const ACTIONS: [(&str, usize, &str, i16, &str); 5] = [
-    (
-        "Wix4NetFxScheduleNativeImage_X64",
-        1,
-        "SchedNetFx",
-        3999,
-        "",
-    ),
+    ("Wix4NetFxScheduleNativeImage_X64", 1, "SchedNetFx", -1, ""),
     (
         "Wix4NetFxExecuteNativeImageCommitUninstall_X64",
         3649,
         "ExecNetFx",
-        6251,
+        1,
         COMMIT,
     ),
     (
         "Wix4NetFxExecuteNativeImageUninstall_X64",
         3137,
         "ExecNetFx",
-        6252,
+        2,
         EXECUTE,
     ),
     (
         "Wix4NetFxExecuteNativeImageCommitInstall_X64",
         3649,
         "ExecNetFx",
-        6253,
+        3,
         COMMIT,
     ),
     (
         "Wix4NetFxExecuteNativeImageInstall_X64",
         3137,
         "ExecNetFx",
-        6254,
+        4,
         EXECUTE,
     ),
 ];
@@ -55,7 +49,17 @@ fn actions(db: &Streams, pool: &[&str]) -> Option<()> {
         return None;
     }
     let steps = sequence::ordered_steps(db, pool)?;
-    for (name, kind, target, order, condition) in ACTIONS {
+    // WiX places scheduling immediately before InstallFiles and the four
+    // executors immediately after MsiPublishAssemblies. Absolute sequence
+    // numbers are chosen by the author of the package.
+    let anchor = |name| steps.iter().find(|step| step.name == name).map(|s| s.order);
+    let files = anchor("InstallFiles")?;
+    let publish = anchor("MsiPublishAssemblies")?;
+    if files <= 1 || publish <= files {
+        return None;
+    }
+    for (name, kind, target, delta, condition) in ACTIONS {
+        let order = (if delta < 0 { files } else { publish }).checked_add(delta)?;
         let step = steps.iter().find(|step| step.name == name)?;
         if step.order != order || step.condition != condition {
             return None;
@@ -143,7 +147,7 @@ mod tests {
     fn exact_action_bindings_required() {
         let mut pool = alloc::vec!["", "Wix4NetFxCA_X64"];
         let mut custom = alloc::vec![0u8; 60];
-        let mut seq = alloc::vec![0u8; 30];
+        let mut seq = alloc::vec![0u8; 42];
         let put = |bytes: &mut [u8], i: usize, v: usize| {
             bytes[i * 2..i * 2 + 2].copy_from_slice(&(v as u16).to_le_bytes());
         };
@@ -155,26 +159,65 @@ mod tests {
             put(&mut custom, i + 10, 1);
             put(&mut custom, i + 15, id + 1);
             put(&mut seq, i, id);
-            put(&mut seq, i + 5, id + 2);
-            put(&mut seq, i + 10, order as usize ^ 0x8000);
+            let order = if order < 0 {
+                4000 + order
+            } else {
+                6250 + order
+            };
+            put(&mut seq, i + 7, id + 2);
+            put(&mut seq, i + 14, order as usize ^ 0x8000);
         }
+        put(&mut seq, 5, pool.len());
+        put(&mut seq, 6, pool.len() + 1);
+        pool.extend(["InstallFiles", "MsiPublishAssemblies"]);
+        put(&mut seq, 19, 4000 ^ 0x8000);
+        put(&mut seq, 20, 6250 ^ 0x8000);
         let db = Streams::from([
             ("!CustomAction".into(), custom),
             ("!InstallExecuteSequence".into(), seq),
         ]);
         assert_eq!(actions(&db, &pool), Some(()));
+        let mut shifted = db.clone();
+        let sequence = shifted.get_mut("!InstallExecuteSequence").unwrap();
+        for (i, order) in [3899, 3951, 3952, 3953, 3954, 3900, 3950]
+            .into_iter()
+            .enumerate()
+        {
+            put(sequence, i + 14, order ^ 0x8000);
+        }
+        assert_eq!(actions(&shifted, &pool), Some(()));
         for (table, offset) in [
             ("!CustomAction", 10),
             ("!CustomAction", 20),
             ("!CustomAction", 32),
             ("!CustomAction", 59),
-            ("!InstallExecuteSequence", 12),
-            ("!InstallExecuteSequence", 20),
+            ("!InstallExecuteSequence", 16),
+            ("!InstallExecuteSequence", 28),
+            ("!InstallExecuteSequence", 38),
         ] {
             let mut altered = db.clone();
             altered.get_mut(table).unwrap()[offset] ^= 1;
             assert_eq!(actions(&altered, &pool), None);
         }
+    }
+
+    #[test]
+    #[ignore = "set WXE_TEST_LOCALIZATION_MSI to the German WiX 4 integration package"]
+    fn localized_sequence_requires_empty_service_tables() {
+        let bytes = std::fs::read(std::env::var("WXE_TEST_LOCALIZATION_MSI").unwrap()).unwrap();
+        let mut db = super::super::compound::decode(&bytes).unwrap();
+        let mut options = Options::parse("ADDLOCAL=ALL C2RINT=1").unwrap();
+        options.search =
+            Some(super::super::appsearch::query(&db, &options, |_, _, _| Ok(None)).unwrap());
+        options.registry = true;
+        options.immediate = true;
+        options.deferred = true;
+        assert_eq!(requests(&db, &options), Some([15, 15]));
+        options.empty_native_schedule = true;
+        let package = super::super::plan(&db, &options).unwrap();
+        assert_eq!((package.files.len(), package.registry.len()), (19, 17));
+        db.insert("!ServiceInstall".into(), alloc::vec![1]);
+        assert!(super::super::plan(&db, &options).is_none());
     }
 
     #[test]
@@ -202,8 +245,16 @@ mod tests {
         planned.deferred = true;
         let strict = sequence::cost(&db, &planned, true).unwrap();
         assert_eq!(strict.script.len(), 2);
-        assert!(strict.aliases.values().any(|id| *id == "ProgramFiles64Folder"));
-        assert!(sequence::steps(&db, &super::super::strings(&db).unwrap(), &strict.assignments).is_some());
+        assert!(strict
+            .aliases
+            .values()
+            .any(|id| *id == "ProgramFiles64Folder"));
+        assert!(sequence::steps(
+            &db,
+            &super::super::strings(&db).unwrap(),
+            &strict.assignments
+        )
+        .is_some());
         let opts = planned;
         let table = db.get_mut(TABLE).unwrap();
         table[2..4].copy_from_slice(&0u16.to_le_bytes());

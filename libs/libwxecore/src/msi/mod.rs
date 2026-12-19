@@ -595,7 +595,13 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             continue;
         }
         let custom_action = preview.handled_actions.contains(&step.name);
-        if (!custom_action && !step.condition.is_empty()) || step.order <= 0 {
+        // The preflight table allowlist excludes nonempty SelfReg and
+        // all other unsupported data tables. Costing verifies InstallFiles
+        // and ResolveSource conditions. The private assembly index follows
+        // package ownership even when there is no Fusion unpublish job.
+        let checked = matches!(step.name, "SelfUnregModules" | "InstallFiles" | "ResolveSource")
+            || (step.name == "MsiUnpublishAssemblies" && step.condition == "MsiNetAssemblySupport");
+        if (!custom_action && !checked && !step.condition.is_empty()) || step.order <= 0 {
             return None;
         }
         match step.name {
@@ -623,6 +629,19 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures" | "RemoveFiles"
             | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
             | "InstallFinalize" => {}
+            // The source is already opened and validated. Only one
+            // transaction boundary is supported, after file installation.
+            "ResolveSource" if !finalized => {}
+            "InstallExecute" if install => {}
+            // Each of these actions requires a table outside the preflight
+            // allowlist above. With no rows there is no operation to stage.
+            "SetODBCFolders" | "CreateShortcuts" | "RegisterExtensionInfo" | "RegisterMIMEInfo"
+            | "PublishComponents" | "AllocateRegistrySpace" | "RemoveODBC"
+            | "UnpublishComponents" | "StopServices" | "DeleteServices" | "SelfUnregModules"
+            | "UnregisterFonts" | "UnregisterExtensionInfo" | "UnregisterMIMEInfo" | "RemoveIniValues"
+            | "RemoveShortcuts" | "RemoveDuplicateFiles" | "MoveFiles" | "DuplicateFiles"
+            | "WriteIniValues" | "WriteEnvironmentStrings" | "RegisterFonts" | "InstallServices"
+            | "StartServices" | "BindImage" | "SelfRegModules" | "InstallODBC" => {}
             _ if custom_action => continue,
             _ => return None,
         }

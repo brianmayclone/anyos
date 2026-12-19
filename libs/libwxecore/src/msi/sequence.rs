@@ -18,6 +18,11 @@ pub(super) fn steps<'a>(
     if steps.windows(2).any(|p| {
         p[0].order > 0
             && p[0].order == p[1].order
+            // A table-free ODBC setup has no output that could affect
+            // validation. No other ties between standard actions qualify.
+            && !(matches!((p[0].name, p[1].name),
+                ("SetODBCFolders", "ValidateProductID") | ("ValidateProductID", "SetODBCFolders"))
+                && !db.keys().any(|key| key.starts_with("!ODBC")))
             && !(aliases.contains_key(p[0].name) && aliases.contains_key(p[1].name))
     }) {
         return None;
@@ -60,6 +65,19 @@ pub(super) fn identifier(s: &str) -> bool {
 }
 
 type Props<'a> = BTreeMap<&'a str, &'a str>;
+
+fn public_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
+    for word in expr.split([' ', '(', ')']) {
+        if word.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            && !matches!(word, "AND" | "OR" | "NOT")
+        {
+            props.entry(word).or_insert("");
+        }
+    }
+}
 
 fn atom(s: &str, props: &Props) -> Option<bool> {
     if let Ok(n) = s.parse::<i32>() {
@@ -543,6 +561,23 @@ pub(super) fn cost<'a>(
     if strict && !searched && db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
         return None;
     }
+    // After AppSearch and immediate actions, absent public properties
+    // are empty. Only use this for actual registry-backed transactions,
+    // including the native-image preflight using the same options.
+    if options.registry {
+        // WXE does not provide a Fusion runtime version.
+        props.entry("MsiNetAssemblySupport").or_insert("");
+        props.entry("Installed").or_insert("");
+        if let Some(table) = db.get("!Condition") {
+            let n = table.len() / 6;
+            if n > 4096 || table.len() != 6 * n {
+                return None;
+            }
+            for r in 0..n {
+                public_inputs(pool.get(word(table, 2 * (2 * n + r))?)?, &mut props);
+            }
+        }
+    }
     let table = db.get("!Component")?;
     let rows = table.len() / 12;
     if rows > 4096 || rows * 12 != table.len() {
@@ -555,22 +590,31 @@ pub(super) fn cost<'a>(
         if !identifier(key) {
             return None;
         }
-        // Once the worker has finished its searches and immediate actions,
-        // absent public properties have the MSI empty-string value. Keep
-        // read-only previews and unknown component state tokens unresolved.
-        if strict && options.registry {
-            for word in expr.split([' ', '(', ')']) {
-                if word.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
-                    && word
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-                    && !matches!(word, "AND" | "OR" | "NOT")
-                {
-                    props.entry(word).or_insert("");
-                }
-            }
+        if options.registry {
+            public_inputs(expr, &mut props);
         }
         components.push((key, condition(expr, &props)));
+    }
+    if strict {
+        for step in &actions {
+            if step.condition.is_empty() || !matches!(step.name, "InstallFiles" | "ResolveSource") {
+                continue;
+            }
+            // Standard actions must actually be enabled. Only default
+            // missing identifiers used in string comparisons, never component,
+            // feature or environment state tokens.
+            let mut input = props.clone();
+            for clause in step.condition.split([' ', '(']) {
+                if let Some((id, _)) = clause.split_once("=\"") {
+                    if identifier(id) && !id.as_bytes()[0].is_ascii_digit() {
+                        input.entry(id).or_insert("");
+                    }
+                }
+            }
+            if condition(step.condition, &input) != Some(true) {
+                return None;
+            }
+        }
     }
     let mut features = selected(db, &pool, &props)?;
     let advertised = advertise(
@@ -746,6 +790,31 @@ mod tests {
             (d.execute, d.rollback, d.commit, d.inactive, d.unresolved),
             (1, 1, 1, 1, 2)
         );
+    }
+
+    #[test]
+    fn table_free_odbc_tie_does_not_relax_other_ordering() {
+        let pool = ["", "SetODBCFolders", "ValidateProductID"];
+        let seq: Vec<u8> = [1u16, 2, 0, 0, 700 ^ 0x8000, 700 ^ 0x8000]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let mut db = Streams::from([("!InstallExecuteSequence".into(), seq)]);
+        let aliases = folders::Aliases::new();
+        assert!(steps(&db, &pool, &aliases).is_some());
+        assert!(steps(&db, &["", "InstallFiles", "ValidateProductID"], &aliases).is_none());
+        db.insert("!ODBCDriver".into(), alloc::vec![1]);
+        assert!(steps(&db, &pool, &aliases).is_none());
+    }
+
+    #[test]
+    fn transaction_properties_leave_non_property_state_unresolved() {
+        let mut p = Props::from([("PUBLIC", "1")]);
+        let expr = "OTHER OR (PUBLIC AND NOT EXTRA)";
+        public_inputs(expr, &mut p);
+        assert_eq!(condition(expr, &p), Some(true));
+        public_inputs("$Component OR %ENV OR Private", &mut p);
+        assert_eq!(condition("$Component OR %ENV OR Private", &p), None);
     }
 
     #[test]

@@ -188,8 +188,23 @@ For managed assembly publication, run
 The worker records the local key path in the caller's registry transaction.
 The test distinguishes a global name from a private registration with
 the same display name, checks feature selection and verifies removal.
-This supports MSI lookup of local files. CLR loading, the global assembly
+Use `--assembly-long` in place of `--assembly` to test case-insensitive
+lookup when an escaped display name exceeds the registry filename limit.
+WXE stores the full identity with the file path and compares it before
+returning a match.
+
+The native image scheduler checks for `ngen.exe` under the requested
+architecture's Framework or Framework64 directory and its version
+directories. Assembly files alone can create these directories. If a
+generator is present, installation stops before writing files because
+the worker cannot yet execute NGen. CLR loading, the global assembly
 cache and native image compilation are separate runtime features.
+
+For the optional host regression, set `WXE_TEST_LOCALIZATION_MSI` to a
+local copy of the German integration MSI and run the ignored
+`localized_sequence_requires_empty_service_tables` test. It checks
+relative WiX scheduling, the selected files and registry values, and
+rejection of a nonempty unsupported service table.
 
 Preconfigured assemblies use `C:\Windows\Installer\wxe-assemblies.tsv` with
 the component inventory's encoding and size limits. Each tab-separated
