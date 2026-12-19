@@ -154,6 +154,10 @@ pub fn populate_element_prototype(proto: &JsValue) {
     );
     // Element interface
     proto.set_property("attachShadow".into(), native_fn("attachShadow", components::attach_shadow));
+    proto.set_property("getAttributeNS".into(), native_fn("getAttributeNS", el_get_attribute_ns));
+    proto.set_property("setAttributeNS".into(), native_fn("setAttributeNS", el_set_attribute_ns));
+    proto.set_property("hasAttributeNS".into(), native_fn("hasAttributeNS", el_has_attribute_ns));
+    proto.set_property("removeAttributeNS".into(), native_fn("removeAttributeNS", el_remove_attribute_ns));
     proto.set_property("hasAttributes".into(), native_fn("hasAttributes", el_has_attributes));
     proto.set_property("removeAttributeNode".into(), native_fn("removeAttributeNode", el_remove_attribute_node));
     if let JsValue::Object(o) = &proto {
@@ -435,6 +439,10 @@ pub(super) fn populate_character_data_prototype(obj: &mut JsObject) {
 }
 
 fn install_direct_node_methods(obj: &mut JsObject) {
+    obj.set("getAttributeNS".into(), native_fn("getAttributeNS", el_get_attribute_ns));
+    obj.set("setAttributeNS".into(), native_fn("setAttributeNS", el_set_attribute_ns));
+    obj.set("hasAttributeNS".into(), native_fn("hasAttributeNS", el_has_attribute_ns));
+    obj.set("removeAttributeNS".into(), native_fn("removeAttributeNS", el_remove_attribute_ns));
     // ── Native methods ──
     obj.set(
         String::from("getAttribute"),
@@ -1685,6 +1693,71 @@ fn deep_clone_node(vm: &mut Vm, node_id: i64) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 // Element native methods
 // ═══════════════════════════════════════════════════════════
+
+// Keep qualified names in the DOM so SVG serialization sees xlink:href.
+// Namespace methods match by URI and local name, including pending writes.
+fn attr_namespace(args: &[JsValue]) -> String {
+    match args.first() {
+        None | Some(JsValue::Null | JsValue::Undefined) => String::new(),
+        Some(value) => value.to_js_string(),
+    }
+}
+
+fn lookup_attribute_ns(vm: &mut Vm, ns: &str, local: &str) -> Option<(String, String)> {
+    let node = this_node_id(vm);
+    let attrs = node_attributes(vm, node);
+    attrs.into_iter().find(|(name, _)| {
+        let (prefix, suffix) = name.split_once(':').unwrap_or(("", name));
+        if local != suffix {
+            return false;
+        }
+        let key = alloc::format!("\0attr-ns:{}", name);
+        if let JsValue::String(uri) = vm.current_this.get_property(&key) {
+            return ns == uri;
+        }
+        match prefix {
+            "xlink" => ns == "http://www.w3.org/1999/xlink",
+            "xml" => ns == "http://www.w3.org/XML/1998/namespace",
+            "xmlns" => ns == "http://www.w3.org/2000/xmlns/",
+            "" if name == "xmlns" => ns == "http://www.w3.org/2000/xmlns/",
+            "" => ns.is_empty(),
+            _ => false,
+        }
+    })
+}
+
+fn el_get_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    lookup_attribute_ns(vm, &attr_namespace(args), &arg_string(args, 1))
+        .map_or(JsValue::Null, |(_, value)| JsValue::String(value))
+}
+
+fn el_has_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    JsValue::Bool(!el_get_attribute_ns(vm, args).is_null())
+}
+
+fn el_remove_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let Some((name, _)) = lookup_attribute_ns(vm, &attr_namespace(args), &arg_string(args, 1)) {
+        vm.current_this.set_hidden_property(alloc::format!("\0attr-ns:{}", name), JsValue::Undefined);
+        el_remove_attribute(vm, &[JsValue::String(name)]);
+    }
+    JsValue::Undefined
+}
+
+fn el_set_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let ns = attr_namespace(args);
+    let name = arg_string(args, 1);
+    let value = arg_string(args, 2);
+    if !ns.is_empty() {
+        let local = name.rsplit(':').next().unwrap_or(&name);
+        if let Some((old, _)) = lookup_attribute_ns(vm, &ns, local) {
+            if old != name {
+                el_remove_attribute(vm, &[JsValue::String(old)]);
+            }
+        }
+    }
+    vm.current_this.set_hidden_property(alloc::format!("\0attr-ns:{}", name), JsValue::String(ns));
+    el_set_attribute(vm, &[JsValue::String(name), JsValue::String(value)])
+}
 
 fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
@@ -5741,4 +5814,30 @@ mod external_script_tests {
         assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "ABCEEE");
         assert!(runtime.eval_with_dom("document.currentScript === null", &dom).to_boolean());
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn svg_namespace_attributes_survive_layout() {
+    let mut page = crate::WebView::new(200, 150);
+    page.set_html_no_js("<body></body>");
+    page.execute_js(&[String::from(r#"
+        const link = "http://www.w3.org/1999/xlink";
+        const a = document.createElementNS("http://www.w3.org/2000/svg","use");
+        a.setAttribute("id","a");
+        a.setAttributeNS(null, "href", '#local');
+        document.body.appendChild(a);
+        a.setAttributeNS(link,"xlink:href",'#icon');
+        console.log("before", a.getAttributeNS(link,"href"), a.getAttributeNS(null,"href"));
+    "#)]);
+    page.relayout();
+    page.execute_js(&[String::from(r#"
+        var b = document.getElementById("a"), xl = "http://www.w3.org/1999/xlink";
+        console.log("after", b.hasAttributeNS(xl,"href"), b.getAttributeNS(xl,"href"));
+        b.removeAttributeNS(xl,"href");
+        console.log("removed", b.hasAttributeNS(xl,"href"), b.getAttributeNS(null,"href"));
+    "#)]);
+    let out = page.js_console().join(" ");
+    assert!(out.contains("before #icon #local") && out.contains("after true #icon") &&
+        out.contains("removed false #local"), "{out}");
 }
