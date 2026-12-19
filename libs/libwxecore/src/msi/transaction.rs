@@ -72,18 +72,38 @@ pub(crate) fn transaction_with_publish(
     files: &[(alloc::string::String, Vec<u8>)],
     explicit: &[alloc::string::String],
     remove: bool,
+    progress: impl FnMut(usize) -> bool,
+    publish: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    transaction_at(dir, None, files, explicit, remove, progress, publish)
+}
+
+/// For packages spanning shared folders, the base is the WXE drive and
+/// cache is a new, private directory beneath it. Record ownership only as
+/// bits indexed by the sorted, validated package paths, never raw paths.
+pub(crate) fn transaction_at(
+    dir: &str,
+    cache: Option<&str>,
+    files: &[(alloc::string::String, Vec<u8>)],
+    explicit: &[alloc::string::String],
+    remove: bool,
     mut progress: impl FnMut(usize) -> bool,
     publish: impl FnOnce() -> bool,
 ) -> Result<(), &'static str> {
     // Build the entire tree before touching disk. Prefix conflicts and
     // case aliases must not create ambiguous paths on exFAT.
     use alloc::collections::BTreeMap;
+    let receipt_name = cache
+        .map(|c| format!("{c}/{RECEIPT}"))
+        .unwrap_or_else(|| RECEIPT.into());
+    let owner_name = cache.map(|c| format!("{c}/wxe-ownership.bin"));
     let mut folders = BTreeMap::new();
     let mut entries: BTreeMap<_, (alloc::string::String, bool)> = BTreeMap::new();
     folders.insert(alloc::string::String::from(dir), 0usize);
     for (name, directory) in files
         .iter()
         .map(|(name, _)| (name, false))
+        .chain(owner_name.iter().map(|name| (name, false)))
         .chain(explicit.iter().map(|name| (name, true)))
     {
         if dir.len() + 1 + name.len() > 255 {
@@ -93,7 +113,7 @@ pub(crate) fn transaction_with_publish(
         let mut parts = name.split('/').peekable();
         while let Some(part) = parts.next() {
             let folder = directory || parts.peek().is_some();
-            if !super::safe_leaf(part) && !(!directory && name == RECEIPT && part == RECEIPT) {
+            if !super::safe_leaf(part) && !(!folder && *name == receipt_name && part == RECEIPT) {
                 return Err(UNSUPPORTED);
             }
             let path = format!("{parent}/{part}");
@@ -113,16 +133,59 @@ pub(crate) fn transaction_with_publish(
         }
     }
     let mut changed_dirs = Vec::new();
+    let mut ownership = vec![1u8; folders.len()];
+    let mut files: Vec<_> = files
+        .iter()
+        .map(|(name, data)| (name, data.as_slice()))
+        .collect();
+    if let (Some(cache), Some(owner)) = (cache, owner_name.as_ref()) {
+        let private = format!("{dir}/{cache}");
+        if !folders.contains_key(&private) || check(dir, 1).is_none() {
+            return Err(UNSUPPORTED);
+        }
+        // Verify all parents before opening a file through them.
+        for (i, path) in folders.keys().enumerate() {
+            if fs::lstat(path, &mut [0; 7]) == 0 {
+                if check(path, 1).is_none() || (!remove && path == &private) {
+                    return Err(CHANGED);
+                }
+                ownership[i] = 0;
+            } else if remove {
+                return Err(CHANGED);
+            }
+        }
+        if remove {
+            let saved = read(&format!("{dir}/{owner}"), folders.len()).ok_or(CHANGED)?;
+            if saved.len() != folders.len()
+                || saved[0] != 0
+                || saved.iter().any(|&v| v > 1)
+                || folders
+                    .keys()
+                    .zip(&saved)
+                    .any(|(path, &v)| path == &private && v != 1)
+            {
+                return Err(CHANGED);
+            }
+            ownership = saved;
+        }
+        files.push((owner, ownership.as_slice()));
+    }
     if remove {
         for (path, count) in &folders {
             if check(path, 1).is_none()
-                || fs::read_dir(path).map_err(|_| CHANGED)?.count() != *count
+                || (cache.is_none() && fs::read_dir(path).map_err(|_| CHANGED)?.count() != *count)
             {
                 return Err(CHANGED);
             }
         }
-        for (name, data) in files {
+        for &(name, data) in &files {
             if read(&format!("{dir}/{name}"), data.len()).as_deref() != Some(data) {
+                return Err(CHANGED);
+            }
+        }
+    } else if cache.is_some() {
+        for &(name, _) in &files {
+            if fs::lstat(&format!("{dir}/{name}"), &mut [0; 7]) == 0 {
                 return Err(CHANGED);
             }
         }
@@ -133,7 +196,10 @@ pub(crate) fn transaction_with_publish(
     let result = (|| {
         if !remove {
             // Ordered paths put each parent before its descendants.
-            for path in folders.keys() {
+            for (path, &owned) in folders.keys().zip(&ownership) {
+                if owned == 0 {
+                    continue;
+                }
                 if fs::mkdir(path) != 0 {
                     return Err(IO);
                 }
@@ -143,7 +209,7 @@ pub(crate) fn transaction_with_publish(
                 }
             }
         }
-        for (name, data) in files {
+        for &(name, data) in &files {
             if !progress(done) {
                 return Err(CANCEL);
             }
@@ -159,7 +225,12 @@ pub(crate) fn transaction_with_publish(
             done += 1;
         }
         if remove {
-            for path in folders.keys().rev() {
+            for (path, &owned) in folders.keys().zip(&ownership).rev() {
+                if owned == 0
+                    || (cache.is_some() && fs::read_dir(path).map_err(|_| IO)?.next().is_some())
+                {
+                    continue;
+                }
                 if fs::unlink(path) != 0 {
                     return Err(IO);
                 }

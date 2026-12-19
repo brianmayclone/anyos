@@ -39,6 +39,7 @@ pub(crate) mod transaction;
 pub(crate) mod worker;
 
 pub struct Package {
+    multi_root: bool,
     script: Vec<deferred::Action>,
     registry: Vec<registry::Value>,
     pub name: String,
@@ -333,6 +334,31 @@ fn strings(db: &Streams) -> Option<Vec<&str>> {
     data.is_empty().then_some(out)
 }
 
+/// Resolve under the guest C: drive, never relative to an arbitrary MSI
+/// property. Standard folders come only from the virtual shell namespace.
+fn drive_dir(tree: &BTreeMap<&str, (&str, &str)>, aliases: &folders::Aliases, dir: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut current = dir;
+    for _ in 0..32 {
+        if current == "TARGETDIR" {
+            parts.reverse();
+            return Some(parts.join("/"));
+        }
+        let &(parent, name) = tree.get(current)?;
+        if let Some(folder) = folders::resolve(aliases.get(current).copied().unwrap_or(current)) {
+            let prefix = folder.strip_prefix(r"C:\")?.trim_end_matches('\\');
+            if !prefix.is_empty() {
+                parts.extend(prefix.rsplit('\\'));
+            }
+            parts.reverse();
+            return Some(parts.join("/"));
+        }
+        if name != "." { parts.push(target_name(name, true)?); }
+        current = parent;
+    }
+    None
+}
+
 /// Resolve a Directory row under the same application root as every file.
 /// A dot aliases its parent, never a path supplied by the caller.
 fn relative_dir<'a>(
@@ -373,6 +399,7 @@ fn targets<'a>(
     selected: &BTreeMap<&str, bool>,
     components: &[(&str, Option<bool>)],
     aliases: &folders::Aliases,
+    multi_root: bool,
 ) -> Option<(String, ComponentPaths<'a>, Vec<String>)> {
     let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
     let feature = db.get("!Feature")?;
@@ -425,11 +452,15 @@ fn targets<'a>(
         }
     }
     if tree.get("TARGETDIR") != Some(&("", "SourceDir"))
-        || tree.get("ProgramFilesFolder") != Some(&("TARGETDIR", "."))
+        || (!multi_root && tree.get("ProgramFilesFolder") != Some(&("TARGETDIR", ".")))
     {
         return None;
     }
     let mut root = None;
+    let resolve = |dir: &'a str, root: &mut Option<&'a str>| {
+        if multi_root { drive_dir(&tree, aliases, dir) }
+        else { relative_dir(&tree, dir, root, aliases) }
+    };
     let mut paths = BTreeMap::new();
     for r in 0..count {
         let id = text(comp, 2 * r)?;
@@ -440,7 +471,7 @@ fn targets<'a>(
         }
         let key = text(comp, 2 * (5 * count + r))?;
         let dir = text(comp, 2 * (2 * count + r))?;
-        paths.insert(id, (relative_dir(&tree, dir, &mut root, aliases)?, key, active));
+        paths.insert(id, (resolve(dir, &mut root)?, key, active));
     }
     if !members.is_empty() {
         return None;
@@ -455,11 +486,11 @@ fn targets<'a>(
             let component = text(table, 2 * (n + r))?;
             if !keys.insert((dir, component)) { return None; }
             let (_, _, active) = paths.get(component)?;
-            let path = relative_dir(&tree, dir, &mut root, aliases)?;
+            let path = resolve(dir, &mut root)?;
             if *active && !path.is_empty() { folders.insert(path); }
         }
     }
-    Some((root?.into(), paths, folders.into_iter().collect()))
+    Some((if multi_root { String::new() } else { root?.into() }, paths, folders.into_iter().collect()))
 }
 
 fn product_code(code: &str) -> bool {
@@ -628,7 +659,15 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     if db.get("!CreateFolder").is_some_and(|t| !t.is_empty()) && !(remove_folders && create_folders) {
         return None;
     }
-    let (directory, paths, folders) = targets(db, &pool, &selection, &preview.components, &preview.aliases)?;
+    let (directory, paths, folders, multi_root) = if let Some((directory, paths, folders)) =
+        targets(db, &pool, &selection, &preview.components, &preview.aliases, false)
+    {
+        (directory, paths, folders, false)
+    } else {
+        if !options.registry { return None; }
+        let (_, paths, folders) = targets(db, &pool, &selection, &preview.components, &preview.aliases, true)?;
+        (alloc::format!("MSI-{}", &code[1..37]), paths, folders, true)
+    };
     let registry_rows = db.get("!Registry").is_some_and(|t| !t.is_empty());
     if registry_rows && (!options.registry || !publish || !unpublish) {
         return None;
@@ -727,11 +766,15 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         }
         if *active {
             if registry_rows || classes || assemblies {
-                let target = alloc::format!(
-                    r"C:\Program Files (x86)\{}\{}",
-                    directory,
-                    path.replace('/', "\\")
-                );
+                let target = if multi_root {
+                    alloc::format!(r"C:\{}", path.replace('/', "\\"))
+                } else {
+                    alloc::format!(
+                        r"C:\Program Files (x86)\{}\{}",
+                        directory,
+                        path.replace('/', "\\")
+                    )
+                };
                 if installed.insert(id, target).is_some() {
                     return None;
                 }
@@ -754,6 +797,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         assembly::publish(db, &pool, prop("ALLUSERS"), &paths, &selection, &installed, &mut registry)?;
     }
     Some(Package {
+        multi_root,
         script: preview.script,
         registry,
         name: name.into(),

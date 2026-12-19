@@ -218,3 +218,34 @@ fn explicit_directories() {
     run(true, true, true).unwrap();
     assert!(!root.exists());
 }
+
+#[test]
+fn shared_folders_rollback_and_uninstall() {
+    use msi::transaction::{transaction_at, CANCEL, CHANGED};
+    let root = std::env::temp_dir().join(format!("msi-shared-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let common = root.join("Common Files");
+    std::fs::create_dir(&common).unwrap();
+    let dir = root.to_str().unwrap();
+    let files = vec![
+        ("Common Files/A/test.dll".into(), b"payload".to_vec()),
+        ("Program Files/B/test.exe".into(), b"program".to_vec()),
+        ("MSI-cache/.wxe-msi".into(), b"receipt".to_vec()),
+    ];
+    let run = |remove, cancel, publish| {
+        transaction_at(dir, Some("MSI-cache"), &files, &[], remove, |i| i != cancel, || publish)
+    };
+    assert_eq!(run(false, 1, true), Err(CANCEL));
+    assert!(common.exists() && !common.join("A").exists());
+    assert!(run(false, 10, false).is_err());
+    assert!(!root.join("Program Files").exists());
+    run(false, 10, true).unwrap();
+    assert_eq!(run(false, 10, true), Err(CHANGED));
+    assert_eq!(run(true, 1, true), Err(CANCEL));
+    assert_eq!(std::fs::read(common.join("A/test.dll")).unwrap(), b"payload");
+    std::fs::write(common.join("A/local.txt"), b"keep").unwrap();
+    run(true, 10, true).unwrap();
+    assert_eq!(std::fs::read(common.join("A/local.txt")).unwrap(), b"keep");
+    assert!(!root.join("Program Files").exists() && !root.join("MSI-cache").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}

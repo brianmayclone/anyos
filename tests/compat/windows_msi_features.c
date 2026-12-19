@@ -10,6 +10,11 @@ IMPORT unsigned GetFileAttributesW(const Unit *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #define PRODUCT L"{72EA19D2-8A74-46C9-BDE8-AB876113ADB1}"
 #define BASE L"C:\\Program Files (x86)\\MsiFeatures"
+#ifdef WXE_MULTI_ROOT
+#define SHARED_BASE L"C:\\Program Files\\MsiShared"
+#else
+#define SHARED_BASE BASE
+#endif
 #define MSI L"C:\\multi.msi"
 #ifdef WXE_TARGET_NAMES
 #define MAIN_FILE BASE L"\\Long target file name exceeding fifty four characters for this test.txt"
@@ -47,7 +52,7 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
 #endif
     if ((GetFileAttributesW(BASE L"\\second.txt") != UINT32_MAX) != optional_file)
         ExitProcess(stage + 2);
-    if (GetFileAttributesW(BASE L"\\shared.txt") == UINT32_MAX)
+    if (GetFileAttributesW(SHARED_BASE L"\\shared.txt") == UINT32_MAX)
         ExitProcess(stage + 3);
     if (MsiQueryFeatureStateW(PRODUCT, L"Main") != (main ? 3 : 2))
         ExitProcess(stage + 4);
@@ -60,7 +65,7 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
 #endif
     if (MsiConfigureProductExW(PRODUCT, 0, 2, L"REMOVE=ALL"))
         ExitProcess(stage + 6);
-    if (GetFileAttributesW(BASE) != UINT32_MAX)
+    if (GetFileAttributesW(BASE) != UINT32_MAX || GetFileAttributesW(SHARED_BASE) != UINT32_MAX)
         ExitProcess(stage + 7);
 #ifdef WXE_ASSEMBLY
     if (!assembly(0, 0) || !assembly(BASE L"\\shared.txt", 0))

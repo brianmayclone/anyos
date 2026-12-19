@@ -1,6 +1,6 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
-use super::transaction::{check, read, transaction_with_publish, RECEIPT};
+use super::transaction::{check, read, transaction_at, RECEIPT};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 
@@ -495,15 +495,25 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         return Ok(());
     }
     let dir = format!("{base}/{}", package.directory);
+    let cache_dir = format!("Program Files (x86)/{}", package.directory);
+    let cache = package.multi_root.then_some(cache_dir.as_str());
+    let in_cache = |name: &str| {
+        cache
+            .map(|c| format!("{c}/{name}"))
+            .unwrap_or_else(|| name.into())
+    };
     package
         .files
-        .push((RECEIPT.into(), receipt(&bytes, &selected)));
+        .push((in_cache(RECEIPT), receipt(&bytes, &selected)));
     // Keep the source in the same transaction. Removal verifies every file,
     // the product code, cache, installation directory and receipt before unlink.
-    package.files.push((cache_name(&package.code), bytes));
+    package
+        .files
+        .push((in_cache(&cache_name(&package.code)), bytes));
     let mut failure = FAILED;
-    transaction_with_publish(
-        &dir,
+    transaction_at(
+        if package.multi_root { &drive } else { &dir },
+        cache,
         &package.files,
         &package.folders,
         op == 2,
