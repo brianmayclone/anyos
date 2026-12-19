@@ -872,6 +872,23 @@ pub fn make_window(
     if let Some(ref proto_rc) = node_proto {
         let proto_val = JsValue::Object(proto_rc.clone());
         super::element::populate_node_prototype(&proto_val);
+        for (name, value) in [
+            ("ELEMENT_NODE", 1), ("ATTRIBUTE_NODE", 2), ("TEXT_NODE", 3),
+            ("CDATA_SECTION_NODE", 4), ("ENTITY_REFERENCE_NODE", 5), ("ENTITY_NODE", 6),
+            ("PROCESSING_INSTRUCTION_NODE", 7), ("COMMENT_NODE", 8), ("DOCUMENT_NODE", 9),
+            ("DOCUMENT_TYPE_NODE", 10), ("DOCUMENT_FRAGMENT_NODE", 11), ("NOTATION_NODE", 12),
+            ("DOCUMENT_POSITION_DISCONNECTED", 1), ("DOCUMENT_POSITION_PRECEDING", 2),
+            ("DOCUMENT_POSITION_FOLLOWING", 4), ("DOCUMENT_POSITION_CONTAINS", 8),
+            ("DOCUMENT_POSITION_CONTAINED_BY", 16), ("DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32),
+        ] {
+            let number = JsValue::Number(value as f64);
+            node_ctor.set_property(name.into(), number.clone());
+            let mut property = Property::data(number);
+            property.writable = false;
+            property.configurable = false;
+            proto_rc.borrow_mut().properties.insert(name.into(), property);
+        }
+        proto_rc.borrow_mut().invalidate_shape();
     }
     let document_ctor = make_native_constructor(vm, "Document", win_dom_ctor, node_proto.clone());
     let document_proto = match &document_ctor {
@@ -1272,6 +1289,22 @@ fn resolve_history_url(current_href: &str, raw_url: &str) -> String {
         None => "/",
     };
     alloc::format!("{}{}{}", origin, base_dir, raw)
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn node_constants_support_component_tree_filters() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main>label<test-card></test-card></main>");
+    page.execute_js(&[String::from(r#"
+        const m = document.querySelector("main");
+        const match = Array.from(m.childNodes).filter(n => n.nodeType === Node.ELEMENT_NODE);
+        console.log(match.length, match[0] === m.querySelector("test-card"),
+                    m.firstChild.nodeType === Node.TEXT_NODE, m.ELEMENT_NODE === 1,
+                    document.createDocumentFragment().nodeType === Node.DOCUMENT_FRAGMENT_NODE,
+                    Node.DOCUMENT_POSITION_CONTAINED_BY === 16);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "1 true true true true true");
 }
 
 fn win_noop_obj(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
