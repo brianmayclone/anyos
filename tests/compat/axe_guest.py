@@ -26,13 +26,38 @@ def planet(image):
     return tuple(sum(axis) // len(axis) for axis in zip(*points))
 
 
+def launch(guest, command):
+    guest.enter(command)
+    started = guest.wait(rb"spawn: '/System/axe/system/bin/activity' -> T[0-9]+ ", 30)
+    return re.search(rb"spawn: '/System/axe/system/bin/activity' -> T([0-9]+) ", started)[1]
+
+
+def close(guest, mouse, tid):
+    mouse((270, 236), "left-down", "left-up")
+    guest.wait(rb"exit: tid=" + tid + rb" parent=\d+ code=0 ", 10)
+    guest.wait(guest.done, 10)
+
+
+def colors(guest, socket):
+    tid = launch(guest, "axe sample")
+    missing = {(255, 0, 0), (0, 255, 0), (0, 0, 255)}
+    for index in range(24):
+        time.sleep(.31)
+        image = picture(guest, f"colors-{index}")
+        missing.discard(image.getpixel((510, 390)))
+        if not missing:
+            break
+    check(not missing, f"missing NDK frames: {sorted(missing)}")
+    with pointer(guest, socket, delay=.025) as mouse:
+        close(guest, mouse, tid)
+    print("PASS AXE independent NDK sample, RGB cycle and clean exit")
+
+
 def exercise(guest, socket, bootstrap):
     if bootstrap:
         output = guest.command("axe run bootstrap", 45)
         check(b"AXE_BOOTSTRAP_OK" in output, "Android ELF and environment check failed")
-    guest.enter("axe play")
-    started = guest.wait(rb"spawn: '/System/axe/system/bin/activity' -> T[0-9]+ ", 30)
-    tid = re.search(rb"spawn: '/System/axe/system/bin/activity' -> T([0-9]+) ", started)[1]
+    tid = launch(guest, "axe play")
     time.sleep(1)
     first = planet(picture(guest, "first"))
     with pointer(guest, socket, delay=.025) as mouse:
@@ -52,19 +77,20 @@ def exercise(guest, socket, bootstrap):
         restored = picture(guest, "restored")
         check(restored.getpixel((300, 272)) == (210, 255, 129), "score lost after Dock restore")
         check(planet(restored) != planet(picture(guest, "resumed")), "game did not resume")
-        mouse((270, 236), "left-down", "left-up")
-        guest.wait(rb"exit: tid=" + tid + rb" parent=\d+ code=0 ", 10)
-        guest.wait(guest.done, 10)
+        close(guest, mouse, tid)
     print("PASS AXE activity, animation, input, Dock restore, lifecycle and clean exit")
 
 
 if __name__ == "__main__":
     cli = parser()
     cli.add_argument("--bootstrap", action="store_true", help="also run the installed bootstrap probe")
+    cli.add_argument("--colors", action="store_true", help="also test the optional Colors.apk")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         qmp = str(Path(work) / "q")
         with boot(args, args.image or args.build / "anyos-uefi.img", fresh=True, qmp=qmp, cpus=2) as vm:
+            if args.colors:
+                colors(vm, qmp)
             exercise(vm, qmp, args.bootstrap)

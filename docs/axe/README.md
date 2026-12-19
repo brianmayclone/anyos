@@ -17,6 +17,7 @@ a Google account or an Android virtual machine.
 | Feature | Preview 1 |
 |---|---|
 | Bundled Orbit APK | Tested launch, moving frames, pointer input, score changes, focus, Dock restore and clean exit |
+| [Optional C++ NDK sample](../../tests/axe/README.md) | Tested red, green and blue frames and clean exit with the original sample source and AXE app glue |
 | Local APK | **AXE · Inspect APK** or `axe inspect FILE.apk` reads metadata only. Signatures remain unverified. |
 | Other Android apps | Installation, updates, Java/Kotlin activities, Android authenticators and Play services are unavailable. |
 
@@ -49,7 +50,7 @@ The optional `--aosp` argument downloads Android 14 headers for a second
 build against upstream declarations.
 
 The [desktop test](../../tests/compat/axe_guest.py) uses a 1024 × 768
-anyOS desktop. Its optional bootstrap check requires the separate
+anyOS desktop. Use `--colors` with the optional Colors APK to check the RGB cycle before starting Orbit. The optional bootstrap check requires the separate
 [bootstrap fixture](../../tests/compat/axe/bootstrap.c) installed as
 `/System/axe/system/bin/bootstrap`. The command `axe run NAME` starts
 a trusted test executable in that directory.
