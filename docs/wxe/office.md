@@ -2,9 +2,8 @@
 
 The German Microsoft 365 installer copies Word, Excel and PowerPoint
 into the Office application directory in an isolated anyOS guest.
-**Setup reports 100% progress. A service worker still exits unexpectedly.** Word and Excel
-have reached application initialization in separate launch tests. No
-document editor has opened yet.
+**Setup reports 100% progress. A service worker still exits unexpectedly.** Word displays its blue startup window. Excel reaches application initialization.
+No document editor has opened yet.
 
 | German x64 deployment · 16.0.18025.20140 | Result |
 | --- | --- |
@@ -109,8 +108,13 @@ A cold start from the 45-minute deployment loaded `WINWORD.EXE` and
 exited with status 139 in `Mso20Win32Client` after about five seconds.
 A second guest using the same installed files with the
 [process time](https://github.com/brianmayclone/anyos/issues/998)
-and event membership fixes stopped at the same point. No document window
-opened.
+and event membership fixes stopped at the same point.
+
+A subsequent run with [Win64 ACL support](https://github.com/brianmayclone/anyos/issues/1000)
+passed that fault and displayed the blue Word startup window. Two guests
+then exited with `0xc06d007e` on a delayed
+[WindowsCodecs.dll import](https://github.com/brianmayclone/anyos/issues/1002)
+before opening an editable document.
 Neither launch test completes installation or activation.
 
 ### Monitoring the installer
