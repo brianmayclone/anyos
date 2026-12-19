@@ -385,6 +385,10 @@ fn window_profile(
 }
 
 fn dock_icon(java: bool) -> Option<crate::dock_icon::Published> {
+    crate::dock_icon::publish(128, 128, &icon_pixels(java))
+}
+
+pub(crate) fn icon_pixels(java: bool) -> Vec<u8> {
     let mut pixels = Vec::with_capacity(128 * 128 * 4);
     for y in -64i32..64 {
         for x in -64i32..64 {
@@ -417,5 +421,5 @@ fn dock_icon(java: bool) -> Option<crate::dock_icon::Published> {
             pixels.extend_from_slice(&color.to_le_bytes());
         }
     }
-    crate::dock_icon::publish(128, 128, &pixels)
+    pixels
 }

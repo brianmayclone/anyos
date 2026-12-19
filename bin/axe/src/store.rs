@@ -1,6 +1,8 @@
 //! Install only signed APKs bound to F-Droid metadata or a pinned release. A catalog
 //! row is display data and is never an authority for a download or launch.
 extern crate alloc;
+#[path = "store_desktop.rs"]
+mod desktop;
 #[path = "store_profile.rs"]
 pub(crate) mod profile;
 use crate::repo::{self, original, Entry, Package, TWO_FAS};
@@ -220,6 +222,13 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
         } else {
             &p.title
         };
+        let present = installed(dir, p);
+        let supported = launchable(p);
+        if present && supported {
+            if let Err(message) = desktop::publish(dir, &p.id) {
+                println!("axe: Finder entry unavailable for {} ({})", p.id, message);
+            }
+        }
         let _ = writeln!(
             tsv,
             "{}\t{}\t{}\t{}\t{}\t{}{}",
@@ -227,8 +236,8 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
             name,
             p.version,
             p.summary,
-            installed(dir, p) as u8,
-            launchable(p) as u8,
+            present as u8,
+            supported as u8,
             if p.id == TWO_FAS { "\tupstream" } else { "" }
         );
     }
@@ -320,6 +329,7 @@ pub fn run(action: &str, id: &str) -> Result<()> {
             if info(&file).is_some() && fs::unlink(&file) != 0 {
                 return Err("Removal failed");
             }
+            desktop::remove(&dir, id);
         }
         _ => return Err("Unknown Android operation"),
     }
