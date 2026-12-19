@@ -49,6 +49,7 @@ struct AppState {
     sidebar_panel_id: u32,
     win_id: u32,
     title_label_id: u32,
+    mixer_watch: Option<page_sound::MixerWatch>,
     rdp_watch: Option<page_rdp::FingerprintWatch>,
 }
 
@@ -71,6 +72,7 @@ fn main() {
     let command = core::str::from_utf8(&args[..len]).unwrap_or("");
     let start_page = match command.split_whitespace().last().unwrap_or("") {
         "--update" => BuiltinId::Update,
+        "--sound" => BuiltinId::Sound,
         "--rdp" => BuiltinId::Rdp,
         _ => BuiltinId::Dashboard,
     };
@@ -201,6 +203,7 @@ fn main() {
             sidebar_panel_id: sidebar_panel.id(),
             win_id: win.id(),
             title_label_id: title_lbl.id(),
+            mixer_watch: None,
             rdp_watch: None,
         });
     }
@@ -257,6 +260,7 @@ fn main() {
 }
 
 fn quit() {
+    app().mixer_watch = None;
     app().rdp_watch = None;
     page_update::shutdown();
     page_display_multimon::rollback_pending();
@@ -330,6 +334,7 @@ fn switch_page(idx: usize) {
     }
 
     let old_idx = s.active_idx;
+    s.mixer_watch = None;
     s.rdp_watch = None;
     s.active_idx = idx;
 
@@ -350,7 +355,7 @@ fn switch_page(idx: usize) {
     if s.pages[old_idx].panel_id != 0 {
         let old_panel = ui::Control::from_id(s.pages[old_idx].panel_id);
         // Re-read hardware, network and usage data on each visit.
-        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Network | BuiltinId::Rdp) {
+        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Network | BuiltinId::Sound | BuiltinId::Rdp) {
             old_panel.remove();
             s.pages[old_idx].panel_id = 0;
         } else {
@@ -382,7 +387,7 @@ fn build_page(idx: usize) {
         BuiltinId::Power => page_power::build(scroll),
         BuiltinId::Display => page_display::build(scroll),
         BuiltinId::Dock => page_dock::build(scroll),
-        BuiltinId::Sound => page_sound::build(scroll),
+        BuiltinId::Sound => page_sound::build(scroll, &mut s.mixer_watch),
         BuiltinId::Apps => page_apps::build(scroll),
         BuiltinId::Devices => page_devices::build(scroll),
         BuiltinId::Keyboard => page_keyboard::build(scroll),
@@ -445,6 +450,7 @@ pub(crate) fn refresh_after_language_change() {
 pub(crate) fn invalidate_all_pages() {
     page_display_multimon::rollback_pending();
     let s = app();
+    s.mixer_watch = None;
     s.rdp_watch = None;
     let tc = ui::theme::colors();
 

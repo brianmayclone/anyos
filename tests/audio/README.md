@@ -63,3 +63,42 @@ Codecs, insbesondere abweichende Pin-Zuordnungen und Verstärker, sind
 ungeprüft. Aufnahme, eine Mischung mehrerer Anwendungen, Audio in
 Videodateien und USB-Audio sind mit diesem Test nicht abgedeckt.
 Der USB-Code enthält bisher keinen isochronen PCM-Versand.
+
+## Gemeinsamer Wiedergabemixer
+
+```sh
+rustc --edition 2021 --test tests/audio/mixer.rs -o build/audio-mixer-test
+build/audio-mixer-test
+```
+
+Der Test nutzt die Warteschlangen des Kernels direkt. Er prüft Sättigung,
+Stereo-Reihenfolge, Verstärkung, Teilannahme, Ringumlauf, getrenntes
+Auslaufen und die Zuordnung zu Prozess und Benutzer. Die Einstellungen
+zeigen unter **Ton → Anwendungen** die Wiedergabeprozesse des eigenen
+Benutzers. Über `Settings --sound` lässt sich diese Seite direkt öffnen.
+
+Für einen Test im Gast zwei Instanzen von `play` mit mindestens zehn
+Sekunden langen Sinustönen unterschiedlicher Frequenz starten. Die
+Lautstärke eines Prozesses auf die Hälfte stellen und den zweiten separat
+stummschalten. Im aufgezeichneten Ausgang muss sich nur die zugehörige
+Frequenz ändern. Den längeren Ton weiterlaufen lassen und prüfen, dass
+der kürzere Prozess schon vor dem Ende der zweiten Wiedergabe beendet
+wird. Nach dem Ende verschwinden die Prozessregler.
+
+Mit zwei getrennten Wiedergabeprozessen im AC’97-Gast ergab die Analyse
+von je 200 ms Stereoausgabe folgende Amplituden bei gleichbleibendem
+Masterpegel. Die Einstellung 24 % erfolgte per Mausklick in den
+Systemeinstellungen.
+
+| Regler 400 Hz | Regler 800 Hz | Amplitude 400 Hz | Amplitude 800 Hz |
+|---:|---:|---:|---:|
+| 100 | 100 | 3726 | 3726 |
+| 50 | 24 | 1863 | 894 |
+| 50 | 0 | 1863 | 0 |
+| 50 | 100 | 1863 | 3726 |
+| 50 | beendet | 1863 | 0 |
+
+Die HDA-Werte der älteren Einzelmessung oben lassen sich aktuell unter
+QEMU 10.2.1 auf Basis 71cc5423e mit und ohne Mixer nicht bestätigen.
+Der getrennte Test liefert 540/540/590 ms für die drei Stereoabschnitte.
+Siehe [#963](https://github.com/brianmayclone/anyos/issues/963).
