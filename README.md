@@ -218,11 +218,12 @@ an isolated network because it lacks NLA.
 
 ### Directory accounts and shared folders
 
-Administrators can [set up LDAP or Active Directory accounts](docs/directory-login.md)
-with private home directories. Sign in with a directory password and use
+Choose directory setup in the installer or open **Settings → Profile → AD / LDAP**
+as the local administrator. [Import an account profile](docs/directory-login.md)
+to create a private home directory. Sign in with a directory password and use
 the same account name in compatible Windows apps. The login screen checks
 group membership and can enforce AD sign-in hours and
-[imported console sign-in rights](docs/directory-login.md#import-interactive-logon-rights).
+[console sign-in rights from SYSVOL](docs/directory-login.md#read-a-policy-from-sysvol).
 WXE receives the account identity without the password.
 
 In Finder, press **Ctrl+L** and enter `\\server\share` to open a
@@ -239,7 +240,7 @@ Results are specific to the edition and build tested.
 | Platform | Try it | Current limits |
 |---|---|---|
 | [Linux](docs/app-compatibility.md#linux-apps) | Edit and reopen a spreadsheet in LibreOffice Calc or render a scene in Blender. | DaVinci Resolve reached the editor. A complete editing and export workflow is still open. |
-| [Windows](docs/app-compatibility.md#windows-apps) | Page through a PDF in SumatraPDF or extract an archive with 7-Zip. | [Microsoft Office](docs/wxe/office.md) setup reached 95%. Word and Excel have yet to open an editor. |
+| [Windows](docs/app-compatibility.md#windows-apps) | Page through a PDF in SumatraPDF or extract an archive with 7-Zip. | [Microsoft Office](docs/wxe/office.md) reports 100% setup progress, but a worker still exits and no editor has opened. |
 | [Android](docs/app-compatibility.md#android-apps) | Recruit a unit in Feudal Tactics or try Orbit offline. | Only supported release profiles can launch. Use synthetic data for authenticator tests. |
 
 Windows and Linux audio can play together. A [shared playback test](tests/audio/README.md)

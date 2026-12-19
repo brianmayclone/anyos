@@ -44,9 +44,8 @@ SumatraPDF, Notepad++ and WinMerge.
 The [Microsoft Office installer diagnostic](office.md) covers the PE32
 bootstrapper and separate x64 Click-to-Run components. The German x64 deployment
 completed staging, package configuration and installation of the three
-integration packages. Setup reached **95%** before the service exited.
-[The registry investigation](https://github.com/brianmayclone/anyos/issues/986)
-tracks the remaining failure. Word and Excel reached initialization in
+integration packages. After the [registry fix](https://github.com/brianmayclone/anyos/issues/986)
+the client reported **100%** progress. A worker still exited unexpectedly. Word and Excel reached initialization in
 separate runs. Neither has opened an editor.
 
 [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570)

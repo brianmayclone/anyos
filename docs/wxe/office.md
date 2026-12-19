@@ -2,7 +2,7 @@
 
 The German Microsoft 365 installer copies Word, Excel and PowerPoint
 into the Office application directory in an isolated anyOS guest.
-**Setup reaches 95% before the service exits.** Word and Excel
+**Setup reports 100% progress. A service worker still exits unexpectedly.** Word and Excel
 have reached application initialization in separate launch tests. No
 document editor has opened yet.
 
@@ -50,7 +50,7 @@ The next full setup reached 92% and stopped at a missing
 license type and version strings from a stored license by ID. Missing values
 return an error. The offline deployment subsequently reached the Office integration
 MSIs. The first redistributable attempt returned Windows
-Installer error 1620. With [MSI resource costing](https://github.com/brianmayclone/anyos/issues/978), all three packages installed and the integrator reported success. Office then queued `ONLINEINTERACTION` at 95%. A [service worker exception](https://github.com/brianmayclone/anyos/issues/986) prevents confirmation of setup completion.
+Installer error 1620. With [MSI resource costing](https://github.com/brianmayclone/anyos/issues/978), all three packages installed and the integrator reported success. Office then queued `ONLINEINTERACTION` at 95%. The [predefined registry root fix](https://github.com/brianmayclone/anyos/issues/986) let setup advance to 100%. The client reported completion of its progress phase, but another worker exception followed. Successful installer exit and a usable editor remain unverified.
 Dismissing the dialog led to an
 [unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
 in the Click-to-Run worker while the launcher continued to wait.

@@ -2,11 +2,72 @@
 
 The graphical login picker supports provisioned accounts from LDAP and Active Directory over LDAPS. Select the displayed principal name, then enter its directory password. A local account with an email address retains its local authentication method. Keep a separate local administrator account for recovery.
 
-[Provisioning](#provision-an-account) · [Sign-in hours](#restrict-sign-in-hours) · [Group Policy import](#import-interactive-logon-rights) · [Policy coverage](#policy-coverage) · [Recovery](#verification-and-recovery)
+[Settings](#set-up-a-directory-account) · [SYSVOL](#read-a-policy-from-sysvol) · [Manual provisioning](#provision-an-account) · [Sign-in hours](#restrict-sign-in-hours) · [Group Policy import](#import-interactive-logon-rights) · [Policy coverage](#policy-coverage) · [Recovery](#verification-and-recovery)
+
+## Set up a directory account
+
+| Installation assistant | Directory accounts in Settings |
+|:---:|:---:|
+| [![Welcome screen with the three setup steps](../assets/screenshots/anyos-installer-welcome.png)](../assets/screenshots/anyos-installer-welcome.png) | [![Settings showing the AD account form and profile import](../assets/screenshots/anyos-directory-accounts.png)](../assets/screenshots/anyos-directory-accounts.png) |
+
+On a fresh **legacy BIOS** installation, create the local administrator
+password and select **Set up Active Directory or LDAP after first sign-in**.
+The first root desktop opens the account manager once. You can dismiss it,
+connect to the network and continue later. Upgrades skip this step.
+
+On an installed system, sign in as **root** and open **Settings → Profile →
+AD / LDAP**. Scroll below the password controls if necessary. Only the local
+administrator can manage these accounts. Use a protected administrator
+account and retain local access for recovery.
+
+1. Choose **Add account**. Use **Import profile** with a trusted, password-free
+   configuration from your administrator, or enter the fields manually.
+   The [profile format](#provision-an-account) explains the certificate
+   fingerprint, object identifier and directory names. Verify the proposed
+   NetBIOS domain. A DNS suffix does not always match the short domain name.
+2. Select **Check sign-in hours** only for an AD account with an assigned
+   schedule. Optionally [read a policy from SYSVOL](#read-a-policy-from-sysvol).
+3. Choose **Save**. The kernel assigns a private user ID and home directory
+   and protects the profile. Saving validates the local record. Online
+   authentication happens at sign-in.
+4. Sign out, select the account and enter the directory password. If the
+   previous account is preselected, use the back arrow to show all accounts.
+   The controller must be reachable over LDAPS.
+
+Select an existing profile to change its server, certificate pin, user DN,
+required group or policy. The provider, principal, object identifier and
+NetBIOS domain stay bound to the identity. **Disable** requires confirmation
+and prevents future sign-ins. **Reactivate** keeps the original UID and home.
+An active desktop remains open until sign-out. The device does not acquire
+an AD computer account or a Kerberos single sign-on session.
+
+## Read a policy from SYSVOL
+
+Open **Group Policy** from an AD profile. Check the server shown at the
+top. Enter the DNS domain, the GUID of one applicable computer GPO and
+a separate account with read access to SYSVOL. Confirm the trusted source,
+then choose **Read SYSVOL**. Return to the account and choose **Save**
+to apply the imported console rights. Review the [supported settings](#import-interactive-logon-rights)
+before replacing an existing policy.
+
+The client connects to that server's SYSVOL share using signed SMB2 with
+NTLMv2 on TCP 445. SMB traffic is signed but unencrypted. Use a trusted
+network. There is no guest fallback or automatic referral. The password
+is used for this request only. The reader checks the version in `GPT.INI`
+before and after reading
+`Machine/Microsoft/Windows NT/SecEdit/GptTmpl.inf` under the selected
+policy. A version change or an unsupported principal in a console assignment
+aborts the import. The result shows the template version and assignment
+counts. Zero means an explicit empty list. A dash means the right is absent.
+
+This is a manual snapshot of one policy. Select the effective policy with
+the domain administrator. The device does not combine GPOs or follow later
+edits automatically. Repeat the read and save operation to refresh the rights.
+Use the [offline importer](#prepare-a-deployment) for a merged export.
 
 ## Provision an account
 
-Use an administrator-controlled image or maintenance environment. Keep the existing local accounts in `/System/users/passwd`. Allocate a new UID from 1000 through 65534 and use the same free number as the primary GID. Never reuse IDs or home directories. The current kernel account table holds 16 users in total.
+For offline image provisioning, use an administrator-controlled image or maintenance environment. Keep the existing local accounts in `/System/users/passwd`. Allocate a new UID from 1000 through 65534 and use the same free number as the primary GID. Never reuse IDs or home directories. The current kernel account table holds 16 users in total.
 
 1. Create a private home at `/Users/alice@lab.test`, owned by that UID and GID with native mode `0xF00`. The user principal name may contain at most 31 ASCII bytes. Use letters, digits, dot, underscore and hyphen with a single domain separator.
 2. Place one UTF-8 line in `/System/users/directory/1201.conf`, replacing 1201 with the chosen UID. Use root ownership and native mode `0x100`. Protect the parent directories and password database against non-administrator writes. Do not include passwords.
@@ -116,7 +177,7 @@ new login. Existing sessions are unaffected.
 
 | Control | Current behavior | Integration still required |
 |---|---|---|
-| Interactive logon rights | Imported per AD profile, checked online | Domain-wide assignment and refresh |
+| Interactive logon rights | Imported from SYSVOL or file per AD profile, checked online | Domain-wide assignment and refresh |
 | Sign-in hours and direct group membership | Directory attributes checked online | Active session revocation |
 | Domain password and lockout rules | The directory decides whether a bind succeeds | Password changes and expiration prompts in anyOS |
 | SMB client signing | Required for private [Finder connections](smb.md) | Machine policy controlling guest access and encryption |
@@ -157,3 +218,11 @@ mount namespaces. The isolated test starts an LDAP-only Samba AD controller
 on loopback and checks missing, open and closed schedules, user and group
 allows, deny precedence and an empty allow list. The test uses synthetic
 accounts. A Microsoft Windows domain controller remains a separate validation target.
+
+On the shared x86-64 test disk at `06f15fd3c489` with the updated kernel
+and desktop components, Settings imported a synthetic profile, the machine
+rebooted and an online Samba AD login opened the assigned desktop. A
+separate signed Samba SYSVOL test matched the offline import and rejected
+an unsupported assignment and a mid-read version change. The firmware
+test used a prepared first-login request on a UEFI overlay. A complete
+legacy BIOS install with the new option remains unverified.
