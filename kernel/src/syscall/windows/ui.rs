@@ -758,7 +758,14 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 }
                 send(SEND_W, &[message, owner, id as u32, (id >> 32) as u32, flags], &text)
             }
-            TCM_GETITEMCOUNT | TCM_DELETEITEM | TCM_DELETEALLITEMS | TCM_GETCURSEL
+            TCM_GETITEMRECT if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
+                if c == 0 || send(SEND_W, &[TCM_GETITEMRECT, b as u32], "")? == 0 {
+                    return Some(0);
+                }
+                let [x, y, w, h, ..] = surface.command.args();
+                Some(copy_rect(c, x, y, w, h))
+            }
+            TCM_GETROWCOUNT | TCM_GETITEMCOUNT | TCM_DELETEITEM | TCM_DELETEALLITEMS | TCM_GETCURSEL
             | TCM_SETCURSEL if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
                 let value = send(SEND_W, &[a as u32, b as u32], "")?;
                 Some(value as i32 as i64 as u64)

@@ -49,14 +49,22 @@ void mainCRTStartup(void) {
     item.text = L"Zwei";
     if (SendMessageW(tabs, 0x133e, 1, (H)&item) != 1 || SendMessageW(tabs, 0x1304, 0, 0) != 2)
         ExitProcess(4);
-    if (SendMessageW(tabs, 0x130b, 1, 0) || SendMessageW(tabs, 0x130a, 0, 0) != 1)
+    if (SendMessageW(tabs, 0x130c, 1, 0) || SendMessageW(tabs, 0x130b, 0, 0) != 1)
         ExitProcess(5);
+    int first[4], second[4];
+    if (SendMessageW(tabs, 0x132c, 0, 0) != 1 ||
+        !SendMessageW(tabs, 0x130a, 0, (H)first) ||
+        !SendMessageW(tabs, 0x130a, 1, (H)second) ||
+        first[2] <= first[0] || first[3] <= first[1] || second[0] < first[2] ||
+        SendMessageW(tabs, 0x130a, 2, (H)first) || SendMessageW(tabs, 0x130a, 0, 0) ||
+        SendMessageW(tabs, 0x130b, 0, 0) != 1)
+        ExitProcess(12);
     W text[5] = {0};
     item = (Item){.mask = 9, .text = text, .capacity = 5};
     if (!SendMessageW(tabs, 0x133c, 1, (H)&item) || text[0] != 'Z' ||
         text[3] != 'i' || text[4] || item.param != UINTPTR_MAX - 100)
         ExitProcess(6);
-    if (!SendMessageW(tabs, 0x1308, 0, 0) || SendMessageW(tabs, 0x130a, 0, 0) ||
+    if (!SendMessageW(tabs, 0x1308, 0, 0) || SendMessageW(tabs, 0x130b, 0, 0) ||
         !SendMessageW(tabs, 0x1309, 0, 0) || SendMessageW(tabs, 0x1304, 0, 0))
         ExitProcess(7);
     H tip = CreateWindowExW(8, (H)L"tooltips_class32", NULL, 0x80000001, 0, 0, 0, 0,

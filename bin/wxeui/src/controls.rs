@@ -21,7 +21,11 @@ struct Tool {
     target: u32,
 }
 
+// A Windows tab control includes the document area. anyUI's TabBar
+// draws just the single row of labels, leaving the page to the client.
+const TAB_ROW_HEIGHT: u32 = 28;
 struct Child {
+    tab_height: u32,
     z_order: u64,
     kind: u32,
     parent: u32,
@@ -483,7 +487,12 @@ impl Controls {
                 ctrl.set_size(width.saturating_sub(20), 25);
             } else {
                 ctrl.set_position(pos(c), pos(d));
-                ctrl.set_size(size(e), if kind == COMBO { 26 } else { size(f) });
+                let height = match kind {
+                    COMBO => 26,
+                    TAB_CONTROL => size(f).min(TAB_ROW_HEIGHT),
+                    _ => size(f),
+                };
+                ctrl.set_size(size(e), height);
             }
             if let Some(view) = parent_view {
                 view.add(&ctrl);
@@ -518,6 +527,7 @@ impl Controls {
                 combo,
                 bands: Vec::new(),
                 items: Vec::new(),
+                tab_height: size(f),
                 hwnd,
                 id: b,
                 ctrl,
@@ -729,6 +739,21 @@ impl Controls {
                 let mut selected = ctrl.get_state();
                 let index = b as usize;
                 match a {
+                    TCM_GETROWCOUNT => return Some(u32::from(!items.is_empty())),
+                    TCM_GETITEMRECT => {
+                        if index >= items.len() {
+                            return Some(0);
+                        }
+                        // Follow the native TabBar's one-pixel gaps and
+                        // 200-pixel maximum label width before DPI scaling.
+                        let n = items.len() as u32;
+                        let available = ctrl.get_size().0.saturating_sub(n + 1);
+                        let width = (available / n).min(200);
+                        let left = 1 + b * (width + 1);
+                        let (x, w) = dpi::span(left as i32, width, scale);
+                        cmd.set_args(&[x as u32, 0, w, dpi::scale_size(TAB_ROW_HEIGHT, scale)]);
+                        return Some(1);
+                    }
                     TCM_GETITEMCOUNT => return Some(items.len() as u32),
                     TCM_GETCURSEL => return Some(if items.is_empty() { u32::MAX } else { selected }),
                     TCM_SETCURSEL => {
@@ -911,6 +936,7 @@ impl Controls {
                     ctrl.get_abs_position()
                 };
                 let (w, h) = ctrl.get_size();
+                let h = if child.kind == TAB_CONTROL { child.tab_height } else { h };
                 let (x, w) = dpi::span(x, w, scale);
                 let (y, h) = dpi::span(y, h, scale);
                 cmd.set_args(&[x as u32, y as u32, w, h]);
@@ -929,7 +955,12 @@ impl Controls {
                     ctrl.set_visible(child.visible);
                 }
                 if e & 1 == 0 {
-                    ctrl.set_size(size(c), size(d));
+                    if child.kind == TAB_CONTROL {
+                        child.tab_height = size(d);
+                        ctrl.set_size(size(c), child.tab_height.min(TAB_ROW_HEIGHT));
+                    } else {
+                        ctrl.set_size(size(c), size(d));
+                    }
                     if let Some(links) = &mut child.links {
                         links.render(ctrl, target, surface);
                     }
