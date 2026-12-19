@@ -20,6 +20,8 @@ mod image;
 mod linux;
 mod windows;
 #[cfg(target_arch = "x86_64")]
+pub(crate) use windows::inspection_image as windows_inspection_image;
+#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::load_plugin as load_windows_plugin;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;

@@ -1755,6 +1755,17 @@ fn inspect_pe_inner(
     allow_i386: bool,
     allow_low_exe: bool,
 ) -> Result<PeImageInfo, &'static str> {
+    inspect_pe_headers(data, data.len() as u64, allow_i386, allow_low_exe)
+}
+
+// Header inspection can also operate on a bounded prefix of a pinned
+// file. Only section payload offsets refer to bytes outside the prefix.
+fn inspect_pe_headers(
+    data: &[u8],
+    file_len: u64,
+    allow_i386: bool,
+    allow_low_exe: bool,
+) -> Result<PeImageInfo, &'static str> {
     if data.len() < 0x40 {
         return Err("wxe: file too small for DOS header");
     }
@@ -1871,7 +1882,7 @@ fn inspect_pe_inner(
     for i in 0..section_count as usize {
         let section = parse_section(data, sections_offset + i * 40)?;
         if section.raw_size != 0
-            && section.raw_ptr as u64 + section.raw_size as u64 > data.len() as u64
+            && section.raw_ptr as u64 + section.raw_size as u64 > file_len
         {
             return Err("wxe: section outside file");
         }
@@ -1907,6 +1918,59 @@ fn inspect_pe_inner(
         tls_rva,
         tls_size,
     })
+}
+
+/// Make a file-inspection image only. No imports, relocation, TLS, code
+/// execution or loader registration occur for these read-only mappings.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn inspection_image(id: u32, file_len: u64) -> Result<crate::fs::vfs::shm::Object, u32> {
+    use crate::fs::vfs;
+    const BAD_IMAGE: u32 = 193;
+    fn read_exact(id: u32, mut offset: u64, mut data: &mut [u8]) -> Result<(), u32> {
+        while !data.is_empty() {
+            let n = vfs::read_at(id, offset, data).map_err(|_| 30u32)?;
+            if n == 0 {
+                return Err(BAD_IMAGE);
+            }
+            offset += n as u64;
+            data = &mut data[n..];
+        }
+        Ok(())
+    }
+    let prefix_size = file_len.min(128 << 10) as usize;
+    let mut prefix = Vec::new();
+    prefix.try_reserve_exact(prefix_size).map_err(|_| 8u32)?;
+    prefix.resize(prefix_size, 0);
+    read_exact(id, 0, &mut prefix)?;
+    let pe = inspect_pe_headers(&prefix, file_len, true, true).map_err(|_| BAD_IMAGE)?;
+    let headers = pe.size_of_headers as usize;
+    if pe.section_count == 0 || headers < pe.sections_offset + pe.section_count as usize * 40
+        || headers > prefix.len() || pe.size_of_image as u64 > vfs::shm::MAX_SHM_BYTES
+    {
+        return Err(BAD_IMAGE);
+    }
+    let mut data = vfs::shm::Object::zeroed(pe.size_of_image as u64).map_err(|_| 8u32)?;
+    data.initialize_at(0, &prefix[..headers]).map_err(|_| 8u32)?;
+    let mut end = headers as u64;
+    let mut scratch = Vec::new();
+    scratch.try_reserve_exact(64 << 10).map_err(|_| 8u32)?;
+    scratch.resize(64 << 10, 0);
+    for index in 0..pe.section_count as usize {
+        let section = parse_section(&prefix, pe.sections_offset + index * 40).map_err(|_| BAD_IMAGE)?;
+        let dest = section.virtual_address as u64;
+        if dest < end || (section.raw_size > 0 && section.raw_ptr < pe.size_of_headers) {
+            return Err(BAD_IMAGE);
+        }
+        end = dest + section.virtual_size.max(section.raw_size) as u64;
+        let mut copied = 0;
+        while copied < section.raw_size as usize {
+            let n = scratch.len().min(section.raw_size as usize - copied);
+            read_exact(id, section.raw_ptr as u64 + copied as u64, &mut scratch[..n])?;
+            data.initialize_at(dest + copied as u64, &scratch[..n]).map_err(|_| 8u32)?;
+            copied += n;
+        }
+    }
+    Ok(data)
 }
 
 fn validate_user_image_range(image_base: u64, size_of_image: u64) -> Result<(), &'static str> {

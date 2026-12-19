@@ -99,6 +99,16 @@ impl Object {
         Ok(())
     }
 
+    /// Fill a range of a new, unpublished object without exposing frame addresses.
+    pub(crate) fn initialize_at(&mut self, start: u64, bytes: &[u8]) -> Result<(), FsError> {
+        if start > self.size || bytes.len() as u64 > self.size - start {
+            return Err(FsError::InvalidPath);
+        }
+        // SAFETY: transfer in write mode only reads the supplied slice.
+        unsafe { self.transfer(start, bytes.as_ptr() as *mut u8, bytes.len(), true)?; }
+        Ok(())
+    }
+
     /// The object pins the frames. The caller must supply a valid buffer
     /// for len bytes, readable for a write and writable for a read.
     pub(super) unsafe fn transfer(&self, start: u64, ptr: *mut u8, len: usize, write: bool)

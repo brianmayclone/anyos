@@ -49,7 +49,11 @@ pub(super) struct View {
 
 pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
     const SEC_COMMIT: u32 = 0x0800_0000;
-    let protection = regs.r8 as u32 & !SEC_COMMIT;
+    const SEC_IMAGE: u32 = 0x0100_0000;
+    const SEC_IMAGE_NO_EXECUTE: u32 = 0x1100_0000;
+    let flags = regs.r8 as u32;
+    let image = matches!(flags & !2, SEC_IMAGE | SEC_IMAGE_NO_EXECUTE) && flags & 2 != 0;
+    let protection = if image { 2 } else { flags & !SEC_COMMIT };
     if !matches!(protection, 2 | 4) || stack_arg(regs, 6) != Some(0) {
         return Err(87);
     }
@@ -58,6 +62,9 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
     let policy = security::Policy::capture(descriptor, security::Kind::Section)?;
     let limit = pair(regs.r9, stack_arg(regs, 5).ok_or(87u32)?);
     let invalid_handle = if narrow { u32::MAX as u64 } else { u64::MAX };
+    if image && (regs.r10 == invalid_handle || limit != 0) {
+        return Err(87);
+    }
     let writable = protection == 4;
     let (data, writer) = if regs.r10 == invalid_handle {
         if limit == 0 {
@@ -65,7 +72,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
         }
         (vfs::shm::Object::zeroed(limit).map_err(|_| 8u32)?, None)
     } else {
-        file_section(regs.r10, limit, writable)?
+        file_section(regs.r10, limit, writable, image)?
     };
     let section = Arc::new(Section {
         _policy: policy,
@@ -88,6 +95,7 @@ fn file_section(
     handle: u64,
     limit: u64,
     writable: bool,
+    image: bool,
 ) -> Result<(vfs::shm::Object, Option<Writer>), u32> {
     let fd = map_fd_handle(handle).ok_or(6u32)?;
     let id = files::regular_file(fd).ok_or(6u32)?;
@@ -108,6 +116,11 @@ fn file_section(
     }
     if len == 0 {
         return Err(1006);
+    }
+    if image {
+        // Keep the existing file pin and read permission check. MapViewOfFile
+        // maps these immutable frames with the regular read-only NX flags.
+        return Ok((crate::task::loader::windows_inspection_image(id, len)?, None));
     }
     let data =
         vfs::shm::Object::load(id, if limit == 0 { len } else { limit }).map_err(|_| 8u32)?;
