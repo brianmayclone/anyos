@@ -89,10 +89,47 @@ fn runtime_code(path: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c) || (c == b'@' && path.starts_with("/system/lib64/")))
 }
 
+// A single read-only data slot for the authenticated Store profile.
+// The app supplies neither a native path nor a username. Only the current
+// account's package may back this slot. Never treat it as executable code.
+const STORE_SLOT: &str = "/system/app/AXEStore/AXEStore.apk";
+fn store_file() -> Option<String> {
+    let uid = crate::task::scheduler::current_thread_uid();
+    let dir = if uid == 0 {
+        String::from("/System/axe/store")
+    } else {
+        let user = crate::task::users::lookup_uid(uid)?;
+        let home = user.homedir_str().trim_end_matches('/');
+        if !home.starts_with('/') || home[1..].split('/').any(|p| matches!(p, "" | "." | "..")) {
+            return None;
+        }
+        alloc::format!("{home}/.axe-store")
+    };
+    Some(alloc::format!("{dir}/AXEStore.apk"))
+}
+
+fn store_data(path: &str) -> bool {
+    path.ends_with("/AXEStore.apk") && store_file().as_deref() == Some(path)
+}
+
+fn open_store(flags: u64) -> u64 {
+    use crate::fs::vfs;
+    let Some(native) = store_file() else { return linux_err(ENOENT) };
+    // These paths lie outside the Android root. Reject symlinks and
+    // namespace redirects in every component before the normal DAC open.
+    for end in native.match_indices('/').skip(1).map(|p| p.0).chain(core::iter::once(native.len())) {
+        let path = &native[..end];
+        if !vfs::tmpfs::native_path(path) || !vfs::lstat(path).is_ok_and(|s| !s.is_symlink) {
+            return linux_err(ENOENT);
+        }
+    }
+    fs::linux_open_translated(&native, flags | 0o400000, STORE_SLOT, 0)
+}
+
 fn runtime_fd(fd: u64) -> bool {
     (3..=u32::MAX as u64).contains(&fd)
         && linux_fd_path(fd as u32)
-            .is_ok_and(|p| p.strip_prefix("/System/axe").is_some_and(system_member))
+            .is_ok_and(|p| p.strip_prefix("/System/axe").is_some_and(system_member) || store_data(&p))
 }
 
 fn open(ptr: u64, flags: u64) -> u64 {
@@ -130,6 +167,7 @@ fn open(ptr: u64, flags: u64) -> u64 {
     } else {
         return linux_err(ENOENT);
     };
+    if path == STORE_SLOT { return open_store(flags); }
     let native = alloc::format!("/System/axe{}", path);
     if !crate::fs::vfs::tmpfs::native_path(&native)
         || !matches!(linux_resolve_translated_path(&native, true, false),Ok(real) if real == native)
@@ -151,6 +189,9 @@ fn readlink(ptr: u64, dst: u64, len: u64) -> u64 {
     };
     if fd < 3 || len == 0 {
         return linux_err(EINVAL);
+    }
+    if linux_fd_path(fd).is_ok_and(|p| store_data(&p)) {
+        return linux_copy_readlink_target(STORE_SLOT, dst, len);
     }
     if let Some(Ok(target)) = linux_proc_readlink(path) {
         if system_member(&target) || runtime_directory(&target) {
@@ -405,7 +446,7 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
                     && regs.r10 & LINUX_MAP_FIXED == 0
                     && runtime_fd(regs.r8)
                     && linux_fd_path(regs.r8 as u32)
-                        .is_ok_and(|p| p.strip_prefix("/System/axe").is_some_and(runtime_data))
+                        .is_ok_and(|p| p.strip_prefix("/System/axe").is_some_and(runtime_data) || store_data(&p))
             } else if flags == (LINUX_MAP_SHARED | LINUX_MAP_ANONYMOUS) {
                 // ART allocates a process-shared control page. Disallow
                 // fixed replacement and executable pages.

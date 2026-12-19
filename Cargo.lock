@@ -470,6 +470,9 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libaxe",
+ "libhttp_client",
+ "libtls",
+ "libzip",
 ]
 
 [[package]]

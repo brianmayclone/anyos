@@ -291,10 +291,11 @@ def stage(image, work, out, aegis=None, apps=None):
         app.mkdir(parents=True, exist_ok=True)
         (app / "Aegis.apk").write_bytes(data)
         subprocess.run(compiler + ["-DAXE_AEGIS", "-lbinder_ndk", "-lbinder", "-landroidfw", "-lutils",
-                                   "-lcutils", "-lhwui", "-landroid_runtime", "-o", str(out / "system/bin/aegis-probe")],
+                                   "-lcutils", "-lhwui", "-landroid_runtime", "-lcrypto", "-o", str(out / "system/bin/aegis-probe")],
                        check=True)
         # Install the fixed runtime independently of the CLI diagnostic.
         shutil.copyfile(out / "system/bin/aegis-probe", out / "system/bin/axe-runtime")
+        (out / "system/bin/axe-profiles").write_text("org.anyos.axe.fdroid.aegis\n")
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(
         "dir.system = /system/bin\n[system]\nnamespace.default.isolated = false\n"

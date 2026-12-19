@@ -4,7 +4,7 @@
 #include <asm/unistd.h>
 #include <linux/fcntl.h>
 #define PROFILE "/data/user/0/com.beemdevelopment.aegis/"
-#define STORE PROFILE "files/axe-synthetic"
+#define STORE PROFILE "files/axe-session"
 static jbyteArray store_encrypted(JNIEnv *e, jbyteArray source) {
   if (syscall(__NR_mkdirat, AT_FDCWD, PROFILE "files", 0700) != 0)
     return NULL;

@@ -145,10 +145,10 @@ fn poll() {
     }
 }
 pub fn aegis(toast: bool) {
-    window(None, toast)
+    window(None, toast, "com.beemdevelopment.aegis")
 }
 pub fn start(sample: libaxe::Sample) {
-    window(Some(sample), false)
+    window(Some(sample), false, "")
 }
 fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
     let Some((offset, length)) = sample.library() else {
@@ -182,7 +182,10 @@ fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
     }
     (input, output, tid)
 }
-fn window(sample: Option<libaxe::Sample>, toast: bool) {
+pub fn store_aegis() {
+    window(None, false, "org.anyos.axe.fdroid.aegis")
+}
+fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
     let java = sample.is_none();
     let (width, height) = if java { (360, 640) } else { (WIDTH, HEIGHT) };
     let (w, h) = if java { (width, height) } else { (512, 320) };
@@ -220,7 +223,7 @@ fn window(sample: Option<libaxe::Sample>, toast: bool) {
         let (input, output, tid) = native(sample);
         (input, output, tid, None)
     } else {
-        let Some(streams) = process::axe_window("com.beemdevelopment.aegis") else {
+        let Some(streams) = process::axe_window(package) else {
             println!("axe: cannot start Aegis window");
             process::exit(1)
         };

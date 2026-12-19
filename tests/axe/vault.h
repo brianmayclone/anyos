@@ -1,8 +1,7 @@
-// Volatile exercise of the upstream Aegis vault classes, with a synthetic
-// account only. The caller has already checked the APK and its TOTP result.
+// Create an empty, process-local encrypted vault. Only the explicit
+// diagnostic mode supplies an account and checks a synthetic entry.
 static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
                        jobject account, jobject *file, jobject *key) {
-// Serialize one synthetic Aegis entry with a fresh in-memory vault key.
 // Never write the serialized record or its plaintext to disk or stdout.
 #define REQUIRE_REF(var, expr)                                                 \
   do {                                                                         \
@@ -51,16 +50,18 @@ static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
                            env, file_class, "getContent",
                            "(Lcom/beemdevelopment/aegis/vault/"
                            "VaultFileCredentials;)Lorg/json/JSONObject;"));
-  jstring title, issuer;
-  REQUIRE_REF(title, (*env)->NewStringUTF(env, "AXE private synthetic entry"));
-  REQUIRE_REF(issuer, (*env)->NewStringUTF(env, "RFC 6238"));
-  jobject entry_obj, credentials, json_entry, vault_file;
-  REQUIRE_REF(entry_obj, (*env)->NewObject(env, entry_class, init_entry,
-                                           account, title, issuer));
+  jobject entry_obj = NULL, credentials, json_entry = NULL, vault_file;
   REQUIRE_REF(credentials,
               (*env)->NewObject(env, credentials_class, init_credentials));
-  REQUIRE_REF(json_entry,
-              (*env)->CallObjectMethod(env, entry_obj, serialize_entry));
+  if (account) {
+    jstring title, issuer;
+    REQUIRE_REF(title, (*env)->NewStringUTF(env, "AXE private synthetic entry"));
+    REQUIRE_REF(issuer, (*env)->NewStringUTF(env, "RFC 6238"));
+    REQUIRE_REF(entry_obj, (*env)->NewObject(env, entry_class, init_entry,
+                                             account, title, issuer));
+    REQUIRE_REF(json_entry,
+                (*env)->CallObjectMethod(env, entry_obj, serialize_entry));
+  }
   const char initial[] = "{\"version\":1,\"header\":{},\"db\":{}}";
   jbyteArray empty;
   REQUIRE_REF(empty, (*env)->NewByteArray(env, sizeof initial - 1));
@@ -73,7 +74,7 @@ static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
   jmethodID database_ctor, array_get, put, get;
   jobject db_json, entries, appended;
   jclass dbtype, arraytype;
-  REQUIRE_REF(dbtype, (*env)->GetObjectClass(env, json_entry));
+  REQUIRE_REF(dbtype, (*env)->FindClass(env, "org/json/JSONObject"));
   REQUIRE_REF(database_ctor, (*env)->GetMethodID(env, dbtype, "<init>",
                                                  "(Ljava/lang/String;)V"));
   jstring schema;
@@ -89,11 +90,13 @@ static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
   REQUIRE_REF(entries,
               (*env)->CallObjectMethod(env, db_json, array_get, field));
   REQUIRE_REF(arraytype, (*env)->GetObjectClass(env, entries));
-  REQUIRE_REF(put,
-              (*env)->GetMethodID(env, arraytype, "put",
-                                  "(Ljava/lang/Object;)Lorg/json/JSONArray;"));
-  REQUIRE_REF(appended,
-              (*env)->CallObjectMethod(env, entries, put, json_entry));
+  if (account) {
+    REQUIRE_REF(put,
+                (*env)->GetMethodID(env, arraytype, "put",
+                                    "(Ljava/lang/Object;)Lorg/json/JSONArray;"));
+    REQUIRE_REF(appended,
+                (*env)->CallObjectMethod(env, entries, put, json_entry));
+  }
   (*env)->CallVoidMethod(env, vault_file, encrypt, db_json, credentials);
   if ((*env)->ExceptionCheck(env))
     goto failure;
@@ -107,14 +110,23 @@ static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
               (*env)->CallObjectMethod(env, reopened, decrypt, credentials));
   REQUIRE_REF(entries,
               (*env)->CallObjectMethod(env, recovered, array_get, field));
-  REQUIRE_REF(get, (*env)->GetMethodID(env, arraytype, "getJSONObject",
-                                       "(I)Lorg/json/JSONObject;"));
-  REQUIRE_REF(recovered, (*env)->CallObjectMethod(env, entries, get, 0));
-  REQUIRE_REF(restored, (*env)->CallStaticObjectMethod(env, entry_class,
-                                                       read_entry, recovered));
-  if (!(*env)->CallBooleanMethod(env, entry_obj, equal, restored) ||
-      (*env)->ExceptionCheck(env))
-    goto failure;
+  if (account) {
+    REQUIRE_REF(get, (*env)->GetMethodID(env, arraytype, "getJSONObject",
+                                         "(I)Lorg/json/JSONObject;"));
+    REQUIRE_REF(recovered, (*env)->CallObjectMethod(env, entries, get, 0));
+    REQUIRE_REF(restored, (*env)->CallStaticObjectMethod(env, entry_class,
+                                                         read_entry, recovered));
+    if (!(*env)->CallBooleanMethod(env, entry_obj, equal, restored) ||
+        (*env)->ExceptionCheck(env))
+      goto failure;
+  } else {
+    jmethodID length;
+    REQUIRE_REF(length, (*env)->GetMethodID(env, arraytype, "length", "()I"));
+    if ((*env)->CallIntMethod(env, entries, length) || (*env)->ExceptionCheck(env))
+      goto failure;
+    const char empty_ok[] = "AXE_EMPTY_VAULT_OK\n";
+    write(1, empty_ok, sizeof empty_ok - 1);
+  }
   const char vault_ok[] = "AXE_AEGIS_VAULT_OK encrypted roundtrip\n";
   write(1, vault_ok, sizeof vault_ok - 1);
 #undef REQUIRE_REF

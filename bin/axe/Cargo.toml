@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libtls = { path = "../../libs/libtls" }
+libzip = { path = "../../libs/libzip", features = ["embedded"] }
+libhttp_client = { path = "../../libs/libhttp_client" }
 anyos_std = { path = "../../libs/stdlib" }
 libaxe = { path = "../../libs/libaxe" }
 libanyui_client = { path = "../../libs/libanyui_client" }

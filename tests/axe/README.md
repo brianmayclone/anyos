@@ -341,3 +341,49 @@ loader. Expect two `AXE_APP_CONSTRUCTOR_OK` markers, then
 resolves to SplashActivity. These tests stop before Application.attach
 and onCreate. A constructor result alone does not establish a working
 UI, Google Play independence, account support or network access.
+
+### Optional F-Droid repository and Aegis Store profile
+
+The CLI fetches the [official repository](https://f-droid.org/en/docs/All_our_APIs/)
+over HTTPS. Authenticity requires a fresh signed entry.jar with the pinned
+[F-Droid certificate](https://f-droid.org/en/docs/Release_Channels_and_Signing_Keys/),
+the index digest, the APK digest, the expected signer and the binary manifest
+package ID. The narrow entry verifier supports the current deterministic
+CIARANG CMS/JAR format only. APK verification supports the single RSA/SHA-256
+signer layout of [APK Signature Scheme v2](https://source.android.com/docs/security/features/apksigning/v2).
+Other formats fail closed. Keep all test downloads outside the checkout.
+
+Run the offline host test with a matching fresh snapshot and its APK.
+
+```sh
+sh tests/axe/test_fdroid.sh "$out/entry.jar" "$out/index-v2.json" \
+    com.beemdevelopment.aegis "$out/com.beemdevelopment.aegis_82.apk"
+```
+
+This checks expiry, IDs, an invalid index, a wrong signer, a wrong manifest
+identity and changed APK content, including a test with a matching outer digest.
+Omit the last two arguments to exercise only the repository.
+
+On an online anyOS guest with the optional Android 14 Aegis runtime, run
+
+```sh
+axe catalog
+axe install com.beemdevelopment.aegis
+axe open com.beemdevelopment.aegis
+# Close the application before removing it.
+axe remove com.beemdevelopment.aegis
+```
+
+The account owns its repository under `.axe-store` in its configured home.
+Root uses `/System/axe/store`. The Store reads atomically replaced catalog.tsv
+and icons.tsv. Run `axe catalog-cache` to recheck cached metadata offline.
+Catalog entries target Android API 34 or earlier, support x86-64 or declare
+no native libraries, and use APKs up to 64 MiB with a preferred signer.
+Installation stages a verified APK. A separate launch profile is required
+for each supported release. Only the pinned F-Droid Aegis 3.4.3 build currently
+has one. The runtime validates its digest again before loading any DEX.
+
+Expect `AXE_EMPTY_VAULT_OK` and an empty Aegis window. The Store profile
+uses a new encrypted RAM vault for each launch. The synthetic account
+belongs to the separate `axe aegis` diagnostic. Real credentials, persistent
+storage, enrollment dialogs and production authentication remain unsupported.

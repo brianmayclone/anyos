@@ -370,7 +370,9 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     public static byte[] readXml(int cookie, String path) throws java.io.IOException {
         if ((cookie != 1 && cookie != 2) || !path.startsWith("res/") || !path.endsWith(".xml")
                 || path.contains("..")) throw new java.io.IOException("Not an XML asset");
-        String apk = cookie == 1 ? "/system/framework/framework-res.apk" : "/system/app/Aegis/Aegis.apk";
+        String apk = cookie == 1 ? "/system/framework/framework-res.apk"
+                : "org.anyos.axe.fdroid.aegis".equals(System.getenv("AXE_PACKAGE"))
+                ? "/system/app/AXEStore/AXEStore.apk" : "/system/app/Aegis/Aegis.apk";
         try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk)) {
             java.util.zip.ZipEntry entry = zip.getEntry(path);
             if (entry == null || entry.getSize() < 8 || entry.getSize() > 262144) {
@@ -479,7 +481,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 (op.equals("isUserUnlockingOrUnlocked") || op.equals("isUserUnlocked"))) {
             // The test process owns one volatile profile. It is only available
             // after the vault roundtrip in that same private RAM volume.
-            File entry = new File("/data/user/0/com.beemdevelopment.aegis/files/axe-synthetic");
+            File entry = new File("/data/user/0/com.beemdevelopment.aegis/files/axe-session");
             return (Integer) args[0] == 0 && entry.isFile() && entry.canRead();
         }
         if (descriptor.equals("android.app.IActivityManager")) {

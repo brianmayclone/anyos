@@ -12,6 +12,36 @@
 #include "vault.h"
 
 #include "activity.h"
+
+// This profile uses the F-Droid build. A package name alone is not
+// sufficient to identify the APK, even when bypassing the Store CLI.
+extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
+extern void *malloc(size_t);
+extern void free(void *);
+static bool verified_store_apk(const char *path) {
+  const size_t size = 6869856;
+  static const unsigned char expected[] =
+      "\x0e\xec\xec\x45\xde\x0d\xa3\xff\x13\x58\x00\x4b\x51\xe2\x96\x0d"
+      "\x91\x78\x55\x16\x43\xa6\xed\x44\xf6\x49\x6e\xa9\xec\x99\x9c\x19";
+  int fd = syscall(__NR_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    return false;
+  unsigned char digest[32], extra;
+  unsigned char *data = malloc(size);
+  size_t used = 0;
+  while (data && used < size) {
+    ssize_t n = read(fd, data + used, size - used);
+    if (n <= 0)
+      break;
+    used += n;
+  }
+  bool ok = used == size && read(fd, &extra, 1) == 0 &&
+            SHA256(data, used, digest) &&
+            !__builtin_memcmp(digest, expected, sizeof digest);
+  close(fd);
+  free(data);
+  return ok;
+}
 #endif
 
 extern int setenv(const char *, const char *, int);
@@ -35,17 +65,25 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
 #include "profiles.h"
   };
   size_t profile = 0;
+  bool diagnostic = true;
   // Only accepted package IDs may enter a preverified runtime profile.
   // Never construct a class path or native library path from a request.
   extern char *getenv(const char *);
   if (getenv("AXE_FRAME_FD")) {
     const char *package = getenv("AXE_PACKAGE");
     if (!package) _exit(64);
-    size_t count = sizeof profiles / sizeof profiles[0];
-    while (profile < count && __builtin_strcmp(package, profiles[profile].id))
-      ++profile;
-    if (profile == count)
-      _exit(64);
+    if (!__builtin_strcmp(package, "org.anyos.axe.fdroid.aegis")) {
+      diagnostic = false;
+      paths[0] = "/system/app/AXEStore/AXEStore.apk";
+      if (!verified_store_apk(paths[0]))
+        _exit(65);
+    } else {
+      size_t count = sizeof profiles / sizeof profiles[0];
+      while (profile < count && __builtin_strcmp(package, profiles[profile].id))
+        ++profile;
+      if (profile == count)
+        _exit(64);
+    }
   }
 #endif
   if (setenv("ANDROID_I18N_ROOT", "/system", 1) != 0 ||
@@ -141,7 +179,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
                           "(Ljava/lang/String;Ljava/lang/ClassLoader;)V");
   if (!ctor)
     goto failure;
-  jstring apk = (*env)->NewStringUTF(env, profiles[profile].apk);
+  jstring apk = (*env)->NewStringUTF(env, profile ? profiles[profile].apk : paths[0]);
   if (!apk)
     goto failure;
   jobject loader = (*env)->NewObject(env, path_loader, ctor, apk, NULL);
@@ -161,46 +199,49 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     write(1,milestone,sizeof milestone-1);
     _exit(0);
   }
-  jstring name =
-      (*env)->NewStringUTF(env, "com.beemdevelopment.aegis.otp.TotpInfo");
-  if (!name)
-    goto failure;
-  jclass totp = (*env)->CallObjectMethod(env, loader, load, name);
-  if (!totp || (*env)->ExceptionCheck(env))
-    goto failure;
-  jmethodID create = (*env)->GetMethodID(env, totp, "<init>", "([B)V");
-  if (!create)
-    goto failure;
-  jmethodID get_otp =
-      (*env)->GetMethodID(env, totp, "getOtp", "(J)Ljava/lang/String;");
-  if (!get_otp)
-    goto failure;
+  jobject account = NULL;
+  if (diagnostic) {
+    jstring name =
+        (*env)->NewStringUTF(env, "com.beemdevelopment.aegis.otp.TotpInfo");
+    if (!name)
+      goto failure;
+    jclass totp = (*env)->CallObjectMethod(env, loader, load, name);
+    if (!totp || (*env)->ExceptionCheck(env))
+      goto failure;
+    jmethodID create = (*env)->GetMethodID(env, totp, "<init>", "([B)V");
+    if (!create)
+      goto failure;
+    jmethodID get_otp =
+        (*env)->GetMethodID(env, totp, "getOtp", "(J)Ljava/lang/String;");
+    if (!get_otp)
+      goto failure;
 
-  // RFC 6238, Appendix B. Aegis defaults to six digits.
-  const jbyte vector[] = "12345678901234567890";
-  jbyteArray seed = (*env)->NewByteArray(env, sizeof vector - 1);
-  if (!seed)
-    goto failure;
-  (*env)->SetByteArrayRegion(env, seed, 0, sizeof vector - 1, vector);
-  if ((*env)->ExceptionCheck(env))
-    goto failure;
-  jobject account = (*env)->NewObject(env, totp, create, seed);
-  if (!account || (*env)->ExceptionCheck(env))
-    goto failure;
-  const char loaded[] = "AXE_AEGIS_LOADED TotpInfo\n";
-  write(1, loaded, sizeof loaded - 1);
-  jstring code = (*env)->CallObjectMethod(env, account, get_otp, (jlong)59);
-  if (!code || (*env)->ExceptionCheck(env))
-    goto failure;
-  const char *digits = (*env)->GetStringUTFChars(env, code, NULL);
-  if (!digits)
-    goto failure;
-  int mismatch = __builtin_strcmp(digits, "287082");
-  (*env)->ReleaseStringUTFChars(env, code, digits);
-  if (mismatch)
-    goto failure;
-  const char aegis_ok[] = "AXE_AEGIS_TOTP_OK RFC6238\n";
-  write(1, aegis_ok, sizeof aegis_ok - 1);
+    // RFC 6238, Appendix B. Aegis defaults to six digits.
+    const jbyte vector[] = "12345678901234567890";
+    jbyteArray seed = (*env)->NewByteArray(env, sizeof vector - 1);
+    if (!seed)
+      goto failure;
+    (*env)->SetByteArrayRegion(env, seed, 0, sizeof vector - 1, vector);
+    if ((*env)->ExceptionCheck(env))
+      goto failure;
+    account = (*env)->NewObject(env, totp, create, seed);
+    if (!account || (*env)->ExceptionCheck(env))
+      goto failure;
+    const char loaded[] = "AXE_AEGIS_LOADED TotpInfo\n";
+    write(1, loaded, sizeof loaded - 1);
+    jstring code = (*env)->CallObjectMethod(env, account, get_otp, (jlong)59);
+    if (!code || (*env)->ExceptionCheck(env))
+      goto failure;
+    const char *digits = (*env)->GetStringUTFChars(env, code, NULL);
+    if (!digits)
+      goto failure;
+    int mismatch = __builtin_strcmp(digits, "287082");
+    (*env)->ReleaseStringUTFChars(env, code, digits);
+    if (mismatch)
+      goto failure;
+    const char aegis_ok[] = "AXE_AEGIS_TOTP_OK RFC6238\n";
+    write(1, aegis_ok, sizeof aegis_ok - 1);
+  }
   jobject objects[2], file, key;
   if (!check_vault(env, loader, load, account, &file, &key) ||
       !check_constructors(env, loader, load, objects, profiles[profile].classes))
