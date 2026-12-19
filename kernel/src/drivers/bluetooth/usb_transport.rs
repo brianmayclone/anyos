@@ -40,18 +40,18 @@ pub(super) fn inquiry(cancel: bool) -> bool {
         .is_some_and(|a| a.hci.inquiry(cancel, get_ticks()))
 }
 
-pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
+pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     if (iface.class, iface.subclass, iface.protocol) != (0xE0, 1, 1) {
-        return;
+        return false;
     }
     // EHCI/xHCI have no usable interrupt-IN queue yet. Never report a
     // functioning radio based solely on a USB descriptor.
     if dev.controller != ControllerType::Uhci || dev.speed != UsbSpeed::Full {
         crate::serial_println!("[BT] USB controller lacks HCI event support");
-        return;
+        return false;
     }
     if !(1..=127).contains(&dev.address) || !matches!(dev.max_packet_size, 8 | 16 | 32 | 64) {
-        return;
+        return false;
     }
     let endpoint = |kind, direction| {
         iface.endpoints.iter().find(|e| {
@@ -63,14 +63,14 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         })
     };
     let Some(&events) = endpoint(3, 0x80) else {
-        return;
+        return false;
     };
     if events.interval == 0 || endpoint(2, 0x80).is_none() || endpoint(2, 0).is_none() {
-        return;
+        return false;
     }
     let mut slot = ADAPTER.lock();
     if slot.is_some() {
-        return;
+        return false;
     }
     *slot = Some(Adapter {
         port: dev.port,
@@ -88,6 +88,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         dev.address,
         events.address
     );
+    true
 }
 
 pub fn disconnect(dev: &UsbDevice) {

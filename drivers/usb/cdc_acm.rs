@@ -170,7 +170,7 @@ pub fn write_data(tty_index: u32, data: &[u8]) -> Result<usize, &'static str> {
 // ── Probe ────────────────────────────────────────
 
 /// Called when a CDC Communication Interface (class=0x02, subclass=0x02) is detected.
-pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
+pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     crate::serial_verbose_println!(
         "  CDC-ACM: probing (addr={}, iface={})",
         dev.address,
@@ -179,7 +179,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
 
     // Find the companion Data Interface (class 0x0A)
     let Some(function) = super::cdc_ecm::layout::serial(&dev.config_raw, iface.number) else {
-        return;
+        return false;
     };
     let data_iface =
         match dev.interfaces.iter().find(|i| {
@@ -188,7 +188,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
             Some(di) => di,
             None => {
                 crate::serial_verbose_println!("  CDC-ACM: no Data Interface (class 0x0A) found");
-                return;
+                return false;
             }
         };
 
@@ -215,7 +215,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         }
         _ => {
             crate::serial_verbose_println!("  CDC-ACM: missing bulk endpoints on Data Interface");
-            return;
+            return false;
         }
     };
 
@@ -238,7 +238,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         )
         .is_err()
         {
-            return;
+            return false;
         }
     }
     // Allocate DMA bounce buffer
@@ -246,7 +246,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         Some(f) => f.as_u64(),
         None => {
             crate::serial_verbose_println!("  CDC-ACM: failed to allocate DMA page");
-            return;
+            return false;
         }
     };
     unsafe {
@@ -281,7 +281,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
             || set_control_line_state(&acm_dev, true, true).is_err()
         {
             physical::free_frame(PhysAddr::new(acm_dev.bounce_phys));
-            return;
+            return false;
         }
     }
 
@@ -296,6 +296,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     );
 
     CDC_ACM_DEVICES.lock().push(acm_dev);
+    true
 }
 
 // ── Polling ──────────────────────────────────────

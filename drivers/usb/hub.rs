@@ -390,7 +390,7 @@ fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
 // ── Probe ────────────────────────────────────────
 
 /// Called when a Hub interface (class 0x09) is detected.
-pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) {
+pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) -> bool {
     crate::serial_verbose_println!("  Hub: probing hub at address {}", dev.address);
 
     // Allocate DMA buffer
@@ -398,7 +398,7 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) {
         Some(f) => f.as_u64(),
         None => {
             crate::serial_verbose_println!("  Hub: failed to allocate DMA page");
-            return;
+            return false;
         }
     };
     unsafe {
@@ -421,7 +421,7 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) {
         Ok(v) => v,
         Err(e) => {
             crate::serial_verbose_println!("  Hub: GET_HUB_DESCRIPTOR failed: {}", e);
-            return;
+            return false;
         }
     };
     hub.num_ports = num_ports;
@@ -466,6 +466,7 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) {
     }
 
     HUB_DEVICES.lock().push(hub);
+    true
 }
 
 // ── Polling ──────────────────────────────────────

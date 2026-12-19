@@ -62,6 +62,8 @@ pub struct UsbDevice {
 
 #[derive(Debug, Clone)]
 pub struct UsbInterface {
+    /// Outcome of the actual default-interface probe, exported by sysinfo 13.
+    binding: u8,
     pub alternate: u8,
     pub number: u8,
     pub class: u8,
@@ -92,7 +94,7 @@ pub fn alloc_address() -> u8 {
     a
 }
 
-pub fn register_device(dev: UsbDevice) {
+pub fn register_device(mut dev: UsbDevice) {
     crate::serial_verbose_println!(
         "  USB: device {} — {:04x}:{:04x} class={:02x}:{:02x} proto={:02x} ({}) [{}]",
         dev.address,
@@ -119,19 +121,29 @@ pub fn register_device(dev: UsbDevice) {
     // Probe the default alternate only. The driver owns SET_INTERFACE
     // and may examine the other settings in dev.interfaces itself.
     use class::Class;
-    for iface in dev.interfaces.iter().filter(|i| i.alternate == 0) {
-        match Class::identify(iface.class, iface.subclass, iface.protocol) {
+    for i in 0..dev.interfaces.len() {
+        let iface = &dev.interfaces[i];
+        if iface.alternate != 0 {
+            continue;
+        }
+        let bound = match Class::identify(iface.class, iface.subclass, iface.protocol) {
             Class::Serial => cdc_acm::probe(&dev, iface),
             Class::Ethernet => cdc_ecm::probe(&dev, iface),
             Class::Hid => hid::probe(&dev, iface),
             Class::Storage => storage::probe(&dev, iface),
             Class::Hub => hub::probe(&dev, iface),
             Class::Bluetooth => crate::drivers::bluetooth::usb_transport::probe(&dev, iface),
-            Class::Vendor => crate::drivers::network::rtl8188eu::probe(&dev, iface),
-            // Camera and printing open endpoints on demand. UAS needs its
-            // own transport and must never receive bulk-only commands.
-            _ => {}
-        }
+            Class::Vendor => {
+                crate::drivers::network::rtl8188eu::probe(&dev, iface);
+                false
+            }
+            // On-demand and companion interfaces are not independently
+            // probed. A descriptor alone cannot establish their state.
+            Class::Audio | Class::Camera | Class::Printer => continue,
+            Class::Other if iface.class == 0x0a => continue,
+            Class::Other | Class::Uas | Class::Rndis => false,
+        };
+        dev.interfaces[i].binding = if bound { 1 } else { 2 };
     }
 
     audio::probe(&dev);
@@ -190,6 +202,7 @@ pub(crate) fn interface_inventory(out: &mut [u8]) -> usize {
                     ControllerType::Ehci => 2,
                     ControllerType::Xhci => 3,
                 }]);
+            row[11] = iface.binding;
             row[12..12 + name.len()].copy_from_slice(name);
             count += 1;
         }
@@ -468,6 +481,7 @@ pub fn parse_config(data: &[u8]) -> Vec<UsbInterface> {
             // Interface descriptor (type 4)
             4 if len >= 9 => {
                 let iface = UsbInterface {
+                    binding: 0,
                     alternate: data[offset + 3],
                     number: data[offset + 2],
                     class: data[offset + 5],

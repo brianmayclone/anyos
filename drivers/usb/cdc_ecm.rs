@@ -80,7 +80,7 @@ fn hex_nibble(b: u8) -> Option<u8> {
 // ── Probe ────────────────────────────────────────
 
 /// Called when a CDC Communication Interface (class=0x02, subclass=0x06) is detected.
-pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
+pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     crate::serial_verbose_println!(
         "  CDC-ECM: probing (addr={}, iface={})",
         dev.address,
@@ -88,7 +88,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     );
 
     let Some(function) = layout::select(&dev.config_raw, iface.number) else {
-        return;
+        return false;
     };
     let mac_str_idx = function.mac_index;
     // 2. Read MAC address string descriptor
@@ -114,12 +114,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
             }
             None => {
                 crate::serial_verbose_println!("  CDC-ECM: bad MAC string '{}'", s);
-                return;
+                return false;
             }
         },
         Err(e) => {
             crate::serial_verbose_println!("  CDC-ECM: failed to read MAC string: {}", e);
-            return;
+            return false;
         }
     };
 
@@ -131,7 +131,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
             Some(di) => di,
             None => {
                 crate::serial_verbose_println!("  CDC-ECM: no Data Interface (class 0x0A) found");
-                return;
+                return false;
             }
         };
 
@@ -158,12 +158,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         }
         _ => {
             crate::serial_verbose_println!("  CDC-ECM: missing bulk endpoints on Data Interface");
-            return;
+            return false;
         }
     };
 
     if mac == [0; 6] || mac[0] & 1 != 0 {
-        return;
+        return false;
     }
     if function.alternate != 0 {
         let request = SetupPacket {
@@ -184,7 +184,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         )
         .is_err()
         {
-            return;
+            return false;
         }
     }
     // 5. Allocate two DMA bounce pages (RX and TX)
@@ -192,7 +192,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         Some(f) => f.as_u64(),
         None => {
             crate::serial_verbose_println!("  CDC-ECM: failed to allocate RX DMA page");
-            return;
+            return false;
         }
     };
     let tx_bounce_phys = match physical::alloc_frame_low() {
@@ -200,7 +200,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         None => {
             physical::free_frame(PhysAddr::new(rx_bounce_phys));
             crate::serial_verbose_println!("  CDC-ECM: failed to allocate TX DMA page");
-            return;
+            return false;
         }
     };
     unsafe {
@@ -255,6 +255,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     } else {
         crate::serial_verbose_println!("  CDC-ECM: NetworkDriver already registered, skipping");
     }
+    true
 }
 
 // ── Transmit / Receive ──────────────────────────
