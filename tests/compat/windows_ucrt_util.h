@@ -10,6 +10,26 @@ __declspec(dllimport) int *_errno(void);
 static int __cdecl compare_key(const void *a, const void *b) {
     return *(const unsigned char *)a - *(const unsigned char *)b;
 }
+static int test_crt_date(void) {
+    uintptr_t crt = GetModuleHandleA("ucrtbase.dll");
+    size_t (__cdecl *format)(char *, size_t, const char *, const int *, void *) =
+        GetProcAddress(crt, "_Strftime");
+    static const int tm[] = {56, 4, 17, 29, 1, 124, 4, 59, 0};
+    char out[64];
+    static const char expected[] = "Thu Feb 2024-02-29 17:04:56 PM 060 4 %";
+    if (!format || format(out, sizeof out, "%a %b %F %T %p %j %#M %%", tm, NULL) != sizeof expected - 1)
+        return 0;
+    for (size_t i = 0; i < sizeof expected; ++i)
+        if (out[i] != expected[i])
+            return 0;
+    out[4] = '!';
+    if (format(out, 4, "%Y", tm, NULL) || out[0] || out[4] != '!' ||
+        format(out, 5, "%Y", tm, NULL) != 4 || out[4])
+        return 0;
+    static const int invalid_month[] = {0, 0, 0, 0, 12, 0, 0, 0, 0};
+    return !format(out, sizeof out, "%B", invalid_month, NULL) && !out[0] && *_errno() == 22;
+}
+
 static int test_wdupenv(void) {
     uintptr_t crt = GetModuleHandleA("ucrtbase.dll");
     int (__cdecl *duplicate)(uint16_t **, size_t *, const uint16_t *) = GetProcAddress(crt, "_wdupenv_s");
@@ -45,7 +65,7 @@ static int test_crt_util(void) {
         strerror_s(out, 0, 0) != 22 || strerror(2)[0] != 'N' || strerror(-1)[0] != 'U')
         return 0;
     int64_t t;
-    if (_time64(&t) <= 0 || _time64(0) < t)
+    if (!test_crt_date() || _time64(&t) <= 0 || _time64(0) < t)
         return 0;
     _clearfp();
     unsigned mx;

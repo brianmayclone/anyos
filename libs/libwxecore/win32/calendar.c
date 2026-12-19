@@ -140,6 +140,8 @@ __declspec(dllexport) int _localtime64_s(CrtTime *out, const int64_t *seconds) {
     return _gmtime64_s(out, seconds);
 }
 
+#include "strftime.h"
+
 void WIN(GetSystemTime, 4) GetSystemTime(Calendar *out) {
     int64_t ticks = 0;
     GetSystemTimeAsFileTime(&ticks);
