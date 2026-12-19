@@ -106,7 +106,7 @@ does not include a compiled boot image and logs its fallback to loading
 DEX from the JARs directly. It still lacks the Android app framework,
 activity services and a general-purpose application sandbox.
 
-## Optional Aegis method test
+## Optional Aegis APK probe
 
 Pass `--aegis /path/to/aegis-v3.4.3.apk` to `art.py`. The helper checks
 the whole-file SHA-256 against the [official release](https://github.com/beemdevelopment/Aegis/releases/tag/v3.4.3)
@@ -121,5 +121,19 @@ original APK. It calls Aegis's `TotpInfo.getOtp(long)` with a public
 [RFC 6238 test vector](https://www.rfc-editor.org/rfc/rfc6238.html#appendix-B)
 at 59 seconds and checks the six-digit result in memory. It accepts no
 user input and writes no secrets. Expect `AXE_AEGIS_TOTP_OK RFC6238`.
-This tests an individual Aegis method. It does not initialize its
-Application, render its Activity or open a vault.
+
+The probe creates a synthetic VaultEntry and fresh, in-memory
+VaultFileCredentials. It encrypts the entry JSON using Aegis's VaultFile
+API, serializes and reads it back, decrypts and compares the resulting
+entry. Expect `AXE_AEGIS_VAULT_OK encrypted roundtrip`. The test uses an
+ephemeral key and a single entry payload. It writes no vault file and
+does not exercise password unlock or a complete database.
+
+The final step prepares an Android main Looper and constructs the actual
+AegisApplication and MainActivity classes. The JNI support in
+`framework.h` provides queue polling/wakeup via private futexes, the
+monotonic clock, Android logging and selected read-only SDK properties.
+It supports at most 32 queues per probe process and rejects descriptor
+event registration. The two `AXE_APP_CONSTRUCTOR_OK` markers confirm
+constructor completion. Activity attachment, onCreate, resources and
+an interactive Aegis window are still pending.

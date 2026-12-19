@@ -64,11 +64,12 @@ def art(guest):
 def aegis(guest):
     output = guest.command("axe aegis", 90)
     for marker in (b"AXE_FRAMEWORK_OK android.net.Uri", b"AXE_AEGIS_LOADED TotpInfo",
-                   b"AXE_AEGIS_TOTP_OK RFC6238"):
+                   b"AXE_AEGIS_TOTP_OK RFC6238", b"AXE_AEGIS_VAULT_OK encrypted roundtrip"):
         check(marker in output, f"Aegis compatibility probe failed at {marker!r}")
     check(b"aegis-probe F " not in output and b"EXCEPTION:" not in output,
           "Aegis probe reported a fatal error")
-    print("PASS AXE Android Uri and Aegis APK TotpInfo via ART")
+    check(output.count(b"AXE_APP_CONSTRUCTOR_OK") == 2, "Aegis constructors failed")
+    print("PASS AXE Android Uri, Aegis TOTP, encrypted entry and application/activity constructors")
 
 
 def binder(guest):

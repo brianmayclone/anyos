@@ -3,6 +3,11 @@
 #include <stdbool.h>
 #include <unistd.h>
 
+#ifdef AXE_AEGIS
+#include "framework.h"
+#include "vault.h"
+#endif
+
 extern int setenv(const char *, const char *, int);
 struct __android_log_message;
 typedef void (*logger)(const struct __android_log_message *);
@@ -155,6 +160,9 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     goto failure;
   const char aegis_ok[] = "AXE_AEGIS_TOTP_OK RFC6238\n";
   write(1, aegis_ok, sizeof aegis_ok - 1);
+  if (!check_vault(env, loader, load, account) ||
+      !check_constructors(env, loader, load))
+    goto failure;
 #endif
   _exit(0);
 #ifdef AXE_AEGIS

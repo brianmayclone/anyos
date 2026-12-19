@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -112,6 +113,19 @@ def stage(image, work, out, aegis=None):
     subprocess.run(compiler + ["-o", str(out / "system/bin/art-probe")], check=True)
     if aegis is not None:
         data = verified_aegis(aegis)
+        # Expose only SDK release and ABI metadata to android.os.Build.
+        dump(image, "/system/build.prop", work / "build.prop")
+        props = {}
+        for line in (work / "build.prop").read_text().splitlines():
+            key, sep, value = line.partition("=")
+            if sep and (key.startswith("ro.build.version.") or
+                        key in ("ro.product.cpu.abi", "ro.build.id")):
+                props[key] = value
+        for key in ("ro.product.cpu.abilist", "ro.product.cpu.abilist64"):
+            props[key] = props["ro.product.cpu.abi"]
+        (work / "props.h").write_text("".join(
+            f"{{{json.dumps(k)}, {json.dumps(v)}}},\n" for k, v in props.items()
+        ))
         dump(image, "/system/framework/framework.jar", out / "system/framework/framework.jar")
         dump(image, "/system/apex/com.android.conscrypt.capex", work / "conscrypt.capex")
         unpack(work / "conscrypt.capex", "original_apex", work / "conscrypt.apex")
