@@ -99,7 +99,7 @@ impl Control for DropDown {
             tc.text
         };
         if !label.is_empty() {
-            let ty = y + (h as i32 - font_size as i32) / 2;
+            let ty = crate::draw::caption_y(y, h, 0, font_size);
             crate::draw::draw_text_sized(
                 surface,
                 x + crate::theme::scale_i32(10),

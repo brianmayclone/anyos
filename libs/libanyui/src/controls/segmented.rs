@@ -110,7 +110,7 @@ impl Control for SegmentedControl {
                 let font_size = crate::draw::scale_font(logical_fs);
                 let (tw, _th) = crate::draw::text_size_at(label, font_size);
                 let tx = sx + (sw as i32 - tw as i32) / 2;
-                let ty = y + (h as i32 - font_size as i32) / 2;
+                let ty = crate::draw::caption_y(y, h, 0, font_size);
                 let text_color = if ctx.disabled {
                     tc.text_disabled
                 } else if i == active {

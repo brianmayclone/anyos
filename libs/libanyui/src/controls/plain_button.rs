@@ -99,7 +99,7 @@ impl Control for PlainButton {
         if !self.icon_pixels.is_empty() {
             let has_text = !self.text_base.text.is_empty();
             let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
-            let (tw, th) = if has_text {
+            let (tw, _) = if has_text {
                 crate::draw::text_size_at(&self.text_base.text, font_size)
             } else {
                 (0, 0)
@@ -130,7 +130,7 @@ impl Control for PlainButton {
                     tc.text
                 };
                 let tx = ix + self.icon_w as i32 + gap;
-                let ty = y + (h as i32 - th as i32) / 2;
+                let ty = crate::draw::caption_y(y, h, 0, font_size);
                 crate::draw::draw_text_sized(
                     surface,
                     tx,
@@ -163,7 +163,7 @@ impl Control for PlainButton {
             let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
             let (tw, _) = crate::draw::text_size_at(&self.text_base.text, font_size);
             let tx = x + (w as i32 - tw as i32) / 2;
-            let ty = y + (h as i32 - font_size as i32) / 2;
+            let ty = crate::draw::caption_y(y, h, 0, font_size);
             crate::draw::draw_text_sized(
                 surface,
                 tx,

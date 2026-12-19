@@ -202,7 +202,7 @@ impl Control for SearchField {
         let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
         let scaled_scroll_x = crate::theme::scale_i32(self.scroll_x);
         let text_x = x + text_left - scaled_scroll_x;
-        let text_y = y + ((h as i32 - font_size as i32) / 2).max(0);
+        let text_y = crate::draw::caption_y(y, h, 0, font_size);
 
         if self.text_base.text.is_empty() {
             crate::draw::draw_text_sized(

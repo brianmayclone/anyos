@@ -153,6 +153,17 @@ type DrawFn = extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, u16, *const 
 type DrawClipFn =
     extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, u16, *const u8, u32, i32, i32, i32, i32);
 
+static mut FONT_CENTER: Option<extern "C" fn(u32, u16) -> i32> = None;
+
+pub fn caption_y(y: i32, height: u32, font: u16, size: u16) -> i32 {
+    ensure_libfont();
+    let center = match unsafe { FONT_CENTER } {
+        Some(metric) => metric(font as u32, size),
+        None => measure_text_ex(b"H", font, size).1 as i32,
+    };
+    y + (height as i32 - center).div_euclid(2)
+}
+
 static mut FONT_MEASURE: Option<MeasureFn> = None;
 static mut FONT_DRAW: Option<DrawFn> = None;
 static mut FONT_DRAW_CLIP: Option<DrawClipFn> = None;
@@ -167,6 +178,7 @@ pub fn ensure_libfont() {
         if base == 0 {
             return;
         }
+        FONT_CENTER = resolve_sym(base, b"font_caption_center");
         FONT_MEASURE = resolve_sym(base, b"font_measure_string");
         FONT_DRAW = resolve_sym(base, b"font_draw_string_buf");
         FONT_DRAW_CLIP = resolve_sym(base, b"font_draw_string_buf_clipped");

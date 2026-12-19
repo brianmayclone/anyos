@@ -341,7 +341,7 @@ impl Control for DateTimePicker {
         let (year, month, day, hour, minute) = unpack(b.state);
         let mode = self.mode();
         let pad = crate::theme::scale_i32(10);
-        let ty = y + (h as i32 - font_size as i32) / 2;
+        let ty = crate::draw::caption_y(y, h, 0, font_size);
         let mut cx = x + pad;
 
         let mut seg_idx: u8 = 0;

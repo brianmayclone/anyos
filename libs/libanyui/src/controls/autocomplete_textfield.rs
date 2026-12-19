@@ -218,7 +218,7 @@ impl Control for AutoCompleteTextField {
             tc.text
         };
         let text_x = x + crate::theme::scale_i32(10);
-        let ty = y + (h as i32 - font_size as i32) / 2;
+        let ty = crate::draw::caption_y(y, h, 0, font_size);
 
         let display = &self.text_base.text;
         if display.is_empty() && !self.placeholder.is_empty() {

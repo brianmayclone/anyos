@@ -169,3 +169,9 @@ pub extern "C" fn font_set_subpixel(enabled: u32) {
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     syscall::exit(1);
 }
+
+/// Doubled optical centre in device pixels relative to the line origin.
+#[no_mangle]
+pub extern "C" fn font_caption_center(font_id: u32, size: u16) -> i32 {
+    font_manager::caption_center(font_id as u16, size)
+}

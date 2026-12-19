@@ -719,6 +719,30 @@ pub fn line_height(font_id: u16, size: u16) -> u32 {
     size as u32
 }
 
+/// Twice the distance from the draw origin to the centre of a capital.
+/// Use a stable reference so editing, accents and descenders never shift the baseline.
+pub fn caption_center(font_id: u16, size: u16) -> i32 {
+    let mut guard = ManagerLock::acquire();
+    let mgr = guard.manager();
+    let id = if mgr.get_font(font_id).is_some() { font_id } else { SYSTEM_FONT_ID };
+    let Some(ttf) = mgr.get_font(id) else { return size as i32 };
+    let fallback = line_height_internal(ttf, size) as i32;
+    let upm = (ttf.units_per_em as u32).max(1);
+    let ascent = ((ttf.ascent.unsigned_abs() as u32 * size as u32 + upm / 2) / upm) as i32;
+    let gid = ttf.char_to_glyph('H' as u32);
+    if gid == 0 { return fallback; }
+    let Some(i) = mgr.find_cached(id, gid, size, false)
+        .or_else(|| mgr.rasterize_and_cache(id, gid, size, false)) else { return fallback };
+    let g = &mgr.cache[i];
+    if g.width == 0 || g.is_color { return fallback; }
+    let mut rows = g.coverage.chunks_exact(g.width as usize);
+    let lut = gamma_lut_for_size(size);
+    let ink = |row: &[u8]| row.iter().any(|&v| lut.map_or(v, |t| t[v as usize]) >= 128);
+    let Some(first) = rows.clone().position(ink) else { return fallback };
+    let last = rows.rposition(ink).unwrap_or(first);
+    2 * (ascent - g.y_offset) + (first + last + 1) as i32
+}
+
 // Unicode Bidi_Control characters influence ordering but never produce
 // glyphs. Leave the caller's text intact and skip these controls before
 // fallback font lookup in both the measuring and drawing paths.
@@ -1196,6 +1220,25 @@ mod rendering_tests {
         assert_eq!(black, 0xffcc9966);
         let transparent = subpixel_blend(0, 51, 102, 153, 255, 255, 255, 255);
         assert_eq!(transparent, 0x66ffffff);
+    }
+
+    #[test]
+    fn caption_origin_centres_rendered_ink_at_odd_and_even_heights() {
+        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/sfpro.ttf").to_vec());
+        assert_ne!(font, u32::MAX);
+        for size in [11, 12, 13, 14, 15, 16, 18, 20, 24, 28] {
+            let center = caption_center(font as u16, size);
+            for h in [size as u32 + 7, size as u32 + 8, 41] {
+                let mut pixels = vec![0; (64*h) as usize];
+                let top = (h as i32 - center).div_euclid(2);
+                draw_string_buf(pixels.as_mut_ptr(), 64, h, 0, top, u32::MAX, font as u16, size, "H");
+                let ink = |row: &[u32]| row.iter().any(|p| p >> 24 >= 128);
+                let first = pixels.chunks_exact(64).position(ink).unwrap() as i32;
+                let last = pixels.chunks_exact(64).rposition(ink).unwrap() as i32;
+                assert!((first + last + 1 - h as i32).abs() <= 1, "size={size}, h={h}, {first}..{last}");
+            }
+        }
+        unload_font(font as u16);
     }
 
     #[test]

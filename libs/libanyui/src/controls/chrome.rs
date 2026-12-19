@@ -135,13 +135,13 @@ pub fn draw_caption(
     }
     let style = text.text_style;
     let size = crate::draw::scale_font(style.font_size);
-    let (tw, th) = crate::draw::measure_text_ex(&text.text, style.font_id, size);
+    let (tw, _) = crate::draw::measure_text_ex(&text.text, style.font_id, size);
     let tx = if centered {
         x + w.saturating_sub(tw) as i32 / 2
     } else {
         x
     };
-    let ty = y + (h as i32 - th as i32) / 2;
+    let ty = crate::draw::caption_y(y, h, style.font_id, size);
     let tc = crate::theme::colors();
     let ink = if text.base.disabled {
         blend(tc.text_disabled, tc.text, 80)
