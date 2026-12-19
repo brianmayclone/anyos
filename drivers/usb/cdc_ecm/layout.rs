@@ -4,6 +4,7 @@
 pub(crate) struct Function {
     pub line_control: bool,
     pub mac_index: u8,
+    pub ncm_capabilities: Option<u8>,
     pub data: u8,
     pub alternate: u8,
 }
@@ -12,12 +13,17 @@ pub(crate) fn select(raw: &[u8], control: u8) -> Option<Function> {
     select_function(raw, control, 6)
 }
 
+pub(crate) fn ncm(raw: &[u8], control: u8) -> Option<Function> {
+    select_function(raw, control, 13)
+}
+
 pub(crate) fn serial(raw: &[u8], control: u8) -> Option<Function> {
     select_function(raw, control, 2)
 }
 
 fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
     let mut mac = if subclass == 2 { Some(0) } else { None };
+    let mut ncm_capabilities = None;
     let mut fallback = None;
     let mut matched = false;
     let mut line_control = false;
@@ -47,7 +53,8 @@ fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
                 current = d[2] == control
                     && d[3] == 0
                     && d[5..7] == [2, subclass]
-                    && (subclass != 2 || d[7] <= 6);
+                    && (subclass != 2 || d[7] <= 6)
+                    && (subclass != 13 || d[7] == 0);
                 matched |= current;
             }
             0x24 if subclass == 2 && current && n >= 4 && d[2] == 2 => {
@@ -61,7 +68,15 @@ fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
                     return None;
                 }
             }
-            0x24 if subclass == 6 && current && n >= 13 && d[2] == 15 && d[3] != 0 => {
+            0x24 if subclass == 13 && current && n >= 6 && d[2] == 0x1a => {
+                if d[4] != 1 || ncm_capabilities.replace(d[5]).is_some() {
+                    return None;
+                }
+            }
+            0x24 if matches!(subclass, 6 | 13) && current && n >= 13 && d[2] == 15 && d[3] != 0 => {
+                if subclass == 13 && u16::from_le_bytes([d[8], d[9]]) < 1514 {
+                    return None;
+                }
                 if mac.replace(d[3]).is_some() {
                     return None;
                 }
@@ -70,7 +85,7 @@ fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
         }
         buf = &buf[n..];
     }
-    if !matched {
+    if !matched || (subclass == 13 && ncm_capabilities.is_none()) {
         return None;
     }
     let data = match slave {
@@ -92,7 +107,8 @@ fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
         let d = &buf[..n]; // descriptor boundaries checked above
         match d[1] {
             4 => {
-                current = n >= 9 && d[2] == data && d[5] == 10;
+                current = n >= 9 && d[2] == data && d[5] == 10
+                    && (subclass != 13 || d[6..8] == [0, 1]);
                 mask = 0;
                 if current {
                     alternate = Some(d[3]);
@@ -110,6 +126,7 @@ fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
                 if mask == 3 {
                     return Some(Function {
                         line_control,
+                        ncm_capabilities,
                         mac_index: mac?,
                         data,
                         alternate: alternate?,
@@ -141,6 +158,7 @@ mod tests {
             select(&raw, 0),
             Some(Function {
                 line_control: false,
+                ncm_capabilities: None,
                 mac_index: 7,
                 data: 3,
                 alternate: 1

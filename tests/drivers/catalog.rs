@@ -44,6 +44,8 @@ fn interfaces_have_independent_probe_candidates() {
         ((2, 2, 7), Class::Other),
         ((2, 2, 0xff), Class::Rndis),
         ((2, 6, 0), Class::Ethernet),
+        ((2, 13, 0), Class::Ncm),
+        ((2, 13, 1), Class::Other),
         ((7, 1, 2), Class::Printer),
         ((7, 1, 4), Class::Other),
         ((8, 6, 0x50), Class::Storage),
