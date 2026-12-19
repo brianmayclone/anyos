@@ -42,9 +42,8 @@ SumatraPDF, Notepad++ and WinMerge.
 The [Microsoft Office installer diagnostic](office.md) covers the PE32
 bootstrapper and separate x64 Click-to-Run components. The German x64 deployment
 completed staging and package configuration. Setup reaches **92%** with
-the [per-user task scheduler](cli.md#scheduled-tasks). The Office update
-schedules require machine-level registration. Installation stops because
-the Windows protection service is missing. Word and Excel load from
+the [task scheduler](cli.md#scheduled-tasks). The installer reaches the
+WXE licensing worker and stops during license integration. Word and Excel load from
 a preserved copy of the published files. Neither has opened an editor.
 
 [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570)

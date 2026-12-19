@@ -392,6 +392,18 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02a1 => return net::lookup(a1, a2, a3),
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0301 => return scheduled_task_command(a1),
+        0x0302 => {
+            if !super::syscall_capability_allowed(super::SYS_SPAWN)
+                || !super::syscall_capability_allowed(super::SYS_PIPE2)
+            {
+                return 0;
+            }
+            let Some(files) = crate::task::scheduler::InheritedFiles::pipe_pair(a1 as u32, a2 as u32)
+            else { return 0 };
+            return crate::task::loader::load_with_files(
+                "/System/bin/wxe", "wxe", "wxe --license-pipe", files,
+            ).unwrap_or(0) as u64;
+        }
         // Only the read-only native network queries cross this bridge.
         0x02ae => {
             if matches!(a1, 0 | 5 | 7 | 9) && super::syscall_capability_allowed(super::SYS_NET_CONFIG) {

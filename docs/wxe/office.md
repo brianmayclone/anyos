@@ -20,7 +20,7 @@ document editor has opened yet.
 | Package publication | [XPath predicate support](https://github.com/brianmayclone/anyos/issues/606) cleared the XML error in `PublishPackage`. With [USERENV profile expansion](https://github.com/brianmayclone/anyos/issues/609) available, Click-to-Run selected `AppVRegistered` and advanced beyond 66%. |
 | Apply configuration | WXE created all four [symbolic links](https://github.com/brianmayclone/anyos/issues/619) in the guest. The deployment passed the earlier error 30088-45. |
 | Update initialization | The [per-user task scheduler](cli.md#scheduled-tasks) lets Office finish `INITUPDATES`. The two [machine schedules](https://github.com/brianmayclone/anyos/issues/749) remain unregistered. |
-| Licensing integration | The [software protection client](https://github.com/brianmayclone/anyos/issues/629) reports a missing service when Office opens the token store. |
+| Licensing integration | The [software protection client](https://github.com/brianmayclone/anyos/issues/629) opens a local session. The first file import failed with `0x80070057` in the initial worker test. |
 
 ### Why setup stops at 92%
 
@@ -34,28 +34,23 @@ options. Both Office update templates request LocalSystem and the highest
 available run level. The user scheduler does not grant those privileges.
 Automatic updates and service monitoring remain unverified.
 
-The license integrator exited with **0x80070424**. Setup displayed
-**30015-11 (2147943460)**. Dismissing the dialog led to an
+The previous license integrator exited with **0x80070424**. With the
+[WXE licensing worker](https://github.com/brianmayclone/anyos/issues/629),
+the installer opened three local sessions. The first attempt to store an
+XrML file returned **0x80070057**. Office displayed **30015-11 (2147942487)**.
+Dismissing the dialog led to an
 [unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
 in the Click-to-Run worker while the launcher continued to wait.
 
-During `INTEGRATE_INSTALL`, the licensing step runs after application
-files, registry data and virtualization links have been published. The
-[WXE licensing client](https://github.com/brianmayclone/anyos/issues/629)
-reports absent Windows policy values and checks the guest service database.
-The probes confirm that `SLOpen` returns the missing-service error when
-`sppsvc` is absent. WXE has no Software Protection Platform (SPP) service
-or licensing RPC transport.
-
-In the original run, Office loaded `slc.dll` and `sppc.dll`. The lookup for
-[`SLDepositMigrationBlob`](https://learn.microsoft.com/en-us/windows/win32/api/slpublic/nf-slpublic-sldepositmigrationblob)
-failed. The integrator then tried to load `osppc.dll` and exited with
-`0xc06d007e`.
-
-Both WXE client DLLs now export the migration entry point. In PE32 and
-PE32+ tests, invalid handles return `0x80070057`. With a disk file and no
-`sppsvc`, the client returns `0x80070424` and leaves the file untouched.
-No license data is imported.
+The native worker uses private pipes for each session. The PE32 and PE32+
+probes check context creation, absent products, invalid documents, stale
+handles and cleanup. The document store retains original XrML bytes in
+the protected WXE database. A document ID identifies stored data only.
+Signature validation, entitlement verification and activation require a
+trusted licensing provider. WXE reports no licensed product.
+`SLDepositMigrationBlob` rejects invalid handles and leaves files untouched
+when migration is unavailable. The Windows service manager still has no
+`sppsvc` registration.
 
 The tested deployment catalog contains `SPPRedist.msi` but no
 `sppc.dll`, `slc.dll` or `sppsvc.exe`. The MSI includes a **legacy**

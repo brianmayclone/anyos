@@ -4,12 +4,6 @@
 // from arbitrary registry values, filenames or the OS version.
 #include "dispatcher.h"
 
-extern uintptr_t __stdcall OpenSCManagerW(const u16 *, const u16 *, u32);
-extern uintptr_t __stdcall OpenServiceW(uintptr_t, const u16 *, u32);
-extern int __stdcall QueryServiceStatus(uintptr_t, u32 *);
-extern int __stdcall CloseServiceHandle(uintptr_t);
-DISPATCH_IMPORT u32 __stdcall GetLastError(void);
-
 u32 __stdcall GetFileType(uintptr_t);
 
 enum { BAD_ARGUMENT = 0x80070057u, POLICY_MISSING = 0xc004f012u };
@@ -31,42 +25,131 @@ u32 WIN(SLGetWindowsInformation, 16)
     return POLICY_MISSING;
 }
 
-static u32 service_error(void) {
-    u32 e = GetLastError();
-    return e ? 0x80070000u | (e & 0xffffu) : 0x80004005u;
+// Each open owns two anonymous pipes to an isolated WXE service worker.
+// Keep the transport private to this process. A busy slot cannot be closed
+// or reused during a request, and the generation rejects stale handles.
+typedef uintptr_t Handle;
+int __stdcall CreatePipe(Handle *, Handle *, const void *, u32);
+#ifdef _M_IX86
+#define WxeLicenseStart(in, out) wxe_call(0x302, in, out, 0, 0)
+int __stdcall ReadFile(Handle, void *, u32, u32 *, void *);
+#else
+DISPATCH_IMPORT u32 WxeLicenseStart(u32, u32);
+int WxeDispatchRead(Handle, void *, u32, u32 *, void *);
+#define ReadFile WxeDispatchRead
+#endif
+DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
+
+enum { RPC_ERROR = 0x800706beu, LIMIT = 32, HELLO = 0x534c4301, CLOSE = 1,
+       STATUS = 2, INSTALL = 3, REMOVE = 4 };
+typedef struct {
+    u32 busy;
+    Handle id, tx, rx;
+} Session;
+static Session sessions[LIMIT];
+static u32 sequence;
+
+static int transfer(Handle fd, void *data, u32 size, int send) {
+    unsigned char *p = data;
+    while (size) {
+        u32 n = 0;
+        int ok = send ? WriteFile(fd, p, size, &n, NULL) : ReadFile(fd, p, size, &n, NULL);
+        if (!ok || !n || n > size)
+            return 0;
+        size -= n;
+        p += n;
+    }
+    return 1;
 }
 
-static u32 service_status(void) {
-    uintptr_t scm = OpenSCManagerW(NULL, NULL, 1); // SC_MANAGER_CONNECT
-    if (!scm)
-        return service_error();
-    uintptr_t service = OpenServiceW(scm, L"sppsvc", 4); // SERVICE_QUERY_STATUS
-    u32 result = service ? 0 : service_error();
-    CloseServiceHandle(scm);
-    if (!service)
-        return result;
-    u32 status[7];
-    if (!QueryServiceStatus(service, status))
-        result = service_error();
-    else if (status[1] != 4) // SERVICE_RUNNING
-        result = 0x80070426u; // ERROR_SERVICE_NOT_ACTIVE
-    else
-        // SCM registration alone cannot establish an SPP context.
-        result = 0x80004001u; // E_NOTIMPL: no licensing RPC transport
-    CloseServiceHandle(service);
+static void release(Session *s) {
+    __atomic_store_n(&s->busy, 0, __ATOMIC_RELEASE);
+}
+
+static void dispose(Session *s) {
+    if (s->tx) CloseHandle(s->tx);
+    if (s->rx) CloseHandle(s->rx);
+    s->id = s->tx = s->rx = 0;
+}
+
+u32 WIN(SLOpen, 4) SLOpen(Handle *out) {
+    if (!out) return BAD_ARGUMENT;
+    *out = 0;
+    for (u32 i = 0; i < LIMIT; ++i) {
+        Session *s = &sessions[i];
+        if (__atomic_exchange_n(&s->busy, 1, __ATOMIC_ACQUIRE)) continue;
+        if (s->id) {
+            release(s);
+            continue;
+        }
+        Handle in = 0, response = 0;
+        u32 magic = 0, tid = 0;
+        if (CreatePipe(&in, &s->tx, NULL, 0) && CreatePipe(&s->rx, &response, NULL, 0))
+            tid = WxeLicenseStart((u32)in, (u32)response);
+        if (in) CloseHandle(in);
+        if (response) CloseHandle(response);
+        if (!tid || !transfer(s->rx, &magic, 4, 0) || magic != HELLO) {
+            dispose(s);
+            release(s);
+            return RPC_ERROR;
+        }
+        u32 gen = __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED);
+        *out = s->id = 0x5c000000u | ((gen & 0x7ffffu) << 5) | i;
+        release(s);
+        return 0;
+    }
+    return 0x8007000eu;
+}
+
+static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id) {
+    Session *s = &sessions[id % LIMIT];
+    if (!id) return BAD_ARGUMENT;
+    if (__atomic_exchange_n(&s->busy, 1, __ATOMIC_ACQUIRE)) return 0x800700aau;
+    if (s->id != id) {
+        release(s);
+        return BAD_ARGUMENT;
+    }
+    u32 header[] = {op, size}, result;
+    if (!transfer(s->tx, header, sizeof header, 1) ||
+        !transfer(s->tx, (void *)input, size, 1) || !transfer(s->rx, &result, 4, 0) ||
+        (!result && file_id && !transfer(s->rx, file_id, 16, 0))) {
+        result = RPC_ERROR;
+        dispose(s);
+    } else if (op == CLOSE) {
+        dispose(s);
+    }
+    release(s);
     return result;
 }
 
-u32 WIN(SLOpen, 4) SLOpen(uintptr_t *out) {
-    if (!out)
-        return BAD_ARGUMENT;
-    *out = 0;
-    return service_status();
+u32 WIN(SLClose, 4) SLClose(Handle id) {
+    return request(id, CLOSE, NULL, 0, NULL);
 }
 
-u32 WIN(SLDepositMigrationBlob, 4) SLDepositMigrationBlob(uintptr_t file) {
-    if (!file || file == ~(uintptr_t)0 || GetFileType(file) != 1)
+u32 WIN(SLGetLicensingStatusInformation, 24)
+SLGetLicensingStatusInformation(Handle id, const void *app, const void *sku, const u16 *right,
+                                u32 *count, void **status) {
+    if (!count || !status || (!app && !sku) || (right && !*right)) return BAD_ARGUMENT;
+    *count = 0;
+    *status = NULL;
+    return request(id, STATUS, sku ? sku : app, 16, NULL);
+}
+
+u32 WIN(SLInstallLicense, 16) SLInstallLicense(Handle id, u32 n, const void *data, void *file_id) {
+    unsigned char ignored[16];
+    if (!data || !n || n > 1024 * 1024) return BAD_ARGUMENT;
+    return request(id, INSTALL, data, n, file_id ? file_id : ignored);
+}
+
+u32 WIN(SLUninstallLicense, 8) SLUninstallLicense(Handle id, const void *file_id) {
+    if (!file_id) return BAD_ARGUMENT;
+    return request(id, REMOVE, file_id, 16, NULL);
+}
+
+u32 WIN(SLDepositMigrationBlob, 4) SLDepositMigrationBlob(Handle file) {
+    if (!file || file == ~(Handle)0 || GetFileType(file) != 1)
         return BAD_ARGUMENT;
-    // Without an SPP transport, leave the caller's file and state untouched.
-    return service_status();
+    // No trusted migration provider. Never consume a caller's file on failure.
+    return 0x80004001u;
 }

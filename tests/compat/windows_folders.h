@@ -31,23 +31,51 @@ static int user_environment_test(void) {
         deposit(~(uintptr_t)0) != 0x80070057u)
         return 0;
     uintptr_t file = open_file(L"C:\\Windows\\System32\\slc.dll", 0x80000000u, 7, 0, 3, 0, 0);
-    if (file == ~(uintptr_t)0 || deposit(file) != 0x80070424u || !close(file))
+    if (file == ~(uintptr_t)0 || deposit(file) != 0x80004001u || !close(file))
         return 0;
     unsigned value = 42, size = 1;
     void *data = &size;
+    typedef unsigned (__stdcall *SlClose)(uintptr_t);
+    SlClose finish = GetProcAddress(slc, "SLClose");
+    unsigned (__stdcall *status)(uintptr_t,const void *,const void *,const uint16_t *,unsigned *,void **) =
+        GetProcAddress(slc, "SLGetLicensingStatusInformation");
+    unsigned (__stdcall *store)(uintptr_t,unsigned,const void *,void *) =
+        GetProcAddress(slc, "SLInstallLicense");
+    unsigned (__stdcall *remove_file)(uintptr_t,const void *) =
+        GetProcAddress(slc, "SLUninstallLicense");
+    static unsigned document_id[4];
+    // Inert, padded transport fixture. Storing it must never grant rights.
+    static const char payload[33000] =
+        "<r:license xmlns:r=\"urn:mpeg:mpeg21:2003:01-REL-R-NS\" "
+        "licenseId=\"{28273571-1874-4554-9c98-da0edc0b3729}\">"
+        "<r:issuer><Signature><SignedInfo/><SignatureValue>test</SignatureValue>"
+        "</Signature></r:issuer></r:license>";
+    static const char malformed[] = "<license/>";
+    unsigned app[4] = {1,2,3,4};
     uintptr_t context = 1;
     if (!slc || !dword || !info || !connect || dword(0, &value) != 0x80070057u ||
         dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
         info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
-        connect(0) != 0x80070057u || connect(&context) != 0x80070424u || context ||
+        !finish || !status || connect(0) != 0x80070057u || connect(&context) || !context ||
+        status(context,app,0,0,&size,&data) != 0xc004f012u || size || data ||
+        !store || !remove_file || store(context,0,malformed,document_id)!=0x80070057u ||
+        store(context,sizeof malformed,malformed,document_id)!=0xc004f01fu ||
+        remove_file(context,document_id)!=0xc004f011u ||
+        store(context,sizeof payload,payload,document_id) || document_id[0]!=0x28273571 ||
+        finish(context) || connect(&context) ||
+        store(context,sizeof payload,payload,0) ||
+        status(context,document_id,0,0,&size,&data)!=0xc004f012u || size || data ||
+        remove_file(context,document_id) || remove_file(context,document_id)!=0xc004f011u ||
+        finish(context) || finish(context) != 0x80070057u ||
         !unload(slc))
         return 0;
     uintptr_t spp = load("sppc.dll");
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
+    finish = GetProcAddress(spp, "SLClose");
     deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
-    if (!spp || !deposit || deposit(0) != 0x80070057u || !connect ||
-        connect(&context) != 0x80070424u || context || !unload(spp))
+    if (!spp || !finish || !deposit || deposit(0) != 0x80070057u || !connect ||
+        connect(&context) || !context || finish(context) || !unload(spp))
         return 0;
     uintptr_t env = load("userenv.dll"), h;
     Expand expand = GetProcAddress(env, "ExpandEnvironmentStringsForUserW");

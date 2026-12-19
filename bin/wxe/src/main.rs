@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+mod licensing;
 mod tasks;
 use anyos_std::process;
 
@@ -11,6 +12,10 @@ anyos_std::entry!(main);
 fn main() {
     let mut args_buf = [0u8; 512];
     let raw = process::args(&mut args_buf);
+    if raw == "--license-pipe" {
+        licensing::serve();
+        return;
+    }
     if raw == "--task-session" {
         tasks::session(false);
         return;
