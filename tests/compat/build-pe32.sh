@@ -411,6 +411,7 @@ EXPORTS
  strcpy_s
  strcspn
  strspn
+ _wmakepath_s
  _wsplitpath_s
 DEF
 cat > "$work/rpc.def" <<'DEF'

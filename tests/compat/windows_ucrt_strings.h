@@ -20,6 +20,8 @@ __declspec(dllimport) int strcpy_s(char *, size_t, const char *);
 __declspec(dllimport) size_t strcspn(const char *, const char *);
 __declspec(dllimport) size_t strspn(const char *, const char *);
 __declspec(dllimport) int *_errno(void);
+__declspec(dllimport) int _wmakepath_s(uint16_t *, size_t, const uint16_t *, const uint16_t *,
+                                      const uint16_t *, const uint16_t *);
 __declspec(dllimport) int _wsplitpath_s(const uint16_t *, uint16_t *, size_t, uint16_t *, size_t,
                                        uint16_t *, size_t, uint16_t *, size_t);
 
@@ -29,6 +31,14 @@ static int split_components(void) {
     if (_wsplitpath_s(path, drive, 3, dir, 16, name, 16, ext, 5) ||
         wcsncmp(drive, L"C:", 3) || wcsncmp(dir, L"\\1.2/abc\\", 16) ||
         wcsncmp(name, L"file.\u00e4", 16) || wcsncmp(ext, L".dat", 5))
+        return 0;
+    uint16_t joined[32];
+    if (_wmakepath_s(joined, 32, drive, dir, name, ext) || wcsncmp(joined, path, 32) ||
+        _wmakepath_s(joined, 12, L"D", L"dir", L"a", L"txt") ||
+        wcsncmp(joined, L"D:dir\\a.txt", 12) ||
+        _wmakepath_s(joined, 11, L"D", L"dir", L"a", L"txt") != 34 || *joined || *_errno() != 34 ||
+        _wmakepath_s(joined, 1, NULL, NULL, NULL, NULL) || *joined ||
+        _wmakepath_s(joined, 0, NULL, NULL, NULL, NULL) != 22 || *_errno() != 22)
         return 0;
     if (_wsplitpath_s(L"\\Device\\Test\\bin.exe", NULL, 0, NULL, 0, name, 4, NULL, 0) ||
         wcsncmp(name, L"bin", 4) ||

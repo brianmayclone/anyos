@@ -430,6 +430,47 @@ EXPORT size_t strspn(const char *text, const char *accept) {
     return string_span(text, accept, 1);
 }
 
+// Drive contributes the letter only, directory keeps its existing separator,
+// and extension may be supplied with or without a leading dot.
+EXPORT int _wmakepath_s(Unit *out, size_t cap, const Unit *drive, const Unit *dir,
+                        const Unit *name, const Unit *ext) {
+    if (!out || !cap)
+        return *_errno() = 22;
+    size_t n = 0;
+    const Unit *parts[] = {dir, name, ext};
+    if (drive && *drive) {
+        if (cap < 3)
+            goto range;
+        out[n++] = drive[0];
+        out[n++] = ':';
+    }
+    for (unsigned i = 0; i < 3; ++i) {
+        const Unit *p = parts[i];
+        if (!p || !*p)
+            continue;
+        if (i == 2 && *p != '.') {
+            if (n >= cap - 1)
+                goto range;
+            out[n++] = '.';
+        }
+        while (*p) {
+            if (n >= cap - 1)
+                goto range;
+            out[n++] = *p++;
+        }
+        if (i == 0 && out[n - 1] != '/' && out[n - 1] != '\\') {
+            if (n >= cap - 1)
+                goto range;
+            out[n++] = '\\';
+        }
+    }
+    out[n] = 0;
+    return 0;
+range:
+    *out = 0;
+    return *_errno() = 34;
+}
+
 // UCRT measures all capacities in UTF-16 code units, including the NUL.
 // Validate the full split before returning any components to the caller.
 EXPORT int _wsplitpath_s(const Unit *path, Unit *drive, size_t drive_n,
