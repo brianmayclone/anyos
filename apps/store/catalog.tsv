@@ -2,6 +2,7 @@ anyos-store-v1	bookworm	amd64
 tested	blender	Blender	graphics	3D modeling and rendering with Cycles.	blender-data,org.blender.Blender
 tested	gimp	GIMP	graphics	Image editor with layers, brushes and filters.	gimp-2.10,gimp-data,org.gimp.GIMP,GNU Image Manipulation Program
 tested	inkscape	Inkscape	graphics	Edit SVG illustrations and export PNG images.	org.inkscape.Inkscape
+limited	kdenlive	Kdenlive	media	The editor opens in a D-Bus session. Direct launch exits after the splash screen.	org.kde.kdenlive,kdenlive-data
 limited	kicad	KiCad	education	Project creation, PCB editor and 3D navigation tested on an empty board.	org.kicad.KiCad
 limited	sqlitebrowser	DB Browser for SQLite	dev	Creates databases. The window can close during SQL editing.	DB Browser for SQLite
 tested	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice

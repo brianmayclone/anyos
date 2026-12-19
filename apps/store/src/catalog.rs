@@ -373,6 +373,7 @@ mod tests {
                 "org.inkscape.Inkscape.desktop",
                 "sqlitebrowser",
                 "org.kicad.KiCad.desktop",
+                "org.kde.kdenlive.desktop",
                 "Blender-Data",
                 "AuDaCiTy",
                 "audacity-data",
