@@ -6,6 +6,10 @@ edition = "2021"
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+# Link the CPU backend into AXE with the Android C allocator.
+axe = []
+
 [dependencies]
 libgpu = { path = "../libgpu" }
 libheap = { path = "../libheap" }

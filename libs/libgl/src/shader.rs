@@ -313,8 +313,14 @@ impl ShaderStore {
             None => return,
         };
         // JIT-compile both shaders for fast execution
-        let vs_jit = compiler::backend_jit::compile_jit(&vs_ir);
-        let fs_jit = compiler::backend_jit::compile_jit(&fs_ir);
+        // The AXE sandbox has no executable heap. Keep the software IR.
+        #[cfg(feature = "axe")]
+        let (vs_jit, fs_jit): (Option<JitCode>, Option<JitCode>) = (None, None);
+        #[cfg(not(feature = "axe"))]
+        let (vs_jit, fs_jit) = (
+            compiler::backend_jit::compile_jit(&vs_ir),
+            compiler::backend_jit::compile_jit(&fs_ir),
+        );
         crate::serial_println!(
             "[libgl] JIT: VS={} ({} bytes), FS={} ({} bytes)",
             vs_jit.is_some(),

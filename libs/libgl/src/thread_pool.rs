@@ -345,6 +345,11 @@ fn optimal_worker_count() -> usize {
 }
 
 /// Ensure pool is initialized for the given framebuffer height.
+/// AXE uses one Android GL thread and no native anyOS worker syscalls.
+#[cfg(feature = "axe")]
+pub fn ensure_pool(_fb_h: u32) {}
+
+#[cfg(not(feature = "axe"))]
 pub fn ensure_pool(fb_h: u32) {
     unsafe {
         if POOL.is_none() {

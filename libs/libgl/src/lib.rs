@@ -41,6 +41,9 @@ use state::GlContext;
 
 // ── Allocator ───────────────────────────────────────────────────────────────
 
+#[cfg(feature = "axe")]
+mod bionic;
+#[cfg(not(feature = "axe"))]
 libheap::dll_allocator!(crate::syscall::sbrk, crate::syscall::mmap, crate::syscall::munmap);
 
 // ── Panic handler ───────────────────────────────────────────────────────────
@@ -435,6 +438,7 @@ pub extern "C" fn glGetError() -> GLenum {
 #[no_mangle]
 pub extern "C" fn glGetString(name: GLenum) -> *const u8 {
     match name {
+        0x1f03 => b"\0".as_ptr(),
         GL_VENDOR => b"anyOS\0".as_ptr(),
         GL_RENDERER => {
             if unsafe { USE_HW_BACKEND } {

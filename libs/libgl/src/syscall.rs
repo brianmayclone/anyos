@@ -1,10 +1,15 @@
 //! Syscall wrappers for libgl — delegates to libsyscall.
 
 pub use libsyscall::{
-    dll_load, exit, gpu_3d_has_hw, gpu_3d_hw_version, gpu_3d_submit, gpu_3d_surface_dma,
-    gpu_3d_surface_dma_read, gpu_3d_sync, gpu_query_type, mmap, munmap, sbrk, serial_print,
-    syscall0, syscall1, syscall2, syscall3, syscall5, uptime_ms, write_bytes,
+    dll_load, gpu_3d_has_hw, gpu_3d_hw_version, gpu_3d_submit, gpu_3d_surface_dma,
+    gpu_3d_surface_dma_read, gpu_3d_sync, gpu_query_type, mmap, munmap, sbrk,
+    syscall0, syscall1, syscall2, syscall3, syscall5,
 };
+
+#[cfg(feature = "axe")]
+pub use crate::bionic::{exit, serial_print, uptime_ms, write_bytes};
+#[cfg(not(feature = "axe"))]
+pub use libsyscall::{exit, serial_print, uptime_ms, write_bytes};
 
 const SYS_GETPID: u32 = 6;
 const SYS_KILL: u32 = 13;
