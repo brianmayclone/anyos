@@ -982,3 +982,25 @@ fn scripted_visibility_restores_descendants_and_keeps_hidden_siblings() {
     assert_eq!(pixels[30 * 300 + 50], 0xff16745c);
     assert_eq!(pixels[90 * 300 + 50], 0xffffffff);
 }
+
+#[test]
+fn fixed_dialog_covers_only_the_background_editor_until_dismissed() {
+    let mut view = WebView::new(500, 300);
+    view.set_html_dom_only(r#"<body style="margin:0;overflow:hidden">
+        <input id="background" style="width:250px;height:40px">
+        <div id="overlay" style="position:fixed;top:0;left:0;width:500px;height:300px;background:white">
+          <div style="height:120px"></div>
+          <input id="foreground" style="width:250px;height:40px">
+        </div></body>"#);
+    view.relayout();
+    let control = |view: &WebView, id: &str| {
+        let dom = view.dom().unwrap();
+        view.form_controls().iter().find(|fc| dom.attr(fc.node_id, "id") == Some(id))
+            .map(|fc| fc.control_id).unwrap()
+    };
+    let original = control(&view, "background");
+    assert_eq!(view.hit_test_form_control_viewport(50, 20, 0), None);
+    assert_eq!(view.hit_test_form_control_viewport(50, 140, 0), Some(control(&view, "foreground")));
+    view.execute_js(&[String::from("document.getElementById('overlay').style.display='none';")]);
+    assert_eq!(view.hit_test_form_control_viewport(50, 20, 0), Some(original));
+}

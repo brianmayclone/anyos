@@ -127,6 +127,23 @@ impl Renderer {
             }
         }
 
+        // Native widgets are above all document tiles. On locked screens
+        // a fixed dialog may cover the editor even though it remains in
+        // layout. Keep its value and restore the widget on dismissal.
+        let locked = doc_h <= viewport_h && root.subtree_has_viewport_positioned;
+        for fc in &mut self.form_controls {
+            if fc.control_id == 0 || !fc.seen {
+                continue;
+            }
+            let covered = locked && crate::WebView::hit_test_layout_box(
+                root, 0, 0, fc.doc_x + fc.doc_w / 2, fc.doc_y + fc.doc_h / 2,
+            ).is_some_and(|(node, fixed)| fixed && node != fc.node_id);
+            if covered != fc.covered {
+                ui::Control::from_id(fc.control_id).set_visible(!covered);
+                fc.covered = covered;
+            }
+        }
+
         // 6. Bring form controls in front of tile canvases so they are
         //    visible and interactive (canvases were just added on top).
         for fc in &self.form_controls {

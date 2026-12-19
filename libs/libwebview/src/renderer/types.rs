@@ -42,6 +42,7 @@ pub struct FormControl {
     pub kind: FormFieldKind,
     pub name: String,
     pub(super) seen: bool,
+    pub(super) covered: bool,
     /// Document-space position and size (for host-mode hit-testing).
     pub doc_x: i32,
     pub doc_y: i32,
