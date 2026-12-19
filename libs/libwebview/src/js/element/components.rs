@@ -23,22 +23,80 @@ pub(in crate::js) fn import_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     vm.call_value(&clone, &args[1..], source.clone())
 }
 
-fn fragment_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let source = vm.current_this.get_property("__templateSource");
+pub(in crate::js) fn fragment_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let source = vm.current_this.clone();
+    let result = document::doc_create_document_fragment(vm, &[]);
     if args.first().is_some_and(|deep| deep.to_boolean()) {
-        if let JsValue::String(html) = source {
-            return parse_template(vm, &html, true);
+        for node in super::fragment_children(&source).unwrap_or_default() {
+            let child = clone_tree(vm, extract_node_id(&node), true);
+            if child.is_object() {
+                super::js_append_child(vm, &result, child);
+            }
         }
     }
-    document::doc_create_document_fragment(vm, &[])
+    result
+}
+
+/// Clone the live tree, including moves made before the next layout commit.
+/// Do not reparse the original template string or recurse on page-controlled depth.
+pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
+    let mut pending = alloc::vec![(source, None)];
+    let mut visited = BTreeSet::new();
+    let mut root = None;
+    let mut custom = Vec::new();
+    while let Some((original, parent)) = pending.pop() {
+        if original == -9999 || !visited.insert(original) {
+            continue;
+        }
+        let tag = super::read_tag_name(vm, original);
+        if tag.is_empty() {
+            continue;
+        }
+        let character = matches!(tag.as_str(), "#comment" | "#text");
+        let text = if character { super::read_text_content(vm, original) } else { String::new() };
+        let attrs = if character { Vec::new() } else { super::node_attributes(vm, original) };
+        let Some(bridge) = get_bridge(vm) else { return JsValue::Null };
+        let id = bridge.alloc_virtual_id();
+        let create = match tag.as_str() {
+            "#text" => DomMutation::CreateTextNode { virtual_id: id, text: text.clone() },
+            "#comment" => DomMutation::CreateComment { virtual_id: id, text: text.clone() },
+            _ => DomMutation::CreateElement { virtual_id: id, tag: tag.clone() },
+        };
+        bridge.mutations.push(create);
+        for (name, value) in &attrs {
+            bridge.mutations.push(DomMutation::SetAttribute {
+                node_id: id, name: name.clone(), value: value.clone(),
+            });
+        }
+        if tag.contains('-') {
+            custom.push((id, tag.clone()));
+        }
+        bridge.virtual_nodes.push(VirtualNode {
+            id, tag, attrs, text_content: text, child_ids: Vec::new(), parent_id: parent,
+        });
+        if let Some(parent_id) = parent {
+            if let Some(v) = bridge.get_virtual_mut(parent_id) {
+                v.child_ids.push(id);
+            }
+            bridge.mutations.push(DomMutation::AppendChild { parent_id, child_id: id });
+        } else {
+            root = Some(id);
+        }
+        if deep && !character {
+            pending.extend(read_all_child_ids(vm, original).into_iter().rev().map(|n| (n, Some(id))));
+        }
+    }
+    for (id, tag) in custom {
+        let handle = make_element(vm, id);
+        upgrade(vm, &handle, &tag);
+    }
+    root.map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
 }
 
 /// Keep template nodes inert. A deep import obtains fresh IDs, listeners and
 /// component instances without executing any scripts contained in the markup.
-pub(super) fn parse_template(vm: &mut Vm, source: &str, upgrade_custom: bool) -> JsValue {
+pub(super) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
     let fragment = document::doc_create_document_fragment(vm, &[]);
-    fragment.set_hidden_property("__templateSource".into(), JsValue::String(source.into()));
-    fragment.set_property("cloneNode".into(), native_fn("cloneNode", fragment_clone));
     let mut comments = alloc::collections::BTreeMap::new();
     let dom = crate::html::parse_template_fragment(source, &mut comments);
     let body = 0;
@@ -52,7 +110,6 @@ pub(super) fn parse_template(vm: &mut Vm, source: &str, upgrade_custom: bool) ->
         .map(|&n| (n, None))
         .collect();
     let mut roots = Vec::new();
-    let mut custom = Vec::new();
     while let Some((index, parent)) = pending.pop() {
         let id = bridge.alloc_virtual_id();
         let node = dom.get(index);
@@ -64,9 +121,6 @@ pub(super) fn parse_template(vm: &mut Vm, source: &str, upgrade_custom: bool) ->
                     .raw_tag_name(index)
                     .unwrap_or(tag.tag_name())
                     .to_ascii_uppercase();
-                if name.contains('-') && upgrade_custom {
-                    custom.push((id, name.clone()));
-                }
                 attrs = values
                     .iter()
                     .map(|a| (a.name.clone(), a.value.clone()))
@@ -123,10 +177,6 @@ pub(super) fn parse_template(vm: &mut Vm, source: &str, upgrade_custom: bool) ->
             roots.push(id);
         }
         pending.extend(node.children.iter().rev().map(|&n| (n, Some(id))));
-    }
-    for (id, tag) in custom {
-        let handle = make_element(vm, id);
-        upgrade(vm, &handle, &tag);
     }
     // Bind sibling links before insertion. A renderer may save the node
     // after a comment as an end marker while the fragment is still inert.
@@ -432,6 +482,36 @@ mod tests {
         js::{selector, JsRuntime},
     };
     use alloc::string::String;
+
+    #[test]
+    fn fragments_clone_live_children_and_keep_copies_independent() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[String::from(r#"
+            const t = document.createElement('template');
+            t.innerHTML = '<div>word<!--anchor--><i></i></div>';
+            const d = t.content.firstChild;
+            d.removeChild(d.lastChild);
+            d.setAttribute('class','changed');
+            d.append(document.createElement('strong'));
+            const copy = document.importNode(t.content, true);
+            console.log(copy !== t.content, copy.firstChild !== d, copy.firstChild.className,
+                copy.firstChild.childNodes.length, copy.firstChild.firstChild.nodeType,
+                copy.firstChild.childNodes[1].nodeType, copy.firstChild.lastChild.tagName);
+            const f = document.createDocumentFragment();
+            f.appendChild(document.createElement('section'));
+            console.log(f.cloneNode(false).childNodes.length, f.cloneNode(true).firstChild.tagName,
+                        d.cloneNode(false) !== d, d.cloneNode(false).childNodes.length);
+            f.prepend("head", document.createComment("marker"));
+            const list = f.childNodes;
+            const mixed = f.cloneNode(true);
+            console.log(list.length, f.children.length, mixed.firstChild.nodeType,
+                        mixed.firstChild.nextSibling.nodeType, mixed.lastChild.tagName);
+            f.replaceChildren(document.createElement("article"));
+            console.log(list.length, f.firstChild.tagName, mixed.childNodes.length);
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "true true changed 3 3 8 STRONG 0 SECTION true 0 3 1 3 8 SECTION 1 ARTICLE 3");
+    }
 
     #[test]
     fn shadow_root_keeps_fragment_identity_and_its_own_search_scope() {

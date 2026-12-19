@@ -1284,7 +1284,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let nid = this_node_id(vm);
     if name == "innerHTML" && read_tag_name(vm,nid).eq_ignore_ascii_case("template") {
-        let fragment=components::parse_template(vm,&value.to_js_string(),false);
+        let fragment=components::parse_template(vm,&value.to_js_string());
         vm.current_this.set_property("content".into(),fragment);
         return JsValue::Undefined;
     }
@@ -1471,78 +1471,16 @@ fn frag_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Null;
     };
 
-    if !deep {
-        // Shallow clone: return empty fragment.
-        let mut frag = JsObject::new();
-        frag.set(String::from("nodeType"), JsValue::Number(11.0));
-        frag.set(
-            String::from("nodeName"),
-            JsValue::String(String::from("#document-fragment")),
-        );
-        frag.set(String::from("ownerDocument"), vm.get_global("document"));
-        frag.set(String::from("children"), make_array(Vec::new()));
-        frag.set(String::from("childNodes"), make_array(Vec::new()));
-        frag.set(String::from("childElementCount"), JsValue::Number(0.0));
-        frag.set(String::from("firstChild"), JsValue::Null);
-        frag.set(String::from("lastChild"), JsValue::Null);
-        frag.set(String::from("firstElementChild"), JsValue::Null);
-        return JsValue::Object(Rc::new(RefCell::new(frag)));
+    let fragment = super::document::doc_create_document_fragment(vm, &[]);
+    if deep {
+        for id in read_all_child_ids(vm, template_id) {
+            let child = components::clone_tree(vm, id, true);
+            if child.is_object() {
+                js_append_child(vm, &fragment, child);
+            }
+        }
     }
-
-    // Deep clone: read ALL children of the template node (including text
-    // nodes) and recursively clone each as a new virtual node.
-    let all_child_ids = read_all_child_ids(vm, template_id);
-    let mut cloned_children = Vec::new();
-    for &child_id in &all_child_ids {
-        let cloned = deep_clone_node(vm, child_id);
-        cloned_children.push(cloned);
-    }
-
-    let child_count = cloned_children.len();
-    let first = cloned_children.first().cloned().unwrap_or(JsValue::Null);
-    let last = cloned_children.last().cloned().unwrap_or(JsValue::Null);
-
-    let mut frag = JsObject::new();
-    frag.set(String::from("nodeType"), JsValue::Number(11.0));
-    frag.set(
-        String::from("nodeName"),
-        JsValue::String(String::from("#document-fragment")),
-    );
-    frag.set(String::from("ownerDocument"), vm.get_global("document"));
-    frag.set(
-        String::from("children"),
-        make_array(cloned_children.clone()),
-    );
-    frag.set(String::from("childNodes"), make_array(cloned_children));
-    frag.set(
-        String::from("childElementCount"),
-        JsValue::Number(child_count as f64),
-    );
-    frag.set(String::from("firstChild"), first.clone());
-    frag.set(String::from("lastChild"), last);
-    frag.set(String::from("firstElementChild"), first);
-    frag.set(
-        String::from("querySelector"),
-        native_fn("querySelector", el_query_selector),
-    );
-    frag.set(
-        String::from("querySelectorAll"),
-        native_fn("querySelectorAll", el_query_selector_all),
-    );
-    frag.set(
-        String::from("getElementById"),
-        native_fn("getElementById", super::document::frag_get_element_by_id),
-    );
-    frag.set(
-        String::from("cloneNode"),
-        native_fn("cloneNode", frag_clone_node),
-    );
-    frag.set(
-        String::from("appendChild"),
-        native_fn("appendChild", el_append_child),
-    );
-
-    JsValue::Object(Rc::new(RefCell::new(frag)))
+    fragment
 }
 
 /// Read ALL child node IDs of a real DOM node (elements + text nodes).
@@ -1572,191 +1510,6 @@ fn read_all_child_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
         }
     }
     Vec::new()
-}
-
-/// Recursively deep-clone a DOM node (real or virtual) as a new virtual node.
-/// Returns a JsValue element/text-node that can be appended to other elements.
-fn deep_clone_node(vm: &mut Vm, node_id: i64) -> JsValue {
-    if node_id < 0 {
-        // Virtual node — clone its tag/attrs/text.
-        if let Some(bridge) = get_bridge(vm) {
-            if let Some(vn) = bridge.get_virtual(node_id) {
-                let tag = vn.tag.clone();
-                let attrs = vn.attrs.clone();
-                let text_content = vn.text_content.clone();
-                let child_ids = vn.child_ids.clone();
-
-                let new_id = bridge.alloc_virtual_id();
-                bridge.virtual_nodes.push(super::VirtualNode {
-                    id: new_id,
-                    tag: tag.clone(),
-                    attrs: attrs.clone(),
-                    text_content,
-                    child_ids: Vec::new(),
-                    parent_id: None,
-                });
-                bridge.mutations.push(DomMutation::CreateElement {
-                    virtual_id: new_id,
-                    tag,
-                });
-                for (name, value) in &attrs {
-                    bridge.mutations.push(DomMutation::SetAttribute {
-                        node_id: new_id,
-                        name: name.clone(),
-                        value: value.clone(),
-                    });
-                }
-
-                // Recursively clone children.
-                for &cid in &child_ids {
-                    let child_val = deep_clone_node(vm, cid);
-                    let child_nid = extract_node_id(&child_val);
-                    if child_nid != -9999 {
-                        if let Some(b) = get_bridge(vm) {
-                            b.mutations.push(DomMutation::AppendChild {
-                                parent_id: new_id,
-                                child_id: child_nid,
-                            });
-                            if let Some(vn2) = b.get_virtual_mut(new_id) {
-                                vn2.child_ids.push(child_nid);
-                            }
-                        }
-                    }
-                }
-
-                return make_element(vm, new_id);
-            }
-        }
-        return JsValue::Null;
-    }
-
-    // Real DOM node — read its type and clone accordingly.
-    let node_info = if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let nid = node_id as usize;
-        if nid < dom.nodes.len() {
-            match &dom.nodes[nid].node_type {
-                crate::dom::NodeType::Element { tag, attrs } => {
-                    let tag_str = String::from(dom.raw_tag_name(nid).unwrap_or(tag.tag_name()));
-                    let attr_pairs: Vec<(String, String)> = attrs
-                        .iter()
-                        .map(|a| (a.name.clone(), a.value.clone()))
-                        .collect();
-                    let child_ids: Vec<i64> = dom.nodes[nid]
-                        .children
-                        .iter()
-                        .map(|&cid| cid as i64)
-                        .collect();
-                    Some((tag_str, attr_pairs, None, child_ids))
-                }
-                crate::dom::NodeType::Comment(text) => Some((
-                    String::from("#comment"), Vec::new(), Some(text.clone()), Vec::new(),
-                )),
-                crate::dom::NodeType::Text(text) => Some((
-                    String::from("#text"),
-                    Vec::new(),
-                    Some(text.clone()),
-                    Vec::new(),
-                )),
-            }
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    if let Some((tag, attrs, text_opt, child_ids)) = node_info {
-        if let Some(text) = text_opt {
-            if tag == "#comment" {
-                return super::document::doc_create_comment(vm, &[JsValue::String(text)]);
-            }
-            // Clone as virtual text node.
-            if let Some(bridge) = get_bridge(vm) {
-                let new_id = bridge.alloc_virtual_id();
-                bridge.virtual_nodes.push(super::VirtualNode {
-                    id: new_id,
-                    tag: String::from("#text"),
-                    attrs: Vec::new(),
-                    text_content: text.clone(),
-                    child_ids: Vec::new(),
-                    parent_id: None,
-                });
-                bridge.mutations.push(DomMutation::CreateTextNode {
-                    virtual_id: new_id,
-                    text: text.clone(),
-                });
-
-                let mut obj = JsObject::new();
-                obj.set(String::from("__nodeId"), JsValue::Number(new_id as f64));
-                obj.set(String::from("nodeType"), JsValue::Number(3.0));
-                obj.set(
-                    String::from("nodeName"),
-                    JsValue::String(String::from("#text")),
-                );
-                obj.set(String::from("textContent"), JsValue::String(text));
-                obj.set(String::from("ownerDocument"), vm.get_global("document"));
-                obj.set(String::from("parentNode"), JsValue::Null);
-                obj.set(String::from("nextSibling"), JsValue::Null);
-                obj.set(String::from("previousSibling"), JsValue::Null);
-                obj.set_hook = Some(dom_property_hook);
-                obj.set_hook_data = new_id as usize as *mut u8;
-                return JsValue::Object(Rc::new(RefCell::new(obj)));
-            }
-        } else {
-            // Clone as virtual element.
-            if let Some(bridge) = get_bridge(vm) {
-                let new_id = bridge.alloc_virtual_id();
-                bridge.virtual_nodes.push(super::VirtualNode {
-                    id: new_id,
-                    tag: tag.clone(),
-                    attrs: attrs.clone(),
-                    text_content: String::new(),
-                    child_ids: Vec::new(),
-                    parent_id: None,
-                });
-                bridge.mutations.push(DomMutation::CreateElement {
-                    virtual_id: new_id,
-                    tag,
-                });
-                for (name, value) in &attrs {
-                    bridge.mutations.push(DomMutation::SetAttribute {
-                        node_id: new_id,
-                        name: name.clone(),
-                        value: value.clone(),
-                    });
-                }
-            }
-
-            // Recursively clone children.
-            let new_id = if let Some(bridge) = get_bridge(vm) {
-                // The virtual node we just pushed is the last one; get its ID.
-                bridge.virtual_nodes.last().map(|v| v.id).unwrap_or(-9999)
-            } else {
-                -9999
-            };
-
-            for &cid in &child_ids {
-                let child_val = deep_clone_node(vm, cid);
-                let child_nid = extract_node_id(&child_val);
-                if child_nid != -9999 {
-                    if let Some(b) = get_bridge(vm) {
-                        b.mutations.push(DomMutation::AppendChild {
-                            parent_id: new_id,
-                            child_id: child_nid,
-                        });
-                        if let Some(vn) = b.get_virtual_mut(new_id) {
-                            vn.child_ids.push(child_nid);
-                        }
-                    }
-                }
-            }
-
-            return make_element(vm, new_id);
-        }
-    }
-
-    JsValue::Null
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -3635,11 +3388,7 @@ fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    if args.first().map(|v| v.to_boolean()).unwrap_or(false) {
-        deep_clone_node(vm, nid)
-    } else {
-        make_element(vm, nid)
-    }
+    components::clone_tree(vm, nid, args.first().is_some_and(JsValue::to_boolean))
 }
 
 /// Internal traversal must not call a page's parentNode override. DOM
@@ -5199,7 +4948,7 @@ fn get_first_last(children: &JsValue) -> (JsValue, JsValue) {
     (JsValue::Null, JsValue::Null)
 }
 
-fn fragment_children(value: &JsValue) -> Option<Vec<JsValue>> {
+pub(super) fn fragment_children(value: &JsValue) -> Option<Vec<JsValue>> {
     if value.get_property("nodeType").to_number() as i32 != 11 {
         return None;
     }
@@ -5414,7 +5163,7 @@ fn js_prepend_child(vm: &mut Vm, parent: &JsValue, child: JsValue) {
     js_insert_before(vm, parent, child, &first);
 }
 
-fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, ref_child: &JsValue) {
+pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, ref_child: &JsValue) {
     let ref_id = extract_node_id(ref_child);
     let id = extract_node_id(&child);
     if id != -9999 && (id == ref_id || id == extract_node_id(parent)) {

@@ -14,7 +14,6 @@ use libjs::Vm;
 use crate::dom::{Dom, NodeType, Tag};
 
 use super::element;
-use super::element::refresh_element_children_metadata;
 use super::selector;
 use super::{
     arg_string, dom_property_hook, get_bridge, make_array, DomMutation, PendingNavigationRequest,
@@ -744,6 +743,14 @@ fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let text = arg_string(args, 0);
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
+        bridge.virtual_nodes.push(super::VirtualNode {
+            id,
+            tag: String::from("#text"),
+            attrs: Vec::new(),
+            text_content: text.clone(),
+            child_ids: Vec::new(),
+            parent_id: None,
+        });
         bridge.mutations.push(DomMutation::CreateTextNode {
             virtual_id: id,
             text: text.clone(),
@@ -816,7 +823,7 @@ pub(super) fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> Js
     );
     obj.set(
         String::from("cloneNode"),
-        native_fn("cloneNode", frag_clone_node),
+        native_fn("cloneNode", element::components::fragment_clone),
     );
     obj.set(
         String::from("querySelector"),
@@ -832,7 +839,7 @@ pub(super) fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> Js
     );
     obj.set(
         String::from("append"),
-        native_fn("append", frag_append_child),
+        native_fn("append", frag_append),
     );
     obj.set(String::from("prepend"), native_fn("prepend", frag_prepend));
     obj.set(
@@ -1126,30 +1133,50 @@ fn walker_rebase(vm: &mut Vm) {
 
 // ── DocumentFragment helpers ──
 
+fn frag_insert(vm: &mut Vm, items: &[JsValue], before: &JsValue) {
+    let parent = vm.current_this.clone();
+    for item in items {
+        if item.strict_eq(&parent) {
+            continue;
+        }
+        if let Some(children) = element::fragment_children(item) {
+            for child in children {
+                element::js_insert_before(vm, &parent, child, before);
+            }
+        } else {
+            let child = if item.is_object() {
+                item.clone()
+            } else {
+                doc_create_text_node(vm, core::slice::from_ref(item))
+            };
+            element::js_insert_before(vm, &parent, child, before);
+        }
+    }
+}
+
+fn frag_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    frag_insert(vm, args, &JsValue::Null);
+    JsValue::Undefined
+}
+
 fn frag_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let child = args.first().cloned().unwrap_or(JsValue::Null);
-    frag_append_js_child(&vm.current_this, child.clone());
-    child
+    frag_insert(vm, &args[..args.len().min(1)], &JsValue::Null);
+    args.first().cloned().unwrap_or(JsValue::Null)
 }
 
 fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let child = args.first().cloned().unwrap_or(JsValue::Null);
-    frag_remove_js_child(&vm.current_this, element::extract_node_id_pub(&child));
+    if child.get_property("parentNode").strict_eq(&vm.current_this) {
+        element::js_remove_child(&vm.current_this, element::extract_node_id_pub(&child));
+        element::clear_js_parent_links(&child);
+    }
     child
 }
 
-/// insertBefore(newChild, refChild) on a DocumentFragment.
 fn frag_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let new_child = args.first().cloned().unwrap_or(JsValue::Null);
-    let ref_child = args.get(1).cloned().unwrap_or(JsValue::Null);
-    frag_insert_js_before(&vm.current_this, new_child.clone(), &ref_child);
-    new_child
-}
-
-/// cloneNode(deep) on a DocumentFragment — returns a new empty fragment
-/// (deep cloning of virtual children is not supported yet).
-fn frag_clone_node(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    doc_create_document_fragment(_vm, _args)
+    let before = args.get(1).cloned().unwrap_or(JsValue::Null);
+    frag_insert(vm, &args[..args.len().min(1)], &before);
+    args.first().cloned().unwrap_or(JsValue::Null)
 }
 
 /// querySelector on a DocumentFragment — searches children by tag/id/class.
@@ -1166,129 +1193,17 @@ pub(super) fn frag_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     Query::Id(&arg_string(args, 0)).fragment(vm)
 }
 
-/// prepend(child) on a DocumentFragment — inserts at the beginning.
 fn frag_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let child = args.first().cloned().unwrap_or(JsValue::Null);
-    frag_prepend_js_child(&vm.current_this, child.clone());
+    let first = vm.current_this.get_property("firstChild");
+    frag_insert(vm, args, &first);
     JsValue::Undefined
 }
 
-/// replaceChildren(...nodes) on a DocumentFragment — removes all children then appends args.
 fn frag_replace_children(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    frag_replace_js_children(&vm.current_this, args);
-    JsValue::Undefined
-}
-
-fn refresh_fragment_children_metadata(fragment: &JsValue) {
-    refresh_element_children_metadata(fragment);
-    let ordered_children = match fragment.get_property("children") {
-        JsValue::Array(arr) => arr.borrow().values_vec(),
-        _ => Vec::new(),
-    };
-    for child in &ordered_children {
-        if let JsValue::Object(cobj) = child {
-            cobj.borrow_mut()
-                .set(String::from("parentElement"), JsValue::Null);
-        }
+    for old in element::fragment_children(&vm.current_this).unwrap_or_default() {
+        frag_remove_child(vm, &[old]);
     }
-}
-
-fn frag_clear_parent_links(child: &JsValue) {
-    if let JsValue::Object(cobj) = child {
-        let mut c = cobj.borrow_mut();
-        c.set(String::from("parentNode"), JsValue::Null);
-        c.set(String::from("parentElement"), JsValue::Null);
-        c.set(String::from("previousSibling"), JsValue::Null);
-        c.set(String::from("nextSibling"), JsValue::Null);
-        c.set(String::from("previousElementSibling"), JsValue::Null);
-        c.set(String::from("nextElementSibling"), JsValue::Null);
-    }
-}
-
-fn frag_remove_js_child(fragment: &JsValue, child_id: i64) {
-    if child_id == -9999 {
-        return;
-    }
-    let children = fragment.get_property("children");
-    if let JsValue::Array(arr) = &children {
-        arr.borrow_mut()
-            .retain_values_dense(|el| element::extract_node_id_pub(el) != child_id);
-        refresh_fragment_children_metadata(fragment);
-    }
-}
-
-fn frag_detach_from_old_parent(child: &JsValue) {
-    let old_parent = child.get_property("parentNode");
-    let child_id = element::extract_node_id_pub(child);
-    if !old_parent.is_null() && !old_parent.is_undefined() {
-        if old_parent.get_property("nodeType").to_number() == 11.0 {
-            frag_remove_js_child(&old_parent, child_id);
-        } else {
-            element::js_remove_child(&old_parent, child_id);
-        }
-    }
-    element::clear_js_parent_links(child);
-}
-
-fn frag_append_js_child(fragment: &JsValue, child: JsValue) {
-    frag_detach_from_old_parent(&child);
-    let children = fragment.get_property("children");
-    if let JsValue::Array(arr) = &children {
-        arr.borrow_mut().push(child);
-        refresh_fragment_children_metadata(fragment);
-    }
-}
-
-fn frag_prepend_js_child(fragment: &JsValue, child: JsValue) {
-    frag_detach_from_old_parent(&child);
-    let children = fragment.get_property("children");
-    if let JsValue::Array(arr) = &children {
-        arr.borrow_mut().insert_and_shift(0, child);
-        refresh_fragment_children_metadata(fragment);
-    }
-}
-
-fn frag_insert_js_before(fragment: &JsValue, child: JsValue, ref_child: &JsValue) {
-    frag_detach_from_old_parent(&child);
-    let ref_id = element::extract_node_id_pub(ref_child);
-    let children = fragment.get_property("children");
-    if let JsValue::Array(arr) = &children {
-        let mut arr_mut = arr.borrow_mut();
-        if ref_id == -9999 {
-            arr_mut.push(child);
-        } else if let Some(idx) = arr_mut
-            .elements
-            .iter()
-            .find(|(_k, el)| element::extract_node_id_pub(el) == ref_id)
-            .map(|(k, _)| *k)
-        {
-            arr_mut.insert_and_shift(idx, child);
-        } else {
-            arr_mut.push(child);
-        }
-        drop(arr_mut);
-        refresh_fragment_children_metadata(fragment);
-    }
-}
-
-fn frag_replace_js_children(fragment: &JsValue, args: &[JsValue]) {
-    let old_children = match fragment.get_property("children") {
-        JsValue::Array(arr) => arr.borrow().values_vec(),
-        _ => Vec::new(),
-    };
-    for child in &old_children {
-        frag_clear_parent_links(child);
-    }
-    let children = fragment.get_property("children");
-    if let JsValue::Array(arr) = &children {
-        let mut arr_mut = arr.borrow_mut();
-        arr_mut.elements.clear();
-        arr_mut.length = 0;
-    }
-    refresh_fragment_children_metadata(fragment);
-    for arg in args {
-        frag_append_js_child(fragment, arg.clone());
-    }
+    frag_append(vm, args)
 }
 
 /// Simple selector matching for DocumentFragment children.
