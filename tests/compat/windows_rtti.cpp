@@ -83,7 +83,22 @@ __declspec(noinline) int check_release() {
     return destroyed == 1 ? 0 : 110;
 }
 
+struct MemberDisplacement {
+    int member, vbptr, vbtable;
+};
+extern "C" __declspec(dllimport) void *__AdjustPointer(void *, const MemberDisplacement *);
+
 static int check_messages() {
+    unsigned char object[48];
+    int offsets[] = {0, 16, -8};
+    int *table = offsets;
+    __builtin_memcpy(object + 8, &table, sizeof table);
+    MemberDisplacement direct{12, -1, 0}, forward{4, 8, 4}, backward{0, 8, 8};
+    if (__AdjustPointer(object, &direct) != object + 12 ||
+        __AdjustPointer(object, &forward) != object + 28 ||
+        __AdjustPointer(object, &backward) != object)
+        return 121;
+
     ExceptionData borrowed{"literal", false}, copy{};
     __std_exception_copy(&borrowed, &copy);
     if (copy.what != borrowed.what || copy.owns)

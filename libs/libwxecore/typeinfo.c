@@ -16,6 +16,28 @@ IMPORT uintptr_t GetProcessHeap(void);
 IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
 IMPORT int HeapFree(uintptr_t, unsigned, void *);
 
+// An MSVC catchable type describes its subobject with three signed byte
+// offsets. A nonvirtual base uses only the fixed member displacement.
+// Virtual-base entries are relative to the location of the vbptr itself.
+struct MemberDisplacement {
+    int32_t member, vbptr, vbtable;
+};
+
+EXPORT void *__AdjustPointer(void *object, const struct MemberDisplacement *where) {
+    if (!object || !where)
+        return NULL;
+    unsigned char *base = object;
+    if (where->vbptr >= 0) {
+        const unsigned char *table;
+        int32_t distance;
+        base += where->vbptr;
+        __builtin_memcpy(&table, base, sizeof table);
+        __builtin_memcpy(&distance, table + where->vbtable, sizeof distance);
+        base += distance;
+    }
+    return base + where->member;
+}
+
 // std::exception stores this pair immediately after the vfptr. A borrowed
 // string may be a static literal. An owned message needs its own lifetime
 // in each copy so either exception may be destroyed first.
