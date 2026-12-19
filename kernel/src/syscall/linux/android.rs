@@ -1,6 +1,7 @@
 //! Restricted AXE process interface for the read-only system runtime.
 use super::*;
 pub(super) mod binder;
+mod profile;
 
 fn runtime_data(path: &str) -> bool {
     matches!(
@@ -51,7 +52,7 @@ fn system_member(path: &str) -> bool {
     if runtime_data(path)
         || matches!(
             path,
-            "/linkerconfig/ld.config.txt" | "/system/etc/public.libraries.txt"
+            "/linkerconfig/ld.config.txt" | "/system/etc/public.libraries.txt" | "/system/etc/icu"
         )
     {
         return true;
@@ -175,9 +176,22 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
     if let Some(result) = binder::dispatch(regs) {
         return result.unwrap_or_else(linux_err);
     }
-    // Only the trusted system runtime is visible during bootstrap.
+    if let Some(result) = profile::dispatch(regs) {
+        return result;
+    }
     let allowed = match regs.rax {
         LINUX_SYS_UNAME | LINUX_SYS_GETTIMEOFDAY | LINUX_SYS_GETCWD => true,
+        // Android ICU scans its own package directory. Require an actual
+        // directory handle and keep the enumeration buffer bounded.
+        LINUX_SYS_GETDENTS64 => {
+            (3..=u32::MAX as u64).contains(&regs.rdi)
+                && regs.rdx <= 65536
+                && handlers::helpers::is_user_range_writable(regs.rsi, regs.rdx)
+                && (profile::file(regs.rdi) || linux_fd_path(regs.rdi as u32).as_deref() == Ok("/System/axe/system/etc/icu"))
+        }
+        // Workers set only their own nice level. Android uses -2 for
+        // foreground work, still below the anyOS normal priority band.
+        LINUX_SYS_SETPRIORITY => regs.rdi == 0 && regs.rsi == 0 && (-2..=19).contains(&(regs.rdx as i32)),
         LINUX_SYS_PRCTL => matches!(regs.rdi, 3 | 15 | 16),
         LINUX_SYS_FACCESSAT | LINUX_SYS_NEWFSTATAT => {
             if regs.rax == LINUX_SYS_FACCESSAT && !matches!(regs.rdx, 0 | 4) {
@@ -222,6 +236,7 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_MADVISE => regs.rdx == 4, // MADV_DONTNEED through the pager
         LINUX_SYS_READ => {
             regs.rdi == 0
+                || profile::file(regs.rdi)
                 || runtime_fd(regs.rdi)
                 || ((3..=u32::MAX as u64).contains(&regs.rdi)
                     && matches!(crate::task::scheduler::current_fd_get(regs.rdi as u32).map(|entry| entry.kind),
@@ -231,7 +246,8 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
                     }) if pid == crate::task::scheduler::linux_process_id()))
         }
         LINUX_SYS_CLOSE | LINUX_SYS_FSTAT | LINUX_SYS_FSTATFS => regs.rdi >= 3,
-        LINUX_SYS_LSEEK | LINUX_SYS_PREAD64 => runtime_fd(regs.rdi),
+        LINUX_SYS_LSEEK | LINUX_SYS_PREAD64 => runtime_fd(regs.rdi) || profile::file(regs.rdi),
+        LINUX_SYS_FSYNC | LINUX_SYS_FDATASYNC => profile::file(regs.rdi),
         LINUX_SYS_FCNTL => {
             matches!(regs.rsi, 1 | 3) || (regs.rsi == 2 && regs.rdx <= 1 && runtime_fd(regs.rdi))
         }
@@ -239,7 +255,7 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         | LINUX_SYS_GETUID => true,
         LINUX_SYS_SCHED_GETAFFINITY => regs.rdi == 0,
         LINUX_SYS_FUTEX => regs.rsi & 128 != 0, // private to this process
-        LINUX_SYS_WRITE | LINUX_SYS_WRITEV => matches!(regs.rdi, 1 | 2),
+        LINUX_SYS_WRITE | LINUX_SYS_WRITEV => matches!(regs.rdi, 1 | 2) || profile::file(regs.rdi),
         // Bionic sets up thread-local storage, alternate signal stack and
         // read-only relocations before invoking an activity.
         // Bionic owns FS. ART uses a separate, per-thread GS base.

@@ -75,6 +75,7 @@ static int check_vault(JNIEnv *env, jobject loader, jmethodID load,
     goto failure;
   jbyteArray bytes;
   REQUIRE_REF(bytes, (*env)->CallObjectMethod(env, vault_file, to_bytes));
+  REQUIRE_REF(bytes, store_encrypted(env, bytes));
   jobject reopened, recovered, restored;
   REQUIRE_REF(reopened, (*env)->CallStaticObjectMethod(env, file_class,
                                                        from_bytes, bytes));

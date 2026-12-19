@@ -41,6 +41,17 @@ static jlong local_holder(JNIEnv *env, jclass c) {
 // calling identity entry points without JNI wrapper arguments.
 extern int AIBinder_getCallingPid(void);
 extern unsigned AIBinder_getCallingUid(void);
+extern void *ax_ipc_self(void) __asm__("_ZN7android14IPCThreadState4selfEv");
+extern void
+ax_flush(void *) __asm__("_ZN7android14IPCThreadState13flushCommandsEv");
+extern jlong
+ax_clear(void *) __asm__("_ZN7android14IPCThreadState20clearCallingIdentityEv");
+extern void ax_restore(void *, jlong) __asm__(
+    "_ZN7android14IPCThreadState22restoreCallingIdentityEl");
+static void flush(JNIEnv *e, jclass c) { ax_flush(ax_ipc_self()); }
+static jlong clear(void) { return ax_clear(ax_ipc_self()); }
+static void restore(jlong token) { ax_restore(ax_ipc_self(), token); }
+
 static int register_local(JNIEnv *env) {
   local_class = AIBinder_Class_define("org.anyos.axe.LocalBinder", local_create,
                                       local_destroy, local_transact);
@@ -57,12 +68,17 @@ static int register_local(JNIEnv *env) {
   const char done[] = "AXE_BINDER_NDK_OK local lifecycle and ping\n";
   write(1, done, sizeof done - 1);
   JNINativeMethod methods[] = {
+      {"flushPendingCommands", "()V", flush},
+      {"clearCallingIdentity", "()J", clear},
+      {"restoreCallingIdentity", "(J)V", restore},
       {"getCallingPid", "()I", AIBinder_getCallingPid},
       {"getCallingUid", "()I", AIBinder_getCallingUid},
       {"getNativeBBinderHolder", "()J", (void *)local_holder},
       {"getNativeFinalizer", "()J", (void *)finalizer}};
   jclass c = (*env)->FindClass(env, "android/os/Binder");
-  return c && (*env)->RegisterNatives(env, c, methods, 4) == JNI_OK;
+  return c &&
+         (*env)->RegisterNatives(env, c, methods,
+                                 sizeof methods / sizeof methods[0]) == JNI_OK;
 }
 static jobject check_activity_thread(JNIEnv *env) {
   if (!register_local(env))

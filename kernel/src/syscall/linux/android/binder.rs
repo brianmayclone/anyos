@@ -381,7 +381,9 @@ fn send(id: u32, reply: bool, header: &[u8]) -> Result<()> {
             return Err(EBADF);
         }
         parcel.file = Some((offset, global_id));
-        if scheduler::current_fd_get(fd).is_none_or(|f| f.kind != kind) {
+        if crate::fs::vfs::tmpfs::get(global_id).is_some()
+            || scheduler::current_fd_get(fd).is_none_or(|f| f.kind != kind)
+        {
             return Err(EBADF);
         }
     }

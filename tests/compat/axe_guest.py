@@ -62,21 +62,30 @@ def art(guest):
 
 
 def aegis(guest):
-    output = guest.command("axe aegis", 90)
+    for _ in range(2):
+        check_aegis_launch(guest.command("axe aegis", 90))
+    print("PASS AXE repeated Aegis startup, encrypted RAM vault, resources, permission denial, "
+          "private receiver and dynamic shortcut")
+
+
+def check_aegis_launch(output):
     for marker in (b"AXE_FRAMEWORK_OK android.net.Uri", b"AXE_AEGIS_LOADED TotpInfo",
                    b"AXE_BINDER_NDK_OK local lifecycle and ping", b"AXE_ACTIVITY_THREAD_OK",
                    b"AXE_RESOURCES_OK app_name activity_main theme",
                    b"AXE_SYSTEM_ASSETS_OK", b"AXE_SYSTEM_RESOURCES_OK framework-res.apk",
                    b"AXE_SERVICE_MANAGER_OK local registry", b"AXE_CONTEXT_OK system",
                    b"AXE_APP_CONTEXT_OK", b"AXE_APP_ATTACHED", b"AXE_APP_TITLE_OK",
+                   b"AXE_PROFILE_OK private RAM", b"AXE_APP_ONCREATE_OK",
+                   b"AXE_APP_RECEIVER_SHORTCUT_OK",
                    b"AXE_AEGIS_TOTP_OK RFC6238", b"AXE_AEGIS_VAULT_OK encrypted roundtrip"):
         check(marker in output, f"Aegis compatibility probe failed at {marker!r}")
     check(b"aegis-probe F " not in output and b"EXCEPTION:" not in output,
           "Aegis probe reported a fatal error")
     check(output.count(b"AXE_APP_CONSTRUCTOR_OK") == 2, "Aegis constructors failed")
     check(b"Missing ActivityManager" not in output, "Android permission fallback active")
-    print("PASS AXE Aegis TOTP, encrypted entry, local Binder, system and app contexts, "
-          "permission denial, application attachment and resource lookup")
+    for error in (b"Exception in thread", b"UnsatisfiedLinkError", b"Uncaught exception",
+                  b"ServiceNotFoundException"):
+        check(error not in output, f"Aegis startup error {error!r}")
 
 
 def binder(guest):

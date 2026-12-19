@@ -1,5 +1,6 @@
 #include "registry.dex.h"
 static jobject registry;
+static jclass registry_class;
 static jobject binder_context(JNIEnv *e, jclass c) {
   return (*e)->NewLocalRef(e, registry);
 }
@@ -35,13 +36,17 @@ static int check_registry(JNIEnv *e) {
   jobject obj = (*e)->CallStaticObjectMethod(e, klass, make);
   if (!obj || (*e)->ExceptionCheck(e))
     return 0;
+  registry_class = (*e)->NewGlobalRef(e, klass);
+  if (!registry_class)
+    return 0;
   registry = (*e)->NewGlobalRef(e, obj);
   if (!registry)
     return 0;
-  JNINativeMethod def = {"getContextObject", "()Landroid/os/IBinder;",
-                         binder_context};
+  JNINativeMethod def[] = {
+      {"getContextObject", "()Landroid/os/IBinder;", binder_context},
+      {"handleGc", "()V", flush}};
   jclass binder = (*e)->FindClass(e, "com/android/internal/os/BinderInternal");
-  if (!binder || (*e)->RegisterNatives(e, binder, &def, 1) != JNI_OK)
+  if (!binder || (*e)->RegisterNatives(e, binder, def, 2) != JNI_OK)
     return 0;
   jclass api = (*e)->FindClass(e, "android/os/ServiceManager");
   if (!api)
@@ -264,5 +269,46 @@ static int check_application(JNIEnv *env, jobject thread, jobject loader,
     return 0;
   const char title_ok[] = "AXE_APP_TITLE_OK\n";
   write(1, title_ok, sizeof title_ok - 1);
+  return 1;
+}
+static void set_background(JNIEnv *e, jclass c, jint nice) {
+  if (nice < -2 || nice > 19) {
+    exception(e, "java/lang/IllegalArgumentException",
+              "Invalid AXE background priority");
+    return;
+  }
+  if (syscall(__NR_setpriority, 0, 0, nice) < 0)
+    exception(e, "java/lang/SecurityException",
+              "Could not set thread priority");
+}
+static int register_workers(JNIEnv *e) {
+  JNINativeMethod def = {"setThreadPriority", "(I)V", set_background};
+  jclass c = (*e)->FindClass(e, "android/os/Process");
+  return c && (*e)->RegisterNatives(e, c, &def, 1) == JNI_OK;
+}
+
+static int check_startup(JNIEnv *env, jobject application) {
+  if (!register_workers(env))
+    return 0;
+  jclass ct = (*env)->GetObjectClass(env, application);
+  if (!ct)
+    return 0;
+  jmethodID oncreate = (*env)->GetMethodID(env, ct, "onCreate", "()V");
+  if (!oncreate)
+    return 0;
+  (*env)->CallVoidMethod(env, application, oncreate);
+  if ((*env)->ExceptionCheck(env))
+    return 0;
+  const char born[] = "AXE_APP_ONCREATE_OK\n";
+  write(1, born, sizeof born - 1);
+  jmethodID registered = (*env)->GetStaticMethodID(env, registry_class,
+                                                   "startupRegistered", "()Z");
+  if (!registered)
+    return 0;
+  if (!(*env)->CallStaticBooleanMethod(env, registry_class, registered) ||
+      (*env)->ExceptionCheck(env))
+    return 0;
+  const char records[] = "AXE_APP_RECEIVER_SHORTCUT_OK\n";
+  write(1, records, sizeof records - 1);
   return 1;
 }

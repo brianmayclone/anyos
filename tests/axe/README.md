@@ -127,8 +127,10 @@ The probe creates a synthetic VaultEntry and fresh, in-memory
 VaultFileCredentials. It encrypts the entry JSON using Aegis's VaultFile
 API, serializes and reads it back, decrypts and compares the resulting
 entry. Expect `AXE_AEGIS_VAULT_OK encrypted roundtrip`. The test uses an
-ephemeral key and a single entry payload. It writes no vault file and
-does not exercise password unlock or a complete database.
+fresh key and a single entry payload. The ciphertext passes through a
+temporary file on a private RAM volume before it is read back. Its key
+stays in memory. The test does not exercise password unlock, persistent
+storage or a complete database.
 
 The probe prepares an Android main Looper and constructs the actual
 AegisApplication and MainActivity classes. The JNI support in
@@ -136,7 +138,7 @@ AegisApplication and MainActivity classes. The JNI support in
 monotonic clock, Android logging and selected read-only SDK properties.
 It supports at most 32 queues per probe process and rejects descriptor
 event registration. The two `AXE_APP_CONSTRUCTOR_OK` markers confirm
-constructor completion. Activity attachment, onCreate, layout inflation and
+constructor completion. Activity attachment, Activity.onCreate, layout inflation and
 an interactive Aegis window are still pending.
 
 The same command exercises a local NDK Binder instance, checks the
@@ -186,7 +188,18 @@ including STATUS_BAR_SERVICE, even when the guest runs under UID 0.
 The NDK provides the Binder calling identity. Expect `AXE_APP_CONTEXT_OK`,
 `AXE_APP_ATTACHED` and `AXE_APP_TITLE_OK`.
 
-A data directory name in ApplicationInfo grants no access to the guest
-filesystem. The test stops before Application.onCreate. A separate probe
-reached SharedPreferences, where credential-protected app storage and
-the Android user service are still required.
+The AXE process owns a private, non-executable tmpfs with 128 nodes and
+a 2 MiB data quota. Only the test package subtree is exposed. There is
+no backing directory on the system disk. The last process reference
+releases it. The guest test launches twice and checks for a fresh profile
+each time. The local user service reports the synthetic user available
+only after the encrypted profile file becomes readable. This does not
+represent device authentication or a persistent Android user profile.
+
+After the encrypted roundtrip the test invokes the original
+AegisApplication.onCreate. It verifies registration of the private
+screen-off receiver and the dynamic shortcut in the local Binder
+services. Expect `AXE_PROFILE_OK private RAM`, `AXE_APP_ONCREATE_OK`
+and `AXE_APP_RECEIVER_SHORTCUT_OK`. The test does not deliver system
+broadcasts or export a launcher shortcut. The Android cache inode
+attribute remains unsupported, so the framework logs a setxattr warning.
