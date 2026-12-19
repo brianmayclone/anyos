@@ -311,6 +311,7 @@ void test_runtime(void) {
         !release(userenv))
         ExitProcess(597);
     static const struct { const char *contract, *host, *symbol; } contracts[] = {
+        {"api-ms-win-core-synch-l1-2-0.dll", "kernel32.dll", "InitializeCriticalSectionEx"},
         {"api-ms-win-core-fibers-l1-1-1.dll", "kernel32.dll", "FlsAlloc"},
         {"api-ms-win-core-localization-l1-2-1.dll", "kernel32.dll", "GetLocaleInfoEx"},
         {"api-ms-win-core-localization-obsolete-l1-2-0.dll", "kernel32.dll", "GetThreadLocale"},

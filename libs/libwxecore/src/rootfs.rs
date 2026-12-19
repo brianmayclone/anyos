@@ -1500,6 +1500,7 @@ api-ms-win-core-processthreads-l1-1-0.dll!ExitProcess=forward:kernelbase.dll!Exi
 api-ms-win-core-memory-l1-1-0.dll!VirtualAlloc=forward:kernelbase.dll!VirtualAlloc
 api-ms-win-core-memory-l1-1-0.dll!VirtualFree=forward:kernelbase.dll!VirtualFree
 api-ms-win-core-memory-l1-1-0.dll!VirtualProtect=forward:kernelbase.dll!VirtualProtect
+api-ms-win-core-synch-l1-2-0.dll!InitializeCriticalSectionEx=forward:kernelbase.dll!InitializeCriticalSectionEx
 api-ms-win-core-synch-l1-1-0.dll!Sleep=forward:kernelbase.dll!Sleep
 api-ms-win-core-synch-l1-1-0.dll!CreateMutexA=forward:kernelbase.dll!CreateMutexA
 api-ms-win-core-synch-l1-1-0.dll!CreateMutexW=forward:kernelbase.dll!CreateMutexW
@@ -2113,8 +2114,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     let cmd_routes = crate::cmdroutes::build_cmd_routes();
     for dll in crate::cmdroutes::cmd_dlls() {
         // The cmd import list is only a subset of the native services.
-        // Keep the canonical NT routes first when both tables name a symbol.
-        let image = if dll.eq_ignore_ascii_case("ntdll.dll") || dll.starts_with("api-ms-win-crt-") {
+        // Prefer the canonical NT and API-set routes over cmd-specific entries.
+        let image = if dll.eq_ignore_ascii_case("ntdll.dll") || dll.starts_with("api-ms-win-") {
             crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, &cmd_routes], seed)
         } else {
             crate::wxedll::build_profile_dll(dll, &[&cmd_routes], seed)
