@@ -131,8 +131,10 @@ static int parse_registration(Registration *r, const Binding *bindings, unsigned
     }
     return 1;
 }
+static int is_builtin(const Guid *id);
 static Hr install_registration(Factory *f, const Guid *id, XmlTree *tree,
                                const Binding *bindings, unsigned count, EffectCreator creator) {
+    if (is_builtin(id)) { xml_release(tree); return BAD_ARG; }
     Registration *r = HeapAlloc(GetProcessHeap(), 8, sizeof *r);
     if (!r) { xml_release(tree); return NO_MEMORY; }
     r->id = *id;
@@ -203,16 +205,4 @@ static Hr unregister_effect(Factory *f, const Guid *id) {
         drop_registration(r);
     }
     return 0;
-}
-static Hr effects(Factory *f, Guid *items, unsigned count, unsigned *n, unsigned *total) {
-    if (count && !items) return BAD_ARG;
-    LOCK(f);
-    unsigned found = 0;
-    for (Registration *r = f->registry; r; r = r->next) {
-        if (found < count) items[found] = r->id;
-        ++found;
-    }
-    if (n) *n = found > count ? count : found;
-    if (total) *total = found;
-    return found > count ? FX_BUFFER : 0;
 }

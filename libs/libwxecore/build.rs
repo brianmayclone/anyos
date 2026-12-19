@@ -14,6 +14,8 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_raster.h");
     println!("cargo:rerun-if-changed=monitor.h");
     println!("cargo:rerun-if-changed=d2d_effects.h");
+    println!("cargo:rerun-if-changed=d2d_graph.h");
+    println!("cargo:rerun-if-changed=d2d_author.h");
     println!("cargo:rerun-if-changed=dxgi_surface.h");
     println!("cargo:rerun-if-changed=d3d_surface.h");
     println!("cargo:rerun-if-changed=d3d_device.h");

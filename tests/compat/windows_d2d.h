@@ -33,7 +33,7 @@ static int test_context_target(D2Object *device, D2Object *d) {
         D2_QUERY(ctx, context_id, &copy) || copy != ctx || D2_DROP(copy) != 1)
         return 0;
     D2_FN(ctx,73,void,D2Object **)(ctx, &copy);
-    if (copy != device) return 0;
+    if (copy != device || !test_effects(ctx) || !test_custom_effect(ctx)) return 0;
     D2_DROP(copy);
     if (D2_FN(ctx,62,unsigned,D2Object *,void *,D2Object **)(ctx, surface, NULL, &target))
         return 0;

@@ -56,3 +56,107 @@ static int test_factory_registration(D2Object *f, D2Object *other) {
     list(f,NULL,0,&n,&total);
     return !n && total == initial;
 }
+
+static int test_effects(D2Object *ctx) {
+    static const unsigned transform[] = {0xe8467b04,0x4b8aec61,0xd7d4deb5,0x5aeaeb3d};
+    static const unsigned atlas[] = {0x913e2be4,0x4fe2fdcf,0x5424f0a5,0x08f44ff1};
+    static const unsigned image_id[] = {0x65019f75,0x497c8da2,0xa3df2cb3,0xe6ed484e};
+    D2Object *a, *b, *image, *copy, *f, *properties;
+    unsigned (*make)(D2Object *,const unsigned *,D2Object **) =
+        D2_FN(ctx,63,unsigned,const unsigned *,D2Object **);
+    if (!make(ctx,test_effect_id,&a) || a || make(ctx,transform,&a) || make(ctx,atlas,&b))
+        return 0;
+    float m[16];
+    if (D2_FN(a,3,unsigned)(a) != 3 || D2_FN(a,6,unsigned,unsigned)(a,2) != 16 ||
+        D2_FN(a,7,unsigned,const uint16_t *)(a,L"TransformMatrix") != 2 ||
+        D2_FN(a,12,unsigned,unsigned)(a,2) != sizeof m ||
+        D2_FN(a,11,unsigned,unsigned,unsigned,void *,unsigned)(a,2,16,m,sizeof m))
+        return 0;
+    for (unsigned i = 0; i < 16; ++i) if (m[i] != (float)(i%5==0)) return 0;
+    m[12] = 4;
+    if (!D2_FN(a,9,unsigned,unsigned,unsigned,void *,unsigned)(a,2,5,m,sizeof m) ||
+        D2_FN(a,8,unsigned,const void *,unsigned,void *,unsigned)(a,L"TransformMatrix",0,m,sizeof m))
+        return 0;
+    m[12] = 0;
+    if (D2_FN(a,11,unsigned,unsigned,unsigned,void *,unsigned)(a,2,0,m,sizeof m) || m[12] != 4 ||
+        D2_FN(b,17,unsigned)(b) != 1 || !D2_FN(b,15,unsigned,unsigned)(b,2)) return 0;
+    D2_FN(ctx,3,void,D2Object **)(ctx,&f);
+    if (D2_FN(f,26,unsigned,const unsigned *,D2Object **)(f,atlas,&properties) ||
+        D2_FN(properties,3,unsigned)(properties) != 2 || D2_DROP(properties)) return 0;
+    D2_DROP(f);
+    D2_FN(a,18,void,D2Object **)(a,&image);
+    if (D2_QUERY(image,image_id,&copy) || copy != image) return 0;
+    D2_DROP(copy);
+    D2_FN(b,14,void,unsigned,D2Object *,unsigned)(b,0,image,1);
+    D2_DROP(image);
+    D2_DROP(a);
+    D2_FN(b,16,void,unsigned,D2Object **)(b,0,&copy);
+    if (copy != image || D2_DROP(b) || D2_DROP(copy)) return 0;
+    return 1;
+}
+
+// An application-supplied effect. It keeps its context through unregister,
+// binds a float property, and passes its sole input to the output.
+static D2Object *held_context;
+static unsigned author_refs;
+static float intensity;
+static unsigned test_impl_drop(D2Object *self) {
+    (void)self;
+    if (!--author_refs && held_context) {
+        D2_DROP(held_context);
+        held_context = NULL;
+    }
+    return author_refs;
+}
+static unsigned test_impl_init(D2Object *self, D2Object *context, D2Object *graph) {
+    (void)self;
+    float x = 0, y = 0;
+    unsigned levels[] = {0xb000,0x9100}, maximum = 0;
+    D2_FN(context,3,void,float *,float *)(context,&x,&y);
+    if (x != 96 || y != 96 ||
+        D2_FN(context,5,unsigned,unsigned *,unsigned,unsigned *)(context,levels,2,&maximum) ||
+        maximum != 0x9100 || D2_FN(graph,3,unsigned)(graph) != 1 ||
+        !D2_FN(graph,11,unsigned,unsigned)(graph,1) || D2_FN(graph,11,unsigned,unsigned)(graph,0))
+        return 0x80004005;
+    D2_FN(context,1,unsigned)(context);
+    held_context = context;
+    return 0;
+}
+static unsigned test_impl_create(D2Object **out) {
+    static void *methods[] = {NULL,NULL,test_impl_drop,test_impl_init};
+    static D2Object object = {methods};
+    *out = &object;
+    ++author_refs;
+    return 0;
+}
+static unsigned test_impl_set(D2Object *self, const float *data, unsigned size) {
+    if (!self || size != 4) return 0x80070057;
+    intensity = *data;
+    return 0;
+}
+static unsigned test_impl_get(D2Object *self, float *data, unsigned size, unsigned *actual) {
+    if (!self || size < 4) return 0x80070057;
+    if (actual) *actual = 4;
+    *data = intensity;
+    return 0;
+}
+static int test_custom_effect(D2Object *ctx) {
+    D2Object *f, *effect, *other;
+    D2_FN(ctx,3,void,D2Object **)(ctx,&f);
+    void *binding[] = {L"Intensity",test_impl_set,test_impl_get};
+    if (D2_FN(f,23,unsigned,const void *,const void *,const void *,unsigned,void *)
+        (f,test_effect_id,test_schema,binding,1,test_impl_create)) return 0;
+    binding[1] = NULL;
+    if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,test_effect_id,&effect) ||
+        !held_context || author_refs != 1 ||
+        D2_FN(f,24,unsigned,const void *)(f,test_effect_id) ||
+        D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,test_effect_id,&other) != 0x88990028 ||
+        other) return 0;
+    D2_DROP(f);
+    float value = 0.75f, result = 0;
+    if (D2_FN(effect,8,unsigned,const void *,unsigned,float *,unsigned)
+            (effect,L"Intensity",5,&value,4) ||
+        D2_FN(effect,11,unsigned,unsigned,unsigned,float *,unsigned)(effect,0,5,&result,4) ||
+        result != value || D2_DROP(effect) || held_context || author_refs) return 0;
+    return 1;
+}

@@ -705,6 +705,7 @@ static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d
 }
 static Hr no_effect(void *self) { (void)self; return UNSUPPORTED; }
 #include "d2d_effects.h"
+#include "d2d_graph.h"
 static void unsupported_draw(Target *t) {
     LOCK(t->base.owner);
     fail(t, UNSUPPORTED);
@@ -768,7 +769,7 @@ static const void *const factory_methods[] = {
     absent2, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
     create_device, absent3, absent, absent2, absent1,
-    register_stream, register_string, unregister_effect, effects, absent1
+    register_stream, register_string, unregister_effect, effects, effect_properties
 };
 static const void *const brush_methods[] = {
     query, retain, release, get_factory, set_opacity, set_brush_matrix,
@@ -896,7 +897,7 @@ static const void *const bitmap_methods[] = {
 static const void *const context_methods[] = {
     TARGET_METHODS,
     // Creation (57..67), queries (68..72).
-    absent4, absent2, absent3, absent1, absent1, context_bitmap, absent1,
+    absent4, absent2, absent3, absent1, absent1, context_bitmap, create_effect,
     no_effect, absent3, absent3, absent, context_format, context_precision,
     no_effect, no_effect, no_effect,
     // Device, target and rendering state (73..81).
