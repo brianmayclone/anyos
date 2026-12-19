@@ -2427,7 +2427,7 @@ pub extern "C" fn anyui_datagrid_set_header_height(id: ControlId, height: u32) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         if let Some(dg) = as_data_grid(ctrl) {
-            let h = height.max(16);
+            let h = if height == 0 { 0 } else { height.max(16) };
             if dg.header_height != h {
                 dg.header_height = h;
                 dg.base.mark_dirty();

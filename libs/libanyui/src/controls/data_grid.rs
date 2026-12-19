@@ -1016,6 +1016,7 @@ impl Control for DataGrid {
         }
 
         let col_count = self.columns.len();
+        let summary = hdr_h == 0 && col_count == 1;
 
         // ── Data rows (scrolled) ──
         let viewport_h = data_view_h as i32;
@@ -1031,7 +1032,15 @@ impl Control for DataGrid {
 
                 // Row background
                 let selected = self.is_row_selected(data_row);
-                if selected {
+                if summary && (selected || Some(vis_row) == self.hovered_row) {
+                    let inset = crate::theme::scale(5);
+                    let color = if selected { tc.selection } else { tc.control_hover };
+                    crate::draw::fill_rounded_rect(
+                        &data_clip, x + inset as i32, row_y + 2,
+                        data_view_w.saturating_sub(2 * inset), rh_u.saturating_sub(4),
+                        crate::theme::scale(9), color,
+                    );
+                } else if selected {
                     crate::draw::fill_rect(&data_clip, x, row_y, data_view_w, rh_u, tc.selection);
                 } else if Some(vis_row) == self.hovered_row {
                     crate::draw::fill_rect(
@@ -1042,7 +1051,7 @@ impl Control for DataGrid {
                         rh_u,
                         tc.control_hover,
                     );
-                } else if vis_row % 2 == 1 {
+                } else if !summary && vis_row % 2 == 1 {
                     crate::draw::fill_rect(&data_clip, x, row_y, data_view_w, rh_u, tc.alt_row_bg);
                 }
 
@@ -1210,6 +1219,62 @@ impl Control for DataGrid {
                                 cx += sw as i32;
                                 span_start = span_end;
                             }
+                        } else if summary && !editing_this_cell && col.align == CellAlign::Left
+                            && rh_s >= 2 * (fs as i32 + 4) && text.contains(&b'\n')
+                        {
+                            // A headerless single-column list accepts stacked lines.
+                            // The title can include a right-aligned annotation after a tab.
+                            let step = fs as i32 + crate::theme::scale_i32(6);
+                            let lines = text.split(|&byte| byte == b'\n').take((rh_s / step) as usize);
+                            let top = row_y + (rh_s - lines.clone().count() as i32 * step) / 2;
+                            let left = text_x + crate::theme::scale_i32(8);
+                            let right = col_x + col_w_s as i32 - cell_pad;
+                            let muted = if selected { 0xffffffff } else { tc.text_secondary };
+                            for (i, mut line) in lines.enumerate() {
+                                let color = if selected { 0xffffffff }
+                                    else if i > 1 { muted } else { default_color };
+                                let ty = top + i as i32 * step;
+                                let mut end = right;
+                                if i == 0 {
+                                    if let Some(tab) = line.iter().position(|&b| b == b'\t') {
+                                        let note = &line[tab + 1..];
+                                        line = &line[..tab];
+                                        let small = crate::draw::scale_font(12);
+                                        let nw = crate::draw::text_size_at(note, small).0 as i32;
+                                        if nw > 0 && nw * 2 < right - left {
+                                            crate::draw::draw_text_sized(&cell_clip, right - nw, ty + 1, muted, note, small);
+                                            end -= nw + cell_pad;
+                                        }
+                                    }
+                                }
+                                let clip = cell_clip.with_clip(left, ty, (end - left).max(0) as u32, step as u32);
+                                let font = if i == 0 { 1 } else { 0 };
+                                let size = if i == 0 { crate::draw::scale_font(15) } else { fs };
+                                let width = (end - left).max(0) as u32;
+                                // Fit only visible rows, retaining the original data on resize.
+                                if crate::draw::measure_text_ex(line, font, size).0 > width {
+                                    let dots = "…".as_bytes();
+                                    let dw = crate::draw::measure_text_ex(dots, font, size).0;
+                                    let mut lo = 0;
+                                    let mut hi = line.len();
+                                    while lo < hi {
+                                        let mut mid = (lo + hi + 1) / 2;
+                                        while mid > lo && mid < line.len() && line[mid] & 0xc0 == 0x80 {
+                                            mid -= 1;
+                                        }
+                                        if mid == lo { break; }
+                                        if crate::draw::measure_text_ex(&line[..mid], font, size).0 + dw <= width {
+                                            lo = mid;
+                                        } else {
+                                            hi = mid - 1;
+                                        }
+                                    }
+                                    line = &line[..lo];
+                                    let dx = crate::draw::measure_text_ex(line, font, size).0 as i32;
+                                    crate::draw::draw_text_ex(&clip, left + dx, ty, color, dots, font, size);
+                                }
+                                crate::draw::draw_text_ex(&clip, left, ty, color, line, font, size);
+                            }
                         } else {
                             crate::draw::draw_text_sized(
                                 &cell_clip,
@@ -1240,11 +1305,12 @@ impl Control for DataGrid {
                 }
 
                 // Row separator
+                let inset = if summary { crate::theme::scale(16) } else { 0 };
                 crate::draw::fill_rect(
                     &data_clip,
-                    x,
+                    x + inset as i32,
                     row_y + rh_s - 1,
-                    data_view_w,
+                    data_view_w.saturating_sub(inset * 2),
                     1,
                     tc.separator,
                 );
@@ -1257,6 +1323,7 @@ impl Control for DataGrid {
         let hdr_fs = crate::draw::scale_font(13);
         let mut col_x = x - scroll_x_s;
         for disp_col in 0..col_count {
+            if hdr_h == 0 { break; }
             let logical_col = self.display_order[disp_col];
             let col = &self.columns[logical_col];
             let col_w_s = crate::theme::scale(col.width);
@@ -1299,7 +1366,9 @@ impl Control for DataGrid {
         }
 
         // Header bottom border
-        crate::draw::fill_rect(&clipped, x, y + hdr_h as i32 - 1, w, 1, tc.separator);
+        if hdr_h > 0 {
+            crate::draw::fill_rect(&clipped, x, y + hdr_h as i32 - 1, w, 1, tc.separator);
+        }
 
         // ── Reorder visual feedback ──
         if let DragMode::Reordering {
