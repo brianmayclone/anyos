@@ -2,7 +2,7 @@
 
 The German Microsoft 365 installer copies Word, Excel and PowerPoint
 into the Office application directory in an isolated anyOS guest.
-**Setup stops at 92% during license installation.** Word and Excel
+**Setup reaches 95% before the service exits.** Word and Excel
 have reached application initialization in separate launch tests. No
 document editor has opened yet.
 
@@ -20,9 +20,11 @@ document editor has opened yet.
 | Package publication | [XPath predicate support](https://github.com/brianmayclone/anyos/issues/606) cleared the XML error in `PublishPackage`. With [USERENV profile expansion](https://github.com/brianmayclone/anyos/issues/609) available, Click-to-Run selected `AppVRegistered` and advanced beyond 66%. |
 | Apply configuration | WXE created all four [symbolic links](https://github.com/brianmayclone/anyos/issues/619) in the guest. The deployment passed the earlier error 30088-45. |
 | Update initialization | The [system task scheduler](cli.md#scheduled-tasks) registered both [machine schedules](https://github.com/brianmayclone/anyos/issues/749). Office confirmed the frequent update task and completed `INITUPDATES`. |
-| Licensing integration | The [software protection client](https://github.com/brianmayclone/anyos/issues/629) opens a local session. The first file import failed with `0x80070057` in the initial worker test. |
+| Licensing integration | The [software protection client](https://github.com/brianmayclone/anyos/issues/629) opens a local session. The worker stores XrML documents and invalidates unverified cached application policies. |
+| Windows Installer integration | Both the core and German integration packages installed in the offline guest. [Repeated install requests](https://github.com/brianmayclone/anyos/issues/977) now verify the existing product. |
+| Software protection redistributable | An isolated [original MSI test](https://github.com/brianmayclone/anyos/issues/978) passed installation, a runtime refresh, repeat verification and removal. |
 
-### Why setup stops at 92%
+### Integration and licensing
 
 The earlier deployment stopped at 67% with error 30015-16 (2) when
 Windows could not launch `schtasks.exe`. With [WXE task support](https://github.com/brianmayclone/anyos/issues/734),
@@ -46,7 +48,9 @@ and back. Both guest architectures passed lookup and deletion tests.
 The next full setup reached 92% and stopped at a missing
 `SLGetLicenseInformation` import. WXE can now return explicit description,
 license type and version strings from a stored license by ID. Missing values
-return an error. Setup completion with this implementation remains unverified.
+return an error. The offline deployment subsequently reached the Office integration
+MSIs. The first redistributable attempt returned Windows
+Installer error 1620. With [MSI resource costing](https://github.com/brianmayclone/anyos/issues/978), all three packages installed and the integrator reported success. Office then queued `ONLINEINTERACTION` at 95%. A [service worker exception](https://github.com/brianmayclone/anyos/issues/986) prevents confirmation of setup completion.
 Dismissing the dialog led to an
 [unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
 in the Click-to-Run worker while the launcher continued to wait.
@@ -69,6 +73,15 @@ SPP, excluding those legacy components. The
 describe activation options. They provide no documented way to omit
 licensing integration for this Windows package. Offline media do not
 supply the missing Windows service.
+
+The redistributable installs the original Visual C++ DLLs in both
+System32 and SysWOW64. WXE restores the [generated fallback](https://github.com/brianmayclone/anyos/issues/979)
+on removal. The deferred installer action calls
+[`SLPersistApplicationPolicies`](https://learn.microsoft.com/en-us/windows/win32/api/slpublic/nf-slpublic-slpersistapplicationpolicies).
+Without a trusted provider, WXE invalidates the corresponding cache
+entry. The PE32 and PE32+ probes both verified that a later load
+reports `SL_E_APPLICATION_POLICIES_MISSING`. A successful cache
+update grants no license or activation.
 
 ### Testing Word and Excel separately
 
@@ -94,7 +107,9 @@ The [setup window](https://github.com/brianmayclone/anyos/issues/726)
 previously closed with error 30058 when the same UI thread requested
 a second top-level window. WXE can now allocate both surfaces (656 × 400
 and 659 × 403) and route drawing calls to their respective handles. The
-progress view can still remain hidden while the installation worker runs. Use the scenario progress and worker exit status to distinguish
+latest full test shows the Microsoft logo and application icons in
+the setup window. The progress text is still missing. Use the
+scenario progress and worker exit status to distinguish
 a UI failure from an installation failure. A successful launcher exit
 alone cannot confirm that Office installed.
 
@@ -367,7 +382,7 @@ Both PE formats can now [copy file contents #170](https://github.com/brianmayclo
 through WXE handles. File timestamps and extended attributes are still
 missing. Parsing signed metadata alone cannot establish publisher trust.
 
-The Win64 runtime now provides [read-only MSI queries](installer.md),
+The Win64 runtime now provides [MSI queries and installation](installer.md),
 Winsock startup and address resolution, COM apartment lifetime and
 anonymous event creation with wait and modify access. [COM activation #56](https://github.com/brianmayclone/anyos/issues/56)
 is restricted to a registered class factory in the same process, apartment

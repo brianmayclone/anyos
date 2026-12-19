@@ -148,14 +148,25 @@ requests each action by name. The caller resolves the code from its
 original package and keeps one live installation session. Inspection,
 feature queries and removal never execute this code. A later unsupported
 table can still prevent installation after an immediate action has run.
-Deferred actions and post-cost DLL scheduling remain unsupported.
+For a new installation WXE supports a limited set of deferred x64
+DLL actions after file and registry publication. Each action receives
+a restricted session and runs under the caller’s existing permissions.
+Rollback actions run in reverse order when a later action fails.
+Commit actions run after the execution phase. WXE rejects unsupported
+schedules and active changes to services or access control lists.
+It can omit a service or permission row only when all its owning
+components are known to be inactive.
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.
 
 Calling `MsiDoActionW(session, L"AppSearch")` uses the same lookup engine
 as package installation. The caller handles read-only folder queries and
-registry lookups in the requested 32-bit or 64-bit view. Found values
+registry lookups in the requested 32-bit or 64-bit view.
+A directory locator can resolve an exact filename from the Signature
+table without running it. Use the `--appsearch` mode of
+`tests/compat/build-msi-conditional.sh` to test this in a guest.
+Found values
 return to that session, while a missing result leaves the property alone.
 The worker rejects unsupported searches and stale snapshots. Session
 overrides sent to the worker are limited to 8192 UTF-16 code units.
@@ -233,6 +244,15 @@ values. It does not write those files or rerun deferred actions. Changes
 to the source or feature set still return 1638. A damaged installation
 fails verification and requires separate repair.
 
+By default, a feature marked `FavorAdvertise` can be advertised
+without placing its files on disk. Explicit local selection overrides
+that preference. WXE still rejects an active service or permission
+change even when the default feature selection installs successfully.
+
+A Visual C++ redistributable can replace the generated x64
+`vcruntime140.dll` in System32 only if the existing bytes match the
+WXE fallback. Removal and rollback restore the generated image.
+A modified DLL fails verification before removal.
 
 The [multiple-feature fixture](../../tests/compat/windows_msi_features.wxs)
 uses `hello.txt`, `second.txt` and `shared.txt`. Place its compiled MSI at
