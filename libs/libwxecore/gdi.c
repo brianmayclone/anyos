@@ -82,6 +82,8 @@ typedef struct {
   Handle id;
   Object *selected[5];
   Point pos, brush_origin;
+  Point window_org, viewport_org, window_ext, viewport_ext;
+  int mode;
   Rect window_bounds, app_clip;
   int shaped, clipped;
   int bk_mode, rop, stretch, screen, window, dirty;
@@ -177,6 +179,7 @@ static void select_into(Context *d, Object *o) {
 }
 static void initialize(Context *d, Handle id, Object *bm) {
   *d = (Context){
+      .mode = 1, .window_ext = {1, 1}, .viewport_ext = {1, 1},
       .id = id, .bk_mode = 2, .rop = 13, .stretch = 3, .background = 0xffffff, .dc_brush = 0xffffff};
   select_into(d, stock(WHITE_BRUSH));
   select_into(d, stock(BLACK_PEN));
@@ -392,6 +395,8 @@ EXPORT int GetDeviceCaps(Handle id, int index) {
     return 0;
   return WxeGetDisplayCaps(index);
 }
+
+#include "gdi_mapping.h"
 
 // WXE presents one logical monitor per desktop. Use the same DPI policy
 // and dimensions as GetDeviceCaps, including before the first window.
@@ -805,6 +810,15 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
       !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
       !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh))
     return 0;
+  if (!map_xy(d, &dx, &dy, 0) || !map_xy(s, &sx, &sy, 0) ||
+      !map_axis(&dw, 0, 0, d->window_ext.x, d->viewport_ext.x) ||
+      !map_axis(&dh, 0, 0, d->window_ext.y, d->viewport_ext.y) ||
+      !map_axis(&sw, 0, 0, s->window_ext.x, s->viewport_ext.x) ||
+      !map_axis(&sh, 0, 0, s->window_ext.y, s->viewport_ext.y) ||
+      !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
+      !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh) ||
+      dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0)
+    return 0;
   int src_mono = s->selected[BITMAP]->monochrome;
   int dst_mono = d->selected[BITMAP]->monochrome;
   if (alpha >= 0 && (src_mono || dst_mono))
@@ -977,6 +991,10 @@ EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   Object *b = object(brush);
   if (!im || !r || !b || b->kind != BRUSH)
     return 0;
+  Rect mapped = *r;
+  if (!map_bounds(d, &mapped, 0))
+    return 0;
+  r = &mapped;
   if (b->style != 5)
     brush_fill(d, im, b, dc_bounds(d, image_bounds(im)), r->left, r->top, r->right, r->bottom);
   changed(d);
@@ -989,6 +1007,10 @@ EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   if (!im || !r || !b || b->kind != BRUSH || r->left >= r->right ||
       r->top >= r->bottom)
     return 0;
+  Rect mapped = *r;
+  if (!map_bounds(d, &mapped, 0))
+    return 0;
+  r = &mapped;
   if (b->style == 5)
     return 1;
   Rect clip = dc_bounds(d, image_bounds(im));
@@ -1001,7 +1023,7 @@ EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
 }
 static Color *pixel(Context *d, int x, int y) {
   Image *im = image(d);
-  if (!im)
+  if (!im || !map_xy(d, &x, &y, 0))
     return NULL;
   Rect clip = dc_bounds(d, image_bounds(im));
   return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom ? row(im, y) + x : NULL;
@@ -1042,17 +1064,27 @@ EXPORT int LineTo(Handle id, int x, int y) {
   if (!im || !limited(d->pos.x) || !limited(d->pos.y) || !limited(x) ||
       !limited(y))
     return 0;
-  Point end = {x, y};
+  Point start = d->pos, end = {x, y};
+  if (!map_xy(d, &start.x, &start.y, 0) || !map_xy(d, &end.x, &end.y, 0) ||
+      !limited(start.x) || !limited(start.y) || !limited(end.x) || !limited(end.y))
+    return 0;
   Object *pen = d->selected[PEN];
-  raster_stroke(im, dc_bounds(d, image_bounds(im)), d->pos, end, pen->style, pen->width, dc_color(d, pen), d->rop);
-  d->pos = end;
+  raster_stroke(im, dc_bounds(d, image_bounds(im)), start, end, pen->style, pen->width, dc_color(d, pen), d->rop);
+  d->pos = (Point){x, y};
   changed(d);
   return 1;
 }
 EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
   Context *d = context(id);
   Image *im = image(d);
-  if (!im || l >= r || t >= b || !limited(l) || !limited(t) || !limited(r) ||
+  Rect bounds = {l, t, r, b};
+  if (!im || !map_bounds(d, &bounds, 0))
+    return 0;
+  l = bounds.left;
+  t = bounds.top;
+  r = bounds.right;
+  b = bounds.bottom;
+  if (l >= r || t >= b || !limited(l) || !limited(t) || !limited(r) ||
       !limited(b))
     return 0;
   Object *brush = d->selected[BRUSH];
@@ -1098,6 +1130,15 @@ static int textout(Handle id, int x, int y, const void *s, int wide, int count,
   Image *im = image(d);
   if (!im || !s || count < -1 || count > 65535)
     return 0;
+  Rect mapped;
+  if (box && !(flags & 0x400)) {
+    mapped = *box;
+    if (!map_bounds(d, &mapped, 0))
+      return 0;
+    box = &mapped;
+  } else if (!box && !map_xy(d, &x, &y, 0)) {
+    return 0;
+  }
   const uint16_t *ws = s;
   const uint8_t *bs = s;
   if (count == -1) {
@@ -1351,6 +1392,8 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
                                         : (Rect){0, 0, bm->image.w, bm->image.h};
     }
     box = dc_bounds(dc, box);
+    if (!map_bounds(dc, &box, 1))
+      return 0;
   }
   if (box.left >= box.right || box.top >= box.bottom) {
     *out = (Rect){0};
@@ -1383,7 +1426,12 @@ EXPORT int IntersectClipRect(Handle id, int left, int top, int right, int bottom
     SetLastError(87);
     return 0;
   }
-  Rect next = {left, top, right, bottom};
+  // Either corner may come first. Normalize the input only: a disjoint
+  // intersection below must stay empty, even if its edges are reversed.
+  Rect next = {min_i(left, right), min_i(top, bottom),
+               max_i(left, right), max_i(top, bottom)};
+  if (!map_bounds(dc, &next, 0))
+    return 0;
   if (dc->clipped)
     next = restrict_bounds(dc->app_clip, next);
   if (next.left >= next.right || next.top >= next.bottom)
@@ -1619,6 +1667,13 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
   if (surface && surface != UINT32_MAX && d && GetTextMetricsW(id, &m)) {
     int width = 0, height = 0, pitch = 0;
     Color *bits = (flags & 0x400) ? NULL : wxe_dc_pixels(id, &width, &height, &pitch);
+    Rect mapped;
+    if (r && !(flags & 0x400)) {
+      mapped = *r;
+      if (!map_bounds(d, &mapped, 0))
+        return 0;
+      r = &mapped;
+    }
     int result = draw_wide(surface, s, n, r, flags, m.height, bits, width, height, pitch,
                            d->text, d->background, d->bk_mode == 2,
                            dc_bounds(d, (Rect){0, 0, width, height}));

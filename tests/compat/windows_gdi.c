@@ -185,6 +185,36 @@ int main(void) {
   assert(GetDeviceCaps(window, 88) == 144 && GetDeviceCaps(a, 88) == 144);
   assert(!GetDeviceCaps(0, 88) && !GetDeviceCaps(453, 88));
   {
+    Handle dc = CreateCompatibleDC(0), bitmap = CreateBitmap(16, 16, 1, 32, NULL);
+    Handle prev = SelectObject(dc, bitmap);
+    Point old, p = {2, 3};
+    assert(prev && GetMapMode(dc) == 1 && !SetMapMode(dc, 9));
+    assert(!SetWindowOrgEx(0, 0, 0, NULL) && !GetViewportOrgEx(dc, NULL));
+    assert(SetWindowOrgEx(dc, 1, 2, &old) && !old.x && !old.y);
+    assert(SetViewportOrgEx(dc, 5, 6, &old) && !old.x && !old.y);
+    assert(GetViewportOrgEx(dc, &old) && old.x == 5 && old.y == 6);
+    assert(GetWindowOrgEx(a, &old) && !old.x && !old.y);
+    assert(LPtoDP(dc, &p, 1) && p.x == 6 && p.y == 7);
+    assert(DPtoLP(dc, &p, 1) && p.x == 2 && p.y == 3);
+    assert(SetPixel(dc, 2, 3, 0xff00ff) == 0xff00ff);
+    assert(SetMapMode(dc, 8) == 1 && !SetWindowExtEx(dc, 0, 1, NULL));
+    assert(SetWindowExtEx(dc, 3, 4, &old) && old.x == 1 && old.y == 1);
+    assert(SetViewportExtEx(dc, 6, -8, NULL));
+    assert(LPtoDP(dc, &p, 1) && p.x == 7 && p.y == 4);
+    assert(DPtoLP(dc, &p, 1) && p.x == 2 && p.y == 3);
+    assert(SetPixel(dc, 2, 3, 0xabcdef) == 0xabcdef);
+    assert(SetMapMode(dc, 7) == 8 && SetWindowExtEx(dc, 1, 1, NULL));
+    assert(SetViewportExtEx(dc, 10, -5, NULL));
+    assert(GetViewportExtEx(dc, &old) && old.x == 5 && old.y == -5);
+    assert(SetMapMode(dc, 6) == 7);
+    p = (Point){1441, 1442};
+    assert(LPtoDP(dc, &p, 1) && p.x == 149 && p.y == -138);
+    assert(SetMapMode(dc, 1) == 6);
+    assert(SetWindowOrgEx(dc, 0, 0, NULL) && SetViewportOrgEx(dc, 0, 0, NULL));
+    assert(GetPixel(dc, 6, 7) == 0xff00ff && GetPixel(dc, 7, 4) == 0xabcdef);
+    assert(SelectObject(dc, prev) == bitmap && DeleteObject(bitmap) && DeleteDC(dc));
+  }
+  {
     uint8_t bits[] = {0x80, 0, 0x80, 0x55, 0x40, 0, 0, 0xff};
     Handle mono = CreateBitmap(17, 2, 1, 1, bits);
     Handle color = CreateBitmap(17, 2, 1, 32, NULL);
@@ -280,6 +310,13 @@ int main(void) {
   assert(IntersectClipRect(a, 0, 0, 1, 1) == 1 && GetClipRgn(a, out_mask) == 1);
   assert(GetRgnBox(out_mask, &bounds) == 1 && !bounds.left && !bounds.right);
   assert(IntersectClipRect(a, 0, 0, 3, 2) == 1 && SelectClipRgn(a, 0) == 2);
+  assert(IntersectClipRect(a, 3, 2, 0, 0) == 2);
+  assert(IntersectClipRect(a, 2, 0, 1, 2) == 2);
+  assert(IntersectClipRect(a, 0, 2, 3, 1) == 2);
+  assert(FillRect(a, &(Rect){0, 0, 3, 2}, red));
+  assert(SelectClipRgn(a, 0) == 2 && GetPixel(a, 1, 1) == 255);
+  assert(GetPixel(a, 0, 1) == 0 && GetPixel(a, 1, 0) == 0xffffff);
+  assert(IntersectClipRect(a, 2, 2, 2, 0) == 1 && SelectClipRgn(a, 0) == 2);
   assert(DeleteObject(out_mask));
   assert(FillRect(a, &(Rect){-1, -1, 5, 5}, red));
   assert(GetPixel(a, 0, 0) == 255 && GetPixel(a, 3, 1) == UINT32_MAX);
