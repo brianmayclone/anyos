@@ -749,18 +749,38 @@ pub extern "C" fn glTexImage2D(
     let _ = internal_format;
 }
 
-/// Update a sub-region of a texture.
+/// Update a byte-format rectangle of the base texture, respecting row
+/// alignment. Flush draws before replacing pixels referenced by a batch.
 #[no_mangle]
 pub extern "C" fn glTexSubImage2D(
-    target: GLenum, _level: GLint,
-    _xoffset: GLint, _yoffset: GLint,
-    _width: GLsizei, _height: GLsizei,
-    _format: GLenum, _type: GLenum, _data: *const GLvoid,
+    target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint,
+    width: GLsizei, height: GLsizei, format: GLenum, typ: GLenum, data: *const GLvoid,
 ) {
-    if target != GL_TEXTURE_2D {
-        ctx().set_error(GL_INVALID_ENUM);
+    flush_pending_sw_draws();
+    let c = ctx();
+    if target != GL_TEXTURE_2D || typ != GL_UNSIGNED_BYTE {
+        c.set_error(GL_INVALID_ENUM);
+        return;
     }
-    // TODO: implement sub-image update
+    let unit = c.active_texture_unit as usize;
+    let Some(&id) = c.bound_textures.get(unit) else {
+        c.set_error(GL_INVALID_OPERATION);
+        return;
+    };
+    let Some(tex) = c.textures.get_mut(id) else {
+        c.set_error(GL_INVALID_OPERATION);
+        return;
+    };
+    match unsafe {
+        tex.update_bytes(level, xoffset, yoffset, width, height, format, c.unpack_alignment, data)
+    } {
+        Ok(false) => return,
+        Err(error) => { c.set_error(error); return; }
+        Ok(true) => {}
+    }
+    if let Some(release) = drv_loader::drv().and_then(|d| d.drv_release_texture) {
+        release(id);
+    }
 }
 
 /// Set texture parameter.

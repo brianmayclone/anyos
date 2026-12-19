@@ -30,6 +30,63 @@ pub struct GlTexture {
 }
 
 impl GlTexture {
+    /// Returns whether any pixels changed. The caller must supply enough
+    /// readable bytes for the aligned source rows of this client-side upload.
+    pub(crate) unsafe fn update_bytes(
+        &mut self, level: GLint, xoffset: GLint, yoffset: GLint, width: GLsizei,
+        height: GLsizei, format: GLenum, alignment: GLint, data: *const GLvoid,
+    ) -> Result<bool, GLenum> {
+        let bpp = match format {
+            GL_RGBA => 4,
+            GL_RGB => 3,
+            GL_LUMINANCE_ALPHA => 2,
+            GL_LUMINANCE | GL_ALPHA => 1,
+            _ => { return Err(GL_INVALID_ENUM); }
+        };
+        if level != 0 || xoffset < 0 || yoffset < 0 || width < 0 || height < 0 {
+            return Err(GL_INVALID_VALUE);
+        }
+        if self.mip_count == 0 || format != self.internal_format {
+            return Err(GL_INVALID_OPERATION);
+        }
+        let (x, y) = (xoffset as usize, yoffset as usize);
+        let (w, h) = (width as usize, height as usize);
+        let pitch = self.width as usize;
+        if x + w > pitch || y + h > self.height as usize {
+            return Err(GL_INVALID_VALUE);
+        }
+        if w == 0 || h == 0 { return Ok(false); }
+        if data.is_null() || !matches!(alignment, 1 | 2 | 4 | 8) {
+            return Err(GL_INVALID_VALUE);
+        }
+        let alignment = alignment as usize;
+        let row_bytes = w.checked_mul(bpp).ok_or(GL_INVALID_VALUE)?;
+        let stride = row_bytes.checked_next_multiple_of(alignment).ok_or(GL_INVALID_VALUE)?;
+        let len = (h - 1).checked_mul(stride).and_then(|n| n.checked_add(row_bytes));
+        if len.is_none_or(|n| n > isize::MAX as usize) {
+            return Err(GL_INVALID_VALUE);
+        }
+        for row in 0..h {
+            let start = (y + row) * pitch + x;
+            let dst = &mut self.data[start..start + w];
+            let src = unsafe {
+                core::slice::from_raw_parts((data as *const u8).add(row * stride), row_bytes)
+            };
+            for (pixel, bytes) in dst.iter_mut().zip(src.chunks_exact(bpp)) {
+                let v = bytes[0];
+                *pixel = u32::from_be_bytes(match format {
+                    GL_RGBA => [bytes[3], v, bytes[1], bytes[2]],
+                    GL_RGB => [255, v, bytes[1], bytes[2]],
+                    GL_LUMINANCE_ALPHA => [bytes[1], v, v, v],
+                    GL_LUMINANCE => [255, v, v, v],
+                    _ => [v, 0, 0, 0],
+                });
+            }
+        }
+        self.mip_count = 1;
+        Ok(true)
+    }
+
     fn new() -> Self {
         Self {
             data: Vec::new(),
