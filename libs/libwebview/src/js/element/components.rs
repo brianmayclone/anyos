@@ -616,6 +616,25 @@ mod tests {
     }
 
     #[test]
+    fn component_models_do_not_replace_element_content() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main><test-results><span>old</span></test-results></main>");
+        page.execute_js(&[String::from(r#"
+            const card = document.querySelector("test-results");
+            const model = {rows:[1, 2]};
+            console.log("data" in document.createElement("div"), "data" in card);
+            card.data = model;
+            const text = card.querySelector("span").firstChild;
+            text.data = "new";
+            console.log(card.data === model, text.data);
+        "#)]);
+        page.execute_js(&[String::from(r#"
+            console.log(document.querySelector("test-results span").textContent);
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "false false true new new");
+    }
+
+    #[test]
     fn fragment_selectors_are_shared_and_support_shadow_receivers() {
         let mut page = crate::WebView::new(300, 200);
         page.set_html_no_js("<main></main>");

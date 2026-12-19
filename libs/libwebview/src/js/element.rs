@@ -502,6 +502,7 @@ pub(super) fn populate_character_data_prototype(obj: &mut JsObject) {
     install_element_views(obj);
     install_direct_node_methods(obj);
     install_reflected_accessors(obj, INSTANCE_REFLECTED_PROPERTIES);
+    install_reflected_accessors(obj, &["data"]);
 }
 
 fn install_direct_node_methods(obj: &mut JsObject) {
@@ -987,6 +988,9 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     obj.set_hook_data = node_id as usize as *mut u8;
     if !shared_methods {
         install_reflected_accessors(&mut obj, INSTANCE_REFLECTED_PROPERTIES);
+        if matches!(node_type as u32, 3 | 8) {
+            install_reflected_accessors(&mut obj, &["data"]);
+        }
     }
     if tag_name == "IFRAME" {
         // Iframe has live browsing-context properties. Install this after the
@@ -1169,7 +1173,6 @@ const INSTANCE_REFLECTED_PROPERTIES: &[&str] = &[
     "textContent",
     "innerText",
     "nodeValue",
-    "data",
     "value",
     "src",
     "srcdoc",

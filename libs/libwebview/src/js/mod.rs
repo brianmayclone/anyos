@@ -410,7 +410,9 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
             }
             apply_react_motion_final_styles(node_id, value, mutations);
         }
-        "textContent" | "innerText" | "nodeValue" | "data" => {
+        // CharacterData.data has a dedicated setter. A data property on an
+        // ordinary element may hold a component model, never replace its DOM.
+        "textContent" | "innerText" | "nodeValue" => {
             mutations.push(DomMutation::SetTextContent {
                 node_id,
                 text: value.to_js_string(),
