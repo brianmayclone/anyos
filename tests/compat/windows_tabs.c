@@ -12,6 +12,12 @@ API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
 API H DefWindowProcW(H, U, H, H);
 API H SendMessageW(H, U, H, H);
 API int DestroyWindow(H);
+#ifdef _WIN64
+API H BeginDeferWindowPos(int);
+API H DeferWindowPos(H, H, H, int, int, int, int, U);
+API int EndDeferWindowPos(H);
+API int GetClientRect(H, int *);
+#endif
 
 static H __stdcall proc(H hwnd, U message, H w, H l) {
     return message == 0x81 ? 1 : DefWindowProcW(hwnd, message, w, l);
@@ -74,6 +80,16 @@ void mainCRTStartup(void) {
     tool.size = 4;
     if (SendMessageW(tip, 0x432, 0, (H)&tool))
         ExitProcess(10);
+#ifdef _WIN64
+    int bounds[4];
+    H batch = BeginDeferWindowPos(1);
+    if (!batch || !(batch = DeferWindowPos(batch, tabs, 0, 3, 5, 210, 41, 4)) ||
+        !(batch = DeferWindowPos(batch, tabs, 0, 4, 6, 0, 0, 5)) ||
+        !GetClientRect(tabs, bounds) || bounds[2] != 300 || !EndDeferWindowPos(batch) ||
+        !GetClientRect(tabs, bounds) || bounds[2] != 210 || bounds[3] != 41 ||
+        EndDeferWindowPos(batch))
+        ExitProcess(11);
+#endif
     DestroyWindow(tip);
     DestroyWindow(h);
     ExitProcess(0);

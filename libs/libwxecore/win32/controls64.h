@@ -186,3 +186,99 @@ uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t h, u32 m, uintptr_t w, ui
 uintptr_t WIN(SendMessageA, 16) SendMessageA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     return control_message(h, m, w, l, 0);
 }
+
+// A batch is owned by its creating UI thread. Resolve stored HWNDs again
+// at commit so handle reuse cannot apply a stale placement to a new child.
+DISPATCH_IMPORT int SetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
+typedef struct {
+    uintptr_t hwnd, after;
+    int x, y, w, h;
+    u32 flags, serial;
+} Placement;
+typedef struct {
+    uintptr_t handle, parent;
+    u32 tid, count;
+    Placement items[WINDOWS];
+} PositionBatch;
+static PositionBatch *positions[32];
+static u32 position_generation;
+static PositionBatch *position_batch(uintptr_t handle, u32 tid) {
+    PositionBatch *b = positions[handle % 32];
+    return b && b->handle == handle && b->tid == tid ? b : NULL;
+}
+static void release_positions(u32 tid) {
+    for (unsigned i = 0; i < 32; ++i) {
+        if (positions[i] && positions[i]->tid == tid) {
+            free(positions[i]);
+            positions[i] = NULL;
+        }
+    }
+}
+uintptr_t WIN(BeginDeferWindowPos, 4) BeginDeferWindowPos(int count) {
+    if (count < 0 || count > WINDOWS)
+        return fail(87);
+    if (!ensure_queue())
+        return fail(8);
+    PositionBatch *b = malloc(sizeof *b);
+    if (!b)
+        return fail(8);
+    u32 tid = me();
+    enter();
+    for (unsigned i = 0; i < 32; ++i) {
+        if (!positions[i]) {
+            uintptr_t h = 0x6e000000u | ((++position_generation & 0x7ffffu) << 5) | i;
+            b->handle = h;
+            b->tid = tid;
+            b->count = 0;
+            positions[i] = b;
+            leave();
+            return h;
+        }
+    }
+    leave();
+    free(b);
+    return fail(8);
+}
+uintptr_t WIN(DeferWindowPos, 32)
+    DeferWindowPos(uintptr_t handle, uintptr_t hwnd, uintptr_t after, int x, int y, int w, int h, u32 flags) {
+    u32 tid = me();
+    enter();
+    PositionBatch *b = position_batch(handle, tid);
+    if (!b) {
+        leave();
+        return fail(6);
+    }
+    Window64 *window = hwnd ? binding(hwnd) : NULL;
+    if (!window || window->tid != tid || (b->count && window->parent != b->parent) || b->count == WINDOWS) {
+        positions[handle % 32] = NULL;
+        leave();
+        free(b);
+        return fail(1400);
+    }
+    b->parent = window->parent;
+    b->items[b->count++] = (Placement){hwnd, after, x, y, w, h, flags, window->serial};
+    leave();
+    return handle;
+}
+int WIN(EndDeferWindowPos, 4) EndDeferWindowPos(uintptr_t handle) {
+    u32 tid = me();
+    enter();
+    PositionBatch *b = position_batch(handle, tid);
+    if (!b) {
+        leave();
+        return fail(6);
+    }
+    positions[handle % 32] = NULL;
+    leave();
+    int ok = 1;
+    for (u32 i = 0; ok && i < b->count; ++i) {
+        Placement *p = b->items + i;
+        enter();
+        Window64 *window = binding(p->hwnd);
+        int valid = window && window->serial == p->serial && window->tid == tid;
+        leave();
+        ok = valid ? SetWindowPos(p->hwnd, p->after, p->x, p->y, p->w, p->h, p->flags) : fail(1400);
+    }
+    free(b);
+    return ok;
+}

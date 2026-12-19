@@ -475,6 +475,7 @@ static void release_queue(void *token) {
     enter();
     release_sends(tid);
     raw_release_thread(tid);
+    release_positions(tid);
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (bindings[i].tid == tid)
             release_binding(&bindings[i]);

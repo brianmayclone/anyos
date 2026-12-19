@@ -19,7 +19,11 @@ make_imports() {
 build_tabs() {
     local out=$1 target=$2 machine=$3 arch=$4
     make_imports kernel32 GetModuleHandleA@4 ExitProcess@4
-    make_imports user32 RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 DestroyWindow@4 SendMessageW@16
+    local -a position=()
+    if [[ $machine == x64 ]]; then
+        position=(BeginDeferWindowPos@4 DeferWindowPos@32 EndDeferWindowPos@4 GetClientRect@8)
+    fi
+    make_imports user32 "${position[@]}" RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 DestroyWindow@4 SendMessageW@16
     clang --target="$target-pc-windows-msvc" -O2 -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_tabs.c" -o "$work/tabs.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \
