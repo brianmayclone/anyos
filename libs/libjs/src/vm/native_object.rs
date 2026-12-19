@@ -87,6 +87,29 @@ fn is_function_hidden_prop_key(key: &str) -> bool {
         || key == "__constructable__"
 }
 
+pub(super) fn function_has_own(func: &JsFunction, key: &str) -> bool {
+    if is_function_hidden_prop_key(key) {
+        return false;
+    }
+    if func.own_props.contains_key(key)
+        || func.own_props.contains_key(&alloc::format!("__get_{key}"))
+        || func.own_props.contains_key(&alloc::format!("__set_{key}"))
+    {
+        return true;
+    }
+    let builtin = match key {
+        "name" | "length" => true,
+        "prototype" => match &func.kind {
+            FnKind::Bytecode(chunk) => !chunk.is_arrow && !chunk.is_generator,
+            FnKind::Native(_) => matches!(
+                func.own_props.get("__constructable__"), Some(JsValue::Bool(true))
+            ),
+        },
+        _ => false,
+    };
+    builtin && !function_builtin_deleted(func, key)
+}
+
 fn function_public_own_prop_names(func: &JsFunction) -> Vec<String> {
     let mut keys: Vec<String> = func
         .own_props
@@ -264,26 +287,7 @@ pub fn object_has_own_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             JsValue::Bool(string_exotic_own_property_descriptor(s, &key).is_some())
         }
         // Function values: check own_props AND built-in properties (name, length, prototype).
-        JsValue::Function(f) => {
-            let func = f.borrow();
-            let constructable = match &func.kind {
-                FnKind::Bytecode(chunk) => !chunk.is_arrow && !chunk.is_generator,
-                FnKind::Native(_) => matches!(
-                    func.own_props.get("__constructable__"),
-                    Some(JsValue::Bool(true))
-                ),
-            };
-            JsValue::Bool(
-                function_public_own_prop_names(&func)
-                    .iter()
-                    .any(|k| k == &key)
-                    || (key == "name" && !function_builtin_deleted(&func, "name"))
-                    || (key == "length" && !function_builtin_deleted(&func, "length"))
-                    || (key == "prototype"
-                        && constructable
-                        && !function_builtin_deleted(&func, "prototype")),
-            )
-        }
+        JsValue::Function(f) => JsValue::Bool(function_has_own(&f.borrow(), &key)),
         _ => JsValue::Bool(false),
     }
 }
@@ -511,13 +515,12 @@ pub fn object_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             JsValue::new_array(keys)
         }
         Some(JsValue::Function(func)) => {
-            let keys: Vec<JsValue> = func
-                .borrow()
-                .own_props
-                .keys()
-                .filter(|k| !k.starts_with("__get_") && !k.starts_with("__set_"))
-                .cloned()
+            let func = func.borrow();
+            let keys: Vec<JsValue> = function_public_own_prop_names(&func)
+                .into_iter()
+                .filter(|key| function_descriptor_flag(&func, key, "enumerable", true))
                 .map(JsValue::String)
+                .filter(|key| !super::is_symbol_value(key))
                 .collect();
             JsValue::new_array(keys)
         }

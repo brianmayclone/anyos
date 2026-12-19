@@ -2103,6 +2103,24 @@ mod tests {
     }
 
     #[test]
+    fn function_accessor_presence_is_independent_of_getter_results() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            let calls = 0;
+            function Base() {}
+            Object.defineProperties(Base, {
+                template: {enumerable: true, get() { ++calls; }},
+                hidden: {enumerable: false, set(v) { ++calls; }}
+            });
+            class Child extends Base {}
+            ['template' in Base, 'hidden' in Base, 'template' in Child, 'hidden' in Child,
+             Object.keys(Base).join(','), Object.keys(Child).includes('template'),
+             Base.hasOwnProperty('template'), Child.hasOwnProperty('template'), calls].join('/')
+        "#);
+        assert_eq!(value.to_js_string(), "true/true/true/true/template/false/true/false/0");
+    }
+
+    #[test]
     fn numeric_in_operator_uses_js_number_to_property_key() {
         let mut engine = JsEngine::new();
         let result = engine.eval(

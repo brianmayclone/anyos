@@ -3304,35 +3304,7 @@ impl Vm {
                                 key_str == "length" || arr.properties.contains_key(&key_str)
                             }
                         }
-                        JsValue::Function(f) => {
-                            let func = f.borrow();
-                            let builtin_deleted = |name: &str| {
-                                matches!(
-                                    func.own_props
-                                        .get(&alloc::format!("__deleted_builtin_{}", name)),
-                                    Some(JsValue::Bool(true))
-                                )
-                            };
-                            // Check own_props, then built-in properties
-                            if func.own_props.contains_key(&key_str) {
-                                true
-                            } else {
-                                match key_str.as_str() {
-                                    "name" => !builtin_deleted("name"),
-                                    "length" => !builtin_deleted("length"),
-                                    "prototype" => {
-                                        !func.kind.is_arrow() && !builtin_deleted("prototype")
-                                    }
-                                    _ => {
-                                        // Check function prototype chain
-                                        drop(func);
-                                        let proto_val =
-                                            self.get_property_with_proto(&obj, &key_str);
-                                        !matches!(proto_val, JsValue::Undefined)
-                                    }
-                                }
-                            }
-                        }
+                        JsValue::Function(_) => self.has_property(&obj, &key_str).unwrap_or(false),
                         _ => false,
                     };
                     self.stack.push(JsValue::Bool(result));
@@ -4570,8 +4542,24 @@ impl Vm {
                 }
             }
             JsValue::Function(f) => {
-                let func = f.borrow();
-                func.own_props.contains_key(key) || self.function_proto.borrow().has(key)
+                // A static accessor exists even when its getter returns
+                // undefined. Inspect descriptors without running user code.
+                let mut current = f.clone();
+                for _ in 0..1024 {
+                    let parent = {
+                        let func = current.borrow();
+                        if native_object::function_has_own(&func, key) {
+                            return Some(true);
+                        }
+                        func.object_proto.clone()
+                    };
+                    match parent {
+                        Some(JsValue::Function(next)) => current = next,
+                        Some(parent) => return self.has_property(&parent, key),
+                        None => return Some(self.function_proto.borrow().has(key)),
+                    }
+                }
+                false
             }
             JsValue::String(s) => {
                 key == "length" || try_parse_index(key).is_some_and(|idx| idx < s.chars().count())
