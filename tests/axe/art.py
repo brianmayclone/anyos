@@ -121,6 +121,8 @@ def stage_graphics(image, lib):
 # Label, exact upstream APK SHA-256, application ID, Application and launcher.
 # Class names refer to the unmodified DEX in each pinned release.
 APPS = (
+    ("Unciv", "fa1b429b5ac3c9698e32c3ab284670aab6ad5ded01e52d047a7fe05ebe1ba71f",
+     "com.unciv.app", "android.app.Application", "com.unciv.app.AndroidLauncher"),
     ("TwoFas", "a2fcf26b4995e3add78b5508d3d434ebffff1e839ad0edee27a4d269f0ca1739",
      "com.twofasapp", "com.twofasapp.App", "com.twofasapp.ui.main.StartActivity"),
     ("FossifyCalculator", "7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed",

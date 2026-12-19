@@ -172,7 +172,7 @@ fn main() {
         }
         ["aegis", "window"] => play::aegis(false),
         ["aegis", "toast"] => play::aegis(true),
-        ["check-app", id @ ("com.twofasapp" | "org.fossify.math" | "com.fsck.k9" | "org.schabi.newpipe")] =>
+        ["check-app", id @ ("com.twofasapp" | "org.fossify.math" | "com.fsck.k9" | "org.schabi.newpipe" | "com.unciv.app")] =>
         {
             let Some(window) = process::axe_window(id) else {
                 println!("axe: missing AXE system runtime");

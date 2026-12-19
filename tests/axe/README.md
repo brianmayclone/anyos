@@ -361,6 +361,7 @@ Third-party APKs stay in private scratch storage.
 
 | Local file | Official release | Guest command |
 | --- | --- | --- |
+| Unciv.apk | [Unciv 5.0.6](https://f-droid.org/packages/com.unciv.app/) | `axe check-app com.unciv.app` |
 | TwoFas.apk | [2FAS 6.1.0](https://github.com/twofas/2fas-android/releases/tag/6.1.0) | `axe check-app com.twofasapp` |
 | FossifyCalculator.apk | [Calculator 1.4.0](https://github.com/FossifyOrg/Calculator/releases/tag/1.4.0) | `axe check-app org.fossify.math` |
 | K9Mail.apk | [K-9 Mail 26.1](https://github.com/thunderbird/thunderbird-android/releases/tag/K9MAIL_26_1) | `axe check-app com.fsck.k9` |
