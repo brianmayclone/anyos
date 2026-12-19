@@ -20,6 +20,7 @@ const AT_EUID: u64 = 12;
 const AT_GID: u64 = 13;
 const AT_EGID: u64 = 14;
 const AT_PLATFORM: u64 = 15;
+const AT_CLKTCK: u64 = 17;
 const AT_SECURE: u64 = 23;
 const AT_RANDOM: u64 = 25;
 const AT_EXECFN: u64 = 31;
@@ -291,6 +292,7 @@ fn write_linux_initial_stack_vectors(
     envp: &[alloc::string::String],
     elf: &LinuxElfInfo,
     exe: &str,
+    android: bool,
 ) -> Result<(u64, alloc::sync::Arc<[u8]>, (u64, usize)), &'static str> {
     if argv.is_empty() {
         return Err("lxe: empty argv");
@@ -407,6 +409,10 @@ fn write_linux_initial_stack_vectors(
     // LXE does not grant file capabilities or set-id bits at exec.
     auxv.push((AT_SECURE, u64::from(uid != euid || gid != egid)));
     auxv.push((AT_PLATFORM, platform_ptr));
+    if android {
+        // Bionic uses this for sysconf(_SC_CLK_TCK). Match /proc/self/stat USER_HZ.
+        auxv.push((AT_CLKTCK, 100));
+    }
     auxv.push((AT_RANDOM, random_ptr));
     auxv.push((AT_EXECFN, execfn_ptr));
     auxv.push((AT_NULL, 0));
@@ -608,6 +614,7 @@ fn load_linux_image_into_pd(
         envp,
         &linux_elf,
         execfn,
+        linux_rootfs == AXE_ROOT,
     )?;
     maps.auxv = Some(auxv);
     maps.argv = Some(args);

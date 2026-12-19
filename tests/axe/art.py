@@ -4,6 +4,7 @@ import argparse
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -67,6 +68,21 @@ def build_registry(work):
         f.write("};\n")
 
 
+def stage_graphics(image, lib):
+    # HWUI depends on platform-only Binder symbols. Use the SDK versions
+    # of both Binder libraries alongside its HWUI dependency set.
+    manifest = Path(__file__).with_name("hwui.sha256")
+    for line in manifest.read_text().splitlines():
+        digest, name = line.split()
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+@-]*[.]so", name):
+            raise ValueError(f"invalid HWUI library name {name}")
+        dest = lib / name
+        dump(image, "/system/lib64/" + name, dest)
+        with dest.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                raise RuntimeError(f"invalid SDK graphics library {name}")
+
+
 def stage(image, work, out, aegis=None):
     with (out / "runtime.apex").open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != (
@@ -108,6 +124,8 @@ def stage(image, work, out, aegis=None):
     unpack(out / "runtime.apex", "apex_payload.img", payload)
     dump(payload, "/lib64/bionic/libdl_android.so", lib / "libdl_android.so")
     for name, digest in PLATFORM.items():
+        if aegis is not None and name in ("libbinder", "libbinder_ndk", "libcutils"):
+            continue
         data = base64.b64decode(subprocess.check_output(
             ["curl", "-fsSL", AOSP + name + ".so?format=TEXT"]))
         if hashlib.sha256(data).hexdigest() != digest:
@@ -130,6 +148,7 @@ def stage(image, work, out, aegis=None):
     subprocess.run(compiler + ["-o", str(out / "system/bin/art-probe")], check=True)
     if aegis is not None:
         data = verified_aegis(aegis)
+        stage_graphics(image, lib)
         build_registry(work)
         # The resource adapter uses this exact x86_64 C++ ABI.
         resources = {
@@ -200,7 +219,7 @@ def stage(image, work, out, aegis=None):
         app.mkdir(parents=True, exist_ok=True)
         (app / "Aegis.apk").write_bytes(data)
         subprocess.run(compiler + ["-DAXE_AEGIS", "-lbinder_ndk", "-lbinder", "-landroidfw", "-lutils",
-                                   "-lcutils", "-o", str(out / "system/bin/aegis-probe")],
+                                   "-lcutils", "-lhwui", "-landroid_runtime", "-o", str(out / "system/bin/aegis-probe")],
                        check=True)
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(

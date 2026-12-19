@@ -72,7 +72,7 @@ fn runtime_code(path: &str) -> bool {
         && name.len() <= 120
         && name
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+            .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c) || (c == b'@' && path.starts_with("/system/lib64/")))
 }
 
 fn runtime_fd(fd: u64) -> bool {
@@ -170,6 +170,49 @@ fn low_heap(length: u64, prot: u64) -> u64 {
         }
     }
     linux_err(ENOMEM)
+}
+
+// The Android linker publishes CFI shadow pages by moving a read-only
+// anonymous mapping over an equally sized read-only reservation.
+#[cfg(target_arch = "x86_64")]
+fn remap_readonly(r: &SyscallRegs) -> u64 {
+    use crate::task::scheduler;
+    const MAYMOVE_FIXED: u64 = 3;
+    let (src, len, dst) = (r.rdi, r.rsi, r.r8);
+    if r.r10 != MAYMOVE_FIXED
+        || r.rdx != len
+        || !(4096..=65536).contains(&len)
+        || (src | len | dst) & 4095 != 0
+        || src.abs_diff(dst) < len
+        || src > (1 << 47) - len
+        || dst > (1 << 47) - len
+    {
+        return linux_err(EINVAL);
+    }
+    let Some(pd) = scheduler::current_thread_page_directory() else {
+        return linux_err(EFAULT);
+    };
+    let mut allowed = false;
+    crate::memory::vma::edit_maps(pd, |maps| {
+        allowed = [src, dst].iter().all(|&start| {
+            maps.regions.iter().any(|m| {
+                m.start <= start && m.end >= start + len && !m.shared
+                    && m.name.is_none() && m.prot == LINUX_PROT_READ as u8
+            })
+        }) && crate::memory::virtual_mem::exchange_readonly_pages(src, dst, len)
+    });
+    if !allowed {
+        crate::serial_verbose_println!("axe: denied readonly remap src={:#x} dst={:#x} len={:#x}",src,dst,len);
+        return linux_err(EACCES);
+    }
+    // Flush stale translations on every CPU before releasing old frames.
+    if crate::memory::virtual_mem::pcid_enabled() {
+        crate::arch::x86::smp::tlb_shootdown_pcid(crate::memory::virtual_mem::current_pcid());
+    } else {
+        crate::arch::x86::smp::tlb_shootdown_full();
+    }
+    let result = linux_munmap(src, len);
+    if linux_is_err(result) { result } else { dst }
 }
 
 pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
@@ -273,6 +316,8 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return 0;
         }
         LINUX_SYS_ARCH_PRCTL => regs.rdi == LINUX_ARCH_SET_FS && regs.rsi < (1u64 << 47),
+        #[cfg(target_arch = "x86_64")]
+        LINUX_SYS_MREMAP => return remap_readonly(regs),
         LINUX_SYS_MPROTECT => regs.rdx & !(LINUX_PROT_READ | LINUX_PROT_WRITE) == 0,
         LINUX_SYS_SET_TID_ADDRESS | LINUX_SYS_SIGALTSTACK => true,
         LINUX_SYS_SCHED_GETSCHEDULER => regs.rdi == 0,

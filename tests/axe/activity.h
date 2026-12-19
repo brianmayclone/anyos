@@ -212,5 +212,23 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     return 0;
   const char parsed[] = "AXE_LAYOUT_XML_OK\n";
   write(1, parsed, sizeof parsed - 1);
+  jmethodID canvas =
+      (*e)->GetStaticMethodID(e, registry_class, "checkCanvas", "()Z");
+  if (!canvas)
+    return 0;
+  if (!(*e)->CallStaticBooleanMethod(e, registry_class, canvas) ||
+      (*e)->ExceptionCheck(e))
+    return 0;
+  const char drawn[] = "AXE_CANVAS_OK\n";
+  write(1, drawn, sizeof drawn - 1);
+  jmethodID input =
+      (*e)->GetStaticMethodID(e, registry_class, "checkInput", "()Z");
+  if (!input)
+    return 0;
+  if (!(*e)->CallStaticBooleanMethod(e, registry_class, input) ||
+      (*e)->ExceptionCheck(e))
+    return 0;
+  const char inputs[] = "AXE_INPUT_EVENTS_OK\n";
+  write(1, inputs, sizeof inputs - 1);
   return 1;
 }

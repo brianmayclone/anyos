@@ -80,6 +80,47 @@ public final class LocalRegistry implements InvocationHandler {
     private static volatile Object taskToken;
     private static volatile Object mainActivity;
     private static volatile Object taskDescription;
+    public static boolean checkInput() throws Exception {
+        Class<?> motion = Class.forName("android.view.MotionEvent");
+        Object event = motion.getMethod("obtain", long.class, long.class, int.class,
+                float.class, float.class, int.class).invoke(null, 10L, 15L, 2, 17.5f, 27.0f, 0);
+        try {
+            if ((Integer) motion.getMethod("getAction").invoke(event) != 2 ||
+                    (Float) motion.getMethod("getX").invoke(event) != 17.5f ||
+                    (Float) motion.getMethod("getY").invoke(event) != 27.0f ||
+                    (Long) motion.getMethod("getEventTime").invoke(event) != 15L) return false;
+        } finally {
+            motion.getMethod("recycle").invoke(event);
+        }
+        Class<?> key = Class.forName("android.view.KeyEvent");
+        Object down = key.getConstructor(int.class, int.class).newInstance(0, 66);
+        return (Integer) key.getMethod("getAction").invoke(down) == 0 &&
+                (Integer) key.getMethod("getKeyCode").invoke(down) == 66;
+    }
+
+    // Exercise Android's software Canvas on a mutable ARGB_8888 Bitmap.
+    public static boolean checkCanvas() throws Exception {
+        Class<?> bitmap = Class.forName("android.graphics.Bitmap");
+        Class<?> config = Class.forName("android.graphics.Bitmap$Config");
+        Class<?> canvas = Class.forName("android.graphics.Canvas");
+        Class<?> paint = Class.forName("android.graphics.Paint");
+        Object image = bitmap.getMethod("createBitmap", int.class, int.class, config)
+                .invoke(null, 8, 8, config.getField("ARGB_8888").get(null));
+        Object surface = canvas.getConstructor(bitmap).newInstance(image);
+        Object brush = paint.getConstructor().newInstance();
+        paint.getMethod("setColor", int.class).invoke(brush, 0xff336699);
+        canvas.getMethod("drawRect", float.class, float.class, float.class, float.class, paint)
+                .invoke(surface, 1f, 1f, 7f, 7f, brush);
+        int[] pixels = new int[64];
+        bitmap.getMethod("getPixels", int[].class, int.class, int.class, int.class, int.class,
+                int.class, int.class).invoke(image, pixels, 0, 8, 0, 0, 8, 8);
+        for (int i = 0; i < pixels.length; i++) {
+            boolean inside = i % 8 > 0 && i % 8 < 7 && i / 8 > 0 && i / 8 < 7;
+            if (pixels[i] != (inside ? 0xff336699 : 0)) return false;
+        }
+        return true;
+    }
+
     public static boolean checkLayout(Object activity) throws Exception {
         Object resources = activity.getClass().getMethod("getResources").invoke(activity);
         Object parser = resources.getClass().getMethod("getLayout", int.class).invoke(resources, 0x7f0c0023);

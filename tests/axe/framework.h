@@ -247,6 +247,24 @@ static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
                               jobject objects[2]) {
   if (!register_queue(env) || !register_log(env) || !register_props(env))
     goto failure;
+  extern void init_android_graphics(void);
+  extern int register_android_graphics_classes(JNIEnv *);
+  extern int register_ref(JNIEnv *) __asm__(
+      "_ZN7android52register_com_android_internal_util_VirtualRefBasePtrEP7_"
+      "JNIEnv");
+  extern int register_motion(JNIEnv *) __asm__(
+      "_ZN7android33register_android_view_MotionEventEP7_JNIEnv");
+  extern int register_key(JNIEnv *) __asm__(
+      "_ZN7android30register_android_view_KeyEventEP7_JNIEnv");
+  if (register_ref(env) < 0 || register_motion(env) < 0 ||
+      register_key(env) < 0 || (*env)->ExceptionCheck(env))
+    goto failure;
+  init_android_graphics();
+  if (register_android_graphics_classes(env) != 0 ||
+      (*env)->ExceptionCheck(env))
+    goto failure;
+  const char hwui[] = "AXE_HWUI_REGISTER_OK\n";
+  write(1, hwui, sizeof hwui - 1);
   jclass looper = (*env)->FindClass(env, "android/os/Looper");
   if (!looper)
     goto failure;

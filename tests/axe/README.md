@@ -227,3 +227,25 @@ convention. This test permits up to 128 trees and 128 parsers per launch.
 It checks all eight elements, including the CoordinatorLayout root, the
 MaterialToolbar and the fragment, through Android's XmlResourceParser.
 Expect `AXE_LAYOUT_XML_OK`. Parsing does not instantiate the views.
+
+The Aegis option also stages the Android 14 SDK graphics and runtime
+libraries listed in `hwui.sha256`. Each shared library is checked at
+extraction. The set includes the SDK builds of Binder and libcutils to
+match private platform symbols. Only the pinned probe uses this runtime.
+No graphics driver or external Android process is required.
+
+Bionic reads the 100 Hz process accounting rate from AT_CLKTCK. Its
+linker publishes CFI shadow updates with fixed, equally sized remaps of
+already resident, private, read-only anonymous pages. AXE supports 1 to 16
+pages per move. The Binder fixture verifies the clock rate, a successful
+move, and rejection of writable sources, resize and Binder buffer moves.
+The separate Bionic exit-handler array growth operation is unsupported.
+Its allocation warning can still appear during dynamic library loading.
+
+`AXE_HWUI_REGISTER_OK` confirms registration of the SDK's graphics,
+reference-count and input natives. `AXE_CANVAS_OK` requires all 64 pixels
+of an Android software Canvas test to match the expected rectangle and
+transparent border. `AXE_INPUT_EVENTS_OK` checks MotionEvent coordinates,
+action, timestamp and a KeyEvent for Enter. These are isolated graphics
+and input checks. The probe does not yet draw Aegis into a visible window
+or dispatch user events to its views.

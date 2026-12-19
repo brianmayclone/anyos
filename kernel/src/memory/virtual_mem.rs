@@ -1748,6 +1748,43 @@ pub(crate) fn user_page_writable(addr: u64) -> bool {
         && (pte & PAGE_WRITABLE != 0 || pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW)
 }
 
+/// Exchange resident private read-only pages without exposing a writable
+/// destination to other threads. Both mappings retain their protections.
+/// Caller owns the VMA lock and will unmap the old range after the flush.
+pub(crate) fn exchange_readonly_pages(src: u64, dst: u64, len: u64) -> bool {
+    if !(4096..=65536).contains(&len)
+        || (src | dst | len) & 4095 != 0
+        || src.abs_diff(dst) < len
+        || src > (1 << 47) - len
+        || dst > (1 << 47) - len
+    {
+        return false;
+    }
+    let saved = lock_page_table_mutation();
+    let required = PAGE_PRESENT | PAGE_USER | page_nx_flag();
+    let forbidden = PAGE_WRITABLE | PAGE_HUGE | PTE_SHARED | PTE_COW | PTE_BORROWED;
+    let valid = [src, dst].iter().all(|&start| {
+        (0..len).step_by(4096).all(|offset| {
+            let pte = read_pte(VirtAddr::new(start + offset));
+            pte & (required | forbidden) == required
+        })
+    });
+    if valid {
+        // Both page walks succeeded above under this same lock. Swapping
+        // full leaf entries keeps each allocator reference alive.
+        for offset in (0..len).step_by(4096) {
+            let a = VirtAddr::new(src + offset);
+            let b = VirtAddr::new(dst + offset);
+            let old = read_pte(a);
+            let new = read_pte(b);
+            write_leaf_pte(a, new);
+            write_leaf_pte(b, old);
+        }
+    }
+    unlock_page_table_mutation(saved);
+    valid
+}
+
 /// Protect existing user pages. Skip holes in large lazy reservations by
 /// page-table level. Release the mutation lock between leaf tables.
 pub(crate) fn protect_user_pages(addr: u64, end: u64, prot: u64) -> bool {

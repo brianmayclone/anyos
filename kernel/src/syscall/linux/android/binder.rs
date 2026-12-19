@@ -167,13 +167,16 @@ pub(super) fn dispatch(r: &SyscallRegs) -> Option<Result<u64>> {
         LINUX_SYS_MMAP if r.r10 & LINUX_MAP_ANONYMOUS == 0 && r.r10 & LINUX_MAP_FIXED == 0 => {
             Some(map(descriptor(r.r8)?, r))
         }
-        LINUX_SYS_MPROTECT | LINUX_SYS_MUNMAP | LINUX_SYS_MADVISE | LINUX_SYS_MMAP
+        LINUX_SYS_MREMAP | LINUX_SYS_MPROTECT | LINUX_SYS_MUNMAP | LINUX_SYS_MADVISE | LINUX_SYS_MMAP
             if r.rax != LINUX_SYS_MMAP || r.r10 & LINUX_MAP_FIXED != 0 =>
         {
             let pid = scheduler::linux_process_id();
             let mut table = TABLE.lock();
             for p in table.iter_mut().filter(|p| p.pid == pid && p.mapping != 0) {
-                if r.rdi < p.mapping + p.length && r.rdi.saturating_add(r.rsi) > p.mapping {
+                let overlaps = |start: u64, len: u64| {
+                    start < p.mapping + p.length && start.saturating_add(len) > p.mapping
+                };
+                if overlaps(r.rdi, r.rsi) || (r.rax == LINUX_SYS_MREMAP && overlaps(r.r8, r.rdx)) {
                     if r.rax == LINUX_SYS_MUNMAP && r.rdi == p.mapping && r.rsi == p.length {
                         p.mapping = 0;
                         p.length = 0;

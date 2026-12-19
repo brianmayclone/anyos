@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -92,6 +93,7 @@ static void send(uint32_t cmd, int code, int flags, const void *bytes,
 }
 
 __attribute__((force_align_arg_pointer)) void _start(void) {
+  CHECK(getauxval(AT_CLKTCK) == 100);
   int probe = open("/dev/binder", O_RDWR | O_CLOEXEC | O_NONBLOCK);
   CHECK(probe >= 0);
   expect_error(probe, NULL, 0, 1);
@@ -106,6 +108,24 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   base = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_NORESERVE, fd, 0);
   CHECK(base != MAP_FAILED);
   CHECK(mprotect(base, 4096, PROT_READ | PROT_WRITE) < 0);
+  // Bionic publishes its CFI shadow using read-only fixed remaps.
+  unsigned char *src = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  unsigned char *dst =
+      mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(src != MAP_FAILED && dst != MAP_FAILED);
+  src[0] = 17;
+  src[4095] = 93;
+  unsigned int move = MREMAP_MAYMOVE | MREMAP_FIXED;
+  CHECK(mremap(src, 4096, 4096, move, dst) == MAP_FAILED);
+  CHECK(mprotect(dst, 4096, PROT_READ) == 0);
+  CHECK(mprotect(src, 4096, PROT_READ) == 0);
+  CHECK(mremap(src, 4096, 4096, move, base) == MAP_FAILED);
+  CHECK(mremap(base, 4096, 4096, move, dst) == MAP_FAILED);
+  CHECK(mremap(src, 4096, 8192, move, dst) == MAP_FAILED);
+  CHECK(mremap(src, 4096, 4096, move, dst) == dst);
+  CHECK(dst[0] == 17 && dst[4095] == 93);
+  CHECK(munmap(dst, 4096) == 0);
 #ifdef SERVER
   int dummy = 0;
   CHECK(ioctl(fd, BINDER_SET_CONTEXT_MGR, &dummy) == 0);
