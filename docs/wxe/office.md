@@ -2,7 +2,7 @@
 
 The German Microsoft 365 installer copies Word, Excel and PowerPoint
 into the Office application directory in an isolated anyOS guest.
-**Setup stops at 67%.** Two parallel tasks fail. Word and Excel
+**Setup stops at 92% during license installation.** Word and Excel
 have reached application initialization in separate launch tests. No
 document editor has opened yet.
 
@@ -19,21 +19,25 @@ document editor has opened yet.
 | Configuration | Setup resolved [Shell32 ordinal 165](https://github.com/brianmayclone/anyos/issues/585) and wrote two XML files in the Click-to-Run catalog. The run with [DOS attributes](https://github.com/brianmayclone/anyos/issues/593) and [file timestamps](https://github.com/brianmayclone/anyos/issues/598) passed the previous `ConfigurePackage` failure. |
 | Package publication | [XPath predicate support](https://github.com/brianmayclone/anyos/issues/606) cleared the XML error in `PublishPackage`. With [USERENV profile expansion](https://github.com/brianmayclone/anyos/issues/609) available, Click-to-Run selected `AppVRegistered` and advanced beyond 66%. |
 | Apply configuration | WXE created all four [symbolic links](https://github.com/brianmayclone/anyos/issues/619) in the guest. The deployment passed the earlier error 30088-45. |
-| Update initialization | [Scheduled task management](https://github.com/brianmayclone/anyos/issues/734) fails because WXE lacks `schtasks.exe`. |
+| Update initialization | The [per-user task scheduler](cli.md#scheduled-tasks) lets Office finish `INITUPDATES`. The two [machine schedules](https://github.com/brianmayclone/anyos/issues/749) remain unregistered. |
 | Licensing integration | The [software protection client](https://github.com/brianmayclone/anyos/issues/629) reports a missing service when Office opens the token store. |
 
-### Why setup stops at 67%
+### Why setup stops at 92%
 
-The first fatal error in the latest deployment came from `INITUPDATES`.
-Office tried to delete the ClickToRun Service Monitor task and enable
-Office Automatic Updates. Both calls to `System32\schtasks.exe` failed
-with error 2 (file not found). Within 100 ms of the enable attempt,
-the controller requested error **30015-16 (2)**.
+The earlier deployment stopped at 67% with error 30015-16 (2) when
+Windows could not launch `schtasks.exe`. With [WXE task support](https://github.com/brianmayclone/anyos/issues/734),
+Office launched the utility nine times and marked `INITUPDATES` complete.
+The overall progress then advanced to 78%, 81% and 92%.
 
-About six seconds later, the parallel `INTEGRATE_INSTALL` worker reported
-**0x80070424** during license installation. The same code appeared when
-the integrator tried to open the token store. Both stages need separate
-verification on a clean installation.
+The worker continued despite errors for missing tasks and unsupported
+options. Both Office update templates request LocalSystem and the highest
+available run level. The user scheduler does not grant those privileges.
+Automatic updates and service monitoring remain unverified.
+
+The license integrator exited with **0x80070424**. Setup displayed
+**30015-11 (2147943460)**. Dismissing the dialog led to an
+[unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
+in the Click-to-Run worker while the launcher continued to wait.
 
 During `INTEGRATE_INSTALL`, the licensing step runs after application
 files, registry data and virtualization links have been published. The
