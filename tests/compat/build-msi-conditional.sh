@@ -39,7 +39,19 @@ trap 'rm -rf "$work"' EXIT
         sed -i 's/\tCOPIED\tHello/\tCOPIED AND VIEW32="#32" AND VIEW64="#64" AND NOT ABSENT\tHello/' Component.idt
         msibuild multi.msi -i RegLocator.idt -i AppSearch.idt
     fi
+    if [[ ${3:-} == --registry ]]; then
+        msiinfo export multi.msi Registry >Registry.idt
+        printf 'RemoveRegistryValues\t\t2600\r\nWriteRegistryValues\t\t5000\r\n' >>InstallExecuteSequence.idt
+        printf 'APath\t1\tSOFTWARE\\anyOSMsiTest\tPath\t[#SharedFile]\tShared\r\n' >>Registry.idt
+        printf 'BVersion\t1\tSOFTWARE\\anyOSMsiTest\tVersion\t#42\tShared\r\n' >>Registry.idt
+        printf 'CMain\t1\tSOFTWARE\\anyOSMsiTest\tMain\t#xFE09\tExample\r\n' >>Registry.idt
+        msibuild multi.msi -i Registry.idt
+    fi
     msibuild multi.msi -i Component.idt -i CustomAction.idt -i InstallExecuteSequence.idt
 )
 cp "$work/multi.msi" "$out"
-bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_CONDITIONAL_MSI "${extra[@]}"
+if [[ ${3:-} == --registry ]]; then
+    bash "$src/build-pe-msi-database.sh" "$exe" --registry
+else
+    bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_CONDITIONAL_MSI "${extra[@]}"
+fi

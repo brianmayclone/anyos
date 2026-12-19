@@ -1,6 +1,6 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
-use super::transaction::{check, read, transaction, RECEIPT};
+use super::transaction::{check, read, transaction_with_publish, RECEIPT};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 
@@ -67,9 +67,23 @@ fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>, String)>, u
 // A request shares the existing pair of private pipes. Only the PE
 // caller performs registry access, preserving WOW64 views and identity.
 fn query_registry(root: u32, key: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>, u32> {
+    registry_message(root, key, name, None)
+}
+
+fn registry_message(
+    root: u32,
+    key: &str,
+    name: &str,
+    change: Option<(&super::registry::Value, bool)>,
+) -> Result<Option<(u32, Vec<u8>)>, u32> {
     let mut request = Vec::new();
+    let op = match change {
+        None => 0x52564731u32,
+        Some((_, false)) => 0x52564732u32,
+        Some((_, true)) => 0x52564733u32,
+    };
     for field in [
-        0x52564731u32,
+        op,
         root,
         key.encode_utf16().count() as u32,
         name.encode_utf16().count() as u32,
@@ -78,6 +92,11 @@ fn query_registry(root: u32, key: &str, name: &str) -> Result<Option<(u32, Vec<u
     }
     for unit in key.encode_utf16().chain(name.encode_utf16()) {
         request.extend_from_slice(&unit.to_le_bytes());
+    }
+    if let Some((v, _)) = change {
+        request.extend_from_slice(&v.kind.to_le_bytes());
+        request.extend_from_slice(&(v.data.len() as u32).to_le_bytes());
+        request.extend_from_slice(&v.data);
     }
     let mut data = request.as_slice();
     while !data.is_empty() {
@@ -96,7 +115,7 @@ fn query_registry(root: u32, key: &str, name: &str) -> Result<Option<(u32, Vec<u
         return Err(FAILED);
     }
     match status {
-        2 | 3 => Ok(None),
+        2 | 3 if change.is_none() => Ok(None),
         0 => {
             let mut value = vec![0; size];
             receive(&mut value)?;
@@ -174,6 +193,7 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
             }
         }
     }
+    options.registry = true;
     let mut package = super::plan(&db, &options).ok_or(BAD_PACKAGE)?;
     drop(db);
     let mut selected = String::new();
@@ -220,7 +240,18 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
     // Keep the source in the same transaction. Removal verifies every file,
     // the product code, cache, installation directory and receipt before unlink.
     package.files.push((cache_name(&package.code), bytes));
-    transaction(&dir, &package.files, op == 2, |_| true).map_err(|_| FAILED)
+    transaction_with_publish(
+        &dir,
+        &package.files,
+        op == 2,
+        |_| true,
+        || {
+            super::registry::apply(&package.registry, op == 2, |v, remove| {
+                registry_message(v.root, &v.key, &v.name, Some((v, remove))).is_ok()
+            })
+        },
+    )
+    .map_err(|_| FAILED)
 }
 
 pub(crate) fn run() {

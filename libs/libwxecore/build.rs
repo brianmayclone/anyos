@@ -96,7 +96,7 @@ fn build_graphics() {
         ),
         ("user32", "GetSysColor SetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetDC GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeControlPixels WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
-        ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey"),
+        ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey RegCreateKeyExW RegSetValueExW RegDeleteValueW"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),
         ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free"),

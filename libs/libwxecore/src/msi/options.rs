@@ -6,6 +6,7 @@ use alloc::{collections::BTreeMap, string::String};
 pub(super) struct Options {
     pub values: BTreeMap<String, String>,
     pub search: Option<super::appsearch::Search>,
+    pub registry: bool,
 }
 
 impl Options {

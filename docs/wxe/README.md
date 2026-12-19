@@ -76,7 +76,7 @@ wxe msi /x /check/Package Demo.MsI
 
 [WXE's native installer](https://github.com/brianmayclone/anyos/issues/577)
 accepts file-only packages with up to 512 top-level local features and 512
-[unconditional components](https://github.com/brianmayclone/anyos/issues/602).
+[components with supported conditions](https://github.com/brianmayclone/anyos/issues/816).
 The [nested sample](../../tests/compat/windows_msi_nested.wxs) places
 the second component under `Assets/Local`. All files must share a new
 application directory under `C:\Program Files (x86)`.
@@ -106,6 +106,15 @@ during AppSearch. The calling Windows process reads the requested 32-bit
 or 64-bit registry view with its existing permissions. Missing values
 leave existing properties unchanged. File and directory searches remain
 unsupported. The standalone preview does not read the live registry.
+
+The same API path supports [Registry table](https://learn.microsoft.com/en-us/windows/win32/msi/registry-table)
+value publication and removal for selected file components. It accepts
+strings, expandable strings, binary data, DWORDs and references to installed
+files. Existing values block publication. If a value changes after installation,
+removal fails and the worker attempts to restore earlier changes. Empty
+keys can remain. Registry trees, multi-string edits and arbitrary custom
+action code are outside this subset. The standalone file installer rejects
+packages requiring registry writes.
 
 WXE verifies each file after writing it and records the package SHA-256
 in a local `.wxe-msi` receipt. The receipt identifies the package for

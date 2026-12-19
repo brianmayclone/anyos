@@ -16,12 +16,16 @@ static int send_bytes(unsigned fd, const Byte *p, unsigned size) {
     return 1;
 }
 
-// AppSearch stays in the caller's registry context. Only permit an
-// explicitly selected WOW64 view and an ordinary read-only value query.
+// AppSearch and value publication stay in the caller's registry context.
+// Use the ordinary Reg APIs so WOW64 views and user rights are enforced.
 IMPORT long RegOpenKeyExW(uintptr_t, const Unit *, unsigned, unsigned, uintptr_t *);
 IMPORT long RegQueryValueExW(uintptr_t, const Unit *, unsigned *, unsigned *, void *, unsigned *);
 IMPORT long RegCloseKey(uintptr_t);
-enum { REG_QUERY = 0x52564731, MAX_REG_DATA = 8192 };
+IMPORT long RegCreateKeyExW(uintptr_t, const Unit *, unsigned, Unit *, unsigned, unsigned,
+                            void *, uintptr_t *, unsigned *);
+IMPORT long RegSetValueExW(uintptr_t, const Unit *, unsigned, unsigned, const void *, unsigned);
+IMPORT long RegDeleteValueW(uintptr_t, const Unit *);
+enum { REG_QUERY = 0x52564731, REG_PUBLISH, REG_REMOVE, MAX_REG_DATA = 8192 };
 
 static int read_bytes(unsigned fd, void *target, unsigned size) {
     Byte *p = target;
@@ -35,7 +39,7 @@ static int read_bytes(unsigned fd, void *target, unsigned size) {
     return 1;
 }
 
-static int registry_query(unsigned read_fd, unsigned write_fd) {
+static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned header[3];
     if (!read_bytes(read_fd, header, sizeof header) || (header[0] & ~0x13u) ||
         !header[1] || header[1] >= 480 || header[2] >= 480)
@@ -50,15 +54,40 @@ static int registry_query(unsigned read_fd, unsigned write_fd) {
     unsigned access = 1 | (header[0] & 16 ? 0x100 : 0x200);
     uintptr_t key;
     unsigned reply[3] = {0, 0, 0};
-    Byte *data = allocate(MAX_REG_DATA);
+    Byte *data = allocate(2 * MAX_REG_DATA);
     if (!data)
         return 0;
-    reply[0] = RegOpenKeyExW(root, path, 0, access, &key);
+    Byte *expected = data + MAX_REG_DATA;
+    unsigned change[2] = {0, 0};
+    if (op != REG_QUERY) {
+        if (!read_bytes(read_fd, change, sizeof change) || !change[0] || change[0] > 4 ||
+            change[1] > MAX_REG_DATA || !read_bytes(read_fd, expected, change[1])) {
+            discard(data);
+            return 0;
+        }
+        access |= 2;
+    }
+    if (op == REG_PUBLISH)
+        reply[0] = RegCreateKeyExW(root, path, 0, NULL, 0, access, NULL, &key, NULL);
+    else
+        reply[0] = RegOpenKeyExW(root, path, 0, access, &key);
     if (!reply[0]) {
         reply[2] = MAX_REG_DATA;
         reply[0] = RegQueryValueExW(key, name, NULL, reply + 1, data, reply + 2);
+        // Never replace an existing value or delete a modified registration.
+        if (op == REG_PUBLISH) {
+            reply[0] = reply[0] == 2 ? RegSetValueExW(key, name, 0, change[0], expected, change[1])
+                                     : 183;
+        } else if (op == REG_REMOVE) {
+            int matches = !reply[0] && reply[1] == change[0] && reply[2] == change[1];
+            for (unsigned i = 0; matches && i < reply[2]; ++i)
+                matches = data[i] == expected[i];
+            reply[0] = matches ? RegDeleteValueW(key, name) : 13;
+        }
         RegCloseKey(key);
     }
+    if (op != REG_QUERY)
+        reply[2] = 0;
     if (reply[0])
         reply[2] = 0;
     int ok = reply[2] <= MAX_REG_DATA && send_bytes(write_fd, (const Byte *)reply, sizeof reply) &&
@@ -95,9 +124,13 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
             ok = 0;
             break;
         }
-        if (status != REG_QUERY)
+        if (status < REG_QUERY || status > REG_REMOVE)
             break;
-        ok = registry_query(out[0], in[1]);
+        if (status != REG_QUERY && action != 1 && action != 2) {
+            ok = 0;
+            break;
+        }
+        ok = registry_request(out[0], in[1], status);
     }
     CloseHandle(in[1]);
     if (!ok)

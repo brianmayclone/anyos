@@ -13,7 +13,7 @@ printf '%s\n' 'MsiGetProductInfoW @70 NONAME' 'MsiLocateComponentW @90 NONAME' \
     'MsiQueryFeatureStateW @111 NONAME' 'MsiQueryProductStateW @113 NONAME' \
     'MsiSetInternalUI @141 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiApplyPatchW @175 NONAME' 'MsiProvideAssemblyW @226 NONAME' >>"$work/msi.def"
-printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegCreateKeyExW RegSetValueExW RegCloseKey >"$work/advapi32.def"
+printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegCreateKeyExW RegSetValueExW RegQueryValueExW RegDeleteValueW RegCloseKey >"$work/advapi32.def"
 for dll in kernel32 msi advapi32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done
@@ -21,6 +21,7 @@ out=$1
 shift
 source=windows_msi_database.c
 if [[ ${1:-} == --install ]]; then source=windows_msi_install.c; shift; fi
+if [[ ${1:-} == --registry ]]; then source=windows_msi_registry.c; shift; fi
 if [[ ${1:-} == --features ]]; then source=windows_msi_features.c; shift; fi
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror "$@" -c "$(dirname "$0")/$source" -o "$work/test.obj"

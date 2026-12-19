@@ -61,7 +61,17 @@ pub(crate) fn transaction(
     dir: &str,
     files: &[(alloc::string::String, Vec<u8>)],
     remove: bool,
+    progress: impl FnMut(usize) -> bool,
+) -> Result<(), &'static str> {
+    transaction_with_publish(dir, files, remove, progress, || true)
+}
+
+pub(super) fn transaction_with_publish(
+    dir: &str,
+    files: &[(alloc::string::String, Vec<u8>)],
+    remove: bool,
     mut progress: impl FnMut(usize) -> bool,
+    publish: impl FnOnce() -> bool,
 ) -> Result<(), &'static str> {
     // Build the entire tree before touching disk. Prefix conflicts and
     // case aliases must not create ambiguous paths on exFAT.
@@ -149,6 +159,9 @@ pub(crate) fn transaction(
                 }
                 changed_dirs.push(path);
             }
+        }
+        if !publish() {
+            return Err(IO);
         }
         Ok(())
     })();

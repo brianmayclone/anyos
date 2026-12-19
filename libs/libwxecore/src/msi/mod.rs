@@ -4,6 +4,7 @@ use compound::{long, word, Streams};
 mod appsearch;
 mod compound;
 mod options;
+mod registry;
 mod sequence;
 pub use sequence::Preview;
 
@@ -33,6 +34,7 @@ pub(crate) mod transaction;
 pub(crate) mod worker;
 
 pub struct Package {
+    registry: Vec<registry::Value>,
     pub name: String,
     pub code: String,
     pub features: Vec<(String, bool)>,
@@ -398,6 +400,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!Property"
                     | "!Directory"
                     | "!CustomAction"
+                    | "!Registry"
                     | "!RegLocator"
                     | "!AppSearch"
                     | "!File"
@@ -434,6 +437,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let preview = sequence::cost(db, options, true)?;
     let mut install = false;
     let mut finalized = false;
+    let mut publish = false;
+    let mut unpublish = false;
     for step in sequence::steps(db, &pool)? {
         let property = preview.property_actions.contains(&step.name);
         if (!property && !step.condition.is_empty()) || step.order <= 0 {
@@ -448,6 +453,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             }
             "CostFinalize" => finalized = true,
             "AppSearch" if !finalized => {}
+            "RemoveRegistryValues" if !install => unpublish = true,
+            "WriteRegistryValues" if install => publish = true,
             "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
             | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures" | "RemoveFiles"
             | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
@@ -485,6 +492,11 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         }
     }
     let (directory, paths) = targets(db, &pool, &selection, &preview.components)?;
+    let registry_rows = db.get("!Registry").is_some_and(|t| !t.is_empty());
+    if registry_rows && (!options.registry || !publish || !unpublish) {
+        return None;
+    }
+    let mut installed = BTreeMap::new();
     let mut missing = paths.clone();
     let media = db.get("!Media")?;
     if !matches!(media.len(), 12 | 14) || word(media, 0)? != 0x8001 {
@@ -561,13 +573,31 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             }
         }
         if *active {
+            if registry_rows {
+                let target = alloc::format!(
+                    r"C:\Program Files (x86)\{}\{}",
+                    directory,
+                    path.replace('/', "\\")
+                );
+                if installed.insert(id, target).is_some() {
+                    return None;
+                }
+            }
             files.push((path, bytes));
         }
     }
     if files.is_empty() || !missing.is_empty() {
         return None;
     }
+    let registry = registry::plan(
+        db,
+        &pool,
+        prop("ALLUSERS"),
+        |c| paths.get(c).map(|p| p.2),
+        &installed,
+    )?;
     Some(Package {
+        registry,
         name: name.into(),
         code: code.into(),
         features: selection
