@@ -12,7 +12,7 @@ printf '%s\n' 'MsiCreateRecord @17 NONAME' 'MsiRecordGetFieldCount @115 NONAME' 
     'MsiRecordGetInteger @116 NONAME' 'MsiRecordIsNull @119 NONAME' \
     'MsiRecordSetInteger @121 NONAME' 'MsiRecordSetStringA @124 NONAME' \
     'MsiRecordSetStringW @125 NONAME' 'MsiRecordClearData @167 NONAME' >>"$work/msi.def"
-printf '%s\n' 'MsiDatabaseGetPrimaryKeysW @26 NONAME' 'MsiGetPropertyA @73 NONAME' \
+printf '%s\n' 'MsiDatabaseGetPrimaryKeysW @26 NONAME' 'MsiGetPropertyA @73 NONAME' 'MsiGetComponentStateW @51 NONAME' \
     'MsiOpenPackageW @94 NONAME' 'MsiSetPropertyW @145 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiFormatRecordW @171 NONAME' 'MsiProcessMessage @103 NONAME' \
     'MsiSetExternalUIW @137 NONAME' >>"$work/msi.def"

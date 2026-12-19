@@ -107,6 +107,14 @@ unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *valu
     return finish(0);
 }
 
+static int same_property(const Unit *a, const Unit *b) {
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
 unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsigned *size) {
     if (!name || !*name || !size)
         return INVALID;
@@ -122,6 +130,9 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
         value = change->text;
         while (*value++)
             ;
+    } else if (same_property(name, L"WindowsFolder")) {
+        // Keep the standard directory in sync with WXE costing and AppSearch.
+        value = L"C:\\Windows\\";
     } else {
         struct Database *db = s->db;
         struct Stream table = session->properties;
@@ -254,5 +265,51 @@ unsigned API MsiDatabaseGetPrimaryKeysW(unsigned h, const Unit *name, unsigned *
         discard(fields[i].text);
     discard(fields);
     return finish(status);
+}
+// OpenPackage sessions have no costed transaction yet. Installed state
+// is product-specific, while the requested action remains undetermined.
+int API MsiGetComponentStateW(unsigned handle, const Unit *name, int *installed, int *action) {
+    if (!name || !*name || !installed || !action)
+        return INVALID;
+    *installed = STATE_UNKNOWN;
+    *action = STATE_UNKNOWN;
+    unsigned db = MsiGetActiveDatabase(handle);
+    if (!db)
+        return BAD_HANDLE;
+    unsigned params = MsiCreateRecord(1), view = 0, row = 0;
+    unsigned result = params ? MsiRecordSetStringW(params, 1, name) : NO_MEMORY;
+    if (!result)
+        result = MsiDatabaseOpenViewW(db,
+                    L"SELECT `ComponentId` FROM `Component` WHERE `Component`=?", &view);
+    if (!result)
+        result = MsiViewExecute(view, params);
+    if (!result) {
+        result = MsiViewFetch(view, &row);
+        if (result == NO_MORE)
+            result = UNKNOWN_COMPONENT;
+    }
+    Unit component[39], product[39];
+    unsigned n = 39;
+    if (!result)
+        result = MsiRecordGetStringW(row, 1, component, &n);
+    if (!result && n) {
+        n = 39;
+        result = MsiGetPropertyW(handle, L"ProductCode", product, &n);
+        if (!result) {
+            int state = MsiGetComponentPathW(product, component, NULL, NULL);
+            if (state == STATE_INVALID || state == STATE_BAD_CONFIG)
+                result = BAD_CONFIG;
+            else
+                *installed = state == STATE_UNKNOWN ? STATE_ABSENT : state;
+        }
+    } else if (!result) {
+        // Components without an identifier are never registered.
+        *installed = STATE_ABSENT;
+    }
+    MsiCloseHandle(row);
+    MsiCloseHandle(view);
+    MsiCloseHandle(params);
+    MsiCloseHandle(db);
+    return result;
 }
 #endif

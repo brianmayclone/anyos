@@ -24,6 +24,7 @@ typedef int (*MessageHandler)(void *, unsigned, const Unit *);
 IMPORT MessageHandler MsiSetExternalUIW(MessageHandler, unsigned, void *);
 IMPORT int MsiProcessMessage(unsigned, unsigned, unsigned);
 IMPORT unsigned MsiFormatRecordW(unsigned, unsigned, Unit *, unsigned *);
+IMPORT unsigned MsiGetComponentStateW(unsigned, const Unit *, int *, int *);
 IMPORT unsigned MsiRecordGetStringW(unsigned, unsigned, Unit *, unsigned *);
 IMPORT unsigned MsiDatabaseIsTablePersistentW(unsigned, const Unit *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -171,7 +172,23 @@ static void messages(unsigned package) {
         MsiFormatRecordW(package, record, text, &n) != 6)
         ExitProcess(65);
 }
-static void ansi(void) {
+static void component_state(unsigned package, unsigned db) {
+    unsigned v, row, n = 256;
+    Unit name[256];
+    int installed, action;
+    if (MsiGetComponentStateW(package, L"MissingComponent", &installed, &action) != 1607 ||
+        installed != -1 || action != -1 ||
+        MsiDatabaseOpenViewW(db, L"SELECT `Component` FROM `Component`", &v) ||
+        MsiViewExecute(v, 0) || MsiViewFetch(v, &row) ||
+        MsiRecordGetStringW(row, 1, name, &n) || !n ||
+        MsiGetComponentStateW(package, name, &installed, &action) ||
+        installed != 2 || action != -1 ||
+        MsiGetComponentStateW(package, name, &installed, 0) != 87 ||
+        MsiGetComponentStateW(db, name, &installed, &action) != 6 ||
+        MsiCloseHandle(row) || MsiCloseHandle(v))
+        ExitProcess(84);
+}
+static void ansi(unsigned db) {
     unsigned package, n = 0;
     char text[39];
     if (MsiOpenPackageW(PACKAGE, &package) ||
@@ -182,12 +199,12 @@ static void ansi(void) {
         text[37] != '}' || text[38] || MsiSetPropertyW(package, L"Flag", L"7") ||
         MsiGetPropertyA(package, "Flag", text, &n) || n != 1 || text[0] != '7' || text[1])
         ExitProcess(56);
+    component_state(package, db);
     messages(package);
     if (MsiCloseHandle(package))
         ExitProcess(57);
 }
 void mainCRTStartup(void) {
-    ansi();
     records();
     unsigned db = 0, v = 0;
     if (!MsiOpenDatabaseW(L"C:\\no-such-msi-file.msi", 0, &db) || db)
@@ -199,6 +216,7 @@ void mainCRTStartup(void) {
         ExitProcess(3);
     if (!MsiDatabaseOpenViewW(db, L"SELECT * FROM `Property` WHERE", &v) || v)
         ExitProcess(4);
+    ansi(db);
     bound_query(db);
     key_names(db);
     check(db, L"SELECT * FROM `Property`", PROPERTIES, 1);
