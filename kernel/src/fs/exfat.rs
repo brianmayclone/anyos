@@ -4055,6 +4055,25 @@ impl ExFatFsDriver {
         (self.stats_total_bytes, free)
     }
 
+    /// Nonblocking plan for use under the VFS metadata lock. NoFatChain
+    /// streams are arithmetic. For a FAT chain only the first cluster or
+    /// the exact cluster named by a valid seek hint can skip FAT access.
+    pub(super) fn try_inline_read_plan(
+        &self, inode: u32, size: u64, pos: u64, len: usize, hint: Option<(u64, u32)>,
+    ) -> Option<ExFatReadPlan> {
+        let fs = self.inner.try_lock()?;
+        if !decode_inode(inode).1 {
+            let cluster = fs.cluster_size() as u64;
+            let base = pos - pos % cluster;
+            if len as u64 > cluster - (pos - base)
+                || (base != 0 && !matches!(hint, Some((at, id)) if at == base && id >= 2))
+            {
+                return None;
+            }
+        }
+        Some(fs.get_file_read_plan_range(inode, size, pos, len, hint))
+    }
+
     /// Borrow the inner FS directly — escape hatch for the few VFS
     /// call sites that still use exFAT-specific APIs (cluster-based
     /// directory traversal, parent_cluster tracking in OpenFile, …)

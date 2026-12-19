@@ -24,11 +24,15 @@ const EAGAIN_SENTINEL: u32 = u32::MAX - 10;
 pub(crate) fn with_read_buffer<T>(len: usize, read: impl FnOnce(&mut [u8]) -> T) -> T {
     use crate::sync::mutex::Mutex;
     const PAGE: usize = 4096;
-    static BUFFERS: [Mutex<[u8; PAGE]>; 16] = [const { Mutex::new([0; PAGE]) }; 16];
+    // Keep the copied page aligned and separate from the lock metadata.
+    #[repr(align(64))]
+    struct ReadBuffer([u8; PAGE]);
+    static BUFFERS: [Mutex<ReadBuffer>; 16] =
+        [const { Mutex::new(ReadBuffer([0; PAGE])) }; 16];
     if len <= PAGE {
         let slot = crate::arch::hal::cpu_id() % BUFFERS.len();
         if let Some(mut page) = BUFFERS[slot].try_lock() {
-            let buf = &mut page[..len];
+            let buf = &mut page.0[..len];
             buf.fill(0);
             return read(buf);
         }

@@ -33,7 +33,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::{Deref, DerefMut};
 use core::panic::Location;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Maximum number of simultaneously open file descriptors (system-wide).
 const MAX_OPEN_FILES: usize = 1024;
@@ -41,11 +41,37 @@ const MAX_OPEN_FILES: usize = 1024;
 // An exFAT append can drop VFS for disk I/O. Serialize its snapshot,
 // execution and completion with writers, metadata commits and final close
 // on that slot. Always take ONE slot lock before VFS, never in reverse.
-static SLOT_WRITERS: [Mutex<()>; MAX_OPEN_FILES] = [const { Mutex::new(()) }; MAX_OPEN_FILES];
+// These gates protect no inline data and need no owner diagnostics. Keep
+// the same yielding backoff as Mutex, without taking two additional
+// interrupt-disabling spinlocks for every seek or read.
+struct SlotGate { held: AtomicBool }
+struct SlotWriter(&'static SlotGate);
 
-fn slot_writer(slot_id: FileDescriptor) -> Result<MutexGuard<'static, ()>, FsError> {
+impl SlotGate {
+    fn lock(&'static self) -> SlotWriter {
+        let mut attempts = 0;
+        while self.held.load(Ordering::Relaxed)
+            || self.held.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err()
+        {
+            crate::task::scheduler::contention_backoff(&mut attempts);
+        }
+        SlotWriter(self)
+    }
+}
+
+impl Drop for SlotWriter {
+    fn drop(&mut self) {
+        self.0.held.store(false, Ordering::Release);
+    }
+}
+
+static SLOT_WRITERS: [SlotGate; MAX_OPEN_FILES] =
+    [const { SlotGate { held: AtomicBool::new(false) } }; MAX_OPEN_FILES];
+
+fn slot_writer(slot_id: FileDescriptor) -> Result<SlotWriter, FsError> {
     Ok(SLOT_WRITERS.get(slot_id as usize).ok_or(FsError::BadFd)?.lock())
 }
+
 const EXFAT_APPEND_BUFFER_MAX: usize = 256 * 1024;
 // Read-ahead window/cap tuning. `pub(crate)` so the kunit `vfs_readahead`
 // suite asserts the *policy* (min window, doubling, per-tier caps) against these
@@ -3639,9 +3665,9 @@ pub fn decref(slot_id: u32) {
 
 fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<DetachedReadPrep, FsError> {
 
+    let writer = slot_writer(slot_id)?;
+    let mut vfs = lock_after_append(slot_id, &writer)?;
     let (fs_id, path, position, size, inode, backend, seek_hint, readahead_state) = {
-        let writer = slot_writer(slot_id)?;
-        let vfs = lock_after_append(slot_id, &writer)?;
         if len == 0 {
             return Ok(DetachedReadPrep::Eof);
         }
@@ -3715,6 +3741,39 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
             plan_len: reserved,
         }
     };
+
+    // A cached single extent needs neither FAT traversal nor allocation.
+    // Reserve its cursor while the original snapshot is still locked. Never
+    // wait on the driver or do device I/O while holding the global lock.
+    if let DetachedReadBackend::ExFat(driver) = &backend {
+        if let Some(plan) = driver.try_inline_read_plan(
+            inode, size, position, readahead.plan_len, seek_hint,
+        ) {
+            let file = vfs.as_mut().and_then(|state| state.open_files[slot_id as usize].as_mut())
+                .ok_or(FsError::BadFd)?;
+            file.position = position + reserved as u64;
+            file.readahead = readahead.state;
+            if plan.hint_cluster >= 2 && readahead.plan_len == reserved {
+                file.seek_cache_offset = plan.hint_offset;
+                file.seek_cache_cluster = plan.hint_cluster;
+            }
+            return Ok(DetachedReadPrep::Ready(DetachedRead {
+                backend,
+                exfat_plan: Some(plan),
+                exfat_prefetch: readahead.prefetch,
+                inode,
+                position,
+                size,
+                reserved,
+                path,
+                exfat_read_hint: None,
+            }));
+        }
+    }
+    // Keep this descriptor serialized through the cursor reservation.
+    // Otherwise a sibling read can advance the shared position during
+    // FAT traversal and make the validation below spuriously return BadFd.
+    drop(vfs);
 
     let (exfat_plan, exfat_read_hint) = match &backend {
         DetachedReadBackend::ExFat(driver) => {
@@ -3809,16 +3868,12 @@ fn positional_read_lock(slot_id: FileDescriptor) -> Result<VfsLockGuard, FsError
 }
 
 fn prepare_detached_read_at(
+    vfs: VfsLockGuard,
     slot_id: FileDescriptor,
     offset: u64,
     len: usize,
 ) -> Result<DetachedReadPrep, FsError> {
-    if len == 0 {
-        return Ok(DetachedReadPrep::Eof);
-    }
-
     let (path, size, inode, backend, seek_hint) = {
-        let vfs = positional_read_lock(slot_id)?;
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
         let file = state
             .open_files
@@ -3857,6 +3912,7 @@ fn prepare_detached_read_at(
         (path, file.size, file.inode, backend, hint)
     };
 
+    drop(vfs);
     if offset >= size {
         return Ok(DetachedReadPrep::Eof);
     }
@@ -4405,7 +4461,7 @@ fn finish_exfat_append_flush(
 
 // Reuse the metadata lock on a clean slot. Keep writer-before-VFS lock
 // ordering and release the global lock before flushing buffered data.
-fn lock_after_append(slot_id: FileDescriptor, writer: &MutexGuard<'_, ()>) -> Result<VfsLockGuard, FsError> {
+fn lock_after_append(slot_id: FileDescriptor, writer: &SlotWriter) -> Result<VfsLockGuard, FsError> {
     let vfs = vfs_lock();
     let file = vfs.as_ref().ok_or(FsError::IoError)?.open_files
         .get(slot_id as usize).and_then(Option::as_ref).ok_or(FsError::BadFd)?;
@@ -4424,7 +4480,7 @@ fn flush_exfat_append_buffer(slot_id: FileDescriptor) -> Result<(), FsError> {
 
 fn flush_exfat_append_locked(
     slot_id: FileDescriptor,
-    _writer: &MutexGuard<'_, ()>,
+    _writer: &SlotWriter,
 ) -> Result<(), FsError> {
     // The slot writer stays held across both snapshots. Keep the
     // authoritative buffer intact until the disk write succeeds.
@@ -4456,7 +4512,7 @@ fn flush_exfat_append_locked(
 fn prepare_exfat_append_buffer_write(
     slot_id: FileDescriptor,
     buf: &[u8],
-    writer: &MutexGuard<'_, ()>,
+    writer: &SlotWriter,
 ) -> Result<ExFatAppendBufferWrite, FsError> {
     if buf.is_empty() {
         return Ok(ExFatAppendBufferWrite::NotApplicable);
@@ -4787,7 +4843,32 @@ pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<u
     if let Some(file) = tmpfs::get(slot_id) { return file.read(Some(offset), buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_mut_ptr(), buf.len(), false) { return result; }
-    match prepare_detached_read_at(slot_id, offset, buf.len())? {
+    if buf.is_empty() {
+        return Ok(0);
+    }
+    let vfs = positional_read_lock(slot_id)?;
+    // A small positional read on the root exFAT volume needs no cursor
+    // reservation or rollback. Use a self-contained plan, without copying
+    // a path or taking a driver reference for every single page.
+    #[cfg(target_arch = "x86_64")]
+    if buf.len() <= 4096 {
+        let state = vfs.as_ref().ok_or(FsError::IoError)?;
+        let file = state.open_files[slot_id as usize].as_ref().ok_or(FsError::BadFd)?;
+        if file.fs_id == 3 {
+            if offset >= file.size {
+                return Ok(0);
+            }
+            let driver = state.exfat_fs.as_ref().ok_or(FsError::IoError)?;
+            let len = buf.len().min((file.size - offset) as usize);
+            let hint = (file.seek_cache_cluster >= 2 && file.seek_cache_offset <= offset)
+                .then_some((file.seek_cache_offset, file.seek_cache_cluster));
+            if let Some(plan) = driver.try_inline_read_plan(file.inode, file.size, offset, len, hint) {
+                drop(vfs);
+                return plan.read_at(offset, &mut buf[..len]);
+            }
+        }
+    }
+    match prepare_detached_read_at(vfs, slot_id, offset, buf.len())? {
         DetachedReadPrep::Eof => Ok(0),
         DetachedReadPrep::Ready(plan) => {
             #[cfg(target_arch = "x86_64")]

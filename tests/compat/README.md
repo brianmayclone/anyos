@@ -467,3 +467,18 @@ sich wegen unterschiedlicher Systemaufrufe und Puffer nicht einfach addieren.
 `readcache` prüft zusätzlich vollständige Seiten an wechselnden Positionen,
 einen seitenübergreifenden Zielpuffer, einen schreibgeschützten Zielbereich
 und den erneuten Lesezugriff nach Wiederherstellung der Schreibrechte.
+
+### Gemeinsame Dateiposition nach fork
+
+```sh
+cc -static -O2 -Wall -Wextra tests/compat/linux_shared_cursor.c -o build/anycompare/shared
+build/anycompare/shared
+```
+
+Dasselbe Programm in das private Overlay nach
+`/System/var/lxe/rootfs/opt/shared` kopieren. Im Gast mehrmals
+`lxe run /opt/shared` ausführen. Eltern- und Kindprozess lesen über denselben
+geerbten Deskriptor 2.048 nummerierte Blöcke von jeweils 4 KiB. Ein gemeinsam
+genutzter Zähler pro Block deckt doppelte oder fehlende Lesezugriffe auf.
+Zusätzliche `pread`-Aufrufe dürfen die gemeinsame Dateiposition nicht
+verändern. Erwartet werden `CURSOR_OK` und Exitcode 0.
