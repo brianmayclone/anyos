@@ -273,6 +273,9 @@ def process_result(output, timed_out, timeout=60):
         rb"|WXE(?P<bits>32|64): unhandled exception (?P<exception>0x[0-9a-fA-F]{8})"
         rb"(?: delay import (?P<delay>[a-zA-Z0-9._?@$-]{1,100}"
         rb"(?:!(?:[a-zA-Z0-9._?@$-]{1,100}|#[0-9]{1,5}))?)(?=\r?\n|$))?"
+        rb"(?: C\+\+ stage (?P<stage>catch-boundary|cleanup|dispatch|handler|orphan-rethrow|"
+        rb"recursion|stack-end|terminate|unwind)(?: C\+\+ type (?P<type>[a-zA-Z0-9._?@$-]{1,100}))?"
+        rb"(?=\r?\n|$))?"
         rb"|(?P<crash>--- Thread Crash Report ---)"
         rb"|(?P<abort>WXE32: abort(?:\r?\n|$))")
     failure = bool(missing)
@@ -289,6 +292,11 @@ def process_result(output, timed_out, timeout=60):
             result += f"  {arch}unhandled {event['exception'].decode('ascii')}"
             if event["bits"] == b"64" and event["delay"]:
                 result += f"  delay import {event['delay'].decode('ascii')}"
+            if (event["bits"] == b"64" and event["stage"] and
+                    event["exception"].lower() == b"0xe06d7363"):
+                result += f"  C++ stage {event['stage'].decode('ascii')}"
+                if event["type"]:
+                    result += f"  type {event['type'].decode('ascii')}"
         elif event["crash"]:
             result += "  guest thread crashed"
         else:

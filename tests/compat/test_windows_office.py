@@ -8,6 +8,16 @@ from windows_office import RETAIL_LAUNCH, diagnose, installer_timeout, process_r
 
 
 class InstallerResult(unittest.TestCase):
+    def test_cpp_failure_stage_and_type(self):
+        prefix = b"WXE64: unhandled exception 0xe06d7363 C++ stage terminate C++ type "
+        result, ok = process_result(prefix + b".?AVOException@@\r\n", True)
+        self.assertFalse(ok)
+        self.assertIn("C++ stage terminate  type .?AVOException@@", result)
+        for malformed in (b"folder/file", b"A" * 101, b"Type extra"):
+            result, ok = process_result(prefix + malformed + b"\n", True)
+            self.assertFalse(ok)
+            self.assertNotIn("C++ stage", result)
+
     def test_deployment_budget(self):
         target = "setup.exe /configure odt.xml"
         self.assertEqual(installer_timeout(target, True, None), 1800)
