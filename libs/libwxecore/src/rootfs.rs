@@ -59,6 +59,7 @@ uxtheme.dll
 imm32.dll
 winspool.drv
 ws2_32.dll
+winmm.dll
 msi.dll
 normaliz.dll
 rpcrt4.dll
@@ -1425,6 +1426,7 @@ kernel32.dll!WxeCurrentPrincipal=win32:security:principal
 kernel32.dll!WxeRestartList=win32:restart-list
 kernel32.dll!WxeRandomStrong=win32:security:random
 kernel32.dll!WxeMemoryStats=win32:system:memory
+kernel32.dll!WxePlayback=win32:audio:playback
 kernel32.dll!GlobalMemoryStatusEx=forward:kernelbase.dll!GlobalMemoryStatusEx
 kernel32.dll!GetPhysicallyInstalledSystemMemory=forward:kernelbase.dll!GetPhysicallyInstalledSystemMemory
 kernel32.dll!GetSystemPowerStatus=forward:kernelbase.dll!GetSystemPowerStatus
@@ -2114,6 +2116,7 @@ const BASE_DLLS: &[&str] = &[
     "imm32.dll",
     "winspool.drv",
     "ws2_32.dll",
+    "winmm.dll",
     "msi.dll",
     "normaliz.dll",
     "rpcrt4.dll",
@@ -2346,6 +2349,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             include_bytes!(concat!(env!("OUT_DIR"), "/secur32.dll")).to_vec()
         } else if *dll == "oleaut32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/oleaut32.dll")).to_vec()
+        } else if *dll == "winmm.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/winmm.dll")).to_vec()
         } else if *dll == "ws2_32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()
         } else if *dll == "msi.dll" {

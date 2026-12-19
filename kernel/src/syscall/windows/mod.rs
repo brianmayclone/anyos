@@ -366,6 +366,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             | WXE_NT_QUERY_SYSTEM_TIME
             | WXE_NT_DELAY_EXECUTION
             | 0x02a0 | 0x02db | 0x02c1 // Child and local RPC polls can run once per millisecond.
+            | 0x02e4 // WinMM writes and drain polls run continuously during playback.
             | 0x02b2 | 0x02b3 // OutputDebugStringA/W already log their payload
             // Translation and procedure lookup run for each dispatched message.
             // Keep window registration, creation and destruction in the trace.
@@ -482,6 +483,20 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a4);
         }
         WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
+        // WinMM playback shares the native per-process queue. Expose only
+        // playback, never master gain or another application's stream.
+        0x02e4 => {
+            if !super::syscall_capability_allowed(super::SYS_AUDIO_CTL)
+                || !super::syscall_capability_allowed(super::SYS_AUDIO_WRITE)
+            {
+                return u32::MAX as u64;
+            }
+            return match a1 {
+                0 | 4 | 5 => super::handlers::sys_audio_ctl(a1 as u32, 0, 0),
+                1 if a3 <= 16384 && a3 % 4 == 0 => super::handlers::sys_audio_write(a2, a3 as u32),
+                _ => u32::MAX,
+            } as u64;
+        }
         0x02fe => return release_module(a1),
         WXE_PRIV_CREATE_FILE_A => return wxe_create_file(regs, a1, a2, false),
         WXE_PRIV_CREATE_FILE_W => return wxe_create_file(regs, a1, a2, true),

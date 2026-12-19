@@ -83,7 +83,7 @@ def play(args, work, card):
     return wav
 
 
-def analyze(wav, *, lxe=False):
+def analyze(wav, *, lxe=False, wxe=False):
     """Classify both channels by spectral energy in 10 ms windows."""
     with wave.open(str(wav), "rb") as w:
         check((w.getframerate(), w.getsampwidth(), w.getnchannels()) == (48000, 2, 2),
@@ -95,6 +95,8 @@ def analyze(wav, *, lxe=False):
     n = 480
     expected = [(400, 800), (600, 600)] if lxe else TONES + [(900, 900)]
     durations = (2000, 2000) if lxe else (600, 600, 600, 400)
+    if wxe:
+        expected, durations = [(400, 800)], (2000,)
     freqs = {f for pair in expected for f in pair}
     tables = {f: [[trig(math.tau * i * f / 48000) for i in range(n)]
                   for trig in (math.cos, math.sin)] for f in freqs}
@@ -119,6 +121,8 @@ def analyze(wav, *, lxe=False):
     known = [pair for pair in blocks if pair in expected]
     check(known == sorted(known, key=expected.index), "unexpected tone order or repeated samples")
     spans = [(0, 0), (1, 1)] if lxe else [(0, 2)]
+    if wxe:
+        spans = [(0, 0)]
     for first, last in spans:
         start = blocks.index(expected[first])
         stop = len(blocks) - blocks[::-1].index(expected[last])
@@ -138,7 +142,12 @@ def main():
     parser.add_argument("--card", choices=CARDS)
     parser.add_argument("--lxe-result", type=Path,
                         help="analyze an offline LXE stereo and mono WAV sink from lxe_alsa.c")
+    parser.add_argument("--wxe-result", type=Path,
+                        help="analyze a Win64 waveOut WAV sink from winmm.c")
     args = parser.parse_args()
+    if args.wxe_result:
+        analyze(args.wxe_result, wxe=True)
+        return
     if args.lxe_result:
         analyze(args.lxe_result, lxe=True)
         return

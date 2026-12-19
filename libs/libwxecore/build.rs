@@ -109,7 +109,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeExpandProfileEnvironment WxeRandomStrong WxeMemoryStats WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
+            "GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeExpandProfileEnvironment WxeRandomStrong WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
         ("user32", "GetSysColor WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetDC GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeWindowProgress WxeControlPixels WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
@@ -238,6 +238,7 @@ fn build_graphics() {
         "secur32",
         "locale",
         "ws2_32",
+        "winmm",
         "msi",
     ] {
         let file = match source {
@@ -286,6 +287,7 @@ fn build_graphics() {
             "secur32" => "/base:0x231000000",
             "locale" => "/base:0x232000000",
             "ws2_32" => "/base:0x233000000",
+            "winmm" => "/base:0x236000000",
             "msi" => "/base:0x234000000",
             "automation" => "/base:0x235000000",
             _ => {
@@ -305,7 +307,7 @@ fn build_graphics() {
             &format!("/out:{source}.dll"),
             &obj,
         ]);
-        if matches!(source, "secur32" | "locale") {
+        if matches!(source, "secur32" | "locale" | "winmm") {
             dll.arg("kernel32.lib");
         }
         if matches!(source, "ws2_32" | "msi" | "oleaut32") {

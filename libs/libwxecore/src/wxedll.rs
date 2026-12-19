@@ -381,6 +381,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:security:principal" => priv_syscall_stub(0x02aa),
         "win32:security:random" => priv_syscall_stub(0x02af),
         "win32:system:memory" => priv_syscall_stub(0x02b0),
+        "win32:audio:playback" => priv_syscall_stub(0x02e4),
         "win32:security:local-user" => priv_syscall_stub(0x02ab),
         "win32:security:local-host" => priv_syscall_stub(0x02ac),
         "crt:localeconv" => return_u64(WXE_CRT_SCRATCH_BASE + 0x680),

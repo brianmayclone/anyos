@@ -137,3 +137,26 @@ und 800 Hz rechts. Die zweite umfasst 88 200 Monoframes bei 44,1 kHz.
 ALSA wandelt sie auf 48 kHz um und gibt auf beiden Kanälen 600 Hz aus.
 Für beide Spuren prüft die Auswertung die Dauer von je zwei Sekunden
 mit 20 ms Toleranz, die Kanalbelegung, die Reihenfolge und Aussetzer.
+
+## WXE WinMM (PE32+)
+
+Der Test benötigt einen aktuellen Kernel und den dazugehörigen WXE-Build.
+`OUT` bezeichnet den zugehörigen Cargo-Ordner `libwxecore-*/out` mit
+`winmm.lib` und `kernel32.lib`.
+
+```sh
+clang -target x86_64-windows-msvc -O2 -ffreestanding -c tests/audio/winmm.c -o build/tone.obj
+lld-link /entry:start /subsystem:console /nodefaultlib /out:build/tone.exe build/tone.obj "$OUT/winmm.lib" "$OUT/kernel32.lib"
+```
+
+`build/tone.exe` als `/System/bin/tone.exe` in ein privates Overlay einspielen.
+Mit AC97 und privater WAV-Ausgabe starten. Im Gast als Standardnutzer
+`wxe setup` und danach `wxe run /System/bin/tone.exe` aufrufen. Bei Erfolg
+endet das Programm mit Code 0, bei einer fehlgeschlagenen Prüfung mit
+der Zeilennummer. Nach dem Beenden der VM mit
+`python3 tests/audio/playback.py --wxe-result build/pcm.wav` beide
+Kanäle auf Frequenz, Dauer, Aussetzer und Übersteuerung prüfen.
+
+Unterstützt werden ein waveOut-Gerät pro Prozess, Stereo-PCM mit 16 Bit
+bei 48 kHz, Polling und CALLBACK_EVENT. Das Programm prüft Polling,
+zwei aufeinanderfolgende Puffer, Formatabfrage, Fehlercodes und Freigabe.
