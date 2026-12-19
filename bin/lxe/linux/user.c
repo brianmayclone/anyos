@@ -107,16 +107,33 @@ __attribute__((noreturn)) void launch(long *stack) {
     if (!private_directory(dir, uid))
         die("lxe --user: private runtime directory unavailable\n");
 
+    // A shared rootfs can have a read-only /tmp for unprivileged users.
+    // Provide a private default for compilers and other POSIX tools.
+    char temporary[64] = "TMPDIR=";
+    char *tmp = temporary + sizeof("TMPDIR=") - 1;
+    end = tmp;
+    for (const char *s = dir; *s; ++s) *end++ = *s;
+    for (const char *s = "/tmp"; *s; ++s) *end++ = *s;
+    int custom_tmp = 0;
     unsigned size = 0, used = 0;
     int graphical = 0, session = 0;
     while (env[size]) ++size;
-    char *child_env[size + 5];
+    char *child_env[size + 6];
     for (char **p = env; *p; ++p) {
+        if (starts_with(*p, "TMPDIR=")) {
+            if (!(*p)[sizeof("TMPDIR=") - 1]) continue;
+            custom_tmp = 1;
+        }
         if (starts_with(*p, "DISPLAY=") && (*p)[sizeof("DISPLAY=") - 1]) graphical = 1;
         if (starts_with(*p, "DBUS_SESSION_BUS_ADDRESS=") && (*p)[sizeof("DBUS_SESSION_BUS_ADDRESS=") - 1]) session = 1;
         if (starts_with(*p, "HOME=") || starts_with(*p, "USER=") ||
             starts_with(*p, "LOGNAME=") || starts_with(*p, "XDG_RUNTIME_DIR=")) continue;
         child_env[used++] = *p;
+    }
+    if (!custom_tmp) {
+        if (!private_directory(tmp, uid))
+            die("lxe --user: private temporary directory unavailable\n");
+        child_env[used++] = temporary;
     }
     child_env[used++] = home;
     child_env[used++] = user;
