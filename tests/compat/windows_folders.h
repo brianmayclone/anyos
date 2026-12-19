@@ -40,6 +40,8 @@ static int user_environment_test(void) {
     typedef unsigned (__stdcall *KeyId)(uintptr_t, const uint16_t *, const uint16_t *, unsigned, const void *, void *);
     KeyId key_id = GetProcAddress(slc, "SLGetPKeyId");
     KeyId register_key = GetProcAddress(slc, "SLInstallProofOfPurchase");
+    unsigned (__stdcall *remove_key)(uintptr_t, const void *) =
+        GetProcAddress(slc, "SLUninstallProofOfPurchase");
     unsigned missing[4] = {23,24,25,26};
     typedef unsigned (__stdcall *PolicyInfo)(uintptr_t, const uint16_t *, unsigned *, unsigned *, void **);
     PolicyInfo policy_info = GetProcAddress(slc, "SLGetPolicyInformation");
@@ -80,6 +82,8 @@ static int user_environment_test(void) {
         dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
         info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
         !finish || !status || connect(0) != 0x80070057u || connect(&context) || !context ||
+        !remove_key || remove_key(context,missing) != 0xc004f014u ||
+        remove_key(context,0) != 0x80070057u || remove_key(0,missing) != 0x80070057u ||
         !register_key || register_key(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
         register_key(context,L"test",L"",0,0,missing) != 0x80070057u || missing[0] != 23 ||
         !key_id || key_id(context,L"test",L"",0,0,missing) != 0x80070057u ||
@@ -147,12 +151,22 @@ static int user_environment_test(void) {
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
     finish = GetProcAddress(spp, "SLClose");
+    remove_key = GetProcAddress(spp, "SLUninstallProofOfPurchase");
     register_key = GetProcAddress(spp, "SLInstallProofOfPurchase");
     key_id = GetProcAddress(spp, "SLGetPKeyId");
+#ifdef _WIN64
+    unsigned (*register_plugin)(void) = GetProcAddress(spp, "SLRegisterPlugin");
+    unsigned (*unregister_plugin)(void) = GetProcAddress(spp, "SLUnregisterPlugin");
+    if (!register_plugin || !unregister_plugin || register_plugin() != 0x80004001u ||
+        unregister_plugin() != 0x80004001u)
+        return 0;
+#endif
     consume = GetProcAddress(spp, "SLConsumeRight");
     deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
     if (!spp || !finish || !deposit || deposit(0) != 0x80070057u || !connect ||
         connect(&context) || !context || !consume || consume(context,app_id,sku_id,0,0) != 0xc004f015u ||
+        !remove_key || remove_key(context,missing) != 0xc004f014u ||
+        remove_key(context,0) != 0x80070057u || remove_key(0,missing) != 0x80070057u ||
         !register_key || register_key(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
         register_key(context,L"test",L"",0,0,missing) != 0x80070057u || missing[0] != 23 ||
         !key_id || key_id(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||

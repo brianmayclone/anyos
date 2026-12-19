@@ -247,6 +247,15 @@ SLInstallProofOfPurchase(Handle id, const u16 *algorithm, const u16 *key, u32 by
     return check_key_provider(id, algorithm, key, bytes, extra, out);
 }
 
+u32 WIN(SLUninstallProofOfPurchase, 8)
+SLUninstallProofOfPurchase(Handle id, const void *key_id) {
+    if (!key_id) return BAD_ARGUMENT;
+    // A product key is not a license document. Do not remove a document
+    // with an equal identifier or infer removal from a provider check.
+    u32 result = request(id, PKEY_PROVIDER, NULL, 0, NULL);
+    return result ? result : 0x80004001u;
+}
+
 // This session has not acquired a trusted application policy. Check the
 // worker rather than interpreting unrelated registry settings as grants.
 static u32 query_policy(Handle id, const u16 *name) {
@@ -357,3 +366,10 @@ SLGetLicenseInformation(Handle id, const void *license, const u16 *name, u32 *ki
     if (!result && kind) *kind = 1; // SL_DATA_SZ
     return result;
 }
+
+#ifndef _M_IX86
+// No trusted plugin host is available. These private SPPC calls have no
+// published x86 stack contract. On x64 the caller owns the stack.
+u32 WIN(SLRegisterPlugin, 0) SLRegisterPlugin(void) { return 0x80004001u; }
+u32 WIN(SLUnregisterPlugin, 0) SLUnregisterPlugin(void) { return 0x80004001u; }
+#endif
