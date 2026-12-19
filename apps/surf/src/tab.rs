@@ -514,6 +514,7 @@ pub(crate) fn cached_vike_page_id(tab_index: usize) -> Option<String> {
 pub(crate) struct TabState {
     /// HTML rendering widget for this tab.
     pub(crate) webview: libwebview::WebView,
+    pub(crate) media: Option<crate::media::Player>,
     /// Displayed URL text (may differ from `current_url` during redirects).
     pub(crate) url_text: String,
     /// Parsed URL of the currently loaded page.
@@ -591,6 +592,7 @@ impl TabState {
         register_builtin_web_fonts(&mut webview);
         Self {
             webview,
+            media: None,
             url_text: String::new(),
             current_url: None,
             page_title: String::new(),
@@ -797,6 +799,12 @@ fn navigate_file(path: &str) {
     crate::ui::update_status();
     crate::ui::update_tab_labels();
 
+    if path.rsplit_once('.').is_some_and(|(_, ext)| {
+        ext.eq_ignore_ascii_case("webm") || ext.eq_ignore_ascii_case("mp4")
+    }) {
+        crate::media::open(tab_idx, local_file_url(path), crate::media::Source::File(path));
+        return;
+    }
     // Read the file from disk.
     let body = match anyos_std::fs::read_to_vec(path) {
         Ok(data) => data,
@@ -812,6 +820,7 @@ fn navigate_file(path: &str) {
         }
     };
 
+    crate::media::clear(tab_idx);
     // Convert body to string (UTF-8 or Latin-1 fallback).
     let html = crate::resources::decode_http_body(&body, "");
 

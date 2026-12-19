@@ -22,5 +22,11 @@ typedef struct {
     int (*next)(void *, uint32_t *pixels, uint64_t capacity, uint64_t *pts_ms);
     int (*seek)(void *, uint64_t ms);
     void (*close)(void *);
+    /* Optional trailing entries. Check size before use. Audio contexts use
+     * independent sources, the same seek/close functions and the container
+     * time base. Output is interleaved stereo S16 at 48 kHz. */
+    void *(*open_audio)(const VideoSource *source);
+    /* Return stereo frames written, zero at EOF or negative on failure. */
+    int (*next_pcm)(void *, int16_t *samples, int frames, uint64_t *pts_ms);
 } VideoApi;
 const VideoApi *anyos_video_api(void);

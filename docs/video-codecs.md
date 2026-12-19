@@ -1,6 +1,6 @@
 # Externe Videocodecs für anyOS
 
-Der Video Player lädt Decoder im Benutzerprozess. Die Bibliothek
+Surf und der Video Player laden Decoder im Benutzerprozess. Die Bibliothek
 [`libvideo`](../libs/libvideo/src/lib.rs) sucht in `/Libraries/Codecs/`
 in alphabetischer Reihenfolge nach Dateien mit der Endung `.so`.
 Sie prüft die angebotene Schnittstelle und versucht, die Datei mit dem
@@ -33,7 +33,7 @@ Die verbindliche C-Deklaration steht in [codec.h](../libs/libvideo/codec.h).
 Die Funktionsadressen folgen der x86-64-C-ABI.
 
 * `anyos_video_api()` liefert eine Tabelle mit Version 1 und mindestens
-  der Größe von `VideoApi` in Bytes. Die Tabelle lebt so lange wie das Modul.
+  der Größe der ursprünglichen Tabelle bis einschließlich `close`. Die Tabelle lebt so lange wie das Modul.
 * `open` kopiert den Quelldeskriptor und erhält über `read_at` synchron
   Dateiausschnitte. Der Player hält den Kontext bis zur Rückkehr aus
   `close` gültig. Der FFmpeg-Eingabepuffer umfasst 128 KiB.
@@ -44,16 +44,36 @@ Die Funktionsadressen folgen der x86-64-C-ABI.
   melden einen Fehler. Am Ende werden auch verzögerte B-Frames ausgegeben.
 * `seek` springt zu einem erreichbaren Schlüsselbild am oder vor dem Ziel.
   Der Player verwirft veraltete Bilder und richtet die Wiedergabezeit neu aus.
+* Die optionalen Felder `open_audio` und `next_pcm` stehen hinter `close`.
+  Clients prüfen vor dem Zugriff die Tabellengröße. Eine eigene Instanz
+  dekodiert die Tonspur und liefert Stereo-Samples mit 48 kHz als S16.
+  `next_pcm` zählt Stereopaare und meldet den Zeitstempel des ersten
+  Paars in Millisekunden. Beide Spuren beziehen sich auf den Containerstart.
 * Der Client serialisiert Aufrufe innerhalb des Prozesses. Das mitgelieferte
   Modul verwendet einen gemeinsamen Speicherverwalter und einen Decoder-Thread.
 
 ## Umfang und Prüfung
 
 Der Provider unterstützt MPEG-1 und MPEG-2 in MPG, H.264 und H.265 in
-MP4 sowie Parser für elementare Videoströme. Die automatisierten
+MP4 und VP8 und VP9 in WebM. Für den Ton unterstützt er AAC und Opus. Die automatisierten
 [Gasttests](../tests/graphics/video.md) prüfen die vier MPG- und MP4-Fälle
 bei 30 Bildern pro Sekunde, einschließlich B-Frames und fehlendem Modul.
 Der Test vergleicht die Zähler des Players mit der Quelldatei und kontrolliert
 Bewegung anhand von Stichproben auf dem Desktop. Er misst die physische
 Bildausgabe des Monitors nicht. Der derzeitige Pfad dekodiert auf der CPU.
-Ton, Hardwaredekodierung und die Einbindung in Surf sind offen.
+
+## Direkte Videowiedergabe in Surf
+
+Surf öffnet lokale WebM- und MP4-Dateien sowie direkte Antworten mit
+`video/webm` oder `video/mp4`. Lokale Dateien werden abschnittsweise gelesen.
+Bei HTTP muss die Antwort vollständig vorliegen, bevor die Wiedergabe beginnt.
+Bild und Ton teilen sich dafür denselben Speicher. Ein Klick pausiert das Video
+oder setzt es fort. Ein Tabwechsel pausiert den vorherigen Tab.
+
+Der [Gasttest](../tests/browser/guest_media.py) erzeugt mit FFmpeg einen
+sechssekündigen VP9/Opus-Clip und startet ein temporäres anyOS-Image ohne
+Netzwerk. Er prüft die Präsentationszähler, Bewegung auf dem Desktop und
+den 440-Hz-Testton am virtuellen AC97-Ausgang. Den Test nach dem UEFI-Build
+mit `python3 tests/browser/guest_media.py` ausführen. Er benötigt KVM und
+Pillow. Eingebettete HTML-Videos, Media Source Extensions und die
+Wiedergabe auf YouTube sind damit noch nicht abgedeckt.

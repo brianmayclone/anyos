@@ -2,6 +2,7 @@
 //! this library. See codec.h for the stable provider ABI.
 #![no_std]
 extern crate alloc;
+use alloc::rc::Rc;
 use alloc::{boxed::Box, format, vec::Vec};
 use anyos_std::fs;
 use core::{
@@ -21,7 +22,8 @@ struct Info {
 }
 
 struct FileInput {
-    file: fs::File,
+    file: Option<fs::File>,
+    bytes: Option<Rc<Vec<u8>>>,
     offset: u64,
 }
 
@@ -39,7 +41,18 @@ extern "C" fn read_at(ctx: *mut c_void, offset: u64, dst: *mut u8, count: i32) -
     // Providers perform reads only inside a serialized call. FileInput lives
     // at a stable address until close has returned.
     let input = unsafe { &mut *ctx.cast::<FileInput>() };
-    let fd = input.file.fd();
+    if let Some(data) = &input.bytes {
+        let Some(tail) = data.get(offset as usize..) else {
+            return -1;
+        };
+        let n = tail.len().min(count as usize);
+        unsafe { core::ptr::copy_nonoverlapping(tail.as_ptr(), dst, n) };
+        return n as i32;
+    }
+    let Some(file) = input.file.as_ref() else {
+        return -1;
+    };
+    let fd = file.fd();
     if input.offset != offset {
         if fs::lseek(fd, offset as i32, fs::SEEK_SET) != offset as u32 {
             return -1;
@@ -65,6 +78,58 @@ struct Api {
     close: extern "C" fn(*mut c_void),
 }
 
+// Read the extension only if the provider reports the full trailing size.
+// Old video-only modules keep their original v1 ABI.
+#[repr(C)]
+struct AudioApi {
+    video: Api,
+    open_audio: extern "C" fn(*const Source) -> *mut c_void,
+    next_pcm: extern "C" fn(*mut c_void, *mut i16, i32, *mut u64) -> i32,
+}
+
+pub struct AudioDecoder {
+    decoder: Decoder,
+    api: &'static AudioApi,
+}
+
+impl AudioDecoder {
+    /// Use a separate open file description, even for muxed video.
+    pub fn open(file: fs::File) -> Option<Self> {
+        Self::wrap(Decoder::open_stream(file, true)?)
+    }
+
+    pub fn from_bytes(data: Rc<Vec<u8>>) -> Option<Self> {
+        Self::wrap(Decoder::memory(data, true)?)
+    }
+
+    fn wrap(decoder: Decoder) -> Option<Self> {
+        let api = decoder.audio_api?;
+        Some(Self { decoder, api })
+    }
+
+    pub fn seek_ms(&mut self, time: u64) -> bool {
+        self.decoder.seek_ms(time)
+    }
+
+    /// Interleaved 48 kHz stereo. Returns frame count and first frame PTS.
+    pub fn next_pcm(&mut self, pcm: &mut [i16]) -> Result<Option<(usize, u64)>, ()> {
+        let _guard = ProviderGuard::lock();
+        let mut pts = 0;
+        let capacity = (pcm.len() / 2).min(65536) as i32;
+        let n = (self.api.next_pcm)(
+            self.decoder.handle.as_ptr(),
+            pcm.as_mut_ptr(),
+            capacity,
+            &mut pts,
+        );
+        match n {
+            0 => Ok(None),
+            n if n > 0 && n <= capacity => Ok(Some((n as usize, pts))),
+            _ => Err(()),
+        }
+    }
+}
+
 // A single-threaded decoder may also use per-library allocator state.
 // Serialize entry points across decoders in the same process.
 struct ProviderGuard;
@@ -88,6 +153,7 @@ impl Drop for ProviderGuard {
 
 pub struct Decoder {
     api: &'static Api,
+    audio_api: Option<&'static AudioApi>,
     handle: NonNull<c_void>,
     info: Info,
     // Moving a Decoder must not invalidate the provider's callback context.
@@ -95,6 +161,10 @@ pub struct Decoder {
 }
 impl Decoder {
     pub fn open(file: fs::File) -> Option<Self> {
+        Self::open_stream(file, false)
+    }
+
+    fn open_stream(file: fs::File, audio: bool) -> Option<Self> {
         let length = file.metadata().ok()?[1] as u64;
         if length == 0 || length > i32::MAX as u64 {
             return None;
@@ -102,7 +172,39 @@ impl Decoder {
         if fs::lseek(file.fd(), 0, fs::SEEK_SET) != 0 {
             return None;
         }
-        let mut input = Box::new(FileInput { file, offset: 0 });
+        Self::open_input(
+            FileInput {
+                file: Some(file),
+                bytes: None,
+                offset: 0,
+            },
+            length,
+            audio,
+        )
+    }
+
+    pub fn from_bytes(data: Rc<Vec<u8>>) -> Option<Self> {
+        Self::memory(data, false)
+    }
+
+    fn memory(data: Rc<Vec<u8>>, audio: bool) -> Option<Self> {
+        let length = data.len() as u64;
+        if length == 0 || length > i32::MAX as u64 {
+            return None;
+        }
+        Self::open_input(
+            FileInput {
+                file: None,
+                bytes: Some(data),
+                offset: 0,
+            },
+            length,
+            audio,
+        )
+    }
+
+    fn open_input(input: FileInput, length: u64, audio: bool) -> Option<Self> {
+        let mut input = Box::new(input);
         let source = Source {
             user: core::ptr::from_mut(&mut *input).cast(),
             length,
@@ -139,19 +241,32 @@ impl Decoder {
             }
             let api = unsafe { &*ptr };
             let mut info = Info::default();
-            let Some(handle) = NonNull::new((api.open)(&source, &mut info)) else {
+            let mut audio_api = None;
+            let raw = if audio {
+                if api.size < core::mem::size_of::<AudioApi>() as u32 {
+                    continue;
+                }
+                let ext = unsafe { &*ptr.cast::<AudioApi>() };
+                audio_api = Some(ext);
+                (ext.open_audio)(&source)
+            } else {
+                (api.open)(&source, &mut info)
+            };
+            let Some(handle) = NonNull::new(raw) else {
                 continue;
             };
-            if info.width == 0
-                || info.height == 0
-                || info.fps_milli == 0
-                || u64::from(info.width) * u64::from(info.height) > 4096 * 2304
+            if !audio
+                && (info.width == 0
+                    || info.height == 0
+                    || info.fps_milli == 0
+                    || u64::from(info.width) * u64::from(info.height) > 4096 * 2304)
             {
                 (api.close)(handle.as_ptr());
                 continue;
             }
             return Some(Self {
                 api,
+                audio_api,
                 handle,
                 info,
                 _input: input,

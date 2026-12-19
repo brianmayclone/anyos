@@ -202,7 +202,10 @@ pub(crate) fn add_tab() {
     });
 
     // Hide all existing tabs while we add the new one.
-    for t in &st.tabs {
+    for t in &mut st.tabs {
+        if let Some(p) = &mut t.media {
+            p.visible(false);
+        }
         t.webview.scroll_view().set_visible(false);
     }
 
@@ -223,6 +226,7 @@ pub(crate) fn close_tab(idx: usize) {
         return;
     }
     crate::net_worker::handle_closed_tab(idx);
+    crate::media::clear(idx);
     st.tabs[idx].webview.scroll_view().remove();
     st.tabs.remove(idx);
     if st.active_tab >= st.tabs.len() {
@@ -258,15 +262,13 @@ pub(crate) fn switch_tab(idx: usize) {
     if idx >= st.tabs.len() {
         return;
     }
-    st.tabs[st.active_tab]
-        .webview
-        .scroll_view()
-        .set_visible(false);
+    for (i, t) in st.tabs.iter_mut().enumerate() {
+        if let Some(p) = &mut t.media {
+            p.visible(i == idx);
+        }
+        t.webview.scroll_view().set_visible(i == idx && t.media.is_none());
+    }
     st.active_tab = idx;
-    st.tabs[st.active_tab]
-        .webview
-        .scroll_view()
-        .set_visible(true);
     let url_text = st.tabs[st.active_tab].url_text.clone();
     st.url_field.set_text(&url_text);
     update_title();

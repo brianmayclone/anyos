@@ -16,4 +16,4 @@ ld.lld -shared -T "$bridge/provider.ld" -Bsymbolic --gc-sections --hash-style=sy
     -z max-page-size=4096 -z noseparate-code -z norelro --strip-all \
     --version-script="$bridge/provider.map" --defsym=__isoc99_sscanf=sscanf \
     decoder.o libc/*.o libavformat/libavformat.a libavcodec/libavcodec.a \
-    libswscale/libswscale.a libavutil/libavutil.a -o ffmpeg.so
+    libswscale/libswscale.a libswresample/libswresample.a libavutil/libavutil.a -o ffmpeg.so

@@ -65,3 +65,10 @@ int fcntl64(int fd, int cmd, ...) { errno = 38; return -1; }
 void *mmap64(void *p, size_t len, int prot, int flags, int fd, long off) {
     errno = 38; return (void *)-1;
 }
+
+// FFmpeg's fixed-point transforms need round-to-current-mode, 64-bit output.
+long long llrintf(float value) {
+    long long rounded;
+    __asm__("cvtss2siq %1,%0" : "=r"(rounded) : "x"(value));
+    return rounded;
+}

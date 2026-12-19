@@ -74,6 +74,7 @@ mod net_worker;
 mod resources;
 mod settings;
 mod tab;
+mod media;
 mod timer;
 mod tls;
 mod ui;
@@ -2369,6 +2370,12 @@ fn handle_nav_done(
         ui::update_status();
     }
 
+    if media::video_response(&response.headers) {
+        let base = response.final_url.unwrap_or(original_url);
+        media::open(tab_idx, base, media::Source::Response(response.body));
+        return;
+    }
+    media::clear(tab_idx);
     // Decode response body (charset detection + Latin-1 transcoding).
     let body_text = resources::decode_http_body(&response.body, &response.headers);
 

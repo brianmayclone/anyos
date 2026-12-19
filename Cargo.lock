@@ -3024,6 +3024,7 @@ dependencies = [
  "libimage_client",
  "libsvg_client",
  "libtls",
+ "libvideo",
  "libwebview",
  "libzip",
 ]

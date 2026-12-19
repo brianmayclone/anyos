@@ -4,6 +4,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavutil/cpu.h>
 #include <libswscale/swscale.h>
+#include <libswresample/swresample.h>
 
 #define MAX_PIXELS (4096 * 2304)
 typedef struct {
@@ -15,7 +16,11 @@ typedef struct {
     AVFrame *frame;
     AVPacket *packet;
     struct SwsContext *scale;
-    int stream, width, height, draining;
+    SwrContext *resampler;
+    AVChannelLayout input_layout;
+    int input_rate, input_format;
+    int64_t audio_start_ms, output_samples;
+    int stream, width, height, draining, audio, eof;
 } Movie;
 
 static int read_bytes(void *opaque, uint8_t *dst, int n) {
@@ -47,6 +52,8 @@ static int64_t seek_bytes(void *opaque, int64_t pos, int whence) {
 static void movie_close(void *ctx) {
     Movie *m = ctx;
     if (!m) return;
+    av_channel_layout_uninit(&m->input_layout);
+    swr_free(&m->resampler);
     sws_freeContext(m->scale);
     av_frame_free(&m->frame);
     av_packet_free(&m->packet);
@@ -59,7 +66,7 @@ static void movie_close(void *ctx) {
 
 static const AVRational ms = {1, 1000};
 
-static void *movie_open(const VideoSource *source, VideoInfo *out) {
+static void *media_open(const VideoSource *source, VideoInfo *out, int audio) {
     if (!source || !source->read_at || source->length < 4 ||
         source->length > INT64_MAX || !out) return NULL;
     av_log_set_level(AV_LOG_QUIET);
@@ -87,7 +94,7 @@ static void *movie_open(const VideoSource *source, VideoInfo *out) {
     if (avformat_open_input(&m->format, NULL, NULL, NULL) < 0 ||
         avformat_find_stream_info(m->format, NULL) < 0) goto fail;
     const AVCodec *codec = NULL;
-    m->stream = av_find_best_stream(m->format, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    m->stream = av_find_best_stream(m->format, audio ? AVMEDIA_TYPE_AUDIO : AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
     if (m->stream < 0) goto fail;
     AVStream *s = m->format->streams[m->stream];
     m->decoder = avcodec_alloc_context3(codec);
@@ -96,6 +103,13 @@ static void *movie_open(const VideoSource *source, VideoInfo *out) {
     m->decoder->thread_count = 1;
     m->decoder->pkt_timebase = s->time_base;
     if (avcodec_open2(m->decoder, codec, NULL) < 0) goto fail;
+    m->origin = m->format->start_time == AV_NOPTS_VALUE ? s->start_time :
+        av_rescale_q(m->format->start_time, AV_TIME_BASE_Q, s->time_base);
+    if (audio) {
+        m->audio = 1;
+        m->audio_start_ms = AV_NOPTS_VALUE;
+        return m;
+    }
     m->width = m->decoder->width;
     m->height = m->decoder->height;
     if (m->width <= 0 || m->height <= 0 || (int64_t)m->width * m->height > MAX_PIXELS) goto fail;
@@ -105,7 +119,6 @@ static void *movie_open(const VideoSource *source, VideoInfo *out) {
     m->frame_ms = av_rescale(1, 1000000, fps);
     int64_t duration = s->duration > 0 ? av_rescale_q(s->duration, s->time_base, ms) :
         m->format->duration > 0 ? m->format->duration / 1000 : 0;
-    m->origin = s->start_time;
     *out = (VideoInfo){m->width, m->height, fps, 0, duration > 0 ? duration : 0};
     return m;
 fail:
@@ -113,9 +126,16 @@ fail:
     return NULL;
 }
 
-static int movie_next(void *ctx, uint32_t *pixels, uint64_t capacity, uint64_t *pts_ms) {
-    Movie *m = ctx;
-    if (!m || !pixels || !pts_ms || capacity < (uint64_t)m->width * m->height) return -1;
+static void *movie_open(const VideoSource *source, VideoInfo *out) {
+    return media_open(source, out, 0);
+}
+
+static void *audio_open(const VideoSource *source) {
+    VideoInfo unused;
+    return media_open(source, &unused, 1);
+}
+
+static int receive(Movie *m) {
     AVFrame *f = m->frame;
     for (;;) {
         int result = avcodec_receive_frame(m->decoder, f);
@@ -132,6 +152,65 @@ static int movie_next(void *ctx, uint32_t *pixels, uint64_t capacity, uint64_t *
         av_packet_unref(m->packet);
         if (result < 0) return -1;
     }
+    return 1;
+}
+
+static int next_pcm(void *ctx, int16_t *samples, int frames, uint64_t *pts_ms) {
+    Movie *m = ctx;
+    if (!m || !m->audio || !samples || !pts_ms || frames <= 0 || frames > 65536) return -1;
+    uint8_t *out = (uint8_t *)samples;
+    for (;;) {
+        int count;
+        if (m->eof) {
+            if (!m->resampler) return 0;
+            count = swr_convert(m->resampler, &out, frames, NULL, 0);
+        } else if (m->resampler && swr_get_delay(m->resampler, 48000) >= frames) {
+            const uint8_t *empty[8] = {0};
+            count = swr_convert(m->resampler, &out, frames, empty, 0);
+            if (!count) return -1;
+        } else {
+            int result = receive(m);
+            if (result < 0) return -1;
+            if (!result) { m->eof = 1; continue; }
+            AVFrame *f = m->frame;
+            if (f->sample_rate < 8000 || f->sample_rate > 192000 ||
+                f->ch_layout.nb_channels < 1 || f->ch_layout.nb_channels > 8 ||
+                f->nb_samples <= 0 || f->nb_samples > 65536) return -1;
+            if (!m->resampler) {
+                AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+                if (swr_alloc_set_opts2(&m->resampler, &stereo, AV_SAMPLE_FMT_S16, 48000,
+                    &f->ch_layout, f->format, f->sample_rate, 0, NULL) < 0 ||
+                    swr_init(m->resampler) < 0) return -1;
+                if (av_channel_layout_copy(&m->input_layout, &f->ch_layout) < 0) return -1;
+                m->input_rate = f->sample_rate;
+                m->input_format = f->format;
+                m->audio_start_ms = m->next_ms;
+                if (f->best_effort_timestamp != AV_NOPTS_VALUE && m->origin != AV_NOPTS_VALUE)
+                    m->audio_start_ms = av_rescale_q(av_sat_sub64(f->best_effort_timestamp,
+                        m->origin), m->format->streams[m->stream]->time_base, ms);
+            }
+            if (m->input_rate != f->sample_rate || m->input_format != f->format ||
+                av_channel_layout_compare(&m->input_layout, &f->ch_layout)) return -1;
+            count = swr_convert(m->resampler, &out, frames,
+                                (const uint8_t **)f->extended_data, f->nb_samples);
+            av_frame_unref(f);
+            if (!count) continue;
+        }
+        if (count <= 0) return count;
+        int64_t pts = av_sat_add64(m->audio_start_ms, m->output_samples / 48);
+        *pts_ms = pts < 0 ? 0 : pts;
+        m->output_samples = av_sat_add64(m->output_samples, count);
+        return count;
+    }
+}
+
+static int movie_next(void *ctx, uint32_t *pixels, uint64_t capacity, uint64_t *pts_ms) {
+    Movie *m = ctx;
+    if (!m || !pixels || !pts_ms || capacity < (uint64_t)m->width * m->height) return -1;
+    if (m->audio) return -1;
+    int status = receive(m);
+    if (status <= 0) return status;
+    AVFrame *f = m->frame;
     if (f->width != m->width || f->height != m->height) return -1;
     m->scale = sws_getCachedContext(m->scale, f->width, f->height, f->format,
         m->width, m->height, AV_PIX_FMT_BGRA, SWS_BILINEAR, NULL, NULL, NULL);
@@ -163,12 +242,14 @@ static int movie_seek(void *ctx, uint64_t time) {
     if (av_seek_frame(m->format, m->stream, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
     avcodec_flush_buffers(m->decoder);
     av_frame_unref(m->frame);
-    m->draining = 0;
+    av_channel_layout_uninit(&m->input_layout);
+    swr_free(&m->resampler);
+    m->output_samples = m->eof = m->draining = 0;
     m->next_ms = time;
     return 1;
 }
 
 const VideoApi *anyos_video_api(void) {
-    static const VideoApi api = {1, sizeof(VideoApi), movie_open, movie_next, movie_seek, movie_close};
+    static const VideoApi api = {1, sizeof(VideoApi), movie_open, movie_next, movie_seek, movie_close, audio_open, next_pcm};
     return &api;
 }
