@@ -61,6 +61,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_NET_DHCP, "net_dhcp"),
     (SYS_NET_DNS, "net_dns"),
     (SYS_SMB_DFS, "smb_dfs"),
+    (SYS_SMB_MOUNT_PRIVATE, "smb_mount_private"),
     (SYS_NET_ARP, "net_arp"),
     (SYS_PIPE_CREATE, "pipe_create"),
     (SYS_PIPE_READ, "pipe_read"),

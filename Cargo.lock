@@ -222,11 +222,16 @@ dependencies = [
  "bincode",
  "corefs-core",
  "corefs-fuse-proto",
+ "hmac",
  "libgpu_abi",
  "libwifi",
  "libwxeui",
+ "md-5",
+ "md4",
  "serde",
  "sha2 0.10.9",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -1331,6 +1336,7 @@ dependencies = [
  "libanyui_client",
  "libconf_schema",
  "libimage_client",
+ "zeroize",
 ]
 
 [[package]]

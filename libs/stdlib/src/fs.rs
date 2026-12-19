@@ -721,3 +721,10 @@ pub fn read_dir(path: &str) -> error::Result<ReadDir> {
     }
     Ok(ReadDir { entries, index: 0 })
 }
+
+/// Private signed SMB mount (723). The caller must wipe the packed request
+/// after the call. Header: 8-byte LE nonce, 4 IPv4 bytes. Body: NUL-separated
+/// host, share, account and password (no trailing NUL).
+pub fn mount_private_smb(request: &[u8]) -> u32 {
+    sys_err(syscall2(SYS_SMB_MOUNT_PRIVATE, request.as_ptr() as u64, request.len() as u64))
+}

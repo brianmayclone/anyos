@@ -50,9 +50,21 @@ guest ok = yes
 path = $PWD/dfs
 guest ok = yes
 msdfs root = yes
+[private]
+path = $PWD/files
+read only = yes
+guest ok = no
+valid users = $(id -un)
 END
 )
-rustc +stable --test --edition 2021 tests/smb_guest.rs -o "$work/guest"
+export SMB_FIXTURE_USER=$(id -un) SMB_FIXTURE_PASS=$work/password
+python3 -c 'import secrets; print(secrets.token_hex(24))' >"$work/password"
+cat "$work/password" "$work/password" | pdbedit -s "$work/smb.conf" -a -u "$SMB_FIXTURE_USER" -t >"$work/pdb.log" 2>&1 || { tail -5 "$work/pdb.log";exit 1; }
+cp Cargo.lock "$work/"
+{
+ printf '[workspace]\n[package]\nname="smb-guest"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="%s/tests/smb_guest.rs"\n[dependencies]\n' "$PWD"
+ grep -E '^(hmac|md4|md-5|subtle|zeroize) =' kernel/Cargo.toml
+} >"$work/Cargo.toml"
 smbd --configfile="$work/smb.conf" --foreground --debug-stdout -d 2 >"$work/server.log" 2>&1 &
 pid=$!
 for _ in {1..100}; do
@@ -61,4 +73,4 @@ for _ in {1..100}; do
     sleep .05
 done
 kill -0 "$pid"
-"$work/guest" --include-ignored
+cargo +stable test --offline --manifest-path "$work/Cargo.toml" --lib -- --include-ignored --test-threads=1

@@ -547,3 +547,79 @@ pub fn sys_statfs(path_ptr: u64, _path_len: u32, buf_ptr: u64) -> u32 {
         None => u32::MAX,
     }
 }
+
+/// Private signed SMB mount. Request = nonce, IPv4, then four NUL-separated
+/// UTF-8 fields. The password is never part of a path or process arguments.
+pub fn sys_smb_mount_private(ptr: u64, len: usize) -> u32 {
+    use crate::fs::{smbfs::Account, vfs};
+    let Some(bytes) = super::helpers::copy_user_bytes(ptr, len, 4096) else {
+        return u32::MAX;
+    };
+    let data = zeroize::Zeroizing::new(bytes);
+    if data.len() < 13 {
+        return u32::MAX;
+    }
+    let nonce = u64::from_le_bytes(data[..8].try_into().unwrap());
+    let Ok(values) = core::str::from_utf8(&data[12..]) else {
+        return u32::MAX;
+    };
+    let mut fields = values.split('\0');
+    let (Some(host), Some(share), Some(login), Some(password), None) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return u32::MAX;
+    };
+    let (domain, user) = login.split_once('\\').unwrap_or(("", login));
+    if host.is_empty()
+        || host.len() > 253
+        || !host
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+        || share.is_empty()
+        || share.len() > 255
+        || share.contains(['/', '\\', ':'])
+        || share.ends_with(['.', ' '])
+        || share.chars().any(|c| c.is_control())
+        || share.eq_ignore_ascii_case("IPC$")
+        || user.is_empty()
+        || user.contains('\\')
+        || login.len() > 512
+        || password.is_empty()
+        || password.len() > 1024
+    {
+        return u32::MAX;
+    }
+    let uid = crate::task::scheduler::current_thread_uid();
+    let root = alloc::format!("/Volumes/SMB-private-{uid}-{nonce:016x}");
+    let device = alloc::format!(
+        "//{}.{}.{}.{}/{}",
+        data[8],
+        data[9],
+        data[10],
+        data[11],
+        share
+    );
+    let account = Account {
+        host,
+        domain,
+        user,
+        password,
+    };
+    match vfs::mount_private_smb(&root, &device, account) {
+        Ok(()) => {
+            crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
+                crate::ipc::event_bus::EVT_VOLUME_MOUNTED,
+                5,
+                0,
+                0,
+                0,
+            ));
+            0
+        }
+        Err(e) => fs_err(e),
+    }
+}

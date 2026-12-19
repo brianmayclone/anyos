@@ -53,6 +53,7 @@ pub const SYS_NET_PING: u32 = 41;
 pub const SYS_NET_DHCP: u32 = 42;
 pub const SYS_NET_DNS: u32 = 43;
 pub const SYS_SMB_DFS: u32 = 721;
+pub const SYS_SMB_MOUNT_PRIVATE: u32 = 723;
 pub const SYS_NET_ARP: u32 = 44;
 
 // Pipes (named IPC)

@@ -6612,6 +6612,34 @@ fn resolve_mount_device(
     }
 }
 
+/// Publish only a fully authenticated, signed tree. Network setup runs
+/// outside the global VFS lock. The user cannot supply a local mount path.
+pub fn mount_private_smb(
+    root: &str,
+    device: &str,
+    account: crate::fs::smbfs::Account<'_>,
+) -> Result<(), FsError> {
+    let smb = SmbFs::connect_as(device, Some(account))?;
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    if state
+        .mount_points
+        .iter()
+        .any(|mp| on_volume(&mp.path, root))
+    {
+        drop(vfs);
+        smb.disconnect();
+        return Err(FsError::AlreadyExists);
+    }
+    state.mount_points.push(MountPoint {
+        path: String::from(root),
+        fs_type: FsType::Smb,
+        device_id: 0,
+    });
+    state.smbfs.push((String::from(root), smb));
+    Ok(())
+}
+
 /// Mount a filesystem at the given path from userspace (syscall handler).
 ///
 /// `mount_path`: where to mount (e.g. "/mnt/cdrom0")
@@ -6620,6 +6648,9 @@ fn resolve_mount_device(
 ///
 /// Returns Ok(()) on success.
 pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
+    if mount_path.starts_with("/Volumes/SMB-private-") {
+        return Err(FsError::PermissionDenied);
+    }
     if fs_type_id == 8 {
         return tmpfs::squashfs::mount(mount_path, device);
     }
@@ -7079,8 +7110,13 @@ pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
     if esp::volume(mount_path).is_some() {
         return Err(FsError::PermissionDenied);
     }
+    let uid = crate::task::scheduler::current_thread_uid();
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
+
+    if state.smbfs.iter().any(|(path,smb)| path==mount_path && !smb.visible_to(uid)) {
+        return Err(FsError::PermissionDenied);
+    }
 
     // Don't allow unmounting root or /dev
     if mount_path == "/" || mount_path == "/dev" {
@@ -7900,12 +7936,15 @@ pub fn statfs(path: &str) -> Option<StatFs> {
 /// at boot with a placeholder device_id, so we substitute the resolved root
 /// blockdev ID (recorded via `set_root_blockdev_id()`) when available.
 pub fn list_mounts() -> Vec<(String, &'static str, u32)> {
+    let uid = crate::task::scheduler::current_thread_uid();
     let vfs = vfs_lock();
     let root_id = root_blockdev_id().map(|v| v as u32);
     if let Some(ref state) = *vfs {
         state
             .mount_points
             .iter()
+            .filter(|mp|mp.fs_type!=FsType::Smb || state.smbfs.iter()
+                .any(|(path,smb)| *path==mp.path && smb.visible_to(uid)))
             .map(|mp| {
                 let fs_name = match mp.fs_type {
                     FsType::ExFat => "exfat",

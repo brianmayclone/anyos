@@ -86,6 +86,7 @@ pub(crate) const SYS_NET_PING: u32 = 41;
 pub(crate) const SYS_NET_DHCP: u32 = 42;
 pub(crate) const SYS_NET_DNS: u32 = 43;
 pub(crate) const SYS_SMB_DFS: u32 = 721;
+pub(crate) const SYS_SMB_MOUNT_PRIVATE: u32 = 723;
 pub(crate) const SYS_NET_ARP: u32 = 44;
 
 // Pipes (named IPC)

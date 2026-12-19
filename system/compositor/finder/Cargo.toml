@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 anyos_std = { path = "../../../libs/stdlib" }
 libanyui_client = { path = "../../../libs/libanyui_client" }
 libimage_client = { path = "../../../libs/libimage_client" }

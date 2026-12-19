@@ -254,6 +254,7 @@ pub(crate) fn dispatch_inner(
         SYS_NET_DHCP => handlers::sys_net_dhcp(arg1),
         SYS_NET_DNS => handlers::sys_net_dns(arg1, arg2),
         SYS_SMB_DFS => handlers::sys_smb_dfs(arg1, arg2 as usize, arg3, arg4 as usize),
+        SYS_SMB_MOUNT_PRIVATE => handlers::sys_smb_mount_private(arg1, arg2 as usize),
         SYS_NET_ARP => handlers::sys_net_arp(arg1, arg2 as u32),
 
         // TCP

@@ -9,7 +9,9 @@ mod net {
         pub struct Ipv4Addr(pub [u8; 4]);
     }
     pub mod tcp {
-        pub mod util { pub fn own_by_descriptor(_: u32) {} }
+        pub mod util {
+            pub fn own_by_descriptor(_: u32) {}
+        }
         use std::{
             io::{Read, Write},
             net::TcpStream,
@@ -106,4 +108,63 @@ fn guest() {
         targets,
         [unc::Share::parse("//127.0.0.1/public/hello.txt").unwrap()]
     );
+}
+mod task {
+    pub mod scheduler {
+        use std::sync::atomic::{AtomicU16, Ordering};
+        pub static UID: AtomicU16 = AtomicU16::new(23);
+        pub fn current_thread_uid() -> u16 {
+            UID.load(Ordering::Relaxed)
+        }
+    }
+}
+#[path="../kernel/src/crypto/hmac.rs"] pub mod hmac_kernel;
+#[path="../kernel/src/crypto/sha1.rs"] pub mod sha1_kernel;
+#[path="../kernel/src/crypto/sha256.rs"] pub mod sha256_kernel;
+mod crypto {
+    pub use crate::{hmac_kernel as hmac,sha1_kernel as sha1,sha256_kernel as sha256};
+    pub mod random {
+        pub fn fill_from_rng(buf: &mut [u8]) -> usize {
+            use std::io::Read;
+            std::fs::File::open("/dev/urandom")
+                .unwrap()
+                .read_exact(buf)
+                .unwrap();
+            buf.len()
+        }
+    }
+}
+#[test]
+#[ignore = "requires local Samba"]
+fn signed() {
+    let pass = std::fs::read_to_string(std::env::var("SMB_FIXTURE_PASS").unwrap()).unwrap();
+    let user = std::env::var("SMB_FIXTURE_USER").unwrap();
+    let account = smbfs::Account {
+        host: "127.0.0.1",
+        domain: "WORKGROUP",
+        user: &user,
+        password: pass.trim(),
+    };
+    let mut client = smbfs::SmbFs::connect_as("//127.0.0.1/private", Some(account)).unwrap();
+    assert!(client.visible_to(23));
+    assert!(!client.visible_to(24));
+    let file = client.lookup("/hello.txt").unwrap();
+    task::scheduler::UID.store(24, std::sync::atomic::Ordering::Relaxed);
+    assert!(matches!(
+        client.lookup("/"),
+        Err(fs::vfs::FsError::PermissionDenied)
+    ));
+    assert!(matches!(
+        client.read_file(file.0, 0, &mut [0; 16]),
+        Err(fs::vfs::FsError::PermissionDenied)
+    ));
+    assert!(matches!(
+        client.write_file(file.0, 0, b"x"),
+        Err(fs::vfs::FsError::PermissionDenied)
+    ));
+    task::scheduler::UID.store(23, std::sync::atomic::Ordering::Relaxed);
+    let mut buf = [0; 32];
+    let n = client.read_file(file.0, 0, &mut buf).unwrap();
+    assert_eq!(&buf[..n], b"ok\n");
+    client.disconnect();
 }
