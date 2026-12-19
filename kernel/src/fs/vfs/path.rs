@@ -157,19 +157,18 @@ fn resolve_exfat_inner(
         });
     }
 
-    let components: Vec<&str> = path
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .collect();
+    // Allocate a component list only if symlink expansion needs it.
+    let mut components = path.split('/').filter(|part| !part.is_empty()).enumerate().peekable();
     let mut current_cluster = exfat.root_cluster();
 
-    for (idx, component) in components.iter().enumerate() {
-        let is_last = idx == components.len() - 1;
+    while let Some((idx, component)) = components.next() {
+        let is_last = components.peek().is_none();
         let (inode, file_type, size, is_symlink, uid, gid, mode, times, dos_attrs) =
             exfat.lookup_in_dir(current_cluster, component)?;
 
         if is_symlink && (!is_last || follow_last) {
             let target = exfat.readlink(inode, size)?;
+            let components: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
             let next_path = resolve_symlink_target_path(&components, idx, &target);
             if let Some(leaf) = write_leaf {
                 super::protected::alias(path, &next_path, leaf)?;

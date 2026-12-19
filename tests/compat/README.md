@@ -377,3 +377,37 @@ Er vergleicht alle 4.096 Ergebnisse mit einer CPU-Referenz und prüft
 ein unverändertes Kontrollwort hinter dem Ausgabebereich. `images=1`
 gibt die Selbstauskunft des Treibers wieder. Bildoperationen und die
 Geräteerkennung durch Anwendungen müssen separat geprüft werden.
+
+## Dateizugriffe unter anyOS und LXE vergleichen
+
+Im Projektverzeichnis beide Prüfprogramme bauen und die Linux-Referenz messen.
+
+```sh
+mkdir -p build/anycompare
+clang -O2 -ffreestanding -fno-stack-protector -fno-pie -mno-red-zone -I include \
+  -c tests/compat/native-vfs.c -o build/anycompare/native.o
+ld.lld -T libs/stdlib/link.ld --oformat=binary build/anycompare/native.o -o build/anycompare/vfshot
+rustc --edition 2021 -O -C target-feature=+crt-static tests/compat/anybench_linux.rs -o build/anycompare/anycompare
+python3 -c 'from pathlib import Path; Path("build/anycompare/vfsdata").write_bytes(b"Z"*4096)'
+build/anycompare/anycompare > build/anycompare/host.log
+```
+
+Ein privates [VM-Overlay](../../docs/compat-vms.md) mit LXE verwenden.
+`vfshot` nach `/System/bin/` kopieren, `anycompare` und `vfsdata` nach
+`/System/var/lxe/rootfs/opt/`. Im Gast nacheinander `vfshot`,
+`lxe run /opt/anycompare` und erneut `vfshot` ausführen. Die serielle Ausgabe
+in `build/anycompare/guest.log` sichern und alle drei Exitcodes auf 0 prüfen.
+
+`vfshot` misst pro Durchlauf dreimal die Zeit in Millisekunden für je 500.000
+Dateiabfragen und 500.000 Lesezugriffe mit Zurücksetzen der Position auf 0.
+Der Test prüft auch die Sichtbarkeit gepufferter Schreibvorgänge, Umbenennen
+und relative Symlinks. Für Kernelvergleiche die Reihenfolge A–B–B–A verwenden
+und den Median je Kernel bilden. Die Daten liegen im Cache. Die Messung
+erfasst keine physische Laufwerksgeschwindigkeit.
+
+Der HTML-Bericht vergleicht ausschließlich die beiden Linux-Binärläufe.
+
+```sh
+python3 tests/compat/anybench_report.py build/anycompare/host.log \
+  build/anycompare/guest.log build/anycompare/report.html --setup 'Linux nativ und LXE in der VM'
+```

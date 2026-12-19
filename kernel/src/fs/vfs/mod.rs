@@ -358,6 +358,12 @@ fn commit_open_exfat_entry(
     Ok(Some(disk_id))
 }
 
+fn pending_exfat_path(file: &OpenFile, path: &str) -> bool {
+    matches!(file.fs_id, 3 | 6)
+        && (file.entry_dirty || !file.append_buffer.is_empty())
+        && file.path == path
+}
+
 fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
     let slots: Vec<usize> = {
         let vfs = vfs_lock();
@@ -368,10 +374,7 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
             .enumerate()
             .filter_map(|(idx, entry)| {
                 let file = entry.as_ref()?;
-                if (file.fs_id == 3 || file.fs_id == 6)
-                    && file.path == path
-                    && (!file.append_buffer.is_empty() || file.entry_dirty)
-                {
+                if pending_exfat_path(file, path) {
                     Some(idx)
                 } else {
                     None
@@ -902,9 +905,9 @@ enum DetachedStatBackend {
     ExFat(Arc<ExFatFsDriver>),
 }
 
-struct DetachedStat {
+struct DetachedStat<'a> {
     backend: DetachedStatBackend,
-    path: String,
+    path: &'a str,
     follow_last: bool,
 }
 
@@ -1744,12 +1747,12 @@ fn execute_detached_mkdir(plan: DetachedMkdir, mode: Option<u16>) -> Result<(), 
     }
 }
 
-fn execute_detached_stat(plan: &DetachedStat) -> Result<StatResult, FsError> {
+fn execute_detached_stat(plan: &DetachedStat<'_>) -> Result<StatResult, FsError> {
     match &plan.backend {
-        DetachedStatBackend::CoreFs(driver) => Filesystem::stat(driver.as_ref(), &plan.path),
+        DetachedStatBackend::CoreFs(driver) => Filesystem::stat(driver.as_ref(), plan.path),
         DetachedStatBackend::ExFat(driver) => {
             let fs = driver.lock_inner();
-            let entry = resolve_exfat_path(&fs, &plan.path, plan.follow_last)?;
+            let entry = resolve_exfat_path(&fs, plan.path, plan.follow_last)?;
             Ok(StatResult {
                 dos_attrs: entry.dos_attrs,
                 file_type: entry.file_type,
@@ -1764,19 +1767,25 @@ fn execute_detached_stat(plan: &DetachedStat) -> Result<StatResult, FsError> {
     }
 }
 
-fn prepare_detached_stat(path: &str, follow_last: bool) -> Option<DetachedStat> {
+fn prepare_detached_stat(path: &str, follow_last: bool) -> Option<DetachedStat<'_>> {
+    let vfs = vfs_lock();
+    stat_plan(vfs.as_ref()?, path, follow_last)
+}
+
+// Only the Arc is detached from the VFS state. The relative path borrows
+// the caller's normalized string and remains valid through the lookup.
+fn stat_plan<'a>(state: &VfsState, path: &'a str, follow_last: bool) -> Option<DetachedStat<'a>> {
     if is_dev_path(path) {
         return None;
     }
-    let vfs = vfs_lock();
-    let state = vfs.as_ref()?;
+
 
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
         let q = if relative_path.is_empty() {
-            String::from("/")
+            "/"
         } else {
-            String::from(relative_path)
+            relative_path
         };
         return match mnt_fs_type {
             FsType::CoreFs => state
@@ -1789,11 +1798,10 @@ fn prepare_detached_stat(path: &str, follow_last: bool) -> Option<DetachedStat> 
                     follow_last,
                 }),
             FsType::ExFat => {
-                let mount_path_owned = String::from(mount_path);
                 state
                     .mounted_exfat
                     .iter()
-                    .find(|(p, _)| *p == mount_path_owned)
+                    .find(|(p, _)| p == mount_path)
                     .map(|(_, driver)| DetachedStat {
                         backend: DetachedStatBackend::ExFat(Arc::clone(driver)),
                         path: q,
@@ -1807,7 +1815,7 @@ fn prepare_detached_stat(path: &str, follow_last: bool) -> Option<DetachedStat> 
     let q = if path.is_empty() { "/" } else { path };
     root_stat_backend(state).map(|backend| DetachedStat {
         backend,
-        path: String::from(q),
+        path: q,
         follow_last,
     })
 }
@@ -3570,12 +3578,13 @@ pub fn decref(slot_id: u32) {
 }
 
 fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<DetachedReadPrep, FsError> {
-    if len == 0 {
-        return Ok(DetachedReadPrep::Eof);
-    }
 
     let (fs_id, path, position, size, inode, backend, seek_hint, readahead_state) = {
-        let vfs = vfs_lock();
+        let writer = slot_writer(slot_id)?;
+        let vfs = lock_after_append(slot_id, &writer)?;
+        if len == 0 {
+            return Ok(DetachedReadPrep::Eof);
+        }
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
         let file = state
             .open_files
@@ -3652,7 +3661,9 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
             let exfat = driver.lock_inner();
             let read_plan =
                 exfat.get_file_read_plan_range(inode, size, position, reserved, seek_hint);
-            let hint = if read_plan.hint_cluster >= 2 {
+            let hint = if read_plan.hint_cluster >= 2
+                && seek_hint != Some((read_plan.hint_offset, read_plan.hint_cluster))
+            {
                 Some(ExFatReadHint {
                     offset: read_plan.hint_offset,
                     cluster: read_plan.hint_cluster,
@@ -4307,6 +4318,20 @@ fn finish_exfat_append_flush(
     Ok(())
 }
 
+// Reuse the metadata lock on a clean slot. Keep writer-before-VFS lock
+// ordering and release the global lock before flushing buffered data.
+fn lock_after_append(slot_id: FileDescriptor, writer: &MutexGuard<'_, ()>) -> Result<VfsLockGuard, FsError> {
+    let vfs = vfs_lock();
+    let file = vfs.as_ref().ok_or(FsError::IoError)?.open_files
+        .get(slot_id as usize).and_then(Option::as_ref).ok_or(FsError::BadFd)?;
+    if file.append_buffer.is_empty() {
+        return Ok(vfs);
+    }
+    drop(vfs);
+    flush_exfat_append_locked(slot_id, writer)?;
+    Ok(vfs_lock())
+}
+
 fn flush_exfat_append_buffer(slot_id: FileDescriptor) -> Result<(), FsError> {
     let writer = slot_writer(slot_id)?;
     flush_exfat_append_locked(slot_id, &writer)
@@ -4455,7 +4480,6 @@ pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.read(None, buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_mut_ptr(), buf.len(), false) { return result; }
-    flush_exfat_append_buffer(slot_id)?;
     match prepare_detached_read(slot_id, buf.len())? {
         DetachedReadPrep::Eof => return Ok(0),
         DetachedReadPrep::Ready(plan) => {
@@ -5931,8 +5955,8 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
 /// u64 range — the per-FS drivers bound what they can actually address.
 pub fn lseek(slot_id: FileDescriptor, offset: i64, whence: u32) -> Result<u64, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.seek(offset, whence); }
-    flush_exfat_append_buffer(slot_id)?;
-    let mut vfs = vfs_lock();
+    let writer = slot_writer(slot_id)?;
+    let mut vfs = lock_after_append(slot_id, &writer)?;
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
     let file = state
@@ -5985,8 +6009,20 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::stat(&driver, rel);
     }
-    sync_open_exfat_path(path, false)?;
-    if let Some(plan) = prepare_detached_stat(path, follow_last) {
+    // Scan pending writers and select the backend in one critical section.
+    // Dirty files take the full synchronization path outside the mutex.
+    let plan = {
+        let vfs = vfs_lock();
+        let state = vfs.as_ref().ok_or(FsError::IoError)?;
+        if state.open_files.iter().flatten().any(|f| pending_exfat_path(f, path)) {
+            drop(vfs);
+            sync_open_exfat_path(path, false)?;
+            prepare_detached_stat(path, follow_last)
+        } else {
+            stat_plan(state, path, follow_last)
+        }
+    };
+    if let Some(plan) = plan {
         return execute_detached_stat(&plan);
     }
 

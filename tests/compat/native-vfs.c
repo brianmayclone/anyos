@@ -46,6 +46,35 @@ static int exercise(void) {
         report(read_line, sizeof read_line - 1, call(SYS_UPTIME_MS, 0, 0, 0) - start);
     }
     call(SYS_CLOSE, fd, 0, 0);
+
+    // All scratch paths belong to this disposable overlay. A dirty append
+    // must be visible to stat and a subsequent seek must flush before read.
+    const char *scratch = "/tmp/vfshot-scratch";
+    const char *moved = "/tmp/vfshot-moved";
+    const char *link = "/tmp/vfshot-link";
+    if (!call(SYS_STAT, (uintptr_t)scratch, (uintptr_t)info, 0) ||
+        !call(SYS_STAT, (uintptr_t)moved, (uintptr_t)info, 0) ||
+        !call(SYS_STAT, (uintptr_t)link, (uintptr_t)info, 0))
+        return 4;
+    fd = call(SYS_OPEN, (uintptr_t)scratch, 1 | 4, 0);
+    if (fd >= 0x80000000u || call(SYS_WRITE, fd, (uintptr_t)"abc", 3) != 3)
+        return 5;
+    if (call(SYS_STAT, (uintptr_t)scratch, (uintptr_t)info, 0) || info[1] != 3)
+        return 6;
+    if (call(SYS_WRITE, fd, (uintptr_t)"def", 3) != 3 ||
+        call(SYS_LSEEK, fd, 0, 0) != 0 || call(SYS_READ, fd, (uintptr_t)buf, 6) != 6)
+        return 7;
+    for (unsigned i = 0; i < 6; i++)
+        if (buf[i] != 'a' + i)
+            return 8;
+    call(SYS_CLOSE, fd, 0, 0);
+    if (call(SYS_RENAME, (uintptr_t)scratch, (uintptr_t)moved, 0) ||
+        call(SYS_SYMLINK, (uintptr_t)"vfshot-moved", (uintptr_t)link, 0))
+        return 9;
+    if (call(SYS_STAT, (uintptr_t)link, (uintptr_t)info, 0) || info[1] != 6)
+        return 10;
+    if (call(SYS_UNLINK, (uintptr_t)link, 0, 0) || call(SYS_UNLINK, (uintptr_t)moved, 0, 0))
+        return 11;
     return 0;
 }
 
