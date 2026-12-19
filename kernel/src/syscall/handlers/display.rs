@@ -13,6 +13,9 @@ use super::{is_compositor, is_display_owner, COMPOSITOR_PD, COMPOSITOR_TID, DISP
 
 use core::sync::atomic::Ordering;
 
+// Only expose elapsed time to the system scheduler. No input data is retained.
+static LAST_DESKTOP_INPUT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// Only the compositor can publish the foreground user. The high half is
 /// a generation so even a logout followed by login as the same user
 /// invalidates existing remote connections. Zero means no desktop.
@@ -26,6 +29,12 @@ pub fn sys_desktop_session(op: u32) -> u32 {
     // It never grants access to the framebuffer.
     if op == 3 {
         return FRAME.load(Ordering::Acquire);
+    }
+    if op == 5 {
+        if scheduler::current_thread_uid() != 0 || SESSION.load(Ordering::Acquire) == 0 {
+            return 0;
+        }
+        return super::sys_uptime_ms().wrapping_sub(LAST_DESKTOP_INPUT.load(Ordering::Relaxed));
     }
     if op != 0 && !is_compositor() {
         return 0;
@@ -43,6 +52,7 @@ pub fn sys_desktop_session(op: u32) -> u32 {
         1 => {
             let generation = GENERATION.fetch_add(1, Ordering::Relaxed) % 65534 + 1;
             let id = generation << 16 | scheduler::current_thread_uid() as u32;
+            LAST_DESKTOP_INPUT.store(super::sys_uptime_ms(), Ordering::Relaxed);
             SESSION.store(id, Ordering::Release);
             id
         }
@@ -970,6 +980,7 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
     }
 
     if count > 0 {
+        LAST_DESKTOP_INPUT.store(super::sys_uptime_ms(), Ordering::Relaxed);
         let mut out = [0u8; 256 * 20];
         let mut n = 0usize;
         for ev in &events[..count] {
@@ -1067,6 +1078,7 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
     }
 
     if count > 0 {
+        LAST_DESKTOP_INPUT.store(super::sys_uptime_ms(), Ordering::Relaxed);
         let mut out = [0u8; 256 * 20];
         let mut n = 0usize;
         for ev in &events[..count] {

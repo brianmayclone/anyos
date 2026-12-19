@@ -163,7 +163,8 @@ class Guest:
             time.sleep(.5)
         self.key("ret")
         if standard_user:
-            self.wait(rb"authentication complete, uid=1000\b")
+            # Startup logs can interleave with the first compositor message.
+            self.wait(rb"(?:authentication complete, uid=|identity switched to uid=)1000\b")
         else:
             self.wait(rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
         self.start_preview()

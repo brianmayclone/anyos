@@ -528,6 +528,11 @@ pub fn desktop_session() -> Option<u32> {
     (id != u32::MAX && id >> 16 != 0).then_some(id)
 }
 
+/// Elapsed input idle time for the system scheduler. Other callers receive zero.
+pub fn desktop_idle_ms() -> u32 {
+    syscall1(SYS_DESKTOP_SESSION, 5) as u32
+}
+
 /// Publish or revoke the foreground identity. Only the compositor may do this.
 pub fn publish_desktop_session(active: bool) {
     syscall1(SYS_DESKTOP_SESSION, if active { 1 } else { 2 });

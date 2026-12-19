@@ -12,7 +12,7 @@ fn main() {
     let mut args_buf = [0u8; 512];
     let raw = process::args(&mut args_buf);
     if raw == "--task-session" {
-        tasks::session();
+        tasks::session(false);
         return;
     }
     if raw.split_ascii_whitespace().next() == Some("schtasks") {
@@ -34,4 +34,7 @@ fn main() {
         return;
     }
     libwxecore::run_cli(raw);
+    if raw == "--prepare-system" {
+        tasks::session(true);
+    }
 }

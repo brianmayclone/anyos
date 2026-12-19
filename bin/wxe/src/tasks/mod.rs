@@ -1,8 +1,10 @@
-//! Per-login WXE task runner. Definitions and last-dispatch markers live in
+//! System and per-login WXE task runner. Definitions and last-dispatch markers live in
 //! separate CONFD keys so a timer can never overwrite a change or deletion.
 mod schedule;
+mod xml;
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::{json::Value, process, sys};
+use anyos_std::{fs, json::Value, process, sys};
+use libconf::RegistryScope;
 use libconf::{ConfClient, ConfError, ConfTarget, ConfValue, NodeKind};
 use schedule::Result;
 
@@ -16,10 +18,17 @@ struct Store {
 }
 
 impl Store {
-    fn open() -> Result<Self> {
+    fn open(machine: bool) -> Result<Self> {
+        if machine && !administrator() {
+            return Err("Administrator required");
+        }
         Ok(Self {
             client: ConfClient::connect("wxe").map_err(|_| UNAVAILABLE)?,
-            user: ConfTarget::User(process::getuid()),
+            user: if machine {
+                ConfTarget::Scope(RegistryScope::System)
+            } else {
+                ConfTarget::User(process::getuid())
+            },
         })
     }
 
@@ -83,9 +92,47 @@ fn now() -> Result<u64> {
     schedule::minutes(time)
 }
 
-fn launch(task: &Value) -> Result<()> {
+fn administrator() -> bool {
+    process::getuid() == 0 && anyos_std::authorization::Action::WindowsRuntime.allowed()
+}
+
+fn check_machine_action(cmd: &str) -> Result<()> {
+    if !administrator() {
+        return Err("Administrator required");
+    }
+    let (exe, _) = schedule::action(cmd)?;
+    if ![
+        r"Windows\System32\",
+        r"Program Files\Common Files\",
+        r"Program Files (x86)\Common Files\",
+    ]
+    .iter()
+    .any(|prefix| {
+        exe.get(..prefix.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+    }) {
+        return Err("Expected a protected executable");
+    }
+    let mut path = libwxecore::config::WxeConfig::defaults().drive_c;
+    for component in exe.split('\\') {
+        path.push('/');
+        path.push_str(component);
+        let mut stat = [0; 7];
+        if path.len() > 255 || anyos_std::fs::lstat(&path, &mut stat) != 0 || stat[2] & 1 != 0 {
+            return Err("Missing or linked system executable");
+        }
+    }
+    Ok(())
+}
+
+fn launch(task: &Value, machine: bool) -> Result<()> {
     let (exe, tail) = schedule::action(task["command"].as_str().ok_or(INVALID)?)?;
-    let root = libwxecore::config::WxeConfig::load().drive_c;
+    let root = if machine {
+        check_machine_action(task["command"].as_str().ok_or(INVALID)?)?;
+        libwxecore::config::WxeConfig::defaults().drive_c
+    } else {
+        libwxecore::config::WxeConfig::load().drive_c
+    };
     let native = format!("{root}/{}", exe.replace('\\', "/"));
     if native.len() > 255 {
         return Err("Executable path too long");
@@ -119,6 +166,7 @@ fn execute(raw: &str) -> Result<()> {
         .to_ascii_lowercase();
     let mut name = None;
     let mut command = None;
+    let mut xml_path = None;
     let mut sc = None;
     let mut mo = None;
     let mut st = None;
@@ -130,6 +178,7 @@ fn execute(raw: &str) -> Result<()> {
         let slot = match (op.as_str(), key.as_str()) {
             (_, "/tn") => &mut name,
             ("/create" | "/change", "/tr") => &mut command,
+            ("/create", "/xml") => &mut xml_path,
             ("/create", "/sc") => &mut sc,
             ("/create", "/mo") => &mut mo,
             ("/create", "/st") => &mut st,
@@ -150,11 +199,20 @@ fn execute(raw: &str) -> Result<()> {
             return Err("Duplicate option");
         }
     }
-    let mut store = Store::open()?;
+    let mut machine = xml_path.is_some();
+    let mut store = Store::open(machine)?;
     if op == "/query" && name.is_none() {
-        for key in store.jobs()? {
-            if let Some(task) = store.read(&key)? {
-                show(&task);
+        for system in [false, true] {
+            if system && !administrator() {
+                break;
+            }
+            if system {
+                store = Store::open(true)?;
+            }
+            for key in store.jobs()? {
+                if let Some(task) = store.read(&key)? {
+                    show(&task);
+                }
             }
         }
         return Ok(());
@@ -167,7 +225,12 @@ fn execute(raw: &str) -> Result<()> {
             let _ = store.client.mkdir_target(store.user, dir);
         }
     }
-    let existing = store.read(&key)?;
+    let mut existing = store.read(&key)?;
+    if op != "/create" && existing.is_none() && administrator() {
+        machine = true;
+        store = Store::open(true)?;
+        existing = store.read(&key)?;
+    }
     if let Some(task) = &existing {
         if task["name"].as_str().ok_or(INVALID)?.to_lowercase() != name.to_lowercase() {
             return Err(INVALID);
@@ -175,19 +238,33 @@ fn execute(raw: &str) -> Result<()> {
     }
     if let Some(cmd) = command {
         schedule::action(cmd)?;
+        if machine {
+            check_machine_action(cmd)?;
+        }
     }
     if op == "/create" {
         if existing.is_some() && !force {
             return Err("Task already exists");
         }
-        let (start, period) = schedule::trigger(sc.ok_or("Missing /SC")?, mo, st, now()?)?;
-        let mut task = Value::new_object();
-        task.set("name", name.into());
-        task.set("command", command.ok_or("Missing /TR")?.into());
-        task.set("enabled", true.into());
-        task.set("start", (start as i64).into());
-        task.set("period", (period as i64).into());
+        let task = if let Some(file) = xml_path {
+            if sc.is_some() || st.is_some() || mo.is_some() || command.is_some() {
+                return Err(INVALID);
+            }
+            xml::load(file, name)?
+        } else {
+            let (start, period) = schedule::trigger(sc.ok_or("Missing /SC")?, mo, st, now()?)?;
+            let mut task = Value::new_object();
+            task.set("name", name.into());
+            task.set("command", command.ok_or("Missing /TR")?.into());
+            task.set("enabled", true.into());
+            task.set("start", (start as i64).into());
+            task.set("period", (period as i64).into());
+            task
+        };
         store.set(&key, task.to_json_string())?;
+        if machine {
+            anyos_std::println!("schtasks: registered system task");
+        }
         let _ = store.client.del_target(store.user, &state);
     } else {
         let mut task = existing.ok_or("Task not found")?;
@@ -197,7 +274,10 @@ fn execute(raw: &str) -> Result<()> {
                 if task["enabled"].as_bool() != Some(true) {
                     return Err("Task disabled");
                 }
-                launch(&task)?;
+                if task["demand"].as_bool() == Some(false) {
+                    return Err("Demand start disabled");
+                }
+                launch(&task, machine)?;
             }
             "/delete" if force => {
                 store
@@ -232,7 +312,12 @@ pub fn command(raw: &str) -> u32 {
     }
 }
 
-fn dispatch(store: &mut Store, key: &str, minute: u64) -> Result<()> {
+struct Tick {
+    machine: bool,
+    login: Option<u64>,
+    became_idle: bool,
+}
+fn dispatch(store: &mut Store, key: &str, minute: u64, tick: &Tick) -> Result<()> {
     let Some(task) = store.read(key)? else {
         return Ok(());
     };
@@ -244,24 +329,77 @@ fn dispatch(store: &mut Store, key: &str, minute: u64) -> Result<()> {
         .get(&state)?
         .map(|s| s.parse::<u64>().map_err(|_| INVALID))
         .transpose()?;
-    if schedule::due(
-        task["start"].as_u64().ok_or(INVALID)?,
-        task["period"].as_u64().ok_or(INVALID)?,
-        minute,
-        last,
-    ) {
+    let due = if tick.machine {
+        let calendar = task["calendar"].as_array().ok_or(INVALID)?;
+        let logon = task["logon"]
+            .as_u64()
+            .zip(tick.login)
+            .is_some_and(|(delay, start)| minute == start.saturating_add(delay));
+        last != Some(minute)
+            && (logon
+                || (tick.became_idle && task["idle"].as_bool() == Some(true))
+                || calendar.iter().any(|cal| xml::due(cal, minute)))
+    } else {
+        schedule::due(
+            task["start"].as_u64().ok_or(INVALID)?,
+            task["period"].as_u64().ok_or(INVALID)?,
+            minute,
+            last,
+        )
+    };
+    if due {
         store.set(&state, format!("{}", minute))?;
-        launch(&task)?;
+        launch(&task, tick.machine)?;
     }
     Ok(())
 }
 
-pub fn session() {
+pub fn session(machine: bool) {
+    if machine && !administrator() {
+        return;
+    }
+    // A second preparation request must not create another system timer.
+    let _runner_guard = if machine {
+        let path = format!(
+            "{}/tasks.lock",
+            libwxecore::config::WxeConfig::defaults().db
+        );
+        if fs::lstat(&path, &mut [0; 7]) != 0 {
+            let Ok(file) = fs::File::open_with(&path, fs::O_WRITE | fs::O_CREATE) else {
+                return;
+            };
+            drop(file);
+        }
+        let Ok(file) = fs::File::open_with(&path, fs::O_WRITE | fs::O_EXLOCK) else {
+            return;
+        };
+        Some(file)
+    } else {
+        None
+    };
+    let mut desktop = None;
+    let mut idle = false;
+    let mut tick = Tick {
+        machine,
+        login: None,
+        became_idle: false,
+    };
     loop {
-        if let (Ok(mut store), Ok(minute)) = (Store::open(), now()) {
+        if let (Ok(mut store), Ok(minute)) = (Store::open(machine), now()) {
+            if machine {
+                let current = process::desktop_session();
+                if current != desktop {
+                    desktop = current;
+                    tick.login = current.map(|_| minute);
+                    idle = false;
+                }
+                let inactive = current.is_some() && process::desktop_idle_ms() >= 600_000;
+                tick.became_idle = inactive && !idle;
+                idle = inactive;
+            }
             if let Ok(keys) = store.jobs() {
                 for key in keys {
-                    if let Err(message) = dispatch(&mut store, &key, minute) {
+                    if let Err(message) = dispatch(&mut store, &key, minute, &tick) {
                         anyos_std::log_warn!("wxe task: {}", message);
                     }
                 }

@@ -14,6 +14,27 @@ from run import check, stage_image
 
 def stage(root, disk, build):
     shutil.copytree(build / "sysroot", root, symlinks=True)
+    fixture = root / "System/var/wxe/drive_c/Users/Default/schedule.xml"
+    fixture.parent.mkdir(exist_ok=True, parents=True)
+    check(fixture.resolve() == fixture, "unexpected link in XML fixture")
+    xml = r"""<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+    <Principals><Principal><UserId>S-1-5-18</UserId></Principal></Principals>
+    <Triggers><CalendarTrigger><StartBoundary>2010-12-16T03:00:00</StartBoundary>
+    <Repetition><Interval>PT1M</Interval><Duration>P1D</Duration></Repetition>
+    <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger></Triggers><Actions><Exec>
+    <Command>C:\Windows\System32\schtasks.exe</Command>
+    <Arguments>/change /tn Second /disable</Arguments></Exec></Actions></Task>"""
+    fixture.write_bytes(b"\xff\xfe" + xml.encode("utf-16le"))
+    for filename, variant in [
+        ("other.xml", xml.replace("S-1-5-18", "SomeUser")),
+        ("unsafe.xml", xml.replace(r"Windows\System32", r"Users\Default")),
+        ("unknown.xml", xml.replace("CalendarTrigger", "UnknownTrigger")),
+        ("date.xml", xml.replace("2010-12-16", "2025-02-29")),
+    ]:
+        path = fixture.with_name(filename)
+        check(path.resolve() == path, "unexpected link in XML fixture")
+        path.write_text(variant, encoding="utf-8")
     target = root / "System/bin/tasks.exe"
     check(target.resolve() == target, "unexpected link in test image")
     subprocess.run(["bash", Path(__file__).with_name("build-pe-tasks.sh"), target], check=True)
@@ -51,14 +72,19 @@ def main():
                 guest.open_terminal()
             guest.command("wxe setup")
             probe(guest, 1)
+            probe(guest, 5 if args.standard_user else 4)
             time.sleep(20)  # allow a scheduler poll to change the marker
             probe(guest, 2)
+            if not args.standard_user:
+                probe(guest, 7)
             guest.command("sync")
         (args.output / "verify.log").rename(args.output / "first.log")
         with boot(args, disk, fresh=False, online=False, scratch_partition=scratch,
                   standard_user=args.standard_user) as guest:
             if args.standard_user:
                 guest.open_terminal()
+            if not args.standard_user:
+                probe(guest, 6)
             probe(guest, 3)
     print("PASS WXE task registration, execution, cold restart and deletion")
 

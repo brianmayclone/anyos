@@ -49,6 +49,26 @@ void mainCRTStartup(void) {
         TEST(15,0,L"/delete /f /tn \"Test\\Timer One\"");
         TEST(16,0,L"/delete /f /tn Marker");
         TEST(17,1,L"/query /tn Marker");
+    } else if (last[-1] == '4') {
+        TEST(18,0,L"/create /tn Second /sc daily /st 23:17 /tr C:\\Windows\\System32\\schtasks.exe");
+        TEST(19,0,L"/create /tn Machine /xml C:\\Users\\Default\\schedule.xml");
+        TEST(20,0,L"/query /tn Machine");
+    } else if (last[-1] == '5') {
+        TEST(21,1,L"/create /tn Machine /xml C:\\Users\\Default\\schedule.xml");
+        TEST(22,1,L"/query /tn Machine");
+    } else if (last[-1] == '6') {
+        TEST(23,1,L"/run /tn Second");
+        TEST(24,0,L"/query /tn Machine");
+        TEST(25,0,L"/run /tn Machine");
+        TEST(26,0,L"/delete /f /tn Machine");
+        TEST(27,0,L"/delete /f /tn Second");
+    } else if (last[-1] == '7') {
+        TEST(28,1,L"/run /tn Second");
+        TEST(29,1,L"/create /tn Rejected /xml C:\\Users\\Default\\other.xml");
+        TEST(30,1,L"/create /tn Rejected /xml C:\\Users\\Default\\unsafe.xml");
+        TEST(31,1,L"/create /tn Rejected /xml C:\\Users\\Default\\unknown.xml");
+        TEST(32,1,L"/create /tn Rejected /xml C:\\Users\\Default\\date.xml");
+        TEST(33,1,L"/query /tn Rejected");
     } else ExitProcess(90);
     ExitProcess(0);
 }

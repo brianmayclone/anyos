@@ -88,9 +88,15 @@ pub fn action(line: &str) -> Result<(&str, &str)> {
 pub fn minutes(buf: [u8; 8]) -> Result<u64> {
     let year = u16::from_le_bytes([buf[0], buf[1]]) as u64;
     let [_, _, m, d, h, min, ..] = buf;
+    let max_day = match m {
+        2 if year % 400 == 0 || (year % 4 == 0 && year % 100 != 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
     if !(1970..=9999).contains(&year)
         || !(1..=12).contains(&m)
-        || !(1..=31).contains(&d)
+        || !(1..=max_day).contains(&d)
         || h > 23
         || min > 59
     {
@@ -170,6 +176,9 @@ mod tests {
         let a = minutes([232, 7, 2, 28, 23, 59, 0, 0]).unwrap();
         let b = minutes([232, 7, 3, 1, 0, 0, 0, 0]).unwrap();
         assert_eq!(b - a, 1441);
+        assert!(minutes([232, 7, 2, 29, 0, 0, 0, 0]).is_ok());
+        assert!(minutes([233, 7, 2, 29, 0, 0, 0, 0]).is_err());
+        assert!(minutes([232, 7, 4, 31, 0, 0, 0, 0]).is_err());
         assert_eq!(trigger("DAILY", None, Some("00:00"), b), Ok((b, 1440)));
         assert!(trigger("once", None, None, b).is_err());
         assert!(trigger("minute", Some("0"), None, b).is_err());

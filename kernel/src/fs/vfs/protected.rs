@@ -128,6 +128,15 @@ fn classify(path: &str) -> Option<u32> {
         let Some(top) = parts.next() else {
             return Some(WINDOWS_RUNTIME);
         };
+        // System tasks can run shared Windows components at boot. Protect
+        // their directories and parents against replacement by other users.
+        if top.eq_ignore_ascii_case("Program Files") || top.eq_ignore_ascii_case("Program Files (x86)") {
+            return match parts.next() {
+                None => Some(WINDOWS_RUNTIME),
+                Some(dir) if dir.eq_ignore_ascii_case("Common Files") => Some(WINDOWS_RUNTIME),
+                _ => None,
+            };
+        }
         if !top.eq_ignore_ascii_case("Windows") {
             return None;
         }
@@ -247,6 +256,8 @@ mod tests {
         }
         for p in [
             "/System/var/wxe/db",
+            "/System/var/wxe/drive_c/Program Files/Common Files/Service.exe",
+            "/System/var/wxe/drive_c/program files (x86)/COMMON FILES/bin",
             "/System/var/WXE/drive_C/Windows/./sysWOW64/kernel32.dll",
             "//System/VAR/wxe/drive_c/windows/SYSTEM32",
         ] {

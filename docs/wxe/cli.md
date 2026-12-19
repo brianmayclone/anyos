@@ -76,7 +76,7 @@ creates a missing user registry in the WXE Default profile on first use.
 | `wxe repair` | Reinstall missing WXE DLLs and repair default drive directories |
 | `wxe bootstrap-ms` | Download, unpack and install Microsoft-provided bootstrap payloads after explicit license acceptance |
 | `wxe run` | Start an x64 Windows console or GUI executable through `SYS_WXE_SPAWN` |
-| `wxe schtasks` | Manage Windows tasks for the current desktop user |
+| `wxe schtasks` | Manage user tasks and import authorized system tasks |
 | `wxe shell` | Open the WXE shell app or run the PTY bridge mode |
 | `wxe inspect` | Show PE32 or PE32+ architecture, subsystem, import, relocation and TLS directory metadata |
 | `wxe dlls` | List installed WXE DLLs and exported API subsets |
@@ -117,10 +117,28 @@ CONFD stores each user's definitions under `jobs/wxe/tasks` and the last
 dispatch minute under `jobs/wxe/state`. The runner checks the guest clock
 every 15 seconds. It launches absolute C-drive executables via
 `SYS_WXE_SPAWN` without invoking a shell. A successful manual run confirms
-process creation. Tasks require an active session and missed runs are
-skipped. Remote administration, account switching, XML import and COM
-registration remain unsupported. The native process argument limit is
-255 UTF-8 bytes including the launcher prefix.
+process creation. User tasks require an active session.
+
+An administrator with Windows Runtime permission can import a LocalSystem
+definition from a local UTF-8 or UTF-16LE XML file. For example, a test
+definition on drive C can be imported with the following command.
+
+```text
+wxe schtasks /create /tn Maintenance /xml C:\Tasks\Maintenance.xml
+```
+
+The system runner starts after WXE prepares its default runtime at boot.
+It reads the system scope of CONFD independently of the desktop user.
+Only a single Exec action under Windows System32 or the Common Files
+directories is accepted. WXE checks the protected executable path at
+registration and again at launch. System tasks can run without a login.
+
+The XML subset covers one-time, daily and weekly schedules, minute-based
+repetition, delayed logon and the transition to ten minutes of inactivity.
+Random delay is chosen once at import. Missed times are skipped. The runner
+does not implement restart policies, power management, execution deadlines,
+remote administration or COM registration. The native process argument
+limit is 255 UTF-8 bytes including the launcher prefix.
 
 The [guest regression](../../tests/compat/windows_tasks.py) builds a PE
 test client, checks a real scheduled state change, restarts the guest
