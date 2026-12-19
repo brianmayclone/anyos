@@ -64,7 +64,7 @@ pub(crate) fn color_dropdown_border() -> u32 {
     }
 }
 
-pub(crate) const COLOR_HOVER_BG: u32 = 0xFF0058D0;
+pub(crate) const COLOR_HOVER_BG: u32 = 0xFF0866DA;
 
 /// Separator line inside dropdown menus.
 #[inline(always)]
@@ -80,9 +80,9 @@ pub(crate) fn color_separator() -> u32 {
 #[inline(always)]
 pub(crate) fn color_disabled_text() -> u32 {
     if crate::desktop::theme::is_light() {
-        0xFFA0A0A5
+        0xFF72727A
     } else {
-        0xFF707075
+        0xFF939398
     }
 }
 
@@ -126,7 +126,7 @@ pub struct MenuItem {
 
 impl MenuItem {
     pub(super) fn height(&self) -> u32 {
-        crate::desktop::theme::scale(if self.is_separator() { 9 } else { 24 })
+        crate::desktop::theme::scale(if self.is_separator() { 9 } else { 26 })
     }
 
     pub fn is_disabled(&self) -> bool {
@@ -150,6 +150,8 @@ pub struct MenuBarDef {
 }
 
 pub(crate) struct MenuTitleLayout {
+    pub(crate) caption: String,
+    pub(crate) text_width: u32,
     pub(crate) x: i32,
     pub(crate) width: u32,
     pub(crate) menu_idx: usize,

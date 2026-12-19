@@ -246,6 +246,7 @@ type DrawBufFn = extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, u16, *con
 static mut FONT_LOAD: Option<LoadFontFn> = None;
 static mut FONT_UNLOAD: Option<UnloadFontFn> = None;
 static mut FONT_MEASURE: Option<MeasureFn> = None;
+static mut FONT_CENTER: Option<extern "C" fn(u32, u16) -> i32> = None;
 static mut FONT_DRAW: Option<DrawBufFn> = None;
 
 /// Ensure libfont.so is loaded and symbols are resolved.
@@ -261,6 +262,7 @@ fn ensure_libfont() {
         FONT_LOAD = resolve_sym(base, b"font_load");
         FONT_UNLOAD = resolve_sym(base, b"font_unload");
         FONT_MEASURE = resolve_sym(base, b"font_measure_string");
+        FONT_CENTER = resolve_sym(base, b"font_caption_center");
         FONT_DRAW = resolve_sym(base, b"font_draw_string_buf");
     }
 }
@@ -819,6 +821,16 @@ pub fn font_unload(font_id: u32) {
     if let Some(unload) = unsafe { FONT_UNLOAD } {
         unload(font_id);
     }
+}
+
+/// Top of a single-line caption, aligned to the same ink metrics as libanyui.
+pub fn font_caption_y(height: u32, font_id: u16, size: u16) -> i32 {
+    ensure_libfont();
+    let center = match unsafe { FONT_CENTER } {
+        Some(metric) => metric(font_id as u32, size),
+        None => font_measure(font_id, size, "H").1 as i32,
+    };
+    (height as i32 - center).div_euclid(2)
 }
 
 /// Measure text dimensions with a specific font and size.

@@ -21,8 +21,8 @@ impl MenuBar {
         for (i, icon) in self.status_icons.iter().enumerate() {
             if let Some(&ix) = self.status_icon_x.get(i) {
                 let size = status_icon_size();
-                let iy = ((menubar_height() as i32 - size) / 2).max(0);
-                if mx >= ix && mx < ix + size && my >= iy && my < iy + size {
+                let pad = scale(5) as i32;
+                if mx >= ix - pad && mx < ix + size + pad {
                     return MenuBarHit::StatusIcon {
                         owner_tid: icon.owner_tid,
                         icon_id: icon.icon_id,
@@ -98,7 +98,7 @@ impl MenuBar {
 
         let system = menu_idx == SYSTEM_MENU_INDEX;
         let mut dd_x = if system {
-            0
+            scale(5) as i32
         } else {
             self.title_layouts
                 .iter()
@@ -106,8 +106,8 @@ impl MenuBar {
                 .x
         };
         let items = self.menu_items(menu_idx)?;
-        let padding = scale(4);
-        let mut max_w = scale(if system { 180 } else { 120 });
+        let padding = scale(5);
+        let mut max_w = scale(if system { 196 } else { 120 });
         let mut total_h = padding;
         let mut items_y = Vec::with_capacity(items.len());
         for item in items {
@@ -122,7 +122,7 @@ impl MenuBar {
         let dd_width = max_w + padding * 2;
         let dd_height = total_h + padding;
         dd_x = dd_x.min(compositor.width().saturating_sub(dd_width) as i32);
-        let dd_y = menubar_height() as i32 + 1;
+        let dd_y = (menubar_height() + scale(3)) as i32;
 
         // Create compositor layer (always on top = false, will be raised)
         let layer_id = compositor.add_layer(dd_x, dd_y, dd_width, dd_height, false);

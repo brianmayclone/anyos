@@ -1,6 +1,8 @@
 //! MenuBar — macOS-like global menu bar with per-app menus, dropdowns, and status icons.
 
 mod dropdown;
+mod layout;
+mod panel;
 pub(crate) mod rendering;
 pub(crate) mod types;
 
@@ -26,6 +28,7 @@ pub struct MenuBar {
 
     /// Bounds of the logo or its fallback text, including both margins.
     pub(crate) system_width: u32,
+    screen_width: u32,
     system_items: Vec<MenuItem>,
 
     /// Currently open dropdown (if any)
@@ -45,11 +48,12 @@ pub struct MenuBar {
 }
 
 impl MenuBar {
-    pub fn new() -> Self {
+    pub fn new(screen_width: u32) -> Self {
         MenuBar {
             window_menus: Vec::new(),
             title_layouts: Vec::new(),
-            system_width: scale(30),
+            system_width: scale(36),
+            screen_width,
             system_items: Self::system_menu_items(),
             open_dropdown: None,
             status_icons: Vec::with_capacity(8),
@@ -170,7 +174,7 @@ impl MenuBar {
     }
 
     pub(crate) fn set_logo_width(&mut self, width: u32) {
-        let system_width = (scale(14) + width).max(scale(30));
+        let system_width = (scale(20) + width).max(scale(36));
         if self.system_width != system_width {
             self.system_width = system_width;
             self.recompute_title_layout();
@@ -188,20 +192,40 @@ impl MenuBar {
             None => return,
         };
 
+        let end = self.status_icon_x.first().copied()
+            .unwrap_or(self.screen_width.saturating_sub(clock_width()) as i32);
+        let budget = (end.max(0) as u32).saturating_sub(self.system_width + scale(8));
+        let pad = scale(18);
+        let fs = scaled_font_size();
+        let measure = |i, text: &str| {
+            let font = if i == 0 { FONT_ID_BOLD } else { FONT_ID };
+            anyos_std::ui::window::font_measure(font, fs, text).0
+        };
+        let widths: Vec<_> = def.menus.iter().enumerate()
+            .map(|(i, m)| measure(i, &m.title) + pad).collect();
+        let cap = layout::title_limit(&widths, budget);
         let mut x = self.system_width as i32;
-
-        for (idx, menu) in def.menus.iter().enumerate() {
-            // App name (first menu) uses bold font, like macOS
-            let font = if idx == 0 { FONT_ID_BOLD } else { FONT_ID };
-            let (tw, _) =
-                anyos_std::ui::window::font_measure(font, scaled_font_size(), &menu.title);
-            let total_w = tw + scale(16);
+        for (i, menu) in def.menus.iter().enumerate() {
+            let width = widths[i].min(cap);
+            let mut caption = menu.title.clone();
+            let mut text_width = widths[i] - pad;
+            if widths[i] > width {
+                let room = width.saturating_sub(scale(4));
+                while text_width > room {
+                    if caption.pop().is_none() {
+                        text_width = 0;
+                        break;
+                    }
+                    caption.push('…');
+                    text_width = measure(i, &caption);
+                    if text_width <= room { break; }
+                    caption.pop();
+                }
+            }
             self.title_layouts.push(MenuTitleLayout {
-                x,
-                width: total_w,
-                menu_idx: idx,
+                x, width, menu_idx: i, caption, text_width,
             });
-            x += total_w as i32;
+            x += width as i32;
         }
     }
 
@@ -262,9 +286,9 @@ impl MenuBar {
     }
 
     pub fn recompute_status_positions(&mut self, screen_width: u32) {
-        self.recompute_title_layout();
+        self.screen_width = screen_width;
         self.status_icon_x.clear();
-        let icon_spacing = crate::desktop::theme::scale(8) as i32;
+        let icon_spacing = crate::desktop::theme::scale(10) as i32;
         let icon_size = status_icon_size();
         let mut x = screen_width as i32 - clock_width() as i32 - icon_spacing;
 
@@ -276,5 +300,6 @@ impl MenuBar {
             x -= icon_spacing;
         }
         self.status_icon_x.reverse();
+        self.recompute_title_layout();
     }
 }

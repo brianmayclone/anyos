@@ -1,0 +1,54 @@
+//! Host tests for the compositor menu bar's shared paint and hit bounds.
+#[path = "../system/compositor/compositor/src/menu/layout.rs"]
+mod layout;
+
+#[test]
+fn keep_short_titles_and_reserve_the_status_area() {
+    let natural = [290, 40, 42, 170, 45];
+    assert_eq!(layout::title_limit(&natural, 650), 290);
+    assert_eq!(layout::title_limit(&natural, 327), 100);
+    assert_eq!(layout::title_limit(&[], 300), 0);
+    for budget in 0..650 {
+        let cap = layout::title_limit(&natural, budget);
+        let occupied = |limit| natural.iter().map(|&w| w.min(limit)).sum::<u32>();
+        assert!(occupied(cap) <= budget);
+        assert!(cap == 290 || occupied(cap + 1) > budget);
+    }
+}
+
+#[path = "../libs/librender/src/coverage.rs"]
+pub mod coverage;
+mod compositor {
+    pub mod corners {
+        pub use crate::coverage as arc;
+    }
+}
+#[path = "../system/compositor/compositor/src/menu/panel.rs"]
+mod panel;
+
+#[test]
+fn rounded_panel_has_symmetric_coverage_and_no_dark_fringe() {
+    for r in [1, 5, 10, 13, 20, 30] {
+        let w = 2 * r + 9;
+        let h = 2 * r + 4;
+        let mut pixels = vec![0xdeadbeef; (w * h) as usize];
+        panel::paint(&mut pixels, w, h, r, 0xf0ffffff, 0xffffffff);
+        let at = |x, y| pixels[(y * w + x) as usize];
+        for y in 0..h / 2 {
+            for x in 0..w / 2 {
+                let p = at(x, y);
+                assert_eq!(p, at(w - 1 - x, y));
+                assert_eq!(p, at(x, h - 1 - y));
+                let n = coverage::samples(x as i32, y as i32, r as i32);
+                if n == 0 {
+                    assert_eq!(p, 0);
+                } else {
+                    assert_eq!(p & 0xffffff, 0xffffff);
+                    assert!(((240 * n + 32) / 64..=(255 * n + 32) / 64).contains(&(p >> 24)));
+                }
+            }
+        }
+        assert_eq!(at(r, 0), 0xffffffff);
+        assert_eq!(at(r, 1), 0xf0ffffff);
+    }
+}

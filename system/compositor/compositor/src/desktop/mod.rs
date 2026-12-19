@@ -317,7 +317,7 @@ impl Desktop {
             current_cursor: CursorShape::Arrow,
             app_cursor: None,
             global_drag: None,
-            menu_bar: MenuBar::new(),
+            menu_bar: MenuBar::new(width),
             menubar_visible: true,
             action_hover: None,
             action_press: None,
@@ -804,6 +804,9 @@ impl Desktop {
             pixels[..body].fill(color_menubar_bg());
             pixels[body..body + w as usize].fill(color_menubar_border());
 
+            if self.menu_bar.system_menu_open {
+                crate::menu::rendering::highlight(pixels, w, 0, self.menu_bar.system_width);
+            }
             // Render logo (white for dark mode, black for light mode)
             let logo = if is_light() {
                 &self.logo_black
@@ -812,7 +815,7 @@ impl Desktop {
             };
             if !logo.is_empty() && self.logo_w > 0 && self.logo_h > 0 {
                 self.menu_bar.set_logo_width(self.logo_w);
-                let lx = scale_i32(10);
+                let lx = (self.menu_bar.system_width - self.logo_w) as i32 / 2;
                 let ly = ((mb_h as i32 - self.logo_h as i32) / 2).max(0);
                 for row in 0..self.logo_h {
                     let py = ly + row as i32;
@@ -842,9 +845,9 @@ impl Desktop {
             } else {
                 // Fallback: render "anyOS" text if logos not loaded
                 let fs = scaled_font_size();
-                let (fw, fh) = anyos_std::ui::window::font_measure(FONT_ID_BOLD, fs, "anyOS");
+                let (fw, _) = anyos_std::ui::window::font_measure(FONT_ID_BOLD, fs, "anyOS");
                 self.menu_bar.set_logo_width(fw);
-                let fy = ((mb_h as i32 - fh as i32) / 2).max(0);
+                let fy = anyos_std::ui::window::font_caption_y(mb_h, FONT_ID_BOLD, fs);
                 anyos_std::ui::window::font_render_buf(
                     FONT_ID_BOLD,
                     fs,
@@ -856,22 +859,6 @@ impl Desktop {
                     color_menubar_text(),
                     "anyOS",
                 );
-            }
-
-            // Render system menu highlight if the system dropdown is open
-            if self.menu_bar.system_menu_open {
-                let highlight_w = self.menu_bar.system_width;
-                for y in 0..mb_h {
-                    for x in 0..highlight_w.min(w) {
-                        let idx = (y * w + x) as usize;
-                        if idx < pixels.len() {
-                            pixels[idx] = crate::compositor::alpha_blend(
-                                crate::menu::types::color_menubar_highlight(),
-                                pixels[idx],
-                            );
-                        }
-                    }
-                }
             }
 
             self.menu_bar.render_titles(pixels, w, h);
@@ -1201,9 +1188,9 @@ fn draw_clock_to_menubar(pixels: &mut [u32], stride: u32) {
         let mb_h = menubar_height();
         let h = mb_h + 1;
         let fs = scaled_font_size();
-        let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, fs, s);
+        let (tw, _) = anyos_std::ui::window::font_measure(FONT_ID, fs, s);
         let tx = stride as i32 - tw as i32 - scale(10) as i32;
-        let fy = ((mb_h as i32 - th as i32) / 2).max(0);
+        let fy = anyos_std::ui::window::font_caption_y(mb_h, FONT_ID, fs);
 
         for y in 0..mb_h {
             for x in stride.saturating_sub(clock_width())..stride {

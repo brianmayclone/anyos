@@ -1358,9 +1358,9 @@ impl Desktop {
 
             if !display_str.is_empty() {
                 let fs = scaled_font_size();
-                let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, fs, display_str);
+                let (tw, _) = anyos_std::ui::window::font_measure(FONT_ID, fs, display_str);
                 let tx = strip.caption_x(left_bound, cw as i32, tw as i32, gap);
-                let ty = ((tb_h as i32 - th as i32) / 2).max(0);
+                let ty = anyos_std::ui::window::font_caption_y(tb_h, FONT_ID, fs);
                 anyos_std::ui::window::font_render_buf(
                     FONT_ID,
                     fs,
@@ -3134,12 +3134,12 @@ pub fn pre_render_chrome_ex(
 
     if !display_str.is_empty() {
         let fs = scaled_font_size();
-        let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, fs, display_str);
+        let (tw, _) = anyos_std::ui::window::font_measure(FONT_ID, fs, display_str);
         let mut tx = (cw as i32 - tw as i32) / 2;
         if tx < left_bound {
             tx = left_bound;
         }
-        let ty = ((tb_h as i32 - th as i32) / 2).max(0);
+        let ty = anyos_std::ui::window::font_caption_y(tb_h, FONT_ID, fs);
         anyos_std::ui::window::font_render_buf(
             FONT_ID,
             fs,

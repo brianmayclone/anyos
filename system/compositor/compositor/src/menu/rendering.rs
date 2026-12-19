@@ -1,35 +1,27 @@
 //! Menu bar and dropdown rendering.
 
 use crate::compositor::{alpha_blend, Compositor, Rect};
-use crate::desktop::drawing::{draw_rounded_rect_outline, fill_rect, fill_rounded_rect};
+use crate::desktop::drawing::fill_rounded_rect;
 use crate::desktop::theme::{scale, scaled_font_size};
 
 use super::types::*;
 use super::MenuBar;
 
+pub(crate) fn highlight(pixels: &mut [u32], stride: u32, x: i32, width: u32) {
+    let inset = scale(2);
+    let h = menubar_height();
+    fill_rounded_rect(pixels, stride, h, x + inset as i32, inset as i32,
+        width.saturating_sub(2 * inset), h.saturating_sub(2 * inset),
+        scale(6), color_menubar_highlight());
+}
+
 impl MenuBar {
     /// Render menu titles into the menubar pixel buffer.
     pub fn render_titles(&self, pixels: &mut [u32], stride: u32, height: u32) {
-        let def = match self.active_def() {
-            Some(d) => d,
-            None => return,
-        };
-
         let open_idx = self.open_dropdown.as_ref().map(|d| d.menu_idx);
-
         for layout in &self.title_layouts {
-            let menu = &def.menus[layout.menu_idx];
-
-            // Highlight background if this menu is open
             if open_idx == Some(layout.menu_idx) {
-                for y in 0..menubar_height() {
-                    for x in layout.x.max(0)..(layout.x + layout.width as i32).min(stride as i32) {
-                        let idx = (y * stride + x as u32) as usize;
-                        if idx < pixels.len() {
-                            pixels[idx] = alpha_blend(color_menubar_highlight(), pixels[idx]);
-                        }
-                    }
-                }
+                highlight(pixels, stride, layout.x, layout.width);
             }
 
             // App name (first menu) is bold, rest are regular
@@ -40,10 +32,8 @@ impl MenuBar {
             };
 
             // Render title text centered in its region
-            let (tw, th) =
-                anyos_std::ui::window::font_measure(font, scaled_font_size(), &menu.title);
-            let tx = layout.x + (layout.width as i32 - tw as i32) / 2;
-            let ty = ((menubar_height() as i32 - th as i32) / 2).max(0);
+            let tx = layout.x + (layout.width as i32 - layout.text_width as i32) / 2;
+            let ty = anyos_std::ui::window::font_caption_y(menubar_height(), font, scaled_font_size());
             anyos_std::ui::window::font_render_buf(
                 font,
                 scaled_font_size(),
@@ -53,7 +43,7 @@ impl MenuBar {
                 tx,
                 ty,
                 color_menubar_text(),
-                &menu.title,
+                &layout.caption,
             );
         }
     }
@@ -109,23 +99,14 @@ impl MenuBar {
         let Some(items) = self.menu_items(dd.menu_idx) else {
             return;
         };
-        let pad = scale(4);
+        let pad = scale(5);
         let inset = scale(8);
-        let radius = scale(6);
+        let radius = scale(10);
         if let Some(pixels) = compositor.layer_pixels(dd.layer_id) {
             let w = dd.width;
             let h = dd.height;
 
-            // Clear to transparent
-            for p in pixels.iter_mut() {
-                *p = 0x00000000;
-            }
-
-            // Fill background with rounded corners
-            fill_rounded_rect(pixels, w, h, 0, 0, w, h, radius, color_dropdown_bg());
-
-            // 1px border
-            draw_rounded_rect_outline(pixels, w, h, 0, 0, w, h, radius, color_dropdown_border());
+            super::panel::paint(pixels, w, h, radius, color_dropdown_bg(), color_dropdown_border());
 
             // Render each item
             for (i, (item, &iy)) in items.iter().zip(&dd.items_y).enumerate() {
@@ -146,7 +127,7 @@ impl MenuBar {
 
                 // Highlight hovered item
                 if dd.hover_idx == Some(i) && !item.is_disabled() {
-                    fill_rect(
+                    fill_rounded_rect(
                         pixels,
                         w,
                         h,
@@ -154,6 +135,7 @@ impl MenuBar {
                         iy,
                         w - pad * 2,
                         item.height(),
+                        scale(6),
                         COLOR_HOVER_BG,
                     );
                 }
@@ -161,12 +143,9 @@ impl MenuBar {
                 // Checkmark if checked
                 if item.is_checked() {
                     let check_x = inset as i32;
-                    let (_, ch) = anyos_std::ui::window::font_measure(
-                        FONT_ID,
-                        scaled_font_size(),
-                        "\u{2713}",
+                    let check_y = iy + anyos_std::ui::window::font_caption_y(
+                        item.height(), FONT_ID, scaled_font_size(),
                     );
-                    let check_y = iy + ((item.height() as i32 - ch as i32) / 2).max(0);
                     anyos_std::ui::window::font_render_buf(
                         FONT_ID,
                         scaled_font_size(),
@@ -177,6 +156,8 @@ impl MenuBar {
                         check_y,
                         if item.is_disabled() {
                             color_disabled_text()
+                        } else if dd.hover_idx == Some(i) {
+                            0xFFFFFFFF
                         } else {
                             COLOR_CHECK
                         },
@@ -186,9 +167,9 @@ impl MenuBar {
 
                 // Item label
                 let text_x = scale(if self.system_menu_open { 16 } else { 28 }) as i32;
-                let (_, th) =
-                    anyos_std::ui::window::font_measure(FONT_ID, scaled_font_size(), &item.label);
-                let text_y = iy + ((item.height() as i32 - th as i32) / 2).max(0);
+                let text_y = iy + anyos_std::ui::window::font_caption_y(
+                    item.height(), FONT_ID, scaled_font_size(),
+                );
                 let text_color = if item.is_disabled() {
                     color_disabled_text()
                 } else if dd.hover_idx == Some(i) {
