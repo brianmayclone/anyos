@@ -60,3 +60,9 @@ sysroot/System/var/wxe/contrib/**
 
 # Local Python test bytecode
 __pycache__/
+
+# Host tools built in place by their Makefiles
+/buildsystem/anyelf/anyelf
+/buildsystem/apkg-build/apkg-build
+/buildsystem/apkg-index/apkg-index
+/buildsystem/mkimage/mkimage
