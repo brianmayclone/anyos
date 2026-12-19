@@ -2,6 +2,10 @@
 import os
 from pathlib import Path
 import unittest
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import vm_preview
@@ -30,6 +34,42 @@ class PreviewTests(unittest.TestCase):
         for label in ("", "A", "A/", "A/../secret", "A/name\n", "A/" + "a" * 49):
             with self.subTest(label=label):
                 self.assertIsNone(self.details("log", ANYOS_VM_PREVIEW_LABEL=label))
+
+    def test_capture_cadence_and_static_frames(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "enabled").touch()
+            (root / "watching").touch()
+            clock = SimpleNamespace(time=time.time, monotonic=lambda: now)
+            now = 0.0
+            samples = []
+            published = []
+            lock = threading.Lock()
+
+            def send(command):
+                nonlocal now
+                self.assertTrue(lock.locked())
+                samples.append(now)
+                Path(command.split('"')[1]).write_bytes(b"first" if len(samples) <= 5 else b"changed")
+                now += 0.125
+
+            def sleep(delay):
+                nonlocal now
+                self.assertFalse(lock.locked())
+                frame = next(root.glob("*.png"))
+                published.append((frame.stat().st_ino, frame.read_bytes()))
+                now += delay
+
+            clock.sleep = sleep
+            process = SimpleNamespace(poll=lambda: None if len(samples) < 6 else 0)
+            guest = SimpleNamespace(process=process, monitor_lock=lock, send=send)
+            with patch.object(vm_preview, "time", clock):
+                vm_preview.publish(guest, root, {})
+            self.assertEqual(samples, [0, .5, 1, 1.5, 2, 2.5])
+            self.assertEqual(published[:4], [published[0]] * 4)
+            self.assertNotEqual(published[4][0], published[0][0])
+            self.assertEqual(published[5][1], b"changed")
+            self.assertFalse(list(root.glob("*.png")))
 
 
 if __name__ == "__main__":

@@ -276,7 +276,12 @@ function render(vms) {
   $('#empty h2').textContent = 'No virtual machines';
   $('#empty p').textContent = 'Desktops will appear here when the next test starts.';
 }
+const pollInterval = 500;
+let pollTimer;
+let polling = false;
 async function poll() {
+  if (document.hidden || polling) return;
+  polling = true;
   const start = performance.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(),4000);
@@ -303,9 +308,16 @@ async function poll() {
     $('#status').textContent = connected ? 'Connected' : 'Reconnecting';
     $('#status').dataset.ok = connected ? 'yes' : 'no';
     refresh();
-    setTimeout(poll,Math.max(0,1000-(performance.now()-start)));
+    polling = false;
+    const elapsed = performance.now() - start;
+    if (!document.hidden)
+      pollTimer = setTimeout(poll, elapsed < pollInterval ? pollInterval - elapsed : pollInterval);
   }
 }
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(pollTimer);
+  if (!document.hidden) poll();
+});
 poll();
 </script>
 </body>

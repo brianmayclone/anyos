@@ -45,15 +45,23 @@ def labels(folder):
     return dict(name=safe(folder.name) or "Desktop", group=safe(folder.parts[0]) if folder.parts else "anyOS")
 
 
+CAPTURE_INTERVAL = 0.5
+# Refresh even a static desktop before the viewer's four-second stale limit.
+STATIC_REFRESH = 2.0
+
+
 def publish(guest, root, details):
     key = secrets.token_hex(10)
     temp = root / (key + ".tmp.png")
     frame = root / (key + ".png")
     status = root / (key + ".json")
     began = time.time()
+    previous = None
+    published = 0.0
     try:
         status.write_text(json.dumps(dict(details, started=began)))
         while guest.process.poll() is None and (root / "enabled").is_file():
+            started = time.monotonic()
             status.touch()
             try:
                 watching = time.time() - (root / "watching").stat().st_mtime < 6
@@ -62,11 +70,21 @@ def publish(guest, root, details):
             if watching and guest.monitor_lock.acquire(blocking=False):
                 try:
                     guest.send(f'screendump "{temp}" -f png')
-                    if temp.is_file():
-                        temp.replace(frame)
                 finally:
                     guest.monitor_lock.release()
-            time.sleep(0.9)
+                if temp.is_file():
+                    # Preserve the frame URL on identical captures. Only hold
+                    # the monitor lock for the actual QEMU command.
+                    current = temp.read_bytes()
+                    if current != previous or started - published >= STATIC_REFRESH:
+                        temp.replace(frame)
+                        previous = current
+                        published = started
+                    else:
+                        temp.unlink()
+            # No catch-up bursts after a slow capture or a busy monitor.
+            elapsed = time.monotonic() - started
+            time.sleep(CAPTURE_INTERVAL - elapsed if elapsed < CAPTURE_INTERVAL else CAPTURE_INTERVAL)
     except (OSError, RuntimeError, ValueError):
         # A stopped preview must never fail the test it observes.
         pass

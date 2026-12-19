@@ -13,6 +13,13 @@ Everyone on the allowed subnet can see published screenshots. The viewer
 has no login. Set `ANYOS_VM_PREVIEW=0` for tests with private screen content
 and for performance runs that must avoid capture overhead.
 
+Visible dashboards poll every 500 ms. Each guest captures at most twice
+per second across all viewers and skips busy monitor cycles. An unchanged
+desktop republishes every two seconds to keep the live indicator current.
+Hidden tabs stop polling. Capture pauses six seconds after the last viewer
+stops polling. Reload open tabs and start new test guests to pick up changes
+to the browser and publisher respectively.
+
 The compatibility harness starts publishing at login. Standalone QEMU
 launchers can publish without changing their existing monitor or input
 automation. Import `vm_preview` from `tests/compat`, pass the final argument
