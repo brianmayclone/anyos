@@ -1492,6 +1492,71 @@ fn copy_message(ptr: u64, window: u32, message: u32, w: u32, l: u32) -> u64 {
     (message != 0x12) as u64
 }
 
+// Renderers may run outside the HWND owner thread. Never use that thread's
+// command slot, dispatch guest callbacks, or access another process's DC.
+fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
+    let hwnd = u32::try_from(regs.r10).ok()?;
+    let (root, bounds) = desktop(pd, |d| {
+        let c = d.children.iter().find(|c| c.hwnd == hwnd)?;
+        let w = d.windows.iter().find(|w| w.owner == c.owner &&
+            hwnd.wrapping_sub(w.control_base) < CONTROL_LIMIT && w.host != 0 &&
+            !w.close_sent && w.quit.is_none())?;
+        Some((*w, c.bounds))
+    })??;
+    if root.owner == scheduler::current_tid() { return None; }
+    match nr {
+        GET_DC => Some(regs.r10),
+        GET_RECT => Some(copy_rect(regs.rdx, 0, 0, bounds[2] as u32, bounds[3] as u32)),
+        CONTROL_PIXELS => Some(publish_child_frame(pd, root, hwnd, regs).unwrap_or(0)),
+        _ => None,
+    }
+}
+
+fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs) -> Option<u64> {
+    let (w, h) = (u32::try_from(regs.rdx).ok()?, u32::try_from(regs.r8).ok()?);
+    let len = surface_size(w, h)?;
+    if len > root.capacity || w * h > 1024 * 1024 ||
+        !helpers::is_user_range_writable(root.address, len as u64)
+    {
+        return None;
+    }
+    let pixels = helpers::copy_user_bytes(regs.r9, len - PIXELS, 4 * 1024 * 1024)?;
+    for _ in 0..200 {
+        // Recheck the live mapping and the child after each sleep. The owner
+        // removes the root under this lock before unmapping its shared buffer.
+        let result = desktop(pd, |d| {
+            if !d.windows.iter().any(|w| w.shm == root.shm && w.address == root.address &&
+                !w.close_sent && w.quit.is_none()) ||
+                !d.children.iter().any(|c| c.hwnd == hwnd && c.owner == root.owner)
+            {
+                return None;
+            }
+            let surface = unsafe { &*(root.address as *const Surface) };
+            if surface.frame_protocol.load(Ordering::Acquire) != 1 ||
+                surface.closed.load(Ordering::Acquire) != 0
+            {
+                return None;
+            }
+            if surface.frame_ready.compare_exchange(0, FRAME_WRITING,
+                Ordering::Acquire, Ordering::Relaxed).is_err()
+            {
+                return Some(0);
+            }
+            unsafe {
+                core::ptr::copy_nonoverlapping(pixels.as_ptr(),
+                    (root.address as usize + PIXELS) as *mut u8, pixels.len());
+            }
+            surface.frame_child.store(hwnd, Ordering::Relaxed);
+            surface.frame_size.store(w | (h << 16), Ordering::Relaxed);
+            surface.frame_ready.store(FRAME_CHILD, Ordering::Release);
+            Some(1)
+        })??;
+        if result == 1 { return Some(result); }
+        crate::syscall::handlers::sys_sleep(2);
+    }
+    None
+}
+
 /// SetDIBitsToDevice for an entire BI_RGB 32-bit DIB. The sign of biHeight
 /// distinguishes a top-down DIB from Windows' default bottom-up format.
 fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
@@ -1532,9 +1597,13 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
         if surface.closed.load(Ordering::Acquire) != 0 {
             return None;
         }
-        if surface.frame_ready.load(Ordering::Acquire) == 0 {
-            // The mapping is owned by this single WXE UI thread. The host
-            // reads only after the release store, then acknowledges the frame.
+        let ready = if surface.frame_protocol.load(Ordering::Acquire) == 1 {
+            surface.frame_ready.compare_exchange(0, FRAME_WRITING,
+                Ordering::Acquire, Ordering::Relaxed).is_ok()
+        } else {
+            surface.frame_ready.load(Ordering::Acquire) == 0
+        };
+        if ready {
             unsafe {
                 if h < 0 {
                     core::ptr::copy_nonoverlapping(bits as *const u8, dest as *mut u8, bytes);
@@ -1548,7 +1617,7 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
                     }
                 }
             }
-            surface.frame_ready.store(1, Ordering::Release);
+            surface.frame_ready.store(FRAME_ROOT, Ordering::Release);
             return Some(s.height as u64);
         }
         crate::syscall::handlers::sys_sleep(2);
@@ -1732,6 +1801,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         _ => regs.r10,
     };
     let Some((mut s, tray, watched, pointers)) = snapshot(pd, target) else { return 0 };
+    if regs.r10 >= 0x4000_0000 && matches!(nr, GET_DC | GET_RECT | CONTROL_PIXELS) {
+        if let Some(result) = renderer_child(pd, nr, regs) { return result; }
+    }
     if nr == TRY_MESSAGE && pointers {
         if let Some(status) = pointer_devices::poll(pd, regs.r10) {
             return status;

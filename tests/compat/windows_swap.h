@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Read the destination through GDI, independently of the D3D texture.
-int test_swap(unsigned driver) {
+static int present_swap(unsigned driver, uintptr_t hwnd) {
     typedef struct {
         unsigned w,h,n,d,format,scan,scale,samples,quality,usage,count;
         uintptr_t window;
         unsigned windowed,effect,flags;
     } Desc;
-    static const uintptr_t wc[10] = {80,(uintptr_t)window_proc,0,0,0,0,0,0,(uintptr_t)L"WXE64Swap",0};
-    uint16_t atom = RegisterClassExW(wc);
-    uintptr_t hwnd = CreateWindowExW(0,atom,L"Direct3D 11",0x90000000,0,0,256,160,0,0,0,NULL);
-    if (!atom || !hwnd) return 141;
     uintptr_t (*dc)(uintptr_t) = GetProcAddress(LoadLibraryA("user32.dll"),"GetDC");
     unsigned (*pixel)(uintptr_t,int,int) = GetProcAddress(LoadLibraryA("gdi32.dll"),"GetPixel");
     unsigned (*create)(void *,unsigned,uintptr_t,unsigned,const unsigned *,unsigned,unsigned,
@@ -84,5 +80,31 @@ int test_swap(unsigned driver) {
         pixel(dc(hwnd),173,93)!=255) return 158;
     D2_DROP(owner); D2_DROP(view); D2_DROP(shader); D2_DROP(tex);
     D2_DROP(c); D2_DROP(d); D2_DROP(s);
+    return 38;
+}
+
+static unsigned present_worker(void *arg) {
+    return present_swap(5, (uintptr_t)arg);
+}
+
+int test_swap(unsigned driver) {
+    static const uintptr_t wc[10] = {80,(uintptr_t)window_proc,0,0,0,0,0,0,(uintptr_t)L"WXE64Swap",0};
+    uint16_t atom = RegisterClassExW(wc);
+    uintptr_t hwnd = CreateWindowExW(0,atom,L"Direct3D 11",0x90000000,0,0,256,160,0,0,0,NULL);
+    if (!atom || !hwnd) return 141;
+    int result = present_swap(driver, hwnd);
+    if (result != 38) return result;
+    if (driver == 5) {
+        // The owner waits without pumping its queue. A separate render
+        // thread must still be able to target the registered child HWND.
+        uintptr_t child = CreateWindowExW(0,atom,L"Render",0x50000000,0,0,224,128,hwnd,0,0,NULL);
+        if (!child) return 159;
+        uintptr_t worker = CreateThread(NULL,0,present_worker,(void *)child,0,NULL);
+        unsigned status = 0;
+        if (!worker || WaitForSingleObject(worker,5000) ||
+            !GetExitCodeThread(worker,&status) || !CloseHandle(worker)) return 160;
+        if (status != 38) return status;
+        if (!DestroyWindow(child)) return 161;
+    }
     return DestroyWindow(hwnd) ? 38 : 150;
 }

@@ -22,6 +22,7 @@ pub fn run(args: &str) {
     }
     // The WXE owner publishes exactly one complete frame at a time.
     let surface = unsafe { &*(addr as *const Surface) };
+    surface.frame_protocol.store(1, Ordering::Release);
     crate::palette::publish(&surface.palette);
     let scale = surface.coordinate_scale.load(Ordering::Acquire).clamp(100, 300);
     let lw = dpi::logical_size(width, scale).max(1);
@@ -168,6 +169,7 @@ pub fn run(args: &str) {
     win.on_close_request(move |_| {
         surface.push(WM_CLOSE, 0, 0);
     });
+    let mut child_pixels = alloc::vec::Vec::new();
     let mut pixels = anyos_std::vec![0u32; (width * height) as usize];
     let mut dimensions = (width, height);
     let mut moved_while_hidden = false;
@@ -199,7 +201,8 @@ pub fn run(args: &str) {
                     return false;
                 }
                 // Discard any undelivered frame with the old stride.
-                surface.frame_ready.store(0, Ordering::Release);
+                let _ = surface.frame_ready.compare_exchange(FRAME_ROOT, 0,
+                    Ordering::AcqRel, Ordering::Relaxed);
                 pixels.resize(count, 0);
                 let lw = dpi::logical_size(w, scale).max(1);
                 let lh = dpi::logical_size(h, scale).max(1);
@@ -244,7 +247,30 @@ pub fn run(args: &str) {
             }
             native_position = current;
         }
-        if surface.frame_ready.load(Ordering::Acquire) == 0 {
+        let frame = surface.frame_ready.load(Ordering::Acquire);
+        if frame == FRAME_CHILD {
+            let target = surface.frame_child.load(Ordering::Relaxed);
+            let size = surface.frame_size.load(Ordering::Relaxed);
+            let (w, h) = (size & 0xffff, size >> 16);
+            // Treat the shared header as untrusted. Do not read past this
+            // mapping, and keep child frames separate from the root canvas.
+            if surface_size(w, h).is_some_and(|len| len <= capacity) && w * h <= 1024 * 1024 {
+                let count = (w * h) as usize;
+                child_pixels.clear();
+                if child_pixels.try_reserve(count).is_ok() {
+                    let src = (addr + PIXELS) as *const u32;
+                    for i in 0..count {
+                        child_pixels.push(unsafe { src.add(i).read_volatile() } | 0xff000000);
+                    }
+                    surface.frame_ready.store(0, Ordering::Release);
+                    controls.present_child(target, &child_pixels, w, h);
+                    return;
+                }
+            }
+            surface.frame_ready.store(0, Ordering::Release);
+            return;
+        }
+        if frame != FRAME_ROOT {
             // A PE may create or move a STATIC after presenting its last frame.
             controls.match_label_contrast(&pixels, dimensions.0, false);
             return;

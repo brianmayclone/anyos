@@ -291,8 +291,16 @@ pub struct Surface {
     /// Appended for compatibility with existing surfaces (zero means unowned).
     pub window_ex_style: AtomicU32,
     pub window_owned: AtomicU32,
+    /// Host advertises support for publishing frames to registered children
+    /// on the root pixel buffer, independently of synchronous UI commands.
+    pub frame_protocol: AtomicU32,
+    pub frame_child: AtomicU32,
+    pub frame_size: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
+pub const FRAME_ROOT: u32 = 1;
+pub const FRAME_WRITING: u32 = 2;
+pub const FRAME_CHILD: u32 = 3;
 
 /// A visible owned window needs an explicit taskbar entry request.
 /// Tool palettes stay out of the task switcher even while visible.

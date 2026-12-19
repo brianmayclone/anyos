@@ -54,6 +54,19 @@ struct Child {
 }
 
 impl Child {
+    fn present(&mut self, pixels: &[u32], width: u32, height: u32) {
+        let ctrl = &self.ctrl;
+        let (w, h) = ctrl.get_size();
+        let face = self.face.get_or_insert_with(|| {
+            let view = ui::ImageView::new(w, h);
+            view.set_scale_mode(ui::SCALE_STRETCH);
+            ctrl.add_child(view.id());
+            view
+        });
+        face.set_size(w, h);
+        face.set_pixels(pixels, width, height);
+    }
+
     fn transparent(&self) -> bool {
         matches!(self.kind, STATIC | SYSLINK) || (self.kind == BUTTON && matches!(self.button_type, 3 | 9))
     }
@@ -110,6 +123,12 @@ impl Controls {
             labels_changed: false,
             progress: anyos_std::dock::Progress::Hidden,
             icon: crate::artwork::fallback(),
+        }
+    }
+
+    pub fn present_child(&mut self, hwnd: u32, pixels: &[u32], width: u32, height: u32) {
+        if let Some(child) = self.children.iter_mut().find(|c| c.hwnd == hwnd && c.kind == CUSTOM_CHILD) {
+            child.present(pixels, width, height);
         }
     }
 
@@ -686,15 +705,7 @@ impl Controls {
                     u32::from_le_bytes([p[0], p[1], p[2], 255])
                 }));
                 if pixels.len() == count {
-                    let (w, h) = ctrl.get_size();
-                    let face = child.face.get_or_insert_with(|| {
-                        let view = ui::ImageView::new(w, h);
-                        view.set_scale_mode(ui::SCALE_STRETCH);
-                        ctrl.add_child(view.id());
-                        view
-                    });
-                    face.set_size(w, h);
-                    face.set_pixels(pixels, a, b);
+                    child.present(pixels, a, b);
                     pixels.clear();
                 }
                 return Some(1);
