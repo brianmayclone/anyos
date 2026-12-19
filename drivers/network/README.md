@@ -1,0 +1,36 @@
+# Native PCI Ethernet
+
+The [PCI registry](../../kernel/src/drivers/pci_drivers.rs) selects adapters
+by device ID and, where required, chip revision. Unknown Ethernet devices stay
+available for a matching external package. A vendor ID alone does not determine
+the register layout.
+
+| Controller | Path | Verified coverage |
+| --- | --- | --- |
+| Intel 82540EM and 82574L | [E1000](e1000/mod.rs) | Isolated guest, MAC, DHCP, link down and up |
+| Realtek RTL8139C+ | [8139cp](rtl8139cp/mod.rs) | Isolated guest with PCI I/O BAR, DMA descriptors, DHCP and link events |
+| Intel I210, I211, I225, I226 and chipset candidates | [Intel IDs](igc.rs) | Host checks of the ID list and simulated DMA only |
+| Realtek RTL8168 and RTL8125 | [Shared descriptor handling](rtl_ring.rs) | Simulated RX, TX, ring wrap and DMA allocation failures |
+
+The C+ path requires revision 0x20 or later and uses the primary wired slot
+when free. Older RTL8139 chips require a different receive engine. A guest
+test with the unrelated Realtek 8029 checks that it remains unbound.
+These checks do not establish physical PHY operation, transfer rates or
+simultaneous multi-adapter support.
+
+## Reproduce
+
+Use a stopped private overlay made from the [shared baseline](../../docs/compat-vms.md)
+with the kernel being tested. Each invocation starts a disposable snapshot
+with a single NIC on a restricted user network.
+
+```sh
+for model in rtl8139 e1000e e1000 ne2k_pci; do
+    python3 tests/drivers/pci_lan.py --model "$model" --disk "$DISK" \
+        --log "build/$model.serial" >"build/$model.test" 2>&1 || exit 1
+done
+rustc --edition 2021 --test tests/drivers/ethernet.rs -o build/ethernet-test
+build/ethernet-test >build/ethernet-test.log 2>&1
+rustc --edition 2021 --test tests/network/ethernet_dma.rs -o build/ethernet-dma-test
+build/ethernet-dma-test >build/ethernet-dma-test.log 2>&1
+```

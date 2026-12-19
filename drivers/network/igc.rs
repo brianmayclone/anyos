@@ -3,9 +3,8 @@
 //! Covers Intel's 2.5 GbE and 1 GbE controllers found in modern desktops,
 //! NUCs, and servers. Register-compatible with E1000 but with enhanced features.
 //!
-//! PCI vendor 0x8086, devices: 0x15F2, 0x15F3 (I225-V/LM), 0x15F4, 0x15F5,
-//! 0x15F9, 0x15FA, 0x15FB, 0x15FC (I225 variants),
-//! 0x1533 (I210), 0x1539 (I211AT), 0x15B7, 0x15B8 (I219-V/LM).
+//! PCI IDs are kept with the driver. Matching an ID alone does not establish
+//! that the board-specific PHY has been verified on physical hardware.
 //!
 //! Architecture is very close to E1000: MMIO registers, TX/RX descriptor
 //! rings, DMA, interrupt coalescing. Main differences:
@@ -110,6 +109,16 @@ struct IgcState {
     rx_next: usize,
     tx_next: usize,
 }
+
+// Keep existing I210/I211 and chipset probes, but never probe an unknown
+// Intel NIC by vendor alone. Exclude blank-NVM provisioning IDs.
+pub(crate) const PCI_IDS: &[u16] = &[
+    0x1533, 0x1539, 0x15f6, // I210 and I211
+    0x15b7, 0x15b8, 0x15f4, 0x15f5, 0x15f9, 0x15fa, 0x15fb, 0x15fc, // chipset LAN
+    0x15f2, 0x15f3, 0x15f8, 0x3100, 0x3101, 0x5502, 0x0d9f, // I225
+    0x125b, 0x125c, 0x125d, 0x3102, 0x5503, // I226
+    0x15f7, 0x125e, // I220 and I221
+];
 
 const DRIVER_NAME: &str = "Intel I225";
 static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);

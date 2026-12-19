@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 pub mod address;
 #[path = "../../kernel/src/drivers/network/dma.rs"]
 mod dma;
-#[path = "../../kernel/src/drivers/network/igc.rs"]
+#[path = "../../drivers/network/igc.rs"]
 mod igc;
 #[path = "../../kernel/src/net/primary_rx.rs"]
 mod primary_rx;
@@ -18,7 +18,7 @@ mod primary_rx;
 mod rtl8125;
 #[path = "../../kernel/src/drivers/network/rtl8168.rs"]
 mod rtl8168;
-#[path = "../../kernel/src/drivers/network/rtl_ring.rs"]
+#[path = "../../drivers/network/rtl_ring.rs"]
 mod rtl_ring;
 
 #[macro_export]
@@ -297,5 +297,18 @@ fn mapped_rings_work_in_irqs_and_polling_across_wraparound() {
                 assert_eq!(packets, [data])
             }
         }
+    }
+}
+
+#[test]
+fn intel_family_is_a_bounded_list_of_operational_ids() {
+    for id in [0x1533, 0x1539, 0x15f2, 0x15f3, 0x125b, 0x125c] {
+        assert!(igc::PCI_IDS.contains(&id));
+    }
+    for id in [0x100e, 0x10d3, 0x125f, 0x15fd, 0x15ff, 0xffff] {
+        assert!(!igc::PCI_IDS.contains(&id));
+    }
+    for (i, id) in igc::PCI_IDS.iter().enumerate() {
+        assert!(!igc::PCI_IDS[..i].contains(id));
     }
 }

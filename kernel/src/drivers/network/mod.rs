@@ -11,9 +11,13 @@ pub mod ath_wifi;
 mod dma;
 #[path = "../../../../drivers/network/e1000/mod.rs"]
 pub mod e1000;
+#[path = "../../../../drivers/network/igc.rs"]
 pub mod igc;
 pub mod iwl_wifi;
+#[path = "../../../../drivers/network/rtl_ring.rs"]
 mod rtl_ring;
+#[path = "../../../../drivers/network/rtl8139cp/mod.rs"]
+pub mod rtl8139cp;
 pub mod rtl8125;
 pub mod rtl8168;
 pub mod rtl8188eu;

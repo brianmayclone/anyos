@@ -6,6 +6,7 @@ The kernel owns driver loading, the HAL, resource management and system calls.
 
 * [USB](usb/mod.rs) contains the host controllers and class drivers. The kernel
   imports the module once so boot devices work before the filesystem is mounted.
+* [PCI Ethernet](network/README.md) covers Intel and Realtek adapters and the isolated guest tests.
 * [GPU](gpu) includes native device code and independently built graphics libraries.
 * [External driver packages](../docs/externe-treiber.md) use the KDRV loader.
 

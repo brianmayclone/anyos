@@ -1,6 +1,7 @@
-//! Shared legacy descriptor format used by RTL8168 and RTL8125.
+//! Shared legacy descriptor format used by RTL8139C+, RTL8168 and RTL8125.
 
 use super::dma::Ring;
+use crate::memory::physical::FrameAllocPolicy;
 use alloc::vec::Vec;
 use core::sync::atomic::{fence, Ordering};
 
@@ -35,8 +36,12 @@ pub(super) struct Rings {
 
 impl Rings {
     pub fn allocate() -> Option<Self> {
-        let rx = Ring::<Descriptor, COUNT>::allocate()?;
-        let tx = Ring::<Descriptor, COUNT>::allocate()?;
+        Self::allocate_with(FrameAllocPolicy::Any)
+    }
+
+    pub fn allocate_with(policy: FrameAllocPolicy) -> Option<Self> {
+        let rx = Ring::<Descriptor, COUNT>::allocate_with(policy)?;
+        let tx = Ring::<Descriptor, COUNT>::allocate_with(policy)?;
         for i in 0..COUNT {
             unsafe {
                 rx.descriptor(i).write(Descriptor {
@@ -86,6 +91,10 @@ impl Rings {
     }
 
     pub fn poll(&mut self, out: &mut Vec<Vec<u8>>) {
+        self.poll_with(out, |status| Some((status & 0x3fff) as usize));
+    }
+
+    pub fn poll_with(&mut self, out: &mut Vec<Vec<u8>>, frame_len: fn(u32) -> Option<usize>) {
         // Bound time in the driver lock even if hardware laps us under load.
         for _ in 0..COUNT {
             let index = self.rx_next;
@@ -96,8 +105,7 @@ impl Rings {
                     break;
                 }
                 fence(Ordering::Acquire);
-                let len = (opts & 0x3fff) as usize;
-                if len <= RX_BUF_SIZE {
+                if let Some(len) = frame_len(opts).filter(|n| *n <= RX_BUF_SIZE) {
                     self.rx.receive(index, len, out);
                 }
                 (&raw mut (*desc).opts2).write_volatile(0);

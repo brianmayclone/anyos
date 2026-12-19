@@ -11,7 +11,8 @@
 //! to those probe functions — no driver names, no detection logic.
 //!
 //! ## Match Types
-//! - **VendorDevice** (specificity 2): Exact vendor:device ID match — highest priority.
+//! - **Revision** (specificity 3) restricts an ID to a range of chip revisions.
+//! - **VendorDevice** (specificity 2) matches an exact vendor and device ID.
 //! - **Class** (specificity 1): PCI class:subclass match — fallback for generic drivers.
 //!
 //! When multiple entries match, the highest specificity wins.
@@ -27,6 +28,8 @@ use alloc::boxed::Box;
 pub(super) enum PciMatch {
     Class { class: u8, subclass: u8 },
     VendorDevice { vendor: u16, device: u16 },
+    Family { vendor: u16, devices: &'static [u16] },
+    Revision { vendor: u16, device: u16, min: u8, max: u8 },
 }
 
 pub(super) struct PciDriverEntry {
@@ -38,6 +41,13 @@ pub(super) struct PciDriverEntry {
 
 pub(super) fn matches_pci(rule: &PciMatch, dev: &PciDevice) -> bool {
     match rule {
+        PciMatch::Family { vendor, devices } => {
+            dev.vendor_id == *vendor && devices.contains(&dev.device_id)
+        }
+        PciMatch::Revision { vendor, device, min, max } => {
+            dev.vendor_id == *vendor && dev.device_id == *device
+                && (*min..=*max).contains(&dev.revision_id)
+        }
         PciMatch::Class { class, subclass } => {
             dev.class_code == *class && dev.subclass == *subclass
         }
@@ -74,7 +84,7 @@ pub(super) fn matches_pci(rule: &PciMatch, dev: &PciDevice) -> bool {
 // │ Class        │ 01:01    │ IDE Controller (Storage)                       │
 // │ Class        │ 01:06    │ AHCI SATA Controller (Storage)                │
 // │ Class        │ 01:08    │ NVMe Controller (Storage)                     │
-// │ Class        │ 02:00    │ Ethernet Controller (Network)                 │
+// │ Revision     │ 10EC:8139│ RTL8139C+ Ethernet (revision 20–FE)           │
 // │ Class        │ 03:00    │ Generic VGA (Display, fallback)               │
 // │ Class        │ 04:01    │ Intel AC'97 Audio                             │
 // │ Class        │ 04:03    │ Intel HDA Audio                               │
@@ -259,6 +269,16 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: |pci| crate::drivers::watchdog::probe(pci),
         specificity: 2,
     },
+    PciDriverEntry {
+        match_rule: PciMatch::Revision {
+            vendor: 0x10EC,
+            device: 0x8139,
+            min: 0x20,
+            max: 0xfe,
+        },
+        factory: |pci| crate::drivers::network::rtl8139cp::probe(pci),
+        specificity: 3,
+    },
     // ── Realtek RTL8125 2.5 Gigabit Ethernet (gaming boards since 2020) ──
     PciDriverEntry {
         match_rule: PciMatch::VendorDevice {
@@ -311,57 +331,9 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
     },
     // ── Intel I225/I226/I210/I211 Ethernet ──
     PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
+        match_rule: PciMatch::Family {
             vendor: 0x8086,
-            device: 0x15F3,
-        },
-        factory: |pci| crate::drivers::network::igc::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x8086,
-            device: 0x15F2,
-        },
-        factory: |pci| crate::drivers::network::igc::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x8086,
-            device: 0x1533,
-        },
-        factory: |pci| crate::drivers::network::igc::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x8086,
-            device: 0x1539,
-        },
-        factory: |pci| crate::drivers::network::igc::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x8086,
-            device: 0x15B7,
-        },
-        factory: |pci| crate::drivers::network::igc::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x8086,
-            device: 0x15B8,
-        },
-        factory: |pci| crate::drivers::network::igc::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x8086,
-            device: 0x15F9,
+            devices: crate::drivers::network::igc::PCI_IDS,
         },
         factory: |pci| crate::drivers::network::igc::probe(pci),
         specificity: 2,
@@ -521,23 +493,8 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: |pci| crate::drivers::storage::nvme::probe(pci),
         specificity: 1,
     },
-    PciDriverEntry {
-        match_rule: PciMatch::Class {
-            class: 0x02,
-            subclass: 0x00,
-        },
-        factory: |pci| {
-            // Try specific drivers by vendor before falling back to E1000
-            match pci.vendor_id {
-                0x10EC => crate::drivers::network::rtl8125::probe(pci)
-                    .or_else(|| crate::drivers::network::rtl8168::probe(pci)),
-                0x8086 => crate::drivers::network::igc::probe(pci)
-                    .or_else(|| crate::drivers::network::e1000::probe(pci)),
-                _ => crate::drivers::network::e1000::probe(pci),
-            }
-        },
-        specificity: 1,
-    },
+    // Ethernet class 02:00 has no shared register layout. Unknown IDs must
+    // remain unbound for KDRV packages instead of trying an unrelated NIC.
     // WiFi controllers (PCI class 02:80 = Network controller: Other)
     PciDriverEntry {
         match_rule: PciMatch::Class {

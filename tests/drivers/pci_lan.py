@@ -1,4 +1,4 @@
-"""Exercise Intel Ethernet DMA, DHCP and link changes on a single isolated NIC."""
+"""Exercise PCI Ethernet DMA, DHCP and link changes on a single isolated NIC."""
 import argparse
 import socket
 import subprocess
@@ -39,15 +39,27 @@ def run(args, monitor):
             guest.wait(rb'\[UEFI\] Framebuffer:', 30)
             time.sleep(1)
             guest.key('v')
-            guest.wait(rb'E1000: MAC = 52:54:00:12:34:56', 45)
+            if args.model == 'ne2k_pci':
+                # Same Realtek vendor, completely different register layout.
+                guest.wait(rb'PCI .*10ec:8029 class=02:00', 45)
+                guest.wait(rb'KDRV: loaded ', 15)
+                boot = log.read_bytes()
+                if b'10ec:8029 class 02:00) -> driver match' in boot or b'Network: registered ' in boot:
+                    raise RuntimeError("unsupported Realtek device was claimed")
+                print('PASS unsupported Realtek remains unbound')
+                return
+            prefix = rb'RTL8139C\+' if args.model == 'rtl8139' else b'E1000'
+            guest.wait(prefix + rb': MAC = 52:54:00:12:34:56', 45)
             name = b'Intel 82574L' if args.model == 'e1000e' else b'Intel E1000'
+            if args.model == 'rtl8139':
+                name = rb'Realtek RTL8139C\+'
             guest.wait(b"Network: registered '" + name + b"'", 10)
             guest.wait(rb'DHCP: ACK received', 45)
             print('PASS', args.model, 'DHCP')
             for state in ('off', 'on'):
                 guest.send(f'set_link nic {state}')
                 expected = b'DOWN' if state == 'off' else b'UP'
-                guest.wait(b'E1000: link status changed: ' + expected, 10)
+                guest.wait(prefix + b': link status changed: ' + expected, 10)
             print('PASS', args.model, 'link down/up')
     finally:
         proc.terminate()
@@ -56,7 +68,7 @@ def run(args, monitor):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', choices=['e1000', 'e1000e'], default='e1000e')
+    parser.add_argument('--model', choices=['e1000', 'e1000e', 'rtl8139', 'ne2k_pci'], default='e1000e')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
