@@ -137,6 +137,16 @@ def _align(folder, name):
         slots[start + remaining * 32] = count - remaining
 
 
+def _native_mode(path, executable=False):
+    # anyOS uses four bits per class (read, modify, delete, create).
+    # In particular POSIX 0644 would deny read access to non-owners.
+    if path == "/system/users/perm" or path.startswith("/system/users/perm/"):
+        return 0xF00
+    if executable and path.startswith("/system/var/lxe/rootfs/"):
+        return 0xF311  # LXE_EXEC_MODE in mkimage
+    return 0xF11
+
+
 def _install(root, src, dst):
     parts = dst.split("/")
     if parts[0] or len(parts) < 2 or any(
@@ -144,7 +154,9 @@ def _install(root, src, dst):
         raise ValueError(f"invalid guest path: {dst!r}")
     folder = root
     is_dir = src.is_dir()
+    current = ""
     for name in parts[1:] if is_dir else parts[1:-1]:
+        current += "/" + name.lower()
         entry = folder.find(name)
         if entry and entry.IsDir() and not entry.IsContig():
             root.parent.prepare_directory(entry.Start())
@@ -157,7 +169,7 @@ def _install(root, src, dst):
             if child is None:
                 raise ValueError(f"invalid directory: {name}")
             # anyOS stores gid and mode in the creation timestamp field.
-            child.handle.Entry.dwCTime = 0o755 << 16
+            child.handle.Entry.dwCTime = _native_mode(current) << 16
         folder = child
     if is_dir:
         for item in sorted(src.iterdir()):
@@ -172,7 +184,7 @@ def _install(root, src, dst):
     if old and old.IsDir():
         raise IsADirectoryError(dst)
     uid = old.sReserved2 if old else bytes(2)
-    gid_mode = old.dwCTime if old else (0o755 if src.stat().st_mode & 0o111 else 0o644) << 16
+    gid_mode = old.dwCTime if old else _native_mode(dst.lower(), src.stat().st_mode & 0o111) << 16
     if not old:
         _align(folder, name)
     target = folder.create(name)
