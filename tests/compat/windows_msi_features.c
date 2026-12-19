@@ -35,7 +35,23 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(stage + 7);
 }
+#ifdef WXE_APPSEARCH
+IMPORT long RegCreateKeyExW(uintptr_t, const Unit *, unsigned, void *, unsigned, unsigned, void *,
+                            uintptr_t *, unsigned *);
+IMPORT long RegSetValueExW(uintptr_t, const Unit *, unsigned, unsigned, const void *, unsigned);
+IMPORT long RegCloseKey(uintptr_t);
+static void prepare(unsigned view, unsigned value) {
+    uintptr_t h;
+    if (RegCreateKeyExW(0x80000002u, L"SOFTWARE\\anyOSMsiSearch", 0, 0, 0, 7 | view, 0, &h, 0) ||
+        RegSetValueExW(h, L"Value", 0, 4, &value, sizeof(value)) || RegCloseKey(h))
+        ExitProcess(2);
+}
+#endif
 void mainCRTStartup(void) {
+#ifdef WXE_APPSEARCH
+    prepare(0x200, 32);
+    prepare(0x100, 64);
+#endif
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(1);
     check(0, 1, 0, 10);

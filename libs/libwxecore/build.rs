@@ -96,6 +96,7 @@ fn build_graphics() {
         ),
         ("user32", "GetSysColor SetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetDC GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeControlPixels WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
+        ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),
         ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free"),
@@ -118,7 +119,9 @@ fn build_graphics() {
             .status()
             .expect("WXE requires lld-link");
         assert!(status.success(), "creating {lib}");
-        link.arg(lib);
+        if dll != "advapi32" {
+            link.arg(lib);
+        }
     }
     println!("cargo:rerun-if-changed=schtasks.asm");
     assert!(Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
@@ -290,6 +293,7 @@ fn build_graphics() {
         }
         if matches!(source, "ws2_32" | "msi" | "oleaut32") {
             if source == "msi" {
+                dll.arg("advapi32.lib");
                 println!("cargo:rerun-if-changed=msi_database.h");
                 println!("cargo:rerun-if-changed=msi_install.h");
             }

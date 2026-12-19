@@ -306,12 +306,30 @@ pub(super) fn cost<'a>(
         }
     }
     let mut property_actions = Vec::new();
+    let mut searched = false;
     for action in &actions {
         if action.order <= 0 {
             continue;
         }
         if action.name == "CostFinalize" {
             break;
+        }
+        if action.name == "AppSearch" {
+            if let Some(search) = options.search.as_ref() {
+                if strict && (search.unsupported != 0 || !action.condition.is_empty()) {
+                    return None;
+                }
+                for (key, value) in &search.values {
+                    if let Some(v) = value {
+                        props.insert(key.as_str(), v.as_str());
+                    } else {
+                        // An unsuccessful lookup leaves an existing property alone.
+                        props.entry(key.as_str()).or_insert("");
+                    }
+                }
+                searched = true;
+            }
+            continue;
         }
         let Some(&(ty, key, value)) = custom.get(action.name) else {
             continue;
@@ -349,6 +367,9 @@ pub(super) fn cost<'a>(
             }
         }
         property_actions.push(action.name);
+    }
+    if strict && !searched && db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
+        return None;
     }
     if strict && property_actions.len() != custom.len() {
         return None;

@@ -5,6 +5,8 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 out=${1:?usage: build-msi-conditional.sh OUT.msi OUT.exe}
 exe=${2:?missing test client path}
+extra=()
+if [[ ${3:-} == --appsearch ]]; then extra+=(-DWXE_APPSEARCH); fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (
@@ -22,7 +24,22 @@ trap 'rm -rf "$work"' EXIT
     awk 'BEGIN{FS=OFS="\t"} $1=="Example"{$5="COPIED"} $1=="Optional"{$5="NOT COPIED"} {print}' \
         Component.idt >tmp.idt
     mv tmp.idt Component.idt
+    if (( ${#extra[@]} )); then
+        msiinfo export multi.msi AppSearch >AppSearch.idt
+        msiinfo export multi.msi RegLocator >RegLocator.idt
+        printf 'AppSearch\t\t400\r\n' >>InstallExecuteSequence.idt
+        for id in VIEW32 VIEW64 ABSENT; do
+            ty=2
+            name=Value
+            if [[ $id == VIEW64 ]]; then ty=18; fi
+            if [[ $id == ABSENT ]]; then name=Missing; fi
+            printf '%s\tLoc%s\r\n' "$id" "$id" >>AppSearch.idt
+            printf 'Loc%s\t2\tSOFTWARE\\anyOSMsiSearch\t%s\t%s\r\n' "$id" "$name" "$ty" >>RegLocator.idt
+        done
+        sed -i 's/\tCOPIED\tHello/\tCOPIED AND VIEW32="#32" AND VIEW64="#64" AND NOT ABSENT\tHello/' Component.idt
+        msibuild multi.msi -i RegLocator.idt -i AppSearch.idt
+    fi
     msibuild multi.msi -i Component.idt -i CustomAction.idt -i InstallExecuteSequence.idt
 )
 cp "$work/multi.msi" "$out"
-bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_CONDITIONAL_MSI
+bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_CONDITIONAL_MSI "${extra[@]}"

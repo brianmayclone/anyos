@@ -1,6 +1,7 @@
 //! Declarative MSI file packages. Unknown installation actions fail in preflight.
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use compound::{long, word, Streams};
+mod appsearch;
 mod compound;
 mod options;
 mod sequence;
@@ -397,6 +398,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!Property"
                     | "!Directory"
                     | "!CustomAction"
+                    | "!RegLocator"
+                    | "!AppSearch"
                     | "!File"
                     | "!Component"
                     | "!Feature"
@@ -444,6 +447,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                 install = true;
             }
             "CostFinalize" => finalized = true,
+            "AppSearch" if !finalized => {}
             "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
             | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures" | "RemoveFiles"
             | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
@@ -468,6 +472,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     // component set that cannot be reproduced from that list.
     if !options.values.is_empty() || selection.len() > 1 {
         let mut replay = options::Options::default();
+        replay.search = options.search.clone();
         if selection.len() > 1 {
             let ids = selection
                 .iter()

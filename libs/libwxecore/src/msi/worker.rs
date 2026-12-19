@@ -64,6 +64,48 @@ fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>, String)>, u
     Ok(found)
 }
 
+// A request shares the existing pair of private pipes. Only the PE
+// caller performs registry access, preserving WOW64 views and identity.
+fn query_registry(root: u32, key: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>, u32> {
+    let mut request = Vec::new();
+    for field in [
+        0x52564731u32,
+        root,
+        key.encode_utf16().count() as u32,
+        name.encode_utf16().count() as u32,
+    ] {
+        request.extend_from_slice(&field.to_le_bytes());
+    }
+    for unit in key.encode_utf16().chain(name.encode_utf16()) {
+        request.extend_from_slice(&unit.to_le_bytes());
+    }
+    let mut data = request.as_slice();
+    while !data.is_empty() {
+        let n = fs::write(1, data) as usize;
+        if n == 0 || n > data.len() {
+            return Err(FAILED);
+        }
+        data = &data[n..];
+    }
+    let mut reply = [0; 12];
+    receive(&mut reply)?;
+    let status = u32::from_le_bytes(reply[..4].try_into().unwrap());
+    let kind = u32::from_le_bytes(reply[4..8].try_into().unwrap());
+    let size = u32::from_le_bytes(reply[8..].try_into().unwrap()) as usize;
+    if size > 8192 || (status != 0 && size != 0) {
+        return Err(FAILED);
+    }
+    match status {
+        2 | 3 => Ok(None),
+        0 => {
+            let mut value = vec![0; size];
+            receive(&mut value)?;
+            Ok(Some((kind, value)))
+        }
+        _ => Err(FAILED),
+    }
+}
+
 fn request(response: &mut [u8; 256]) -> Result<(), u32> {
     let mut header = [0; 8];
     receive(&mut header)?;
@@ -117,6 +159,9 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
         None
     };
     let db = super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?;
+    if db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
+        options.search = Some(super::appsearch::query(&db, &options, query_registry)?);
+    }
     if op == 1 && !options.values.is_empty() {
         let selection = super::sequence::with_options(&db, &options).ok_or(BAD_PACKAGE)?;
         if let Some(add) = options.get("ADDLOCAL") {

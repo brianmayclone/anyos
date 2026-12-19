@@ -5,6 +5,7 @@ use alloc::{collections::BTreeMap, string::String};
 #[derive(Default)]
 pub(super) struct Options {
     pub values: BTreeMap<String, String>,
+    pub search: Option<super::appsearch::Search>,
 }
 
 impl Options {

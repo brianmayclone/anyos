@@ -13,7 +13,8 @@ printf '%s\n' 'MsiGetProductInfoW @70 NONAME' 'MsiLocateComponentW @90 NONAME' \
     'MsiQueryFeatureStateW @111 NONAME' 'MsiQueryProductStateW @113 NONAME' \
     'MsiSetInternalUI @141 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiApplyPatchW @175 NONAME' 'MsiProvideAssemblyW @226 NONAME' >>"$work/msi.def"
-for dll in kernel32 msi; do
+printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegCreateKeyExW RegSetValueExW RegCloseKey >"$work/advapi32.def"
+for dll in kernel32 msi advapi32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done
 out=$1

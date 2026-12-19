@@ -94,11 +94,18 @@ The three Office integration packages passed this check for all 381 files.
 The read-only `/inspect` command accepts a larger subset of CFB v3 and v4
 databases up to 16 MiB. It previews component conditions using the
 [Windows 10 Installer version](https://learn.microsoft.com/en-us/troubleshoot/windows-client/application-management/versionnt-value-for-windows-10-server)
-and literal property assignments before costing. The optional `--` separator
+and supported type 51 property assignments before costing. The optional `--` separator
 accepts public MSI properties for the preview. Feature counts reflect the
 install level and explicit selection with `ADDLOCAL` or `REMOVE`. Unknown expressions
 appear as `undetermined`. A true condition alone does not establish
 installability. The preview never runs custom action code.
+
+For installations through `MsiInstallProductW`, the worker can query raw
+[RegLocator values](https://learn.microsoft.com/en-us/windows/win32/msi/reglocator-table)
+during AppSearch. The calling Windows process reads the requested 32-bit
+or 64-bit registry view with its existing permissions. Missing values
+leave existing properties unchanged. File and directory searches remain
+unsupported. The standalone preview does not read the live registry.
 
 WXE verifies each file after writing it and records the package SHA-256
 in a local `.wxe-msi` receipt. The receipt identifies the package for

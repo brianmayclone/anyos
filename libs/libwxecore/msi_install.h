@@ -16,6 +16,57 @@ static int send_bytes(unsigned fd, const Byte *p, unsigned size) {
     return 1;
 }
 
+// AppSearch stays in the caller's registry context. Only permit an
+// explicitly selected WOW64 view and an ordinary read-only value query.
+IMPORT long RegOpenKeyExW(uintptr_t, const Unit *, unsigned, unsigned, uintptr_t *);
+IMPORT long RegQueryValueExW(uintptr_t, const Unit *, unsigned *, unsigned *, void *, unsigned *);
+IMPORT long RegCloseKey(uintptr_t);
+enum { REG_QUERY = 0x52564731, MAX_REG_DATA = 8192 };
+
+static int read_bytes(unsigned fd, void *target, unsigned size) {
+    Byte *p = target;
+    while (size) {
+        unsigned n = 0;
+        if (!ReadFile(fd, p, size, &n, NULL) || !n || n > size)
+            return 0;
+        p += n;
+        size -= n;
+    }
+    return 1;
+}
+
+static int registry_query(unsigned read_fd, unsigned write_fd) {
+    unsigned header[3];
+    if (!read_bytes(read_fd, header, sizeof header) || (header[0] & ~0x13u) ||
+        !header[1] || header[1] >= 480 || header[2] >= 480)
+        return 0;
+    Unit path[480], name[480];
+    if (!read_bytes(read_fd, path, header[1] * 2) ||
+        !read_bytes(read_fd, name, header[2] * 2))
+        return 0;
+    path[header[1]] = 0;
+    name[header[2]] = 0;
+    uintptr_t root = 0x80000000u | (header[0] & 3);
+    unsigned access = 1 | (header[0] & 16 ? 0x100 : 0x200);
+    uintptr_t key;
+    unsigned reply[3] = {0, 0, 0};
+    Byte *data = allocate(MAX_REG_DATA);
+    if (!data)
+        return 0;
+    reply[0] = RegOpenKeyExW(root, path, 0, access, &key);
+    if (!reply[0]) {
+        reply[2] = MAX_REG_DATA;
+        reply[0] = RegQueryValueExW(key, name, NULL, reply + 1, data, reply + 2);
+        RegCloseKey(key);
+    }
+    if (reply[0])
+        reply[2] = 0;
+    int ok = reply[2] <= MAX_REG_DATA && send_bytes(write_fd, (const Byte *)reply, sizeof reply) &&
+             send_bytes(write_fd, data, reply[2]);
+    discard(data);
+    return ok;
+}
+
 static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
                          const Unit *properties) {
     unsigned length = 0;
@@ -38,9 +89,18 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
     int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof(header)) &&
              send_bytes(in[1], data, size) &&
              send_bytes(in[1], (const Byte *)properties, length * 2);
-    CloseHandle(in[1]);
     unsigned status = 1601, n = 0;
-    if (!ok || !ReadFile(out[0], &status, sizeof(status), &n, NULL) || n != sizeof(status))
+    while (ok) {
+        if (!read_bytes(out[0], &status, sizeof status)) {
+            ok = 0;
+            break;
+        }
+        if (status != REG_QUERY)
+            break;
+        ok = registry_query(out[0], in[1]);
+    }
+    CloseHandle(in[1]);
+    if (!ok)
         status = 1601;
     if (!status && local) {
         Byte path[256];
