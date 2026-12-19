@@ -36,6 +36,7 @@ pub struct Entry {
 /// changes. Native packages and Linux packages have separate ID spaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackageKey {
+    Android(String),
     Native(String),
     Linux(String),
 }

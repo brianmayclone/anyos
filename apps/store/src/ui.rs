@@ -64,6 +64,7 @@ const NAV: &[(&str, &str, &[&str])] = &[
     ("Discover", "compass", &[]),
     ("anyOS", "apps", &[]),
     ("Debian", "package", &[]),
+    ("Android", "brand-android", &[]),
     ("Installed", "circle-check", &[]),
     ("Updates", "refresh", &[]),
     (
@@ -185,9 +186,9 @@ impl Sidebar {
         let tc = ui::theme::colors();
         self.bar.set_size(SIDE, h);
         let stride = ((h as i32 - 141) / NAV.len() as i32).clamp(29, 38);
-        self.header.set_position(22, 67 + stride * 5);
+        self.header.set_position(22, 67 + stride * (crate::UPDATES as i32 + 1));
         for (i, (bg, icon, label, hit)) in self.items.iter().enumerate() {
-            let y = 60 + stride * i as i32 + if i >= 5 { 36 } else { 0 };
+            let y = 60 + stride * i as i32 + if i > crate::UPDATES { 36 } else { 0 };
             bg.set_position(10, y);
             bg.set_visible(i == tab);
             icon.set_position(20, y + 6);
@@ -332,7 +333,10 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
         s.render();
     });
     view.add(&title);
-    let (subtitle, color) = if let Some(entry) = &pkg.linux {
+    let (subtitle, color) = if let Some(app) = &pkg.android {
+        let status = if app.runnable { "Experimental" } else { "Not supported yet" };
+        (format!("AXE  ·  {}", t(status)), if app.runnable { link() } else { tc.text_secondary })
+    } else if let Some(entry) = &pkg.linux {
         let color = if entry.coverage == Coverage::Experimental {
             tc.warning
         } else {
@@ -351,7 +355,9 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
         color,
         false,
     ));
-    let action = if pkg.present && pkg.bundle.is_some() && status != PkgStatus::Updatable {
+    let action = if pkg.android.as_ref().is_some_and(|app| !app.runnable) {
+        t("Details")
+    } else if pkg.present && (pkg.bundle.is_some() || pkg.android.is_some()) && status != PkgStatus::Updatable {
         t("Open")
     } else {
         match status {
@@ -426,6 +432,8 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     state.page = state.page.min(pages - 1);
     let header = if discover {
         t("Editor’s picks").into()
+    } else if state.tab == crate::ANDROID {
+        format!("F-Droid  ·  {} {}", rows.len(), t(if rows.len() == 1 { "app" } else { "apps" }))
     } else if rows.len() == 1 {
         t("1 app").into()
     } else {
@@ -504,7 +512,10 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         );
     }
     if rows.is_empty() {
-        let empty = if state.tab == crate::UPDATES {
+        let empty = if state.tab == crate::ANDROID && state.search.is_empty() {
+            if state.android_pid.is_some() { t("Loading Android apps from F-Droid…") }
+            else { t("No verified Android apps available. Try Refresh.") }
+        } else if state.tab == crate::UPDATES {
             t("No updates available.")
         } else {
             t("No matching apps.")
@@ -553,7 +564,9 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         tc.text,
         true,
     ));
-    let subtitle = if let Some(app) = &pkg.linux {
+    let subtitle = if let Some(app) = &pkg.android {
+        format!("AXE  ·  F-Droid  ·  {}  ·  {}", pkg.version, app.id)
+    } else if let Some(app) = &pkg.linux {
         format!("LXE  ·  {}  ·  {}", t(app.coverage.label()), app.id)
     } else {
         format!("anyOS  ·  {}  ·  {}", pkg.version, pkg.category)
@@ -597,7 +610,25 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         );
         return;
     }
-    if let Some(entry) = &pkg.linux {
+    if let Some(app) = &pkg.android {
+        let message = if app.runnable {
+            t("Android support is experimental. AXE verifies the package before installation.")
+        } else {
+            t("AXE cannot run this app yet.")
+        };
+        line(message, 310, 14, tc.text_secondary);
+        if app.runnable {
+            pill(view, x, 398, 122, if pkg.present { t("Open") } else { t("Install") },
+                tc.accent, 0xffffffff, move |_| {
+                    if crate::app().packages[index].present { crate::action(index); }
+                    else { crate::install_package(index, false); }
+                });
+        }
+        if pkg.present {
+            pill(view, x + 140, 398, 130, t("Remove"), tc.control_hover, tc.destructive,
+                move |_| crate::install_package(index, true));
+        }
+    } else if let Some(entry) = &pkg.linux {
         let note=match entry.id.as_str(){
             "audacity"=>"A plug-in helper can close unexpectedly on exit.",
             "chatgpt"|"claude-desktop"|"code"=>"LXE downloads the official Linux package and verifies it before installation.",
@@ -700,7 +731,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                 },
                 tc.accent,
                 0xffffffff,
-                move |_| crate::install_native(index, false),
+                move |_| crate::install_package(index, false),
             );
         } else if pkg.bundle.is_some() {
             pill(
@@ -732,7 +763,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                 t("Remove"),
                 tc.control_hover,
                 tc.destructive,
-                move |_| crate::install_native(index, true),
+                move |_| crate::install_package(index, true),
             );
         }
     }

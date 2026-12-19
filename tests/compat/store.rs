@@ -67,3 +67,8 @@ fn versioned_sources_are_data_only() {
         assert!(source::source(bad).is_none());
     }
 }
+
+#[path = "../../apps/store/src/android.rs"]
+mod android;
+#[path = "../../apps/store/src/progress.rs"]
+mod progress;

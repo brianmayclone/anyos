@@ -4,6 +4,8 @@
 
 anyos_std::entry!(main);
 
+mod android;
+mod android_art;
 mod apkg;
 mod art;
 mod axe;
@@ -30,8 +32,9 @@ use liblxecore::config::LxeConfig;
 const DISCOVER: usize = 0;
 const NATIVE: usize = 1;
 const DEBIAN: usize = 2;
-const INSTALLED: usize = 3;
-const UPDATES: usize = 4;
+const ANDROID: usize = 3;
+const INSTALLED: usize = 4;
+const UPDATES: usize = 5;
 const PICKS: &[&str] = &[
     "Visual Studio Code",
     "GIMP",
@@ -72,6 +75,8 @@ struct AppState {
     artwork: art::Artwork,
     fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
+    android_pid: Option<u32>,
+    opening: Vec<u32>,
     install: Option<process::Thread>,
     installing: String,
     active: Option<PackageKey>,
@@ -100,6 +105,9 @@ fn sha256_matches(data: &[u8], hex: &str) -> bool {
 
 impl PackageInfo {
     fn key(&self) -> PackageKey {
+        if let Some(app) = &self.android {
+            return PackageKey::Android(app.id.clone());
+        }
         match &self.linux {
             Some(entry) => PackageKey::Linux(entry.id.clone()),
             None => PackageKey::Native(self.name.clone()),
@@ -158,6 +166,10 @@ impl AppState {
         }
         self.bundles.clear();
         apkg::discover(&mut self.packages, &mut self.bundles, "/Applications", 0);
+        if let Some(rows) = axe::catalog() {
+            self.artwork.android.get_mut().reload();
+            self.packages.extend(rows);
+        }
         self.launchers.clear();
         for pkg in &mut self.packages {
             if let Some(app) = &pkg.linux {
@@ -178,7 +190,10 @@ impl AppState {
     fn filter(&mut self) {
         self.packages.truncate(self.base);
         if let Some(pkg) = self.packages.iter_mut().find(|p| {
-            p.present && p.linux.as_ref().is_some_and(|entry| entry.id == "libreoffice")
+            p.present
+                && p.linux
+                    .as_ref()
+                    .is_some_and(|entry| entry.id == "libreoffice")
         }) {
             if let Some((id, label)) = catalog::office_module(&self.search) {
                 pkg.name = label.into();
@@ -220,17 +235,19 @@ impl AppState {
                 .filter_map(|name| {
                     self.packages
                         .iter()
-                        .position(|p| p.name.eq_ignore_ascii_case(name))
+                        .position(|p| p.android.is_none() && p.name.eq_ignore_ascii_case(name))
                 })
                 .collect();
             return rows;
         }
-        self.packages
+        let mut rows: Vec<usize> = self
+            .packages
             .iter()
             .enumerate()
             .filter_map(|(i, pkg)| {
                 match self.tab {
-                    NATIVE if pkg.linux.is_some() => return None,
+                    ANDROID if pkg.android.is_none() => return None,
+                    NATIVE if pkg.android.is_some() || pkg.linux.is_some() => return None,
                     DEBIAN if pkg.linux.is_none() => return None,
                     INSTALLED if apkg::get_status(pkg, &self.installed) == PkgStatus::Available => {
                         return None
@@ -246,6 +263,10 @@ impl AppState {
                         .linux
                         .as_ref()
                         .is_some_and(|app| app.matches(&self.search))
+                    || pkg
+                        .android
+                        .as_ref()
+                        .is_some_and(|app| apkg::matches_search(&app.id, &self.search))
                     || apkg::matches_search(&pkg.name, &self.search)
                     || apkg::matches_search(&pkg.description, &self.search)
                 {
@@ -254,7 +275,16 @@ impl AppState {
                     None
                 }
             })
-            .collect()
+            .collect();
+        if self.tab == ANDROID {
+            rows.sort_by_key(|&i| {
+                !self.packages[i]
+                    .android
+                    .as_ref()
+                    .is_some_and(|app| app.runnable)
+            });
+        }
+        rows
     }
 
     fn render(&mut self) {
@@ -293,6 +323,21 @@ fn action(index: usize) {
         state.detail = Some(index);
         state.render();
         return;
+    }
+    if let Some(app) = &pkg.android {
+        if app.runnable && pkg.present {
+            let pid = process::spawn("/System/bin/axe", &format!("axe open {}", app.id));
+            if matches!(pid, 0 | u32::MAX) {
+                anyui::MessageBox::show(
+                    anyui::MessageBoxType::Alert,
+                    t("Could not open the app."),
+                    None,
+                );
+            } else {
+                state.opening.push(pid);
+            }
+            return;
+        }
     }
     if let Some(path) = &pkg.bundle {
         if apkg::get_status(pkg, &state.installed) != PkgStatus::Updatable
@@ -353,7 +398,7 @@ fn install_linux(index: usize, allow_setup: bool) {
     poll();
 }
 
-fn install_native(index: usize, remove: bool) {
+fn install_package(index: usize, remove: bool) {
     let state = app();
     if state.install.is_some() || state.detail != Some(index) {
         return;
@@ -371,11 +416,22 @@ fn install_native(index: usize, remove: bool) {
     }
     state.installing = pkg.name.clone();
     state.removing = remove;
-    state.install = lxe::start(lxe::Job::Native {
-        package: pkg.clone(),
-        remove,
-        upgrade: status == PkgStatus::Updatable,
-    });
+    let job = if let Some(android) = &pkg.android {
+        if pkg.present != remove || (!remove && !android.runnable) {
+            return;
+        }
+        lxe::Job::Android {
+            id: android.id.clone(),
+            remove,
+        }
+    } else {
+        lxe::Job::Native {
+            package: pkg.clone(),
+            remove,
+            upgrade: status == PkgStatus::Updatable,
+        }
+    };
+    state.install = lxe::start(job);
     if state.install.is_none() {
         state.status.set_text(t("The installer could not start."));
         return;
@@ -487,12 +543,33 @@ fn refresh() {
     if state.fetch.is_empty() {
         state.fetch = feed::start();
     }
+    if state.android_pid.is_none() {
+        state.android_pid = axe::refresh();
+    }
     state.refresh_pid = Some(process::spawn("/System/bin/apkg", "apkg update"));
 }
 
 fn poll() {
     sync_log();
     let state = app();
+    let mut launch_failed = false;
+    state
+        .opening
+        .retain(|pid| match process::try_waitpid(*pid) {
+            process::STILL_RUNNING => true,
+            code => {
+                launch_failed |= code != 0;
+                false
+            }
+        });
+    if launch_failed {
+        anyui::MessageBox::show(
+            anyui::MessageBoxType::Alert,
+            t("Could not open the app."),
+            None,
+        );
+        return;
+    }
     if let Some(worker) = state.install.as_mut() {
         if worker.try_join().is_none() {
             show_progress(state);
@@ -505,7 +582,12 @@ fn poll() {
         }
         let detail = state.detail.map(|index| state.packages[index].key());
         state.progress.set_visible(false);
-        let result = lxe::finish();
+        let mut result = lxe::finish();
+        if let Some(PackageKey::Android(id)) = &active {
+            if result.is_ok() && !axe::confirmed(id, !state.removing) {
+                result = Err("AXE did not confirm the change.");
+            }
+        }
         if let Some(PackageKey::Linux(id)) = active {
             if result.is_err() {
                 state.incomplete.insert(id);
@@ -517,6 +599,7 @@ fn poll() {
         let message = match result {
             Ok(()) if state.removing => t("removed successfully"),
             Ok(()) => t("installed successfully"),
+            Err(_) if reason.is_some() && state.removing => t("Failed to remove"),
             Err(_) if reason.is_some() => t("Failed to install"),
             Err(e) => t(e),
         };
@@ -546,11 +629,20 @@ fn poll() {
         }
         return;
     }
+    if state.artwork.android.get_mut().poll() {
+        state.render();
+    }
     // Never change a selected package while the user is confirming it.
     if state.detail.is_some() {
         return;
     }
     let mut reload = false;
+    if let Some(pid) = state.android_pid {
+        if process::try_waitpid(pid) != process::STILL_RUNNING {
+            state.android_pid = None;
+            reload = true;
+        }
+    }
     if let Some(pid) = state.refresh_pid {
         if process::try_waitpid(pid) != process::STILL_RUNNING {
             state.refresh_pid = None;
@@ -578,6 +670,14 @@ fn poll() {
 fn select(tab: usize) {
     let state = app();
     state.tab = tab;
+    // Leave the large F-Droid index off the normal Store startup path.
+    if tab == ANDROID
+        && state.android_pid.is_none()
+        && state.install.is_none()
+        && !state.packages.iter().any(|pkg| pkg.android.is_some())
+    {
+        state.android_pid = axe::refresh();
+    }
     if !state.search.is_empty() {
         state.search.clear();
         state.sidebar.search.set_text("");
@@ -632,6 +732,8 @@ fn main() {
             artwork: art::Artwork::new(),
             fetch,
             refresh_pid: None,
+            android_pid: None,
+            opening: Vec::new(),
             install: None,
             installing: String::new(),
             active: None,
@@ -666,6 +768,9 @@ fn main() {
                 None,
             );
         } else {
+            for pid in app().opening.drain(..) {
+                process::detach(pid);
+            }
             app().fetch.clear();
             anyui::quit();
         }

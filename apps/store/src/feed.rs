@@ -7,7 +7,7 @@ const STORE: &str = "/System/etc/apkg";
 const CONFIG: &str = "/System/etc/apkg/store-mirror.conf";
 const VERSION: &str = env!("ANYOS_VERSION");
 
-fn read(path: &str, limit: usize) -> Option<String> {
+pub(crate) fn read(path: &str, limit: usize) -> Option<String> {
     let mut st = [0; 7];
     if fs::lstat(path, &mut st) != 0 || st[0] != 0 || st[2] & 1 != 0 || st[1] as usize > limit {
         return None;

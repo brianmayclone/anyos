@@ -56,6 +56,10 @@ pub struct Install {
 type Result = core::result::Result<(), &'static str>;
 pub enum Job {
     Linux(Install),
+    Android {
+        id: String,
+        remove: bool,
+    },
     Native {
         package: apkg::PackageInfo,
         remove: bool,
@@ -146,8 +150,11 @@ pub fn failure_reason() -> Option<String> {
     with_log(|log| {
         log.lines().rev().find_map(|line| {
             let text = line.trim();
-            let reason = text.strip_prefix("[ERROR]")
-                .or_else(|| text.strip_prefix("[FATAL]"))?.trim();
+            let reason = text
+                .strip_prefix("[ERROR]")
+                .or_else(|| text.strip_prefix("axe:"))
+                .or_else(|| text.strip_prefix("[FATAL]"))?
+                .trim();
             (!reason.is_empty() && !reason.starts_with("Administrator approval"))
                 .then(|| reason.chars().take(180).collect())
         })
@@ -174,7 +181,10 @@ impl LineLog {
     }
 
     fn flush(&mut self) {
-        if !self.0.is_empty() && !self.0.starts_with(b"LXE-PROGRESS ") {
+        if !self.0.is_empty()
+            && !self.0.starts_with(b"LXE-PROGRESS ")
+            && !self.0.starts_with(b"AXE-PROGRESS ")
+        {
             log_line(&String::from_utf8_lossy(&self.0));
         }
         self.0.clear();
@@ -184,8 +194,15 @@ impl LineLog {
 pub fn start(request: Job) -> Option<process::Thread> {
     with_log(|l| l.clear());
     match &request {
+        Job::Android { id, remove } => log_line(&format!(
+            "{} {}",
+            if *remove { "Removing" } else { "Installing" },
+            id
+        )),
         Job::Linux(r) => log_line(&format!("Installing {}", r.app.name)),
-        Job::Native { package, remove, .. } => log_line(&format!(
+        Job::Native {
+            package, remove, ..
+        } => log_line(&format!(
             "{} {}",
             if *remove { "Removing" } else { "Installing" },
             package.name
@@ -199,7 +216,7 @@ pub fn start(request: Job) -> Option<process::Thread> {
             };
             commands + u32::from(r.setup)
         }
-        Job::Native { .. } => 1,
+        Job::Native { .. } | Job::Android { .. } => 1,
     };
     progress::begin(stages);
     SETUP.store(
@@ -208,7 +225,7 @@ pub fn start(request: Job) -> Option<process::Thread> {
     );
     progress::busy(match &request {
         Job::Linux(r) if r.setup => Phase::Setup,
-        Job::Native { remove: true, .. } => Phase::Remove,
+        Job::Native { remove: true, .. } | Job::Android { remove: true, .. } => Phase::Remove,
         Job::Native { .. } => Phase::Download,
         _ => Phase::Install,
     });
@@ -226,6 +243,16 @@ fn worker() {
     };
     let result = match *request {
         Job::Linux(request) => install(&request),
+        Job::Android { id, remove } => {
+            if !crate::android::valid_id(&id) {
+                Err("Invalid Android package name.")
+            } else {
+                run_subsystem(
+                    &format!("axe {} {id}", if remove { "remove" } else { "install" }),
+                    true,
+                )
+            }
+        }
         Job::Native {
             package,
             remove,
@@ -275,6 +302,15 @@ fn native(package: &apkg::PackageInfo, remove: bool, upgrade: bool) -> Result {
 }
 
 fn run(command: &str) -> Result {
+    run_subsystem(command, false)
+}
+
+fn run_subsystem(command: &str, android: bool) -> Result {
+    let (path, error) = if android {
+        ("/System/bin/axe", "Could not start AXE.")
+    } else {
+        ("/System/bin/lxe", "Could not start LXE.")
+    };
     if command.len() > 255 {
         return Err("The file path is too long.");
     }
@@ -285,19 +321,23 @@ fn run(command: &str) -> Result {
     };
     log_line(&format!("$ {command}"));
     let code = if pipe == 0 || pipe == u32::MAX {
-        let tid = process::spawn("/System/bin/lxe", command);
-        if tid == u32::MAX {
-            log_line("Could not start /System/bin/lxe.");
-            return Err("Could not start LXE.");
+        let tid = process::spawn(path, command);
+        if matches!(tid, 0 | u32::MAX) {
+            log_line(error);
+            return Err(error);
         }
         process::waitpid(tid)
     } else {
-        let args = command.replacen("lxe ", "lxe --progress ", 1);
-        let tid = process::spawn_piped("/System/bin/lxe", &args, pipe);
-        if tid == u32::MAX {
+        let args = if android {
+            String::from(command)
+        } else {
+            command.replacen("lxe ", "lxe --progress ", 1)
+        };
+        let tid = process::spawn_piped(path, &args, pipe);
+        if matches!(tid, 0 | u32::MAX) {
             ipc::pipe_close(pipe);
-            log_line("Could not start /System/bin/lxe.");
-            return Err("Could not start LXE.");
+            log_line(error);
+            return Err(error);
         }
         let mut decoder = progress::Decoder::new();
         let mut lines = LineLog(alloc::vec::Vec::new());
@@ -319,6 +359,10 @@ fn run(command: &str) -> Result {
         ipc::pipe_close(pipe);
         status
     };
+    if android && code != 0 {
+        log_line(&format!("axe exited with code {code}"));
+        return Err("AXE could not complete the request. See Details.");
+    }
     if code == liblxecore::daemon::APPROVAL_FAILED {
         return Err("Administrator approval was not granted. Installation stopped.");
     }

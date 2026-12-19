@@ -18,6 +18,7 @@ const CACHE_DIR: &str = "/System/etc/apkg/cache";
 /// A package from the repository index.
 #[derive(Clone)]
 pub struct PackageInfo {
+    pub android: Option<crate::android::Android>,
     pub linux: Option<crate::catalog::Entry>,
     pub present: bool,
     pub bundle: Option<String>,
@@ -44,6 +45,7 @@ impl PackageInfo {
             size_installed: 0,
             depends: Vec::new(),
             filename: String::new(),
+            android: None,
             linux: Some(app),
             present,
             bundle: None,
@@ -103,6 +105,7 @@ pub fn load_index() -> Vec<PackageInfo> {
         let filename: String = pkg["filename"].as_str().unwrap_or("").into();
 
         out.push(PackageInfo {
+            android: None,
             linux: None,
             present: false,
             bundle: None,
@@ -152,7 +155,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
 /// Determine installation status of a package.
 pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus {
-    if pkg.linux.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
+    if pkg.android.is_some() || pkg.linux.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
     {
         return if pkg.present {
             PkgStatus::Installed
@@ -317,26 +320,14 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-/// Simple ASCII case-insensitive substring search.
+/// Search thousands of package summaries without allocating two Strings per row.
 pub fn matches_search(text: &str, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
+    if query.is_empty() { return true; }
+    if query.is_ascii() {
+        return text.as_bytes().windows(query.len())
+            .any(|candidate| candidate.eq_ignore_ascii_case(query.as_bytes()));
     }
-    let query_lower = to_lower(query);
-    let text_lower = to_lower(text);
-    text_lower.contains(&*query_lower)
-}
-
-fn to_lower(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b >= b'A' && b <= b'Z' {
-            out.push((b + 32) as char);
-        } else {
-            out.push(b as char);
-        }
-    }
-    out
+    text.to_lowercase().contains(query.to_lowercase().as_str())
 }
 
 /// Resolve icon paths late. A user can move bundles into personal subfolders.
@@ -424,6 +415,7 @@ pub fn discover(
             size_installed: 0,
             depends: Vec::new(),
             filename: String::new(),
+            android: None,
             linux: None,
             present: true,
             bundle: Some(path),

@@ -12,6 +12,7 @@ const ICON_SHA: &str = "7c4f3b5d1dc6a49c10df54032c4f640cca1906ea6fbcadedbd52b8a9
 const COVER: &[u8] = include_bytes!("../../../assets/screenshots/anyos-blender-cycles.png");
 
 pub struct Artwork {
+    pub android: core::cell::RefCell<crate::android_art::Icons>,
     cover: Vec<u32>,
     // Retain one handle to the decoded tar, extracting only visible icons.
     archive: Option<libzip_client::TarReader>,
@@ -33,6 +34,7 @@ impl Artwork {
             })
             .unwrap_or_default();
         let mut art = Self {
+            android: Default::default(),
             cover,
             archive: None,
             index: BTreeMap::new(),
@@ -95,6 +97,16 @@ impl Artwork {
     pub fn icon(&self, pkg: &crate::apkg::PackageInfo, size: u32) -> ui::ImageView {
         let icon = ui::ImageView::new(size, size);
         icon.set_scale_mode(ui::SCALE_FIT);
+        if let Some(app) = &pkg.android {
+            if let Some(bytes) = self.android.borrow_mut().request(&app.id) {
+                icon.load_from_bytes(&bytes);
+                if icon.image_size().0 > 0 { return icon; }
+            }
+            if let Some(glyph) = ui::Icon::system("brand-android", ui::IconType::Outline, 0xff34bd77, size) {
+                icon.set_pixels(&glyph.pixels, size, size);
+            }
+            return icon;
+        }
         if let Some(path) = &pkg.bundle {
             let file = format!("{path}/Icon.ico");
             let mut st = [0; 7];

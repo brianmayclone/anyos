@@ -6,6 +6,7 @@ static CURRENT: AtomicU32 = AtomicU32::new(0);
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Phase {
     Install,
+    Android,
     Setup,
     Download,
     Fetch,
@@ -44,6 +45,7 @@ fn estimate(phase: Phase, done: u32, total: u32) -> u32 {
         }
     };
     match phase {
+        Phase::Android => fraction(100),
         Phase::Fetch | Phase::Download => fraction(50),
         Phase::Unpack => 50 + fraction(47),
         Phase::UpdateApps | Phase::Finish => 98,
@@ -106,6 +108,15 @@ impl Decoder {
 }
 
 fn parse(line: &[u8]) -> Option<(Phase, u32, u32)> {
+    if let Some(payload) = line.strip_prefix(b"AXE-PROGRESS ") {
+        let n = core::str::from_utf8(payload)
+            .ok()?
+            .split_ascii_whitespace()
+            .next()?
+            .parse::<u32>()
+            .ok()?;
+        return (n <= 100).then_some((Phase::Android, n, 100));
+    }
     let mut fields = core::str::from_utf8(line)
         .ok()?
         .strip_prefix("LXE-PROGRESS ")?
@@ -149,5 +160,11 @@ mod tests {
         assert_eq!(read(), Some(99));
         begin(1);
         assert_eq!(read(), None);
+        decoder.feed(b"AXE-PROGRESS 101 invalid\nAXE-PROG");
+        assert_eq!(read(), None);
+        decoder.feed(b"RESS 74 checking\nAXE-PROGRESS 15 late\n");
+        assert_eq!(read(), Some(74));
+        decoder.feed(b"AXE-PROGRESS 100 done\n");
+        assert_eq!(read(), Some(99));
     }
 }
