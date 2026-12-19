@@ -38,9 +38,11 @@ struct Track {
     bytes: Arc<Vec<u8>>,
     updating: bool,
     checkpoint: usize,
+    range_end: Option<f64>,
     progress: Option<(usize, u64)>,
 }
 
+pub(in crate::js) mod ranges;
 mod webm;
 use webm::complete as complete_webm;
 
@@ -102,6 +104,7 @@ pub(in crate::js) fn install(
     event_proto: Option<Rc<RefCell<libjs::value::JsObject>>>,
 ) {
     use crate::js::window::{illegal_constructor, make_native_constructor};
+    ranges::install(vm, window);
     let source = make_native_constructor(vm, "MediaSource", ctor, event_proto.clone());
     source.set_property(
         "isTypeSupported".into(),
@@ -121,6 +124,10 @@ pub(in crate::js) fn install(
     if let JsValue::Object(o) = vm.get_property_with_proto(&buffer, "prototype") {
         let mut proto = o.borrow_mut();
         event_target::install(&mut proto);
+        proto.properties.insert(
+            "buffered".into(),
+            libjs::value::Property::accessor(Some(native_fn("get buffered", ranges::track)), None),
+        );
         proto.set("appendBuffer".into(), native_fn("appendBuffer", append));
         proto.set("abort".into(), native_fn("abort", abort));
     }
@@ -172,6 +179,10 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         // Parse once per completed append, never on every presentation tick.
         if track.webm {
             track.progress = webm::buffered(&track.bytes);
+            track.range_end = track.progress.and_then(|(_, ms)| match ms {
+                u64::MAX => webm::complete_duration(&track.bytes),
+                _ => Some(ms as f64 / 1000.),
+            });
         }
         object.set_property("updating".into(), JsValue::Bool(false));
         notify(vm, object, "updateend");
@@ -366,9 +377,6 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     object.set_property("timestampOffset".into(), JsValue::Number(0.));
     object.set_property("appendWindowStart".into(), JsValue::Number(0.));
     object.set_property("appendWindowEnd".into(), JsValue::Number(f64::INFINITY));
-    let ranges = JsValue::new_object();
-    ranges.set_property("length".into(), JsValue::Number(0.));
-    object.set_property("buffered".into(), ranges);
     source.tracks.push(Track {
         object: object.clone(),
         audio,
@@ -379,6 +387,7 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         bytes: Arc::new(Vec::new()),
         updating: false,
         checkpoint: 0,
+        range_end: None,
         progress: None,
     });
     list(source);

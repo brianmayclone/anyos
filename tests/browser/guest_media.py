@@ -145,6 +145,8 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
                             v.addEventListener("timeupdate", () => {
                                 if (!pending || v.currentTime <= 0) return;
                                 pending = false;
+                                console.log("clip-range", b.buffered.end(0),
+                                            v.buffered.end(0), v.seekable.end(0));
                                 """ + release + b"""
                             });
                         """).replace(b"const part = data.subarray(offset, offset + 32768);", b"""
@@ -156,7 +158,7 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
                             if (++completed === 2) {
                                 v.addEventListener("timeupdate", () => {
                                     if (v.currentTime > 0 && ms.readyState === "open") {
-                                        console.log("clip-before-end", v.currentTime);
+                                        console.log("clip-before-end", v.currentTime, v.buffered.end(0));
                                         ms.endOfStream();
                                     }
                                 });
@@ -271,6 +273,10 @@ def main():
                     check(b"clip-paused true 1" in log and b"clip-seeked true 3" in log
                           and b"clip-resumed false" in log, "pause/seek/resume failed")
                 if args.progressive:
+                    ranges = re.findall(rb"clip-range ([0-9.]+) ([0-9.]+) ([0-9.]+)", log)
+                    check(len(ranges) == 2 and all(0 < float(end) <= float(track) < 6
+                                                  and end == seek for track, end, seek in ranges),
+                          "missing or inconsistent WebM time ranges")
                     for track in (b"audio", b"video"):
                         prefix = re.search(rb"clip-prefix /?" + track + rb"\.webm (\d+) (\d+)", log)
                         check(prefix and 0 < int(prefix[1]) < int(prefix[2]), "missing progressive playback")
@@ -278,7 +284,8 @@ def main():
                     held = re.search(rb"clip-held ([0-9.]+) ([0-9.]+)", log)
                     check(held and 2 < float(held[1]) < 4 and held[1] == held[2], "clock advanced while buffering")
                 if args.late_end:
-                    check(b"clip-before-end " in log, "playback did not advance before endOfStream")
+                    check(re.search(rb"clip-before-end [0-9.]+ 6(?:\.0+)?\s", log),
+                          "missing full buffered range before endOfStream")
             time.sleep(.5)
         print(match[0].decode().strip())
         shown, dropped, duration, frames, gap = map(int, match.groups())

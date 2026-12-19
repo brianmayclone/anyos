@@ -1350,6 +1350,14 @@ fn install_html_element_constructor(
                         &proto_val,
                         &["src", "currentSrc", "preload"],
                     );
+                    if let JsValue::Object(o) = &proto_val {
+                        for key in ["buffered", "seekable"] {
+                            let getter = native_fn(key, super::media::source::ranges::media);
+                            o.borrow_mut().properties.insert(
+                                key.into(), Property::accessor(Some(getter), None),
+                            );
+                        }
+                    }
                     proto_val.set_property(String::from("mediaKeys"), JsValue::Null);
                     proto_val.set_property(String::from("currentTime"), JsValue::Number(0.0));
                     proto_val.set_property(String::from("duration"), JsValue::Number(0.0));

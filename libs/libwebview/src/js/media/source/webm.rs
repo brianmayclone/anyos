@@ -42,15 +42,44 @@ pub(super) fn complete(bytes: &[u8]) -> bool {
     segment(bytes).is_some_and(|(_, len)| len == bytes.len())
 }
 
-fn field(mut data: &[u8], key: u64) -> Option<u64> {
+fn field(data: &[u8], key: u64) -> Option<u64> {
+    number(payload(data, key)?)
+}
+
+fn payload(mut data: &[u8], key: u64) -> Option<&[u8]> {
     for _ in 0..128 {
         let (id, start, end) = header(data)?;
         if id == key {
-            return number(data.get(start..end)?);
+            return data.get(start..end);
         }
         data = data.get(end..)?;
     }
     None
+}
+
+// Only interpret Duration after all declared bytes have been committed.
+// An init segment by itself or a fragment starting mid-stream is not a range.
+pub(super) fn complete_duration(bytes: &[u8]) -> Option<f64> {
+    let (start, end) = segment(bytes)?;
+    let data = bytes.get(start..end)?;
+    let info = payload(data, 0x1549a966)?;
+    let scale = field(info, 0x2ad7b1).unwrap_or(1_000_000);
+    let cluster = payload(data, 0x1f43b675)?;
+    if field(cluster, 0xe7)?.checked_mul(scale)? > 100_000_000
+        || payload(cluster, 0xa3)
+            .or_else(|| payload(cluster, 0xa0))
+            .is_none()
+    {
+        return None;
+    }
+    let duration = payload(info, 0x4489)?;
+    let ticks = match duration.len() {
+        4 => f32::from_be_bytes(duration.try_into().ok()?) as f64,
+        8 => f64::from_be_bytes(duration.try_into().ok()?),
+        _ => return None,
+    };
+    let seconds = ticks * scale as f64 / 1e9;
+    (seconds.is_finite() && seconds > 0.).then_some(seconds)
 }
 
 pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
