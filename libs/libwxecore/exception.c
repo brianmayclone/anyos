@@ -276,6 +276,36 @@ struct Dispatch {
 
 static int executable(const Image *img, U64 pc);
 #include "cxxframe.h"
+
+// Walk the same PE unwind metadata as exception dispatch, without running
+// handlers or changing the caller's context. Capture starts in this routine,
+// so the first unwind reaches the first observable return address.
+EXPORT uint16_t RtlCaptureStackBackTrace(U32 skip, U32 count, void **frames, U32 *hash) {
+    U32 sum = 0, used = 0;
+    if (frames && count) {
+        Context cursor;
+        RtlCaptureContext(&cursor);
+        while (used < count && used < UINT16_MAX && cursor.rip) {
+            U64 previous = cursor.reg[4];
+            // The context points *after* a call, possibly at an epilogue.
+            U64 pc = cursor.rip - 1;
+            Image img;
+            Landing land;
+            if (!image_at(pc, &img) ||
+                !unwind(&img, pc, lookup(&img, pc), &cursor, &land, NULL) ||
+                cursor.reg[4] <= previous || !cursor.rip)
+                break;
+            if (skip) {
+                --skip;
+                continue;
+            }
+            frames[used++] = (void *)cursor.rip;
+            if (hash) sum += (U32)cursor.rip;
+        }
+    }
+    if (hash) *hash = sum;
+    return (uint16_t)used;
+}
 #include "rtti64.h"
 
 typedef int (*Routine)(Record *, U64, Context *, Dispatch *);

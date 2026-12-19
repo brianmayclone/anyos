@@ -26,6 +26,7 @@ typedef int (*Filter)(Pointers *);
 IMPORT const char *GetCommandLineA(void);
 IMPORT void RaiseException(U32, U32, U32, const U64 *);
 IMPORT Filter SetUnhandledExceptionFilter(Filter);
+IMPORT uint16_t RtlCaptureStackBackTrace(U32, U32, void **, U32 *);
 IMPORT void RtlCaptureContext(Context *);
 IMPORT void *RtlPcToFileHeader(void *, void **);
 IMPORT void *RtlLookupFunctionEntry(U64, U64 *, void *);
@@ -94,6 +95,13 @@ static int walk_v2(U64 pc, int valid) {
 }
 
 static __declspec(noinline) int walk(void) {
+    void *frames[3] = {NULL, NULL, (void *)1}, *caller;
+    U32 hash = 0;
+    if (RtlCaptureStackBackTrace(0, 2, frames, &hash) != 2 || !frames[0] || !frames[1] ||
+        frames[2] != (void *)1 || hash != (U32)((U64)frames[0] + (U64)frames[1]) ||
+        RtlCaptureStackBackTrace(1, 1, &caller, NULL) != 1 || caller != frames[1] ||
+        RtlCaptureStackBackTrace(0, 0, &caller, &hash) || hash || caller != frames[1])
+        return 0;
     if (!walk_v2((U64)v2_final + 4, 1) || !walk_v2((U64)v2_offset + 4, 1) ||
         !walk_v2((U64)v2_bad + 4, 0) || !walk_v2((U64)v2_final + 6, 0))
         return 0;
