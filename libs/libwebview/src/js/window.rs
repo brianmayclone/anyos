@@ -660,15 +660,6 @@ pub fn make_window(
         native_ctor_fn("IntersectionObserver", win_intersection_observer_ctor),
     );
 
-    let media_source = native_ctor_fn("MediaSource", super::media::source::ctor);
-    media_source.set_property(
-        String::from("isTypeSupported"),
-        native_fn("isTypeSupported", super::media::source::supported),
-    );
-    obj.set(String::from("MediaSource"), media_source.clone());
-    obj.set(String::from("WebKitMediaSource"), media_source.clone());
-    obj.set(String::from("ManagedMediaSource"), media_source);
-
     // Event constructors (W3C DOM Events Level 3 / UIEvents / Pointer Events).
     let event_target_ctor = make_native_constructor(vm, "EventTarget", win_event_target, None);
     let event_target_proto = match &event_target_ctor {
@@ -678,6 +669,7 @@ pub fn make_window(
     if let Some(proto) = &event_target_proto {
         super::element::install_event_target(&mut proto.borrow_mut());
     }
+    super::media::source::install(vm, &mut obj, event_target_proto.clone());
     xhr::install(vm, &mut obj, event_target_proto.clone());
     obj.set(String::from("EventTarget"), event_target_ctor);
     obj.set(String::from("Event"), native_ctor_fn("Event", win_event));

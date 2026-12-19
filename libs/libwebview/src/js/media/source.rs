@@ -52,10 +52,47 @@ fn fail(vm: &mut Vm, name: &str) -> JsValue {
     JsValue::Undefined
 }
 
-fn target() -> JsValue {
+pub(in crate::js) fn install(
+    vm: &Vm,
+    window: &mut libjs::value::JsObject,
+    event_proto: Option<Rc<RefCell<libjs::value::JsObject>>>,
+) {
+    use crate::js::window::{illegal_constructor, make_native_constructor};
+    let source = make_native_constructor(vm, "MediaSource", ctor, event_proto.clone());
+    source.set_property(
+        "isTypeSupported".into(),
+        native_fn("isTypeSupported", supported),
+    );
+    let buffer = make_native_constructor(vm, "SourceBuffer", illegal_constructor, event_proto);
+    if let JsValue::Object(o) = vm.get_property_with_proto(&source, "prototype") {
+        let mut proto = o.borrow_mut();
+        event_target::install(&mut proto);
+        proto.set("addSourceBuffer".into(), native_fn("addSourceBuffer", add));
+        proto.set(
+            "removeSourceBuffer".into(),
+            native_fn("removeSourceBuffer", remove),
+        );
+        proto.set("endOfStream".into(), native_fn("endOfStream", end));
+    }
+    if let JsValue::Object(o) = vm.get_property_with_proto(&buffer, "prototype") {
+        let mut proto = o.borrow_mut();
+        event_target::install(&mut proto);
+        proto.set("appendBuffer".into(), native_fn("appendBuffer", append));
+        proto.set("abort".into(), native_fn("abort", abort));
+    }
+    window.set("MediaSource".into(), source.clone());
+    window.set("WebKitMediaSource".into(), source);
+    window.set("SourceBuffer".into(), buffer);
+}
+
+fn target(vm: &mut Vm, class: &str) -> JsValue {
     let target = JsValue::new_object();
-    if let JsValue::Object(o) = &target {
-        event_target::install(&mut o.borrow_mut());
+    let constructor = vm.get_global(class);
+    if let (JsValue::Object(o), JsValue::Object(proto)) = (
+        &target,
+        vm.get_property_with_proto(&constructor, "prototype"),
+    ) {
+        o.borrow_mut().prototype = Some(proto);
     }
     target
 }
@@ -99,7 +136,7 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-pub(in crate::js) fn ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+fn ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let Some(store) = store(vm) else {
         return fail(vm, "NotSupportedError");
     };
@@ -107,17 +144,11 @@ pub(in crate::js) fn ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     if store.sources.len() >= MAX_SOURCES {
         return fail(vm, "QuotaExceededError");
     }
-    let object = target();
+    let object = target(vm, "MediaSource");
     object.set_property("readyState".into(), JsValue::String("closed".into()));
     object.set_property("duration".into(), JsValue::Number(f64::NAN));
     object.set_property("sourceBuffers".into(), JsValue::new_array(Vec::new()));
     object.set_property("activeSourceBuffers".into(), JsValue::new_array(Vec::new()));
-    object.set_property("addSourceBuffer".into(), native_fn("addSourceBuffer", add));
-    object.set_property(
-        "removeSourceBuffer".into(),
-        native_fn("removeSourceBuffer", remove),
-    );
-    object.set_property("endOfStream".into(), native_fn("endOfStream", end));
     store.sources.push(Source {
         object: object.clone(),
         url: None,
@@ -208,7 +239,7 @@ fn accepts(mime: &str) -> bool {
     }
 }
 
-pub(in crate::js) fn supported(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+fn supported(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(store(vm).is_some() && args.first().is_some_and(|v| accepts(&v.to_js_string())))
 }
 
@@ -241,7 +272,7 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if source.tracks.iter().any(|t| t.audio == audio) {
         return fail(vm, "QuotaExceededError");
     }
-    let object = target();
+    let object = target(vm, "SourceBuffer");
     object.set_property("updating".into(), JsValue::Bool(false));
     object.set_property("mode".into(), JsValue::String("segments".into()));
     object.set_property("timestampOffset".into(), JsValue::Number(0.));
@@ -250,8 +281,6 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let ranges = JsValue::new_object();
     ranges.set_property("length".into(), JsValue::Number(0.));
     object.set_property("buffered".into(), ranges);
-    object.set_property("appendBuffer".into(), native_fn("appendBuffer", append));
-    object.set_property("abort".into(), native_fn("abort", abort));
     source.tracks.push(Track {
         object: object.clone(),
         audio,
@@ -448,6 +477,11 @@ fn media_source_preserves_order_and_view_offsets() {
             console.log("open",s.readyState);
             URL.revokeObjectURL(v.src);
             const b=s.addSourceBuffer('video/webm; codecs="vp9"');
+            if (!(s instanceof MediaSource && b instanceof SourceBuffer &&
+                    s instanceof EventTarget && b instanceof EventTarget &&
+                    b.appendBuffer===SourceBuffer.prototype.appendBuffer &&
+                    s.addSourceBuffer===MediaSource.prototype.addSourceBuffer))
+                throw Error("wrong media prototypes");
             let step=0;
             b.addEventListener('updateend',()=>{
                 console.log("end",step,b.updating);
