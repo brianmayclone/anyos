@@ -153,6 +153,15 @@ Prints the current configuration:
 - configured Debian package index URL.
 - config source.
 - supported package archive payloads.
+- daemon status, active runs, tracked processes, current writer and sync count.
+
+An `lxed-writer` value other than zero identifies the thread updating the
+shared Linux base. Package changes are exclusive because installed
+applications share libraries and configuration files. You can still use
+`lxe status` during an installation. A pending graphical launch opens
+automatically once the update finishes. **Cancel launch** or closing the
+waiting window cancels just that launch. Command-line requests report the
+wait and time out after two minutes.
 
 ## Quick start
 

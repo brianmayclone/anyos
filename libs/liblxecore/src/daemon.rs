@@ -61,7 +61,13 @@ impl Drop for RuntimeLease {
 }
 
 pub fn acquire_run(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease, String> {
-    acquire(config, LeaseKind::Run, &format!("BEGIN_RUN {}", label))
+    acquire(config, LeaseKind::Run, &format!("BEGIN_RUN {}", label), None)
+}
+
+/// Keep the desktop responsive while a package operation owns the rootfs.
+/// Returning false cancels only this pending launch.
+pub fn acquire_gui(config: &mut LxeConfig, mut waiting: impl FnMut() -> bool) -> Result<RuntimeLease, String> {
+    acquire(config, LeaseKind::Run, "BEGIN_RUN gui", Some(&mut waiting))
 }
 
 pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease, String> {
@@ -85,7 +91,7 @@ pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease
             }
         }
     };
-    let mut lease = acquire(config, LeaseKind::Write, &format!("BEGIN_WRITE {}", label))?;
+    let mut lease = acquire(config, LeaseKind::Write, &format!("BEGIN_WRITE {}", label), None)?;
     lease._approval = approval;
     Ok(lease)
 }
@@ -112,7 +118,13 @@ pub fn sync_rootfs() {
     let _ = request("SYNC", REQUEST_TIMEOUT_MS);
 }
 
-fn acquire(config: &mut LxeConfig, kind: LeaseKind, command: &str) -> Result<RuntimeLease, String> {
+fn acquire(
+    config: &mut LxeConfig,
+    kind: LeaseKind,
+    command: &str,
+    mut waiting: Option<&mut dyn FnMut() -> bool>,
+) -> Result<RuntimeLease, String> {
+    let mut retry_ms = 100;
     let deadline = sys::uptime_ms().wrapping_add(LEASE_TIMEOUT_MS);
     loop {
         match request(command, REQUEST_TIMEOUT_MS) {
@@ -124,13 +136,35 @@ fn acquire(config: &mut LxeConfig, kind: LeaseKind, command: &str) -> Result<Run
                 if !response.starts_with("BUSY") {
                     return Err(response);
                 }
+                if retry_ms == 100 {
+                    if response.contains("writer=") {
+                        anyos_std::println!("LXE is updating the Linux environment. Waiting for it to finish.");
+                    } else {
+                        anyos_std::println!("LXE is in use. Close Linux apps to continue.");
+                    }
+                }
             }
             Err(err) => return Err(err),
         }
-        if deadline_reached(sys::uptime_ms(), deadline) {
-            return Err(String::from("timeout waiting for lxed runtime lease"));
+        if let Some(pump) = waiting.as_mut() {
+            // Interactive launches can outlast the CLI timeout on large installs.
+            let retry = sys::uptime_ms().wrapping_add(retry_ms);
+            loop {
+                if !pump() {
+                    return Err(String::from("launch cancelled"));
+                }
+                if deadline_reached(sys::uptime_ms(), retry) {
+                    break;
+                }
+                process::sleep(30);
+            }
+        } else {
+            if deadline_reached(sys::uptime_ms(), deadline) {
+                return Err(String::from("timeout waiting for lxed runtime lease"));
+            }
+            process::sleep(retry_ms);
         }
-        process::sleep(100);
+        retry_ms = (retry_ms * 2).min(500);
     }
 }
 

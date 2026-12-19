@@ -81,14 +81,14 @@ impl RuntimeState {
         if self
             .active_runs
             .iter()
-            .any(|active_tid| *active_tid != tid && is_thread_alive(*active_tid))
+            .any(|active_tid| *active_tid != tid)
         {
             return format!("BUSY\tactive_runs={}\n", self.active_runs.len());
         }
         if self
             .active_processes
             .iter()
-            .any(|process| process.owner_tid != tid && is_thread_alive(process.process_tid))
+            .any(|process| process.owner_tid != tid)
         {
             return format!("BUSY\tactive_processes={}\n", self.active_processes.len());
         }
