@@ -149,6 +149,16 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     D2_FN(d,40,void,D2Object **)(d,&tmp);
     if (tmp != c) return 0;
     D2_DROP(tmp);
+    unsigned topology = ~0u;
+    D2_FN(c,83,void,unsigned *)(c,&topology);
+    if (topology) return 0;
+    D2_FN(c,24,void,unsigned)(c,4);
+    D2_FN(c,24,void,unsigned)(c,~0u);
+    D2_FN(c,83,void,unsigned *)(c,&topology);
+    if (topology != 4) return 0;
+    D2_FN(c,110,void)(c);
+    D2_FN(c,83,void,unsigned *)(c,&topology);
+    if (topology) return 0;
     if (D2_FN(d,29,unsigned,unsigned,unsigned *)(d,87,&support) || !(support & 0x4000))
         return 0;
     unsigned (*make)(D2Object *,const unsigned *,void *,D2Object **) =

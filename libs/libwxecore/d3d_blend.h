@@ -130,7 +130,21 @@ static void get_blend(Object *ctx, Blend **out, float *factors, unsigned *mask) 
     if (factors) __builtin_memcpy(factors, d->factor, sizeof d->factor);
     state_unlock(d);
 }
-static void clear_state(Object *ctx) { set_blend(ctx, NULL, NULL, UINT32_MAX); }
+// Feature level 9_1 has points, lines and triangles. Neither adjacency
+// nor patch lists are supported by this device.
+static void set_topology(Object *ctx, unsigned type) {
+    if (type > 5) return;
+    D3DDevice *d = (D3DDevice *)d3d_context_device(ctx);
+    __atomic_store_n(&d->topology,type,__ATOMIC_RELEASE);
+}
+static void get_topology(Object *ctx, unsigned *out) {
+    D3DDevice *d = (D3DDevice *)d3d_context_device(ctx);
+    if (out) *out = __atomic_load_n(&d->topology,__ATOMIC_ACQUIRE);
+}
+static void clear_state(Object *ctx) {
+    set_topology(ctx,0);
+    set_blend(ctx,NULL,NULL,UINT32_MAX);
+}
 static void d3d_cleanup(Object *o) {
     if (o->methods != d3d_device_methods) return;
     D3DDevice *d = (D3DDevice *)o;
