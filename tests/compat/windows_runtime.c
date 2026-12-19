@@ -274,7 +274,52 @@ static unsigned release_worker(void *arg) {
     return 0;
 }
 
+IMPORT uintptr_t GetCurrentThread(void);
+IMPORT int GetProcessTimes(uintptr_t, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
+IMPORT int GetThreadTimes(uintptr_t, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
+
+static unsigned time_worker(void *arg) {
+    uint64_t *snapshot = arg;
+    uint64_t start, other, end, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &other, &end, &kernel, &user) ||
+        other < snapshot[0] || end ||
+        !GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user) ||
+        start != snapshot[0] || end)
+        return 1;
+    snapshot[1] = kernel;
+    snapshot[2] = user;
+    return 0;
+}
+
+static void test_cpu_times(void) {
+    uint64_t start, other, end = 1, kernel, user, k2, u2;
+    uintptr_t process = GetCurrentProcess(), thread = GetCurrentThread();
+    if (!GetProcessTimes(process, &start, &end, &kernel, &user) || !start || end)
+        ExitProcess(2331);
+    end = 1;
+    if (!GetThreadTimes(thread, &other, &end, &k2, &u2) || other != start || end)
+        ExitProcess(2332);
+    if (!GetProcessTimes(process, &other, &end, &k2, &u2) || other != start ||
+        k2 < kernel || u2 < user)
+        ExitProcess(2333);
+    if (GetProcessTimes(thread, &start, &end, &kernel, &user) || GetLastError() != 6 ||
+        GetThreadTimes(process, &start, &end, &kernel, &user) || GetLastError() != 6 ||
+        GetThreadTimes(thread, &start, &end, &kernel, NULL) || GetLastError() != 87)
+        ExitProcess(2334);
+
+    uint64_t snapshot[3];
+    snapshot[0] = other;
+    unsigned id, code;
+    uintptr_t worker = CreateThread(NULL, 0, time_worker, snapshot, 0, &id);
+    if (!worker || WaitForSingleObject(worker, 5000) ||
+        !GetExitCodeThread(worker, &code) || code || !CloseHandle(worker) ||
+        !GetProcessTimes(process, &start, &end, &kernel, &user) ||
+        kernel < snapshot[1] || user < snapshot[2])
+        ExitProcess(2335);
+}
+
 void test_runtime(void) {
+    test_cpu_times();
     if (!test_threadpool()) ExitProcess(585);
     uintptr_t userenv = LoadLibraryA("userenv.dll");
     SetLastError(3);

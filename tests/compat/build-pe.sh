@@ -71,6 +71,9 @@ EXPORTS
  GetLastError
  SetLastError
  GetCurrentProcess
+ GetCurrentThread
+ GetProcessTimes
+ GetThreadTimes
  IsProcessorFeaturePresent
  IsWow64Process
  GetVersionExW

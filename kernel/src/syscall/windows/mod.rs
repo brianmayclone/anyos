@@ -394,6 +394,32 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02a1 => return net::lookup(a1, a2, a3),
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0301 => return scheduled_task_command(a1),
+        #[cfg(target_arch = "x86_64")]
+        0x0304 | 0x0305 => {
+            let process = nr == 0x0304;
+            let expected = if process { u64::MAX } else { u64::MAX - 1 };
+            let user = stack_arg(regs, 5).unwrap_or(0);
+            let error = if a1 != expected {
+                6 // ERROR_INVALID_HANDLE
+            } else if [a2, a3, a4, user].contains(&0) {
+                87 // ERROR_INVALID_PARAMETER
+            } else if let Some((created, kernel, cpu)) = crate::task::scheduler::windows_cpu_times(process) {
+                let hz = crate::arch::hal::timer_frequency_hz().max(1);
+                let created_ms = crate::time::unix_ms_at_boot_ms(created * 1000 / hz);
+                let stamp = (created_ms + UNIX_TO_WINDOWS_EPOCH_SECS * 1000) * (WINDOWS_TICK_HZ / 1000);
+                if write_user_u64(a2, stamp) && write_user_u64(a3, 0)
+                    && write_user_u64(a4, kernel * WINDOWS_TICK_HZ / hz)
+                    && write_user_u64(user, cpu * WINDOWS_TICK_HZ / hz)
+                {
+                    return 1;
+                }
+                998 // ERROR_NOACCESS
+            } else {
+                6
+            };
+            write_user_u32(last_error_address(), error);
+            return 0;
+        }
         // Fixed user-mode MSI transaction worker. Both ends must be pipes
         // owned by this process. No caller-supplied path, arguments or UID.
         0x0303 => {

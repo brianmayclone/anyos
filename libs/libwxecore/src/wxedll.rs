@@ -280,6 +280,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:time:sleep" => sleep_stub(),
         "win32:time:qpc" => qpc_stub(),
         "win32:time:qpf" => qpf_stub(),
+        "win32:time:process" => priv_syscall_stub(0x0304),
+        "win32:time:thread" => priv_syscall_stub(0x0305),
         "win32:time:filetime" => system_time_stub(),
         "win32:memory:alloc" => virtual_alloc_stub(),
         "win32:memory:free" => virtual_free_stub(),

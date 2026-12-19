@@ -269,6 +269,9 @@ pub struct Thread {
     pub kernel_ticks: u32,
     /// CPU time of normally exited Linux pthreads, accumulated by the leader.
     pub linux_retired_ticks: u64,
+    /// Reaped PE32+ workers' kernel and user samples, held by their leader.
+    #[cfg(target_arch = "x86_64")]
+    pub windows_retired_ticks: (u64, u64),
     /// Saved FPU/SSE/AVX register state (832 bytes, XSAVE format).
     pub fpu_state: FxState,
     /// One-shot user return frame, owned by this child even if it is killed
@@ -546,6 +549,8 @@ impl Thread {
             #[cfg(target_arch = "x86_64")]
             kernel_ticks: 0,
             linux_retired_ticks: 0,
+            #[cfg(target_arch = "x86_64")]
+            windows_retired_ticks: (0, 0),
             fpu_state: FxState::new_default(),
             pending_fork: None,
             wake_at_tick: None,

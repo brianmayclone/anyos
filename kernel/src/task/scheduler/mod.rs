@@ -213,6 +213,30 @@ pub(crate) fn current_cpu_times() -> Option<(u64, u64)> {
     Some((thread.kernel_ticks as u64, thread.cpu_ticks.wrapping_sub(thread.kernel_ticks) as u64))
 }
 
+/// Creation, kernel and user ticks for this caller only. Keep the same
+/// scheduler lock for sampling live, terminated and already reaped workers.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn windows_cpu_times(process: bool) -> Option<(u64, u64, u64)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let me = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let pd = me.page_directory?;
+    if !process {
+        return Some((me.created_ticks, me.kernel_ticks as u64,
+            me.cpu_ticks.wrapping_sub(me.kernel_ticks) as u64));
+    }
+    let (mut created, mut kernel, mut user) = (me.created_ticks, 0, 0);
+    for t in &sched.threads {
+        if t.page_directory.or(t.retiring_pd) != Some(pd) {
+            continue;
+        }
+        created = created.min(t.created_ticks);
+        kernel += t.kernel_ticks as u64 + t.windows_retired_ticks.0;
+        user += t.cpu_ticks.wrapping_sub(t.kernel_ticks) as u64 + t.windows_retired_ticks.1;
+    }
+    Some((created, kernel, user))
+}
+
 /// True when the current thread on this CPU is a user process.
 static PER_CPU_IS_USER: [AtomicBool; MAX_CPUS] = {
     const INIT: AtomicBool = AtomicBool::new(false);
@@ -1696,6 +1720,18 @@ impl Scheduler {
                     // We collect it and drop it after releasing the SCHEDULER lock
                     // in deferred_reaper_thread.
                     let thread = self.threads.swap_remove(i);
+                    #[cfg(target_arch = "x86_64")]
+                    if thread.abi == crate::task::abi::AbiPersonality::WindowsX86_64 && thread.pd_shared {
+                        if let Some(pd) = thread.retiring_pd.or(thread.page_directory) {
+                            if let Some(leader) = self.threads.iter_mut().find(|t| {
+                                t.page_directory == Some(pd) && !t.pd_shared
+                            }) {
+                                leader.windows_retired_ticks.0 += thread.kernel_ticks as u64;
+                                leader.windows_retired_ticks.1 +=
+                                    thread.cpu_ticks.wrapping_sub(thread.kernel_ticks) as u64;
+                            }
+                        }
+                    }
                     // Maintain current_idx caches: swap_remove moved the
                     // last element into position i.
                     let moved_from = self.threads.len();

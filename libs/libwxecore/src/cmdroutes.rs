@@ -80,6 +80,8 @@ const IMPL: &[(&str, &str)] = &[
     ("HeapSetInformation", "stub:one"),
     // ---- time ----
     ("Sleep", "win32:time:sleep"),
+    ("GetProcessTimes", "win32:time:process"),
+    ("GetThreadTimes", "win32:time:thread"),
     ("GetSystemTimeAsFileTime", "win32:time:filetime"),
     ("QueryPerformanceCounter", "win32:time:qpc"),
     // ---- startup / directory / locale ----
@@ -322,6 +324,8 @@ const CMD_IMPORTS: &[(&str, &[&str])] = &[
         "WaitForThreadpoolTimerCallbacks",
     ]),
     ("api-ms-win-core-processthreads-l1-1-0.dll", &[
+        "GetProcessTimes",
+        "GetThreadTimes",
         "GetCurrentThreadId",
         "OpenThread",
         "GetCurrentProcessId",

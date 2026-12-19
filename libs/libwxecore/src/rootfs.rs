@@ -1098,6 +1098,8 @@ kernelbase.dll!QueryPerformanceCounter=win32:time:qpc
 kernelbase.dll!GetTickCount=forward:wxegdi.dll!GetTickCount
 kernelbase.dll!GetTickCount64=forward:wxegdi.dll!GetTickCount64
 kernelbase.dll!QueryPerformanceFrequency=win32:time:qpf
+kernelbase.dll!GetProcessTimes=win32:time:process
+kernelbase.dll!GetThreadTimes=win32:time:thread
 kernelbase.dll!GetSystemTimeAsFileTime=win32:time:filetime
 # As on PE32, use the best available guest UTC clock (currently milliseconds).
 kernelbase.dll!GetSystemTimePreciseAsFileTime=win32:time:filetime
@@ -1351,6 +1353,8 @@ kernel32.dll!QueryPerformanceCounter=forward:kernelbase.dll!QueryPerformanceCoun
 kernel32.dll!GetTickCount=forward:wxegdi.dll!GetTickCount
 kernel32.dll!GetTickCount64=forward:wxegdi.dll!GetTickCount64
 kernel32.dll!QueryPerformanceFrequency=forward:kernelbase.dll!QueryPerformanceFrequency
+kernel32.dll!GetProcessTimes=forward:kernelbase.dll!GetProcessTimes
+kernel32.dll!GetThreadTimes=forward:kernelbase.dll!GetThreadTimes
 kernel32.dll!GetSystemTimeAsFileTime=forward:kernelbase.dll!GetSystemTimeAsFileTime
 kernel32.dll!SystemTimeToFileTime=forward:wxegdi.dll!SystemTimeToFileTime
 kernel32.dll!FileTimeToSystemTime=forward:wxegdi.dll!FileTimeToSystemTime
