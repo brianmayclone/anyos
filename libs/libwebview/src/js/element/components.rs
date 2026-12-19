@@ -566,6 +566,32 @@ mod tests {
     use alloc::string::String;
 
     #[test]
+    fn text_content_replaces_live_children_before_fragment_transfer() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[String::from(r#"
+            const main = document.querySelector("main");
+            const f = document.createDocumentFragment(), n = document.createElement("div");
+            f.appendChild(n);
+            n.textContent = "old";
+            f.appendChild(document.createComment("ignored"));
+            console.log("initial", f.textContent, n.childNodes.length, f.firstChild === n);
+            f.textContent = "ready";
+            const text = f.firstChild;
+            console.log("replace", f.textContent, text.nodeType, n.parentNode === null);
+            main.appendChild(f);
+            console.log("transfer", main.textContent, main.firstChild === text, f.textContent === "");
+            n.textContent = null;
+            console.log("clear", n.childNodes.length);
+        "#)]);
+        let output = page.js_console().join(" ");
+        for expected in ["initial old 1 true", "replace ready 3 true", "transfer ready true true", "clear 0"] {
+            assert!(output.contains(expected), "{output}");
+        }
+        assert_eq!(page.dom().unwrap().text_content(0), "ready");
+    }
+
+    #[test]
     fn fragment_connections_observe_all_siblings_before_nested_mutations() {
         let dom = html::parse("<main></main>");
         let mut js = JsRuntime::new();

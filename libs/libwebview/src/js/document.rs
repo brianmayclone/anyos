@@ -740,7 +740,7 @@ fn doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     el
 }
 
-fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let text = arg_string(args, 0);
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
@@ -826,7 +826,6 @@ fn init_fragment(vm: &mut Vm, obj: &mut JsObject) {
     obj.set(String::from("firstChild"), JsValue::Null);
     obj.set(String::from("lastChild"), JsValue::Null);
     obj.set(String::from("childElementCount"), JsValue::Number(0.0));
-    obj.set(String::from("textContent"), JsValue::String(String::new()));
     obj.set(
         String::from("appendChild"),
         native_fn("appendChild", frag_append_child),

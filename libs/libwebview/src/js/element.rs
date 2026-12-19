@@ -1224,10 +1224,45 @@ fn reflected_attribute_name(name: &str) -> &str {
     }
 }
 
+/// Follow the live collection, including detached nodes and edits queued
+/// for the next layout. Comments do not contribute to descendant text.
+fn live_descendant_text(vm: &mut Vm, root: &JsValue) -> String {
+    let mut ids = match fragment_children(root) {
+        Some(nodes) => nodes.iter().map(extract_node_id).collect(),
+        None => read_all_child_ids(vm, extract_node_id(root)),
+    };
+    ids.reverse();
+    let mut seen = alloc::collections::BTreeSet::new();
+    let mut text = String::new();
+    while let Some(id) = ids.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        match read_node_type(vm, id) as i32 {
+            1 => ids.extend(read_all_child_ids(vm, id).into_iter().rev()),
+            3 => {
+                let live = get_bridge(vm)
+                    .and_then(|b| b.element_wrappers.get(&id))
+                    .map(|node| node.get_property("textContent"));
+                if let Some(JsValue::String(value)) = live {
+                    text.push_str(&value);
+                } else {
+                    text.push_str(&read_text_content(vm, id));
+                }
+            }
+            _ => {}
+        }
+    }
+    text
+}
+
 fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let name = vm.current_property_name.clone();
     if name == "noModule" {
         return el_has_attribute(vm, &[JsValue::String("nomodule".into())]);
+    }
+    if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
+        return JsValue::String(live_descendant_text(vm, &vm.current_this.clone()));
     }
     let stored = vm.current_this.get_property(&reflected_storage_name(&name));
     if name == "src" {
@@ -1281,6 +1316,24 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     if name == "id" {
         return el_set_attribute(vm, &[JsValue::String(name), value]);
+    }
+    if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
+        // Use the very same Text wrapper for immediate script access and for
+        // commit. A string-only mutation would create an unrelated DOM node.
+        let parent = vm.current_this.clone();
+        let text = match value {
+            JsValue::Null | JsValue::Undefined => String::new(),
+            _ => value.to_js_string(),
+        };
+        let mut children = Vec::new();
+        if !text.is_empty() {
+            children.push(super::document::doc_create_text_node(vm, &[JsValue::String(text)]));
+        }
+        if parent.get_property("__nodeId").is_undefined() {
+            js_replace_children(vm, &parent, &children);
+            return JsValue::Undefined;
+        }
+        return el_replace_children(vm, &children);
     }
     vm.current_this
         .set_property(reflected_storage_name(&name), value.clone());
@@ -3636,7 +3689,7 @@ fn detached_text_size(el: &JsValue) -> Option<(f64, f64)> {
     if el.get_property("tagName").to_js_string() != "SPAN" {
         return None;
     }
-    let text = el.get_property("__dom_prop_textContent");
+    let text = el.get_property("firstChild").get_property("textContent");
     let JsValue::String(text) = text else { return None };
     if text.is_empty() { return None; }
     Some(measure_element_text(el,&text))
