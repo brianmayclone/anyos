@@ -434,3 +434,25 @@ sh tests/axe/test_fdroid.sh --upstream "$out/TwoFas-6.1.0-41.apk"
 axe install com.twofasapp
 axe remove com.twofasapp
 ```
+
+### Private Android data volume test
+
+After running `tests/axe/bionic.sh` into a disposable directory, compile
+the guest-only probe with matching x86-64 ABI headers. Never run this probe
+on the host. Include it as `/System/axe/system/bin/bionic-probe` in a
+private test overlay alongside the extracted Bionic files.
+
+```sh
+clang --target=x86_64-linux-android34 -D_GNU_SOURCE -isystem /usr/include/x86_64-linux-gnu \
+  -fPIE -pie -nostdlib -ffreestanding -fno-stack-protector -fuse-ld=lld -O2 \
+  -Wl,-e,_start,--dynamic-linker=/system/bin/linker64 -L"$out/system/lib64" \
+  tests/axe/profile-data.c -lc -o "$out/system/bin/bionic-probe"
+```
+
+Run `axe bionic` in this guest. Expect `AXE_DATA_OK private locks shared pages noexec`.
+The AXE data volume is volatile and limited to 8 MiB and 256 nodes per process.
+The probe checks independent opens, atomic exclusive creation, canonical
+paths, quota reporting, range locks, shared writes through separate mappings,
+lifetime after unlink and rejection of executable mappings. AXE maps classic
+record locks onto open-description locks. These compete on independent opens
+within one process and last until that description closes.

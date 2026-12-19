@@ -2030,7 +2030,7 @@ fn virtual_statfs(file: u16, id: u32, ptr: u64) -> u64 {
     write_statfs(ptr, if device { 0x0102_1994 } else { 0x9fa0 }, 0, 0, 0)
 }
 
-fn ram_statfs(ptr: u64, quota: &tmpfs::Quota, readonly: bool) -> u64 {
+pub(super) fn ram_statfs(ptr: u64, quota: &tmpfs::Quota, readonly: bool) -> u64 {
     if quota.devpts.is_some() {
         return write_statfs_info(ptr, 0x1cd1, quota.dev, 0, 0, None, 2 | 8);
     }

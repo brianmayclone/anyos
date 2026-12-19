@@ -190,6 +190,9 @@ fn readlink(ptr: u64, dst: u64, len: u64) -> u64 {
     if fd < 3 || len == 0 {
         return linux_err(EINVAL);
     }
+    if let Some(target) = profile::canonical(fd) {
+        return linux_copy_readlink_target(&target, dst, len);
+    }
     if linux_fd_path(fd).is_ok_and(|p| store_data(&p)) {
         return linux_copy_readlink_target(STORE_SLOT, dst, len);
     }
@@ -392,7 +395,7 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         LINUX_SYS_CLOSE | LINUX_SYS_FSTAT | LINUX_SYS_FSTATFS => regs.rdi >= 3,
         LINUX_SYS_LSEEK | LINUX_SYS_PREAD64 => runtime_fd(regs.rdi) || profile::file(regs.rdi),
-        LINUX_SYS_FSYNC | LINUX_SYS_FDATASYNC => profile::file(regs.rdi),
+        LINUX_SYS_FSYNC | LINUX_SYS_FDATASYNC | LINUX_SYS_PWRITE64 | LINUX_SYS_FTRUNCATE => profile::file(regs.rdi),
         LINUX_SYS_FCNTL => {
             matches!(regs.rsi, 1 | 3) || (regs.rsi == 2 && regs.rdx <= 1 && runtime_fd(regs.rdi))
         }

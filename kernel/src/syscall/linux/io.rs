@@ -218,7 +218,7 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
             }
             result.map_or_else(linux_fs_err, u64::from)
         }
-        36..=38 => linux_ofd_lock(fd, cmd, arg),
+        36..=38 => linux_ofd_lock(fd, cmd, arg, true),
         F_SETFL => {
             if let Some(crate::fs::fd_table::FdKind::LinuxProc { file: mqueue::FD, pid, .. }) =
                 crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind)
@@ -259,7 +259,7 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
     }
 }
 
-fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64) -> u64 {
+pub(super) fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool) -> u64 {
     use crate::fs::vfs::{self, ofd::{Lock, Op}};
     const F_OFD_GETLK: u32 = 36;
     const F_OFD_SETLKW: u32 = 38;
@@ -287,7 +287,7 @@ fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64) -> u64 {
             ((arg + offset + 16) as *const i32).read_unaligned(),
         )
     };
-    if pid != 0 || !matches!(kind, F_RDLCK | F_WRLCK | F_UNLCK) {
+    if (check_pid && pid != 0) || !matches!(kind, F_RDLCK | F_WRLCK | F_UNLCK) {
         return linux_err(EINVAL);
     }
     let op = match (cmd, kind) {

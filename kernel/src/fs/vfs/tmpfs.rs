@@ -47,6 +47,7 @@ fn charge(counter: &AtomicUsize, add: usize, limit: usize) -> Result<(), FsError
 }
 
 enum Backing {
+    PrivateData,
     Private { strict_atime: bool, devtmpfs: bool, char_devices: bool },
     SharedMemory,
     SquashFs,
@@ -59,6 +60,7 @@ pub(crate) struct Quota {
     pub max_pages: usize,
     pub max_nodes: usize,
     pub noexec: bool,
+    shared_pages: bool,
     pub strict_atime: bool,
     pub squashfs: bool,
     pub sysfs: bool,
@@ -289,7 +291,7 @@ impl Node {
                 // Every mappable regular file owns its physical frames from
                 // the first write. MAP_SHARED aliases never need a second
                 // copy, and private mounts retain their own quota pool.
-                storage: Storage::new(kind == FileType::Regular && !quota.noexec),
+                storage: Storage::new(kind == FileType::Regular && quota.shared_pages),
                 len: 0,
                 mode,
                 times: now(),
@@ -526,6 +528,11 @@ impl Volume {
         Self::private(mode, bytes, nodes, noexec, false, false, false)
     }
 
+    /// Private, non-executable storage with pinned pages for shared data.
+    pub(crate) fn private_data(mode: u16, bytes: usize, nodes: usize) -> Result<Arc<Self>, FsError> {
+        Self::allocate(mode, bytes, nodes, true, Backing::PrivateData)
+    }
+
     pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool, devtmpfs: bool, char_devices: bool)
         -> Result<Arc<Self>, FsError>
     {
@@ -585,7 +592,7 @@ impl Volume {
         let squashfs = matches!(backing, Backing::SquashFs);
         let noexec = noexec || squashfs;
         let (max, max_nodes) = match backing {
-            Backing::Private { .. } | Backing::Sysfs | Backing::Devpts(_) => (MAX_BYTES, MAX_NODES),
+            Backing::PrivateData | Backing::Private { .. } | Backing::Sysfs | Backing::Devpts(_) => (MAX_BYTES, MAX_NODES),
             Backing::SharedMemory => (SHM_MAX_PAGES * PAGE, MAX_NODES),
             Backing::SquashFs => (squashfs::MAX_VOLUME, squashfs::MAX_ENTRIES),
         };
@@ -602,6 +609,7 @@ impl Volume {
             max_pages: bytes.div_ceil(PAGE),
             max_nodes: nodes,
             noexec,
+            shared_pages: !noexec || matches!(backing, Backing::PrivateData),
             strict_atime: matches!(backing, Backing::Private { strict_atime: true, .. }),
             char_devices: matches!(backing, Backing::Private { char_devices: true, .. }),
             devtmpfs: matches!(backing, Backing::Private { devtmpfs: true, .. }),
@@ -689,6 +697,18 @@ impl Volume {
         flags: FileFlags,
         mode: Option<u16>,
     ) -> Result<u32, FsError> {
+        self.open_checked(relative, path, flags, mode, false)
+    }
+
+    /// Check O_CREAT | O_EXCL under the same tree lock as insertion.
+    pub(crate) fn open_checked(
+        &self,
+        relative: &str,
+        path: &str,
+        flags: FileFlags,
+        mode: Option<u16>,
+        exclusive: bool,
+    ) -> Result<u32, FsError> {
         if self.readonly && (flags.write || flags.truncate || flags.create) {
             return Err(FsError::ReadOnly);
         }
@@ -706,6 +726,7 @@ impl Volume {
         let node = {
             let mut tree = self.tree.lock();
             match tree.walk(relative) {
+                Ok(_) if flags.create && exclusive => return Err(FsError::AlreadyExists),
                 Ok(n) => {
                     if n.link.is_some() {
                         return Err(FsError::InvalidPath);

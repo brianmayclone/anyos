@@ -824,7 +824,7 @@ pub(super) fn linux_arch_prctl(code: u64, addr: u64) -> u64 {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn map_shm_object(
+pub(super) fn map_shm_object(
     object: &crate::fs::vfs::shm::Object,
     addr: u64,
     len: u64,

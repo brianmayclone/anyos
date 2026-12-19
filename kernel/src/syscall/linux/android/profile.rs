@@ -41,7 +41,7 @@ fn volume() -> Result<Arc<tmpfs::Volume>> {
     if let Some(v) = mounted()? {
         return Ok(v);
     }
-    let ram = tmpfs::Volume::new(tmpfs::encode_mode(0o700, true), 2 << 20, 128, true)
+    let ram = tmpfs::Volume::private_data(tmpfs::encode_mode(0o700, true), 8 << 20, 256)
         .map_err(fs_errno)?;
     ns.enable();
     {
@@ -79,7 +79,7 @@ fn private_path(raw: &str) -> Result<String> {
                     || s == ".."
                     || !s
                         .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-+=".contains(&b))
             }))
     {
         return Err(EACCES);
@@ -134,7 +134,67 @@ fn path(ptr: u64) -> Result<String> {
         .ok_or(EFAULT)
 }
 
+// Bionic realpath uses O_PATH, fstat and readlink(/proc/self/fd/N).
+// Accept only a live handle pinned to this process's private RAM volume.
+pub(super) fn canonical(fd: u32) -> Option<String> {
+    let FdKind::LinuxPath { id } = scheduler::current_fd_get(fd)?.kind else {
+        return None;
+    };
+    let path = opath::attached_path(id, false).ok()?;
+    let raw = path.strip_prefix("/System/axe")?;
+    package_root(raw).ok()?;
+    let (ram, _) = tmpfs::volume(&path)?;
+    Arc::ptr_eq(&ram, &volume().ok()?).then(|| String::from(raw))
+}
+
 pub(super) fn dispatch(r: &SyscallRegs) -> Option<u64> {
+    // SQLite WAL and AndroidX DataStore share pages between worker threads.
+    // Grant no fixed mappings or execution, including later mprotect calls.
+    #[cfg(target_arch = "x86_64")]
+    if r.rax == LINUX_SYS_MMAP && r.r10 & !0x8000 == LINUX_MAP_SHARED && file(r.r8) {
+        let map = || -> Result<u64> {
+            if r.rsi == 0 || r.rsi > 8 << 20 || r.rdx & !(LINUX_PROT_READ | LINUX_PROT_WRITE) != 0 {
+                return Err(EACCES);
+            }
+            let FdKind::File { global_id } = scheduler::current_fd_get(r.r8 as u32).ok_or(EBADF)?.kind
+                else { return Err(EBADF) };
+            let handle = tmpfs::get(global_id).ok_or(EBADF)?;
+            if !Arc::ptr_eq(&handle.node.quota, &volume()?.quota) { return Err(EACCES); }
+            let (pages, writable) = handle.shared_pages(r.r9, r.rsi, r.rdx & LINUX_PROT_WRITE != 0)
+                .ok_or(EOPNOTSUPP)?.map_err(fs_errno)?;
+            Ok(memory::map_shm_object(&pages, r.rdi, r.rsi, false, r.rdx, 0, writable, Some(handle)))
+        };
+        return Some(map().unwrap_or_else(linux_err));
+    }
+    // Use real bounded VFS byte-range locks for private app data. AXE
+    // has no fork or descriptor passing. Lock lifetime is that of the
+    // open description and competing opens contend even within one app.
+    if r.rax == LINUX_SYS_FCNTL && matches!(r.rsi, 5..=7 | 36..=38) && file(r.rdi) {
+        let cmd = if r.rsi <= 7 { r.rsi + 31 } else { r.rsi };
+        return Some(io::linux_ofd_lock(r.rdi as u32, cmd as u32, r.rdx, r.rsi >= 36));
+    }
+    // Android SQLiteGlobal gets its default page size from statvfs("/data").
+    // Only the process-private quota may be disclosed. Do not resolve other
+    // names in the ambient filesystem or read the user pathname twice.
+    if r.rax == LINUX_SYS_STATFS {
+        let raw = match path(r.rdi) {
+            Ok(raw) => raw,
+            Err(e) => return Some(linux_err(e)),
+        };
+        if raw != "/data" {
+            let path = match private_path(&raw) {
+                Ok(path) => path,
+                Err(e) => return Some(linux_err(e)),
+            };
+            if tmpfs::node(&path).is_none() {
+                return Some(linux_err(ENOENT));
+            }
+        }
+        return Some(match volume() {
+            Ok(v) => fs::ram_statfs(r.rsi, &v.quota, v.readonly),
+            Err(e) => linux_err(e),
+        });
+    }
     let ptr = match r.rax {
         LINUX_SYS_OPENAT | LINUX_SYS_MKDIRAT | LINUX_SYS_NEWFSTATAT | LINUX_SYS_FACCESSAT
         | LINUX_SYS_RENAMEAT | LINUX_SYS_UNLINKAT | LINUX_SYS_FCHMODAT => r.rsi,
@@ -155,6 +215,12 @@ fn handle(r: &SyscallRegs, raw: &str) -> Result<u64> {
     let native = private_path(raw)?;
     match r.rax {
         LINUX_SYS_OPENAT => {
+            if r.rdx & opath::O_PATH != 0 {
+                if r.rdx & !(opath::O_PATH | 0o2000000 | 0o200000 | 0o400000) != 0 {
+                    return Err(EINVAL);
+                }
+                return opath::open(&native, r.rdx).map(u64::from);
+            }
             // Accept only ordinary file creation and read/write operations.
             if r.rdx
                 & !(3
@@ -172,7 +238,29 @@ fn handle(r: &SyscallRegs, raw: &str) -> Result<u64> {
                 return Err(EINVAL);
             }
             if r.rdx & 0o200 != 0 {
-                return Err(EOPNOTSUPP);
+                if r.rdx & 0o100 == 0 || r.rdx & 0o200000 != 0 {
+                    return Err(EINVAL);
+                }
+                if scheduler::current_fd_table_full() { return Err(EMFILE); }
+                let (ram, rel) = tmpfs::volume(&native).ok_or(EACCES)?;
+                let flags = crate::fs::file::FileFlags {
+                    read: r.rdx & 3 != 1,
+                    write: r.rdx & 3 != 0,
+                    append: r.rdx & 0o2000 != 0,
+                    create: true,
+                    truncate: r.rdx & 0o1000 != 0,
+                    sync: false,
+                };
+                let mode = Some(tmpfs::encode_mode(r.r10 as u16 & 0o600, false));
+                let global_id = ram.open_checked(&rel, &native, flags, mode, true).map_err(fs_errno)?;
+                let attrs = crate::fs::fd_table::FdFlags {
+                    cloexec: r.rdx & 0o2000000 != 0, nonblock: false,
+                };
+                return scheduler::current_fd_alloc_flags(FdKind::File { global_id }, attrs)
+                    .map(u64::from).ok_or_else(|| {
+                        vfs::decref(global_id);
+                        EMFILE
+                    });
             }
             return Ok(fs::linux_open_translated(
                 &native,
