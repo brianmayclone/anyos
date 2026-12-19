@@ -2334,6 +2334,7 @@ impl JsRuntime {
             "Window",
             "Document",
             "DocumentFragment",
+            "Range",
             "ShadowRoot",
             "CharacterData",
             "CDATASection",

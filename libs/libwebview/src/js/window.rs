@@ -671,6 +671,7 @@ pub fn make_window(
     }
     super::media::source::install(vm, &mut obj, event_target_proto.clone());
     xhr::install(vm, &mut obj, event_target_proto.clone());
+    obj.set(String::from("Range"), super::selection::range_constructor(vm));
     obj.set(String::from("EventTarget"), event_target_ctor);
     obj.set(String::from("Event"), native_ctor_fn("Event", win_event));
     obj.set(

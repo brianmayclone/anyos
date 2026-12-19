@@ -109,9 +109,27 @@ fn range_rect(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     rect
 }
 
-pub(super) fn create_range(_: &mut Vm, _: &[JsValue]) -> JsValue {
+pub(super) fn create_range(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let r = JsValue::new_object();
-    set_limits(&r, JsValue::Null, 0, JsValue::Null, 0);
+    let ctor = vm.get_global("Range");
+    let proto = vm.get_property_with_proto(&ctor, "prototype");
+    if let (JsValue::Object(instance), JsValue::Object(prototype)) = (&r, proto) {
+        instance.borrow_mut().prototype = Some(prototype);
+    }
+    let doc = vm.get_global("document");
+    set_limits(&r, doc.clone(), 0, doc, 0);
+    r
+}
+
+pub(super) fn range_constructor(vm: &Vm) -> JsValue {
+    let ctor = super::window::make_native_constructor(vm, "Range", create_range, None);
+    let r = vm.get_property_with_proto(&ctor, "prototype");
+    for (i, key) in ["START_TO_START", "START_TO_END", "END_TO_END", "END_TO_START"]
+        .iter().enumerate()
+    {
+        ctor.set_property((*key).into(), JsValue::Number(i as f64));
+        r.set_property((*key).into(), JsValue::Number(i as f64));
+    }
     r.set_property(
         "setStart".into(),
         native_fn("setStart", |vm, args| set_boundary(vm, args, true)),
@@ -195,7 +213,24 @@ pub(super) fn create_range(_: &mut Vm, _: &[JsValue]) -> JsValue {
             }
         }),
     );
-    r
+    ctor
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn range_constructor_shares_document_and_clone_prototype() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main>example</main>");
+    page.execute_js(&[String::from(r#"
+        const r = new Range();
+        console.log("new", window.Range === Range, r instanceof Range, r.collapsed,
+                    r.startContainer === document, r.endContainer === document);
+        const s = document.createRange();
+        s.selectNodeContents(document.querySelector("main"));
+        console.log("doc", s instanceof Range, s.setStart === Range.prototype.setStart,
+                    s.cloneRange() instanceof Range, s.collapsed);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "new true true true true true doc true true true false");
 }
 
 fn select(sel: &JsValue, range: JsValue, reverse: bool) -> JsValue {
