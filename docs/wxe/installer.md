@@ -67,3 +67,51 @@ Build standalone PE32 and PE32+ inventory probes with
 Run them sequentially in a disposable WXE drive. They additionally
 exercise static ordinals 179 and 205, patch path length queries,
 short buffers and invalid upgrade or patch registrations.
+
+## PE64 database and installation APIs
+
+The x64 MSI runtime can open read-only MSI databases, list persistent
+tables and fetch fields through views. It accepts a single table with
+a wildcard or a list of columns, including qualified identifiers.
+Filters, joins, writes and SQL parameters are unsupported. Database files
+are limited to 32 MiB, a header-resident DIFAT and 16-bit string references.
+
+| Entry points | Ordinals | Coverage |
+| --- | --- | --- |
+| `MsiOpenDatabaseW`, `MsiCloseHandle` | 92, 8 | Read-only database, view and record lifetimes |
+| `MsiDatabaseIsTablePersistentW`, `MsiDatabaseOpenViewW` | 165, 32 | Catalog and column lookup |
+| `MsiViewExecute`, `MsiViewFetch`, `MsiRecordGetStringW` | 159, 160, 118 | Row iteration and UTF-16 values |
+| `MsiInstallProductW`, `MsiConfigureProductExW` | 88, 190 | Install a supported file package and remove it by product code |
+| `MsiGetProductInfoW`, `MsiQueryProductStateW`, `MsiQueryFeatureStateW` | 70, 113, 111 | Inspect a validated local package and its single feature |
+| `MsiLocateComponentW` | 90 | Resolve a registered component through the component inventory |
+| `MsiSetInternalUI` | 141 | Exchange process-local UI level and owner window |
+| `MsiApplyPatchW` | 175 | Check file availability, compound storage and MSP class. Patch transforms remain unsupported |
+| `MsiProvideAssemblyW` | 226 | Query published assembly paths without installing new assemblies |
+
+The installation worker runs with the caller's identity and receives package
+bytes or a product code over pipes. The same file-only package rules apply
+as in the [native installer](README.md#windows-installer-packages).
+PE64 installations store the original package and its receipt alongside
+the application in one transaction. Removal verifies the cached package
+and installed files before deleting them. Custom actions and installation
+properties remain unsupported.
+
+Published assemblies use `C:\Windows\Installer\wxe-assemblies.tsv` with
+the component inventory's encoding and size limits. Each tab-separated
+row contains the display name, an optional application path, the assembly
+kind (`0` for .NET or `1` for Win32) and the key file's absolute path on
+drive C. Use an empty second field for a shared assembly.
+
+Build both guest probes from the repository root.
+
+```sh
+bash tests/compat/build-pe-msi-database.sh db.exe
+bash tests/compat/build-pe-msi-database.sh install.exe --install
+```
+
+Compile [the WiX sample](../../tests/compat/windows_msi_payload.wxs)
+with its two input files and place the MSI at `C:\probe.msi` in a fresh
+disposable WXE drive. Run the probes sequentially. The first inspects
+Property, Feature and FeatureComponents. The second installs the files,
+checks metadata, assembly lookup and invalid patch handling, removes the
+product and checks that its registration is gone.

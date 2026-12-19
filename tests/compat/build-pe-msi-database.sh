@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetFileAttributesW >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetFileAttributesW CreateFileW WriteFile CloseHandle DeleteFileW >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY msi.dll' EXPORTS 'MsiCloseHandle @8 NONAME' \
    'MsiDatabaseOpenViewW @32 NONAME' 'MsiOpenDatabaseW @92 NONAME' \
    'MsiRecordGetStringW @118 NONAME' 'MsiViewExecute @159 NONAME' \
@@ -12,6 +12,7 @@ printf '%s\n' 'MsiInstallProductW @88 NONAME' 'MsiConfigureProductExW @190 NONAM
 printf '%s\n' 'MsiGetProductInfoW @70 NONAME' 'MsiLocateComponentW @90 NONAME' \
     'MsiQueryFeatureStateW @111 NONAME' 'MsiQueryProductStateW @113 NONAME' \
     'MsiSetInternalUI @141 NONAME' >>"$work/msi.def"
+printf '%s\n' 'MsiApplyPatchW @175 NONAME' 'MsiProvideAssemblyW @226 NONAME' >>"$work/msi.def"
 for dll in kernel32 msi; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done

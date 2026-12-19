@@ -109,7 +109,7 @@ static int stream(struct Database *db, const Unit *name, struct Stream *out) {
     return 0;
 }
 
-static int decode_db(struct Database *db) {
+static int decode_storage(struct Database *db, unsigned clsid) {
     const Byte *p = db->bytes;
     if (db->size < 512 || u32(p) != 0xe011cfd0 || u32(p + 4) != 0xe11ab1a1 ||
         u16(p + 28) != 0xfffe || u16(p + 32) != 6 || u32(p + 56) != 4096 || u32(p + 72) ||
@@ -126,14 +126,19 @@ static int decode_db(struct Database *db) {
         (db->sector == 4096 && u32(p + 40) != db->dir.n / db->sector))
         return 0;
     const Byte *root = db->dir.p;
-    if (root[66] != 5 || u32(root + 80) != 0xc1084 || u32(root + 84) || u32(root + 88) != 0xc0 ||
+    if (root[66] != 5 || u32(root + 80) != clsid || u32(root + 84) || u32(root + 88) != 0xc0 ||
         u32(root + 92) != 0x46000000 || u32(root + 124) ||
         !chain(db, &db->mini, u32(root + 116), u32(root + 120), 0, 0) ||
-        !chain(db, &db->minifat, u32(p + 60), u32(p + 64) * db->sector, 0, 0) ||
-        !stream(db, L"_StringPool", &db->pool) || !stream(db, L"_StringData", &db->data) ||
-        !stream(db, L"_Tables", &db->tables) || !stream(db, L"_Columns", &db->columns) ||
-        db->tables.n % 2 || db->columns.n % 8 || db->pool.n < 4 || db->pool.n % 4 ||
-        db->pool.n > 65536 * 4 || u16(db->pool.p + 2))
+        !chain(db, &db->minifat, u32(p + 60), u32(p + 64) * db->sector, 0, 0))
+        return 0;
+    return 1;
+}
+
+static int decode_db(struct Database *db) {
+    if (!decode_storage(db, 0xc1084) || !stream(db, L"_StringPool", &db->pool) ||
+        !stream(db, L"_StringData", &db->data) || !stream(db, L"_Tables", &db->tables) ||
+        !stream(db, L"_Columns", &db->columns) || db->tables.n % 2 || db->columns.n % 8 ||
+        db->pool.n < 4 || db->pool.n % 4 || db->pool.n > 65536 * 4 || u16(db->pool.p + 2))
         return 0;
     db->offsets = allocate(db->pool.n + 4);
     if (!db->offsets)
@@ -241,12 +246,7 @@ unsigned API MsiCloseHandle(unsigned h) {
     return finish(0);
 }
 
-unsigned API MsiOpenDatabaseW(const Unit *file, const Unit *mode, unsigned *out) {
-    if (!out || !file || !*file)
-        return INVALID;
-    *out = 0;
-    if (mode)
-        return NOT_SUPPORTED;
+static unsigned load_storage(const Unit *file, struct Database **out) {
     uintptr_t f = CreateFileW(file, 0x80000000u, 1, NULL, 3, 0, 0);
     if (f == UINTPTR_MAX)
         return 1619;
@@ -270,19 +270,51 @@ unsigned API MsiOpenDatabaseW(const Unit *file, const Unit *mode, unsigned *out)
                 break;
             got += n;
         }
-        if (got == db->size && decode_db(db)) {
-            lock_slots();
-            *out = add_slot(DATABASE, db, NULL, 0);
-            result = *out ? 0 : NO_MEMORY;
-            release_db(db);
-            finish(0);
-            db = NULL;
+        if (got == db->size) {
+            *out = db;
+            result = 0;
         }
     }
     CloseHandle(f);
-    if (db)
+    if (result)
         release_db(db);
     return result;
+}
+
+unsigned API MsiOpenDatabaseW(const Unit *file, const Unit *mode, unsigned *out) {
+    if (!out || !file || !*file)
+        return INVALID;
+    *out = 0;
+    if (mode)
+        return NOT_SUPPORTED;
+    struct Database *db = NULL;
+    unsigned result = load_storage(file, &db);
+    if (result)
+        return result;
+    if (!decode_db(db)) {
+        release_db(db);
+        return OPEN_FAILED;
+    }
+    lock_slots();
+    *out = add_slot(DATABASE, db, NULL, 0);
+    release_db(db);
+    return finish(*out ? 0 : NO_MEMORY);
+}
+
+// An MSP is a different storage class from an MSI. Refuse to mutate an
+// installation unless the engine can actually execute the patch transforms.
+unsigned API MsiApplyPatchW(const Unit *patch, const Unit *package, unsigned type,
+                            const Unit *properties) {
+    (void)properties;
+    if (!patch || !*patch || type > 2 || (type && (!package || !*package)))
+        return INVALID;
+    struct Database *db = NULL;
+    unsigned status = load_storage(patch, &db);
+    if (status)
+        return status == 1619 ? 1635 : status == OPEN_FAILED ? 1636 : status;
+    status = decode_storage(db, 0xc1086) ? 1637 : 1636;
+    release_db(db);
+    return status;
 }
 
 int API MsiDatabaseIsTablePersistentW(unsigned h, const Unit *name) {

@@ -70,8 +70,10 @@ static const Unit patch_path[] = L"C:\\Windows\\Installer\\wxe-patches.tsv";
 // The two inventories share the bounded UTF-16LE reader and store
 // distinct records. Component rows are sorted by product code. The optional qualifier
 // fields distinguish the published group from the component key GUID.
+static const Unit assembly_path[] = L"C:\\Windows\\Installer\\wxe-assemblies.tsv";
+
 struct Row {
-    union { const Unit *product; const Unit *patch; };
+    union { const Unit *product; const Unit *patch; const Unit *assembly; };
     union { const Unit *key; const Unit *local_package; };
     const Unit *component, *group, *qualifier, *data, *upgrade;
 };
@@ -126,7 +128,7 @@ static void release(struct Index *index) {
         HeapFree(GetProcessHeap(), 0, index->rows);
 }
 
-static unsigned parse(struct Index *index, unsigned units, int patches) {
+static unsigned parse(struct Index *index, unsigned units, int kind) {
     Unit *text = index->text;
     if (!units || text[0] != 0xfeff)
         return BAD_CONFIG;
@@ -165,7 +167,21 @@ static unsigned parse(struct Index *index, unsigned units, int patches) {
             field[column] = text + i + 1;
             continue;
         }
-        if (patches) {
+        if (kind == 2) {
+            // Assembly display name, application context, kind (0=CLR, 1=Win32), key file.
+            if (column != 3 || !*field[0] || (*field[1] && !key_path(field[1])) ||
+                (*field[2] != '0' && *field[2] != '1') || field[2][1] || !key_path(field[3]))
+                return BAD_CONFIG;
+            struct Row *row = &index->rows[index->count++];
+            row->assembly = field[0];
+            row->group = field[1];
+            row->qualifier = field[2];
+            row->key = field[3];
+            column = 0;
+            field[0] = text + i + 1;
+            continue;
+        }
+        if (kind == 1) {
             if (column != 1 || !guid(field[0]) || !key_path(field[1]) ||
                 (index->count && compare(index->rows[index->count - 1].patch, field[0]) >= 0))
                 return BAD_CONFIG;
@@ -204,11 +220,12 @@ static unsigned parse(struct Index *index, unsigned units, int patches) {
     return 0;
 }
 
-static unsigned load_inventory(struct Index *index, int patches) {
+static unsigned load_inventory(struct Index *index, int kind) {
     index->text = NULL;
     index->rows = NULL;
     index->count = 0;
-    uintptr_t f = CreateFileW(patches ? patch_path : path, 0x80000000u, 1, NULL, 3, 0, 0);
+    const Unit *inventory = kind == 2 ? assembly_path : kind == 1 ? patch_path : path;
+    uintptr_t f = CreateFileW(inventory, 0x80000000u, 1, NULL, 3, 0, 0);
     if (f == UINTPTR_MAX) {
         unsigned error = GetLastError();
         if (error == MISSING_FILE || error == 3)
@@ -232,7 +249,7 @@ static unsigned load_inventory(struct Index *index, int patches) {
             goto done;
         pos += got;
     }
-    status = parse(index, pos / 2, patches);
+    status = parse(index, pos / 2, kind);
 done:
     CloseHandle(f);
     if (status)
@@ -430,6 +447,34 @@ unsigned API MsiProvideQualifiedComponentExW(const Unit *group, const Unit *qual
 }
 
 #ifdef _M_X64
+unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode, unsigned info,
+                                 Unit *out, unsigned *size) {
+    if (!name || !*name || info > 1 || mode < -4 || mode > 0x7ff || (out && !size))
+        return INVALID;
+    struct Index index;
+    unsigned status = load_inventory(&index, 2);
+    if (status)
+        return status;
+    status = mode < 0 ? MISSING_FILE : UNKNOWN_COMPONENT;
+    for (unsigned i = 0; i < index.count; ++i) {
+        const struct Row *row = &index.rows[i];
+        if (compare(name, row->assembly) || compare(context ? context : L"", row->group) ||
+            info != (unsigned)(*row->qualifier - '0'))
+            continue;
+        if (mode >= -1) {
+            unsigned attr = GetFileAttributesW(row->key);
+            if (attr == UINT32_MAX || (attr & 16)) {
+                status = MISSING_FILE;
+                continue;
+            }
+        }
+        status = copy(row->key, out, size) ? 0 : MORE_DATA;
+        break;
+    }
+    release(&index);
+    return status;
+}
+
 #include "msi_database.h"
 #include "msi_install.h"
 #endif
