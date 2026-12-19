@@ -573,9 +573,10 @@ impl Vm {
         self.control_flow_restored = false;
     }
 
-    /// Bytecode frames are heap-backed. The separate re-entrancy limit in
-    /// call_value bounds nested native calls that use Rust stack space.
-    const MAX_CALL_DEPTH: usize = 256;
+    /// Component renderers schedule several callbacks per nesting level.
+    /// These frames live on the heap. Keep native re-entry independently
+    /// bounded in call_value to protect the much smaller Rust stack.
+    const MAX_CALL_DEPTH: usize = 768;
 
     /// Invoke a function value with the given arguments and this binding.
     pub(super) fn invoke_function(

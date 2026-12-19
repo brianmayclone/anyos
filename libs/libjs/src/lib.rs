@@ -2103,6 +2103,22 @@ mod tests {
     }
 
     #[test]
+    fn component_callbacks_can_nest_but_unbounded_recursion_still_throws() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            function run(callback) { return callback.call(null); }
+            function effect(callback) { return run(callback); }
+            function mount(callback) { return effect(callback); }
+            function render(n) { return n ? mount(() => 1 + render(n - 1)) : 0; }
+            function recurse() { return recurse(); }
+            let result = String(render(65));
+            try { recurse(); } catch (e) { result += "/" + e.name; }
+            result
+        "#);
+        assert_eq!(value.to_js_string(), "65/RangeError");
+    }
+
+    #[test]
     fn function_accessor_presence_is_independent_of_getter_results() {
         let mut engine = JsEngine::new();
         let value = engine.eval(r#"
