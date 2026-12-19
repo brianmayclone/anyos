@@ -1200,6 +1200,28 @@ static int known_folders(void) {
     return 0;
 }
 
+typedef struct FilterTest FilterTest;
+typedef struct {
+    U (__stdcall *query)(FilterTest *, const U *, void **);
+    U (__stdcall *addref)(FilterTest *);
+    U (__stdcall *release)(FilterTest *);
+    U (__stdcall *handle)(FilterTest *, U, const U *, U *);
+} FilterVT;
+struct FilterTest { const FilterVT *vt; U refs, calls; };
+IMPORT U __stdcall CoRegisterActivationFilter(FilterTest *);
+static U __stdcall retain_filter(FilterTest *f) { return ++f->refs; }
+static U __stdcall release_filter(FilterTest *f) { return --f->refs; }
+static U __stdcall filter_request(FilterTest *f, U kind, const U *id, U *out) {
+    ++f->calls;
+    if (kind || id[0] != 0x1234)
+        return 0x80070005;
+    out[0] = 0x2933bf90;
+    out[1] = 0x11d27b36;
+    out[2] = 0xc0000eb2;
+    out[3] = 0x603e984f;
+    return 0;
+}
+
 static int run(void) {
     static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
     static const U factory[4] = {1, 0, 0xc0, 0x46000000};
@@ -1406,6 +1428,17 @@ static int run(void) {
     OleUninitialize();
     if (CoInitializeEx(NULL, 2) != 0x80010106)
         return 213;
+    static const FilterVT vt = {NULL, retain_filter, release_filter, filter_request};
+    static FilterTest first = {&vt, 1, 0}, second = {&vt, 1, 0};
+    static const U alias[4] = {0x1234, 0, 0, 0};
+    if (CoRegisterActivationFilter(NULL) != 0x80070057 ||
+        CoRegisterActivationFilter(&first) || CoRegisterActivationFilter(&first) ||
+        CoRegisterActivationFilter(&second) != 0x800401f1 || first.refs != 2 || second.refs != 1)
+        return 214;
+    if (CoGetClassObject(cls, 1, NULL, factory, &obj) != 0x80070005 || obj ||
+        CoCreateInstance(alias, NULL, 1, doc, &obj) || !obj || first.calls != 2 || second.calls)
+        return 215;
+    release(obj);
     CoUninitialize();
     return result;
 }

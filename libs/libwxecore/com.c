@@ -267,6 +267,30 @@ void wxe_com_leave(int mta) {
         release[i]->vt->release(release[i]);
 }
 
+// One filter is retained until process teardown. Registration is independent
+// of class cookies and apartments. Never invoke client code under the class lock.
+typedef struct ActivationFilter ActivationFilter;
+typedef struct {
+    uint32_t (API *query)(ActivationFilter *, const Guid *, void **);
+    uint32_t (API *addref)(ActivationFilter *);
+    uint32_t (API *release)(ActivationFilter *);
+    uint32_t (API *handle)(ActivationFilter *, uint32_t, const Guid *, Guid *);
+} FilterMethods;
+struct ActivationFilter { const FilterMethods *methods; };
+static ActivationFilter *process_filter;
+
+uint32_t WIN(CoRegisterActivationFilter, 4) CoRegisterActivationFilter(ActivationFilter *filter) {
+    if (!filter)
+        return INVALID_ARG;
+    filter->methods->addref(filter);
+    ActivationFilter *installed = NULL;
+    if (__atomic_compare_exchange_n(&process_filter, &installed, filter, 0,
+                                    __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+        return 0;
+    filter->methods->release(filter);
+    return installed == filter ? 0 : 0x800401f1u; // CO_E_ALREADYINITIALIZED
+}
+
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -279,6 +303,21 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     uint32_t apt, owner, hr = caller(&apt, &owner);
     if (hr)
         return hr;
+    ActivationFilter *filter = __atomic_load_n(&process_filter, __ATOMIC_ACQUIRE);
+    Guid replacement;
+    if (filter) {
+        // Direct class requests are ACTIVATIONTYPE_UNCATEGORIZED. Apply
+        // substitutions exactly once, then use the ordinary access checks.
+        replacement = *id;
+        hr = filter->methods->handle(filter, 0, id, &replacement);
+        if (hr & 0x80000000u)
+            return hr;
+        if (!hr)
+            id = &replacement;
+        hr = caller(&apt, &owner);
+        if (hr)
+            return hr;
+    }
     Registration *match = NULL;
     hr = CLASS_NOT_REG;
     enter();

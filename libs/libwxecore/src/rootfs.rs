@@ -182,6 +182,7 @@ ole32.dll!CoInitializeSecurity=forward:wxegdi.dll!CoInitializeSecurity
 ole32.dll!CoQueryAuthenticationServices=forward:wxegdi.dll!CoQueryAuthenticationServices
 ole32.dll!CoRegisterClassObject=forward:wxegdi.dll!CoRegisterClassObject
 ole32.dll!CoRevokeClassObject=forward:wxegdi.dll!CoRevokeClassObject
+ole32.dll!CoRegisterActivationFilter=forward:wxegdi.dll!CoRegisterActivationFilter
 ole32.dll!CoGetClassObject=forward:wxegdi.dll!CoGetClassObject
 ole32.dll!CoCreateInstance=forward:wxegdi.dll!CoCreateInstance
 oleacc.dll!AccessibleObjectFromWindow=forward:wxegdi.dll!AccessibleObjectFromWindow
