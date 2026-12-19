@@ -39,6 +39,19 @@ python3 tests/browser/guest_dialog.py --disk build/surf-dialog.qcow2 \
   --output build/surf-dialog
 ```
 
+## Delayed search and HTTP error pages
+
+Using the same private overlay as the dialog check, run this test in a
+separate guest. It serves a page from a host loopback server and exercises
+a keyboard handler that cancels Enter and schedules a search by timer.
+The server must receive the query exactly once. Its HTTP 429 document
+must replace the search form.
+
+```bash
+python3 tests/browser/guest_search.py --disk build/surf-dialog.qcow2 \
+  --output build/surf-search
+```
+
 ## Worker lifetime and repeated navigation
 
 Use a private overlay of the current shared baseline. Replace the Surf

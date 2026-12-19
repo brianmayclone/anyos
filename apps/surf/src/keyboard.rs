@@ -59,7 +59,6 @@ pub(crate) fn drain(index: usize) {
         }
     }
     crate::callbacks::process_dom_event_side_effects(index);
-    crate::schedule_js_runtime_timer();
     crate::ensure_anim_timer();
 }
 
