@@ -2797,9 +2797,6 @@ fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Bool(!event.get_property("defaultPrevented").to_boolean());
     }
     let nid = this_node_id(vm);
-    if nid < 0 {
-        return JsValue::Bool(true);
-    }
     let event = args.first().cloned().unwrap_or(JsValue::Undefined);
     let event_name = match event.get_property("type") {
         JsValue::String(s) if !s.is_empty() => s,
@@ -2807,7 +2804,7 @@ fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     JsValue::Bool(dispatch_synthetic_event(
         vm,
-        nid as usize,
+        super::event_listener_node_key(nid),
         &event_name,
         Some(event),
     ))
@@ -2864,41 +2861,26 @@ fn dispatch_synthetic_event(
     };
     evt.set_property(String::from("target"), target.clone());
 
-    let path = synthetic_event_path(vm, node_id);
-    let target_idx = path.len().saturating_sub(1);
-    let window = vm.get_global("window");
-
-    if !synthetic_event_stopped(vm) {
-        evt.set_property(String::from("currentTarget"), window.clone());
-        evt.set_property(String::from("eventPhase"), JsValue::Number(1.0));
-        for cb in synthetic_event_callbacks(vm, usize::MAX, event_name, Some(true)) {
-            super::call_event_listener(vm, &cb, &evt, &window);
-            synthetic_sync_default_prevented(vm, &evt);
-            if synthetic_event_stopped(vm) {
-                break;
-            }
-        }
-    }
-
-    'capture: for nid in path.iter().take(target_idx).copied() {
+    let path = synthetic_event_path(vm, &target, node_id, evt.get_property("composed").to_boolean());
+    // Propagation flags are scoped to this event. A listener may dispatch
+    // another event while the outer event is still being delivered.
+    let saved = get_bridge(vm).map(|b| {
+        let saved = (b.propagation_stopped, b.immediate_stopped, b.prevented);
+        b.propagation_stopped = false;
+        b.immediate_stopped = false;
+        b.prevented = false;
+        saved
+    });
+    evt.set_property("composedPath".into(), native_fn("composedPath", composed_path));
+    for entry in path.iter().skip(1).rev() {
         if synthetic_event_stopped(vm) {
             break;
         }
-        let current = make_element(vm, nid as i64);
-        evt.set_property(String::from("currentTarget"), current.clone());
-        evt.set_property(String::from("eventPhase"), JsValue::Number(1.0));
-        for cb in synthetic_event_callbacks(vm, nid, event_name, Some(true)) {
-            super::call_event_listener(vm, &cb, &evt, &current);
-            synthetic_sync_default_prevented(vm, &evt);
-            if synthetic_event_stopped(vm) {
-                break 'capture;
-            }
-        }
+        dispatch_ancestor(vm, &evt, &path, entry, event_name, true);
     }
 
     if !synthetic_event_stopped(vm) {
-        evt.set_property(String::from("currentTarget"), target.clone());
-        evt.set_property(String::from("eventPhase"), JsValue::Number(2.0));
+        expose_event_path(&evt, &path, &path[0], 2.0);
         let callbacks = synthetic_event_callbacks(vm, node_id, event_name, None);
         let mut direct_inline_called = false;
         for cb in callbacks {
@@ -2922,35 +2904,29 @@ fn dispatch_synthetic_event(
         }
     }
 
-    if bubbles && !synthetic_event_stopped(vm) && target_idx > 0 {
-        'bubble: for nid in path.iter().take(target_idx).rev().copied() {
-            let current = make_element(vm, nid as i64);
-            evt.set_property(String::from("currentTarget"), current.clone());
-            evt.set_property(String::from("eventPhase"), JsValue::Number(3.0));
-            for cb in synthetic_event_callbacks(vm, nid, event_name, Some(false)) {
-                super::call_event_listener(vm, &cb, &evt, &current);
-                synthetic_sync_default_prevented(vm, &evt);
-                if synthetic_event_stopped(vm) {
-                    break 'bubble;
-                }
-            }
+    for entry in path.iter().skip(1) {
+        if synthetic_event_stopped(vm) {
+            break;
+        }
+        if bubbles || entry.at_host {
+            dispatch_ancestor(vm, &evt, &path, entry, event_name, false);
         }
     }
 
-    if bubbles && !synthetic_event_stopped(vm) {
-        evt.set_property(String::from("currentTarget"), window.clone());
-        evt.set_property(String::from("eventPhase"), JsValue::Number(3.0));
-        for cb in synthetic_event_callbacks(vm, usize::MAX, event_name, Some(false)) {
-            super::call_event_listener(vm, &cb, &evt, &window);
-            synthetic_sync_default_prevented(vm, &evt);
-            if synthetic_event_stopped(vm) {
-                break;
-            }
+    evt.set_hidden_property("__eventPath".into(), JsValue::Undefined);
+    evt.set_property("currentTarget".into(), JsValue::Null);
+    evt.set_property("eventPhase".into(), JsValue::Number(0.0));
+    evt.set_property("target".into(), path.last().unwrap().target.clone());
+    let default_prevented = evt.get_property("defaultPrevented").to_boolean();
+    let bridge_prevented = get_bridge(vm).is_some_and(|b| {
+        let prevented = b.prevented;
+        if let Some((stopped, immediate, previous)) = saved {
+            b.propagation_stopped = stopped;
+            b.immediate_stopped = immediate;
+            b.prevented = previous;
         }
-    }
-
-    let default_prevented = matches!(evt.get_property("defaultPrevented"), JsValue::Bool(true));
-    let bridge_prevented = get_bridge(vm).map(|b| b.prevented).unwrap_or(false);
+        prevented
+    });
     !(default_prevented || bridge_prevented)
 }
 
@@ -2965,21 +2941,95 @@ fn synthetic_event_cancelable(event_name: &str) -> bool {
     !matches!(event_name, "scroll" | "load" | "unload")
 }
 
-fn synthetic_event_path(vm: &mut Vm, node_id: usize) -> Vec<usize> {
+struct EventPathEntry {
+    key: usize,
+    node: JsValue,
+    target: JsValue,
+    visible_from: usize,
+    at_host: bool,
+}
+
+// Snapshot the live tree before callbacks run. A listener is free to move
+// the target and children can still have virtual IDs until the next layout.
+fn synthetic_event_path(vm: &mut Vm, source: &JsValue, key: usize, composed: bool) -> Vec<EventPathEntry> {
+    let document = vm.get_global("document");
+    let mut node = source.clone();
+    let mut target = source.clone();
+    let mut visible_from = 0;
+    let mut at_host = false;
     let mut path = Vec::new();
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let mut cur = Some(node_id);
-        while let Some(id) = cur {
-            path.push(id);
-            cur = dom.nodes.get(id).and_then(|node| node.parent);
+    let mut seen = alloc::collections::BTreeSet::new();
+    loop {
+        let id = extract_node_id(&node);
+        let at_document = node.strict_eq(&document) || id == 0;
+        let key = if path.is_empty() { key } else if at_document { 0 } else { super::event_listener_node_key(id) };
+        if !seen.insert(key) {
+            break;
+        }
+        path.push(EventPathEntry {
+            key,
+            node: if at_document { document.clone() } else { node.clone() },
+            target: target.clone(),
+            visible_from,
+            at_host,
+        });
+        if at_document {
+            path.push(EventPathEntry {
+                key: usize::MAX, node: vm.get_global("window"), target, visible_from, at_host: false,
+            });
+            break;
+        }
+        let host = node.get_property("__shadowHost");
+        at_host = host.is_object();
+        node = if at_host {
+            if !composed {
+                break;
+            }
+            if node.get_property("mode").to_js_string() == "closed" {
+                visible_from = path.len();
+            }
+            target = host.clone();
+            host
+        } else {
+            live_parent(vm, &node)
+        };
+        if !node.is_object() {
+            break;
         }
     }
-    if path.is_empty() {
-        path.push(node_id);
-    }
-    path.reverse();
     path
+}
+
+fn composed_path(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    // Each call returns an independent snapshot, empty after dispatch.
+    match vm.current_this.get_property("__eventPath") {
+        JsValue::Array(a) => make_array(a.borrow().values_vec()),
+        _ => make_array(Vec::new()),
+    }
+}
+
+fn expose_event_path(evt: &JsValue, path: &[EventPathEntry], entry: &EventPathEntry, phase: f64) {
+    let visible = path[entry.visible_from..].iter().map(|e| e.node.clone()).collect();
+    evt.set_hidden_property("__eventPath".into(), make_array(visible));
+    evt.set_property("target".into(), entry.target.clone());
+    evt.set_property("currentTarget".into(), entry.node.clone());
+    evt.set_property("eventPhase".into(), JsValue::Number(phase));
+}
+
+fn dispatch_ancestor(vm: &mut Vm, evt: &JsValue, path: &[EventPathEntry], entry: &EventPathEntry, name: &str, capture: bool) {
+    let callbacks = synthetic_event_callbacks(vm, entry.key, name, Some(capture));
+    if callbacks.is_empty() {
+        return;
+    }
+    let phase = if entry.at_host { 2.0 } else if capture { 1.0 } else { 3.0 };
+    expose_event_path(evt, path, entry, phase);
+    for cb in callbacks {
+        super::call_event_listener(vm, &cb, evt, &entry.node);
+        synthetic_sync_default_prevented(vm, evt);
+        if synthetic_event_immediate_stopped(vm) {
+            break;
+        }
+    }
 }
 
 pub(super) fn synthetic_event_callbacks(

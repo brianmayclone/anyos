@@ -766,6 +766,37 @@ mod tests {
     }
 
     #[test]
+    fn composed_custom_events_reach_live_ancestors_and_respect_shadow_boundaries() {
+        let dom = html::parse("<body><main></main></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            var events = '';
+            function run(mode, composed) {
+                const host = document.createElement('section');
+                document.body.appendChild(host);
+                const root = host.attachShadow({mode});
+                const item = document.createElement('test-item');
+                root.appendChild(item);
+                root.addEventListener('mounted', function(e) {
+                    if(e.composedPath()[0]===item && e.target===item) events+='i';
+                });
+                host.addEventListener('mounted', function(e) {
+                    const path=e.composedPath();
+                    if(e.target===host && e.eventPhase===2 && path[path.length-1]===window
+                        && path[0]===(mode==='closed'?host:item)) events+='h';
+                });
+                const event = new CustomEvent('mounted', {bubbles:true, composed});
+                item.dispatchEvent(event);
+                if(event.currentTarget===null && event.eventPhase===0 && !event.composedPath().length) events+='.';
+            }
+            run('open',true);
+            run('open',false);
+            run('closed',true);
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("events").to_js_string(), "ih.i.ih.");
+    }
+
+    #[test]
     fn late_definition_upgrades_live_shadow_and_pending_light_dom_only() {
         let dom = html::parse("<body><main></main></body>");
         let mut js = JsRuntime::new();
