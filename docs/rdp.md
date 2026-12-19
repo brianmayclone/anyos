@@ -9,6 +9,22 @@
 
 Mit `svc status rdpd` lässt sich der Zustand prüfen. `ready` bedeutet, dass der Dienst die Einstellungen überwacht. Erst `listening` signalisiert einen offenen Port. Bei `disabled` bleibt der Zugang geschlossen.
 
+## Mit der anyOS-App verbinden
+
+Im Programme-Ordner **Remote Desktop** öffnen. Den Namen oder die IPv4-Adresse des Zielgeräts eintragen. Bei einem abweichenden Port **Port ändern** wählen. Über **Weiter** zur Anmeldung wechseln.
+
+Konto und Passwort des Zielgeräts eingeben und **Verbinden** wählen. Beim ersten Kontakt zeigt die App den Rechnernamen, den Port und den SHA-256-Fingerabdruck des Serverzertifikats an. Den Wert mit den Einstellungen des Zielgeräts vergleichen. Bei Übereinstimmung **Vertrauen** wählen. Eine Eingabe des Fingerabdrucks entfällt.
+
+Die App merkt sich die Entscheidung bis zum Schließen für diesen Rechner und Port. Bei einem Zertifikatswechsel erscheint eine eigene Warnung. Vor der Bestätigung überträgt die App keine Anmeldedaten. Bei unerwarteten Änderungen abbrechen und die Identität des Zielgeräts prüfen. Der Client verwendet einen direkten Zertifikatsvergleich ohne Prüfung durch eine Zertifizierungsstelle.
+
+Das Sitzungsfenster zeigt den Hauptbildschirm des Zielgeräts. Zum Beenden das Fenster schließen oder **Trennen** wählen. Der Client speichert keine Passwörter auf der Festplatte.
+
+Diese erste Version ist auf den anyOS-Dienst zugeschnitten. Der Client übernimmt die Kanal- und Sitzungskennungen aus dem Verbindungsaufbau und trennt bei `DOMÄNE\Benutzer` Domäne und Kontonamen. Er verwendet TLS 1.2 und unkomprimierte 32-Bit-Bilddaten. Das Bild wird proportional auf höchstens 900 × 550 Pixel verkleinert. Linke und rechte Maustaste und Tastatureingaben werden übertragen. NLA/CredSSP, Zwischenablage, Audio, Dateiübertragung und zusätzliche Bildschirme werden im Client noch nicht unterstützt. Eine Verbindung zu einem Windows-Server wurde nicht verifiziert.
+
+Mit `tests/rdp_pair.sh` lassen sich unter Linux nach dem Bau der x64-BearSSL-Bibliothek der TLS-Handshake, die Ablehnung eines unbekannten Zertifikats, die Kanalzuordnung, Teilbildübertragung und Eingabe testen.
+
+## Mit FreeRDP verbinden
+
 Ein FreeRDP-3-Aufruf für ein Testnetz kann so aussehen. Die Werte in spitzen Klammern ersetzen. Den Fingerabdruck ohne Trennzeichen angeben. Der Client fragt das Kennwort ab.
 
 ```sh

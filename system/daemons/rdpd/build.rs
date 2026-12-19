@@ -19,7 +19,7 @@ fn collect(path: &Path, sources: &mut Vec<PathBuf>) {
 
 fn main() {
     let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let root = dir.ancestors().nth(3).unwrap();
+    let root = dir.ancestors().find(|p| p.join("third_party/bearssl").is_dir()).unwrap();
     let ssl = root.join("third_party/bearssl");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut cc = Command::new("clang");

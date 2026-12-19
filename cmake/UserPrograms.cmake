@@ -410,6 +410,7 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/daemons/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/daemons/rdpd/tls.c"
+  "${CMAKE_SOURCE_DIR}/apps/rdpclient/tls.c"
   "${CMAKE_SOURCE_DIR}/third_party/bearssl/inc/*.h"
   "${CMAKE_SOURCE_DIR}/third_party/bearssl/src/*.c"
   "${CMAKE_SOURCE_DIR}/system/compositor/*/src/*.rs"
@@ -1410,6 +1411,7 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
 endif()
 add_app(anymail     ${CMAKE_SOURCE_DIR}/apps/anymail       "anyMail")
 add_app(anyzilla    ${CMAKE_SOURCE_DIR}/apps/anyzilla      "anyzilla")
+add_app(rdpclient  ${CMAKE_SOURCE_DIR}/apps/rdpclient    "Remote Desktop")
 add_app_in_folder(amiconsole  ${CMAKE_SOURCE_DIR}/system/utilities/amiconsole  "AMI Console" "Management")
 add_app_in_folder(backuprestore ${CMAKE_SOURCE_DIR}/system/utilities/backuprestore "Backup & Restore" "Management")
 add_app_in_folder(configexplorer ${CMAKE_SOURCE_DIR}/system/utilities/configexplorer "Config Explorer" "Management")
