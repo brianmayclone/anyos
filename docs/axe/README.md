@@ -18,24 +18,25 @@ a Google account or an Android virtual machine.
 |---|---|
 | Bundled Orbit APK | Tested launch, moving frames, pointer input, score changes, focus, Dock restore and clean exit |
 | [Optional C++ NDK sample](../../tests/axe/README.md) | Tested red, green and blue frames and clean exit with the original sample source and AXE app glue |
-| [Optional Android 14 Bionic probe](../../tests/axe/README.md#android-14-bionic-probe) | The upstream dynamic linker starts a C program using Android libc in an isolated test image. |
-| Android 14 ART and Binder | The test image executes Java bytecode and exchanges Binder messages and read-only file descriptors between two processes. |
-| Aegis 3.4.3 | In the private test image, the original APK reaches `Application.onCreate`. Its OTP implementation passes a public test vector and its vault round-trips an encrypted synthetic entry in RAM. |
+| Android 14 ART and Binder | AXE runs Android bytecode and selected framework services. The Binder test exchanges messages and read-only file descriptors between two processes. |
+| Aegis 3.4.3 | The signed F-Droid build opens an empty interactive vault. Session data disappears on exit. |
+| [2FAS Auth 6.1.0](2fas.md) | The upstream Android release supports onboarding, manual pairing with a synthetic account and an encrypted local test profile. |
 | Local APK | **AXE · Inspect APK** or `axe inspect FILE.apk` reads metadata only. Signatures remain unverified. |
-| Other Android apps | Installation, updates, Java/Kotlin activities, Android authenticators and Play services are unavailable. |
+| Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
 
-**Aegis is not ready for personal accounts.** The automated probe exercises
-startup without an interactive activity. Its 2 MiB private data volume
-disappears on process exit. No authenticator accounts can be retained.
+**Use synthetic accounts only.** Open the Android section in App Store to
+download a package. AXE verifies the signed F-Droid catalog and its package
+metadata. The 2FAS release has a separate upstream source and signer pin.
+The [2FAS test guide](2fas.md) describes the limits of local storage.
 
-The Store shows the game when the system image includes the activity host
-and Orbit APK. Run `axe doctor` to check runtime components. The preview
-does not include a full Android framework, so some checks will report
-missing components even when Orbit runs.
+Run `axe doctor` to check the installed components. The Android userspace
+is prepared at boot. Launching a supported app starts its own process.
+Android framework coverage is partial.
 
 ## How a frame reaches the desktop
 
-The kernel starts a dedicated AXE process from the protected system tree.
+For NativeActivity games the kernel starts a dedicated AXE process
+from the protected system tree.
 It checks the bounds and permissions of the host ELF and the stored
 x86-64 shared library inside the APK. The loader shares ELF and memory
 management code with LXE. AXE uses a separate syscall allowlist for
@@ -46,10 +47,20 @@ The host calls `ANativeActivity_onCreate`. The game draws into an
 `ANativeWindow` buffer and receives input through an `AInputQueue`.
 The anyOS frontend presents frames in a compositor window and forwards
 input and lifecycle events. The bundled fixture is unsigned. The loader
-trusts the protected system image. External APKs must remain outside
-that trust boundary.
+trusts the protected system image.
+
+For supported Java and Kotlin apps, the host renders Android views on a
+software canvas. Dedicated streams carry frames, desktop input and Android
+text toasts. 2FAS uses two additional private streams for its test profile.
 
 ## Build and test
+
+The default build includes the Android 14 runtime. The
+[staging script](../../scripts/build_axe.py) uses pinned source archives
+and host tools. Its first run needs Internet access, Python 3.11 or newer,
+curl and debugfs. Runtime files and [notices](../../tests/axe/NOTICE.md)
+are inventoried in `/System/axe/SHA256SUMS`. To omit the Android framework
+while keeping the native game, configure with `-DANYOS_AXE_RUNTIME=OFF`.
 
 On an x86-64 Linux build host with Clang, LLD, Python 3 and the x86-64
 system headers, the normal build generates the activity and Orbit offline.
@@ -64,6 +75,5 @@ anyOS desktop. Use `--colors` with the optional Colors APK to check the RGB cycl
 a trusted test executable in that directory.
 
 [Track AXE development in #699](https://github.com/brianmayclone/anyos/issues/699).
-Remaining work includes interactive Android activities, broader runtime and
-Binder coverage, persistent per-app storage and permissions,
-signer verification and Store package management.
+[Issue #846](https://github.com/brianmayclone/anyos/issues/846) tracks
+additional app coverage, Android service compatibility and storage tests.
