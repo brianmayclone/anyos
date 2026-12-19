@@ -11,6 +11,7 @@ typedef struct { unsigned width, height; } D2Size;
 #define D2_BEGIN(o) D2_FN(o, 48, void)(o)
 #define D2_END(o, a, b) D2_FN(o, 49, unsigned, uint64_t *, uint64_t *)(o, a, b)
 
+#include "windows_d2d_effects.h"
 #include "windows_d3d11.h"
 #include "windows_swap.h"
 
@@ -173,6 +174,9 @@ int test_d2d(int visible) {
     D2_FN(m, 5, void)(m);
     if (x <= 0 || y <= 0 || D2_DROP(m) != 1)
         return 104;
+    D2Object *other_factory = NULL;
+    if (make(1, factory1, NULL, &other_factory) ||
+        !test_factory_registration(f, other_factory) || D2_DROP(other_factory)) return 192;
     if (!test_factory_device(f)) return 191;
     int surface_status = test_dxgi_surface(f);
     if (surface_status) return surface_status;

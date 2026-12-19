@@ -83,11 +83,13 @@ typedef struct {
     uint64_t cache_limit;
 } Device;
 static const void *const device_methods[9];
+typedef struct Registration Registration;
 struct Factory {
     Object base;
     Threading threading;
     uint64_t lock[5];
     int multi;
+    Registration *registry;
 };
 static const void *const context_methods[92], *const bitmap_methods[16];
 typedef struct Target {
@@ -152,11 +154,14 @@ static Hr unmap_surface(Target *t) {
     t->pixels = NULL;
     return end_mapping(t);
 }
+static void release_registry(Factory *);
 static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (n) return n;
     Factory *f = o->owner;
-    if (o->methods == device_methods) {
+    if (o->methods == factory_methods) {
+        release_registry((Factory *)o);
+    } else if (o->methods == device_methods) {
         Device *d = (Device *)o;
         SURFACE_FN(d->dxgi, 2)(d->dxgi);
     } else if (o->methods == brush_methods) {
@@ -699,13 +704,7 @@ static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d
     (void)d; return absent3(self, a, b, c, out);
 }
 static Hr no_effect(void *self) { (void)self; return UNSUPPORTED; }
-static Hr effects(Factory *f, Guid *items, unsigned count, unsigned *n, unsigned *total) {
-    (void)f;
-    if (count && !items) return BAD_ARG;
-    if (n) *n = 0;
-    if (total) *total = 0;
-    return 0;
-}
+#include "d2d_effects.h"
 static void unsupported_draw(Target *t) {
     LOCK(t->base.owner);
     fail(t, UNSUPPORTED);
@@ -768,7 +767,8 @@ static const void *const factory_methods[] = {
     absent1, absent1, absent1, absent3, absent2, absent, absent3, absent2,
     absent2, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
-    create_device, absent3, absent, absent2, absent1, no_effect, no_effect, no_effect, effects, absent1
+    create_device, absent3, absent, absent2, absent1,
+    register_stream, register_string, unregister_effect, effects, absent1
 };
 static const void *const brush_methods[] = {
     query, retain, release, get_factory, set_opacity, set_brush_matrix,
