@@ -16,6 +16,23 @@ __declspec(dllimport) void SetLastError(u32);
 #endif
 extern int __stdcall GetVersionExW(u32 *);
 
+int WIN(lstrlenA, 4) lstrlenA(const char *s) {
+    if (!s)
+        return 0;
+    const char *end = s;
+    while (*end)
+        ++end;
+    return (int)(end - s);
+}
+int WIN(lstrlenW, 4) lstrlenW(const u16 *s) {
+    if (!s)
+        return 0;
+    const u16 *end = s;
+    while (*end)
+        ++end;
+    return (int)(end - s);
+}
+
 uint64_t WIN(VerSetConditionMask, 16) VerSetConditionMask(uint64_t old, u32 type, u8 op) {
     for (unsigned i = 0; i < 8; i++)
         if (type == (1u << i))
