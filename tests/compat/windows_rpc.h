@@ -49,6 +49,18 @@ static int rpc_identity(uintptr_t binding) {
     typedef int (__stdcall *ToSid)(const uint16_t *, void **);
     typedef int (__stdcall *Equal)(const void *, const void *);
     uintptr_t module = GetModuleHandleA("advapi32.dll");
+    typedef int (__stdcall *Enumerate)(const void *, unsigned, unsigned *, void ***);
+    Enumerate wide_query = GetProcAddress(module, "CredEnumerateW");
+    Enumerate narrow_query = GetProcAddress(module, "CredEnumerateA");
+    unsigned count = 1;
+    void **entries = (void **)1;
+    if (!wide_query || !narrow_query || wide_query(L"WXE.Test*", 0, &count, &entries) ||
+        GetLastError() != 1168 || count || entries ||
+        narrow_query(NULL, 1, &count, &entries) || GetLastError() != 1168 ||
+        wide_query(L"WXE.Test*", 1, &count, &entries) || GetLastError() != 1004 ||
+        wide_query(NULL, 2, &count, &entries) || GetLastError() != 1004 ||
+        wide_query(NULL, 0, &count, NULL) || GetLastError() != 87)
+        return 0;
     ToText text = GetProcAddress(module, "ConvertSidToStringSidW");
     ToSid sid = GetProcAddress(module, "ConvertStringSidToSidW");
     Equal equal = GetProcAddress(module, "EqualSid");

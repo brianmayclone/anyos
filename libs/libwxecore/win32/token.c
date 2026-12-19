@@ -52,6 +52,27 @@ static int error(u32 code) {
     return 0;
 }
 
+// WXE has no Windows Credential Manager store. A valid local session has
+// no entries. Do not query another OS, anyOS keyrings or user files.
+static int empty_credentials(const void *filter, u32 flags, u32 *count, void ***entries) {
+    if (!count || !entries)
+        return error(87);
+    *count = 0;
+    *entries = NULL;
+    if (flags > 1 || (flags && filter))
+        return error(1004); // ERROR_INVALID_FLAGS
+    u32 identity;
+    if (!WxeCurrentPrincipal(&identity))
+        return error(1312); // ERROR_NO_SUCH_LOGON_SESSION
+    return error(1168); // ERROR_NOT_FOUND
+}
+int WIN(CredEnumerateW, 16) CredEnumerateW(const u16 *filter, u32 flags, u32 *count, void ***entries) {
+    return empty_credentials(filter, flags, count, entries);
+}
+int WIN(CredEnumerateA, 16) CredEnumerateA(const char *filter, u32 flags, u32 *count, void ***entries) {
+    return empty_credentials(filter, flags, count, entries);
+}
+
 static int allocate(u32 identity, u32 rights, u32 type, u32 level, uintptr_t *out) {
     enter();
     for (unsigned i = 0; i < MAX_TOKENS; i++) {
