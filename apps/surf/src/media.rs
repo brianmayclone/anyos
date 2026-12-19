@@ -46,6 +46,9 @@ pub struct Player {
     consumed: usize,
     available: usize,
     samples: u64,
+    seeking: bool,
+    audio_floor: u64,
+    audio_eof: bool,
     frame: [Vec<u32>; 2],
     clock: Playback,
     columns: Vec<usize>,
@@ -80,6 +83,9 @@ impl Player {
             consumed: 0,
             available: 0,
             samples: 0,
+            seeking: false,
+            audio_floor: 0,
+            audio_eof: false,
             columns: Vec::new(),
             last_size: (0, 0),
             timer: 0,
@@ -98,9 +104,10 @@ impl Player {
         }
         self.clock
             .set_playing(uptime_ms(), visible && !self.paused && !self.clock.ended);
-        if self.clock.playing && self.timer == 0 {
+        let running = self.clock.playing || (visible && self.seeking);
+        if running && self.timer == 0 {
             self.timer = libanyui_client::set_timer(8, tick);
-        } else if !self.clock.playing {
+        } else if !running {
             crate::defer_kill_timer(core::mem::take(&mut self.timer));
         }
         self.last_present = None;
@@ -117,7 +124,39 @@ impl Player {
         }
     }
 
+    fn apply_seek(&mut self, view: &mut WebView) {
+        let Target::Embedded(node, ref src, _) = self.target else { return };
+        if view.video_source(node) != Some(src.as_str()) {
+            return;
+        }
+        let Some(ms) = view.take_video_seek(node) else { return };
+        let target = self.clock.seek_target(ms);
+        if !self.decoder.seek_ms(target)
+            || self.audio.as_mut().is_some_and(|track| !track.seek_ms(target))
+        {
+            self.paused = true;
+            self.seeking = false;
+            self.visible(self.visible);
+            self.notify(view, VideoEvent::Failed);
+            return;
+        }
+        // Both FFmpeg streams may land on earlier packets. Suppress video
+        // preroll and discard audio samples preceding the requested time.
+        self.available = 0;
+        self.consumed = 0;
+        self.audio_floor = target;
+        self.audio_eof = false;
+        self.last_update = target;
+        self.paused |= self.clock.ended;
+        self.clock.seek(target);
+        self.seeking = true;
+        self.visible(self.visible);
+    }
+
     fn pump(&mut self) -> Result<(), ()> {
+        if self.audio_eof || self.paused || !self.clock.visible() {
+            return Ok(());
+        }
         let Some(track) = &mut self.audio else {
             return Ok(());
         };
@@ -127,12 +166,16 @@ impl Player {
         for _ in 0..8 {
             if self.consumed == self.available {
                 let Some((frames, pts)) = track.next_pcm(&mut self.pending)? else {
-                    self.audio = None;
+                    self.audio_eof = true;
                     break;
                 };
                 self.available = frames;
-                self.consumed = 0;
+                let skip = self.audio_floor.saturating_sub(pts).saturating_mul(48);
+                self.consumed = skip.min(frames as u64) as usize;
                 self.pcm_start = pts;
+                if self.consumed == frames {
+                    continue;
+                }
             }
             let start = self.pcm_start + self.consumed as u64 / 48;
             if start > now + 65 {
@@ -160,13 +203,19 @@ impl Player {
     }
 
     fn tick(&mut self, view: &mut libwebview::WebView) -> Result<(), ()> {
-        if !self.visible || self.paused || self.clock.ended {
+        if !self.visible || (self.paused && !self.seeking) || self.clock.ended {
             return Ok(());
         }
         let now = uptime_ms();
+        let dropped = self.clock.dropped;
         let change = self
             .clock
             .tick(now, |i| self.decoder.next_frame(&mut self.frame[i]))?;
+        // Decoding from the preceding keyframe during a deliberate seek is
+        // preroll. No intervening picture was due for display.
+        if self.seeking {
+            self.clock.dropped = dropped;
+        }
         if self.pump().is_err() {
             self.audio = None;
             crate::surf_log!("[surf-media] audio decode failed");
@@ -198,7 +247,13 @@ impl Player {
                         self.decoder.width(),
                         self.decoder.height(),
                     );
-                    if self.last_present.is_none() {
+                    if self.seeking {
+                        self.seeking = false;
+                        self.notify(view, VideoEvent::Seeked { paused: self.paused });
+                        if self.paused {
+                            self.visible(self.visible);
+                        }
+                    } else if self.last_present.is_none() {
                         self.notify(view, VideoEvent::Playing);
                     } else if self.clock.position >= self.last_update + 250 {
                         self.last_update = self.clock.position;
@@ -282,6 +337,7 @@ fn tick() {
     if let Some(p) = tab.media.as_mut() {
         if p.tick(&mut tab.webview).is_err() {
             p.notify(&mut tab.webview, VideoEvent::Failed);
+            p.seeking = false;
             p.paused = true;
             p.visible(true);
             st.tabs[i].status_text = String::from("Video decoding failed");
@@ -411,6 +467,10 @@ pub fn drain_commands(index: usize) {
             &waiting.src,
             waiting.response,
         );
+    }
+    let tab = &mut state().tabs[index];
+    if let Some(player) = tab.media.as_mut() {
+        player.apply_seek(&mut tab.webview);
     }
     if commands.is_empty() {
         return;

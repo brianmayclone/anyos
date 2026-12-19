@@ -12,6 +12,7 @@ pub(super) struct Queue {
     enabled: bool,
     store: alloc::rc::Rc<core::cell::RefCell<source::Store>>,
     requests: Vec<(i64, bool)>,
+    seeks: BTreeMap<i64, u64>,
     pending: BTreeMap<i64, Vec<JsValue>>,
 }
 
@@ -19,7 +20,14 @@ impl Queue {
     pub(super) fn reset(&mut self) {
         self.store = Default::default();
         self.requests.clear();
+        self.seeks.clear();
         self.pending.clear();
+    }
+
+    pub(super) fn request_seek(&mut self, node: i64, seconds: f64) {
+        if self.enabled && seconds.is_finite() && (self.seeks.len() < 128 || self.seeks.contains_key(&node)) {
+            self.seeks.insert(node, (seconds.max(0.) * 1000.) as u64);
+        }
     }
 }
 
@@ -28,6 +36,7 @@ pub enum VideoEvent {
     Playing,
     Paused,
     TimeUpdate,
+    Seeked { paused: bool },
     Ended,
     Failed,
 }
@@ -138,6 +147,15 @@ impl WebView {
         commands
     }
 
+    /// Coalesce repeated timeline writes made during one script turn.
+    pub fn take_video_seek(&mut self, id: usize) -> Option<u64> {
+        let runtime = &self.js_runtime;
+        let mut media = runtime.media.borrow_mut();
+        let key = media.seeks.keys().copied()
+            .find(|&node| runtime.resolve_style_node(node) == Some(id))?;
+        media.seeks.remove(&key)
+    }
+
     pub fn queue_video_update(&mut self, update: VideoUpdate) {
         if self.dom_val.is_some() {
             self.js_runtime.video_events.push_back(update);
@@ -168,7 +186,7 @@ impl JsRuntime {
     pub(super) fn dispatch_video_update(&mut self, dom: &Dom, update: VideoUpdate) {
         let id = update.id;
         let event = update.event;
-        if event != VideoEvent::TimeUpdate {
+        if !matches!(event, VideoEvent::TimeUpdate | VideoEvent::Seeked { .. }) {
             let keys: Vec<_> = self
                 .media
                 .borrow()
@@ -197,7 +215,7 @@ impl JsRuntime {
                 "paused".into(),
                 JsValue::Bool(!matches!(
                     event,
-                    VideoEvent::Playing | VideoEvent::TimeUpdate
+                    VideoEvent::Playing | VideoEvent::TimeUpdate | VideoEvent::Seeked { paused: false }
                 )),
             );
             video.set_property("ended".into(), JsValue::Bool(event == VideoEvent::Ended));
@@ -210,6 +228,10 @@ impl JsRuntime {
             VideoEvent::Playing => "playing",
             VideoEvent::Paused => "pause",
             VideoEvent::TimeUpdate => "timeupdate",
+            VideoEvent::Seeked { .. } => {
+                self.dispatch_event(dom, id, "timeupdate", &EventData::None);
+                "seeked"
+            }
             VideoEvent::Ended => "ended",
             VideoEvent::Failed => "error",
         };
@@ -220,6 +242,31 @@ impl JsRuntime {
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+    #[test]
+    fn media_seek_keeps_latest_target_and_does_not_resume_a_paused_video() {
+        let mut page = WebView::new(256, 200);
+        page.set_html_no_js("<video src='clip.webm'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[String::from(r#"
+            var v = document.querySelector("video");
+            v.pause();
+            v.currentTime = 1;
+            v.currentTime = 2.5;
+            v.addEventListener("seeked", () => console.log("seeked", v.paused, v.currentTime));
+        "#)]);
+        let id = page.take_video_commands()[0].0;
+        assert_eq!(page.take_video_seek(id), Some(2500));
+        page.queue_video_update(VideoUpdate {
+            id, event: VideoEvent::Seeked { paused: true }, position_ms: 2500, duration_ms: 6000,
+        });
+        let mut worker = page.take_js_execution_state().unwrap();
+        worker.run_timers_with_budget(5, 8);
+        page.finish_js_execution_state(worker);
+        assert!(page.js_console().join(" ").contains("seeked true 2.5"));
+        assert_eq!(page.take_video_seek(id), None);
+        assert!(page.take_video_commands().is_empty());
+    }
+
     #[test]
     fn media_play_promise_waits_for_decoder_and_reports_end() {
         let mut page = WebView::new(256, 200);

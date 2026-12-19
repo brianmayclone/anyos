@@ -40,22 +40,32 @@ def stage(args):
     return disk
 
 
-def check_audio(path):
+def check_audio(path, seek):
     with wave.open(str(path), "rb") as wav:
         check(wav.getparams()[:3] == (2, 2, 48000), "expected 48 kHz stereo S16")
         samples = array.array("h", wav.readframes(wav.getnframes()))[::2]
     # Remove silence due to AC97 startup and shutdown only.
     active = [i for i in range(0, len(samples), 480) if max(map(abs, samples[i:i+480])) > 100]
-    check(active and 595 <= len(active) <= 605, "tone duration mismatch")
-    check(active[-1] - active[0] == 480 * (len(active) - 1), "audio dropout >= 10 ms")
-    tone = samples[active[0]:active[-1] + 480]
+    if seek:
+        gaps = [b - a for a, b in zip(active, active[1:]) if b - a > 480]
+        # AC97 halts DMA after draining its last descriptor. QEMU's WAV
+        # backend omits the stopped interval, so measure it live below.
+        check(len(gaps) <= 1, "extra dropout around seek")
+        check(390 <= len(active) <= 440, "seek audio duration mismatch")
+        tone = array.array("h")
+        for i in active:
+            tone.extend(samples[i:i+480])
+    else:
+        check(active and 595 <= len(active) <= 605, "tone duration mismatch")
+        check(active[-1] - active[0] == 480 * (len(active) - 1), "audio dropout >= 10 ms")
+        tone = samples[active[0]:active[-1] + 480]
     hz = sum(x < 0 <= y for x, y in zip(tone, tone[1:])) * 48000 / len(tone)
     check(abs(hz - 440) < 3, f"unexpected frequency {hz:.2f} Hz")
     print(f"AC97 {hz:.2f} Hz over {len(tone)/48000:.3f} s")
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end):
+def serve_clip(clip, javascript, mse, late_end, seek):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -119,6 +129,26 @@ def serve_clip(clip, javascript, mse, late_end):
                                     }
                                 });
                             }""")
+                if seek:
+                    body += b"""<script>
+                    let requested = false;
+                    v.addEventListener("timeupdate", () => {
+                        if (!requested && v.currentTime >= 1) {
+                            requested = true;
+                            v.pause();
+                        }
+                    });
+                    v.addEventListener("pause", () => {
+                        console.log("clip-paused", v.paused, v.currentTime);
+                        v.currentTime = 3;
+                    });
+                    v.addEventListener("seeked", () => {
+                        console.log("clip-seeked", v.paused, v.currentTime);
+                        setTimeout(() => console.log("clip-still", v.paused, v.currentTime), 200);
+                        setTimeout(() => console.log("clip-still-end", v.paused, v.currentTime), 500);
+                        setTimeout(() => v.play().then(() => console.log("clip-resumed", v.paused)), 800);
+                    });
+                    </script>"""
                 mime = "text/html"
             elif self.path in tracks:
                 mime, body = tracks[self.path]
@@ -156,8 +186,9 @@ def main():
     parser.add_argument("--mse", action="store_true", help="Append separate VP9 and Opus buffers")
     parser.add_argument("--late-end", action="store_true",
                         help="Keep MediaSource open until the first advancing timeupdate")
+    parser.add_argument("--seek", action="store_true", help="Pause at 1s, seek to 3s and resume")
     args = parser.parse_args()
-    args.mse |= args.late_end
+    args.mse |= args.late_end or args.seek
     args.javascript |= args.mse
     args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
@@ -165,7 +196,7 @@ def main():
         args.audio_capture = args.output / "audio.wav"
         disk = stage(args)
         qmp = str(args.output / "qmp") if args.embedded else None
-        origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end) if args.embedded
+        origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end, args.seek) if args.embedded
                   else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -177,6 +208,15 @@ def main():
                 guest.screenshot("ready")
                 with pointer(guest, qmp) as mouse:
                     mouse((400, 400), "left-down", "left-up")
+            if args.seek:
+                guest.wait(rb"clip-still true 3", 15)
+                offset = args.audio_capture.stat().st_size
+                guest.wait(rb"clip-still-end true 3", 5)
+                with args.audio_capture.open("rb") as capture:
+                    capture.seek(offset)
+                    samples = array.array("h", capture.read())
+                check(max(map(abs, samples), default=0) <= 100, "non-silent output during pause")
+                print("Verified paused timeline and AC97 output over a 300 ms interval")
             for n in range(2):
                 time.sleep(1.2)
                 guest.screenshot(str(n))
@@ -187,17 +227,25 @@ def main():
                 guest.wait(rb"clip-end true 6", 5)
                 log = guest.log.read_bytes()
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
+                if args.seek:
+                    check(b"clip-paused true 1" in log and b"clip-seeked true 3" in log
+                          and b"clip-resumed false" in log, "pause/seek/resume failed")
                 if args.late_end:
                     check(b"clip-before-end " in log, "playback did not advance before endOfStream")
             time.sleep(.5)
         print(match[0].decode().strip())
         shown, dropped, duration, frames, gap = map(int, match.groups())
-        check(shown + dropped == 180 and dropped <= 2 and gap <= 100, "video stutter")
-        check(5900 <= duration <= 6100 and frames == 288000, "playback duration mismatch")
+        check(5900 <= duration <= 6100, "playback duration mismatch")
+        if args.seek:
+            check(117 <= shown <= 132 and 187200 <= frames <= 211200, "seek did not skip 2 seconds")
+            check(dropped <= 2 and gap <= 100, "stutter outside seek")
+        else:
+            check(shown + dropped == 180 and dropped <= 2 and gap <= 100, "video stutter")
+            check(frames == 288000, "audio frame count mismatch")
         a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in range(2)]
         diff = ImageChops.difference(a, b).convert("L").histogram()
         check(sum(diff[30:]) > 2000, "no visible motion")
-        check_audio(args.audio_capture)
+        check_audio(args.audio_capture, args.seek)
 
 
 if __name__ == "__main__":

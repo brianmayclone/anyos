@@ -325,6 +325,12 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
     let node_id = data as usize as i64;
 
     match key {
+        "currentTime" => {
+            if let Some(target) = hook_target() {
+                let queue = unsafe { &(*target).media };
+                queue.borrow_mut().request_seek(node_id, value.to_number());
+            }
+        }
         key if key.starts_with("on") && key.len() > 2 => {
             if matches!(value, JsValue::Function(_) | JsValue::Object(_)) {
                 let listeners = unsafe {
