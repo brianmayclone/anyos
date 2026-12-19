@@ -943,3 +943,26 @@ fn loaded_images_can_restore_inherited_visibility() {
     assert!(visibility(&view, "photo") == Visibility::Visible);
     assert!(visibility(&view, "other") == Visibility::Hidden);
 }
+
+#[test]
+fn body_load_handler_runs_once_on_window_and_can_be_replaced() {
+    for (script, expected) in [
+        ("function openPage(e){ location.replace('/' + e.type); }", Some("/load")),
+        ("window.onload = () => location.replace('/other');", Some("/other")),
+        ("window.onload = null;", None),
+    ] {
+        let mut view = WebView::new_headless(300, 180);
+        view.set_html_dom_only(r#"<body onload="if (this===window) openPage(event)"></body>"#);
+        assert_eq!(view.script_entries().len(), 1);
+        view.execute_js(&[String::from(script)]);
+        assert!(view.take_pending_navigation_requests().is_empty());
+        view.js_runtime().queue_window_load();
+        let mut worker = view.take_js_execution_state().unwrap();
+        assert_eq!(worker.run_timers_with_budget(1, 1), 1);
+        view.finish_js_execution_state(worker);
+        let requests = view.take_pending_navigation_requests();
+        assert_eq!(requests.first().map(|r| r.url.as_str()), expected);
+        view.js_runtime().queue_window_load();
+        assert!(!view.has_pending_js_work());
+    }
+}

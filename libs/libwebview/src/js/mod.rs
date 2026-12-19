@@ -999,6 +999,10 @@ fn call_ready_listener(
     evt.set_property("eventPhase".into(), JsValue::Number(0.));
 }
 
+fn body_load_handler(dom: &Dom) -> Option<&str> {
+    dom.attr(dom.find_body()?, "onload").filter(|source| !source.trim().is_empty())
+}
+
 fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_target: &JsValue) {
     match callback {
         JsValue::Function(_) => {
@@ -1766,13 +1770,23 @@ impl JsRuntime {
     /// The host can then fetch external scripts and pass the resolved texts to
     /// [`execute_script_sources`].
     pub fn collect_script_entries(dom: &Dom) -> Vec<ScriptEntry> {
-        Self::script_nodes(dom).into_iter().map(|(i, mode, src)| {
+        let mut entries: Vec<_> = Self::script_nodes(dom).into_iter().map(|(i, mode, src)| {
             if let Some(url) = src {
                 ScriptEntry::External { src: String::from(url), mode }
             } else {
                 ScriptEntry::Inline { text: dom.text_content(i), mode }
             }
-        }).collect()
+        }).collect();
+        // An event attribute can be the document's only script. Run a
+        // setup slot so the normal worker instantiates its Window and
+        // delivers load after the stylesheet gate.
+        if entries.is_empty() && body_load_handler(dom).is_some() {
+            entries.push(ScriptEntry::Inline {
+                text: String::from(";"),
+                mode: ScriptMode::Blocking,
+            });
+        }
+        entries
     }
 
     fn script_nodes(dom: &Dom) -> Vec<(usize, ScriptMode, Option<&str>)> {
@@ -2536,6 +2550,20 @@ impl JsRuntime {
             native_fn("cancelAnimationFrame", native_clear_timeout),
         );
         js_trace!("[js] setup native api: timer globals done");
+
+        // HTML forwards body.onload to the Window event handler. Install
+        // it before author scripts so assigning or clearing window.onload
+        // replaces it. Compile the attribute without running it here.
+        if let Some(source) = body_load_handler(dom) {
+            let ctor = vm.get_global("Function");
+            let args = [JsValue::String("event".into()), JsValue::String(source.into())];
+            let handler = vm.call_value(&ctor, &args, JsValue::Undefined);
+            if let Some(error) = vm.last_exception.take().or(vm.pending_exception.take()) {
+                self.push_console_line(alloc::format!("[body onload] {}", js_exception_summary(&error)));
+            } else if matches!(handler, JsValue::Function(_)) {
+                win.set_property("onload".into(), handler);
+            }
+        }
     }
 
     pub fn eval(&mut self, source: &str) -> JsValue {
