@@ -9,9 +9,13 @@ import sys
 
 
 def sid_bytes(item):
+    well_known = {"*S-1-1-0": (1, 0), "*S-1-5-4": (5, 4), "*S-1-5-11": (5, 11)}
+    if item.strip() in well_known:
+        authority, rid = well_known[item.strip()]
+        return struct.pack("<BB6sI", 1, 1, authority.to_bytes(6, "big"), rid).hex()
     match = re.fullmatch(r"\*S-1-5-21-([0-9]+)-([0-9]+)-([0-9]+)-([0-9]+)", item.strip())
     if not match:
-        raise ValueError("Only explicit domain account and group SIDs are supported")
+        raise ValueError("Unresolved name or unsupported SID in console rights")
     parts = [int(n) for n in match.groups()]
     if any(n > 0xffffffff for n in parts):
         raise ValueError("Invalid SID component")

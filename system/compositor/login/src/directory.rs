@@ -29,12 +29,23 @@ fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 fn domain_sid(sid: &[u8]) -> bool {
     sid.len() == 28 && sid.starts_with(&[1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0])
 }
+// All three apply after successful AD authentication at the local console.
+fn console_principal(sid: &[u8]) -> bool {
+    matches!(
+        sid,
+        [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0] | [1, 1, 0, 0, 0, 0, 0, 5, 4 | 11, 0, 0, 0]
+    )
+}
 fn sids(list: &str) -> Option<Vec<Vec<u8>>> {
     if list.is_empty() {
         return Some(vec![]);
     }
     list.split(',')
         .map(|value| {
+            if value.len() == 24 {
+                let sid = hex::<12>(value)?;
+                return console_principal(&sid).then(|| sid.to_vec());
+            }
             let sid = hex::<28>(value)?;
             domain_sid(&sid).then(|| sid.to_vec())
         })
@@ -320,7 +331,7 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
         }
         let matches = |list: &Vec<Vec<u8>>| {
             list.iter()
-                .any(|sid| sid == &user[0] || groups.contains(sid))
+                .any(|sid| console_principal(sid) || sid == &user[0] || groups.contains(sid))
         };
         if p.deny.as_ref().is_some_and(matches)
             || p.allow.as_ref().is_some_and(|list| !matches(list))

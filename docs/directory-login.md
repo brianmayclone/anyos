@@ -65,6 +65,15 @@ group values or an LDAP message above 16 KiB blocks the login.
    individual GPO's `GptTmpl.inf` is suitable only when it represents the
    effective assignments. anyOS does not evaluate links, inheritance,
    WMI filters or conflicting GPOs.
+   On a Windows reference machine with the intended policy scope, an
+   administrator can use [secedit /export](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/secedit-export)
+   in an elevated command prompt. The merged export includes local rights.
+   Review them before deploying anything to another system.
+
+   ```bat
+   secedit /export /mergedpolicy /cfg effective.inf /areas USER_RIGHTS
+   ```
+
 2. Keep the original account profile, optionally with `|logonHours`, in
    your protected deployment workspace. Prepare a UTF-8 or BOM-marked
    UTF-16 template. The following SIDs are placeholders for a domain group
@@ -88,14 +97,18 @@ python3 scripts/directory_policy.py alice.base.conf effective.inf alice.managed.
    profile together in maintenance mode. Reboot and test using a permitted
    user and an excluded user. Retain the local recovery account.
 
-Use explicit AD domain user and group SIDs only. The importer rejects
-unresolved names, well-known aliases such as BUILTIN groups, duplicate
+The importer accepts explicit domain user and group SIDs and three
+[well-known identities](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers).
+Everyone (`S-1-1-0`), Interactive (`S-1-5-4`) and Authenticated Users
+(`S-1-5-11`) all match an authenticated AD user at the graphical console.
+Putting any of these in the deny list blocks every AD login using that profile.
+The importer rejects unresolved names, Windows-local BUILTIN groups, duplicate
 assignments and oversized output. It cannot infer whether a machine-local
 SID belongs to the domain. Check each SID against the intended AD object.
 Unrelated settings are ignored. Missing rights add no restriction. Import
 a complete effective export from the base profile on each change to
 avoid dropping a previous restriction. Treat the export as administrator
-input and protect its provenance. There is no automatic SYSVOL fetch,
+input and protect its provenance. There is no [automatic SYSVOL fetch](https://github.com/brianmayclone/anyos/issues/993),
 periodic refresh or offline login cache. Membership is read again at each
 new login. Existing sessions are unaffected.
 

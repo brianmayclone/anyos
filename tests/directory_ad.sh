@@ -78,7 +78,9 @@ from samba.dcerpc.security import dom_sid
 from samba.ndr import ndr_unpack
 user_sid, group_sid = [str(ndr_unpack(dom_sid, entry['objectSid'][0])) for entry in (row, group)]
 for label, allow, deny in [('group', group_sid, ''), ('user', user_sid, ''),
-                            ('conflict', user_sid, group_sid), ('empty', '', '')]:
+                            ('conflict', user_sid, group_sid), ('empty', '', ''),
+                            ('everyone', 'S-1-1-0', ''), ('interactive', 'S-1-5-4', ''),
+                            ('authenticated', 'S-1-5-11', ''), ('excluded', user_sid, 'S-1-1-0')]:
     template = ('[Privilege Rights]\nSeInteractiveLogonRight = ' + ('*' + allow if allow else '') +
                 '\nSeDenyInteractiveLogonRight = ' + ('*' + deny if deny else ''))
     Path(label).write_bytes(compile_profile(Path('profile').read_text() + '|logonHours', template))

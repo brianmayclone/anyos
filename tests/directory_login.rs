@@ -105,6 +105,10 @@ fn private_ad() {
             ("user", true),
             ("conflict", false),
             ("empty", false),
+            ("everyone", true),
+            ("interactive", true),
+            ("authenticated", true),
+            ("excluded", false),
         ] {
             let imported = std::fs::read_to_string(case).unwrap();
             assert_eq!(check_port(&imported, &pass, 636), expected, "{case}");
