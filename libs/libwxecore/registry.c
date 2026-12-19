@@ -21,6 +21,7 @@ OS Handle GetProcessHeap(void);
 OS void *HeapAlloc(Handle, unsigned, size_t);
 OS int HeapFree(Handle, unsigned, void *);
 OS unsigned GetLastError(void);
+OS unsigned GetCurrentProcessId(void);
 OS unsigned GetFileAttributesW(const Unit *);
 OS int GetFileAttributesExW(const Unit *, unsigned, void *);
 OS Handle FindFirstFileW(const Unit *, void *);
@@ -865,21 +866,39 @@ long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned
     int err = resolve(h, &key, ACCESS_SET);
     if (err || (err = value_path(&key, name, ACCESS_SET)))
         return err;
-    // Flush an entire value before exposing it at the destination.
+    // A nonzero unique value asks only for the path. Create the file
+    // exclusively and keep this handle until the full value is written.
+    // Never open, truncate or delete a name that belonged to another writer.
+    static unsigned sequence;
     Unit temp[260];
-    if (!GetTempFileNameW(key.temporary ? ram_root : L"C:\\Windows\\Temp", L"REG", 0, temp))
-        return (long)GetLastError();
-    Handle file = CreateFileW(temp, 0x40000000u, 0, NULL, 3, 0, 0);
-    if (file == (Handle)-1)
-        err = DENIED;
-    else {
-        unsigned wrote = 0;
-        if (!WriteFile(file, &kind, 4, &wrote, NULL) || wrote != 4 ||
-            (n && (!WriteFile(file, data, n, &wrote, NULL) || wrote != n)))
-            err = 29;
-        if (!CloseHandle(file))
-            err = 29;
+    unsigned salt = GetCurrentProcessId() * 40503u;
+    Handle file = (Handle)-1;
+    for (unsigned attempt = 0; attempt < 256; ++attempt) {
+        unsigned id = (salt + __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED)) & 0xffff;
+        if (!id) continue;
+        if (!GetTempFileNameW(key.temporary ? ram_root : L"C:\\Windows\\Temp", L"REG", id, temp))
+            return (long)GetLastError();
+        file = CreateFileW(temp, 0x40000000u, 0, NULL, 1, 0, 0);
+        if (file != (Handle)-1) break;
+        unsigned reason = GetLastError();
+        if (reason != 80 && reason != 183 && reason != 32)
+            return reason ? (long)reason : DENIED;
     }
+    if (file == (Handle)-1) return 80;
+    // Keep the type and small payload in a single write. Larger values
+    // stream from the caller without allocating an additional copy.
+    unsigned char record[512];
+    unsigned wrote = 0;
+    copy(record, &kind, 4);
+    if (n <= sizeof record - 4) {
+        if (n) copy(record + 4, data, n);
+        if (!WriteFile(file, record, 4 + n, &wrote, NULL) || wrote != 4 + n)
+            err = 29;
+    } else if (!WriteFile(file, record, 4, &wrote, NULL) || wrote != 4 ||
+               !WriteFile(file, data, n, &wrote, NULL) || wrote != n) {
+        err = 29;
+    }
+    if (!CloseHandle(file)) err = 29;
     if (!err && !MoveFileExW(temp, key.path, 9))
         err = DENIED;
     if (err)

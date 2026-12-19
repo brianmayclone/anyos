@@ -5,8 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 build() {
     local machine=$1 target=$2 arch=$3 out=$4
-    local kernel=(ExitProcess@4)
-    local registry=(RegOpenKeyExW@20 RegCloseKey@4)
+    local kernel=(ExitProcess@4 GetCurrentProcessId@0 GetTempFileNameW@16 CreateFileW@28 CloseHandle@4 DeleteFileW@4 ReadFile@20 WriteFile@20)
+    local registry=(RegOpenKeyExW@20 RegCloseKey@4 RegSetValueExW@24 RegQueryValueExW@24 RegDeleteValueW@8 RegCreateKeyExW@36 RegDeleteKeyW@8)
     if [[ $machine == x64 ]]; then
         kernel=("${kernel[@]%@*}")
         registry=("${registry[@]%@*}")
