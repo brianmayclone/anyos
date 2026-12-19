@@ -21,14 +21,14 @@ IMPORT uint32_t API GetCurrentThreadId(void);
 enum { STA = 0, MTA = 1, MAIN_STA = 3, REF = 4 };
 static uint32_t slot = UINT32_MAX;
 static uint32_t ole_depth = UINT32_MAX;
-static unsigned main_sta, mta_threads;
+static unsigned main_sta, mta_refs;
 
 void wxe_com_leave(int mta);
 
 static void API release(void *state) {
     switch ((uintptr_t)state & 3) {
     case MTA:
-        if (__atomic_fetch_sub(&mta_threads, 1, __ATOMIC_SEQ_CST) == 1)
+        if (__atomic_fetch_sub(&mta_refs, 1, __ATOMIC_SEQ_CST) == 1)
             wxe_com_leave(1);
         break;
     case MAIN_STA:
@@ -38,6 +38,38 @@ static void API release(void *state) {
         wxe_com_leave(0);
         break;
     }
+}
+
+// A cookie holds one process-wide reference, independently of explicit
+// per-thread initialization. Odd generations are active. Never reuse a
+// generation, even after a slot is released on a different thread.
+static uintptr_t usage[256];
+
+uint32_t WIN(CoIncrementMTAUsage, 4) CoIncrementMTAUsage(void **cookie) {
+    if (!cookie)
+        return 0x80070057;
+    *cookie = NULL;
+    for (unsigned i = 0; i < 256; ++i) {
+        uintptr_t gen = __atomic_load_n(&usage[i], __ATOMIC_ACQUIRE);
+        if ((gen & 1) || gen >= (UINTPTR_MAX >> 8))
+            continue;
+        if (!__atomic_compare_exchange_n(&usage[i], &gen, gen + 1, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            continue;
+        __atomic_fetch_add(&mta_refs, 1, __ATOMIC_SEQ_CST);
+        *cookie = (void *)(((gen + 1) << 8) | i);
+        return 0;
+    }
+    return 0x8007000e;
+}
+
+uint32_t WIN(CoDecrementMTAUsage, 4) CoDecrementMTAUsage(void *cookie) {
+    uintptr_t id = (uintptr_t)cookie, gen = id >> 8;
+    if (!(gen & 1) || !__atomic_compare_exchange_n(&usage[id & 255], &gen, gen + 1, 0,
+                                                  __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return 0x80070057;
+    release((void *)(REF | MTA));
+    return 0;
 }
 
 static uint32_t reserve_slot(uint32_t *target, void (API *destructor)(void *)) {
@@ -203,7 +235,7 @@ uint32_t WIN(CoInitializeEx, 8) CoInitializeEx(void *reserved, uint32_t mode) {
         return 1; // S_FALSE, balanced by a separate CoUninitialize.
     }
     if (type == MTA)
-        __atomic_fetch_add(&mta_threads, 1, __ATOMIC_SEQ_CST);
+        __atomic_fetch_add(&mta_refs, 1, __ATOMIC_SEQ_CST);
     else if (!__atomic_exchange_n(&main_sta, 1, __ATOMIC_SEQ_CST))
         type = MAIN_STA;
     state = type | REF;
@@ -267,7 +299,7 @@ uint32_t WIN(CoGetApartmentType, 8) CoGetApartmentType(int *type, int *qualifier
     if (state) {
         *type = state & 3;
         *qualifier = 0;
-    } else if (__atomic_load_n(&mta_threads, __ATOMIC_SEQ_CST)) {
+    } else if (__atomic_load_n(&mta_refs, __ATOMIC_SEQ_CST)) {
         *type = MTA;
         *qualifier = 1; // APTTYPEQUALIFIER_IMPLICIT_MTA
     } else {

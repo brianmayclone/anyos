@@ -131,7 +131,48 @@ static U test_items(void) {
     return 0;
 }
 
+IMPORT CoIncrementMTAUsage(void **);
+IMPORT CoDecrementMTAUsage(void *);
+IMPORT CoGetApartmentType(int *, int *);
+__declspec(dllimport) void *API CreateThread(void *, uintptr_t, U (API *)(void *), void *, U, U *);
+IMPORT WaitForSingleObject(void *, U);
+IMPORT GetExitCodeThread(void *, U *);
+IMPORT CloseHandle(void *);
+
+static U API drop_mta(void *cookie) {
+    int type, qualifier;
+    if (CoGetApartmentType(&type, &qualifier) || type != 1 || qualifier != 1) return 1;
+    return CoDecrementMTAUsage(cookie);
+}
+
+static U test_mta(void) {
+    void *first = NULL, *second = NULL;
+    int type, q;
+    if (!CoIncrementMTAUsage(NULL) || !CoDecrementMTAUsage(NULL)) return 51;
+    if (CoIncrementMTAUsage(&first) || !first || CoIncrementMTAUsage(&second) ||
+        !second || second == first) return 52;
+    if (CoGetApartmentType(&type, &q) || type != 1 || q != 1) return 53;
+    if (CoDecrementMTAUsage(first) || !CoDecrementMTAUsage(first)) return 54;
+    if (CoInitializeEx(NULL, 2) || CoGetApartmentType(&type, &q) || type != 3 || q) return 55;
+    void *other = NULL;
+    if (CoIncrementMTAUsage(&other) || other == first || !CoDecrementMTAUsage(first) ||
+        CoGetApartmentType(&type, &q) || type != 3 || q) return 56;
+    void *worker = CreateThread(NULL, 0, drop_mta, second, 0, NULL);
+    U code;
+    if (!worker || WaitForSingleObject(worker, 5000) || !GetExitCodeThread(worker, &code) ||
+        code || !CloseHandle(worker) || !CoDecrementMTAUsage(second)) return 57;
+    CoUninitialize();
+    if (CoGetApartmentType(&type, &q) || type != 1 || q != 1) return 58;
+    if (CoInitializeEx(NULL, 0) || CoDecrementMTAUsage(other) ||
+        CoGetApartmentType(&type, &q) || type != 1 || q) return 59;
+    CoUninitialize();
+    if (CoGetApartmentType(&type, &q) != 0x800401f0) return 60;
+    return 0;
+}
+
 static U test(void) {
+    U mta = test_mta();
+    if (mta) return mta;
     U cookie;
     refs = 1;
     if (CoInitializeEx(NULL, 2) ||
