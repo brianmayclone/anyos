@@ -810,4 +810,145 @@ SHCreateStreamOnFileEx(const u16 *name, u32 mode, u32 attrs, int create, Stream 
     *out = s;
     return 0;
 }
+
+// SHCore WinRT projection. Keep the original COM object alive and use its
+// public vtable even when the caller supplied its own IStream implementation.
+typedef struct {
+    void *const *v;
+    u32 refs;
+    Stream *source;
+} RandomStream;
+static void *const random_methods[15];
+static const u32 random_iid[4] = {0x905a0fe1, 0x11dfbc53, 0x1e00498c, 0xda86c64f};
+static const u32 inspectable_iid[4] = {0xaf86e2e0, 0x4c6ab12d, 0xaad75a9c, 0x901e1065};
+static const u32 unknown_iid[4] = {0, 0, 0xc0, 0x46000000};
+static int matches_iid(const void *which, const u32 iid[4]) {
+    u32 a[4];
+    __builtin_memcpy(a, which, sizeof a);
+    return a[0] == iid[0] && a[1] == iid[1] && a[2] == iid[2] && a[3] == iid[3];
+}
+static u32 random_add(RandomStream *r) { return __atomic_add_fetch(&r->refs, 1, __ATOMIC_RELAXED); }
+static u32 random_release(RandomStream *r) {
+    u32 n = __atomic_sub_fetch(&r->refs, 1, __ATOMIC_ACQ_REL);
+    if (!n) {
+        r->source->methods->release(r->source);
+        drop(r);
+    }
+    return n;
+}
+static u32 random_query(RandomStream *r, const void *iid, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    if (!iid)
+        return POINTER;
+    if (!matches_iid(iid, random_iid) && !matches_iid(iid, unknown_iid) && !matches_iid(iid, inspectable_iid))
+        return NO_INTERFACE;
+    random_add(r);
+    *out = r;
+    return 0;
+}
+static u32 random_ids(RandomStream *r, u32 *count, void **out) {
+    if (!out || !count)
+        return POINTER;
+    // CoTaskMemFree in WXE Win64 uses the process heap.
+    *count = 0;
+    *out = allocate(sizeof random_iid);
+    if (!*out)
+        return NO_MEMORY;
+    __builtin_memcpy(*out, random_iid, sizeof random_iid);
+    *count = 1;
+    return 0;
+}
+u32 __stdcall WindowsCreateString(const u16 *, u32, void **);
+static u32 random_name(RandomStream *r, void **out) {
+    static const u16 name[] = L"Windows.Storage.Streams.RandomAccessStreamOverStream";
+    return WindowsCreateString(name, sizeof(name) / sizeof(*name) - 1, out);
+}
+static u32 random_trust(RandomStream *r, u32 *level) {
+    if (!level)
+        return POINTER;
+    *level = 0;
+    return 0;
+}
+static u32 random_size(RandomStream *r, U64 *out) {
+    if (!out)
+        return POINTER;
+    Stat info = {0};
+    u32 hr = r->source->methods->stat(r->source, &info, 1);
+    *out = info.size;
+    return hr;
+}
+static u32 random_resize(RandomStream *r, U64 size) {
+    return r->source->methods->set_size(r->source, size);
+}
+static u32 random_substream(RandomStream *r, U64 position, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    return 0x80004001; // Asynchronous WinRT input/output streams are not implemented.
+}
+static u32 random_position(RandomStream *r, U64 *out) {
+    return out ? r->source->methods->seek(r->source, 0, 1, out) : POINTER;
+}
+static u32 random_seek(RandomStream *r, U64 position) {
+    return position > INT64_MAX ? INVALID_ARG : r->source->methods->seek(r->source, position, 0, NULL);
+}
+static u32 random_access(RandomStream *r, Byte *out, u32 denied_mode) {
+    if (!out)
+        return POINTER;
+    Stat info = {0};
+    u32 hr = r->source->methods->stat(r->source, &info, 1);
+    *out = !hr && (info.mode & 3) != denied_mode;
+    return hr;
+}
+static u32 random_readable(RandomStream *r, Byte *out) { return random_access(r, out, 1); }
+static u32 random_writable(RandomStream *r, Byte *out) { return random_access(r, out, 0); }
+
+u32 WIN(CreateRandomAccessStreamOverStream, 16)
+CreateRandomAccessStreamOverStream(Stream *s, u32 options, const void *iid, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    if (!s || !iid)
+        return POINTER;
+    if (options)
+        return options == 1 ? 0x80004001 : INVALID_ARG;
+    RandomStream *r = allocate(sizeof *r);
+    if (!r)
+        return NO_MEMORY;
+    s->methods->add(s);
+    *r = (RandomStream){random_methods, 1, s};
+    u32 hr = random_query(r, iid, out);
+    random_release(r);
+    return hr;
+}
+static u32 random_clone(RandomStream *r, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    Stream *copy = NULL;
+    u32 hr = r->source->methods->clone(r->source, &copy);
+    if (hr)
+        return hr;
+    hr = CreateRandomAccessStreamOverStream(copy, 0, random_iid, out);
+    copy->methods->release(copy);
+    return hr;
+}
+static void *const random_methods[15] = {
+    random_query, random_add, random_release, random_ids, random_name, random_trust,
+    random_size, random_resize, random_substream, random_substream, random_position,
+    random_seek, random_clone, random_readable, random_writable
+};
+u32 WIN(CreateStreamOverRandomAccessStream, 12)
+CreateStreamOverRandomAccessStream(RandomStream *r, const void *iid, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    if (!r || !iid)
+        return POINTER;
+    if (r->v != random_methods)
+        return NO_INTERFACE;
+    return r->source->methods->query(r->source, iid, out);
+}
 #endif

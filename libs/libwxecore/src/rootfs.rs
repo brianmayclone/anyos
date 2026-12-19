@@ -91,6 +91,7 @@ api-ms-win-core-handle-l1-1-0.dll
 api-ms-win-core-namedpipe-l1-1-0.dll
 shcore.dll
 api-ms-win-shcore-scaling-l1-1-1.dll
+api-ms-win-shcore-stream-winrt-l1-1-0.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -1887,6 +1888,10 @@ user32.dll!GetDpiForWindow=anyui:profile:window-dpi
 user32.dll!SetProcessDPIAware=anyui:profile:set-dpi-aware
 user32.dll!SetProcessDpiAwarenessContext=anyui:profile:set-dpi-context
 shcore.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
+shcore.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
+shcore.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
+api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
+api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
 api-ms-win-shcore-scaling-l1-1-1.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
 user32.dll!GetThreadDpiAwarenessContext=anyui:profile:thread-context
 user32.dll!SetThreadDpiAwarenessContext=anyui:profile:set-thread-context
@@ -2215,6 +2220,7 @@ const BASE_DLLS: &[&str] = &[
     "osppc.dll",
     "shcore.dll",
     "api-ms-win-shcore-scaling-l1-1-1.dll",
+    "api-ms-win-shcore-stream-winrt-l1-1-0.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the
