@@ -57,13 +57,17 @@ cover these additional workflows on x86-64.
 | `inkscape` | Open an SVG, drag a rectangle, save and export the edited file to PNG. The exported pixels matched the new position. | Complex documents and extensions |
 | `sqlitebrowser` | Create a database in Home, import CSV, run SQL and read back a committed row after restart. SQLite’s integrity check passed. | Use **Alt+F** and the arrow keys to select **Import**. The [pointer can miss the submenu](https://github.com/brianmayclone/anyos/issues/766). |
 | `kicad` | Create a project, edit and save a two-pad PCB, then rotate and zoom the board in 3D. | The test covered a copper trace, drill holes and silkscreen. Component models and hardware acceleration remain unverified. |
-| `kdenlive` | With a D-Bus session, the editor opens with its timeline, clip and project monitors and audio mixer. | Editing and export remain unverified. |
+| `kdenlive` | Import a clip, insert its video and audio on the timeline and render an H.264/AAC MP4. | [Frame count](https://github.com/brianmayclone/anyos/issues/773) and [exit after rendering](https://github.com/brianmayclone/anyos/issues/774) need further checks. |
 
 Kdenlive requires a [session bus](https://github.com/brianmayclone/anyos/issues/750).
 LXE starts it automatically when you open the installed desktop entry with
 `lxe desktop-run org.kde.kdenlive.desktop`. The first launch
 reports missing MediaInfo and Frei0r packages. Choose **OK** to continue
 without their optional features.
+
+The 320 × 240 test clip contained 50 frames at 25 fps. The editor export
+decoded to 49 distinct frames. A direct MLT render retained all 50. Both
+files contained the original 440 Hz tone.
 
 ### DaVinci Resolve Free
 
