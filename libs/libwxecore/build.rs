@@ -68,10 +68,16 @@ fn build_graphics() {
     // Ordinal comparisons map one UTF-16 code unit at a time. Never expand
     // a character into multiple units or consult the build host's locale.
     let mut uppercase = String::new();
+    let mut lowercase = String::new();
     for code in 128..=u16::MAX as u32 {
         let Some(ch) = char::from_u32(code) else {
             continue;
         };
+        let mut lower = ch.to_lowercase();
+        let first = lower.next().unwrap();
+        if first != ch && first.len_utf16() == 1 && lower.next().is_none() {
+            lowercase.push_str(&format!("{{{code},{}}},\n", first as u32));
+        }
         let mut mapped = ch.to_uppercase();
         let upper = mapped.next().unwrap();
         if upper != ch && upper.len_utf16() == 1 && mapped.next().is_none() {
@@ -79,6 +85,7 @@ fn build_graphics() {
         }
     }
     std::fs::write(dir.join("uppercase.inc"), uppercase).unwrap();
+    std::fs::write(dir.join("lowercase.inc"), lowercase).unwrap();
     let mut link = Command::new(&linker);
     link.current_dir(&dir).args([
         "/dll",

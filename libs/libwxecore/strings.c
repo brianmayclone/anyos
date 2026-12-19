@@ -91,13 +91,9 @@ EXPORT int _wdupenv_s(Unit **out, size_t *length, const Unit *name) {
     return need ? (*_errno() = 34) : 0;
 }
 
-Unit wxe_uppercase(Unit c) {
-    if (c < 128)
-        return c >= 'a' && c <= 'z' ? c - 32 : c;
-    static const struct { Unit from, to; } table[] = {
-#include "uppercase.inc"
-    };
-    size_t lo = 0, hi = sizeof table / sizeof *table;
+typedef struct { Unit from, to; } CaseMap;
+static Unit mapped_case(Unit c, const CaseMap *table, size_t hi) {
+    size_t lo = 0;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         if (table[mid].from < c)
@@ -109,6 +105,42 @@ Unit wxe_uppercase(Unit c) {
     }
     return c;
 }
+
+Unit wxe_uppercase(Unit c) {
+    if (c < 128)
+        return c >= 'a' && c <= 'z' ? c - 32 : c;
+    static const CaseMap table[] = {
+#include "uppercase.inc"
+    };
+    return mapped_case(c, table, sizeof table / sizeof *table);
+}
+
+static Unit lowercase(Unit c) {
+    if (c < 128)
+        return c >= 'A' && c <= 'Z' ? c + 32 : c;
+    static const CaseMap table[] = {
+#include "lowercase.inc"
+    };
+    return mapped_case(c, table, sizeof table / sizeof *table);
+}
+
+static int checked_case(Unit *text, size_t cap, int upper) {
+    if (!text || !cap)
+        return (*_errno() = 22);
+    size_t n = 0;
+    while (n < cap && text[n])
+        ++n;
+    if (n == cap) {
+        text[0] = 0;
+        return (*_errno() = 34);
+    }
+    for (size_t i = 0; i < n; ++i)
+        text[i] = upper ? wxe_uppercase(text[i]) : lowercase(text[i]);
+    return 0;
+}
+
+EXPORT int _wcsupr_s(Unit *text, size_t cap) { return checked_case(text, cap, 1); }
+EXPORT int _wcslwr_s(Unit *text, size_t cap) { return checked_case(text, cap, 0); }
 
 #ifndef _M_IX86
 EXPORT Unit RtlUpcaseUnicodeChar(Unit c) { return wxe_uppercase(c); }
