@@ -96,7 +96,7 @@ static int test_effects(D2Object *ctx) {
 }
 
 // An application-supplied effect. It keeps its context through unregister,
-// binds a float property, and passes its sole input to the output.
+// binds a float property, tests pass-through, then installs one blend node.
 static D2Object *held_context;
 static unsigned author_refs;
 static float intensity;
@@ -117,6 +117,27 @@ static unsigned test_impl_init(D2Object *self, D2Object *context, D2Object *grap
         D2_FN(context,5,unsigned,unsigned *,unsigned,unsigned *)(context,levels,2,&maximum) ||
         maximum != 0x9100 || D2_FN(graph,3,unsigned)(graph) != 1 ||
         !D2_FN(graph,11,unsigned,unsigned)(graph,1) || D2_FN(graph,11,unsigned,unsigned)(graph,0))
+        return 0x80004005;
+    static const unsigned node_iid[] = {0xb2efe1e7,0x4102729f,0x5f509f94,0x66f61ba2};
+    static unsigned desc[10] = {2,6,1,2,6,1,0,0,0,0};
+    D2Object *node, *other;
+    unsigned readback[10];
+    unsigned (*make)(D2Object *,unsigned,void *,D2Object **) =
+        D2_FN(context,7,unsigned,unsigned,void *,D2Object **);
+    if (!make(context,0,desc,&node) || node || make(context,2,desc,&node) ||
+        D2_FN(node,3,unsigned)(node) != 2 ||
+        !D2_FN(graph,4,unsigned,D2Object *)(graph,node) || D2_DROP(node))
+        return 0x80004005;
+    if (make(context,1,desc,&node) || D2_QUERY(node,node_iid,&other) || other != node ||
+        D2_DROP(other) != 1 || D2_FN(node,4,unsigned,unsigned,unsigned)(node,1,4))
+        return 0x80004005;
+    D2_FN(node,7,void,void *)(node,readback);
+    for (unsigned i = 0; i < 10; ++i) if (readback[i] != desc[i]) return 0x80004005;
+    readback[1] = 1;
+    D2_FN(node,6,void,void *)(node,readback);
+    readback[1] = 0;
+    D2_FN(node,7,void,void *)(node,readback);
+    if (readback[1] != 1 || D2_FN(graph,4,unsigned,D2Object *)(graph,node) || D2_DROP(node) != 1)
         return 0x80004005;
     D2_FN(context,1,unsigned)(context);
     held_context = context;
