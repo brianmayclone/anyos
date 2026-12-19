@@ -42,6 +42,11 @@ static int user_environment_test(void) {
     KeyId register_key = GetProcAddress(slc, "SLInstallProofOfPurchase");
     unsigned (__stdcall *remove_key)(uintptr_t, const void *) =
         GetProcAddress(slc, "SLUninstallProofOfPurchase");
+    unsigned (__stdcall *offline_id)(uintptr_t, const void *, uint16_t **) =
+        GetProcAddress(slc, "SLGenerateOfflineInstallationId");
+    unsigned (__stdcall *offline_deposit)(uintptr_t, const void *, const uint16_t *, const uint16_t *) =
+        GetProcAddress(slc, "SLDepositOfflineConfirmationId");
+    uint16_t *out_id = (uint16_t *)1;
     unsigned missing[4] = {23,24,25,26};
     typedef unsigned (__stdcall *PolicyInfo)(uintptr_t, const uint16_t *, unsigned *, unsigned *, void **);
     PolicyInfo policy_info = GetProcAddress(slc, "SLGetPolicyInformation");
@@ -82,6 +87,10 @@ static int user_environment_test(void) {
         dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
         info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
         !finish || !status || connect(0) != 0x80070057u || connect(&context) || !context ||
+        !offline_id || !offline_deposit || offline_id(context,missing,&out_id) != 0xc004f014u ||
+        out_id || offline_id(context,0,&out_id) != 0x80070057u ||
+        offline_deposit(context,missing,L"test",L"absent") != 0xc004f014u ||
+        offline_deposit(context,missing,L"",L"absent") != 0x80070057u ||
         !remove_key || remove_key(context,missing) != 0xc004f014u ||
         remove_key(context,0) != 0x80070057u || remove_key(0,missing) != 0x80070057u ||
         !register_key || register_key(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
@@ -151,6 +160,9 @@ static int user_environment_test(void) {
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
     finish = GetProcAddress(spp, "SLClose");
+    offline_id = GetProcAddress(spp, "SLGenerateOfflineInstallationId");
+    offline_deposit = GetProcAddress(spp, "SLDepositOfflineConfirmationId");
+    out_id = (uint16_t *)1;
     remove_key = GetProcAddress(spp, "SLUninstallProofOfPurchase");
     register_key = GetProcAddress(spp, "SLInstallProofOfPurchase");
     key_id = GetProcAddress(spp, "SLGetPKeyId");
@@ -165,6 +177,10 @@ static int user_environment_test(void) {
     deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
     if (!spp || !finish || !deposit || deposit(0) != 0x80070057u || !connect ||
         connect(&context) || !context || !consume || consume(context,app_id,sku_id,0,0) != 0xc004f015u ||
+        !offline_id || !offline_deposit || offline_id(context,missing,&out_id) != 0xc004f014u ||
+        out_id || offline_id(context,0,&out_id) != 0x80070057u ||
+        offline_deposit(context,missing,L"test",L"absent") != 0xc004f014u ||
+        offline_deposit(context,missing,L"",L"absent") != 0x80070057u ||
         !remove_key || remove_key(context,missing) != 0xc004f014u ||
         remove_key(context,0) != 0x80070057u || remove_key(0,missing) != 0x80070057u ||
         !register_key || register_key(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||

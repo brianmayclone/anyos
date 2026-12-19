@@ -223,14 +223,19 @@ SLConsumeRight(Handle id, const void *app, const void *sku, const u16 *right, vo
     return 0xc004f013u; // SL_E_RIGHT_NOT_GRANTED
 }
 
+// A provider capability query alone must never return a key identifier,
+// authorize an operation or change persistent licensing state. No key or
+// offline activation data leaves the client process.
+static u32 unavailable_key_operation(Handle id) {
+    u32 result = request(id, PKEY_PROVIDER, NULL, 0, NULL);
+    return result ? result : 0x80004001u;
+}
+
 static u32 check_key_provider(Handle id, const u16 *algorithm, const u16 *key, u32 bytes,
                               const void *extra, void *out) {
     if (!out || !algorithm || !*algorithm || !key || !*key || (!!bytes != !!extra))
         return BAD_ARGUMENT;
-    // The document worker has no product key store. Only ask whether a
-    // provider exists. No key material leaves the calling process.
-    u32 result = request(id, PKEY_PROVIDER, NULL, 0, NULL);
-    return result ? result : 0x80004001u; // No ID without a provider lookup.
+    return unavailable_key_operation(id);
 }
 
 u32 WIN(SLGetPKeyId, 24)
@@ -252,8 +257,23 @@ SLUninstallProofOfPurchase(Handle id, const void *key_id) {
     if (!key_id) return BAD_ARGUMENT;
     // A product key is not a license document. Do not remove a document
     // with an equal identifier or infer removal from a provider check.
-    u32 result = request(id, PKEY_PROVIDER, NULL, 0, NULL);
-    return result ? result : 0x80004001u;
+    return unavailable_key_operation(id);
+}
+
+u32 WIN(SLGenerateOfflineInstallationId, 12)
+SLGenerateOfflineInstallationId(Handle id, const void *sku, u16 **out) {
+    if (!out) return BAD_ARGUMENT;
+    *out = NULL;
+    if (!sku) return BAD_ARGUMENT;
+    return unavailable_key_operation(id);
+}
+
+u32 WIN(SLDepositOfflineConfirmationId, 16)
+SLDepositOfflineConfirmationId(Handle id, const void *sku, const u16 *installation,
+                               const u16 *confirmation) {
+    if (!sku || !installation || !*installation || !confirmation || !*confirmation)
+        return BAD_ARGUMENT;
+    return unavailable_key_operation(id);
 }
 
 // This session has not acquired a trusted application policy. Check the
