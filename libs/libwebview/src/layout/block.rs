@@ -19,6 +19,20 @@ use super::{
     textarea_should_use_single_line_search, BoxType, FormFieldKind, LayoutBox,
 };
 
+// CSS percentage padding on all four sides uses the containing inline size.
+fn resolve_box_padding(style: &ComputedStyle, padding_pct_basis: i32) -> super::Edges {
+    let resolve_padding = |px: i32, pct: Option<i32>| -> i32 {
+        pct.map(|v| (padding_pct_basis as i64 * v as i64 / 10000) as i32)
+            .unwrap_or(px)
+    };
+    edges_from(
+        resolve_padding(style.padding_top, style.padding_top_pct),
+        resolve_padding(style.padding_right, style.padding_right_pct),
+        resolve_padding(style.padding_bottom, style.padding_bottom_pct),
+        resolve_padding(style.padding_left, style.padding_left_pct),
+    )
+}
+
 fn resolve_definite_block_calc(calc: (i32, i32), containing_height: i32) -> Option<i32> {
     let (px100, pct100) = calc;
     if pct100 != 0 && containing_height <= 0 {
@@ -384,16 +398,7 @@ pub(super) fn build_block_internal(
         available_width
     }
     .max(0);
-    let resolve_padding = |px: i32, pct: Option<i32>| -> i32 {
-        pct.map(|v| (padding_pct_basis as i64 * v as i64 / 10000) as i32)
-            .unwrap_or(px)
-    };
-    bx.padding = edges_from(
-        resolve_padding(style.padding_top, style.padding_top_pct),
-        resolve_padding(style.padding_right, style.padding_right_pct),
-        resolve_padding(style.padding_bottom, style.padding_bottom_pct),
-        resolve_padding(style.padding_left, style.padding_left_pct),
-    );
+    bx.padding = resolve_box_padding(style, padding_pct_basis);
 
     // ---- Width resolution ----
     let horizontal_border = bx.border_left_width + bx.border_right_width;
@@ -1768,12 +1773,7 @@ pub(super) fn build_pseudo_element_box(
         pb.border_bottom_right_radius = ps.border_bottom_right_radius;
         pb.border_bottom_left_radius = ps.border_bottom_left_radius;
         pb.border_radius = ps.border_radius;
-        pb.padding = super::edges_from(
-            ps.padding_top,
-            ps.padding_right,
-            ps.padding_bottom,
-            ps.padding_left,
-        );
+        pb.padding = resolve_box_padding(ps, available_w.max(0));
         let (pmargin_top, pmargin_right, pmargin_bottom, pmargin_left) =
             resolve_margins(ps, available_w);
         pb.margin = super::edges_from(pmargin_top, pmargin_right, pmargin_bottom, pmargin_left);
@@ -1812,24 +1812,28 @@ pub(super) fn build_pseudo_element_box(
             pb.width = available_w;
         }
 
-        // Determine box height
-        if let Some(h) = ps.height {
-            pb.height = h;
-        } else if has_text {
-            pb.height = pb.padding.top + pb.padding.bottom + fs + 4;
-        } else {
-            pb.height = pb.padding.top + pb.padding.bottom + border2;
-        }
+        // A zero content height still reserves percentage padding. This
+        // is the classic responsive-media pattern for a generated block.
+        let non_content = pb.padding.top + pb.padding.bottom + border2;
+        let outer_height = |h: i32| match ps.box_sizing {
+            BoxSizing::BorderBox => h.max(non_content),
+            BoxSizing::ContentBox => h.saturating_add(non_content),
+        };
+        pb.height = match ps.height {
+            Some(h) => outer_height(h),
+            None if has_text => non_content + fs + 4,
+            None => non_content,
+        };
         // Apply min/max height
         if let Some(mh) = ps.max_height {
-            if pb.height > mh {
-                pb.height = mh;
+            if pb.height > outer_height(mh) {
+                pb.height = outer_height(mh);
             }
         } else if let Some((px100, pct100)) = ps.max_height_calc {
             let _ = pct100;
             let mh = px100 / 100;
-            if pb.height > mh {
-                pb.height = mh;
+            if pb.height > outer_height(mh) {
+                pb.height = outer_height(mh);
             }
         }
         let min_h = if let Some((px100, pct100)) = ps.min_height_calc {
@@ -1838,8 +1842,8 @@ pub(super) fn build_pseudo_element_box(
         } else {
             ps.min_height
         };
-        if min_h > 0 && pb.height < min_h {
-            pb.height = min_h;
+        if min_h > 0 && pb.height < outer_height(min_h) {
+            pb.height = outer_height(min_h);
         }
 
         // Add text content as inline child

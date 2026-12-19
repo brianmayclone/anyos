@@ -895,3 +895,21 @@ fn fixed_layers_share_paint_and_hit_order_across_plain_wrappers() {
         assert_eq!(view.dom().unwrap().attr(id, "id"), Some(top), "{wrapper}");
     }
 }
+
+#[test]
+fn generated_blocks_reserve_percentage_padding_for_media() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        div { position:relative; width:320px }
+        div::before { display:block; content:""; padding-top:56.25% }
+        #fixed::before { height:0 }
+        #content::before { height:10px; padding-bottom:10% }
+        #border::before { height:195px; box-sizing:border-box }
+        span { position:absolute; inset:0 }
+        </style><body><div id="auto"><span></span></div>
+        <div id="fixed"></div><div id="content"></div><div id="border"></div></body>"#);
+    for (name, height) in [("auto", 180), ("fixed", 180), ("content", 222), ("border", 195)] {
+        assert_eq!(rect(&view, name).3, height, "{name}");
+    }
+}
