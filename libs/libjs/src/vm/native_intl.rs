@@ -3,19 +3,73 @@
 //! can pass `formatter.format` directly to array operations.
 use super::{native_ctor_fn, native_fn, Vm};
 use crate::value::JsValue;
-use alloc::string::String;
+use alloc::{collections::BTreeSet, string::String, vec::Vec};
 
 pub(super) fn install(vm: &mut Vm) {
     let intl = JsValue::new_object();
-    intl.set_property(
-        "NumberFormat".into(),
-        native_ctor_fn("NumberFormat", number_format),
-    );
-    intl.set_property(
-        "DateTimeFormat".into(),
-        native_ctor_fn("DateTimeFormat", date_time_format),
-    );
+    for (name, ctor) in [
+        ("NumberFormat", native_ctor_fn("NumberFormat", number_format)),
+        ("DateTimeFormat", native_ctor_fn("DateTimeFormat", date_time_format)),
+    ] {
+        ctor.set_property(
+            "supportedLocalesOf".into(),
+            native_fn("supportedLocalesOf", supported_locales),
+        );
+        intl.set_property(name.into(), ctor);
+    }
     vm.set_global("Intl", intl);
+}
+
+// Match the formatter's language data without applying the en-US default.
+// Preserve requested subtags and first-occurrence order for supported locales.
+fn supported_locales(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let list = match args.first() {
+        Some(JsValue::String(locale)) => alloc::vec![JsValue::String(locale.clone())],
+        Some(JsValue::Array(a)) => a.borrow().elements.values().cloned().collect(),
+        Some(JsValue::Null) => {
+            vm.throw_native(vm.make_type_error("Invalid locale list"));
+            return JsValue::Undefined;
+        }
+        _ => Vec::new(),
+    };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in list {
+        if !matches!(item, JsValue::String(_) | JsValue::Object(_)) {
+            vm.throw_native(vm.make_type_error("Invalid locale identifier"));
+            return JsValue::Undefined;
+        }
+        let name = item.to_js_string().to_ascii_lowercase();
+        let mut parts = name.split('-');
+        let lang = parts.next().unwrap_or("");
+        if !(2..=8).contains(&lang.len()) || lang.len() == 4 ||
+            !lang.bytes().all(|c| c.is_ascii_alphabetic()) {
+            vm.throw_native(vm.make_range_error("Invalid language tag"));
+            return JsValue::Undefined;
+        }
+        let mut canonical = String::from(lang);
+        let mut extension = false;
+        for subtag in parts {
+            if subtag.is_empty() || subtag.len() > 8 || !subtag.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                vm.throw_native(vm.make_range_error("Invalid language subtag"));
+                return JsValue::Undefined;
+            }
+            extension |= subtag.len() == 1;
+            canonical.push('-');
+            if !extension && subtag.len() == 2 {
+                canonical.push_str(&subtag.to_ascii_uppercase());
+            } else if !extension && subtag.len() == 4 && subtag.as_bytes()[0].is_ascii_alphabetic() {
+                canonical.push_str(&subtag[..1].to_ascii_uppercase());
+                canonical.push_str(&subtag[1..]);
+            } else {
+                canonical.push_str(subtag);
+            }
+        }
+        if matches!(lang, "en" | "fr" | "es" | "de") && seen.insert(canonical.clone()) {
+            out.push(JsValue::String(canonical));
+        }
+    }
+    JsValue::new_array(out)
 }
 
 fn locale_name(args: &[JsValue]) -> &'static str {
@@ -168,6 +222,17 @@ fn format_number(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 #[cfg(test)]
 mod tests {
     use crate::JsEngine;
+    #[test]
+    fn supported_locales_filter_without_fallback() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const requested = ["de-de", "xx", "es", "DE-DE", "fr-Latn-fr", "en-us-u-ca-gregory"];
+            Intl.NumberFormat.supportedLocalesOf(requested).join(",") + "/" +
+                Intl.DateTimeFormat.supportedLocalesOf("de").join(",")
+        "#);
+        assert_eq!(value.to_js_string(), "de-DE,es,fr-Latn-FR,en-US-u-ca-gregory/de");
+    }
+
     #[test]
     fn decimal_separators_and_bound_format() {
         let mut engine = JsEngine::new();
