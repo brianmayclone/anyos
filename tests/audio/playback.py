@@ -44,7 +44,7 @@ def make_iso(work):
                        stdout=log, stderr=subprocess.STDOUT, check=True)
 
 
-def play(args, work, card):
+def play(args, work, card, *, devices=None):
     image_format = "qcow2" if args.image.suffix == ".qcow2" else "raw"
     log = work / (card + ".log")
     wav = work / (card + ".wav")
@@ -58,7 +58,8 @@ def play(args, work, card):
                "-drive", f"if=none,id=tones,format=raw,media=cdrom,readonly=on,file={work/'audio.iso'}",
                "-device", "ide-cd,drive=tones,bus=ahci0.1",
                "-audiodev", f"wav,id=wav0,path={wav},out.frequency=48000,out.channels=2,out.format=s16",
-               *CARDS[card], "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off"]
+               *(CARDS[card] if devices is None else devices),
+               "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off"]
         with (work / (card + ".qemu.log")).open("w") as qlog, subprocess.Popen(
                 cmd, stdout=qlog, stderr=subprocess.STDOUT) as proc:
             try:

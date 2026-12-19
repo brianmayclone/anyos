@@ -125,3 +125,116 @@ fn require_frequency_control_for_multiple_rates() {
             .set_rate
     );
 }
+
+fn uac2() -> Vec<u8> {
+    let mut raw = vec![
+        9, 2, 0, 0, 2, 1, 0, 128, 50, 8, 11, 4, 2, 1, 0, 32, 0, 9, 4, 4, 0, 0, 1, 1, 32, 0, 9, 36,
+        1, 0, 2, 1, 34, 0, 0, 8, 36, 10, 7, 7, 7, 0, 0, 17, 36, 2, 3, 1, 1, 0, 7, 2, 3, 0, 0, 0, 0,
+        0, 0, 0, 9, 4, 5, 0, 0, 1, 2, 32, 0, 9, 4, 5, 1, 1, 1, 2, 32, 0, 16, 36, 1, 3, 0, 1, 1, 0,
+        0, 0, 2, 3, 0, 0, 0, 0, 6, 36, 2, 1, 2, 16, 7, 5, 1, 13, 192, 0, 4, 8, 37, 1, 0, 0, 0, 0,
+        0,
+    ];
+    raw[2] = raw.len() as u8;
+    raw
+}
+
+#[test]
+fn uac2_binds_only_its_own_stream_terminal_and_clock() {
+    let raw = uac2();
+    let mode = format::select(&raw, true).unwrap();
+    assert_eq!((mode.interface, mode.alternate, mode.endpoint), (5, 1, 1));
+    let clock = mode.clock.unwrap();
+    assert_eq!(clock.index, 0x704);
+    assert!(clock.writable && clock.validity);
+    assert!(format::select(&raw, false).is_none());
+    for end in 0..raw.len() {
+        assert_eq!(format::select(&raw[..end], true), None);
+    }
+    for (index, value) in [
+        (12, 1),
+        (24, 0),
+        (37, 11),
+        (40, 2),
+        (46, 7),
+        (50, 1),
+        (51, 1),
+        (81, 4),
+        (84, 2),
+        (88, 1),
+        (99, 24),
+        (103, 5),
+    ] {
+        let mut bad = raw.clone();
+        bad[index] = value;
+        assert!(format::select(&bad, true).is_none(), "index {index}");
+    }
+}
+
+#[test]
+fn uac2_requires_supported_rate_step_readback_and_clock_validity() {
+    let clock = format::select(&uac2(), true).unwrap().clock.unwrap();
+    for (res, switched, valid) in [
+        (100, true, true),
+        (100, false, true),
+        (128, true, true),
+        (100, true, false),
+    ] {
+        let mut wrote = false;
+        let result = clock.prepare(|request, selector, write, data| {
+            match (request, selector, write) {
+                (1, 1, false) => data.copy_from_slice(
+                    &if wrote && switched {
+                        48000u32
+                    } else {
+                        44100u32
+                    }
+                    .to_le_bytes(),
+                ),
+                (2, 1, false) => {
+                    let mut full = vec![1, 0];
+                    for n in [44100u32, 96000, res] {
+                        full.extend(n.to_le_bytes());
+                    }
+                    data.copy_from_slice(&full[..data.len()]);
+                }
+                (1, 1, true) => {
+                    assert_eq!(data, &48000u32.to_le_bytes());
+                    wrote = true;
+                }
+                (1, 2, false) => data[0] = valid as u8,
+                _ => panic!(),
+            }
+            Ok(())
+        });
+        assert_eq!(wrote, res == 100);
+        assert_eq!(result.is_ok(), res == 100 && switched && valid);
+    }
+}
+
+#[test]
+fn uac2_fixed_clocks_are_read_only() {
+    let clock = format::uac2::Clock {
+        index: 7,
+        writable: false,
+        validity: false,
+    };
+    for hz in [44100u32, 48000] {
+        let result = clock.prepare(|request, selector, write, data| {
+            assert_eq!((request, selector, write), (1, 1, false));
+            data.copy_from_slice(&hz.to_le_bytes());
+            Ok(())
+        });
+        assert_eq!(result.is_ok(), hz == 48000);
+    }
+}
+
+#[test]
+fn active_uac2_reports_one_bounded_pcm_mode() {
+    let mut row = [0xaa; 25];
+    assert_eq!(format::active_uac2(&uac2(), true, &mut row[..23]), 0);
+    assert_eq!(row, [0xaa; 25]);
+    assert_eq!(format::active_uac2(&uac2(), true, &mut row), 24);
+    assert_eq!(&row[..8], &[3, 5, 1, 1, 1, 3, 0, 0]);
+    assert_eq!(&row[8..16], &[2, 0, 16, 0, 128, 187, 0, 0]);
+    assert_eq!(&row[22..], &[192, 0, 0xaa]);
+}

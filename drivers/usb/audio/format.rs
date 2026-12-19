@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! UAC1 Type I stereo PCM with a one millisecond service interval.
+//! UAC1/UAC2 Type I stereo PCM with a one millisecond service interval.
 //! Adaptive and synchronous sinks only. Asynchronous clocks need feedback.
+#[path = "uac2.rs"]
+pub(crate) mod uac2;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Output {
     pub interface: u8,
@@ -8,6 +11,7 @@ pub(crate) struct Output {
     pub endpoint: u8,
     pub max_packet: u16,
     pub set_rate: bool,
+    pub clock: Option<uac2::Clock>,
 }
 
 fn next<'a>(raw: &mut &'a [u8]) -> Option<&'a [u8]> {
@@ -21,6 +25,10 @@ fn next<'a>(raw: &mut &'a [u8]) -> Option<&'a [u8]> {
 }
 
 pub(crate) fn select(raw: &[u8], high: bool) -> Option<Output> {
+    select_v1(raw, high).or_else(|| uac2::select(raw, high))
+}
+
+fn select_v1(raw: &[u8], high: bool) -> Option<Output> {
     let mut raw = raw.get(..u16::from_le_bytes([*raw.get(2)?, *raw.get(3)?]) as usize)?;
     let config = next(&mut raw)?;
     if config.len() < 9 || config[1] != 2 {
@@ -116,5 +124,24 @@ pub(crate) fn select(raw: &[u8], high: bool) -> Option<Output> {
         endpoint,
         max_packet,
         set_rate: clock,
+        clock: None,
     })
+}
+
+/// Only call after successful clock negotiation. UAC2 omits rates in the
+/// streaming descriptors, so a descriptor alone is not proof of 48 kHz.
+pub(crate) fn active_uac2(raw: &[u8], high: bool, out: &mut [u8]) -> usize {
+    let Some(row) = out.get_mut(..24) else {
+        return 0;
+    };
+    let Some(mode) = select(raw, high).filter(|m| m.clock.is_some()) else {
+        return 0;
+    };
+    row.fill(0);
+    row[..6].copy_from_slice(&[3, mode.interface, mode.alternate, mode.endpoint, 1, 3]);
+    row[8..10].copy_from_slice(&2u16.to_le_bytes());
+    row[10..12].copy_from_slice(&16u16.to_le_bytes());
+    row[12..16].copy_from_slice(&48000u32.to_le_bytes());
+    row[22..24].copy_from_slice(&mode.max_packet.to_le_bytes());
+    row.len()
 }

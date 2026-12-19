@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! USB Audio Class 1.0 PCM playback using the native software mixer.
+//! USB Audio Class 1.0 and 2.0 PCM playback using the native software mixer.
 pub(super) mod format;
 use super::{xhci::iso, ControllerType, UsbDevice, UsbSpeed};
 use crate::drivers::audio::{self, AudioDriver};
@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 
 struct Playback {
     port: u8,
+    uac2: bool,
     stream: iso::Stream,
     volume: u8,
 }
@@ -26,6 +27,7 @@ pub fn probe(dev: &UsbDevice) {
         Ok(stream) => {
             audio::register_if_empty(Box::new(Playback {
                 port: dev.port,
+                uac2: mode.clock.is_some(),
                 stream,
                 volume: 80,
             }));
@@ -42,7 +44,11 @@ pub fn disconnect(dev: &UsbDevice) {
 
 impl AudioDriver for Playback {
     fn name(&self) -> &str {
-        "USB Audio (UAC1)"
+        if self.uac2 {
+            "USB Audio (UAC2)"
+        } else {
+            "USB Audio (UAC1)"
+        }
     }
     fn usb_port(&self) -> Option<u8> {
         Some(self.port)

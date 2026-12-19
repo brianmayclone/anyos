@@ -43,11 +43,12 @@ einem Übergang bis zu 10 ms verlieren.
 | AC’97 | 600 ms | 600 ms | 600 ms | 390 ms |
 | Intel HDA Output | 600 ms | 600 ms | 600 ms | 390 ms |
 | ICH9 HDA Duplex | 600 ms | 600 ms | 600 ms | 390 ms |
-| USB Audio nach erneutem Anschluss | 600 ms | 600 ms | 600 ms | 400 ms |
+| USB Audio 1.0 nach erneutem Anschluss | 600 ms | 600 ms | 600 ms | 400 ms |
+| USB Audio 2.0 mit Taktwechsel | 600 ms | 600 ms | 600 ms | 400 ms |
 
 ## USB Audio an xHCI
 
-Der USB-Test trennt den ersten virtuellen Lautsprecher während der Ausgabe.
+Der UAC1-Test trennt den ersten virtuellen Lautsprecher während der Ausgabe.
 Der erste Aufruf von `play` muss enden, und ein weiterer Versuch muss das
 fehlende Gerät erkennen. Danach verbindet der Test einen neuen Lautsprecher
 am selben Port. Erst dieser zweite Lautsprecher schreibt in die WAV-Datei.
@@ -55,18 +56,27 @@ Die Spektralanalyse prüft damit auch, ob alte Audiodaten erneut abgespielt werd
 
 ```sh
 python3 tests/audio/playback.py --card usb --image build/anyos-uefi.img
+python3 tests/audio/uac2.py --image build/anyos-uefi.img
 rustc --edition 2021 --test tests/audio/usb.rs -o build/audio-usb-test
 build/audio-usb-test
 rustc --edition 2021 --test tests/audio/mixer.rs -o build/audio-mixer-test
 build/audio-mixer-test
 ```
 
+Der UAC2-Test stellt über einen lokalen Unix-Socket einen synthetischen
+High-Speed-Lautsprecher bereit. QEMU benötigt dafür `usb-redir`. Der
+Lautsprecher startet mit 44,1 kHz. Der Treiber fragt die unterstützten
+Frequenzen ab, stellt über die AudioControl-Schnittstelle 48 kHz ein und
+liest Frequenz und Gültigkeit zurück. Der Test schreibt die Nutzdaten
+der isochronen Pakete in `uac2-packets.wav` und prüft das Spektrum. Er
+verwendet keine USB-Geräte des Hosts.
+
 Der Treiber übernimmt die Ausgabe, wenn noch kein Ausgabegerät aktiv ist.
-Er benötigt UAC1 mit 48 kHz, Stereo, 16 Bit PCM, einem adaptiven oder
-synchronen OUT-Endpunkt und einem Übertragungsintervall von 1 ms. Der
-Gasttest deckt Full Speed am xHCI-Root-Port ab. Bei High Speed prüft der
-Hosttest die Deskriptoren. Asynchrone DACs mit Feedback-Endpunkt, UAC2
-und USB-Aufnahme gehören noch nicht zum Wiedergabepfad.
+Er benötigt 48 kHz, Stereo, 16 Bit PCM, einen adaptiven oder synchronen
+OUT-Endpunkt und ein Übertragungsintervall von 1 ms. Der Gasttest deckt
+UAC1 mit Full Speed und UAC2 mit High Speed am xHCI-Root-Port ab.
+UAC2 benötigt eine direkt zugeordnete Taktquelle. Taktumschalter,
+asynchrone DACs mit Feedback-Endpunkt und USB-Aufnahme sind noch offen.
 
 ## Treiberverhalten und Grenzen
 

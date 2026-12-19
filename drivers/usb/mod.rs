@@ -2,7 +2,7 @@
 //!
 //! Supports UHCI (USB 1.x, I/O port based), EHCI (USB 2.0, MMIO based),
 //! and xHCI (USB 3.x/2.0/1.x, MMIO based).
-//! Class drivers: HID, Mass Storage, Hub, CDC-ACM, CDC-ECM, UAC1 playback.
+//! Class drivers: HID, Mass Storage, Hub, CDC-ACM, CDC-ECM, UAC1/UAC2 playback.
 
 mod class;
 pub mod audio;
@@ -146,7 +146,17 @@ pub fn register_device(dev: UsbDevice) {
 pub fn media_devices(out: &mut [u8]) -> usize {
     let mut used = 0;
     for dev in USB_DEVICES.lock().iter() {
-        let n = media::discover(&dev.config_raw, &mut out[used..]) * media::RECORD;
+        let mut n = media::discover(&dev.config_raw, &mut out[used..]) * media::RECORD;
+        if dev.controller == ControllerType::Xhci
+            && dev.interfaces.iter().any(|i| i.class == 1 && i.protocol == 0x20)
+            && crate::drivers::audio::with_audio(|d| d.usb_port()) == Some(Some(dev.port))
+        {
+            n += audio::format::active_uac2(
+                &dev.config_raw,
+                dev.speed == UsbSpeed::High,
+                &mut out[used + n..],
+            );
+        }
         for row in out[used..used + n].chunks_exact_mut(media::RECORD) {
             row[16..18].copy_from_slice(&dev.vendor_id.to_le_bytes());
             row[18..20].copy_from_slice(&dev.product_id.to_le_bytes());

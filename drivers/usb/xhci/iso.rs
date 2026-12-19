@@ -67,6 +67,29 @@ pub(in crate::drivers::usb) fn open(addr: u8, high: bool, mode: Output) -> Resul
     if ctrl.slots[idx].endpoints[dci].is_some() {
         return Err("endpoint busy");
     }
+    if let Some(clock) = mode.clock {
+        clock.prepare(|request, selector, write, bytes| {
+            let setup = SetupPacket {
+                bm_request_type: if write { 0x21 } else { 0xa1 },
+                b_request: request,
+                w_value: (selector as u16) << 8,
+                w_index: clock.index,
+                w_length: bytes.len() as u16,
+            };
+            if write {
+                if ctrl.control_out(idx, &setup, bytes)? != bytes.len() {
+                    return Err("UAC2: short clock write");
+                }
+            } else {
+                let data = ctrl.control(idx, &setup)?;
+                if data.len() != bytes.len() {
+                    return Err("UAC2: short clock reply");
+                }
+                bytes.copy_from_slice(data);
+            }
+            Ok(())
+        })?;
+    }
     let id = ctrl.slots[idx].id;
     let attachment = ctrl.slots[idx].attachment;
     let highest = ctrl.slots[idx]
