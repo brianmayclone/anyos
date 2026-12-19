@@ -28,3 +28,29 @@ static int test_dwrite(void) {
     D2_DROP(f);
     return D2_DROP(t) == 0;
 }
+
+static int test_dwrite_layout(void) {
+    static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
+    static const unsigned layout[] = {0x53737037,0x410b6d14,0x180bfe9b,0x6109b72b};
+    unsigned (*make)(unsigned, const void *, D2Object **) =
+        GetProcAddress(LoadLibraryA("dwrite.dll"), "DWriteCreateFactory");
+    D2Object *f, *fmt, *l, *copy;
+    if (!make || make(1, factory, &f) ||
+        D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
+              const void *, D2Object **)(f, L"Segoe UI", NULL, 400, 0, 5, 16.f, L"de-DE", &fmt)) return 0;
+    uint16_t text[] = {'T','e','s','t',' ','M','a','i','l'};
+    if (D2_FN(f, 19, unsigned, void *, unsigned, D2Object *, float, float, float, void *, int, D2Object **)
+            (f, text, 9, fmt, 200.f, 100.f, 1.f, NULL, 0, &l) ||
+        D2_QUERY(l, layout, &copy) || l != copy || D2_DROP(copy) != 1 || D2_DROP(fmt) || D2_DROP(f)) return 0;
+    text[0] = 0;
+    float width;
+    struct { float left, top, width, trailing, height, maxw, maxh; unsigned depth, lines; } m;
+    struct { unsigned length, spaces, newline; float height, baseline; int trimmed; } line;
+    unsigned count;
+    if (D2_FN(l, 63, unsigned, float *)(l, &width) || width <= 0 ||
+        D2_FN(l, 60, unsigned, void *)(l, &m) || m.width <= width || m.height <= 0 || m.lines != 1 ||
+        D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, NULL, 0, &count) != 0x8007007a || count != 1 ||
+        D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, &line, 1, &count) || line.length != 9 ||
+        D2_FN(l, 28, unsigned, float)(l, width) || D2_FN(l, 60, unsigned, void *)(l, &m) || m.lines != 2) return 0;
+    return D2_DROP(l) == 0;
+}

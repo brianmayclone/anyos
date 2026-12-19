@@ -2,7 +2,8 @@
 // DirectWrite objects share WXEGDI's heap and the Win64 COM calling convention.
 static const Guid dw_factory_id = {0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48}};
 static const Guid dw_format_id = {0x9c906818,0x31d7,0x4fd3,{0xa1,0x51,0x7c,0x5e,0x22,0x5d,0xb5,0x5a}};
-static const void *const dw_factory[24], *const dw_format[28];
+static const Guid dw_layout_id = {0x53737037,0x6d14,0x410b,{0x9b,0xfe,0x0b,0x18,0x2b,0xb7,0x09,0x61}};
+static const void *const dw_factory[24], *const dw_format[28], *const dw_layout[67];
 typedef struct { unsigned granularity, delimiter, count; } DwTrim;
 typedef struct {
     Object base;
@@ -13,14 +14,17 @@ typedef struct {
     unsigned line_mode;
     float line, baseline;
     unsigned family_len, locale_len;
-    uint16_t names[];
+    float width, height, scale;
+    unsigned length;
+    uint16_t names[]; // family, locale, then layout text (all in the same allocation)
 } DwFormat;
 static Hr dw_unsupported(void) { return 0x80004001; }
 static Hr dw_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return BAD_ARG;
-    if (!same(iid, &unknown) && !same(iid, o->methods == dw_factory ? &dw_factory_id : &dw_format_id))
+    if (!same(iid, &unknown) && !(o->methods == dw_layout && same(iid, &dw_layout_id)) &&
+        !same(iid, o->methods == dw_factory ? &dw_factory_id : &dw_format_id))
         return NO_INTERFACE;
     retain(o);
     *out = o;
@@ -127,11 +131,12 @@ static Hr dw_locale(DwFormat *f, uint16_t *out, unsigned cap) {
     dw_get_family_len, dw_family, dw_get_weight, dw_get_style, dw_get_stretch, dw_get_size, \
     dw_get_locale_len, dw_locale
 static const void *const dw_format[] = { DW_FORMAT_METHODS };
+#include "dwrite_layout.h"
 #undef DW_FORMAT_METHODS
 #define DW_U dw_unsupported
 static const void *const dw_factory[] = {
     dw_query, retain, release, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
-    dw_create_format, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U
+    dw_create_format, DW_U, DW_U, dw_create_layout, dw_gdi_layout, DW_U, DW_U, DW_U, DW_U
 };
 #undef DW_U
 __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {

@@ -254,6 +254,7 @@ int test_d2d(int visible) {
         hwnd = CreateWindowExW(0, atom, L"Direct2D", 0x90000000, 0, 0, 256, 160, 0, 0, 0, NULL);
         if (!atom || !hwnd || !(dc = get_dc(hwnd))) return 106;
         if (!test_dwm(hwnd)) return 162;
+        if (!test_dwrite_layout()) return 233;
         D2Window w = {hwnd, 32, 32, 0, 0};
         D2Size s = {256, 160};
         if (D2_FN(f, 14, unsigned, D2Props *, D2Window *, D2Object **)(f, &props, &w, &t) ||

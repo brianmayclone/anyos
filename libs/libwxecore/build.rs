@@ -17,6 +17,7 @@ fn main() {
     println!("cargo:rerun-if-changed=d2d_graph.h");
     println!("cargo:rerun-if-changed=d2d_bitmap.h");
     println!("cargo:rerun-if-changed=dwrite.h");
+    println!("cargo:rerun-if-changed=dwrite_layout.h");
     println!("cargo:rerun-if-changed=d2d_author.h");
     println!("cargo:rerun-if-changed=dxgi_surface.h");
     println!("cargo:rerun-if-changed=d3d_surface.h");
