@@ -35,13 +35,14 @@ uint16_t ATOM_API(GlobalDeleteAtom, 4) GlobalDeleteAtom(uint16_t atom) {
 unsigned ATOM_API(GlobalGetAtomNameW, 12) GlobalGetAtomNameW(uint16_t id, uint16_t *out, int size) {
     return WxeGlobalAtom(4, id, (uintptr_t)out, size);
 }
-unsigned ATOM_API(GlobalGetAtomNameA, 12) GlobalGetAtomNameA(uint16_t id, char *out, int size) {
+#include "local_atoms.h"
+static unsigned atom_name_ansi(uint16_t id, char *out, int size, int local) {
     if (!out || size <= 0) {
         SetLastError(87);
         return 0;
     }
     uint16_t wide[256];
-    unsigned n = GlobalGetAtomNameW(id, wide, 256);
+    unsigned n = local ? GetAtomNameW(id, wide, 256) : GlobalGetAtomNameW(id, wide, 256);
     if (!n)
         return 0;
     char bytes[1024];
@@ -52,5 +53,11 @@ unsigned ATOM_API(GlobalGetAtomNameA, 12) GlobalGetAtomNameA(uint16_t id, char *
         out[i] = bytes[i];
     out[count] = 0;
     return count;
+}
+unsigned ATOM_API(GlobalGetAtomNameA, 12) GlobalGetAtomNameA(uint16_t id, char *out, int size) {
+    return atom_name_ansi(id, out, size, 0);
+}
+unsigned ATOM_API(GetAtomNameA, 12) GetAtomNameA(uint16_t id, char *out, int size) {
+    return atom_name_ansi(id, out, size, 1);
 }
 #undef ATOM_API

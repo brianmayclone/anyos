@@ -13,15 +13,15 @@ static int atom_cross(enum AtomAction action) {
     return id >= 0xc000 && (action != ATOM_RELEASE || !drop(id));
 }
 
-static int test_global_atoms(void) {
+static int test_atoms(int local) {
     uintptr_t base = GetModuleHandleA("kernel32.dll");
-    uint16_t (__stdcall *add)(const uint16_t *) = GetProcAddress(base, "GlobalAddAtomW");
-    uint16_t (__stdcall *find)(const uint16_t *) = GetProcAddress(base, "GlobalFindAtomW");
-    uint16_t (__stdcall *ansi)(const char *) = GetProcAddress(base, "GlobalAddAtomA");
-    uint16_t (__stdcall *find_a)(const char *) = GetProcAddress(base, "GlobalFindAtomA");
-    uint16_t (__stdcall *drop)(uint16_t) = GetProcAddress(base, "GlobalDeleteAtom");
-    unsigned (__stdcall *name)(uint16_t, uint16_t *, int) = GetProcAddress(base, "GlobalGetAtomNameW");
-    unsigned (__stdcall *name_a)(uint16_t, char *, int) = GetProcAddress(base, "GlobalGetAtomNameA");
+    uint16_t (__stdcall *add)(const uint16_t *) = GetProcAddress(base, local ? "AddAtomW" : "GlobalAddAtomW");
+    uint16_t (__stdcall *find)(const uint16_t *) = GetProcAddress(base, local ? "FindAtomW" : "GlobalFindAtomW");
+    uint16_t (__stdcall *ansi)(const char *) = GetProcAddress(base, local ? "AddAtomA" : "GlobalAddAtomA");
+    uint16_t (__stdcall *find_a)(const char *) = GetProcAddress(base, local ? "FindAtomA" : "GlobalFindAtomA");
+    uint16_t (__stdcall *drop)(uint16_t) = GetProcAddress(base, local ? "DeleteAtom" : "GlobalDeleteAtom");
+    unsigned (__stdcall *name)(uint16_t, uint16_t *, int) = GetProcAddress(base, local ? "GetAtomNameW" : "GlobalGetAtomNameW");
+    unsigned (__stdcall *name_a)(uint16_t, char *, int) = GetProcAddress(base, local ? "GetAtomNameA" : "GlobalGetAtomNameA");
     if (!add || !find || !ansi || !find_a || !drop || !name || !name_a)
         return 0;
     uint16_t text[257];
@@ -32,6 +32,10 @@ static int test_global_atoms(void) {
         text[0] != '#' || text[3] != '3' || text[4] || drop(123))
         return 0;
     uint16_t id = add(L"Probe.Name");
+    uint16_t (__stdcall *other)(const uint16_t *) =
+        GetProcAddress(base, local ? "GlobalFindAtomW" : "FindAtomW");
+    if (!other || other(L"probe.name"))
+        return 0;
     if (id < 0xc000 || ansi("PROBE.name") != id || find_a("probe.name") != id ||
         name(id, text, 11) != 10 || text[0] != 'P' || text[1] != 'r' || text[10] ||
         name_a(id, bytes, 5) != 4 || bytes[3] != 'b' || bytes[4] ||
@@ -46,6 +50,10 @@ static int test_global_atoms(void) {
     id = add(text);
     text[0] = 0x3c9;
     return id >= 0xc000 && find(text) == id && !drop(id);
+}
+
+static int test_global_atoms(void) {
+    return test_atoms(0) && test_atoms(1);
 }
 
 static int test_join_information(void) {
