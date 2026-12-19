@@ -44,8 +44,7 @@ static u16 register_class(const void *p, int wide, int extended) {
     // after registration. Publish its metadata before that thread reads it.
     lock();
     u32 atom = wide ? WxeRegisterClassW(&wc) : WxeRegisterClassA(&wc);
-    if (atom - FIRST_ATOM < COUNT)
-        classes[atom - FIRST_ATOM] = item;
+    publish_class(atom, &item);
     unlock();
     if (!atom)
         SetLastError(1410);

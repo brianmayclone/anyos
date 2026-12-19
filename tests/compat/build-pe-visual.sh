@@ -31,13 +31,16 @@ if [[ -n ${2:-} ]]; then
     for target in i686 x86_64; do
         if [[ $target == i686 ]]; then
             machine=x86
+            class_fields=()
             import_flags=(-m i386 -k)
         else
             machine=x64
+            class_fields=(GetClassLongPtrW SetClassLongPtrA)
             import_flags=(-m i386:x86-64)
         fi
-        imports kernel32 ExitProcess@4 GetModuleHandleW@4 GetStdHandle@4 WriteFile@20 Sleep@4
-        imports user32 GetClassInfoA@12 GetClassInfoW@12 GetClassInfoExA@12 GetClassInfoExW@12 GetClassNameA@12 GetClassNameW@12 GetDC@4 ReleaseDC@8 RegisterClassExW@4 UnregisterClassW@8 FindWindowExW@16 FindWindowExA@16 CreateWindowExW@48 DefWindowProcW@16 \
+        imports kernel32 GetLastError@0 ExitProcess@4 GetModuleHandleW@4 GetStdHandle@4 WriteFile@20 Sleep@4
+        imports user32 "${class_fields[@]}" GetClassLongA@8 SetClassLongW@12 \
+            GetClassInfoA@12 GetClassInfoW@12 GetClassInfoExA@12 GetClassInfoExW@12 GetClassNameA@12 GetClassNameW@12 GetDC@4 ReleaseDC@8 RegisterClassExW@4 UnregisterClassW@8 FindWindowExW@16 FindWindowExA@16 CreateWindowExW@48 DefWindowProcW@16 \
             DestroyWindow@4 ShowWindow@8 MoveWindow@24 GetWindowRect@8 SetWindowPos@28 UpdateWindow@4 InvalidateRect@12 \
             GetWindowTextW@12 DrawTextExW@24 PeekMessageW@20 DispatchMessageW@4
         imports gdi32 GetTextMetricsA@8 GetTextMetricsW@8 GetTextExtentPoint32W@16 CreateSolidBrush@4 DeleteObject@4 \

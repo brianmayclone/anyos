@@ -25,6 +25,16 @@ API(int) MoveWindow(H, int, int, int, int, int);
 API(int) UpdateWindow(H);
 API(H) GetDC(H);
 API(int) ReleaseDC(H, H);
+API(U) GetClassLongA(H, int);
+API(U) SetClassLongW(H, int, U);
+API(U) GetLastError(void);
+#ifdef _M_X64
+API(H) GetClassLongPtrW(H, int);
+API(H) SetClassLongPtrA(H, int, H);
+#else
+#define GetClassLongPtrW GetClassLongA
+#define SetClassLongPtrA SetClassLongW
+#endif
 API(int) GetClassInfoA(H, const char *, void *);
 API(int) GetClassInfoW(H, Text, void *);
 API(int) GetClassInfoExA(H, const char *, void *);
@@ -82,9 +92,9 @@ static H __stdcall proc(H hwnd, U m, H w, H l) {
 void mainCRTStartup(void) {
     H module = GetModuleHandleW(NULL);
 #ifdef _M_X64
-    H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"OwnerProbe", 0};
+    H wc[10] = {80, (H)proc, 12, module, 0, 0, 0, 0, (H)L"OwnerProbe", 0};
 #else
-    H wc[12] = {48, 0, (H)proc, 0, 0, module, 0, 0, 0, 0, (H)L"OwnerProbe", 0};
+    H wc[12] = {48, 0, (H)proc, 12, 0, module, 0, 0, 0, 0, (H)L"OwnerProbe", 0};
 #endif
     H atom = RegisterClassExW(wc);
     if (!atom) ExitProcess(1);
@@ -161,6 +171,16 @@ void mainCRTStartup(void) {
         FindWindowExA(0, 0, "OwnerProbe", "owner probe") != root ||
         FindWindowExW(0, 0, NULL, L"Sink") != sink ||
         FindWindowExW(0, root, (Text)atom, L"Owner probe")) ExitProcess(73);
+    // Extra class bytes are shared across HWNDs, with byte-aligned indices.
+    H sentinel = (H)UINT64_C(0x87654321abcdef98);
+    if (GetClassLongPtrW(root, 1) || SetClassLongPtrA(root, 1, sentinel) ||
+        GetClassLongPtrW(sink, 1) != sentinel || GetClassLongA(root, 1) != (U)sentinel ||
+        SetClassLongW(sink, 1, 123) != (U)sentinel || GetClassLongA(root, 1) != 123 ||
+        SetClassLongW(root, 9, 123) || GetLastError() != 1413 ||
+        SetClassLongW(root, -26, 3) || GetClassLongA(sink, -26) != 3 ||
+        SetClassLongW(sink, -26, 0) != 3 || SetClassLongPtrA(root, -12, sentinel) ||
+        GetClassLongPtrW(sink, -12) != sentinel || SetClassLongPtrA(root, -12, 0) != sentinel)
+        ExitProcess(76);
     H first = CreateWindowExW(0, L"Static", L"First", 0x40000000, 0, 0, 8, 8, root, 40, module, NULL);
     H second = CreateWindowExW(0, L"Static", L"Second", 0x40000000, 0, 0, 8, 8, root, 41, module, NULL);
     if (!first || !second || FindWindowExW(root, 0, L"static", NULL) != second ||

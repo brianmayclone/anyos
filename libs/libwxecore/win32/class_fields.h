@@ -2,7 +2,9 @@
 // Read the registered class, not the current per-window subclass procedure.
 // The kernel supplies the owning class atom for regular and helper windows.
 #pragma once
-static uintptr_t class_field(uintptr_t hwnd, int index, unsigned width) {
+// Access metadata under the same lock as registration and GetClassInfo.
+// A class's extra bytes are independent of every HWND's extra bytes.
+static uintptr_t class_field(uintptr_t hwnd, int index, unsigned width, int write, uintptr_t value) {
     u32 atom = WxeWindowClassAtom(hwnd, 1);
     if (atom - FIRST_ATOM >= COUNT) {
         SetLastError(1400); // ERROR_INVALID_WINDOW_HANDLE
@@ -10,40 +12,103 @@ static uintptr_t class_field(uintptr_t hwnd, int index, unsigned width) {
     }
     lock();
     Class *slot = &classes[atom - FIRST_ATOM];
-    const Extended *wc = &slot->wc;
+    Extended *wc = &slot->wc;
     uintptr_t result = 0;
     unsigned error = 0;
-    if (!wc->proc)
-        error = 1411; // ERROR_CLASS_DOES_NOT_EXIST
-    else switch (index) {
-    case -32: result = atom; break;
-    case -34: result = wc->small_icon; break;
-    case -26: result = wc->style; break;
-    case -24: result = wc->proc; break;
-    case -20: result = wc->class_extra; break;
-    case -18: result = wc->window_extra; break;
-    case -16: result = wc->instance; break;
-    case -14: result = wc->icon; break;
-    case -12: result = wc->cursor; break;
-    case -10: result = wc->background; break;
-    case -8: result = wc->menu < 65536 ? wc->menu : (uintptr_t)slot->menu; break;
-    default:
-        // Class bytes are zero-initialized. WXE currently exposes no setter.
-        if (index < 0 || (unsigned)index + width > (unsigned)wc->class_extra)
-            error = 1413; // ERROR_INVALID_INDEX
+    if (!wc->proc) {
+        error = 1411;
+    } else if (index >= 0) {
+        if ((unsigned)index + width > (unsigned)wc->class_extra) {
+            error = 1413;
+        } else {
+            if (write && !slot->extra) {
+                slot->extra = malloc(wc->class_extra);
+                if (slot->extra)
+                    __builtin_memset(slot->extra, 0, wc->class_extra);
+                else
+                    error = 8;
+            }
+            if (slot->extra) {
+                // Class offsets are byte offsets, including unaligned fields.
+                for (unsigned i = 0; i < width; ++i) {
+                    result |= (uintptr_t)slot->extra[index + i] << (8 * i);
+                    if (write)
+                        slot->extra[index + i] = (unsigned char)(value >> (8 * i));
+                }
+            }
+        }
+    } else {
+        Handle *field = NULL;
+        switch (index) {
+        case -32: result = atom; break;
+        case -34: field = &wc->small_icon; break;
+        case -26:
+            result = wc->style;
+            if (write) {
+                // The namespace is fixed at registration, even for style changes.
+                if ((wc->style ^ value) & 0x4000)
+                    error = 87;
+                else
+                    wc->style = (u32)value;
+            }
+            break;
+        case -24:
+            if (write && value < 65536)
+                error = 87;
+            else
+                field = &wc->proc;
+            break;
+        case -20: result = wc->class_extra; break;
+        case -18: result = wc->window_extra; break;
+        case -16: result = wc->instance; break;
+        case -14: field = &wc->icon; break;
+        case -12: field = &wc->cursor; break;
+        case -10: field = &wc->background; break;
+        case -8: result = wc->menu < 65536 ? wc->menu : (uintptr_t)slot->menu; break;
+        default: error = 1413; break;
+        }
+        if (field) {
+            result = *field;
+            if (write && width != sizeof(Handle))
+                error = 1413;
+            else if (write)
+                *field = value;
+        } else if (write && index != -26 && !error) {
+            error = 1413;
+        }
     }
     unlock();
-    if (error) SetLastError(error);
+    if (error) {
+        SetLastError(error);
+        return 0;
+    }
     return result;
 }
 
 u32 WIN(GetClassLongW, 8) GetClassLongW(uintptr_t hwnd, int index) {
-    return (u32)class_field(hwnd, index, sizeof(u32));
+    return (u32)class_field(hwnd, index, sizeof(u32), 0, 0);
 }
-
+u32 WIN(GetClassLongA, 8) GetClassLongA(uintptr_t hwnd, int index) {
+    return GetClassLongW(hwnd, index);
+}
+u32 WIN(SetClassLongW, 12) SetClassLongW(uintptr_t hwnd, int index, u32 value) {
+    return (u32)class_field(hwnd, index, sizeof(u32), 1, value);
+}
+u32 WIN(SetClassLongA, 12) SetClassLongA(uintptr_t hwnd, int index, u32 value) {
+    return SetClassLongW(hwnd, index, value);
+}
 #ifndef _M_IX86
 uintptr_t WIN(GetClassLongPtrW, 8) GetClassLongPtrW(uintptr_t hwnd, int index) {
-    return class_field(hwnd, index, sizeof(uintptr_t));
+    return class_field(hwnd, index, sizeof(uintptr_t), 0, 0);
+}
+uintptr_t WIN(GetClassLongPtrA, 8) GetClassLongPtrA(uintptr_t hwnd, int index) {
+    return GetClassLongPtrW(hwnd, index);
+}
+uintptr_t WIN(SetClassLongPtrW, 12) SetClassLongPtrW(uintptr_t hwnd, int index, uintptr_t value) {
+    return class_field(hwnd, index, sizeof(uintptr_t), 1, value);
+}
+uintptr_t WIN(SetClassLongPtrA, 12) SetClassLongPtrA(uintptr_t hwnd, int index, uintptr_t value) {
+    return SetClassLongPtrW(hwnd, index, value);
 }
 #endif
 

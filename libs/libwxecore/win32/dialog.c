@@ -67,8 +67,7 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
     u32 atom = wxe_call(wide ? 0x11b : 0x110, U(native), 0, 0, 0);
     if (!atom)
         SetLastError(1410);
-    if (atom - FIRST_ATOM < COUNT)
-        classes[atom - FIRST_ATOM] = item;
+    publish_class(atom, &item);
     unlock();
     return atom;
 }
@@ -101,6 +100,8 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     u32 icon = 0;
     if (index < 128) {
         lock();
+        binding.proc = classes[index].wc.proc;
+        proc = PTR(binding.proc);
         binding.extra_size = classes[index].wc.window_extra;
         icon = classes[index].wc.icon ? classes[index].wc.icon : classes[index].wc.small_icon;
         unlock();
