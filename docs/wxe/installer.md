@@ -204,3 +204,9 @@ uses a property set before CostFinalize to enable an extra feature.
 Explicit `ADDLOCAL` selections bypass this condition. The probe checks
 files, feature state and removal across four transactions. Conflicting
 levels and unresolved selections prevent installation before file writes.
+
+Use the same script with `--target-names` to exercise a cabinet whose
+file IDs, short aliases, target names and source directory differ. The
+probe opens a long file by its target name and removes each installation.
+WXE limits relative file paths to 220 bytes and directory components to
+54 bytes in these local transactions.

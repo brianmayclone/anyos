@@ -87,7 +87,7 @@ pub(super) fn transaction_with_publish(
         let mut parts = name.split('/').peekable();
         while let Some(part) = parts.next() {
             let folder = parts.peek().is_some();
-            if !super::safe(part) && !(name == RECEIPT && part == RECEIPT) {
+            if !super::safe_leaf(part) && !(name == RECEIPT && part == RECEIPT) {
                 return Err(UNSUPPORTED);
             }
             let path = format!("{parent}/{part}");

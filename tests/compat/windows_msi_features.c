@@ -11,11 +11,16 @@ IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #define PRODUCT L"{72EA19D2-8A74-46C9-BDE8-AB876113ADB1}"
 #define BASE L"C:\\Program Files (x86)\\MsiFeatures"
 #define MSI L"C:\\multi.msi"
+#ifdef WXE_TARGET_NAMES
+#define MAIN_FILE BASE L"\\Long target file name exceeding fifty four characters for this test.txt"
+#else
+#define MAIN_FILE BASE L"\\hello.txt"
+#endif
 static void check(const Unit *properties, int main, int extra, unsigned stage) {
     unsigned result = MsiInstallProductW(MSI, properties);
     if (result)
         ExitProcess(result);
-    if ((GetFileAttributesW(BASE L"\\hello.txt") != UINT32_MAX) != main)
+    if ((GetFileAttributesW(MAIN_FILE) != UINT32_MAX) != main)
         ExitProcess(stage + 1);
     int optional_file = extra;
 #ifdef WXE_CONDITIONAL_MSI

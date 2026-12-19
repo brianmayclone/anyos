@@ -245,9 +245,13 @@ pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
 }
 
 fn safe(name: &str) -> bool {
+    name.len() <= 54 && safe_leaf(name)
+}
+
+fn safe_leaf(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
     !name.is_empty()
-        && name.len() <= 54
+        && name.len() <= 220
         && !name.starts_with(['.', ' '])
         && !name.ends_with(['.', ' '])
         && name
@@ -257,6 +261,40 @@ fn safe(name: &str) -> bool {
         && !(stem.len() == 4
             && (stem.starts_with("COM") || stem.starts_with("LPT"))
             && stem.as_bytes()[3].is_ascii_digit())
+}
+
+// FileName uses short|long. DefaultDir can additionally specify a
+// separate source after a colon. Embedded cabinets are keyed by file ID,
+// so neither the source path nor the short alias becomes a disk path.
+fn target_name(name: &str, directory: bool) -> Option<&str> {
+    fn leaf(field: &str) -> Option<&str> {
+        let target = match field.split_once('|') {
+            Some((alias, long)) => {
+                if alias.len() > 12 || !safe(&alias.replace('~', "_")) {
+                    return None;
+                }
+                long
+            }
+            None => field,
+        };
+        safe_leaf(target).then_some(target)
+    }
+    let field = if directory {
+        match name.split_once(':') {
+            Some((target, source)) => {
+                if source != "." {
+                    // A source-only field often repeats the DOS alias.
+                    leaf(&source.replace('~', "_"))?;
+                }
+                target
+            }
+            None => name,
+        }
+    } else {
+        name
+    };
+    let result = leaf(field)?;
+    (!directory || safe(result)).then_some(result)
 }
 
 fn strings(db: &Streams) -> Option<Vec<&str>> {
@@ -354,10 +392,7 @@ fn targets<'a>(
                 break;
             }
             let &(parent, name) = tree.get(dir)?;
-            if !safe(name) {
-                return None;
-            }
-            parts.push(name);
+            parts.push(target_name(name, true)?);
             dir = parent;
         }
         if dir != "ProgramFilesFolder" {
@@ -545,7 +580,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         }
         *visited = true;
         let id = text(table, 2 * r)?;
-        let file = text(table, 4 * rows + 2 * r)?;
+        let file = target_name(text(table, 4 * rows + 2 * r)?, false)?;
         let owner = text(table, 2 * rows + 2 * r)?;
         let (subdir, key, active) = paths.get(owner)?;
         if key.is_empty() || *key == id {
@@ -556,8 +591,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         } else {
             alloc::format!("{subdir}/{file}")
         };
-        if !safe(file)
-            || path.len() > 220
+        if path.len() > 220
             || files.iter().any(|(s, _)| s.eq_ignore_ascii_case(&path))
             || !matches!(
                 word(table, 14 * rows + 2 * r)?,
@@ -625,7 +659,33 @@ pub fn parse(input: &[u8]) -> Option<Package> {
 
 #[cfg(test)]
 mod cabinet_tests {
-    use super::cabinet;
+    use super::{cabinet, target_name};
+
+    #[test]
+    fn embedded_target_names() {
+        assert_eq!(
+            target_name("HELLO~1.TXT|Hello World.txt", false),
+            Some("Hello World.txt")
+        );
+        assert_eq!(
+            target_name("FOLDER~1|My Folder:FOLDER~1", true),
+            Some("My Folder")
+        );
+        assert_eq!(target_name("My Folder:.", true), Some("My Folder"));
+        for invalid in [
+            "|x",
+            "x|",
+            "x|y|z",
+            "x|../y",
+            "x|NUL.exe",
+            "..|x",
+            "x:../y",
+            "a:b:c",
+        ] {
+            assert!(target_name(invalid, true).is_none());
+        }
+        assert!(target_name("a:b", false).is_none());
+    }
 
     #[test]
     fn two_folders_and_an_alias() {

@@ -23,7 +23,13 @@ trap 'rm -rf "$work"' EXIT
     printf 'CopyFolder\tVersionNT>=600\t750\r\n' >>InstallExecuteSequence.idt
     awk 'BEGIN{FS=OFS="\t"} $1=="Example"{$5="COPIED"} $1=="Optional"{$5="NOT COPIED"} {print}' \
         Component.idt >tmp.idt
-    if [[ ${3:-} == --feature-level ]]; then
+    if [[ ${3:-} == --target-names ]]; then
+        msiinfo export multi.msi Directory >Directory.idt
+        msiinfo export multi.msi File >File.idt
+        sed -i 's/\tMsiFeatures\r$/\tMSIFEA~1|MsiFeatures:MSIFEA~1\r/' Directory.idt
+        sed -i 's/\thello.txt\t/\tHELLO~1.TXT|Long target file name exceeding fifty four characters for this test.txt\t/' File.idt
+        msibuild multi.msi -i Directory.idt -i File.idt
+    elif [[ ${3:-} == --feature-level ]]; then
         msiinfo export multi.msi Feature >Feature.idt
         awk 'BEGIN{FS=OFS="\t"} $1=="Extra"{$8="24\r"} {print}' Feature.idt >Flags.idt
         printf 'Feature_\tLevel\tCondition\r\ns38\ti2\ts255\r\nCondition\tFeature_\tLevel\r\n' >Condition.idt
@@ -64,6 +70,8 @@ trap 'rm -rf "$work"' EXIT
 cp "$work/multi.msi" "$out"
 if [[ ${3:-} == --registry ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --registry
+elif [[ ${3:-} == --target-names ]]; then
+    bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_TARGET_NAMES
 elif [[ ${3:-} == --feature-level ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_FEATURE_LEVEL
 else
