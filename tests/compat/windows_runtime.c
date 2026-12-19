@@ -101,9 +101,28 @@ IMPORT void __std_type_info_destroy_list(void *);
 #include "windows_dispatch.h"
 #include "windows_d2d.h"
 
+IMPORT int _setmbcp(int);
+IMPORT int __initialize_lconv_for_unsigned_char(void);
+IMPORT int _getmbcp(void);
+IMPORT int _configthreadlocale(int);
+IMPORT void *_create_locale(unsigned, const char *);
+IMPORT void *_wcreate_locale(unsigned, const Unit *);
+IMPORT void *_get_current_locale(void);
+IMPORT void _free_locale(void *);
 IMPORT void _lock_locales(void);
 IMPORT void _unlock_locales(void);
 IMPORT const char *setlocale(unsigned, const char *);
+
+static unsigned private_locale(void *unused) {
+    (void)unused;
+    if (_configthreadlocale(0) != 2 || _configthreadlocale(1) != 2 ||
+        _configthreadlocale(0) != 1 || setlocale(0, NULL)[0] != 'C' ||
+        !setlocale(0, ".utf8") || setlocale(0, NULL)[0] != 'e' ||
+        _setmbcp(-4) || _getmbcp() != 65001 || _setmbcp(99999) != -1 || _getmbcp() != 65001)
+        return 1;
+    // Leave the private state for the thread-exit callback.
+    return 0;
+}
 
 static unsigned change_locale(void *ready) {
     if (!SetEvent((uintptr_t)ready))
@@ -116,7 +135,7 @@ static void test_locale_lock(void) {
     uintptr_t ready = CreateEventExW(NULL, NULL, 0, 0x100002);
     _lock_locales();
     _lock_locales();
-    if (!ready || !setlocale(0, "C") || setlocale(6, ".utf8"))
+    if (!ready || __initialize_lconv_for_unsigned_char() || !setlocale(0, "C") || setlocale(6, ".utf8"))
         ExitProcess(235);
     uintptr_t thread = CreateThread(NULL, 0, change_locale, (void *)ready, 0, &id);
     if (!thread || WaitForSingleObject(ready, 5000))
@@ -129,6 +148,23 @@ static void test_locale_lock(void) {
         setlocale(0, NULL)[0] != 'e' || !setlocale(0, "C") ||
         !CloseHandle(thread) || !CloseHandle(ready))
         ExitProcess(238);
+    thread = CreateThread(NULL, 0, private_locale, NULL, 0, &id);
+    if (!thread || WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) ||
+        code || !CloseHandle(thread) || _getmbcp() || setlocale(0, NULL)[0] != 'C')
+        ExitProcess(239);
+    void *first = _create_locale(0, ".utf8");
+    void *second = _wcreate_locale(2, L"C");
+    void *current = _get_current_locale();
+    if (!first || !second || !current || first == second || first == current ||
+        _create_locale(6, "C") || _create_locale(0, NULL) || _wcreate_locale(0, L"invalid") ||
+        _configthreadlocale(3) != -1 || _configthreadlocale(1) != 2 ||
+        setlocale(0, NULL)[0] != 'C' || !setlocale(0, ".utf8") ||
+        _configthreadlocale(2) != 1 || setlocale(0, NULL)[0] != 'C')
+        ExitProcess(240);
+    _free_locale(current);
+    _free_locale(second);
+    _free_locale(first);
+    _free_locale(NULL);
 }
 
 static int test_mutex_access(void) {

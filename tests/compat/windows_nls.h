@@ -6,6 +6,8 @@ IMPORT int GetUserDefaultLocaleName(Unit *, int);
 IMPORT unsigned LocaleNameToLCID(const Unit *, unsigned);
 IMPORT int LCIDToLocaleName(unsigned, Unit *, int, unsigned);
 IMPORT int GetUserPreferredUILanguages(unsigned, unsigned *, Unit *, unsigned *);
+IMPORT int GetStringTypeA(unsigned, unsigned, const char *, int, Unit *);
+IMPORT int GetStringTypeExA(unsigned, unsigned, const char *, int, Unit *);
 IMPORT int GetStringTypeW(unsigned, const Unit *, int, Unit *);
 IMPORT int GetLocaleInfoEx(const Unit *, unsigned, Unit *, int);
 IMPORT int LCMapStringEx(const Unit *, unsigned, const Unit *, int, Unit *, int,
@@ -83,6 +85,13 @@ static void test_locale(void) {
         !GetUserPreferredUILanguages(8, &count, units, &size) || units[5] || units[6] ||
         GetLocaleInfoEx(L"de-DE", 0x20000001, (Unit *)&number, 2) != 2 || number != 0x407)
         ExitProcess(198);
+    units[4] = 0xcafe;
+    if (!GetStringTypeA(0x407, 1, "A3 \xdf", 4, units) || !(units[0] & 1) || !(units[1] & 4) ||
+        !(units[2] & 8) || !(units[3] & 2) || units[4] != 0xcafe ||
+        !GetStringTypeExA(0x409, 1, "a", -1, units) || !(units[1] & 32) ||
+        GetStringTypeA(0x407, 1, "a", 0, units) || GetLastError() != 87 ||
+        GetStringTypeExA(0x407, 0, "a", 1, units) || GetLastError() != 1004)
+        ExitProcess(199);
     if (!GetStringTypeW(1, L"A3 ß", -1, units) || !(units[0] & 1) || !(units[1] & 4) ||
         !(units[2] & 8) || !(units[3] & 2) ||
         GetStringTypeW(2, L"A", 1, units) || GetLastError() != 1004 ||

@@ -1185,6 +1185,8 @@ static int timer_test(void) {
 API u32 RegisterWindowMessageW(const uint16_t *);
 API u32 RegisterWindowMessageA(const char *);
 API int UnregisterClassW(const uint16_t *, u32);
+API int GetStringTypeA(u32, u32, const char *, int, uint16_t *);
+API int GetStringTypeExA(u32, u32, const char *, int, uint16_t *);
 API int GetStringTypeW(u32, const uint16_t *, int, uint16_t *);
 API int LCMapStringEx(const uint16_t *, u32, const uint16_t *, int, uint16_t *, int, void *, void *, u32);
 API uint16_t RegisterClassExW(const u32 *);
@@ -1539,6 +1541,13 @@ static int profile_test(void) {
         return 0;
     GetSystemInfo(info);
     char str[6] = "12";
+    buf[4] = 0xcafe;
+    if (!GetStringTypeA(0x407, 1, "A3 \xdf", 4, buf) || !(buf[0] & 1) || !(buf[1] & 4) ||
+        !(buf[2] & 8) || !(buf[3] & 2) || buf[4] != 0xcafe ||
+        !GetStringTypeExA(0x409, 1, "a", -1, buf) || !(buf[1] & 32) ||
+        GetStringTypeA(0x407, 1, "a", 0, buf) || GetLastError() != 87 ||
+        GetStringTypeExA(0x407, 0, "a", 1, buf) || GetLastError() != 1004)
+        return 0;
     if (!GetStringTypeW(1, L"A3 ß", -1, buf) || !(buf[0] & 1) || !(buf[1] & 4) || !(buf[2] & 8) ||
         !(buf[3] & 2) || !(buf[4] & 32) ||
         LCMapStringEx(L"de-DE", 0x200, L"fünf", -1, buf, 8, 0, 0, 0) != 5 || buf[0] != 'F' ||

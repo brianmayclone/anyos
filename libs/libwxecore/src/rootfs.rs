@@ -914,6 +914,8 @@ kernel32.dll!EnumSystemLocalesW=forward:wxegdi.dll!EnumSystemLocalesW
 kernel32.dll!EnumSystemLocalesEx=forward:wxegdi.dll!EnumSystemLocalesEx
 kernel32.dll!GetLocaleInfoW=forward:wxegdi.dll!GetLocaleInfoW
 kernel32.dll!AreFileApisANSI=forward:wxegdi.dll!AreFileApisANSI
+kernel32.dll!GetStringTypeA=forward:wxegdi.dll!GetStringTypeA
+kernel32.dll!GetStringTypeExA=forward:wxegdi.dll!GetStringTypeExA
 kernel32.dll!GetStringTypeW=forward:wxegdi.dll!GetStringTypeW
 kernel32.dll!GetStringTypeExW=forward:wxegdi.dll!GetStringTypeExW
 kernel32.dll!LCMapStringEx=forward:wxegdi.dll!LCMapStringEx
@@ -2283,6 +2285,10 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         .is_ok_and(|bytes| bytes.as_slice() == SCHTASKS) {
         return false;
     }
+    if !fs::read_to_vec(&installed_dll_path(config, "api-ms-win-crt-locale-l1-1-0.dll"))
+        .is_ok_and(|bytes| bytes.as_slice() == LOCALE_DLL) {
+        return false;
+    }
     if !fs::read_to_vec(&installed_dll_path(config, "wxegdi.dll"))
         .is_ok_and(|bytes| bytes.as_slice() == WXEGDI) {
         return false;
@@ -2414,6 +2420,7 @@ pub fn expected_dlls() -> &'static [&'static str] {
 }
 
 const SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
+const LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
 const WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
 const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
 
@@ -2473,7 +2480,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         let image = if *dll == "wxegdi.dll" {
             WXEGDI.to_vec()
         } else if *dll == "api-ms-win-crt-locale-l1-1-0.dll" {
-            include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll")).to_vec()
+            LOCALE_DLL.to_vec()
         } else if *dll == "secur32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/secur32.dll")).to_vec()
         } else if *dll == "oleaut32.dll" {

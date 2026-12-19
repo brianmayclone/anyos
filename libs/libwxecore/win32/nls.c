@@ -711,6 +711,51 @@ int WIN(GetStringTypeExW, 20) GetStringTypeExW(u32 locale, u32 type, const u16 *
     (void)locale; // Unicode character categories are not locale-dependent.
     return GetStringTypeW(type, s, n, out);
 }
+#ifndef _M_IX86
+__declspec(dllimport)
+#endif
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+
+// Both ANSI entry points take an LCID. Use the locale's ANSI page even on
+// PE32, whose process default is UTF-8. Only Western locales in the table
+// have a legacy page implemented by WXE (1252).
+int WIN(GetStringTypeA, 20) GetStringTypeA(u32 locale, u32 type, const char *s, int n, u16 *out) {
+    if (type != 1) {
+        SetLastError(1004);
+        return 0;
+    }
+    if (!s || !out || (const void *)s == (void *)out || !n || n < -1) {
+        SetLastError(87);
+        return 0;
+    }
+    if (locale == 0 || locale == 0x400 || locale == 0x800)
+        locale = locale == 0x800 ? 0x409 : user_language(0);
+    if (!LCIDToLocaleName(locale, NULL, 0, 0))
+        return 0;
+    switch (locale & 0x3ff) {
+    case 0x04: case 0x11: case 0x12: case 0x15: case 0x19: case 0x1f:
+        SetLastError(87);
+        return 0;
+    }
+    if (n == -1) {
+        n = lstrlenA(s);
+        if (n == INT32_MAX) {
+            SetLastError(87);
+            return 0;
+        }
+        ++n;
+    }
+    // CP1252 maps each byte to one UTF-16 unit. Classify the converted
+    // units in place without a second caller-sized allocation.
+    if (!MultiByteToWideChar(1252, 0, s, n, out, n))
+        return 0;
+    for (int i = 0; i < n; ++i)
+        out[i] = properties(out[i])->flags & 0x3ff;
+    return 1;
+}
+int WIN(GetStringTypeExA, 20) GetStringTypeExA(u32 locale, u32 type, const char *s, int n, u16 *out) {
+    return GetStringTypeA(locale, type, s, n, out);
+}
 int WIN(LCMapStringEx, 36) LCMapStringEx(const u16 *locale, u32 flags, const u16 *src, int n, u16 *out,
                                          int cap, const void *version, void *reserved, intptr_t sort) {
     n = length(src, n);

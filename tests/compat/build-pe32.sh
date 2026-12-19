@@ -160,6 +160,8 @@ EXPORTS
  ResolveLocaleName@12
  EnumSystemLocalesW@8
  EnumSystemLocalesEx@16
+ GetStringTypeA@20
+ GetStringTypeExA@20
  GetStringTypeW@16
  LCMapStringEx@36
  GetExitCodeProcess@8
