@@ -27,6 +27,11 @@ static void check_bitmaps(void) {
     H named = LoadBitmapW(module, L"LAYOUT"), copy = LoadBitmapA(module, "LAYOUT");
     H numeric = LoadBitmapW(module, (const uint16_t *)303);
     int info[8];
+    H sheet = LoadBitmapW(0, (const uint16_t *)32759);
+    if (!sheet || GetObjectW(sheet, sizeof(info), info) != sizeof(info) ||
+        info[1] != 52 || info[2] != 39 || !DeleteObject(sheet) ||
+        LoadBitmapA(module, (const char *)32759))
+        ExitProcess(25);
     if (!named || !copy || named == copy || !numeric ||
         GetObjectW(named, sizeof(info), info) != sizeof(info) || info[1] != 2 || info[2] != 1 ||
         GetObjectW(numeric, sizeof(info), info) != sizeof(info) || info[1] != 1 || info[2] != 1 ||

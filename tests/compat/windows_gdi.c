@@ -167,6 +167,16 @@ int main(void) {
   assert(GetObjectType(GetStockObject(17)) == 6);
   Handle region_type = CreateRectRgn(0, 0, 3, 5);
   assert(GetObjectType(region_type) == 8 && DeleteObject(region_type) && !GetObjectType(region_type));
+  {
+    Handle sheet = wxe_checkbox_bitmap();
+    assert(sheet && GetObjectType(sheet) == 7);
+    Image *im = &object(sheet)->image;
+    assert(im->w == 52 && im->h == 39);
+    assert(row(im, 7)[6] == 0xffffff && row(im, 7)[19] == 0);
+    assert(row(im, 19)[6] == 0xffffff && row(im, 19)[19] == 0);
+    assert(row(im, 33)[19] == 0x808080);
+    assert(DeleteObject(sheet));
+  }
   assert(GetDeviceCaps(window, 88) == 144 && GetDeviceCaps(a, 88) == 144);
   assert(!GetDeviceCaps(0, 88) && !GetDeviceCaps(453, 88));
   {

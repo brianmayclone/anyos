@@ -568,6 +568,35 @@ EXPORT Handle CreateBitmap(int w, int h, unsigned planes, unsigned depth, const 
   }
   return id;
 }
+// OBM_CHECKBOXES is a 4 by 3 strip of 13-pixel cells, also used to
+// measure classic checkboxes. Keep the system bitmap separate from
+// application RT_BITMAP identifiers and return a fresh DDB per load.
+Handle wxe_checkbox_bitmap(void) {
+  Handle id = bitmap(52, 39, 0);
+  if (!id)
+    return 0;
+  Image *sheet = &object(id)->image;
+  for (int j = 0; j < 39; ++j) {
+    Color *line = row(sheet, j);
+    int y = j % 13, kind = j / 13;
+    for (int i = 0; i < 52; ++i) {
+      int x = i % 13, state = i / 13;
+      int dx = x - 6, dy = y - 6, r2 = dx * dx + dy * dy;
+      Color fill = (state & 2) ? 0xc0c0c0 : 0xffffff;
+      Color ink = kind == 2 ? 0x808080 : 0;
+      if (kind == 1) {
+        line[i] = r2 > 36 ? 0xc0c0c0 : r2 >= 25 ? 0x404040
+                  : ((state & 1) && r2 <= 6) ? ink : fill;
+      } else {
+        int stroke = x < 6 ? x + 3 : 13 - x;
+        int check = x >= 3 && x <= 9 && y >= stroke && y <= stroke + 1;
+        line[i] = !x || !y || x == 12 || y == 12 ? 0x404040
+                  : ((state & 1) && check) ? ink : fill;
+      }
+    }
+  }
+  return id;
+}
 EXPORT Handle CreateCompatibleBitmap(Handle id, int w, int h) {
   return context(id) ? bitmap(w, h, 0) : 0;
 }
