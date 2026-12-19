@@ -4,7 +4,7 @@
 
 ## anyOS - your choice - your freedom!
 
-[Download anyOS](https://github.com/brianmayclone/anyos/releases/latest) · [Take the tour](#one-desktop-three-app-formats) · [System MCP](#local-ai-and-system-mcp) · [Performance](#performance) · [Check compatibility](#app-compatibility) · [Documentation](docs/README.md)
+[Download anyOS](https://github.com/brianmayclone/anyos/releases/latest) · [Take the tour](#one-desktop-four-app-formats) · [System MCP](#local-ai-and-system-mcp) · [Performance](#performance) · [Check compatibility](#app-compatibility) · [Documentation](docs/README.md)
 
 </div>
 
@@ -18,17 +18,18 @@ alongside them. When you need a complete guest OS, create a virtual machine in A
 This tour shows the development build in virtual machines. Features can arrive on
 `main` before the next release. For a first look, [start in a disposable VM](#try-anyos).
 
-## One desktop, three app formats
+## One desktop, four app formats
 
-Native apps and compatible Linux and Windows programs share the anyOS kernel.
+Native apps, compatible Linux and Windows programs and the first Android game share the anyOS kernel.
 LXE and WXE translate system calls and provide the libraries and services these
 apps expect. AVM can boot a separate guest kernel from an ISO image.
 
 | Choose | For | How it runs |
 |---|---|---|
 | [Native anyOS](docs/applications.md) | AnyCode Studio, Surf, Assistant | Apps use the anyOS system interfaces and the anyui toolkit. |
-| [LXE](docs/lxe/README.md) | Blender, GIMP, LibreOffice | The Linux Experience Extension loads Linux ELF programs from a Debian environment. |
-| [WXE](docs/wxe/README.md) | The Windows edition of Mosaic Studio | The Windows Experience Extension loads PE applications and provides Win32 APIs. |
+| [LXE](docs/lxe/README.md) · Beta testing | Blender, GIMP, LibreOffice | The Linux Experience Extension loads Linux ELF programs from a Debian environment. |
+| [WXE](docs/wxe/README.md) · Alpha testing | The Windows edition of Mosaic Studio | The Windows Experience Extension loads PE applications and provides Win32 APIs. |
+| [AXE](docs/axe/README.md) · Experimental | Orbit | Android Extension Experience loads the game’s native x86-64 library from a bundled APK. |
 | [AVM](docs/avm-control-center.md) | An Ubuntu live session | Anywhere Virtual Machine gives the guest its own virtual CPU, memory, disks and display. |
 
 ## Desktop
@@ -41,6 +42,14 @@ mode in Settings before you commit to it. The desktop has been
 | Personal profiles | Dock settings |
 |:---:|:---:|
 | [![Sign-in screen with three account portraits](assets/screenshots/anyos-login.png)](assets/screenshots/anyos-login.png) | [![Adjust the Dock position, size and auto-hide behavior](assets/screenshots/anyos-dock-settings.png)](assets/screenshots/anyos-dock-settings.png) |
+
+### Play Orbit on the desktop
+
+Open **App Store → Discover → Orbit · AXE test** and click the moving planet to
+score. Switch to another window and return through the Dock. This first
+[AXE preview](docs/axe/README.md) runs one bundled game on x86-64.
+
+[![Orbit running in an anyOS window over the App Store](assets/screenshots/anyos-axe-orbit.png)](assets/screenshots/anyos-axe-orbit.png)
 
 ### From the App Store to Finder
 
@@ -216,6 +225,7 @@ specific operations for each app.
 | [Podman](docs/app-store.md#container-tools) | Podman pulled and unpacked the official `hello-world` image. It remained available after reboot. Podman creates a private loopback network. Startup stops when the [CNI plugin requests a bridge](https://github.com/brianmayclone/anyos/issues/372). With `--network none`, [Podman ran the container](https://github.com/brianmayclone/anyos/issues/476), printed `Hello from Docker!` and exited with code 0. |
 | [Docker Engine](docs/app-store.md#container-tools) | Stock Docker requires Linux ABI 3.10 or newer. A diagnostic guest pulled and registered the image. The furthest run stopped while [loading the seccomp filter](https://github.com/brianmayclone/anyos/issues/477). |
 | [Snap](docs/lxe/cli.md#inspect-a-local-snap) | Inspect a local archive and list its files. Installing and running Snap apps remains unsupported. |
+| [Android Extension Experience](docs/axe/README.md) | Orbit supports animation, pointer input and window focus. The Store can inspect external APKs. Installing them and running Android authenticators remain open. |
 | [Windows Experience Extension](docs/wxe/README.md) | Finder opens compatible Windows programs and installs [simple MSI packages](docs/wxe/README.md#windows-installer-packages) through WXE. [Microsoft Office](docs/wxe/office.md) setup extracts files but installation remains incomplete. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/81) and [Minecraft Launcher](docs/lxe/minecraft.md) | Steam reaches its loading screen. Minecraft Launcher reaches sign-in. Gameplay remains unverified. |
 

@@ -9,6 +9,7 @@
 | Set up a desktop | [Account pictures](profile-art.md) · [Applications](applications.md) · [System updates](system-updates.md) |
 | Install apps | [App Store](app-store.md) · [Open installed Linux apps in Finder](lxe/cli.md#desktop-applications-in-finder) |
 | Run Linux software | [LXE setup](lxe/README.md) · [App guides](lxe/cli.md) · [OpenGL](lxe/glx.md) |
+| Play the bundled Android game | [AXE preview and compatibility](axe/README.md) |
 | Open a Windows executable | [WXE](wxe/README.md) · [Office setup status](wxe/office.md) |
 | Start a guest OS | [AVM control center](avm-control-center.md) · [Boot profiles and hardware](avm.md) |
 | Run a task from Quick Search | [Local tasks and anyMail](runner-tasks.md) · [System MCP tools and app registration](mcp-registry.md) |
