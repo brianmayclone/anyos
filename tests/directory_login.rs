@@ -42,8 +42,11 @@ impl Transport for Connection {
     }
 }
 fn check(line: &str, password: &[u8]) -> bool {
+    check_port(line, password, 16636)
+}
+fn check_port(line: &str, password: &[u8], port: u16) -> bool {
     let p = Profile::parse(line, "alice@lab.test").unwrap();
-    let mut c = Connection(TcpStream::connect((p.host, 16636)).unwrap(), p.pin);
+    let mut c = Connection(TcpStream::connect((p.host, port)).unwrap(), p.pin);
     c.0.set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
     let mut seed = [0; 48];
@@ -77,5 +80,46 @@ fn private_directory() {
     assert!(Profile::parse(&config, "bob@lab.test").is_none());
     assert!(Profile::parse(&config.replace("ldap|", "ad|"), "alice@lab.test").is_none());
     assert_eq!(p.host, "127.0.0.1");
+    directory::wipe(&mut pass);
+}
+
+#[test]
+#[ignore = "requires an isolated Samba AD controller"]
+fn private_ad() {
+    let line = std::fs::read_to_string("profile").unwrap();
+    let mut pass = std::fs::read("pass").unwrap();
+    let policy = format!("{}|logonHours", line.trim_end());
+    let mode = std::env::var("AD_TEST_MODE").unwrap();
+    assert!(matches!(mode.as_str(), "missing" | "allowed" | "closed"));
+    if mode != "closed" {
+        assert!(check_port(&line, &pass, 636), "base AD bind and search");
+    }
+    assert_eq!(
+        check_port(&policy, &pass, 636),
+        mode == "allowed",
+        "AD hours"
+    );
+    if mode == "allowed" {
+        for (case, expected) in [
+            ("group", true),
+            ("user", true),
+            ("conflict", false),
+            ("empty", false),
+        ] {
+            let imported = std::fs::read_to_string(case).unwrap();
+            assert_eq!(check_port(&imported, &pass, 636), expected, "{case}");
+        }
+        assert!(!check_port(
+            &policy.replace("CN=allowed,", "CN=denied,"),
+            &pass,
+            636
+        ));
+        let guid = line.split('|').nth(5).unwrap();
+        assert!(!check_port(
+            &policy.replace(guid, &"0".repeat(32)),
+            &pass,
+            636
+        ));
+    }
     directory::wipe(&mut pass);
 }

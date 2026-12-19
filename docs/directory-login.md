@@ -2,7 +2,9 @@
 
 The graphical login picker supports provisioned accounts from LDAP and Active Directory over LDAPS. Select the displayed principal name, then enter its directory password. A local account with an email address retains its local authentication method. Keep a separate local administrator account for recovery.
 
-## Provision a test account
+[Provisioning](#provision-an-account) · [Sign-in hours](#restrict-sign-in-hours) · [Group Policy import](#import-interactive-logon-rights) · [Policy coverage](#policy-coverage) · [Recovery](#verification-and-recovery)
+
+## Provision an account
 
 Use an administrator-controlled image or maintenance environment. Keep the existing local accounts in `/System/users/passwd`. Allocate a new UID from 1000 through 65534 and use the same free number as the primary GID. Never reuse IDs or home directories. The current kernel account table holds 16 users in total.
 
@@ -32,10 +34,113 @@ alice@lab.test:!directory$LAB$DIGEST:1201:1201:Alice:/Users/alice@lab.test
 
 AD profiles can require the [logonHours](https://learn.microsoft.com/en-us/windows/win32/adschema/a-logonhours) attribute. Append `|logonHours` immediately after the group DN and update the profile digest. The policy is disabled by default. When enabled, login requires exactly one 21-byte schedule and uses the same pinned domain controller's RootDSE currentTime in UTC. The [weekly bitmap](https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/ns-lmaccess-user_info_2) starts at midnight Sunday. A missing schedule, invalid time or closed time slot denies the sign-in. Existing sessions remain active.
 
-## Scope
+## Import interactive logon rights
 
-The kernel rejects local password checks and local password changes on directory records. The root login process retrieves only a matching, bounded profile. It checks the pinned TLS connection on port 636 before attempting a [simple LDAP bind](https://www.rfc-editor.org/rfc/rfc4513.html). A [base-object search](https://www.rfc-editor.org/rfc/rfc4511.html) checks the immutable object identifier and direct memberOf value. A missing group, inaccessible attribute, referral, server error or offline controller denies access. The server must support memberOf and permit the user to evaluate this filter. Nested group expansion and offline sign-in are unavailable.
+An administrator can import two settings from an effective Windows security
+template into an AD login profile. They apply at the anyOS graphical login
+screen to that provisioned account. Apply the same effective template to
+every AD profile that should be in scope. Local accounts and the RDP server
+have separate access controls.
 
-WXE exposes the effective account through GetUserNameW and both SAM-compatible and principal-name forms of GetUserNameExW. Passwords and login tickets are not forwarded to Windows programs. Machine domain join, Kerberos SSO, Windows SID mapping, full GPO import and live revocation of active sessions are outside this implementation.
+| Windows setting | Effect at sign-in |
+|---|---|
+| [Allow log on locally](https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/allow-log-on-locally) · `SeInteractiveLogonRight` | If present, the user or a group must match. An empty assignment allows nobody. |
+| [Deny log on locally](https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/deny-log-on-locally) · `SeDenyInteractiveLogonRight` | A matching user or group always blocks sign-in, even when explicitly allowed. An empty assignment denies nobody through this setting. |
+
+Every enabled check must pass, including the original account ID, direct
+membership and optional time checks. The login process reads the user's
+`objectSid` and [tokenGroups](https://learn.microsoft.com/en-us/windows/win32/adschema/a-tokengroups)
+through the same pinned LDAPS connection. This allows group SIDs returned
+by AD, including transitive membership. The original profile group still
+requires direct membership. The controller must be able to compute the
+group list. An unavailable, malformed or ranged response, more than 512
+group values or an LDAP message above 16 KiB blocks the login.
+
+### Prepare a deployment
+
+1. Have the domain administrator select the effective computer policy for
+   this device in **Computer Configuration → Windows Settings → Security
+   Settings → Local Policies → User Rights Assignment**. Use a trusted
+   export after policy precedence and filtering have been resolved. An
+   individual GPO's `GptTmpl.inf` is suitable only when it represents the
+   effective assignments. anyOS does not evaluate links, inheritance,
+   WMI filters or conflicting GPOs.
+2. Keep the original account profile, optionally with `|logonHours`, in
+   your protected deployment workspace. Prepare a UTF-8 or BOM-marked
+   UTF-16 template. The following SIDs are placeholders for a domain group
+   allowed to sign in and a domain group excluded from access.
+
+```ini
+[Privilege Rights]
+SeInteractiveLogonRight = *S-1-5-21-111-222-333-1100
+SeDenyInteractiveLogonRight = *S-1-5-21-111-222-333-1101
+```
+
+3. Run this command from the repository root on the administration host.
+
+```sh
+python3 scripts/directory_policy.py alice.base.conf effective.inf alice.managed.conf
+```
+
+4. Review the resulting profile. The tool writes a new file and prints
+   the digest for the password database. Install it as `1201.conf` in the
+   example above. Apply ownership and modes again. Update the digest and
+   profile together in maintenance mode. Reboot and test using a permitted
+   user and an excluded user. Retain the local recovery account.
+
+Use explicit AD domain user and group SIDs only. The importer rejects
+unresolved names, well-known aliases such as BUILTIN groups, duplicate
+assignments and oversized output. It cannot infer whether a machine-local
+SID belongs to the domain. Check each SID against the intended AD object.
+Unrelated settings are ignored. Missing rights add no restriction. Import
+a complete effective export from the base profile on each change to
+avoid dropping a previous restriction. Treat the export as administrator
+input and protect its provenance. There is no automatic SYSVOL fetch,
+periodic refresh or offline login cache. Membership is read again at each
+new login. Existing sessions are unaffected.
+
+## Policy coverage
+
+| Control | Current behavior | Integration still required |
+|---|---|---|
+| Interactive logon rights | Imported per AD profile, checked online | Domain-wide assignment and refresh |
+| Sign-in hours and direct group membership | Directory attributes checked online | Active session revocation |
+| Domain password and lockout rules | The directory decides whether a bind succeeds | Password changes and expiration prompts in anyOS |
+| SMB client signing | Required for private [Finder connections](smb.md) | Machine policy controlling guest access and encryption |
+| Remote Desktop | The [server](rdp.md) has its own local user list | AD remote-interactive rights and server-side NLA |
+| Inactivity lock, removable storage and application restrictions | No GPO enforcement | Session lock, kernel access checks and application launch controls across all runtimes |
+
+## Verification and recovery
+
+- **No desktop after login**. Confirm that the controller is reachable on
+  TCP 636 and the deployed certificate matches the pinned leaf. Check the
+  exact DN, object ID, direct membership and account status on the controller.
+  Avoid repeated retries against an account subject to lockout.
+- **A policy change blocks sign-in**. Check the permitted UTC hour and both
+  SID lists. Verify that the controller can return the complete tokenGroups
+  attribute. Review the exported assignments with the domain administrator.
+- **Failure before contacting the directory**. Check for duplicate IDs and
+  home paths, symlinks, file permissions and a digest mismatch. A final
+  newline changes the digest. The maximum profile length is 4096 bytes.
+- **Recovery**. Use the separate local administrator in maintenance mode.
+  Restore the previous protected profile and its matching password database
+  record together. Never substitute a local password for an AD identity.
+
+## Tests and boundaries
+
+
+
+The kernel rejects local password checks and local password changes on directory records. The root login process retrieves only a matching, bounded profile. It checks the pinned TLS connection on port 636 before attempting a [simple LDAP bind](https://www.rfc-editor.org/rfc/rfc4513.html). A [base-object search](https://www.rfc-editor.org/rfc/rfc4511.html) checks the immutable object identifier and direct memberOf value. A missing group, inaccessible attribute, referral, server error or offline controller denies access. The server must support memberOf and permit the user to evaluate this filter. The profile membership filter requires a direct match.
+
+WXE exposes the effective account through GetUserNameW and both SAM-compatible and principal-name forms of GetUserNameExW. Passwords and login tickets are not forwarded to Windows programs. Machine domain join, Kerberos SSO, Windows filesystem SID mapping, full GPO processing and live revocation of active sessions are outside this implementation.
 
 Run `bash tests/directory_login.sh` on a Linux host with Clang, stable Rust, OpenSSL, slapd with MDB and memberOf, LDAP utilities and the built BearSSL archive. The test starts an isolated loopback directory, checks login and denial cases, and exercises WXE name formatting.
+
+Run `python3 tests/directory_policy.py` for offline importer checks.
+Run `bash tests/directory_ad.sh` on a disposable Linux host with Samba AD DC,
+its Python bindings and provisioning data, OpenSSL, iproute2, stable Rust,
+the built BearSSL archive and support for unprivileged user, network and
+mount namespaces. The isolated test starts an LDAP-only Samba AD controller
+on loopback and checks missing, open and closed schedules, user and group
+allows, deny precedence and an empty allow list. The test uses synthetic
+accounts. A Microsoft Windows domain controller remains a separate validation target.

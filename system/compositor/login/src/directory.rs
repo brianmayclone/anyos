@@ -10,6 +10,8 @@ pub struct Profile<'a> {
     attribute: &'static [u8],
     id: Vec<u8>,
     require_hours: bool,
+    allow: Option<Vec<Vec<u8>>>,
+    deny: Option<Vec<Vec<u8>>>,
 }
 fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     if text.len() != 2 * N || !text.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -20,6 +22,23 @@ fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
         *b = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok()?
     }
     Some(result)
+}
+
+// Imported Windows interactive rights refer to domain account or group SIDs.
+// Local Windows aliases cannot be mapped to an anyOS UID.
+fn domain_sid(sid: &[u8]) -> bool {
+    sid.len() == 28 && sid.starts_with(&[1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0])
+}
+fn sids(list: &str) -> Option<Vec<Vec<u8>>> {
+    if list.is_empty() {
+        return Some(vec![]);
+    }
+    list.split(',')
+        .map(|value| {
+            let sid = hex::<28>(value)?;
+            domain_sid(&sid).then(|| sid.to_vec())
+        })
+        .collect()
 }
 
 impl<'a> Profile<'a> {
@@ -36,14 +55,25 @@ impl<'a> Profile<'a> {
         let dn = f.next()?;
         let id = f.next()?;
         let group = f.next()?;
-        let require_hours = match f.next() {
-            None => false,
-            Some("logonHours") if backend == "ad" => true,
-            _ => return None,
-        };
+        let mut require_hours = false;
+        let (mut allow, mut deny) = (None, None);
+        for option in f {
+            if backend != "ad" {
+                return None;
+            }
+            match option {
+                "logonHours" if !require_hours => require_hours = true,
+                _ if option.starts_with("allow=") && allow.is_none() => {
+                    allow = Some(sids(&option[6..])?)
+                }
+                _ if option.starts_with("deny=") && deny.is_none() => {
+                    deny = Some(sids(&option[5..])?)
+                }
+                _ => return None,
+            }
+        }
         let (user, domain) = upn.split_once('@')?;
-        if f.next().is_some()
-            || upn != account
+        if upn != account
             || user.is_empty()
             || domain.is_empty()
             || domain.contains('@')
@@ -78,6 +108,8 @@ impl<'a> Profile<'a> {
             host,
             pin,
             require_hours,
+            allow,
+            deny,
             dn: dn.as_bytes(),
             group: group.as_bytes(),
             attribute,
@@ -127,6 +159,16 @@ fn take<'a>(p: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
     Some(&body[i..])
 }
 fn response(io: &mut impl Transport, id: u8, op: u8, expected: &[u8]) -> Option<Vec<u8>> {
+    let values = read_values(io, id, op, expected)?;
+    if expected.is_empty() {
+        return values.is_empty().then(Vec::new);
+    }
+    if values.len() != 1 {
+        return None;
+    }
+    values.into_iter().next()
+}
+fn read_values(io: &mut impl Transport, id: u8, op: u8, expected: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut h = [0; 2];
     io.read(&mut h)?;
     if h[0] != 48 {
@@ -169,8 +211,13 @@ fn response(io: &mut impl Transport, id: u8, op: u8, expected: &[u8]) -> Option<
                 return None;
             }
             let mut values = take(&mut attr, 49)?;
-            value.extend_from_slice(take(&mut values, 4)?);
-            if !values.is_empty() || !attr.is_empty() {
+            while !values.is_empty() {
+                if value.len() >= 512 {
+                    return None;
+                }
+                value.push(take(&mut values, 4)?.to_vec());
+            }
+            if value.is_empty() || !attr.is_empty() {
                 return None;
             }
         }
@@ -233,6 +280,7 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
     } else {
         b"1.1"
     };
+    let filter = search.len();
     search.extend(tlv(48, &tlv(4, attribute)));
     io.send(&packet(2, 0x63, &search))?;
     let hours = response(io, 2, 0x64, if p.require_hours { attribute } else { &[] })?;
@@ -247,6 +295,38 @@ pub fn verify(io: &mut impl Transport, p: &Profile, password: &[u8]) -> Option<(
         let time = response(io, 3, 0x64, b"currentTime")?;
         response(io, 3, 0x65, &[])?;
         allowed(&hours, &time)?;
+    }
+    if p.allow.is_some() || p.deny.is_some() {
+        // Reuse the same base DN, immutable objectGUID and membership filter.
+        let mut query = |id, attr: &[u8]| {
+            search.truncate(filter);
+            search.extend(tlv(48, &tlv(4, attr)));
+            io.send(&packet(id, 0x63, &search))?;
+            let result = read_values(io, id, 0x64, attr)?;
+            response(io, id, 0x65, &[])?;
+            Some(result)
+        };
+        let user = query(4, b"objectSid")?;
+        if user.len() != 1 || !domain_sid(&user[0]) {
+            return None;
+        }
+        let groups = query(5, b"tokenGroups")?;
+        if groups.is_empty()
+            || groups.iter().any(|g| {
+                g.len() < 8 || g[0] != 1 || g[1] > 15 || g.len() != 8 + 4 * usize::from(g[1])
+            })
+        {
+            return None;
+        }
+        let matches = |list: &Vec<Vec<u8>>| {
+            list.iter()
+                .any(|sid| sid == &user[0] || groups.contains(sid))
+        };
+        if p.deny.as_ref().is_some_and(matches)
+            || p.allow.as_ref().is_some_and(|list| !matches(list))
+        {
+            return None;
+        }
     }
     Some(())
 }
@@ -358,6 +438,37 @@ mod ad_responses {
         }
         Reply(response)
     }
+    #[test]
+    fn deny_lists_require_complete_ad_membership() {
+        let line = format!("ad|dc.lab.test|{}|alice@lab.test|CN=Alice|{}|CN=Allowed|logonHours|deny=010500000000000515000000010000000200000003000000e8030000",
+            "11".repeat(32), "aa".repeat(16));
+        let p = Profile::parse(&line, "alice@lab.test").unwrap();
+        let sid = &p.deny.as_ref().unwrap()[0];
+        let mut user = sid.clone();
+        user[24] += 1;
+        let check = |group: Vec<u8>| {
+            let mut r = transcript(
+                &attribute(b"logonHours", &[255; 21]),
+                &attribute(b"currentTime", b"20261220000000Z"),
+            );
+            for (id, attr) in [(4, attribute(b"objectSid", &user)), (5, group)] {
+                let mut entry = tlv(4, b"CN=Alice");
+                entry.extend(tlv(48, &attr));
+                r.0.extend(packet(id, 0x64, &entry));
+                r.0.extend(packet(id, 0x65, &[10, 1, 0, 4, 0, 4, 0]));
+            }
+            verify(&mut r, &p, b"test").is_some()
+        };
+        assert!(check(attribute(b"tokenGroups", &user)));
+        assert!(!check(attribute(b"tokenGroups", sid)));
+        assert!(!check(attribute(b"tokenGroups;range=0-1", &user)));
+        assert!(!check(attribute(b"tokenGroups", &user[..26])));
+        assert!(!check(vec![]));
+        for extra in ["|deny=", "|allow=bad", "|logonHours"] {
+            assert!(Profile::parse(&format!("{line}{extra}"), "alice@lab.test").is_none());
+        }
+    }
+
     #[test]
     fn require_unambiguous_ad_policy() {
         let line = format!(
