@@ -60,6 +60,38 @@ fn layout(text: &str, flags: u32, width: u32, measure: impl Fn(&str) -> u32) -> 
     lines
 }
 
+// WXE-private multiline query. Reuse the bounded byte reply of DRAW_TEXT
+// for UTF-16 line starts instead of issuing a font request for every word.
+// The high bit alone must never change how a normal DrawText call behaves.
+const LINE_STARTS: u32 = 0x4000_0000 | WORDBREAK | NOPREFIX;
+const LINE_REPLY: u32 = 0x574c;
+
+fn line_starts(source: &str, text: &str, lines: &[(&str, u32)], len: usize) -> Option<Vec<u8>> {
+    if lines.len().checked_mul(2)? > len {
+        return None;
+    }
+    let mut reply = vec![0u8; len];
+    let mut raw = source.chars().peekable();
+    let mut prev = 0;
+    let mut units = 0u16;
+    for (i, (line, _)) in lines.iter().enumerate() {
+        let start = (line.as_ptr() as usize).checked_sub(text.as_ptr() as usize)?;
+        // normalize() folds CRLF into a single character. Count both
+        // original positions and preserve surrogate pairs in the PE ABI.
+        for _ in text.get(prev..start)?.chars() {
+            let ch = raw.next()?;
+            units = units.checked_add(ch.len_utf16() as u16)?;
+            if ch == '\r' && raw.peek() == Some(&'\n') {
+                raw.next();
+                units = units.checked_add(1)?;
+            }
+        }
+        reply[i * 2..i * 2 + 2].copy_from_slice(&units.to_le_bytes());
+        prev = start;
+    }
+    Some(reply)
+}
+
 pub fn execute(cmd: &Command, buf: &mut [u8]) -> Option<u32> {
     let [flags, size, width, height, top, rows] = cmd.args();
     let len = width.checked_mul(rows)? as usize;
@@ -83,6 +115,11 @@ pub fn execute(cmd: &Command, buf: &mut [u8]) -> Option<u32> {
         return None;
     }
     let lines = layout(&text, flags, width, |s| font::measure(0, size, s).0);
+    if flags == LINE_STARTS && top == 0 && rows == height {
+        let reply = line_starts(source, &text, &lines, len)?;
+        cmd.set_args(&[lines.len() as u32, step, LINE_REPLY]);
+        return cmd.set_bytes(&reply).then_some(1);
+    }
     let mut measured = lines.iter().map(|(_, w)| *w).max().unwrap_or(0);
     if lines.len() > 1 && flags & WORDBREAK != 0 {
         measured = measured.max(width);

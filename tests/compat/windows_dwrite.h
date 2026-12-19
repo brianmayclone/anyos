@@ -39,6 +39,10 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     if (!make || make(1, factory, &f) ||
         D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
               const void *, D2Object **)(f, L"Segoe UI", NULL, 400, 0, 5, 16.f, L"de-DE", &fmt)) return 0;
+    D2Object *hard;
+    const uint16_t hard_text[] = {0xd83d, 0xde00, ' ', '\r', '\n', 'A', '\n', 'B'};
+    if (D2_FN(f, 18, unsigned, const void *, unsigned, D2Object *, float, float, D2Object **)
+            (f, hard_text, 8, fmt, 200.f, 100.f, &hard)) return 0;
     uint16_t text[] = {'T','e','s','t',' ','M','a','i','l'};
     if (D2_FN(f, 19, unsigned, void *, unsigned, D2Object *, float, float, float, void *, int, D2Object **)
             (f, text, 9, fmt, 200.f, 100.f, 1.f, NULL, 0, &l) ||
@@ -46,13 +50,22 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     text[0] = 0;
     float width;
     struct { float left, top, width, trailing, height, maxw, maxh; unsigned depth, lines; } m;
-    struct { unsigned length, spaces, newline; float height, baseline; int trimmed; } line;
+    struct { unsigned length, spaces, newline; float height, baseline; int trimmed; } line, details[3];
     unsigned count;
     if (D2_FN(l, 63, unsigned, float *)(l, &width) || width <= 0 ||
         D2_FN(l, 60, unsigned, void *)(l, &m) || m.width <= width || m.height <= 0 || m.lines != 1 ||
         D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, NULL, 0, &count) != 0x8007007a || count != 1 ||
         D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, &line, 1, &count) || line.length != 9 ||
         D2_FN(l, 28, unsigned, float)(l, width) || D2_FN(l, 60, unsigned, void *)(l, &m) || m.lines != 2) return 0;
+    if (D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, details, 1, &count) != 0x8007007a ||
+        count != 2 || D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, details, 2, &count) ||
+        count != 2 || details[0].length != 5 || details[0].spaces != 1 || details[0].newline ||
+        details[1].length != 4 || details[1].spaces || details[1].newline ||
+        details[0].height + details[1].height != m.height ||
+        D2_FN(hard, 59, unsigned, void *, unsigned, unsigned *)(hard, details, 3, &count) ||
+        count != 3 || details[0].length != 5 || details[0].spaces != 3 || details[0].newline != 2 ||
+        details[1].length != 2 || details[1].spaces != 1 || details[1].newline != 1 ||
+        details[2].length != 1 || details[2].spaces || details[2].newline || D2_DROP(hard)) return 0;
     typedef struct { float x, y; } Origin;
     float blue[] = {0, 0, 1, 1}, area[] = {112, 8, 205, 48};
     D2_BEGIN(target);

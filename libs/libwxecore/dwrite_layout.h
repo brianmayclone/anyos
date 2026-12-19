@@ -106,11 +106,43 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
     *count = m.lines;
     if (cap < *count) return 0x8007007a;
     if (!lines) return POINTER;
-    if (m.lines != 1) return dw_unsupported();
-    unsigned spaces = 0;
+    if (!m.lines || m.lines > 4096) return 0x80004005;
+    uint16_t *starts = NULL;
+    if (m.lines > 1) {
+        // Request the same word breaks used for painting from WXEUI.
+        // Its private LINE_STARTS response contains UTF-16 offsets,
+        // padded to a whole row of the normal text-mask transport.
+        unsigned width = dw_limit(l->width * l->scale);
+        unsigned rows = (2 * m.lines + width - 1) / width;
+        starts = HeapAlloc(GetProcessHeap(), 0, rows * width);
+        if (!starts) return NO_MEMORY;
+        DwRequest r = { .flags = 0x40000810u, .size = dw_size(l->size * l->scale),
+                        .width = width, .height = rows, .rows = rows, .mask = (uintptr_t)starts };
+        Handle dc = GetDC(0);
+        if (!dc || dc == UINT32_MAX || !WxeDrawTextMask(dc, dw_string(l), l->length, &r) ||
+            r.bottom != 0x574c || r.measured != m.lines || starts[0]) {
+            HeapFree(GetProcessHeap(), 0, starts);
+            return 0x80004005;
+        }
+    }
     const uint16_t *s = dw_string(l);
-    while (spaces < l->length && (s[l->length - spaces - 1] == ' ' || s[l->length - spaces - 1] == '\t')) ++spaces;
-    lines[0] = (DwLine){l->length, spaces, 0, m.height, m.height * .8f, 0};
+    float height = m.height / m.lines;
+    unsigned begin = 0;
+    for (unsigned i = 0; i < m.lines; ++i) {
+        unsigned end = i + 1 == m.lines ? l->length : starts[i + 1];
+        if (end < begin || end > l->length) {
+            if (starts) HeapFree(GetProcessHeap(), 0, starts);
+            return 0x80004005;
+        }
+        unsigned visible = end;
+        if (visible > begin && s[visible - 1] == '\n') --visible;
+        if (visible > begin && s[visible - 1] == '\r') --visible;
+        unsigned newline = end - visible;
+        while (visible > begin && (s[visible - 1] == ' ' || s[visible - 1] == '\t')) --visible;
+        lines[i] = (DwLine){end - begin, end - visible, newline, height, height * .8f, 0};
+        begin = end;
+    }
+    if (starts) HeapFree(GetProcessHeap(), 0, starts);
     return 0;
 }
 #define DW_X dw_unsupported
