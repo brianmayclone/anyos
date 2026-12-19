@@ -226,6 +226,7 @@ system/lib64/libm.so
 system/lib64/libmedia.so
 system/lib64/libmedia_codeclist.so
 system/lib64/libmedia_helper.so
+system/lib64/libmedia_jni.so
 system/lib64/libmedia_jni_utils.so
 system/lib64/libmedia_omx.so
 system/lib64/libmedia_omx_client.so

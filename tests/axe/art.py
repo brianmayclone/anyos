@@ -255,6 +255,13 @@ def stage(image, work, out, aegis=None, apps=None, *, release=False, jni_header=
         data = verified_aegis(aegis) if aegis is not None else None
         profiles(apps, work, out)
         stage_graphics(image, lib)
+        # Expose an explicit unsupported playback error on the Android profile
+        # without requiring the system media service or waiting on AudioFlinger.
+        subprocess.run(["clang", "--target=x86_64-linux-android34", "-fPIC", "-shared",
+                        "-nostdlib", "-ffreestanding", "-fno-stack-protector", "-fuse-ld=lld",
+                        "-O2", "-I", str(work), "-Wl,-soname,libmedia_jni.so",
+                        str(Path(__file__).with_name("media.c")), "-o", str(lib / "libmedia_jni.so")],
+                       check=True)
         stage_fonts(image, work, out)
         build_registry(work)
         # The resource adapter uses this exact x86_64 C++ ABI.
@@ -342,7 +349,7 @@ def stage(image, work, out, aegis=None, apps=None, *, release=False, jni_header=
             (out / "system/bin/aegis-probe").rename(out / "system/bin/axe-runtime")
         else:
             shutil.copyfile(out / "system/bin/aegis-probe", out / "system/bin/axe-runtime")
-        (out / "system/bin/axe-profiles").write_text("org.anyos.axe.fdroid.aegis\norg.anyos.axe.upstream.twofas\norg.anyos.axe.fdroid.unciv\n")
+        (out / "system/bin/axe-profiles").write_text("org.anyos.axe.fdroid.aegis\norg.anyos.axe.upstream.twofas\norg.anyos.axe.fdroid.unciv\norg.anyos.axe.fdroid.feudal\norg.anyos.axe.fdroid.shattered\n")
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(
         "dir.system = /system/bin\n[system]\nnamespace.default.isolated = false\n"

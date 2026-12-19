@@ -16,7 +16,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     private final Map<String, Integer> componentStates = new java.util.concurrent.ConcurrentHashMap<>();
     // Private to one AXE session. Channel metadata never grants notification access.
     private final Map<String,Object> notificationChannels = new LinkedHashMap<>();
-    private Object primaryClip;
+    private Object primaryClip, inputListener;
     private int playerNumber;
     private final Map<Integer,Integer> playerStates = new LinkedHashMap<>();
     private final Map<Integer,Integer> playerDevices = new LinkedHashMap<>();
@@ -43,19 +43,20 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         Object endpoint = base.getConstructor().newInstance();
         LocalRegistry registry = new LocalRegistry(endpoint, name);
         if (name.equals("android.os.IServiceManager")) {
-            if (TWO_FAS || UNCIV) registry.services.put("legacy_permission", endpoint("android.permission.ILegacyPermissionManager"));
-            if (TWO_FAS || UNCIV) registry.services.put("permissionmgr", endpoint("android.permission.IPermissionManager"));
-            if (TWO_FAS || UNCIV) registry.services.put("content", endpoint("android.content.IContentService"));
-            if (TWO_FAS || UNCIV) registry.services.put("input_method", endpoint("com.android.internal.view.IInputMethodManager"));
-            if (TWO_FAS || UNCIV) registry.services.put("connectivity", endpoint("android.net.IConnectivityManager"));
-            if (TWO_FAS || UNCIV) registry.services.put("jobscheduler", endpoint("android.app.job.IJobScheduler"));
+            if (TWO_FAS || GAME) registry.services.put("legacy_permission", endpoint("android.permission.ILegacyPermissionManager"));
+            if (TWO_FAS || GAME) registry.services.put("permissionmgr", endpoint("android.permission.IPermissionManager"));
+            if (TWO_FAS || GAME) registry.services.put("content", endpoint("android.content.IContentService"));
+            if (TWO_FAS || GAME) registry.services.put("input_method", endpoint("com.android.internal.view.IInputMethodManager"));
+            if (TWO_FAS || GAME) registry.services.put("connectivity", endpoint("android.net.IConnectivityManager"));
+            if (TWO_FAS || GAME) registry.services.put("jobscheduler", endpoint("android.app.job.IJobScheduler"));
             registry.services.put("uimode", endpoint("android.app.IUiModeManager"));
             registry.services.put("thermalservice", endpoint("android.os.IThermalService"));
             registry.services.put("power", endpoint("android.os.IPowerManager"));
             registry.services.put("appops", endpoint("com.android.internal.app.IAppOpsService"));
-            if (UNCIV) registry.services.put("clipboard", endpoint("android.content.IClipboard"));
-            if (UNCIV) registry.services.put("audio", endpoint("android.media.IAudioService"));
-            if (UNCIV) registry.services.put("mount", endpoint("android.os.storage.IStorageManager"));
+            if (GAME) registry.services.put("input", endpoint("android.hardware.input.IInputManager"));
+            if (GAME) registry.services.put("clipboard", endpoint("android.content.IClipboard"));
+            if (GAME) registry.services.put("audio", endpoint("android.media.IAudioService"));
+            if (GAME) registry.services.put("mount", endpoint("android.os.storage.IStorageManager"));
             registry.services.put("notification", endpoint("android.app.INotificationManager"));
             registry.services.put("window", endpoint("android.view.IWindowManager"));
             registry.services.put("display", endpoint("android.hardware.display.IDisplayManager"));
@@ -75,10 +76,14 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
 
     // This profile advertises no optional Android package features.
     private static final Map<String, Integer> features = java.util.Collections.emptyMap();
-    private static final boolean UNCIV = "org.anyos.axe.fdroid.unciv".equals(System.getenv("AXE_PACKAGE"));
+    private static final boolean FEUDAL = "org.anyos.axe.fdroid.feudal".equals(System.getenv("AXE_PACKAGE"));
+    private static final boolean SHATTERED = "org.anyos.axe.fdroid.shattered".equals(System.getenv("AXE_PACKAGE"));
+    private static final boolean GAME = FEUDAL || SHATTERED || "org.anyos.axe.fdroid.unciv".equals(System.getenv("AXE_PACKAGE"));
     private static final boolean TWO_FAS = "org.anyos.axe.upstream.twofas".equals(System.getenv("AXE_PACKAGE"));
-    private static final String APP_ID = UNCIV ? "com.unciv.app" : TWO_FAS ? "com.twofasapp" : "com.beemdevelopment.aegis";
-    private static final String LAUNCHER = UNCIV ? "com.unciv.app.AndroidLauncher" : TWO_FAS ? "com.twofasapp.ui.main.StartActivity" : "com.beemdevelopment.aegis.ui.MainActivity";
+    private static final String APP_ID = FEUDAL ? "de.sesu8642.feudaltactics" :
+            SHATTERED ? "com.shatteredpixel.shatteredpixeldungeon" : GAME ? "com.unciv.app" : TWO_FAS ? "com.twofasapp" : "com.beemdevelopment.aegis";
+    private static final String LAUNCHER = (FEUDAL || SHATTERED) ? APP_ID + ".android.AndroidLauncher" :
+            GAME ? "com.unciv.app.AndroidLauncher" : TWO_FAS ? "com.twofasapp.ui.main.StartActivity" : "com.beemdevelopment.aegis.ui.MainActivity";
     private static volatile Object appInfo;
     public static void registerApplication(Object app) {
         appInfo = app;
@@ -716,7 +721,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         return null;
     }
     public static void attachGameSurface() throws Exception {
-        if (!UNCIV || gameView == null || surfaceTexture != null) throw new IllegalStateException();
+        if (!GAME || gameView == null || surfaceTexture != null) throw new IllegalStateException();
         Class<?> texture = Class.forName("android.graphics.SurfaceTexture");
         surfaceTexture = texture.getConstructor(boolean.class).newInstance(false);
         texture.getMethod("setDefaultBufferSize",int.class,int.class).invoke(surfaceTexture,WIDTH,HEIGHT);
@@ -744,8 +749,8 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         int contentId = Class.forName("android.R$id").getField("content").getInt(null);
         Object content = view.getMethod("findViewById", int.class).invoke(decor, contentId);
         if (!Class.forName("android.view.ViewGroup").isInstance(content)) return false;
-        if ((UNCIV || (TWO_FAS && SECONDARY.equals(activity.getClass().getName())))) currentActivity = activity;
-        if ((UNCIV || (TWO_FAS && SECONDARY.equals(activity.getClass().getName()))) && viewRoot == null)
+        if ((GAME || (TWO_FAS && SECONDARY.equals(activity.getClass().getName())))) currentActivity = activity;
+        if ((GAME || (TWO_FAS && SECONDARY.equals(activity.getClass().getName()))) && viewRoot == null)
             attachView(activity, decor);
         Class<?> spec = Class.forName("android.view.View$MeasureSpec");
         Method exact = spec.getMethod("makeMeasureSpec", int.class, int.class);
@@ -754,7 +759,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 .invoke(decor, exact.invoke(null, WIDTH, mode), exact.invoke(null, HEIGHT, mode));
         view.getMethod("layout", int.class, int.class, int.class, int.class)
                 .invoke(decor, 0, 0, WIDTH, HEIGHT);
-        if (UNCIV && gameView==null) gameView=findGlView(decor);
+        if (GAME && gameView==null) gameView=findGlView(decor);
         reduceMotion(decor);
         return (Integer) view.getMethod("getWidth").invoke(decor) == WIDTH &&
                 (Integer) view.getMethod("getHeight").invoke(decor) == HEIGHT;
@@ -870,7 +875,9 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     }
     private static String packagePath(int cookie) {
         return cookie == 1 ? "/system/framework/framework-res.apk"
-                : UNCIV ? "/system/app/AXEStore3/AXEStore3.apk" : TWO_FAS ? "/system/app/AXEStore2/AXEStore2.apk"
+                : FEUDAL ? "/system/app/AXEStore4/AXEStore4.apk"
+                : SHATTERED ? "/system/app/AXEStore5/AXEStore5.apk"
+                : GAME ? "/system/app/AXEStore3/AXEStore3.apk" : TWO_FAS ? "/system/app/AXEStore2/AXEStore2.apk"
                 : "org.anyos.axe.fdroid.aegis".equals(System.getenv("AXE_PACKAGE"))
                 ? "/system/app/AXEStore/AXEStore.apk" : "/system/app/Aegis/Aegis.apk";
     }
@@ -1098,6 +1105,17 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 return null;
             }
         }
+        if (descriptor.equals("android.hardware.input.IInputManager")) {
+            // AXE dispatches touch events directly. No gamepad is attached.
+            if (op.equals("getVelocityTrackerStrategy")) return "default";
+            if (op.equals("getInputDeviceIds")) return new int[0];
+            if (op.equals("getInputDevice")) return null;
+            if (op.equals("registerInputDevicesChangedListener")) {
+                if (args[0] == null || inputListener != null) throw new IllegalStateException();
+                inputListener = args[0];
+                return null;
+            }
+        }
         if (descriptor.equals("android.content.IClipboard")) {
             int pkg = op.equals("setPrimaryClip") ? 1 : 0;
             if (pkg < args.length && APP_ID.equals(args[pkg])) {
@@ -1128,6 +1146,8 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 return null;
             }
             if (op.equals("releasePlayer")) {
+                // Android finalizes partially constructed players without a registered id.
+                if ((Integer) args[0] <= 0) return null;
                 playerStates.remove(args[0]);
                 playerDevices.remove(args[0]);
                 if (players.remove(args[0]) == null) throw new IllegalArgumentException("Unknown player");
@@ -1188,7 +1208,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         }
         if (descriptor.equals("android.os.IUserManager") &&
                 (op.equals("isUserUnlockingOrUnlocked") || op.equals("isUserUnlocked"))) {
-            if (TWO_FAS) {
+            if (TWO_FAS || GAME) {
                 File data = new File("/data/user/0/" + APP_ID);
                 return (Integer) args[0] == 0 && data.isDirectory() && data.canRead();
             }
@@ -1268,10 +1288,10 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             dynamic.putAll(next);
             return true;
         }
-        if ((TWO_FAS || UNCIV) && descriptor.equals("android.view.IWindowManager") && op.equals("openSession")) return session();
-        if ((TWO_FAS || UNCIV) && descriptor.equals("android.view.IWindowManager")
+        if ((TWO_FAS || GAME) && descriptor.equals("android.view.IWindowManager") && op.equals("openSession")) return session();
+        if ((TWO_FAS || GAME) && descriptor.equals("android.view.IWindowManager")
                 && op.equals("isInTouchMode") && (Integer)args[0] == 0) return true;
-        if ((TWO_FAS || UNCIV) && descriptor.equals("android.view.IWindowSession")) return windowCall(op,args);
+        if ((TWO_FAS || GAME) && descriptor.equals("android.view.IWindowSession")) return windowCall(op,args);
         if (descriptor.equals("android.view.IWindowManager") && op.equals("useBLAST")) {
             // Software Canvas uses no SurfaceFlinger buffer queue.
             return false;
@@ -1343,7 +1363,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             }
             return controller;
         }
-        if ((TWO_FAS || UNCIV) && descriptor.equals("android.app.IActivityClientController") && args.length > 0 && args[0] == taskToken) {
+        if ((TWO_FAS || GAME) && descriptor.equals("android.app.IActivityClientController") && args.length > 0 && args[0] == taskToken) {
             if (op.equals("getRequestedOrientation")) return orientation;
             if (op.equals("setRequestedOrientation")) {
                 int requested = (Integer)args[1];
@@ -1472,17 +1492,19 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                         !mainActivity.getClass().getField("name").get(mainActivity).equals(c.getMethod("getClassName").invoke(component))) return null;
                 return mainActivity;
             }
-            if (TWO_FAS && op.equals("getInstallerPackageName") && APP_ID.equals(args[0])) {
+            if ((GAME || TWO_FAS) && op.equals("getInstallerPackageName") && APP_ID.equals(args[0])) {
                 return null; // No Android installer-of-record for a directly staged release.
             }
-            if (TWO_FAS && op.equals("getPackageInfo")) {
-                if (!APP_ID.equals(args[0])) return null;
+            if ((GAME || TWO_FAS) && op.equals("getPackageInfo")) {
+                if (!APP_ID.equals(args[0]) || (Integer)args[2] != 0) return null;
                 Class<?> pi = Class.forName("android.content.pm.PackageInfo");
                 Object info = pi.getConstructor().newInstance();
                 pi.getField("packageName").set(info, APP_ID);
                 pi.getField("applicationInfo").set(info, appInfo);
-                pi.getField("versionName").set(info, "6.1.0");
-                pi.getMethod("setLongVersionCode", long.class).invoke(info, 5000041L);
+                String version = TWO_FAS ? "6.1.0" : FEUDAL ? "1.5.5" : SHATTERED ? "4.0.3" : "5.0.6";
+                long code = TWO_FAS ? 5000041L : FEUDAL ? 20L : SHATTERED ? 931L : 1291L;
+                pi.getField("versionName").set(info, version);
+                pi.getMethod("setLongVersionCode", long.class).invoke(info, code);
                 return info;
             }
             if (op.equals("getApplicationInfo")) {

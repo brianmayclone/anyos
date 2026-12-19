@@ -73,7 +73,7 @@ static int register_local(JNIEnv *env) {
     return 0;
   const char done[] = "AXE_BINDER_NDK_OK local lifecycle and ping\n";
   write(1, done, sizeof done - 1);
-  if (twofas) {
+  if (twofas || game) {
     // Parcel.writeStrongBinder requires the Binder class globals and
     // JavaBBinderHolder owned by this exact libandroid_runtime build.
     extern int binder(JNIEnv *) __asm__("_Z26register_android_os_BinderP7_JNIEnv");
@@ -106,7 +106,7 @@ static jobject check_activity_thread(JNIEnv *env) {
   jobject thread = (*env)->NewObject(env, at, ctor_at);
   if (!thread || (*env)->ExceptionCheck(env))
     return 0;
-  if (!twofas && atomic_load(&owner_count) <= 0)
+  if (!twofas && !game && atomic_load(&owner_count) <= 0)
     return 0;
   const char tm[] = "AXE_ACTIVITY_THREAD_OK\n";
   write(1, tm, sizeof tm - 1);

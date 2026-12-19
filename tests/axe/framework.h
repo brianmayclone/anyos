@@ -228,7 +228,7 @@ static jboolean get_bool(JNIEnv *e, jclass c, jstring k, jboolean def) {
 }
 static int register_props(JNIEnv *env) {
   extern int register_os_properties(JNIEnv *) __asm__("_ZN7android36register_android_os_SystemPropertiesEP7_JNIEnv");
-  if ((unciv || twofas) && register_os_properties(env)<0) return 0;
+  if ((game || twofas) && register_os_properties(env)<0) return 0;
   JNINativeMethod methods[] = {
       {"native_find", "(Ljava/lang/String;)J", find_prop},
       {"native_get", "(J)Ljava/lang/String;", read_prop},
@@ -308,7 +308,7 @@ static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
   if (!register_queue(env) || !register_log(env) || !register_props(env))
     goto failure;
   extern void init_android_graphics(void);
-  if (twofas || unciv) {
+  if (twofas || game) {
     extern int surface(JNIEnv *) __asm__("_ZN7android29register_android_view_SurfaceEP7_JNIEnv");
     extern int control(JNIEnv *) __asm__("_ZN7android36register_android_view_SurfaceControlEP7_JNIEnv");
     extern int session(JNIEnv *) __asm__("_ZN7android36register_android_view_SurfaceSessionEP7_JNIEnv");
@@ -326,7 +326,7 @@ static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
         sql_debug(env)<0 || sql(env)<0 || (*env)->ExceptionCheck(env))
       return 0;
   }
-  if (unciv) {
+  if (game) {
     extern int egl(JNIEnv *) __asm__("_Z44register_com_google_android_gles_jni_EGLImplP7_JNIEnv");
     extern int gl(JNIEnv *) __asm__("_Z43register_com_google_android_gles_jni_GLImplP7_JNIEnv");
     extern int egl14(JNIEnv *) __asm__("_Z33register_android_opengl_jni_EGL14P7_JNIEnv");

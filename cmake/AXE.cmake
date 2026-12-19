@@ -25,7 +25,7 @@ if(ANYOS_AXE_RUNTIME)
     COMMAND ${CMAKE_COMMAND} -E env
             "PATH=${AXE_DEBUGFS_DIR}:$ENV{PATH}" PYTHONDONTWRITEBYTECODE=1
             "${Python3_EXECUTABLE}" "${AXE_BUILD_SCRIPT}" "${AXE_DEST}"
-    DEPENDS "${AXE_SOURCE}/egl.c" "${CMAKE_SOURCE_DIR}/libs/libgl/Cargo.toml"
+    DEPENDS "${AXE_SOURCE}/media.c" "${AXE_SOURCE}/egl.c" "${CMAKE_SOURCE_DIR}/libs/libgl/Cargo.toml"
             "${CMAKE_SOURCE_DIR}/libs/libgl/Cargo.lock" ${AXE_RENDERER}
             "${AXE_BUILD_SCRIPT}" "${AXE_SOURCE}/art.py" "${AXE_SOURCE}/art-probe.c"
             "${AXE_SOURCE}/LocalRegistry.java" "${AXE_SOURCE}/SessionKeys.java" "${AXE_SOURCE}/hwui.sha256"
