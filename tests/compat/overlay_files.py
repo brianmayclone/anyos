@@ -1,0 +1,227 @@
+"""Inject guest files into a fresh QCOW2 backed by a published anyOS UEFI image.
+
+Install FATtools with uv pip install --target build/common-base/python FATtools==1.1.23.
+"""
+import json
+import mmap
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+class Partition:
+    """A private copy-on-write mapping of the second GPT partition."""
+
+    mode = "r+b"
+    mbr = None
+
+    def __init__(self, data):
+        start, end = struct.unpack_from("<QQ", data, 1024 + 128 + 32)
+        offset = 512 * start
+        if (data[512:520] != b"EFI PART" or not 0 < start < end or
+                512 * (end + 1) > len(data) or data[offset + 3:offset + 11] != b"EXFAT   " or
+                data[offset + 108:offset + 110] != bytes([9, 3])):
+            raise ValueError("expected an anyOS GPT disk with a 4 KiB exFAT partition")
+        self.data = data
+        self.offset = offset
+        self.size = 512 * (end - start + 1)
+        self.position = 0
+        self.pages = set()
+        # mkimage allocates the bitmap as one contiguous run starting at
+        # cluster 2. FATtools expects an explicit chain for the bitmap.
+        fat, _, heap, count, root = struct.unpack_from("<5I", data, offset + 80)
+        # Legacy mkimage computes its VBR checksum with the initial root
+        # cluster 4, then relocates the root after reserving the bitmap.
+        # Recognize only that format in the private view for FATtools.
+        from FATtools.exFAT import boot_exfat
+        boot = bytearray(data[offset:offset + 5632])
+        checksum = boot_exfat.GetChecksum(boot)
+        struct.pack_into("<I", boot, 96, 4)
+        legacy = struct.pack("<I", boot_exfat.GetChecksum(boot)) * 128
+        if data[offset + 5632:offset + 6144] == legacy:
+            data[offset + 5632:offset + 6144] = struct.pack("<I", checksum) * 128
+        self.fat = offset + fat * 512
+        self.heap = offset + heap * 512
+        self.count = count
+        self.prepared = set()
+        self.prepare_directory(root)
+        bitmap = offset + 512 * (heap + (root - 2) * 8)
+        first, length = struct.unpack_from("<IQ", data, bitmap + 20)
+        if data[bitmap] != 0x81 or first != 2 or length != (count + 7) // 8:
+            raise ValueError("unexpected anyOS allocation bitmap")
+        clusters = (length + 4095) // 4096
+        where = offset + 512 * fat + first * 4
+        if not any(data[where:where + clusters * 4]):
+            for i in range(clusters):
+                link = first + i + 1 if i + 1 < clusters else 0xffffffff
+                struct.pack_into("<I", data, where + i * 4, link)
+
+    def prepare_directory(self, first):
+        # mkimage leaves 0x00 padding at the end of each directory cluster.
+        # FATtools treats this as the end of the *entire* directory and would
+        # overwrite entries in the next cluster. Mark those slots unused.
+        if first in self.prepared:
+            return
+        seen = set()
+        cluster = first
+        while True:
+            if not 2 <= cluster < self.count + 2 or cluster in seen:
+                raise ValueError("invalid directory chain")
+            seen.add(cluster)
+            nxt, = struct.unpack_from("<I", self.data, self.fat + 4 * cluster)
+            if nxt >= 0xfffffff8 or not nxt:
+                break
+            start = self.heap + (cluster - 2) * 4096
+            for pos in range(start, start + 4096, 32):
+                if not self.data[pos]:
+                    self.data[pos] = 1
+                    self.pages.add(pos // 4096)
+            cluster = nxt
+        self.prepared.add(first)
+
+    def seek(self, pos, whence=0):
+        pos += (0, self.position, self.size)[whence]
+        if not 0 <= pos <= self.size:
+            raise ValueError("outside exFAT partition")
+        self.position = pos
+        return pos
+
+    def tell(self):
+        return self.position
+
+    def read(self, size):
+        pos = self.offset + self.position
+        self.seek(size, 1)
+        return bytearray(self.data[pos:pos + size])
+
+    def write(self, buf):
+        pos = self.offset + self.position
+        self.seek(len(buf), 1)
+        self.data[pos:pos + len(buf)] = buf
+        self.pages.update(range(pos // 4096, (pos + len(buf) + 4095) // 4096))
+        return len(buf)
+
+    def commit(self, overlay):
+        pages = sorted(self.pages)
+        with tempfile.TemporaryDirectory() as work:
+            i = 0
+            while i < len(pages):
+                start = pages[i] * 4096
+                end = start + 4096
+                i += 1
+                while i < len(pages) and pages[i] * 4096 == end and end - start < 8 << 20:
+                    end += 4096
+                    i += 1
+                (Path(work) / "chunk").write_bytes(self.data[start:end])
+                cmd = f"write -q -s chunk {start} {end - start}"
+                subprocess.run(["qemu-io", "-f", "qcow2", "-c", cmd, overlay], cwd=work, check=True)
+
+
+def _align(folder, name):
+    # Keep entry sets inside one cluster, as required by the anyOS
+    # per-cluster update and deletion paths.
+    required = 2 + (len(name) + 14) // 15
+    slots = folder.dirtable[folder.start]["slots_map"]
+    for start in sorted(slots):
+        count = slots[start]
+        if count < required:
+            continue
+        remaining = (4096 - start % 4096) // 32
+        if remaining >= required:
+            return
+        folder.stream.seek(start)
+        folder.stream.write((b"\x01" + bytes(31)) * remaining)
+        del slots[start]
+        slots[start + remaining * 32] = count - remaining
+
+
+def _install(root, src, dst):
+    parts = dst.split("/")
+    if parts[0] or len(parts) < 2 or any(
+            p in ("", ".", "..") or "\\" in p or "\0" in p for p in parts[1:]):
+        raise ValueError(f"invalid guest path: {dst!r}")
+    folder = root
+    is_dir = src.is_dir()
+    for name in parts[1:] if is_dir else parts[1:-1]:
+        entry = folder.find(name)
+        if entry and entry.IsDir() and not entry.IsContig():
+            root.parent.prepare_directory(entry.Start())
+        child = folder.opendir(name)
+        if child is None:
+            if folder.find(name):
+                raise NotADirectoryError(name)
+            _align(folder, name)
+            child = folder.mkdir(name)
+            if child is None:
+                raise ValueError(f"invalid directory: {name}")
+            # anyOS stores gid and mode in the creation timestamp field.
+            child.handle.Entry.dwCTime = 0o755 << 16
+        folder = child
+    if is_dir:
+        for item in sorted(src.iterdir()):
+            if item.is_symlink():
+                raise ValueError(f"symlink in fixture directory: {item}")
+            _install(root, item, dst + "/" + item.name)
+        return
+    if not src.is_file():
+        raise FileNotFoundError(src)
+    name = parts[-1]
+    old = folder.find(name)
+    if old and old.IsDir():
+        raise IsADirectoryError(dst)
+    uid = old.sReserved2 if old else bytes(2)
+    gid_mode = old.dwCTime if old else (0o755 if src.stat().st_mode & 0o111 else 0o644) << 16
+    if not old:
+        _align(folder, name)
+    target = folder.create(name)
+    try:
+        target.Entry.sReserved2 = uid
+        target.Entry.dwCTime = gid_mode
+        with src.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                target.write(chunk)
+    finally:
+        target.close()
+
+
+def inject(base: Path, overlay: Path, files: list[tuple[Path, str]]):
+    """Populate files and directories in a new, stopped overlay."""
+    try:
+        from FATtools.Volume import openvolume
+    except ModuleNotFoundError:
+        packages = str(Path(__file__).resolve().parents[2] / "build/common-base/python")
+        sys.path.append(packages)
+        try:
+            from FATtools.Volume import openvolume
+        finally:
+            sys.path.remove(packages)
+    overlay = overlay.resolve(strict=True)
+    info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", overlay]))
+    if (info["format"] != "qcow2" or info.get("backing-filename-format") != "raw" or
+            not base.samefile(info["full-backing-filename"]) or info["virtual-size"] != base.stat().st_size):
+        raise ValueError("overlay must be backed by the supplied raw image")
+    mapping = json.loads(subprocess.check_output(["qemu-img", "map", "--output=json", overlay]))
+    if any(item["depth"] == 0 for item in mapping):
+        raise ValueError("expected a fresh overlay")
+    with base.open("rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_COPY) as data:
+        part = Partition(data)
+        root = openvolume(part)
+        try:
+            for src, dst in files:
+                _install(root, src, dst)
+            # anyOS follows FAT links when scanning directory clusters.
+            # FATtools may omit those links for newly contiguous directories.
+            for record in root.dirtable.values():
+                handle = record["Handle"]
+                if not handle or not handle.File.nofat:
+                    continue
+                chain = handle.File
+                last = chain.start + chain.size // 4096 - 1
+                for cluster in range(chain.start, last + 1):
+                    chain.fat[cluster] = cluster + 1 if cluster < last else 0xffffffff
+                chain.nofat = False
+        finally:
+            root.close()
+        part.commit(overlay)
