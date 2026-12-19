@@ -59,6 +59,14 @@ static int tray_lifecycle(uintptr_t h, uintptr_t icon, int click) {
     if (!wide(1, &p))
         return 0;
     if (click) {
+        // NIF_INFO should route to the native notification service even
+        // when this Windows application has no drawable top-level window.
+        p.flags = 16;
+        const uint16_t *title = L"Windows";
+        const uint16_t *message = L"Notification from a Windows application.";
+        for (int j = 0; title[j]; j++) p.title[j] = title[j];
+        for (int j = 0; message[j]; j++) p.info[j] = message[j];
+        if (!wide(1, &p)) return 0;
         // Interactive mode. The menu-bar click must target this precise
         // HWND with the v4 icon id and the screen coordinates of the click.
         uintptr_t user = GetModuleHandleA("user32.dll");
