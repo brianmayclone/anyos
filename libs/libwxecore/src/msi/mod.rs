@@ -38,6 +38,7 @@ pub struct Package {
     pub name: String,
     pub code: String,
     pub features: Vec<(String, bool)>,
+    pub advertised: Vec<String>,
     pub directory: String,
     pub files: Vec<(String, Vec<u8>)>,
 }
@@ -539,8 +540,14 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                 .collect::<Vec<_>>();
             replay.values.insert("ADDLOCAL".into(), ids.join(","));
         }
+        if !preview.advertised.is_empty() {
+            replay
+                .values
+                .insert("ADVERTISE".into(), preview.advertised.join(","));
+        }
         let replayed = sequence::cost(db, &replay, true)?;
         if replayed.components != preview.components
+            || replayed.advertised != preview.advertised
             || replayed
                 .features
                 .iter()
@@ -654,6 +661,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         registry,
         name: name.into(),
         code: code.into(),
+        advertised: preview.advertised.into_iter().map(String::from).collect(),
         features: selection
             .into_iter()
             .map(|(id, active)| (id.into(), active))

@@ -217,12 +217,13 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     };
     options.validate_install(op == 2).inspect_err(|_| {
         // Never log arbitrary property names, values, product codes or paths.
-        let reason = options.invalid_key(op == 2).unwrap_or("unknown");
-        fs::write(
-            2,
-            format!("[wxe-msi] validation rejected op={op} units={units} key={reason}\n")
-                .as_bytes(),
-        );
+        for reason in options.rejections(op == 2) {
+            fs::write(
+                2,
+                format!("[wxe-msi] validation rejected op={op} units={units} key={reason}\n")
+                    .as_bytes(),
+            );
+        }
     })?;
     let drive = crate::config::WxeConfig::defaults().drive_c;
     let base = format!("{drive}/Program Files (x86)");
@@ -236,8 +237,12 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         }
         let (dir, data, selected) = cached(&base, code)?.ok_or(UNKNOWN)?;
         options.values.clear();
-        if !selected.is_empty() {
-            options.values.insert("ADDLOCAL".into(), selected.clone());
+        let (local, advertised) = selected.split_once(';').unwrap_or((&selected, ""));
+        if !local.is_empty() {
+            options.values.insert("ADDLOCAL".into(), local.into());
+        }
+        if !advertised.is_empty() {
+            options.values.insert("ADVERTISE".into(), advertised.into());
         }
         let existing = (dir, code.to_ascii_uppercase(), selected);
         bytes = data;
@@ -251,7 +256,10 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     }
     if op == 1 && !options.values.is_empty() {
         let selection = super::sequence::with_options(&db, &options).ok_or(BAD_PACKAGE)?;
-        if let Some(add) = options.get("ADDLOCAL") {
+        for key in ["ADDLOCAL", "ADVERTISE"] {
+            let Some(add) = options.get(key).filter(|s| !s.is_empty()) else {
+                continue;
+            };
             if !add.eq_ignore_ascii_case("ALL")
                 && add
                     .split(',')
@@ -275,6 +283,10 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             }
         }
     }
+    if !package.advertised.is_empty() {
+        selected.push(';');
+        selected.push_str(&package.advertised.join(","));
+    }
     if let Some((dir, code, stored)) = existing {
         if !package.code.eq_ignore_ascii_case(&code)
             || dir != package.directory
@@ -286,6 +298,9 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         return Err(1638);
     }
     if op == 4 {
+        if package.advertised.contains(&line) {
+            return Err(1); // INSTALLSTATE_ADVERTISED, feature query only.
+        }
         return match package.features.iter().find(|(id, _)| id == &line) {
             Some((_, true)) => Ok(()),
             Some((_, false)) => Err(1611),

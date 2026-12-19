@@ -332,7 +332,8 @@ int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
     unsigned status = transact(4, code, sizeof(code), NULL, feature);
-    return status == 0 ? STATE_LOCAL : status == 1611 ? STATE_ABSENT : STATE_UNKNOWN;
+    return status == 0 ? STATE_LOCAL : status == 1 ? 1 /* INSTALLSTATE_ADVERTISED */ :
+           status == 1611 ? STATE_ABSENT : STATE_UNKNOWN;
 }
 
 unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit *out,

@@ -91,7 +91,11 @@ impl Options {
     }
 
     pub(super) fn invalid_key(&self, remove: bool) -> Option<&str> {
-        for (key, value) in &self.values {
+        self.rejections(remove).next()
+    }
+
+    pub(super) fn rejections(&self, remove: bool) -> impl Iterator<Item = &str> {
+        self.values.iter().filter_map(move |(key, value)| {
             let valid = match key.as_str() {
                 "REBOOT" => matches!(value.as_bytes().first(), Some(b'R' | b'r' | b'S' | b's')),
                 "MSIRESTARTMANAGERCONTROL" => {
@@ -104,6 +108,9 @@ impl Options {
                         && value
                             .bytes()
                             .all(|v| b"poedcaumsv".contains(&v.to_ascii_lowercase()))
+                }
+                "ADVERTISE" if !remove => {
+                    value.is_empty() || value.split(',').all(super::sequence::identifier)
                 }
                 "ADDLOCAL" if !remove => {
                     !value.is_empty() && value.split(',').all(super::sequence::identifier)
@@ -128,17 +135,26 @@ impl Options {
                     "ADDLOCAL" if value.ends_with(',') => "ADDLOCAL-trailing-comma",
                     "ADDLOCAL" if value.contains(' ') => "ADDLOCAL-spaces",
                     "ADDLOCAL" if value.split(',').any(|v| v.len() > 128) => "ADDLOCAL-length",
-                    _ => key,
+                    _ => key.as_str(),
                 });
             }
-        }
-        None
+            None
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn feature_advertisement_and_validation_categories() {
+        let options = Options::parse("ADDLOCAL=Main ADVERTISE=Tools,Extras").unwrap();
+        assert_eq!(options.validate_install(false), Ok(()));
+        assert_eq!(options.validate_install(true), Err(1639));
+        let bad = Options::parse("ADVERTISE=Extra, TRANSFORMS=file CUSTOM=value").unwrap();
+        assert!(bad.rejections(false).eq(["ADVERTISE", "other", "TRANSFORMS"]));
+    }
+
     #[test]
     fn public_assignments() {
         let o = Options::parse(r#"A="a ""quoted"" value" ADDLOCAL="Main,Extra" EMPTY="" A2=7"#)

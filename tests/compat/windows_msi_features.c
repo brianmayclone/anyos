@@ -22,7 +22,8 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
         ExitProcess(result);
     if ((GetFileAttributesW(MAIN_FILE) != UINT32_MAX) != main)
         ExitProcess(stage + 1);
-    int optional_file = extra;
+    // A negative expectation is advertised, with no private file on disk.
+    int optional_file = extra > 0;
 #ifdef WXE_CONDITIONAL_MSI
     // The feature remains installed, but this component has a false condition.
     optional_file = 0;
@@ -33,7 +34,7 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
         ExitProcess(stage + 3);
     if (MsiQueryFeatureStateW(PRODUCT, L"Main") != (main ? 3 : 2))
         ExitProcess(stage + 4);
-    if (MsiQueryFeatureStateW(PRODUCT, L"Extra") != (extra ? 3 : 2))
+    if (MsiQueryFeatureStateW(PRODUCT, L"Extra") != (extra < 0 ? 1 : extra ? 3 : 2))
         ExitProcess(stage + 5);
     if (MsiConfigureProductExW(PRODUCT, 0, 2, L"REMOVE=ALL"))
         ExitProcess(stage + 6);
@@ -98,5 +99,16 @@ void mainCRTStartup(void) {
 #endif
     check(L"ADDLOCAL=Extra", 0, 1, 20);
     check(L"ADDLOCAL=ALL", 1, 1, 30);
+    if (MsiInstallProductW(MSI, L"ADDLOCAL=Main ADVERTISE=Unknown") != 1606)
+        ExitProcess(50);
+    if (MsiInstallProductW(MSI, L"ADVERTISE=Extra, TRANSFORMS=invalid") != 1639)
+        ExitProcess(51);
+#ifdef WXE_FEATURE_LEVEL
+    // Extra has DisallowAdvertise, so a local request stays local.
+    check(L"ADVERTISE=Extra ADDLOCAL=ALL", 1, 1, 60);
+#else
+    check(L"ADVERTISE=Extra ADDLOCAL=ALL", 1, -1, 60);
+    check(L"ADDLOCAL=Main ADVERTISE=Extra", 1, -1, 70);
+#endif
     ExitProcess(0);
 }

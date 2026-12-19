@@ -126,6 +126,10 @@ PE64 installations store the original package and its receipt alongside
 the application in one transaction. Removal verifies the cached package
 and installed files before deleting them. The worker accepts explicit feature selection, install level, reboot
 suppression, restart manager control and boolean public flags.
+With mixed `ADDLOCAL` and `ADVERTISE` lists, WXE records advertised
+features separately and reports their state through `MsiQueryFeatureStateW`.
+Only local features contribute files. Automatic activation on demand and
+advertised-only products still require additional installer support.
 Components shared by selected features install once. For packages with
 multiple features the receipt binds the selection to the package digest.
 The worker rejects unknown feature names and unsupported transforms before

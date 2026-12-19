@@ -187,7 +187,10 @@ fn selected<'a>(
     }
     let add = props.get("ADDLOCAL");
     let remove = props.get("REMOVE").filter(|v| !v.is_empty());
-    let preselected = add.is_some() || remove.is_some() || props.contains_key("REINSTALL");
+    let preselected = add.is_some()
+        || remove.is_some()
+        || props.contains_key("REINSTALL")
+        || props.get("ADVERTISE").is_some_and(|s| !s.is_empty());
     if let Some(table) = db.get("!Condition").filter(|_| !preselected) {
         let n = table.len() / 6;
         if n > 4096 || table.len() != n * 6 {
@@ -247,10 +250,47 @@ fn formatted<'a>(value: &'a str, props: &Props<'a>) -> Option<&'a str> {
     props.get(id).copied()
 }
 
+// ADVERTISE is processed after ADDLOCAL. Keep the two states separate
+// so an advertised-only component contributes no local files.
+fn advertise<'a>(
+    db: &'a Streams,
+    pool: &[&'a str],
+    list: &str,
+    features: &mut [(&'a str, Option<bool>)],
+) -> Option<Vec<&'a str>> {
+    let mut advertised = Vec::new();
+    if list.is_empty() {
+        return Some(advertised);
+    }
+    let table = db.get("!Feature")?;
+    let rows = features.len();
+    let names = list.split(',').collect::<alloc::collections::BTreeSet<_>>();
+    for r in 0..rows {
+        let id = *pool.get(word(table, 2 * r)?)?;
+        if !list.eq_ignore_ascii_case("ALL") && !names.contains(id) {
+            continue;
+        }
+        let level = word(table, 2 * (5 * rows + r))? ^ 0x8000;
+        if level == 0 {
+            continue;
+        }
+        let flags = word(table, 2 * (7 * rows + r))? ^ 0x8000;
+        let i = features.binary_search_by_key(&id, |(name, _)| *name).ok()?;
+        let local = flags & 8 != 0;
+        features[i].1 = Some(local);
+        if !local {
+            advertised.push(id);
+        }
+    }
+    advertised.sort_unstable();
+    Some(advertised)
+}
+
 pub struct Preview<'a> {
     pub(super) property_actions: Vec<&'a str>,
     pub actions: usize,
     pub custom_actions: usize,
+    pub(super) advertised: Vec<&'a str>,
     pub features: Vec<(&'a str, Option<bool>)>,
     pub components: Vec<(&'a str, Option<bool>)>,
 }
@@ -364,7 +404,13 @@ pub(super) fn cost<'a>(
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
                 || matches!(
                     key,
-                    "ADDLOCAL" | "INSTALLLEVEL" | "REMOVE" | "REINSTALL" | "ALLUSERS" | "REBOOT"
+                    "ADDLOCAL"
+                        | "ADVERTISE"
+                        | "INSTALLLEVEL"
+                        | "REMOVE"
+                        | "REINSTALL"
+                        | "ALLUSERS"
+                        | "REBOOT"
                 )
                 || (0..dirs.len() / 6)
                     .any(|i| word(dirs, 2 * i).and_then(|k| pool.get(k)).copied() == Some(key))
@@ -405,11 +451,19 @@ pub(super) fn cost<'a>(
         }
         components.push((key, condition(expr, &props)));
     }
+    let mut features = selected(db, &pool, &props)?;
+    let advertised = advertise(
+        db,
+        &pool,
+        props.get("ADVERTISE").copied().unwrap_or(""),
+        &mut features,
+    )?;
     Some(Preview {
+        advertised,
         property_actions,
         actions: actions.len(),
         custom_actions: custom.len(),
-        features: selected(db, &pool, &props)?,
+        features,
         components,
     })
 }
