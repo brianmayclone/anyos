@@ -3258,6 +3258,9 @@ fn element_matches_simple_selector(vm: &mut Vm, node_id: i64, sel: &str) -> bool
     if sel.is_empty() {
         return false;
     }
+    if sel == "*" {
+        return true;
+    }
     if let Some(id) = sel.strip_prefix('#') {
         return attr_eq(vm, node_id, "id", id);
     }
@@ -4214,41 +4217,27 @@ fn el_insert_adjacent_text(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_matches(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    if nid < 0 {
-        return JsValue::Bool(false);
-    }
     let sel = arg_string(args, 0);
-    if sel.is_empty() {
-        return JsValue::Bool(false);
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let ids = selector::find_all(dom, &sel);
-        return JsValue::Bool(ids.contains(&(nid as usize)));
-    }
-    JsValue::Bool(false)
+    JsValue::Bool(nid != -9999 && !sel.is_empty() && element_matches_simple_selector(vm, nid, &sel))
 }
 
 fn el_closest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    if nid < 0 {
-        return JsValue::Null;
-    }
     let sel = arg_string(args, 0);
     if sel.is_empty() {
         return JsValue::Null;
     }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let matching_ids = selector::find_all(dom, &sel);
-        // Walk from this node upward through ancestors.
-        let mut cur = Some(nid as usize);
-        while let Some(id) = cur {
-            if matching_ids.contains(&id) {
-                return make_element(vm, id as i64);
-            }
-            cur = dom.nodes.get(id).and_then(|n| n.parent);
+    // Newly created nodes can have negative IDs. Walk their live parent
+    // links so detached subtrees work before the next layout commit.
+    let mut node = vm.current_this.clone();
+    for _ in 0..4096 {
+        let id = extract_node_id(&node);
+        if id == -9999 || read_node_type(vm, id) != 1.0 {
+            break;
         }
+        if element_matches_simple_selector(vm, id, &sel) {
+            return node;
+        }
+        node = live_parent(vm, &node);
     }
     JsValue::Null
 }

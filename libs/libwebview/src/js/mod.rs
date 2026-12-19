@@ -4958,6 +4958,28 @@ mod tests {
     use libjs::JsValue;
 
     #[test]
+    fn matches_and_closest_work_before_committing_detached_nodes() {
+        let dom = html::parse("<!doctype html><body><main><span></span></main></body>");
+        let mut runtime = JsRuntime::new();
+        let script = r#"
+            const main = document.querySelector("main");
+            const span = main.querySelector("span");
+            const parent = document.createElement("section");
+            const card = document.createElement("test-card");
+            card.setAttribute("class", "tile selected");
+            parent.appendChild(card);
+            const detached = card.matches("test-card") && card.matches("*")
+                && card.matches(".selected") && !card.matches(".other")
+                && card.closest("section") === parent && card.closest("main") === null;
+            main.appendChild(parent);
+            var outcome = detached && card.closest("main") === main
+                && span.matches("main > span") && span.closest("main") === main;
+        "#;
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.to_string()]);
+        assert!(runtime.engine.vm().get_global("outcome").to_boolean());
+    }
+
+    #[test]
     fn node_contains_tracks_virtual_children_and_fragments() {
         let dom = html::parse("<!doctype html><body><main><span></span></main></body>");
         let mut runtime = JsRuntime::new();
