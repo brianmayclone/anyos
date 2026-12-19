@@ -1075,14 +1075,18 @@ pub fn apply_declaration(
             }
         }
         Property::Visibility => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.visibility = match kw.as_str() {
-                    "visible" => Visibility::Visible,
+            let inherited = || parent_style.map_or(Visibility::Visible, |parent| parent.visibility);
+            style.visibility = match &decl.value {
+                CssValue::Inherit => inherited(),
+                CssValue::Keyword(kw) => match kw.as_str() {
+                    "inherit" | "unset" => inherited(),
+                    "initial" | "visible" => Visibility::Visible,
                     "hidden" => Visibility::Hidden,
                     "collapse" => Visibility::Collapse,
                     _ => style.visibility,
-                };
-            }
+                },
+                _ => style.visibility,
+            };
         }
         Property::TextTransform => {
             if let CssValue::Keyword(ref kw) = decl.value {

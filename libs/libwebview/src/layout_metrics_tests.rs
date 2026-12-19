@@ -913,3 +913,33 @@ fn generated_blocks_reserve_percentage_padding_for_media() {
         assert_eq!(rect(&view, name).3, height, "{name}");
     }
 }
+
+#[test]
+fn loaded_images_can_restore_inherited_visibility() {
+    use crate::style::Visibility;
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only(r#"<style>
+        .preview { visibility:hidden }
+        .ready { visibility:inherit }
+        .off { visibility:hidden }
+        .off img { visibility:visible }
+        .off .ready { visibility:inherit }
+        </style><main><img id="photo" class="preview" src="picture" width="30" height="18">
+        <div class="off"><img id="other" class="ready"></div></main>"#);
+    view.relayout();
+    let visibility = |view: &WebView, id: &str| {
+        let dom = view.dom().unwrap();
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        view.resolved_style_ref(node).unwrap().visibility
+    };
+    assert!(visibility(&view, "photo") == Visibility::Hidden);
+    view.execute_js(&[String::from(r#"
+        const image = document.getElementById('photo');
+        image.onload = () => image.classList.add('ready');
+    "#)]);
+    view.add_image("picture", vec![0xff445566; 4], 2, 2);
+    view.image_finished("picture");
+    view.run_timers_with_budget(1, 8);
+    assert!(visibility(&view, "photo") == Visibility::Visible);
+    assert!(visibility(&view, "other") == Visibility::Hidden);
+}

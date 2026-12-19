@@ -476,18 +476,27 @@ fn apply_decl_with_vars(
     root_fs: i32,
     set_flags: &mut u32,
 ) {
-    if let CssValue::Var(_, _) = &decl.value {
-        let resolved = resolve_var_in_decl(decl, dom, node_id, node_cp, ancestors_cp);
-        *set_flags |= decl_set_flag(&resolved.property);
-        apply_declaration(style, &resolved, parent_style, parent_fs, root_fs);
+    let resolved;
+    let decl = if let CssValue::Var(_, _) = &decl.value {
+        resolved = resolve_var_in_decl(decl, dom, node_id, node_cp, ancestors_cp);
+        &resolved
     } else if has_nested_var(decl) {
-        let resolved = resolve_nested_var_decl(decl, dom, node_id, node_cp, ancestors_cp);
-        *set_flags |= decl_set_flag(&resolved.property);
-        apply_declaration(style, &resolved, parent_style, parent_fs, root_fs);
+        resolved = resolve_nested_var_decl(decl, dom, node_id, node_cp, ancestors_cp);
+        &resolved
+    } else {
+        decl
+    };
+    // A later inherited value cancels an earlier explicit visibility.
+    // The DOM-order inheritance pass handles children created before parents.
+    if matches!(decl.property, Property::Visibility)
+        && (matches!(decl.value, CssValue::Inherit)
+            || matches!(&decl.value, CssValue::Keyword(k) if k == "unset"))
+    {
+        *set_flags &= !SET_VISIBILITY;
     } else {
         *set_flags |= decl_set_flag(&decl.property);
-        apply_declaration(style, decl, parent_style, parent_fs, root_fs);
     }
+    apply_declaration(style, decl, parent_style, parent_fs, root_fs);
 }
 
 fn apply_custom_props_from_decls(
