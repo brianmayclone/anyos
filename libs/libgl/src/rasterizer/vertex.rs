@@ -3,6 +3,10 @@
 //! Reads vertex data from bound buffer objects according to the
 //! vertex attribute pointer configuration.
 
+#[cfg(feature = "axe")]
+#[path = "client.rs"]
+mod client;
+
 use crate::state::GlContext;
 use crate::types::*;
 
@@ -84,6 +88,14 @@ pub fn fetch_attributes_into(
     for (i, &(_loc, size, typ, stride, offset, buffer_id)) in attrib_info.iter().enumerate() {
         if i >= out.len() { break; }
 
+        #[cfg(feature = "axe")]
+        if buffer_id == 0 && typ == GL_FLOAT {
+            // GLES2 treats offset as an address when no VBO was bound.
+            // The caller owns the array until this synchronous draw returns.
+            out[i] = unsafe { client::floats(offset, size, stride, vertex_index) }
+                .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+            continue;
+        }
         if size == 0 || buffer_id == 0 {
             out[i] = [0.0, 0.0, 0.0, 1.0];
             continue;
