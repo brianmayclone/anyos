@@ -65,4 +65,181 @@ uint32_t DOS_PATH(PathGetCharTypeW, 4) PathGetCharTypeW(uint16_t c) {
     return LONG;
 }
 
+// Legacy SHLWAPI functions take caller-provided MAX_PATH buffers. Build
+// into a temporary buffer before writing so that input and output may alias.
+enum { PATH_CAP = 260 };
+
+static int separator(uint16_t c) { return c == '\\' || c == '/'; }
+
+DOS_PATH(PathFindFileNameW, 4) uint16_t *PathFindFileNameW(const uint16_t *path) {
+    const uint16_t *leaf = path;
+    for (; path && *path; ++path)
+        if ((separator(*path) || *path == ':') && path[1] && !separator(path[1]))
+            leaf = path + 1;
+    return (uint16_t *)leaf;
+}
+
+void DOS_PATH(PathStripPathW, 4) PathStripPathW(uint16_t *path) {
+    const uint16_t *leaf = PathFindFileNameW(path);
+    if (leaf && leaf != path)
+        while ((*path++ = *leaf++)) {}
+}
+
+void DOS_PATH(PathRemoveArgsW, 4) PathRemoveArgsW(uint16_t *path) {
+    const uint16_t *args = PathGetArgsW(path);
+    if (args && args > path && args[-1] == ' ')
+        path[args - path - 1] = 0;
+}
+
+void DOS_PATH(PathQuoteSpacesW, 4) PathQuoteSpacesW(uint16_t *path) {
+    if (!path || *path == '"')
+        return;
+    unsigned n = 0, quote = 0;
+    for (; n < PATH_CAP && path[n]; ++n)
+        quote |= path[n] == ' ';
+    if (!quote || n + 2 >= PATH_CAP)
+        return;
+    path[n + 2] = 0;
+    path[n + 1] = '"';
+    while (n) {
+        path[n] = path[n - 1];
+        --n;
+    }
+    path[0] = '"';
+}
+
+// Return the length of the immutable root, including both server and share
+// for UNC paths. A drive-relative prefix ("C:") is not a rooted path.
+static unsigned root_length(const uint16_t *s) {
+    if (!s || !*s)
+        return 0;
+    if (!separator(s[0]))
+        return s[1] == ':' && separator(s[2]) && PathGetDriveNumberW(s) >= 0 ? 3 : 0;
+    if (!separator(s[1]))
+        return 1;
+    unsigned i = 2;
+    while (s[i] && !separator(s[i]))
+        ++i;
+    if (s[i])
+        ++i;
+    while (s[i] && !separator(s[i]))
+        ++i;
+    return i;
+}
+
+int DOS_PATH(PathIsRootW, 4) PathIsRootW(const uint16_t *path) {
+    unsigned root = root_length(path);
+    return root && !path[root];
+}
+int DOS_PATH(PathStripToRootW, 4) PathStripToRootW(uint16_t *path) {
+    unsigned root = root_length(path);
+    if (!root)
+        return 0;
+    path[root] = 0;
+    return 1;
+}
+
+int DOS_PATH(PathRemoveFileSpecW, 4) PathRemoveFileSpecW(uint16_t *path) {
+    if (!path || !*path)
+        return 0;
+    unsigned root = root_length(path);
+    if (!root && path[1] == ':')
+        root = 2;
+    unsigned cut = root;
+    for (unsigned i = root; path[i]; ++i)
+        if (separator(path[i]))
+            cut = i;
+    if (!path[cut])
+        return 0;
+    path[cut] = 0;
+    return 1;
+}
+
+int DOS_PATH(PathCanonicalizeW, 8) PathCanonicalizeW(uint16_t *out, const uint16_t *src) {
+    if (!out || !src)
+        return 0;
+    uint16_t result[PATH_CAP];
+    unsigned root = root_length(src), n = 0;
+    if (root >= PATH_CAP)
+        return 0;
+    while (n < root) {
+        result[n] = separator(src[n]) ? '\\' : src[n];
+        ++n;
+    }
+    const uint16_t *p = src + root;
+    while (*p) {
+        if (separator(*p)) {
+            ++p;
+            continue;
+        }
+        const uint16_t *start = p;
+        while (*p && !separator(*p))
+            ++p;
+        if (p - start == 1 && start[0] == '.')
+            continue;
+        if (p - start == 2 && start[0] == '.' && start[1] == '.') {
+            while (n > root && !separator(result[n - 1]))
+                --n;
+            if (n > root)
+                --n;
+            continue;
+        }
+        if (n && !separator(result[n - 1]) && n < PATH_CAP - 1)
+            result[n++] = '\\';
+        while (start != p) {
+            if (n == PATH_CAP - 1)
+                return 0;
+            result[n++] = *start++;
+        }
+    }
+    if (!n || (p > src && separator(p[-1]) && !separator(result[n - 1])) ||
+        (n == 2 && result[1] == ':')) {
+        if (n == PATH_CAP - 1)
+            return 0;
+        result[n++] = '\\';
+    }
+    for (unsigned i = 0; i < n; ++i)
+        out[i] = result[i];
+    out[n] = 0;
+    return 1;
+}
+
+DOS_PATH(PathCombineW, 12) uint16_t *PathCombineW(uint16_t *out, const uint16_t *dir, const uint16_t *file) {
+    if (!out || (!dir && !file))
+        return NULL;
+    if (!file || !*file)
+        return dir && PathCanonicalizeW(out, dir) ? out : NULL;
+    if (!dir || !*dir || PathIsUNCW(file) || file[1] == ':')
+        return PathCanonicalizeW(out, file) ? out : NULL;
+    uint16_t both[PATH_CAP * 2];
+    unsigned n = 0;
+    unsigned limit = separator(*file) ? root_length(dir) : PATH_CAP;
+    while (n < limit && dir[n]) {
+        if (n >= PATH_CAP - 1)
+            return NULL;
+        both[n] = dir[n];
+        ++n;
+    }
+    if (n && !separator(both[n - 1]))
+        both[n++] = '\\';
+    if (n && separator(*file))
+        ++file;
+    while (*file) {
+        if (n >= PATH_CAP * 2 - 1)
+            return NULL;
+        both[n++] = *file++;
+    }
+    both[n] = 0;
+    return PathCanonicalizeW(out, both) ? out : NULL;
+}
+
+int DOS_PATH(PathAppendW, 8) PathAppendW(uint16_t *path, const uint16_t *part) {
+    if (!path || !part)
+        return 0;
+    if (!PathIsUNCW(part))
+        while (separator(*part))
+            ++part;
+    return PathCombineW(path, path, part) != NULL;
+}
+
 #undef DOS_PATH
