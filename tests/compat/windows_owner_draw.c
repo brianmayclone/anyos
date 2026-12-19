@@ -12,6 +12,9 @@ API(H) GetStdHandle(int);
 API(int) WriteFile(H, const char *, U, U *, void *);
 API(void) Sleep(U);
 API(uint16_t) RegisterClassExW(const H *);
+API(int) UnregisterClassW(Text, H);
+API(H) FindWindowExW(H, H, Text, Text);
+API(H) FindWindowExA(H, H, const char *, const char *);
 API(H) CreateWindowExW(U, Text, Text, U, int, int, int, int, H, H, H, void *);
 API(H) DefWindowProcW(H, U, H, H);
 API(int) DestroyWindow(H);
@@ -105,6 +108,23 @@ void mainCRTStartup(void) {
     if (!GetClassInfoExA(module, (const char *)atom, ex) || (U)ex[0] != sizeof wc ||
         !GetClassInfoExW(module, L"OwnerProbe", ex) || (U)ex[0] != sizeof wc)
         ExitProcess(70);
+    // An EXE and a DLL may register independent local classes with the
+    // same name. The second registration must not overwrite the first.
+    H secondary = GetModuleHandleW(L"kernel32.dll");
+    if (!secondary || secondary == module) ExitProcess(71);
+#ifdef _M_X64
+    wc[3] = secondary;
+#else
+    wc[5] = secondary;
+#endif
+    H sibling = RegisterClassExW(wc);
+    if (!sibling || sibling == atom || RegisterClassExW(wc) ||
+        !GetClassInfoA(secondary, "ownerprobe", &result.info) || result.info.instance != secondary ||
+        !GetClassInfoW(module, L"OwnerProbe", &result.info) || result.info.instance != module ||
+        UnregisterClassW((Text)atom, secondary) ||
+        !UnregisterClassW(L"OwnerProbe", secondary) ||
+        GetClassInfoA(secondary, "OwnerProbe", &result.info) ||
+        !GetClassInfoW(module, L"OwnerProbe", &result.info)) ExitProcess(72);
     H root = CreateWindowExW(0, L"OwnerProbe", L"Owner probe", 0x92000000, 120, 110, 340, 0,
                              0, 0, module, NULL);
     if (!root) ExitProcess(2);
@@ -134,6 +154,20 @@ void mainCRTStartup(void) {
     for (unsigned i = 0; i < 5; ++i)
         if (a[48 + i] != w[52 + i]) ExitProcess(64);
 #ifdef CLASS_PROBE
+    H sink = CreateWindowExW(0, L"OwnerProbe", L"Sink", 0, 0, 0, 0, 0,
+                             (H)-3, 0, module, NULL);
+    if (!sink || FindWindowExW((H)-3, 0, (Text)atom, L"sink") != sink ||
+        FindWindowExA((H)-3, sink, NULL, NULL) ||
+        FindWindowExA(0, 0, "OwnerProbe", "owner probe") != root ||
+        FindWindowExW(0, 0, NULL, L"Sink") != sink ||
+        FindWindowExW(0, root, (Text)atom, L"Owner probe")) ExitProcess(73);
+    H first = CreateWindowExW(0, L"Static", L"First", 0x40000000, 0, 0, 8, 8, root, 40, module, NULL);
+    H second = CreateWindowExW(0, L"Static", L"Second", 0x40000000, 0, 0, 8, 8, root, 41, module, NULL);
+    if (!first || !second || FindWindowExW(root, 0, L"static", NULL) != second ||
+        FindWindowExA(root, second, "Static", "FIRST") != first ||
+        FindWindowExW(root, first, NULL, NULL) || FindWindowExW(root, sink, NULL, NULL) ||
+        FindWindowExA(root, 0, "Button", NULL)) ExitProcess(74);
+    if (!DestroyWindow(sink) || FindWindowExW((H)-3, 0, NULL, NULL)) ExitProcess(75);
     if (!ReleaseDC(root, dc) || !DestroyWindow(root) || GetClassNameA(root, name, 12))
         ExitProcess(68);
     ExitProcess(0);

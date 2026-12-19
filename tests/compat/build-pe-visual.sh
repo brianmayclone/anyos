@@ -37,7 +37,7 @@ if [[ -n ${2:-} ]]; then
             import_flags=(-m i386:x86-64)
         fi
         imports kernel32 ExitProcess@4 GetModuleHandleW@4 GetStdHandle@4 WriteFile@20 Sleep@4
-        imports user32 GetClassInfoA@12 GetClassInfoW@12 GetClassInfoExA@12 GetClassInfoExW@12 GetClassNameA@12 GetClassNameW@12 GetDC@4 ReleaseDC@8 RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 \
+        imports user32 GetClassInfoA@12 GetClassInfoW@12 GetClassInfoExA@12 GetClassInfoExW@12 GetClassNameA@12 GetClassNameW@12 GetDC@4 ReleaseDC@8 RegisterClassExW@4 UnregisterClassW@8 FindWindowExW@16 FindWindowExA@16 CreateWindowExW@48 DefWindowProcW@16 \
             DestroyWindow@4 ShowWindow@8 MoveWindow@24 GetWindowRect@8 SetWindowPos@28 UpdateWindow@4 InvalidateRect@12 \
             GetWindowTextW@12 DrawTextExW@24 PeekMessageW@20 DispatchMessageW@4
         imports gdi32 GetTextMetricsA@8 GetTextMetricsW@8 GetTextExtentPoint32W@16 CreateSolidBrush@4 DeleteObject@4 \

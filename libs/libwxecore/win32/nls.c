@@ -573,6 +573,82 @@ static const Properties *properties(u16 code) {
     return ranges + lo;
 }
 
+// USER32 character traversal never advances past a terminating NUL. Keep
+// combining marks with their base and avoid splitting surrogate pairs.
+static int mark(u16 c) { return (properties(c)->flags & 0x400) != 0; }
+static int pair(u16 first, u16 last) {
+    return first >= 0xd800 && first <= 0xdbff && last >= 0xdc00 && last <= 0xdfff;
+}
+WIN(CharNextW, 4) const u16 *CharNextW(const u16 *p) {
+    if (!p || !*p)
+        return p;
+    p += pair(p[0], p[1]) ? 2 : 1;
+    while (*p && mark(*p))
+        ++p;
+    return p;
+}
+WIN(CharPrevW, 8) const u16 *CharPrevW(const u16 *first, const u16 *p) {
+    if (!first || !p || p <= first)
+        return first;
+    --p;
+    while (p > first && mark(*p))
+        --p;
+    if (p > first && pair(p[-1], *p))
+        --p;
+    return p;
+}
+
+#ifdef _M_IX86
+u32 __stdcall GetACP(void);
+#endif
+static int utf8_page(u16 cp) {
+#ifdef _M_IX86
+    if (cp == 0 || cp == 1 || cp == 3)
+        return GetACP() == 65001;
+#else
+    cp = code_page(cp);
+#endif
+    return cp == 65001;
+}
+// Invalid or truncated UTF-8 bytes advance by one, so even malformed input
+// can be traversed without skipping the terminator or looping forever.
+static unsigned char_bytes(const u8 *p) {
+    unsigned c = *p;
+    if (c < 0xc2 || c > 0xf4)
+        return 1;
+    unsigned n = c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+    for (unsigned i = 1; i < n; ++i)
+        if ((p[i] & 0xc0) != 0x80)
+            return 1;
+    if ((c == 0xe0 && p[1] < 0xa0) || (c == 0xed && p[1] >= 0xa0) ||
+        (c == 0xf0 && p[1] < 0x90) || (c == 0xf4 && p[1] >= 0x90))
+        return 1;
+    return n;
+}
+WIN(CharNextExA, 12) const u8 *CharNextExA(u16 cp, const u8 *p, u32 flags) {
+    (void)flags;
+    if (!p || !*p)
+        return p;
+    return p + (utf8_page(cp) ? char_bytes(p) : 1);
+}
+WIN(CharPrevExA, 16) const u8 *CharPrevExA(u16 cp, const u8 *first, const u8 *p, u32 flags) {
+    (void)flags;
+    if (!first || !p || p <= first)
+        return first;
+    const u8 *q = p - 1;
+    if (utf8_page(cp) && (*q & 0xc0) == 0x80) {
+        while (q > first && p - q < 4 && (*q & 0xc0) == 0x80)
+            --q;
+        if (q + char_bytes(q) == p)
+            return q;
+    }
+    return p - 1;
+}
+WIN(CharNextA, 4) const u8 *CharNextA(const u8 *p) { return CharNextExA(0, p, 0); }
+WIN(CharPrevA, 8) const u8 *CharPrevA(const u8 *first, const u8 *p) {
+    return CharPrevExA(0, first, p, 0);
+}
+
 // USER32 encodes a single UTF-16 unit directly in the low word. Otherwise
 // the argument is a mutable string and the original address is returned.
 static u16 map_unit(u16 c, int upper) {
@@ -614,7 +690,7 @@ int WIN(GetStringTypeW, 16) GetStringTypeW(u32 type, const u16 *s, int n, u16 *o
         return 0;
     }
     for (int i = 0; i < n; i++)
-        out[i] = properties(s[i])->flags;
+        out[i] = properties(s[i])->flags & 0x3ff;
     return 1;
 }
 int WIN(GetStringTypeExW, 20) GetStringTypeExW(u32 locale, u32 type, const u16 *s, int n, u16 *out) {

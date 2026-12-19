@@ -9,7 +9,7 @@ _Static_assert(sizeof(Extended) == 80 && offsetof(Extended, name) == 64, "WNDCLA
 
 DISPATCH_IMPORT u16 WxeRegisterClassA(const Extended *);
 DISPATCH_IMPORT u16 WxeRegisterClassW(const Extended *);
-DISPATCH_IMPORT u16 WxeLookupClassW(const u16 *);
+DISPATCH_IMPORT u16 WxeLookupClassW(const u16 *, Handle);
 DISPATCH_IMPORT u32 WxeWindowClassAtom(Handle, int);
 extern Handle wxe_class_proc(Handle, u32, Handle, Handle);
 

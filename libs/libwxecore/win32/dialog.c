@@ -25,7 +25,9 @@ static u32 class_atom;
 #include "class_storage.h"
 _Static_assert(sizeof(Extended) == 48, "WNDCLASSEXW");
 static u32 WxeWindowClassAtom(u32 h, int kind) { return wxe_call(0x14f, h, kind, 0, 0); }
-static u16 WxeLookupClassW(const u16 *key) { return wxe_call(0x15d, U(key), 0, 0, 0); }
+static u16 WxeLookupClassW(const u16 *key, Handle instance) {
+    return wxe_call(0x15d, U(key), instance, 0, 0);
+}
 #include "class_fields.h"
 extern void bind_class_icon(u32 window, u32 icon);
 extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);
@@ -215,6 +217,12 @@ int WIN(SetForegroundWindow, 4) SetForegroundWindow(u32 hwnd) {
 u32 WIN(GetWindow, 8) GetWindow(u32 hwnd, u32 cmd) { return wxe_call(0x162, hwnd, cmd, 0, 0); }
 short WIN(GetAsyncKeyState, 4) GetAsyncKeyState(int vk) { return (short)wxe_call(0x164, vk, 0, 0, 0); }
 u32 WIN(GetForegroundWindow, 0) GetForegroundWindow(void) { return wxe_call(0x163, 0, 0, 0, 0); }
+u32 WIN(FindWindowExW, 16) FindWindowExW(u32 parent, u32 after, u32 cls, u32 title) {
+    return wxe_call(0x16f, parent, after, cls, title);
+}
+u32 WIN(FindWindowExA, 16) FindWindowExA(u32 parent, u32 after, u32 cls, u32 title) {
+    return wxe_call(0x170, parent, after, cls, title);
+}
 u32 WIN(FindWindowW, 8) FindWindowW(u32 cls, u32 title) { return wxe_call(0x167, cls, title, 0, 0); }
 u32 WIN(FindWindowA, 8) FindWindowA(u32 cls, u32 title) { return wxe_call(0x168, cls, title, 0, 0); }
 u32 WIN(GetTopWindow, 4) GetTopWindow(u32 hwnd) { return wxe_call(0x161, hwnd, 0, 0, 0); }

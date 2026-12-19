@@ -9,6 +9,7 @@ use libwxeui::*;
 
 mod draw_text;
 mod filename;
+mod find;
 mod file_dialog;
 mod formats;
 mod palette;
@@ -195,9 +196,11 @@ pub(super) struct Class {
     name: String,
     procedure: u64,
     instance: u64,
+    global: bool,
 }
 
 fn register(pd: u64, arg: u64, wide: bool) -> Option<u64> {
+    let global = read_user_u32(arg.checked_add(4)?)? & 0x4000 != 0; // CS_GLOBALCLASS
     let procedure = read_user_u64(arg.checked_add(8)?)?;
     let instance = read_user_u64(arg.checked_add(24)?)?;
     let name = read_wxe_string(read_user_u64(arg.checked_add(64)?)?, wide)?;
@@ -206,23 +209,26 @@ fn register(pd: u64, arg: u64, wide: bool) -> Option<u64> {
     }
     let mut table = WXE_PROCESSES.lock();
     let classes = &mut table.iter_mut().find(|p| p.pd == pd)?.classes;
-    if classes.iter().any(|c| c.name.eq_ignore_ascii_case(&name)) {
+    // Each DLL owns its local class namespace. A global class has one
+    // process-wide slot and can be shadowed by a module-local class.
+    if classes.iter().any(|c| c.procedure != 0 && c.global == global
+        && (global || c.instance == instance) && c.name.eq_ignore_ascii_case(&name)) {
         return None;
     }
     if let Some(index) = classes.iter().position(|c| c.procedure == 0) {
-        classes[index] = Class { name, procedure, instance };
+        classes[index] = Class { name, procedure, instance, global };
         return Some(0xc000 + index as u64);
     }
     if classes.len() >= 128 {
         return None;
     }
-    classes.push(Class { name, procedure, instance });
+    classes.push(Class { name, procedure, instance, global });
     Some(0xc000 + classes.len() as u64 - 1)
 }
 
 // Keep atoms stable when a different class is removed. Resolve the name
 // before locking the process table, then check live owners while locked.
-fn class_info(pd: u64, key: u64, wide: bool, unregister: Option<u64>) -> Result<(u64, u64), u32> {
+fn class_info(pd: u64, key: u64, wide: bool, instance: u64, unregister: bool) -> Result<(u64, u64), u32> {
     let name = if key > 0xffff {
         Some(read_wxe_string(key, wide).ok_or(87u32)?)
     } else {
@@ -231,8 +237,12 @@ fn class_info(pd: u64, key: u64, wide: bool, unregister: Option<u64>) -> Result<
     let mut table = WXE_PROCESSES.lock();
     let process = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
     let index = match name {
-        Some(name) => process.classes.iter()
-            .position(|c| c.name.eq_ignore_ascii_case(&name)).ok_or(1411u32)?,
+        Some(name) => {
+            let named = |c: &Class| c.procedure != 0 && c.name.eq_ignore_ascii_case(&name);
+            process.classes.iter().position(|c| named(c) && !c.global && c.instance == instance)
+                .or_else(|| process.classes.iter().position(|c| named(c) && c.global))
+                .ok_or(1411u32)?
+        }
         None => key.checked_sub(0xc000).ok_or(1411u32)? as usize,
     };
     let class = process.classes.get_mut(index).ok_or(1411u32)?;
@@ -241,7 +251,7 @@ fn class_info(pd: u64, key: u64, wide: bool, unregister: Option<u64>) -> Result<
     }
     let atom = 0xc000 + index as u64;
     let procedure = class.procedure;
-    if let Some(instance) = unregister {
+    if unregister {
         if class.instance != instance {
             return Err(1411); // ERROR_CLASS_DOES_NOT_EXIST for this module
         }
@@ -439,7 +449,7 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
     if class != CUSTOM_CHILD {
         return Some(request(surface, parent, CREATE_CONTROL, &args, &text)? as u64);
     }
-    let (atom, procedure) = class_info(pd, regs.rdx, wide, None).ok()?;
+    let (atom, procedure) = class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, false).ok()?;
     let creation = creation_data(regs, args[4], args[5])?;
     let hwnd = request(surface, parent, CREATE_CONTROL, &args, &text)?;
     if hwnd.wrapping_sub(s.control_base) >= CONTROL_LIMIT {
@@ -1081,7 +1091,7 @@ pub(super) struct HelperWindow {
     creation: [u64; 10],
 }
 
-fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], caption: Option<String>) -> Option<u64> {
+fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], popup: bool, caption: String) -> Option<u64> {
     let owner = scheduler::current_tid();
     let mut table = WXE_PROCESSES.lock();
     let process = table.iter_mut().find(|p| p.pd == pd)?;
@@ -1090,11 +1100,8 @@ fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], 
     if index >= HELPER_LIMIT {
         return None;
     }
-    let popup = caption.is_some();
-    if let Some(title) = caption {
-        process.ui.captions.try_reserve(1).ok()?;
-        process.ui.captions.push((HELPER_BASE + index as u64, title));
-    }
+    process.ui.captions.try_reserve(1).ok()?;
+    process.ui.captions.push((HELPER_BASE + index as u64, caption));
     if index == slots.len() {
         slots.push(None);
     }
@@ -1180,7 +1187,7 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
 }
 
 fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
-    let Ok((class_atom, procedure)) = class_info(pd, regs.rdx, wide, None) else {
+    let Ok((class_atom, procedure)) = class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, false) else {
         write_user_u32(last_error_address(), 1407); // ERROR_CANNOT_FIND_WND_CLASS
         return None;
     };
@@ -1218,14 +1225,8 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
                 && (width as i32) > 0 && (height as i32) > 0
                 && window_capacity(width, height).is_none()));
     if message_only || hidden_popup {
-        let caption = if message_only {
-            None
-        } else if regs.r8 == 0 {
-            Some(String::new())
-        } else {
-            Some(read_wxe_string(regs.r8, wide)?)
-        };
-        return create_helper(pd, class_atom, procedure, creation, caption);
+        let caption = if regs.r8 == 0 { String::new() } else { read_wxe_string(regs.r8, wide)? };
+        return create_helper(pd, class_atom, procedure, creation, !message_only, caption);
     }
     if s.host != 0 && desktop(pd, |d| {
         d.windows.iter().filter(|w| w.owner == s.owner && w.quit.is_none()).count()
@@ -1668,40 +1669,6 @@ fn gpu_fill(regs: &SyscallRegs) -> Option<bool> {
     ))
 }
 
-// As with GetTopWindow, only return HWNDs in the caller's WXE desktop.
-// Match class atoms and names, not pointers into the creator's address space.
-fn find_window(pd: u64, class: u64, title: u64, wide: bool) -> Option<u64> {
-    let name = if class > 0xffff { Some(read_wxe_string(class, wide)?) } else { None };
-    let title = if title == 0 { None } else { Some(read_control_text(title, wide)?) };
-    let table = WXE_PROCESSES.lock();
-    let p = table.iter().find(|p| p.pd == pd)?;
-    let atom = match name {
-        Some(name) => 0xc000 + p.classes.iter()
-            .position(|c| c.procedure != 0 && c.name.eq_ignore_ascii_case(&name))? as u64,
-        None => class,
-    };
-    let matches = |handle: u64, candidate: u64| {
-        (atom == 0 || atom == candidate) && title.as_ref().is_none_or(|filter| {
-            p.ui.captions.iter().any(|(h, caption)| {
-                *h == handle && caption.chars().flat_map(char::to_lowercase)
-                    .eq(filter.chars().flat_map(char::to_lowercase))
-            })
-        })
-    };
-    for w in p.ui.windows.iter().rev() {
-        if !w.close_sent && w.quit.is_none() && matches(w.shm as u64, w.class_atom) {
-            return Some(w.shm as u64);
-        }
-    }
-    for (i, slot) in p.helper_windows.iter().enumerate().rev() {
-        let handle = HELPER_BASE + i as u64;
-        if slot.is_some_and(|w| w.popup && matches(handle, w.class_atom)) {
-            return Some(handle);
-        }
-    }
-    None
-}
-
 pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
@@ -1746,7 +1713,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     // Window handles are scoped to this WXE process. The most recently
     // created or raised live root is last, including hidden windows.
     if matches!(nr, FIND_WINDOW_W | FIND_WINDOW_A) {
-        return find_window(pd, regs.r10, regs.rdx, nr == FIND_WINDOW_W).unwrap_or(0);
+        return find::window(pd, 0, 0, regs.r10, regs.rdx, nr == FIND_WINDOW_W, false).unwrap_or(0);
+    }
+    if matches!(nr, FIND_WINDOW_EX_W | FIND_WINDOW_EX_A) {
+        return find::window(pd, regs.r10, regs.rdx, regs.r8, regs.r9, nr == FIND_WINDOW_EX_W, true).unwrap_or(0);
     }
     if nr == TOP_WINDOW && regs.r10 == 0 {
         return desktop(pd, |d| d.windows.iter().rev()
@@ -2060,10 +2030,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             .unwrap_or(0);
     }
     if nr == LOOKUP_CLASS_W {
-        return class_info(pd, arg, true, None).map_or(0, |(atom, _)| atom);
+        return class_info(pd, arg, true, regs.rdx, false).map_or(0, |(atom, _)| atom);
     }
     if matches!(nr, UNREGISTER_A | UNREGISTER_W) {
-        return match class_info(pd, arg, nr == UNREGISTER_W, Some(regs.rdx)) {
+        return match class_info(pd, arg, nr == UNREGISTER_W, regs.rdx, true) {
             Ok(_) => 1,
             Err(error) => {
                 write_user_u32(last_error_address(), error);

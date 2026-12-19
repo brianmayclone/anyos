@@ -45,7 +45,28 @@ static void test_ui_preference(void) {
         ExitProcess(232);
 }
 
+IMPORT const Unit *CharNextW(const Unit *);
+IMPORT const Unit *CharPrevW(const Unit *, const Unit *);
+IMPORT const char *CharNextA(const char *);
+IMPORT const char *CharPrevA(const char *, const char *);
+IMPORT const char *CharNextExA(uint16_t, const char *, unsigned);
+IMPORT const char *CharPrevExA(uint16_t, const char *, const char *, unsigned);
+
+static void test_traversal(void) {
+    const Unit *w = L"a\u0301\u0302\U0001f308";
+    const char *a = "A\xc3\xa4\xf0\x9f\x8c\x88";
+    const char *bad = "\xf0\x9f";
+    if (CharNextW(w) != w + 3 || CharNextW(w + 3) != w + 5 || CharNextW(w + 5) != w + 5 ||
+        CharPrevW(w, w + 5) != w + 3 || CharPrevW(w, w + 3) != w || CharPrevW(w, w) != w ||
+        CharNextA(a) != a + 1 || CharPrevA(a, a + 1) != a || CharPrevA(a, a) != a ||
+        CharNextExA(65001, a + 1, 0) != a + 3 || CharPrevExA(65001, a, a + 7, 0) != a + 3 ||
+        CharNextExA(1252, a + 1, 0) != a + 2 || CharPrevExA(1252, a, a + 7, 0) != a + 6 ||
+        CharNextExA(65001, bad, 0) != bad + 1 || CharNextExA(65001, bad + 2, 0) != bad + 2)
+        ExitProcess(239);
+}
+
 static void test_locale(void) {
+    test_traversal();
     test_ui_preference();
     Unit units[40], decoded[40];
     unsigned count = 0, size = 0, number;

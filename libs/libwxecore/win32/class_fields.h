@@ -115,8 +115,9 @@ static int query_class(Handle instance, const void *key, void *out, int wide, in
         key = name;
     }
     lock();
-    u32 index = WxeLookupClassW(key) - FIRST_ATOM;
-    if (index >= COUNT || !classes[index].wc.proc || classes[index].wc.instance != instance) {
+    u32 index = WxeLookupClassW(key, instance) - FIRST_ATOM;
+    if (index >= COUNT || !classes[index].wc.proc ||
+        (classes[index].wc.instance != instance && !(classes[index].wc.style & 0x4000))) {
         unlock();
         SetLastError(1411);
         return 0;

@@ -19,6 +19,7 @@ def properties(code):
         category == "Cc", category == "Zs" or c == "\t",
         c in "0123456789ABCDEFabcdef０１２３４５６７８９ＡＢＣＤＥＦａｂｃｄｅｆ",
         c.isalpha(), category not in ("Cn", "Cs"),
+        category in ("Mn", "Me"),  # private CharNext/CharPrev continuation flag
     )
     flags = sum(1 << i for i, v in enumerate(words) if v)
     return flags, delta(code, c.lower()), delta(code, c.upper())
