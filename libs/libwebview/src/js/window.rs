@@ -691,6 +691,7 @@ pub fn make_window(
     event_type("AnimationEvent", win_animation_event, event.clone());
     event_type("TransitionEvent", win_transition_event, event.clone());
     event_type("CustomEvent", win_custom_event, event.clone());
+    event_type("MessageEvent", win_message_event, event.clone());
     let ui = event_type("UIEvent", win_ui_event, event);
     event_type("KeyboardEvent", win_keyboard_event, ui.clone());
     event_type("InputEvent", win_input_event, ui.clone());
@@ -2123,12 +2124,9 @@ fn win_mutation_observer_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn win_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let data = args.first().cloned().unwrap_or(JsValue::Null);
-    let evt = JsValue::new_object();
-    evt.set_property(
-        String::from("type"),
-        JsValue::String(String::from("message")),
-    );
-    evt.set_property(String::from("data"), data);
+    let window = vm.get_global("window");
+    let evt = browser_message(vm, window.clone(), data);
+    evt.set_property("source".into(), window.clone());
     evt.set_property(
         String::from("origin"),
         vm.get_global("location").get_property("origin"),
@@ -2140,7 +2138,7 @@ fn win_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .iter()
             .filter(|l| l.node_id == usize::MAX && l.event == "message")
         {
-            vm.call_value(&listener.callback, &[evt.clone()], JsValue::Undefined);
+            super::call_event_listener(vm, &listener.callback, &evt, &window);
         }
     }
     JsValue::Undefined
@@ -2264,6 +2262,36 @@ fn event_metadata_is_scoped_to_the_constructor_prototype() {
             new FocusEvent('focus') instanceof UIEvent);
     "#)]);
     assert_eq!(page.js_console().join(" "), "true true true 7 true true true true true true true true true true true true");
+}
+
+fn win_message_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let event = win_event(vm, args);
+    let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    for key in ["data", "source"] {
+        let value = options.get_property(key);
+        event.set_property(key.into(), if value.is_undefined() { JsValue::Null } else { value });
+    }
+    for key in ["origin", "lastEventId"] {
+        event.set_property(key.into(), opt_str(options.get_property(key), ""));
+    }
+    let ports = options.get_property("ports");
+    let ports = match ports {
+        JsValue::Array(a) => a.borrow().values_vec(),
+        _ => Vec::new(),
+    };
+    event.set_property("ports".into(), JsValue::new_array(ports));
+    event
+}
+
+pub(super) fn browser_message(vm: &mut Vm, target: JsValue, data: JsValue) -> JsValue {
+    let event = super::build_event_object(vm, "message", &super::EventData::None, target, false, false);
+    event.set_property("composed".into(), JsValue::Bool(false));
+    event.set_property("data".into(), data);
+    event.set_property("origin".into(), JsValue::String(String::new()));
+    event.set_property("lastEventId".into(), JsValue::String(String::new()));
+    event.set_property("source".into(), JsValue::Null);
+    event.set_property("ports".into(), JsValue::new_array(Vec::new()));
+    event
 }
 
 fn win_custom_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -2803,15 +2831,8 @@ fn port_deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if vm.current_this.get_property("__closed").to_boolean() {
         return JsValue::Undefined;
     }
-    let event = make_base_event("message", &JsValue::Undefined);
-    event.set_property(
-        "data".into(),
-        args.first().cloned().unwrap_or(JsValue::Undefined),
-    );
-    event.set_property("origin".into(), JsValue::String(String::new()));
-    event.set_property("lastEventId".into(), JsValue::String(String::new()));
-    event.set_property("source".into(), JsValue::Null);
-    event.set_property("ports".into(), JsValue::new_array(Vec::new()));
+    let data = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let event = browser_message(vm, vm.current_this.clone(), data);
     super::event_target::dispatch_event(vm, "message", event);
     JsValue::Undefined
 }

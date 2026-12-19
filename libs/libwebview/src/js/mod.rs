@@ -2417,6 +2417,7 @@ impl JsRuntime {
             "URLSearchParams",
             "EventTarget",
             "CustomEvent",
+            "MessageEvent",
             "UIEvent",
             "Event",
             "AnimationEvent",
@@ -2768,14 +2769,9 @@ impl JsRuntime {
     /// Fires `onmessage` with a MessageEvent-like object.
     pub fn ws_message(&mut self, id: u64, data: &str) {
         if let Some(ws_obj) = self.find_ws(id) {
-            let evt = JsValue::new_object();
-            evt.set_property(String::from("data"), JsValue::String(String::from(data)));
-            evt.set_property(
-                String::from("type"),
-                JsValue::String(String::from("message")),
+            let evt = window::browser_message(
+                self.engine.vm(), ws_obj.clone(), JsValue::String(String::from(data)),
             );
-            evt.set_property(String::from("origin"), JsValue::String(String::new()));
-            evt.set_property(String::from("source"), JsValue::Null);
             let cb = ws_obj.get_property("onmessage");
             self.fire_ws_callback(cb, &ws_obj, &[evt]);
         }
@@ -4490,6 +4486,7 @@ pub(super) fn build_event_object(
         EventData::Pointer { .. } => "PointerEvent",
         EventData::None => match event_name {
             "click" => "MouseEvent",
+            "message" => "MessageEvent",
             "focus" | "blur" | "focusin" | "focusout" => "FocusEvent",
             _ => "Event",
         },
@@ -5873,6 +5870,25 @@ mod tests {
     }
 
     #[test]
+    fn window_messages_have_event_ancestry_and_an_independent_payload() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const init = new MessageEvent('message', {data:7, origin:'https://example.test'});
+            var valid = init instanceof Event && init instanceof MessageEvent && init.data===7 &&
+                init.ports.length===0 && init.origin==='https://example.test';
+            var received = false;
+            window.addEventListener('message', function(e) {
+                received = e instanceof MessageEvent && e.data===42 && e.target===window &&
+                    e.source===window && this===window && e.ports!==init.ports;
+            });
+            window.postMessage(42, '*');
+        "#)]);
+        assert!(runtime.engine.vm().get_global("valid").to_boolean());
+        assert!(runtime.engine.vm().get_global("received").to_boolean());
+    }
+
+    #[test]
     fn message_ports_dispatch_in_order_after_start_and_stop_on_close() {
         let dom = html::parse("<body></body>");
         let mut runtime = JsRuntime::new();
@@ -5889,7 +5905,7 @@ mod tests {
                 const data = {n:1};
                 post.call(channel.port2, data);
                 data.n = 2;
-                port.addEventListener("message", event => window.observed += "+" + event.data.n);
+                port.addEventListener("message", event => { if(event instanceof MessageEvent) window.observed += "+" + event.data.n; });
                 port.onmessage = event => window.observed += "-" + event.data.n;
                 channel.port2.postMessage(data);
                 channel.port2.close();
