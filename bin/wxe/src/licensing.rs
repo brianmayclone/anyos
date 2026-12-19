@@ -1,6 +1,6 @@
 //! WXE licensing worker. A context is a private pair of inherited pipes.
 //! An installed document and a positive entitlement are separate operations.
-use alloc::{format, string::String, vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::xml::{Document, Element};
 use anyos_std::{fs, process};
 
@@ -9,6 +9,7 @@ const CLOSE: u32 = 1;
 const STATUS: u32 = 2;
 const INSTALL: u32 = 3;
 const REMOVE: u32 = 4;
+const LIST: u32 = 5;
 const INVALID: u32 = 0x80070057;
 const NO_PRODUCT: u32 = 0xc004f012;
 const NOT_INSTALLED: u32 = 0xc004f011;
@@ -76,7 +77,7 @@ fn document_id(node: &Element) -> Option<[u8; 16]> {
 
 // File storage only. These documents remain untrusted. Neither a GUID nor
 // the presence of a signature element is evidence of an entitlement.
-fn file_id(blob: &[u8]) -> Option<[u8; 16]> {
+fn document_ids(blob: &[u8]) -> Option<Vec<[u8; 16]>> {
     let text = core::str::from_utf8(blob)
         .ok()?
         .trim_start_matches('\u{feff}')
@@ -96,13 +97,13 @@ fn file_id(blob: &[u8]) -> Option<[u8; 16]> {
     }
     if local(root) == "licenseGroup" {
         let mut group = root.child_elements();
-        let first = document_id(group.next()?)?;
+        let mut ids = vec![document_id(group.next()?)?];
         for entry in group {
-            document_id(entry)?;
+            ids.push(document_id(entry)?);
         }
-        Some(first)
+        Some(ids)
     } else {
-        document_id(root)
+        Some(vec![document_id(root)?])
     }
 }
 
@@ -118,7 +119,7 @@ fn filename(id: [u8; 16]) -> String {
 }
 
 fn install(blob: &[u8]) -> Result<[u8; 16], u32> {
-    let id = file_id(blob).ok_or(INVALID_LICENSE)?;
+    let id = document_ids(blob).ok_or(INVALID_LICENSE)?[0];
     let dir = directory();
     let _ = fs::mkdir(&dir);
     let path = filename(id);
@@ -141,6 +142,61 @@ fn install(blob: &[u8]) -> Result<[u8; 16], u32> {
     Ok(id)
 }
 
+// Only the file-to-document relation is established by storage. Other
+// relations require product metadata from a trusted licensing provider.
+fn list_ids(query: &[u8]) -> Result<Vec<[u8; 16]>, u32> {
+    let source = u32::from_le_bytes(query[..4].try_into().unwrap());
+    let target = u32::from_le_bytes(query[4..8].try_into().unwrap());
+    let id: [u8; 16] = query[8..].try_into().unwrap();
+    match (source, target) {
+        (0, 0 | 1) | (1, 0 | 1 | 2 | 4) | (3, 0 | 1) => return Err(NO_PRODUCT),
+        (2, 3) | (3, 2) if id != [0; 16] => {}
+        (6, 2) | (5, 3) => {}
+        _ => return Err(0xc004f016),
+    }
+    let mut ids = Vec::new();
+    for entry in fs::read_dir(&directory()).map_err(|_| NO_PRODUCT)? {
+        if !entry.is_file() || entry.is_symlink || entry.size > 4 * 1024 * 1024 {
+            continue;
+        }
+        let Some(stem) = entry.name.strip_suffix(".xrm-ms").filter(|s| s.len() == 32) else {
+            continue;
+        };
+        let Ok(value) = u128::from_str_radix(stem, 16) else {
+            continue;
+        };
+        let file = value.to_be_bytes();
+        if source == 2 && file != id {
+            continue;
+        }
+        if source == 6 {
+            ids.push(file)
+        } else {
+            let data = fs::read_to_vec(&filename(file)).map_err(|_| STORE_ERROR)?;
+            let group = document_ids(&data).ok_or(INVALID_LICENSE)?;
+            if group[0] != file {
+                return Err(INVALID_LICENSE);
+            }
+            if source == 3 {
+                if group.contains(&id) {
+                    ids.push(file);
+                }
+            } else {
+                ids.extend(group)
+            }
+        }
+        if ids.len() > 4096 {
+            return Err(0x8007000e);
+        }
+    }
+    if ids.is_empty() {
+        return Err(NO_PRODUCT);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
 pub fn serve() {
     if !reply(HELLO) {
         return;
@@ -159,6 +215,20 @@ pub fn serve() {
         let hr = match (op, n) {
             (CLOSE, 0) => 0,
             (STATUS, 16) => NO_PRODUCT,
+            (LIST, 24) => match list_ids(&data) {
+                Err(hr) => hr,
+                Ok(ids) => {
+                    if !reply(0) || !reply(ids.len() as u32) {
+                        return;
+                    }
+                    for id in ids {
+                        if fs::write(1, &id) != 16 {
+                            return;
+                        }
+                    }
+                    continue;
+                }
+            },
             (INSTALL, 1..) | (REMOVE, 16) if process::getuid() != 0 => ADMIN_REQUIRED,
             (REMOVE, 16) => {
                 let path = filename(data.as_slice().try_into().unwrap());

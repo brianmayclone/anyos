@@ -43,6 +43,9 @@ static int user_environment_test(void) {
         GetProcAddress(slc, "SLInstallLicense");
     unsigned (__stdcall *remove_file)(uintptr_t,const void *) =
         GetProcAddress(slc, "SLUninstallLicense");
+    unsigned (__stdcall *lookup_ids)(uintptr_t,unsigned,const void *,unsigned,unsigned *,void **) =
+        GetProcAddress(slc, "SLGetSLIDList");
+    void *(__stdcall *local_free)(void *) = GetProcAddress(base, "LocalFree");
     static unsigned document_id[4];
     // Inert, padded transport fixture. Storing it must never grant rights.
     static char payload[1369735];
@@ -66,6 +69,11 @@ static int user_environment_test(void) {
         store(context,sizeof payload,payload,document_id) || document_id[0]!=0x28273571 ||
         finish(context) || connect(&context) ||
         store(context,sizeof payload,payload,0) ||
+        !lookup_ids || !local_free || lookup_ids(context,2,document_id,3,&size,&data) ||
+        size!=1 || !data || *(unsigned *)data!=document_id[0] || local_free(data) ||
+        lookup_ids(context,3,document_id,2,&size,&data) ||
+        size!=1 || !data || *(unsigned *)data!=document_id[0] || local_free(data) ||
+        lookup_ids(context,0,0,0,&size,&data)!=0xc004f012u || size || data ||
         status(context,document_id,0,0,&size,&data)!=0xc004f012u || size || data ||
         remove_file(context,document_id) || remove_file(context,document_id)!=0xc004f011u ||
         finish(context) || finish(context) != 0x80070057u ||

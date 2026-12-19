@@ -38,8 +38,11 @@ and service monitoring remain unverified.
 The previous license integrator exited with **0x80070424**. With the
 [WXE licensing worker](https://github.com/brianmayclone/anyos/issues/629),
 the installer opened three local sessions. The first attempt to store an
-XrML file returned **0x80070057**. The first file was 1,369,735 bytes,
-above the original 1 MiB transport limit. The current limit is 4 MiB. Office displayed **30015-11 (2147942487)**.
+XrML file returned **0x80070057**. The 1,369,735-byte file exceeded
+the original 1 MiB limit. With a 4 MiB transport limit the worker stored the
+original file. The next delay import, `SLGetSLIDList`, failed with
+`0xc06d007f`. The client now supports queries mapping documents to files
+and back. Both guest architectures passed lookup and deletion tests.
 Dismissing the dialog led to an
 [unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
 in the Click-to-Run worker while the launcher continued to wait.
@@ -84,8 +87,10 @@ Neither launch test completes installation or activation.
 ### Monitoring the installer
 
 The [setup window](https://github.com/brianmayclone/anyos/issues/726)
-can disappear with Office error 30058 while the installation worker
-continues. Use the scenario progress and worker exit status to distinguish
+previously closed with error 30058 when the same UI thread requested
+a second top-level window. WXE can now allocate both surfaces (656 × 400
+and 659 × 403) and route drawing calls to their respective handles. The
+progress view can still remain hidden while the installation worker runs. Use the scenario progress and worker exit status to distinguish
 a UI failure from an installation failure. A successful launcher exit
 alone cannot confirm that Office installed.
 

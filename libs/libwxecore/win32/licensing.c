@@ -42,7 +42,7 @@ DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *
 DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
 
 enum { RPC_ERROR = 0x800706beu, LIMIT = 32, HELLO = 0x534c4301, CLOSE = 1,
-       STATUS = 2, INSTALL = 3, REMOVE = 4 };
+       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5 };
 typedef struct {
     u32 busy;
     Handle id, tx, rx;
@@ -102,6 +102,18 @@ u32 WIN(SLOpen, 4) SLOpen(Handle *out) {
     return 0x8007000eu;
 }
 
+#ifdef _M_IX86
+extern void *malloc(size_t);
+extern void free(void *);
+#else
+DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
+DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
+DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
+static void *malloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n); }
+static void free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
+#endif
+typedef struct { u32 *count; void **ids; } IdList;
+
 static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id) {
     Session *s = &sessions[id % LIMIT];
     if (!id) return BAD_ARGUMENT;
@@ -113,9 +125,26 @@ static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id
     u32 header[] = {op, size}, result;
     if (!transfer(s->tx, header, sizeof header, 1) ||
         !transfer(s->tx, (void *)input, size, 1) || !transfer(s->rx, &result, 4, 0) ||
-        (!result && file_id && !transfer(s->rx, file_id, 16, 0))) {
+        (!result && op == INSTALL && !transfer(s->rx, file_id, 16, 0))) {
         result = RPC_ERROR;
         dispose(s);
+    } else if (!result && op == LIST) {
+        IdList *out = file_id;
+        u32 count;
+        if (!transfer(s->rx, &count, 4, 0) || !count || count > 4096) {
+            result = RPC_ERROR;
+            dispose(s);
+        } else {
+            void *ids = malloc(count * 16);
+            if (!ids || !transfer(s->rx, ids, count * 16, 0)) {
+                result = ids ? RPC_ERROR : 0x8007000eu;
+                if (ids) free(ids);
+                dispose(s);
+            } else {
+                *out->ids = ids;
+                *out->count = count;
+            }
+        }
     } else if (op == CLOSE) {
         dispose(s);
     }
@@ -152,4 +181,16 @@ u32 WIN(SLDepositMigrationBlob, 4) SLDepositMigrationBlob(Handle file) {
         return BAD_ARGUMENT;
     // No trusted migration provider. Never consume a caller's file on failure.
     return 0x80004001u;
+}
+
+u32 WIN(SLGetSLIDList, 24)
+SLGetSLIDList(Handle id, u32 source, const void *input, u32 target, u32 *count, void **ids) {
+    if (!count || !ids) return BAD_ARGUMENT;
+    *count = 0;
+    *ids = NULL;
+    if (source >= 8 || target >= 8) return BAD_ARGUMENT;
+    u32 query[6] = {source, target, 0, 0, 0, 0};
+    if (input) __builtin_memcpy(query + 2, input, 16);
+    IdList out = {count, ids};
+    return request(id, LIST, query, sizeof query, &out);
 }
