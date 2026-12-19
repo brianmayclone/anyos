@@ -8,7 +8,7 @@ use core::cell::RefCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use libjs::value::{JsObject, Property};
-use libjs::vm::{native_ctor_fn, native_fn, native_symbol};
+use libjs::vm::{native_ctor_fn, native_fn, native_promise, native_symbol};
 use libjs::JsValue;
 use libjs::Vm;
 
@@ -1410,6 +1410,7 @@ fn win_style_sheet_ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 fn win_custom_element_registry_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let registry = JsValue::new_object();
     registry.set_property(String::from("__entries"), JsValue::new_object());
+    registry.set_hidden_property("__definitionsPending".into(), JsValue::new_object());
     registry.set_property(
         String::from("define"),
         native_fn("define", win_custom_elements_define),
@@ -1431,8 +1432,14 @@ fn win_custom_elements_define(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let ctor = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let entries = vm.current_this.get_property("__entries");
     if let JsValue::Object(obj) = entries {
-        obj.borrow_mut().set(name.clone(), ctor);
-        super::element::components::upgrade_defined(vm,&name);
+        obj.borrow_mut().set(name.clone(), ctor.clone());
+        let pending = vm.current_this.get_property("__definitionsPending");
+        let promise = pending.get_property(&name);
+        pending.delete_property(&name);
+        super::element::components::upgrade_defined(vm, &name);
+        if !promise.is_undefined() {
+            native_promise::settle_host_promise(vm, &promise, Ok(ctor));
+        }
     }
     JsValue::Undefined
 }
@@ -1448,17 +1455,40 @@ fn win_custom_elements_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn win_custom_elements_when_defined(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let ctor = win_custom_elements_get(vm, args);
-    let promise_ctor = vm.get_global("Promise");
-    if let JsValue::Function(_) = &promise_ctor {
-        let resolve_fn = promise_ctor.get_property("resolve");
-        if let JsValue::Function(f) = resolve_fn {
-            let kind = f.borrow().kind.clone();
-            if let libjs::value::FnKind::Native(native) = kind {
-                return native(vm, &[ctor]);
-            }
-        }
+    if !ctor.is_undefined() {
+        return native_promise::promise_resolve(vm, &[ctor]);
     }
-    ctor
+    let name = arg_string(args, 0);
+    let pending = vm.current_this.get_property("__definitionsPending");
+    let existing = pending.get_property(&name);
+    if !existing.is_undefined() {
+        return existing;
+    }
+    let promise = native_promise::make_pending_promise(vm);
+    pending.set_hidden_property(name, promise.clone());
+    promise
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn custom_element_when_defined_waits_for_matching_constructor() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const first = customElements.whenDefined("example-card");
+        console.log("same", first === customElements.whenDefined("example-card"));
+        first.then(C => console.log("early", C === Card));
+        customElements.whenDefined("other-card").then(() => console.log("unexpected"));
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "same true");
+    page.eval_js_for_devtools(r#"
+        class Card extends HTMLElement {}
+        customElements.define("example-card", Card);
+        customElements.whenDefined("example-card").then(C => console.log("late", C === Card));
+    "#);
+    let output = page.js_console().join(" ");
+    assert!(output.contains("early true late true"), "{output}");
+    assert!(!output.contains("unexpected"));
 }
 
 fn win_passthrough(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
