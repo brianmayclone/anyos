@@ -14,6 +14,21 @@
 - **Cross-compiler**: `i686-elf-gcc` / `i686-elf-ar` must be in PATH (`$HOME/opt/cross/bin`)
 - **Host tools** (anyld, mkimage, anyelf): Built with `cc -std=c99`; on Linux add `-D_POSIX_C_SOURCE=200809L` (defined via `POSIX_FLAG` in CMakeLists.txt -- must be set BEFORE tool definitions)
 
+## Shared anyOS compatibility VMs
+
+Use one coordinated baseline per test round. The coordinator runs
+`python3 tests/compat/common_base.py refresh` after integrating main. It
+fetches main, reuses an unchanged build and publishes a complete UEFI
+baseline in `build/common-base/current`. Check the resolved manifest and
+record its commit with results. For an explicit first-install test use
+`build/common-base/clean`. Keep old versions while guests reference them.
+
+Agents boot that disk with `linux_gui.boot(..., fresh=True)` in snapshot
+mode or create a private overlay with `common_base.py overlay`. Inject only
+the application or test files being changed. Do not copy old sysroots or
+run mkimage per guest. If a kernel change requires a new baseline, coordinate
+one refresh. See [the VM guide](docs/compat-vms.md).
+
 ## Architecture
 
 - **Kernel**: Rust (`#![no_std]`), x86-64 long mode, higher-half at 0xFFFFFFFF80000000

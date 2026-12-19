@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real Debian Xlib binaries on a disposable anyOS desktop."""
 import argparse
+import json
 from contextlib import contextmanager
 from pathlib import Path
 import re
@@ -30,12 +31,18 @@ def pictures(opt):
 
 
 def stage(args, prepare=None):
+    build = args.build.resolve()
+    if (build / "manifest.json").is_file() and (build / "anyos-uefi.img").is_file():
+        check(not args.kernel, "a shared base pins its kernel")
+        args.build = build
+        return stage_image(args.output, _build_disk, args, prepare, True)
     return stage_image(args.output, _build_disk, args, prepare)
 
 
-def _build_disk(root, disk, args, prepare):
+def _build_disk(root, disk, args, prepare, shared=False):
     build = args.build.resolve()
-    shutil.copytree(build / "sysroot", root, symlinks=True)
+    if not shared:
+        shutil.copytree(build / "sysroot", root, symlinks=True)
     opt = root / "System/var/lxe/rootfs/opt"
     pictures(opt)
     for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
@@ -59,6 +66,11 @@ def _build_disk(root, disk, args, prepare):
                         "-lsqlite3", "-lm", "-ldl", "-o", opt / "sqltest"], check=True)
     if prepare:
         prepare(root, opt)
+    if shared:
+        from common_base import overlay
+        overlay(build, disk, [(path, "/" + path.relative_to(root).as_posix())
+                              for path in sorted(root.rglob("*")) if path.is_file()])
+        return
     with (args.output / "mkimage.log").open("w") as log:
         subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
                         build / "bootx64.efi", "--kernel", args.kernel or
@@ -105,10 +117,15 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                         "-device", "virtio-vga-gl,xres=1024,yres=768",
                         "-object", f"memory-backend-file,id=ram,size=6144M,mem-path={ram},share=on",
                         "-machine", "memory-backend=ram"]
+        disk = Path(disk).resolve(strict=True)
+        with disk.open("rb") as stream:
+            disk_format = "qcow2" if stream.read(4) == b"QFI\xfb" else "raw"
+        if install or scratch_partition is not None:
+            check(disk.stat().st_mode & 0o222, "persistent tests require a writable overlay")
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", str(cpus), "-m", "6144",
                *graphics, "-no-reboot",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
-               "-drive", f"if=none,id=os,format=raw,file={disk}",
+               "-drive", f"if=none,id=os,format={disk_format},file={disk}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off",
                "-netdev", "user,id=n0" + ("" if install or online else ",restrict=on"),
@@ -285,7 +302,12 @@ def main():
             check(b"LXE_PROC_EXE_OK" in guest.command("lxe run /opt/exetest"), "procfs executable test failed")
             check(b"LXE_EXECVEAT_OK" in guest.command("lxe run /opt/execat"), "descriptor execution failed")
             check(b"LXE_DEVICES_OK" in guest.command("lxe run /opt/devtest"), "device group test failed")
-            guest.bootstrap()
+            manifest = args.build / "manifest.json"
+            if manifest.is_file() and json.loads(manifest.read_text()).get("flavor") == "lxe":
+                check(b"apt " in guest.command("lxe run --user /usr/bin/apt --version"),
+                      "published LXE base is not ready")
+            else:
+                guest.bootstrap()
             if args.session_test:
                 verify_session_install(guest)
             guest.command("lxe apt install -y " + " ".join(apps), 900)
