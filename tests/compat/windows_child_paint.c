@@ -11,6 +11,9 @@ API W RegisterClassExW(const void *);
 API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
 API H DefWindowProcW(H, U, H, H);
 API int DestroyWindow(H);
+API int MoveWindow(H, int, int, int, int, int);
+API int SetWindowPos(H, H, int, int, int, int, U);
+API int GetClientRect(H, int *);
 API H GetDC(H);
 API int ReleaseDC(H, H);
 API int GetDeviceCaps(H, int);
@@ -23,9 +26,21 @@ API H CreateSolidBrush(U);
 API int DeleteObject(H);
 API int FillRect(H, const int *, H);
 
-static H child;
+static H child, host;
+static int changes, sizes, moves;
+static int suppress;
 static int paints;
 static H __stdcall proc(H hwnd, U message, H w, H l) {
+    if (hwnd == host) {
+        if (message == 0x46) ++changes;
+        if (message == 0x47 && suppress) return 0;
+        if (message == 3) ++moves;
+        if (message == 5) {
+            ++sizes;
+            if (!MoveWindow(child, 0, 0, l & 65535, (l >> 16) & 65535, 1))
+                ExitProcess(8);
+        }
+    }
     if (hwnd == child && message == 15) {
         H ps[9];
         H dc = BeginPaint(hwnd, ps);
@@ -45,9 +60,20 @@ void mainCRTStartup(void) {
     H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 0, 0, 320, 100, 0, 0, module, 0);
     if (!atom || !root)
         ExitProcess(1);
-    child = CreateWindowExW(0, atom, NULL, 0x50000000, 10, 10, 200, 80, root, 99, module, 0);
+    host = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, root, 98, module, 0);
+    if (!host) ExitProcess(9);
+    child = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, host, 99, module, 0);
     if (!child)
         ExitProcess(2);
+    int bounds[4];
+    suppress = 1;
+    if (!MoveWindow(host, 0, 0, 150, 70, 1) || changes != 1 || sizes || moves)
+        ExitProcess(10);
+    suppress = 0;
+    if (!SetWindowPos(host, 0, 10, 10, 200, 80, 0x414) ||
+        changes != 1 || sizes != 1 || moves != 1 ||
+        !GetClientRect(child, bounds) || bounds[2] != 200 || bounds[3] != 80)
+        ExitProcess(11);
     H dc = GetDC(child);
     if (!dc || !GetDeviceCaps(dc, 88) || !ReleaseDC(child, dc))
         ExitProcess(3);

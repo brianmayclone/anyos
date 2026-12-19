@@ -14,7 +14,7 @@ imports() {
 }
 imports kernel32 GetModuleHandleA ExitProcess
 imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow GetDC \
-    ReleaseDC InvalidateRect PeekMessageW DispatchMessageW BeginPaint EndPaint FillRect
+    ReleaseDC MoveWindow SetWindowPos GetClientRect InvalidateRect PeekMessageW DispatchMessageW BeginPaint EndPaint FillRect
 imports gdi32 GetDeviceCaps CreateSolidBrush DeleteObject
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_child_paint.c" -o "$work/test.obj"

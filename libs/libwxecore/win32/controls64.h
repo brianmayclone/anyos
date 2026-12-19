@@ -199,9 +199,53 @@ uintptr_t WIN(SendMessageA, 16) SendMessageA(uintptr_t h, u32 m, uintptr_t w, ui
     return control_message(h, m, w, l, 0);
 }
 
+DISPATCH_IMPORT int WxeSetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
+typedef struct {
+    uintptr_t hwnd, after;
+    int x, y, w, h;
+    u32 flags;
+} WindowPos64;
+_Static_assert(sizeof(WindowPos64) == 40, "WINDOWPOS ABI");
+
+static u32 child_serial(uintptr_t h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b && b->child_of && b->proc && b->tid == me() ? b->serial : 0;
+    leave();
+    return serial;
+}
+
+// DefWindowProc derives WM_SIZE and WM_MOVE from WM_WINDOWPOSCHANGED.
+// A subclass consuming the latter must be able to suppress both.
+static void child_placed(uintptr_t h, uintptr_t data) {
+    u32 serial = child_serial(h);
+    if (!serial || !data) return;
+    WindowPos64 p = *(const WindowPos64 *)data;
+    if (p.hwnd != h) return;
+    if (!(p.flags & 1))
+        call_bound(h, serial, 5, 0, (u16)p.w | (u32)(u16)p.h << 16);
+    if (!(p.flags & 2))
+        call_bound(h, serial, 3, 0, (u16)p.x | (u32)(u16)p.y << 16);
+}
+int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int y, int w, int height, u32 flags) {
+    u32 serial = child_serial(h);
+    WindowPos64 p = {h, after, x, y, w, height, flags};
+    if (serial && !(flags & 0x400)) { // SWP_NOSENDCHANGING
+        call_bound(h, serial, 0x46, 0, (uintptr_t)&p);
+        if (child_serial(h) != serial) return fail(1400);
+        p.hwnd = h;
+    }
+    int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, p.flags);
+    if (result && serial)
+        call_bound(h, serial, 0x47, 0, (uintptr_t)&p);
+    return result;
+}
+int WIN(MoveWindow, 24) MoveWindow(uintptr_t h, int x, int y, int w, int height, int repaint) {
+    return SetWindowPos(h, 0, x, y, w, height, repaint ? 0x14 : 0x1c);
+}
+
 // A batch is owned by its creating UI thread. Resolve stored HWNDs again
 // at commit so handle reuse cannot apply a stale placement to a new child.
-DISPATCH_IMPORT int SetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
 typedef struct {
     uintptr_t hwnd, after;
     int x, y, w, h;
