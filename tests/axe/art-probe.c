@@ -4,7 +4,7 @@
 #include <unistd.h>
 
 #ifdef AXE_AEGIS
-static bool twofas;
+static bool twofas, unciv;
 #include "framework.h"
 #include "local-binder.h"
 #include "profile.h"
@@ -20,14 +20,15 @@ extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
 extern void *malloc(size_t);
 extern void free(void *);
 static bool verified_store_apk(const char *path) {
-  const size_t size = twofas ? 61500372 : 6869856;
+  const size_t size = unciv ? 27662625 : twofas ? 61500372 : 6869856;
   static const unsigned char aegis[] =
       "\x0e\xec\xec\x45\xde\x0d\xa3\xff\x13\x58\x00\x4b\x51\xe2\x96\x0d"
       "\x91\x78\x55\x16\x43\xa6\xed\x44\xf6\x49\x6e\xa9\xec\x99\x9c\x19";
   static const unsigned char upstream[] =
       "\xa2\xfc\xf2\x6b\x49\x95\xe3\xad\xd7\x8b\x55\x08\xd3\xd4\x34\xeb"
       "\xff\xff\x1e\x83\x9a\xd0\xed\xee\x27\xa4\xd2\x69\xf0\xca\x17\x39";
-  const unsigned char *expected = twofas ? upstream : aegis;
+  static const unsigned char game[32] = {0xfa,0x1b,0x42,0x9b,0x5a,0xc3,0xc9,0x69,0x8e,0x32,0xc3,0xab,0x28,0x46,0x70,0xaa,0xb6,0xad,0x5d,0xed,0x01,0xe5,0x2d,0x04,0x7a,0x7f,0xe0,0x5e,0xbe,0x1b,0xa7,0x1f};
+  const unsigned char *expected = unciv ? game : twofas ? upstream : aegis;
   int fd = syscall(__NR_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
   if (fd < 0)
     return false;
@@ -69,6 +70,8 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
      {"com.beemdevelopment.aegis.AegisApplication", "com.beemdevelopment.aegis.ui.MainActivity"}},
     {"org.anyos.axe.upstream.twofas", "/system/app/AXEStore2/AXEStore2.apk",
      {"com.twofasapp.App", "com.twofasapp.ui.main.StartActivity"}},
+    {"org.anyos.axe.fdroid.unciv", "/system/app/AXEStore3/AXEStore3.apk",
+     {"android.app.Application", "com.unciv.app.AndroidLauncher"}},
 #include "profiles.h"
   };
   size_t profile = 0;
@@ -79,12 +82,14 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
 #ifdef AXE_RELEASE
   if (!getenv("AXE_FRAME_FD") || !getenv("AXE_PACKAGE") ||
       (__builtin_strcmp(getenv("AXE_PACKAGE"), "org.anyos.axe.fdroid.aegis") &&
-       __builtin_strcmp(getenv("AXE_PACKAGE"), "org.anyos.axe.upstream.twofas")))
+       __builtin_strcmp(getenv("AXE_PACKAGE"), "org.anyos.axe.upstream.twofas") &&
+       __builtin_strcmp(getenv("AXE_PACKAGE"), "org.anyos.axe.fdroid.unciv")))
     _exit(64);
 #endif
   if (getenv("AXE_FRAME_FD")) {
     const char *package = getenv("AXE_PACKAGE");
     if (!package) _exit(64);
+    unciv = !__builtin_strcmp(package, "org.anyos.axe.fdroid.unciv");
     twofas = !__builtin_strcmp(package, "org.anyos.axe.upstream.twofas");
     if (!__builtin_strcmp(package, "org.anyos.axe.fdroid.aegis")) {
       diagnostic = false;
@@ -97,7 +102,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
         ++profile;
       if (profile == count)
         _exit(64);
-      if (twofas) {
+      if (twofas || unciv) {
         diagnostic = false;
         paths[0] = profiles[profile].apk;
         if (!verified_store_apk(paths[0])) _exit(65);
@@ -139,6 +144,17 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   JNIEnv *env;
   if (JNI_CreateJavaVM(&vm, &env, &args) != JNI_OK)
     _exit(2);
+  #ifdef AXE_AEGIS
+  if (unciv) {
+    // Match AndroidRuntime::startReg for JNI-aware libutils worker threads.
+    extern JavaVM *runtime_vm __asm__("_ZN7android14AndroidRuntime7mJavaVME");
+    typedef int java_thread(int (*)(void *),void *,const char *,int,size_t,void **);
+    extern java_thread create_java_worker __asm__("_ZN7android14AndroidRuntime19javaCreateThreadEtcEPFiPvES1_PKcimPS1_");
+    extern void androidSetCreateThreadFunc(java_thread *);
+    runtime_vm=vm;
+    androidSetCreateThreadFunc(create_java_worker);
+  }
+  #endif
   jclass integer = (*env)->FindClass(env, "java/lang/Integer");
   if (!integer)
     _exit(3);
@@ -202,7 +218,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   jstring apk = (*env)->NewStringUTF(env, profile ? profiles[profile].apk : paths[0]);
   if (!apk)
     goto failure;
-  jstring search = twofas ? (*env)->NewStringUTF(env,
+  jstring search = unciv ? (*env)->NewStringUTF(env,"/system/lib64") : twofas ? (*env)->NewStringUTF(env,
       "/system/app/AXEStore2/AXEStore2.apk!/lib/x86_64") : NULL;
   if (twofas && !search) goto failure;
   jobject loader = (*env)->NewObject(env, path_loader, ctor, apk, search, NULL);
@@ -214,7 +230,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     goto failure;
   // Constructor-only compatibility probes stop before application attach.
   // Never reuse the Aegis resources, profile or vault for another app.
-  if (profile && !twofas) {
+  if (profile && !twofas && !unciv) {
     jobject instances[2];
     if (!check_constructors(env, loader, load, instances, profiles[profile].classes))
       goto failure;
@@ -266,7 +282,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     write(1, aegis_ok, sizeof aegis_ok - 1);
   }
   jobject objects[2], file = NULL, key = NULL;
-  if ((!twofas && !check_vault(env, loader, load, account, &file, &key)) ||
+  if ((!twofas && !unciv && !check_vault(env, loader, load, account, &file, &key)) ||
       !check_constructors(env, loader, load, objects, profiles[profile].classes))
     goto failure;
   jobject thread = check_activity_thread(env);

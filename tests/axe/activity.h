@@ -21,7 +21,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
       (*e)->GetMethodID(e, appclass, "getString", "(I)Ljava/lang/String;");
   if (!resource)
     return 0;
-  jstring title = (*e)->CallObjectMethod(e, app, resource, (jint)(twofas ? 0x7f120023 : 0x7f130030));
+  jstring title = (*e)->CallObjectMethod(e, app, resource, (jint)(unciv ? 0x7f0a0011 : twofas ? 0x7f120023 : 0x7f130030));
   if (!title || (*e)->ExceptionCheck(e))
     return 0;
   jclass a = (*e)->FindClass(e, "android/app/Application");
@@ -43,7 +43,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     return 0;
   jclass application_type = (*e)->GetObjectClass(e, application);
   if (!application_type ||
-      !set_int_field(e, application_type, application, "theme", (twofas ? 0x7f1302bc : 0x7f1402ba)))
+      !set_int_field(e, application_type, application, "theme", (unciv ? 0x7f0b0000 : twofas ? 0x7f1302bc : 0x7f1402ba)))
     return 0;
   jmethodID reg = (*e)->GetStaticMethodID(
       e, registry_class, "registerApplication", "(Ljava/lang/Object;)V");
@@ -67,8 +67,8 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
   if ((*e)->ExceptionCheck(e))
     return 0;
   if (!set_string_field(e, i, info, "name",
-                        twofas ? (launch ? "com.twofasapp.ui.main.MainActivity" : "com.twofasapp.ui.main.StartActivity") : "com.beemdevelopment.aegis.ui.MainActivity") ||
-      !set_string_field(e, i, info, "packageName", twofas ? "com.twofasapp" : "com.beemdevelopment.aegis"))
+                        unciv ? "com.unciv.app.AndroidLauncher" : twofas ? (launch ? "com.twofasapp.ui.main.MainActivity" : "com.twofasapp.ui.main.StartActivity") : "com.beemdevelopment.aegis.ui.MainActivity") ||
+      !set_string_field(e, i, info, "packageName", unciv ? "com.unciv.app" : twofas ? "com.twofasapp" : "com.beemdevelopment.aegis"))
     return 0;
   jobject token = construct_activity_object(e, "android/os/Binder");
   if (!token)
@@ -193,7 +193,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
   jmethodID initial = (*e)->GetMethodID(e, ac, "setTheme", "(I)V");
   if (!initial)
     return 0;
-  (*e)->CallVoidMethod(e, activity, initial, (jint)(twofas ? 0x7f1302bc : 0x7f1402ba));
+  (*e)->CallVoidMethod(e, activity, initial, (jint)(unciv ? 0x7f0b0000 : twofas ? 0x7f1302bc : 0x7f1402ba));
   if ((*e)->ExceptionCheck(e))
     return 0;
   jmethodID color =
@@ -205,7 +205,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     return 0;
   const char themed[] = "AXE_ACTIVITY_THEME_OK\n";
   write(1, themed, sizeof themed - 1);
-  if (!twofas) {
+  if (!twofas && !unciv) {
     jmethodID layout = (*e)->GetStaticMethodID(e, registry_class, "checkLayout",
                                                "(Ljava/lang/Object;)Z");
     if (!layout)
@@ -234,7 +234,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     return 0;
   const char inputs[] = "AXE_INPUT_EVENTS_OK\n";
   write(1, inputs, sizeof inputs - 1);
-  if (!twofas) {
+  if (!twofas && !unciv) {
     jmethodID vector_drawable = (*e)->GetStaticMethodID(
         e, registry_class, "checkDrawable", "(Ljava/lang/Object;)Z");
     if (!vector_drawable)
@@ -305,7 +305,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
   for (int i = 1; i < 360 * 640; i++)
     if (rgba[i] != rgba[0])
       other++;
-  if (!other && !twofas)
+  if (!other && !twofas && !unciv)
     return 0;
   if (other) {
     const char drawn_frame[] = "AXE_FRAME_OK\n";
@@ -313,7 +313,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
   }
   extern char *getenv(const char *);
   if (getenv("AXE_FRAME_FD")) {
-    if (!twofas) {
+    if (!twofas && !unciv) {
       // R8 merges VaultRepository with androidx.core.util.AtomicFile in
       // the pinned release. Verify the encrypted repository before onStart.
       jclass main = (*e)->GetObjectClass(e, activity);
@@ -356,7 +356,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
                                         "(Landroid/app/Activity;)V");
     if (!start)
       return 0;
-    if (twofas) {
+    if (twofas || unciv) {
       jmethodID perform = (*e)->GetMethodID(e, ac, "performStart", "(Ljava/lang/String;)V");
       if (!perform) return 0;
       jstring reason = (*e)->NewStringUTF(e, "AXE");
@@ -373,7 +373,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
                                          "(Landroid/app/Activity;)V");
     if (!resume)
       return 0;
-    if (twofas) {
+    if (twofas || unciv) {
       jmethodID perform = (*e)->GetMethodID(e, ac, "performResume", "(ZLjava/lang/String;)V");
       if (!perform) return 0;
       jstring reason = (*e)->NewStringUTF(e, "AXE");
@@ -399,6 +399,12 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
       const char changed[] = "AXE_ACTIVITY_TRANSITION_OK\n";
       write(1, changed, sizeof changed - 1);
       return attach_activity(e, thread, app, target, NULL, NULL, request);
+    }
+    if (unciv) {
+      jmethodID surface = (*e)->GetStaticMethodID(e,registry_class,"attachGameSurface","()V");
+      if(!surface)return 0;
+      (*e)->CallStaticVoidMethod(e,registry_class,surface);
+      if((*e)->ExceptionCheck(e))return 0;
     }
     const char marker[] = "AXE_WINDOW_OPEN\n";
     write(1, marker, sizeof marker - 1);
@@ -480,6 +486,10 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
           !(*e)->IsSameObject(e, redraw, bytes))
         return 0;
       (*e)->DeleteLocalRef(e, redraw);
+      if (unciv) {
+        extern void copy_egl(uint32_t *);
+        copy_egl((uint32_t *)rgba);
+      }
       for (size_t n = 0; n < 360 * 640 * 4;) {
         ssize_t r = write(3, (const char *)rgba + n, 360 * 640 * 4 - n);
         if (r <= 0)

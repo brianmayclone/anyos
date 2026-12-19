@@ -14,6 +14,13 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     private final java.util.concurrent.atomic.AtomicInteger networkId = new java.util.concurrent.atomic.AtomicInteger();
     private final Map<String, Object> services = new LinkedHashMap<>();
     private final Map<String, Integer> componentStates = new java.util.concurrent.ConcurrentHashMap<>();
+    // Private to one AXE session. Channel metadata never grants notification access.
+    private final Map<String,Object> notificationChannels = new LinkedHashMap<>();
+    private Object primaryClip;
+    private int playerNumber;
+    private final Map<Integer,Integer> playerStates = new LinkedHashMap<>();
+    private final Map<Integer,Integer> playerDevices = new LinkedHashMap<>();
+    private final Map<Integer,Object> players = new LinkedHashMap<>();
     private final Map<Object, Object> receivers = new LinkedHashMap<>();
     private static LocalRegistry activity;
     private static LocalRegistry shortcuts;
@@ -36,16 +43,19 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         Object endpoint = base.getConstructor().newInstance();
         LocalRegistry registry = new LocalRegistry(endpoint, name);
         if (name.equals("android.os.IServiceManager")) {
-            if (TWO_FAS) registry.services.put("legacy_permission", endpoint("android.permission.ILegacyPermissionManager"));
-            if (TWO_FAS) registry.services.put("permissionmgr", endpoint("android.permission.IPermissionManager"));
-            if (TWO_FAS) registry.services.put("content", endpoint("android.content.IContentService"));
-            if (TWO_FAS) registry.services.put("input_method", endpoint("com.android.internal.view.IInputMethodManager"));
-            if (TWO_FAS) registry.services.put("connectivity", endpoint("android.net.IConnectivityManager"));
-            if (TWO_FAS) registry.services.put("jobscheduler", endpoint("android.app.job.IJobScheduler"));
+            if (TWO_FAS || UNCIV) registry.services.put("legacy_permission", endpoint("android.permission.ILegacyPermissionManager"));
+            if (TWO_FAS || UNCIV) registry.services.put("permissionmgr", endpoint("android.permission.IPermissionManager"));
+            if (TWO_FAS || UNCIV) registry.services.put("content", endpoint("android.content.IContentService"));
+            if (TWO_FAS || UNCIV) registry.services.put("input_method", endpoint("com.android.internal.view.IInputMethodManager"));
+            if (TWO_FAS || UNCIV) registry.services.put("connectivity", endpoint("android.net.IConnectivityManager"));
+            if (TWO_FAS || UNCIV) registry.services.put("jobscheduler", endpoint("android.app.job.IJobScheduler"));
             registry.services.put("uimode", endpoint("android.app.IUiModeManager"));
             registry.services.put("thermalservice", endpoint("android.os.IThermalService"));
             registry.services.put("power", endpoint("android.os.IPowerManager"));
             registry.services.put("appops", endpoint("com.android.internal.app.IAppOpsService"));
+            if (UNCIV) registry.services.put("clipboard", endpoint("android.content.IClipboard"));
+            if (UNCIV) registry.services.put("audio", endpoint("android.media.IAudioService"));
+            if (UNCIV) registry.services.put("mount", endpoint("android.os.storage.IStorageManager"));
             registry.services.put("notification", endpoint("android.app.INotificationManager"));
             registry.services.put("window", endpoint("android.view.IWindowManager"));
             registry.services.put("display", endpoint("android.hardware.display.IDisplayManager"));
@@ -65,9 +75,10 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
 
     // This profile advertises no optional Android package features.
     private static final Map<String, Integer> features = java.util.Collections.emptyMap();
+    private static final boolean UNCIV = "org.anyos.axe.fdroid.unciv".equals(System.getenv("AXE_PACKAGE"));
     private static final boolean TWO_FAS = "org.anyos.axe.upstream.twofas".equals(System.getenv("AXE_PACKAGE"));
-    private static final String APP_ID = TWO_FAS ? "com.twofasapp" : "com.beemdevelopment.aegis";
-    private static final String LAUNCHER = TWO_FAS ? "com.twofasapp.ui.main.StartActivity" : "com.beemdevelopment.aegis.ui.MainActivity";
+    private static final String APP_ID = UNCIV ? "com.unciv.app" : TWO_FAS ? "com.twofasapp" : "com.beemdevelopment.aegis";
+    private static final String LAUNCHER = UNCIV ? "com.unciv.app.AndroidLauncher" : TWO_FAS ? "com.twofasapp.ui.main.StartActivity" : "com.beemdevelopment.aegis.ui.MainActivity";
     private static volatile Object appInfo;
     public static void registerApplication(Object app) {
         appInfo = app;
@@ -692,6 +703,36 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         attach.invoke(decor, info, 0);
         if (!(Boolean)view.getMethod("isAttachedToWindow").invoke(decor)) throw new IllegalStateException();
     }
+    private static Object surfaceTexture, gameView, frameSurface;
+    private static Object findGlView(Object item) throws Exception {
+        if (Class.forName("android.opengl.GLSurfaceView").isInstance(item)) return item;
+        Class<?> group = Class.forName("android.view.ViewGroup");
+        if (!group.isInstance(item)) return null;
+        int n=(Integer) group.getMethod("getChildCount").invoke(item);
+        for(int i=0;i<n;++i){
+            Object result=findGlView(group.getMethod("getChildAt",int.class).invoke(item,i));
+            if(result!=null)return result;
+        }
+        return null;
+    }
+    public static void attachGameSurface() throws Exception {
+        if (!UNCIV || gameView == null || surfaceTexture != null) throw new IllegalStateException();
+        Class<?> texture = Class.forName("android.graphics.SurfaceTexture");
+        surfaceTexture = texture.getConstructor(boolean.class).newInstance(false);
+        texture.getMethod("setDefaultBufferSize",int.class,int.class).invoke(surfaceTexture,WIDTH,HEIGHT);
+        Class<?> surface = Class.forName("android.view.Surface");
+        Class<?> holder = Class.forName("android.view.SurfaceHolder");
+        Class<?> sv = Class.forName("android.opengl.GLSurfaceView");
+        Object owner = sv.getMethod("getHolder").invoke(gameView);
+        frameSurface = holder.getMethod("getSurface").invoke(owner);
+        Object source = surface.getConstructor(texture).newInstance(surfaceTexture);
+        surface.getMethod("transferFrom",surface).invoke(frameSurface,source);
+        if (!(Boolean) surface.getMethod("isValid").invoke(frameSurface)) throw new IllegalStateException();
+        System.out.println("AXE_EGL_SURFACE_ATTACHED");
+        sv.getMethod("surfaceCreated",holder).invoke(gameView,owner);
+        sv.getMethod("surfaceChanged",holder,int.class,int.class,int.class).invoke(gameView,owner,1,WIDTH,HEIGHT);
+        System.out.println("AXE_EGL_SURFACE_CHANGED");
+    }
     public static boolean checkDecor(Object activity) throws Exception {
         Class<?> activityClass = Class.forName("android.app.Activity");
         Object window = activityClass.getMethod("getWindow").invoke(activity);
@@ -703,8 +744,8 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         int contentId = Class.forName("android.R$id").getField("content").getInt(null);
         Object content = view.getMethod("findViewById", int.class).invoke(decor, contentId);
         if (!Class.forName("android.view.ViewGroup").isInstance(content)) return false;
-        if (TWO_FAS && SECONDARY.equals(activity.getClass().getName())) currentActivity = activity;
-        if (TWO_FAS && SECONDARY.equals(activity.getClass().getName()) && viewRoot == null)
+        if ((UNCIV || (TWO_FAS && SECONDARY.equals(activity.getClass().getName())))) currentActivity = activity;
+        if ((UNCIV || (TWO_FAS && SECONDARY.equals(activity.getClass().getName()))) && viewRoot == null)
             attachView(activity, decor);
         Class<?> spec = Class.forName("android.view.View$MeasureSpec");
         Method exact = spec.getMethod("makeMeasureSpec", int.class, int.class);
@@ -713,6 +754,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 .invoke(decor, exact.invoke(null, WIDTH, mode), exact.invoke(null, HEIGHT, mode));
         view.getMethod("layout", int.class, int.class, int.class, int.class)
                 .invoke(decor, 0, 0, WIDTH, HEIGHT);
+        if (UNCIV && gameView==null) gameView=findGlView(decor);
         reduceMotion(decor);
         return (Integer) view.getMethod("getWidth").invoke(decor) == WIDTH &&
                 (Integer) view.getMethod("getHeight").invoke(decor) == HEIGHT;
@@ -828,7 +870,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     }
     private static String packagePath(int cookie) {
         return cookie == 1 ? "/system/framework/framework-res.apk"
-                : TWO_FAS ? "/system/app/AXEStore2/AXEStore2.apk"
+                : UNCIV ? "/system/app/AXEStore3/AXEStore3.apk" : TWO_FAS ? "/system/app/AXEStore2/AXEStore2.apk"
                 : "org.anyos.axe.fdroid.aegis".equals(System.getenv("AXE_PACKAGE"))
                 ? "/system/app/AXEStore/AXEStore.apk" : "/system/app/Aegis/Aegis.apk";
     }
@@ -1009,6 +1051,20 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 CharSequence.class, int.class).invoke(null, context, "Android text toast", 1);
         toast.getMethod("show").invoke(item);
     }
+    private static Object copyChannel(Object channel) throws Exception {
+        Class<?> type = Class.forName("android.app.NotificationChannel");
+        Class<?> parcel = Class.forName("android.os.Parcel");
+        Object data = parcel.getMethod("obtain").invoke(null);
+        try {
+            type.getMethod("writeToParcel", parcel, int.class).invoke(channel, data, 0);
+            parcel.getMethod("setDataPosition", int.class).invoke(data, 0);
+            return Class.forName("android.os.Parcelable$Creator").getMethod("createFromParcel", parcel)
+                    .invoke(type.getField("CREATOR").get(null), data);
+        } finally {
+            parcel.getMethod("recycle").invoke(data);
+        }
+    }
+
     @Override public synchronized Object invoke(Object proxy, Method method, Object[] args)
             throws Exception {
         String op = method.getName();
@@ -1042,9 +1098,83 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 return null;
             }
         }
-        if (descriptor.equals("android.app.INotificationManager") && op.equals("enqueueTextToast")) {
-            enqueueToast(args);
-            return null;
+        if (descriptor.equals("android.content.IClipboard")) {
+            int pkg = op.equals("setPrimaryClip") ? 1 : 0;
+            if (pkg < args.length && APP_ID.equals(args[pkg])) {
+                if (op.equals("getPrimaryClip")) return primaryClip;
+                if (op.equals("hasPrimaryClip")) return primaryClip != null;
+                if (op.equals("setPrimaryClip")) {
+                    if (args[0]==null) throw new IllegalArgumentException();
+                    primaryClip=args[0];
+                    return null;
+                }
+                if (op.equals("clearPrimaryClip")) {primaryClip=null;return null;}
+            }
+        }
+        if (descriptor.equals("android.media.IAudioService")) {
+            if (op.equals("trackPlayer")) {
+                if (args[0] == null || players.size() >= 64 || playerNumber == Integer.MAX_VALUE)
+                    throw new IllegalStateException("Audio player limit");
+                int id = ++playerNumber;
+                players.put(id, args[0]);
+                playerStates.put(id,1);
+                return id;
+            }
+            if (op.equals("playerEvent")) {
+                int id = (Integer)args[0], event = (Integer)args[1], device = (Integer)args[2];
+                if (!players.containsKey(id)) throw new IllegalArgumentException("Unknown player");
+                playerStates.put(id,event);
+                if (device >= 0) playerDevices.put(id,device);
+                return null;
+            }
+            if (op.equals("releasePlayer")) {
+                playerStates.remove(args[0]);
+                playerDevices.remove(args[0]);
+                if (players.remove(args[0]) == null) throw new IllegalArgumentException("Unknown player");
+                return null;
+            }
+        }
+        if (descriptor.equals("android.os.storage.IStorageManager") && op.equals("getVolumeList")) {
+            if (!APP_ID.equals(args[1])) throw new SecurityException();
+            return java.lang.reflect.Array.newInstance(Class.forName("android.os.storage.StorageVolume"), 0);
+        }
+        if (descriptor.equals("android.app.INotificationManager")) {
+            if (op.equals("enqueueTextToast")) {
+                enqueueToast(args);
+                return null;
+            }
+            if (op.equals("createNotificationChannels")) {
+                if (!APP_ID.equals(args[0])) throw new SecurityException();
+                Class<?> channel = Class.forName("android.app.NotificationChannel");
+                List<?> entries = (List<?>) args[1].getClass().getMethod("getList").invoke(args[1]);
+                if (entries.size() > 128) throw new IllegalArgumentException();
+                Map<String,Object> next = new LinkedHashMap<>(notificationChannels);
+                for (Object item : entries) {
+                    String id = (String) channel.getMethod("getId").invoke(item);
+                    CharSequence name = (CharSequence) channel.getMethod("getName").invoke(item);
+                    int importance = (Integer) channel.getMethod("getImportance").invoke(item);
+                    if (id == null || id.isEmpty() || id.length() > 1000 || "miscellaneous".equals(id)
+                            || name == null || name.length() == 0 || importance < 0 || importance > 5)
+                        throw new IllegalArgumentException("Invalid notification channel");
+                    next.put(id, copyChannel(item));
+                }
+                if (next.size() > 128) throw new IllegalStateException("Channel limit");
+                notificationChannels.clear();
+                notificationChannels.putAll(next);
+                System.out.println("AXE_NOTIFICATION_CHANNELS " + next.size());
+                return null;
+            }
+            if (op.equals("getNotificationChannel")) {
+                if (!APP_ID.equals(args[0]) || !APP_ID.equals(args[2]) || (Integer) args[1] != 0)
+                    throw new SecurityException();
+                Object channel = notificationChannels.get(args[3]);
+                return channel == null ? null : copyChannel(channel);
+            }
+            if (op.equals("deleteNotificationChannel")) {
+                if (!APP_ID.equals(args[0])) throw new SecurityException();
+                notificationChannels.remove(args[1]);
+                return null;
+            }
         }
         if (descriptor.equals("android.permission.IPermissionManager") &&
                 op.equals("shouldShowRequestPermissionRationale") && APP_ID.equals(args[0])) {
@@ -1138,10 +1268,10 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             dynamic.putAll(next);
             return true;
         }
-        if (TWO_FAS && descriptor.equals("android.view.IWindowManager") && op.equals("openSession")) return session();
-        if (TWO_FAS && descriptor.equals("android.view.IWindowManager")
+        if ((TWO_FAS || UNCIV) && descriptor.equals("android.view.IWindowManager") && op.equals("openSession")) return session();
+        if ((TWO_FAS || UNCIV) && descriptor.equals("android.view.IWindowManager")
                 && op.equals("isInTouchMode") && (Integer)args[0] == 0) return true;
-        if (TWO_FAS && descriptor.equals("android.view.IWindowSession")) return windowCall(op,args);
+        if ((TWO_FAS || UNCIV) && descriptor.equals("android.view.IWindowSession")) return windowCall(op,args);
         if (descriptor.equals("android.view.IWindowManager") && op.equals("useBLAST")) {
             // Software Canvas uses no SurfaceFlinger buffer queue.
             return false;
@@ -1213,7 +1343,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             }
             return controller;
         }
-        if (TWO_FAS && descriptor.equals("android.app.IActivityClientController") && args.length > 0 && args[0] == taskToken) {
+        if ((TWO_FAS || UNCIV) && descriptor.equals("android.app.IActivityClientController") && args.length > 0 && args[0] == taskToken) {
             if (op.equals("getRequestedOrientation")) return orientation;
             if (op.equals("setRequestedOrientation")) {
                 int requested = (Integer)args[1];

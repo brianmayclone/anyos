@@ -1514,7 +1514,10 @@ static int check_assets(JNIEnv *e) {
   static const uint16_t layout[] =
       u"com.beemdevelopment.aegis:layout/activity_main";
   static const uint16_t twofas_label[] = u"com.twofasapp:string/android__app_name";
-  if (twofas) {
+  static const uint16_t unciv_label[] = u"com.unciv.app:string/app_name";
+  if (unciv) {
+    if (!t || !lookup_id(t, unciv_label, sizeof unciv_label / 2 - 1, 0x7f0a0011,e,apk,fetch,"Unciv") || !check_theme(e)) return 0;
+  } else if (twofas) {
     if (!t || !lookup_id(t, twofas_label, sizeof twofas_label / 2 - 1,
                          0x7f120023, e, apk, fetch, "2FAS Auth") || !check_theme(e))
       return 0;
@@ -1529,7 +1532,7 @@ static int check_assets(JNIEnv *e) {
   if ((*e)->ExceptionCheck(e) || atomic_load(&apks[0].state) != 3)
     return 0;
   const char done[] = "AXE_RESOURCES_OK app_name activity_main theme\n";
-  if (!twofas) write(1, done, sizeof done - 1);
+  if (!twofas && !unciv) write(1, done, sizeof done - 1);
   return 1;
 }
 // Exercise Android's system resource bootstrap, including the framework

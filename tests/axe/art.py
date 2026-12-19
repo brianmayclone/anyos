@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import os
 import json
 import re
 from pathlib import Path
@@ -152,6 +153,24 @@ def profiles(directory, work, out):
     if directory is not None and not declarations:
         raise ValueError("no recognized APKs in the profile directory")
     (work / "profiles.h").write_text("".join(declarations))
+
+
+def software_renderer(work):
+    # This static library is linked into the Android runtime. The Rust
+    # allocator and diagnostics use Bionic. No anyOS worker threads or JIT.
+    manifest = Path(__file__).resolve().parents[2] / "libs/libgl/Cargo.toml"
+    target = "x86_64-unknown-linux-gnu"
+    env = os.environ.copy()
+    env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    env["RUSTFLAGS"] = ("-C panic=abort -C relocation-model=pic "
+                        "-C target-feature=+sse4.1,+sse4.2,+ssse3 -C codegen-units=1")
+    out = work / "renderer"
+    subprocess.run(["cargo", "build", "--release", "--offline", "--locked",
+                    "--manifest-path", str(manifest), "--features", "axe",
+                    "--target", target, "--target-dir", str(out)], cwd=work, env=env, check=True)
+    return [str(Path(__file__).resolve().with_name("egl.c")),
+            "-Wl,--export-dynamic-symbol=egl*,--export-dynamic-symbol=gl[A-Z]*,--gc-sections",
+            str(out / target / "release/liblibgl.a"), "-lm"]
 
 
 def stage(image, work, out, aegis=None, apps=None, *, release=False, jni_header=None):
@@ -316,14 +335,14 @@ def stage(image, work, out, aegis=None, apps=None, *, release=False, jni_header=
         if release:
             compiler.append("-DAXE_RELEASE")
         subprocess.run(compiler + ["-DAXE_AEGIS", "-lbinder_ndk", "-lbinder", "-landroidfw", "-lutils",
-                                   "-lcutils", "-lhwui", "-landroid_runtime", "-lcrypto", "-o", str(out / "system/bin/aegis-probe")],
+                                   "-lcutils", "-lhwui", "-landroid_runtime", "-lcrypto", *software_renderer(work), "-o", str(out / "system/bin/aegis-probe")],
                        check=True)
         # Install the fixed runtime independently of the CLI diagnostic.
         if release:
             (out / "system/bin/aegis-probe").rename(out / "system/bin/axe-runtime")
         else:
             shutil.copyfile(out / "system/bin/aegis-probe", out / "system/bin/axe-runtime")
-        (out / "system/bin/axe-profiles").write_text("org.anyos.axe.fdroid.aegis\norg.anyos.axe.upstream.twofas\n")
+        (out / "system/bin/axe-profiles").write_text("org.anyos.axe.fdroid.aegis\norg.anyos.axe.upstream.twofas\norg.anyos.axe.fdroid.unciv\n")
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(
         "dir.system = /system/bin\n[system]\nnamespace.default.isolated = false\n"

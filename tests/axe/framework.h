@@ -228,7 +228,7 @@ static jboolean get_bool(JNIEnv *e, jclass c, jstring k, jboolean def) {
 }
 static int register_props(JNIEnv *env) {
   extern int register_os_properties(JNIEnv *) __asm__("_ZN7android36register_android_os_SystemPropertiesEP7_JNIEnv");
-  if (twofas && register_os_properties(env)<0) return 0;
+  if ((unciv || twofas) && register_os_properties(env)<0) return 0;
   JNINativeMethod methods[] = {
       {"native_find", "(Ljava/lang/String;)J", find_prop},
       {"native_get", "(J)Ljava/lang/String;", read_prop},
@@ -308,7 +308,7 @@ static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
   if (!register_queue(env) || !register_log(env) || !register_props(env))
     goto failure;
   extern void init_android_graphics(void);
-  if (twofas) {
+  if (twofas || unciv) {
     extern int surface(JNIEnv *) __asm__("_ZN7android29register_android_view_SurfaceEP7_JNIEnv");
     extern int control(JNIEnv *) __asm__("_ZN7android36register_android_view_SurfaceControlEP7_JNIEnv");
     extern int session(JNIEnv *) __asm__("_ZN7android36register_android_view_SurfaceSessionEP7_JNIEnv");
@@ -324,6 +324,17 @@ static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
     if (parcel(env)<0 || surface(env)<0 || control(env)<0 || session(env)<0 ||
         !software_window(env) || channel(env)<0 || keys(env)<0 || buffer(env)<0 || !register_sensors(env) || watch(env)<0 || cursor(env)<0 || sql_global(env)<0 ||
         sql_debug(env)<0 || sql(env)<0 || (*env)->ExceptionCheck(env))
+      return 0;
+  }
+  if (unciv) {
+    extern int egl(JNIEnv *) __asm__("_Z44register_com_google_android_gles_jni_EGLImplP7_JNIEnv");
+    extern int gl(JNIEnv *) __asm__("_Z43register_com_google_android_gles_jni_GLImplP7_JNIEnv");
+    extern int egl14(JNIEnv *) __asm__("_Z33register_android_opengl_jni_EGL14P7_JNIEnv");
+    extern int gles20(JNIEnv *) __asm__("_Z34register_android_opengl_jni_GLES20P7_JNIEnv");
+    extern int gles30(JNIEnv *) __asm__("_Z34register_android_opengl_jni_GLES30P7_JNIEnv");
+    extern int texture(JNIEnv *) __asm__("_ZN7android40register_android_graphics_SurfaceTextureEP7_JNIEnv");
+    if (texture(env) < 0 || egl(env) < 0 || gl(env) < 0 || egl14(env) < 0 ||
+        gles20(env) < 0 || gles30(env) < 0 || (*env)->ExceptionCheck(env))
       return 0;
   }
   extern int register_android_graphics_classes(JNIEnv *);
