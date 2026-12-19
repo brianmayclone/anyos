@@ -196,6 +196,32 @@ int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
             __builtin_memcpy(pixel(*out, 0, y), pixel(b, 0, y), b->width * 4);
     return status;
 }
+#ifndef _M_IX86
+const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
+int WIN(GdipCreateBitmapFromHBITMAP, 12)
+    GdipCreateBitmapFromHBITMAP(uintptr_t handle, uintptr_t palette, Bitmap **out) {
+    if (!out)
+        return INVALID;
+    *out = NULL;
+    if (palette)
+        return UNSUPPORTED;
+    int width, height, pitch;
+    const u32 *src = wxe_bitmap_pixels(handle, &width, &height, &pitch);
+    if (!src)
+        return INVALID;
+    // RGB DIBs have a reserved high byte, not an alpha channel. Copy from
+    // the logical top row before the caller can delete the source bitmap.
+    int status = GdipCreateBitmapFromScan0(width, height, 0, RGB32, NULL, out);
+    if (!status) {
+        for (int y = 0; y < height; ++y) {
+            u32 *dst = pixel(*out, 0, y);
+            for (int x = 0; x < width; ++x)
+                dst[x] = src[y * pitch + x] | 0xff000000u;
+        }
+    }
+    return status;
+}
+#endif
 // A converted HICON owns its pixels independently of the source handle.
 int gdip_copy_argb(u32 *pixels, int width, int height, void **out) {
     Bitmap view = {width, height, width, pixels, 0, 0, 0};

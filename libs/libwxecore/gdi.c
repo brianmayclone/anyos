@@ -294,6 +294,16 @@ Color *wxe_dc_pixels(Handle id, int *width, int *height, int *pitch) {
   *pitch = im->bottom_up ? -im->w : im->w;
   return row(im, 0);
 }
+const Color *wxe_bitmap_pixels(Handle id, int *width, int *height, int *pitch) {
+  Object *o = object(id);
+  if (!o || o->kind != BITMAP || !o->image.bits)
+    return NULL;
+  Image *im = &o->image;
+  *width = im->w;
+  *height = im->h;
+  *pitch = im->bottom_up ? -im->w : im->w;
+  return row(im, 0);
+}
 int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
   Image *im = image(context(id));
   return im && row(im, 0) == bits && im->w == (int)w && im->h == (int)h;

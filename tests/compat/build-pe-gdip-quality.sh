@@ -4,14 +4,15 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY gdiplus.dll' EXPORTS GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 \
+printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS CreateDIBSection DeleteObject >"$work/gdi32.def"
+printf '%s\n' 'LIBRARY gdiplus.dll' EXPORTS GdipCreateBitmapFromHBITMAP GdipBitmapGetPixel GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 \
     GdipGetImageGraphicsContext GdipCreateSolidFill GdipFillRectangleI GdipSetCompositingQuality \
     GdipSetSmoothingMode GdipGetSmoothingMode GdipSetCompositingMode GdipSetInterpolationMode \
     GdipFillEllipseI GdipDrawImageRectI GdipGetCompositingQuality GdipDeleteBrush GdipDeleteGraphics GdipDisposeImage >"$work/gdiplus.def"
-for dll in kernel32 gdiplus; do
+for dll in kernel32 gdiplus gdi32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_gdip_quality.c" -o "$work/quality.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console \
-    /out:"$1" "$work/quality.obj" "$work/kernel32.lib" "$work/gdiplus.lib"
+    /out:"$1" "$work/quality.obj" "$work/kernel32.lib" "$work/gdi32.lib" "$work/gdiplus.lib"
