@@ -3,15 +3,26 @@
 mod repo;
 
 fn main() {
-    use libtls::crypto::sha256::sha256;
     use std::{
         env, fs,
         time::{SystemTime, UNIX_EPOCH},
     };
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [mode, path] = args.as_slice() {
+        if mode == "--upstream" {
+            let p = repo::original();
+            assert!(p.icon.is_none());
+            assert!(p
+                .path
+                .starts_with("https://github.com/twofas/2fas-android/releases/download/"));
+            check_apk(p, path);
+            println!("PASS signed upstream package, identity and tamper checks");
+            return;
+        }
+    }
     assert!(
         matches!(args.len(), 2 | 4),
-        "entry.jar index-v2.json [package.id file.apk]"
+        "entry.jar index-v2.json [package.id file.apk] or --upstream TwoFas.apk"
     );
     assert!(repo::valid_id("org.example_app.test2"));
     for id in ["example", "a..b", ".a", "a.b/", "a.3", "a.b\n"] {
@@ -32,24 +43,29 @@ fn main() {
     assert!(repo::catalog(&index, &entry, |_| panic!("published invalid index")).is_none());
     index[0] ^= 1;
     let mut tested = false;
-    let count = repo::catalog(&index, &entry, |mut p| {
+    let count = repo::catalog(&index, &entry, |p| {
         if args.get(2) != Some(&p.id) {
             return;
         }
-        let mut apk = fs::read(&args[3]).unwrap();
-        repo::verify_apk(apk.clone(), &p).unwrap();
-        assert!(repo::verify_identity(apk.clone(), "org.invalid", &p.digest, &p.signer).is_err());
-        assert!(repo::verify_identity(apk.clone(), &p.id, &p.digest, &"0".repeat(64)).is_err());
-        apk[32] ^= 1;
-        assert!(repo::verify_apk(apk.clone(), &p).is_err());
-        p.digest = repo::hex(&sha256(&apk));
-        assert_eq!(
-            repo::verify_apk(apk, &p).unwrap_err(),
-            "Unsupported or invalid APK v2 signature"
-        );
+        check_apk(p, &args[3]);
         tested = true;
     })
     .expect("valid signed catalog");
     assert_eq!(tested, args.len() == 4);
     println!("PASS {count} packages, optional APK checked = {tested}");
+}
+
+fn check_apk(mut p: repo::Package, path: &str) {
+    use libtls::crypto::sha256::sha256;
+    let mut apk = std::fs::read(path).unwrap();
+    repo::verify_apk(apk.clone(), &p).unwrap();
+    assert!(repo::verify_identity(apk.clone(), "org.invalid", &p.digest, &p.signer).is_err());
+    assert!(repo::verify_identity(apk.clone(), &p.id, &p.digest, &"0".repeat(64)).is_err());
+    apk[32] ^= 1;
+    assert!(repo::verify_apk(apk.clone(), &p).is_err());
+    p.digest = repo::hex(&sha256(&apk));
+    assert_eq!(
+        repo::verify_apk(apk, &p).unwrap_err(),
+        "Unsupported or invalid APK v2 signature"
+    );
 }

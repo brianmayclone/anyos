@@ -418,3 +418,19 @@ Expect `AXE_EMPTY_VAULT_OK` and an empty Aegis window. The Store profile
 uses a new encrypted RAM vault for each launch. The synthetic account
 belongs to the separate `axe aegis` diagnostic. Real credentials, persistent
 storage, enrollment dialogs and production authentication remain unsupported.
+
+### Original 2FAS package
+
+The separate [2FAS Auth 6.1.0 release](https://github.com/twofas/2fas-android/releases/tag/6.1.0)
+uses an independent download URL, byte count, SHA-256 and signing certificate
+pinned in AXE. Its row has a seventh field `upstream` and no F-Droid icon.
+Only the package install and removal paths are enabled.
+
+```sh
+# Host verification of a separately acquired original release
+sh tests/axe/test_fdroid.sh --upstream "$out/TwoFas-6.1.0-41.apk"
+
+# Guest, after axe catalog
+axe install com.twofasapp
+axe remove com.twofasapp
+```

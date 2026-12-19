@@ -1,7 +1,7 @@
-//! Install only files bound to authenticated F-Droid metadata. A catalog
+//! Install only signed APKs bound to F-Droid metadata or a pinned release. A catalog
 //! row is display data and is never an authority for a download or launch.
 extern crate alloc;
-use crate::repo::{self, Entry, Package};
+use crate::repo::{self, original, Entry, Package, TWO_FAS};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, println, sys};
 use core::{
@@ -129,7 +129,7 @@ fn fetch(url: &str, target: &str, size: usize) -> Result<Temp> {
             size as u64
         },
     ) {
-        return Err("F-Droid HTTPS download failed");
+        return Err("Android HTTPS download failed");
     }
     Ok(stage)
 }
@@ -175,6 +175,8 @@ fn snapshot(dir: &str, online: bool) -> Result<(Entry, Vec<u8>)> {
 fn path(dir: &str, id: &str) -> String {
     if id == AEGIS {
         format!("{dir}/AXEStore.apk")
+    } else if id == TWO_FAS {
+        format!("{dir}/AXEStore2.apk")
     } else {
         format!("{dir}/{}.apk", repo::hex(&sha256(id.as_bytes())))
     }
@@ -207,13 +209,14 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
         };
         let _ = writeln!(
             tsv,
-            "{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}{}",
             p.id,
             name,
             p.version,
             p.summary,
             installed(dir, p) as u8,
-            launchable(p) as u8
+            launchable(p) as u8,
+            if p.id == TWO_FAS { "\tupstream" } else { "" }
         );
     }
     if tsv.len() > 8 * 1024 * 1024 {
@@ -223,8 +226,8 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
     publish(&format!("{dir}/catalog.tsv"), tsv.as_bytes())?;
     println!("AXE-PROGRESS 100 Android catalog ready");
     println!(
-        "AXE catalog: {} authenticated F-Droid packages",
-        packages.len()
+        "AXE catalog: {} authenticated F-Droid packages, 1 pinned upstream release",
+        packages.len() - 1
     );
     Ok(())
 }
@@ -262,6 +265,9 @@ pub fn run(action: &str, id: &str) -> Result<()> {
     let mut packages = Vec::new();
     repo::catalog(&index, &entry, |p| packages.push(p)).ok_or("Invalid F-Droid catalog")?;
     drop(index);
+    // Reserve the identity even if a future repo carries a different 2FAS build.
+    packages.retain(|p| p.id != TWO_FAS);
+    packages.push(original());
     if id.is_empty() {
         return render(&dir, &packages);
     }
@@ -272,7 +278,12 @@ pub fn run(action: &str, id: &str) -> Result<()> {
     match action {
         "install" => {
             if !installed(&dir, p) {
-                let download = fetch(&format!("{BASE}{}", p.path), &file, p.size)?;
+                let url = if p.id == TWO_FAS {
+                    p.path.clone()
+                } else {
+                    format!("{BASE}{}", p.path)
+                };
+                let download = fetch(&url, &file, p.size)?;
                 println!("AXE-PROGRESS 87 Checking Android signer");
                 repo::verify_apk(read(&download.0, p.size)?, p)?;
                 download.publish(&file)?;

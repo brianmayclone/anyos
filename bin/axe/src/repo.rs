@@ -450,3 +450,23 @@ pub fn verify_identity(
     }
     Ok(zip.data)
 }
+
+// The APK is published by the 2FAS project, independently of F-Droid.
+// Never let repository metadata or an editable catalog choose its URL or signer.
+pub const TWO_FAS: &str = "com.twofasapp";
+const TWO_FAS_URL: &str =
+    "https://github.com/twofas/2fas-android/releases/download/6.1.0/TwoFas-6.1.0-41.apk";
+
+pub fn original() -> Package {
+    Package {
+        id: TWO_FAS.into(),
+        title: "2FAS Auth".into(),
+        summary: "Two-factor authenticator from the official 2FAS Android release".into(),
+        version: "6.1.0".into(),
+        icon: None,
+        digest: "a2fcf26b4995e3add78b5508d3d434ebffff1e839ad0edee27a4d269f0ca1739".into(),
+        signer: "b1950ed556e13602771138c935a143d128d020af62cb06fe7e411eed39890c0b".into(),
+        path: TWO_FAS_URL.into(),
+        size: 61_500_372,
+    }
+}
