@@ -1146,10 +1146,7 @@ impl Vm {
         );
 
         // ── DataView ──
-        self.set_global(
-            "DataView",
-            native_ctor_fn("DataView", native_typed_array::ctor_dataview),
-        );
+        native_typed_array::install_dataview(self);
 
         // ── TypedArrays ──
         self.set_global(

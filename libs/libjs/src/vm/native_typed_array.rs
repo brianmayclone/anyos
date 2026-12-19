@@ -466,7 +466,12 @@ pub fn ctor_dataview(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let mut obj = JsObject::with_tag(DATAVIEW_TAG);
-    obj.prototype = Some(vm.object_proto.clone());
+    obj.prototype = match vm.get_global("DataView") {
+        JsValue::Function(f) => f.borrow().prototype.clone(),
+        _ => Some(vm.object_proto.clone()),
+    };
+    obj.set_hidden(BYTE_OFF_KEY.into(), JsValue::Number(byte_offset as f64));
+    obj.set_hidden(BYTE_LEN_KEY.into(), JsValue::Number(byte_length as f64));
     obj.buffer_data = get_buffer(&buf_val);
     obj.set(
         String::from("byteOffset"),
@@ -824,191 +829,101 @@ pub fn typed_array_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 // ── DataView methods ──
 
-fn get_dataview_info(val: &JsValue) -> Option<(Rc<RefCell<Vec<u8>>>, usize, usize)> {
-    if let JsValue::Object(obj) = val {
-        let o = obj.borrow();
-        if o.internal_tag.as_deref() != Some(DATAVIEW_TAG) {
-            return None;
+pub(super) fn install_dataview(vm: &mut Vm) {
+    use super::{native_ctor_fn, native_fn_with_length};
+    let ctor = native_ctor_fn("DataView", ctor_dataview);
+    if let JsValue::Object(proto) = vm.get_property_with_proto(&ctor, "prototype") {
+        let mut proto = proto.borrow_mut();
+        proto.prototype = Some(vm.object_proto.clone());
+        proto.set_hidden("constructor".into(), ctor.clone());
+        macro_rules! methods {
+            ($kind:ident) => {{
+                let get = concat!("get", stringify!($kind));
+                let set = concat!("set", stringify!($kind));
+                proto.set_hidden(
+                    get.into(),
+                    native_fn_with_length(
+                        get,
+                        |vm, args| view_access(vm, args, TypedArrayKind::$kind, false),
+                        1,
+                    ),
+                );
+                proto.set_hidden(
+                    set.into(),
+                    native_fn_with_length(
+                        set,
+                        |vm, args| view_access(vm, args, TypedArrayKind::$kind, true),
+                        2,
+                    ),
+                );
+            }};
         }
-        let byte_offset = match o.get("byteOffset") {
-            JsValue::Number(n) => n as usize,
-            _ => 0,
-        };
-        let buf = o.buffer_data.clone()?;
-        let length = o.get("byteLength").to_number() as usize;
-        if byte_offset.checked_add(length)? > buf.borrow().len() {
-            return None;
+        methods!(Int8);
+        methods!(Uint8);
+        methods!(Int16);
+        methods!(Uint16);
+        methods!(Int32);
+        methods!(Uint32);
+        methods!(Float32);
+        methods!(Float64);
+    }
+    vm.set_global("DataView", ctor);
+}
+
+fn view_access(vm: &mut Vm, args: &[JsValue], kind: TypedArrayKind, write: bool) -> JsValue {
+    let bad_receiver = |vm: &mut Vm| {
+        let error = vm.make_type_error("DataView method called on incompatible receiver");
+        vm.throw_native(error);
+        JsValue::Undefined
+    };
+    let JsValue::Object(receiver) = vm.current_this.clone() else {
+        return bad_receiver(vm);
+    };
+    let (data, base, size) = {
+        let obj = receiver.borrow();
+        if obj.internal_tag.as_deref() != Some(DATAVIEW_TAG) {
+            return bad_receiver(vm);
         }
-        Some((buf, byte_offset, length))
-    } else {
-        None
-    }
-}
-
-pub fn dataview_get_int8(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let (buf, base, size) = match get_dataview_info(&this) {
-        Some(i) => i,
-        None => return JsValue::Undefined,
-    };
-    let offset = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-    let off = offset as usize;
-    let b = buf.borrow();
-    if offset > -1.0 && off.checked_add(1).is_some_and(|end| end <= size) {
-        let pos = base + off;
-        JsValue::Number(b[pos] as i8 as f64)
-    } else {
-        invalid_view(vm)
-    }
-}
-
-pub fn dataview_get_uint8(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let (buf, base, size) = match get_dataview_info(&this) {
-        Some(i) => i,
-        None => return JsValue::Undefined,
-    };
-    let offset = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-    let off = offset as usize;
-    let b = buf.borrow();
-    if offset > -1.0 && off.checked_add(1).is_some_and(|end| end <= size) {
-        let pos = base + off;
-        JsValue::Number(b[pos] as f64)
-    } else {
-        invalid_view(vm)
-    }
-}
-
-pub fn dataview_get_int16(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let (buf, base, size) = match get_dataview_info(&this) {
-        Some(i) => i,
-        None => return JsValue::Undefined,
-    };
-    let offset = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-    let off = offset as usize;
-    let le = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
-    let b = buf.borrow();
-    if offset > -1.0 && off.checked_add(2).is_some_and(|end| end <= size) {
-        let pos = base + off;
-        let val = if le {
-            i16::from_le_bytes([b[pos], b[pos + 1]])
-        } else {
-            i16::from_be_bytes([b[pos], b[pos + 1]])
+        let Some(data) = obj.buffer_data.clone() else {
+            return bad_receiver(vm);
         };
-        JsValue::Number(val as f64)
-    } else {
-        invalid_view(vm)
-    }
-}
-
-pub fn dataview_get_uint16(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let (buf, base, size) = match get_dataview_info(&this) {
-        Some(i) => i,
-        None => return JsValue::Undefined,
+        (
+            data,
+            obj.get(BYTE_OFF_KEY).to_number() as usize,
+            obj.get(BYTE_LEN_KEY).to_number() as usize,
+        )
     };
-    let offset = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-    let off = offset as usize;
-    let le = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
-    let b = buf.borrow();
-    if offset > -1.0 && off.checked_add(2).is_some_and(|end| end <= size) {
-        let pos = base + off;
-        let val = if le {
-            u16::from_le_bytes([b[pos], b[pos + 1]])
-        } else {
-            u16::from_be_bytes([b[pos], b[pos + 1]])
-        };
-        JsValue::Number(val as f64)
-    } else {
-        invalid_view(vm)
+    let offset = args.first().map_or(0.0, JsValue::to_number);
+    let width = kind.bytes_per_element();
+    let index = offset as usize;
+    if offset <= -1.0
+        || index.checked_add(width).is_none_or(|end| end > size)
+        || base
+            .checked_add(size)
+            .is_none_or(|end| end > data.borrow().len())
+    {
+        return invalid_view(vm);
     }
-}
-
-pub fn dataview_get_int32(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let (buf, base, size) = match get_dataview_info(&this) {
-        Some(i) => i,
-        None => return JsValue::Undefined,
-    };
-    let offset = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-    let off = offset as usize;
-    let le = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
-    let b = buf.borrow();
-    if offset > -1.0 && off.checked_add(4).is_some_and(|end| end <= size) {
-        let pos = base + off;
-        let val = if le {
-            i32::from_le_bytes([b[pos], b[pos + 1], b[pos + 2], b[pos + 3]])
-        } else {
-            i32::from_be_bytes([b[pos], b[pos + 1], b[pos + 2], b[pos + 3]])
-        };
-        JsValue::Number(val as f64)
+    let le = args
+        .get(if write { 2 } else { 1 })
+        .is_some_and(JsValue::to_boolean);
+    let mut bytes = [0; 8];
+    let slice = &mut bytes[..width];
+    let range = base + index..base + index + width;
+    if write {
+        let value = args.get(1).map_or(f64::NAN, JsValue::to_number);
+        write_element(slice, 0, kind, value);
+        if !le {
+            slice.reverse();
+        }
+        data.borrow_mut()[range].copy_from_slice(slice);
+        JsValue::Undefined
     } else {
-        invalid_view(vm)
-    }
-}
-
-pub fn dataview_get_float32(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let (buf, base, size) = match get_dataview_info(&this) {
-        Some(i) => i,
-        None => return JsValue::Undefined,
-    };
-    let offset = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-    let off = offset as usize;
-    let le = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
-    let b = buf.borrow();
-    if offset > -1.0 && off.checked_add(4).is_some_and(|end| end <= size) {
-        let pos = base + off;
-        let val = if le {
-            f32::from_le_bytes([b[pos], b[pos + 1], b[pos + 2], b[pos + 3]])
-        } else {
-            f32::from_be_bytes([b[pos], b[pos + 1], b[pos + 2], b[pos + 3]])
-        };
-        JsValue::Number(val as f64)
-    } else {
-        invalid_view(vm)
-    }
-}
-
-pub fn dataview_get_float64(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let (buf, base, size) = match get_dataview_info(&this) {
-        Some(i) => i,
-        None => return JsValue::Undefined,
-    };
-    let offset = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-    let off = offset as usize;
-    let le = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
-    let b = buf.borrow();
-    if offset > -1.0 && off.checked_add(8).is_some_and(|end| end <= size) {
-        let pos = base + off;
-        let val = if le {
-            f64::from_le_bytes([
-                b[pos],
-                b[pos + 1],
-                b[pos + 2],
-                b[pos + 3],
-                b[pos + 4],
-                b[pos + 5],
-                b[pos + 6],
-                b[pos + 7],
-            ])
-        } else {
-            f64::from_be_bytes([
-                b[pos],
-                b[pos + 1],
-                b[pos + 2],
-                b[pos + 3],
-                b[pos + 4],
-                b[pos + 5],
-                b[pos + 6],
-                b[pos + 7],
-            ])
-        };
-        JsValue::Number(val)
-    } else {
-        invalid_view(vm)
+        slice.copy_from_slice(&data.borrow()[range]);
+        if !le {
+            slice.reverse();
+        }
+        JsValue::Number(read_element(slice, 0, kind))
     }
 }
 

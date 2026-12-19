@@ -1204,6 +1204,22 @@ impl Vm {
                                 self.stack.push(JsValue::Undefined);
                             }
                         } else {
+                            // Native binary views allocate their backing store in a
+                            // new object. Keep it as the derived constructor's receiver.
+                            use super::native_typed_array::{DATAVIEW_TAG, TYPED_ARRAY_TAG};
+                            if let JsValue::Object(view) = &result {
+                                if matches!(
+                                    view.borrow().internal_tag.as_deref(),
+                                    Some(DATAVIEW_TAG | TYPED_ARRAY_TAG)
+                                ) {
+                                    view.borrow_mut().prototype =
+                                        self.constructor_prototype_from_value(&new_target);
+                                    if let Some(frame) = self.frames.last_mut() {
+                                        frame.this_val = result.clone();
+                                    }
+                                    self.current_this = result.clone();
+                                }
+                            }
                             self.stack.push(result);
                         }
                     }

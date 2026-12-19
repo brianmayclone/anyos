@@ -287,6 +287,36 @@ mod tests {
     use alloc::string::String;
 
     #[test]
+    fn data_view_inheritance_preserves_shared_bytes_and_offsets() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            class Reader extends DataView {
+                constructor(buf) { super(buf, 1, 8); this.offset = 2; }
+                pos() { return this.byteOffset + this.offset; }
+            }
+            class Writer extends DataView {}
+            class Bytes extends Uint8Array { first() { return this[1]; } }
+            const bytes = new Bytes(10);
+            const view = new Reader(bytes.buffer);
+            const writer = new Writer(bytes.buffer, 1, 8);
+            writer.setUint32(0, 0xabcdef10);
+            const values = [view instanceof Reader, view instanceof DataView,
+                bytes instanceof Bytes, bytes instanceof Uint8Array, view.pos(),
+                bytes.first(), view.getUint16(0, true), view.getUint32(0)];
+            view.setFloat64(0, -0.5, true);
+            values.push(writer.getFloat64(0, true));
+            try { view.setUint16(7, 42); } catch(e) { values.push(e.name); }
+            try { view.getInt8(-1); } catch(e) { values.push(e.name); }
+            values.push(bytes[9]);
+            values.join("|")
+        "#);
+        assert_eq!(
+            value.to_js_string(),
+            "true|true|true|true|3|171|52651|2882400016|-0.5|RangeError|RangeError|0"
+        );
+    }
+
+    #[test]
     fn super_method_calls_preserve_receiver_key_order_and_spreads() {
         let mut engine = JsEngine::new();
         let value = engine.eval(r#"
