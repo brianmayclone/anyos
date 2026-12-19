@@ -34,6 +34,8 @@ pub enum Security {
 /// An email account configuration.
 #[derive(Clone)]
 pub struct Account {
+    /// Set only on entries discovered via the Internet Accounts broker.
+    pub system_id: Option<String>,
     pub id: String,
     pub display_name: String,
     pub email: String,
@@ -88,6 +90,7 @@ pub struct Account {
 impl Account {
     pub fn new() -> Self {
         Self {
+            system_id: None,
             id: String::new(),
             display_name: String::new(),
             email: String::new(),
@@ -360,6 +363,12 @@ impl MailConfig {
         Self::from_json_str(trimmed)
     }
 
+    fn local_active_index(&self) -> usize {
+        let selected = self.accounts.get(self.active_account);
+        if selected.is_none_or(|a| a.system_id.is_some()) { return 0; }
+        self.accounts[..self.active_account].iter().filter(|a| a.system_id.is_none()).count()
+    }
+
     /// Save the authoritative config to confd.
     pub fn save(&self) {
         let _ = schema().register();
@@ -370,10 +379,11 @@ impl MailConfig {
         let _ = schema().write_i64("config/remote_images", self.remote_images as i64);
         let _ = schema().write_string("config/image_senders", &self.image_senders);
         let _ = schema().write_bool("config/filter_fetch_bodies", self.filter_fetch_bodies);
-        let _ = schema().write_i64("config/active_account", self.active_account as i64);
+        let _ = schema().write_i64("config/active_account", self.local_active_index() as i64);
         let _ = schema().write_i64("config/accounts_schema_version", 1);
-        let _ = schema().write_i64("config/accounts_count", self.accounts.len() as i64);
-        save_accounts_to_confd(&self.accounts);
+        let local: Vec<&Account> = self.accounts.iter().filter(|a| a.system_id.is_none()).collect();
+        let _ = schema().write_i64("config/accounts_count", local.len() as i64);
+        save_accounts_to_confd(&local);
         delete_legacy_accounts_blob();
     }
 
@@ -470,12 +480,12 @@ impl MailConfig {
 
     fn to_json_string(&self) -> String {
         let mut root = Value::new_object();
-        root.set("active_account", (self.active_account as i64).into());
+        root.set("active_account", (self.local_active_index() as i64).into());
         root.set("check_on_startup", self.check_on_startup.into());
         root.set("theme", self.theme.as_str().into());
 
         let mut arr = Value::new_array();
-        for acc in &self.accounts {
+        for acc in self.accounts.iter().filter(|a| a.system_id.is_none()) {
             let mut obj = Value::new_object();
             obj.set("id", acc.id.as_str().into());
             obj.set("display_name", acc.display_name.as_str().into());
@@ -719,7 +729,7 @@ fn load_structured_account(index: usize) -> Option<Account> {
     Some(acc)
 }
 
-fn save_accounts_to_confd(accounts: &[Account]) {
+fn save_accounts_to_confd(accounts: &[&Account]) {
     let mut client = match ConfClient::connect("anymail") {
         Ok(client) => client,
         Err(_) => return,

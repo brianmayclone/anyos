@@ -11,7 +11,7 @@ const HEAD_H: i32 = 54;
 const HOUR_H: i32 = 52;
 const SNAP: i64 = 15;
 const STRIP_ROW: i32 = 20;
-const MONTH_HEAD: i32 = 28;
+const MONTH_HEAD: i32 = 34;
 const MONTH_LANE: i32 = 19;
 const DRAG_THRESHOLD: i32 = 4;
 
@@ -111,7 +111,7 @@ pub fn blend(a: u32, b: u32, t: u32) -> u32 {
     0xFF00_0000 | mix(16) << 16 | mix(8) << 8 | mix(0)
 }
 
-fn rrect(c: &ui::Canvas, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
+pub(super) fn rrect(c: &ui::Canvas, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
     if w <= 0 || h <= 0 {
         return;
     }
@@ -134,7 +134,7 @@ fn rrect(c: &ui::Canvas, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
     }
 }
 
-fn fit(s: &str, max_w: i32, size: u16, font: u16) -> String {
+pub(super) fn fit(s: &str, max_w: i32, size: u16, font: u16) -> String {
     let s = s.lines().next().unwrap_or("");
     if max_w <= 6 || s.is_empty() {
         return String::new();
@@ -193,8 +193,8 @@ fn colors() -> Colors {
         dim: tc.text_secondary,
         line: blend(tc.window_bg, tc.text, if dark { 40 } else { 34 }),
         faint: blend(tc.window_bg, tc.text, if dark { 22 } else { 16 }),
-        accent: tc.accent,
-        today_bg: blend(tc.window_bg, tc.accent, 22),
+        accent: crate::CORAL,
+        today_bg: blend(tc.window_bg, crate::CORAL, 17),
         other_bg: blend(tc.window_bg, tc.text, if dark { 10 } else { 7 }),
     }
 }
@@ -225,7 +225,7 @@ fn span_layout(occs: &[(usize, i64, i64)], first_day: i64, cols: i64) -> Vec<(us
 impl View {
     pub fn new(w: i32, h: i32, de: bool) -> View {
         View {
-            mode: Mode::Week,
+            mode: Mode::Month,
             anchor: crate::data::today(),
             w,
             h,
@@ -661,7 +661,7 @@ impl View {
 
         for wd in 0..7 {
             let s = day_name(wd, self.de);
-            text_centered(c, wd as i32 * cell_w + cell_w / 2, 7, k.dim, 0, 11, s);
+            text_centered(c, wd as i32 * cell_w + cell_w / 2, 8, if wd >= 5 { k.dim } else { k.text }, 1, 12, s);
         }
         c.fill_rect(0, MONTH_HEAD - 1, self.w as u32, 1, k.line);
 
@@ -671,7 +671,7 @@ impl View {
                 let day = first + r * 7 + col;
                 let x0 = col as i32 * cell_w;
                 let (_, m, dn) = civil_from_days(day);
-                if m != anchor_m {
+                if m != anchor_m || col >= 5 {
                     c.fill_rect(x0, y0, cell_w as u32, cell_h as u32, k.other_bg);
                 }
                 if day == today {
@@ -679,12 +679,12 @@ impl View {
                 }
                 c.fill_rect(x0, y0, cell_w as u32, 1, k.faint);
                 c.fill_rect(x0, y0, 1, cell_h as u32, k.faint);
-                let label = if dn == 1 { format!("{} {}", dn, month_name(m, self.de).chars().take(3).collect::<String>()) } else { format!("{}", dn) };
+                let label = if dn == 1 && day != today { format!("{} {}", dn, month_name(m, self.de).chars().take(3).collect::<String>()) } else { format!("{}", dn) };
                 if day == today {
                     c.fill_circle(x0 + cell_w / 2, y0 + 13, 11, k.accent);
                     text_centered(c, x0 + cell_w / 2, y0 + 6, 0xFFFFFFFF, 1, 12, &label);
                 } else {
-                    text_centered(c, x0 + cell_w / 2, y0 + 6, if m == anchor_m { k.text } else { k.dim }, 0, 12, &label);
+                    text_centered(c, x0 + cell_w / 2, y0 + 6, if m == anchor_m { k.text } else { k.dim }, 0, 14, &label);
                 }
                 self.hits.push(Hit { x: x0 + cell_w / 2 - 18, y: y0 + 1, w: 36, h: 24, occ: Occ { ev: 0, start: 0, end: 0 }, region: Region::DayHead, day });
             }

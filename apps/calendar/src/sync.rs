@@ -24,6 +24,7 @@ pub struct Known {
 }
 
 pub enum Job {
+    Accounts(bool),
     Sync {
         cal: Calendar,
         tz: Tz,
@@ -46,6 +47,8 @@ pub struct Remote {
 }
 
 pub enum Outcome {
+    Accounts(Result<Vec<libaccounts::Account>, String>, bool),
+    Microsoft { cal: u32, result: Result<Vec<Event>, String> },
     Synced {
         cal: u32,
         ctag: String,
@@ -145,10 +148,21 @@ fn worker() {
 
 fn run(job: Job) -> Outcome {
     match job {
+        Job::Accounts(force) => Outcome::Accounts(libaccounts::list(libaccounts::Service::Calendar), force),
         Job::Discover { url, user, pass, bearer } => {
             Outcome::Discovered(caldav::discover(&url, &Creds { user: &user, pass: &pass, bearer: &bearer }))
         }
         Job::Sync { cal, tz, pushes, known } => {
+            if cal.kind == Kind::Microsoft {
+                let access = match libaccounts::access_token(&cal.url, libaccounts::Service::Calendar) {
+                    Ok(pair) => pair,
+                    Err(message) => return Outcome::Failed { cal: cal.id, message },
+                };
+                return Outcome::Microsoft {
+                    cal: cal.id,
+                    result: crate::graph::fetch(cal.id, tz, crate::data::today(), &access),
+                };
+            }
             let token = if cal.oauth {
                 match crate::oauth::access_token(&cal.user, &cal.pass) {
                     Ok(t) => t,
@@ -183,6 +197,7 @@ fn run(job: Job) -> Outcome {
                     Err(m) => Outcome::Failed { cal: cal.id, message: m },
                 },
                 Kind::CalDav => sync_caldav(&cal, tz, pushes, known, &c),
+                Kind::Microsoft => unreachable!(),
                 Kind::Local => Outcome::Failed { cal: cal.id, message: "Local calendars are not synchronised".into() },
             }
         }
@@ -280,6 +295,43 @@ pub fn request(data: &Data, cal_id: u32) {
 /// Merge a worker result into `data`. Returns a status message for the UI.
 pub fn apply(data: &mut Data, out: Outcome) -> Option<String> {
     match out {
+        Outcome::Accounts(Err(message), _) => Some(message),
+        Outcome::Accounts(Ok(accounts), force) => {
+            let removed: Vec<_> = data.calendars.iter().filter(|c| c.kind == Kind::Microsoft &&
+                !accounts.iter().any(|a| a.id == c.url)).map(|c| c.id).collect();
+            for id in removed { data.remove_calendar(id); }
+            for account in accounts {
+                let id = match data.calendars.iter().find(|c| c.kind == Kind::Microsoft && c.url == account.id) {
+                    Some(_) if !force => continue,
+                    Some(c) => c.id,
+                    None => {
+                        let mut cal = Calendar::local(0, &account.email, crate::data::PALETTE[0]);
+                        cal.kind = Kind::Microsoft;
+                        cal.url = account.id;
+                        cal.user = account.email;
+                        cal.readonly = true;
+                        data.add_calendar(cal)
+                    }
+                };
+                request(data, id);
+            }
+            None
+        }
+        Outcome::Microsoft { cal, result } => {
+            data.cal(cal).filter(|c| c.kind == Kind::Microsoft)?;
+            match result {
+                Err(message) => Some(message),
+                Ok(mut events) => {
+                    data.events.retain(|e| e.cal != cal);
+                    data.events.append(&mut events);
+                    if let Some(c) = data.calendars.iter_mut().find(|c| c.id == cal) {
+                        c.last_sync = now();
+                    }
+                    data.changed = true;
+                    None
+                }
+            }
+        }
         Outcome::Failed { cal, message } => {
             let name = data.cal(cal).map(|c| c.name.clone()).unwrap_or_default();
             Some(format!("{}: {}", name, message))

@@ -14,11 +14,11 @@ pub(crate) fn build(background: u32, text: u32) -> (anyui::TreeView, anyui::Cont
     (tree, menu)
 }
 
-/// Modern sidebar: accent "New Message" pill and folder tree.
+/// Mailbox navigation and account management.
 pub(crate) fn build_panel(
     colors: &anyui::theme::ThemeColors,
     tr: fn(&str) -> &str,
-    on_new: fn(),
+    on_add: fn(),
 ) -> (anyui::View, anyui::TreeView, anyui::ContextMenu) {
     use libanyui_client::Widget;
     let panel = anyui::View::new();
@@ -29,13 +29,28 @@ pub(crate) fn build_panel(
     head.set_size(220, 56);
     head.set_color(colors.sidebar_bg);
     panel.add(&head);
-    super::style::pill(&head, 12, 14, 196, 34, tr("New Message"), colors.accent, 0xffffffff, move |_| on_new());
+    let title = anyui::Label::new(tr("Mailboxes"));
+    title.set_position(15, 15);
+    title.set_size(116, 25);
+    title.set_text_color(colors.text_secondary);
+    title.set_font(1);
+    title.set_font_size(14);
+    head.add(&title);
+    let add = anyui::IconButton::new("");
+    add.set_dock(anyui::DOCK_RIGHT);
+    add.set_margin(0, 12, 4, 12);
+    add.set_size(30, 30);
+    add.set_flat_style(true);
+    add.set_system_icon("plus", anyui::IconType::Outline, colors.text_secondary, 18);
+    add.set_tooltip(tr("Add Account"));
+    add.on_click(move |_| on_add());
+    head.add(&add);
 
     let tree = anyui::TreeView::new(220, 500);
     tree.set_dock(anyui::DOCK_FILL);
     tree.set_color(colors.sidebar_bg);
     tree.set_text_color(colors.text);
-    tree.set_row_height(30);
+    tree.set_row_height(34);
     let menu = anyui::ContextMenu::new("Refresh Folder|Check Mail|-|Compose|-|Add Account|Remove Account|-|New Folder...|Delete Folder|Move Folder Up|Move Folder Down");
     tree.set_context_menu(&menu);
     panel.add(&tree);

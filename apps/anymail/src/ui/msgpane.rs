@@ -37,6 +37,7 @@ struct Pane {
     hdr: anyui::View,
     /// Controls of the current header contents (removed on the next `show`).
     hdr_items: Vec<anyui::Control>,
+    header_layout: Option<(anyui::Label, anyui::IconButton, u32)>,
     body: anyui::TextEditor,
     att: anyui::View,
     att_grid: anyui::DataGrid,
@@ -95,7 +96,7 @@ pub(crate) fn build() -> (anyui::View, usize) {
     panel.add(&att);
     att.set_visible(false);
 
-    let att_title = style::text("", 14, 8, 300, 13, colors.text, true);
+    let att_title = style::text("", 14, 8, 162, 13, colors.text, true);
     att.add(&att_title);
     let grid = anyui::DataGrid::new(780, 90);
     grid.set_position(10, 36);
@@ -128,6 +129,7 @@ pub(crate) fn build() -> (anyui::View, usize) {
         panel: panel.clone(),
         hdr,
         hdr_items: Vec::new(),
+        header_layout: None,
         body,
         att,
         att_grid: grid.clone(),
@@ -158,6 +160,20 @@ pub(crate) fn build() -> (anyui::View, usize) {
     (panel, id)
 }
 
+/// Keep the action menu reachable after moving either splitter or resizing a window.
+pub(crate) fn resize() {
+    for id in 0..panes().len() {
+        let Some(p) = pane(id) else { continue };
+        let Some((title, button, last)) = &mut p.header_layout else { continue };
+        let width = p.panel.get_size().0;
+        if width == *last || width < 100 { continue; }
+        *last = width;
+        button.set_position(width.saturating_sub(44) as i32, 7);
+        title.set_size(width.saturating_sub(125), 26);
+        if !p.attachments.is_empty() { update_att_layout(id); }
+    }
+}
+
 pub(crate) fn destroy(id: usize) {
     html_view::destroy(id);
     if let Some(slot) = panes().get_mut(id) {
@@ -175,6 +191,7 @@ pub(crate) fn set_font_size(id: usize, size: u32) {
 /// Empty pane (no message selected).
 pub(crate) fn clear(id: usize) {
     let Some(p) = pane(id) else { return };
+    p.header_layout = None;
     for c in p.hdr_items.drain(..) {
         c.remove();
     }
@@ -344,6 +361,7 @@ fn build_header(
     let Some(p) = pane(id) else { return };
     let t = anyos_std::i18n::t;
     let colors = crate::tc();
+    p.header_layout = None;
     for c in p.hdr_items.drain(..) {
         c.remove();
     }
@@ -367,8 +385,8 @@ fn build_header(
 
     // Subject
     let subj = if subject.trim().is_empty() { t("(No subject)") } else { subject };
-    let act_w: u32 = if with_actions { 3 * 84 + 8 } else { 0 };
-    let sl = style::text(subj, left, y, avail.saturating_sub(act_w), 16, colors.text, true);
+    let act_w: u32 = if with_actions { 35 } else { 0 };
+    let sl = style::text(subj, left, y, avail.saturating_sub(act_w), 18, colors.text, true);
     p.hdr.add(&sl);
     items.push(anyui::Control::from_id(sl.id()));
     y += 28;
@@ -414,38 +432,22 @@ fn build_header(
     y += 24;
 
     if with_actions {
-        // Actions sit at the top right so the header stays compact.
-        let mut x = width as i32 - act_w as i32 - 8;
-        let mut add = |caption: &str, act: u8, items: &mut Vec<anyui::Control>| {
-            let pill = style::Pill::new(&p.hdr, x, 8, 76, 24, caption, style::Kind::Secondary);
-            pill.on_click(move |_| header_action(id, act));
-            x += 84;
-            items.extend(pill.ids().into_iter().map(anyui::Control::from_id));
-        };
-        add(t("Text view"), 0, &mut items);
-        add(t("Copy text"), 1, &mut items);
-        add(t("Export..."), 2, &mut items);
-    }
-    if with_actions {
-        // Second row: answer / forward.
-        let mut x = left;
-        for (caption, w, act) in [
-            (t("Reply"), 84u32, 3u8),
-            (t("Reply All"), 100, 4),
-            (t("Forward"), 96, 5),
-            (t("Edit as New"), 112, 6),
-        ] {
-            let pill = style::Pill::new(&p.hdr, x, y, w, 24, caption, style::Kind::Secondary);
-            pill.on_click(move |_| header_action(id, act));
-            x += w as i32 + 8;
-            items.extend(pill.ids().into_iter().map(anyui::Control::from_id));
-        }
+        let mut actions = format!("{}|{}|{}|-|{}|{}|{}|{}", t("Text view"), t("Copy text"),
+            t("Export..."), t("Reply"), t("Reply All"), t("Forward"), t("Edit as New"));
         if p.unsub.any() {
-            let pill = style::Pill::new(&p.hdr, x, y, 112, 24, t("Unsubscribe"), style::Kind::Secondary);
-            pill.on_click(move |_| header_action(id, 7));
-            items.extend(pill.ids().into_iter().map(anyui::Control::from_id));
+            actions.push('|');
+            actions.push_str(t("Unsubscribe"));
         }
-        y += 30;
+        let menu = anyui::ContextMenu::new(&actions);
+        menu.on_item_click(move |e| match e.index {
+            0..=2 => header_action(id, e.index as u8),
+            4..=8 => header_action(id, e.index as u8 - 1),
+            _ => {}
+        });
+        let button = menu_button(&p.hdr, width.saturating_sub(44) as i32, 7, t("Message actions"), &menu);
+        p.header_layout = Some((sl, button.clone(), width));
+        items.push(anyui::Control::from_id(button.id()));
+        items.push(anyui::Control::from_id(menu.id()));
         for n in p.security.clone() {
             let color = match n.level {
                 1 => 0xff34c759,
@@ -632,7 +634,8 @@ fn update_att_layout(id: usize) {
     p.att_title.set_text(&format!("{} {} ({})", arrow, t("Attachments"), p.attachments.len()));
     p.att_title.set_tooltip(t("Show or hide the attachment list"));
     let h = if open { ATT_PANEL_H } else { ATT_STRIP_H };
-    let (w, _) = p.att.get_size();
+    let (w, _) = p.panel.get_size();
+    p.att_grid.set_size(w.saturating_sub(20), 76);
     p.att.set_size(w.max(300), h);
     p.att_grid.set_visible(open);
     if !open {
@@ -641,6 +644,16 @@ fn update_att_layout(id: usize) {
             let text = tile_text(a, i);
             let (tw, _) = anyui::measure_text(&text, 0, 12);
             let tw = tw + 20;
+            let spare = w.saturating_sub(x as u32 + 10);
+            if tw > spare || (i + 1 < p.attachments.len() && tw + 56 > spare) {
+                let more = style::text(&format!("+{}", p.attachments.len() - i),
+                    x, 40, spare, 13, colors.accent, true);
+                more.set_tooltip(t("Show or hide the attachment list"));
+                more.on_click(move |_| toggle_att(id));
+                p.att.add(&more);
+                p.tiles.push(anyui::Control::from_id(more.id()));
+                break;
+            }
             let sel = p.tile_sel.get(i).copied().unwrap_or(false);
             let (bg, fg) = if sel { (colors.accent, 0xffffffff) } else { (colors.control_bg, colors.text) };
             let shape = style::rounded(tw, 26, 8, bg);
@@ -668,20 +681,36 @@ fn toggle_tile(id: usize, i: usize) {
     update_att_layout(id);
 }
 
+fn menu_button(parent: &anyui::View, x: i32, y: i32, caption: &str, menu: &anyui::ContextMenu) -> anyui::IconButton {
+    let button = anyui::IconButton::new("");
+    button.set_position(x, y);
+    button.set_size(32, 30);
+    button.set_flat_style(true);
+    button.set_tooltip(caption);
+    button.set_system_icon("dots", anyui::IconType::Outline, crate::tc().text_secondary, 19);
+    button.set_context_menu(menu);
+    let popup = button.clone();
+    button.on_click(move |_| popup.open_popup());
+    parent.add(&button);
+    button
+}
+
 fn add_att_buttons(id: usize) {
     let Some(p) = pane(id) else { return };
     let t = anyos_std::i18n::t;
-    let mut x = 330;
-    for (caption, w, act) in [
-        (t("Open"), 70, AttAction::Open),
-        (t("Save As..."), 100, AttAction::SaveAs),
-        (t("Save All..."), 100, AttAction::SaveAll),
-        (t("Save as ZIP..."), 120, AttAction::Zip),
-    ] {
-        let pill = style::Pill::new(&p.att, x, 6, w, 24, caption, style::Kind::Secondary);
-        pill.on_click(move |_| attachment_action(id, act));
-        x += w as i32 + 8;
-    }
+    let menu = anyui::ContextMenu::new(&format!("{}|{}|{}|{}", t("Open"), t("Save As..."),
+        t("Save All..."), t("Save as ZIP...")));
+    menu.on_item_click(move |e| {
+        let act = match e.index {
+            0 => AttAction::Open,
+            1 => AttAction::SaveAs,
+            2 => AttAction::SaveAll,
+            3 => AttAction::Zip,
+            _ => return,
+        };
+        attachment_action(id, act);
+    });
+    menu_button(&p.att, 182, 3, t("Attachment actions"), &menu);
     p.att_buttons = true;
 }
 

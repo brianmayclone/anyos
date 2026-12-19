@@ -70,7 +70,7 @@ fn conf_path(base_dir: &str) -> String {
 pub(crate) fn load(base_dir: &str) -> Layout {
     match anyos_std::fs::read_to_string(&conf_path(base_dir)) {
         Ok(s) => Layout::from_key(&s),
-        Err(_) => Layout::Classic,
+        Err(_) => Layout::Wide,
     }
 }
 
@@ -120,7 +120,7 @@ fn remember(main: Option<u32>, content: Option<u32>) {
 fn default_split(layout: Layout) -> (u32, u32) {
     let main = if layout == Layout::TwoPane { 0 } else { 20 };
     let content = match layout {
-        Layout::Wide => 45,
+        Layout::Wide => 39,
         Layout::ListOnly => 100,
         _ => 40,
     };
@@ -149,7 +149,9 @@ pub(crate) fn apply(layout: Layout, persist: bool) {
         p.content_split.set_split_ratio(if preview { content_ratio.clamp(10, 90) } else { 100 });
     }
 
+    crate::columns::reading_layout(layout == Layout::Wide);
     if persist {
+        crate::refresh_grid();
         save(&crate::app().base_dir, layout);
     }
 }

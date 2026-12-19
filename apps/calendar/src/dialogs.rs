@@ -533,10 +533,11 @@ impl AccountDlg {
         win.set_modal(&a.win);
 
         label(&win, "Type", 20, 24, 100);
-        let kind = ui::DropDown::new("CalDAV account (iCloud, Nextcloud, Fastmail…)|Subscribe to ICS / webcal URL|Local calendar|Google Calendar (sign in with Google)");
+        let kind = ui::DropDown::new("CalDAV account (iCloud, Nextcloud, Fastmail…)|Subscribe to ICS / webcal URL|Local calendar|Google Calendar (sign in with Google)|Exchange Online (Microsoft 365)");
         kind.set_position(130, 20);
         kind.set_size(350, 28);
         kind.set_selected_index(match existing.as_ref().map(|c| c.kind) {
+            Some(Kind::Microsoft) => 4,
             Some(Kind::Ics) => 1,
             Some(Kind::Local) => 2,
             Some(Kind::CalDav) if existing.as_ref().is_some_and(|c| c.oauth) => 3,
@@ -612,6 +613,11 @@ impl AccountDlg {
         cancel.on_click(|_| AccountDlg::close());
         remove.on_click(|_| {
             let a = crate::app();
+            if a.account.as_ref().is_some_and(|d| d.kind.selected_index() == 4) {
+                AccountDlg::close();
+                libaccounts::manage();
+                return;
+            }
             if let Some(d) = a.account.take() {
                 d.win.destroy();
                 if let Some(id) = d.edit {
@@ -629,6 +635,7 @@ impl AccountDlg {
             }
         });
         d.win.on_close(|_| {
+            crate::oauth::cancel_login();
             crate::app().account = None;
         });
     }
@@ -636,19 +643,25 @@ impl AccountDlg {
     fn apply_kind(&self) {
         let k = self.kind.selected_index();
         let remote = k == 0 || k == 3;
-        let (show_url, show_user, show_pass) = (k == 0 || k == 1, k != 2, k == 0 || k == 1);
+        let (show_url, show_user, show_pass) = (k == 0 || k == 1, k != 2 && k != 4, k == 0 || k == 1);
         self.url.set_visible(show_url);
         self.lbl_url.set_visible(show_url);
         self.user.set_visible(show_user);
         self.lbl_user.set_visible(show_user);
         self.pass.set_visible(show_pass);
         self.lbl_pass.set_visible(show_pass);
-        self.lbl_user.set_text(if k == 3 { "Google account" } else { "User" });
-        if k == 3 {
-            self.user.set_placeholder("you@gmail.com");
+        self.user.set_enabled(self.edit.is_none() || k < 3);
+        self.lbl_user.set_text(if k == 4 { "Microsoft" } else if k == 3 { "Google account" } else { "User" });
+        self.user.set_placeholder(match k {
+            4 => "name@company.com", 3 => "you@gmail.com", _ => "",
+        });
+        if k == 4 {
+            self.set_status("Exchange Online · Primary calendar · Read only");
+        } else {
+            self.set_status("");
         }
         self.url.set_placeholder(if k == 1 { "webcal://calendar.example.com/feed.ics" } else { "https://caldav.example.com/dav/" });
-        self.ok.set_text(if self.edit.is_some() { "Save" } else if k == 3 { "Sign in" } else if remote { "Connect" } else { "Add" });
+        self.ok.set_text(if k == 4 { "Accounts" } else if self.edit.is_some() { "Save" } else if k >= 3 { "Sign in" } else if remote { "Connect" } else { "Add" });
         if self.edit.is_none() && self.name.id() != 0 && k == 2 && tx(&self.name).is_empty() {
             self.name.set_text("New calendar");
         }
@@ -669,6 +682,11 @@ impl AccountDlg {
         let a = crate::app();
         let Some(d) = a.account.as_ref() else { return };
         let kind = d.kind.selected_index();
+        if kind == 4 {
+            AccountDlg::close();
+            libaccounts::manage();
+            return;
+        }
         let name = tx(&d.name);
         let url: String = tx(&d.url).trim().into();
         let (user, pass) = (tx(&d.user), tx(&d.pass));
@@ -809,6 +827,8 @@ impl AccountDlg {
     pub fn sign_in_failed(msg: String) {
         if let Some(d) = crate::app().account.as_ref() {
             d.ok.set_enabled(true);
+            d.kind.set_enabled(d.edit.is_none());
+            d.user.set_enabled(true);
             d.set_status(&msg);
         }
     }

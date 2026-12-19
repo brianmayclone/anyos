@@ -21,6 +21,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "accounts"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libaccounts",
+ "libanyui_client",
+ "libentra",
+ "libhttp_client",
+ "libtls",
+]
+
+[[package]]
 name = "addgroup"
 version = "0.1.0"
 dependencies = [
@@ -171,10 +184,12 @@ name = "anymail"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libaccounts",
  "libanyui_client",
  "libconf_schema",
  "libcontacts",
  "libdb_client",
+ "libentra",
  "libhttp_client",
  "libimage_client",
  "libjs",
@@ -193,6 +208,7 @@ dependencies = [
  "libconf_schema",
  "libcontacts",
  "libdb_client",
+ "libentra",
  "libhttp_client",
  "libkeyring",
  "libmcp",
@@ -554,6 +570,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libaccounts",
  "libanyui_client",
  "libhttp_client",
  "libkeyring",
@@ -753,8 +770,10 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libaccounts",
  "libanyui_client",
  "libcontacts",
+ "libhttp_client",
  "libimage_client",
  "libvcard",
 ]
@@ -1662,6 +1681,7 @@ name = "keyringd"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libaccounts",
  "libsvc",
  "libtls",
 ]
@@ -1685,6 +1705,14 @@ name = "kstress"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+]
+
+[[package]]
+name = "libaccounts"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libsyscall",
 ]
 
 [[package]]
@@ -1792,6 +1820,15 @@ name = "libdns"
 version = "0.1.0"
 dependencies = [
  "libsyscall",
+]
+
+[[package]]
+name = "libentra"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libhttp_client",
+ "libtls",
 ]
 
 [[package]]
@@ -2878,6 +2915,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libaccounts",
  "libanyui_client",
  "libconf_schema",
  "libdisplay_client",

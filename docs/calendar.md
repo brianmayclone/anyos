@@ -1,6 +1,12 @@
 # Calendar (`apps/calendar`)
 
-Google-Calendar-style app: Day / Week / Month / Agenda views, mini month, calendar list, search.
+Calendar opens in month view. Use the sidebar to jump to a date, review upcoming events or search across calendars. Switch to Day, Week or Agenda to plan at a different scale.
+
+## Microsoft 365
+
+Open **Settings → Profile → Internet Accounts** and enable Calendar. The same account can also supply Mail and Contacts. See [Microsoft Entra setup](entra.md) for registration requirements.
+
+Calendar reads the primary calendar through Microsoft Graph. It refreshes account membership every 30 seconds when idle and on manual sync. Removing the permission drops the corresponding local calendar on the next successful membership check. The event cache spans 90 days before today through the next 366 days. A failed page leaves the previous complete event list intact. This integration is read-only. Offline tests cover page handling and account permissions. Live sign-in still requires a registered client.
 
 ## Interaction (custom canvas in `view.rs`)
 - Drag on empty grid / all-day strip / month cells: create event (click = 1 h event). Editor opens; Cancel discards.

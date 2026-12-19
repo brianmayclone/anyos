@@ -41,6 +41,9 @@ pub struct GraphBackend {
 
 impl GraphBackend {
     pub fn new(account: &Account) -> Result<Self, String> {
+        if account.oauth_provider != libentra::Provider::MicrosoftGraph.id() {
+            return Err("Microsoft 365 requires Microsoft Entra sign-in.".into());
+        }
         Ok(Self { account: account.clone() })
     }
 
@@ -49,6 +52,10 @@ impl GraphBackend {
     }
 
     fn get_json(&self, url: &str) -> Result<Value, String> {
+        // Pagination links originate in the response. Check before acquiring a token.
+        if !url.starts_with("https://graph.microsoft.com/") || url.chars().any(char::is_control) {
+            return Err("Unexpected Microsoft Graph endpoint.".into());
+        }
         let body = http("GET", url, &[], "", &self.headers()?)?;
         let text = String::from_utf8_lossy(&body);
         Value::parse(&text).map_err(|_| String::from("Invalid answer from Microsoft Graph."))

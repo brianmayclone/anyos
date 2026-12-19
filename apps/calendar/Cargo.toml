@@ -10,6 +10,7 @@ libanyui_client = { path = "../../libs/libanyui_client" }
 libhttp_client = { path = "../../libs/libhttp_client" }
 libkeyring = { path = "../../libs/libkeyring" }
 libtls = { path = "../../libs/libtls" }
+libaccounts = { path = "../../libs/libaccounts" }
 
 [profile.dev]
 panic = "abort"

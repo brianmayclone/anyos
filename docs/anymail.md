@@ -1,7 +1,16 @@
 # anyMail
 
-GUI-Mailclient unter `apps/anymail/`. Dieses Dokument beschreibt die
-Bedienung per Tastatur. Der KI-Zugang steht in [anymail-mcp.md](anymail-mcp.md).
+anyMail zeigt im breiten Layout links die Postfächer, in der Mitte die Nachrichten mit Absender, Datum und Vorschau und rechts die ausgewählte Nachricht. Die Trennlinien lassen sich verschieben. Im Menü **View** stehen weitere Anordnungen zur Verfügung.
+
+## Erste Schritte
+
+Beim ersten Start öffnet sich die Kontowahl. Für Microsoft 365 und Exchange Server gelten die [Hinweise zur Einrichtung](entra.md). Zum Ausprobieren können Administratoren einmalig ein lokales Beispielpostfach auswählen.
+
+Die Symbolleiste gruppiert Abrufen und Verfassen, Archivieren und Löschen sowie Antworten und Weiterleiten. Beim Verweilen auf einem Symbol erscheint dessen Funktion. Über **…** lassen sich Filter einblenden, Kontakte öffnen und Konten verwalten. Die Suche bleibt direkt erreichbar.
+
+Im Nachrichtenkopf öffnet **…** die Textansicht, Kopier- und Exportfunktionen. Anhänge haben ein eigenes Menü zum Öffnen und Speichern. Ein Klick auf die Überschrift des Anhangbereichs öffnet die vollständige Liste.
+
+Der [MCP-Zugang](anymail-mcp.md) ist separat dokumentiert.
 
 ## Tastaturkürzel
 

@@ -25,7 +25,9 @@ fn main() {
         let _ = l.set_health("ready");
     }
     let mut pending = String::new();
+    let mut account_buf = alloc::vec![0; 65540];
     loop {
+        libaccounts::serve(&mut account_buf, |uid, data| accounts(&key, uid, data));
         let mut buf = [0u8; 1024];
         let n = anyos_std::ipc::pipe_read(pipe, &mut buf);
         if n == 0 || n == u32::MAX { anyos_std::process::sleep(2); continue; }
@@ -86,3 +88,28 @@ fn send(name:&str,msg:&str){let p=anyos_std::ipc::pipe_open(name);if p!=0&&p!=u3
 fn hex(d:&[u8])->String{const H:&[u8;16]=b"0123456789abcdef";let mut s=String::with_capacity(d.len()*2);for &b in d{s.push(H[(b>>4)as usize]as char);s.push(H[(b&15)as usize]as char)}s}
 fn unhex(s:&str)->Option<Vec<u8>>{if s.len()%2!=0{return None}let mut o=Vec::with_capacity(s.len()/2);for p in s.as_bytes().chunks_exact(2){o.push(nyb(p[0])?<<4|nyb(p[1])?)}Some(o)}fn nyb(b:u8)->Option<u8>{match b{b'0'..=b'9'=>Some(b-b'0'),b'a'..=b'f'=>Some(b-b'a'+10),b'A'..=b'F'=>Some(b-b'A'+10),_=>None}}
 
+
+// Separate from the application namespace and inaccessible over the pipe.
+// Compare revisions before writing to avoid losing edits to token rotation.
+fn accounts(key: &[u8; 32], uid: u16, data: &[u8]) -> Option<String> {
+    let path = format!("{}/internet-{}.sealed", ROOT, uid);
+    let aad = format!("internet-accounts-v1/{}", uid);
+    let old = if anyos_std::fs::stat(&path, &mut [0; 7]) == 0 {
+        String::from_utf8(load(&path, key, aad.as_bytes())?).ok()?
+    } else {
+        String::from("0\n")
+    };
+    if data == b"read" { return Some(old); }
+    let (version, body) = core::str::from_utf8(data).ok()?.split_once('\n')?;
+    if old.split_once('\n')?.0 != version || body.len() > 64000 { return None; }
+    let next = version.parse::<u64>().ok()?.checked_add(1)?;
+    let value = format!("{}\n{}", next, body);
+    let tmp = format!("{}.new", path);
+    if !store(&tmp, key, aad.as_bytes(), value.as_bytes())
+        || load(&tmp, key, aad.as_bytes())?.as_slice() != value.as_bytes()
+        || anyos_std::fs::rename(&tmp, &path) != 0
+    {
+        return None;
+    }
+    Some(next.to_string())
+}

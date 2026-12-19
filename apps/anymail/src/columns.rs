@@ -218,11 +218,29 @@ pub(crate) fn rebuild(grid: &anyui::DataGrid) {
     grid.set_columns(&column_defs());
 }
 
+pub(crate) fn reading_layout(wide: bool) {
+    let Some(grid) = (unsafe { (*core::ptr::addr_of!(GRID)).as_ref() }) else { return };
+    if wide {
+        prefs().logical.clear();
+        grid.set_columns(&[anyui::ColumnDef::new(anyos_std::i18n::t("Messages")).width(284)]);
+        grid.set_row_height(84);
+        grid.set_header_height(0);
+    } else {
+        rebuild(grid);
+        grid.set_row_height(32);
+        grid.set_header_height(28);
+    }
+}
+
 /// Read widths and header order back from the grid; save if they changed.
 pub(crate) fn tick(base: &str) {
     let p = prefs();
     if let Some(grid) = unsafe { (*core::ptr::addr_of!(GRID)).as_ref() } {
         let n = p.logical.len();
+        if n == 0 && grid.column_count() == 1 {
+            let width = grid.get_size().0.saturating_sub(16).max(64);
+            if grid.column_width(0) != width { grid.set_column_width(0, width); }
+        }
         if n > 0 && grid.column_count() as usize == n {
             let mut cols = Vec::new();
             for pos in 0..n {

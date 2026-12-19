@@ -3,7 +3,13 @@ name = "anymail"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = ["internet-accounts"]
+internet-accounts = []
+
 [dependencies]
+libaccounts = { path = "../../libs/libaccounts" }
+libentra = { path = "../../libs/libentra" }
 anyos_std = { path = "../../libs/stdlib" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libwebview = { path = "../../libs/libwebview" }

@@ -36,12 +36,12 @@ fn t(s: &str) -> &str {
 
 /// Mutable state shared by the window's callbacks.
 struct State {
-    account_idx: usize,
+    account_id: String,
     /// Sender shown in the From header (account address or an alias).
     from_name: String,
     from_email: String,
-    /// Entries of the From list: (account index, name, address).
-    from_entries: Vec<(usize, String, String)>,
+    /// Entries of the From list: (stable account ID, name, address).
+    from_entries: Vec<(String, String, String)>,
     attachments: Vec<Attachment>,
     in_reply_to: String,
     references: String,
@@ -54,6 +54,15 @@ struct State {
     /// Selected signature: 0 = none, n = n-th signature of the account.
     sig_choice: usize,
 }
+
+impl State {
+    // Re-resolve the original identity after an Internet Accounts update.
+    // A vanished account must never fall back to another sender at the same index.
+    fn account_idx(&self) -> usize {
+        app().config.accounts.iter().position(|a| a.id == self.account_id).unwrap_or(usize::MAX)
+    }
+}
+
 
 /// Widgets of one compose window (all handles are `Copy`).
 #[derive(Clone, Copy)]
@@ -140,7 +149,7 @@ fn refresh_signature_list(ui: &Ui, account: &Account, choice: usize) {
 
 /// The signature manager saved: refresh the dropdown and the message text.
 fn after_signatures_changed(ui: &Ui, state: &Shared, enable: bool) {
-    let idx = state.borrow().account_idx;
+    let idx = state.borrow().account_idx();
     let a = app();
     let Some(acc) = a.config.accounts.get(idx) else { return };
     let set = SigSet::parse(&acc.signature, t("Signature"));
@@ -239,7 +248,7 @@ struct Built {
 fn build(ui: &Ui, state: &Shared, for_draft: bool) -> Option<Built> {
     let st = state.borrow();
     let a = app();
-    let account = a.config.accounts.get(st.account_idx)?.clone();
+    let account = a.config.accounts.get(st.account_idx())?.clone();
     let from = EmailAddress::with_name(&st.from_name, &st.from_email);
     let reply_to: Vec<EmailAddress> = account
         .reply_to
@@ -348,7 +357,7 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
     };
     let (account_idx, old_uid) = {
         let st = state.borrow();
-        (st.account_idx, st.draft_uid)
+        (st.account_idx(), st.draft_uid)
     };
     let a = app();
     let account = match a.config.accounts.get(account_idx) {
@@ -402,7 +411,7 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
 fn delete_draft(state: &Shared) {
     let (account_idx, uid) = {
         let st = state.borrow();
-        (st.account_idx, st.draft_uid)
+        (st.account_idx(), st.draft_uid)
     };
     let uid = match uid {
         Some(u) => u,
@@ -519,14 +528,17 @@ fn send_checked(ui: &Ui, state: &Shared, when: Option<i64>, attach_confirmed: bo
     let (account_idx, total_attach) = {
         let st = state.borrow();
         (
-            st.account_idx,
+            st.account_idx(),
             st.attachments.iter().map(|a| a.data.len()).sum::<usize>(),
         )
     };
     let a = app();
     let account = match a.config.accounts.get(account_idx) {
         Some(acc) => acc.clone(),
-        None => return,
+        None => {
+            anyui::MessageBox::show(anyui::MessageBoxType::Warning, t("The sending account is no longer available. Choose another sender."), Some("OK"));
+            return;
+        },
     };
     if account.is_local() {
         local_send_dialog(ui, state);
@@ -1043,7 +1055,7 @@ fn signature_dialog(owner: &anyui::Window, account_idx: usize, on_saved: impl Fn
             set.items = items;
             set.default = new_default;
             let a = app();
-            if let Some(acc) = a.config.accounts.get_mut(account_idx) {
+            if let Some(acc) = a.config.accounts.iter_mut().find(|a| a.id == account.id) {
                 acc.signature = set.serialize();
                 a.config.save();
             }
@@ -1071,15 +1083,15 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     let account_idx = a.current_account.min(a.config.accounts.len() - 1);
     let account = a.config.accounts[account_idx].clone();
     // Every account with its aliases is a possible sender.
-    let mut from_entries: Vec<(usize, String, String)> = Vec::new();
-    for (i, acc) in a.config.accounts.iter().enumerate() {
+    let mut from_entries: Vec<(String, String, String)> = Vec::new();
+    for acc in &a.config.accounts {
         for (name, addr) in acc.sender_identities() {
-            from_entries.push((i, name, addr));
+            from_entries.push((acc.id.clone(), name, addr));
         }
     }
     let mut from_sel = from_entries
         .iter()
-        .position(|e| e.0 == account_idx)
+        .position(|e| e.0 == account.id)
         .unwrap_or(0);
 
     // Initial content depending on the mode.
@@ -1126,7 +1138,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 let r = rcpt.address.to_ascii_lowercase();
                 if let Some(p) = from_entries
                     .iter()
-                    .position(|e| e.0 == account_idx && e.2.to_ascii_lowercase() == r)
+                    .position(|e| e.0 == account.id && e.2.to_ascii_lowercase() == r)
                 {
                     from_sel = p;
                     break;
@@ -1422,7 +1434,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         .map(|e| (e.1.clone(), e.2.clone()))
         .unwrap_or_else(|| (account.display_name.clone(), account.email.clone()));
     let state: Shared = Rc::new(RefCell::new(State {
-        account_idx,
+        account_id: account.id.clone(),
         from_name,
         from_email,
         from_entries,
@@ -1503,7 +1515,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         btn_sig.on_click(move |_| {
             let (idx, choice) = {
                 let st = state.borrow();
-                (st.account_idx, st.sig_choice)
+                (st.account_idx(), st.sig_choice)
             };
             let a = app();
             let Some(acc) = a.config.accounts.get(idx) else { return };
@@ -1532,7 +1544,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     {
         let state = state.clone();
         btn_sig_edit.on_click(move |_| {
-            let idx = state.borrow().account_idx;
+            let idx = state.borrow().account_idx();
             let state = state.clone();
             signature_dialog(&ui.win, idx, move || after_signatures_changed(&ui, &state, false));
         });
@@ -1547,7 +1559,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 if changed {
                     st.dirty = true;
                 }
-                (st.account_idx, changed)
+                (st.account_idx(), changed)
             };
             if changed {
                 if let Some(acc) = app().config.accounts.get(idx) {
@@ -1578,8 +1590,9 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 let Some((acct, name, email)) = st.from_entries.get(e.index as usize).cloned() else {
                     return;
                 };
-                let same = st.account_idx == acct;
-                st.account_idx = acct;
+                let same = st.account_id == acct;
+                st.account_id = acct;
+                let acct = st.account_idx();
                 st.from_name = name;
                 st.from_email = email;
                 st.dirty = true;

@@ -280,7 +280,7 @@ fn sidebar(s: &mut AppState, h: u32) {
     sep.set_position(16, by - 8);
     sep.set_size(SIDE - 32, 1);
     s.bar.add(&sep);
-    nav_item(s, by, "cloud", tc.text_secondary, t("Accounts & Sync"), Some(s.accounts.len() as u32), Nav::Accounts);
+    nav_item(s, by, "cloud", tc.text_secondary, t("Accounts & Sync"), Some((s.accounts.len() + s.cloud_accounts.len()) as u32), Nav::Accounts);
     nav_item(s, by + 36, "arrows-exchange", tc.text_secondary, t("Import & Export"), None, Nav::Tools);
 }
 
@@ -535,11 +535,15 @@ fn detail(s: &AppState, pane: &ui::ScrollView, c: &Contact, dw: u32) {
     }
     y += 124;
     // Actions
-    pill(pane, x0, y, 96, t("Edit"), tc.accent, 0xffffffff, |_| crate::edit());
-    let fav = if c.favorite { t("Unfavorite") } else { t("Favorite") };
-    pill(pane, x0 + 106, y, 112, fav, tc.control_hover, link(), |_| crate::toggle_favorite());
-    let del = if s.confirm_delete { t("Really delete?") } else { t("Delete") };
-    pill(pane, x0 + 228, y, 130, del, if s.confirm_delete { tc.destructive } else { tc.control_hover }, if s.confirm_delete { 0xffffffff } else { tc.destructive }, |_| crate::delete_selected());
+    if crate::graph::remote(c) {
+        pane.add(&text(t("Microsoft 365 · Read only"), x0, y, cw, 13, tc.text_secondary, true));
+    } else {
+        pill(pane, x0, y, 96, t("Edit"), tc.accent, 0xffffffff, |_| crate::edit());
+        let fav = if c.favorite { t("Unfavorite") } else { t("Favorite") };
+        pill(pane, x0 + 106, y, 112, fav, tc.control_hover, link(), |_| crate::toggle_favorite());
+        let del = if s.confirm_delete { t("Really delete?") } else { t("Delete") };
+        pill(pane, x0 + 228, y, 130, del, if s.confirm_delete { tc.destructive } else { tc.control_hover }, if s.confirm_delete { 0xffffffff } else { tc.destructive }, |_| crate::delete_selected());
+    }
     y += 56;
     if is_auto {
         pane.add(&text(t("Learned from your mail. Approve it to keep it as a regular contact."), x0 + 4, y, cw, 12, tc.text_secondary, false));
@@ -839,6 +843,26 @@ fn accounts_page(s: &mut AppState, inner: u32, h: u32) {
     let mut y = 24;
     sv.add(&text(t("Accounts & Sync"), x0, y, cw, 28, tc.text, true));
     y += 44;
+    card(&sv, x0, y, cw, 116);
+    let title = match s.cloud_accounts.as_slice() {
+        [] => String::from("Microsoft 365"),
+        [one] => format!("Microsoft 365 · {}", one.email),
+        many => format!("Microsoft 365 · {} {}", many.len(), t("Accounts")),
+    };
+    sv.add(&text(&fit(&title, true, 16, cw-40), x0+20, y+12, cw-40, 16, tc.text, true));
+    let state = if s.cloud_failed && !s.cloud_accounts.is_empty() {
+        String::from(t("Contacts could not sync. Check your connection or sign in again."))
+    } else if s.cloud_failed {
+        String::from(t("Internet Accounts unavailable. Check your connection or sign in again."))
+    } else if s.cloud_accounts.is_empty() {
+        String::from(t("Enable Contacts in Internet Accounts to see your Microsoft contacts."))
+    } else {
+        format!("{} {} · {}", s.cloud.len(), t("Contacts"), t("Read only"))
+    };
+    sv.add(&text(&state, x0+20, y+40, cw-40, 13, tc.text_secondary, false));
+    pill(&sv, x0+20, y+74, 164, t("Internet Accounts"), tc.control_hover, link(), |_| libaccounts::manage());
+    pill(&sv, x0+196, y+74, 112, t("Sync now"), tc.control_hover, link(), |_| crate::internet::refresh(app(),true));
+    y += 134;
     sv.add(&text(t("Keep your address book in sync with CardDAV servers such as Nextcloud, iCloud or Fastmail."), x0, y, cw, 13, tc.text_secondary, false));
     y += 40;
     let now = anyos_std::sys::uptime_ms() / 1000;

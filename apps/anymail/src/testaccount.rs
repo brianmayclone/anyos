@@ -117,51 +117,70 @@ fn create_account() {
     crate::start_sync(None);
 }
 
-/// Offer the test account on the first start as administrator.
-/// Returns true if the dialog was shown (the caller skips the normal wizard).
-pub(crate) fn offer_on_first_run() -> bool {
-    if anyos_std::process::getuid() != 0 || schema().read_bool(OFFERED).unwrap_or(false) {
-        return false;
+/// Direct routes into the account wizard. The local sample is opt-in.
+pub(crate) fn welcome() {
+    use crate::state::AccountProvider;
+    let t = anyos_std::i18n::t;
+    let tc = crate::tc();
+    let win = anyui::Window::new(t("Add Account"), -1, -1, 564, 404);
+    win.set_color(tc.window_bg);
+
+    let brand = style::rounded(58, 58, 17, tc.accent);
+    brand.set_position(28, 26);
+    win.add(&brand);
+    let glyph = anyui::ImageView::new(36, 36);
+    if let Some(ic) = anyui::Icon::system("mail", anyui::IconType::Outline, 0xffffffff, 36) {
+        glyph.set_pixels(&ic.pixels, 36, 36);
     }
-    let colors = crate::tc();
-    let win = anyui::Window::new("anyMail", -1, -1, 460, 190);
-    win.set_color(colors.window_bg);
+    glyph.set_position(39, 37);
+    win.add(&glyph);
+    win.add(&style::text(t("Welcome to anyMail"), 104, 26, 420, 23, tc.text, true));
+    win.add(&style::text(t("Choose a mailbox to get started."), 105, 58, 420, 14, tc.text_secondary, false));
 
-    let msg = anyui::Label::new("Create the test account test@anyos?");
-    msg.set_position(20, 20);
-    msg.set_size(420, 24);
-    msg.set_text_color(colors.text);
-    win.add(&msg);
-
-    let note = anyui::Label::new(
-        "It uses the local test mail server (IMAP/SMTP on 127.0.0.1) with two sample mails. Every mail you send is answered automatically.",
-    );
-    note.set_position(20, 52);
-    note.set_size(420, 60);
-    note.set_text_color(colors.text_secondary);
-    win.add(&note);
-
-    let no = style::Pill::new(&win, 190, 130, 120, 32, "No, thanks", style::Kind::Secondary);
-    let yes = style::Pill::new(&win, 320, 130, 120, 32, "Create", style::Kind::Primary);
-
-    no.on_click({
-        let win = win.clone();
-        move |_| {
-            mark_offered();
-            win.destroy();
-            if crate::app().config.accounts.is_empty() {
-                crate::open_account_setup(true);
+    let providers = [
+        ("cloud", "Microsoft 365", "Exchange Online with Microsoft Entra", Some(AccountProvider::MicrosoftGraph)),
+        ("server", "Exchange Server", "Connect to your organization with EWS", Some(AccountProvider::ExchangeEws)),
+        ("mail", "Gmail", "Google and Google Workspace", Some(AccountProvider::Gmail)),
+        ("world", "Other accounts", "iCloud, Outlook, IMAP and POP3", None),
+    ];
+    for (i,(icon,title,note,provider)) in providers.into_iter().enumerate() {
+        let y = 106 + i as i32 * 60;
+        let row = style::rounded(508, 56, 12, tc.card_bg);
+        row.set_position(28, y);
+        win.add(&row);
+        let glyph = anyui::ImageView::new(24, 24);
+        if let Some(ic) = anyui::Icon::system(icon, anyui::IconType::Outline, tc.accent, 24) {
+            glyph.set_pixels(&ic.pixels, 24, 24);
+        }
+        glyph.set_position(46, y + 16);
+        win.add(&glyph);
+        win.add(&style::text(t(title), 86, y + 5, 400, 15, tc.text, true));
+        win.add(&style::text(t(note), 86, y + 26, 400, 12, tc.text_secondary, false));
+        win.add(&style::text("›", 504, y + 11, 20, 20, tc.text_secondary, false));
+        let hit = style::text("", 28, y, 508, 12, tc.text, false);
+        hit.set_size(508, 56);
+        let source = win.clone();
+        hit.on_click(move |_| {
+            source.destroy();
+            if provider == Some(AccountProvider::MicrosoftGraph) {
+                crate::internet::manage();
+            } else {
+                crate::open_account_dialog(true, false, None, provider);
             }
-        }
-    });
-    yes.on_click({
-        let win = win.clone();
-        move |_| {
+        });
+        win.add(&hit);
+    }
+    if anyos_std::process::getuid() == 0 && !schema().read_bool(OFFERED).unwrap_or(false) {
+        let demo = style::text(t("Explore with a local sample inbox"), 34, 358, 312, 13, tc.accent, false);
+        let source = win.clone();
+        demo.on_click(move |_| {
+            source.destroy();
             mark_offered();
-            win.destroy();
-            create_account();
-        }
-    });
+            if crate::app().config.accounts.is_empty() { create_account(); }
+        });
+        win.add(&demo);
+    }
+    let later = style::Pill::new(&win, 424, 354, 112, 30, t("Not now"), style::Kind::Secondary);
+    later.on_click({ let source = win.clone(); move |_| source.destroy() });
     win.on_close(|_| {});
-    true
 }

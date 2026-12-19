@@ -10,7 +10,7 @@ use crate::{
 };
 
 // Do not let a 32-bit uptime wrap revive an expired approval.
-fn monotonic_ms() -> u64 {
+pub(super) fn monotonic_ms() -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
         crate::arch::x86::pit::real_ms_since_boot()

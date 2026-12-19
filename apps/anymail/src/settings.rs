@@ -35,7 +35,9 @@ fn page_view(win: &anyui::Window) -> anyui::View {
 
 fn account_type(a: &crate::storage::account::Account) -> &'static str {
     let t = anyos_std::i18n::t;
-    if a.is_local() {
+    if a.system_id.is_some() {
+        t("Internet Accounts")
+    } else if a.is_local() {
         t("Local storage")
     } else if a.is_exchange() {
         crate::protocol::exchange::label(a)

@@ -7,6 +7,8 @@
 anyos_std::entry!(main);
 
 mod art;
+mod graph;
+mod internet;
 mod ui;
 
 use alloc::{format, string::String, vec::Vec};
@@ -54,6 +56,10 @@ pub struct AppState {
     pub content: anyui::View,
     pub status: anyui::Label,
     pub all: Vec<Contact>,
+    pub cloud: Vec<Contact>,
+    pub cloud_accounts: Vec<libaccounts::Account>,
+    pub cloud_failed: bool,
+    pub cloud_worker: Option<anyos_std::process::Thread>,
     pub groups: Vec<Group>,
     pub accounts: Vec<Account>,
     pub nav: Nav,
@@ -98,6 +104,7 @@ impl AppState {
         match c.list(None, Filter::All) {
             Ok(list) => {
                 self.all = list;
+                graph::merge(&mut self.all, &self.cloud);
                 self.conn_error = None;
             }
             Err(e) => {
@@ -111,11 +118,18 @@ impl AppState {
         self.accounts = c.accounts().unwrap_or_default();
         self.version = c.version().unwrap_or(self.version);
         if let Some(id) = self.selected.clone() {
-            self.detail = self.client.as_mut().and_then(|c| c.get(&id).ok());
+            self.detail = self.lookup(&id);
             if self.detail.is_none() {
                 self.selected = None;
             }
         }
+    }
+
+    fn lookup(&mut self, id:&str) -> Option<Contact> {
+        if let Some(person) = self.all.iter().find(|c| c.id == id && graph::remote(c)) {
+            return Some(person.clone());
+        }
+        self.client.as_mut().and_then(|c| c.get(id).ok())
     }
 
     /// Contacts shown in the list for the current navigation and search.
@@ -147,7 +161,7 @@ pub fn select(id: &str) {
     s.confirm_delete = false;
     s.editor = None;
     s.selected = Some(id.into());
-    s.detail = s.client.as_mut().and_then(|c| c.get(id).ok());
+    s.detail = s.lookup(id);
     s.render();
 }
 
@@ -163,7 +177,7 @@ pub fn go(nav: Nav) {
         let first = s.visible().first().map(|c| c.id.clone());
         if s.selected.as_ref().map_or(true, |id| !s.visible().iter().any(|c| &c.id == id)) {
             s.selected = first;
-            s.detail = s.selected.clone().and_then(|id| s.client.as_mut().and_then(|c| c.get(&id).ok()));
+            s.detail = s.selected.clone().and_then(|id| s.lookup(&id));
         }
     }
     s.render();
@@ -184,6 +198,7 @@ pub fn new_contact() {
 
 pub fn edit() {
     let s = app();
+    if s.detail.as_ref().is_some_and(graph::remote) { return; }
     if let Some(c) = s.detail.clone() {
         s.editor = Some(ui::make_editor(c, false));
         s.render();
@@ -222,6 +237,7 @@ pub fn save_edit() {
 
 pub fn toggle_favorite() {
     let s = app();
+    if s.detail.as_ref().is_some_and(graph::remote) { return; }
     if let Some(mut c) = s.detail.clone() {
         c.favorite = !c.favorite;
         if let Some(cl) = s.client.as_mut() {
@@ -235,6 +251,7 @@ pub fn toggle_favorite() {
 /// Approve an auto-learned contact: drop the "Auto" marker so it becomes a regular contact.
 pub fn approve_selected() {
     let s = app();
+    if s.detail.as_ref().is_some_and(graph::remote) { return; }
     if let Some(mut c) = s.detail.clone() {
         c.groups.retain(|g| !g.eq_ignore_ascii_case("Auto"));
         if let Some(cl) = s.client.as_mut() {
@@ -258,12 +275,13 @@ pub fn approve_all() {
         }
     }
     s.reload();
-    s.detail = s.selected.clone().and_then(|id| s.client.as_mut().and_then(|c| c.get(&id).ok()));
+    s.detail = s.selected.clone().and_then(|id| s.lookup(&id));
     s.render();
 }
 
 pub fn delete_selected() {
     let s = app();
+    if s.detail.as_ref().is_some_and(graph::remote) { return; }
     if !s.confirm_delete {
         s.confirm_delete = true;
         s.render();
@@ -276,7 +294,7 @@ pub fn delete_selected() {
     s.confirm_delete = false;
     s.reload();
     s.selected = s.visible().first().map(|c| c.id.clone());
-    s.detail = s.selected.clone().and_then(|id| s.client.as_mut().and_then(|c| c.get(&id).ok()));
+    s.detail = s.selected.clone().and_then(|id| s.lookup(&id));
     s.render();
 }
 
@@ -347,7 +365,7 @@ pub fn finish_welcome(create_samples: bool) {
     }
     s.reload();
     s.selected = s.visible().first().map(|c| c.id.clone());
-    s.detail = s.selected.clone().and_then(|id| s.client.as_mut().and_then(|c| c.get(&id).ok()));
+    s.detail = s.selected.clone().and_then(|id| s.lookup(&id));
     s.render();
 }
 
@@ -577,6 +595,7 @@ pub fn merge_pair(keep: &str, drop: &str) {
 fn poll() {
     let s = app();
     s.tick = s.tick.wrapping_add(1);
+    internet::poll(s);
     if s.editor.is_some() {
         return; // never rebuild the form while the user types
     }
@@ -642,6 +661,10 @@ fn main() {
             content,
             status,
             all: Vec::new(),
+            cloud: Vec::new(),
+            cloud_accounts: Vec::new(),
+            cloud_failed: false,
+            cloud_worker: None,
             groups: Vec::new(),
             accounts: Vec::new(),
             nav: Nav::All,
@@ -683,6 +706,7 @@ fn main() {
     app().win.on_resize(|_| app().render());
     app().win.on_close(|_| anyui::quit());
     app().render();
+    internet::refresh(app(), true);
     anyui::set_timer(500, poll);
     anyui::run();
 }

@@ -10,6 +10,7 @@ mod data;
 mod date;
 mod dialogs;
 mod ics;
+mod graph;
 mod model;
 mod oauth;
 mod secrets;
@@ -25,8 +26,9 @@ use libanyui_client as ui;
 use model::*;
 use view::{blend, Action, Mode, View};
 
-const SIDE: i32 = 248;
-const TOOLBAR_H: i32 = 58;
+const SIDE: i32 = 222;
+const CORAL: u32 = 0xffe64a4f;
+const TOOLBAR_H: i32 = 66;
 const STATUS_H: i32 = 24;
 const AUTO_SYNC_MS: u32 = 5 * 60 * 1000;
 
@@ -38,6 +40,7 @@ pub struct App {
     side: ui::Canvas,
     create: ui::Button,
     title: ui::Label,
+    title_width: i32,
     today_btn: ui::Button,
     prev: ui::IconButton,
     next: ui::IconButton,
@@ -50,8 +53,11 @@ pub struct App {
     pub account: Option<AccountDlg>,
     pub recur: Option<RecurDlg>,
     mini_anchor: i64,
+    upcoming: Vec<(i32, Occ)>,
+    before_search: Option<Mode>,
     status_ticks: u32,
     last_auto_sync: u32,
+    last_accounts_check: u32,
     last_minute: i64,
 }
 
@@ -66,26 +72,28 @@ impl App {
         self.bar.set_position(0, 0);
         self.bar.set_size(SIDE as u32, h as u32);
         self.create.set_position(16, 14);
-        self.create.set_size(150, 38);
-        self.search.set_position(16, 62);
+        self.create.set_size((SIDE - 32) as u32, 34);
+        self.search.set_position(16, 58);
         self.search.set_size((SIDE - 32) as u32, 30);
-        self.side.set_position(0, 104);
-        self.side.set_size(SIDE as u32, (h - 104) as u32);
+        self.side.set_position(0, 98);
+        self.side.set_size(SIDE as u32, (h - 98).max(1) as u32);
 
         self.top.set_position(SIDE, 0);
         self.top.set_size((w - SIDE) as u32, TOOLBAR_H as u32);
-        self.today_btn.set_position(SIDE + 16, 14);
-        self.today_btn.set_size(80, 32);
-        self.prev.set_position(SIDE + 108, 15);
-        self.prev.set_size(30, 30);
-        self.next.set_position(SIDE + 140, 15);
-        self.next.set_size(30, 30);
-        self.title.set_position(SIDE + 184, 14);
         let right = w - 16;
-        self.seg.set_size(260, 30);
-        self.seg.set_position(right - 260, 15);
-        let title_w = (right - 260 - 12 - (SIDE + 184)).clamp(120, 420);
-        self.title.set_size(title_w as u32, 32);
+        let seg_w = if w < 960 { 218 } else { 246 };
+        self.seg.set_size(seg_w, 30);
+        self.seg.set_position(right - seg_w as i32, 18);
+        let x = right - seg_w as i32 - 156;
+        self.prev.set_position(x, 18);
+        self.prev.set_size(28, 30);
+        self.today_btn.set_position(x + 32, 18);
+        self.today_btn.set_size(72, 30);
+        self.next.set_position(x + 108, 18);
+        self.next.set_size(28, 30);
+        self.title.set_position(SIDE + 20, 17);
+        self.title_width = (x - SIDE - 25).max(1);
+        self.title.set_size(self.title_width as u32, 34);
 
         let cw = (w - SIDE).max(100);
         let ch = (h - TOOLBAR_H - STATUS_H).max(100);
@@ -106,7 +114,11 @@ impl App {
     // ── Painting ─────────────────────────────────────────────────────────────
 
     pub fn redraw(&mut self) {
-        self.title.set_text(&self.view.title());
+        let title = self.view.title();
+        let width = self.title_width;
+        let size = if ui::measure_text(&title, 1, 23).0 as i32 > width { 17 } else { 23 };
+        self.title.set_font_size(size);
+        self.title.set_text(&view::fit(&title, width, size as u16, 1));
         self.view.paint(&self.canvas, &self.data);
     }
 
@@ -126,6 +138,8 @@ impl App {
         c.clear(tc.sidebar_bg);
         let de = self.view.de;
         let today = data::today();
+        c.fill_rect(w - 1, 0, 1, h as u32, tc.separator);
+        self.upcoming.clear();
 
         // Mini month.
         let (y, m, _) = civil_from_days(self.mini_anchor);
@@ -144,19 +158,30 @@ impl App {
             _ => self.view.anchor,
         };
         let sel_len = if self.view.mode == Mode::Week { 7 } else { 1 };
+        let mut busy = [None; 42];
+        for occ in self.data.occurrences(first, first + 42) {
+            let start = day_of(occ.start).max(first);
+            let end = day_of(occ.end - 1).min(first + 41);
+            for day in start..=end {
+                busy[(day-first) as usize].get_or_insert(self.data.color_of(self.data.events[occ.ev].cal));
+            }
+        }
         for r in 0..6 {
             for col in 0..7 {
                 let day = first + r * 7 + col;
                 let (_, dm, dn) = civil_from_days(day);
                 let cx = 10 + col as i32 * cell_w + cell_w / 2;
                 let cy = 62 + r as i32 * 26;
-                if day >= sel_start && day < sel_start + sel_len && self.view.mode != Mode::Month {
+                if day >= sel_start && day < sel_start + sel_len {
                     c.fill_rect(10 + col as i32 * cell_w, cy - 11, cell_w as u32, 22, blend(tc.sidebar_bg, tc.accent, 40));
                 }
                 let mut col_txt = if dm == m { tc.text } else { tc.text_disabled };
                 if day == today {
-                    c.fill_circle(cx, cy, 11, tc.accent);
+                    c.fill_circle(cx, cy, 11, CORAL);
                     col_txt = 0xFFFFFFFF;
+                }
+                if let Some(color) = busy[(day-first) as usize] {
+                    c.fill_circle(cx, cy + 10, 2, color);
                 }
                 let s = format!("{}", dn);
                 let tw = ui::measure_text(&s, 0, 11).0 as i32;
@@ -168,13 +193,16 @@ impl App {
         let y0 = 62 + 6 * 26 + 18;
         c.draw_text(18, y0, tc.text_secondary, 1, 12, if de { "Meine Kalender" } else { "My calendars" });
         c.draw_text(w - 34, y0 - 4, tc.text_secondary, 1, 20, "+");
+        c.fill_rect(16, y0 - 14, (w - 32) as u32, 1, tc.separator);
+        let mut bottom = y0 + 26;
         for (i, cal) in self.data.calendars.iter().enumerate() {
             let y = y0 + 26 + i as i32 * 28;
             if y > h - 80 {
                 break;
             }
+            bottom = y + 28;
             if cal.visible {
-                c.fill_rect(18, y + 2, 16, 16, cal.color);
+                view::rrect(c, 18, y + 2, 16, 16, 4, cal.color);
                 c.draw_text(21, y + 1, 0xFFFFFFFF, 1, 13, "✓");
             } else {
                 c.draw_rect(18, y + 2, 16, 16, cal.color, 2);
@@ -182,12 +210,42 @@ impl App {
             let tag = match cal.kind {
                 Kind::CalDav => " ⇅",
                 Kind::Ics => " ⤓",
+                Kind::Microsoft => " · 365",
                 Kind::Local => "",
             };
             let name = format!("{}{}", cal.name, tag);
-            c.draw_text(44, y + 2, tc.text, 0, 13, &name);
+            c.draw_text(44, y + 2, tc.text, 0, 13, &view::fit(&name, w - 86, 13, 0));
             for dx in [0, 6, 12] {
                 c.fill_circle(w - 34 + dx, y + 10, 2, tc.text_secondary);
+            }
+        }
+        // A short, actionable agenda follows the selected date.
+        let mut row = bottom + 42;
+        if row + 46 < h - 74 {
+            c.fill_rect(16, bottom + 6, (w - 32) as u32, 1, tc.separator);
+            c.draw_text(18, bottom + 18, tc.text_secondary, 1, 12,
+                if de { "Nächste Termine" } else { "Up next" });
+            let anchor = self.view.anchor;
+            let now = data::now();
+            for occ in self.data.occurrences(anchor, anchor + 7) {
+                if anchor == today && occ.end <= now { continue; }
+                if row + 46 >= h - 74 { break; }
+                let e = &self.data.events[occ.ev];
+                let color = self.data.color_of(e.cal);
+                view::rrect(c, 14, row, w - 28, 44, 9, blend(tc.sidebar_bg, color, 22));
+                view::rrect(c, 21, row + 8, 3, 28, 1, color);
+                let label = if e.title.is_empty() { if de { "Ohne Titel" } else { "Untitled" } } else { &e.title };
+                c.draw_text(31, row + 5, tc.text, 1, 12, &view::fit(label, w - 54, 12, 1));
+                let day = day_of(occ.start);
+                let wd = day_name(weekday(day), de);
+                let when = if e.all_day { if de { "Ganztägig".into() } else { "All day".into() } } else { fmt_time(occ.start) };
+                c.draw_text(31, row + 23, tc.text_secondary, 0, 11, &format!("{}  ·  {}", wd, when));
+                self.upcoming.push((row, occ));
+                row += 50;
+            }
+            if self.upcoming.is_empty() {
+                c.draw_text(18, row + 3, tc.text_secondary, 0, 12,
+                    if de { "7 Tage ohne Termine" } else { "No events for 7 days" });
             }
         }
         // Footer actions.
@@ -199,6 +257,12 @@ impl App {
     fn side_click(&mut self, x: i32, y: i32) {
         let h = self.side.get_height() as i32;
         let w = SIDE;
+        if (14..w - 14).contains(&x) {
+            if let Some(&(_, occ)) = self.upcoming.iter().find(|(top, _)| y >= *top && y < *top + 44) {
+                self.handle(Action::Edit(occ));
+                return;
+            }
+        }
         // Mini-month navigation.
         if y < 30 {
             if x > w - 70 && x < w - 44 {
@@ -264,11 +328,9 @@ impl App {
     }
 
     fn sync_all(&mut self) {
-        let ids: Vec<u32> = self.data.calendars.iter().filter(|c| c.kind != Kind::Local).map(|c| c.id).collect();
-        if ids.is_empty() {
-            self.set_status(if self.view.de { "Keine Online-Kalender eingerichtet." } else { "No online calendars configured." });
-            return;
-        }
+        self.last_accounts_check = anyos_std::sys::uptime_ms();
+        sync::submit(sync::Job::Accounts(true));
+        let ids: Vec<u32> = self.data.calendars.iter().filter(|c| !matches!(c.kind, Kind::Local | Kind::Microsoft)).map(|c| c.id).collect();
         for id in ids {
             sync::request(&self.data, id);
         }
@@ -286,7 +348,18 @@ impl App {
         let mut msg: Option<String> = None;
         for out in sync::drain() {
             match out {
+                sync::Outcome::Accounts(Ok(ref accounts), false) if
+                    self.data.calendars.iter().filter(|c| c.kind == Kind::Microsoft).count() == accounts.len()
+                    && accounts.iter().all(|a| self.data.calendars.iter().any(|c| c.kind == Kind::Microsoft && c.url == a.id)) => continue,
                 sync::Outcome::Discovered(r) => AccountDlg::discovered(r),
+                sync::Outcome::Accounts(Ok(accounts), force) => {
+                    let before = self.data.calendars.len();
+                    sync::apply(&mut self.data, sync::Outcome::Accounts(Ok(accounts), force));
+                    if before != self.data.calendars.len() || !force {
+                        msg = Some(String::from(if self.view.de { "Internetaccounts aktualisiert" } else { "Internet accounts updated" }));
+                        changed = true;
+                    }
+                }
                 other => {
                     if let Some(w) = sync::apply(&mut self.data, other) {
                         msg = Some(w);
@@ -311,6 +384,9 @@ impl App {
         if up.wrapping_sub(self.last_auto_sync) > AUTO_SYNC_MS && !sync::busy() {
             self.last_auto_sync = up;
             self.sync_all_quiet();
+        } else if up.wrapping_sub(self.last_accounts_check) > 30_000 && !sync::busy() {
+            self.last_accounts_check = up;
+            sync::submit(sync::Job::Accounts(false));
         }
         // Status fades out.
         if self.status_ticks > 0 {
@@ -323,12 +399,15 @@ impl App {
         let now_min = data::now();
         if now_min != self.last_minute && !self.view.dragging() {
             self.last_minute = now_min;
+            self.paint_side();
             self.redraw();
         }
     }
 
     fn sync_all_quiet(&mut self) {
-        let ids: Vec<u32> = self.data.calendars.iter().filter(|c| c.kind != Kind::Local).map(|c| c.id).collect();
+        self.last_accounts_check = anyos_std::sys::uptime_ms();
+        sync::submit(sync::Job::Accounts(true));
+        let ids: Vec<u32> = self.data.calendars.iter().filter(|c| !matches!(c.kind, Kind::Local | Kind::Microsoft)).map(|c| c.id).collect();
         for id in ids {
             sync::request(&self.data, id);
         }
@@ -433,13 +512,17 @@ fn main() {
     let tc = ui::theme::colors();
     let de = anyos_std::i18n::lang() != "en";
 
-    let win = ui::Window::new("Calendar", -1, -1, 1100, 700);
-    win.set_min_size(900, 560);
+    let (screen_w, screen_h) = ui::screen_size();
+    let width = screen_w.saturating_sub(48).clamp(800, 1200);
+    let height = screen_h.saturating_sub(158).clamp(488, 810);
+    let win = ui::Window::new(if de { "Kalender" } else { "Calendar" }, -1, -1, width, height);
+    win.set_min_size(800, 488);
 
     let bar = ui::View::new();
     bar.set_color(tc.sidebar_bg);
     win.add(&bar);
-    let create = ui::Button::new(if de { "+  Termin" } else { "+  Create" });
+    let create = ui::Button::new(if de { "+  Neuer Termin" } else { "+  New event" });
+    create.set_color(tc.accent);
     win.add(&create);
     let side = ui::Canvas::new(SIDE as u32, 600);
     win.add(&side);
@@ -464,7 +547,7 @@ fn main() {
     search.set_placeholder(if de { "Suchen" } else { "Search" });
     win.add(&search);
     let seg = ui::SegmentedControl::new(if de { "Tag|Woche|Monat|Agenda" } else { "Day|Week|Month|Agenda" });
-    seg.set_state(1);
+    seg.set_state(2);
     win.add(&seg);
 
     let canvas = ui::Canvas::new(800, 600);
@@ -490,6 +573,7 @@ fn main() {
             side,
             create,
             title,
+            title_width: 1,
             today_btn,
             prev,
             next,
@@ -502,8 +586,11 @@ fn main() {
             account: None,
             recur: None,
             mini_anchor,
+            upcoming: Vec::new(),
+            before_search: None,
             status_ticks: 0,
             last_auto_sync: anyos_std::sys::uptime_ms(),
+            last_accounts_check: anyos_std::sys::uptime_ms(),
             last_minute: 0,
         });
     }
@@ -518,7 +605,7 @@ fn main() {
     a.next.on_click(|_| app().go(1));
     a.create.on_click(|_| {
         let a = app();
-        let day = a.view.anchor.max(data::today().min(a.view.anchor));
+        let day = a.view.anchor;
         let now = data::now();
         let h = if day_of(now) == day { (minute_of_day(now) / 60 + 1).min(22) } else { 9 };
         a.new_event(day * MIN_PER_DAY + h * 60, day * MIN_PER_DAY + (h + 1) * 60, false);
@@ -532,8 +619,15 @@ fn main() {
         if q != a.view.filter {
             a.view.filter = q.into();
             if !q.is_empty() && a.view.mode != Mode::Agenda {
+                a.before_search = Some(a.view.mode);
                 a.view.mode = Mode::Agenda;
                 a.seg.set_state(3);
+            } else if q.is_empty() {
+                if let Some(mode) = a.before_search.take() {
+                    a.seg.set_state(mode.index());
+                    a.set_mode(mode);
+                    return;
+                }
             }
             a.view.scroll = 0;
             a.refresh_view();
@@ -627,7 +721,7 @@ fn main() {
                         a.new_event(day * MIN_PER_DAY + 9 * 60, day * MIN_PER_DAY + 10 * 60, false);
                     }
                     b'1' => { a.seg.set_state(0); a.set_mode(Mode::Day) }
-                    b'2' => { a.seg.set_state(1); a.set_mode(Mode::Week) }
+                    b'2' => { a.seg.set_state(2); a.set_mode(Mode::Week) }
                     b'3' => { a.seg.set_state(2); a.set_mode(Mode::Month) }
                     b'4' => { a.seg.set_state(3); a.set_mode(Mode::Agenda) }
                     _ => {}

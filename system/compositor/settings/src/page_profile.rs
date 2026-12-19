@@ -67,6 +67,15 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     build_avatar_card(&panel);
     build_info_card(&panel, uid, &username, &displayname, &home);
     build_password_card(&panel);
+    let card = layout::build_auto_card(&panel);
+    let de = i18n::lang() == "de";
+    let row = layout::build_setting_row(&card, if de { "Internetaccounts" } else { "Internet Accounts" }, true);
+    let manage = ui::Button::new(if de { "Verwalten…" } else { "Manage…" });
+    manage.set_dock(ui::DOCK_RIGHT);
+    manage.set_margin(8, 8, 0, 8);
+    manage.set_size(130, 28);
+    manage.on_click(|_| libaccounts::manage());
+    row.add(&manage);
 
     parent.add(&panel);
     panel.id()

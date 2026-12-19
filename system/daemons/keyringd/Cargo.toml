@@ -5,6 +5,7 @@ edition = "2021"
 build = "build.rs"
 
 [dependencies]
+libaccounts = { path = "../../../libs/libaccounts" }
 anyos_std = { path = "../../../libs/stdlib" }
 libtls = { path = "../../../libs/libtls" }
 libsvc = { path = "../../../libs/libsvc" }

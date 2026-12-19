@@ -111,6 +111,7 @@ pub enum Kind {
     Local,
     CalDav,
     Ics,
+    Microsoft,
 }
 
 #[derive(Clone, Debug)]

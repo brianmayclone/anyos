@@ -40,7 +40,16 @@ pub struct EwsBackend {
 
 impl EwsBackend {
     pub fn new(account: &Account) -> Result<Self, String> {
-        Ok(Self { account: account.clone(), endpoint: endpoint_for(account) })
+        let endpoint = endpoint_for(account);
+        if !endpoint.starts_with("https://") || endpoint.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err("Exchange Server requires an HTTPS endpoint.".into());
+        }
+        if account.is_oauth() && (account.oauth_provider != libentra::Provider::MicrosoftEws.id()
+            || endpoint != ONLINE_ENDPOINT)
+        {
+            return Err("Use Exchange Online for Microsoft EWS sign-in.".into());
+        }
+        Ok(Self { account: account.clone(), endpoint })
     }
 
     /// Send a SOAP request body and parse the answer.
@@ -372,7 +381,7 @@ fn endpoint_for(account: &Account) -> String {
         }
         return format!("{}/EWS/Exchange.asmx", host.trim_end_matches('/'));
     }
-    if host.is_empty() || (account.is_oauth() && host.ends_with("office365.com")) {
+    if host.is_empty() || (account.is_oauth() && host.eq_ignore_ascii_case("outlook.office365.com")) {
         return String::from(ONLINE_ENDPOINT);
     }
     match account.incoming_port {

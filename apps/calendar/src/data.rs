@@ -215,6 +215,7 @@ impl Data {
                         kind: match c["kind"].as_str().unwrap_or("local") {
                             "caldav" => Kind::CalDav,
                             "ics" => Kind::Ics,
+                            "microsoft" => Kind::Microsoft,
                             _ => Kind::Local,
                         },
                         url: c["url"].as_str().unwrap_or("").into(),
@@ -222,7 +223,7 @@ impl Data {
                         pass,
                         oauth: c["oauth"].as_bool().unwrap_or(false),
                         legacy_plain,
-                        readonly: c["readonly"].as_bool().unwrap_or(false),
+                        readonly: c["kind"].as_str() == Some("microsoft") || c["readonly"].as_bool().unwrap_or(false),
                         ctag: c["ctag"].as_str().unwrap_or("").into(),
                         last_sync: c["last_sync"].as_i64().unwrap_or(0),
                     });
@@ -292,7 +293,7 @@ impl Data {
             o.set("name", c.name.as_str().into());
             o.set("color", (c.color as i64).into());
             o.set("visible", c.visible.into());
-            o.set("kind", match c.kind { Kind::Local => "local", Kind::CalDav => "caldav", Kind::Ics => "ics" }.into());
+            o.set("kind", match c.kind { Kind::Local => "local", Kind::CalDav => "caldav", Kind::Ics => "ics", Kind::Microsoft => "microsoft" }.into());
             o.set("url", c.url.as_str().into());
             o.set("user", c.user.as_str().into());
             if c.legacy_plain {
