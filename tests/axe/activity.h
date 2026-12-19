@@ -519,6 +519,7 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     (*e)->CallVoidMethod(e, inst, destroy, activity);
     if ((*e)->ExceptionCheck(e))
       return 0;
+    if (twofas && !save_profile(e)) return 0;
     const char closed[] = "AXE_WINDOW_CLOSED\n";
     write(1, closed, sizeof closed - 1);
   }

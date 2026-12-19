@@ -1,4 +1,5 @@
 //! Native window for the bundled AXE test activity. Only the child renders.
+use crate::store::profile::Profile;
 use anyos_std::{format, ipc, println, process, vec, Vec};
 use libanyui_client as ui;
 const WIDTH: u32 = 256;
@@ -13,6 +14,7 @@ struct State {
     input: u32,
     output: u32,
     tid: u32,
+    exit_status: Option<u32>,
     bytes: Vec<u8>,
     pixels: Vec<u32>,
     received: usize,
@@ -86,6 +88,7 @@ fn poll() {
     let status = process::try_waitpid(a.tid);
     if status != process::STILL_RUNNING {
         a.tid = 0;
+        a.exit_status = Some(status);
         println!("AXE activity exited ({})", status);
         ui::quit();
         return;
@@ -181,14 +184,23 @@ fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
 }
 pub const TWO_FAS: &str = "org.anyos.axe.upstream.twofas";
 pub const AEGIS: &str = "org.anyos.axe.fdroid.aegis";
-pub fn store_twofas() {
-    window(None, false, TWO_FAS)
+pub fn store_twofas(profile: Profile) {
+    window_profile(None, false, TWO_FAS, Some(profile))
 }
 pub fn store_aegis() {
     window(None, false, AEGIS)
 }
 fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
+    window_profile(sample, toast, package, None);
+}
+fn window_profile(
+    sample: Option<libaxe::Sample>,
+    toast: bool,
+    package: &str,
+    mut profile: Option<Profile>,
+) {
     let java = sample.is_none();
+    let mut storage = None;
     let (width, height) = if java { (360, 640) } else { (WIDTH, HEIGHT) };
     let (w, h) = if java { (width, height) } else { (512, 320) };
     let pixels = (width * height) as usize;
@@ -203,7 +215,7 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
     }
     let win = ui::Window::new(
         match sample {
-            None if package == TWO_FAS => "2FAS · AXE (temporary test)",
+            None if package == TWO_FAS => "2FAS · AXE (test accounts only)",
             None => "Aegis · AXE (experimental)",
             Some(libaxe::Sample::Orbit) => "Orbit · AXE (experimental) — Tap the planet",
             Some(libaxe::Sample::Colors) => "NDK Native Activity · AXE (experimental)",
@@ -226,7 +238,20 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
         let (input, output, tid) = native(sample);
         (input, output, tid, None)
     } else {
-        let Some(streams) = process::axe_window(package) else {
+        let spawned = if let Some(data) = profile.as_mut() {
+            process::axe_window_with_profile(package).and_then(|(window, pipes)| {
+                if let Err(message) = data.restore(&pipes) {
+                    println!("axe: {}", message);
+                    process::kill(window.tid);
+                    return None;
+                }
+                storage = Some(pipes);
+                Some(window)
+            })
+        } else {
+            process::axe_window(package)
+        };
+        let Some(streams) = spawned else {
             println!("axe: cannot start Android window");
             process::exit(1)
         };
@@ -244,6 +269,7 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
             input,
             output,
             tid,
+            exit_status: None,
             bytes: vec![0; 4 * pixels],
             pixels: vec![0; pixels],
             received: 0,
@@ -309,14 +335,24 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
     if app().tid != 0 {
         send(6, 0, 0);
         app().focused = false;
-        for _ in 0..if java { 400 } else { 50 } {
-            if java && app().pending {
-                poll();
-                if app().tid == 0 {
+        let mut clean = false;
+        for _ in 0..if java { 1800 } else { 50 } {
+            if let (Some(data), Some(pipes)) = (profile.as_mut(), storage.as_ref()) {
+                if let Err(message) = data.receive(pipes) {
+                    println!("axe: {}", message);
                     break;
                 }
             }
-            if process::try_waitpid(tid) != process::STILL_RUNNING {
+            if java && app().pending {
+                poll();
+                if app().tid == 0 {
+                    clean = app().exit_status == Some(0);
+                    break;
+                }
+            }
+            let code = process::try_waitpid(tid);
+            if code != process::STILL_RUNNING {
+                clean = code == 0;
                 app().tid = 0;
                 break;
             }
@@ -324,6 +360,21 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
         }
         if app().tid != 0 {
             process::kill(tid);
+        }
+        if let (Some(data), Some(pipes)) = (profile, storage) {
+            let result = if clean {
+                data.save(&pipes)
+            } else {
+                Err("2FAS did not close normally")
+            };
+            if let Err(message) = result {
+                println!("axe: {}", message);
+                anyos_std::ui::window::show_notification(
+                    "2FAS · AXE",
+                    "Profile save failed. Earlier data was preserved.",
+                    5000,
+                );
+            }
         }
     }
     if app().session.take().is_none() {

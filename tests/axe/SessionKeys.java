@@ -9,7 +9,7 @@ import java.util.*;
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Diagnostic process-only software keys. No hardware claims or serialized keys. */
+/** Software handles. Only the authenticated host profile survives a session. */
 @SuppressWarnings("deprecation")
 public final class SessionKeys extends Provider {
     private static final Map<String, Handle> keys = new HashMap<>();
@@ -54,8 +54,43 @@ public final class SessionKeys extends Provider {
         } finally { store.deleteEntry(name); }
         if (store.containsAlias(name)) throw new ProviderException("Session key deletion failed");
     }
+    // The launcher authenticates the complete archive before the private
+    // restore pipe is opened. Key aliases are scoped to this process.
+    static void exportProfile(java.io.DataOutputStream out) throws Exception {
+        synchronized (keys) {
+            out.writeInt(keys.size());
+            for (Map.Entry<String,Handle> entry : keys.entrySet()) {
+                byte[] key = material.get(entry.getValue()).getEncoded();
+                try {
+                    if (key.length != 32) throw new InvalidKeyException();
+                    out.writeUTF(entry.getKey());
+                    out.writeLong(entry.getValue().created);
+                    out.write(key);
+                } finally { Arrays.fill(key,(byte)0); }
+            }
+        }
+    }
+    static void importProfile(java.io.DataInputStream in) throws Exception {
+        synchronized (keys) {
+            int n = in.readInt();
+            if (!keys.isEmpty() || n < 0 || n > 16) throw new InvalidKeyException();
+            for (int i=0; i<n; ++i) {
+                String alias = in.readUTF();
+                if (alias.isEmpty() || alias.length()>128 || keys.containsKey(alias))
+                    throw new InvalidKeyException();
+                Handle h = new Handle();
+                h.created = in.readLong();
+                byte[] key = new byte[32];
+                try {
+                    in.readFully(key);
+                    keys.put(alias,h);
+                    material.put(h,new javax.crypto.spec.SecretKeySpec(key,"AES"));
+                } finally { Arrays.fill(key,(byte)0); }
+            }
+        }
+    }
     private static final class Handle implements SecretKey {
-        private final long created = System.currentTimeMillis();
+        private long created = System.currentTimeMillis();
         public String getAlgorithm() { return "AES"; }
         public String getFormat() { return null; }
         public byte[] getEncoded() { return null; }

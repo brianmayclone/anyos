@@ -1,3 +1,47 @@
+// The optional private profile pipes have no access to the user's files.
+// Only the anyOS host may unseal and atomically replace a saved profile.
+static int transfer_profile(int fd, void *ptr, size_t count) {
+  while (count) {
+    size_t part = count < 16384 ? count : 16384;
+    ssize_t n = fd == 5 ? read(fd, ptr, part) : write(fd, ptr, part);
+    if (n <= 0 || (size_t)n > part) return 0;
+    count -= n;
+    ptr = (char *)ptr + n;
+  }
+  return 1;
+}
+static int read_profile(JNIEnv *env, jbyteArray *profile) {
+  extern char *getenv(const char *);
+  if (!getenv("AXE_PROFILE_PIPE")) return 1;
+  uint32_t len = 0;
+  if (!transfer_profile(5, &len, sizeof len) || len > (9 << 20))
+    return 0;
+  *profile = (*env)->NewByteArray(env, len);
+  if (!*profile) return 0;
+  if (!len) return 1;
+  jbyte *buf = (*env)->GetByteArrayElements(env, *profile, NULL);
+  if (!buf) return 0;
+  int ok = transfer_profile(5, buf, len);
+  (*env)->ReleaseByteArrayElements(env, *profile, buf, 0);
+  return ok;
+}
+static int save_profile(JNIEnv *env) {
+  extern char *getenv(const char *);
+  if (!getenv("AXE_PROFILE_PIPE")) return 1;
+  jmethodID save = (*env)->GetStaticMethodID(env, registry_class, "snapshot", "()[B");
+  if (!save) return 0;
+  jbyteArray bytes = (*env)->CallStaticObjectMethod(env, registry_class, save);
+  if (!bytes || (*env)->ExceptionCheck(env)) return 0;
+  uint32_t len = (*env)->GetArrayLength(env, bytes);
+  if (!len || len > (9 << 20)) return 0;
+  jbyte *buf = (*env)->GetByteArrayElements(env, bytes, NULL);
+  if (!buf) return 0;
+  int ok = transfer_profile(6, &len, sizeof len) && transfer_profile(6, buf, len);
+  __builtin_memset(buf, 0, len);
+  (*env)->ReleaseByteArrayElements(env, bytes, buf, 0);
+  (*env)->DeleteLocalRef(env, bytes);
+  return ok;
+}
 #include "registry.dex.h"
 static jobject registry;
 static jobject binder_context(JNIEnv *e, jclass c) {
@@ -318,9 +362,12 @@ static int check_startup(JNIEnv *env, jobject thread, jobject application) {
     return 0;
   if (twofas) {
     jmethodID init = (*env)->GetStaticMethodID(env, registry_class, "initializeProvider",
-                                               "(Ljava/lang/Object;Ljava/lang/Object;)V");
+                                               "(Ljava/lang/Object;Ljava/lang/Object;[B)V");
     if (!init) return 0;
-    (*env)->CallStaticVoidMethod(env, registry_class, init, thread, application);
+    jbyteArray profile = NULL;
+    if (!read_profile(env,&profile)) return 0;
+    (*env)->CallStaticVoidMethod(env, registry_class, init, thread, application, profile);
+    if (profile) (*env)->DeleteLocalRef(env,profile);
     if ((*env)->ExceptionCheck(env)) return 0;
     const char ready[] = "AXE_PROVIDER_ATTACHED\n";
     write(1, ready, sizeof ready - 1);

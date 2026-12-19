@@ -471,6 +471,7 @@ dependencies = [
  "libanyui_client",
  "libaxe",
  "libhttp_client",
+ "libkeyring",
  "libtls",
  "libzip",
 ]

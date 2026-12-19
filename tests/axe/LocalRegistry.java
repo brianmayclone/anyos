@@ -77,10 +77,117 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     // Use the packaged provider with its manifest authority, not a Play service.
     private static Object startupProvider, androidxProvider, scannerProvider;
     private static final Map<String,Object> providers = new LinkedHashMap<>();
-    public static void initializeProvider(Object thread, Object app) throws Exception {
+    // Process-private RAM volume. These are the only user-data directories
+    // included in the encrypted profile. Never persist caches or native code.
+    private static final String[] DATA_DIRS = {
+        "files", "databases", "shared_prefs", "no_backup",
+        "device/files", "device/databases", "device/shared_prefs", "device/no_backup"
+    };
+    private static final String DATA_HOME = "/data/user/0/com.twofasapp";
+    private static final int LIMIT = 9 << 20;
+    private static void validatePath(String path) throws java.io.IOException {
+        boolean allowed = false;
+        for (String root : DATA_DIRS) allowed |= path.startsWith(root + "/");
+        if (!allowed || path.length()>380 || path.indexOf('\\')>=0 || path.indexOf(0)>=0)
+            throw new java.io.IOException("Invalid data path");
+        String[] parts = path.split("/",-1);
+        if (parts.length > 12) throw new java.io.IOException("Data nesting limit");
+        for (String part : parts)
+            if (part.isEmpty() || part.equals(".") || part.equals(".."))
+                throw new java.io.IOException("Invalid path component");
+    }
+    private static void writeDir(java.io.DataOutputStream out, String path) throws Exception {
+        File dir = new File(DATA_HOME,path);
+        if (!dir.exists()) return;
+        File[] children = dir.listFiles();
+        if (children==null) throw new java.io.IOException("Cannot enumerate application files");
+        java.util.Arrays.sort(children);
+        for (File file : children) {
+            String name = file.getName();
+            if (name.endsWith("-shm")) continue; // SQLite recreates its WAL index.
+            String relative = path + "/" + name;
+            validatePath(relative);
+            if (file.isDirectory()) {writeDir(out,relative); continue;}
+            long size = file.length();
+            if (!file.isFile() || size < 0 || size > (8<<20) || size+out.size()>LIMIT)
+                throw new java.io.IOException("Invalid profile file");
+            out.writeUTF(relative);
+            out.writeInt((int)size);
+            try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+                byte[] buf = new byte[16384];
+                for (long left = size; left > 0;) {
+                    int n = in.read(buf,0,(int)Math.min(left,buf.length));
+                    if (n <= 0) throw new java.io.IOException("Profile file shortened");
+                    out.write(buf,0,n);
+                    left -= n;
+                }
+                if (in.read()!=-1) throw new java.io.IOException("Profile file grew");
+            }
+        }
+    }
+    private static byte[] snapshot() throws Exception {
+        if (!TWO_FAS) throw new IllegalStateException();
+        Class.forName("android.app.QueuedWork").getMethod("waitToFinish").invoke(null);
+        // Background workers may still exist after onDestroy. Only commit
+        // a stable pair of scans. The previous archive survives every error.
+        byte[] before = collect();
+        for (int attempt=0; attempt<3; ++attempt) {
+            byte[] after = collect();
+            boolean same = java.util.Arrays.equals(before,after);
+            java.util.Arrays.fill(before,(byte)0);
+            if (same) return after;
+            before = after;
+        }
+        java.util.Arrays.fill(before,(byte)0);
+        throw new java.io.IOException("Profile is still being modified");
+    }
+    private static byte[] collect() throws Exception {
+        java.io.ByteArrayOutputStream data = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream out = new java.io.DataOutputStream(data);
+        out.writeInt(0x41584531);
+        SessionKeys.exportProfile(out);
+        for (String root : DATA_DIRS) writeDir(out,root);
+        out.writeUTF("");
+        out.flush();
+        if (out.size()>LIMIT) throw new java.io.IOException("Profile size limit");
+        return data.toByteArray();
+    }
+    private static void restore(byte[] data) throws Exception {
+        if (data==null || data.length==0) return;
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(data))) {
+            if (in.readInt()!=0x41584531) throw new java.io.IOException("Unknown profile");
+            SessionKeys.importProfile(in);
+            for (int i=0; i<=256; ++i) {
+                String path=in.readUTF();
+                if (path.isEmpty()) {
+                    if (in.read()!=-1) throw new java.io.IOException("Unexpected trailing data");
+                    return;
+                }
+                validatePath(path);
+                int size = in.readInt();
+                if (size<0 || size>8<<20) throw new java.io.IOException("Invalid file length");
+                File target = new File(DATA_HOME,path);
+                File parent = target.getParentFile();
+                if ((!parent.isDirectory() && !parent.mkdirs()) || !target.createNewFile())
+                    throw new java.io.IOException("Duplicate profile file");
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(target)) {
+                    byte[] buf = new byte[16384];
+                    for (int left = size; left > 0;) {
+                        int n = Math.min(left,buf.length);
+                        in.readFully(buf,0,n);
+                        out.write(buf,0,n);
+                        left -= n;
+                    }
+                }
+            }
+            throw new java.io.IOException("Profile file limit");
+        } finally {java.util.Arrays.fill(data,(byte)0);}
+    }
+    public static void initializeProvider(Object thread, Object app, byte[] snapshot) throws Exception {
         if (!TWO_FAS || startupProvider != null) throw new IllegalStateException();
         SessionKeys.install();
         SessionKeys.verify();
+        restore(snapshot);
         registerApplication(Class.forName("android.content.Context")
                 .getMethod("getApplicationInfo").invoke(app));
         Class<?> data = Class.forName("android.app.ActivityThread$AppBindData");

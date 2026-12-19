@@ -1,6 +1,8 @@
 //! Install only signed APKs bound to F-Droid metadata or a pinned release. A catalog
 //! row is display data and is never an authority for a download or launch.
 extern crate alloc;
+#[path = "store_profile.rs"]
+pub(crate) mod profile;
 use crate::repo::{self, original, Entry, Package, TWO_FAS};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, println, sys};
@@ -257,11 +259,12 @@ pub fn run(action: &str, id: &str) -> Result<()> {
         // The fixed profile has its own release pin. An expired catalog
         // does not prevent offline launch of an already verified release.
         if id == TWO_FAS && runtime_ready(crate::play::TWO_FAS) {
-            println!("AXE: test session only. Data is discarded on exit. Use synthetic accounts.");
+            println!("AXE: experimental encrypted local profile. Use synthetic accounts only.");
             let package = original();
             repo::verify_apk(read(&path(&dir, id), package.size)?, &package)?;
+            let profile = profile::Profile::open(&dir)?;
             drop(_guard);
-            crate::play::store_twofas();
+            crate::play::store_twofas(profile);
             return Ok(());
         }
         if id != AEGIS || !runtime_ready(crate::play::AEGIS) {
@@ -309,6 +312,12 @@ pub fn run(action: &str, id: &str) -> Result<()> {
             }
         }
         "remove" => {
+            if id == TWO_FAS && info(&file).is_some() {
+                let active = fs::File::open_with(&file, fs::O_EXLOCK)
+                    .map_err(|_| "Close 2FAS before removing it")?;
+                profile::remove(&dir)?;
+                drop(active);
+            }
             if info(&file).is_some() && fs::unlink(&file) != 0 {
                 return Err("Removal failed");
             }
