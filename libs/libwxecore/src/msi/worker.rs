@@ -406,6 +406,13 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         );
     }
     let mut package = super::plan(&db, &options).ok_or_else(|| {
+        if op == 1 && db.contains_key("!CustomAction") {
+            if let Some(preview) = super::sequence::with_options(&db, &options) {
+                let d = preview.deferred;
+                fs::write(2, format!("[wxe-msi] deferred preview execute={} rollback={} commit={} inactive={} unresolved={}\n",
+                    d.execute, d.rollback, d.commit, d.inactive, d.unresolved).as_bytes());
+            }
+        }
         fs::write(2, b"[wxe-msi] package plan rejected\n");
         BAD_PACKAGE
     })?;

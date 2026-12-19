@@ -89,24 +89,8 @@ pub(super) fn requests(db: &Streams, options: &Options) -> Option<[usize; 2]> {
     let pool = strings(db)?;
     actions(db, &pool)?;
     let selection = sequence::with_options(db, options)?;
-    let features: BTreeMap<_, _> = selection.features.into_iter().collect();
+    let local = sequence::local_components(db, &pool, &selection)?;
     let components: BTreeMap<_, _> = selection.components.into_iter().collect();
-    let links = db.get("!FeatureComponents")?;
-    let n = links.len() / 4;
-    if n > 16384 || n * 4 != links.len() {
-        return None;
-    }
-    let mut local = BTreeMap::new();
-    for i in 0..n {
-        let feature = *pool.get(word(links, 2 * i)?)?;
-        let component = *pool.get(word(links, 2 * (n + i))?)?;
-        let active = local.entry(component).or_insert(Some(false));
-        *active = match (*active, *features.get(feature)?) {
-            (Some(true), _) | (_, Some(true)) => Some(true),
-            (Some(false), Some(false)) => Some(false),
-            _ => None,
-        };
-    }
     let table = db.get("!File")?;
     // This WiX schema uses a four-byte Sequence column.
     let n = table.len() / 20;
@@ -200,6 +184,21 @@ mod tests {
         let mut db = super::super::compound::decode(&bytes).unwrap();
         let opts = Options::parse("ADDLOCAL=VSTO,VSTOCLR35 ADVERTISE=VSTOCLR40").unwrap();
         assert_eq!(requests(&db, &opts), Some([47, 47]));
+        let mut planned = opts;
+        planned.empty_native_schedule = true;
+        let d = sequence::with_options(&db, &planned).unwrap().deferred;
+        assert_eq!(
+            (d.execute, d.rollback, d.commit, d.inactive, d.unresolved),
+            (1, 1, 0, 1, 4)
+        );
+        planned.search =
+            Some(super::super::appsearch::query(&db, &planned, |_, _, _| Ok(None)).unwrap());
+        let d = sequence::with_options(&db, &planned).unwrap().deferred;
+        assert_eq!(
+            (d.execute, d.rollback, d.commit, d.inactive, d.unresolved),
+            (1, 1, 0, 5, 0)
+        );
+        let opts = planned;
         let table = db.get_mut(TABLE).unwrap();
         table[2..4].copy_from_slice(&0u16.to_le_bytes());
         assert_eq!(requests(&db, &opts), None);

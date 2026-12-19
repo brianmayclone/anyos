@@ -286,7 +286,54 @@ fn advertise<'a>(
     Some(advertised)
 }
 
+pub(super) fn local_components<'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    selection: &Preview<'a>,
+) -> Option<BTreeMap<&'a str, Option<bool>>> {
+    let features: BTreeMap<_, _> = selection.features.iter().copied().collect();
+    let links = db.get("!FeatureComponents")?;
+    let n = links.len() / 4;
+    if n > 16384 || n * 4 != links.len() {
+        return None;
+    }
+    let mut local = BTreeMap::new();
+    for i in 0..n {
+        let feature = *pool.get(word(links, 2 * i)?)?;
+        let component = *pool.get(word(links, 2 * (n + i))?)?;
+        let active = local.entry(component).or_insert(Some(false));
+        *active = match (*active, *features.get(feature)?) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        };
+    }
+    Some(local)
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct Deferred {
+    pub execute: usize,
+    pub rollback: usize,
+    pub commit: usize,
+    pub inactive: usize,
+    pub unresolved: usize,
+}
+
+impl Deferred {
+    fn record(&mut self, kind: usize, active: Option<bool>) {
+        match (kind, active) {
+            (_, Some(false)) => self.inactive += 1,
+            (3073 | 3137, Some(true)) => self.execute += 1,
+            (3329 | 3393, Some(true)) => self.rollback += 1,
+            (3585 | 3649, Some(true)) => self.commit += 1,
+            _ => self.unresolved += 1,
+        }
+    }
+}
+
 pub struct Preview<'a> {
+    pub(super) deferred: Deferred,
     pub(super) immediate_actions: Vec<&'a str>,
     pub actions: usize,
     pub custom_actions: usize,
@@ -468,19 +515,105 @@ pub(super) fn cost<'a>(
         props.get("ADVERTISE").copied().unwrap_or(""),
         &mut features,
     )?;
-    Some(Preview {
+    let mut result = Preview {
+        deferred: Deferred::default(),
         advertised,
         immediate_actions,
         actions: actions.len(),
         custom_actions: custom.len(),
         features,
         components,
-    })
+    };
+    // This is a read-only forecast of a fresh installation. An absent
+    // feature does not imply a removal. Leave such action states unknown.
+    if !strict && custom.values().any(|(ty, _, _)| ty & 1024 != 0) {
+        let local = local_components(db, &pool, &result).unwrap_or_default();
+        let states = result
+            .components
+            .iter()
+            .filter_map(|&(id, enabled)| {
+                (enabled == Some(true) && local.get(id) == Some(&Some(true)))
+                    .then(|| alloc::format!("${id}"))
+            })
+            .collect::<Vec<_>>();
+        let mut after = props;
+        // An inactive first assignment leaves an unset property empty.
+        // Keep unknown search results and earlier unresolved writes distinct.
+        let mut known_inputs = !db.contains_key("!AppSearch")
+            || options
+                .search
+                .as_ref()
+                .is_some_and(|s| searched && s.unsupported == 0);
+        let mut written = alloc::collections::BTreeSet::new();
+        for step in actions.iter().take_while(|s| s.name != "CostFinalize") {
+            if let Some(&(51, key, _)) = custom.get(step.name) {
+                written.insert(key);
+            }
+        }
+        for key in &states {
+            after.insert(key.as_str(), "3");
+        }
+        for step in actions
+            .iter()
+            .skip_while(|s| s.name != "CostFinalize")
+            .skip(1)
+        {
+            let Some(&(ty, key, value)) = custom.get(step.name) else {
+                continue;
+            };
+            if options.empty_native_schedule && super::native_image::action(step.name) {
+                continue;
+            }
+            let active = condition(step.condition, &after);
+            if ty == 51 {
+                let first = written.insert(key);
+                match (active, formatted(value, &after)) {
+                    (Some(false), _) if known_inputs && first => {
+                        after.entry(key).or_insert("");
+                    }
+                    (Some(false), _) => (),
+                    (Some(true), Some(v)) => {
+                        after.insert(key, v);
+                    }
+                    _ => {
+                        after.remove(key);
+                    }
+                }
+            } else if ty & 1024 != 0 {
+                result.deferred.record(ty, active);
+            } else if active != Some(false) {
+                // A later immediate DLL can change arbitrary properties.
+                known_inputs = false;
+                after.clear();
+            }
+        }
+    }
+    Some(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deferred_stages_and_unknown_conditions() {
+        let mut d = Deferred::default();
+        let properties = Props::from([("VersionNT", "603"), ("$Local", "3")]);
+        for (kind, expr) in [
+            (3073, "VersionNT<600 AND $Unknown=2"),
+            (3137, "$Local > 2"),
+            (3329, "$Local > 2"),
+            (3649, "1"),
+            (3393, "$Unknown=2"),
+            (1024, "1"),
+        ] {
+            d.record(kind, condition(expr, &properties));
+        }
+        assert_eq!(
+            (d.execute, d.rollback, d.commit, d.inactive, d.unresolved),
+            (1, 1, 1, 1, 2)
+        );
+    }
+
     #[test]
     fn version_and_constant_properties() {
         let p = Props::from([
