@@ -250,6 +250,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:text:is-unicode" => raw_syscall_stub(0x0266),
         "win32:text:compare-w" => crt_leaf("wcscmp"),
         "wxe-ui:accel:load-w" => raw_syscall_stub(libwxeui::LOAD_ACCEL_W),
+        "wxe-ui:accel:resource-w" => crt_leaf("TranslateAcceleratorW"),
         "win32:file:pointer" => raw_syscall_stub(0x0267),
         "win32:file:size-ex" => raw_syscall_stub(0x0109),
         "win32:file:pointer-ex" => raw_syscall_stub(0x010a),

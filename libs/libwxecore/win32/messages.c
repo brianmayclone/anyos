@@ -157,6 +157,7 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "window64.h"
 #include "dialog64.h"
 #include "controls64.h"
+#include "accelerator64.h"
 #endif
 
 #ifdef _M_IX86
