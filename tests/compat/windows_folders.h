@@ -36,6 +36,8 @@ static int user_environment_test(void) {
     unsigned value = 42, size = 1;
     void *data = &size;
     typedef unsigned (__stdcall *SlClose)(uintptr_t);
+    typedef unsigned (__stdcall *Consume)(uintptr_t, const void *, const void *, const uint16_t *, void *);
+    Consume consume = GetProcAddress(slc, "SLConsumeRight");
     SlClose finish = GetProcAddress(slc, "SLClose");
     unsigned (__stdcall *status)(uintptr_t,const void *,const void *,const uint16_t *,unsigned *,void **) =
         GetProcAddress(slc, "SLGetLicensingStatusInformation");
@@ -66,6 +68,10 @@ static int user_environment_test(void) {
         dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
         info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
         !finish || !status || connect(0) != 0x80070057u || connect(&context) || !context ||
+        !consume || consume(context,0,0,0,0) != 0x80070057u ||
+        consume(context,app,0,L"",0) != 0x80070057u ||
+        consume(context,app,0,0,app) != 0x80070057u ||
+        consume(context,app,0,0,0) != 0xc004f015u ||
         status(context,app,0,0,&size,&data) != 0xc004f012u || size || data ||
         !store || !remove_file || store(context,0,malformed,document_id)!=0x80070057u ||
         store(context,sizeof malformed,malformed,document_id)!=0xc004f01fu ||
@@ -87,9 +93,10 @@ static int user_environment_test(void) {
         size!=1 || !data || *(unsigned *)data!=document_id[0] || local_free(data) ||
         lookup_ids(context,0,0,0,&size,&data)!=0xc004f012u || size || data ||
         status(context,document_id,0,0,&size,&data)!=0xc004f012u || size || data ||
+        consume(context,app,document_id,L"custom",0) != 0xc004f015u ||
         remove_file(context,document_id) || remove_file(context,document_id)!=0xc004f011u ||
         finish(context) || finish(context) != 0x80070057u ||
-        !unload(slc))
+        consume(context,app,0,0,0) != 0x80070057u || !unload(slc))
         return 0;
     typedef unsigned (__stdcall *Persist)(const void *, const void *, unsigned);
     typedef unsigned (__stdcall *LoadPolicy)(const void *, const void *, unsigned, uintptr_t *);
@@ -108,9 +115,11 @@ static int user_environment_test(void) {
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
     finish = GetProcAddress(spp, "SLClose");
+    consume = GetProcAddress(spp, "SLConsumeRight");
     deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
     if (!spp || !finish || !deposit || deposit(0) != 0x80070057u || !connect ||
-        connect(&context) || !context || finish(context) || !unload(spp))
+        connect(&context) || !context || !consume || consume(context,app_id,sku_id,0,0) != 0xc004f015u ||
+        finish(context) || !unload(spp))
         return 0;
     uintptr_t env = load("userenv.dll"), h;
     Expand expand = GetProcAddress(env, "ExpandEnvironmentStringsForUserW");

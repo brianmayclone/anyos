@@ -193,6 +193,18 @@ SLGetLicensingStatusInformation(Handle id, const void *app, const void *sku, con
     return request(id, STATUS, sku ? sku : app, 16, NULL);
 }
 
+// Query the live worker using the same product selector as the status
+// API. A stored document (or a future positive status) does not by itself
+// authorize the binding of any right. Only a trusted provider can do so.
+u32 WIN(SLConsumeRight, 20)
+SLConsumeRight(Handle id, const void *app, const void *sku, const u16 *right, void *reserved) {
+    if (!app || reserved || (right && !*right)) return BAD_ARGUMENT;
+    u32 result = request(id, STATUS, sku ? sku : app, 16, NULL);
+    if (result == (u32)POLICY_MISSING) return 0xc004f015u; // SL_E_PRODUCT_SKU_NOT_INSTALLED
+    if (result) return result;
+    return 0xc004f013u; // SL_E_RIGHT_NOT_GRANTED
+}
+
 u32 WIN(SLInstallLicense, 16) SLInstallLicense(Handle id, u32 n, const void *data, void *file_id) {
     unsigned char ignored[16];
     if (!data || !n || n > 4 * 1024 * 1024) return BAD_ARGUMENT;
