@@ -9,17 +9,7 @@ pub(crate) mod sysfs;
 use crate::{fs::permissions::posix, task::scheduler};
 use core::sync::atomic::AtomicUsize;
 
-// POSIX-encoded modes never use the native D bits. Reuse one only for
-// private in-memory directories, whose access checks use the rwx bits below.
-pub(crate) const STICKY: u16 = 0x400;
-pub(crate) fn encode_mode(bits: u16, directory: bool) -> u16 {
-    posix::encode(bits, directory)
-        | if directory && bits & 0o1000 != 0 {
-            STICKY
-        } else {
-            0
-        }
-}
+pub(crate) use posix::{encode as encode_mode, STICKY};
 
 pub(crate) const PAGE: usize = 4096;
 // OCI tools request 64 MiB for /dev/shm. Quota is charged lazily and

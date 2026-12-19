@@ -6,8 +6,19 @@
 
 const POSIX: u16 = 1 << 15;
 
+// The owner D bit is otherwise unused by encoded POSIX directories.
+// Native RMDC delete permission here applies to the directory owner only.
+pub(crate) const STICKY: u16 = 0x400;
+
+pub(crate) fn sticky(mode: u16) -> bool {
+    mode & (POSIX | STICKY) == POSIX | STICKY
+}
+
 pub(crate) fn encode(bits: u16, directory: bool) -> u16 {
     let mut mode = POSIX;
+    if directory && bits & 0o1000 != 0 {
+        mode |= STICKY;
+    }
     for i in 0..3 {
         let rwx = (bits >> (3 * i)) & 7;
         let mut native = ((rwx & 4) >> 2) | (rwx & 2);
@@ -35,6 +46,18 @@ pub(crate) fn decode(mode: u16) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sticky_is_only_explicit_directory_metadata() {
+        assert!(!sticky(0xFFF));
+        assert!(!sticky(encode(0o1777, false)));
+        for bits in 0..=0o777 {
+            let mode = encode(0o1000 | bits, true);
+            assert!(sticky(mode));
+            assert_eq!(mode ^ encode(bits, true), STICKY);
+            assert_eq!(decode(mode), Some(bits));
+        }
+    }
 
     #[test]
     fn every_permission_round_trips_without_changing_native_class() {

@@ -238,6 +238,22 @@ fn ensure_linux_apt_dirs(rootfs: &str) {
         ensure_dir_recursive(&linux_path_in_rootfs(rootfs, dir));
     }
 
+    // The preloaded image stores directories with native mode 0xFFF.
+    // LXE exposes that legacy sentinel as 0755, even though all classes
+    // already have create access. Restore the explicit Debian rwx bits
+    // exactly as the regular package extractor does for base-files.
+    // Preserve administrator choices and never chmod through a link.
+    for dir in ["/tmp", "/var/tmp"] {
+        let path = linux_path_in_rootfs(rootfs, dir);
+        let mut st = [0u32; 7];
+        if fs::lstat(&path, &mut st) == 0
+            && st[0] == FS_TYPE_DIRECTORY && st[2] & 1 == 0
+            && st[3] == 0 && st[4] == 0 && st[5] == 0xFFF
+        {
+            let _ = fs::chmod(&path, crate::posix::encode(0o1777, true));
+        }
+    }
+
     for dir in [
         "/var/cache/apt/archives/partial",
         "/var/lib/apt/lists/partial",

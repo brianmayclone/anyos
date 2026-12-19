@@ -1414,12 +1414,7 @@ fn execute_detached_delete(plan: DetachedDelete) -> Result<(), FsError> {
             Filesystem::delete(driver.as_ref(), parent_inode, &plan.name)
         }
         DetachedDeleteBackend::ExFat(driver) => {
-            let (parent_inode, parent_type, _) =
-                Filesystem::lookup(driver.as_ref(), &plan.parent_path)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            Filesystem::delete(driver.as_ref(), parent_inode, &plan.name)
+            driver.delete_at(&plan.parent_path, &plan.name)
         }
     }
 }

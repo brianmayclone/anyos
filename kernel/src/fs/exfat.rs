@@ -3467,6 +3467,31 @@ impl ExFatFs {
         Ok(cluster)
     }
 
+    /// Resolve the directory and enforce restricted deletion under the
+    /// same volume lock as the mutation, including a replacement target.
+    fn checked_parent(&self, parent: &str, name: &str) -> Result<u32, FsError> {
+        let dir = self.lookup_with_metadata(parent)?;
+        if dir.file_type != FileType::Directory {
+            return Err(FsError::NotADirectory);
+        }
+        let (cluster, _) = decode_inode(dir.inode);
+        if crate::fs::permissions::posix::sticky(dir.mode) {
+            let uid = crate::task::scheduler::current_thread_uid();
+            if uid != dir.uid && !crate::fs::permissions::may_override(
+                uid, crate::task::linux_identity::CAP_FOWNER,
+            ) {
+                match self.lookup_in_dir(cluster, name) {
+                    Ok((_, _, _, _, owner, ..)) if uid != owner => {
+                        return Err(FsError::PermissionDenied);
+                    }
+                    Ok(_) | Err(FsError::NotFound) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(cluster)
+    }
+
     /// Rename (move) a file: remove old entry (keeping clusters), create new entry.
     pub fn rename_entry(
         &mut self,
@@ -3999,6 +4024,12 @@ impl ExFatFsDriver {
         }
     }
 
+    pub(crate) fn delete_at(&self, parent: &str, name: &str) -> Result<(), FsError> {
+        let mut fs = self.inner.lock();
+        let cluster = fs.checked_parent(parent, name)?;
+        fs.delete_file(cluster, name)
+    }
+
     pub(crate) fn cluster_bytes(&self) -> u32 {
         self.stats_cluster_size as u32
     }
@@ -4108,10 +4139,8 @@ impl Filesystem for ExFatFsDriver {
         let (old_parent, old_name) = split(old_path)?;
         let (new_parent, new_name) = split(new_path)?;
         let mut fs = self.inner.lock();
-        let (op_inode, _, _) = fs.lookup(old_parent)?;
-        let (np_inode, _, _) = fs.lookup(new_parent)?;
-        let (op_cluster, _) = decode_inode(op_inode);
-        let (np_cluster, _) = decode_inode(np_inode);
+        let op_cluster = fs.checked_parent(old_parent, old_name)?;
+        let np_cluster = fs.checked_parent(new_parent, new_name)?;
         fs.rename_entry(op_cluster, old_name, np_cluster, new_name)
     }
 
