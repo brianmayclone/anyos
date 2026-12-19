@@ -161,6 +161,18 @@ static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, i
             leave();
             return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
         }
+        if (b && __atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) {
+            u32 serial = b->serial;
+            leave();
+            struct { uintptr_t l, w; u32 msg; uintptr_t hwnd; } cwp = {l, w, m, h};
+            run_hook(CALL_HOOK, 0, 1, (uintptr_t)&cwp);
+            enter();
+            b = binding(h);
+            if (!b || b->serial != serial) {
+                leave();
+                return 0;
+            }
+        }
         if (b && !b->proc && (m == 0x30 || m == 0x31)) {
             uintptr_t font = b->font;
             u32 serial = b->serial;

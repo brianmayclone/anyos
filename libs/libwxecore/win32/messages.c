@@ -154,6 +154,7 @@ static void free_properties(struct WindowProperty *list);
 #include "raw_input.h"
 #ifdef _M_X64
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
+#include "message_hooks64.h"
 #include "window64.h"
 #include "dialog64.h"
 #include "controls64.h"
@@ -505,6 +506,7 @@ static void release_queue(void *token) {
     release_sends(tid);
     raw_release_thread(tid);
     release_positions(tid);
+    release_message_hooks(tid);
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (bindings[i].tid == tid)
             release_binding(&bindings[i]);
@@ -826,11 +828,24 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
         return fail(87);
     if (!ensure_queue())
         return 0;
-    while (dispatch_sent()) {}
-    if (find(out, h, low, high, flags, flags >> 16, 0))
+    for (;;) {
+        while (dispatch_sent()) {}
+        if (!find(out, h, low, high, flags, flags >> 16, 0)) {
+            poll_native(0);
+            if (!find(out, h, low, high, flags, flags >> 16, 0))
+                return 0;
+        }
+#ifdef _M_X64
+        if ((out->msg == 0x100 || out->msg == 0x101 || out->msg == 0x104 || out->msg == 0x105)
+            && run_hook(KEY_HOOK, flags & 1 ? 0 : 3, out->w, out->l)) {
+            if (flags & 1)
+                continue;
+            return 0;
+        }
+        run_hook(GET_HOOK, 0, flags & 1, (uintptr_t)out);
+#endif
         return 1;
-    poll_native(0);
-    return find(out, h, low, high, flags, flags >> 16, 0);
+    }
 }
 int WIN(PeekMessageA, 20) PeekMessageA(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
     return PeekMessageW(out, h, low, high, flags);
