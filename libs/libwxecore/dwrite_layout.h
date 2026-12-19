@@ -85,18 +85,26 @@ static Hr dw_min_width(DwFormat *l, float *out) {
     *out = max / l->scale;
     return 0;
 }
-static Hr dw_metrics(DwFormat *l, DwMetrics *out) {
+static Hr dw_measure_layout(DwFormat *l, DwMetrics *out, unsigned *natural) {
     if (!out) return POINTER;
     DwRequest r, step;
     Hr hr = dw_measure(l, NULL, 0, 0, &step);
     if (hr) return hr;
     hr = dw_measure(l, dw_string(l), l->length, l->wrap == 1 ? 0 : dw_limit(l->width * l->scale), &r);
     if (hr) return hr;
-    float w = r.measured / l->scale, h = r.extent / l->scale;
+    if (!step.extent) return 0x80004005;
+    if (natural) *natural = step.extent;
+    unsigned lines = r.extent / step.extent;
+    float w = r.measured / l->scale;
+    float h = l->line_mode ? lines * l->line : r.extent / l->scale;
+    if (!__builtin_isfinite(h)) return BAD_ARG;
     float x = l->align == 1 ? l->width - w : l->align == 2 ? (l->width - w) / 2 : 0;
     float y = l->paragraph == 1 ? l->height - h : l->paragraph == 2 ? (l->height - h) / 2 : 0;
-    *out = (DwMetrics){x,y,w,w,h,l->width,l->height,1,step.extent ? r.extent / step.extent : 1};
+    *out = (DwMetrics){x,y,w,w,h,l->width,l->height,1,lines};
     return 0;
+}
+static Hr dw_metrics(DwFormat *l, DwMetrics *out) {
+    return dw_measure_layout(l, out, NULL);
 }
 static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
     if (!count) return POINTER;
@@ -126,7 +134,8 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
         }
     }
     const uint16_t *s = dw_string(l);
-    float height = m.height / m.lines;
+    float height = l->line_mode ? l->line : m.height / m.lines;
+    float baseline = l->line_mode ? l->baseline : height * .8f;
     unsigned begin = 0;
     for (unsigned i = 0; i < m.lines; ++i) {
         unsigned end = i + 1 == m.lines ? l->length : starts[i + 1];
@@ -139,7 +148,7 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
         if (visible > begin && s[visible - 1] == '\r') --visible;
         unsigned newline = end - visible;
         while (visible > begin && (s[visible - 1] == ' ' || s[visible - 1] == '\t')) --visible;
-        lines[i] = (DwLine){end - begin, end - visible, newline, height, height * .8f, 0};
+        lines[i] = (DwLine){end - begin, end - visible, newline, height, baseline, 0};
         begin = end;
     }
     if (starts) HeapFree(GetProcessHeap(), 0, starts);
@@ -165,13 +174,14 @@ static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsig
     if (!b || b->base.methods != brush_methods || b->target != t) { fail(t, WRONG_DOMAIN); return; }
     if (!l->length || !l->width || !l->height) return;
     DwMetrics metrics;
-    Hr hr = dw_metrics(l, &metrics);
+    unsigned natural;
+    Hr hr = dw_measure_layout(l, &metrics, &natural);
     if (hr) { fail(t, hr); return; }
     Matrix m = t->matrix;
     float det = m.a*m.d - m.b*m.c;
     if (!det || !__builtin_isfinite(det)) return;
-    unsigned w = dw_limit(l->width*l->scale), h = dw_limit(metrics.height*l->scale);
-    float y0 = origin.y + metrics.top;
+    unsigned w = dw_limit(l->width*l->scale), h = dw_limit(metrics.lines * natural);
+    float base_y = origin.y + metrics.top;
     if (!(flags & 2) && l->wrap == 1 && metrics.width > l->width) {
         origin.x += metrics.left;
         w = dw_limit(metrics.width*l->scale);
@@ -193,22 +203,35 @@ static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsig
             fail(t, 0x80004005);
             break;
         }
-        Box band = {origin.x, y0 + top/l->scale, origin.x + w/l->scale, y0 + (top+count)/l->scale};
-        Rect rect = bounds(t, band);
-        for (int y = rect.t; y < rect.b; ++y) {
-            float v = (y+.5f)*96/t->dpi.y - m.y;
-            Pixel *row = t->pixels + y*t->pitch;
-            for (int x = rect.l; x < rect.r; ++x) {
-                float u = (x+.5f)*96/t->dpi.x - m.x;
-                float px = (m.d*u-m.c*v)/det, py = (m.a*v-m.b*u)/det;
-                if ((flags & 2) && (py < origin.y || py >= origin.y+l->height)) continue;
-                float sx = (px-origin.x)*l->scale, sy = (py-y0)*l->scale;
-                if (!(sx >= 0 && sx < w && sy >= top && sy < top+count)) continue;
-                unsigned alpha = mask[((unsigned)sy-top)*w + (unsigned)sx];
-                if (alpha <= 1) continue;
-                if (t->text_aa == 3) alpha = alpha >= 128 ? 255 : 0;
-                Pixel src = pack(b->color, b->props.opacity*alpha/255, 0);
-                row[x] = over(src, row[x], t->format.alpha == IGNORE_ALPHA);
+        // Position each native line independently without stretching the
+        // glyph mask. A single mask strip may include several lines, and
+        // tight uniform spacing may intentionally overlap adjacent lines.
+        unsigned last;
+        for (unsigned first = top; first < top + count; first = last) {
+            last = top + count;
+            float y0 = base_y;
+            if (l->line_mode) {
+                unsigned i = first / natural;
+                if (last > (i + 1) * natural) last = (i + 1) * natural;
+                y0 += i * l->line + l->baseline - (i + .8f) * natural / l->scale;
+            }
+            Box band = {origin.x, y0 + first/l->scale, origin.x + w/l->scale, y0 + last/l->scale};
+            Rect rect = bounds(t, band);
+            for (int y = rect.t; y < rect.b; ++y) {
+                float v = (y+.5f)*96/t->dpi.y - m.y;
+                Pixel *row = t->pixels + y*t->pitch;
+                for (int x = rect.l; x < rect.r; ++x) {
+                    float u = (x+.5f)*96/t->dpi.x - m.x;
+                    float px = (m.d*u-m.c*v)/det, py = (m.a*v-m.b*u)/det;
+                    if ((flags & 2) && (py < origin.y || py >= origin.y+l->height)) continue;
+                    float sx = (px-origin.x)*l->scale, sy = (py-y0)*l->scale;
+                    if (!(sx >= 0 && sx < w && sy >= first && sy < last)) continue;
+                    unsigned alpha = mask[((unsigned)sy-top)*w + (unsigned)sx];
+                    if (alpha <= 1) continue;
+                    if (t->text_aa == 3) alpha = alpha >= 128 ? 255 : 0;
+                    Pixel src = pack(b->color, b->props.opacity*alpha/255, 0);
+                    row[x] = over(src, row[x], t->format.alpha == IGNORE_ALPHA);
+                }
             }
         }
         if (top + count >= r.bottom) break;

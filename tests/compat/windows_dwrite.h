@@ -66,6 +66,11 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
         count != 3 || details[0].length != 5 || details[0].spaces != 3 || details[0].newline != 2 ||
         details[1].length != 2 || details[1].spaces != 1 || details[1].newline != 1 ||
         details[2].length != 1 || details[2].spaces || details[2].newline || D2_DROP(hard)) return 0;
+    if (D2_FN(l, 10, unsigned, unsigned, float, float)(l, 2, 1.f, 1.f) != 0x80070057 ||
+        D2_FN(l, 10, unsigned, unsigned, float, float)(l, 1, 48.f, 16.f) ||
+        D2_FN(l, 60, unsigned, void *)(l, &m) || m.height != 96.f || m.lines != 2 ||
+        D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, details, 2, &count) ||
+        details[0].height != 48.f || details[1].baseline != 16.f) return 0;
     typedef struct { float x, y; } Origin;
     float blue[] = {0, 0, 1, 1}, area[] = {112, 8, 205, 48};
     D2_BEGIN(target);
@@ -81,5 +86,12 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
             left += pixel(dc, x, y) != 0xff0000;
             right += pixel(dc, x + 104, y) != 0xff0000;
         }
-    return D2_DROP(l) == 0 && left > 5 && right > 5 && pixel(dc, 0, 0) == 0xff0000;
+    unsigned second = 0;
+    for (int y = 38; y < 82; y += 2)
+        for (int x = 8; x < 48; x += 2) {
+            if (pixel(dc, x, y) == 0xff0000) continue;
+            if (y < 54) return 0;
+            ++second;
+        }
+    return D2_DROP(l) == 0 && left > 5 && right > 5 && second > 5 && pixel(dc, 0, 0) == 0xff0000;
 }

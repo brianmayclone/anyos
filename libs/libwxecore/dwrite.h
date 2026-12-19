@@ -99,7 +99,9 @@ static Hr dw_get_trim(DwFormat *f, DwTrim *t, void **sign) {
     return 0;
 }
 static Hr dw_set_line(DwFormat *f, unsigned mode, float line, float baseline) {
-    if (mode > 2 || !(line >= 0)) return BAD_ARG;
+    // Proportional spacing requires IDWriteTextLayout3, not this interface.
+    if (mode > 1 || !(line >= 0) || !__builtin_isfinite(line) || !__builtin_isfinite(baseline))
+        return BAD_ARG;
     f->line_mode = mode;
     f->line = line;
     f->baseline = baseline;
