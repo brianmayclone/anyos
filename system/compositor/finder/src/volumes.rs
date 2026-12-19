@@ -11,6 +11,7 @@ pub struct Volume {
     pub fs_type: String,
     pub network: bool,
     pub removable: bool,
+    pub transport: u8,
     pub disk_id: u32,
     pub device_id: Option<u8>,
 }
@@ -49,7 +50,7 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
         };
         let network = fs_type.eq_ignore_ascii_case("smb");
         let cd = fs_type.eq_ignore_ascii_case("iso9660");
-        if !(network || cd || path.starts_with("/Volumes/") || path.starts_with("/mnt/")) {
+        if !(network || cd || path.starts_with("/Volumes/") || path.starts_with("/mnt/") || path.starts_with("/media/")) {
             continue;
         }
         let record = devices.chunks_exact(64).find(|r| Some(r[0]) == device_id);
@@ -83,6 +84,7 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
             fs_type: String::from(fs_type),
             network,
             removable,
+            transport: record.map_or(0, |r| r[4]),
             disk_id,
             device_id,
         });
@@ -153,12 +155,14 @@ mod tests {
     fn internal_mounts_hidden_usb_eject_by_disk_id() {
         let mut devices = [0u8; 128];
         devices[0..4].copy_from_slice(&[7, 2, 1, 1]);
+        devices[4] = 3;
         devices[24..27].copy_from_slice(b"USB");
         devices[64..68].copy_from_slice(&[8, 3, 255, 0]);
         let list=parse_mounts("/\texfat\t1\n/boot\tfat16\t2\n/dev\tdevfs\t0\n/Volumes/disk2p2\texfat\t7\n/Volumes/disk3\tfat\t8\n/mnt/files\tsmb\t0\n",&devices);
         assert_eq!(list.len(), 3);
         assert_eq!(list[0].name, "USB 2.2");
         assert_eq!(list[0].disk_id, 2);
+        assert_eq!(list[0].transport, 3);
         assert!(list[0].can_eject());
         assert!(!list[1].can_eject());
         assert!(list[2].network);

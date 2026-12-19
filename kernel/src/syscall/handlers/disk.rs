@@ -20,7 +20,8 @@ const MAX_DISK_IO_BYTES: u64 = 16 * 1024 * 1024;
 ///   [1]     disk_id (u8)
 ///   [2]     partition index (0xFF = whole disk, else 0-based)
 ///   [3]     flags, bit 0 = removable disk
-///   [4..8]  reserved
+///   [4]      transport (0 unspecified, 1 ATA, 2 SATA, 3 USB, 4 SD)
+///   [5..8]   reserved
 ///   [8..16] start_lba (LE u64)
 ///   [16..24] size_sectors (LE u64)
 ///   [24..64] label (40 bytes, NUL-padded, from ATA IDENTIFY / USB / SD)
@@ -48,6 +49,7 @@ pub fn sys_disk_list(buf_ptr: u64, buf_size: u32) -> u32 {
             out[off] = dev.id;
             out[off + 1] = dev.disk_id;
             out[off + 2] = dev.partition.unwrap_or(0xFF);
+            out[off + 4] = dev.transport as u8;
             out[off + 3] = blockdev::is_removable(dev.disk_id) as u8;
             out[off + 8..off + 16].copy_from_slice(&dev.start_lba.to_le_bytes());
             out[off + 16..off + 24].copy_from_slice(&dev.size_sectors.to_le_bytes());
@@ -82,6 +84,7 @@ pub fn sys_disk_list(buf_ptr: u64, buf_size: u32) -> u32 {
             out[off] = dev.id;
             out[off + 1] = dev.disk_id;
             out[off + 2] = dev.partition.unwrap_or(0xFF);
+            out[off + 4] = dev.transport as u8;
             out[off + 8..off + 16].copy_from_slice(&dev.start_lba.to_le_bytes());
             out[off + 16..off + 24].copy_from_slice(&dev.size_sectors.to_le_bytes());
             if entry_size >= 64 {

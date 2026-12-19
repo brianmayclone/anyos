@@ -321,7 +321,8 @@ pub fn get_crash_info(tid: u32, buf: &mut [u8]) -> u32 {
 ///   [1]      disk_id (u8)
 ///   [2]      partition (0xFF = whole disk, else partition index)
 ///   [3]      flags, bit 0 = removable (x86-64)
-///   [4..8]   reserved
+///   [4]      transport (0 unspecified, 1 ATA, 2 SATA, 3 USB, 4 SD)
+///   [5..8]   reserved
 ///   [8..16]  start_lba (u64 LE)
 ///   [16..24] size_sectors (u64 LE)
 ///   [24..64] device label (NUL padded, 64-byte stride only)

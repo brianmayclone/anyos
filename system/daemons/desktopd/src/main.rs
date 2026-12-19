@@ -14,6 +14,7 @@ use ui::Widget;
 
 anyos_std::entry!(main);
 
+mod drives;
 mod grid;
 mod jobs;
 mod paint;
@@ -40,18 +41,11 @@ impl Item {
     }
     fn image(&self, mime: &icons::MimeDb, size: u32) -> Option<ui::Icon> {
         let path = if self.drive() {
-            match &self.volume {
-                Some(v) if v.fs_type.eq_ignore_ascii_case("iso9660") => {
-                    "/System/media/icons/devices/cdrom.ico"
-                }
-                Some(v) if v.network => "/System/media/icons/devices/generic.ico",
-                other => {
-                    return Some(paint::drive(
-                        size,
-                        other.as_ref().is_some_and(|v| v.removable),
-                    ))
-                }
-            }
+            let (body, mark) = match &self.volume {
+                None => drives::style(true, "", 0, false),
+                Some(v) => drives::style(false, &v.fs_type, v.transport, v.removable),
+            };
+            return Some(ui::Icon { width: size, height: size, pixels: drives::render(size, body, mark) });
         } else if self.directory && self.ext() == "app" {
             return ui::Icon::load(icons::app_icon_path(&self.path).as_str(), size);
         } else if self.directory {

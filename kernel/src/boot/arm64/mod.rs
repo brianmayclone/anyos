@@ -102,6 +102,7 @@ fn init_storage() {
     }
 
     blockdev::register_device(blockdev::BlockDevice {
+        transport: blockdev::Transport::Other,
         id: 0,
         disk_id: 0,
         partition: None,

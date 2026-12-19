@@ -881,6 +881,7 @@ pub fn process_hotplug() {
                 if sectors > 0 {
                     let disk_id = (port + 1) as u8; // disk_id 0 = primary, 1+ = hot-plugged
                     super::blockdev::register_device(super::blockdev::BlockDevice {
+                        transport: crate::drivers::storage::blockdev::Transport::Sata,
                         id: 0, // auto-assigned
                         disk_id,
                         partition: None,
@@ -2299,6 +2300,7 @@ pub fn init_and_register(pci: &PciDevice) {
             // Register in blockdev
             use super::blockdev;
             blockdev::register_device(blockdev::BlockDevice {
+                transport: crate::drivers::storage::blockdev::Transport::Sata,
                 id: disk_id,
                 disk_id,
                 partition: None,
@@ -2478,6 +2480,7 @@ fn init_secondary_controller(pci: &PciDevice) {
 
         use super::blockdev;
         blockdev::register_device(blockdev::BlockDevice {
+            transport: crate::drivers::storage::blockdev::Transport::Sata,
             id: disk_id,
             disk_id,
             partition: None,

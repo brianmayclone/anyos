@@ -918,6 +918,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
 
     use crate::drivers::storage::blockdev;
     blockdev::register_device(blockdev::BlockDevice {
+        transport: blockdev::Transport::Usb,
         id: 0,
         disk_id,
         partition: None,

@@ -529,6 +529,7 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
                 sd_label[..7].copy_from_slice(b"SD Card");
             }
             super::blockdev::register_device(super::blockdev::BlockDevice {
+                transport: super::blockdev::Transport::Sd,
                 id: 0,
                 disk_id,
                 partition: None,

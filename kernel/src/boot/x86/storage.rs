@@ -68,19 +68,21 @@ fn detect_and_register_root_partition() {
     use drivers::storage::blockdev;
     use fs::partition::PartitionType;
 
-    let (disk_sectors, disk_label) = {
+    let (disk_sectors, disk_label, transport) = {
         let ahci_sectors = drivers::storage::ahci::disk_total_sectors();
         if ahci_sectors > 0 {
-            (ahci_sectors, drivers::storage::ahci::disk_model())
+            (ahci_sectors, drivers::storage::ahci::disk_model(), blockdev::Transport::Sata)
         } else {
             (
                 drivers::storage::ata::disk_total_sectors(),
                 drivers::storage::ata::disk_model(),
+                blockdev::Transport::Ata,
             )
         }
     };
 
     blockdev::register_device(blockdev::BlockDevice {
+        transport,
         id: 0,
         disk_id: 0,
         partition: None,

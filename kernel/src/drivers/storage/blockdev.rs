@@ -14,9 +14,22 @@ use crate::serial_verbose_println;
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
+/// Physical connection reported by SYS_DISK_LIST. Zero is also the value
+/// supplied by older kernels in the former reserved byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Transport {
+    Other = 0,
+    Ata = 1,
+    Sata = 2,
+    Usb = 3,
+    Sd = 4,
+}
+
 /// Block device representing a whole disk or a partition on a disk.
 #[derive(Debug, Clone)]
 pub struct BlockDevice {
+    pub transport: Transport,
     /// Global device ID (stable, never reassigned).
     pub id: u8,
     /// Disk index (0 = primary disk, 1 = secondary, ...).
@@ -328,6 +341,7 @@ pub fn scan_and_register_partitions(disk_id: u8) {
             continue;
         }
         register_device(BlockDevice {
+            transport: whole_disk.transport,
             id: 0, // assigned by register_device
             disk_id,
             partition: Some(part.index),
