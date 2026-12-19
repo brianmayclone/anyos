@@ -832,6 +832,45 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 : "org.anyos.axe.fdroid.aegis".equals(System.getenv("AXE_PACKAGE"))
                 ? "/system/app/AXEStore/AXEStore.apk" : "/system/app/Aegis/Aegis.apk";
     }
+    // The pinned APK is immutable for the lifetime of this process. Android
+    // returns direct children, including implicit ZIP directories, in name order.
+    private static Map<String,String[]> assetDirectories;
+    public static synchronized String[] listAssets(String dir) throws java.io.IOException {
+        if (dir == null || dir.startsWith("/") || dir.contains("\\") || dir.indexOf(0) >= 0)
+            throw new java.io.IOException("Invalid asset directory");
+        if (assetDirectories == null) {
+            Map<String,java.util.TreeSet<String>> tree = new LinkedHashMap<>();
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(packagePath(2))) {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
+                int remaining = 4 * 1024 * 1024;
+                while (entries.hasMoreElements()) {
+                    String name = entries.nextElement().getName();
+                    if (!name.startsWith("assets/")) continue;
+                    String path = name.substring(7);
+                    int start = 0;
+                    while (start < path.length()) {
+                        int end = path.indexOf('/', start);
+                        if (end < 0) end = path.length();
+                        String component = path.substring(start, end);
+                        if (component.isEmpty() || component.equals(".") || component.equals(".."))
+                            throw new java.io.IOException("Invalid asset path");
+                        remaining -= end + 1;
+                        if (remaining < 0) throw new java.io.IOException("Asset index too large");
+                        String parent = start == 0 ? "" : path.substring(0, start - 1);
+                        tree.computeIfAbsent(parent, key -> new java.util.TreeSet<String>()).add(component);
+                        start = end + 1;
+                    }
+                }
+            }
+            Map<String,String[]> index = new LinkedHashMap<>();
+            for (Map.Entry<String,java.util.TreeSet<String>> entry : tree.entrySet())
+                index.put(entry.getKey(), entry.getValue().toArray(new String[0]));
+            assetDirectories = index;
+        }
+        while (dir.endsWith("/")) dir = dir.substring(0, dir.length() - 1);
+        String[] result = assetDirectories.get(dir);
+        return result == null ? new String[0] : result.clone();
+    }
     public static Object assetFd(String name, long[] range) throws Exception {
         if (range == null || range.length < 2 || name.isEmpty() || name.length() > 512
                 || name.startsWith("/") || name.contains("..") || name.contains("\\") || name.indexOf(0) >= 0)

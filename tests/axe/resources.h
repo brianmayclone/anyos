@@ -621,6 +621,14 @@ static AxParser *xml_parser(JNIEnv *e, jlong id) {
 static jmethodID stream_method(JNIEnv *e, const char *name, const char *type) {
   return (*e)->GetStaticMethodID(e, registry_class, name, type);
 }
+static jobjectArray asset_list(JNIEnv *e, jclass c, jlong id, jstring name) {
+  if (!registry_class || !valid_manager(id, 2) || id == SYSTEM_MANAGER || !name) {
+    exception(e, "java/io/IOException", "Invalid package asset manager");
+    return NULL;
+  }
+  jmethodID m = stream_method(e, "listAssets", "(Ljava/lang/String;)[Ljava/lang/String;");
+  return m ? (*e)->CallStaticObjectMethod(e, registry_class, m, name) : NULL;
+}
 static jobject asset_fd(JNIEnv *e, jclass c, jlong id, jstring name, jlongArray range) {
   if (!registry_class || !valid_manager(id, 2) || id == SYSTEM_MANAGER || !name)
     return NULL;
@@ -1421,6 +1429,7 @@ static int check_theme(JNIEnv *e) {
       {"nativeGetResourcePackageName", "(JI)Ljava/lang/String;", resource_package},
       {"nativeGetResourceIdentifier", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", resource_identifier},
       {"nativeGetResourceName", "(JI)Ljava/lang/String;", resource_name},
+      {"nativeList", "(JLjava/lang/String;)[Ljava/lang/String;", asset_list},
       {"nativeOpenAssetFd", "(JLjava/lang/String;[J)Landroid/os/ParcelFileDescriptor;", asset_fd},
       {"nativeOpenNonAsset", "(JILjava/lang/String;I)J", stream_nonasset},
       {"nativeOpenAsset", "(JLjava/lang/String;I)J", stream_open},
