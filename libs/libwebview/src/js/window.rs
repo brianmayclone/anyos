@@ -888,7 +888,7 @@ pub fn make_window(
         super::document::populate_document_prototype(&proto_val);
     }
     let document_fragment_ctor =
-        make_native_constructor(vm, "DocumentFragment", win_dom_ctor, node_proto.clone());
+        make_native_constructor(vm, "DocumentFragment", super::document::fragment_constructor, node_proto.clone());
     let character_data_ctor =
         make_native_constructor(vm, "CharacterData", win_dom_ctor, node_proto.clone());
     let character_data_proto = match &character_data_ctor {
@@ -948,6 +948,7 @@ pub fn make_window(
     obj.set(String::from("Document"), document_ctor);
     let fragment_proto = vm.get_property_with_proto(&document_fragment_ctor, "prototype");
     if let JsValue::Object(proto) = fragment_proto {
+        super::document::populate_fragment_prototype(&mut proto.borrow_mut());
         let shadow_ctor = make_native_constructor(vm, "ShadowRoot", illegal_constructor, Some(proto));
         let shadow_proto = vm.get_property_with_proto(&shadow_ctor, "prototype");
         super::element::components::populate_shadow_prototype(&shadow_proto);

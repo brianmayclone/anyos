@@ -791,6 +791,23 @@ pub(super) fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> Js
     if let JsValue::Function(func) = vm.get_global("DocumentFragment") {
         obj.prototype = func.borrow().prototype.clone();
     }
+    init_fragment(vm, &mut obj);
+    JsValue::Object(Rc::new(RefCell::new(obj)))
+}
+
+pub(super) fn fragment_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    // Preserve new.target for DocumentFragment subclasses.
+    let target = vm.current_this.clone();
+    if !matches!(&target, JsValue::Object(_)) || target.strict_eq(&vm.get_global("window")) {
+        return super::window::illegal_constructor(vm, &[]);
+    }
+    if let JsValue::Object(o) = &target {
+        init_fragment(vm, &mut o.borrow_mut());
+    }
+    target
+}
+
+fn init_fragment(vm: &mut Vm, obj: &mut JsObject) {
     obj.set(String::from("nodeType"), JsValue::Number(11.0));
     obj.set(
         String::from("nodeName"),
@@ -825,6 +842,9 @@ pub(super) fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> Js
         String::from("cloneNode"),
         native_fn("cloneNode", element::components::fragment_clone),
     );
+}
+
+pub(super) fn populate_fragment_prototype(obj: &mut JsObject) {
     obj.set(
         String::from("querySelector"),
         native_fn("querySelector", frag_query_selector),
@@ -846,7 +866,6 @@ pub(super) fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> Js
         String::from("replaceChildren"),
         native_fn("replaceChildren", frag_replace_children),
     );
-    JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
 pub(super) fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {

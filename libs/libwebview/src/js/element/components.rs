@@ -213,6 +213,18 @@ pub(super) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
 }
 
 pub(in crate::js) fn query_fragment(vm: &mut Vm, selector: &str, all: bool) -> JsValue {
+    // A shadow root has an internal layout node. Query its live DOM, including
+    // pending mutations, even for a borrowed DocumentFragment method.
+    if vm.current_this.get_property("__shadowHost").is_object() {
+        let id = this_node_id(vm);
+        return if all {
+            let ids = super::find_descendants_matching(vm, id, selector);
+            make_array(ids.into_iter().map(|id| make_element(vm, id)).collect())
+        } else {
+            super::find_first_descendant_matching(vm, id, selector)
+                .map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
+        };
+    }
     let children = super::fragment_children(&vm.current_this).unwrap_or_default();
     let mut matches = Vec::new();
     for child in children {
@@ -470,8 +482,6 @@ fn shadow_active_element(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 }
 
 pub(in crate::js) fn populate_shadow_prototype(proto: &JsValue) {
-    proto.set_property("querySelector".into(), native_fn("querySelector", super::el_query_selector));
-    proto.set_property("querySelectorAll".into(), native_fn("querySelectorAll", super::el_query_selector_all));
     proto.set_property("append".into(), native_fn("append", super::el_append));
     proto.set_property("prepend".into(), native_fn("prepend", super::el_prepend));
     proto.set_property("replaceChildren".into(), native_fn("replaceChildren", super::el_replace_children));
@@ -603,6 +613,30 @@ mod tests {
             console.log(list.length, f.firstChild.tagName, mixed.childNodes.length);
         "#)]);
         assert_eq!(page.js_console().join(" "), "true true changed 3 3 8 STRONG 0 SECTION true 0 3 1 3 8 SECTION 1 ARTICLE 3");
+    }
+
+    #[test]
+    fn fragment_selectors_are_shared_and_support_shadow_receivers() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[String::from(r#"
+            const query = DocumentFragment.prototype.querySelector;
+            const frag = document.createDocumentFragment();
+            class Wrapped extends DocumentFragment {
+                querySelector(name) { return query.call(this, name); }
+            }
+            const wrapped = new Wrapped();
+            const child = document.createElement('span');
+            wrapped.append(child);
+            const root = document.querySelector("main").attachShadow({mode:"open"});
+            root.append(wrapped);
+            console.log(frag.querySelector === query, wrapped instanceof Wrapped,
+                        wrapped.querySelector === Wrapped.prototype.querySelector,
+                        wrapped.nodeType, wrapped.querySelector("span") === null,
+                        query.call(root, "span") === child,
+                        DocumentFragment.prototype.querySelectorAll.call(root, "span").length);
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "true true true 11 true true 1");
     }
 
     #[test]
