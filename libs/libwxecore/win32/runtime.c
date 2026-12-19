@@ -1373,6 +1373,16 @@ u32 WIN(CreateFileA, 28)
     // WXE's ACP is UTF-8, matching the kernel's narrow path decoder.
     return open_file(0x105, name, access, share, attrs, mode, flags, source);
 }
+u32 WIN(OpenFileMappingW, 12) OpenFileMappingW(u32 access, int inherit, const u16 *name) {
+    return wxe_call(0x2f8, access, inherit, U(name), 0);
+}
+u32 WIN(OpenFileMappingA, 12) OpenFileMappingA(u32 access, int inherit, const char *name) {
+    return wxe_call(0x2f9, access, inherit, U(name), 0);
+}
+u32 WIN(CreateFileMappingA, 24)
+CreateFileMappingA(u32 h, const u32 *attrs, u32 protect, u32 high, u32 low, const char *name) {
+    return wxe_call8(0x2f7, h, U(attrs), protect, high, low, U(name), 0, 0);
+}
 u32 WIN(CreateFileMappingW, 24)
 CreateFileMappingW(u32 h, const u32 *attrs, u32 protect, u32 high, u32 low, const u16 *name) {
     return wxe_call8(0x26d, h, U(attrs), protect, high, low, U(name), 0, 0);

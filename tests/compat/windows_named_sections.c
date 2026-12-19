@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+// Both processes use the name, never a shared handle value.
+#include <stddef.h>
+#include <stdint.h>
+typedef uintptr_t H;
+typedef uint32_t U;
+typedef uint16_t W;
+#define API __declspec(dllimport) __stdcall
+API H CreateFileMappingW(H, void *, U, U, U, const W *);
+API H CreateFileMappingA(H, void *, U, U, U, const char *);
+API H OpenFileMappingA(U, int, const char *);
+API H OpenFileMappingW(U, int, const W *);
+API volatile U *MapViewOfFile(H, U, U, U, size_t);
+API int UnmapViewOfFile(const volatile void *);
+API U GetLastError(void);
+API H CreateEventW(void *, int, int, const W *);
+API int CloseHandle(H);
+API const W *GetCommandLineW(void);
+API U GetModuleFileNameW(H, W *, U);
+API int CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *, void *, void *);
+API U WaitForSingleObject(H, U);
+API int GetExitCodeProcess(H, U *);
+API __declspec(noreturn) void ExitProcess(U);
+
+static const W name[] = L"Local\\WxeNamedSectionProbe";
+static const char alias[] = "WxeNamedSectionProbe";
+
+static void child(void) {
+    H h = OpenFileMappingA(4, 0, alias);
+    if (!h || MapViewOfFile(h, 2, 0, 0, 0) || GetLastError() != 5)
+        ExitProcess(21);
+    volatile U *v = MapViewOfFile(h, 4, 0, 0, 0);
+    if (!v || !CloseHandle(h) || *v != 42) ExitProcess(22);
+    // READ_CONTROL plus every section-specific right, as used by Office.
+    h = OpenFileMappingW(0x2001f, 0, name);
+    volatile U *w = MapViewOfFile(h, 0x2001f, 0, 0, 0);
+    if (!h || !w || !CloseHandle(h)) ExitProcess(23);
+    *w = 73;
+    if (*v != 73 || !UnmapViewOfFile(v) || !UnmapViewOfFile(w)) ExitProcess(24);
+    ExitProcess(0);
+}
+
+void mainCRTStartup(void) {
+    for (const W *arg = GetCommandLineW(); *arg; ++arg)
+        if (*arg == ' ' && arg[1] == '#') child();
+    if (OpenFileMappingA(4, 0, alias) || GetLastError() != 2) ExitProcess(1);
+    H h = CreateFileMappingW(~(H)0, NULL, 4, 0, 64, name);
+    if (!h || GetLastError() == 183) ExitProcess(2);
+    volatile U *v = MapViewOfFile(h, 2, 0, 0, 0);
+    if (!v || *v || MapViewOfFile(h, 0x24, 0, 0, 0) || GetLastError() != 5)
+        ExitProcess(3);
+    *v = 42;
+    H other = CreateFileMappingA(~(H)0, NULL, 4, 0, 512, alias);
+    if (!other || GetLastError() != 183 || !CloseHandle(other)) ExitProcess(4);
+    if (CreateEventW(NULL, 0, 0, name) || GetLastError() != 6 ||
+        OpenFileMappingW(4, 0, L"Global\\WxeNamedSectionProbe") || GetLastError() != 2 ||
+        OpenFileMappingA(4, 0, "Invalid\\name") || GetLastError() != 123)
+        ExitProcess(5);
+    W path[260], line[] = L"probe.exe #";
+    static H startup[17] = {104};
+    H process[4];
+    U code;
+    if (sizeof(H) == 4) startup[0] = 68;
+    if (!GetModuleFileNameW(0, path, 260) ||
+        !CreateProcessW(path, line, NULL, NULL, 0, 0, NULL, NULL, startup, process))
+        ExitProcess(6);
+    if (!CloseHandle(process[1]) || WaitForSingleObject(process[0], 5000) ||
+        !GetExitCodeProcess(process[0], &code) || !CloseHandle(process[0])) ExitProcess(7);
+    if (code) ExitProcess(code);
+    if (*v != 73) ExitProcess(8);
+    volatile U *read = MapViewOfFile(h, 4, 0, 0, 0);
+    if (!read || !CloseHandle(h) || !UnmapViewOfFile(v)) ExitProcess(9);
+    // The last read-only view keeps the section alive.
+    h = OpenFileMappingA(4, 0, alias);
+    if (!h || !CloseHandle(h) || !UnmapViewOfFile(read) ||
+        OpenFileMappingW(4, 0, name) || GetLastError() != 2) ExitProcess(10);
+    // A non-null empty DACL grants no access to a second open.
+    U sd[] = {0x80040001, 0, 0, 0, 20, 0x00080002, 0};
+    struct { U bytes; void *sd; int inherit; } sa = {sizeof sa, sd, 0};
+    h = CreateFileMappingA(~(H)0, &sa, 4, 0, 64, alias);
+    if (!h || OpenFileMappingA(4, 0, alias) || GetLastError() != 5 ||
+        CreateFileMappingW(~(H)0, NULL, 4, 0, 64, name) || GetLastError() != 5 ||
+        !CloseHandle(h)) ExitProcess(11);
+    ExitProcess(0);
+}

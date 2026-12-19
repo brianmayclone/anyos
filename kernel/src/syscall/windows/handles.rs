@@ -41,7 +41,7 @@ const FAILED: u64 = u32::MAX as u64;
 #[derive(Clone)]
 pub(super) enum Object {
     #[cfg(target_arch = "x86_64")]
-    Section(Arc<super::sections::Section>),
+    Section(Arc<super::sections::Section>, u32),
     #[cfg(target_arch = "x86_64")]
     ProcessSnapshot(Arc<super::toolhelp::Snapshot>),
     Thread {
@@ -322,7 +322,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         }
     }
     #[cfg(target_arch = "x86_64")]
-    if let Object::Section(_) = &copy {
+    if let Object::Section(..) = &copy {
         // No rights reduction support yet. Never silently retain more
         // access than requested on a duplicated handle.
         if flags & !1 != 2 {
@@ -398,9 +398,11 @@ pub(super) const CREATE_SEMAPHORE_EX_W: u32 = 0x02cd;
 pub(super) const OPEN_SEMAPHORE: u32 = 0x02ce;
 pub(super) const OPEN_SEMAPHORE_W: u32 = 0x02cf;
 
-// Mutexes, semaphores and events share one namespace. Neither the name
+// Sections, mutexes, semaphores and events share a namespace. Neither the name
 // nor the retained descriptor keeps an object alive after the last close.
-enum WeakObject {
+pub(super) enum WeakObject {
+    #[cfg(target_arch = "x86_64")]
+    Section(Weak<super::sections::Section>),
     Mutex(Weak<AtomicU64>),
     Event(Weak<Spinlock<Event>>),
     Semaphore(u32, Weak<AtomicU32>),
@@ -409,6 +411,8 @@ enum WeakObject {
 impl WeakObject {
     fn live(&self) -> bool {
         match self {
+            #[cfg(target_arch = "x86_64")]
+            Self::Section(section) => section.strong_count() != 0,
             Self::Mutex(state) => state.strong_count() != 0,
             Self::Event(signal) => signal.strong_count() != 0,
             Self::Semaphore(_, count) => count.strong_count() != 0,
@@ -417,6 +421,8 @@ impl WeakObject {
 
     fn upgrade(&self, access: u32) -> Option<(Kind, Object)> {
         Some(match self {
+            #[cfg(target_arch = "x86_64")]
+            Self::Section(section) => (Kind::Section, Object::Section(section.upgrade()?, access)),
             Self::Mutex(state) => (Kind::Mutex, Object::Mutex { state: state.upgrade()?, access }),
             Self::Event(signal) => (Kind::Event, Object::Event {
                 signal: signal.upgrade()?, access,
@@ -559,8 +565,37 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         let handle = open_slot(create().0, transferable.then_some(inherit));
         return if handle == 0 { fail(8) } else { handle };
     }
-    let Some(mut name) = read_wxe_string(ptr, wide) else {
-        return fail(87);
+    let name = match object_name(ptr, wide) {
+        Ok(name) => name,
+        Err(error) => return fail(error),
+    };
+    let (object, existed) = match named_object(name, kind, access, || {
+        if opening {
+            return Err(2);
+        }
+        let policy = policy?;
+        let (obj, weak) = create();
+        Ok((obj, weak, policy))
+    }) {
+        Ok(result) => result,
+        Err(error) => return fail(error),
+    };
+    let error = if existed && !opening { 183 } else { 0 };
+    let handle = open(object);
+    write_user_u32(
+        last_error_address(),
+        if handle == 0 { 8 } else { error },
+    );
+    handle
+}
+
+pub(super) fn object_name(ptr: u64, wide: bool) -> Result<String, u32> {
+    let mut name = if wide || base() == BASE32 {
+        read_wxe_string(ptr, wide).ok_or(87u32)?
+    } else {
+        let mut bytes = files::terminated(ptr, MAX_WXE_STRING, false).ok_or(87u32)?;
+        bytes.pop();
+        codepage::decode(0, &bytes, true).ok_or(87u32)?
     };
     // One session per principal. A Local prefix selects the same namespace
     // as an unqualified name. Global names remain distinct and uid-scoped.
@@ -571,11 +606,22 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         name.strip_prefix("Global\\").unwrap_or(&name)
     };
     if body.is_empty() || body.contains('\\') || name.encode_utf16().count() > 260 {
-        return fail(123);
+        return Err(123);
     }
     if local {
         name.drain(..6);
     }
+    Ok(name)
+}
+
+// Lookup and publication are atomic with respect to every named object
+// type. The creation closure must not touch userspace, VFS or page tables.
+pub(super) fn named_object(
+    name: String,
+    kind: Kind,
+    access: u32,
+    create: impl FnOnce() -> Result<(Object, WeakObject, Policy), u32>,
+) -> Result<(Object, bool), u32> {
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     let logged_in = security::authenticated(uid);
@@ -585,44 +631,25 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         .iter()
         .find(|m| m.uid == uid && m.name == name)
         .and_then(|m| Some((m.state.upgrade(access)?, &m.policy)));
-    let (object, error) = if let Some(((actual, existing), policy)) = existing {
+    if let Some(((actual, object), policy)) = existing {
+        let allowed = policy.permits_sync(uid, gid, logged_in, access);
+        // A section may own the final reference to a file.
+        drop(names);
         if kind != actual {
-            drop(names);
-            return fail(6);
+            return Err(6);
         }
-        if !policy.permits_sync(uid, gid, logged_in, access) {
-            drop(names);
-            return fail(5);
+        if !allowed {
+            return Err(5);
         }
-        (existing, if opening { 0 } else { 183 }) // ERROR_ALREADY_EXISTS
-    } else {
-        if opening || names.len() >= 4096 {
-            drop(names);
-            return fail(if opening { 2 } else { 8 });
-        }
-        let policy = match policy {
-            Ok(policy) => policy,
-            Err(error) => {
-                drop(names);
-                return fail(error);
-            }
-        };
-        let (object, state) = create();
-        names.push(NamedObject {
-            uid,
-            name,
-            state,
-            policy,
-        });
-        (object, 0)
-    };
-    drop(names);
-    let handle = open(object);
-    write_user_u32(
-        last_error_address(),
-        if handle == 0 { 8 } else { error },
-    );
-    handle
+        return Ok((object, true));
+    }
+    let (object, state, policy) = create()?;
+    if names.len() >= 4096 || names.try_reserve(1).is_err() {
+        drop(names);
+        return Err(8);
+    }
+    names.push(NamedObject { uid, name, state, policy });
+    Ok((object, false))
 }
 
 pub(super) fn release_mutex(handle: u64) -> u64 {

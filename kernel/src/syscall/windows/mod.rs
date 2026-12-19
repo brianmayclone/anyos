@@ -706,10 +706,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_GET_FILE_ATTRIBUTES_W => return wxe_get_file_attributes(a1, true),
         WXE_PRIV_GET_FILE_SIZE_EX => return files::file_size(a1, a2, true).unwrap_or(0),
         #[cfg(target_arch = "x86_64")]
-        sections::CREATE => return sections::create(regs).unwrap_or_else(|error| {
-            write_user_u32(last_error_address(), error);
-            0
-        }),
+        sections::CREATE | sections::CREATE_A | sections::OPEN | sections::OPEN_A => {
+            return sections::open(regs, nr).unwrap_or_else(|error| {
+                write_user_u32(last_error_address(), error);
+                0
+            });
+        }
         #[cfg(target_arch = "x86_64")]
         sections::MAP => return sections::map(regs).unwrap_or(0),
         #[cfg(target_arch = "x86_64")]

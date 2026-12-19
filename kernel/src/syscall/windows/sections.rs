@@ -1,4 +1,4 @@
-//! Unnamed anonymous and file-backed sections. Capture the file once,
+//! Named and unnamed anonymous and file-backed sections. Capture the file once,
 //! independently of the caller's seek position. Each view retains its own
 //! references to those frames, even after both handles have been closed.
 use super::*;
@@ -11,6 +11,9 @@ use crate::{
 use alloc::sync::Arc;
 
 pub(super) const CREATE: u32 = 0x026d;
+pub(super) const CREATE_A: u32 = 0x02f7;
+pub(super) const OPEN: u32 = 0x02f8;
+pub(super) const OPEN_A: u32 = 0x02f9;
 pub(super) const MAP: u32 = 0x026e;
 pub(super) const UNMAP: u32 = 0x026f;
 const GRANULARITY: u64 = 65536;
@@ -20,10 +23,6 @@ fn pair(hi: u64, lo: u64) -> u64 {
 }
 
 pub(super) struct Section {
-    // Keep the descriptor on the object, as for events and mutexes.
-    // The creator receives a full-access handle. Only a new open would
-    // evaluate this DACL. Named opens are not supported for sections yet.
-    _policy: security::Policy,
     data: vfs::shm::Object,
     writer: Option<Writer>,
     writable: bool,
@@ -43,23 +42,67 @@ pub(super) struct View {
     size: u64,
     bytes: u64,
     offset: u64,
-    writable: Option<Arc<Section>>,
+    // A read-only view also keeps the object alive in the namespace.
+    section: Arc<Section>,
+    writable: bool,
     busy: bool,
 }
 
-pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
+fn publish(object: handles::Object, inherit: bool, error: u32) -> Result<u64, u32> {
+    // Drop any final file reference outside the process table lock.
+    let handle = handles::open_slot(object.clone(), Some(inherit));
+    if handle == 0 {
+        return Err(4);
+    }
+    write_user_u32(last_error_address(), error);
+    Ok(handle)
+}
+
+fn reopen(name: String, access: u32) -> Result<handles::Object, u32> {
+    let (object, _) = handles::named_object(name, security::Kind::Section, access, || Err(2))?;
+    Ok(object)
+}
+
+pub(super) fn open(regs: &SyscallRegs, nr: u32) -> Result<u64, u32> {
+    if matches!(nr, CREATE | CREATE_A) {
+        return create(regs, nr == CREATE);
+    }
+    let access = security::Kind::Section.access(regs.r10 as u32)
+        .filter(|mask| mask & 6 != 0)
+        .ok_or(87u32)?;
+    let name = handles::object_name(regs.r8, nr == OPEN)?;
+    let object = reopen(name, access)?;
+    publish(object, regs.rdx as u32 != 0, 0)
+}
+
+fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     const SEC_COMMIT: u32 = 0x0800_0000;
     const SEC_IMAGE: u32 = 0x0100_0000;
     const SEC_IMAGE_NO_EXECUTE: u32 = 0x1100_0000;
     let flags = regs.r8 as u32;
     let image = matches!(flags & !2, SEC_IMAGE | SEC_IMAGE_NO_EXECUTE) && flags & 2 != 0;
     let protection = if image { 2 } else { flags & !SEC_COMMIT };
-    if !matches!(protection, 2 | 4) || stack_arg(regs, 6) != Some(0) {
+    if !matches!(protection, 2 | 4) {
         return Err(87);
     }
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let (descriptor, inherit) = security::attributes(regs.rdx)?;
-    let policy = security::Policy::capture(descriptor, security::Kind::Section)?;
+    let kind = security::Kind::Section;
+    let access = kind.all();
+    let name = match stack_arg(regs, 6).ok_or(87u32)? {
+        0 => None,
+        ptr => {
+            let name = handles::object_name(ptr, wide)?;
+            // Reopening never reallocates the backing store or applies the
+            // caller's descriptor. Recheck after preparation to handle races.
+            match reopen(name.clone(), access) {
+                Ok(object) => return publish(object, inherit, 183),
+                Err(2) => Some(name),
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    let policy = security::Policy::capture(descriptor, kind)?;
     let limit = pair(regs.r9, stack_arg(regs, 5).ok_or(87u32)?);
     let invalid_handle = if narrow { u32::MAX as u64 } else { u64::MAX };
     if image && (regs.r10 == invalid_handle || limit != 0) {
@@ -75,20 +118,18 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
         file_section(regs.r10, limit, writable, image)?
     };
     let section = Arc::new(Section {
-        _policy: policy,
         data,
         writer,
         writable,
     });
-    // Keep a reference outside the process table lock in case insertion fails.
-    let handle = handles::open_slot(
-        handles::Object::Section(section.clone()),
-        Some(inherit),
-    );
-    if handle == 0 {
-        return Err(4);
-    }
-    Ok(handle)
+    let object = handles::Object::Section(section.clone(), access);
+    let Some(name) = name else {
+        return publish(object, inherit, 0);
+    };
+    let (object, existed) = handles::named_object(name, kind, access, || {
+        Ok((object, handles::WeakObject::Section(Arc::downgrade(&section)), policy))
+    })?;
+    publish(object, inherit, if existed { 183 } else { 0 })
 }
 
 fn file_section(
@@ -151,7 +192,8 @@ pub(super) fn overlaps(base: u64, size: u64) -> bool {
 }
 
 pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
-    let handles::Object::Section(section) = handles::lookup(regs.r10)? else {
+    let Some(handles::Object::Section(section, access)) = handles::lookup(regs.r10) else {
+        write_user_u32(last_error_address(), 6);
         return None;
     };
     let offset = pair(regs.r8, regs.r9);
@@ -160,9 +202,13 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
         0 => remain,
         n => n,
     };
-    let writable = match regs.rdx as u32 {
-        4 => false,
-        2 | 6 | 0xf001f if section.writable => true,
+    // A view selects its protection with FILE_MAP_READ / WRITE. Callers
+    // may include standard object rights, e.g. READ_CONTROL, in the mask.
+    // FILE_MAP_EXECUTE is not a section right and all mappings stay NX.
+    let requested = security::Kind::Section.access(regs.rdx as u32);
+    let writable = match requested.map(|rights| rights & 6) {
+        Some(4) if access & 4 != 0 => false,
+        Some(2 | 6) if section.writable && access & 2 != 0 => true,
         _ => {
             write_user_u32(last_error_address(), 5);
             return None;
@@ -222,7 +268,8 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
             offset,
             bytes,
             busy: false,
-            writable: writable.then(|| section.clone()),
+            section: section.clone(),
+            writable,
         });
         Some(())
     })
@@ -239,10 +286,10 @@ impl View {
     // The pinned object survives CloseHandle. Only persist dirty pages and
     // never copy the zero-filled tail past the requested file range.
     fn flush(&self, start: u64, end: u64) -> Option<()> {
-        let Some(section) = &self.writable else {
+        if !self.writable {
             return Some(());
-        };
-        let Some(Writer(id)) = section.writer.as_ref() else {
+        }
+        let Some(Writer(id)) = self.section.writer.as_ref() else {
             return Some(()); // Anonymous views already share physical frames.
         };
         let id = *id;
@@ -253,7 +300,7 @@ impl View {
             }
             let n = (self.bytes - off).min(PAGE_SIZE) as usize;
             let pos = self.offset + off;
-            let frame = section.data.frames()[(pos / PAGE_SIZE) as usize];
+            let frame = self.section.data.frames()[(pos / PAGE_SIZE) as usize];
             let src = crate::memory::physmap::phys_to_virt(frame)?;
             // SAFETY: the Arc pins this frame throughout the copy. Disk I/O
             // gets a kernel-owned snapshot, never a borrowed user slice.
