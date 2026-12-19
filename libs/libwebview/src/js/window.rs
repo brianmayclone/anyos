@@ -921,6 +921,12 @@ pub fn make_window(
         JsValue::Function(func) => func.borrow().prototype.clone(),
         _ => element_proto.clone(),
     };
+    if let Some(proto) = &html_element_proto {
+        proto.borrow_mut().properties.insert("hidden".into(), Property::accessor(
+            Some(native_fn("get hidden", super::element::hidden_get)),
+            Some(native_fn("set hidden", super::element::hidden_set)),
+        ));
+    }
     let node_list_ctor = make_native_constructor(vm, "NodeList", win_dom_ctor, None);
     let html_collection_ctor = make_native_constructor(vm, "HTMLCollection", win_dom_ctor, None);
     let attr_ctor = make_native_constructor(vm, "Attr", win_attr_ctor, node_proto.clone());

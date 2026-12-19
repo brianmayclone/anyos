@@ -1595,9 +1595,36 @@ fn el_set_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     el_set_attribute(vm, &[JsValue::String(name), JsValue::String(value)])
 }
 
+pub(super) fn hidden_get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    match el_get_attribute(vm, &[JsValue::String("hidden".into())]) {
+        JsValue::Null => JsValue::Bool(false),
+        JsValue::String(s) if s.eq_ignore_ascii_case("until-found") =>
+            JsValue::String("until-found".into()),
+        _ => JsValue::Bool(true),
+    }
+}
+
+pub(super) fn hidden_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let name = JsValue::String("hidden".into());
+    let Some(value) = args.first().filter(|v| v.to_boolean()) else {
+        return el_remove_attribute(vm, &[name]);
+    };
+    let attr = if matches!(value, JsValue::String(s) if s.eq_ignore_ascii_case("until-found")) {
+        "until-found"
+    } else {
+        ""
+    };
+    el_set_attribute(vm, &[name, JsValue::String(attr.into())])
+}
+
 fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let name = arg_string(args, 0);
+    if name.eq_ignore_ascii_case("hidden") {
+        let pending = vm.current_this.get_property("__hiddenAttribute");
+        if !pending.is_undefined() { return pending; }
+        return read_attribute(vm, nid, "hidden");
+    }
     if name.eq_ignore_ascii_case("id") {
         let pending = vm.current_this.get_property("__idAttribute");
         if !pending.is_undefined() { return pending; }
@@ -1656,6 +1683,10 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("id") {
         name.make_ascii_lowercase();
         cache_id(&vm.current_this, JsValue::String(value.clone()));
+    }
+    if name.eq_ignore_ascii_case("hidden") {
+        name.make_ascii_lowercase();
+        vm.current_this.set_hidden_property("__hiddenAttribute".into(), JsValue::String(value.clone()));
     }
     if name.eq_ignore_ascii_case("nomodule") {
         name.make_ascii_lowercase();
@@ -2458,6 +2489,9 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else if name.eq_ignore_ascii_case("id") {
         name.make_ascii_lowercase();
         cache_id(&vm.current_this, JsValue::Null);
+    } else if name.eq_ignore_ascii_case("hidden") {
+        name.make_ascii_lowercase();
+        vm.current_this.set_hidden_property("__hiddenAttribute".into(), JsValue::Null);
     } else if name.eq_ignore_ascii_case("nomodule") {
         name.make_ascii_lowercase();
         vm.current_this.set_hidden_property("__noModuleAttribute".into(), JsValue::Null);

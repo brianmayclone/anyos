@@ -616,6 +616,30 @@ mod tests {
     }
 
     #[test]
+    fn hidden_property_roundtrips_and_reveals_content() {
+        let mut page = crate::WebView::new_headless(300, 200);
+        page.set_html_no_js("<main hidden style='height:37px'>shown</main>");
+        page.execute_js(&[String::from(r#"
+            const box = document.querySelector("main");
+            console.log(box.hidden);
+            box.hidden = false;
+            console.log(box.hasAttribute("hidden"));
+            box.setAttribute("HIDDEN", "UNTIL-FOUND");
+            console.log(box.hidden);
+            box.hidden = "false";
+            console.log(box.hidden, box.getAttribute("hidden") === "");
+            box.removeAttribute("hidden");
+            console.log(box.hidden);
+            box.hidden = true;
+            box.hidden = false;
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "true false until-found true true false");
+        page.relayout();
+        let id = crate::js::query_selector(page.dom().unwrap(), "main").unwrap();
+        assert_eq!(page.node_bounds(id).unwrap().3, 37);
+    }
+
+    #[test]
     fn component_models_do_not_replace_element_content() {
         let mut page = crate::WebView::new(300, 200);
         page.set_html_no_js("<main><test-results><span>old</span></test-results></main>");
