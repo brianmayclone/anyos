@@ -45,6 +45,24 @@ static int test_context_target(D2Object *device, D2Object *d) {
     const float color[] = {0, 1, 0, 1};
     D2_BEGIN(ctx);
     D2_FN(ctx,47,void,const float *)(ctx, color);
+    // Source-only 2x1 atlas with a padded stride, sampled into a separate
+    // target. The D2D bitmap must pin the source after the caller drops it.
+    static const unsigned atlas_desc[11] = {2,1,1,1,87,1,0,0,8,0,0};
+    static const unsigned data[3] = {0x80800000, 0xff0000ff, 0xdeadbeef};
+    struct { const unsigned *data; unsigned pitch, depth; } initial = {data, 12, 0};
+    static const unsigned props[8] = {0, 1, 0x42c00000, 0x42c00000, 0, 0, 0, 0};
+    D2Object *atlas, *input, *image;
+    if (make(d, atlas_desc, &initial, &atlas) || D2_QUERY(atlas, surface_id, &input) ||
+        D2_FN(ctx,62,unsigned,D2Object *,const void *,D2Object **)(ctx, input, props, &image) ||
+        D2_FN(image,12,unsigned)(image)) return 0;
+    D2_DROP(input);
+    D2_DROP(atlas);
+    const float dst[] = {1,1,3,2}, src[] = {0,0,2,1}, last[] = {0,2,1,3};
+    D2_FN(ctx,85,void,D2Object *,const float *,float,unsigned,const float *,void *)
+        (ctx, image, dst, 1, 0, src, NULL);
+    D2_FN(ctx,26,void,D2Object *,const float *,float,unsigned,const float *)
+        (ctx, image, last, 1, 1, src);
+    D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
     D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
     D2_DROP(surface);
@@ -58,7 +76,9 @@ static int test_context_target(D2Object *device, D2Object *d) {
     struct { unsigned *data; unsigned pitch, depth; } view;
     if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
             immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
-        view.data[0] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xff00ff00)
+        view.data[0] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xff00ff00 ||
+        view.data[view.pitch / 4 + 1] != 0xff807f00 || view.data[view.pitch / 4 + 2] != 0xff0000ff ||
+        view.data[2 * (view.pitch / 4)] != 0xff403f80)
         return 0;
     D2_FN(immediate,15,void,D2Object *,unsigned)(immediate, read, 0);
     D2_DROP(immediate);

@@ -7,7 +7,7 @@
 
 typedef uintptr_t Handle;
 typedef uint32_t Hr;
-int wxe_d3d_backend(Surface *);
+int wxe_d3d_backend(Surface *, unsigned);
 Hr wxe_d3d_draw(Surface *, MappedRect *);
 typedef uint32_t Pixel;
 typedef struct { int32_t l, t, r, b; } Rect;
@@ -311,7 +311,7 @@ static Hr create_hwnd(Factory *f, const Properties *p, const Window *w, Target *
 static Hr create_dc(Factory *f, const Properties *p, Target **out) {
     return make_target(f, p, NULL, out);
 }
-static Hr create_surface(Factory *f, Surface *s, const Properties *p, Target **out) {
+static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned options, Target **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!s) return BAD_ARG;
@@ -326,7 +326,7 @@ static Hr create_surface(Factory *f, Surface *s, const Properties *p, Target **o
     if (!desc.width || !desc.height || desc.width > MAX_EDGE || desc.height > MAX_EDGE)
         return BAD_ARG;
 
-    int backend = wxe_d3d_backend(s);
+    int backend = wxe_d3d_backend(s, options);
     if (backend < 0) return UNSUPPORTED;
     Target *t = create(f, surface_methods, sizeof *t);
     if (!t) return NO_MEMORY;
@@ -340,6 +340,9 @@ static Hr create_surface(Factory *f, Surface *s, const Properties *p, Target **o
     t->dpi = p->dpi.x ? p->dpi : (Point){96, 96};
     *out = t;
     return 0;
+}
+static Hr create_surface(Factory *f, Surface *s, const Properties *p, Target **out) {
+    return surface_target(f, s, p, 3, out);
 }
 static Hr bind_dc(Target *t, Handle dc, const Rect *r) {
     LOCK(t->base.owner);
@@ -710,6 +713,7 @@ static void unsupported_draw(Target *t) {
     LOCK(t->base.owner);
     fail(t, UNSUPPORTED);
 }
+#include "d2d_bitmap.h"
 static void text_params(Target *t, void *p) {
     if (p) unsupported_draw(t);
 }
@@ -782,7 +786,7 @@ static const void *const brush_methods[] = {
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
-    unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
+    draw_bitmap, unsupported_draw, unsupported_draw, unsupported_draw, \
     /* Drawing state (30..46). */ \
     set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \
     set_tags, get_tags, unsupported_draw, unsupported_draw, flush, unsupported_draw, unsupported_draw, \
@@ -809,7 +813,7 @@ static Hr context_bitmap(Target *t, Surface *s, const BitmapProperties *properti
     *out = NULL;
     if (!s) return BAD_ARG;
     unsigned options = properties ? properties->options : 1;
-    if (!(options & 1) || (options & ~3u) || (properties && properties->color_context))
+    if ((options & ~3u) || (properties && properties->color_context))
         return UNSUPPORTED;
     Surface *owner = NULL;
     Hr result = SURFACE_FN(s, 7, const Guid *, Surface **)(s, &dxgi_id, &owner);
@@ -822,7 +826,7 @@ static Hr context_bitmap(Target *t, Surface *s, const BitmapProperties *properti
         p.format = properties->format;
         p.dpi = properties->dpi;
     }
-    result = create_surface(t->base.owner, s, &p, out);
+    result = surface_target(t->base.owner, s, &p, options, out);
     if (result) return result;
     Target *image = *out;
     image->base.methods = bitmap_methods;
@@ -846,6 +850,10 @@ static void set_target(Target *t, Target *image) {
     LOCK(t->base.owner);
     if (image && (image->base.methods != bitmap_methods || image->device != t->device)) {
         fail(t, WRONG_DOMAIN);
+        return;
+    }
+    if (image && !(image->options & 1)) {
+        fail(t, 0x88990024); // D2DERR_INVALID_TARGET
         return;
     }
     if (image == t->bound) return;
@@ -904,6 +912,6 @@ static const void *const context_methods[] = {
     context_device, set_target, get_target, set_render_controls, get_render_controls,
     set_primitive, get_default, set_units, get_default,
     // Draw and invalidation (82..91).
-    unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw,
+    unsupported_draw, unsupported_draw, unsupported_draw, context_draw_bitmap, unsupported_draw,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw
 };

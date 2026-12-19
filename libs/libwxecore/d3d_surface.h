@@ -139,10 +139,11 @@ static Hr tex_dxgi_unmap(Surface *s) {
 
 // Private D2D access to this DLL's render targets. Do not expose CPU map
 // permission on DEFAULT resources to callers of IDXGISurface::Map.
-int wxe_d3d_backend(Surface *s) {
+int wxe_d3d_backend(Surface *s, unsigned options) {
     if (s->methods != tex_dxgi_methods) return 0;
     D3DTexture *t = tex_owner(s);
-    if (!(t->desc.bind & TEX_RTV)) return -1;
+    if ((options & 1) && !(t->desc.bind & TEX_RTV)) return -1;
+    if (!(options & 2) && !(t->desc.bind & TEX_SRV)) return -1;
     return d3d_uses_gpu(t->device) ? 2 : 1;
 }
 Hr wxe_d3d_draw(Surface *s, MappedRect *out) {
