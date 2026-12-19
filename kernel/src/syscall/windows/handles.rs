@@ -1,5 +1,6 @@
 //! Process-local handles used during Win32 runtime initialization.
 use super::*;
+use super::event::Event;
 use super::security::{Kind, Policy, EVENT_MODIFY_STATE, SEMAPHORE_MODIFY_STATE, SYNCHRONIZE};
 use alloc::sync::{Arc, Weak};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -59,8 +60,7 @@ pub(super) enum Object {
         access: u32,
     },
     Event {
-        manual: bool,
-        signal: Arc<AtomicBool>,
+        signal: Arc<Spinlock<Event>>,
         access: u32,
     },
 }
@@ -361,7 +361,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     1
 }
 
-pub(super) fn completion_event(handle: u64) -> Result<Arc<AtomicBool>, u32> {
+pub(super) fn completion_event(handle: u64) -> Result<Arc<Spinlock<Event>>, u32> {
     let Some(Object::Event { signal, access, .. }) = lookup(handle) else {
         return Err(6);
     };
@@ -376,7 +376,7 @@ pub(super) fn set_event(handle: u64, state: bool) -> u64 {
         Ok(signal) => signal,
         Err(error) => return fail(error),
     };
-    signal.store(state, Ordering::Release);
+    signal.lock().set(state);
     1
 }
 
@@ -401,7 +401,7 @@ pub(super) const OPEN_SEMAPHORE_W: u32 = 0x02cf;
 // nor the retained descriptor keeps an object alive after the last close.
 enum WeakObject {
     Mutex(Weak<AtomicU64>),
-    Event(bool, Weak<AtomicBool>),
+    Event(Weak<Spinlock<Event>>),
     Semaphore(u32, Weak<AtomicU32>),
 }
 
@@ -409,7 +409,7 @@ impl WeakObject {
     fn live(&self) -> bool {
         match self {
             Self::Mutex(state) => state.strong_count() != 0,
-            Self::Event(_, signal) => signal.strong_count() != 0,
+            Self::Event(signal) => signal.strong_count() != 0,
             Self::Semaphore(_, count) => count.strong_count() != 0,
         }
     }
@@ -417,8 +417,8 @@ impl WeakObject {
     fn upgrade(&self, access: u32) -> Option<(Kind, Object)> {
         Some(match self {
             Self::Mutex(state) => (Kind::Mutex, Object::Mutex { state: state.upgrade()?, access }),
-            Self::Event(manual, signal) => (Kind::Event, Object::Event {
-                manual: *manual, signal: signal.upgrade()?, access,
+            Self::Event(signal) => (Kind::Event, Object::Event {
+                signal: signal.upgrade()?, access,
             }),
             Self::Semaphore(max, count) => (Kind::Semaphore, Object::Semaphore {
                 max: *max, count: count.upgrade()?, access,
@@ -532,9 +532,9 @@ pub(super) fn sync_object(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64
         }
         Kind::Event => {
             let manual = flags & 1 != 0;
-            let signal = Arc::new(AtomicBool::new(flags & 2 != 0));
-            let weak = WeakObject::Event(manual, Arc::downgrade(&signal));
-            (Object::Event { manual, signal, access }, weak)
+            let signal = Arc::new(Spinlock::new(Event::new(manual, flags & 2 != 0)));
+            let weak = WeakObject::Event(Arc::downgrade(&signal));
+            (Object::Event { signal, access }, weak)
         }
     };
     // Capture user memory outside the name table lock. A descriptor error
@@ -672,6 +672,26 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return FAILED;
     }
     let start = sys_uptime_ms();
+    if let Object::Event { signal, .. } = &object {
+        if ms == 0 {
+            return if signal.lock().acquire(None) { 0 } else { TIMEOUT };
+        }
+        let ticket = Arc::new(AtomicBool::new(false));
+        if signal.lock().acquire(Some(&ticket)) {
+            return 0;
+        }
+        while !ticket.load(Ordering::Acquire) {
+            let expired = ms != u32::MAX && sys_uptime_ms().wrapping_sub(start) >= ms;
+            if expired || crate::task::scheduler::user_retirement_requested() {
+                if signal.lock().cancel(&ticket) {
+                    return 0;
+                }
+                return if expired { TIMEOUT } else { FAILED };
+            }
+            sys_sleep(1);
+        }
+        return 0;
+    }
     loop {
         if let Object::Process { status, .. } = &object {
             if status.load(Ordering::Acquire) & EXITED != 0 {
@@ -711,16 +731,6 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_sub(1))
                 .is_ok()
             {
-                return 0;
-            }
-        }
-        if let Object::Event { manual, signal, .. } = &object {
-            let signaled = if *manual {
-                signal.load(Ordering::Acquire)
-            } else {
-                signal.swap(false, Ordering::AcqRel)
-            };
-            if signaled {
                 return 0;
             }
         }

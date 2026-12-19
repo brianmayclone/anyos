@@ -157,7 +157,7 @@ fn request(regs: &SyscallRegs, nr: u32) -> Result<(), u32> {
         write_user_u64(ov + 8, 0);
         write_user_u64(ov, 0);
         if let Some(event) = signal {
-            event.store(true, Ordering::Release);
+            event.lock().set(true);
         }
     }
     Ok(())

@@ -15,6 +15,7 @@ mod atoms;
 mod codepage;
 mod crt;
 mod files;
+mod event;
 mod handles;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use handles::inherit_handles;

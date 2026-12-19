@@ -115,7 +115,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         return fail(50);
     };
     if let Some(ref signal) = event {
-        signal.store(false, Ordering::Release);
+        signal.lock().set(false);
     }
     if !write_user_u64(ov + 8, 0) || !write_user_u64(ov, PENDING as u64) {
         return fail(998);
@@ -150,7 +150,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         status = STATUS_ACCESS_VIOLATION;
     }
     if let Some(signal) = event {
-        signal.store(true, Ordering::Release);
+        signal.lock().set(true);
     }
     if status == STATUS_SUCCESS {
         1
