@@ -296,12 +296,12 @@ pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: Js
     if !target.get_property("__upgraded").to_boolean() {
         return;
     }
-    let callback = target.get_property("attributeChangedCallback");
+    let hooks = target.get_property("__lifecycle");
+    let callback = hooks.get_property("attributeChangedCallback");
     if !matches!(callback, JsValue::Function(_)) {
         return;
     }
-    let ctor = target.get_property("constructor");
-    let observed = vm.get_property_invoking_getter(&ctor, "observedAttributes");
+    let observed = hooks.get_property("observedAttributes");
     if let JsValue::Array(names) = observed {
         if names
             .borrow()
@@ -360,13 +360,14 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
     if !tag.contains('-') || node.get_property("__upgraded").to_boolean() {
         return;
     }
-    let ctor = vm
-        .get_global("customElements")
-        .get_property("__entries")
-        .get_property(&tag.to_ascii_lowercase());
+    let registry = vm.get_global("customElements");
+    let name = tag.to_ascii_lowercase();
+    let ctor = registry.get_property("__entries").get_property(&name);
     if !matches!(ctor, JsValue::Function(_)) {
         return;
     }
+    let hooks = registry.get_property("__lifecycle").get_property(&name);
+    node.set_hidden_property("__lifecycle".into(), hooks);
     node.set_hidden_property("__upgraded".into(), JsValue::Bool(true));
     vm.construct_into(&ctor, &[], node.clone());
 }
@@ -415,7 +416,7 @@ pub(super) fn connected(vm: &mut Vm, id: i64) {
                         id
                     );
                 }
-                let callback = node.get_property("connectedCallback");
+                let callback = node.get_property("__lifecycle").get_property("connectedCallback");
                 if matches!(callback, JsValue::Function(_)) {
                     vm.call_value(&callback, &[], node.clone());
                 }
@@ -763,6 +764,34 @@ mod tests {
         assert!(selector::find_first(&dom, "main > section > #entry").is_some());
         assert_eq!(selector::find_all(&dom, "#entry").len(), 1);
         assert!(selector::find_first(&dom, "main input.second[value=ok]").is_some());
+    }
+
+    #[test]
+    fn definition_retains_lifecycle_callbacks_and_observed_attributes() {
+        let dom = html::parse("<body></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            var events = '', reads = 0;
+            const attrs = ['title'];
+            class Base extends HTMLElement {
+                get connectedCallback() {
+                    reads++;
+                    return function(){events+=this.localName;};
+                }
+                static get observedAttributes(){return attrs;}
+                attributeChangedCallback(name, old, value){events+=value;}
+            }
+            class Card extends Base {}
+            customElements.define('test-card',Card);
+            attrs.length=0;
+            delete Base.prototype.connectedCallback;
+            delete Base.prototype.attributeChangedCallback;
+            const item = document.createElement('test-card');
+            document.body.appendChild(item);
+            item.setAttribute('title','ready');
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("reads").to_number(), 1.);
+        assert_eq!(js.engine.vm().get_global("events").to_js_string(), "test-cardready");
     }
 
     #[test]

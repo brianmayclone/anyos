@@ -1445,6 +1445,7 @@ fn win_custom_element_registry_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue 
     let registry = JsValue::new_object();
     registry.set_property(String::from("__entries"), JsValue::new_object());
     registry.set_hidden_property("__definitionsPending".into(), JsValue::new_object());
+    registry.set_hidden_property("__lifecycle".into(), JsValue::new_object());
     registry.set_property(
         String::from("define"),
         native_fn("define", win_custom_elements_define),
@@ -1466,6 +1467,22 @@ fn win_custom_elements_define(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let ctor = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let entries = vm.current_this.get_property("__entries");
     if let JsValue::Object(obj) = entries {
+        // The definition owns these hooks. Component libraries temporarily
+        // install wrappers during define() and restore their prototype later.
+        let lifecycle = vm.current_this.get_property("__lifecycle");
+        let prototype = vm.get_property_invoking_getter(&ctor, "prototype");
+        let hooks = JsValue::new_object();
+        for key in ["connectedCallback", "attributeChangedCallback"] {
+            let handler = vm.get_property_invoking_getter(&prototype, key);
+            hooks.set_hidden_property(key.into(), handler);
+        }
+        if matches!(hooks.get_property("attributeChangedCallback"), JsValue::Function(_)) {
+            let observed = vm.get_property_invoking_getter(&ctor, "observedAttributes");
+            if let JsValue::Array(names) = observed {
+                hooks.set_hidden_property("observedAttributes".into(), super::make_array(names.borrow().values_vec()));
+            }
+        }
+        lifecycle.set_hidden_property(name.clone(), hooks);
         obj.borrow_mut().set(name.clone(), ctor.clone());
         let pending = vm.current_this.get_property("__definitionsPending");
         let promise = pending.get_property(&name);
