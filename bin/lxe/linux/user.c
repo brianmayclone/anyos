@@ -3,7 +3,8 @@
 // of the installed distribution, account database, libc and shell.
 enum {
     SYS_write = 1, SYS_lstat = 6, SYS_access = 21, SYS_execve = 59, SYS_exit = 60,
-    SYS_mkdir = 83, SYS_umask = 95, SYS_getuid = 102, SYS_getgid = 104,
+    SYS_getcwd = 79, SYS_chdir = 80, SYS_mkdir = 83,
+    SYS_umask = 95, SYS_getuid = 102, SYS_getgid = 104,
     SYS_getgroups = 115, SYS_setgroups = 116, SYS_setresuid = 117,
     SYS_getresuid = 118, SYS_setresgid = 119, SYS_getresgid = 120,
     SYS_prctl = 157, PR_SET_NO_NEW_PRIVS = 38, EEXIST = 17,
@@ -122,6 +123,14 @@ __attribute__((noreturn)) void launch(long *stack) {
     child_env[used++] = login;
     child_env[used++] = runtime;
     child_env[used] = 0;
+    // A bare desktop launch should offer a writable directory in file
+    // dialogs. Preserve explicit working directories and the interpretation
+    // of relative arguments. Allow room to distinguish "/" from "/x".
+    char cwd[3];
+    if (graphical && argc == 2 && call(SYS_getcwd, (long)cwd, sizeof cwd, 0) == 2 &&
+        cwd[0] == '/' && call(SYS_chdir, (long)(home + 5), 0, 0))
+        die("lxe --user: cannot enter the home directory\n");
+
     // LXE gives each GUI launch its own display. Start its bus after the
     // privilege drop and let dbus-run-session reap it when the app exits.
     // Reuse argv[0] so long desktop entries need no extra command-line space.

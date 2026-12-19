@@ -466,6 +466,11 @@ and the session configuration. An existing session address takes precedence.
 Console launches without a display and bases without D-Bus keep the direct
 launch path. The private bus shuts down when the application exits.
 
+A graphical user launch with no application arguments starts in the Linux
+home directory when its initial directory is `/`. This gives file dialogs
+a writable starting point. Commands with arguments keep their initial
+directory so relative file names still resolve.
+
 The home directory is `/home/lxe-<original UID>` inside the Linux base.
 For example, the desktop root account uses `/home/lxe-0`, separate
 from `/root` and `/home/lxe-1000`. These directories separate profiles.
