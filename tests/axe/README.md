@@ -239,8 +239,8 @@ linker publishes CFI shadow updates with fixed, equally sized remaps of
 already resident, private, read-only anonymous pages. AXE supports 1 to 16
 pages per move. The Binder fixture verifies the clock rate, a successful
 move, and rejection of writable sources, resize and Binder buffer moves.
-The separate Bionic exit-handler array growth operation is unsupported.
-Its allocation warning can still appear during dynamic library loading.
+The separate Bionic exit-handler array uses MAYMOVE growth with a 64 KiB limit.
+This only accepts private writable anonymous regions. Checks cover preservation of old bytes and a zero-filled tail.
 
 `AXE_HWUI_REGISTER_OK` confirms registration of the SDK's graphics,
 reference-count and input natives. `AXE_CANVAS_OK` requires all 64 pixels

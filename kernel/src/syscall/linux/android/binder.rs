@@ -176,7 +176,7 @@ pub(super) fn dispatch(r: &SyscallRegs) -> Option<Result<u64>> {
                 let overlaps = |start: u64, len: u64| {
                     start < p.mapping + p.length && start.saturating_add(len) > p.mapping
                 };
-                if overlaps(r.rdi, r.rsi) || (r.rax == LINUX_SYS_MREMAP && overlaps(r.r8, r.rdx)) {
+                if overlaps(r.rdi, r.rsi) || (r.rax == LINUX_SYS_MREMAP && r.r10 & 2 != 0 && overlaps(r.r8, r.rdx)) {
                     if r.rax == LINUX_SYS_MUNMAP && r.rdi == p.mapping && r.rsi == p.length {
                         p.mapping = 0;
                         p.length = 0;

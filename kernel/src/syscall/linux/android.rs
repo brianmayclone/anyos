@@ -172,6 +172,53 @@ fn low_heap(length: u64, prot: u64) -> u64 {
     linux_err(ENOMEM)
 }
 
+// Bionic expands the exit-handler array while it is writable. Limit
+// MAYMOVE growth to small private anonymous regions and allocate the
+// zero-filled replacement with NX before any page becomes user-visible.
+#[cfg(target_arch = "x86_64")]
+fn grow_private(r: &SyscallRegs) -> u64 {
+    let (src, len, size) = (r.rdi, r.rsi, r.rdx);
+    if len == 0 || size <= len || size > 65536 || (src | len | size) & 4095 != 0
+        || src > (1 << 47) - len
+    {
+        return linux_err(EINVAL);
+    }
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+        return linux_err(EFAULT);
+    };
+    let prot = (LINUX_PROT_READ | LINUX_PROT_WRITE) as u8;
+    let mut allowed = false;
+    crate::memory::vma::edit_maps(pd, |maps| {
+        allowed = maps.regions.iter().any(|m| {
+            m.start <= src && m.end >= src + len && !m.shared && m.name.is_none() && m.prot == prot
+        });
+    });
+    if !allowed {
+        return linux_err(EACCES);
+    }
+    let Some(bytes) = handlers::helpers::copy_user_bytes(src, len as usize, 65536) else {
+        return linux_err(EFAULT);
+    };
+    let dst = handlers::map_thread_storage(size, true);
+    if dst == u64::MAX {
+        return linux_err(ENOMEM);
+    }
+    if !handlers::helpers::copy_to_user_bytes(dst, &bytes, 65536) {
+        let _ = linux_munmap(dst, size);
+        return linux_err(EFAULT);
+    }
+    let result = linux_munmap(src, len);
+    if linux_is_err(result) {
+        let _ = linux_munmap(dst, size);
+        return result;
+    }
+    crate::memory::vma::edit_maps(pd, |maps| {
+        maps.insert(dst, size, prot, false, 0, None);
+    });
+    crate::memory::pager::track(dst, size);
+    dst
+}
+
 // The Android linker publishes CFI shadow pages by moving a read-only
 // anonymous mapping over an equally sized read-only reservation.
 #[cfg(target_arch = "x86_64")]
@@ -316,6 +363,8 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return 0;
         }
         LINUX_SYS_ARCH_PRCTL => regs.rdi == LINUX_ARCH_SET_FS && regs.rsi < (1u64 << 47),
+        #[cfg(target_arch = "x86_64")]
+        LINUX_SYS_MREMAP if regs.r10 == 1 => return grow_private(regs),
         #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MREMAP => return remap_readonly(regs),
         LINUX_SYS_MPROTECT => regs.rdx & !(LINUX_PROT_READ | LINUX_PROT_WRITE) == 0,

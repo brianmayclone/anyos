@@ -125,7 +125,17 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   CHECK(mremap(src, 4096, 8192, move, dst) == MAP_FAILED);
   CHECK(mremap(src, 4096, 4096, move, dst) == dst);
   CHECK(dst[0] == 17 && dst[4095] == 93);
-  CHECK(munmap(dst, 4096) == 0);
+  // Bionic's writable exit-handler array uses MAYMOVE without a fixed
+  // destination. Verify the old bytes and the new zero-filled tail.
+  CHECK(mremap(dst, 4096, 8192, MREMAP_MAYMOVE) == MAP_FAILED);
+  CHECK(mprotect(dst, 4096, PROT_READ | PROT_WRITE) == 0);
+  unsigned char *grown = mremap(dst, 4096, 8192, MREMAP_MAYMOVE);
+  CHECK(grown != MAP_FAILED && grown[0] == 17 && grown[4095] == 93);
+  CHECK(grown[4096] == 0 && grown[8191] == 0);
+  grown[8191] = 45;
+  CHECK(mremap(grown, 8192, 131072, MREMAP_MAYMOVE) == MAP_FAILED);
+  CHECK(grown[8191] == 45);
+  CHECK(munmap(grown, 8192) == 0);
 #ifdef SERVER
   int dummy = 0;
   CHECK(ioctl(fd, BINDER_SET_CONTEXT_MGR, &dummy) == 0);
