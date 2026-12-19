@@ -12,6 +12,7 @@ enum { FIRST_ATOM = 0xc000, COUNT = 128 };
 typedef struct {
     Extended wc;
     unsigned char *extra;
+    int unicode;
     u16 name[256], menu[256];
 } Class;
 static Class classes[COUNT];

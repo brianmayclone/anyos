@@ -157,6 +157,9 @@ int main(void) {
   assert(screen && other && screen != other && GetDeviceCaps(screen, 88) == 144);
   Rect clip_bounds;
   assert(GetClipBox(screen, &clip_bounds) == 2 && clip_bounds.right == 1024 && clip_bounds.bottom == 768);
+  assert(GetNearestColor(screen, 0x02123456) == 0x123456);
+  assert(!GetNearestColor(screen, 0));
+  assert(GetNearestColor(0, 0) == UINT32_MAX && error == 6);
   assert(GetObjectType(screen) == 3 && GetObjectType(other) == 3);
   assert(DeleteDC(screen) && DeleteDC(other) && !GetDeviceCaps(screen, 88));
   assert(!CreateDCA("printer", NULL, NULL, NULL));
@@ -226,6 +229,8 @@ int main(void) {
     assert(DeleteObject(empty) && !CreateBitmap(-1, 2, 1, 1, bits) && !CreateBitmap(1, 1, 2, 1, bits));
     Handle prev_a = SelectObject(a, mono), prev_b = SelectObject(b, color);
     assert(prev_a && prev_b && !DeleteObject(mono));
+    assert(GetNearestColor(a, 0x7f7f7f) == 0 && GetNearestColor(a, 0x808080) == 0xffffff);
+    assert(GetNearestColor(b, 0x123456) == 0x123456);
     Color old_text = SetTextColor(b, 0x112233), old_bg = SetBkColor(b, 0xaaff33);
     assert(BitBlt(b, 0, 0, 17, 2, a, 0, 0, SRCCOPY));
     assert(GetPixel(b, 0, 0) == 0xaaff33 && GetPixel(b, 1, 0) == 0x112233 &&

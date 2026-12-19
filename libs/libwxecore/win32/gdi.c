@@ -96,6 +96,10 @@ int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
 int WIN(GetDeviceCaps, 8) GetDeviceCaps(u32 handle, int cap) {
     return context(handle) ? wxe_call(0x144, cap, 0, 0, 0) : 0;
 }
+// PE32 display surfaces are true colour.
+u32 WIN(GetNearestColor, 8) GetNearestColor(u32 handle, u32 color) {
+    return context(handle) ? color & 0xffffff : UINT32_MAX;
+}
 static Rect screen_rect(void) {
     return (Rect){0, 0, wxe_call(0x144, 8, 0, 0, 0), wxe_call(0x144, 10, 0, 0, 0)};
 }

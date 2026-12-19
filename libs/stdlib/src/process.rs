@@ -657,6 +657,12 @@ pub fn publish_desktop_session(active: bool) {
     syscall1(SYS_DESKTOP_SESSION, if active { 1 } else { 2 });
 }
 
+/// Notify native listeners after a clipboard write succeeds. Only the
+/// compositor can advance the active desktop's sequence.
+pub fn publish_clipboard_change() {
+    syscall1(SYS_DESKTOP_SESSION, 6);
+}
+
 /// Generation of the most recently composited frame. Wraps naturally.
 pub fn desktop_frame() -> u32 {
     syscall1(SYS_DESKTOP_SESSION, 3)

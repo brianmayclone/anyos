@@ -23,9 +23,14 @@ fn pair(hi: u64, lo: u64) -> u64 {
 }
 
 pub(super) struct Section {
-    data: vfs::shm::Object,
+    data: Backing,
     writer: Option<Writer>,
     writable: bool,
+}
+
+enum Backing {
+    Fixed(vfs::shm::Object),
+    Reserved(u64, Arc<vma::reservation::SharedPages>),
 }
 
 struct Writer(u32);
@@ -67,7 +72,8 @@ pub(super) fn open(regs: &SyscallRegs, nr: u32) -> Result<u64, u32> {
     if matches!(nr, CREATE | CREATE_A) {
         return create(regs, nr == CREATE);
     }
-    let access = security::Kind::Section.access(regs.r10 as u32)
+    let access = security::Kind::Section
+        .access(regs.r10 as u32)
         .filter(|mask| mask & 6 != 0)
         .ok_or(87u32)?;
     let name = handles::object_name(regs.r8, nr == OPEN)?;
@@ -76,12 +82,21 @@ pub(super) fn open(regs: &SyscallRegs, nr: u32) -> Result<u64, u32> {
 }
 
 fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
+    const SEC_RESERVE: u32 = 0x0400_0000;
     const SEC_COMMIT: u32 = 0x0800_0000;
     const SEC_IMAGE: u32 = 0x0100_0000;
     const SEC_IMAGE_NO_EXECUTE: u32 = 0x1100_0000;
     let flags = regs.r8 as u32;
     let image = matches!(flags & !2, SEC_IMAGE | SEC_IMAGE_NO_EXECUTE) && flags & 2 != 0;
-    let protection = if image { 2 } else { flags & !SEC_COMMIT };
+    let reserved = flags & SEC_RESERVE != 0;
+    if reserved && flags & SEC_COMMIT != 0 {
+        return Err(87);
+    }
+    let protection = if image {
+        2
+    } else {
+        flags & !(SEC_COMMIT | SEC_RESERVE)
+    };
     if !matches!(protection, 2 | 4) {
         return Err(87);
     }
@@ -113,9 +128,21 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
         if limit == 0 {
             return Err(87);
         }
-        (vfs::shm::Object::zeroed(limit).map_err(|_| 8u32)?, None)
+        if reserved {
+            if limit > vfs::shm::MAX_SHM_BYTES {
+                return Err(8);
+            }
+            let pages = vma::reservation::SharedPages::new(limit).ok_or(8u32)?;
+            (Backing::Reserved(limit, pages), None)
+        } else {
+            (
+                Backing::Fixed(vfs::shm::Object::zeroed(limit).map_err(|_| 8u32)?),
+                None,
+            )
+        }
     } else {
-        file_section(regs.r10, limit, writable, image)?
+        let (data, writer) = file_section(regs.r10, limit, writable, image)?;
+        (Backing::Fixed(data), writer)
     };
     let section = Arc::new(Section {
         data,
@@ -127,7 +154,11 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
         return publish(object, inherit, 0);
     };
     let (object, existed) = handles::named_object(name, kind, access, || {
-        Ok((object, handles::WeakObject::Section(Arc::downgrade(&section)), policy))
+        Ok((
+            object,
+            handles::WeakObject::Section(Arc::downgrade(&section)),
+            policy,
+        ))
     })?;
     publish(object, inherit, if existed { 183 } else { 0 })
 }
@@ -161,7 +192,10 @@ fn file_section(
     if image {
         // Keep the existing file pin and read permission check. MapViewOfFile
         // maps these immutable frames with the regular read-only NX flags.
-        return Ok((crate::task::loader::windows_inspection_image(id, len)?, None));
+        return Ok((
+            crate::task::loader::windows_inspection_image(id, len)?,
+            None,
+        ));
     }
     let data =
         vfs::shm::Object::load(id, if limit == 0 { len } else { limit }).map_err(|_| 8u32)?;
@@ -197,7 +231,11 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
         return None;
     };
     let offset = pair(regs.r8, regs.r9);
-    let remain = section.data.size.checked_sub(offset)?;
+    let capacity = match &section.data {
+        Backing::Fixed(data) => data.size,
+        Backing::Reserved(limit, _) => *limit,
+    };
+    let remain = capacity.checked_sub(offset)?;
     let bytes = match stack_arg(regs, 5)? {
         0 => remain,
         n => n,
@@ -222,19 +260,57 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
     }
     let size = align_up(bytes, PAGE_SIZE);
     let pd = scheduler::current_thread_page_directory()?;
-    let total = size + GRANULARITY - PAGE_SIZE;
-    // A PE32 view must be addressable by the caller. Truncating a
-    // high mapping would also leak its reservation and frame references.
-    let start = if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386
-    {
-        vma::alloc_region(pd, u32::try_from(total).ok()?).map(u64::from)
-    } else {
-        vma::alloc_region64(pd, total)
+    let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    let base = match &section.data {
+        Backing::Fixed(data) => map_fixed(pd, size, data, offset, writable, narrow),
+        Backing::Reserved(_, pages) => {
+            vma::reservation::map_shared(pd, size, pages.clone(), offset, writable, narrow)
+        }
     }
     .or_else(|| {
         write_user_u32(last_error_address(), 8);
         None
     })?;
+    let view = View {
+        base,
+        size,
+        offset,
+        bytes,
+        busy: false,
+        section,
+        writable,
+    };
+    if with_views(|views| {
+        views.try_reserve(1).ok()?;
+        views.push(view.clone());
+        Some(())
+    })
+    .flatten()
+    .is_none()
+    {
+        view.unmap();
+        write_user_u32(last_error_address(), 8);
+        return None;
+    }
+    Some(base)
+}
+
+fn map_fixed(
+    pd: crate::memory::address::PhysAddr,
+    size: u64,
+    data: &vfs::shm::Object,
+    offset: u64,
+    writable: bool,
+    narrow: bool,
+) -> Option<u64> {
+    let total = size + GRANULARITY - PAGE_SIZE;
+    // A PE32 view must be addressable by the caller. Truncating a
+    // high mapping would also leak its reservation and frame references.
+    let start = if narrow {
+        vma::alloc_region(pd, u32::try_from(total).ok()?).map(u64::from)
+    } else {
+        vma::alloc_region64(pd, total)
+    }?;
     let base = align_up(start, GRANULARITY);
     vma::free_region64(pd, start, base - start);
     vma::free_region64(pd, base + size, start + total - (base + size));
@@ -248,7 +324,7 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
         }
         | virtual_mem::page_nx_flag();
     for off in (0..size).step_by(PAGE_SIZE as usize) {
-        let frame = section.data.frames()[((offset + off) / PAGE_SIZE) as usize];
+        let frame = data.frames()[((offset + off) / PAGE_SIZE) as usize];
         let pinned = virtual_mem::retain_shared_frame(frame);
         if !pinned || !virtual_mem::map_page(VirtAddr::new(base + off), frame, flags) {
             if pinned {
@@ -260,29 +336,18 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
         }
     }
     scheduler::adjust_current_user_pages((size / PAGE_SIZE) as i32);
-    if with_views(|views| {
-        views.try_reserve(1).ok()?;
-        views.push(View {
-            base,
-            size,
-            offset,
-            bytes,
-            busy: false,
-            section: section.clone(),
-            writable,
-        });
-        Some(())
-    })
-    .flatten()
-    .is_none()
-    {
-        unmap(base, size);
-        return None;
-    }
     Some(base)
 }
 
 impl View {
+    fn unmap(&self) -> bool {
+        match &self.section.data {
+            Backing::Fixed(_) => unmap(self.base, self.size),
+            Backing::Reserved(..) => scheduler::current_thread_page_directory()
+                .is_some_and(|pd| vma::reservation::unmap_shared(pd, self.base)),
+        }
+    }
+
     // The pinned object survives CloseHandle. Only persist dirty pages and
     // never copy the zero-filled tail past the requested file range.
     fn flush(&self, start: u64, end: u64) -> Option<()> {
@@ -292,6 +357,9 @@ impl View {
         let Some(Writer(id)) = self.section.writer.as_ref() else {
             return Some(()); // Anonymous views already share physical frames.
         };
+        let Backing::Fixed(data) = &self.section.data else {
+            return None;
+        };
         let id = *id;
         let mut buf = alloc::vec![0u8; PAGE_SIZE as usize];
         for off in (start & !(PAGE_SIZE - 1)..end).step_by(PAGE_SIZE as usize) {
@@ -300,7 +368,7 @@ impl View {
             }
             let n = (self.bytes - off).min(PAGE_SIZE) as usize;
             let pos = self.offset + off;
-            let frame = self.section.data.frames()[(pos / PAGE_SIZE) as usize];
+            let frame = data.frames()[(pos / PAGE_SIZE) as usize];
             let src = crate::memory::physmap::phys_to_virt(frame)?;
             // SAFETY: the Arc pins this frame throughout the copy. Disk I/O
             // gets a kernel-owned snapshot, never a borrowed user slice.
@@ -337,7 +405,7 @@ fn writeback(addr: u64, count: u64, remove: bool) -> Result<u64, u32> {
     let end = if count == 0 { v.bytes } else { start + count };
     let result = if v.flush(start, end).is_none() {
         Err(29)
-    } else if remove && !unmap(v.base, v.size) {
+    } else if remove && !v.unmap() {
         Err(487)
     } else {
         Ok(1)

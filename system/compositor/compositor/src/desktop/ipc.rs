@@ -678,6 +678,7 @@ impl Desktop {
                     self.clipboard_html = Vec::new();
                 }
                 anyos_std::ipc::shm_unmap(shm_id);
+                anyos_std::process::publish_clipboard_change();
                 None
             }
             proto::CMD_GET_CLIPBOARD => {

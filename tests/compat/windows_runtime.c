@@ -345,6 +345,19 @@ static void test_cpu_times(void) {
         GetThreadTimes(thread, &start, &end, &kernel, NULL) || GetLastError() != 87)
         ExitProcess(2334);
 
+    uintptr_t (*open_process)(unsigned, int, unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "OpenProcess");
+    uintptr_t h = open_process ? open_process(0x400, 0, GetCurrentProcessId()) : 0, copy;
+    if (!h || !GetProcessTimes(h, &other, &end, &kernel, &user) || other != start || end ||
+        !DuplicateHandle(process, h, process, &copy, 0x1000, 0, 0) || !CloseHandle(h) ||
+        GetProcessTimes(h, &other, &end, &kernel, &user) || GetLastError() != 6 ||
+        !GetProcessTimes(copy, &other, &end, &kernel, &user) || other != start || !CloseHandle(copy))
+        ExitProcess(2336);
+    h = open_process(0x100000, 0, GetCurrentProcessId());
+    if (!h || GetProcessTimes(h, &other, &end, &kernel, &user) ||
+        GetLastError() != 5 || !CloseHandle(h))
+        ExitProcess(2337);
+
     uint64_t snapshot[3];
     snapshot[0] = other;
     unsigned id, code;

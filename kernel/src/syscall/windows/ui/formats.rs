@@ -73,3 +73,68 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         0
     }) as u64
 }
+
+// No clipboard data crosses the kernel. A registration belongs to the
+// window, so destroying the HWND automatically cancels the subscription.
+pub(super) fn listener(pd: u64, nr: u32, hwnd: u64) -> Result<u64, u32> {
+    let active = crate::syscall::handlers::sys_desktop_session(0);
+    let mut table = WXE_PROCESSES.lock();
+    let p = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
+    let sequence = if p.ui.session == active {
+        crate::syscall::handlers::desktop_clipboard_sequence(active)
+    } else {
+        0
+    };
+    if nr == CLIPBOARD_SEQUENCE {
+        return Ok(sequence as u64);
+    }
+    let watch = if hwnd >= HELPER_BASE {
+        p.helper_windows.get_mut((hwnd - HELPER_BASE) as usize)
+            .and_then(Option::as_mut)
+            .map(|w| &mut w.clipboard_seen)
+    } else if hwnd >= 0x4000_0000 {
+        p.ui.children.iter_mut().find(|child| child.hwnd as u64 == hwnd)
+            .map(|child| &mut child.clipboard_seen)
+    } else {
+        p.ui.windows.iter_mut()
+            .find(|w| w.shm as u64 == hwnd && hwnd != 0 && !w.close_sent && w.quit.is_none())
+            .map(|w| &mut w.clipboard_seen)
+    }.ok_or(1400u32)?;
+    if nr == CLIPBOARD_LISTEN {
+        if sequence == 0 { return Err(5); }
+        if watch.is_some() { return Err(87); }
+        *watch = Some(sequence);
+        p.ui.clipboard_watched = true;
+    } else if watch.take().is_none() {
+        return Err(87);
+    }
+    Ok(1)
+}
+
+// The guest queues this message on the owning thread before applying
+// PeekMessage filters. Bursts coalesce to the latest clipboard contents.
+pub(super) fn poll(pd: u64, session: u32, ptr: u64) -> Option<u64> {
+    let current = crate::syscall::handlers::desktop_clipboard_sequence(session);
+    if current == 0 { return None; }
+    let owner = scheduler::current_tid();
+    let mut table = WXE_PROCESSES.lock();
+    let p = table.iter_mut().find(|p| p.pd == pd)?;
+    let roots = p.ui.windows.iter_mut()
+        .filter(|w| w.owner == owner && !w.close_sent && w.quit.is_none())
+        .map(|w| (w.shm, &mut w.clipboard_seen));
+    let children = p.ui.children.iter_mut()
+        .filter(|w| w.owner == owner)
+        .map(|w| (w.hwnd, &mut w.clipboard_seen));
+    let helpers = p.helper_windows.iter_mut().enumerate().filter_map(|(i, slot)| {
+        let w = slot.as_mut().filter(|w| w.owner == owner)?;
+        Some((HELPER_BASE as u32 + i as u32, &mut w.clipboard_seen))
+    });
+    let hwnd = roots.chain(children).chain(helpers).find_map(|(hwnd, seen)| {
+        let last = seen.as_mut()?;
+        if *last == current { return None; }
+        *last = current;
+        Some(hwnd)
+    })?;
+    drop(table);
+    Some(copy_message(ptr, hwnd, 0x031d, 0, 0)) // WM_CLIPBOARDUPDATE
+}

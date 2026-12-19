@@ -160,7 +160,8 @@ pub(crate) fn map(
     } else if prot & 2 != 0 {
         flags |= PAGE_WRITABLE;
     }
-    let mapped = super::super::vma::with_live_mmap(pd, va, |_| {
+    let mapped = super::super::vma::with_live_mmap(pd, va, |_, shared| {
+        if shared.is_some() { return None; }
         let virt = VirtAddr::new(va);
         let saved = lock_page_table_mutation();
         let ok = read_pte(virt) == 0 && map_page_locked(virt, frame, flags);

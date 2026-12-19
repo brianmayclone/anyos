@@ -575,6 +575,27 @@ int WIN(IsBadWritePtr, 8) IsBadWritePtr(void *p, u32 bytes) {
     return (bytes && bytes - 1 > ~U(p)) || wxe_call(0x2fd, U(p), bytes, 0, 0);
 }
 
+// The WXE gate marshals pointers to 64-bit NT locals, even for i386.
+// Pass the current process and let the kernel select a low VMA.
+void *WIN(VirtualAlloc, 16) VirtualAlloc(void *address, u32 bytes, u32 kind, u32 protection) {
+    uint64_t base = U(address), size = bytes;
+    u32 status = wxe_call8(9, 0, U(&base), 0, U(&size), kind, protection, 0, 0);
+    if (status) {
+        SetLastError(status == 0xc0000017 ? 8 : status == 0xc000000d ? 87 : 487);
+        return NULL;
+    }
+    return PTR(base);
+}
+
+int WIN(VirtualFree, 12) VirtualFree(void *address, u32 bytes, u32 kind) {
+    uint64_t base = U(address), size = bytes;
+    if (wxe_call(10, 0, U(&base), U(&size), kind)) {
+        SetLastError(kind == 0x8000 && !bytes ? 487 : 87);
+        return 0;
+    }
+    return 1;
+}
+
 u32 WIN(VirtualQuery, 12) VirtualQuery(const void *p, u32 *out, u32 bytes) {
     u32 wide[12];
     if (!out || bytes < 28) {
@@ -1035,7 +1056,11 @@ int WIN(GetThreadTimes, 20) GetThreadTimes(u32 h, uint64_t *c, uint64_t *e, uint
     return times(h, GetCurrentThread(), c, e, k, u);
 }
 int WIN(GetProcessTimes, 20) GetProcessTimes(u32 h, uint64_t *c, uint64_t *e, uint64_t *k, uint64_t *u) {
-    return times(h, GetCurrentProcess(), c, e, k, u);
+    // Validate an opened or duplicated handle before using this process's
+    // startup timestamp. The kernel checks identity and query rights.
+    if (h != GetCurrentProcess() && !wxe_call(0x2dd, h, 1, 0, 0))
+        return 0;
+    return times(GetCurrentProcess(), GetCurrentProcess(), c, e, k, u);
 }
 uint64_t WIN(GetTickCount64, 0) GetTickCount64(void) {
     int64_t ticks;

@@ -398,19 +398,16 @@ pub fn set_mmap_hint(pd: PhysAddr, hint: u32) {
 pub(super) fn with_live_mmap<T>(
     pd: PhysAddr,
     addr: u64,
-    f: impl FnOnce(Option<u8>) -> Option<T>,
+    f: impl FnOnce(Option<u8>, Option<PhysAddr>) -> Option<T>,
 ) -> Option<T> {
     let reg = VMA_REGISTRY.lock();
     let proc = reg.iter().find(|p| p.pd == pd)?;
     let index = proc.reservations.partition_point(|r| r.end <= addr);
     if let Some(r) = proc.reservations.get(index) {
         if r.base <= addr {
-            if r.releasing || !r.committed.contains(addr) || !proc.vmas.contains(addr) {
-                return None;
-            }
-            // WXE anonymous reservations are non-executable by default.
-            // Only a new explicitly executable allocation can opt in.
-            return f(Some(if r.initial == 0x40 { 7 } else { 3 }));
+            if !proc.vmas.contains(addr) { return None; }
+            let (protection, shared) = r.fault(addr)?;
+            return f(Some(protection), shared);
         }
     }
     if !proc.vmas.contains(addr) {
@@ -420,7 +417,7 @@ pub(super) fn with_live_mmap<T>(
     // current access mask under the same lock as the liveness check.
     let regions = &proc.maps.regions;
     let i = regions.partition_point(|m| m.end <= addr);
-    f(regions.get(i).filter(|m| m.start <= addr).map(|m| m.prot))
+    f(regions.get(i).filter(|m| m.start <= addr).map(|m| m.prot), None)
 }
 
 /// Return true if `addr` lies inside a live mmap VMA for `pd`.

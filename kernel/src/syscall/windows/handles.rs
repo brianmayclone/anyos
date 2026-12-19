@@ -234,7 +234,7 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     }
     match mode {
         0 => u64::from(pid),
-        // The token API implements only the caller's own identity.
+        // Identity-bound queries (tokens and CPU times) are limited to the caller.
         1 => {
             if current_identity().is_some_and(|(_, me)| Arc::ptr_eq(&status, &me)) {
                 1

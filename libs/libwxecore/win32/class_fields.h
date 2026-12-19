@@ -227,3 +227,23 @@ int WIN(GetClassInfoExA, 12) GetClassInfoExA(Handle instance, const char *key, E
 int WIN(GetClassInfoExW, 12) GetClassInfoExW(Handle instance, const u16 *key, Extended *out) {
     return query_class(instance, key, out, 1, 1);
 }
+
+u32 __stdcall GetWindowThreadProcessId(Handle, u32 *);
+
+// The A/W choice belongs to the registered procedure. Applications can
+// create a window using either spelling of CreateWindowEx with the same atom.
+int WIN(IsWindowUnicode, 4) IsWindowUnicode(Handle hwnd) {
+    lock();
+    u32 index = WxeWindowClassAtom(hwnd, 1) - FIRST_ATOM;
+    if (index < COUNT && classes[index].wc.proc) {
+        int wide = classes[index].unicode;
+        unlock();
+        return wide;
+    }
+    unlock();
+    // Native controls have no PE class binding and use Unicode internally.
+    if (hwnd && GetWindowThreadProcessId(hwnd, NULL))
+        return 1;
+    SetLastError(1400);
+    return 0;
+}

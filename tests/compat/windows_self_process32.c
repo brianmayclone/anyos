@@ -19,6 +19,7 @@ API int Process32NextW(U, ProcessEntry *);
 API U GetCurrentProcessId(void);
 API U OpenProcess(U, int, U);
 API U GetProcessId(U);
+API int GetProcessTimes(U, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
 API int GetExitCodeProcess(U, U *);
 API int OpenProcessToken(U, U, U *);
 API int DuplicateHandle(U, U, U, U *, U, int, U);
@@ -86,16 +87,22 @@ void mainCRTStartup(void) {
     if (!h || GetProcessId(h) != pid || !GetExitCodeProcess(h, &code) || code != 259 ||
         !OpenProcessToken(h, 8, &token))
         ExitProcess(2);
+    uint64_t start, other, end, kernel, user;
+    if (!GetProcessTimes(h, &start, &end, &kernel, &user) || !start || end)
+        ExitProcess(16);
     check_account(token);
     if (!CloseHandle(token) || WaitForSingleObject(h, 0) != UINT32_MAX || GetLastError() != 5 ||
         DuplicateHandle(UINT32_MAX, h, UINT32_MAX, &copy, 0x100000, 0, 0))
         ExitProcess(3);
     if (!DuplicateHandle(UINT32_MAX, h, UINT32_MAX, &copy, 0x1000, 0, 0) ||
         !CloseHandle(h) || GetProcessId(h) || GetLastError() != 6 ||
+        GetProcessTimes(h, &other, &end, &kernel, &user) || GetLastError() != 6 ||
+        !GetProcessTimes(copy, &other, &end, &kernel, &user) || other != start ||
         GetProcessId(copy) != pid || !CloseHandle(copy))
         ExitProcess(4);
     h = OpenProcess(0x100000, 0, pid);
     if (!h || WaitForSingleObject(h, 0) != 258 || GetProcessId(h) || GetLastError() != 5 ||
+        GetProcessTimes(h, &other, &end, &kernel, &user) || GetLastError() != 5 ||
         OpenProcessToken(h, 8, &token) || GetLastError() != 5 || !CloseHandle(h))
         ExitProcess(5);
     W host[257];

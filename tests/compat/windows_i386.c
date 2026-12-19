@@ -1403,6 +1403,16 @@ static int window_test(void) {
         ancestor(popup, 2) || GetLastError() != 1400 || touch(popup, 1) || GetLastError() != 1400)
         return 0;
     u32 peer = CreateWindowExW(0, wc[10], L"peer", 0, 0, 0, 0, 0, ~2u, 0, loaded, 0);
+    u32 listener_user = GetModuleHandleA("user32.dll");
+    int (__stdcall *unicode)(u32) = GetProcAddress(listener_user, "IsWindowUnicode");
+    if (!unicode || !unicode(peer) || unicode(0) || GetLastError() != 1400)
+        return 0;
+    int (__stdcall *listen)(u32) = GetProcAddress(listener_user, "AddClipboardFormatListener");
+    int (__stdcall *unlisten)(u32) = GetProcAddress(listener_user, "RemoveClipboardFormatListener");
+    u32 (__stdcall *sequence)(void) = GetProcAddress(listener_user, "GetClipboardSequenceNumber");
+    if (!listen || !unlisten || !sequence || !sequence() || listen(0) || GetLastError() != 1400 ||
+        !listen(peer) || listen(peer) || !unlisten(peer) || unlisten(peer) || !listen(peer))
+        return 0;
     u32 wts = LoadLibraryExA("wtsapi32.dll", 0, 0x800);
     int (__stdcall *watch)(u32, u32) = GetProcAddress(wts, "WTSRegisterSessionNotification");
     int (__stdcall *unwatch)(u32) = GetProcAddress(wts, "WTSUnRegisterSessionNotification");
@@ -1417,7 +1427,7 @@ static int window_test(void) {
         GetWindowLongW(peer, 0) != 0x90000007 || GetWindowLongW(h, 0) != 0xabcde123 ||
         SetWindowLongA(h, 5, 0x44332211) || GetWindowLongW(h, 4) != 0x33221100 ||
         SetWindowLongW(h, 6, 9) || GetLastError() != 1413 || GetWindowLongA(h, 5) != 0x44332211 ||
-        GetWindowLongW(h, 0x7fffffff) || GetLastError() != 1413 || !DestroyWindow(peer))
+        GetWindowLongW(h, 0x7fffffff) || GetLastError() != 1413 || !DestroyWindow(peer) || unlisten(peer))
         return 0;
     u32 pending[7];
     if (!h || GetWindowLongW(h, -4) != (u32)window_proc || GetWindowLongA(h, -6) != loaded ||

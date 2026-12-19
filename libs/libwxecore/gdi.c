@@ -1256,6 +1256,24 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
 #include "textmetrics.h"
 IMPORT void SetLastError(unsigned);
 
+EXPORT Color GetNearestColor(Handle id, Color color) {
+  // Avoid allocating a backing surface just to query a display's format.
+  Context *d = &contexts[id % DCS];
+  if (!id || (d->id != id && !is_display_dc(id))) {
+    SetLastError(6);
+    return UINT32_MAX;
+  }
+  if (d->id == id && !d->screen && !d->window) {
+    Object *bitmap = d->selected[BITMAP];
+    if (bitmap == &objects[DEFAULT_BITMAP] || bitmap->monochrome) {
+      // The midpoint between black and white in RGB space is R+G+B = 382.5.
+      unsigned sum = (color & 255) + ((color >> 8) & 255) + ((color >> 16) & 255);
+      return sum >= 383 ? 0xffffff : 0;
+    }
+  }
+  return color & 0xffffff;
+}
+
 // HRGNs share the generation and deletion rules of GDI objects. They
 // are not a DC selection slot. Keep empty regions in canonical form.
 static Rect *region(Handle id) {

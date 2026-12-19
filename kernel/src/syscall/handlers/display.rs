@@ -16,6 +16,15 @@ use core::sync::atomic::Ordering;
 // Only expose elapsed time to the system scheduler. No input data is retained.
 static LAST_DESKTOP_INPUT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
+// A single snapshot ties a content-free clipboard counter to its login.
+// A process left behind on logout must not observe the next user's changes.
+static CLIPBOARD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn desktop_clipboard_sequence(session: u32) -> u32 {
+    let value = CLIPBOARD.load(Ordering::Acquire);
+    if session != 0 && value >> 32 == session as u64 { value as u32 } else { 0 }
+}
+
 /// Only the compositor can publish the foreground user. The high half is
 /// a generation so even a logout followed by login as the same user
 /// invalidates existing remote connections. Zero means no desktop.
@@ -57,14 +66,25 @@ pub fn sys_desktop_session(op: u32) -> u32 {
             let generation = GENERATION.fetch_add(1, Ordering::Relaxed) % 65534 + 1;
             let id = generation << 16 | scheduler::current_thread_uid() as u32;
             LAST_DESKTOP_INPUT.store(super::sys_uptime_ms(), Ordering::Relaxed);
+            CLIPBOARD.store((id as u64) << 32 | 1, Ordering::Release);
             SESSION.store(id, Ordering::Release);
             id
         }
         2 => {
+            CLIPBOARD.store(0, Ordering::Release);
             SESSION.store(0, Ordering::Release);
             0
         }
         4 => FRAME.fetch_add(1, Ordering::Release).wrapping_add(1),
+        6 => {
+            // Only the compositor reaches this branch. Zero is reserved
+            // for callers without an active desktop.
+            let id = SESSION.load(Ordering::Acquire);
+            if id == 0 { return 0; }
+            let next = desktop_clipboard_sequence(id).wrapping_add(1).max(1);
+            CLIPBOARD.store((id as u64) << 32 | next as u64, Ordering::Release);
+            next
+        }
         _ => 0,
     }
 }

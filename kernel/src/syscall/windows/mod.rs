@@ -399,7 +399,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             let process = nr == 0x0304;
             let expected = if process { u64::MAX } else { u64::MAX - 1 };
             let user = stack_arg(regs, 5).unwrap_or(0);
-            let error = if a1 != expected {
+            // Real process handles require query rights and must identify
+            // this process. Preserve the handle table's precise error.
+            if process && a1 != expected && handles::process_query(a1, 1, 0) == 0 {
+                return 0;
+            }
+            let error = if !process && a1 != expected {
                 6 // ERROR_INVALID_HANDLE
             } else if [a2, a3, a4, user].contains(&0) {
                 87 // ERROR_INVALID_PARAMETER
@@ -1080,6 +1085,11 @@ fn nt_allocate_virtual_memory(
         return STATUS_ACCESS_VIOLATION;
     };
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
+    let narrow = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    if narrow && (base > u32::MAX as u64 || size > (1u64 << 32) - base ||
+        !matches!(protect, 1 | 2 | 4)) {
+        return STATUS_INVALID_PARAMETER;
+    }
     if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) ||
         (kind & 0x1000 != 0 && protect != 4 && !(kind == 0x3000 && protect == 0x40)) ||
         (kind == 0x2000 && protect == 0x40) {
@@ -1101,7 +1111,7 @@ fn nt_allocate_virtual_memory(
                 return STATUS_INVALID_PARAMETER;
             }
         }
-        let Some(addr) = reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0) else {
+        let Some(addr) = reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0, narrow) else {
             return STATUS_NO_MEMORY;
         };
         addr
@@ -1198,12 +1208,16 @@ fn image_protection(page: u64) -> u32 {
 // padding have owners even before any physical pages are populated.
 #[cfg(target_arch = "x86_64")]
 fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
-    const LIMIT: u64 = (1 << 47) - 65536;
-    if len < 48 || page >= LIMIT {
+    let limit = if crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
+        (1u64 << 32) - 65536
+    } else {
+        (1u64 << 47) - 65536
+    };
+    if len < 48 || page >= limit {
         return 0;
     }
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return 0 };
-    let Some(end) = crate::memory::vma::gap_end(pd, page, LIMIT) else { return 0 };
+    let Some(end) = crate::memory::vma::gap_end(pd, page, limit) else { return 0 };
     let Some(proc_pd) = current_process_pd() else { return 0 };
     let end = {
         let table = WXE_PROCESSES.lock();
@@ -1223,7 +1237,7 @@ fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
 
 fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
     let page = address & !(PAGE_SIZE - 1);
-    if let Some((allocation, end, initial, committed)) = crate::task::scheduler::current_thread_page_directory()
+    if let Some((allocation, end, initial, committed, mapped)) = crate::task::scheduler::current_thread_page_directory()
         .and_then(|pd| crate::memory::vma::reservation::query(pd, page)) {
         if len < 48 { return 0; }
         let mut info = [0; 48];
@@ -1232,8 +1246,8 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         info[16..20].copy_from_slice(&initial.to_le_bytes());
         info[24..32].copy_from_slice(&(end - page).to_le_bytes());
         info[32..36].copy_from_slice(&(if committed { 0x1000u32 } else { 0x2000 }).to_le_bytes());
-        if committed { info[36] = if initial == 0x40 { 0x40 } else { 4 }; }
-        info[40..44].copy_from_slice(&0x20000u32.to_le_bytes());
+        if committed { info[36] = if mapped || initial == 0x40 { initial as u8 } else { 4 }; }
+        info[40..44].copy_from_slice(&(if mapped { 0x40000u32 } else { 0x20000 }).to_le_bytes());
         return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
     }
     let Some((allocation, end)) = image_region(address) else {

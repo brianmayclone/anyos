@@ -255,6 +255,21 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
                                   -20, 0x8001f, 0x80023, 0x8000f, 0, 0, 0, (void *)test_key);
     ProbeMessage msg;
     int r[4];
+    int (*listen)(uintptr_t) = GetProcAddress(user, "AddClipboardFormatListener");
+    int (*unlisten)(uintptr_t) = GetProcAddress(user, "RemoveClipboardFormatListener");
+    unsigned (*sequence)(void) = GetProcAddress(user, "GetClipboardSequenceNumber");
+    if (!listen || !unlisten || !sequence || !sequence() || listen(0) || GetLastError() != 1400 ||
+        !listen(h) || listen(h) || !unlisten(h) || unlisten(h) || !listen(h))
+        return 0;
+    int (*unicode)(uintptr_t) = GetProcAddress(user, "IsWindowUnicode");
+    uint16_t (*register_a)(const void *) = GetProcAddress(user, "RegisterClassExA");
+    static const uintptr_t ansi[10] = {80, (uintptr_t)window_proc, 0, 0, 0, 0, 0, 0,
+                                       (uintptr_t)"WXE64Ansi", 0};
+    uint16_t a = register_a ? register_a(ansi) : 0;
+    uintptr_t peer = a ? CreateWindowExW(0, a, L"", 0, 0, 0, 0, 0, UINTPTR_MAX - 2, 0, 0, NULL) : 0;
+    if (!unicode || !unicode(h) || !peer || unicode(peer) || !DestroyWindow(peer) ||
+        !remove_class((const Unit *)(uintptr_t)a, 0) || unicode(peer) || GetLastError() != 1400)
+        return 0;
     int (*pointer_watch)(uintptr_t, int) = GetProcAddress(user, "RegisterPointerDeviceNotifications");
     if (!pointer_watch || pointer_watch(0, 0) || GetLastError() != 1400 ||
         !pointer_watch(h, 0) || !pointer_watch(h, 1) || PeekMessageW(&msg, h, 0x238, 0x23a, 1))
@@ -277,7 +292,7 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
         visible(h) || ShowWindow(h, 5) || visible(h) || dc(h) ||
         !PostMessageW(h, 0x401, test_key, 7) || !PeekMessageW(&msg, h, 0x401, 0x401, 1) ||
         DispatchMessageW(&msg) != test_key + 7 || !DestroyWindow(h) ||
-        helper_events != 15 || valid_window(h) || pointer_watch(h, 0) || unwatch(h) || GetLastError() != 1400)
+        helper_events != 15 || valid_window(h) || unlisten(h) || pointer_watch(h, 0) || unwatch(h) || GetLastError() != 1400)
         return 0;
     return remove_class((const Unit *)(uintptr_t)atom, 0) &&
            !info(0, (const Unit *)(uintptr_t)atom, cls) && GetLastError() == 1411;

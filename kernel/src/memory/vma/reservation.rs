@@ -1,6 +1,42 @@
-//! Anonymous reservations with separate commit and release lifetimes.
+//! Anonymous and shared reservations with separate commit and release lifetimes.
 //! Keep allocation boundaries even when the main VMA map merges neighbors.
-use super::{PhysAddr, Ranges, MMAP64_BASE, MMAP64_LIMIT, VMA_REGISTRY};
+use super::{
+    PhysAddr, Ranges, Spinlock, MMAP64_BASE, MMAP64_LIMIT, MMAP_BASE, MMAP_LIMIT, VMA_REGISTRY,
+};
+use alloc::{sync::Arc, vec::Vec};
+
+// An uncommitted page must fault even when another view has adjacent pages
+// committed. A committed page obtains its shared frame on the first fault.
+enum Page {
+    Reserved,
+    Committed,
+    Resident(PhysAddr),
+}
+#[cfg(target_arch = "x86_64")]
+impl Drop for Page {
+    fn drop(&mut self) {
+        if let Page::Resident(frame) = self {
+            crate::memory::virtual_mem::release_shared_frame(*frame);
+        }
+    }
+}
+
+pub(crate) struct SharedPages(Spinlock<Vec<Page>>);
+impl SharedPages {
+    pub(crate) fn new(size: u64) -> Option<Arc<Self>> {
+        let n = usize::try_from(size.div_ceil(4096)).ok()?;
+        let mut pages = Vec::new();
+        pages.try_reserve_exact(n).ok()?;
+        pages.resize_with(n, || Page::Reserved);
+        Some(Arc::new(Self(Spinlock::new(pages))))
+    }
+}
+
+#[derive(Clone)]
+struct SharedView {
+    pages: Arc<SharedPages>,
+    offset: usize,
+}
 
 #[derive(Clone)]
 pub(super) struct Region {
@@ -9,6 +45,63 @@ pub(super) struct Region {
     pub(super) committed: Ranges,
     pub(super) releasing: bool,
     pub(super) initial: u32,
+    shared: Option<SharedView>,
+}
+
+impl Region {
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn fault(&self, addr: u64) -> Option<(u8, Option<PhysAddr>)> {
+        if self.releasing {
+            return None;
+        }
+        let Some(view) = &self.shared else {
+            return self
+                .committed
+                .contains(addr)
+                .then_some((if self.initial == 0x40 { 7 } else { 3 }, None));
+        };
+        use crate::memory::{physical, virtual_mem};
+        let index = view.offset + ((addr - self.base) / 4096) as usize;
+        let mut pages = view.pages.0.lock();
+        let state = pages.get_mut(index)?;
+        let frame = match state {
+            Page::Reserved => return None,
+            Page::Resident(frame) => *frame,
+            Page::Committed => {
+                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+                if !virtual_mem::zero_frame(frame) {
+                    physical::free_frame(frame);
+                    return None;
+                }
+                *state = Page::Resident(frame);
+                frame
+            }
+        };
+        Some((if self.initial == 4 { 3 } else { 1 }, Some(frame)))
+    }
+}
+
+pub(crate) fn map_shared(
+    pd: PhysAddr,
+    size: u64,
+    pages: Arc<SharedPages>,
+    offset: u64,
+    writable: bool,
+    narrow: bool,
+) -> Option<u64> {
+    let offset = usize::try_from(offset / 4096).ok()?;
+    if offset.checked_add((size / 4096) as usize)? > pages.0.lock().len() {
+        return None;
+    }
+    reserve_region(
+        pd,
+        None,
+        size,
+        if writable { 4 } else { 2 },
+        false,
+        Some(SharedView { pages, offset }),
+        narrow,
+    )
 }
 
 pub(crate) fn reserve(
@@ -17,6 +110,19 @@ pub(crate) fn reserve(
     size: u64,
     initial: u32,
     commit: bool,
+    narrow: bool,
+) -> Option<u64> {
+    reserve_region(pd, preferred, size, initial, commit, None, narrow)
+}
+
+fn reserve_region(
+    pd: PhysAddr,
+    preferred: Option<u64>,
+    size: u64,
+    initial: u32,
+    commit: bool,
+    shared: Option<SharedView>,
+    narrow: bool,
 ) -> Option<u64> {
     if size == 0 || size & 4095 != 0 {
         return None;
@@ -25,7 +131,12 @@ pub(crate) fn reserve(
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let base = if let Some(base) = preferred {
         let end = base.checked_add(size)?;
-        if base < MMAP64_BASE || base & 0xffff != 0 || end > MMAP64_LIMIT {
+        let (low, high) = if narrow {
+            (MMAP_BASE, MMAP_LIMIT)
+        } else {
+            (MMAP64_BASE, MMAP64_LIMIT)
+        };
+        if base < low || base & 0xffff != 0 || end > high {
             return None;
         }
         // Never replace an existing mapping. The VMA insertion below
@@ -37,10 +148,15 @@ pub(crate) fn reserve(
         base
     } else {
         let padded = size.checked_add(0xf000)?;
+        let (low, hint, high) = if narrow {
+            (MMAP_BASE, proc.mmap_hint, MMAP_LIMIT)
+        } else {
+            (MMAP64_BASE, proc.mmap64_hint, MMAP64_LIMIT)
+        };
         let start = proc
             .vmas
-            .gap(proc.mmap64_hint, padded, MMAP64_LIMIT)
-            .or_else(|| proc.vmas.gap(MMAP64_BASE, padded, MMAP64_LIMIT))?;
+            .gap(hint, padded, high)
+            .or_else(|| proc.vmas.gap(low, padded, high))?;
         (start + 0xffff) & !0xffff
     };
     let end = base + size;
@@ -61,9 +177,12 @@ pub(crate) fn reserve(
             committed,
             releasing: false,
             initial,
+            shared,
         },
     );
-    if preferred.is_none() {
+    if narrow {
+        proc.mmap_hint = end;
+    } else if preferred.is_none() {
         proc.mmap64_hint = end;
     }
     Some(base)
@@ -84,7 +203,23 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64) -> bool {
     else {
         return false;
     };
-    if r.releasing || r.committed.0.try_reserve(2).is_err() {
+    if r.releasing {
+        return false;
+    }
+    if let Some(view) = &r.shared {
+        if r.initial != 4 {
+            return false;
+        }
+        let first = view.offset + ((start - r.base) / 4096) as usize;
+        let limit = view.offset + ((end - r.base) / 4096) as usize;
+        for page in &mut view.pages.0.lock()[first..limit] {
+            if matches!(page, Page::Reserved) {
+                *page = Page::Committed;
+            }
+        }
+        return true;
+    }
+    if r.committed.0.try_reserve(2).is_err() {
         return false;
     }
     // A repeat or overlapping commit preserves already resident frames.
@@ -92,22 +227,47 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64) -> bool {
     r.committed.insert(start, end)
 }
 
-pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, bool)> {
+pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, bool, bool)> {
     let reg = VMA_REGISTRY.lock();
     let proc = reg.iter().find(|p| p.pd == pd)?;
     let r = proc
         .reservations
         .iter()
         .find(|r| r.base <= page && page < r.end && !r.releasing)?;
+    if let Some(view) = &r.shared {
+        let first = view.offset + ((page - r.base) / 4096) as usize;
+        let limit = view.offset + ((r.end - r.base) / 4096) as usize;
+        let pages = view.pages.0.lock();
+        let reserved = matches!(pages[first], Page::Reserved);
+        let count = pages[first..limit]
+            .iter()
+            .take_while(|p| matches!(p, Page::Reserved) == reserved)
+            .count();
+        return Some((
+            r.base,
+            page + count as u64 * 4096,
+            r.initial,
+            !reserved,
+            true,
+        ));
+    }
     let (end, committed) = match r.committed.next(page) {
         Some((lo, hi)) if lo <= page => (hi, true),
         Some((lo, _)) => (lo, false),
         None => (r.end, false),
     };
-    Some((r.base, end, r.initial, committed))
+    Some((r.base, end, r.initial, committed, false))
 }
 
 pub(crate) fn release(pd: PhysAddr, base: u64) -> bool {
+    release_inner(pd, base, false)
+}
+
+pub(crate) fn unmap_shared(pd: PhysAddr, base: u64) -> bool {
+    release_inner(pd, base, true)
+}
+
+fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
     let (end, ranges) = {
         let mut reg = VMA_REGISTRY.lock();
         let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else {
@@ -116,7 +276,7 @@ pub(crate) fn release(pd: PhysAddr, base: u64) -> bool {
         let Some(r) = proc
             .reservations
             .iter_mut()
-            .find(|r| r.base == base && !r.releasing)
+            .find(|r| r.base == base && !r.releasing && r.shared.is_some() == shared)
         else {
             return false;
         };
@@ -125,6 +285,10 @@ pub(crate) fn release(pd: PhysAddr, base: u64) -> bool {
     };
     // Faults and recommits are blocked until the last frame is unmapped.
     // Avoid walking the uncommitted part of large sparse reservations.
+    if shared {
+        let freed = crate::syscall::handlers::discard_process_pages(base, end);
+        crate::task::scheduler::adjust_current_user_pages(-freed);
+    }
     for (lo, hi) in ranges.0 {
         let freed = crate::syscall::handlers::discard_process_pages(lo, hi);
         crate::task::scheduler::adjust_current_user_pages(-freed);

@@ -35,6 +35,7 @@ pub(super) struct WindowState {
     quit: Option<u32>,
     close_sent: bool,
     session_watch: bool,
+    clipboard_seen: Option<u32>,
     pointers: Option<pointer_devices::Watch>,
     key: Option<(u32, u32, u32)>,
     pending_char: Option<u32>,
@@ -54,6 +55,7 @@ pub(super) struct Desktop {
     pub(super) session: u32,
     pointer_watched: bool,
     session_watched: bool,
+    clipboard_watched: bool,
     last_input: bool,
     pub(super) input_idle: bool,
     foreground_grant: bool,
@@ -116,7 +118,7 @@ fn record_input(pd: u64) {
     }
 }
 
-fn snapshot(pd: u64, target: u64) -> Option<(WindowState, Option<WindowState>, u32, bool)> {
+fn snapshot(pd: u64, target: u64) -> Option<(WindowState, Option<WindowState>, u32, bool, u32)> {
     let owner = scheduler::current_tid();
     desktop(pd, |d| {
         let mut roots = d.windows.iter().rev().filter(|w| w.owner == owner);
@@ -127,7 +129,8 @@ fn snapshot(pd: u64, target: u64) -> Option<(WindowState, Option<WindowState>, u
             ..WindowState::default()
         });
         let watched = if d.session_watched { d.session } else { 0 };
-        (window, d.trays.iter().find(|w| w.owner == owner).copied(), watched, d.pointer_watched)
+        let clipboard = if d.clipboard_watched { d.session } else { 0 };
+        (window, d.trays.iter().find(|w| w.owner == owner).copied(), watched, d.pointer_watched, clipboard)
     })
 }
 
@@ -297,7 +300,7 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
 /// The request acknowledges creation only. A user can take arbitrarily
 /// long to respond. Keep the process table unlocked throughout both waits.
 pub(super) fn dialog(owner: u64, flags: u32, caption: &str, text: &str) -> Option<u64> {
-    let (s, _, _, _) = snapshot(current_process_pd()?, owner)?;
+    let (s, _, _, _, _) = snapshot(current_process_pd()?, owner)?;
     if s.host == 0
         || s.owner != scheduler::current_tid()
         || owner != s.shm as u64
@@ -379,6 +382,7 @@ fn creation_data(regs: &SyscallRegs, width: u32, height: u32) -> Option<[u64; 10
 #[derive(Clone, Copy)]
 struct ChildClass {
     hwnd: u32,
+    clipboard_seen: Option<u32>,
     bounds: [i32; 4],
     visible: bool,
     staged_paint: bool,
@@ -466,7 +470,7 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
             let bounds = [0, 0, args[4] as i32, args[5] as i32];
             let visible = flags & CHILD_HIDDEN == 0;
             process.ui.children.push(ChildClass {
-                hwnd, owner: s.owner, atom, procedure, creation, bounds, visible, staged_paint: false,
+                hwnd, owner: s.owner, atom, procedure, creation, bounds, visible, staged_paint: false, clipboard_seen: None,
             });
             if visible {
                 let _ = process.ui.damage.update(hwnd, bounds, None, false);
@@ -1087,6 +1091,7 @@ pub(super) struct HelperWindow {
     popup: bool,
     dpi_context: u64,
     session_watch: bool,
+    clipboard_seen: Option<u32>,
     pointers: Option<pointer_devices::Watch>,
     creation: [u64; 10],
 }
@@ -1106,7 +1111,7 @@ fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], 
         slots.push(None);
     }
     let dpi_context = awareness_context(thread_policy(&process.ui, owner));
-    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation, popup, dpi_context, session_watch: false, pointers: None });
+    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation, popup, dpi_context, session_watch: false, clipboard_seen: None, pointers: None });
     Some(HELPER_BASE + index as u64)
 }
 
@@ -1758,6 +1763,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             0
         });
     }
+    if (CLIPBOARD_LISTEN..=CLIPBOARD_SEQUENCE).contains(&nr) {
+        return formats::listener(pd, nr, regs.r10).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        });
+    }
     if nr == POINTER_DEVICES {
         return pointer_devices::enumerate(regs.r10, regs.rdx).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
@@ -1776,9 +1787,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         PROCEDURE | TRANSLATE => read_user_u64(regs.r10).unwrap_or(0),
         _ => regs.r10,
     };
-    let Some((mut s, tray, watched, pointers)) = snapshot(pd, target) else { return 0 };
+    let Some((mut s, tray, watched, pointers, clipboard)) = snapshot(pd, target) else { return 0 };
     if regs.r10 >= 0x4000_0000 && matches!(nr, GET_DC | GET_RECT | CONTROL_PIXELS) {
         if let Some(result) = renderer_child(pd, nr, regs) { return result; }
+    }
+    if nr == TRY_MESSAGE && clipboard != 0 {
+        if let Some(status) = formats::poll(pd, clipboard, regs.r10) {
+            return status;
+        }
     }
     if nr == TRY_MESSAGE && pointers {
         if let Some(status) = pointer_devices::poll(pd, regs.r10) {

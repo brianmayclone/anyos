@@ -12,6 +12,10 @@ API H OpenFileMappingA(U, int, const char *);
 API H OpenFileMappingW(U, int, const W *);
 API volatile U *MapViewOfFile(H, U, U, U, size_t);
 API int UnmapViewOfFile(const volatile void *);
+typedef struct { H base, allocation; U initial; H size; U state, protection, kind; } Info;
+API H VirtualQuery(const volatile void *, Info *, H);
+API volatile U *VirtualAlloc(volatile void *, H, U, U);
+API int VirtualFree(volatile void *, H, U);
 API U GetLastError(void);
 API H CreateEventW(void *, int, int, const W *);
 API int CloseHandle(H);
@@ -25,7 +29,35 @@ API __declspec(noreturn) void ExitProcess(U);
 static const W name[] = L"Local\\WxeNamedSectionProbe";
 static const char alias[] = "WxeNamedSectionProbe";
 
+static const char reserve_name[] = "WxeSharedReserveProbe";
+static volatile U *reserved_view(void) {
+    if (CreateFileMappingA(~(H)0, NULL, 0x0c000004, 0, 131072, reserve_name) || GetLastError() != 87)
+        ExitProcess(30);
+    H h = CreateFileMappingA(~(H)0, NULL, 0x04000004, 0, 131072, reserve_name);
+    volatile U *ro = MapViewOfFile(h, 4, 0, 65536, 0);
+    volatile U *rw = MapViewOfFile(h, 2, 0, 0, 0);
+    Info info;
+    if (!h || !ro || !rw || !CloseHandle(h) ||
+        VirtualQuery(ro, &info, sizeof info) != sizeof info || info.kind != 0x40000 ||
+        info.state != 0x2000 || info.size != 65536 || info.protection || info.initial != 2)
+        ExitProcess(31);
+    if (VirtualAlloc(ro, 4096, 0x1000, 4) || VirtualFree(ro, 0, 0x8000) ||
+        VirtualAlloc(rw + 16384, 4096, 0x1000, 4) != rw + 16384 ||
+        VirtualQuery(ro, &info, sizeof info) != sizeof info || info.size != 4096 ||
+        info.state != 0x1000 || info.protection != 2 || *ro || rw[16384]) ExitProcess(32);
+    rw[16384] = 77;
+    if (*ro != 77 || VirtualAlloc(rw + 16384, 8192, 0x1000, 4) != rw + 16384 ||
+        *ro != 77 || ro[1024] || !UnmapViewOfFile(rw)) ExitProcess(33);
+    return ro;
+}
+
 static void child(void) {
+    H shared = OpenFileMappingA(2, 0, reserve_name);
+    volatile U *page = MapViewOfFile(shared, 2, 0, 65536, 0);
+    if (!shared || !page || !CloseHandle(shared) || *page != 77 ||
+        VirtualAlloc(page + 2048, 4096, 0x1000, 4) != page + 2048) ExitProcess(34);
+    page[2048] = 123;
+    if (!UnmapViewOfFile(page)) ExitProcess(35);
     H h = OpenFileMappingA(4, 0, alias);
     if (!h || MapViewOfFile(h, 2, 0, 0, 0) || GetLastError() != 5)
         ExitProcess(21);
@@ -43,6 +75,18 @@ static void child(void) {
 void mainCRTStartup(void) {
     for (const W *arg = GetCommandLineW(); *arg; ++arg)
         if (*arg == ' ' && arg[1] == '#') child();
+    volatile U *alloc = VirtualAlloc(NULL, 65536, 0x2000, 1);
+    Info info;
+    if (!alloc || ((H)alloc & 65535) ||
+        VirtualQuery(alloc, &info, sizeof info) != sizeof info ||
+        info.size != 65536 || info.state != 0x2000 || info.kind != 0x20000 ||
+        VirtualAlloc(alloc, 0, 0x1000, 4) || VirtualAlloc(alloc, 4096, 0x1000, 0) ||
+        VirtualAlloc(alloc, 4096, 0x1000, 4) != alloc || *alloc) ExitProcess(37);
+    *alloc = 37;
+    if (VirtualFree(alloc, 1, 0x8000) || *alloc != 37 || !VirtualFree(alloc, 0, 0x8000) ||
+        VirtualFree(alloc, 0, 0x8000) || VirtualAlloc(alloc, 65536, 0x3000, 4) != alloc ||
+        *alloc || !VirtualFree(alloc, 0, 0x8000)) ExitProcess(38);
+    volatile U *shared = reserved_view();
     if (OpenFileMappingA(4, 0, alias) || GetLastError() != 2) ExitProcess(1);
     H h = CreateFileMappingW(~(H)0, NULL, 4, 0, 64, name);
     if (!h || GetLastError() == 183) ExitProcess(2);
@@ -67,6 +111,7 @@ void mainCRTStartup(void) {
     if (!CloseHandle(process[1]) || WaitForSingleObject(process[0], 5000) ||
         !GetExitCodeProcess(process[0], &code) || !CloseHandle(process[0])) ExitProcess(7);
     if (code) ExitProcess(code);
+    if (shared[2048] != 123 || !UnmapViewOfFile(shared)) ExitProcess(36);
     if (*v != 73) ExitProcess(8);
     volatile U *read = MapViewOfFile(h, 4, 0, 0, 0);
     if (!read || !CloseHandle(h) || !UnmapViewOfFile(v)) ExitProcess(9);

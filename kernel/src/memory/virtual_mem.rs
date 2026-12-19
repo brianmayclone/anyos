@@ -2538,6 +2538,10 @@ pub fn destroy_user_page_directory(pml4_phys: PhysAddr) {
 /// fault cannot wait on a separate lock owned by the interrupted thread.
 /// Return Some(true) only to the CPU that installed the page.
 fn demand_zero_page(virt: VirtAddr, flags: u64) -> Option<bool> {
+    demand_page(virt, flags, None)
+}
+
+fn demand_page(virt: VirtAddr, flags: u64, shared: Option<PhysAddr>) -> Option<bool> {
     let saved = lock_page_table_mutation();
     let result = (|| {
         let pte = read_pte(virt);
@@ -2550,6 +2554,15 @@ fn demand_zero_page(virt: VirtAddr, flags: u64) -> Option<bool> {
         // Never replace a non-present kernel stack guard (retained frame).
         if pte & PTE_GUARD != 0 {
             return None;
+        }
+        if let Some(frame) = shared {
+            if !retain_shared_frame(frame) { return None; }
+            let extra = if flags & PAGE_WRITABLE == 0 { PTE_SHARED_READONLY } else { 0 };
+            if !map_page_locked(virt, frame, flags | PTE_SHARED | extra) {
+                release_shared_frame(frame);
+                return None;
+            }
+            return Some(true);
         }
         let phys = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
         if !zero_frame(phys) || !map_page_locked(virt, phys, flags) {
@@ -2583,7 +2596,7 @@ pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
     if let Some(restored) = super::pager::restore(pd, page.as_u64()) {
         return restored;
     }
-    let result = super::vma::with_live_mmap(pd, vaddr, |protection| {
+    let result = super::vma::with_live_mmap(pd, vaddr, |protection, shared| {
         // Untracked native mappings retain their previous permissions.
         // Never turn a Linux PROT_NONE reservation into a writable page.
         let prot = protection.unwrap_or(7);
@@ -2593,7 +2606,7 @@ pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
         let mut flags = PAGE_USER;
         if prot & 2 != 0 { flags |= PAGE_WRITABLE; }
         if prot & 4 == 0 { flags |= page_nx_flag(); }
-        demand_zero_page(page, flags)
+        demand_page(page, flags, shared)
     });
     if result == Some(true) {
         crate::task::scheduler::adjust_current_user_pages(1);

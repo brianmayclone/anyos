@@ -33,7 +33,7 @@ static u16 register_class(const void *p, int wide, int extended) {
         SetLastError(87);
         return 0;
     }
-    Class item = {.wc = wc};
+    Class item = {.wc = wc, .unicode = wide};
     if (wc.name < 65536 || !copy_name(item.name, wc.name, wide) ||
         (wc.menu >= 65536 && !copy_name(item.menu, wc.menu, wide))) {
         SetLastError(87);

@@ -47,7 +47,7 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
         SetLastError(87);
         return 0;
     }
-    Class item = {0};
+    Class item = {.unicode = wide};
     item.wc.size = sizeof(Extended);
     __builtin_memcpy(&item.wc.style, wc, 10 * sizeof(u32));
     if (extended) item.wc.small_icon = wc[10];
@@ -566,6 +566,15 @@ u32 WIN(RegisterWindowMessageW, 4) RegisterWindowMessageW(const u16 *name) {
 u32 WIN(RegisterWindowMessageA, 4) RegisterWindowMessageA(const char *name) {
     u16 text[256];
     return MultiByteToWideChar(0, 0, name, -1, text, 256) ? RegisterWindowMessageW(text) : 0;
+}
+int WIN(AddClipboardFormatListener, 4) AddClipboardFormatListener(u32 hwnd) {
+    return wxe_call(0x172, hwnd, 0, 0, 0);
+}
+int WIN(RemoveClipboardFormatListener, 4) RemoveClipboardFormatListener(u32 hwnd) {
+    return wxe_call(0x173, hwnd, 0, 0, 0);
+}
+u32 WIN(GetClipboardSequenceNumber, 0) GetClipboardSequenceNumber(void) {
+    return wxe_call(0x174, 0, 0, 0, 0);
 }
 u32 WIN(RegisterClipboardFormatW, 4) RegisterClipboardFormatW(const u16 *name) {
     return RegisterWindowMessageW(name);
