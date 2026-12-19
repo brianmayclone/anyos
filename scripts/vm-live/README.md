@@ -30,3 +30,20 @@ web service reads status files and images. Screenshots are taken while a
 viewer polls the dashboard. Normal exit removes the preview immediately.
 After an interrupted publisher the dashboard marks the guest stopped after
 six seconds and removes stale files after two minutes on its next refresh.
+
+## Test logs on a RAM disk
+
+By default, previews require a log inside this checkout's build directory.
+For a public test desktop with logs elsewhere, set a label on that test
+process only. Both the compatibility harness and standalone monitor use it.
+
+```sh
+ANYOS_VM_PREVIEW_LABEL='AXE/Aegis' python3 tests/compat/axe_guest.py --aegis
+```
+
+The label consists of a group and a run name separated by one slash. Each
+part starts with an ASCII letter or digit and allows letters, digits,
+spaces, periods, underscores and hyphens up to 48 characters. Invalid
+labels suppress publication. `ANYOS_VM_PREVIEW=0` always takes precedence.
+Never export a label across unrelated tests. A running agent appears only
+while it has a published guest. Compiles and offline tests have no desktop.

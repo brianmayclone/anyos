@@ -18,13 +18,26 @@ def start(guest):
     root = runtime()
     if not (root / "enabled").is_file() or os.getenv("ANYOS_VM_PREVIEW") == "0":
         return
-    log = guest.log.resolve()
-    try:
-        folder = log.relative_to(Path(__file__).resolve().parents[2] / "build").parent
-    except ValueError:
+    details = preview_details(guest.log)
+    if details is None:
         return
-    details = labels(folder)
     threading.Thread(target=publish, args=(guest, root, details), daemon=True).start()
+
+
+def preview_details(log):
+    """External scratch directories stay private unless the test names its preview."""
+    if os.getenv("ANYOS_VM_PREVIEW") == "0":
+        return None
+    label = os.getenv("ANYOS_VM_PREVIEW_LABEL")
+    if label is not None:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}/[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}", label):
+            return None
+        return labels(Path(label))
+    try:
+        folder = Path(log).resolve().relative_to(Path(__file__).resolve().parents[2] / "build").parent
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return labels(folder)
 
 
 def labels(folder):
@@ -105,8 +118,9 @@ def standalone_monitor(command):
                     return
                 try:
                     guest = Guest(process, sock, Path(log), False)
-                    folder = guest.log.resolve().relative_to(Path(__file__).resolve().parents[2] / "build").parent
-                    publish(guest, root, labels(folder))
+                    details = preview_details(guest.log)
+                    if details is not None:
+                        publish(guest, root, details)
                 except (OSError, RuntimeError, ValueError):
                     pass
         threading.Thread(target=worker, daemon=True).start()
