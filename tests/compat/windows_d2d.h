@@ -161,6 +161,26 @@ static int test_dxgi(void) {
 
 #include "windows_dxgi_surface.h"
 
+static int test_dwm(uintptr_t hwnd) {
+    uintptr_t dll = LoadLibraryA("dwmapi.dll");
+    unsigned (*composition)(int *) = GetProcAddress(dll, "DwmIsCompositionEnabled");
+    unsigned (*flush)(void) = GetProcAddress(dll, "DwmFlush");
+    unsigned (*attribute)(uintptr_t,unsigned,void *,unsigned) =
+        GetProcAddress(dll, "DwmGetWindowAttribute");
+    int (*window_rect)(uintptr_t,int *) =
+        GetProcAddress(LoadLibraryA("user32.dll"), "GetWindowRect");
+    int enabled = 1, hidden = 1, rect[4], frame[4];
+    if (!dll || !composition || !flush || !attribute || !window_rect ||
+        composition(NULL) != 0x80070057 || composition(&enabled) || enabled ||
+        flush() != 0x80263001 || !window_rect(hwnd,rect) ||
+        attribute(hwnd,9,frame,4) != 0x80070057 || attribute(hwnd,9,frame,16) ||
+        attribute(hwnd,14,&hidden,4) || hidden)
+        return 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (rect[i] != frame[i]) return 0;
+    return 1;
+}
+
 int test_d2d(int visible) {
     if (!test_dxgi())
         return 100;
@@ -211,6 +231,7 @@ int test_d2d(int visible) {
         uint16_t atom = RegisterClassExW(wc);
         hwnd = CreateWindowExW(0, atom, L"Direct2D", 0x90000000, 0, 0, 256, 160, 0, 0, 0, NULL);
         if (!atom || !hwnd || !(dc = get_dc(hwnd))) return 106;
+        if (!test_dwm(hwnd)) return 162;
         D2Window w = {hwnd, 32, 32, 0, 0};
         D2Size s = {256, 160};
         if (D2_FN(f, 14, unsigned, D2Props *, D2Window *, D2Object **)(f, &props, &w, &t) ||

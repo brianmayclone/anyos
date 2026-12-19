@@ -349,6 +349,30 @@ typedef struct {
 _Static_assert(sizeof(Placement64) == 44, "WINDOWPLACEMENT");
 DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
 DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
+// anyOS composites native host windows. There is no DWM redirection
+// surface, timing queue, or independent DWM cloaking state in WXE.
+u32 WIN(DwmIsCompositionEnabled, 4) DwmIsCompositionEnabled(int *enabled) {
+    if (!enabled) return 0x80070057;
+    *enabled = 0;
+    return 0;
+}
+u32 WIN(DwmFlush, 0) DwmFlush(void) {
+    return 0x80263001; // DWM_E_COMPOSITIONDISABLED
+}
+u32 WIN(DwmGetWindowAttribute, 16) DwmGetWindowAttribute(uintptr_t h, u32 id, void *out, u32 size) {
+    enum { EXTENDED_FRAME_BOUNDS = 9, CLOAKED = 14 };
+    if (!out || (id != EXTENDED_FRAME_BOUNDS && id != CLOAKED) ||
+        size != (id == CLOAKED ? 4 : 16))
+        return 0x80070057;
+    int rect[4];
+    if (!h || !GetWindowRect(h, rect)) return 0x80070578;
+    if (id == CLOAKED)
+        *(u32 *)out = 0;
+    else
+        for (u32 i = 0; i < 4; ++i) ((int *)out)[i] = rect[i];
+    return 0;
+}
+
 int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *placement) {
     if (!placement || placement->length != sizeof(*placement))
         return fail(87);
