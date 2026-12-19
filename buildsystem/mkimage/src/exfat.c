@@ -957,6 +957,24 @@ static int is_root_only(const char *virt_path)
     return 0;
 }
 
+/* Keep Debian executables discoverable via Linux access(X_OK), including
+ * compiler helpers outside bin/. POSIX 0755 encoded as in fs/permissions/posix.rs.
+ * Do not import arbitrary host ownership or workspace umask into native apps. */
+#define LXE_EXEC_MODE 0xF311
+static uint16_t image_mode(const char *path, const HostStat *st)
+{
+    if (is_root_only(path)) return 0xF00;
+#ifndef _WIN32
+    static const char prefix[] = "System/var/lxe/rootfs/";
+    if (strncmp(path, prefix, sizeof(prefix) - 1) == 0 &&
+        host_stat_is_reg(st) && (st->st.st_mode & 0777) == 0755)
+        return LXE_EXEC_MODE;
+#else
+    (void)st;
+#endif
+    return is_exec_all(path) ? 0xF55 : 0xFFF;
+}
+
 /*
  * Internal recursive worker.
  * Mirrors ExFatFormatter._populate_dir().
@@ -1036,9 +1054,7 @@ static void exfat_populate_dir(ExFat *fs, const char *host_path,
         /* Determine permissions */
         uid  = 0;
         gid  = 0;
-        mode = is_root_only(child_virt) ? 0xF00
-             : is_exec_all(child_virt)  ? 0xF55
-             : 0xFFF;
+        mode = image_mode(child_virt, &st);
 
         if (host_stat_is_dir(&st)) {
             uint32_t dir_cluster = exfat_create_dir(fs, parent_cluster,
@@ -1173,9 +1189,7 @@ static void exfat_populate_dir_filtered(ExFat *fs, const char *host_path,
 
         uid  = 0;
         gid  = 0;
-        mode = is_root_only(child_virt) ? 0xF00
-             : is_exec_all(child_virt)  ? 0xF55
-             : 0xFFF;
+        mode = image_mode(child_virt, &st);
 
         if (is_dir) {
             uint32_t dir_cluster = exfat_create_dir(fs, parent_cluster,
@@ -1688,9 +1702,7 @@ static void exfat_sync_dir(ExFat *fs, const char *host_path,
         if (host_lstat(full_path, &st) != 0) { free(names[i]); continue; }
 
         uint16_t uid = 0, gid = 0;
-        uint16_t mode = is_root_only(child_virt) ? 0xF00
-                      : is_exec_all(child_virt)  ? 0xF55
-                      : 0xFFF;
+        uint16_t mode = image_mode(child_virt, &st);
 
         ExFatNode *child = exfat_find_child(existing, names[i]);
 
@@ -1746,7 +1758,8 @@ static void exfat_sync_dir(ExFat *fs, const char *host_path,
             if (child && !(child->attrs & EXFAT_ATTR_DIR) &&
                 !(child->attrs & EXFAT_ATTR_SYMLINK)) {
                 /* File exists — check if content changed */
-                if (exfat_file_matches(fs, child, file_data, file_size)) {
+                if ((mode != LXE_EXEC_MODE || child->mode == mode) &&
+                    exfat_file_matches(fs, child, file_data, file_size)) {
                     (*n_unchanged)++;
                 } else {
                     /* Changed — delete old, add new */
