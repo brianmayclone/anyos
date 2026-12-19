@@ -64,7 +64,8 @@ static void check_patches(uintptr_t dll) {
     static const Unit invalid[] = L"\uFEFF" PRODUCT L"\t..\\bad.msp";
     unsigned (__stdcall *lookup)(const Unit *, const Unit *, Unit *, unsigned *) =
         GetProcAddress(dll, (const char *)179);
-    Unit out[64] = {1234};
+    Unit out[64];
+    out[0] = 1234;
     unsigned n = 64;
     if (!lookup || lookup != GetProcAddress(dll, "MsiGetPatchInfoW") ||
         lookup(NULL, PROPERTY, NULL, NULL) != 87 || lookup(L"invalid", PROPERTY, out, &n) != 87 ||
