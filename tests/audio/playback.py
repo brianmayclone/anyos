@@ -16,6 +16,8 @@ from compat.run import Guest, check
 
 TONES = [(400, 800), (600, 1000), (1200, 500)]
 CARDS = {
+    "usb": ["-device", "qemu-xhci,id=usb", "-audiodev", "none,id=discard", "-device",
+            "usb-audio,bus=usb.0,port=1,id=speaker,audiodev=discard"],
     "ac97": ["-device", "AC97,audiodev=wav0"],
     "hda": ["-device", "intel-hda", "-device", "hda-output,audiodev=wav0"],
     "ich9": ["-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=wav0"],
@@ -68,6 +70,19 @@ def play(args, work, card):
                 sock.connect(monitor)
                 guest = Guest(proc, sock, log, False)
                 guest.login(False)
+                if card == "usb":
+                    # Pull the first sink while it owns queued DMA. Use a new
+                    # sink on the same physical port for the spectral test.
+                    guest.enter("play /mnt/cdrom0/a.wav")
+                    guest.wait(rb"Playing /mnt/cdrom0/a\.wav", 6)
+                    time.sleep(.35)
+                    guest.send("device_del speaker")
+                    guest.wait(rb"USB: removed device .*46f4:0002", 4)
+                    guest.wait(rb"play: (?:Audio output stalled|Audio device disconnected)", 6)
+                    guest.enter("play /mnt/cdrom0/b.wav")
+                    guest.wait(rb"play: no audio device available", 6)
+                    guest.send("device_add usb-audio,bus=usb.0,port=1,id=replug,audiodev=wav0")
+                    guest.wait(rb"Audio: registered 'USB Audio \(UAC1\)'", 6)
                 for name in ("a", "b"):
                     guest.enter("play /mnt/cdrom0/" + name + ".wav")
                     output = guest.wait(rb"Done\.|play: |PANIC|\[FATAL\]|EXCEPTION:", 7)

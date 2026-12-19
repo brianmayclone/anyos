@@ -16,6 +16,8 @@ use alloc::boxed::Box;
 
 /// Unified audio driver interface.
 pub trait AudioDriver: Send {
+    /// Root port ownership for a removable xHCI playback device.
+    fn usb_port(&self) -> Option<u8> { None }
     /// Human-readable driver name.
     fn name(&self) -> &str;
     /// Write PCM samples (16-bit signed LE stereo, 48 kHz). Returns bytes consumed.
@@ -46,6 +48,15 @@ pub fn register(driver: Box<dyn AudioDriver>) {
     crate::serial_verbose_println!("  Audio: registered '{}'", driver.name());
     let mut audio = AUDIO.lock();
     *audio = Some(driver);
+}
+
+/// Hotplug never displaces a working PCI device or another USB output.
+pub(crate) fn register_if_empty(driver: Box<dyn AudioDriver>) {
+    let mut audio = AUDIO.lock();
+    if audio.is_none() {
+        crate::serial_verbose_println!("  Audio: registered '{}'", driver.name());
+        *audio = Some(driver);
+    }
 }
 
 /// Access the registered audio driver within a closure.

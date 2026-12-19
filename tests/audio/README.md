@@ -1,7 +1,7 @@
 # Audiowiedergabe unter anyOS x86-64
 
 Der Offline-Test startet den regulären Desktop per KVM, meldet sich an und
-führt zweimal `play` im Terminal aus. Die WAV-Dateien liegen auf einer
+führt `play` im Terminal aus. Die WAV-Dateien liegen auf einer
 separaten, schreibgeschützten ISO. Das Betriebssystem läuft mit einem
 temporären QEMU-Snapshot, Standard-VGA und ohne Netzwerk. QEMU schreibt
 den Ausgang der emulierten Karte in eine WAV-Datei. Der Test greift weder
@@ -17,8 +17,8 @@ rustc --edition 2021 --test tests/audio/wav.rs -o build/audio-wav-test
 build/audio-wav-test
 ```
 
-Der erste Aufruf testet nacheinander AC’97, Intel HDA Output und ICH9 HDA
-Duplex. Mit `--card ac97`, `--card hda` oder `--card ich9` lässt sich ein
+Der erste Aufruf testet nacheinander USB Audio, AC’97, Intel HDA Output und ICH9 HDA
+Duplex. Mit `--card usb`, `--card ac97`, `--card hda` oder `--card ich9` lässt sich ein
 Gerät auswählen. Das ausgegebene Verzeichnis enthält serielle Logs,
 QEMU-Logs und die tatsächlichen PCM-Aufnahmen. Meldungen über fehlende
 AC’97-Eingänge sind bei der reinen WAV-Ausgabe zu erwarten.
@@ -43,6 +43,30 @@ einem Übergang bis zu 10 ms verlieren.
 | AC’97 | 600 ms | 600 ms | 600 ms | 390 ms |
 | Intel HDA Output | 600 ms | 600 ms | 600 ms | 390 ms |
 | ICH9 HDA Duplex | 600 ms | 600 ms | 600 ms | 390 ms |
+| USB Audio nach erneutem Anschluss | 600 ms | 600 ms | 600 ms | 400 ms |
+
+## USB Audio an xHCI
+
+Der USB-Test trennt den ersten virtuellen Lautsprecher während der Ausgabe.
+Der erste Aufruf von `play` muss enden, und ein weiterer Versuch muss das
+fehlende Gerät erkennen. Danach verbindet der Test einen neuen Lautsprecher
+am selben Port. Erst dieser zweite Lautsprecher schreibt in die WAV-Datei.
+Die Spektralanalyse prüft damit auch, ob alte Audiodaten erneut abgespielt werden.
+
+```sh
+python3 tests/audio/playback.py --card usb --image build/anyos-uefi.img
+rustc --edition 2021 --test tests/audio/usb.rs -o build/audio-usb-test
+build/audio-usb-test
+rustc --edition 2021 --test tests/audio/mixer.rs -o build/audio-mixer-test
+build/audio-mixer-test
+```
+
+Der Treiber übernimmt die Ausgabe, wenn noch kein Ausgabegerät aktiv ist.
+Er benötigt UAC1 mit 48 kHz, Stereo, 16 Bit PCM, einem adaptiven oder
+synchronen OUT-Endpunkt und einem Übertragungsintervall von 1 ms. Der
+Gasttest deckt Full Speed am xHCI-Root-Port ab. Bei High Speed prüft der
+Hosttest die Deskriptoren. Asynchrone DACs mit Feedback-Endpunkt, UAC2
+und USB-Aufnahme gehören noch nicht zum Wiedergabepfad.
 
 ## Treiberverhalten und Grenzen
 

@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: MIT
+//! Native xHCI isochronous OUT, one packet per millisecond. Buffer ownership
+//! stays with the endpoint until completion or a successful Disable Slot.
+use super::super::audio::format::Output;
+use super::*;
+use alloc::boxed::Box;
+
+const PACKET: usize = 48 * 4;
+const DEPTH: usize = 64;
+const TRB_ISOCH: u32 = 5;
+const STOP_ENDPOINT: u32 = 15;
+const SET_DEQUEUE: u32 = 16;
+const SCHEDULE_IMMEDIATE: u32 = 1 << 31;
+
+pub(super) struct Playback {
+    pages: Vec<Page>,
+    pending: [(u64, u8); DEPTH],
+    head: usize,
+    len: usize,
+    frames: usize,
+}
+
+impl Playback {
+    fn new() -> ResultHC<Box<Self>> {
+        let mut pages = Vec::with_capacity(DEPTH / 16);
+        for _ in 0..DEPTH / 16 {
+            pages.push(Page::new()?);
+        }
+        Ok(Box::new(Self {
+            pages,
+            pending: [(0, 0); DEPTH],
+            head: 0,
+            len: 0,
+            frames: 0,
+        }))
+    }
+
+    pub(super) fn complete(&mut self, ptr: u64, code: u8) {
+        // Ring underrun (empty after the last TD) does not return a buffer.
+        if code == 14 || self.len == 0 {
+            return;
+        }
+        let Some(n) = (0..self.len).find(|i| self.pending[(self.head + i) % DEPTH].0 == ptr) else {
+            return;
+        };
+        // Endpoint events are ordered. A missed service can skip a TD.
+        for _ in 0..=n {
+            self.frames -= self.pending[self.head].1 as usize;
+            self.head = (self.head + 1) % DEPTH;
+            self.len -= 1;
+        }
+    }
+}
+
+pub(in crate::drivers::usb) struct Stream {
+    attachment: u64,
+    dci: usize,
+}
+
+pub(in crate::drivers::usb) fn open(addr: u8, high: bool, mode: Output) -> ResultHC<Stream> {
+    let dci = endpoint_dci(mode.endpoint)?;
+    let mut ring = Ring::new()?;
+    ring.playback = Some(Playback::new()?);
+    let mut guard = XHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("xHCI unavailable")?;
+    let idx = ctrl.slot(addr)?;
+    if ctrl.slots[idx].endpoints[dci].is_some() {
+        return Err("endpoint busy");
+    }
+    let id = ctrl.slots[idx].id;
+    let attachment = ctrl.slots[idx].attachment;
+    let highest = ctrl.slots[idx]
+        .endpoints
+        .iter()
+        .rposition(Option::is_some)
+        .unwrap_or(1);
+    let speed = if high { PSI_HIGH } else { PSI_FULL };
+    ctrl.slots[idx].endpoints[dci] = Some(ring);
+    ctrl.input.clear();
+    ctrl.slot_input(idx, speed, highest.max(dci), 1 << dci);
+    ctrl.endpoint_input(idx, dci, 1, mode.max_packet);
+    let offset = (dci + 1) * ctrl.ctx_size;
+    // 2^3 microframes. Isoch OUT has CErr=0 and no bursts or Mult.
+    ctrl.input.put32(offset, 3 << 16);
+    ctrl.input
+        .put32(offset + 4, ((mode.max_packet as u32) << 16) | (1 << 3));
+    ctrl.input.put32(
+        offset + 16,
+        ((mode.max_packet as u32) << 16) | PACKET as u32,
+    );
+    ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0)?;
+    let interface = SetupPacket {
+        bm_request_type: 1,
+        b_request: 11,
+        w_value: mode.alternate as u16,
+        w_index: mode.interface as u16,
+        w_length: 0,
+    };
+    let activate = (|| {
+        ctrl.control(idx, &interface)?;
+        if mode.set_rate {
+            let request = SetupPacket {
+                bm_request_type: 0x22,
+                b_request: 1,
+                w_value: 0x100,
+                w_index: mode.endpoint as u16,
+                w_length: 3,
+            };
+            if ctrl.control_out(idx, &request, &[0x80, 0xbb, 0])? != 3 {
+                return Err("USB audio rate rejected");
+            }
+        }
+        Ok(())
+    })();
+    if let Err(err) = activate {
+        // A control timeout can already have disabled and removed the slot.
+        // Never free a ring until the controller acknowledges dropping it.
+        if ctrl.slot(addr) == Ok(idx) {
+            let _ = ctrl.control(
+                idx,
+                &SetupPacket {
+                    w_value: 0,
+                    ..interface
+                },
+            );
+            if ctrl.slot(addr) == Ok(idx) {
+                ctrl.input.clear();
+                ctrl.input.put32(0, 1 << dci);
+                ctrl.slot_input(idx, speed, highest, 0);
+                if ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0).is_ok() {
+                    ctrl.slots[idx].endpoints[dci] = None;
+                }
+            }
+        }
+        return Err(err);
+    }
+    Ok(Stream { attachment, dci })
+}
+
+impl Stream {
+    fn with_ring(&self, action: impl FnOnce(&mut Ring) -> usize) -> usize {
+        let mut guard = XHCI_CTRL.lock();
+        let Some(ctrl) = guard.as_mut().filter(|c| !c.halted) else {
+            return 0;
+        };
+        for _ in 0..RING_SIZE {
+            if ctrl.next_event().is_none() {
+                break;
+            }
+        }
+        let Some(slot) = ctrl
+            .slots
+            .iter_mut()
+            .find(|s| s.attachment == self.attachment && s.addr != 0)
+        else {
+            return 0;
+        };
+        let id = slot.id;
+        let Some(ring) = slot.endpoints[self.dci].as_mut() else {
+            return 0;
+        };
+        let at = ring.next_ptr();
+        let value = action(ring);
+        if ring.next_ptr() != at {
+            ctrl.doorbell(id, self.dci as u32);
+        }
+        value
+    }
+
+    pub(in crate::drivers::usb) fn queued(&self) -> usize {
+        self.with_ring(|ring| ring.playback.as_ref().map_or(0, |p| p.frames))
+    }
+
+    pub(in crate::drivers::usb) fn submit(&self, data: &[u8], volume: u8) -> usize {
+        self.with_ring(|ring| {
+            let mut used = 0;
+            while data.len() - used >= PACKET || (used == 0 && data.len() >= 4) {
+                let p = ring.playback.as_mut().unwrap();
+                if p.len == DEPTH {
+                    break;
+                }
+                let tail = (p.head + p.len) % DEPTH;
+                let page = &p.pages[tail / 16];
+                let offset = (tail % 16) * 256;
+                let bytes = (data.len() - used).min(PACKET) & !3;
+                // Each packet fits a single aligned DMA page. Only the free
+                // tail is CPU owned. Pad a final partial millisecond with zero.
+                let out =
+                    unsafe { core::slice::from_raw_parts_mut(page.ptr().add(offset), PACKET) };
+                for (src, dst) in data[used..used + bytes]
+                    .chunks_exact(2)
+                    .zip(out.chunks_exact_mut(2))
+                {
+                    let sample = i16::from_le_bytes([src[0], src[1]]) as i32;
+                    dst.copy_from_slice(&((sample * volume as i32 / 100) as i16).to_le_bytes());
+                }
+                out[bytes..].fill(0);
+                let param = page.0 + offset as u64;
+                let ptr = ring.submit(&[Trb {
+                    param,
+                    status: PACKET as u32,
+                    ctrl: TRB_ISOCH << 10 | TRB_IOC | SCHEDULE_IMMEDIATE,
+                }]);
+                let p = ring.playback.as_mut().unwrap();
+                p.pending[tail] = (ptr, (bytes / 4) as u8);
+                p.len += 1;
+                p.frames += bytes / 4;
+                used += bytes;
+            }
+            used
+        })
+    }
+
+    pub(in crate::drivers::usb) fn stop(&self) {
+        // Stop fetching before skipping pending TDs. Writing silence into
+        // live DMA memory would race the hardware. A failed command keeps
+        // the pages owned by xHCI until a confirmed slot disable.
+        let mut guard = XHCI_CTRL.lock();
+        let Some(ctrl) = guard.as_mut().filter(|c| !c.halted) else {
+            return;
+        };
+        let Some(idx) = ctrl
+            .slots
+            .iter()
+            .position(|s| s.attachment == self.attachment && s.addr != 0)
+        else {
+            return;
+        };
+        let slot = &ctrl.slots[idx];
+        let id = slot.id;
+        let Some(ring) = slot.endpoints[self.dci].as_ref() else {
+            return;
+        };
+        if !ring.playback.as_ref().is_some_and(|p| p.len > 0) {
+            return;
+        }
+        let dequeue = ring.next_ptr() | ring.cycle as u64;
+        if ctrl
+            .endpoint_command(STOP_ENDPOINT, id, self.dci, 0)
+            .is_err()
+            || ctrl
+                .endpoint_command(SET_DEQUEUE, id, self.dci, dequeue)
+                .is_err()
+        {
+            return;
+        }
+        let ring = ctrl.slots[idx].endpoints[self.dci].as_mut().unwrap();
+        let p = ring.playback.as_mut().unwrap();
+        p.head = 0;
+        p.len = 0;
+        p.frames = 0;
+    }
+}

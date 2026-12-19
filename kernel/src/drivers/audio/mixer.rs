@@ -13,12 +13,12 @@ pub fn close_channels_for_pid(pid: u32) {
 }
 
 pub fn write(data: &[u8]) -> usize {
-    if !super::is_available() {
-        return 0;
-    }
     let pid = scheduler::process_leader_tid();
     let uid = scheduler::current_thread_uid();
     let mut mixer = MIXER.lock();
+    if !super::is_available() {
+        return 0;
+    }
     let written = mixer.write(pid, uid, data);
     if written > 0 && mixer.sleeping != 0 {
         let tid = core::mem::take(&mut mixer.sleeping);
@@ -77,5 +77,16 @@ pub extern "C" fn worker() {
         });
         drop(mixer);
         scheduler::sleep_until(pit::get_ticks().wrapping_add((pit::TICK_HZ / 200).max(1)));
+    }
+}
+
+/// Match the worker's lock order. Never replay a previous headset's samples
+/// through a later attachment, even if it reuses the same USB port.
+pub(crate) fn detach_usb(port: u8) {
+    let mut mixer = MIXER.lock();
+    let mut audio = super::AUDIO.lock();
+    if audio.as_ref().and_then(|d| d.usb_port()) == Some(port) {
+        *audio = None;
+        mixer.discard();
     }
 }

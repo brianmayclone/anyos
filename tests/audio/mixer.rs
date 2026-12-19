@@ -115,3 +115,19 @@ fn exit_drains_and_releases_slots() {
     assert_eq!(m.write(17, 1, &sample(0, 0)), 4);
     assert_eq!(m.slot_pid(11, 1), Some(17));
 }
+
+#[test]
+fn unplug_discards_queued_and_inflight_samples() {
+    let mut m = Streams::new();
+    m.write(10, 2, &sample(100, 300).repeat(100));
+    m.pump(0, |_| 4);
+    assert_eq!(m.pending(10, 2), 100);
+    m.discard();
+    assert_eq!(m.pending(10, 2), 0);
+    assert!(!m.busy());
+    m.write(11, 2, &sample(700, 900));
+    m.pump(0, |data| {
+        assert_eq!(data, &sample(700, 900));
+        data.len()
+    });
+}

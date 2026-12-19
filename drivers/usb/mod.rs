@@ -2,7 +2,7 @@
 //!
 //! Supports UHCI (USB 1.x, I/O port based), EHCI (USB 2.0, MMIO based),
 //! and xHCI (USB 3.x/2.0/1.x, MMIO based).
-//! Class drivers: HID, Mass Storage, Hub, CDC-ACM (serial), CDC-ECM (Ethernet).
+//! Class drivers: HID, Mass Storage, Hub, CDC-ACM, CDC-ECM, UAC1 playback.
 
 mod class;
 pub mod audio;
@@ -128,12 +128,13 @@ pub fn register_device(dev: UsbDevice) {
             Class::Hub => hub::probe(&dev, iface),
             Class::Bluetooth => crate::drivers::bluetooth::usb_transport::probe(&dev, iface),
             Class::Vendor => crate::drivers::network::rtl8188eu::probe(&dev, iface),
-            // Media and printing open endpoints on demand. UAS needs its
+            // Camera and printing open endpoints on demand. UAS needs its
             // own transport and must never receive bulk-only commands.
             _ => {}
         }
     }
 
+    audio::probe(&dev);
     let change = super::hotplug::UsbChange::from_device(&dev, true);
     let mut devices = USB_DEVICES.lock();
     devices.push(dev);
@@ -201,6 +202,7 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         super::hotplug::publish(super::hotplug::UsbChange::from_device(&dev, false));
         drop(devs);
         hid::disconnect(&dev);
+        audio::disconnect(&dev);
         crate::drivers::bluetooth::usb_transport::disconnect(&dev);
         crate::serial_verbose_println!(
             "  USB: removed device {} (port {}, {:04x}:{:04x})",

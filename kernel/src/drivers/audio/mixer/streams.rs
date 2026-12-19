@@ -135,6 +135,15 @@ impl Streams {
             .map_or(0, Stream::queued)
     }
 
+    pub(super) fn discard(&mut self) {
+        self.queued = 0;
+        for s in &mut self.slots {
+            s.head = 0;
+            s.len = 0;
+            s.dma_end = 0;
+        }
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.slots.iter().any(|s| s.queued() != 0)
     }

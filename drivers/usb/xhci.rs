@@ -1,12 +1,13 @@
-//! Polled xHCI root-port driver for control, bulk and interrupt IN transfers.
+//! Polled xHCI root-port driver for control, bulk, interrupt IN and isochronous OUT.
 //!
 //! The single controller serializes commands and synchronous transfers.
 //! Each slot and endpoint keeps its own DMA context and producer cycle across
 //! requests. Slot IDs are assigned by hardware, USB addresses by the USB core.
 //! Class probes and removals run outside the controller lock. No streams,
-//! downstream hub routing or isochronous transfers.
+//! downstream hub routing or high-bandwidth isochronous transfers.
 
 pub(crate) mod camera;
+pub(super) mod iso;
 mod poll;
 use poll::Receive;
 
@@ -209,6 +210,7 @@ struct Ring {
     cycle: u32,
     rx_page: Option<Page>,
     receive: Receive,
+    playback: Option<alloc::boxed::Box<iso::Playback>>,
 }
 
 impl Ring {
@@ -219,6 +221,7 @@ impl Ring {
             cycle: 1,
             rx_page: None,
             receive: Receive::Idle,
+            playback: None,
         })
     }
 
@@ -380,6 +383,9 @@ impl XhciController {
                 .find(|s| s.id == id)
                 .and_then(|slot| slot.endpoints[dci].as_mut())
             {
+                if let Some(playback) = &mut ep.playback {
+                    playback.complete(event.param, (event.status >> 24) as u8);
+                }
                 ep.receive.complete(
                     event.param,
                     (event.status & 0x00ff_ffff) as usize,
@@ -411,13 +417,17 @@ impl XhciController {
     }
 
     fn command(&mut self, kind: u32, id: u8, param: u64) -> ResultHC<u8> {
+        self.endpoint_command(kind, id, 0, param)
+    }
+
+    fn endpoint_command(&mut self, kind: u32, id: u8, dci: usize, param: u64) -> ResultHC<u8> {
         if self.halted {
             return Err("xHCI: halted");
         }
         let at = self.cmd.submit(&[Trb {
             param,
             status: 0,
-            ctrl: (id as u32) << 24 | kind << 10,
+            ctrl: (id as u32) << 24 | (dci as u32) << 16 | kind << 10,
         }]);
         self.doorbell(0, 0);
         let event =
@@ -461,7 +471,7 @@ impl XhciController {
         let ring = slot.endpoints[dci]
             .as_mut()
             .ok_or("xHCI: endpoint not configured")?;
-        if ring.rx_page.is_some() {
+        if ring.rx_page.is_some() || ring.playback.is_some() {
             return Err("xHCI: endpoint in use by polling driver");
         }
         let base = ring.page.0;
