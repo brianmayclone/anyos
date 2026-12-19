@@ -31,6 +31,7 @@ IMPORT int GetThreadDpiHostingBehavior(void);
 IMPORT Handle GetWindowDpiAwarenessContext(Handle);
 IMPORT int GetAwarenessFromDpiAwarenessContext(Handle);
 IMPORT int AreDpiAwarenessContextsEqual(Handle, Handle);
+IMPORT Handle GetDesktopWindow(void);
 IMPORT Handle GetDC(Handle);
 IMPORT int ReleaseDC(Handle, Handle);
 IMPORT int GetDeviceCaps(Handle, int);
@@ -89,6 +90,11 @@ void mainCRTStartup(void) {
       GetDeviceCaps(dc, 118) != SCREEN_W ||
       GetDeviceCaps(dc, 117) != SCREEN_H || !ReleaseDC(0, dc))
     ExitProcess(11);
+  Handle desktop = GetDesktopWindow();
+  dc = GetDC(desktop);
+  if (!desktop || !dc || GetDeviceCaps(dc, 88) != 96 ||
+      GetDeviceCaps(dc, 118) != SCREEN_W || !ReleaseDC(desktop, dc))
+    ExitProcess(31);
   if (GetSystemMetrics(11) != 32 || GetSystemMetricsForDpi(11, 144) != 48)
     ExitProcess(12);
   if (SetProcessDpiAwarenessContext((Handle)-4) || !SetProcessDPIAware() ||

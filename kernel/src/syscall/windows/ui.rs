@@ -1818,8 +1818,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == SYSTEM_DPI {
         return s.metrics((0, 0)).dpi as u64;
     }
-    if nr == GET_DC && arg == 0 && s.host == 0 {
-        // A display DC is also valid for capability queries before CreateWindowEx.
+    // USER32 returns the stable pseudo-HWND 1 from GetDesktopWindow.
+    // MFC requests that desktop DC before creating its first native window.
+    // Keep the display context process-local and leave real HWND lookup intact.
+    if nr == GET_DC && matches!(arg, 0 | 1) && s.host == 0 {
         return u32::MAX as u64;
     }
     if matches!(nr, METRICS | DPI_METRICS | DISPLAY_CAPS) {
