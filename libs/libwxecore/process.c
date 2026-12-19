@@ -198,3 +198,46 @@ EXPORT uintptr_t DecodePointer(uintptr_t value) {
     unsigned shift = key & 63;
     return ((value << shift) | (value >> (64 - shift))) ^ key;
 }
+
+// Win64 CRT state is shared by the API sets, ucrtbase and direct data
+// imports. Keep these offsets in sync with task/loader/windows.rs.
+#define CRT_BLOCK ((uint8_t *)(uintptr_t)0x00007ffee0007000ULL)
+
+static int configure_arguments(int mode, int wide) {
+    if (!mode)
+        return 0;
+    if (mode != 1) {
+        // Match the i386 runtime until wildcard expansion is supported.
+        int error = mode == 2 ? 40 : 22;
+        *(int *)CRT_BLOCK = error;
+        return error;
+    }
+    // The loader already split the original command line into both arrays.
+    // DLLs can request argv after an application edited GetCommandLineW.
+    void **args = (void **)(uintptr_t)(wide ? 0x00007ffee0002c80ULL : 0x00007ffee0002900ULL);
+    unsigned count = 0;
+    while (count < 112 && args[count])
+        count++;
+    if (count == 112)
+        return *(int *)CRT_BLOCK = 22;
+    *(unsigned *)(CRT_BLOCK + 8) = count;
+    *(void ***)(CRT_BLOCK + (wide ? 24 : 16)) = args;
+    return 0;
+}
+
+EXPORT int _configure_narrow_argv(int mode) { return configure_arguments(mode, 0); }
+EXPORT int _configure_wide_argv(int mode) { return configure_arguments(mode, 1); }
+EXPORT char ***__p__environ(void) { return (char ***)(CRT_BLOCK + 0x618); }
+EXPORT uint16_t ***__p__wenviron(void) { return (uint16_t ***)(CRT_BLOCK + 0x600); }
+
+EXPORT int _initialize_narrow_environment(void) {
+    if (!*__p__environ())
+        *__p__environ() = (char **)(CRT_BLOCK + 0x200);
+    return 0;
+}
+
+EXPORT int _initialize_wide_environment(void) {
+    if (!*__p__wenviron())
+        *__p__wenviron() = (uint16_t **)(CRT_BLOCK + 0x400);
+    return 0;
+}
