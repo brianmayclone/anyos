@@ -21,7 +21,8 @@ a Google account or an Android virtual machine.
 | Android 14 ART and Binder | AXE runs Android bytecode and selected framework services. The Binder test exchanges messages and read-only file descriptors between two processes. |
 | Aegis 3.4.3 | The signed F-Droid build opens an empty interactive vault. Session data disappears on exit. |
 | [2FAS Auth 6.1.0](2fas.md) | The upstream Android release supports onboarding, manual pairing with a synthetic account and an encrypted local test profile. |
-| Local APK | `axe inspect FILE.apk` reads metadata only. Signatures remain unverified. |
+| Unciv 5.0.6 | The signed F-Droid build runs offline with software graphics. Tested language selection, Quickstart, map and tutorial. No audio or persistent saves. |
+| Local APK | Open a signed APK in Finder to inspect and install it for your account. Only verified releases with a matching AXE profile can run. The separate `axe inspect FILE.apk` command reads metadata only. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
 
 **Use synthetic accounts only.** Open the Android section in App Store to
@@ -32,6 +33,19 @@ The [2FAS test guide](2fas.md) describes the limits of local storage.
 Run `axe doctor` to check the installed components. The Android userspace
 is prepared at boot. Launching a supported app starts its own process.
 Android framework coverage is partial.
+
+## Play Unciv
+
+In App Store, choose **Android**, search for **Unciv** and install the
+supported F-Droid release. Open it from the Store or your Applications
+folder. Select English, confirm with **Pick language** and choose
+**Quickstart**. Click **Close** on the welcome tutorial to meet the
+leader of your civilization.
+
+**Closing the window discards the game and settings.** Even an in-game
+save lasts only for this session. AXE runs the Android app locally with
+a single software-rendered GLES 2 surface. Sound, multiplayer and online
+downloads are unavailable. Longer games have not been tested.
 
 ## F-Droid downloads
 

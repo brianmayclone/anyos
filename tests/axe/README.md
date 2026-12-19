@@ -329,7 +329,7 @@ timer, touch dispatch, Dock restoration and clean shutdown.
 `axe window-check` verifies that the kernel rejects malformed package IDs
 and that the staged `/system/bin/axe-runtime` rejects unregistered IDs
 before creating a VM. The kernel passes the validated package to the
-fixed system launcher. The runtime still has only the Aegis test profile.
+fixed system launcher. Release profiles are listed in `axe-profiles`.
 The launcher never uses a supplied path as a class or native library
 location. Android data directories are per-process RAM volumes, with
 package ID syntax checks and no cross-directory rename.
@@ -412,13 +412,35 @@ and icons.tsv. Run `axe catalog-cache` to recheck cached metadata offline.
 Catalog entries target Android API 34 or earlier, support x86-64 or declare
 no native libraries, and use APKs up to 64 MiB with a preferred signer.
 Installation stages a verified APK. A separate launch profile is required
-for each supported release. Only the pinned F-Droid Aegis 3.4.3 build currently
-has one. The runtime validates its digest again before loading any DEX.
+for each supported release. The runtime validates the pinned APK digest again
+before loading any DEX.
 
 Expect `AXE_EMPTY_VAULT_OK` and an empty Aegis window. The Store profile
 uses a new encrypted RAM vault for each launch. The synthetic account
 belongs to the separate `axe aegis` diagnostic. Real credentials, persistent
 storage, enrollment dialogs and production authentication remain unsupported.
+
+### Unciv Store profile
+
+On the clean English desktop with networking and AXE enabled, run
+
+```sh
+python3 tests/compat/store_unciv.py --image build/common-base/clean/anyos-uefi.img --output build/unciv-test
+```
+
+The standard user fetches Unciv 5.0.6 through App Store. The test checks
+the verified APK, EGL context and first swap, image changes after input,
+and activity shutdown. Inspect the screenshots for the language highlight,
+main menu, Quickstart map and welcome tutorial. The test needs the pinned
+release in the signed live catalog. It never bundles a game APK.
+
+The CLI extracts the pinned x86-64 libgdx.so from the authenticated APK.
+The kernel verifies and snapshots both files independently. Android's
+GLSurfaceView renders through a single software GLES 2 context in the
+runtime process. The AXE renderer uses Bionic allocation, a single thread
+and interpreted shaders. Games are session-only. The Android audio service
+tracks player lifecycle without playback. Background network requests may
+report unsupported operations. Do not rely on multiplayer or durable saves.
 
 ### Original 2FAS package
 
