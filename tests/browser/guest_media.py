@@ -23,10 +23,15 @@ from qmp_mouse import pointer
 
 def stage(args):
     target = args.output / "media.webm"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=30",
-                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "6",
-                    "-c:v", "libvpx-vp9", "-threads", "2", "-speed", "6", "-deadline", "realtime",
-                    "-c:a", "libopus", target], check=True)
+    command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=30",
+               "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "6",
+               "-c:v", "libvpx-vp9", "-threads", "2", "-speed", "6", "-deadline", "realtime"]
+    if args.mse:
+        command += ["-an", args.output / "video.webm", "-t", "6", "-vn",
+                    "-c:a", "libopus", args.output / "audio.webm"]
+    else:
+        command += ["-c:a", "libopus", target]
+    subprocess.run(command, check=True)
     disk = args.output / "guest.qcow2"
     files = [] if args.embedded else [(target, "/System/media.webm")]
     if args.surf:
@@ -50,7 +55,13 @@ def check_audio(path):
 
 
 @contextmanager
-def serve_clip(clip, javascript):
+def serve_clip(clip, javascript, mse):
+    tracks = {}
+    if mse:
+        for name in ["audio", "video"]:
+            target = clip.with_name(name + ".webm")
+            tracks["/" + target.name] = (name + "/webm", target.read_bytes())
+
     # Only the generated clip and its HTML wrapper are served.
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -68,8 +79,40 @@ def serve_clip(clip, javascript):
                     v.addEventListener("ended", () => console.log("clip-end", v.paused, v.currentTime));
                     console.log("clip-ready", v.canPlayType("video/webm"));
                     </script>"""
+                if mse:
+                    body = body.replace(b'<source src="media.webm" type="video/webm">', b'')
+                    body = body.replace(b'v.play()', b'v.src = URL.createObjectURL(ms); v.play()')
+                    body += b"""<script>
+                    const ms = new MediaSource();
+                    let completed = 0;
+                    function load(type, url) {
+                        const b = ms.addSourceBuffer(type);
+                        fetch(url).then(r => r.arrayBuffer()).then(buf => {
+                            const data = new Uint8Array(buf);
+                            let offset = 0;
+                            function next() {
+                                if (offset >= data.length) {
+                                    if (++completed === 2) ms.endOfStream();
+                                    return;
+                                }
+                                const part = data.subarray(offset, offset + 32768);
+                                offset += part.length;
+                                b.appendBuffer(part);
+                            }
+                            b.addEventListener('updateend', next);
+                            next();
+                        });
+                    }
+                    ms.addEventListener("sourceopen", () => {
+                        URL.revokeObjectURL(v.src);
+                        load('video/webm; codecs="vp9"', '/video.webm');
+                        load('audio/webm; codecs="opus"', '/audio.webm');
+                    });
+                    </script>"""
                 mime = "text/html"
-            elif self.path == "/media.webm":
+            elif self.path in tracks:
+                mime, body = tracks[self.path]
+            elif not mse and self.path == "/media.webm":
                 body = clip.read_bytes()
                 mime = "video/webm"
             else:
@@ -100,14 +143,16 @@ def main():
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--embedded", action="store_true",
                         help="Click a video in a page served over QEMU user networking")
+    parser.add_argument("--mse", action="store_true", help="Append separate VP9 and Opus buffers")
     args = parser.parse_args()
+    args.javascript |= args.mse
     args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
         args.output = Path(work).resolve()
         args.audio_capture = args.output / "audio.wav"
         disk = stage(args)
         qmp = str(args.output / "qmp") if args.embedded else None
-        origin = (serve_clip(args.output / "media.webm", args.javascript) if args.embedded
+        origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse) if args.embedded
                   else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}

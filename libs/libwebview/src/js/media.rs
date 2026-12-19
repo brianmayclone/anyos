@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Commands move from the page to the native media player at a script
 //! checkpoint. Replies and callbacks return on the JS worker.
+pub mod source;
 use super::{get_bridge, this_node_id, EventData, JsRuntime};
 use crate::{dom::Dom, WebView};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
@@ -9,12 +10,14 @@ use libjs::{vm::native_promise, JsValue, Vm};
 #[derive(Default)]
 pub(super) struct Queue {
     enabled: bool,
+    store: alloc::rc::Rc<core::cell::RefCell<source::Store>>,
     requests: Vec<(i64, bool)>,
     pending: BTreeMap<i64, Vec<JsValue>>,
 }
 
 impl Queue {
     pub(super) fn reset(&mut self) {
+        self.store = Default::default();
         self.requests.clear();
         self.pending.clear();
     }

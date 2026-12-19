@@ -2,7 +2,7 @@
 //! this library. See codec.h for the stable provider ABI.
 #![no_std]
 extern crate alloc;
-use alloc::rc::Rc;
+use alloc::sync::Arc;
 use alloc::{boxed::Box, format, vec::Vec};
 use anyos_std::fs;
 use core::{
@@ -23,7 +23,7 @@ struct Info {
 
 struct FileInput {
     file: Option<fs::File>,
-    bytes: Option<Rc<Vec<u8>>>,
+    bytes: Option<Arc<Vec<u8>>>,
     offset: u64,
 }
 
@@ -98,7 +98,7 @@ impl AudioDecoder {
         Self::wrap(Decoder::open_stream(file, true)?)
     }
 
-    pub fn from_bytes(data: Rc<Vec<u8>>) -> Option<Self> {
+    pub fn from_bytes(data: Arc<Vec<u8>>) -> Option<Self> {
         Self::wrap(Decoder::memory(data, true)?)
     }
 
@@ -183,11 +183,11 @@ impl Decoder {
         )
     }
 
-    pub fn from_bytes(data: Rc<Vec<u8>>) -> Option<Self> {
+    pub fn from_bytes(data: Arc<Vec<u8>>) -> Option<Self> {
         Self::memory(data, false)
     }
 
-    fn memory(data: Rc<Vec<u8>>, audio: bool) -> Option<Self> {
+    fn memory(data: Arc<Vec<u8>>, audio: bool) -> Option<Self> {
         let length = data.len() as u64;
         if length == 0 || length > i32::MAX as u64 {
             return None;

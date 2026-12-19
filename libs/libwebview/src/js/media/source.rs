@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: MIT
+//! Finite, clear MediaSource clips. Only JS-owned buffers may be appended.
+//! Each document has a bounded store and its own object URL registry.
+use super::{get_bridge, WebView};
+use crate::js::{event_target, this_node_id};
+use alloc::{rc::Rc, string::String, sync::Arc, vec, vec::Vec};
+use core::cell::RefCell;
+use libjs::{
+    vm::{
+        native_fn,
+        native_typed_array::{get_buffer, get_typed_array_info},
+    },
+    JsValue, Vm,
+};
+
+const LIMIT: usize = 64 << 20;
+const MAX_SOURCES: usize = 16;
+
+#[derive(Default)]
+pub(super) struct Store {
+    sources: Vec<Source>,
+}
+
+struct Source {
+    object: JsValue,
+    url: Option<String>,
+    node: Option<i64>,
+    revoked: bool,
+    ended: bool,
+    waiting: bool,
+    tracks: Vec<Track>,
+}
+
+struct Track {
+    object: JsValue,
+    audio: bool,
+    bytes: Arc<Vec<u8>>,
+    updating: bool,
+    checkpoint: usize,
+}
+
+fn store(vm: &mut Vm) -> Option<Rc<RefCell<Store>>> {
+    let bridge = get_bridge(vm)?;
+    let queue = bridge.media.borrow();
+    queue.enabled.then(|| queue.store.clone())
+}
+
+fn fail(vm: &mut Vm, name: &str) -> JsValue {
+    let e = vm.make_type_error(name);
+    e.set_property("name".into(), JsValue::String(name.into()));
+    vm.throw_native(e);
+    JsValue::Undefined
+}
+
+fn target() -> JsValue {
+    let target = JsValue::new_object();
+    if let JsValue::Object(o) = &target {
+        event_target::install(&mut o.borrow_mut());
+    }
+    target
+}
+
+fn notify(vm: &mut Vm, object: &JsValue, name: &str) {
+    vm.enqueue_microtask(
+        native_fn("mediaEvent", dispatch),
+        vec![object.clone(), JsValue::String(name.into())],
+    );
+}
+
+fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let [object, JsValue::String(name)] = args else {
+        return JsValue::Undefined;
+    };
+    if name == "update" {
+        let Some(store) = store(vm) else {
+            return JsValue::Undefined;
+        };
+        let mut store = store.borrow_mut();
+        let Some(track) = store
+            .sources
+            .iter_mut()
+            .flat_map(|s| s.tracks.iter_mut())
+            .find(|t| t.object.strict_eq(object))
+        else {
+            return JsValue::Undefined;
+        };
+        if !track.updating {
+            return JsValue::Undefined;
+        }
+        track.updating = false;
+        object.set_property("updating".into(), JsValue::Bool(false));
+        notify(vm, object, "updateend");
+    }
+    let previous = core::mem::replace(&mut vm.current_this, object.clone());
+    let event = JsValue::new_object();
+    event.set_property("type".into(), JsValue::String(name.clone()));
+    event_target::dispatch_event(vm, name, event);
+    vm.current_this = previous;
+    JsValue::Undefined
+}
+
+pub(in crate::js) fn ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let Some(store) = store(vm) else {
+        return fail(vm, "NotSupportedError");
+    };
+    let mut store = store.borrow_mut();
+    if store.sources.len() >= MAX_SOURCES {
+        return fail(vm, "QuotaExceededError");
+    }
+    let object = target();
+    object.set_property("readyState".into(), JsValue::String("closed".into()));
+    object.set_property("duration".into(), JsValue::Number(f64::NAN));
+    object.set_property("sourceBuffers".into(), JsValue::new_array(Vec::new()));
+    object.set_property("activeSourceBuffers".into(), JsValue::new_array(Vec::new()));
+    object.set_property("addSourceBuffer".into(), native_fn("addSourceBuffer", add));
+    object.set_property(
+        "removeSourceBuffer".into(),
+        native_fn("removeSourceBuffer", remove),
+    );
+    object.set_property("endOfStream".into(), native_fn("endOfStream", end));
+    store.sources.push(Source {
+        object: object.clone(),
+        url: None,
+        node: None,
+        revoked: false,
+        ended: false,
+        waiting: false,
+        tracks: Vec::new(),
+    });
+    object
+}
+
+pub(in crate::js) fn register(vm: &mut Vm, object: &JsValue, url: &str) {
+    if let Some(store) = store(vm) {
+        if let Some(source) = store
+            .borrow_mut()
+            .sources
+            .iter_mut()
+            .find(|s| s.object.strict_eq(object))
+        {
+            source.url = Some(url.into());
+            source.revoked = false;
+        }
+    }
+}
+
+pub(in crate::js) fn revoke(vm: &mut Vm, url: &str) {
+    if let Some(store) = store(vm) {
+        let mut store = store.borrow_mut();
+        if let Some(source) = store
+            .sources
+            .iter_mut()
+            .find(|s| s.url.as_deref() == Some(url))
+        {
+            source.revoked = true;
+        }
+        store.sources.retain(|s| !s.revoked || s.node.is_some());
+    }
+}
+
+pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
+    if vm.current_this.get_property("tagName").to_js_string() != "VIDEO" {
+        return;
+    }
+    let id = this_node_id(vm);
+    let Some(store) = store(vm) else { return };
+    let mut store = store.borrow_mut();
+    for source in &mut store.sources {
+        if source.node == Some(id) && source.url.as_deref() != Some(url) {
+            source.node = None;
+            source.ended = false;
+            source.waiting = false;
+            source.tracks.clear();
+            list(source);
+            source
+                .object
+                .set_property("readyState".into(), JsValue::String("closed".into()));
+            notify(vm, &source.object, "sourceclose");
+        }
+        if !source.revoked && source.node.is_none() && source.url.as_deref() == Some(url) {
+            source.node = Some(id);
+            source
+                .object
+                .set_property("readyState".into(), JsValue::String("open".into()));
+            notify(vm, &source.object, "sourceopen");
+        }
+    }
+    store.sources.retain(|s| !s.revoked || s.node.is_some());
+}
+
+fn accepts(mime: &str) -> bool {
+    // Do not advertise encrypted or non-standard capability queries.
+    let lower = mime.to_ascii_lowercase();
+    let mut parts = lower.split(';').map(str::trim);
+    let ty = parts.next().unwrap_or("");
+    let Some(codecs) = parts.next().and_then(|p| p.strip_prefix("codecs=")) else {
+        return false;
+    };
+    if parts.next().is_some() {
+        return false;
+    }
+    let codecs = codecs.trim_matches('"');
+    match ty {
+        "video/webm" | "video/mp4" => !super::support(mime).is_empty(),
+        "audio/webm" => codecs == "opus",
+        "audio/mp4" => codecs == "mp4a.40.2",
+        _ => false,
+    }
+}
+
+pub(in crate::js) fn supported(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    JsValue::Bool(store(vm).is_some() && args.first().is_some_and(|v| accepts(&v.to_js_string())))
+}
+
+fn list(source: &Source) {
+    for name in ["sourceBuffers", "activeSourceBuffers"] {
+        source.object.set_property(
+            name.into(),
+            JsValue::new_array(source.tracks.iter().map(|t| t.object.clone()).collect()),
+        );
+    }
+}
+
+fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let mime = args.first().map(JsValue::to_js_string).unwrap_or_default();
+    if !accepts(&mime) {
+        return fail(vm, "NotSupportedError");
+    }
+    let Some(store) = store(vm) else {
+        return fail(vm, "InvalidStateError");
+    };
+    let mut store = store.borrow_mut();
+    let Some(source) = store
+        .sources
+        .iter_mut()
+        .find(|s| s.object.strict_eq(&vm.current_this) && s.node.is_some() && !s.ended)
+    else {
+        return fail(vm, "InvalidStateError");
+    };
+    let audio = mime.trim().to_ascii_lowercase().starts_with("audio/");
+    if source.tracks.iter().any(|t| t.audio == audio) {
+        return fail(vm, "QuotaExceededError");
+    }
+    let object = target();
+    object.set_property("updating".into(), JsValue::Bool(false));
+    object.set_property("mode".into(), JsValue::String("segments".into()));
+    object.set_property("timestampOffset".into(), JsValue::Number(0.));
+    object.set_property("appendWindowStart".into(), JsValue::Number(0.));
+    object.set_property("appendWindowEnd".into(), JsValue::Number(f64::INFINITY));
+    let ranges = JsValue::new_object();
+    ranges.set_property("length".into(), JsValue::Number(0.));
+    object.set_property("buffered".into(), ranges);
+    object.set_property("appendBuffer".into(), native_fn("appendBuffer", append));
+    object.set_property("abort".into(), native_fn("abort", abort));
+    source.tracks.push(Track {
+        object: object.clone(),
+        audio,
+        bytes: Arc::new(Vec::new()),
+        updating: false,
+        checkpoint: 0,
+    });
+    list(source);
+    object
+}
+
+fn remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(store) = store(vm) else {
+        return fail(vm, "InvalidStateError");
+    };
+    let mut store = store.borrow_mut();
+    let Some(source) = store
+        .sources
+        .iter_mut()
+        .find(|s| s.object.strict_eq(&vm.current_this))
+    else {
+        return fail(vm, "InvalidStateError");
+    };
+    let Some(index) = source
+        .tracks
+        .iter()
+        .position(|t| args.first().is_some_and(|v| t.object.strict_eq(v)))
+    else {
+        return fail(vm, "NotFoundError");
+    };
+    source.tracks.remove(index);
+    list(source);
+    JsValue::Undefined
+}
+
+fn append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(value) = args.first() else {
+        return fail(vm, "TypeError");
+    };
+    let (data, offset, length) = if let Some((buf, start, len, _)) = get_typed_array_info(value) {
+        (buf, start, len)
+    } else if let Some(buf) = get_buffer(value) {
+        let len = buf.borrow().len();
+        (buf, 0, len)
+    } else {
+        return fail(vm, "TypeError");
+    };
+    let Some(store) = store(vm) else {
+        return fail(vm, "InvalidStateError");
+    };
+    let mut store = store.borrow_mut();
+    let total: usize = store
+        .sources
+        .iter()
+        .flat_map(|s| s.tracks.iter())
+        .map(|t| t.bytes.len())
+        .sum();
+    if length > LIMIT.saturating_sub(total) {
+        return fail(vm, "QuotaExceededError");
+    }
+    let Some(track) = store
+        .sources
+        .iter_mut()
+        .filter(|s| !s.ended)
+        .flat_map(|s| s.tracks.iter_mut())
+        .find(|t| t.object.strict_eq(&vm.current_this) && !t.updating)
+    else {
+        return fail(vm, "InvalidStateError");
+    };
+    let Some(bytes) = Arc::get_mut(&mut track.bytes) else {
+        return fail(vm, "InvalidStateError");
+    };
+    if bytes.try_reserve(length).is_err() {
+        return fail(vm, "QuotaExceededError");
+    }
+    track.checkpoint = bytes.len();
+    bytes.extend_from_slice(&data.borrow()[offset..offset + length]);
+    track.updating = true;
+    track
+        .object
+        .set_property("updating".into(), JsValue::Bool(true));
+    for name in ["updatestart", "update"] {
+        notify(vm, &track.object, name);
+    }
+    JsValue::Undefined
+}
+
+fn abort(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let Some(store) = store(vm) else {
+        return fail(vm, "InvalidStateError");
+    };
+    let mut store = store.borrow_mut();
+    let Some(track) = store
+        .sources
+        .iter_mut()
+        .flat_map(|s| s.tracks.iter_mut())
+        .find(|t| t.object.strict_eq(&vm.current_this))
+    else {
+        return fail(vm, "InvalidStateError");
+    };
+    if track.updating {
+        if let Some(bytes) = Arc::get_mut(&mut track.bytes) {
+            bytes.truncate(track.checkpoint);
+        }
+        track.updating = false;
+        track
+            .object
+            .set_property("updating".into(), JsValue::Bool(false));
+        notify(vm, &track.object, "abort");
+        notify(vm, &track.object, "updateend");
+    }
+    JsValue::Undefined
+}
+
+fn end(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let Some(store) = store(vm) else {
+        return fail(vm, "InvalidStateError");
+    };
+    let mut store = store.borrow_mut();
+    let Some(source) = store.sources.iter_mut().find(|s| {
+        s.object.strict_eq(&vm.current_this)
+            && s.node.is_some()
+            && !s.ended
+            && s.tracks.iter().all(|t| !t.updating)
+    }) else {
+        return fail(vm, "InvalidStateError");
+    };
+    source.ended = true;
+    source
+        .object
+        .set_property("readyState".into(), JsValue::String("ended".into()));
+    notify(vm, &source.object, "sourceended");
+    if source.waiting {
+        if let (Some(node), Some(bridge)) = (source.node, get_bridge(vm)) {
+            bridge.media.borrow_mut().requests.push((node, true));
+        }
+    }
+    JsValue::Undefined
+}
+
+pub enum MediaInput {
+    Pending,
+    Ready {
+        video: Arc<Vec<u8>>,
+        audio: Option<Arc<Vec<u8>>>,
+    },
+    Missing,
+}
+
+impl WebView {
+    pub fn media_input(&self, id: usize, url: &str) -> MediaInput {
+        let runtime = &self.js_runtime;
+        let queue = runtime.media.borrow();
+        let mut store = queue.store.borrow_mut();
+        let Some(source) = store.sources.iter_mut().find(|s| {
+            s.url.as_deref() == Some(url)
+                && s.node.and_then(|key| runtime.resolve_style_node(key)) == Some(id)
+        }) else {
+            return MediaInput::Missing;
+        };
+        if !source.ended {
+            source.waiting = true;
+            return MediaInput::Pending;
+        }
+        let Some(video) = source
+            .tracks
+            .iter()
+            .find(|t| !t.audio && !t.bytes.is_empty())
+        else {
+            return MediaInput::Missing;
+        };
+        MediaInput::Ready {
+            video: video.bytes.clone(),
+            audio: source
+                .tracks
+                .iter()
+                .find(|t| t.audio)
+                .map(|t| t.bytes.clone()),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_preserves_order_and_view_offsets() {
+    let mut page = WebView::new(300, 200);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[String::from(
+        r#"
+        const v=document.querySelector('video');
+        const s=new MediaSource();
+        s.addEventListener('sourceopen',()=>{
+            console.log("open",s.readyState);
+            URL.revokeObjectURL(v.src);
+            const b=s.addSourceBuffer('video/webm; codecs="vp9"');
+            let step=0;
+            b.addEventListener('updateend',()=>{
+                console.log("end",step,b.updating);
+                if (step++==0) b.appendBuffer(new Uint8Array([5,6]).buffer);
+                else {s.endOfStream(); v.play();}
+            });
+            const a=new Uint8Array([1,2,3,4]);
+            b.appendBuffer(a.subarray(1,3));
+            a[1]=99;
+        });
+        v.src=URL.createObjectURL(s);
+    "#,
+    )]);
+    let cmds = page.take_video_commands();
+    assert_eq!(cmds.len(), 1, "{:?}", page.js_console());
+    let id = cmds[0].0;
+    let url = page.video_source(id).unwrap();
+    let MediaInput::Ready { video, .. } = page.media_input(id, url) else {
+        panic!("no buffered data")
+    };
+    assert_eq!(&video[..], &[2, 3, 5, 6]);
+    assert!(page
+        .js_console()
+        .join(" ")
+        .contains("open open end 0 false end 1 false"));
+}

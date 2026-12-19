@@ -1196,6 +1196,9 @@ fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = vm.current_property_name.clone();
     let value = args.first().cloned().unwrap_or(JsValue::Undefined);
+    if name == "src" {
+        super::media::source::attach(vm, &value.to_js_string());
+    }
     if name == "noModule" {
         let attr = JsValue::String("nomodule".into());
         return if value.to_boolean() {
@@ -1801,6 +1804,9 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut name = arg_string(args, 0);
     let old = read_attribute(vm,nid,&name);
     let value = arg_string(args, 1);
+    if name.eq_ignore_ascii_case("src") {
+        super::media::source::attach(vm, &value);
+    }
     if name == "className" {
         name = String::from("class");
     }

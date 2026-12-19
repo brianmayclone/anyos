@@ -97,4 +97,11 @@ Das Promise von `play()` wartet auf die erste Bildausgabe. Surf liefert
 `playing`, `pause`, `timeupdate`, `ended` und `error` über den JavaScript-Worker
 aus. Für den Start mit Ton ist ein kürzlich erfolgter Klick erforderlich.
 Der Gasttest prüft die Wiedergabe direkt adressierbarer Videos.
-Media Source Extensions und YouTube sind damit noch nicht abgedeckt.
+
+Mit `--mse` übergibt die Testseite getrennte VP9- und Opus-Spuren in
+32-KiB-Blöcken über `SourceBuffer.appendBuffer()`. Surf unterstützt
+abgeschlossene, unverschlüsselte Medien mit einer Videospur und optionalem
+Ton im selben oder einem eigenen Puffer. Pro Dokument stehen insgesamt
+64 MiB für die Mediendaten zur Verfügung. Die Wiedergabe beginnt erst
+nach `MediaSource.endOfStream()`. Laufendes Nachladen, das Entfernen
+alter Segmente und die Wiedergabe auf YouTube sind noch offen.

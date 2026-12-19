@@ -660,10 +660,10 @@ pub fn make_window(
         native_ctor_fn("IntersectionObserver", win_intersection_observer_ctor),
     );
 
-    let media_source = native_ctor_fn("MediaSource", win_media_source_ctor);
+    let media_source = native_ctor_fn("MediaSource", super::media::source::ctor);
     media_source.set_property(
         String::from("isTypeSupported"),
-        native_fn("isTypeSupported", win_media_source_is_type_supported),
+        native_fn("isTypeSupported", super::media::source::supported),
     );
     obj.set(String::from("MediaSource"), media_source.clone());
     obj.set(String::from("WebKitMediaSource"), media_source.clone());
@@ -1272,25 +1272,6 @@ fn resolve_history_url(current_href: &str, raw_url: &str) -> String {
 
 fn win_noop_obj(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::new_object()
-}
-fn win_media_source_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let obj = JsValue::new_object();
-    obj.set_property(
-        String::from("readyState"),
-        JsValue::String(String::from("closed")),
-    );
-    obj.set_property(
-        String::from("addEventListener"),
-        native_fn("addEventListener", win_noop),
-    );
-    obj.set_property(
-        String::from("removeEventListener"),
-        native_fn("removeEventListener", win_noop),
-    );
-    obj
-}
-fn win_media_source_is_type_supported(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::Bool(false)
 }
 fn win_media_set_media_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = args.first().cloned().unwrap_or(JsValue::Null);
@@ -3106,10 +3087,13 @@ fn win_url_create_object_url(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let id = NEXT_BLOB_URL.fetch_add(1, Ordering::Relaxed);
     let blob = args.first().cloned().unwrap_or(JsValue::Undefined);
     let size = blob.get_property("size").to_number().max(0.0) as usize;
-    JsValue::String(alloc::format!("blob:anyos/{}-{}", id, size))
+    let url = alloc::format!("blob:anyos/{}-{}", id, size);
+    super::media::source::register(_vm, &blob, &url);
+    JsValue::String(url)
 }
 
-fn win_url_revoke_object_url(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+fn win_url_revoke_object_url(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    super::media::source::revoke(vm, &arg_string(args, 0));
     JsValue::Undefined
 }
 

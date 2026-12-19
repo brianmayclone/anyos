@@ -2,7 +2,7 @@
 //! Top-level video documents. Both decoders share the navigation body without
 //! ever trusting a remote URL as a local pathname.
 use crate::{http, state, ui};
-use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use anyos_std::{audio, fs::File, sys::uptime_ms};
 use libanyui_client::{Canvas, Widget};
 use libvideo::{AudioDecoder, Decoder};
@@ -294,16 +294,17 @@ fn tick() {
 pub enum Source<'a> {
     File(&'a str),
     Response(Vec<u8>),
+    Tracks(Arc<Vec<u8>>, Option<Arc<Vec<u8>>>),
 }
 
 impl Source<'_> {
     fn decode(self) -> Option<(Decoder, Option<AudioDecoder>, [Vec<u32>; 2])> {
         let (decoder, audio) = match self {
-            Self::Response(bytes) => {
-                let body = Rc::new(bytes);
+            Self::Response(bytes) => return Self::Tracks(Arc::new(bytes), None).decode(),
+            Self::Tracks(body, audio_track) => {
                 let decoder = Decoder::from_bytes(body.clone())?;
                 let audio = if audio::audio_is_available() {
-                    AudioDecoder::from_bytes(body)
+                    AudioDecoder::from_bytes(audio_track.unwrap_or(body))
                 } else {
                     None
                 };
@@ -481,6 +482,17 @@ fn start(index: usize, node_id: usize, src: String, toggle: bool) {
             return;
         }
     }
+    if src.starts_with("blob:") {
+        use libwebview::js::media::source::MediaInput;
+        match tab.webview.media_input(node_id, &src) {
+            MediaInput::Ready { video, audio } => {
+                mount(index, node_id, &src, Some(Source::Tracks(video, audio)));
+            }
+            MediaInput::Missing => signal(&mut tab.webview, node_id, VideoEvent::Failed),
+            MediaInput::Pending => (),
+        }
+        return;
+    }
     let Some(base) = &tab.current_url else {
         signal(&mut tab.webview, node_id, VideoEvent::Failed);
         return;
@@ -551,16 +563,22 @@ pub fn received(
         return;
     }
     tab.pending_video = None;
-    let controls = tab.webview.video_controls_source(node_id).is_some();
-    let muted = tab.webview.video_muted(node_id);
-    let decoded = response
+    let source = response
         .filter(|r| {
             r.status == 200
                 && video_response(&r.headers)
                 && tab.webview.video_source(node_id) == Some(src)
         })
-        .and_then(|r| Source::Response(r.body).decode());
-    if let Some((decoder, audio, frame)) = decoded {
+        .map(|r| Source::Response(r.body));
+    mount(index, node_id, src, source);
+}
+
+fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>) {
+    let st = state();
+    let tab = &mut st.tabs[index];
+    let controls = tab.webview.video_controls_source(node_id).is_some();
+    let muted = tab.webview.video_muted(node_id);
+    if let Some((decoder, audio, frame)) = source.and_then(Source::decode) {
         if let Some(player) = tab.media.as_ref() {
             player.notify(&mut tab.webview, VideoEvent::Paused);
         }
