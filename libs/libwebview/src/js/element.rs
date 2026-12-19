@@ -1857,7 +1857,7 @@ fn iframe_fire_load_event(vm: &mut Vm, frame: JsValue) {
     let listener_node_id = super::event_listener_node_key(node_id);
     let saved_this = vm.current_this.clone();
     vm.current_this = frame.clone();
-    let evt = super::build_event_object("load", &super::EventData::None, frame, false, false);
+    let evt = super::build_event_object(vm, "load", &super::EventData::None, frame, false, false);
     dispatch_synthetic_event(vm, listener_node_id, "load", Some(evt));
     vm.current_this = saved_this;
     vm.drain_microtasks();
@@ -2848,6 +2848,7 @@ fn dispatch_synthetic_event(
             meta_key: false,
         };
         super::build_event_object(
+            vm,
             event_name,
             &data,
             target.clone(),
@@ -5430,7 +5431,7 @@ fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         "error"
     };
     let id = super::event_listener_node_key(extract_node_id(&script));
-    let evt = super::build_event_object(event, &super::EventData::None, script.clone(), false, false);
+    let evt = super::build_event_object(vm, event, &super::EventData::None, script.clone(), false, false);
     vm.current_this = script;
     dispatch_synthetic_event(vm, id, event, Some(evt));
     JsValue::Undefined

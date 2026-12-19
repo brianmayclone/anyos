@@ -242,6 +242,7 @@ pub(super) fn focus(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let owner = vm.current_this.get_property("ownerDocument");
     owner.set_property("activeElement".into(), vm.current_this.clone());
     let event = super::super::build_event_object(
+        vm,
         "focus",
         &super::super::EventData::None,
         vm.current_this.clone(),
@@ -254,6 +255,7 @@ pub(super) fn focus(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 
 pub(super) fn click(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let event = super::super::build_event_object(
+        vm,
         "click",
         &super::super::EventData::None,
         vm.current_this.clone(),

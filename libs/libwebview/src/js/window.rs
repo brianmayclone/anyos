@@ -681,6 +681,9 @@ pub fn make_window(
             JsValue::Function(f) => f.borrow().prototype.clone(),
             _ => None,
         };
+        if let Some(proto) = &proto {
+            obj.set_hidden(alloc::format!("__native{name}Prototype"), JsValue::Object(proto.clone()));
+        }
         obj.set(name.into(), ctor);
         proto
     };
@@ -2221,6 +2224,17 @@ fn navigator_service_worker_get_registrations(vm: &mut Vm, _args: &[JsValue]) ->
     promise_resolve_value(vm, make_array(Vec::new()))
 }
 
+/// Events delivered by the browser must use the original interface even
+/// when scripts wrap the corresponding constructor on the global object.
+pub(super) fn event_instance(vm: &mut Vm, class: &str) -> JsValue {
+    let event = JsValue::new_object();
+    let proto = vm.get_global("window").get_property(&alloc::format!("__native{class}Prototype"));
+    if let (JsValue::Object(obj), JsValue::Object(proto)) = (&event, proto) {
+        obj.borrow_mut().prototype = Some(proto);
+    }
+    event
+}
+
 fn win_ui_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let event = win_event(vm, args);
     let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
@@ -2240,13 +2254,16 @@ fn event_metadata_is_scoped_to_the_constructor_prototype() {
         console.log(signal instanceof CustomEvent, signal instanceof Event,
             Object.getPrototypeOf(signal)===CustomEvent.prototype, signal.detail,
             !('componentMetadata' in {}), !('componentMetadata' in new Event('ready')));
+        const legacy = document.createEvent('CustomEvent');
+        legacy.initCustomEvent('test', true, true, 123);
+        console.log(legacy instanceof CustomEvent, legacy.detail === 123);
         const p = new PointerEvent('pointerdown');
         console.log(p instanceof PointerEvent, p instanceof MouseEvent,
             p instanceof UIEvent, p instanceof Event, new WheelEvent('wheel') instanceof MouseEvent,
             new KeyboardEvent('keydown') instanceof UIEvent, new InputEvent('input') instanceof UIEvent,
             new FocusEvent('focus') instanceof UIEvent);
     "#)]);
-    assert_eq!(page.js_console().join(" "), "true true true 7 true true true true true true true true true true");
+    assert_eq!(page.js_console().join(" "), "true true true 7 true true true true true true true true true true true true");
 }
 
 fn win_custom_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {

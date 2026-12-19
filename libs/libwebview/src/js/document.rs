@@ -892,9 +892,20 @@ pub(super) fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     wrapper
 }
 
-fn doc_create_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let typ = arg_string(args, 0);
-    let evt = JsValue::new_object();
+    let class = match typ.to_ascii_lowercase().as_str() {
+        "customevent" => "CustomEvent",
+        "uievent" | "uievents" => "UIEvent",
+        "mouseevent" | "mouseevents" => "MouseEvent",
+        "keyboardevent" | "keyevents" => "KeyboardEvent",
+        "focusevent" => "FocusEvent",
+        "wheelevent" => "WheelEvent",
+        "pointerevent" => "PointerEvent",
+        "inputevent" => "InputEvent",
+        _ => "Event",
+    };
+    let evt = super::window::event_instance(vm, class);
     evt.set_property(String::from("type"), JsValue::String(typ));
     evt.set_property(String::from("bubbles"), JsValue::Bool(false));
     evt.set_property(String::from("cancelable"), JsValue::Bool(false));

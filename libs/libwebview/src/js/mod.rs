@@ -980,7 +980,7 @@ fn call_ready_listener(
         (true, false) => 3.,
         _ => 2.,
     };
-    let evt = build_event_object(name, &EventData::None, document, bubbles, false);
+    let evt = build_event_object(vm, name, &EventData::None, document, bubbles, false);
     if let (JsValue::Object(o), JsValue::Function(ctor)) = (&evt, vm.get_global("Event")) {
         o.borrow_mut().prototype = ctor.borrow().prototype.clone();
     }
@@ -3352,7 +3352,7 @@ impl JsRuntime {
         // Build the event object with full W3C properties.
         let target_el = element::make_element(self.engine.vm(), node_id as i64);
         let entries = element::live_event_path(self.engine.vm(), &target_el, node_id, true);
-        let evt = build_event_object(event_name, data, target_el, bubbles, cancelable);
+        let evt = build_event_object(self.engine.vm(), event_name, data, target_el, bubbles, cancelable);
         evt.set_property("composedPath".into(), native_fn("composedPath", element::composed_path));
         // Capture runs from the window down. The target receives both sets of
         // listeners. Each ancestor sees a view scoped to its shadow boundary.
@@ -3484,9 +3484,8 @@ impl JsRuntime {
             let window = vm.get_global("window");
             let handler = window.get_property("onload");
             if matches!(handler, JsValue::Function(_)) {
-                let evt = build_event_object(
-                    "load", &EventData::None, vm.get_global("document"), false, false,
-                );
+                let document = vm.get_global("document");
+                let evt = build_event_object(vm, "load", &EventData::None, document, false, false);
                 evt.set_property(String::from("currentTarget"), window.clone());
                 evt.set_property(String::from("eventPhase"), JsValue::Number(2.0));
                 call_event_listener(vm, &handler, &evt, &window);
@@ -4475,13 +4474,27 @@ fn make_close_event(code: u16, reason: &str, was_clean: bool) -> JsValue {
 /// Sets the common `Event` interface properties and then overlays the
 /// type-specific properties from `data` (MouseEvent, KeyboardEvent, …).
 pub(super) fn build_event_object(
+    vm: &mut Vm,
     event_name: &str,
     data: &EventData,
     target: JsValue,
     bubbles: bool,
     cancelable: bool,
 ) -> JsValue {
-    let evt = JsValue::new_object();
+    let class = match data {
+        EventData::Mouse { .. } => "MouseEvent",
+        EventData::Keyboard { .. } => "KeyboardEvent",
+        EventData::Input { .. } => "InputEvent",
+        EventData::Focus { .. } => "FocusEvent",
+        EventData::Wheel { .. } => "WheelEvent",
+        EventData::Pointer { .. } => "PointerEvent",
+        EventData::None => match event_name {
+            "click" => "MouseEvent",
+            "focus" | "blur" | "focusin" | "focusout" => "FocusEvent",
+            _ => "Event",
+        },
+    };
+    let evt = window::event_instance(vm, class);
 
     // ── W3C Event interface (common to all events) ───────────────────────
     evt.set_property(
@@ -6323,7 +6336,7 @@ mod tests {
             var sequence = '', seen;
             const button = document.querySelector('button');
             window.addEventListener('click', e => {
-                if(e.composedPath()[0]===button && e.eventPhase===1) sequence+='w';
+                if(e instanceof MouseEvent && e.composedPath()[0]===button && e.eventPhase===1) sequence+='w';
             }, true);
             button.addEventListener('click', e => {
                 if(e.composedPath()[1]===button.parentNode && e.eventPhase===2) sequence+='b';
@@ -6352,7 +6365,7 @@ mod tests {
                document.body.appendChild(input);
                input.addEventListener("focus", () => { window.focused = true; });
                input.addEventListener("keydown", e => {
-                   window.pressed = e.target === input && document.activeElement === input &&
+                   window.pressed = e instanceof KeyboardEvent && e.target === input && document.activeElement === input &&
                        e.key === "h" && e.keyCode === 72;
                    input.blur();
                    e.preventDefault();
