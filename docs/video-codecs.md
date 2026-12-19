@@ -102,6 +102,20 @@ Mit `--mse` übergibt die Testseite getrennte VP9- und Opus-Spuren in
 32-KiB-Blöcken über `SourceBuffer.appendBuffer()`. Surf unterstützt
 abgeschlossene, unverschlüsselte Medien mit einer Videospur und optionalem
 Ton im selben oder einem eigenen Puffer. Pro Dokument stehen insgesamt
-64 MiB für die Mediendaten zur Verfügung. Die Wiedergabe beginnt erst
-nach `MediaSource.endOfStream()`. Laufendes Nachladen, das Entfernen
-alter Segmente und die Wiedergabe auf YouTube sind noch offen.
+64 MiB für die Mediendaten zur Verfügung. Bei WebM mit festgelegter
+Segmentlänge kann Surf starten, sobald alle Spuren vollständig vorliegen.
+Bei unbekannter Länge und anderen Containern wartet Surf weiterhin auf
+`MediaSource.endOfStream()`.
+
+Mit `--late-end` schließt die Seite die MediaSource erst nach der ersten
+sichtbaren Änderung von `currentTime`. Mit `--seek` pausiert sie nach etwa
+einer Sekunde, setzt `currentTime` auf drei Sekunden und wartet auf
+`seeked`. Der Gasttest prüft die stabile Position und die Audioausgabe
+in der Pause, anschließend das Fortsetzen bis zum Ende. Beide Optionen
+lassen sich kombinieren.
+
+Laufendes Nachladen während der Wiedergabe und das Entfernen alter
+Segmente sind noch offen. Die erzeugten Testclips prüfen den Browser
+und die Audioausgabe im Gast. Den Stand der öffentlichen YouTube-Seiten
+und der dortigen Medienanfragen dokumentiert
+[Issue #771](https://github.com/brianmayclone/anyos/issues/771).
