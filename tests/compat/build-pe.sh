@@ -76,6 +76,8 @@ EXPORTS
  GetThreadTimes
  IsProcessorFeaturePresent
  IsWow64Process
+ GetVersion
+ GetVersionExA
  GetVersionExW
  VerSetConditionMask
  VerifyVersionInfoW

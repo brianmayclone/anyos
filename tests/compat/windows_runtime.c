@@ -9,6 +9,8 @@ IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 IMPORT uintptr_t GetCurrentProcess(void);
 IMPORT int IsProcessorFeaturePresent(unsigned);
 IMPORT int IsWow64Process(uintptr_t, int *);
+IMPORT unsigned GetVersion(void);
+IMPORT int GetVersionExA(unsigned *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
@@ -587,6 +589,21 @@ void test_runtime(void) {
     if (!IsWow64Process(GetCurrentProcess(), &wow) || wow ||
         IsWow64Process(0, &wow) || GetLastError() != 6 || !GetVersionExW(version))
         ExitProcess(64);
+    if (GetVersion() != (version[1] | (version[2] << 8) | ((version[3] & 0x7fff) << 16)))
+        ExitProcess(64);
+    unsigned ansi[40];
+    ansi[0] = 276;
+    if (GetVersionExA(ansi) || GetLastError() != 87)
+        ExitProcess(64);
+    for (unsigned len = 148; len <= 156; len += 8) {
+        ansi[0] = len;
+        ansi[len / 4] = 0xcafef00d;
+        if (!GetVersionExA(ansi) || ansi[0] != len || ansi[len / 4] != 0xcafef00d ||
+            ansi[1] != version[1] || ansi[2] != version[2] || ansi[3] != version[3] ||
+            ansi[4] != version[4] || ansi[5] != version[5] ||
+            (len == 156 && (ansi[37] != version[69] || ansi[38] != version[70])))
+            ExitProcess(64);
+    }
     uintptr_t machine = (uintptr_t)(int32_t)0x80000002;
     const Unit *key = L"Software\\Microsoft\\Windows NT\\CurrentVersion";
     unsigned size = 0, type = 0, value = 0;

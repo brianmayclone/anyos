@@ -42,6 +42,37 @@ EXPORT int GetVersionExW(unsigned *info) {
   return 0;
 }
 
+EXPORT unsigned GetVersion(void) {
+  unsigned info[69] = {sizeof info};
+  if (!GetVersionExW(info))
+    return 0;
+  return (info[1] & 255) | ((info[2] & 255) << 8) | ((info[3] & 0x7fff) << 16);
+}
+
+// OSVERSIONINFOA stores a 128-byte CSD string instead of 128 UTF-16 units.
+// The EX suffix follows that buffer, so it must move too.
+IMPORT int WideCharToMultiByte(unsigned, unsigned, const Unit *, int, char *, int,
+                               const char *, int *);
+EXPORT int GetVersionExA(unsigned *info) {
+  if (!info || (info[0] != 148 && info[0] != 156)) {
+    SetLastError(87);
+    return 0;
+  }
+  unsigned wide[71] = {0};
+  wide[0] = info[0] + 128;
+  if (!GetVersionExW(wide))
+    return 0;
+  char *csd = (char *)(info + 5);
+  __builtin_memset(csd, 0, 128);
+  if (wide[5] && !WideCharToMultiByte(0, 0, (const Unit *)(wide + 5), -1,
+                                      csd, 128, NULL, NULL))
+    return 0;
+  __builtin_memcpy(info + 1, wide + 1, 16);
+  if (info[0] == 156)
+    __builtin_memcpy(info + 37, wide + 69, 8);
+  return 1;
+}
+
 // This module is emitted for AMD64 images only. WXE has no API to query
 // the architecture of another process, so accept only GetCurrentProcess().
 EXPORT int IsWow64Process(uintptr_t process, int *wow64) {
