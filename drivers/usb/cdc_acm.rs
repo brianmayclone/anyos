@@ -97,9 +97,6 @@ fn set_line_coding(dev: &CdcAcmDevice) -> Result<(), &'static str> {
         0x00, // no parity
         0x08, // 8 data bits
     ];
-    if dev.controller != ControllerType::Xhci {
-        return Err("CDC-ACM: control OUT not supported");
-    }
     let setup = SetupPacket {
         bm_request_type: 0x21, // Host-to-device, Class, Interface
         b_request: SET_LINE_CODING,
@@ -107,7 +104,13 @@ fn set_line_coding(dev: &CdcAcmDevice) -> Result<(), &'static str> {
         w_index: dev.comm_iface as u16,
         w_length: payload.len() as u16,
     };
-    super::xhci::class_control_out(dev.usb_addr, &setup, &payload)
+    match dev.controller {
+        ControllerType::Xhci => super::xhci::class_control_out(dev.usb_addr, &setup, &payload),
+        ControllerType::Ohci => super::ohci::class_control_out(
+            dev.usb_addr, dev.speed, dev.max_packet, &setup, &payload,
+        ),
+        _ => Err("CDC-ACM: control OUT not supported"),
+    }
 }
 
 fn set_control_line_state(dev: &CdcAcmDevice, dtr: bool, rts: bool) -> Result<(), &'static str> {
@@ -277,7 +280,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     // Only send optional PSTN requests when bmCapabilities advertises
     // them. Unsupported requests could stall EP0 on a composite device.
     if function.line_control {
-        if (dev.controller == ControllerType::Xhci && set_line_coding(&acm_dev).is_err())
+        if (matches!(dev.controller, ControllerType::Xhci | ControllerType::Ohci)
+            && set_line_coding(&acm_dev).is_err())
             || set_control_line_state(&acm_dev, true, true).is_err()
         {
             physical::free_frame(PhysAddr::new(acm_dev.bounce_phys));
@@ -312,6 +316,10 @@ pub fn poll_all() {
         let result = if dev.controller == ControllerType::Xhci {
             let buffer = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.bounce_phys), 4096) };
             super::xhci::poll_in(dev.usb_addr, dev.ep_bulk_in, buffer)
+        } else if dev.controller == ControllerType::Ohci {
+            let buffer = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.bounce_phys), limit) };
+            super::ohci::poll_in(dev.usb_addr, dev.speed, dev.ep_bulk_in, dev.max_packet_in,
+                &mut dev.toggle_in, buffer, false)
         } else {
             super::bulk_transfer(
                 dev.usb_addr,

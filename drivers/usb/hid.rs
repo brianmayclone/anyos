@@ -65,9 +65,14 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize) -> Option<P
                     w_index: iface.number as u16,
                     w_length: 2,
                 };
-                if dev.controller != ControllerType::Xhci
-                    || super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]).is_err()
-                {
+                let result = match dev.controller {
+                    ControllerType::Xhci => super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]),
+                    ControllerType::Ohci => super::ohci::class_control_out(
+                        dev.address, dev.speed, dev.max_packet_size, &set_mode, &[id, 3],
+                    ),
+                    _ => Err("class control OUT unavailable"),
+                };
+                if result.is_err() {
                     return Pointer::mouse(&desc).filter(|m| m.bytes() <= max);
                 }
             }

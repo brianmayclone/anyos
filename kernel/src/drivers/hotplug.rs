@@ -24,6 +24,7 @@ impl UsbChange {
             added,
             controller: match d.controller {
                 Uhci => "uhci",
+                Ohci => "ohci",
                 Ehci => "ehci",
                 Xhci => "xhci",
             },

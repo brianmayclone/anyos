@@ -316,6 +316,9 @@ pub fn poll_all() {
         let rx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.rx_bounce_phys), 4096) };
         let transfer = if dev.controller == ControllerType::Xhci {
             super::xhci::poll_in(dev.usb_addr, dev.ep_bulk_in, rx)
+        } else if dev.controller == ControllerType::Ohci {
+            super::ohci::poll_in(dev.usb_addr, dev.speed, dev.ep_bulk_in, dev.max_packet_in,
+                &mut dev.toggle_in, rx, false)
         } else {
             super::bulk_transfer(
                 dev.usb_addr,

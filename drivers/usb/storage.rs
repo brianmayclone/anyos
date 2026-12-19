@@ -383,6 +383,7 @@ fn scsi_read_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(), 
         let packet = dev.max_packet_in as usize;
         let chunk = remaining.min(match dev.controller {
             ControllerType::Xhci => BOUNCE_SIZE,
+            ControllerType::Ohci => 4096,
             ControllerType::Ehci => 64 * packet,
             _ => packet,
         });
@@ -437,6 +438,7 @@ fn scsi_write_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(),
         let packet = dev.max_packet_out as usize;
         let chunk = remaining.min(match dev.controller {
             ControllerType::Xhci => BOUNCE_SIZE,
+            ControllerType::Ohci => 4096,
             ControllerType::Ehci => 64 * packet,
             _ => packet,
         });

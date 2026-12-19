@@ -1,6 +1,6 @@
 //! USB subsystem — host controller drivers and class drivers.
 //!
-//! Supports UHCI (USB 1.x, I/O port based), EHCI (USB 2.0, MMIO based),
+//! Supports UHCI and OHCI (USB 1.x), EHCI (USB 2.0, MMIO based),
 //! and xHCI (USB 3.x/2.0/1.x, MMIO based).
 //! Class drivers: HID, Mass Storage, Hub, CDC-ACM, CDC-ECM, UAC1/UAC2 playback.
 
@@ -13,6 +13,7 @@ pub mod ehci;
 pub mod hid;
 pub mod hub;
 pub mod media;
+pub mod ohci;
 pub mod storage;
 pub mod uhci;
 pub mod xhci;
@@ -36,6 +37,7 @@ pub enum UsbSpeed {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ControllerType {
     Uhci,
+    Ohci,
     Ehci,
     Xhci,
 }
@@ -201,6 +203,7 @@ pub(crate) fn interface_inventory(out: &mut [u8]) -> usize {
                     ControllerType::Uhci => 1,
                     ControllerType::Ehci => 2,
                     ControllerType::Xhci => 3,
+                    ControllerType::Ohci => 4,
                 }]);
             row[11] = iface.binding;
             row[12..12 + name.len()].copy_from_slice(name);
@@ -225,6 +228,7 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         super::hotplug::publish(super::hotplug::UsbChange::from_device(&dev, false));
         drop(devs);
         hid::disconnect(&dev);
+        if controller == ControllerType::Ohci { ohci::disconnect(dev.address); }
         audio::disconnect(&dev);
         crate::drivers::bluetooth::usb_transport::disconnect(&dev);
         crate::serial_verbose_println!(
@@ -240,6 +244,7 @@ pub fn remove_device(port: u8, controller: ControllerType) {
 /// Poll all USB controllers for hot-plug events.
 pub fn poll_all_controllers() {
     uhci::poll_ports();
+    ohci::poll_ports();
     ehci::poll_ports();
     xhci::poll_ports();
 }
@@ -286,6 +291,7 @@ pub fn hid_control_transfer(
         ControllerType::Uhci => {
             uhci::hid_control_transfer(addr, setup, data_in, data_len, max_packet)
         }
+        ControllerType::Ohci => ohci::control(addr, speed, max_packet, setup, data_in, data_len),
         ControllerType::Ehci => {
             ehci::hid_control_transfer(addr, speed, max_packet, setup, data_in, data_len)
         }
@@ -314,6 +320,9 @@ pub fn bulk_transfer(
         ControllerType::Uhci => {
             uhci::bulk_transfer(dev_addr, endpoint, max_packet, toggle, data_phys, len)
         }
+        ControllerType::Ohci => ohci::bulk(
+            dev_addr, speed, endpoint, max_packet, toggle, data_phys, len,
+        ),
         ControllerType::Ehci => ehci::bulk_transfer(
             dev_addr, speed, endpoint, max_packet, toggle, data_phys, len,
         ),
@@ -339,6 +348,9 @@ pub fn interrupt_in_transfer(
         ControllerType::Uhci => {
             uhci::interrupt_in_transfer(dev_addr, speed, endpoint, max_packet, toggle, buf)
         }
+        ControllerType::Ohci => ohci::poll_in(
+            dev_addr, speed, endpoint, max_packet, toggle, buf, true,
+        ),
         ControllerType::Xhci => xhci::poll_in(dev_addr, endpoint, buf),
         ControllerType::Ehci => Ok(0),
     }
@@ -614,9 +626,9 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
         0x10 => "OHCI USB Controller",
         0x20 => "EHCI USB Controller",
         0x30 => "xHCI USB Controller",
-        _ => "USB Controller",
+        _ => return None,
     };
-    init(pci);
+    if !init(pci) { return None; }
     Some(Box::new(UsbHalDriver { name }))
 }
 
@@ -631,7 +643,7 @@ pub fn smbus_probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
 // ── Init entry point ─────────────────────────────
 
 /// Initialize USB for a PCI USB controller, dispatching by prog_if.
-pub fn init(pci: &PciDevice) {
+pub fn init(pci: &PciDevice) -> bool {
     match pci.prog_if {
         0x00 => {
             crate::serial_verbose_println!("  USB: UHCI controller detected (prog_if=0x00)");
@@ -641,20 +653,12 @@ pub fn init(pci: &PciDevice) {
             crate::serial_verbose_println!("  USB: EHCI controller detected (prog_if=0x20)");
             ehci::init_controller(pci);
         }
-        0x10 => {
-            crate::serial_verbose_println!(
-                "  USB: OHCI controller detected (prog_if=0x10) — not supported"
-            );
-        }
+        0x10 => return ohci::init_controller(pci),
         0x30 => {
             crate::serial_verbose_println!("  USB: xHCI controller detected (prog_if=0x30)");
             xhci::init_controller(pci);
         }
-        _ => {
-            crate::serial_verbose_println!(
-                "  USB: unknown controller type (prog_if={:#04x})",
-                pci.prog_if
-            );
-        }
+        _ => return false,
     }
+    true
 }
