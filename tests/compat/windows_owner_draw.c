@@ -35,6 +35,7 @@ API(H) SetClassLongPtrA(H, int, H);
 #define GetClassLongPtrW GetClassLongA
 #define SetClassLongPtrA SetClassLongW
 #endif
+API(int) GetPointerDevices(U *, void *);
 API(int) GetClassInfoA(H, const char *, void *);
 API(int) GetClassInfoW(H, Text, void *);
 API(int) GetClassInfoExA(H, const char *, void *);
@@ -164,6 +165,23 @@ void mainCRTStartup(void) {
     for (unsigned i = 0; i < 5; ++i)
         if (a[48 + i] != w[52 + i]) ExitProcess(64);
 #ifdef CLASS_PROBE
+    struct Device {
+        U orientation;
+        H device;
+        U kind;
+        H monitor;
+        U cursor;
+        uint16_t contacts, product[520];
+    };
+    _Static_assert(sizeof(struct Device) == (sizeof(H) == 8 ? 1080 : 1064), "POINTER_DEVICE_INFO ABI");
+    static struct Device devices[33];
+    U count = 0;
+    if (GetPointerDevices(NULL, NULL) || GetLastError() != 87 ||
+        !GetPointerDevices(&count, NULL) || count > 33 || !GetPointerDevices(&count, devices))
+        ExitProcess(77);
+    for (U i = 0; i < count; ++i)
+        if (!devices[i].device || devices[i].kind != 4 || !devices[i].product[0])
+            ExitProcess(78);
     H sink = CreateWindowExW(0, L"OwnerProbe", L"Sink", 0, 0, 0, 0, 0,
                              (H)-3, 0, module, NULL);
     if (!sink || FindWindowExW((H)-3, 0, (Text)atom, L"sink") != sink ||

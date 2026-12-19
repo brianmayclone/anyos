@@ -462,6 +462,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:visible" => raw_syscall_stub(libwxeui::IS_VISIBLE),
         "anyui:window:focus" => raw_syscall_stub(libwxeui::SET_FOCUS),
         "anyui:window:get-focus" => raw_syscall_stub(libwxeui::GET_FOCUS),
+        "anyui:pointer:devices" => raw_syscall_stub(libwxeui::POINTER_DEVICES),
         "anyui:pointer:register" => raw_syscall_stub(libwxeui::POINTER_REGISTER),
         "anyui:gpu:fill" => raw_syscall_stub(libwxeui::GPU_FILL),
         "anyui:session:register" => raw_syscall_stub(libwxeui::SESSION_REGISTER),

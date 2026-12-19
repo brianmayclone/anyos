@@ -2,6 +2,29 @@
 //! Touchpad drivers currently expose no pen proximity reports.
 use super::*;
 
+mod inventory;
+
+pub(super) fn enumerate(count: u64, out: u64) -> Result<u64, u32> {
+    if count == 0 {
+        return Err(87);
+    }
+    let capacity = if out == 0 {
+        None
+    } else {
+        Some(read_user_u32(count).ok_or(998u32)?)
+    };
+    let mask = devices();
+    if !write_user_u32(count, mask.count_ones()) {
+        return Err(998);
+    }
+    let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    inventory::enumerate(mask, compat, capacity, |offset, bytes| {
+        out.checked_add(offset as u64)
+            .is_some_and(|ptr| helpers::copy_to_user_bytes(ptr, bytes, 1080))
+    })?;
+    Ok(1)
+}
+
 fn devices() -> u64 {
     let usb = crate::drivers::usb::hid::touchpad_mask();
     let i2c = crate::drivers::input::i2c_hid::is_available();

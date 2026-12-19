@@ -1758,6 +1758,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             0
         });
     }
+    if nr == POINTER_DEVICES {
+        return pointer_devices::enumerate(regs.r10, regs.rdx).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        });
+    }
     if nr == POINTER_REGISTER {
         return pointer_devices::register(pd, regs.r10, regs.rdx as u32 != 0).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
