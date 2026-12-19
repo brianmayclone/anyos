@@ -47,6 +47,50 @@ static int check_access(const void *path, int mode, int wide) {
 EXPORT int _access(const char *path, int mode) { return check_access(path, mode, 0); }
 EXPORT int _waccess(const Unit *path, int mode) { return check_access(path, mode, 1); }
 
+#ifdef _M_IX86
+unsigned __stdcall GetEnvironmentVariableW(const Unit *, Unit *, unsigned);
+unsigned __stdcall GetLastError(void);
+#else
+IMPORT unsigned GetEnvironmentVariableW(const Unit *, Unit *, unsigned);
+IMPORT unsigned GetLastError(void);
+#endif
+void *malloc(size_t);
+void free(void *);
+
+EXPORT int _wdupenv_s(Unit **out, size_t *length, const Unit *name) {
+    if (out)
+        *out = NULL;
+    if (length)
+        *length = 0;
+    if (!out || !name)
+        return *_errno() = 22;
+    // The WXE store distinguishes an absent variable (error 203) from
+    // an empty one (one unit for the terminator). Retry a growing value.
+    unsigned need = GetEnvironmentVariableW(name, NULL, 0);
+    for (unsigned attempt = 0; need && attempt < 8; ++attempt) {
+        if (need > SIZE_MAX / sizeof(Unit))
+            return *_errno() = 12;
+        Unit *value = malloc((size_t)need * sizeof(Unit));
+        if (!value)
+            return *_errno() = 12;
+        unsigned written = GetEnvironmentVariableW(name, value, need);
+        if (!written && GetLastError() == 203) {
+            free(value);
+            return 0;
+        }
+        if (written < need) {
+            value[written] = 0;
+            *out = value;
+            if (length)
+                *length = (size_t)written + 1;
+            return 0;
+        }
+        free(value);
+        need = written;
+    }
+    return need ? (*_errno() = 34) : 0;
+}
+
 Unit wxe_uppercase(Unit c) {
     if (c < 128)
         return c >= 'a' && c <= 'z' ? c - 32 : c;

@@ -10,7 +10,27 @@ __declspec(dllimport) int *_errno(void);
 static int __cdecl compare_key(const void *a, const void *b) {
     return *(const unsigned char *)a - *(const unsigned char *)b;
 }
+static int test_wdupenv(void) {
+    uintptr_t crt = GetModuleHandleA("ucrtbase.dll");
+    int (__cdecl *duplicate)(uint16_t **, size_t *, const uint16_t *) = GetProcAddress(crt, "_wdupenv_s");
+    void (__cdecl *release)(void *) = GetProcAddress(crt, "free");
+    uint16_t *value = (void *)1;
+    size_t count = SIZE_MAX;
+    if (!duplicate || !release || duplicate(&value, &count, NULL) != 22 || *_errno() != 22 ||
+        value || count || duplicate(NULL, NULL, L"WXE_Dup") != 22 ||
+        !SetEnvironmentVariableW(L"WXE_Dup", L"AΩ") ||
+        duplicate(&value, &count, L"wxe_dup") || !value || count != 3 ||
+        !SetEnvironmentVariableW(L"WXE_Dup", L"") || value[0] != 'A' || value[1] != 0x3a9 || value[2])
+        return 0;
+    release(value);
+    if (duplicate(&value, NULL, L"WXE_Dup") || !value || *value)
+        return 0;
+    release(value);
+    return SetEnvironmentVariableW(L"WXE_Dup", NULL) &&
+           !duplicate(&value, &count, L"WXE_Dup") && !value && !count;
+}
 static int test_crt_util(void) {
+    if (!test_wdupenv()) return 0;
     unsigned char v[][3] = {{8,1,18},{2,2,12},{2,3,12},{1,4,11},{4,5,14},{9,6,19},{0,7,10}};
     qsort(v, sizeof(v)/3, 3, compare_key);
     for (unsigned i = 0; i < sizeof(v)/3; ++i)
