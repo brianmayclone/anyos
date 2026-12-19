@@ -13,6 +13,11 @@ API int GdipGetImageEncoders(unsigned, unsigned, void *);
 API int GdipSaveImageToStream(void *, void *, const void *, const void *);
 API int GdipLoadImageFromStream(void *, void **);
 API int CreateStreamOnHGlobal(uintptr_t, int, void **);
+API int GdipSaveImageToFile(void *, const uint16_t *, const void *, const void *);
+API int GdipLoadImageFromFile(const uint16_t *, void **);
+API unsigned GetTempPathW(unsigned, uint16_t *);
+API unsigned GetTempFileNameW(const uint16_t *, const uint16_t *, unsigned, uint16_t *);
+API int DeleteFileW(const uint16_t *);
 API int GdipGetImageGraphicsContext(void *, void **);
 API int GdipCreateSolidFill(uint32_t, void **);
 API int GdipFillRectangleI(void *, void *, int, int, int, int);
@@ -101,6 +106,15 @@ void mainCRTStartup(void) {
     for (int i = 0; i < 4; ++i)
         if (GdipBitmapGetPixel(decoded, i % 2, i / 2, &pixel) || pixel != values[i])
             ExitProcess(25);
+    uint16_t dir[260], file[260];
+    uint32_t invalid[4] = {0};
+    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"PNG", 0, file) ||
+        GdipSaveImageToFile(decoded, file, codec, 0) ||
+        GdipSaveImageToFile(decoded, file, invalid, 0) != 13 ||
+        GdipLoadImageFromFile(file, &source) || !DeleteFileW(file) ||
+        GdipBitmapGetPixel(source, 1, 0, &pixel) || pixel != values[1] ||
+        GdipDisposeImage(source))
+        ExitProcess(27);
     if (GdipDisposeImage(decoded))
         ExitProcess(26);
     GdiplusShutdown(token);

@@ -757,6 +757,12 @@ static const Methods disk_methods = {
     query, add, disk_release, disk_read, disk_write, disk_seek, disk_resize,
     disk_copy, disk_commit, revert, unsupported_region, unsupported_region, disk_stat, disk_clone};
 
+int wxe_finish_image_file(Stream *s, int commit) {
+    int error = commit && s->methods->commit(s, 0);
+    s->methods->release(s);
+    return error;
+}
+
 u32 WIN(SHCreateStreamOnFileEx, 24)
 SHCreateStreamOnFileEx(const u16 *name, u32 mode, u32 attrs, int create, Stream *tmpl, Stream **out) {
     if (!out)

@@ -556,16 +556,59 @@ int WIN(GdipGetImageEncoders, 12) GdipGetImageEncoders(u32 count, u32 size, PngC
     return OK;
 }
 int wxe_save_png(void *, const u32 *, int, int, int, int);
-int WIN(GdipSaveImageToStream, 16)
-    GdipSaveImageToStream(const Bitmap *image, void *stream, const u8 *clsid, const u32 *parameters) {
+static int validate_encoder(const Bitmap *image, const u8 *clsid, const u32 *parameters) {
     if (!active())
         return UNINITIALIZED;
-    if (!image || !stream || !clsid)
+    if (!image || !clsid)
         return INVALID;
     for (unsigned i = 0; i < 16; ++i)
         if (clsid[i] != png_codec.info.clsid[i])
             return 13; // UnknownImageFormat
-    if (parameters && *parameters)
-        return UNSUPPORTED;
+    return parameters && *parameters ? UNSUPPORTED : OK;
+}
+int WIN(GdipSaveImageToStream, 16)
+    GdipSaveImageToStream(const Bitmap *image, void *stream, const u8 *clsid, const u32 *parameters) {
+    if (!stream)
+        return INVALID;
+    int status = validate_encoder(image, clsid, parameters);
+    if (status)
+        return status;
     return wxe_save_png(stream, image->pixels, image->width, image->height, image->pitch, image->rgb);
 }
+#ifndef _M_IX86
+typedef struct Stream Stream;
+u32 SHCreateStreamOnFileEx(const u16 *, u32, u32, int, Stream *, Stream **);
+int wxe_finish_image_file(Stream *, int);
+int WIN(GdipSaveImageToFile, 16)
+    GdipSaveImageToFile(const Bitmap *image, const u16 *name, const u8 *clsid, const u32 *parameters) {
+    if (!name || !*name)
+        return INVALID;
+    int status = validate_encoder(image, clsid, parameters);
+    if (status)
+        return status;
+    Stream *stream;
+    if (SHCreateStreamOnFileEx(name, 0x1011, 0x80, 1, NULL, &stream))
+        return FAILURE;
+    status = wxe_save_png(stream, image->pixels, image->width, image->height, image->pitch, image->rgb);
+    if (wxe_finish_image_file(stream, !status))
+        return FAILURE;
+    return status;
+}
+int WIN(GdipLoadImageFromFile, 8) GdipLoadImageFromFile(const u16 *name, Bitmap **out) {
+    if (!name || !*name || !out)
+        return INVALID;
+    *out = NULL;
+    if (!active())
+        return UNINITIALIZED;
+    Stream *stream;
+    u32 hr = SHCreateStreamOnFileEx(name, 0x20, 0x80, 0, NULL, &stream);
+    if (hr)
+        return hr == 0x80070002 || hr == 0x80070003 ? 10 : FAILURE;
+    int status = GdipLoadImageFromStream(stream, out);
+    wxe_finish_image_file(stream, 0);
+    return status;
+}
+int WIN(GdipCreateBitmapFromFile, 8) GdipCreateBitmapFromFile(const u16 *name, Bitmap **out) {
+    return GdipLoadImageFromFile(name, out);
+}
+#endif

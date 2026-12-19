@@ -3,10 +3,10 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetTempPathW GetTempFileNameW DeleteFileW >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS CreateDIBSection DeleteObject >"$work/gdi32.def"
 printf '%s\n' 'LIBRARY ole32.dll' EXPORTS CreateStreamOnHGlobal >"$work/ole32.def"
-printf '%s\n' 'LIBRARY gdiplus.dll' EXPORTS GdipGetImageEncodersSize GdipGetImageEncoders GdipSaveImageToStream GdipLoadImageFromStream \
+printf '%s\n' 'LIBRARY gdiplus.dll' EXPORTS GdipSaveImageToFile GdipLoadImageFromFile GdipGetImageEncodersSize GdipGetImageEncoders GdipSaveImageToStream GdipLoadImageFromStream \
     GdipCreateBitmapFromHBITMAP GdipBitmapGetPixel GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 \
     GdipGetImageGraphicsContext GdipCreateSolidFill GdipFillRectangleI GdipSetCompositingQuality \
     GdipSetSmoothingMode GdipGetSmoothingMode GdipSetCompositingMode GdipSetInterpolationMode \
