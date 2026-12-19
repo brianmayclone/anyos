@@ -37,6 +37,9 @@ static int user_environment_test(void) {
     void *data = &size;
     typedef unsigned (__stdcall *SlClose)(uintptr_t);
     typedef unsigned (__stdcall *Consume)(uintptr_t, const void *, const void *, const uint16_t *, void *);
+    typedef unsigned (__stdcall *KeyId)(uintptr_t, const uint16_t *, const uint16_t *, unsigned, const void *, void *);
+    KeyId key_id = GetProcAddress(slc, "SLGetPKeyId");
+    unsigned missing[4] = {23,24,25,26};
     Consume consume = GetProcAddress(slc, "SLConsumeRight");
     SlClose finish = GetProcAddress(slc, "SLClose");
     unsigned (__stdcall *status)(uintptr_t,const void *,const void *,const uint16_t *,unsigned *,void **) =
@@ -68,6 +71,9 @@ static int user_environment_test(void) {
         dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
         info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
         !finish || !status || connect(0) != 0x80070057u || connect(&context) || !context ||
+        !key_id || key_id(context,L"test",L"",0,0,missing) != 0x80070057u ||
+        key_id(context,L"test",L"absent",1,0,missing) != 0x80070057u ||
+        key_id(context,L"test",L"absent",0,0,missing) != 0xc004f014u || missing[0] != 23 ||
         !consume || consume(context,0,0,0,0) != 0x80070057u ||
         consume(context,app,0,L"",0) != 0x80070057u ||
         consume(context,app,0,0,app) != 0x80070057u ||
@@ -115,11 +121,14 @@ static int user_environment_test(void) {
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
     finish = GetProcAddress(spp, "SLClose");
+    key_id = GetProcAddress(spp, "SLGetPKeyId");
     consume = GetProcAddress(spp, "SLConsumeRight");
     deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
     if (!spp || !finish || !deposit || deposit(0) != 0x80070057u || !connect ||
         connect(&context) || !context || !consume || consume(context,app_id,sku_id,0,0) != 0xc004f015u ||
-        finish(context) || !unload(spp))
+        !key_id || key_id(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
+        finish(context) || key_id(context,L"test",L"absent",0,0,missing) != 0x80070057u ||
+        !unload(spp))
         return 0;
     uintptr_t env = load("userenv.dll"), h;
     Expand expand = GetProcAddress(env, "ExpandEnvironmentStringsForUserW");

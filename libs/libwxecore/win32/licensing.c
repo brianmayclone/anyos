@@ -42,7 +42,7 @@ DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *
 DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
 
 enum { RPC_ERROR = 0x800706beu, LIMIT = 32, HELLO = 0x534c4301, CLOSE = 1,
-       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6, PERSIST = 7 };
+       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6, PERSIST = 7, PKEY_PROVIDER = 8 };
 typedef struct {
     u32 busy;
     Handle id, tx, rx;
@@ -203,6 +203,17 @@ SLConsumeRight(Handle id, const void *app, const void *sku, const u16 *right, vo
     if (result == (u32)POLICY_MISSING) return 0xc004f015u; // SL_E_PRODUCT_SKU_NOT_INSTALLED
     if (result) return result;
     return 0xc004f013u; // SL_E_RIGHT_NOT_GRANTED
+}
+
+u32 WIN(SLGetPKeyId, 24)
+SLGetPKeyId(Handle id, const u16 *algorithm, const u16 *key, u32 bytes,
+            const void *extra, void *out) {
+    if (!out || !algorithm || !*algorithm || !key || !*key || (!!bytes != !!extra))
+        return BAD_ARGUMENT;
+    // The document worker has no product key store. Only ask whether a
+    // provider exists. No key material leaves the calling process.
+    u32 result = request(id, PKEY_PROVIDER, NULL, 0, NULL);
+    return result ? result : 0x80004001u; // No ID without a provider lookup.
 }
 
 u32 WIN(SLInstallLicense, 16) SLInstallLicense(Handle id, u32 n, const void *data, void *file_id) {
