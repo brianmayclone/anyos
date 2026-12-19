@@ -19,11 +19,20 @@ Die App speichert den bestätigten SHA-256-Wert im anyOS-Schlüsselbund. Jeder B
 
 ### Windows Server
 
-Auf dem Server muss Remotedesktop für das gewünschte Konto freigegeben sein. Die Authentifizierung auf Netzwerkebene (NLA) kann aktiviert bleiben. Als Konto den lokalen Namen oder `DOMÄNE\Benutzer` eingeben. Die App speichert kein Passwort. Zum Beenden das Sitzungsfenster schließen oder **Trennen** wählen. Das trennt die Verbindung, während die Sitzung auf dem Server weiterlaufen kann.
+Auf dem Server muss Remotedesktop für das gewünschte Konto freigegeben sein. Die Authentifizierung auf Netzwerkebene (NLA) kann aktiviert bleiben. Das Konto bestimmt das Anmeldeverfahren.
 
-Der Client unterstützt TLS 1.2 sowie [CredSSP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cssp/385a7489-d46b-464c-b224-f7340e308a5c) ab Version 5 über NTLMv2. Er prüft die Bindung an den öffentlichen Schlüssel des TLS-Servers vor der geschützten Übergabe der Anmeldedaten. Bei HYBRID_EX prüft er zusätzlich das [Ergebnis der Zugriffsprüfung](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/d0e560a3-25cb-4563-8bdc-6c4cc625bbfc). Der anyOS-Dienst verwendet weiterhin den TLS-Modus ohne NLA. Ein fehlgeschlagener NLA-Versuch führt zu keinem zweiten Anmeldeversuch mit schwächerem Verfahren.
+| Eingabe | Verfahren |
+| --- | --- |
+| `anna@firma.example` | Kerberos über NLA. Als Rechner den vollständigen DNS-Namen wie `desktop.firma.example` eingeben. |
+| `anna` oder `FIRMA\anna` | NTLMv2 bei NLA. Bei einem Server ohne NLA wird die klassische RDP-Anmeldung innerhalb von TLS verwendet. |
 
-Geprüft mit Windows Server 2022 Standard Evaluation (Server Core, lokales Konto) und dem anyOS-Testserver. Der Client unterstützt komprimierte 16- und 24-Bit-Bitmaps, unkomprimierte 32-Bit-Bilder, Tastatur und Maus. Die angeforderte Auflösung richtet sich nach dem lokalen Bildschirm. Kerberos, Smartcards, RD Gateway, mehrere Monitore und die Umleitung von Audio, Zwischenablage oder Laufwerken sind nicht implementiert. Umgebungen mit gesperrtem NTLM benötigen einen anderen Anmeldeweg.
+Für Kerberos muss der Domänenname im internen DNS auf einen Domänencontroller mit erreichbarem TCP-Port 88 zeigen. Der Server benötigt den Dienstnamen `TERMSRV/desktop.firma.example`. Die Systemuhr muss mit der Domäne synchronisiert sein. Der Client unterstützt eine Domäne mit AES256-CTS-HMAC-SHA1-96 und Passwort-Vorauthentifizierung. Er holt die Tickets für jede Verbindung neu. Bei einem Fehler bricht die Anmeldung ab. Der Client wechselt bei dieser Kontoform weder auf NTLM noch auf eine Anmeldung ohne NLA.
+
+Die App speichert kein Passwort. Zum Beenden das Sitzungsfenster schließen oder **Trennen** wählen. Das trennt die Verbindung, während die Sitzung auf dem Server weiterlaufen kann.
+
+Der Client unterstützt TLS 1.2 sowie [CredSSP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cssp/385a7489-d46b-464c-b224-f7340e308a5c) ab Version 5 über Kerberos oder NTLMv2. Er prüft die Bindung an den öffentlichen Schlüssel des TLS-Servers vor der geschützten Übergabe der Anmeldedaten. Bei HYBRID_EX prüft er zusätzlich das [Ergebnis der Zugriffsprüfung](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/d0e560a3-25cb-4563-8bdc-6c4cc625bbfc). Der anyOS-Dienst verwendet weiterhin den TLS-Modus ohne NLA. Ein fehlgeschlagener NLA-Versuch führt zu keinem zweiten Anmeldeversuch mit schwächerem Verfahren.
+
+Geprüft mit Windows Server 2022 Standard Evaluation (Server Core mit lokalem Konto sowie als Active-Directory-Domänencontroller mit Kerberos) und dem anyOS-Testserver. Der Client unterstützt komprimierte 16- und 24-Bit-Bitmaps, unkomprimierte 32-Bit-Bilder, Tastatur und Maus. Die angeforderte Auflösung richtet sich nach dem lokalen Bildschirm. Smartcards, RD Gateway, mehrere Monitore und die Umleitung von Audio, Zwischenablage oder Laufwerken sind nicht implementiert.
 
 ### Client prüfen
 
@@ -78,3 +87,7 @@ build/desktop-tests
 ```
 
 Die Messung beginnt am Eingabeereignis des X11-Testclients und endet beim ersten erkannten Zeichen im Client-Fenster. Sie umfasst den lokalen Transport und den Gast, aber keinen physischen Monitor. Eine andere Netzwerkstrecke, höhere Auflösungen und ein anderer Decoder können die Zahlen verändern.
+
+## Kerberos lokal testen
+
+`bash tests/rdp_kerberos_lab.sh` startet einen temporären MIT-KDC auf dem lokalen Loopback-Port 19888. Der Test benötigt die MIT-Werkzeuge `krb5kdc`, `kdb5_util`, `kadmin.local` im Suchpfad sowie Python mit `gssapi`. Das Skript erzeugt eine eigene Testdomäne, prüft die gegenseitige Anmeldung über SPNEGO und den verschlüsselten Nachrichtenaustausch mit einer unabhängigen GSSAPI-Implementierung. Beim Beenden entfernt es die Testdaten. Die normale Suite `bash tests/rdp_pair.sh` läuft ohne KDC.

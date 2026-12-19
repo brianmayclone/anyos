@@ -364,7 +364,11 @@ fn display(frame: session::Frame) {
             app().screen = None;
         });
         screen.focus();
-        a.status.set_text("Verbunden · TLS");
+        a.status.set_text(if frame.kerberos {
+            "Verbunden · Kerberos · TLS"
+        } else {
+            "Verbunden · TLS"
+        });
         a.button.set_text("Trennen");
         a.viewer = Some(win);
         a.screen = Some(screen);
@@ -544,7 +548,7 @@ fn main() {
             p.select_all();
         }
     });
-    let user = field(&pages[1], "Konto", "Benutzername", 0, 0, 444);
+    let user = field(&pages[1], "Konto", "Benutzername oder Benutzer@Domäne", 0, 0, 444);
     let pass = field(&pages[1], "Passwort", "Passwort", 0, 78, 444);
     pass.set_password_mode(true);
     let warning = label(&pages[2], "", 0, 0, 444, 15, tc.text, true);

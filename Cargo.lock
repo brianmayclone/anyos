@@ -990,6 +990,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cts"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6ae47d18aa4f3701bc9b644cf9a74a45e6eace39feabeab15864728aa1e45a9"
+dependencies = [
+ "cipher 0.5.2",
+]
+
+[[package]]
 name = "ctutils"
 version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2753,13 +2762,17 @@ dependencies = [
 name = "rdpclient"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "anyos_std",
+ "cts",
  "hmac",
  "libanyui_client",
  "libkeyring",
  "md-5",
  "md4",
+ "pbkdf2",
  "rc4",
+ "sha1",
  "sha2",
  "subtle",
  "zeroize",

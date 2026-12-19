@@ -195,3 +195,24 @@ fn nla_requirement_stops_before_credentials() {
         .unwrap_err()
         .contains("CredSSP"));
 }
+
+#[test]
+fn kerberos_refuses_tls_only_before_submitting_credentials() {
+    struct TlsOnly;
+    impl wire::Link for TlsOnly {
+        fn send(&mut self, p: &[u8]) -> wire::Result<()> {
+            assert_eq!(p.len(), 19);
+            Ok(())
+        }
+        fn read(&mut self, p: &mut [u8]) -> wire::Result<()> {
+            p.copy_from_slice(&[3, 0, 0, 19, 14, 208, 0, 0, 0, 0, 0, 2, 0, 8, 0, 1, 0, 0, 0]);
+            Ok(())
+        }
+        fn secure(&mut self) -> wire::Result<()> {
+            panic!("must stop before TLS-only authentication")
+        }
+    }
+    assert!(wire::connect(&mut TlsOnly, "user@example.org", "test")
+        .unwrap_err()
+        .contains("Kerberos"));
+}

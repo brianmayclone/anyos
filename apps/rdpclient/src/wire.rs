@@ -321,6 +321,9 @@ pub fn connect(io: &mut impl Link, user: &str, password: &str) -> Result<(Channe
     {
         return Err("Server unterstützt diesen RDP-TLS-Modus nicht");
     }
+    if reply[15] == 1 && user.contains('@') {
+        return Err("Für Kerberos muss der Server NLA unterstützen.");
+    }
     io.secure()?;
     if reply[15] != 1 {
         io.nla(user, password)?;

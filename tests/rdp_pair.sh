@@ -15,4 +15,4 @@ cp Cargo.lock "$out/"
 } >"$out/Cargo.toml"
 export RUSTFLAGS="-C relocation-model=static -L native=$out -L native=$PWD/$ssl/build_x64 -l static=rdptest -l static=bearssl_x64"
 ar rcs "$out/librdptest.a" "$out/client.o" "$out/server.o"
-cargo +stable test --offline --manifest-path "$out/Cargo.toml" --lib
+cargo +stable test --offline --manifest-path "$out/Cargo.toml" --lib "$@"

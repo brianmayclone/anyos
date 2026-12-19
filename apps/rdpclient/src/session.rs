@@ -34,6 +34,7 @@ impl Drop for Job {
     }
 }
 pub struct Frame {
+    pub kerberos: bool,
     pub w: usize,
     pub h: usize,
     pub pixels: Vec<u32>,
@@ -77,11 +78,15 @@ struct Transport<'a> {
     bounds: (u32, u32),
     tls: bool,
 }
-impl Drop for Socket {
+impl Drop for Transport<'_> {
     fn drop(&mut self) {
         unsafe {
             client_clear();
         }
+    }
+}
+impl Drop for Socket {
+    fn drop(&mut self) {
         net::tcp_close(self.fd);
     }
 }
@@ -162,6 +167,17 @@ impl Link for Transport<'_> {
             return Err(CLOSED);
         }
         let cert = unsafe { core::slice::from_raw_parts(der, len) }.to_vec();
+        if user.contains('@') {
+            let host = self.host;
+            return crate::credssp::kerberos::authenticate(
+                self,
+                &mut Kdc::default(),
+                &cert,
+                host,
+                user,
+                password,
+            );
+        }
         let mut nonce = zeroize::Zeroizing::new([0u8; 56]);
         if !sys::random_strong(&mut nonce[..]) {
             return Err("Zufallsquelle nicht verfügbar");
@@ -209,6 +225,83 @@ impl Link for Transport<'_> {
     }
 }
 
+// A separate TCP socket for the KDC must never clear the live RDP TLS context.
+#[derive(Default)]
+struct Kdc {
+    address: Option<[u8; 4]>,
+}
+impl crate::credssp::kerberos::Realm for Kdc {
+    fn random(&mut self, out: &mut [u8]) -> Result<()> {
+        sys::random_strong(out)
+            .then_some(())
+            .ok_or("Zufallsquelle nicht verfügbar")
+    }
+    fn utc(&self) -> Result<String> {
+        let mut b = [0; 8];
+        let rc = sys::time(&mut b);
+        let y = u16::from_le_bytes([b[0], b[1]]);
+        if rc != 0 || y < 2020 {
+            return Err("Systemuhr für Kerberos prüfen.");
+        }
+        Ok(alloc::format!(
+            "{y:04}{:02}{:02}{:02}{:02}{:02}Z",
+            b[2],
+            b[3],
+            b[4],
+            b[5],
+            b[6]
+        ))
+    }
+    fn exchange(&mut self, domain: &str, msg: &[u8]) -> Result<Vec<u8>> {
+        const ERR: &str = "Kerberos nicht erreichbar. DNS und TCP-Port 88 prüfen.";
+        let mut ip = [0; 4];
+        if let Some(addr) = self.address {
+            ip = addr
+        } else {
+            if net::dns(&domain.to_ascii_lowercase(), &mut ip) != 0 {
+                return Err(ERR);
+            }
+            self.address = Some(ip);
+        }
+        let fd = net::tcp_connect(&ip, 88, 5000);
+        if fd == u32::MAX {
+            return Err(ERR);
+        }
+        let socket = Socket {
+            fd,
+            start: core::cell::Cell::new(sys::uptime_ms()),
+        };
+        for mut chunk in [&(msg.len() as u32).to_be_bytes()[..], msg] {
+            while !chunk.is_empty() {
+                let n = socket.write(chunk);
+                if n <= 0 {
+                    return Err(ERR);
+                }
+                chunk = &chunk[n as usize..];
+            }
+        }
+        let read = |mut p: &mut [u8]| -> Result<()> {
+            while !p.is_empty() {
+                let n = socket.recv(p);
+                if n <= 0 {
+                    return Err(ERR);
+                }
+                p = &mut p[n as usize..];
+            }
+            Ok(())
+        };
+        let mut header = [0; 4];
+        read(&mut header)?;
+        let n = u32::from_be_bytes(header) as usize;
+        if !(1..=65535).contains(&n) {
+            return Err("Ungültige Kerberos-Nachrichtenlänge");
+        }
+        let mut response = vec![0; n];
+        read(&mut response)?;
+        Ok(response)
+    }
+}
+
 fn run(job: Job) -> Result<()> {
     let mut ip = [0; 4];
     if let Ok(addr) = job.host.parse::<core::net::Ipv4Addr>() {
@@ -232,6 +325,7 @@ fn run(job: Job) -> Result<()> {
         tls: false,
     };
     let (channels, w, h) = wire::connect(&mut socket, &job.user, &job.password)?;
+    let kerberos = job.user.contains('@');
     drop(job);
     let (w, h) = (w as usize, h as usize);
     let mut pixels = vec![0xff000000; w * h];
@@ -252,6 +346,7 @@ fn run(job: Job) -> Result<()> {
         }
         if dirty && (!ready || now.wrapping_sub(last) >= 32) && shared(|m| m.latest.is_none()) {
             let frame = Frame {
+                kerberos,
                 w,
                 h,
                 pixels: pixels.clone(),

@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 mod ntlm;
+pub(crate) mod kerberos;
 const BAD: &str = "Ungültige CredSSP-Antwort";
 const DENIED: &str = "NLA-Anmeldung abgelehnt. Konto und Passwort prüfen.";
 const BIND: &str = "CredSSP konnte die Serveridentität nicht bestätigen.";
