@@ -319,6 +319,18 @@ unmaps the region or exits.
 
 Both calls require `CAP_AUDIO`. The output is interleaved S16_LE at 48 kHz. A write accepts up to 16 KiB, always in complete stereo frames. Retry only the remaining suffix. Command 6 takes a slot from 0 through 15 in `arg`. Commands 7 and 8 take a PID in `arg`, and 8 takes a gain from 0 through 100 in `value`. These three commands only expose streams owned by the current UID and return `u32::MAX` for invalid or inaccessible targets. The kernel selects the stream for write, stop and drain using the calling process leader.
 
+## Printing
+
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 718 | `print_rpc` | operation, ticket, buffer, length | ticket, length or status | Local print service. Requires the print capability. |
+
+Operation 1 submits up to 32773 bytes and returns a ticket. The originating
+thread can poll with 4 or abandon the reply with 5. Poll returns zero while
+pending. Only the protected root spooler uses 3 to dequeue a request prefixed
+by a little-endian ticket and UID, and 6 to reply. Failure returns
+`u32::MAX`. Applications should use the [printing API](printing.md).
+
 ## System Information
 
 | # | Name | Args | Return | Description |

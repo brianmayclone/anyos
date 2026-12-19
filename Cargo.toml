@@ -21,6 +21,7 @@ members = [
   "system/daemons/testmaild",
   "system/daemons/httpd",
   "system/daemons/keyringd",
+  "system/daemons/spoold",
   "system/daemons/logd",
   "system/daemons/lxed",
   "system/daemons/networkd",

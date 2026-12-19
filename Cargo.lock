@@ -2668,6 +2668,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "print"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3031,6 +3038,14 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libhttp_client",
+]
+
+[[package]]
+name = "spoold"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libsvc",
 ]
 
 [[package]]

@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: MIT
+//! Host-only synthetic print jobs. This test never opens a device or socket.
+extern crate alloc;
+#[path = "../../system/daemons/spoold/src/ipp.rs"]
+mod ipp;
+#[path = "../../libs/stdlib/src/printing/protocol.rs"]
+mod protocol;
+#[path = "../../system/daemons/spoold/src/queue.rs"]
+mod queue;
+use protocol::*;
+use queue::Queue;
+const PDF: &[u8] = b"%PDF-1.4\n%%EOF\n";
+fn cmd(op: u8, n: u32) -> Vec<u8> {
+    let mut m = vec![op];
+    m.extend_from_slice(&n.to_le_bytes());
+    m
+}
+fn begin(q: &mut Queue, uid: u16, n: usize) -> u32 {
+    let reply = q.handle(uid, &cmd(BEGIN, n as u32), 0);
+    assert_eq!(reply[0], 0);
+    u32::from_le_bytes(reply[1..].try_into().unwrap())
+}
+fn submit(q: &mut Queue, uid: u16) -> u32 {
+    let id = begin(q, uid, PDF.len());
+    for block in PDF.chunks(4) {
+        let mut m = cmd(APPEND, id);
+        m.extend_from_slice(block);
+        assert_eq!(q.handle(uid, &m, 0), [0]);
+    }
+    assert_eq!(q.handle(uid, &cmd(COMMIT, id), 0), [0]);
+    id
+}
+
+#[test]
+fn no_printer_holds_and_users_are_isolated() {
+    let mut q = Queue::new(0, false);
+    let id = submit(&mut q, 10);
+    assert_eq!(q.handle(11, &[LIST], 0), [0]);
+    for op in [APPEND, COMMIT, CANCEL, RELEASE] {
+        assert_eq!(q.handle(11, &cmd(op, id), 0), [UNKNOWN]);
+    }
+    assert_eq!(q.handle(10, &cmd(RELEASE, id), 0), [NO_QUEUE]);
+    assert!(q.start(0).is_none());
+    assert_eq!(
+        State::from_code(q.handle(10, &[LIST], 0)[9]),
+        Some(State::Held)
+    );
+    assert_eq!(q.handle(10, &cmd(CANCEL, id), 0), [0]);
+    assert_eq!(q.handle(10, &[LIST], 0), [0]);
+}
+
+#[test]
+fn malformed_messages_bad_pdf_and_incomplete_uploads_are_never_sent() {
+    let mut q = Queue::new(42, true);
+    for msg in [&[][..], &[LIST, 0], &[1; MAX_REQUEST + 1]] {
+        assert_eq!(q.handle(1, msg, 0), [ERROR]);
+    }
+    let id = begin(&mut q, 1, PDF.len());
+    assert_eq!(q.handle(1, &cmd(COMMIT, id), 0), [ERROR]);
+    assert_eq!(q.handle(1, &cmd(RELEASE, id), 0), [WRONG_STATE]);
+    let mut msg = cmd(APPEND, id);
+    msg.extend_from_slice(&[0; PDF.len() + 1]);
+    assert_eq!(q.handle(1, &msg, 0), [ERROR]);
+    msg.pop();
+    assert_eq!(q.handle(1, &msg, 0), [0]);
+    assert_eq!(q.handle(1, &cmd(COMMIT, id), 0), [ERROR]);
+    assert!(q.uploading());
+    q.expire(60_000);
+    assert_eq!(q.handle(1, &[LIST], 60_000), [0]);
+    assert!(q.start(60_000).is_none());
+}
+
+#[test]
+fn reservations_are_bounded_and_stale_jobs_expire() {
+    let mut q = Queue::new(u32::MAX, true);
+    for uid in 1..=2 {
+        begin(&mut q, uid, LIMIT);
+        begin(&mut q, uid, LIMIT);
+        assert_eq!(q.handle(uid, &cmd(BEGIN, 64), 0), [BUSY]);
+    }
+    assert_eq!(q.handle(3, &cmd(BEGIN, 64), 0), [BUSY]);
+    assert!(q.uploading());
+    q.expire(60_000);
+    let id = submit(&mut q, 3);
+    q.expire(900_000);
+    assert_eq!(q.handle(3, &cmd(RELEASE, id), 900_000), [UNKNOWN]);
+}
+
+#[test]
+fn release_order_and_no_implicit_retry() {
+    let mut q = Queue::new(42, true);
+    let a = submit(&mut q, 1);
+    let b = submit(&mut q, 2);
+    assert!(q.start(0).is_none());
+    assert_eq!(q.handle(2, &cmd(RELEASE, b), 0), [0]);
+    assert_eq!(q.handle(1, &cmd(RELEASE, a), 0), [0]);
+    let (id, doc) = q.start(0).unwrap();
+    assert_eq!(id, b);
+    assert_eq!(doc.0, PDF);
+    assert!(q.start(0).is_none());
+    assert_eq!(q.handle(2, &cmd(CANCEL, b), 0), [WRONG_STATE]);
+    q.finish(b, false, 0);
+    assert_eq!(q.handle(2, &[LIST], 0)[9], State::Failed as u8);
+    assert_eq!(q.handle(2, &cmd(RELEASE, b), 0), [WRONG_STATE]);
+    assert_eq!(q.start(0).unwrap().0, a);
+    q.finish(a, true, 0);
+    assert_eq!(q.handle(1, &[LIST], 0)[9], State::Accepted as u8);
+    assert!(q.start(0).is_none());
+}
+
+#[test]
+fn ipp_request_and_strict_response() {
+    for uri in [
+        "http://127.0.0.1/print",
+        "ipp://127.0.0.1/print\r\nX",
+        "ipp://224.0.0.1/print",
+        "ipp://host/print",
+        "ipp://127.0.0.1:0/print",
+    ] {
+        assert!(ipp::Printer::parse(uri).is_none());
+    }
+    let printer = ipp::Printer::parse("ipp://127.0.0.1/ipp/print").unwrap();
+    let prefix = printer.prefix(11, PDF.len());
+    let p = prefix.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let header = core::str::from_utf8(&prefix[..p]).unwrap();
+    assert!(header.contains(&format!(
+        "Content-Length: {}\r\n",
+        prefix.len() - p + PDF.len()
+    )));
+    assert_eq!(&prefix[p..p + 9], b"\x01\x01\0\x02\0\0\0\x0b\x01");
+    assert_eq!(prefix.last(), Some(&3));
+    let body = b"\x01\x01\0\0\0\0\0\x0b\x01\x02\x21\x00\x06job-id\x00\x04\x00\x00\x00\x09\x03";
+    let mut msg = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    let p = msg.len();
+    msg.extend_from_slice(body);
+    for n in 0..msg.len() {
+        assert_eq!(ipp::response(&msg[..n], 11), None);
+    }
+    assert_eq!(ipp::response(&msg, 11), Some(true));
+    assert_eq!(ipp::response(&msg, 12), Some(false));
+    msg[p + 2] = 4;
+    assert_eq!(ipp::response(&msg, 11), Some(false));
+    assert_eq!(
+        ipp::response(b"HTTP/1.1 302 Found\r\n\r\n", 11),
+        Some(false)
+    );
+}
