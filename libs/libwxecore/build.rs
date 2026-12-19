@@ -309,6 +309,7 @@ fn build_graphics() {
                 println!("cargo:rerun-if-changed=msi_action.h");
                 println!("cargo:rerun-if-changed=msi_install.h");
                 println!("cargo:rerun-if-changed=msi_schedule.h");
+                println!("cargo:rerun-if-changed=msi_assembly.h");
             }
             println!("cargo:rerun-if-changed={source}.def");
             let def = std::fs::canonicalize(format!("{source}.def")).unwrap();

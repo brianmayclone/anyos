@@ -23,7 +23,16 @@ trap 'rm -rf "$work"' EXIT
     printf 'CopyFolder\tVersionNT>=600\t750\r\n' >>InstallExecuteSequence.idt
     awk 'BEGIN{FS=OFS="\t"} $1=="Example"{$5="COPIED"} $1=="Optional"{$5="NOT COPIED"} {print}' \
         Component.idt >tmp.idt
-    if [[ ${3:-} == --mixed-hashes ]]; then
+    if [[ ${3:-} == --assembly ]]; then
+        printf 'Component_\tFeature_\tFile_Manifest\tFile_Application\tAttributes\r\ns72\ts38\tS72\tS72\tI2\r\nMsiAssembly\tComponent_\r\n' >MsiAssembly.idt
+        printf 'Example\tMain\tHello\t\t\r\nOptional\tExtra\tSecond\tSharedFile\t0\r\n' >>MsiAssembly.idt
+        printf 'Component_\tName\tValue\r\ns72\ts255\ts255\r\nMsiAssemblyName\tComponent_\tName\r\n' >MsiAssemblyName.idt
+        for id in Example Optional; do
+            printf '%s\tname\tAnyMsi.Probe\r\n%s\tversion\t1.0.0.0\r\n%s\tculture\tneutral\r\n' "$id" "$id" "$id" >>MsiAssemblyName.idt
+        done
+        printf 'MsiUnpublishAssemblies\t\t1750\r\nMsiPublishAssemblies\t\t6250\r\n' >>InstallExecuteSequence.idt
+        msibuild multi.msi -i MsiAssembly.idt -i MsiAssemblyName.idt
+    elif [[ ${3:-} == --mixed-hashes ]]; then
         msiinfo export multi.msi File >File.idt
         awk 'BEGIN{FS=OFS="\t"} $1=="Hello"{$5="1.0.0.0"} {print}' File.idt >Versioned.idt
         msibuild multi.msi -i Versioned.idt -q "DELETE FROM \`MsiFileHash\` WHERE \`File_\` = 'Hello'"
@@ -74,6 +83,8 @@ trap 'rm -rf "$work"' EXIT
 cp "$work/multi.msi" "$out"
 if [[ ${3:-} == --registry ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --registry
+elif [[ ${3:-} == --assembly ]]; then
+    bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_ASSEMBLY
 elif [[ ${3:-} == --mixed-hashes ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --features
 elif [[ ${3:-} == --target-names ]]; then

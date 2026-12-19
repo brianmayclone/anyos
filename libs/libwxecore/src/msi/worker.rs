@@ -371,7 +371,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     options.registry = true;
     let mut package = super::plan(&db, &options).ok_or_else(|| {
         // Only report known table categories, never package-controlled strings.
-        for table in ["!MsiAssembly", "!MsiAssemblyName", "!Wix4NetFxNativeImage"] {
+        for table in ["!Wix4NetFxNativeImage"] {
             if db.get(table).is_some_and(|t| !t.is_empty()) {
                 fs::write(2, format!("[wxe-msi] unsupported table {table}\n").as_bytes());
             }

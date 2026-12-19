@@ -16,6 +16,23 @@ IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #else
 #define MAIN_FILE BASE L"\\hello.txt"
 #endif
+#ifdef WXE_ASSEMBLY
+IMPORT unsigned MsiProvideAssemblyW(const Unit *, const Unit *, int, unsigned, Unit *, unsigned *);
+static int assembly(const Unit *context, const Unit *expected) {
+    Unit path[260];
+    unsigned n = 260;
+    unsigned status = MsiProvideAssemblyW(L"AnyMsi.Probe, Version=1.0.0.0, Culture=neutral",
+                                           context, -1, 0, path, &n);
+    if (!expected)
+        return status == 2;
+    if (status || n >= 260)
+        return 0;
+    for (unsigned i = 0; i <= n; ++i)
+        if (path[i] != expected[i] || (!expected[i] && i != n))
+            return 0;
+    return path[n] == 0;
+}
+#endif
 static void check(const Unit *properties, int main, int extra, unsigned stage) {
     unsigned result = MsiInstallProductW(MSI, properties);
     if (result)
@@ -36,10 +53,19 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
         ExitProcess(stage + 4);
     if (MsiQueryFeatureStateW(PRODUCT, L"Extra") != (extra < 0 ? 1 : extra ? 3 : 2))
         ExitProcess(stage + 5);
+#ifdef WXE_ASSEMBLY
+    if (!assembly(0, main ? MAIN_FILE : 0) ||
+        !assembly(BASE L"\\shared.txt", optional_file ? BASE L"\\second.txt" : 0))
+        ExitProcess(stage + 8);
+#endif
     if (MsiConfigureProductExW(PRODUCT, 0, 2, L"REMOVE=ALL"))
         ExitProcess(stage + 6);
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(stage + 7);
+#ifdef WXE_ASSEMBLY
+    if (!assembly(0, 0) || !assembly(BASE L"\\shared.txt", 0))
+        ExitProcess(stage + 9);
+#endif
 }
 #ifdef WXE_APPSEARCH
 IMPORT unsigned MsiOpenPackageW(const Unit *, unsigned *);

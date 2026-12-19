@@ -447,6 +447,7 @@ unsigned API MsiProvideQualifiedComponentExW(const Unit *group, const Unit *qual
 }
 
 #ifdef _M_X64
+static unsigned registered_assembly(const Unit *, const Unit *, int, Unit *, unsigned *, unsigned);
 unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode, unsigned info,
                                  Unit *out, unsigned *size) {
     if (!name || !*name || info > 1 || mode < -4 || mode > 0x7ff || (out && !size))
@@ -472,6 +473,8 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
         break;
     }
     release(&index);
+    if (!info && (status == MISSING_FILE || status == UNKNOWN_COMPONENT))
+        return registered_assembly(name, context, mode, out, size, status);
     return status;
 }
 
@@ -482,6 +485,7 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
 #include "msi_host.h"
 #ifdef _M_X64
 #include "msi_install.h"
+#include "msi_assembly.h"
 #include "msi_message.h"
 #include "msi_action.h"
 #endif

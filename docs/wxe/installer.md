@@ -183,7 +183,15 @@ skipped compilation because the guest lacked the .NET native image
 generator. These checks cover individual actions. They do not establish
 a complete Office installation.
 
-Published assemblies use `C:\Windows\Installer\wxe-assemblies.tsv` with
+For managed assembly publication, run
+`bash tests/compat/build-msi-conditional.sh multi.msi assembly.exe --assembly`.
+The worker records the local key path in the caller's registry transaction.
+The test distinguishes a global name from a private registration with
+the same display name, checks feature selection and verifies removal.
+This supports MSI lookup of local files. CLR loading, the global assembly
+cache and native image compilation are separate runtime features.
+
+Preconfigured assemblies use `C:\Windows\Installer\wxe-assemblies.tsv` with
 the component inventory's encoding and size limits. Each tab-separated
 row contains the display name, an optional application path, the assembly
 kind (`0` for .NET or `1` for Win32) and the key file's absolute path on

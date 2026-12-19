@@ -2,6 +2,7 @@
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use compound::{long, word, Streams};
 mod appsearch;
+mod assembly;
 mod compound;
 mod options;
 mod registry;
@@ -491,6 +492,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!Feature"
                     | "!FeatureComponents"
                     | "!MsiFileHash"
+                    | "!MsiAssembly"
+                    | "!MsiAssemblyName"
                     | "!Media"
                     | "!AdminExecuteSequence"
                     | "!AdminUISequence"
@@ -524,6 +527,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let mut remove_folders = false;
     let mut publish = false;
     let mut unpublish = false;
+    let (mut publish_assembly, mut unpublish_assembly) = (false, false);
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
     for step in sequence::steps(db, &pool)? {
@@ -544,6 +548,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             "CreateFolders" if finalized && !install => create_folders = true,
             "RemoveRegistryValues" if !install => unpublish = true,
             "WriteRegistryValues" if install => publish = true,
+            "MsiPublishAssemblies" if install => publish_assembly = true,
+            "MsiUnpublishAssemblies" if !install => unpublish_assembly = true,
             "RegisterClassInfo" if install => register_class = true,
             "UnregisterClassInfo" if !install => unregister_class = true,
             "RegisterProgIdInfo" if install => register_progid = true,
@@ -611,6 +617,11 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         || (progids && !(options.registry && register_progid && unregister_progid))
         || (!classes && db.get("!AppId").is_some_and(|t| !t.is_empty()))
     {
+        return None;
+    }
+    let assemblies = ["!MsiAssembly", "!MsiAssemblyName"]
+        .iter().any(|k| db.get(*k).is_some_and(|t| !t.is_empty()));
+    if assemblies && !(options.registry && publish_assembly && unpublish_assembly) {
         return None;
     }
     let mut installed = BTreeMap::new();
@@ -693,7 +704,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             return None;
         }
         if *active {
-            if registry_rows || classes {
+            if registry_rows || classes || assemblies {
                 let target = alloc::format!(
                     r"C:\Program Files (x86)\{}\{}",
                     directory,
@@ -709,7 +720,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     if files.is_empty() || !missing.is_empty() || !hashes.is_empty() {
         return None;
     }
-    let registry = registry::plan(
+    let mut registry = registry::plan(
         db,
         &pool,
         prop("ALLUSERS"),
@@ -717,6 +728,9 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         &installed,
         &selection,
     )?;
+    if assemblies {
+        assembly::publish(db, &pool, prop("ALLUSERS"), &paths, &selection, &installed, &mut registry)?;
+    }
     Some(Package {
         registry,
         name: name.into(),
