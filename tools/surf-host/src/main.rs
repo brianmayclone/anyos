@@ -4773,12 +4773,12 @@ fn script_request(
         "[js-http] {} {} status={}",
         request.method, request.url, status
     );
-    Some(libwebview::js::ScriptResponse {
-        status,
-        status_text: response.status_text().to_string(),
-        headers,
-        body: response.into_string().ok()?,
-    })
+    let status_text = response.status_text().to_string();
+    let mut body = Vec::new();
+    const MAX_BYTES: u64 = 10 * 1024 * 1024;
+    response.into_reader().take(MAX_BYTES + 1).read_to_end(&mut body).ok()?;
+    if body.len() as u64 > MAX_BYTES { return None; }
+    Some(libwebview::js::ScriptResponse { status, status_text, headers, body })
 }
 
 /// Collect all script entries from the DOM, fetch external scripts,

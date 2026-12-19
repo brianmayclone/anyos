@@ -230,8 +230,14 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         set_this_prop(vm, "responseURL", JsValue::String(reply.url));
         set_this_prop(vm, "readyState", JsValue::Number(2.0));
         fire_event(vm, "readystatechange");
-        set_this_prop(vm, "responseText", JsValue::String(response.body.clone()));
-        set_this_prop(vm, "response", JsValue::String(response.body));
+        if vm.current_this.get_property("responseType").to_js_string() == "arraybuffer" {
+            let buffer = super::fetch::snapshot_buffer(vm, &response.body);
+            set_this_prop(vm, "response", buffer);
+        } else {
+            let text = JsValue::String(String::from_utf8_lossy(&response.body).into_owned());
+            set_this_prop(vm, "responseText", text.clone());
+            set_this_prop(vm, "response", text);
+        }
         set_this_prop(vm, "readyState", JsValue::Number(3.0));
         fire_event(vm, "readystatechange");
         fire_event(vm, "progress");

@@ -181,7 +181,7 @@ fn repeated_gets_and_cache_bypasses() {
             } else {
                 http::script_get(&url)
             };
-            assert_eq!(result, Some((200, path)));
+            assert_eq!(result, Some((200, path.into_bytes())));
         }
         let requests = count() - initial;
         std::println!(
@@ -202,7 +202,7 @@ fn repeated_gets_and_cache_bypasses() {
             http::cached_script_get(&format!("{base}/redirect"))
                 .unwrap()
                 .1,
-            "/changed"
+            b"/changed"
         );
         assert!(http::cached_script_get(&format!("{base}/short")).is_none());
     }
@@ -212,7 +212,7 @@ fn repeated_gets_and_cache_bypasses() {
     for _ in 0..2 {
         assert_eq!(
             http::cached_script_get(&url).unwrap().1,
-            "abcd".repeat(150_000)
+            b"abcd".repeat(150_000)
         );
     }
     assert_eq!(count() - initial, 1);
@@ -241,7 +241,7 @@ fn repeated_gets_and_cache_bypasses() {
     };
     let response = http::script_request(&request).unwrap();
     assert_eq!(response.status, 404);
-    assert_eq!(response.body, "/binary");
+    assert_eq!(response.body, b"/binary");
     assert!(response
         .headers
         .iter()

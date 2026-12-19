@@ -46,8 +46,8 @@ pub use transport::{ScriptRequest, ScriptResponse};
 #[derive(Clone)]
 struct HttpTransport {
     document_url: String,
-    load: Option<fn(&str) -> Option<(u16, String)>>,
-    cached: Option<fn(&str) -> Option<(u16, String)>>,
+    load: Option<fn(&str) -> Option<(u16, Vec<u8>)>>,
+    cached: Option<fn(&str) -> Option<(u16, Vec<u8>)>>,
     request: Option<fn(&ScriptRequest) -> Option<ScriptResponse>>,
 }
 
@@ -2639,7 +2639,7 @@ impl JsRuntime {
 
     /// Register the embedder's GET transport for the current document.
     /// The transport must also enforce the origin on each redirect.
-    pub fn set_same_origin_get(&mut self, document_url: &str, load: fn(&str) -> Option<(u16, String)>) {
+    pub fn set_same_origin_get(&mut self, document_url: &str, load: fn(&str) -> Option<(u16, Vec<u8>)>) {
         self.http_get = Some(HttpTransport {
             document_url: String::from(document_url),
             load: Some(load),
@@ -2650,13 +2650,13 @@ impl JsRuntime {
 
     /// Optional transport for default GETs without caller-provided headers.
     /// Custom requests keep using the normal loader, including cache bypasses.
-    pub fn set_cacheable_same_origin_get(&mut self, load: fn(&str) -> Option<(u16, String)>) {
+    pub fn set_cacheable_same_origin_get(&mut self, load: fn(&str) -> Option<(u16, Vec<u8>)>) {
         if let Some(handler) = &mut self.http_get {
             handler.cached = Some(load);
         }
     }
 
-    /// Optional credential-free text transport for Fetch and XHR. This
+    /// Optional credential-free transport for Fetch and XHR. This
     /// callback must issue exactly one request without following redirects.
     /// Origin and response visibility are enforced by the shared bridge.
     pub fn set_script_transport(
@@ -5115,7 +5115,7 @@ mod tests {
         let base = "https://example.test/a/page.html#home";
         runtime.set_same_origin_get(base, |url| {
             assert_eq!(url, "https://example.test/data.json");
-            Some((200, String::from(r#"{"ok":true}"#)))
+            Some((200, br#"{"ok":true}"#.to_vec()))
         });
         runtime.execute_script_sources(&dom, base, &[String::from(r#"
             const xhr = new XMLHttpRequest();
@@ -5143,8 +5143,8 @@ mod tests {
         let dom = html::parse("<html><body></body></html>");
         let mut runtime = JsRuntime::new();
         let base = "https://example.test/a/page.html";
-        runtime.set_same_origin_get(base, |_| Some((200, String::from("network"))));
-        runtime.set_cacheable_same_origin_get(|_| Some((200, String::from("cache"))));
+        runtime.set_same_origin_get(base, |_| Some((200, b"network".to_vec())));
+        runtime.set_cacheable_same_origin_get(|_| Some((200, b"cache".to_vec())));
         runtime.execute_script_sources(&dom, base, &[String::from(r#"
             const x = new XMLHttpRequest();
             x.open("GET", "data");

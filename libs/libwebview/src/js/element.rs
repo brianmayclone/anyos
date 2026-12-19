@@ -5532,7 +5532,7 @@ fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     });
     let event = if let Some(source) = source {
-        execute_classic_script(vm, &script, &source);
+        execute_classic_script(vm, &script, &String::from_utf8_lossy(&source));
         "load"
     } else {
         "error"

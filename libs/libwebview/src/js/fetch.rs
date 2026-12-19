@@ -85,8 +85,9 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         reply.response.status as f64,
         &reply.response.status_text,
         &reply.url,
-        &reply.response.body,
+        "",
     );
+    response.set_hidden_property("__body".into(), snapshot_buffer(vm, &reply.response.body));
     response.set_property("type".into(), JsValue::String(reply.kind.into()));
     let headers = JsValue::new_object();
     for (name, value) in reply.response.headers {
@@ -180,7 +181,7 @@ fn request_body_value(input: &JsValue, init: &JsValue) -> JsValue {
     }
 }
 
-fn snapshot_buffer(vm: &mut Vm, bytes: &[u8]) -> JsValue {
+pub(super) fn snapshot_buffer(vm: &mut Vm, bytes: &[u8]) -> JsValue {
     use libjs::vm::native_typed_array::{create_arraybuffer, get_buffer};
     let buffer = create_arraybuffer(vm, bytes.len());
     if let Some(data) = get_buffer(&buffer) {

@@ -970,12 +970,12 @@ pub fn fetch(
 }
 
 /// XHR and fetch in document scripts use a separate credential-free jar.
-/// Responses are exposed as text. Origin checks run before every redirect.
-pub(crate) fn script_get(address: &str) -> Option<(u16, String)> {
+/// Defer text conversion until the caller selects a response reader.
+pub(crate) fn script_get(address: &str) -> Option<(u16, Vec<u8>)> {
     script_get_inner(address, false)
 }
 
-pub(crate) fn cached_script_get(address: &str) -> Option<(u16, String)> {
+pub(crate) fn cached_script_get(address: &str) -> Option<(u16, Vec<u8>)> {
     script_get_inner(address, true)
 }
 
@@ -993,7 +993,7 @@ fn invalidate_script(key: &str) {
     release_global_pool();
 }
 
-fn script_get_inner(address: &str, allow_cache: bool) -> Option<(u16, String)> {
+fn script_get_inner(address: &str, allow_cache: bool) -> Option<(u16, Vec<u8>)> {
     let url = parse_url(address).ok()?;
     let key = script_key(&url);
     if allow_cache {
@@ -1003,7 +1003,7 @@ fn script_get_inner(address: &str, allow_cache: bool) -> Option<(u16, String)> {
         let hit = unsafe { SCRIPT_CACHE.get(&key, now, now_ms) };
         release_global_pool();
         if let Some(text) = hit {
-            return Some((200, String::from(&*text)));
+            return Some((200, text.as_bytes().to_vec()));
         }
     } else {
         invalidate_script(&key);
@@ -1014,20 +1014,23 @@ fn script_get_inner(address: &str, allow_cache: bool) -> Option<(u16, String)> {
     );
     pool.close_all();
     let response = result.ok()?;
-    let text = crate::resources::decode_http_body(&response.body, &response.headers);
+    // The existing text cache can store a body only if the byte round-trip
+    // is lossless. Keep binary responses out of the string cache.
     if allow_cache && response.status == 200 && response.timing.redirects == 0 {
         let now_ms = anyos_std::sys::uptime_ms();
-        if let Some(entry) = script_cache::Entry::new(
-            &key, &text, &response.headers, response.body.len(),
-            crate::net_worker::current_unix_secs(), now_ms,
-            now_ms.wrapping_sub(response.timing.start_ms),
+        if let Some(entry) = core::str::from_utf8(&response.body).ok().and_then(|text|
+            script_cache::Entry::new(
+                &key, text, &response.headers, response.body.len(),
+                crate::net_worker::current_unix_secs(), now_ms,
+                now_ms.wrapping_sub(response.timing.start_ms),
+            )
         ) {
             acquire_global_pool();
             unsafe { SCRIPT_CACHE.put(entry) };
             release_global_pool();
         }
     }
-    Some((response.status, text))
+    Some((response.status, response.body))
 }
 
 pub fn fetch_with_destination(
@@ -1076,7 +1079,7 @@ pub(crate) fn script_request(
         status: response.status,
         status_text,
         headers,
-        body: crate::resources::decode_http_body(&response.body, &response.headers),
+        body: response.body,
     })
 }
 

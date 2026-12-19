@@ -442,6 +442,29 @@ mod tests {
     }
 
     #[test]
+    fn fetch_and_xhr_preserve_binary_response_bytes() {
+        let dom = crate::html::parse("<body></body>");
+        let mut runtime = crate::js::JsRuntime::new();
+        let base = "https://example.test/";
+        runtime.set_same_origin_get(base, |_| Some((200, alloc::vec![0, 0x80, 0xff, 65])));
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            function bytes(buffer) {
+                const b = new Uint8Array(buffer);
+                return b.length === 4 && b[0] === 0 && b[1] === 128 && b[2] === 255 && b[3] === 65;
+            }
+            const x = new XMLHttpRequest();
+            x.open("GET", "/clip");
+            x.responseType = "arraybuffer";
+            x.send();
+            window.xhrBytes = bytes(x.response);
+            fetch("/clip").then(r => r.arrayBuffer()).then(b => window.fetchBytes = bytes(b));
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert!(win.get_property("xhrBytes").to_boolean());
+        assert!(win.get_property("fetchBytes").to_boolean());
+    }
+
+    #[test]
     fn fetch_and_xhr_preserve_post_headers_and_http_errors() {
         let dom = html::parse("<body></body>");
         let mut runtime = JsRuntime::new();
