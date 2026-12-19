@@ -30,11 +30,13 @@ pub const CAP_DEBUG: CapSet = 1 << 14;
 /// Hypervisor — create and run VMs via the VT-x / AMD-V interface.
 /// Must be declared explicitly in Info.conf (`capabilities=hypervisor`).
 pub const CAP_HYPERVISOR: CapSet = 1 << 15;
+/// Access the user's spooler and release jobs to the configured printer.
+pub const CAP_PRINT: CapSet = 1 << 16;
 
 // ---- Predefined sets ----
 
 /// All capabilities — for system apps (compositor, terminal, finder).
-pub const CAP_ALL: CapSet = (1 << 16) - 1; // bits 0..15
+pub const CAP_ALL: CapSet = (1 << 17) - 1; // bits 0..16
 
 /// Default for CLI programs spawned from terminal.
 pub const CAP_DEFAULT: CapSet =
@@ -52,13 +54,14 @@ pub const CAP_SENSITIVE: CapSet = CAP_FILESYSTEM
     | CAP_PROCESS
     | CAP_SYSTEM
     | CAP_HYPERVISOR
+    | CAP_PRINT
     | CAP_COMPOSITOR;
 
 /// Parse a comma-separated capability string into a bitmask.
 ///
 /// Recognized names: `all`, `filesystem`, `network`, `audio`, `display`, `device`,
 /// `process`, `pipe`, `shm`, `event`, `compositor`, `system`, `dll`, `thread`,
-/// `manage_perms`, `debug`, `hypervisor`.
+/// `manage_perms`, `debug`, `hypervisor`, `print`.
 /// Unknown names are silently ignored.
 pub fn parse_capabilities(s: &str) -> CapSet {
     let mut caps: CapSet = 0;
@@ -82,6 +85,7 @@ pub fn parse_capabilities(s: &str) -> CapSet {
             "manage_perms" => CAP_MANAGE_PERMS,
             "debug" => CAP_DEBUG,
             "hypervisor" => CAP_HYPERVISOR,
+            "print" => CAP_PRINT,
             _ => 0,
         };
     }
@@ -229,6 +233,8 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_WAITPID
         | syscall::SYS_TRY_WAITPID
         | syscall::SYS_SET_PRIORITY => CAP_PROCESS,
+
+        syscall::SYS_PRINT_RPC => CAP_PRINT,
 
         // Pipes
         syscall::SYS_PIPE_CREATE

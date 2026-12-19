@@ -11,6 +11,7 @@ const CAP_PROCESS: u32 = 1 << 5;
 const CAP_COMPOSITOR: u32 = 1 << 9;
 const CAP_SYSTEM: u32 = 1 << 10;
 const CAP_HYPERVISOR: u32 = 1 << 15;
+const CAP_PRINT: u32 = 1 << 16;
 
 // ── Permission groups (user-friendly, grouped) ──
 
@@ -50,6 +51,11 @@ pub const PERM_GROUPS: &[PermGroup] = &[
         mask: CAP_PROCESS | CAP_SYSTEM,
         name: "System",
         desc: "Manage processes and settings",
+    },
+    PermGroup {
+        mask: CAP_PRINT,
+        name: "Printing",
+        desc: "Manage your print jobs and send documents to the printer",
     },
     PermGroup {
         mask: CAP_HYPERVISOR,

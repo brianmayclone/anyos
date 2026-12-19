@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+//! Per-user access to the central, in-memory print queue. Submissions are
+//! held locally until an explicit release request. No client chooses a host.
+use crate::raw::{syscall4, SYS_PRINT_RPC};
+use alloc::{vec, vec::Vec};
+#[doc(hidden)]
+pub mod protocol;
+pub use protocol::State;
+use protocol::*;
+
+pub const MAX_PDF_BYTES: usize = LIMIT;
+#[derive(Clone, Copy, Debug)]
+pub struct Job {
+    pub id: u32,
+    pub size: u32,
+    pub state: State,
+}
+
+fn send(op: u64, ticket: u32, bytes: &[u8]) -> u32 {
+    syscall4(
+        SYS_PRINT_RPC,
+        op,
+        ticket as u64,
+        bytes.as_ptr() as u64,
+        bytes.len() as u64,
+    )
+}
+
+fn receive(op: u64, ticket: u32, bytes: &mut [u8]) -> u32 {
+    syscall4(
+        SYS_PRINT_RPC,
+        op,
+        ticket as u64,
+        bytes.as_mut_ptr() as u64,
+        bytes.len() as u64,
+    )
+}
+
+fn call(data: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let ticket = send(1, 0, data);
+    if matches!(ticket, 0 | u32::MAX) {
+        return Err("Print queue unavailable or busy");
+    }
+    let mut reply = [0u8; 1024];
+    let start = crate::sys::uptime_ms();
+    while crate::sys::uptime_ms().wrapping_sub(start) < 3500 {
+        let n = receive(4, ticket, &mut reply) as usize;
+        if n > reply.len() {
+            break;
+        }
+        if n > 0 {
+            return match reply[0] {
+                0 => Ok(reply[1..n].to_vec()),
+                BUSY => Err("Print queue capacity reached"),
+                NO_QUEUE => Err("No printer configured"),
+                UNKNOWN => Err("Unknown print job"),
+                WRONG_STATE => Err("Job state does not allow this action"),
+                _ => Err("Invalid or incomplete PDF job"),
+            };
+        }
+        crate::process::sleep(2);
+    }
+    send(5, ticket, &[]);
+    Err("Spooler timed out. Check job status before retrying")
+}
+
+fn request(op: u8, id: u32) -> Result<Vec<u8>, &'static str> {
+    let mut header = [op; 5];
+    header[1..].copy_from_slice(&id.to_le_bytes());
+    call(&header)
+}
+
+/// Stage a PDF in the caller's queue. No pathname or account details leave
+/// the caller. Success means held, not delivered.
+pub fn submit_pdf(pdf: &[u8]) -> Result<u32, &'static str> {
+    if pdf.len() > LIMIT || !pdf.starts_with(b"%PDF-") {
+        return Err("Expected PDF up to 8 MiB");
+    }
+    let reply = request(BEGIN, pdf.len() as u32)?;
+    let id = u32::from_le_bytes(
+        reply
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Invalid spooler reply")?,
+    );
+    let mut msg = vec![APPEND; 5];
+    msg.reserve_exact(CHUNK);
+    msg[1..].copy_from_slice(&id.to_le_bytes());
+    for block in pdf.chunks(CHUNK) {
+        msg.extend_from_slice(block);
+        let result = call(&msg);
+        msg[5..].fill(0);
+        msg.truncate(5);
+        if let Err(e) = result {
+            let _ = cancel(id);
+            return Err(e);
+        }
+    }
+    if let Err(e) = request(COMMIT, id) {
+        let _ = cancel(id);
+        return Err(e);
+    }
+    Ok(id)
+}
+
+pub fn jobs() -> Result<Vec<Job>, &'static str> {
+    let bytes = call(&[LIST])?;
+    if bytes.len() % 9 != 0 {
+        return Err("Malformed job list");
+    }
+    bytes
+        .chunks_exact(9)
+        .map(|p| {
+            Ok(Job {
+                id: u32::from_le_bytes(p[..4].try_into().unwrap()),
+                size: u32::from_le_bytes(p[4..8].try_into().unwrap()),
+                state: State::from_code(p[8]).ok_or("Malformed job state")?,
+            })
+        })
+        .collect()
+}
+
+/// Release a held job to the system-configured printer.
+pub fn release(id: u32) -> Result<(), &'static str> {
+    request(RELEASE, id).map(|_| ())
+}
+/// Discard a pending job or forget its result. Sending cannot be undone.
+pub fn cancel(id: u32) -> Result<(), &'static str> {
+    request(CANCEL, id).map(|_| ())
+}
+
+#[doc(hidden)]
+pub fn serve(buf: &mut [u8], handle: impl FnOnce(u16, &[u8]) -> Vec<u8>) -> Result<bool, ()> {
+    let n = receive(3, 0, buf) as usize;
+    if n == 0 {
+        return Ok(false);
+    }
+    if n < 7 || n > buf.len() {
+        return Err(());
+    }
+    let ticket = u32::from_le_bytes(buf[..4].try_into().unwrap());
+    let uid = u16::from_le_bytes(buf[4..6].try_into().unwrap());
+    let response = handle(uid, &buf[6..n]);
+    buf[..n].fill(0);
+    send(6, ticket, &response);
+    Ok(true)
+}

@@ -29,6 +29,7 @@ const CAP_PROCESS: u32 = 1 << 5;
 const CAP_COMPOSITOR: u32 = 1 << 9;
 const CAP_SYSTEM: u32 = 1 << 10;
 const CAP_HYPERVISOR: u32 = 1 << 15;
+const CAP_PRINT: u32 = 1 << 16;
 
 struct PermGroup {
     mask: u32,
@@ -59,6 +60,10 @@ const PERM_GROUPS: &[PermGroup] = &[
     PermGroup {
         mask: CAP_PROCESS | CAP_SYSTEM,
         name: "System",
+    },
+    PermGroup {
+        mask: CAP_PRINT,
+        name: "Printing",
     },
     PermGroup {
         mask: CAP_HYPERVISOR,
@@ -227,7 +232,9 @@ fn open_details_window(
 ) {
     let title = format!("{} — {}", i18n::t("App Details"), name);
     let hypervisor = capabilities.split(',').any(|cap| cap.trim() == "hypervisor");
-    let win = ui::Window::new(&title, -1, -1, 400, if hypervisor { 490 } else { 450 });
+    let print = capabilities.split(',').any(|cap| cap.trim() == "print");
+    let height = 450 + 40 * (u32::from(hypervisor) + u32::from(print));
+    let win = ui::Window::new(&title, -1, -1, 400, height);
     let win_id = win.id();
 
     let root = ui::View::new();
@@ -273,7 +280,7 @@ fn open_details_window(
     let current_granted = if granted == u32::MAX { 0u32 } else { granted };
 
     for (gi, group) in PERM_GROUPS.iter().enumerate() {
-        if group.mask == CAP_HYPERVISOR && !hypervisor {
+        if (group.mask == CAP_HYPERVISOR && !hypervisor) || (group.mask == CAP_PRINT && !print) {
             continue;
         }
         let row = ui::View::new();

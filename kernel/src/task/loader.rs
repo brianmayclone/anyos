@@ -1279,10 +1279,10 @@ fn load_and_run_with_args_abi_stdio(
             declared
         } else if crate::task::scheduler::current_thread_capabilities()
             == crate::task::capabilities::CAP_ALL
-            && declared & CAP_HYPERVISOR == 0
+            && declared & (CAP_HYPERVISOR | CAP_PRINT) == 0
         {
             // Preserve the privileged-launcher behavior for ordinary apps.
-            // A virtualizer must instead honor the user's selections below,
+            // Printing and virtualization must honor the user's selections,
             // even when launched by the privileged desktop session broker.
             declared
         } else {

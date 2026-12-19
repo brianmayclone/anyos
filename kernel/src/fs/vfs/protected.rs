@@ -5,7 +5,7 @@ use crate::syscall::handlers::authorization::{self, LINUX_RUNTIME, WINDOWS_RUNTI
 
 const SYSTEM_PARENT: u32 = u32::MAX;
 
-const IMAGES: [(&str, u32); 8] = [
+const IMAGES: [(&str, u32); 9] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -14,6 +14,7 @@ const IMAGES: [(&str, u32); 8] = [
     ("/Applications/Contacts.app/Contacts", 9),
     ("/System/Accounts.app/Accounts", 10),
     ("/System/bin/keyringd", 11),
+    ("/System/bin/spoold", 12),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
@@ -70,6 +71,7 @@ fn classify(path: &str) -> Option<u32> {
             None => Some(SYSTEM_PARENT),
             Some(name) if name.eq_ignore_ascii_case("lxe") || name.eq_ignore_ascii_case("wxe")
                 || name.eq_ignore_ascii_case("ai") || name.eq_ignore_ascii_case("keyringd")
+                || name.eq_ignore_ascii_case("spoold")
                 || name.as_bytes().last_chunk::<4>().is_some_and(|s| s.eq_ignore_ascii_case(b"mcpd")) => {
                 Some(SYSTEM_PARENT)
             }

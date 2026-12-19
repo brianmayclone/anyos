@@ -6,6 +6,7 @@
 
 mod debug;
 pub(crate) mod accounts;
+pub(crate) mod print;
 pub(crate) mod authorization;
 mod device;
 mod disk;

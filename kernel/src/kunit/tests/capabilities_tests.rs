@@ -8,7 +8,7 @@ use crate::task::capabilities::{
     parse_capabilities, required_cap, CAP_ALL, CAP_AUDIO, CAP_AUTO_GRANTED, CAP_COMPOSITOR,
     CAP_DEBUG, CAP_DEFAULT, CAP_DEVICE, CAP_DISPLAY, CAP_DLL, CAP_EVENT, CAP_FILESYSTEM,
     CAP_HYPERVISOR, CAP_MANAGE_PERMS, CAP_NETWORK, CAP_PIPE, CAP_PROCESS, CAP_SHM, CAP_SYSTEM,
-    CAP_THREAD,
+    CAP_PRINT, CAP_THREAD,
 };
 
 pub static SUITE: TestSuite = TestSuite {
@@ -78,6 +78,9 @@ fn test_parse_single(ctx: &mut TestContext) {
         "filesystem",
     );
     ctx.expect_eq(parse_capabilities("network"), CAP_NETWORK, "network");
+    ctx.expect_eq(parse_capabilities("print"), CAP_PRINT, "print");
+    ctx.expect_eq(required_cap(crate::syscall::SYS_PRINT_RPC), CAP_PRINT, "spooler");
+    ctx.expect_eq(CAP_PRINT & CAP_AUTO_GRANTED, 0, "printing requires consent");
     ctx.expect_eq(parse_capabilities("audio"), CAP_AUDIO, "audio");
     ctx.expect_eq(parse_capabilities("device"), CAP_DEVICE, "device");
     ctx.expect_eq(parse_capabilities("process"), CAP_PROCESS, "process");
@@ -109,7 +112,7 @@ fn test_parse_multiple(ctx: &mut TestContext) {
     );
 
     let all_str = "filesystem,network,audio,display,device,process,pipe,shm,event,\
-                   compositor,system,dll,thread,manage_perms,debug,hypervisor";
+                   compositor,system,dll,thread,manage_perms,debug,hypervisor,print";
     ctx.expect_eq(
         parse_capabilities(all_str),
         CAP_ALL,
@@ -136,8 +139,7 @@ fn test_parse_empty(ctx: &mut TestContext) {
 // ── Capability constants ──────────────────────────────────────────────────────
 
 fn test_cap_all(ctx: &mut TestContext) {
-    // CAP_ALL must have all 16 capability bits set (bits 0..=15).
-    ctx.expect_eq(CAP_ALL, (1u32 << 16) - 1, "CAP_ALL == 0xFFFF");
+    ctx.expect_eq(CAP_ALL, (1u32 << 17) - 1, "all capability bits");
     // Every individual cap must be a subset of CAP_ALL.
     for (name, cap) in &[
         ("filesystem", CAP_FILESYSTEM),
@@ -156,6 +158,7 @@ fn test_cap_all(ctx: &mut TestContext) {
         ("manage_perms", CAP_MANAGE_PERMS),
         ("debug", CAP_DEBUG),
         ("hypervisor", CAP_HYPERVISOR),
+        ("print", CAP_PRINT),
     ] {
         ctx.expect_eq(*cap & CAP_ALL, *cap, name);
     }

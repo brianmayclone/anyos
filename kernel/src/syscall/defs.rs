@@ -193,6 +193,7 @@ pub const SYS_RANDOM_STRONG: u32 = 211;
 // Capabilities query
 pub const SYS_TASK_LIMIT: u32 = 713;
 pub const SYS_ACCOUNT_RPC: u32 = 714;
+pub const SYS_PRINT_RPC: u32 = 718;
 pub const SYS_GET_CAPABILITIES: u32 = 220;
 
 // User identity & management

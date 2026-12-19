@@ -158,6 +158,7 @@
 /* ---- Audio ---- */
 #define SYS_AUDIO_WRITE    120
 #define SYS_AUDIO_CTL      121
+#define SYS_PRINT_RPC      718
 
 /* ---- TCP networking (extended) ---- */
 #define SYS_TCP_RECV_AVAILABLE 130
