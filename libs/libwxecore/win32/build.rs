@@ -190,6 +190,7 @@ pub fn build() {
                 "/export:RtlUnwind=_RtlUnwind@16",
                 "profile32.obj",
                 "/export:SHCreateDirectory=_SHCreateDirectory@8,@165",
+                "/export:LoadIconWithScaleDown=_LoadIconWithScaleDown@20,@381",
                 "shlwapi32.obj",
                 "/export:QISearch=_QISearch@16,@219",
                 "nls32.obj",

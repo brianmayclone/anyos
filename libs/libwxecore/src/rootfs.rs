@@ -1678,6 +1678,7 @@ user32.dll!GetWindowTextA=anyui:window:text-get-a
 user32.dll!GetWindowTextLengthW=anyui:window:text-len-w
 user32.dll!GetWindowTextLengthA=anyui:window:text-len-a
 comctl32.dll!ImageList_Create=forward:wxegdi.dll!ImageList_Create
+comctl32.dll!LoadIconWithScaleDown=forward:wxegdi.dll!LoadIconWithScaleDown
 comctl32.dll!ImageList_GetIconSize=forward:wxegdi.dll!ImageList_GetIconSize
 comctl32.dll!ImageList_GetImageCount=forward:wxegdi.dll!ImageList_GetImageCount
 comctl32.dll!ImageList_ReplaceIcon=forward:wxegdi.dll!ImageList_ReplaceIcon

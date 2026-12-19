@@ -4,6 +4,9 @@ typedef uintptr_t H;
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(unsigned);
 API H GetModuleHandleA(const char *);
+API H LoadLibraryA(const char *);
+API void *GetProcAddress(H, const char *);
+API int LoadIconWithScaleDown(H, const uint16_t *, int, int, H *);
 API H LoadImageW(H, const uint16_t *, unsigned, int, int, unsigned);
 API int DestroyIcon(H);
 API H ImageList_Create(int, int, unsigned, int, int);
@@ -15,6 +18,12 @@ API int ImageList_Remove(H, int);
 API int ImageList_SetIconSize(H, int, int);
 API int ImageList_Destroy(H);
 void mainCRTStartup(void) {
+    H lib = LoadLibraryA("comctl32.dll"), scaled = 0;
+    int (__stdcall *load)(H, const uint16_t *, int, int, H *) = GetProcAddress(lib, (const char *)381);
+    if (!lib || !load || load != GetProcAddress(lib, "LoadIconWithScaleDown") ||
+        LoadIconWithScaleDown(GetModuleHandleA(0), L"PNGICON", 1, 1, &scaled) || !scaled || !DestroyIcon(scaled) ||
+        load(GetModuleHandleA(0), L"ABSENT", 8, 8, &scaled) >= 0 || scaled)
+        ExitProcess(5);
     H list = ImageList_Create(16, 20, 0x21, 0, 4);
     H icon = LoadImageW(GetModuleHandleA(0), L"APPICON", 1, 2, 2, 0);
     int w, h;

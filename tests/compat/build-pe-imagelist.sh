@@ -18,10 +18,16 @@ make_imports() {
 }
 build_imagelist() {
     local out=$1 target=$2 machine=$3 arch=$4
-    make_imports kernel32 GetModuleHandleA@4 ExitProcess@4
+    make_imports kernel32 GetModuleHandleA@4 ExitProcess@4 GetProcAddress@8 LoadLibraryA@4
     make_imports user32 LoadImageW@24 DestroyIcon@4
     make_imports comctl32 ImageList_Create@20 ImageList_GetIconSize@12 ImageList_GetImageCount@4 \
         ImageList_ReplaceIcon@12 ImageList_GetIcon@12 ImageList_Remove@8 ImageList_SetIconSize@12 ImageList_Destroy@4
+    if [[ $machine == x86 ]]; then
+        printf ' LoadIconWithScaleDown@20 @381 NONAME\n' >> "$work/comctl32.def"
+    else
+        printf ' LoadIconWithScaleDown @381 NONAME\n' >> "$work/comctl32.def"
+    fi
+    llvm-dlltool -m "$arch" -k -d "$work/comctl32.def" -l "$work/comctl32.lib"
     llvm-rc /fo "$work/icons.res" "$(dirname "$0")/windows_icons.rc"
     clang --target="$target-pc-windows-msvc" -O2 -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_imagelist.c" -o "$work/imagelist.obj"

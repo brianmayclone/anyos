@@ -1012,12 +1012,16 @@ fn build_export_section(
 ) -> Vec<u8> {
     let n = exports.len();
     let eat_off = 40usize;
-    // Shell32 clients delay-load SHCreateDirectory by its stable ordinal.
-    // Keep the names sorted for binary search, but reserve EAT index 164.
-    let shell_create = dll_name.eq_ignore_ascii_case("shell32.dll")
-        .then(|| exports.iter().position(|e| e.name == "SHCreateDirectory"))
-        .flatten();
-    let functions = if shell_create.is_some() { n.max(165) } else { n };
+    // Keep names sorted while reserving the documented import ordinals.
+    // The PE ordinal base is one, so the EAT slot is ordinal minus one.
+    let reserved = [("shell32.dll", "SHCreateDirectory", 164usize),
+                    ("comctl32.dll", "LoadIconWithScaleDown", 380usize)]
+        .iter()
+        .find(|(dll, _, _)| dll_name.eq_ignore_ascii_case(dll))
+        .and_then(|(_, name, slot)| {
+            exports.iter().position(|e| e.name == *name).map(|original| (original, *slot))
+        });
+    let functions = reserved.map_or(n, |(_, slot)| n.max(slot + 1));
     let name_ptrs_off = eat_off + functions * 4;
     let ordinals_off = name_ptrs_off + n * 4;
     let mut edata = vec![0u8; ordinals_off + n * 2];
@@ -1043,9 +1047,9 @@ fn build_export_section(
     put_u32(&mut edata, 36, edata_rva + ordinals_off as u32);
 
     for (idx, rva) in function_rvas.iter().enumerate() {
-        let slot = match shell_create {
-            Some(original) if idx == original => 164,
-            Some(original) if idx == 164 => original,
+        let slot = match reserved {
+            Some((original, slot)) if idx == original => slot,
+            Some((original, slot)) if idx == slot => original,
             _ => idx,
         };
         put_u32(&mut edata, eat_off + slot * 4, *rva);

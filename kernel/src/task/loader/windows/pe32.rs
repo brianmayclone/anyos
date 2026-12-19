@@ -206,6 +206,8 @@ fn link(
                 module.resolve(None, raw & 0x7fff_ffff)
             } else if dll == "comctl32.dll" && raw == 0x8000_0011 {
                 exports.get("InitCommonControls").copied()
+            } else if dll == "comctl32.dll" && raw == 0x8000_017d {
+                exports.get("LoadIconWithScaleDown").copied()
             } else if dll == "shell32.dll" && raw == 0x8000_00a5 {
                 exports.get("SHCreateDirectory").copied()
             } else if dll == "shlwapi.dll" && raw == 0x8000_00db {

@@ -12,6 +12,7 @@ DISPATCH_IMPORT u32 WxeWindowClassAtom(uintptr_t, int);
 
 void *malloc(size_t);
 void free(void *);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 DISPATCH_IMPORT int __stdcall GetSystemMetrics(int);
 DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int gdip_copy_argb(u32 *pixels, int width, int height, void **out);
@@ -397,6 +398,23 @@ static uintptr_t load(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags)
     Icon *i = decode((const u8 *)data->address, data->length, w, h, sw, sh);
     return i ? publish(i, (flags & 0x8000) ? group->address : 0) : 0;
 }
+#ifndef _M_IX86
+__declspec(dllexport)
+#endif
+u32 __stdcall LoadIconWithScaleDown(uintptr_t module, const u16 *name, int w, int h, uintptr_t *out) {
+    if (!out)
+        return 0x80070057u;
+    *out = 0;
+    if (!name || w <= 0 || h <= 0)
+        return 0x80070057u;
+    // load() prefers a source at least as large as the requested dimensions.
+    *out = load(module, name, w, h, 0);
+    if (*out)
+        return 0;
+    u32 error = GetLastError();
+    return error ? 0x80070000u | (error & 0xffffu) : 0x80004005u;
+}
+
 uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
     if (kind != 1) {
         SetLastError(50);
