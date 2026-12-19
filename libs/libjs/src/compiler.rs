@@ -3856,15 +3856,17 @@ impl Compiler {
 
     fn compile_optional_member_chain(&mut self, expr: &Expr) -> bool {
         let mut properties = Vec::new();
-        let Some(base) = Self::collect_optional_member_chain(expr, &mut properties) else {
+        let (chain, call) = match expr {
+            Expr::Call { callee, arguments } => (callee.as_ref(), Some(arguments.as_slice())),
+            _ => (expr, None),
+        };
+        let Some(base) = Self::collect_optional_member_chain(chain, &mut properties) else {
             return false;
         };
         self.compile_expr(base);
         let skip = self.emit(Op::JumpIfNullish(0));
-        for property in properties {
-            let ci = self.add_const(Constant::String(property));
-            self.emit(Op::GetPropNamed(ci));
-        }
+        let continuation = call.and_then(|args| properties.pop().map(|name| (name, args)));
+        self.compile_chain_tail(properties, continuation);
         let end = self.emit(Op::Jump(0));
         self.patch_jump(skip);
         self.emit(Op::Pop);
@@ -3873,12 +3875,37 @@ impl Compiler {
         true
     }
 
+    fn compile_chain_tail(
+        &mut self,
+        properties: Vec<String>,
+        continuation: Option<(String, &[Expr])>,
+    ) {
+        for property in properties {
+            let key = self.add_const(Constant::String(property));
+            self.emit(Op::GetPropNamed(key));
+        }
+        if let Some((name, args)) = continuation {
+            self.emit(Op::Dup);
+            let key = self.add_const(Constant::String(name));
+            self.emit(Op::GetPropNamed(key));
+            if Self::args_have_spread(args) {
+                self.compile_args_as_array(args);
+                self.emit(Op::CallMethodSpread);
+            } else {
+                for arg in args {
+                    self.compile_expr(arg);
+                }
+                self.emit(Op::CallMethod(args.len() as u8));
+            }
+        }
+    }
+
     fn compile_optional_call(
         &mut self,
         callee: &Expr,
         arguments: &[Expr],
         properties: Vec<String>,
-        continuation: Option<(&String, &[Expr])>,
+        continuation: Option<(String, &[Expr])>,
     ) {
         // Preserve the Reference receiver of obj.method?.() and
         // obj?.[key]?.(). Skip both the computed key and arguments
@@ -3924,24 +3951,7 @@ impl Compiler {
         }
         // A short-circuit skips the rest of the same chain, including
         // argument evaluation. A real call returning undefined does not.
-        for property in properties {
-            let key = self.add_const(Constant::String(property));
-            self.emit(Op::GetPropNamed(key));
-        }
-        if let Some((name, args)) = continuation {
-            self.emit(Op::Dup);
-            let key = self.add_const(Constant::String(name.clone()));
-            self.emit(Op::GetPropNamed(key));
-            if Self::args_have_spread(args) {
-                self.compile_args_as_array(args);
-                self.emit(Op::CallMethodSpread);
-            } else {
-                for arg in args {
-                    self.compile_expr(arg);
-                }
-                self.emit(Op::CallMethod(args.len() as u8));
-            }
-        }
+        self.compile_chain_tail(properties, continuation);
         let end = self.emit(Op::Jump(0));
         if let Some(base) = skip_base {
             self.patch_jump(base);
@@ -4140,7 +4150,7 @@ impl Compiler {
                 self.patch_jump(end);
             }
             OptionalCallBase::Direct { callee, arguments } => {
-                self.compile_optional_call(callee, arguments, properties, Some((method, method_arguments)));
+                self.compile_optional_call(callee, arguments, properties, Some((method.clone(), method_arguments)));
             }
         }
 

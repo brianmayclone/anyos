@@ -649,6 +649,20 @@ mod tests {
     }
 
     #[test]
+    fn optional_object_skips_nested_method_and_spread_arguments() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            let count = 0;
+            const source = {info:{player:{n:7, run(x) { return this.n+x; }}}};
+            function read(value) { return value?.info.player.run(...[++count]); }
+            let threw = false;
+            try { read({}); } catch (e) { threw = e instanceof TypeError; }
+            [read(null) === undefined, count, read(source), count, threw].join("|")
+        "#);
+        assert_eq!(value.to_js_string(), "true|0|8|1|true");
+    }
+
+    #[test]
     fn optional_method_skips_trailing_properties_and_arguments() {
         let mut engine = JsEngine::new();
         let value = engine.eval(r#"
