@@ -497,6 +497,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:show" => raw_syscall_stub(libwxeui::SHOW),
         "anyui:window:destroy" => destroy_window_stub(),
         "anyui:window:invalidate" => raw_syscall_stub(libwxeui::INVALIDATE),
+        "anyui:window:validate" => raw_syscall_stub(libwxeui::VALIDATE_RECT),
         "anyui:window:async-key-state" => raw_syscall_stub(libwxeui::ASYNC_KEY_STATE),
         "anyui:window:key-state" => raw_syscall_stub(libwxeui::KEY_STATE),
         "anyui:window:cursor-pos" => raw_syscall_stub(libwxeui::CURSOR_POS),

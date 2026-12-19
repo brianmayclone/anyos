@@ -670,9 +670,13 @@ void wxe_draw_buttons(u32 parent, u32 only) {
     }
 }
 
+#else
+DISPATCH_IMPORT int WxeValidateRect(uintptr_t, const int *);
+#endif
+
 // Only consume native QS_PAINT events. A posted WM_PAINT, a pending
 // WM_QUIT and all input must remain available to the message loop.
-static int native_paint(u32 h, int remove) {
+static int native_paint(uintptr_t h, int remove) {
     u32 tid = me();
     enter();
     for (u32 i = 0; i < count; ++i) {
@@ -688,6 +692,14 @@ static int native_paint(u32 h, int remove) {
     return 0;
 }
 
+#ifdef _M_X64
+int WIN(ValidateRect, 8) ValidateRect(uintptr_t h, const int *rect) {
+    int status = WxeValidateRect(h, rect);
+    if (status == 1)
+        native_paint(h, 1);
+    return status != 0;
+}
+#else
 int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
     if (!h || GetWindowThreadProcessId(h, NULL) != me())
         return fail(1400);
@@ -760,6 +772,9 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
                 continue;
         }
         *out = m->data;
+#ifdef _M_X64
+        int consume_paint = (flags & 1) && m->category == 32 && m->data.msg == 15;
+#endif
         m->seen = 1;
         if (flags & 1) {
             if (m->category == 0x400)
@@ -767,6 +782,10 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
             remove_event(i - 1);
         }
         leave();
+#ifdef _M_X64
+        if (consume_paint)
+            WxeValidateRect(out->h, NULL);
+#endif
         return 1;
     }
     leave();

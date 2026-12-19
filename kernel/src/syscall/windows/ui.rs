@@ -12,6 +12,7 @@ mod filename;
 mod file_dialog;
 mod formats;
 mod palette;
+mod paint;
 mod tray;
 mod pointer_devices;
 mod session;
@@ -36,7 +37,7 @@ pub(super) struct WindowState {
     pointers: Option<pointer_devices::Watch>,
     key: Option<(u32, u32, u32)>,
     pending_char: Option<u32>,
-    repaint: bool,
+    staged_paint: bool,
     modifiers: u32,
     pointer: Option<(u32, u32)>,
     dialog_error: u32,
@@ -53,6 +54,7 @@ pub(super) struct Desktop {
     pub(super) input_idle: bool,
     foreground_grant: bool,
     windows: Vec<WindowState>,
+    damage: paint::Damage,
     // Captions are copied at creation and successful title changes. Looking
     // up another UI thread must never borrow its single command slot.
     captions: Vec<(u64, String)>,
@@ -151,6 +153,7 @@ fn detach(pd: u64, owner: u32) -> Option<WindowState> {
         let index = d.windows.iter().position(|w| w.owner == owner)?;
         d.children.retain(|c| c.owner != owner);
         let removed = d.windows.remove(index);
+        d.damage.clear(removed.shm);
         d.captions.retain(|(h, _)| *h != removed.shm as u64);
         Some(removed)
     })?
@@ -1166,6 +1169,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
                 return false;
             }
             let removed = d.windows.remove(index);
+            d.damage.clear(removed.shm);
             d.captions.retain(|(h, _)| *h != removed.shm as u64);
             d.windows.push(window);
         } else {
@@ -1186,6 +1190,11 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
 }
 
 fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
+    // A non-removing PeekMessage stages the native event in wxegdi.
+    // Keep its damage until removal or explicit validation. Existing
+    // PE32 and blocking callers consume the event immediately.
+    let stage = !blocking
+        && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386;
     let (message, w, l) = loop {
         if let Some(code) = s.quit {
             break (0x12, code, 0);
@@ -1239,7 +1248,16 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
                     s.modifiers = w & (4 | 8);
                 });
             } else if message == WM_PAINT {
-                state(pd, |s| s.repaint = false);
+                desktop(pd, |d| {
+                    d.damage.clear(s.shm);
+                    if stage {
+                        let bounds = [0, 0, s.width as i32, s.height as i32];
+                        let _ = d.damage.update(s.shm, bounds, None, false);
+                    }
+                });
+                if s.staged_paint {
+                    continue;
+                }
             }
             // WM_CLOSE requests a decision. A dialog can cancel it. Only
             // DestroyWindow, PostQuitMessage or a dead host ends the loop.
@@ -1251,13 +1269,18 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
         }
         // Paint is low-priority. Coalesce invalidations without adding a
         // second producer to the native host's single-writer input queue.
-        if s.repaint {
-            state(pd, |s| s.repaint = false);
+        if desktop(pd, |d| {
+            if !s.staged_paint && d.damage.pending(s.shm) {
+                if !stage { d.damage.clear(s.shm); }
+                true
+            } else {
+                // Latch the first empty poll even when later events arrive.
+                d.input_idle = true;
+                false
+            }
+        }).unwrap_or(false) {
             break (WM_PAINT, 0, 0);
         }
-        // The first empty input poll on any UI thread completes startup.
-        // Leave this latched even while later events are being processed.
-        desktop(pd, |d| d.input_idle = true);
         if !blocking {
             return 2; // No native event available.
         }
@@ -1266,7 +1289,11 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
         }
         crate::syscall::handlers::sys_sleep(5);
     };
-    copy_message(ptr, s.shm, message, w, l)
+    let result = copy_message(ptr, s.shm, message, w, l);
+    if result == 1 && stage && message == WM_PAINT {
+        state(pd, |window| window.staged_paint = true);
+    }
+    result
 }
 
 fn copy_message(ptr: u64, window: u32, message: u32, w: u32, l: u32) -> u64 {
@@ -1658,6 +1685,42 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             return awareness_context(s.dpi_policy);
         }
     }
+    if matches!(nr, INVALIDATE | VALIDATE_RECT) {
+        if s.host == 0 || arg != u64::from(s.shm) || s.close_sent || s.quit.is_some() {
+            write_user_u32(last_error_address(), 1400);
+            return 0;
+        }
+        let area = if regs.rdx == 0 {
+            None
+        } else {
+            let Some(bytes) = helpers::copy_user_bytes(regs.rdx, 16, 16) else {
+                write_user_u32(last_error_address(), 998);
+                return 0;
+            };
+            let mut rect = [0; 4];
+            for (edge, value) in rect.iter_mut().zip(bytes.chunks_exact(4)) {
+                *edge = i32::from_le_bytes(value.try_into().unwrap());
+            }
+            Some(rect)
+        };
+        let bounds = [0, 0, s.width as i32, s.height as i32];
+        let status = desktop(pd, |d| {
+            d.damage.update(s.shm, bounds, area, nr == VALIDATE_RECT)?;
+            if nr == VALIDATE_RECT {
+                if d.damage.pending(s.shm) {
+                    return Some(2); // Keep the staged native paint message.
+                }
+                if let Some(window) = d.windows.iter_mut().find(|w| w.shm == s.shm) {
+                    window.staged_paint = false;
+                }
+            }
+            Some(1)
+        });
+        return status.flatten().unwrap_or_else(|| {
+            write_user_u32(last_error_address(), 8);
+            0
+        });
+    }
     if nr == PRIMARY_INSETS {
         return crate::task::dll::ui_primary_insets() as u64;
     }
@@ -1811,13 +1874,6 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     match nr {
         WINDOW_CURSOR if arg <= 1 => {
             request(surface, s.shm, nr, &[arg as u32], "").unwrap_or(0) as u64
-        }
-        INVALIDATE if arg == s.shm as u64 => {
-            if regs.rdx != 0 && !helpers::is_user_range_accessible(regs.rdx, 16) {
-                return 0;
-            }
-            state(pd, |s| s.repaint = true);
-            1
         }
         KEY_STATE => {
             let down = match arg {
