@@ -160,3 +160,23 @@ Kanäle auf Frequenz, Dauer, Aussetzer und Übersteuerung prüfen.
 Unterstützt werden ein waveOut-Gerät pro Prozess, Stereo-PCM mit 16 Bit
 bei 48 kHz, Polling und CALLBACK_EVENT. Das Programm prüft Polling,
 zwei aufeinanderfolgende Puffer, Formatabfrage, Fehlercodes und Freigabe.
+
+## Parallele Wiedergabe mit LXE und WXE
+
+Beide Programme aus den vorigen Abschnitten im selben Overlay bereitstellen.
+`tests/audio/cross_runtime.rs` als native anyOS-CLI mit `anyos_std`
+bauen und als `/System/bin/mixcheck` hinzufügen. Dazu genügt in einem
+temporären Paket direkt unter `build` die CLI-Konfiguration aus `bin/play`
+mit eigenem Paketnamen und eigenem `[workspace]`. Im Gast ohne weitere
+laufende Audioanwendungen als Standardnutzer `wxe setup` und dann
+`mixcheck` ausführen. Die Ausgabe muss zwei unterschiedliche aktive
+Mixer-Prozessnummern und anschließend `mixer: exits 0 0` enthalten.
+
+Nach dem Beenden der VM prüft
+`python3 tests/audio/cross_runtime.py build/pcm.wav` am AC97-Ausgang
+beide Programme unabhängig voneinander. Der LXE-Ton mit 600 Hz muss
+gleichzeitig mit dem WXE-Signal von 400 Hz links und 800 Hz rechts
+mindestens eine Sekunde lang in derselben Aufnahme zu messen sein.
+Die Auswertung erfolgt in 10-ms-Fenstern mit 20 ms Dauertoleranz pro
+Quelle. Ein Einzellauf oder zwei nacheinander abgespielte Programme
+dürfen den Test nicht bestehen.
