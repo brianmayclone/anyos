@@ -715,6 +715,15 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
                                 return;
                             }
                         }
+                    } else if src_ip6.is_loopback() && dst_ip6.is_loopback() && seg.flags & RST == 0 {
+                        // A missing local IPv6 listener must fail promptly, even
+                        // when a dual-stack client is polling both families.
+                        drop(conns);
+                        let next = seg.seq.wrapping_add(1)
+                            .wrapping_add(seg.payload.len() as u32)
+                            .wrapping_add(u32::from(seg.flags & FIN != 0));
+                        send_segment_v6(stack, dst_ip6, seg.dst_port, src_ip6,
+                            seg.src_port, 0, next, RST | ACK, 0, &[]);
                     }
                 }
                 return;

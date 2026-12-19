@@ -9,19 +9,14 @@
 
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); return 1; } } while (0)
 
-int main(void) {
-    struct sockaddr_in local = {
-        .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
-        .sin_port = htons(43832)
-    };
-    struct sockaddr *addr = (struct sockaddr *)&local;
-    int service = socket(AF_INET, SOCK_STREAM, 0);
+static int verify(int family, struct sockaddr *addr, socklen_t size) {
+    int service = socket(family, SOCK_STREAM, 0);
     CHECK(service >= 0);
-    CHECK(bind(service, addr, sizeof(local)) == 0);
+    CHECK(bind(service, addr, size) == 0);
 
-    int client = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    int client = socket(family, SOCK_STREAM | SOCK_NONBLOCK, 0);
     CHECK(client >= 0);
-    CHECK(connect(client, addr, sizeof(local)) == -1);
+    CHECK(connect(client, addr, size) == -1);
     if (errno == EINPROGRESS) {
         struct pollfd fd = { .fd = client, .events = POLLOUT };
         CHECK(poll(&fd, 1, 1500) == 1);
@@ -34,13 +29,28 @@ int main(void) {
     }
     close(client);
     CHECK(listen(service, 1) == 0);
-    client = socket(AF_INET, SOCK_STREAM, 0);
-    CHECK(client >= 0 && connect(client, addr, sizeof(local)) == 0);
+    client = socket(family, SOCK_STREAM, 0);
+    CHECK(client >= 0 && connect(client, addr, size) == 0);
     int accepted = accept(service, NULL, NULL);
     CHECK(accepted >= 0);
     close(accepted);
     close(client);
     close(service);
+    return 0;
+}
+
+int main(void) {
+    struct sockaddr_in local = {
+        .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+        .sin_port = htons(43832)
+    };
+    struct sockaddr_in6 local6 = {
+        .sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT,
+        .sin6_port = htons(43833)
+    };
+    if (verify(AF_INET, (struct sockaddr *)&local, sizeof(local)) ||
+        verify(AF_INET6, (struct sockaddr *)&local6, sizeof(local6)))
+        return 1;
     puts("LXE_LOOPBACK_REFUSAL_OK");
     return 0;
 }
