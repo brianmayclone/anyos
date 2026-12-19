@@ -91,7 +91,20 @@ static int user_environment_test(void) {
         finish(context) || finish(context) != 0x80070057u ||
         !unload(slc))
         return 0;
+    typedef unsigned (__stdcall *Persist)(const void *, const void *, unsigned);
+    typedef unsigned (__stdcall *LoadPolicy)(const void *, const void *, unsigned, uintptr_t *);
+    const unsigned app_id[4] = {0x01020304, 5, 6, 7};
+    const unsigned sku_id[4] = {0x0a0b0c0d, 8, 9, 1};
     uintptr_t spp = load("sppc.dll");
+    Persist persist = GetProcAddress(spp, "SLPersistApplicationPolicies");
+    LoadPolicy policy = GetProcAddress(spp, "SLLoadApplicationPolicies");
+    uintptr_t ctx = 1;
+    if (!spp || !persist || !policy ||
+        persist(0, 0, 0) != 0x80070057u ||
+        persist(app_id, 0, 0) || persist(app_id, sku_id, 0) ||
+        policy(0, 0, 0, &ctx) != 0x80070057u || ctx ||
+        policy(app_id, sku_id, 0, &ctx) != 0xc004f072u || ctx)
+        return 0;
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
     finish = GetProcAddress(spp, "SLClose");

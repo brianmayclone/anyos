@@ -100,6 +100,8 @@ static void search(void) {
         !property(package, L"VIEW32", L"#32") || !property(package, L"VIEW64", L"#64") ||
         !property(package, L"ABSENT", L"existing") || !property(package, L"ProductName", L"") ||
         !property(package, L"WINFOUND", L"C:\\Windows\\") ||
+        !property(package, L"SYSTEMFILE", L"C:\\Windows\\System32\\kernel32.dll") ||
+        !property(package, L"UNBOUND", L"") ||
         !property(package, L"NOTHERE", L"") || !property(package, L"PARENTDIR", L"C:\\") ||
         MsiCloseHandle(package))
         ExitProcess(3);

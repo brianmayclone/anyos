@@ -42,7 +42,7 @@ DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *
 DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
 
 enum { RPC_ERROR = 0x800706beu, LIMIT = 32, HELLO = 0x534c4301, CLOSE = 1,
-       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6 };
+       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6, PERSIST = 7 };
 typedef struct {
     u32 busy;
     Handle id, tx, rx;
@@ -156,6 +156,32 @@ static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id
 
 u32 WIN(SLClose, 4) SLClose(Handle id) {
     return request(id, CLOSE, NULL, 0, NULL);
+}
+
+u32 WIN(SLPersistApplicationPolicies, 12)
+SLPersistApplicationPolicies(const void *app, const void *sku, u32 flags) {
+    if (!app || flags) return BAD_ARGUMENT;
+    unsigned char data[32];
+    for (unsigned i = 0; i < 16; ++i) {
+        data[i] = ((const unsigned char *)app)[i];
+        data[i + 16] = sku ? ((const unsigned char *)sku)[i] : 0;
+    }
+    Handle session;
+    u32 result = SLOpen(&session);
+    if (result) return result;
+    result = request(session, PERSIST, data, sku ? 32 : 16, NULL);
+    u32 close = SLClose(session);
+    return result ? result : close;
+}
+
+u32 WIN(SLLoadApplicationPolicies, 16)
+SLLoadApplicationPolicies(const void *app, const void *sku, u32 flags, Handle *out) {
+    (void)sku;
+    if (!out) return BAD_ARGUMENT;
+    *out = 0;
+    if (!app || flags) return BAD_ARGUMENT;
+    // No trusted issuer has supplied consumed policy data to WXE.
+    return 0xc004f072u; // SL_E_APPLICATION_POLICIES_MISSING
 }
 
 u32 WIN(SLGetLicensingStatusInformation, 24)

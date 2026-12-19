@@ -18,7 +18,7 @@ IMPORT unsigned ExpandEnvironmentStringsW(const Unit *,Unit *,unsigned);
 
 // Only test a concrete local path. No directory enumeration or launching
 // the executable whose parent AppSearch is looking up.
-static int locate_path(unsigned fd, const Unit *path, int file) {
+static int locate_path(unsigned fd, const Unit *path, int mode) {
     Unit expanded[480];
     unsigned reply[3] = {2, 1, 0};
     unsigned n = ExpandEnvironmentStringsW(path, expanded, 480);
@@ -30,12 +30,12 @@ static int locate_path(unsigned fd, const Unit *path, int file) {
         while (n > 3 && expanded[n - 1] == '\\')
             expanded[--n] = 0;
         unsigned attr = GetFileAttributesW(expanded);
-        if (attr != UINT32_MAX && !(attr & 0x400) && !!(attr & 16) != file) {
-            if (file) {
+        if (attr != UINT32_MAX && !(attr & 0x400) && !!(attr & 16) != (mode != 0)) {
+            if (mode == 1) {
                 while (n > 3 && expanded[n - 1] != '\\')
                     --n;
             }
-            if (expanded[n - 1] != '\\')
+            if (mode != 2 && expanded[n - 1] != '\\')
                 expanded[n++] = '\\';
             expanded[n] = 0;
             reply[0] = 0;
@@ -49,7 +49,7 @@ static int locate_path(unsigned fd, const Unit *path, int file) {
 static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned header[3];
     if (!read_bytes(read_fd, header, sizeof header) ||
-        (op == LOCATE ? (header[0] & ~1u) : (header[0] & ~0x13u)) ||
+        (op == LOCATE ? (header[0] > 2) : (header[0] & ~0x13u)) ||
         !header[1] || header[1] >= 480 || header[2] >= 480)
         return 0;
     Unit path[480], name[480];
@@ -59,7 +59,7 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     path[header[1]] = 0;
     name[header[2]] = 0;
     if (op == LOCATE)
-        return locate_path(write_fd, path, header[0] != 0);
+        return locate_path(write_fd, path, header[0]);
     uintptr_t root = 0x80000000u | (header[0] & 3);
     unsigned access = 1 | (header[0] & 16 ? 0x100 : 0x200);
     uintptr_t key;

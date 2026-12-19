@@ -17,7 +17,7 @@ pub(super) fn check(path: &str, kind: u32) -> Option<usize> {
         .then_some(st[1] as usize)
 }
 
-pub(super) fn read(path: &str, max: usize) -> Option<Vec<u8>> {
+pub(crate) fn read(path: &str, max: usize) -> Option<Vec<u8>> {
     let n = check(path, 0)?;
     if n > max {
         return None;
@@ -118,6 +118,19 @@ pub(crate) fn verify_at(
     )
 }
 
+// Replace only an exact checked image. If the second write fails, put
+// the previous contents back before rolling back earlier transaction steps.
+fn replace(path: &str, old: &[u8], new: &[u8]) -> bool {
+    if read(path, old.len()).as_deref() != Some(old) || fs::unlink(path) != 0 {
+        return false;
+    }
+    if write(path, new) {
+        return true;
+    }
+    let _ = write(path, old);
+    false
+}
+
 fn apply_at(
     dir: &str,
     cache: Option<&str>,
@@ -176,6 +189,7 @@ fn apply_at(
         .iter()
         .map(|(name, data)| (name, data.as_slice()))
         .collect();
+    let mut defaults = BTreeMap::new();
     if let (Some(cache), Some(owner)) = (cache, owner_name.as_ref()) {
         let private = format!("{dir}/{cache}");
         if !folders.contains_key(&private) || check(dir, 1).is_none() {
@@ -206,6 +220,11 @@ fn apply_at(
             }
             ownership = saved;
         }
+        for &(name, data) in &files {
+            if let Some(default) = crate::rootfs::redistributable_fallback(name, data) {
+                defaults.insert(name.as_str(), default);
+            }
+        }
         files.push((owner, ownership.as_slice()));
     }
     if existing {
@@ -223,7 +242,12 @@ fn apply_at(
         }
     } else if cache.is_some() {
         for &(name, _) in &files {
-            if fs::lstat(&format!("{dir}/{name}"), &mut [0; 7]) == 0 {
+            let path = format!("{dir}/{name}");
+            if let Some(builtin) = defaults.get(name.as_str()) {
+                if read(&path, builtin.len()).as_deref() != Some(builtin.as_slice()) {
+                    return Err(CHANGED);
+                }
+            } else if fs::lstat(&path, &mut [0; 7]) == 0 {
                 return Err(CHANGED);
             }
         }
@@ -256,7 +280,13 @@ fn apply_at(
                 return Err(CANCEL);
             }
             let path = format!("{dir}/{name}");
-            let ok = if remove {
+            let ok = if let Some(builtin) = defaults.get(name.as_str()) {
+                if remove {
+                    replace(&path, data, builtin)
+                } else {
+                    replace(&path, builtin, data)
+                }
+            } else if remove {
                 fs::unlink(&path) == 0
             } else {
                 write(&path, data)
@@ -295,7 +325,13 @@ fn apply_at(
     }
     for (name, data) in files[..done].iter().rev() {
         let path = format!("{dir}/{name}");
-        restored &= if remove {
+        restored &= if let Some(builtin) = defaults.get(name.as_str()) {
+            if remove {
+                replace(&path, builtin, data)
+            } else {
+                replace(&path, data, builtin)
+            }
+        } else if remove {
             write(&path, data)
         } else {
             fs::unlink(&path) == 0

@@ -9,6 +9,7 @@ mod folders;
 mod native_image;
 mod options;
 mod registry;
+mod resources;
 mod schedule;
 mod sequence;
 pub use sequence::Preview;
@@ -425,7 +426,7 @@ fn targets<'a>(
     for i in 0..features {
         // DisallowAdvertise and UIDisallowAbsent constrain advertising
         // and UI choices only. This engine performs local transactions.
-        const LOCAL_FLAGS: usize = 0x08 | 0x10;
+        const LOCAL_FLAGS: usize = 0x04 | 0x08 | 0x10;
         if word(feature, 2 * (features + i))? != 0
             || (word(feature, 2 * (7 * features + i))? ^ 0x8000) & !LOCAL_FLAGS != 0
         {
@@ -537,14 +538,20 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!Property"
                     | "!Directory"
                     | "!CreateFolder"
+                    | "!ServiceInstall"
+                    | "!ServiceControl"
+                    | "!Wix4SecureObject"
+                    | "!LockPermissions"
                     | "!CustomAction"
                     | "!Registry"
                     | "!Class"
                     | "!ProgId"
                     | "!AppId"
                     | "!_Validation"
+                    | "!Error"
                     | "!RegLocator"
                     | "!DrLocator"
+                    | "!Signature"
                     | "!AppSearch"
                     | "!File"
                     | "!Component"
@@ -600,6 +607,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         // and ResolveSource conditions. The private assembly index follows
         // package ownership even when there is no Fusion unpublish job.
         let checked = matches!(step.name, "SelfUnregModules" | "InstallFiles" | "ResolveSource")
+            || (matches!(step.name, "StopServices" | "DeleteServices" | "InstallServices" | "StartServices")
+                && step.condition == "VersionNT")
             || (step.name == "MsiUnpublishAssemblies" && step.condition == "MsiNetAssemblySupport");
         if (!custom_action && !checked && !step.condition.is_empty()) || step.order <= 0 {
             return None;
@@ -633,8 +642,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             // transaction boundary is supported, after file installation.
             "ResolveSource" if !finalized => {}
             "InstallExecute" if install => {}
-            // Each of these actions requires a table outside the preflight
-            // allowlist above. With no rows there is no operation to stage.
+            // No actionable rows remain after resource costing and the table
+            // allowlist above.
             "SetODBCFolders" | "CreateShortcuts" | "RegisterExtensionInfo" | "RegisterMIMEInfo"
             | "PublishComponents" | "AllocateRegistrySpace" | "RemoveODBC"
             | "UnpublishComponents" | "StopServices" | "DeleteServices" | "SelfUnregModules"

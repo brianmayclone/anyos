@@ -6,6 +6,7 @@ use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 // Values below 0x20 identify registry hives with a WOW64 view.
 pub(super) const DIRECTORY: u32 = 0x20;
 const FILE_PARENT: u32 = 0x21;
+const FILE: u32 = 0x22;
 
 #[derive(Default, Clone)]
 pub(super) struct Search {
@@ -102,8 +103,29 @@ pub(super) fn query(
         props.insert(k.as_str(), v.as_str());
     }
     props.insert("WindowsFolder", r"C:\Windows\");
+    props.insert("System64Folder", r"C:\Windows\System32\");
     props.insert("AppDataFolder", r"%APPDATA%\");
     props.insert("LocalAppDataFolder", r"%LOCALAPPDATA%\");
+    // A Signature constrains only the matching locator. Leave unrelated
+    // registry searches usable in packages with a mixed AppSearch table.
+    let mut signatures = BTreeMap::new();
+    if let Some(data) = db.get("!Signature") {
+        let n = data.len() / 26;
+        if n > 1024 || n * 26 != data.len() {
+            return Err(1620);
+        }
+        for r in 0..n {
+            let id = text(data, 2 * r)?;
+            let filename = text(data, 2 * (n + r))?;
+            let plain = (2..4).all(|c| word(data, 2 * (c * n + r)) == Some(0))
+                && (0..4).all(|c| super::long(data, 8 * n + 4 * (c * n + r)) == Some(0))
+                && word(data, 24 * n + 2 * r) == Some(0);
+            let name = plain.then(|| super::target_name(filename, false)).flatten();
+            if !identifier(id) || signatures.insert(id, name).is_some() {
+                return Err(1620);
+            }
+        }
+    }
     let dr = db.get("!DrLocator").map(Vec::as_slice).unwrap_or_default();
     let count = dr.len() / 8;
     if count > 1024 || dr.len() != count * 8 {
@@ -143,10 +165,9 @@ pub(super) fn query(
         if !identifier(prop) || !identifier(id) {
             return Err(1620);
         }
-        if db.get("!Signature").is_some_and(|t| !t.is_empty())
-            || !prop
-                .bytes()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.'))
+        if !prop
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.'))
             || matches!(
                 prop,
                 "ADDLOCAL" | "REINSTALL" | "REMOVE" | "INSTALLLEVEL" | "ALLUSERS" | "REBOOT"
@@ -156,7 +177,34 @@ pub(super) fn query(
             result.unsupported += 1;
             continue;
         }
-        let found = if let Some(&(parent, path, depth)) = directories.get(id) {
+        let found = if let Some(name) = signatures.get(id) {
+            // Support only a plain file below a concrete parent directory.
+            // Never ignore bounds such as version, size or language.
+            let file = (|| {
+                let name = (*name)?;
+                let &(parent, path, depth) = directories.get(id)?;
+                let &(ancestor, dir, levels) = directories.get(parent)?;
+                if !path.is_empty()
+                    || !ancestor.is_empty()
+                    || !matches!(depth, 0 | 0x8000)
+                    || !matches!(levels, 0 | 0x8000 | 0x8001)
+                    || signatures.contains_key(parent)
+                    || locators.contains_key(id)
+                    || locators.contains_key(parent)
+                {
+                    return None;
+                }
+                let base = expand(dir, &props)?.replace(r"\\", r"\");
+                let path = format!(r"{}\{name}", base.trim_end_matches('\\'));
+                let rel = path.strip_prefix(r"C:\")?;
+                (path.len() < 480 && rel.split('\\').all(super::safe_leaf)).then_some(path)
+            })();
+            let Some(file) = file else {
+                result.unsupported += 1;
+                continue;
+            };
+            read(FILE, &file, "")?
+        } else if let Some(&(parent, path, depth)) = directories.get(id) {
             if !parent.is_empty() || !matches!(depth, 0 | 0x8000) || locators.contains_key(id) {
                 result.unsupported += 1;
                 continue;
@@ -184,6 +232,16 @@ pub(super) fn query(
                 }
             }
         } else if let Some(&(root, key, name, ty)) = locators.get(id) {
+            // AppSearch precedes later type-51 assignments. An absent key
+            // property has no target and must never read the hive root.
+            if key
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|k| identifier(k) && !props.contains_key(k))
+            {
+                result.values.insert(prop.into(), None);
+                continue;
+            }
             let (Some(key), Some(name)) = (expand(key, &props), expand(name, &props)) else {
                 result.unsupported += 1;
                 continue;
@@ -290,6 +348,10 @@ mod tests {
                     Ok(None)
                 };
             }
+            if root == FILE {
+                assert_eq!(path, r"C:\Windows\System32\kernel32.dll");
+                return string(path);
+            }
             if root == FILE_PARENT {
                 assert_eq!(path, r"C:\multi.msi");
                 return string(r"C:\");
@@ -311,7 +373,12 @@ mod tests {
             Ok(Some((4, n.to_le_bytes().to_vec())))
         })
         .unwrap();
-        assert_eq!(search.values.len(), 6);
+        assert_eq!(search.values.len(), 8);
+        assert_eq!(search.values["UNBOUND"], None);
+        assert_eq!(
+            search.values["SYSTEMFILE"].as_deref(),
+            Some(r"C:\Windows\System32\kernel32.dll")
+        );
         assert_eq!(search.unsupported, 0);
         options.search = Some(search);
         let pkg = super::super::plan(&db, &options).unwrap();

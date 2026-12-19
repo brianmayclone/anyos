@@ -16,6 +16,9 @@ fn module_suffix(s: &str) -> bool {
 }
 
 pub(super) fn reference(s: &str) -> Option<&'static str> {
+    if s == "[%ALLUSERSPROFILE]" {
+        return Some("CommonAppDataFolder");
+    }
     if s == r"[%USERPROFILE]\AppData\Roaming" {
         return Some("AppDataFolder");
     }

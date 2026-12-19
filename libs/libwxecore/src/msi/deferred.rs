@@ -30,7 +30,8 @@ impl Action {
 pub(super) fn supported(kind: usize) -> bool {
     // DLL + in-script, optionally Continue, NoImpersonate, Rollback or Commit.
     // NoImpersonate never grants a different identity on anyOS.
-    matches!(kind & !(64 | 2048), 1025 | 1281 | 1537)
+    // HideTarget forbids logging action data. The worker reports counts only.
+    matches!(kind & !(64 | 2048 | 8192), 1025 | 1281 | 1537)
 }
 
 pub(super) fn execute(
@@ -103,7 +104,8 @@ mod tests {
         );
         assert_eq!(order, "DB");
         assert_eq!(execute(&script, |_| Err(1601)), Err(1601));
-        for kind in [1, 51, 1026, 1153, 1793] {
+        assert!(supported(11265) && supported(11521));
+        for kind in [1, 51, 1026, 1153, 1793, 8192] {
             assert!(!supported(kind));
         }
     }

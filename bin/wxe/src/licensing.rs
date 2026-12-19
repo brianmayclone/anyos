@@ -11,6 +11,7 @@ const INSTALL: u32 = 3;
 const REMOVE: u32 = 4;
 const LIST: u32 = 5;
 const INFO: u32 = 6;
+const PERSIST: u32 = 7;
 const INVALID: u32 = 0x80070057;
 const NO_PRODUCT: u32 = 0xc004f012;
 const NOT_INSTALLED: u32 = 0xc004f011;
@@ -244,6 +245,45 @@ fn license_info(query: &[u8]) -> Result<Vec<u8>, u32> {
         .collect())
 }
 
+// SLPersistApplicationPolicies returns the cache update status. Without
+// a trusted policy provider, consumption fails, which invalidates any
+// persisted entry for this exact application and optional SKU. A later
+// SLLoadApplicationPolicies must then report missing policies.
+fn invalidate(query: &[u8]) -> u32 {
+    let dir = format!(
+        "{}/policy-cache",
+        libwxecore::config::WxeConfig::defaults().db
+    );
+    let mut stat = [0; 7];
+    if fs::lstat(&dir, &mut stat) != 0 {
+        let _ = fs::mkdir(&dir);
+    }
+    if fs::lstat(&dir, &mut stat) != 0 || stat[0] != 1 || stat[2] & 1 != 0 {
+        return STORE_ERROR;
+    }
+    let app = u128::from_be_bytes(query[..16].try_into().unwrap());
+    let name = match query[16..].try_into() {
+        Ok(id) => format!("{app:032x}-{:032x}.bin", u128::from_be_bytes(id)),
+        Err(_) => format!("{app:032x}.bin"),
+    };
+    let path = format!("{dir}/{name}");
+    if fs::lstat(&path, &mut stat) == 0
+        && (stat[0] != 0 || stat[2] & 1 != 0 || fs::unlink(&path) != 0)
+    {
+        return STORE_ERROR;
+    }
+    match fs::read_dir(&dir) {
+        Ok(mut entries) => {
+            if entries.any(|e| e.name.eq_ignore_ascii_case(&name)) {
+                STORE_ERROR
+            } else {
+                0
+            }
+        }
+        _ => STORE_ERROR,
+    }
+}
+
 pub fn serve() {
     if !reply(HELLO) {
         return;
@@ -290,7 +330,10 @@ pub fn serve() {
                     continue;
                 }
             },
-            (INSTALL, 1..) | (REMOVE, 16) if process::getuid() != 0 => ADMIN_REQUIRED,
+            (PERSIST, 16 | 32) | (INSTALL, 1..) | (REMOVE, 16) if process::getuid() != 0 => {
+                ADMIN_REQUIRED
+            }
+            (PERSIST, 16 | 32) => invalidate(&data),
             (REMOVE, 16) => {
                 let path = filename(data.as_slice().try_into().unwrap());
                 if fs::lstat(&path, &mut [0; 7]) != 0 {

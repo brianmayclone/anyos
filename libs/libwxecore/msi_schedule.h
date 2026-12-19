@@ -9,7 +9,7 @@ static int deferred_request(unsigned read_fd, unsigned write_fd, const Byte *pac
     unsigned header[3];
     Unit name[129];
     if (!read_bytes(read_fd, header, sizeof header)) return 0;
-    unsigned kind = header[0], base = kind & ~(64u | 2048u);
+    unsigned kind = header[0], base = kind & ~(64u | 2048u | 8192u);
     if ((base != 1025 && base != 1281 && base != 1537) || !header[1] ||
         header[1] > 128 || header[2] > 32767 || !read_bytes(read_fd, name, header[1] * 2))
         return 0;

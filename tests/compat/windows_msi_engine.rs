@@ -13,6 +13,48 @@ mod fs {
 #[path = "../../libs/libwxecore/src/msi/mod.rs"]
 mod msi;
 
+// Host fixture for the generated WXE DLL. The production resolver verifies
+// the architecture and file format of the replacement as well.
+mod rootfs {
+    pub fn redistributable_fallback(path: &str, data: &[u8]) -> Option<Vec<u8>> {
+        (path == "Windows/System32/runtime.dll" && data == b"native")
+            .then(|| b"generated".to_vec())
+    }
+}
+
+#[test]
+fn runtime_replacement_verification_rollback_and_uninstall() {
+    use msi::transaction::{transaction_at, verify_at, CHANGED};
+    let root = std::env::temp_dir().join(format!("msi-runtime-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("Windows/System32")).unwrap();
+    let dir = root.to_str().unwrap();
+    let dll = "Windows/System32/runtime.dll";
+    let path = root.join(dll);
+    let files = vec![
+        (dll.into(), b"native".to_vec()),
+        ("MSI-cache/.wxe-msi".into(), b"receipt".to_vec()),
+    ];
+    let run = |remove, publish| {
+        transaction_at(dir, Some("MSI-cache"), &files, &[], remove, |_| true, || publish)
+    };
+    std::fs::write(&path, b"private").unwrap();
+    assert_eq!(run(false, true), Err(CHANGED));
+    assert_eq!(std::fs::read(&path).unwrap(), b"private");
+    std::fs::write(&path, b"generated").unwrap();
+    assert!(run(false, false).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"generated");
+    run(false, true).unwrap();
+    verify_at(dir, Some("MSI-cache"), &files, &[]).unwrap();
+    assert!(run(true, false).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"native");
+    std::fs::write(&path, b"modify").unwrap();
+    assert_eq!(run(true, true), Err(CHANGED));
+    std::fs::write(&path, b"native").unwrap();
+    run(true, true).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"generated");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn cancel_and_restore() {
     let folder = std::env::temp_dir().join(format!("msi-rollback-{}", std::process::id()));

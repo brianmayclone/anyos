@@ -103,7 +103,13 @@ fn atom(s: &str, props: &Props) -> Option<bool> {
             (*left).cmp(value)
         }
     } else {
-        left.parse::<i32>().ok()?.cmp(&rhs.parse::<i32>().ok()?)
+        let number = rhs.parse::<i32>().ok()?;
+        // MSI comparisons between an integer and a non-convertible
+        // string are false except for inequality.
+        let Ok(parsed) = left.parse::<i32>() else {
+            return Some(op == "<>");
+        };
+        parsed.cmp(&number)
     };
     Some(match op {
         ">=" => order.is_ge(),
@@ -278,11 +284,16 @@ fn formatted<'a>(value: &'a str, props: &Props<'a>) -> Option<&'a str> {
 fn advertise<'a>(
     db: &'a Streams,
     pool: &[&'a str],
-    list: &str,
+    props: &Props,
     features: &mut [(&'a str, Option<bool>)],
 ) -> Option<Vec<&'a str>> {
     let mut advertised = Vec::new();
-    if list.is_empty() {
+    let list = props.get("ADVERTISE").copied().unwrap_or("");
+    let default_selection = list.is_empty()
+        && !props.contains_key("ADDLOCAL")
+        && !props.contains_key("REINSTALL")
+        && !props.get("REMOVE").is_some_and(|s| !s.is_empty());
+    if features.is_empty() || (list.is_empty() && !default_selection) {
         return Some(advertised);
     }
     let table = db.get("!Feature")?;
@@ -290,7 +301,7 @@ fn advertise<'a>(
     let names = list.split(',').collect::<alloc::collections::BTreeSet<_>>();
     for r in 0..rows {
         let id = *pool.get(word(table, 2 * r)?)?;
-        if !list.eq_ignore_ascii_case("ALL") && !names.contains(id) {
+        if !default_selection && !list.eq_ignore_ascii_case("ALL") && !names.contains(id) {
             continue;
         }
         let level = word(table, 2 * (5 * rows + r))? ^ 0x8000;
@@ -299,6 +310,11 @@ fn advertise<'a>(
         }
         let flags = word(table, 2 * (7 * rows + r))? ^ 0x8000;
         let i = features.binary_search_by_key(&id, |(name, _)| *name).ok()?;
+        // FavorAdvertise influences default costing only. A requested local
+        // feature remains local, even when it favors advertisement.
+        if default_selection && (flags & 4 == 0 || features[i].1 != Some(true)) {
+            continue;
+        }
         let local = flags & 8 != 0;
         features[i].1 = Some(local);
         if !local {
@@ -345,7 +361,7 @@ pub(super) struct Deferred {
 
 impl Deferred {
     fn record(&mut self, kind: usize, active: Option<bool>) {
-        match (kind, active) {
+        match (kind & !8192, active) {
             (_, Some(false)) => self.inactive += 1,
             (3073 | 3137, Some(true)) => self.execute += 1,
             (3329 | 3393, Some(true)) => self.rollback += 1,
@@ -430,9 +446,14 @@ pub(super) fn cost<'a>(
             let ty = word(table, 2 * (rows + r))? ^ 0x8000;
             let source = *pool.get(word(table, 2 * (2 * rows + r))?)?;
             let target = *pool.get(word(table, 2 * (3 * rows + r))?)?;
+            // Availability of an immediate DLL host is relevant only when
+            // the action occurs in this execution sequence. A declaration
+            // used exclusively by the UI sequence does not run here.
             if strict
                 && ((ty != 51
-                    && !(ty == 1 && options.immediate)
+                    && !(ty == 1
+                        && (options.immediate || !actions.iter().any(|a| a.name == name)))
+                    && !super::resources::empty_scheduler(db, name, ty, source, target)
                     && !(options.deferred && super::deferred::supported(ty)))
                     || super::long(table, 8 * rows + r * 4)? != 0)
             {
@@ -568,6 +589,9 @@ pub(super) fn cost<'a>(
         // WXE does not provide a Fusion runtime version.
         props.entry("MsiNetAssemblySupport").or_insert("");
         props.entry("Installed").or_insert("");
+        // Some merge modules use the absent property named "false"
+        // to disable a component. An explicit property value still wins.
+        props.entry("false").or_insert("");
         if let Some(table) = db.get("!Condition") {
             let n = table.len() / 6;
             if n > 4096 || table.len() != 6 * n {
@@ -617,12 +641,7 @@ pub(super) fn cost<'a>(
         }
     }
     let mut features = selected(db, &pool, &props)?;
-    let advertised = advertise(
-        db,
-        &pool,
-        props.get("ADVERTISE").copied().unwrap_or(""),
-        &mut features,
-    )?;
+    let advertised = advertise(db, &pool, &props, &mut features)?;
     let mut result = Preview {
         deferred: Deferred::default(),
         script: Vec::new(),
@@ -635,16 +654,32 @@ pub(super) fn cost<'a>(
         features,
         components,
     };
-    // This is a read-only forecast of a fresh installation. An absent
-    // feature does not imply a removal. Leave such action states unknown.
+    let local = local_components(db, &pool, &result).unwrap_or_default();
+    let mut owners = BTreeMap::new();
+    for &(id, enabled) in &result.components {
+        let active = match (enabled, local.get(id).copied().flatten()) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        };
+        if owners.insert(id, active).is_some() {
+            return None;
+        }
+    }
+    if strict {
+        super::resources::inactive(db, &pool, &owners)?;
+    }
     if (!strict || options.deferred) && custom.values().any(|(ty, _, _)| ty & 1024 != 0) {
-        let local = local_components(db, &pool, &result).unwrap_or_default();
-        let states = result
-            .components
+        let states = owners
             .iter()
-            .filter_map(|&(id, enabled)| {
-                (enabled == Some(true) && local.get(id) == Some(&Some(true)))
-                    .then(|| alloc::format!("${id}"))
+            .filter_map(|(id, active)| {
+                let state = match active {
+                    Some(true) => "3",
+                    // No action on a fresh install, not a removal.
+                    Some(false) if strict && options.registry => "-1",
+                    _ => return None,
+                };
+                Some((alloc::format!("${id}"), state))
             })
             .collect::<Vec<_>>();
         let mut after = props;
@@ -661,8 +696,8 @@ pub(super) fn cost<'a>(
                 written.insert(key);
             }
         }
-        for key in &states {
-            after.insert(key.as_str(), "3");
+        for (key, state) in &states {
+            after.insert(key.as_str(), *state);
         }
         let mut initialized = false;
         let mut installed = false;
@@ -683,6 +718,18 @@ pub(super) fn cost<'a>(
             };
             if options.empty_native_schedule && super::native_image::action(step.name) {
                 continue;
+            }
+            if strict && super::resources::empty_scheduler(db, step.name, ty, key, value) {
+                result.handled_actions.push(step.name);
+                continue;
+            }
+            if strict && options.registry && known_inputs {
+                for part in step.condition.split([' ', '(', ')']) {
+                    let id = part.split(['=', '~', '<', '>']).next()?;
+                    if !written.contains(id) {
+                        public_inputs(id, &mut after);
+                    }
+                }
             }
             let active = condition(step.condition, &after);
             if ty == 51 {
@@ -779,7 +826,7 @@ mod tests {
         for (kind, expr) in [
             (3073, "VersionNT<600 AND $Unknown=2"),
             (3137, "$Local > 2"),
-            (3329, "$Local > 2"),
+            (11521, "$Local > 2"),
             (3649, "1"),
             (3393, "$Unknown=2"),
             (1024, "1"),
@@ -808,6 +855,27 @@ mod tests {
     }
 
     #[test]
+    fn favor_advertise_only_applies_to_default_selection() {
+        let table = [1u16, 0, 0, 0, 0, 0x8001, 0, 0x8004]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        let pool = ["", "Feature"];
+        let db = Streams::from([("!Feature".into(), table)]);
+        for (props, local, advertised) in [
+            (Props::new(), false, true),
+            (Props::from([("ADDLOCAL", "ALL")]), true, false),
+            (Props::from([("REMOVE", "ALL")]), false, false),
+            (Props::from([("ADVERTISE", "Feature")]), false, true),
+        ] {
+            let mut selected = selected(&db, &pool, &props).unwrap();
+            let names = advertise(&db, &pool, &props, &mut selected).unwrap();
+            assert_eq!(names.contains(&"Feature"), advertised);
+            assert_eq!(selected[0].1, Some(local));
+        }
+    }
+
+    #[test]
     fn transaction_properties_leave_non_property_state_unresolved() {
         let mut p = Props::from([("PUBLIC", "1")]);
         let expr = "OTHER OR (PUBLIC AND NOT EXTRA)";
@@ -825,6 +893,9 @@ mod tests {
             ("OPTION", "TRUE"),
         ]);
         assert_eq!(condition("VersionNT>=602", &p), Some(true));
+        assert_eq!(condition("OPTION=1", &p), Some(false));
+        assert_eq!(condition("OPTION<>1", &p), Some(true));
+        assert_eq!(condition("UNRESOLVED<>1", &p), None);
         assert_eq!(condition("VersionNT64 AND NOT OPTION", &p), Some(false));
         assert_eq!(condition("VersionNT < 600", &p), Some(false));
         assert_eq!(condition("UNKNOWN", &p), None);
