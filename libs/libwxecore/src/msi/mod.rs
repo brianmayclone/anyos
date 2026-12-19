@@ -2,12 +2,23 @@
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use compound::{long, word, Streams};
 mod compound;
+mod options;
 mod sequence;
 pub use sequence::Preview;
 
 pub fn preview(input: &[u8], show: impl FnOnce(Preview<'_>)) -> Option<()> {
     let db = compound::decode(input)?;
     show(sequence::preview(&db)?);
+    Some(())
+}
+pub fn preview_with_properties(
+    input: &[u8],
+    line: &str,
+    show: impl FnOnce(Preview<'_>),
+) -> Option<()> {
+    let db = compound::decode(input)?;
+    let options = options::Options::parse(line).ok()?;
+    show(sequence::with_options(&db, &options)?);
     Some(())
 }
 #[allow(dead_code)]

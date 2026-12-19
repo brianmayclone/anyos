@@ -4,7 +4,7 @@ use super::transaction::{check, read, transaction, RECEIPT};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 
-const MAX_PACKAGE: usize = 6 * 1024 * 1024;
+const MAX_PACKAGE: usize = super::compound::MAX_INPUT;
 const INVALID: u32 = 87;
 const FAILED: u32 = 1603;
 const UNKNOWN: u32 = 1605;
@@ -53,13 +53,27 @@ fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>)>, u32> {
 fn request(response: &mut [u8; 256]) -> Result<(), u32> {
     let mut header = [0; 8];
     receive(&mut header)?;
-    let op = u32::from_le_bytes(header[..4].try_into().unwrap());
+    let op = u16::from_le_bytes(header[..2].try_into().unwrap());
+    let units = u16::from_le_bytes(header[2..4].try_into().unwrap()) as usize;
+    if units > 8192 || (op == 3 && units != 0) {
+        return Err(INVALID);
+    }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
     if !matches!((op, size), (1, 512..=MAX_PACKAGE) | (2 | 3, 38)) {
         return Err(INVALID);
     }
     let mut bytes = vec![0; size];
     receive(&mut bytes)?;
+    let mut raw = vec![0; units * 2];
+    receive(&mut raw)?;
+    let line = String::from_utf16(
+        &raw.chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|_| 1639u32)?;
+    let options = super::options::Options::parse(&line)?;
+    options.validate_install(op == 2)?;
     let drive = crate::config::WxeConfig::defaults().drive_c;
     let base = format!("{drive}/Program Files (x86)");
     if check(&drive, 1).is_none() || check(&base, 1).is_none() {
@@ -77,7 +91,34 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
     } else {
         None
     };
-    let mut package = super::parse(&bytes).ok_or(BAD_PACKAGE)?;
+    let db = super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?;
+    if op == 1 && !options.values.is_empty() {
+        let selection = super::sequence::with_options(&db, &options).ok_or(BAD_PACKAGE)?;
+        if let Some(add) = options.get("ADDLOCAL") {
+            if !add.eq_ignore_ascii_case("ALL")
+                && add
+                    .split(',')
+                    .any(|name| !selection.features.iter().any(|(id, _)| *id == name))
+            {
+                return Err(1606);
+            }
+        }
+        // The transactional file plan currently represents one complete
+        // feature only. Never silently install an excluded component.
+        if selection
+            .features
+            .iter()
+            .any(|(_, selected)| *selected != Some(true))
+            || selection
+                .components
+                .iter()
+                .any(|(_, selected)| *selected != Some(true))
+        {
+            return Err(50);
+        }
+    }
+    let mut package = super::plan(&db).ok_or(BAD_PACKAGE)?;
+    drop(db);
     if let Some((dir, code)) = existing {
         if !package.code.eq_ignore_ascii_case(&code) || dir != package.directory {
             return Err(FAILED);

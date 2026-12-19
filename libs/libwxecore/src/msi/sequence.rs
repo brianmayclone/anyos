@@ -10,6 +10,17 @@ pub(super) struct Step<'a> {
 }
 
 pub(super) fn steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
+    let steps = ordered_steps(db, pool)?;
+    if steps
+        .windows(2)
+        .any(|p| p[0].order > 0 && p[0].order == p[1].order)
+    {
+        return None;
+    }
+    Some(steps)
+}
+
+fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
     let seq = db.get("!InstallExecuteSequence")?;
     let rows = seq.len() / 6;
     if rows == 0 || rows > 4096 || rows * 6 != seq.len() {
@@ -30,17 +41,13 @@ pub(super) fn steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>>
             order,
         });
     }
-    steps.sort_unstable_by_key(|s| s.order);
-    if steps
-        .windows(2)
-        .any(|p| p[0].order > 0 && p[0].order == p[1].order)
-    {
-        return None;
-    }
+    // Tied sequence numbers occur in real MSI databases. The preview
+    // preserves table order. Execution still rejects ambiguous ordering.
+    steps.sort_by_key(|s| s.order);
     Some(steps)
 }
 
-fn identifier(s: &str) -> bool {
+pub(super) fn identifier(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && s.bytes()
@@ -50,60 +57,201 @@ fn identifier(s: &str) -> bool {
 type Props<'a> = BTreeMap<&'a str, &'a str>;
 
 fn atom(s: &str, props: &Props) -> Option<bool> {
-    let mut s = s.trim();
-    let negate = s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("NOT "));
-    if negate {
-        s = s[4..].trim();
+    if let Ok(n) = s.parse::<i32>() {
+        return Some(n != 0);
     }
-    let value = if let Some(i) = s.find(['<', '>', '=']) {
-        let left = props.get(s[..i].trim())?.parse::<i32>().ok()?;
-        let rhs = &s[i..];
-        let op = [">=", "<=", "<>", "=", ">", "<"]
-            .into_iter()
-            .find(|p| rhs.starts_with(p))?;
-        let right = rhs[op.len()..].trim().parse::<i32>().ok()?;
-        match op {
-            ">=" => left >= right,
-            "<=" => left <= right,
-            "<>" => left != right,
-            "=" => left == right,
-            ">" => left > right,
-            _ => left < right,
+    let Some(i) = s.find(['<', '>', '=', '~']) else {
+        return props.get(s).map(|p| !p.is_empty());
+    };
+    let left = props.get(s[..i].trim())?;
+    let insensitive = s.as_bytes()[i] == b'~';
+    let rhs = &s[i + usize::from(insensitive)..];
+    let op = [">=", "<=", "<>", "=", ">", "<"]
+        .into_iter()
+        .find(|p| rhs.starts_with(p))?;
+    let rhs = rhs[op.len()..].trim();
+    let order = if let Some(value) = rhs.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        if value.contains('"') {
+            return None;
+        }
+        if insensitive {
+            left.to_ascii_uppercase().cmp(&value.to_ascii_uppercase())
+        } else {
+            (*left).cmp(value)
         }
     } else {
-        !props.get(s)?.is_empty()
+        left.parse::<i32>().ok()?.cmp(&rhs.parse::<i32>().ok()?)
     };
-    Some(value != negate)
+    Some(match op {
+        ">=" => order.is_ge(),
+        "<=" => order.is_le(),
+        "<>" => order.is_ne(),
+        "=" => order.is_eq(),
+        ">" => order.is_gt(),
+        _ => order.is_lt(),
+    })
 }
 
 fn condition(s: &str, props: &Props) -> Option<bool> {
-    if s.is_empty() {
+    if s.trim().is_empty() {
         return Some(true);
     }
-    // This subset accepts conjunctions of property tests and integer comparisons.
-    // Property names remain case-sensitive. Unresolved expressions stay unknown.
-    let mut result = Some(true);
-    for term in s.split(" AND ") {
-        match atom(term, props) {
-            Some(false) => return Some(false),
-            None => result = None,
-            _ => {}
+    expr(s, props, 0)
+}
+
+// Split only at the outermost operator. A false conjunction or a true
+// disjunction is decisive even if a separate property remains unresolved.
+fn expr(s: &str, props: &Props, depth: usize) -> Option<bool> {
+    let s = s.trim();
+    if depth > 32 || s.is_empty() || s.len() > 4096 {
+        return None;
+    }
+    let mut nested = 0usize;
+    let mut quoted = false;
+    let mut split_and = None;
+    let mut split_or = None;
+    let mut wrapped = s.starts_with('(');
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => (),
+            '(' => nested += 1,
+            ')' => {
+                nested = nested.checked_sub(1)?;
+                if nested == 0 && i + 1 < s.len() {
+                    wrapped = false;
+                }
+            }
+            ' ' if nested == 0 => {
+                if s[i..]
+                    .get(..4)
+                    .is_some_and(|p| p.eq_ignore_ascii_case(" OR "))
+                {
+                    split_or = Some(i);
+                }
+                if s[i..]
+                    .get(..5)
+                    .is_some_and(|p| p.eq_ignore_ascii_case(" AND "))
+                {
+                    split_and = Some(i);
+                }
+            }
+            _ => (),
         }
     }
-    result
+    if nested != 0 || quoted {
+        return None;
+    }
+    if wrapped {
+        return expr(&s[1..s.len() - 1], props, depth + 1);
+    }
+    if let Some(i) = split_or.or(split_and) {
+        let or = split_or.is_some();
+        let a = expr(&s[..i], props, depth + 1);
+        let b = expr(&s[i + if or { 4 } else { 5 }..], props, depth + 1);
+        if a == Some(or) || b == Some(or) {
+            return Some(or);
+        }
+        return Some(if or { a? || b? } else { a? && b? });
+    }
+    if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("NOT ")) {
+        return expr(&s[4..], props, depth + 1).map(|v| !v);
+    }
+    atom(s, props)
+}
+
+fn selected<'a>(
+    db: &'a Streams,
+    pool: &[&'a str],
+    props: &Props,
+) -> Option<Vec<(&'a str, Option<bool>)>> {
+    let Some(table) = db.get("!Feature") else {
+        return Some(Vec::new());
+    };
+    let rows = table.len() / 16;
+    if rows > 4096 || table.len() != rows * 16 {
+        return None;
+    }
+    let level = props
+        .get("INSTALLLEVEL")
+        .unwrap_or(&"1")
+        .parse::<i32>()
+        .ok()?;
+    let mut selections = BTreeMap::new();
+    for r in 0..rows {
+        let id = *pool.get(word(table, 2 * r)?)?;
+        let initial = (word(table, 2 * (5 * rows + r))? ^ 0x8000) as i16;
+        if !identifier(id) || selections.insert(id, Some(initial)).is_some() {
+            return None;
+        }
+    }
+    let add = props.get("ADDLOCAL");
+    let remove = props.get("REMOVE");
+    let preselected = add.is_some() || remove.is_some() || props.contains_key("REINSTALL");
+    if let Some(table) = db.get("!Condition").filter(|_| !preselected) {
+        let n = table.len() / 6;
+        if n > 4096 || table.len() != n * 6 {
+            return None;
+        }
+        for r in 0..n {
+            let id = *pool.get(word(table, 2 * r)?)?;
+            let new = (word(table, 2 * (n + r))? ^ 0x8000) as i16;
+            let value = selections.get_mut(id)?;
+            match condition(pool.get(word(table, 2 * (2 * n + r))?)?, props) {
+                Some(true) => *value = Some(new),
+                None if *value != Some(new) => *value = None,
+                _ => (),
+            }
+        }
+    }
+    let mut result = Vec::new();
+    for (id, l) in selections {
+        let matches = |list: Option<&&str>| {
+            list.is_some_and(|s| s.eq_ignore_ascii_case("ALL") || s.split(',').any(|v| v == id))
+        };
+        let state = if matches(remove) {
+            Some(false)
+        } else {
+            l.map(|n| n > 0 && (matches(add) || (!preselected && i32::from(n) <= level)))
+        };
+        result.push((id, state));
+    }
+    Some(result)
 }
 
 pub struct Preview<'a> {
     pub actions: usize,
     pub custom_actions: usize,
+    pub features: Vec<(&'a str, Option<bool>)>,
     pub components: Vec<(&'a str, Option<bool>)>,
 }
 
 pub fn preview(db: &Streams) -> Option<Preview<'_>> {
+    with_options(db, &super::options::Options::default())
+}
+
+pub(super) fn with_options<'a>(
+    db: &'a Streams,
+    options: &super::options::Options,
+) -> Option<Preview<'a>> {
     let pool = super::strings(db)?;
-    let actions = steps(db, &pool)?;
+    let actions = ordered_steps(db, &pool)?;
     // Windows 10's Windows Installer compatibility value (Microsoft KB 3202260).
     let mut props = Props::from([("VersionNT", "603"), ("VersionNT64", "603")]);
+    if let Some(data) = db.get("!Property") {
+        let n = data.len() / 4;
+        if data.len() != n * 4 {
+            return None;
+        }
+        for i in 0..n {
+            let key = *pool.get(word(data, 2 * i)?)?;
+            let value = *pool.get(word(data, 2 * (n + i))?)?;
+            props.entry(key).or_insert(value);
+        }
+    }
+    for (key, value) in &options.values {
+        props.insert(key.as_str(), value.as_str());
+    }
     let mut custom = BTreeMap::new();
     if let Some(table) = db.get("!CustomAction") {
         // Type, Source, Target and ExtendedType. Older schemas without the
@@ -162,6 +310,7 @@ pub fn preview(db: &Streams) -> Option<Preview<'_>> {
     Some(Preview {
         actions: actions.len(),
         custom_actions: custom.len(),
+        features: selected(db, &pool, &props)?,
         components,
     })
 }
@@ -180,8 +329,18 @@ mod tests {
         assert_eq!(condition("VersionNT64 AND NOT OPTION", &p), Some(false));
         assert_eq!(condition("VersionNT < 600", &p), Some(false));
         assert_eq!(condition("UNKNOWN", &p), None);
-        assert_eq!(condition("VersionNT>=602 OR X", &p), None);
+        assert_eq!(condition("VersionNT>=602 OR X", &p), Some(true));
         assert_eq!(condition("VersionNT64 AND X", &p), None);
+        assert_eq!(
+            condition("X OR (OPTION~=\"true\" AND NOT UNKNOWN)", &p),
+            None
+        );
+        assert_eq!(
+            condition("X OR (OPTION~=\"true\" AND NOT 0)", &p),
+            Some(true)
+        );
+        assert_eq!(condition("NOT (OPTION AND 1)", &p), Some(false));
+        assert_eq!(condition("(X OR OPTION", &p), None);
     }
     #[test]
     fn immediate_property_precedes_costing() {

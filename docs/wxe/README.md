@@ -69,6 +69,7 @@ native anyOS paths, including spaces, and runs without a dialog.
 ```text
 wxe msi /inspect /check/Package Demo.MsI
 wxe msi /verify /check/Package Demo.MsI
+wxe msi /inspect /check/Package Demo.MsI -- ADDLOCAL=ALL
 wxe msi /i /check/Package Demo.MsI
 wxe msi /x /check/Package Demo.MsI
 ```
@@ -79,7 +80,7 @@ accepts file-only packages with one level-one feature and up to 512
 The [nested sample](../../tests/compat/windows_msi_nested.wxs) places
 the second component under `Assets/Local`. All files must share a new
 application directory under `C:\Program Files (x86)`.
-The installation database must fit within 6 MiB. Its embedded cabinet
+The installation database must fit within 16 MiB. Its embedded cabinet
 can contain up to 512 folders, 512 files and 64 MiB of total expanded
 file data. Supported methods include stored data, MSZIP and LZX.
 Use short ASCII names of at most 54 characters. External media,
@@ -93,7 +94,9 @@ The three Office integration packages passed this check for all 381 files.
 The read-only `/inspect` command accepts a larger subset of CFB v3 and v4
 databases up to 16 MiB. It previews component conditions using the
 [Windows 10 Installer version](https://learn.microsoft.com/en-us/troubleshoot/windows-client/application-management/versionnt-value-for-windows-10-server)
-and literal property assignments before costing. Unknown expressions
+and literal property assignments before costing. The optional `--` separator
+accepts public MSI properties for the preview. Feature counts reflect the
+install level and explicit selection with `ADDLOCAL` or `REMOVE`. Unknown expressions
 appear as `undetermined`. A true condition alone does not establish
 installability. The preview never runs custom action code.
 

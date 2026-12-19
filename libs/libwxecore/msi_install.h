@@ -16,8 +16,15 @@ static int send_bytes(unsigned fd, const Byte *p, unsigned size) {
     return 1;
 }
 
-static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local) {
-    unsigned in[2], out[2], header[2] = {action, size};
+static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
+                         const Unit *properties) {
+    unsigned length = 0;
+    while (properties && properties[length]) {
+        if (length == 8192)
+            return 1639;
+        ++length;
+    }
+    unsigned in[2], out[2], header[2] = {action | (length << 16), size};
     if (WxePipe(in, 0x10))
         return 1601;
     if (WxePipe(out, 0x10)) {
@@ -29,7 +36,8 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
     CloseHandle(in[0]);
     CloseHandle(out[1]);
     int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof(header)) &&
-             send_bytes(in[1], data, size);
+             send_bytes(in[1], data, size) &&
+             send_bytes(in[1], (const Byte *)properties, length * 2);
     CloseHandle(in[1]);
     unsigned status = 1601, n = 0;
     if (!ok || !ReadFile(out[0], &status, sizeof(status), &n, NULL) || n != sizeof(status))
@@ -58,14 +66,12 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
 unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
     if (!file || !*file)
         return INVALID;
-    if (properties && *properties)
-        return 1639;
     uintptr_t f = CreateFileW(file, 0x80000000u, 1, NULL, 3, 0, 0);
     if (f == UINTPTR_MAX)
         return 1619;
     uint64_t size;
     unsigned status = 1620;
-    if (GetFileSizeEx(f, &size) && size >= 512 && size <= 6 * LIMIT) {
+    if (GetFileSizeEx(f, &size) && size >= 512 && size <= 16 * LIMIT) {
         Byte *data = allocate((unsigned)size);
         if (!data)
             status = NO_MEMORY;
@@ -77,7 +83,7 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
             got += n;
         }
         if (got == size)
-            status = transact(1, data, got, NULL);
+            status = transact(1, data, got, NULL, properties);
         discard(data);
     }
     CloseHandle(f);
@@ -92,12 +98,10 @@ unsigned API MsiConfigureProductExW(const Unit *code, int level, int state,
         return INVALID;
     if (state != STATE_ABSENT)
         return NOT_SUPPORTED;
-    if (properties && *properties && compare(properties, L"REMOVE=ALL"))
-        return 1639;
     Byte guid_bytes[38];
     for (unsigned i = 0; i < 38; ++i)
         guid_bytes[i] = (Byte)code[i];
-    return transact(2, guid_bytes, sizeof(guid_bytes), NULL);
+    return transact(2, guid_bytes, sizeof(guid_bytes), NULL, properties);
 }
 
 // Process-global installation UI policy and parent window, protected as one
@@ -138,7 +142,7 @@ static unsigned local_package(const Unit *product, Unit *path) {
     Byte code[38];
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
-    return transact(3, code, sizeof(code), path);
+    return transact(3, code, sizeof(code), path, NULL);
 }
 static int indexed_product(const Unit *product) {
     struct Index index;

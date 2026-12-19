@@ -20,13 +20,22 @@ pub fn verify(path: &str) -> Result<(), &'static str> {
 }
 
 pub fn inspect(path: &str) -> Result<(), &'static str> {
+    let (path, properties) = path.split_once(" -- ").unwrap_or((path, ""));
     let input = read(path, super::compound::MAX_INPUT)
         .ok_or("Cannot read MSI or package exceeds 16 MiB.")?;
-    super::preview(&input, |p| {
+    super::preview_with_properties(&input, properties, |p| {
         println!("MSI preview only. No actions run. VersionNT=603, VersionNT64=603.");
         println!(
             "{} execute sequence rows, {} custom action definitions",
             p.actions, p.custom_actions
+        );
+        let selected = p.features.iter().filter(|(_, v)| *v == Some(true)).count();
+        let unknown = p.features.iter().filter(|(_, v)| v.is_none()).count();
+        println!(
+            "MSI features: {} selected, {} unresolved, {} total",
+            selected,
+            unknown,
+            p.features.len()
         );
         for (name, condition) in p.components {
             println!(
@@ -44,7 +53,7 @@ pub fn inspect(path: &str) -> Result<(), &'static str> {
 }
 
 pub fn run(drive: &str, path: &str, remove: bool, desktop: bool) -> Result<(), &'static str> {
-    let input = read(path, 6 * 1024 * 1024).ok_or(UNSUPPORTED)?;
+    let input = read(path, super::compound::MAX_INPUT).ok_or(UNSUPPORTED)?;
     let Package {
         name,
         directory,

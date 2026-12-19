@@ -50,10 +50,13 @@ void mainCRTStartup(void) {
     if (MsiQueryProductStateW(PRODUCT) != -1) ExitProcess(12);
     if (MsiLocateComponentW(PRODUCT, 0, 0) != -1) ExitProcess(13);
     if (GetFileAttributesW(FILE) != UINT32_MAX) ExitProcess(1);
-    if (MsiInstallProductW(MSI, L"UNSUPPORTED=1") != 1639) ExitProcess(2);
+    if (MsiInstallProductW(MSI, L"TRANSFORMS=missing.mst") != 1639) ExitProcess(2);
     if (GetFileAttributesW(FILE) != UINT32_MAX) ExitProcess(3);
     if (MsiConfigureProductExW(PRODUCT, 0, 2, 0) != 1605) ExitProcess(4);
-    unsigned result = MsiInstallProductW(MSI, 0);
+    if (MsiInstallProductW(MSI, L"ADDLOCAL=Absent") != 1606) ExitProcess(27);
+    if (GetFileAttributesW(FILE) != UINT32_MAX) ExitProcess(28);
+    unsigned result = MsiInstallProductW(MSI,
+        L"PUBLIC_FLAG=1 REBOOT=ReallySuppress MSIRESTARTMANAGERCONTROL=Disable MSIFASTINSTALL=7 ADDLOCAL=\"Main\"");
     if (result) ExitProcess(result);
     if (GetFileAttributesW(FILE) == UINT32_MAX) ExitProcess(6);
     check_patches_and_assemblies();

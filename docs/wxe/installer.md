@@ -89,12 +89,15 @@ are limited to 32 MiB, a header-resident DIFAT and 16-bit string references.
 | `MsiProvideAssemblyW` | 226 | Query published assembly paths without installing new assemblies |
 
 The installation worker runs with the caller's identity and receives package
-bytes or a product code over pipes. The same file-only package rules apply
+bytes or a product code and bounded UTF-16 installation properties over pipes. The same file-only package rules apply
 as in the [native installer](README.md#windows-installer-packages).
 PE64 installations store the original package and its receipt alongside
 the application in one transaction. Removal verifies the cached package
-and installed files before deleting them. Custom actions and installation
-properties remain unsupported.
+and installed files before deleting them. The worker accepts explicit feature selection, install level, reboot
+suppression, restart manager control and boolean public flags. The current
+transaction requires every component of the single local feature. It
+rejects unknown feature names and unsupported transforms before writing
+files. Repair, binary custom actions and partial installs remain unsupported.
 
 Published assemblies use `C:\Windows\Installer\wxe-assemblies.tsv` with
 the component inventory's encoding and size limits. Each tab-separated

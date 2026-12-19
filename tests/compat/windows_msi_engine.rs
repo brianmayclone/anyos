@@ -141,3 +141,16 @@ fn embedded_payload() {
     assert!(files > 0);
     assert!(msi::verify_payload(&input[..input.len()-1]).is_none());
 }
+
+#[test]
+#[ignore = "Set WXE_TEST_CAB_MSI to the package to inspect"]
+fn feature_selection() {
+    let input = std::fs::read(std::env::var("WXE_TEST_CAB_MSI").unwrap()).unwrap();
+    msi::preview_with_properties(&input, "C2RINT=1 ADDLOCAL=ALL", |p| {
+        let selected = p.features.iter().filter(|(_, s)| *s == Some(true)).count();
+        let uncertain = p.features.iter().filter(|(_, s)| s.is_none()).count();
+        println!("{} features, {selected} selected, {uncertain} uncertain, {} components",
+                 p.features.len(),p.components.len());
+        assert!(!p.features.is_empty());
+    }).unwrap();
+}
