@@ -345,6 +345,13 @@ pub(crate) fn prepare_bootstrap_plan(
     rootfs: &str,
     progress: &mut InstallProgress,
 ) -> Option<Vec<PackageInfo>> {
+    // A staged or previously completed base needs no APT index. Apply
+    // the same per-package checks as the resolver before skipping the fetch.
+    if !config.bootstrap_seed.is_empty()
+        && config.bootstrap_seed.iter().all(|pkg| is_installed(config, pkg, rootfs))
+    {
+        return Some(Vec::new());
+    }
     let mut refreshed = false;
     loop {
         let plan = resolve_install_plan(config, &config.bootstrap_seed, rootfs, progress);

@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Check a preinstalled LXE image in a fresh, isolated anyOS snapshot."""
+from pathlib import Path
+import tempfile
+
+from common_base import overlay
+from linux_gui import boot, parser
+from run import check
+
+
+def main():
+    cli = parser()
+    args = cli.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    if args.image:
+        verify(args, args.image, "/dev/null")
+        return
+    with tempfile.TemporaryDirectory(dir=args.output) as folder:
+        disk = Path(folder) / "test.qcow2"
+        source = Path(folder) / "square.c"
+        source.write_text("int square(int n) {return n*n;}\n")
+        overlay(args.build, disk, [(source, "/System/var/lxe/rootfs/opt/square.c")])
+        verify(args, disk, "/opt/square.c")
+
+
+def verify(args, disk, source):
+    with boot(args, disk, fresh=True) as guest:
+        def run(command):
+            return guest.command("lxe run --user " + command)
+
+        check(b"GNU bash" in run("/bin/bash --version"), "missing Bash")
+        run("/usr/bin/test -s /etc/machine-id")
+        run("/usr/bin/test -s /usr/bin/env")
+        run("/usr/bin/apt --version")
+        policy = run("/usr/bin/apt-cache policy gcc")
+        check(b"Installed:" in policy and b"Installed: (none)" not in policy,
+              "preinstalled GCC missing from dpkg status")
+        run("/usr/bin/make --version")
+        run("/usr/bin/gcc --version")
+        guest.screenshot("tools")
+        # A version banner alone misses access(X_OK) failures for cc1 and as.
+        run(f"/usr/bin/gcc -x c -c -o /home/lxe-0/test.o {source}")
+        run("/usr/bin/test -s /home/lxe-0/test.o")
+        run("/usr/bin/readelf -h /home/lxe-0/test.o")
+        if source != "/dev/null":
+            check(b"square" in run("/usr/bin/nm /home/lxe-0/test.o"), "compiled symbol missing")
+        guest.screenshot("object")
+    print("PASS offline LXE first launch and unprivileged GCC compilation")
+
+
+if __name__ == "__main__":
+    main()

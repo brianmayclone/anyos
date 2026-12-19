@@ -235,6 +235,14 @@ def stage(args, lock):
                     f"missing notice: {name}")
             notices.append(f"{name}\t{item['version']}\t{item['source']}\t/{notice.relative_to(root)}\t{digest(notice)}\n")
         write(manifest / "notices.tsv", "".join(notices))
+        if args.update_inputs:
+            packages = manifest / "packages"
+            packages.mkdir()
+            for item in lock["packages"].values():
+                archive = packages / (item["sha256"] + ".deb")
+                shutil.copyfile(args.cache / archive.name, archive)
+                archive.chmod(0o644)
+                verify(archive, item)
         write(db / "base.sha256", digest(args.lock) + "\n")
         tree.rename(output)
 
@@ -248,7 +256,11 @@ def main():
                         default=Path("/usr/share/keyrings/debian-archive-keyring.gpg"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--sysroot", type=Path)
+    parser.add_argument("--update-inputs", action="store_true",
+                        help="also stage verified .deb files for the system update packer")
     args = parser.parse_args()
+    if args.update_inputs and args.command != "stage":
+        parser.error("--update-inputs requires stage")
     args.cache = args.cache.resolve()
     args.cache.mkdir(parents=True, exist_ok=True)
     if args.command == "resolve":
