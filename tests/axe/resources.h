@@ -398,7 +398,8 @@ extern long ax_attr_resolve(
     const AxTheme *, AxValue *, long, uint32_t *, uint32_t *,
     AxConfig *) __asm__("_ZNK7android8ResTable5Theme25resolveAttributeReference"
                         "EPNS_9Res_valueElPjS4_PNS_15ResTable_configE");
-
+extern uint32_t ax_changes(const AxTheme *) __asm__(
+    "_ZNK7android8ResTable5Theme25getChangingConfigurationsEv");
 // Single-use handles avoid passing a raw Theme pointer from Java. Each
 // finalizer destroys the original libandroidfw object once.
 static AxTheme themes[128];
@@ -494,6 +495,82 @@ static jint attr(JNIEnv *e, jclass c, jlong id, jlong token, jint key,
     return -1;
   return cookie;
 }
+static jint changing(JNIEnv *e, jclass c, jlong token) {
+  if (token < 1 || token > 128 || !atomic_load(&owner[token - 1])) {
+    exception(e, "java/lang/IllegalStateException", "Unknown theme");
+    return 0;
+  }
+  return ax_changes(&themes[token - 1]);
+}
+// Android 14 TypedArray stores seven words per requested attribute. Its
+// framework caller supplies addresses of non-movable arrays on the ART heap.
+static void typed_array(JNIEnv *e, jclass c, jlong id, jlong token,
+                        jint defattr, jint defres, jlong parser,
+                        jintArray attrs, jlong values, jlong indices) {
+  AxTheme *t = lookup_theme(e, id, token);
+  if (!t)
+    return;
+  if (defattr || defres || parser) {
+    exception(e, "java/lang/UnsupportedOperationException",
+              "XML or default style requested");
+    return;
+  }
+  if (!attrs || values <= 0 || indices <= 0 || ((values | indices) & 3)) {
+    exception(e, "java/lang/IllegalArgumentException", "Invalid typed array");
+    return;
+  }
+  jsize n = (*e)->GetArrayLength(e, attrs);
+  if (n > 4096 || values > 0x80000000LL - n * 28 ||
+      indices > 0x80000000LL - (n + 1) * 4) {
+    exception(e, "java/lang/IllegalArgumentException", "Oversized typed array");
+    return;
+  }
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  if (!table) {
+    exception(e, "java/lang/IllegalStateException", "Missing resource table");
+    return;
+  }
+  jint *out = (jint *)(intptr_t)values, *list = (jint *)(intptr_t)indices;
+  int used = 0;
+  for (int i = 0; i < n; i++, out += 7) {
+    jint key;
+    (*e)->GetIntArrayRegion(e, attrs, i, 1, &key);
+    if ((*e)->ExceptionCheck(e))
+      return;
+    AxConfig config = {0};
+    AxValue value = {0};
+    uint32_t flags = 0, final = 0;
+    long block = ax_attr(t, key, &value, &flags);
+    if (block >= 0)
+      block = ax_attr_resolve(t, &value, block, &final, &flags, &config);
+    if (block < 0 || (value.type == 1 && !value.data))
+      value = (AxValue){0};
+    out[0] = value.type;
+    out[1] = value.data;
+    out[2] = block < 0 ? -1 : ax_cookie(table, block);
+    out[3] = final;
+    out[4] = flags;
+    out[5] = config.density;
+    out[6] = 0;
+    if (value.type || value.data == 1)
+      list[++used] = i;
+  }
+  list[0] = used;
+}
+
+static jstring resource_type(JNIEnv *e, jclass c, jlong id, jint resid) {
+  if (!valid_manager(id, 2)) {
+    exception(e, "java/lang/IllegalStateException", "Unknown asset manager");
+    return NULL;
+  }
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  AxResourceName r = {0};
+  if (!table || !ax_name(table, resid, false, &r) || !r.type ||
+      r.type_len > 65535)
+    return NULL;
+  return (*e)->NewString(e, r.type, r.type_len);
+}
+
 static jlong theme_finalizer(JNIEnv *e, jclass c) {
   return (jlong)(intptr_t)drop_theme;
 }
@@ -525,6 +602,9 @@ static int check_theme(JNIEnv *e) {
   if (!c)
     return 0;
   JNINativeMethod methods[] = {
+      {"nativeGetResourceTypeName", "(JI)Ljava/lang/String;", resource_type},
+      {"nativeApplyStyle", "(JJIIJ[IJJ)V", typed_array},
+      {"nativeThemeGetChangingConfigurations", "(J)I", changing},
       {"nativeThemeApplyStyle", "(JJIZ)V", apply_style},
       {"nativeThemeCopy", "(JJJJ)V", copy_theme},
       {"nativeThemeRebase", "(JJ[I[ZI)V", rebase},

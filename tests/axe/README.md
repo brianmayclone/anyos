@@ -212,5 +212,9 @@ callback is the same MainActivity. Expect `AXE_ACTIVITY_CONTEXT_OK` and
 this package and its four services. The profile advertises no optional
 device features. A read-only local settings provider leaves values unset
 so framework callers can use their defaults. Theme lookups and rebasing
-use the SDK resource tables. This step stops before Activity.onCreate.
+use the SDK resource tables. The probe applies the manifest theme via Activity.setTheme.
+The local task controller verifies the calling token and records the
+Android task description. A fully opaque primary color is required
+for `AXE_ACTIVITY_THEME_OK`. Only direct theme attributes are supported.
+XML and default styles raise exceptions. This step stops before Activity.onCreate.
 It does not create a visible anyOS window or render app content.

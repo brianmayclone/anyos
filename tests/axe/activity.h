@@ -72,6 +72,14 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
   jobject token = construct_activity_object(e, "android/os/Binder");
   if (!token)
     return 0;
+  jmethodID task =
+      (*e)->GetStaticMethodID(e, registry_class, "registerTask",
+                              "(Ljava/lang/Object;Ljava/lang/Object;)V");
+  if (!task)
+    return 0;
+  (*e)->CallStaticVoidMethod(e, registry_class, task, token, info);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
   jclass c = (*e)->FindClass(e, "android/app/ContextImpl");
   if (!c)
     return 0;
@@ -180,5 +188,20 @@ static int attach_activity(JNIEnv *e, jobject thread, jobject app,
     return 0;
   const char linked[] = "AXE_ACTIVITY_ATTACH_OK\n";
   write(1, linked, sizeof linked - 1);
+  jmethodID initial = (*e)->GetMethodID(e, ac, "setTheme", "(I)V");
+  if (!initial)
+    return 0;
+  (*e)->CallVoidMethod(e, activity, initial, (jint)0x7f1402ba);
+  if ((*e)->ExceptionCheck(e))
+    return 0;
+  jmethodID color =
+      (*e)->GetStaticMethodID(e, registry_class, "taskColor", "()I");
+  if (!color)
+    return 0;
+  jint primary = (*e)->CallStaticIntMethod(e, registry_class, color);
+  if ((*e)->ExceptionCheck(e) || ((uint32_t)primary >> 24) != 255)
+    return 0;
+  const char themed[] = "AXE_ACTIVITY_THEME_OK\n";
+  write(1, themed, sizeof themed - 1);
   return 1;
 }

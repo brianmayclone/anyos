@@ -33,6 +33,7 @@ public final class LocalRegistry implements InvocationHandler {
         Object endpoint = base.getConstructor().newInstance();
         LocalRegistry registry = new LocalRegistry(endpoint, name);
         if (name.equals("android.os.IServiceManager")) {
+            registry.services.put("activity_task", endpoint("android.app.IActivityTaskManager"));
             registry.services.put("package", endpoint("android.content.pm.IPackageManager"));
             registry.services.put("shortcut", endpoint("android.content.pm.IShortcutService"));
             registry.services.put("user", endpoint("android.os.IUserManager"));
@@ -73,6 +74,21 @@ public final class LocalRegistry implements InvocationHandler {
         type.getField("directBootAware").setBoolean(info, room);
         if (tile) type.getField("permission").set(info, "android.permission.BIND_QUICK_SETTINGS_TILE");
         return info;
+    }
+
+    private Object controller;
+    private static volatile Object taskToken;
+    private static volatile Object mainActivity;
+    private static volatile Object taskDescription;
+    public static int taskColor() throws Exception {
+        Object detail = taskDescription;
+        if (detail == null) throw new IllegalStateException();
+        return (Integer) detail.getClass().getMethod("getPrimaryColor").invoke(detail);
+    }
+    public static void registerTask(Object token, Object info) {
+        if (token == null || taskToken != null) throw new IllegalStateException();
+        taskToken = token;
+        mainActivity = info;
     }
 
     private Object settingsHolder;
@@ -163,12 +179,32 @@ public final class LocalRegistry implements InvocationHandler {
             dynamic.putAll(next);
             return true;
         }
+        if (descriptor.equals("android.app.IActivityTaskManager") && op.equals("getActivityClientController")) {
+            if (controller == null) {
+                String type = "android.app.IActivityClientController";
+                Object target = endpoint(type);
+                controller = target.getClass().getMethod("queryLocalInterface", String.class).invoke(target, type);
+            }
+            return controller;
+        }
+        if (descriptor.equals("android.app.IActivityClientController") && op.equals("setTaskDescription")) {
+            if (taskToken == null || args[0] != taskToken || args[1] == null) throw new SecurityException();
+            taskDescription = args[1];
+            return null;
+        }
         if (descriptor.equals("android.content.pm.IPackageManager")) {
             if (op.equals("hasSystemFeature")) {
                 Integer version = features.get(args[0]);
                 return version != null && version >= (Integer) args[1];
             }
             if (op.equals("getServiceInfo")) return serviceInfo(args[0]);
+            if (op.equals("getActivityInfo")) {
+                Object component = args[0];
+                Class<?> c = component.getClass();
+                if (!"com.beemdevelopment.aegis".equals(c.getMethod("getPackageName").invoke(component)) ||
+                        !"com.beemdevelopment.aegis.ui.MainActivity".equals(c.getMethod("getClassName").invoke(component))) return null;
+                return mainActivity;
+            }
             if (op.equals("getApplicationInfo")) {
                 return "com.beemdevelopment.aegis".equals(args[0]) ? appInfo : null;
             }
