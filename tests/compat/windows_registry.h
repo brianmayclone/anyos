@@ -22,6 +22,9 @@ REGIMPORT RegQueryInfoKeyA(TestKey, char *, unsigned *, unsigned *, unsigned *, 
 REGIMPORT RegQueryInfoKeyW(TestKey, uint16_t *, unsigned *, unsigned *, unsigned *, unsigned *,
                            unsigned *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *);
 REGIMPORT RegEnumValueW(TestKey, unsigned, uint16_t *, unsigned *, unsigned *, unsigned *, void *, unsigned *);
+REGIMPORT RegEnumKeyW(TestKey, unsigned, uint16_t *, unsigned);
+REGIMPORT RegEnumKeyA(TestKey, unsigned, char *, unsigned);
+REGIMPORT RegEnumKeyExA(TestKey, unsigned, char *, unsigned *, unsigned *, char *, unsigned *, unsigned *);
 REGIMPORT RegEnumKeyExW(TestKey, unsigned, uint16_t *, unsigned *, unsigned *, uint16_t *, unsigned *, unsigned *);
 #undef REGIMPORT
 
@@ -77,6 +80,15 @@ static int test_enumeration(TestKey key) {
         n != 7 || cls || kind[0] || name[0] != 'S' || name[3] != '.' || name[7] ||
         RegEnumKeyExW(key, 1, name, &n, NULL, NULL, NULL, NULL) != 259)
         return 135;
+    char child[8], class_name = 42;
+    unsigned stamp[2], cap = 8, class_cap = 1;
+    if (RegEnumKeyW(key, 0, name, 7) != 234 || RegEnumKeyW(key, 0, name, 8) ||
+        RegEnumKeyA(key, 0, child, 7) != 234 || RegEnumKeyA(key, 0, child, 8) ||
+        RegEnumKeyA(key, 1, child, 8) != 259 ||
+        RegEnumKeyExA(key, 0, child, &cap, NULL, &class_name, &class_cap, stamp) ||
+        cap != 7 || child[0] != 'S' || child[3] != '.' || child[7] || class_name || class_cap ||
+        stamp[0] != written[0] || stamp[1] != written[1])
+        return 136;
     n = 3;
     if (RegEnumKeyExW(key, 0, name, &n, NULL, NULL, NULL, NULL) != 234)
         return 136;
@@ -222,6 +234,7 @@ static int test_inventory(void) {
         return 132;
     if (RegOpenKeyExW(user, path, 0, 2, &key) ||
         RegEnumKeyExW(key, 0, cls, &n, NULL, NULL, NULL, NULL) != 5 ||
+        RegEnumKeyW(key, 0, cls, n) != 5 || RegEnumKeyA(key, 0, ansi_class, 2) != 5 ||
         RegEnumValueW(key, 0, cls, &n, NULL, NULL, NULL, NULL) != 5 ||
         RegQueryInfoKeyW(key, NULL, NULL, NULL, NULL, NULL, NULL, &values, NULL, NULL, NULL, NULL) != 5 ||
         RegCloseKey(key))

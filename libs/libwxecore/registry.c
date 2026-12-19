@@ -1201,6 +1201,42 @@ long API(RegDeleteValueA, 8) RegDeleteValueA(Handle h, const char *name) {
     Unit label[MAX_PATH_UNITS];
     return from_ansi(name, label) ? RegDeleteValueW(h, name ? label : NULL) : TOO_LONG;
 }
+// Delegate legacy enumeration to the same snapshot and access checks as
+// RegEnumKeyExW. ANSI buffer lengths count bytes, not UTF-16 code units.
+long API(RegEnumKeyW, 16) RegEnumKeyW(Handle h, unsigned index, Unit *name, unsigned capacity) {
+    return RegEnumKeyExW(h, index, name, &capacity, NULL, NULL, NULL, NULL);
+}
+long API(RegEnumKeyExA, 32)
+    RegEnumKeyExA(Handle h, unsigned index, char *name, unsigned *bytes, unsigned *reserved,
+                  char *cls, unsigned *class_bytes, unsigned *last_write) {
+    if (!name || !bytes || reserved || (cls && !class_bytes))
+        return INVALID;
+    Unit label[MAX_PATH_UNITS];
+    unsigned count = MAX_PATH_UNITS, stamp[2];
+    long err = RegEnumKeyExW(h, index, label, &count, NULL, NULL, NULL, last_write ? stamp : NULL);
+    if (err)
+        return err;
+    int n = WideCharToMultiByte(0, 0, label, count + 1, NULL, 0, NULL, NULL);
+    if (!n)
+        return CORRUPT;
+    if ((unsigned)n > *bytes || (cls && !*class_bytes))
+        return MORE;
+    if (!WideCharToMultiByte(0, 0, label, count + 1, name, n, NULL, NULL))
+        return CORRUPT;
+    *bytes = n - 1;
+    // The WXE registry backend only stores empty class strings.
+    if (cls)
+        *cls = 0;
+    if (class_bytes)
+        *class_bytes = 0;
+    if (last_write)
+        copy(last_write, stamp, sizeof stamp);
+    return 0;
+}
+long API(RegEnumKeyA, 16) RegEnumKeyA(Handle h, unsigned index, char *name, unsigned capacity) {
+    return RegEnumKeyExA(h, index, name, &capacity, NULL, NULL, NULL, NULL);
+}
+
 long API(RegEnumValueA, 32)
     RegEnumValueA(Handle h, unsigned index, char *name, unsigned *units, unsigned *reserved,
                   unsigned *type, void *data, unsigned *bytes) {

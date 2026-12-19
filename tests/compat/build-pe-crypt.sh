@@ -22,7 +22,7 @@ make_imports ole32 CLSIDFromString@8 CLSIDFromProgID@8 CoInitializeEx@8 CoGetApa
     CoRevokeClassObject@4 CoGetClassObject@20 CoCreateInstance@20
 make_imports advapi32 RegOpenKeyA@12 RegOpenKeyExA@20 RegCreateKeyExA@36 RegSetValueExA@24 \
     RegGetValueW@28 RegQueryInfoKeyA@48 RegOpenKeyExW@20 RegCreateKeyExW@36 RegSetValueExW@24 \
-    RegDeleteValueW@8 RegCloseKey@4 RegQueryInfoKeyW@48 RegEnumValueW@32 RegEnumKeyExW@32
+    RegDeleteValueW@8 RegCloseKey@4 RegQueryInfoKeyW@48 RegEnumValueW@32 RegEnumKeyExW@32 RegEnumKeyW@16 RegEnumKeyA@16 RegEnumKeyExA@32
 make_imports version GetFileVersionInfoSizeA@8 GetFileVersionInfoSizeW@8 GetFileVersionInfoA@16 \
     GetFileVersionInfoW@16 VerQueryValueA@16 VerQueryValueW@16 GetFileVersionInfoSizeExW@12 \
     GetFileVersionInfoSizeExA@12 GetFileVersionInfoExW@20 GetFileVersionInfoExA@20
