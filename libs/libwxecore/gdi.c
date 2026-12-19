@@ -38,6 +38,7 @@ IMPORT Handle GetProcessHeap(void);
 IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
 IMPORT Handle GetDC(Handle);
+IMPORT int WxeControlPixels(Handle, unsigned, unsigned, const Color *);
 IMPORT int WxeGetDisplayCaps(int);
 IMPORT int GetClientRect(Handle, Rect *);
 IMPORT int SetDIBitsToDevice(Handle, int, int, unsigned, unsigned, int, int,
@@ -207,13 +208,18 @@ void wxe_gdi_destroy(Handle id) {
   release(&slot->bitmap.image);
   __atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
 }
+// Only registered guest children in the control range receive a DC.
+static int child_dc(Handle id) { return id >= 0x40000000 && id < 0x7ffe0000; }
+static int is_display_dc(Handle id) {
+  return child_dc(id) ? GetDC(id) == id : GetDC(0) == id;
+}
 static Context *context(Handle id) {
   if (!id)
     return NULL;
   Context *d = &contexts[id % DCS];
   if (d->id == id)
     return d;
-  if (id != GetDC(0))
+  if (!is_display_dc(id))
     return NULL;
   Surface *current = find_surface(id);
   if (current)
@@ -310,11 +316,17 @@ int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
 }
 void wxe_dc_dirty(Handle id) { changed(context(id)); }
 
-EXPORT int GdiFlush(void) {
-  Surface *slot = find_surface(GetDC(0));
+static int flush_surface(Handle id) {
+  Surface *slot = find_surface(id);
   if (!slot || !slot->dc.dirty)
     return 1;
   Image *im = &slot->bitmap.image;
+  if (child_dc(id)) {
+    if (!im->bits || !WxeControlPixels(id, im->w, im->h, im->bits))
+      return 0;
+    slot->dc.dirty = 0;
+    return 1;
+  }
   Header info = {
       .size = 40, .width = im->w, .height = -im->h, .planes = 1, .depth = 32};
   if (SetDIBitsToDevice(slot->dc.id, 0, 0, im->w, im->h, 0, 0, 0, im->h,
@@ -323,6 +335,7 @@ EXPORT int GdiFlush(void) {
   slot->dc.dirty = 0;
   return 1;
 }
+EXPORT int GdiFlush(void) { return flush_surface(GetDC(0)); }
 EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   if (!ps || !window)
     return 0;
@@ -330,18 +343,35 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   Handle id = GetDC(window);
   if (!id || !context(id) || !GetClientRect(window, &ps->rect))
     return 0;
+  if (child_dc(id)) {
+    Surface *slot = find_surface(id);
+    if (!slot)
+      return 0;
+    Image *im = &slot->bitmap.image;
+    if (im->w != ps->rect.right || im->h != ps->rect.bottom) {
+      Image next = {0};
+      if (ps->rect.right && ps->rect.bottom) {
+        if (!allocate(&next, ps->rect.right, ps->rect.bottom, 0))
+          return 0;
+        fill(&next, 0, 0, next.w, next.h, canvas_background(id, &slot->dc));
+      }
+      release(im);
+      *im = next;
+      slot->dc.dirty = 0;
+    }
+  }
   return ps->dc = id;
 }
 EXPORT int EndPaint(Handle window, const Paint *ps) {
   return ps && window && ps->dc && find_surface(ps->dc) && GetDC(window) == ps->dc &&
-         GdiFlush();
+         flush_surface(ps->dc);
 }
 EXPORT int ReleaseDC(Handle window, Handle id) {
-  return id && GetDC(window) == id && GdiFlush();
+  return id && GetDC(window) == id && flush_surface(id);
 }
 EXPORT int GetDeviceCaps(Handle id, int index) {
   // Querying monitor DPI before CreateWindow must not allocate a bitmap.
-  if (!id || (id != GetDC(0) && contexts[id % DCS].id != id))
+  if (!id || (!is_display_dc(id) && contexts[id % DCS].id != id))
     return 0;
   return WxeGetDisplayCaps(index);
 }

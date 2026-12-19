@@ -158,7 +158,11 @@ fn detach(pd: u64, owner: u32, target: Option<u32>) -> Option<WindowState> {
     desktop(pd, |d| {
         let index = d.windows.iter().position(|w| w.owner == owner && target.is_none_or(|h| w.shm == h))?;
         let base = d.windows[index].control_base;
-        d.children.retain(|c| c.hwnd.wrapping_sub(base) >= CONTROL_LIMIT);
+        d.children.retain(|c| {
+            let removed = c.hwnd.wrapping_sub(base) < CONTROL_LIMIT;
+            if removed { d.damage.clear(c.hwnd); }
+            !removed
+        });
         let removed = d.windows.remove(index);
         d.damage.clear(removed.shm);
         d.captions.retain(|(h, _)| *h != removed.shm as u64);
@@ -365,6 +369,9 @@ fn creation_data(regs: &SyscallRegs, width: u32, height: u32) -> Option<[u64; 10
 #[derive(Clone, Copy)]
 struct ChildClass {
     hwnd: u32,
+    bounds: [i32; 4],
+    visible: bool,
+    staged_paint: bool,
     owner: u32,
     atom: u64,
     procedure: u64,
@@ -446,7 +453,14 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         if process.classes.get((atom - 0xc000) as usize).is_some_and(|c| c.procedure == procedure)
             && !process.ui.children.iter().any(|c| c.hwnd == hwnd)
         {
-            process.ui.children.push(ChildClass { hwnd, owner: s.owner, atom, procedure, creation });
+            let bounds = [0, 0, args[4] as i32, args[5] as i32];
+            let visible = flags & CHILD_HIDDEN == 0;
+            process.ui.children.push(ChildClass {
+                hwnd, owner: s.owner, atom, procedure, creation, bounds, visible, staged_paint: false,
+            });
+            if visible {
+                let _ = process.ui.damage.update(hwnd, bounds, None, false);
+            }
             true
         } else {
             false
@@ -1413,6 +1427,26 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
         }).unwrap_or(false) {
             break (WM_PAINT, 0, 0);
         }
+        // A registered child has its own update region. Staged messages
+        // stay in the PE queue until removal or explicit validation.
+        if let Some(hwnd) = desktop(pd, |d| {
+            d.children.iter().find(|c| {
+                c.hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT && c.visible &&
+                    !c.staged_paint && d.damage.pending(c.hwnd)
+            }).map(|c| c.hwnd)
+        }).flatten() {
+            let result = copy_message(ptr, hwnd, WM_PAINT, 0, 0);
+            if result == 1 {
+                desktop(pd, |d| {
+                    if !stage {
+                        d.damage.clear(hwnd);
+                    } else if let Some(child) = d.children.iter_mut().find(|c| c.hwnd == hwnd) {
+                        child.staged_paint = true;
+                    }
+                });
+            }
+            return result;
+        }
         if !blocking {
             return 2; // No native event available.
         }
@@ -1824,7 +1858,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
     }
     if matches!(nr, INVALIDATE | VALIDATE_RECT) {
-        if s.host == 0 || arg != u64::from(s.shm) || s.close_sent || s.quit.is_some() {
+        let child = arg.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64;
+        if s.host == 0 || (!child && arg != u64::from(s.shm)) || s.close_sent || s.quit.is_some() {
             write_user_u32(last_error_address(), 1400);
             return 0;
         }
@@ -1841,6 +1876,17 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
             Some(rect)
         };
+        if child {
+            return desktop(pd, |d| {
+                let c = d.children.iter_mut().find(|c| c.hwnd as u64 == arg && c.owner == s.owner)?;
+                d.damage.update(c.hwnd, c.bounds, area, nr == VALIDATE_RECT)?;
+                if nr == VALIDATE_RECT {
+                    if d.damage.pending(c.hwnd) { return Some(2); }
+                    c.staged_paint = false;
+                }
+                Some(1)
+            }).flatten().unwrap_or(0);
+        }
         let bounds = [0, 0, s.width as i32, s.height as i32];
         let status = desktop(pd, |d| {
             d.damage.update(s.shm, bounds, area, nr == VALIDATE_RECT)?;
@@ -2003,6 +2049,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                                 if removed.get(parent) == Some(&true) {
                                     removed[slot] = true;
                                 }
+                                if removed[slot] { d.damage.clear(c.hwnd); }
                                 !removed[slot]
                             });
                         });
@@ -2079,6 +2126,34 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         IS_ENABLED if arg == s.shm as u64 => (s.creation[6] & 0x0800_0000 == 0) as u64,
         // GetDC(NULL) shares the calling UI thread’s display context.
         GET_DC if arg == 0 || arg == s.shm as u64 => s.shm as u64,
+        GET_DC if arg.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64 => {
+            desktop(pd, |d| d.children.iter().any(|c| c.hwnd as u64 == arg && c.owner == s.owner))
+                .filter(|ok| *ok).map_or(0, |_| arg)
+        }
+        SHOW | SET_POS | MOVE_WINDOW if arg.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64 => {
+            let Some(result) = command(s, surface, nr, regs) else { return 0 };
+            // Snapshot geometry before taking the process table lock.
+            let (flags, w, h) = match nr {
+                SHOW => (if regs.rdx == 0 { 0x81 } else { 0x41 }, 0, 0),
+                SET_POS => (stack_arg(regs, 7).unwrap_or(1) as u32,
+                            stack_arg(regs, 5).unwrap_or(0) as i32,
+                            stack_arg(regs, 6).unwrap_or(0) as i32),
+                _ => (0, regs.r9 as i32, stack_arg(regs, 5).unwrap_or(0) as i32),
+            };
+            desktop(pd, |d| {
+                if let Some(child) = d.children.iter_mut().find(|c| c.hwnd as u64 == arg && c.owner == s.owner) {
+                    if flags & 0xc0 != 0 { child.visible = flags & 0x40 != 0; }
+                    if flags & 1 == 0 {
+                        child.bounds = [0, 0, w, h];
+                        d.damage.clear(child.hwnd);
+                    }
+                    if child.visible && flags & 8 == 0 && (flags & 1 == 0 || flags & 0x40 != 0) {
+                        let _ = d.damage.update(child.hwnd, child.bounds, None, false);
+                    }
+                }
+            });
+            result
+        }
         WINDOW_DPI if arg == s.shm as u64 => s.metrics((0, 0)).dpi as u64,
         TRANSLATE_ACCEL if arg == s.shm as u64 => {
             let Some((vk, _, flags)) = s.key else {
@@ -2135,7 +2210,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 let Some(old) = detach(pd, s.owner, Some(other)) else { break };
                 release_surface(old);
             }
-            desktop(pd, |d| d.children.retain(|c| c.owner != s.owner));
+            desktop(pd, |d| d.children.retain(|c| {
+                if c.owner == s.owner { d.damage.clear(c.hwnd); }
+                c.owner != s.owner
+            }));
             state(pd, s.shm, |w| {
                 w.quit = Some(arg as u32);
                 w.address = 0;

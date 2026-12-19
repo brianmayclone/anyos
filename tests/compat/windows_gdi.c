@@ -65,7 +65,14 @@ Handle wxe_class_background(Handle id) {
   return id == 43 ? 6 : GetStockObject(4);
 }
 Color GetSysColor(int i) { assert(i == 5); return 0x112233; }
-Handle GetDC(Handle id) { return (!id || id == visible) ? visible : 0; }
+static const Handle child_dc_id = 0x40000005;
+static unsigned child_frames;
+Handle GetDC(Handle id) { return id == child_dc_id ? id : (!id || id == visible) ? visible : 0; }
+int WxeControlPixels(Handle id, unsigned w, unsigned h, const Color *data) {
+  assert(id == child_dc_id && w == 6 && h == 4 && data[0] == 0xff0000);
+  child_frames++;
+  return 1;
+}
 int WxeGetDisplayCaps(int index) {
   return index == 88 ? 144 : index == 8 ? 1024 : index == 10 ? 768 : 0;
 }
@@ -78,7 +85,7 @@ static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param)
   return 1;
 }
 int GetClientRect(Handle id, Rect *out) {
-  assert(id == visible);
+  assert(id == visible || id == child_dc_id);
   *out = (Rect){0, 0, 6, 4};
   return 1;
 }
@@ -290,6 +297,14 @@ int main(void) {
   assert(GetPixel(window, 3, 2) == 0xff0000);
   assert(frames == 0 && EndPaint(42, &ps) && frames == 1);
   assert(GdiFlush() && frames == 1);
+  Paint child;
+  assert(BeginPaint(child_dc_id, &child) == child_dc_id);
+  assert(GetDeviceCaps(child.dc, 88) == 144);
+  assert(SetPixel(child.dc, 0, 0, 255) == 255);
+  assert(EndPaint(child_dc_id, &child) && child_frames == 1 && frames == 1);
+  assert(ReleaseDC(child_dc_id, child.dc) && child_frames == 1);
+  wxe_gdi_destroy(child_dc_id);
+  assert(!BeginPaint(child_dc_id + 1, &child));
   assert(BitBlt(b, 1, 0, 2, 2, b, 0, 0, SRCCOPY));
   assert(GetPixel(b, 2, 1) == 255);
   assert(BitBlt(a, -1, 0, 3, 2, a, 0, 0, SRCCOPY));

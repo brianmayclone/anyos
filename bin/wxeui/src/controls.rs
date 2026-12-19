@@ -83,7 +83,7 @@ pub struct Controls {
     control_base: u32,
     focus: u32,
     buf: Vec<u8>,
-    button_pixels: Vec<u32>,
+    control_pixels: Vec<u32>,
     fonts_ready: bool,
     labels_changed: bool,
     icon: Option<crate::dock_icon::Published>,
@@ -100,7 +100,7 @@ impl Controls {
             control_base,
             focus: 0,
             buf: vec![0; TEXT_CAP],
-            button_pixels: Vec::new(),
+            control_pixels: Vec::new(),
             fonts_ready: false,
             labels_changed: false,
             icon: crate::artwork::fallback(),
@@ -636,9 +636,9 @@ impl Controls {
         let child = &mut self.children[idx];
         let ctrl = child.ctrl;
         match op {
-            CONTROL_PIXELS if child.kind == BUTTON && child.button_type == 11 => {
-                // Commit only complete frames. The native button remains the input
-                // target and fallback if its parent declines WM_DRAWITEM.
+            CONTROL_PIXELS if child.kind == CUSTOM_CHILD || (child.kind == BUTTON && child.button_type == 11) => {
+                // Commit only complete frames from owner-drawn buttons or
+                // registered child windows. Retain the native input target.
                 let bytes = cmd.read_bytes(&mut self.buf)?;
                 let count = a.checked_mul(b)? as usize;
                 if count == 0 || count > 1024 * 1024 || c.checked_add(d)? > b
@@ -646,7 +646,7 @@ impl Controls {
                 {
                     return None;
                 }
-                let pixels = &mut self.button_pixels;
+                let pixels = &mut self.control_pixels;
                 if c == 0 {
                     pixels.clear();
                     pixels.try_reserve(count).ok()?;
@@ -923,6 +923,10 @@ impl Controls {
                 self.labels_changed |= child.transparent();
                 if e & 2 == 0 {
                     ctrl.set_position(pos(a), pos(b));
+                }
+                if e & 0xc0 != 0 {
+                    child.visible = e & 0x40 != 0;
+                    ctrl.set_visible(child.visible);
                 }
                 if e & 1 == 0 {
                     ctrl.set_size(size(c), size(d));
