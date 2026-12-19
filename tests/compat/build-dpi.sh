@@ -15,7 +15,9 @@ library() {
 }
 library kernel32 ExitProcess WriteFile GetStdHandle Sleep
 library user32 GetSystemMetrics GetSystemMetricsForDpi GetDpiForSystem GetDpiForWindow \
-    SetProcessDPIAware SetProcessDpiAwarenessContext IsProcessDPIAware GetDC ReleaseDC \
+    SetProcessDPIAware SetProcessDpiAwarenessContext IsProcessDPIAware \
+    GetThreadDpiAwarenessContext GetThreadDpiHostingBehavior GetWindowDpiAwarenessContext \
+    GetAwarenessFromDpiAwarenessContext AreDpiAwarenessContextsEqual GetDC ReleaseDC \
     RegisterClassExA CreateWindowExA GetClientRect PostQuitMessage
 library gdi32 GetDeviceCaps SetDIBitsToDevice
 cat > "$tmp/app.manifest" <<'XML'

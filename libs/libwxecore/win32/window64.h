@@ -126,6 +126,40 @@ int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
     return valid;
 }
 
+// All threads currently inherit the process policy. WXE freezes that
+// policy on first window creation and has no thread-specific overrides.
+DISPATCH_IMPORT int IsProcessDPIAware(void);
+intptr_t WIN(GetThreadDpiAwarenessContext, 0) GetThreadDpiAwarenessContext(void) {
+    return IsProcessDPIAware() ? -2 : -1;
+}
+
+int WIN(GetThreadDpiHostingBehavior, 0) GetThreadDpiHostingBehavior(void) {
+    return 0; // DPI_HOSTING_BEHAVIOR_DEFAULT, no mixed-hosting support.
+}
+
+intptr_t WIN(GetWindowDpiAwarenessContext, 4) GetWindowDpiAwarenessContext(uintptr_t hwnd) {
+    if (!IsWindow(hwnd)) {
+        SetLastError(1400); // ERROR_INVALID_WINDOW_HANDLE
+        return 0;
+    }
+    return GetThreadDpiAwarenessContext();
+}
+
+// Context constants can be inspected even when the corresponding
+// per-monitor or GDI-scaled mode cannot be selected in WXE.
+int WIN(GetAwarenessFromDpiAwarenessContext, 4) GetAwarenessFromDpiAwarenessContext(intptr_t context) {
+    switch (context) {
+        case -1: case -5: return 0; // unaware, including GDI scaling
+        case -2: return 1;          // system aware
+        case -3: case -4: return 2; // per-monitor v1 and v2
+        default: return -1;
+    }
+}
+
+int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(intptr_t a, intptr_t b) {
+    return a == b && GetAwarenessFromDpiAwarenessContext(a) != -1;
+}
+
 // CREATE_PROC passes a stack-local CREATESTRUCT. Establish the binding
 // before WM_NCCREATE so the app may set GWLP_USERDATA or subclass there.
 static u32 create_binding(uintptr_t h, const uintptr_t *create) {

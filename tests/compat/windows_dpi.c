@@ -15,6 +15,11 @@ IMPORT UINT GetDpiForWindow(Handle);
 IMPORT int SetProcessDPIAware(void);
 IMPORT int SetProcessDpiAwarenessContext(Handle);
 IMPORT int IsProcessDPIAware(void);
+IMPORT Handle GetThreadDpiAwarenessContext(void);
+IMPORT int GetThreadDpiHostingBehavior(void);
+IMPORT Handle GetWindowDpiAwarenessContext(Handle);
+IMPORT int GetAwarenessFromDpiAwarenessContext(Handle);
+IMPORT int AreDpiAwarenessContextsEqual(Handle, Handle);
 IMPORT Handle GetDC(Handle);
 IMPORT int ReleaseDC(Handle, Handle);
 IMPORT int GetDeviceCaps(Handle, int);
@@ -32,10 +37,21 @@ static Handle window_proc(Handle window, UINT msg, Handle wp, Handle lp) {
 
 void mainCRTStartup(void) {
   Handle dc;
+  if (GetThreadDpiHostingBehavior() || GetWindowDpiAwarenessContext(0) ||
+      GetWindowDpiAwarenessContext((Handle)-99) ||
+      GetAwarenessFromDpiAwarenessContext(0) != -1 ||
+      GetAwarenessFromDpiAwarenessContext((Handle)-5) != 0 ||
+      GetAwarenessFromDpiAwarenessContext((Handle)-4) != 2 ||
+      GetAwarenessFromDpiAwarenessContext((Handle)-3) != 2 ||
+      AreDpiAwarenessContextsEqual((Handle)-3, (Handle)-4))
+    ExitProcess(20);
 #ifdef DPI_MANIFEST
   if (!IsProcessDPIAware() || SetProcessDpiAwarenessContext((Handle)-1))
     ExitProcess(19);
 #else
+  if (GetThreadDpiAwarenessContext() != (Handle)-1 ||
+      GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) != 0)
+    ExitProcess(21);
   if (IsProcessDPIAware() || GetDpiForSystem() != 96 || GetDpiForWindow(0))
     ExitProcess(10);
   dc = GetDC(0);
@@ -65,6 +81,10 @@ void mainCRTStartup(void) {
   if (!window || GetDpiForWindow(window) != DPI ||
       !GetClientRect(window, rect) || rect[2] != 480 || rect[3] != 240)
     ExitProcess(16);
+  Handle context = GetWindowDpiAwarenessContext(window);
+  if (context != (Handle)-2 || GetAwarenessFromDpiAwarenessContext(context) != 1 ||
+      !AreDpiAwarenessContextsEqual(context, GetThreadDpiAwarenessContext()))
+    ExitProcess(22);
   dc = GetDC(window);
   if (!dc || GetDeviceCaps(dc, 90) != DPI || GetDeviceCaps(dc, 8) != SCREEN_W)
     ExitProcess(17);
