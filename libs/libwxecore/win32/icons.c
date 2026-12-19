@@ -101,6 +101,171 @@ int WIN(DestroyIcon, 4) DestroyIcon(uintptr_t h) {
     return 1;
 }
 
+// COMCTL32 icon lists keep their own icon references, independent of the
+// caller's HICON lifetime. Hold the icon table lock only for metadata changes.
+enum { LIST_LIMIT = 64, IMAGE_LIMIT = 1024 };
+typedef struct ListEntry {
+    Icon *image;
+    struct ListEntry *next;
+} ListEntry;
+typedef struct {
+    uintptr_t handle;
+    int width, height, count;
+    ListEntry *first;
+} ImageList;
+static ImageList lists[LIST_LIMIT];
+
+static ImageList *lookup_list(uintptr_t h) {
+    ImageList *list = &lists[h % LIST_LIMIT];
+    return h && list->handle == h ? list : NULL;
+}
+static ListEntry **entry_at(ImageList *list, int index) {
+    ListEntry **slot = &list->first;
+    while (index-- > 0)
+        slot = &(*slot)->next;
+    return slot;
+}
+static void free_entries(ListEntry *entry) {
+    while (entry) {
+        ListEntry *next = entry->next;
+        release(entry->image);
+        free(entry);
+        entry = next;
+    }
+}
+static int valid_size(int w, int h) { return w > 0 && h > 0 && w <= 256 && h <= 256; }
+uintptr_t WIN(ImageList_Create, 20) ImageList_Create(int w, int h, u32 flags, int initial, int grow) {
+    (void)flags;
+    if (!valid_size(w, h) || initial < 0 || initial > IMAGE_LIMIT || grow < 0)
+        return 0;
+    uintptr_t handle = 0;
+    lock();
+    for (unsigned i = 0; i < LIST_LIMIT; i++) {
+        if (!lists[i].handle) {
+            handle = 0x6d000000u | ((++sequence & 0x3ffffu) << 6) | i;
+            lists[i] = (ImageList){handle, w, h, 0, NULL};
+            break;
+        }
+    }
+    unlock();
+    return handle;
+}
+int WIN(ImageList_GetIconSize, 12) ImageList_GetIconSize(uintptr_t h, int *width, int *height) {
+    if (!width || !height)
+        return 0;
+    lock();
+    ImageList *list = lookup_list(h);
+    int w = list ? list->width : 0, v = list ? list->height : 0;
+    unlock();
+    if (!list)
+        return 0;
+    *width = w;
+    *height = v;
+    return 1;
+}
+int WIN(ImageList_GetImageCount, 4) ImageList_GetImageCount(uintptr_t h) {
+    lock();
+    ImageList *list = lookup_list(h);
+    int count = list ? list->count : 0;
+    unlock();
+    return count;
+}
+int WIN(ImageList_ReplaceIcon, 12) ImageList_ReplaceIcon(uintptr_t h, int index, uintptr_t icon) {
+    int w, v;
+    if (index < -1 || !ImageList_GetIconSize(h, &w, &v))
+        return -1;
+    Icon *i = acquire(icon);
+    if (!i)
+        return -1;
+    if (i->width != (u32)w || i->height != (u32)v) {
+        Icon *scaled = malloc(sizeof(Icon) + 4 * w * v);
+        if (!scaled) {
+            release(i);
+            return -1;
+        }
+        scaled->width = w;
+        scaled->height = v;
+        scaled->refs = 1;
+        for (int y = 0; y < v; y++)
+            for (int x = 0; x < w; x++)
+                scaled->pixels[y * w + x] = i->pixels[(y * i->height / v) * i->width + x * i->width / w];
+        release(i);
+        i = scaled;
+    }
+    ListEntry *node = malloc(sizeof *node);
+    if (!node) {
+        release(i);
+        return -1;
+    }
+    *node = (ListEntry){i, NULL};
+    int result = -1;
+    lock();
+    ImageList *list = lookup_list(h);
+    if (list && list->width == w && list->height == v && index < list->count &&
+        (index != -1 || list->count < IMAGE_LIMIT)) {
+        result = index < 0 ? list->count++ : index;
+        ListEntry **slot = entry_at(list, result);
+        ListEntry *old = *slot;
+        if (old) {
+            node->next = old->next;
+            old->next = NULL;
+        }
+        *slot = node;
+        node = old;
+    }
+    unlock();
+    free_entries(node);
+    return result;
+}
+uintptr_t WIN(ImageList_GetIcon, 12) ImageList_GetIcon(uintptr_t h, int index, u32 flags) {
+    if (flags & ~1u) // ILD_NORMAL or ILD_TRANSPARENT
+        return 0;
+    lock();
+    ImageList *list = lookup_list(h);
+    Icon *i = list && index >= 0 && index < list->count ? (*entry_at(list, index))->image : NULL;
+    if (i)
+        __atomic_add_fetch(&i->refs, 1, __ATOMIC_RELAXED);
+    unlock();
+    return i ? publish(i, 0) : 0;
+}
+int WIN(ImageList_Remove, 8) ImageList_Remove(uintptr_t h, int index) {
+    lock();
+    ImageList *list = lookup_list(h);
+    if (!list || index < -1 || index >= list->count) {
+        unlock();
+        return 0;
+    }
+    ListEntry **slot = entry_at(list, index);
+    ListEntry *old = *slot;
+    if (index < 0) {
+        list->count = 0;
+        *slot = NULL;
+    } else {
+        list->count--;
+        *slot = old->next;
+        old->next = NULL;
+    }
+    unlock();
+    free_entries(old);
+    return 1;
+}
+static int reset_list(uintptr_t h, int width, int height) {
+    lock();
+    ImageList *list = lookup_list(h);
+    ListEntry *old = list ? list->first : NULL;
+    if (list)
+        *list = (ImageList){width ? h : 0, width, height, 0, NULL};
+    unlock();
+    free_entries(old);
+    return list != NULL;
+}
+int WIN(ImageList_SetIconSize, 12) ImageList_SetIconSize(uintptr_t h, int w, int v) {
+    return valid_size(w, v) && reset_list(h, w, v);
+}
+int WIN(ImageList_Destroy, 4) ImageList_Destroy(uintptr_t h) {
+    return reset_list(h, 0, 0);
+}
+
 // BITMAPINFOHEADER with a bottom-up color bitmap followed by the AND
 // bitmap. A nonzero alpha plane takes precedence over the legacy mask.
 static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
