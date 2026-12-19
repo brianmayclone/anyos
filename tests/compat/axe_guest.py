@@ -38,6 +38,14 @@ def close(guest, mouse, tid):
     guest.wait(guest.done, 10)
 
 
+def app_constructors(guest):
+    for package in ("com.twofasapp", "org.fossify.math", "com.fsck.k9", "org.schabi.newpipe"):
+        output = guest.command("axe check-app " + package, 80)
+        check(output.count(b"AXE_APP_CONSTRUCTOR_OK") == 2 and b"AXE_APP_CONSTRUCTORS_OK" in output,
+              "missing Application or launcher constructor for " + package)
+        print("PASS AXE application and launcher constructors", package)
+
+
 def aegis_toast(guest, socket):
     guest.enter("axe aegis toast")
     guest.wait(rb"AXE_TOAST_SENT", 90)
@@ -229,12 +237,15 @@ if __name__ == "__main__":
     cli.add_argument("--aegis", action="store_true", help="run the pinned Aegis APK compatibility test")
     cli.add_argument("--aegis-window", action="store_true", help="run the standalone Aegis window test")
     cli.add_argument("--aegis-toast", action="store_true", help="run only the Android text toast test")
+    cli.add_argument("--apps", action="store_true", help="test all four additional upstream releases")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         qmp = str(Path(work) / "q")
         with boot(args, args.image or args.build / "anyos-uefi.img", fresh=True, qmp=qmp, cpus=2) as vm:
+            if args.apps:
+                app_constructors(vm)
             if args.aegis_toast:
                 aegis_toast(vm, qmp)
                 raise SystemExit(0)

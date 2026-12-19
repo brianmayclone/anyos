@@ -25,12 +25,26 @@ extern bool JniInvocationInit(struct JniInvocation *, const char *);
 
 __attribute__((force_align_arg_pointer)) void _start(void) {
 #ifdef AXE_AEGIS
+  static const struct {
+    const char *id;
+    const char *apk;
+    const char *classes[2];
+  } profiles[] = {
+    {"com.beemdevelopment.aegis", "/system/app/Aegis/Aegis.apk",
+     {"com.beemdevelopment.aegis.AegisApplication", "com.beemdevelopment.aegis.ui.MainActivity"}},
+#include "profiles.h"
+  };
+  size_t profile = 0;
   // Only accepted package IDs may enter a preverified runtime profile.
   // Never construct a class path or native library path from a request.
   extern char *getenv(const char *);
   if (getenv("AXE_FRAME_FD")) {
     const char *package = getenv("AXE_PACKAGE");
-    if (!package || __builtin_strcmp(package, "com.beemdevelopment.aegis"))
+    if (!package) _exit(64);
+    size_t count = sizeof profiles / sizeof profiles[0];
+    while (profile < count && __builtin_strcmp(package, profiles[profile].id))
+      ++profile;
+    if (profile == count)
       _exit(64);
   }
 #endif
@@ -127,7 +141,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
                           "(Ljava/lang/String;Ljava/lang/ClassLoader;)V");
   if (!ctor)
     goto failure;
-  jstring apk = (*env)->NewStringUTF(env, "/system/app/Aegis/Aegis.apk");
+  jstring apk = (*env)->NewStringUTF(env, profiles[profile].apk);
   if (!apk)
     goto failure;
   jobject loader = (*env)->NewObject(env, path_loader, ctor, apk, NULL);
@@ -137,6 +151,16 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
                                        "(Ljava/lang/String;)Ljava/lang/Class;");
   if (!load)
     goto failure;
+  // Constructor-only compatibility probes stop before application attach.
+  // Never reuse the Aegis resources, profile or vault for another app.
+  if (profile) {
+    jobject instances[2];
+    if (!check_constructors(env, loader, load, instances, profiles[profile].classes))
+      goto failure;
+    const char milestone[]="AXE_APP_CONSTRUCTORS_OK\n";
+    write(1,milestone,sizeof milestone-1);
+    _exit(0);
+  }
   jstring name =
       (*env)->NewStringUTF(env, "com.beemdevelopment.aegis.otp.TotpInfo");
   if (!name)
@@ -179,7 +203,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   write(1, aegis_ok, sizeof aegis_ok - 1);
   jobject objects[2], file, key;
   if (!check_vault(env, loader, load, account, &file, &key) ||
-      !check_constructors(env, loader, load, objects))
+      !check_constructors(env, loader, load, objects, profiles[profile].classes))
     goto failure;
   jobject thread = check_activity_thread(env);
   if (!thread || !check_assets(env) || !check_registry(env) ||

@@ -320,3 +320,24 @@ time, is supported. There is no custom view, cancellation callback or
 NotificationManager.notify. The synthetic profile still denies
 POST_NOTIFICATIONS. Use only non-sensitive synthetic text. The desktop
 notification service can retain history.
+
+### Additional upstream release probes
+
+Pass `--apps DIRECTORY` alongside `--aegis` to `art.py`. Supply any
+subset of the following original release assets under the local names
+shown. The helper validates each whole-file hash before staging it.
+Third-party APKs stay in private scratch storage.
+
+| Local file | Official release | Guest command |
+| --- | --- | --- |
+| TwoFas.apk | [2FAS 6.1.0](https://github.com/twofas/2fas-android/releases/tag/6.1.0) | `axe check-app com.twofasapp` |
+| FossifyCalculator.apk | [Calculator 1.4.0](https://github.com/FossifyOrg/Calculator/releases/tag/1.4.0) | `axe check-app org.fossify.math` |
+| K9Mail.apk | [K-9 Mail 26.1](https://github.com/thunderbird/thunderbird-android/releases/tag/K9MAIL_26_1) | `axe check-app com.fsck.k9` |
+| NewPipe.apk | [NewPipe 0.29.3](https://github.com/TeamNewPipe/NewPipe/releases/tag/v0.29.3) | `axe check-app org.schabi.newpipe` |
+
+Each invocation creates a separate ART process and application class
+loader. Expect two `AXE_APP_CONSTRUCTOR_OK` markers, then
+`AXE_APP_CONSTRUCTORS_OK` and exit 0. The activity alias in Calculator
+resolves to SplashActivity. These tests stop before Application.attach
+and onCreate. A constructor result alone does not establish a working
+UI, Google Play independence, account support or network access.

@@ -113,6 +113,19 @@ fn main() {
         }
         ["aegis", "window"] => play::aegis(false),
         ["aegis", "toast"] => play::aegis(true),
+        ["check-app", id @ ("com.twofasapp" | "org.fossify.math" | "com.fsck.k9" | "org.schabi.newpipe")] => {
+            let Some(window) = process::axe_window(id) else {
+                println!("axe: missing AXE system runtime");
+                process::exit(1)
+            };
+            let status = process::waitpid(window.tid);
+            if status == 0 {
+                println!("AXE {} application and launcher constructors passed", id);
+            } else {
+                println!("AXE {} compatibility probe returned {}", id, status);
+            }
+            process::exit(status)
+        }
         ["window-check"] => {
             for id in ["bad", "a..b", "a./b", "a.b c", "a.3"] {
                 if let Some(window) = process::axe_window(id) {
@@ -159,7 +172,7 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
+                "Usage: axe check-app ID | prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
             );
             process::exit(2)
         }

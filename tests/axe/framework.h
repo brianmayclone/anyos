@@ -244,7 +244,7 @@ static int register_props(JNIEnv *env) {
                                  sizeof methods / sizeof methods[0]) == JNI_OK;
 }
 static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
-                              jobject objects[2]) {
+                              jobject objects[2], const char *const entry[2]) {
   if (!register_queue(env) || !register_log(env) || !register_props(env))
     goto failure;
   extern void init_android_graphics(void);
@@ -283,8 +283,6 @@ static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
   (*env)->CallStaticVoidMethod(env, looper, prepare);
   if ((*env)->ExceptionCheck(env))
     goto failure;
-  const char *entry[] = {"com.beemdevelopment.aegis.AegisApplication",
-                         "com.beemdevelopment.aegis.ui.MainActivity"};
   for (int i = 0; i < 2; ++i) {
     jstring n = (*env)->NewStringUTF(env, entry[i]);
     if (!n)

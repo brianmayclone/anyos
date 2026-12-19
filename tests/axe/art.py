@@ -118,7 +118,41 @@ def stage_graphics(image, lib):
                 raise RuntimeError(f"invalid SDK graphics library {name}")
 
 
-def stage(image, work, out, aegis=None):
+# Label, exact upstream APK SHA-256, application ID, Application and launcher.
+# Class names refer to the unmodified DEX in each pinned release.
+APPS = (
+    ("TwoFas", "a2fcf26b4995e3add78b5508d3d434ebffff1e839ad0edee27a4d269f0ca1739",
+     "com.twofasapp", "com.twofasapp.App", "com.twofasapp.ui.main.StartActivity"),
+    ("FossifyCalculator", "7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed",
+     "org.fossify.math", "org.fossify.commons.FossifyApp", "org.fossify.math.activities.SplashActivity"),
+    ("K9Mail", "34560ccb60798c071df1624eafddd0432f4178e2651d73496530f5863a30943b",
+     "com.fsck.k9", "app.k9mail.K9App", "net.thunderbird.app.common.MainActivity"),
+    ("NewPipe", "0ab2b9b5103bd3173cb4540f9a2fe660d93a44ac17254e7d13b26d1d8f012192",
+     "org.schabi.newpipe", "org.schabi.newpipe.App", "org.schabi.newpipe.MainActivity"),
+)
+
+
+def profiles(directory, work, out):
+    declarations = []
+    for label, digest, package, app, launcher in APPS:
+        if directory is None or not (directory / (label + ".apk")).exists():
+            continue
+        path = f"/system/app/{label}/{label}.apk"
+        source = directory / (label + ".apk")
+        with source.open("rb") as f:
+            data = f.read(64 * 1024 * 1024 + 1)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"unrecognized {label} APK")
+        target = out / path.lstrip("/")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        declarations.append(f'{{"{package}", "{path}", {{"{app}", "{launcher}"}}}},\n')
+    if directory is not None and not declarations:
+        raise ValueError("no recognized APKs in the profile directory")
+    (work / "profiles.h").write_text("".join(declarations))
+
+
+def stage(image, work, out, aegis=None, apps=None):
     with (out / "runtime.apex").open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != (
                 "f5c29f27b3d0cd0fe297e6f46dcbfba89485549086599348d90ca075f2eab3fa"):
@@ -183,6 +217,7 @@ def stage(image, work, out, aegis=None):
     subprocess.run(compiler + ["-o", str(out / "system/bin/art-probe")], check=True)
     if aegis is not None:
         data = verified_aegis(aegis)
+        profiles(apps, work, out)
         stage_graphics(image, lib)
         stage_fonts(image, work, out)
         build_registry(work)
@@ -274,7 +309,10 @@ def main():
     parser.add_argument("sdk", type=Path, help="local x86_64-34_r04.zip from the Android SDK")
     parser.add_argument("out", type=Path, help="existing Bionic test directory")
     parser.add_argument("--aegis", type=Path, help="also stage the official v3.4.3 APK for testing")
+    parser.add_argument("--apps", type=Path, help="directory of optional pinned compatibility APKs")
     args = parser.parse_args()
+    if args.apps and not args.aegis:
+        parser.error("--apps requires the Android framework profile (--aegis)")
     with args.sdk.open("rb") as f:
         if hashlib.file_digest(f, "sha1").hexdigest() != SDK_SHA1:
             parser.error("expected the Android SDK x86_64-34_r04.zip archive")
@@ -284,7 +322,7 @@ def main():
         with ZipFile(args.sdk) as z, z.open("x86_64/system.img") as src, image.open("wb") as dest:
             src.seek(3 * 1024 * 1024)  # Offset of the ext4 partition in this SDK revision.
             shutil.copyfileobj(src, dest)
-        stage(image, work, args.out.resolve(), args.aegis)
+        stage(image, work, args.out.resolve(), args.aegis, args.apps)
 
 
 if __name__ == "__main__":
