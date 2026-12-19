@@ -168,7 +168,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
 
-    let data = match crate::fs::vfs::read_file_to_vec(path) {
+    let mut data = match crate::fs::vfs::read_file_to_vec(path) {
         Ok(data) => data,
         Err(e) => {
             crate::serial_verbose_println!(
@@ -183,9 +183,24 @@ pub(crate) fn load_and_run_with_args_x86_64(
         return Err("Program file is empty");
     }
 
-    let info = inspect_pe(&data, true)?;
+    let mut info = inspect_pe_inner(&data, true, true)?;
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
+    }
+
+    // Some AMD64 executables retain the classic 4 MiB linker base.
+    // Rebase the private file copy before TLS parsing and mapping. Never
+    // reserve low memory or relax the DLL/PE32 address checks.
+    if !info.i386 && info.image_base < PROGRAM_LOAD_ADDR {
+        let target = 0x1_4000_0000;
+        validate_user_image_range(target, info.size_of_image as u64)?;
+        if info.reloc_rva == 0 || info.reloc_size == 0 {
+            return Err("wxe: low fixed executable base");
+        }
+        let dir = rva_to_file_offset(&data, &info, info.reloc_rva, info.reloc_size as usize)
+            .ok_or("wxe: invalid base relocation directory")?;
+        relocate_pe64(&mut data, &info, dir, target)?;
+        info.image_base = target;
     }
 
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
@@ -966,6 +981,26 @@ fn reserve_image(pd: PhysAddr, start: u64, pages: u64) -> Result<(), &'static st
 }
 
 #[cfg(target_arch = "x86_64")]
+fn relocate_pe64(
+    data: &mut [u8],
+    info: &PeImageInfo,
+    dir: usize,
+    target: u64,
+) -> Result<(), &'static str> {
+    let header_end = (info.size_of_headers as usize)
+        .max(info.sections_offset + info.section_count as usize * 40);
+    reloc::apply(
+        data,
+        dir..dir + info.reloc_size as usize,
+        target.wrapping_sub(info.image_base),
+        info.size_of_image,
+        |bytes, rva, len| {
+            rva_to_file_offset(bytes, info, rva, len).filter(|&off| off >= header_end)
+        },
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
 fn map_pe_module_into_pd(
     data: &mut [u8],
     pd_phys: PhysAddr,
@@ -999,17 +1034,9 @@ fn map_pe_module_into_pd(
             vma::free_region64(pd_phys, region, full);
             return Err("wxe: DLL mapping overlaps committed memory");
         }
-        let header_end = (info.size_of_headers as usize)
-            .max(info.sections_offset + info.section_count as usize * 40);
-        let result = if info.dynamic_data { Ok(()) } else { reloc::apply(
-            data,
-            dir..dir + info.reloc_size as usize,
-            image_start.wrapping_sub(info.image_base),
-            info.size_of_image,
-            |bytes, rva, len| {
-                rva_to_file_offset(bytes, info, rva, len).filter(|&off| off >= header_end)
-            },
-        ) };
+        let result = if info.dynamic_data { Ok(()) } else {
+            relocate_pe64(data, info, dir, image_start)
+        };
         if let Err(error) = result {
             vma::free_region64(pd_phys, region, full);
             return Err(error);
@@ -1720,6 +1747,14 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
 }
 
 fn inspect_pe(data: &[u8], allow_i386: bool) -> Result<PeImageInfo, &'static str> {
+    inspect_pe_inner(data, allow_i386, false)
+}
+
+fn inspect_pe_inner(
+    data: &[u8],
+    allow_i386: bool,
+    allow_low_exe: bool,
+) -> Result<PeImageInfo, &'static str> {
     if data.len() < 0x40 {
         return Err("wxe: file too small for DOS header");
     }
@@ -1777,6 +1812,10 @@ fn inspect_pe(data: &[u8], allow_i386: bool) -> Result<PeImageInfo, &'static str
             || image_base + size_of_image as u64 > 1u64 << 32
         {
             return Err("wxe: invalid PE32 image range");
+        }
+    } else if allow_low_exe && image_base < PROGRAM_LOAD_ADDR {
+        if image_base < 0x10000 || image_base % 65536 != 0 {
+            return Err("wxe: invalid low executable base");
         }
     } else {
         validate_user_image_range(image_base, size_of_image as u64)?;
