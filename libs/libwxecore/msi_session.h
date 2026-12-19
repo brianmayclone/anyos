@@ -134,6 +134,46 @@ static int same_property(const Unit *a, const Unit *b) {
     return *a == *b;
 }
 
+#ifdef _M_X64
+#include "folder_paths.h"
+
+// Match the logical directories used by MSI costing, without creating
+// folders or requiring the targets to be present in a new user profile.
+static const Unit *standard_property(const Unit *name, Unit *dir) {
+    static const struct {
+        const Unit *name;
+        unsigned folder;
+    } directories[] = {
+        {L"WindowsFolder", 36}, {L"SystemFolder", 41}, {L"System64Folder", 37},
+        {L"ProgramFilesFolder", 42}, {L"ProgramFiles64Folder", 38},
+        {L"CommonFilesFolder", 44}, {L"CommonFiles64Folder", 43},
+        {L"CommonAppDataFolder", 35}, {L"AppDataFolder", 26}, {L"LocalAppDataFolder", 28},
+        {L"DesktopFolder", 16}, {L"PersonalFolder", 5}, {L"FontsFolder", 20},
+        {L"ProgramMenuFolder", 2}, {L"StartMenuFolder", 11}
+    };
+    if (same_property(name, L"WindowsVolume"))
+        return L"C:\\";
+    if (same_property(name, L"VersionNT") || same_property(name, L"VersionNT64"))
+        return L"603";
+    for (unsigned i = 0; i < sizeof directories / sizeof directories[0]; ++i) {
+        if (!same_property(name, directories[i].name))
+            continue;
+        const Unit *path = folder_path(directories[i].folder);
+        unsigned n = 0;
+        while (path && path[n] && n < 258) {
+            dir[n] = path[n];
+            ++n;
+        }
+        if (!n || path[n])
+            return NULL;
+        dir[n++] = 92;
+        dir[n] = 0;
+        return dir;
+    }
+    return NULL;
+}
+#endif
+
 unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsigned *size) {
     if (!name || !*name || !size)
         return INVALID;
@@ -145,13 +185,22 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
     struct Override *change = *find_change(session, name);
     const Unit *value = L"";
     Unit *buffer = NULL;
+#ifdef _M_X64
+    Unit directory[260];
+    const Unit *standard = change ? NULL : standard_property(name, directory);
+#endif
     if (change) {
         value = change->text;
         while (*value++)
             ;
+#ifdef _M_X64
+    } else if (standard) {
+        value = standard;
+#else
     } else if (same_property(name, L"WindowsFolder")) {
         // Keep the standard directory in sync with WXE costing and AppSearch.
         value = L"C:\\Windows\\";
+#endif
     } else {
         struct Database *db = s->db;
         struct Stream table = session->properties;

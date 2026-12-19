@@ -14,6 +14,9 @@ IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #ifndef ACTION
 #define ACTION L"SetFlag"
 #define VERIFY_FLAG
+#define PROPERTY_ACTION L"SetFolder"
+#define PROPERTY_NAME L"TestFolder"
+#define PROPERTY_EXPECTED L"C:\\Program Files (x86)\\Example"
 #endif
 void mainCRTStartup(void) {
     unsigned package;
@@ -22,6 +25,17 @@ void mainCRTStartup(void) {
         ExitProcess(status);
     if (MsiDoActionW(package, L"NoSuchAction") != 50)
         ExitProcess(10);
+#ifdef PROPERTY_ACTION
+    Unit path[260];
+    unsigned count = 260;
+    const Unit *expected = PROPERTY_EXPECTED;
+    if (MsiDoActionW(package, PROPERTY_ACTION) ||
+        MsiGetPropertyW(package, PROPERTY_NAME, path, &count))
+        ExitProcess(14);
+    for (unsigned i = 0; i <= count; ++i)
+        if (path[i] != expected[i])
+            ExitProcess(15);
+#endif
     status = MsiDoActionW(package, ACTION);
     if (status)
         ExitProcess(status);

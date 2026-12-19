@@ -7,6 +7,7 @@
     <Binary Id="Probe" SourceFile="probe.dll"/>
     <CustomAction Id="SetFlag" BinaryKey="Probe" DllEntry="SetFlag"/>
     <CustomAction Id="CancelAction" BinaryKey="Probe" DllEntry="CancelAction"/>
+    <CustomAction Id="SetFolder" Property="TestFolder" Value="[ProgramFilesFolder]Example"/>
     <Directory Id="TARGETDIR" Name="SourceDir"/>
   </Product>
 </Wix>

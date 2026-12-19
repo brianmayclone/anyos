@@ -79,32 +79,12 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
     return 0;
 }
 
-unsigned API MsiDoActionW(unsigned session, const Unit *name) {
-    if (!name || !*name)
-        return NOT_SUPPORTED;
-    lock_slots();
-    struct Slot *slot = lookup(session, SESSION);
-    if (!slot || slot->action_running)
-        return finish(slot ? 170 : BAD_HANDLE);
-    unsigned db = add_slot(DATABASE, slot->db, NULL, 0);
-    if (!db)
-        return finish(NO_MEMORY);
-    slot->action_running = 1;
-    struct Session *state = slot->session;
-    finish(0);
-    unsigned row = 0, binary = 0;
-    unsigned result = action_row(db, L"SELECT * FROM `CustomAction` WHERE `Action`=?", name, &row);
-    if (result == NO_MORE)
-        result = NOT_SUPPORTED;
-    // Type 1 only. Reject deferred, asynchronous and impersonation flags.
-    if (!result && (MsiRecordGetInteger(row, 2) != 1 ||
-                    (MsiRecordGetFieldCount(row) > 4 && !MsiRecordIsNull(row, 5))))
-        result = NOT_SUPPORTED;
+static unsigned run_dll_action(unsigned session, struct Session *state, unsigned db, unsigned row) {
+    unsigned binary = 0;
     Unit source[128], target[256];
     char entry[256];
     unsigned n = 128;
-    if (!result)
-        result = MsiRecordGetStringW(row, 3, source, &n);
+    unsigned result = MsiRecordGetStringW(row, 3, source, &n);
     if (!result && !n)
         result = OPEN_FAILED;
     n = 256;
@@ -155,12 +135,64 @@ unsigned API MsiDoActionW(unsigned session, const Unit *name) {
         }
     }
     MsiCloseHandle(binary);
-    MsiCloseHandle(row);
-    MsiCloseHandle(db);
     if (!result) {
         ActionProc action = (ActionProc)GetProcAddress(module->module, entry);
         result = action ? action(session) : ACTION_FAILED;
     }
+    return result;
+}
+
+static unsigned run_property_action(unsigned session, unsigned row) {
+    Unit name[256];
+    unsigned n = 256;
+    unsigned status = MsiRecordGetStringW(row, 3, name, &n);
+    if (status || !n)
+        return status ? status : INVALID;
+    struct Message pattern = {0}, output = {0};
+    status = append_field(&pattern, row, 4);
+    if (!status)
+        status = expand_properties(&output, session, pattern.text);
+    if (!status)
+        status = MsiSetPropertyW(session, name, output.text);
+    discard(output.text);
+    discard(pattern.text);
+    return status;
+}
+
+unsigned API MsiDoActionW(unsigned session, const Unit *name) {
+    if (!name || !*name)
+        return NOT_SUPPORTED;
+    lock_slots();
+    struct Slot *slot = lookup(session, SESSION);
+    if (!slot || slot->action_running)
+        return finish(slot ? 170 : BAD_HANDLE);
+    unsigned db = add_slot(DATABASE, slot->db, NULL, 0);
+    if (!db)
+        return finish(NO_MEMORY);
+    slot->action_running = 1;
+    struct Session *state = slot->session;
+    finish(0);
+    unsigned row = 0;
+    unsigned result = action_row(db, L"SELECT * FROM `CustomAction` WHERE `Action`=?", name, &row);
+    if (result == NO_MORE)
+        result = NOT_SUPPORTED;
+    // Reject deferred, asynchronous and impersonation flags.
+    if (!result && MsiRecordGetFieldCount(row) > 4 && !MsiRecordIsNull(row, 5))
+        result = NOT_SUPPORTED;
+    if (!result) {
+        switch (MsiRecordGetInteger(row, 2)) {
+        case 1:
+            result = run_dll_action(session, state, db, row);
+            break;
+        case 51:
+            result = run_property_action(session, row);
+            break;
+        default:
+            result = NOT_SUPPORTED;
+        }
+    }
+    MsiCloseHandle(row);
+    MsiCloseHandle(db);
     lock_slots();
     slot->action_running = 0;
     return finish(result);
