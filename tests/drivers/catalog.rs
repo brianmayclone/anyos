@@ -3,7 +3,7 @@
 extern crate alloc;
 #[path = "../../kernel/src/drivers/kdrv/catalog.rs"]
 mod catalog;
-#[path = "../../kernel/src/drivers/usb/class.rs"]
+#[path = "../../drivers/usb/class.rs"]
 mod usb;
 use usb::Class;
 
@@ -38,6 +38,8 @@ fn interfaces_have_independent_probe_candidates() {
         ((1, 2, 0), Class::Audio),
         ((14, 2, 1), Class::Camera),
         ((2, 2, 1), Class::Serial),
+        ((2, 2, 7), Class::Other),
+        ((2, 2, 0xff), Class::Rndis),
         ((2, 6, 0), Class::Ethernet),
         ((7, 1, 2), Class::Printer),
         ((7, 1, 4), Class::Other),

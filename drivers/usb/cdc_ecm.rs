@@ -5,7 +5,7 @@
 //! so the network stack can transmit/receive Ethernet frames.
 
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
-mod layout;
+pub(super) mod layout;
 use crate::memory::{address::PhysAddr, physical, physmap};
 
 fn dma_ptr(phys: u64) -> *mut u8 {
@@ -284,7 +284,7 @@ fn ecm_transmit(data: &[u8]) -> bool {
         dev.tx_bounce_phys,
         to_send,
     )
-    .is_ok()
+    .is_ok_and(|n| n == to_send)
 }
 
 /// Receive the next queued Ethernet frame (called from net::poll integration).
@@ -338,7 +338,7 @@ pub fn poll_all() {
 /// Disconnect handler for hot-unplug.
 pub fn disconnect(port: u8, controller: ControllerType) {
     let mut devs = CDC_ECM_DEVICES.lock();
-    if let Some(idx) = devs
+    while let Some(idx) = devs
         .iter()
         .position(|d| d.port == port && d.controller == controller)
     {

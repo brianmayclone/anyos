@@ -89,7 +89,18 @@ struct UsbStorageDevice {
     /// SCSI device type from INQUIRY byte 0 (0x00=disk, 0x05=CDROM).
     device_type: u8,
     /// CDROM index for /dev/cdrom{N} (only valid if is_cdrom).
-    cdrom_index: u8,
+    cdrom_index: u64,
+}
+
+// Own the command page and the complete 64 KiB staging area together.
+// Probe can return early after INQUIRY, READ CAPACITY or slot allocation.
+impl Drop for UsbStorageDevice {
+    fn drop(&mut self) {
+        physical::free_frame(PhysAddr::new(self.cbw_csw_phys));
+        for page in 0..BOUNCE_PAGES {
+            physical::free_frame(PhysAddr::new(self.bounce_phys + (page * 4096) as u64));
+        }
+    }
 }
 
 impl UsbStorageDevice {
@@ -107,7 +118,7 @@ static USB_STORAGE_DEVICES: Spinlock<Vec<UsbStorageDevice>> = Spinlock::new(Vec:
 /// and SD. Rotate across slots so an unplugged volume is not immediately
 /// confused with a newly inserted one.
 static NEXT_USB_DISK_ID: Spinlock<u8> = Spinlock::new(12);
-static NEXT_USB_CDROM_INDEX: Spinlock<u8> = Spinlock::new(1);
+static NEXT_USB_CDROM_INDEX: Spinlock<u64> = Spinlock::new(1);
 
 fn alloc_disk_id() -> Option<u8> {
     let mut next = NEXT_USB_DISK_ID.lock();
@@ -148,7 +159,7 @@ pub fn flush(disk_id: u8) -> Option<bool> {
     )
 }
 
-fn alloc_cdrom_index() -> u8 {
+fn alloc_cdrom_index() -> u64 {
     let mut idx = NEXT_USB_CDROM_INDEX.lock();
     let i = *idx;
     *idx = idx.wrapping_add(1);
@@ -176,7 +187,7 @@ fn send_cbw(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static str> {
         dev.cbw_csw_phys,
         31,
     )?;
-    if sent < 31 {
+    if sent != 31 {
         return Err("CBW short write");
     }
     Ok(())
@@ -195,7 +206,7 @@ fn recv_csw(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<Csw, &'stat
         csw_phys,
         13,
     )?;
-    if read < 13 {
+    if read != 13 {
         return Err("CSW short read");
     }
     let csw: Csw = unsafe { core::ptr::read_unaligned(dma_ptr(csw_phys).cast::<Csw>()) };
@@ -259,7 +270,7 @@ fn scsi_inquiry(dev: &mut UsbStorageDevice) -> Result<[u8; 36], &'static str> {
     };
     send_cbw(dev, &cbw)?;
     // Data phase: read 36 bytes into bounce buffer
-    super::bulk_transfer(
+    let received = super::bulk_transfer(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -269,11 +280,15 @@ fn scsi_inquiry(dev: &mut UsbStorageDevice) -> Result<[u8; 36], &'static str> {
         dev.bounce_phys,
         36,
     )?;
+    let status = recv_csw(dev, tag)?;
+    if received != 36 || status.data_residue != 0 {
+        return Err("incomplete SCSI inquiry response");
+    }
     let mut result = [0u8; 36];
     unsafe {
         core::ptr::copy_nonoverlapping(dma_ptr(dev.bounce_phys), result.as_mut_ptr(), 36);
     }
-    recv_csw(dev, tag)?;
+
     Ok(result)
 }
 
@@ -306,7 +321,7 @@ fn scsi_read_capacity(dev: &mut UsbStorageDevice) -> Result<(u32, u32), &'static
         ],
     };
     send_cbw(dev, &cbw)?;
-    super::bulk_transfer(
+    let received = super::bulk_transfer(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -316,12 +331,16 @@ fn scsi_read_capacity(dev: &mut UsbStorageDevice) -> Result<(u32, u32), &'static
         dev.bounce_phys,
         8,
     )?;
+    let status = recv_csw(dev, tag)?;
+    if received != 8 || status.data_residue != 0 {
+        return Err("incomplete SCSI read capacity response");
+    }
     let buf: [u8; 8] = unsafe {
         let mut b = [0u8; 8];
         core::ptr::copy_nonoverlapping(dma_ptr(dev.bounce_phys), b.as_mut_ptr(), 8);
         b
     };
-    recv_csw(dev, tag)?;
+
     let last_lba = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
     let block_size = u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]);
     if block_size == 0 || block_size as usize > BOUNCE_SIZE {
@@ -472,7 +491,7 @@ fn scsi_request_sense(dev: &mut UsbStorageDevice) -> Result<[u8; 18], &'static s
         ],
     };
     send_cbw(dev, &cbw)?;
-    super::bulk_transfer(
+    let received = super::bulk_transfer(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -482,11 +501,15 @@ fn scsi_request_sense(dev: &mut UsbStorageDevice) -> Result<[u8; 18], &'static s
         dev.bounce_phys,
         18,
     )?;
+    let status = recv_csw(dev, tag)?;
+    if received != 18 || status.data_residue != 0 {
+        return Err("incomplete SCSI request sense response");
+    }
     let mut result = [0u8; 18];
     unsafe {
         core::ptr::copy_nonoverlapping(dma_ptr(dev.bounce_phys), result.as_mut_ptr(), 18);
     }
-    recv_csw(dev, tag)?;
+
     Ok(result)
 }
 
@@ -594,8 +617,16 @@ fn bot_error_recovery(dev: &mut UsbStorageDevice) {
 
 /// Read sectors from a USB storage device. Registered as I/O override.
 pub fn usb_storage_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    read_attached(disk_id, None, lba, count, buf)
+}
+
+// Optical HAL nodes may outlive their rotating block-device slot. Compare
+// the attachment ID under the same lock as the SCSI transaction.
+fn read_attached(disk_id: u8, optical: Option<u64>, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     let mut devs = USB_STORAGE_DEVICES.lock();
-    let dev = match devs.iter_mut().find(|d| d.disk_id == disk_id) {
+    let dev = match devs.iter_mut().find(|d| {
+        d.disk_id == disk_id && optical.is_none_or(|id| d.is_cdrom && d.cdrom_index == id)
+    }) {
         Some(d) => d,
         None => return false,
     };
@@ -766,7 +797,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         return;
     }
 
-    if ep_in.max_packet_size == 0 || ep_out.max_packet_size == 0 {
+    if [ep_in, ep_out].iter().any(|ep| {
+        !(1..=1024).contains(&ep.max_packet_size) || ep.address & 15 == 0 || ep.address & 0x70 != 0
+    }) {
         return;
     }
     let is_atapi_subclass = iface.subclass == 0x02;
@@ -946,7 +979,10 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         let path = alloc::format!("/dev/cdrom{}", cdrom_idx);
         crate::drivers::hal::register_device(
             &path,
-            alloc::boxed::Box::new(UsbCdromHalDriver { disk_id }),
+            alloc::boxed::Box::new(UsbCdromHalDriver {
+                disk_id,
+                attachment: cdrom_idx,
+            }),
             None,
         );
 
@@ -984,10 +1020,16 @@ pub fn first_cdrom_disk_id() -> Option<u8> {
 
 /// Eject a USB CDROM by disk_id.
 pub fn eject_cdrom(disk_id: u8) -> Result<(), &'static str> {
+    eject_attached(disk_id, None)
+}
+
+fn eject_attached(disk_id: u8, optical: Option<u64>) -> Result<(), &'static str> {
     let mut devs = USB_STORAGE_DEVICES.lock();
     let dev = devs
         .iter_mut()
-        .find(|d| d.disk_id == disk_id && d.is_cdrom)
+        .find(|d| {
+            d.disk_id == disk_id && d.is_cdrom && optical.is_none_or(|id| id == d.cdrom_index)
+        })
         .ok_or("CDROM not found")?;
     scsi_start_stop_unit(dev, false, true) // start=0, loej=1 → eject
 }
@@ -995,10 +1037,13 @@ pub fn eject_cdrom(disk_id: u8) -> Result<(), &'static str> {
 /// Called when a USB device is disconnected. Cleans up storage state.
 pub fn disconnect(port: u8, controller: ControllerType) {
     let mut devs = USB_STORAGE_DEVICES.lock();
-    if let Some(idx) = devs
-        .iter()
-        .position(|d| d.port == port && d.controller == controller)
-    {
+    loop {
+        let Some(idx) = devs
+            .iter()
+            .position(|d| d.port == port && d.controller == controller)
+        else {
+            break;
+        };
         let dev = devs.remove(idx);
         let disk_id = dev.disk_id;
         let is_cdrom = dev.is_cdrom;
@@ -1006,6 +1051,8 @@ pub fn disconnect(port: u8, controller: ControllerType) {
         drop(devs);
 
         crate::drivers::storage::blockdev::detach(disk_id, true);
+        drop(dev);
+        devs = USB_STORAGE_DEVICES.lock();
 
         if is_cdrom {
             crate::serial_verbose_println!(
@@ -1029,6 +1076,7 @@ use crate::drivers::hal::{Driver, DriverError, DriverType};
 
 struct UsbCdromHalDriver {
     disk_id: u8,
+    attachment: u64,
 }
 
 impl Driver for UsbCdromHalDriver {
@@ -1043,9 +1091,12 @@ impl Driver for UsbCdromHalDriver {
     }
 
     fn read(&self, offset: usize, buf: &mut [u8]) -> Result<usize, DriverError> {
-        let lba = (offset / 2048) as u32;
-        let blocks = ((buf.len() + 2047) / 2048) as u32;
-        if usb_storage_read(self.disk_id, lba, blocks, buf) {
+        if offset % 2048 != 0 || buf.len() % 2048 != 0 {
+            return Err(DriverError::IoError);
+        }
+        let lba = u32::try_from(offset / 2048).map_err(|_| DriverError::IoError)?;
+        let blocks = u32::try_from(buf.len() / 2048).map_err(|_| DriverError::IoError)?;
+        if read_attached(self.disk_id, Some(self.attachment), lba, blocks, buf) {
             Ok(blocks as usize * 2048)
         } else {
             Err(DriverError::IoError)
@@ -1060,7 +1111,8 @@ impl Driver for UsbCdromHalDriver {
         match cmd {
             1 => {
                 // Eject
-                eject_cdrom(self.disk_id).map_err(|_| DriverError::IoError)?;
+                eject_attached(self.disk_id, Some(self.attachment))
+                    .map_err(|_| DriverError::IoError)?;
                 Ok(0)
             }
             _ => Err(DriverError::NotSupported),

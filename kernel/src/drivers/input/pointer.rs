@@ -188,6 +188,12 @@ impl Pointer {
         self.bits.div_ceil(8) + usize::from(self.id != 0)
     }
 
+    /// Lost transfers may hide a lift or a new contact at a distant position.
+    /// Ignore only the next motion delta. A NAK is not a lost report.
+    pub(crate) fn reset_motion(&mut self) {
+        self.last = None;
+    }
+
     /// Returns (x, y, scroll, buttons). Only tablets use absolute positions.
     pub fn decode(&mut self, data: &[u8], screen: (u32, u32)) -> Option<(i32, i32, i32, u8)> {
         if data.len() < self.bytes() || (self.id != 0 && data[0] != self.id) {
@@ -255,6 +261,9 @@ mod tests {
         assert_eq!(sample(&[3, 3, 22, 0, 47, 0]), Some((2, -3, 0, 0)));
         assert_eq!(sample(&[3, 0, 0, 0, 0, 0]), Some((0, 0, 0, 0)));
         assert_eq!(sample(&[3, 3, 110, 0, 50, 0]), Some((0, 0, 0, 0)));
+        p.reset_motion();
+        assert_eq!(p.decode(&[3, 3, 240, 0, 40, 0], (4096,4096)), Some((0,0,0,0)));
+        assert_eq!(p.decode(&[3, 3, 243, 0, 44, 0], (4096,4096)), Some((3,4,0,0)));
         for i in 0..desc.len() {
             assert!(Pointer::parse(&desc[..i]).is_none());
         }

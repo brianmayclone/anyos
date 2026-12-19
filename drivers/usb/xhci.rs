@@ -553,6 +553,53 @@ impl XhciController {
         Ok(unsafe { core::slice::from_raw_parts(self.data.ptr(), got) })
     }
 
+    fn control_out(&mut self, idx: usize, setup: &SetupPacket, data: &[u8]) -> ResultHC<usize> {
+        if data.is_empty()
+            || data.len() > 4096
+            || data.len() != setup.w_length as usize
+            || setup.bm_request_type & DIR_DEVICE_TO_HOST != 0
+        {
+            return Err("xHCI: invalid control OUT stage");
+        }
+        // Class SET_CUR has an OUT data stage and an IN status stage.
+        // Keep the entire sequence under the same controller lock.
+        unsafe {
+            core::ptr::copy_nonoverlapping(data.as_ptr(), self.data.ptr(), data.len());
+        }
+        let td = [
+            Trb {
+                param: unsafe { core::ptr::read_unaligned(setup as *const _ as *const u64) },
+                status: 8,
+                ctrl: TRB_SETUP_STAGE << 10 | TRB_IDT | 2 << 16,
+            },
+            Trb {
+                param: self.data.0,
+                status: data.len() as u32,
+                ctrl: TRB_DATA_STAGE << 10,
+            },
+            Trb {
+                ctrl: TRB_STATUS_STAGE << 10 | TRB_IOC | TRB_DIR_IN,
+                ..Trb::default()
+            },
+        ];
+        self.transfer(idx, 1, &td, data.len())
+    }
+
+    fn configuration(&mut self, idx: usize, number: u8) -> ResultHC<Vec<u8>> {
+        let kind = DESC_CONFIG | u16::from(number);
+        let head = self.descriptor(idx, kind, 9)?;
+        let total = u16::from_le_bytes([head[2], head[3]]);
+        if head[0] != 9 || !(9..=4096).contains(&total) || head[5] == 0 {
+            return Err("xHCI: invalid configuration");
+        }
+        let header: [u8; 9] = head[..9].try_into().unwrap();
+        let data = self.descriptor(idx, kind, total)?;
+        if data[..9] != header {
+            return Err("xHCI: inconsistent configuration");
+        }
+        Ok(data.to_vec())
+    }
+
     fn descriptor(&mut self, idx: usize, kind: u16, n: u16) -> ResultHC<&[u8]> {
         let data = self.control(
             idx,
@@ -699,14 +746,38 @@ impl XhciController {
         }
         let raw = self.descriptor(idx, DESC_DEVICE, 18)?;
         let desc = unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const DeviceDescriptor) };
-        let head = self.descriptor(idx, DESC_CONFIG, 9)?;
-        let total = u16::from_le_bytes([head[2], head[3]]);
-        if total < 9 || head[5] == 0 {
-            return Err("xHCI: invalid configuration");
+        let mut config_raw = self.configuration(idx, 0)?;
+        let mut interfaces = parse_config(&config_raw);
+        // Some USB network functions put RNDIS first and CDC ECM in a
+        // second configuration. Never turn a network function into a UART.
+        // Leave composites with other usable functions on the default.
+        if interfaces.iter().any(|i| {
+            matches!(
+                (i.class, i.subclass, i.protocol),
+                (2, 2, 255) | (0xe0, 1, 3)
+            )
+        }) && interfaces.iter().all(|i| {
+            matches!(
+                (i.class, i.subclass, i.protocol),
+                (2, 2, 255) | (0xe0, 1, 3) | (10, _, _)
+            )
+        }) {
+            for number in 1..desc.b_num_configurations.min(8) {
+                let candidate = self.configuration(idx, number)?;
+                let choices = parse_config(&candidate);
+                if choices.iter().any(|i| {
+                    i.alternate == 0
+                        && i.class == 2
+                        && i.subclass == 6
+                        && super::cdc_ecm::layout::select(&candidate, i.number).is_some()
+                }) {
+                    interfaces = choices;
+                    config_raw = candidate;
+                    break;
+                }
+            }
         }
-        let value = head[5] as u16;
-        let config_raw = self.descriptor(idx, DESC_CONFIG, total)?.to_vec();
-        let interfaces = parse_config(&config_raw);
+        let value = config_raw[5] as u16;
         self.configure_endpoints(idx, psi, &interfaces)?;
         self.control(
             idx,
@@ -829,7 +900,9 @@ pub fn bulk_transfer(
     data_phys: u64,
     len: usize,
 ) -> ResultHC<usize> {
-    bulk_for_slot(None, dev_addr, _speed, endpoint, max_packet, _toggle, data_phys, len)
+    bulk_for_slot(
+        None, dev_addr, _speed, endpoint, max_packet, _toggle, data_phys, len,
+    )
 }
 
 fn bulk_for_slot(
@@ -872,6 +945,16 @@ fn bulk_for_slot(
         count = 2;
     }
     ctrl.transfer(idx, dci, &td[..count], len)
+}
+
+pub(super) fn class_control_out(addr: u8, setup: &SetupPacket, data: &[u8]) -> ResultHC<()> {
+    let mut guard = XHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let idx = ctrl.slot(addr)?;
+    if ctrl.control_out(idx, setup, data)? != data.len() {
+        return Err("xHCI: short class write");
+    }
+    Ok(())
 }
 
 pub fn hid_control_transfer(

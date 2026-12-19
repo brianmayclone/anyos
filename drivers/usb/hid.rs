@@ -14,7 +14,7 @@ enum HidType {
     Pointer,  // report protocol mouse, tablet or touchpad
 }
 
-use crate::drivers::input::pointer::{Pointer, Kind};
+use crate::drivers::input::pointer::{Kind, Pointer};
 
 fn report_pointer(dev: &UsbDevice, iface: &UsbInterface) -> Option<Pointer> {
     let mut raw = dev.config_raw.as_slice();
@@ -60,6 +60,9 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface) -> Option<Pointer> {
     None
 }
 
+mod held;
+static HELD: Spinlock<held::Held> = Spinlock::new(held::Held([0; 256]));
+
 struct HidDevice {
     touchpad_bit: u32,
     pointer: Option<Pointer>,
@@ -71,7 +74,7 @@ struct HidDevice {
     int_endpoint: u8,    // interrupt IN endpoint address (e.g. 0x81)
     int_max_packet: u16, // max packet size for interrupt endpoint
     data_toggle: u8,     // DATA0/DATA1 toggle for interrupt transfers
-    prev_keys: [u8; 6],  // keyboard only — tracks pressed keys for delta detection
+    keyboard: held::Keyboard,
 }
 
 static HID_DEVICES: Spinlock<Vec<HidDevice>> = Spinlock::new(Vec::new());
@@ -106,8 +109,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     let mut pointer = None;
     // Determine device type
     let hid_type = match (iface.subclass, iface.protocol) {
-        (1, 1) => HidType::Keyboard,
-        (1, 2) => HidType::Mouse,
+        (1, 1) if int_ep.max_packet_size >= 8 => HidType::Keyboard,
+        (1, 2) if int_ep.max_packet_size >= 3 => HidType::Mouse,
         (0, 0) => {
             let Some(layout) = report_pointer(dev, iface) else {
                 return;
@@ -183,12 +186,16 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         int_endpoint: int_ep.address,
         int_max_packet: int_ep.max_packet_size,
         data_toggle: 0,
-        prev_keys: [0u8; 6],
+        keyboard: held::Keyboard::default(),
     };
 
     {
         let mut devices = HID_DEVICES.lock();
-        if hid_dev.pointer.as_ref().is_some_and(|p| p.kind == Kind::Touchpad) {
+        if hid_dev
+            .pointer
+            .as_ref()
+            .is_some_and(|p| p.kind == Kind::Touchpad)
+        {
             let free = !touchpad_mask();
             hid_dev.touchpad_bit = free & free.wrapping_neg();
             TOUCHPADS.fetch_or(hid_dev.touchpad_bit, core::sync::atomic::Ordering::Release);
@@ -206,7 +213,21 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
 
 pub(super) fn disconnect(dev: &UsbDevice) {
     let mut devices = HID_DEVICES.lock();
-    devices.retain(|d| d.controller != dev.controller || d.address != dev.address);
+    let keep = |d: &HidDevice| d.controller != dev.controller || d.address != dev.address;
+    let mut previous = devices.iter().fold(0, |mask, d| mask | d.buttons);
+    devices.retain_mut(|d| {
+        if keep(d) {
+            return true;
+        }
+        if d.hid_type == HidType::Keyboard {
+            HELD.lock().update(&mut d.keyboard, &[0; 8], emit_key);
+        }
+        false
+    });
+    let buttons = devices.iter().fold(0, |mask, d| mask | d.buttons);
+    if previous != buttons {
+        crate::drivers::input::mouse::inject_relative(0, 0, 0, buttons, &mut previous);
+    }
     let mask = devices.iter().fold(0, |mask, d| mask | d.touchpad_bit);
     TOUCHPADS.store(mask, core::sync::atomic::Ordering::Release);
 }
@@ -250,7 +271,8 @@ static POLL_DEBUG: Spinlock<[PollDebug; 4]> = Spinlock::new([
 /// Called from the USB poll thread at ~10ms intervals.
 pub fn poll_all() {
     let mut devs = HID_DEVICES.lock();
-    for (idx, dev) in devs.iter_mut().enumerate() {
+    for idx in 0..devs.len() {
+        let dev = &mut devs[idx];
         let mut buf = [0u8; 1024];
         let max = (dev.int_max_packet as usize).min(buf.len());
 
@@ -277,21 +299,27 @@ pub fn poll_all() {
                         );
                     }
                 }
+                let others = devs
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != idx)
+                    .fold(0, |mask, (_, d)| mask | d.buttons);
+                let dev = &mut devs[idx];
+                let mut previous = others | dev.buttons;
                 match dev.hid_type {
                     HidType::Keyboard if n >= 8 => {
-                        let mut report = [0u8; 8];
-                        report.copy_from_slice(&buf[..8]);
-                        parse_keyboard_report(&report, &mut dev.prev_keys);
+                        HELD.lock().update(&mut dev.keyboard, &buf[..n], emit_key);
                     }
                     HidType::Mouse => {
                         if n >= 3 {
                             let dz = if n >= 4 { -(buf[3] as i8 as i32) } else { 0 };
+                            dev.buttons = buf[0] & 7;
                             crate::drivers::input::mouse::inject_relative(
                                 buf[1] as i8 as i32,
                                 buf[2] as i8 as i32,
                                 dz,
-                                buf[0],
-                                &mut dev.buttons,
+                                others | dev.buttons,
+                                &mut previous,
                             );
                         }
                     }
@@ -304,6 +332,8 @@ pub fn poll_all() {
                             continue;
                         };
                         use crate::drivers::input::mouse;
+                        dev.buttons = buttons & 7;
+                        let buttons = others | dev.buttons;
                         if p.kind == Kind::Tablet {
                             mouse::inject_absolute(
                                 x,
@@ -314,12 +344,12 @@ pub fn poll_all() {
                                     middle: buttons & 4 != 0,
                                 },
                             );
-                            dev.buttons = buttons;
+                            previous = buttons;
                             if dz != 0 {
-                                mouse::inject_relative(0, 0, dz, buttons, &mut dev.buttons);
+                                mouse::inject_relative(0, 0, dz, buttons, &mut previous);
                             }
                         } else {
-                            mouse::inject_relative(x, y, dz, buttons, &mut dev.buttons);
+                            mouse::inject_relative(x, y, dz, buttons, &mut previous);
                         }
                     }
                     _ => {}
@@ -343,6 +373,9 @@ pub fn poll_all() {
                 }
             }
             Err(_e) => {
+                if let Some(pointer) = dev.pointer.as_mut() {
+                    pointer.reset_motion();
+                }
                 if idx < 4 {
                     let mut dbg = POLL_DEBUG.lock();
                     dbg[idx].err_count += 1;
@@ -519,56 +552,21 @@ fn hid_usage_to_scancode(usage: u8) -> Option<(u8, bool)> {
     }
 }
 
-/// Track previous modifier state for press/release detection.
-static PREV_MODIFIERS: Spinlock<u8> = Spinlock::new(0);
-
-/// Parse a boot keyboard report (8 bytes) and inject key events into the
-/// PS/2 keyboard pipeline. `prev_keys` tracks previously pressed keys to
-/// detect press/release transitions.
-fn parse_keyboard_report(report: &[u8; 8], prev_keys: &mut [u8; 6]) {
-    let modifiers = report[0];
-    let keys = &report[2..8];
-
-    // Handle modifier key changes
-    let mut prev_mods = PREV_MODIFIERS.lock();
-    let changed_mods = modifiers ^ *prev_mods;
-    for &(bit, scancode, needs_e0) in &MOD_SCANCODES {
-        if changed_mods & bit != 0 {
-            if needs_e0 {
-                crate::drivers::input::keyboard::handle_scancode(0xE0);
-            }
-            if modifiers & bit != 0 {
-                crate::drivers::input::keyboard::handle_scancode(scancode);
-            } else {
-                crate::drivers::input::keyboard::handle_scancode(scancode | 0x80);
-            }
+fn emit_key(usage: u8, down: bool) {
+    let code = if (224..=231).contains(&usage) {
+        let bit = 1 << (usage - 224);
+        MOD_SCANCODES
+            .iter()
+            .find(|m| m.0 == bit)
+            .map(|m| (m.1, m.2))
+    } else {
+        hid_usage_to_scancode(usage)
+    };
+    if let Some((scancode, extended)) = code {
+        use crate::drivers::input::keyboard::handle_scancode;
+        if extended {
+            handle_scancode(0xE0);
         }
+        handle_scancode(if down { scancode } else { scancode | 0x80 });
     }
-    *prev_mods = modifiers;
-
-    // Detect released keys (in prev but not in current)
-    for &prev in prev_keys.iter() {
-        if prev != 0 && !keys.contains(&prev) {
-            if let Some((scancode, needs_e0)) = hid_usage_to_scancode(prev) {
-                if needs_e0 {
-                    crate::drivers::input::keyboard::handle_scancode(0xE0);
-                }
-                crate::drivers::input::keyboard::handle_scancode(scancode | 0x80);
-            }
-        }
-    }
-
-    // Detect pressed keys (in current but not in prev)
-    for &key in keys.iter() {
-        if key != 0 && !prev_keys.contains(&key) {
-            if let Some((scancode, needs_e0)) = hid_usage_to_scancode(key) {
-                if needs_e0 {
-                    crate::drivers::input::keyboard::handle_scancode(0xE0);
-                }
-                crate::drivers::input::keyboard::handle_scancode(scancode);
-            }
-        }
-    }
-
-    prev_keys.copy_from_slice(keys);
 }

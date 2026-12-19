@@ -81,30 +81,7 @@ impl Camera {
                 w_length: data.len() as u16,
             };
             if request == 1 {
-                // Class SET_CUR has an OUT data stage and an IN status stage.
-                // Keep the entire sequence under the same controller lock.
-                unsafe {
-                    core::ptr::copy_nonoverlapping(data.as_ptr(), ctrl.data.ptr(), data.len());
-                }
-                let td = [
-                    Trb {
-                        param: unsafe {
-                            core::ptr::read_unaligned(&setup as *const _ as *const u64)
-                        },
-                        status: 8,
-                        ctrl: TRB_SETUP_STAGE << 10 | TRB_IDT | 2 << 16,
-                    },
-                    Trb {
-                        param: ctrl.data.0,
-                        status: data.len() as u32,
-                        ctrl: TRB_DATA_STAGE << 10,
-                    },
-                    Trb {
-                        ctrl: TRB_STATUS_STAGE << 10 | TRB_IOC | TRB_DIR_IN,
-                        ..Trb::default()
-                    },
-                ];
-                ctrl.transfer(idx, 1, &td, data.len()).ok()
+                ctrl.control_out(idx, &setup, data).ok()
             } else {
                 let received = ctrl.control(idx, &setup).ok()?;
                 if received.len() != data.len() {

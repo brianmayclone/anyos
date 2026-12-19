@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Descriptor and packet fixtures only. No USB controller or media capture.
-#[path = "../../kernel/src/drivers/usb/media.rs"]
+#[path = "../../drivers/usb/media.rs"]
 mod media;
 use media::{discover, RECORD};
 fn config(parts: &[&[u8]]) -> Vec<u8> {
@@ -215,4 +215,44 @@ fn bulk_commit_requires_a_bounded_negotiated_reply() {
             assert_eq!(s.frame_size(), 6);
         }
     }
+}
+
+#[test]
+fn reconnect_and_bad_endpoint_modes() {
+    let mut buffer = [0; RECORD];
+    let input = config(&[AUDIO, GENERAL, PCM, MIC]);
+    assert_eq!(discover(&input, &mut buffer), 1);
+    assert_eq!(buffer[0], 2);
+    assert_eq!(discover(&config(&[]), &mut buffer), 0);
+    assert_eq!(
+        discover(&config(&[AUDIO, GENERAL, PCM, SPK]), &mut buffer),
+        1
+    );
+    assert_eq!(buffer[0], 3);
+    for general in [&[3, 36, 1][..], &[7, 36, 1, 1, 0, 3, 0]] {
+        assert_eq!(
+            discover(&config(&[AUDIO, GENERAL, PCM, general, MIC]), &mut buffer),
+            0
+        );
+    }
+    for endpoint in [
+        &[7, 5, 129, 1, 0, 4, 0][..],
+        &[7, 5, 129, 1, 0, 28, 1],
+        &[7, 5, 129, 2, 0, 10, 1],
+    ] {
+        assert_eq!(
+            discover(
+                &config(&[VIDEO, HEADER, JPEG, FRAME, ALT, endpoint]),
+                &mut buffer
+            ),
+            0
+        );
+    }
+    assert_eq!(
+        discover(
+            &config(&[VIDEO, HEADER, JPEG, &[3, 36, 6], FRAME, BULK]),
+            &mut buffer
+        ),
+        0
+    );
 }

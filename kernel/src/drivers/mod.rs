@@ -59,6 +59,7 @@ pub mod textcon;
 #[cfg(target_arch = "x86_64")]
 pub mod thermal;
 #[cfg(target_arch = "x86_64")]
+#[path = "../../../drivers/usb/mod.rs"]
 pub mod usb;
 #[cfg(target_arch = "x86_64")]
 pub mod vga_text;

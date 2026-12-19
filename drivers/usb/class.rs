@@ -5,6 +5,7 @@
 pub(super) enum Class {
     Audio,
     Serial,
+    Rndis,
     Ethernet,
     Hid,
     Printer,
@@ -21,7 +22,8 @@ impl Class {
     pub(super) fn identify(class: u8, subclass: u8, protocol: u8) -> Self {
         match (class, subclass, protocol) {
             (1, _, _) => Self::Audio,
-            (2, 2, _) => Self::Serial,
+            (2, 2, 0..=6) => Self::Serial,
+            (2, 2, 0xff) => Self::Rndis,
             (2, 6, _) => Self::Ethernet,
             (3, _, _) => Self::Hid,
             (7, 1, 1 | 2) => Self::Printer,
@@ -39,6 +41,7 @@ impl Class {
         match self {
             Self::Audio => "USB Audio",
             Self::Serial => "CDC ACM",
+            Self::Rndis => "RNDIS",
             Self::Ethernet => "CDC ECM",
             Self::Hid => "HID",
             Self::Printer => "Printer",

@@ -1,7 +1,7 @@
 //! Run from the repository root with rustc --edition 2021 --test.
-#[path = "../../kernel/src/drivers/usb/xhci/poll.rs"]
+#[path = "../../drivers/usb/xhci/poll.rs"]
 mod poll;
-#[path = "../../kernel/src/drivers/usb/cdc_ecm/layout.rs"]
+#[path = "../../drivers/usb/cdc_ecm/layout.rs"]
 mod ecm;
 #[path = "../../libs/libwifi/src/iwl_firmware.rs"]
 mod iwl;

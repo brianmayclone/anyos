@@ -1,14 +1,28 @@
-//! Select an ECM function by its Union descriptor. A composite device may
+//! Select a CDC function by its Union descriptor. A composite device may
 //! expose additional, unrelated CDC data interfaces (e.g. serial ports).
 #[derive(Debug, PartialEq)]
-pub(super) struct Function {
+pub(crate) struct Function {
+    pub line_control: bool,
     pub mac_index: u8,
     pub data: u8,
     pub alternate: u8,
 }
 
-pub(super) fn select(raw: &[u8], control: u8) -> Option<Function> {
-    let mut mac = None;
+pub(crate) fn select(raw: &[u8], control: u8) -> Option<Function> {
+    select_function(raw, control, 6)
+}
+
+pub(crate) fn serial(raw: &[u8], control: u8) -> Option<Function> {
+    select_function(raw, control, 2)
+}
+
+fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
+    let mut mac = if subclass == 2 { Some(0) } else { None };
+    let mut fallback = None;
+    let mut matched = false;
+    let mut line_control = false;
+    let mut functions = 0;
+    let mut data_count = 0;
     let mut slave = None;
     let mut current = false;
     let mut buf = raw;
@@ -19,13 +33,35 @@ pub(super) fn select(raw: &[u8], control: u8) -> Option<Function> {
         }
         let d = buf.get(..n)?;
         match d[1] {
-            4 => current = n >= 9 && d[2] == control && d[3] == 0 && d[5..7] == [2, 6],
-            0x24 if current && n >= 5 && d[2] == 6 && d[3] == control => {
+            4 => {
+                if n < 9 {
+                    return None;
+                }
+                if d[3] == 0 && d[5] == 10 {
+                    fallback = Some(d[2]);
+                    data_count += 1;
+                }
+                if d[3] == 0 && d[5] == 2 {
+                    functions += 1;
+                }
+                current = d[2] == control
+                    && d[3] == 0
+                    && d[5..7] == [2, subclass]
+                    && (subclass != 2 || d[7] <= 6);
+                matched |= current;
+            }
+            0x24 if subclass == 2 && current && n >= 4 && d[2] == 2 => {
+                line_control = d[3] & 2 != 0;
+            }
+            0x24 if current && n >= 3 && d[2] == 6 => {
+                if n != 5 || d[3] != control || d[4] == control {
+                    return None;
+                }
                 if slave.replace(d[4]).is_some() {
                     return None;
                 }
             }
-            0x24 if current && n >= 13 && d[2] == 15 && d[3] != 0 => {
+            0x24 if subclass == 6 && current && n >= 13 && d[2] == 15 && d[3] != 0 => {
                 if mac.replace(d[3]).is_some() {
                     return None;
                 }
@@ -34,7 +70,20 @@ pub(super) fn select(raw: &[u8], control: u8) -> Option<Function> {
         }
         buf = &buf[n..];
     }
-    let data = slave?;
+    if !matched {
+        return None;
+    }
+    let data = match slave {
+        Some(id) => id,
+        None if subclass == 2
+            && functions == 1
+            && data_count == 1
+            && fallback == control.checked_add(1) =>
+        {
+            fallback?
+        }
+        _ => return None,
+    };
     let mut alternate = None;
     let mut mask = 0;
     buf = raw;
@@ -49,7 +98,10 @@ pub(super) fn select(raw: &[u8], control: u8) -> Option<Function> {
                     alternate = Some(d[3]);
                 }
             }
-            5 if current && n >= 7 && d[3] & 3 == 2 && d[2] & 15 != 0 => {
+            5 if current && n >= 7 && d[3] & 3 == 2 => {
+                if d[2] & 0x70 != 0 || d[2] & 15 == 0 {
+                    return None;
+                }
                 let mps = u16::from_le_bytes([d[4], d[5]]);
                 if !(1..=1024).contains(&mps) {
                     return None;
@@ -57,6 +109,7 @@ pub(super) fn select(raw: &[u8], control: u8) -> Option<Function> {
                 mask |= 1 << (d[2] >> 7);
                 if mask == 3 {
                     return Some(Function {
+                        line_control,
                         mac_index: mac?,
                         data,
                         alternate: alternate?,
@@ -87,6 +140,7 @@ mod tests {
         assert_eq!(
             select(&raw, 0),
             Some(Function {
+                line_control: false,
                 mac_index: 7,
                 data: 3,
                 alternate: 1

@@ -163,8 +163,12 @@ pub fn discover(raw: &[u8], out: &mut [u8]) -> usize {
                 is_pcm = false;
             }
             0x24 if video_stream && n >= 3 => match b[2] {
-                1 if n >= 13 => expected_ep = b[6],
-                4 | 6 if n >= 5 => {
+                1 => {
+                    expected_ep = if n >= 13 { b[6] } else { 0 };
+                    format = 0;
+                    mode = None;
+                }
+                4 | 6 if n >= 5 && b[4] != 0 => {
                     index = b[3];
                     format = if b[2] == 6 && n >= 11 {
                         1
@@ -178,14 +182,16 @@ pub fn discover(raw: &[u8], out: &mut [u8]) -> usize {
                         0
                     };
                 }
+                4 | 6 => format = 0,
                 5 | 7 if mode.is_none() && matches!((format, b[2]), (1, 7) | (2, 5)) => {
                     mode = video(b, format, index);
                 }
                 _ => {}
             },
             0x24 if audio_stream && n >= 3 => {
-                if b[2] == 1 && n >= 7 {
-                    is_pcm = word(b, 5) == 1;
+                if b[2] == 1 {
+                    mode = None;
+                    is_pcm = n >= 7 && word(b, 5) == 1;
                 }
                 if b[2] == 2 && is_pcm {
                     mode = pcm(b);
@@ -195,7 +201,17 @@ pub fn discover(raw: &[u8], out: &mut [u8]) -> usize {
                 let Some(mut m) = mode else { continue };
                 let ep = b[2];
                 let kind = b[3] & 3;
-                let packet = word(b, 4) & 0x7ff;
+                let encoded = word(b, 4);
+                // Bits 11..12 encode extra high-speed isochronous
+                // transactions. Bulk endpoints may not set these bits.
+                if encoded & 0xe000 != 0
+                    || encoded & 0x1800 == 0x1800
+                    || (kind == 2 && encoded & 0x1800 != 0)
+                    || (kind == 1 && !(1..=16).contains(&b[6]))
+                {
+                    continue;
+                }
+                let packet = encoded & 0x7ff;
                 if packet == 0 || packet > 1024 || ep & 15 == 0 || ep & 0x70 != 0 {
                     continue;
                 }

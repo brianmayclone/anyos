@@ -1,11 +1,14 @@
 //! USB CDC-ACM (Abstract Control Model) serial driver.
 //!
-//! Supports USB serial adapters (FTDI, CP2102, CH340 in CDC mode, etc.)
-//! using Communication Device Class with ACM subclass (class 0x02, subclass 0x02).
+//! Supports serial interfaces declaring CDC-ACM. Vendor-specific UARTs
+//! require their own drivers.
 //! Registers as `/dev/ttyUSB{N}` character device via HAL.
 
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
-use crate::memory::physical;
+use crate::memory::{address::PhysAddr, physical, physmap};
+fn dma_ptr(addr: u64) -> *mut u8 {
+    physmap::phys_to_virt_or_identity(PhysAddr::new(addr))
+}
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
@@ -71,13 +74,13 @@ struct CdcAcmDevice {
     toggle_out: u8,
     bounce_phys: u64,
     rx_ring: RxRingBuffer,
-    tty_index: u8,
+    tty_index: u32,
 }
 
 static CDC_ACM_DEVICES: Spinlock<Vec<CdcAcmDevice>> = Spinlock::new(Vec::new());
-static NEXT_TTY_INDEX: Spinlock<u8> = Spinlock::new(0);
+static NEXT_TTY_INDEX: Spinlock<u32> = Spinlock::new(0);
 
-fn alloc_tty_index() -> u8 {
+fn alloc_tty_index() -> u32 {
     let mut idx = NEXT_TTY_INDEX.lock();
     let i = *idx;
     *idx = idx.wrapping_add(1);
@@ -94,33 +97,17 @@ fn set_line_coding(dev: &CdcAcmDevice) -> Result<(), &'static str> {
         0x00, // no parity
         0x08, // 8 data bits
     ];
-    // Copy payload to DMA buffer
-    unsafe {
-        core::ptr::copy_nonoverlapping(payload.as_ptr(), dev.bounce_phys as *mut u8, 7);
+    if dev.controller != ControllerType::Xhci {
+        return Err("CDC-ACM: control OUT not supported");
     }
-
-    // SET_LINE_CODING is a data-OUT control transfer; we use hid_control_transfer
-    // which handles the data phase via the controller's data buffer.
-    // For no-data, w_length=0 is fine. For data-OUT to work correctly,
-    // send as no-data (most CDC devices accept SET_LINE_CODING without data phase
-    // if wLength=0, or we rely on the default).
     let setup = SetupPacket {
         bm_request_type: 0x21, // Host-to-device, Class, Interface
         b_request: SET_LINE_CODING,
         w_value: 0,
         w_index: dev.comm_iface as u16,
-        w_length: 0, // Some devices ignore line coding entirely
+        w_length: payload.len() as u16,
     };
-    let _ = super::hid_control_transfer(
-        dev.usb_addr,
-        dev.controller,
-        dev.speed,
-        dev.max_packet,
-        &setup,
-        false,
-        0,
-    );
-    Ok(())
+    super::xhci::class_control_out(dev.usb_addr, &setup, &payload)
 }
 
 fn set_control_line_state(dev: &CdcAcmDevice, dtr: bool, rts: bool) -> Result<(), &'static str> {
@@ -132,7 +119,7 @@ fn set_control_line_state(dev: &CdcAcmDevice, dtr: bool, rts: bool) -> Result<()
         w_index: dev.comm_iface as u16,
         w_length: 0,
     };
-    let _ = super::hid_control_transfer(
+    super::hid_control_transfer(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -140,14 +127,14 @@ fn set_control_line_state(dev: &CdcAcmDevice, dtr: bool, rts: bool) -> Result<()
         &setup,
         false,
         0,
-    );
+    )?;
     Ok(())
 }
 
 // ── Read/Write ───────────────────────────────────
 
 /// Read available data from a CDC-ACM device's RX buffer.
-pub fn read_data(tty_index: u8, buf: &mut [u8]) -> Result<usize, &'static str> {
+pub fn read_data(tty_index: u32, buf: &mut [u8]) -> Result<usize, &'static str> {
     let mut devs = CDC_ACM_DEVICES.lock();
     let dev = devs
         .iter_mut()
@@ -157,7 +144,7 @@ pub fn read_data(tty_index: u8, buf: &mut [u8]) -> Result<usize, &'static str> {
 }
 
 /// Write data to a CDC-ACM device via bulk OUT.
-pub fn write_data(tty_index: u8, data: &[u8]) -> Result<usize, &'static str> {
+pub fn write_data(tty_index: u32, data: &[u8]) -> Result<usize, &'static str> {
     let mut devs = CDC_ACM_DEVICES.lock();
     let dev = devs
         .iter_mut()
@@ -166,7 +153,7 @@ pub fn write_data(tty_index: u8, data: &[u8]) -> Result<usize, &'static str> {
 
     let to_send = data.len().min(4096);
     unsafe {
-        core::ptr::copy_nonoverlapping(data.as_ptr(), dev.bounce_phys as *mut u8, to_send);
+        core::ptr::copy_nonoverlapping(data.as_ptr(), dma_ptr(dev.bounce_phys), to_send);
     }
     super::bulk_transfer(
         dev.usb_addr,
@@ -191,13 +178,19 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     );
 
     // Find the companion Data Interface (class 0x0A)
-    let data_iface = match dev.interfaces.iter().find(|i| i.class == 0x0A) {
-        Some(di) => di,
-        None => {
-            crate::serial_verbose_println!("  CDC-ACM: no Data Interface (class 0x0A) found");
-            return;
-        }
+    let Some(function) = super::cdc_ecm::layout::serial(&dev.config_raw, iface.number) else {
+        return;
     };
+    let data_iface =
+        match dev.interfaces.iter().find(|i| {
+            i.class == 0x0A && i.number == function.data && i.alternate == function.alternate
+        }) {
+            Some(di) => di,
+            None => {
+                crate::serial_verbose_println!("  CDC-ACM: no Data Interface (class 0x0A) found");
+                return;
+            }
+        };
 
     // Find bulk IN and bulk OUT endpoints on the Data Interface
     let bulk_in = data_iface
@@ -226,8 +219,30 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         }
     };
 
+    if function.alternate != 0 {
+        let setup = SetupPacket {
+            bm_request_type: 1,
+            b_request: 11,
+            w_value: function.alternate.into(),
+            w_index: function.data.into(),
+            w_length: 0,
+        };
+        if super::hid_control_transfer(
+            dev.address,
+            dev.controller,
+            dev.speed,
+            dev.max_packet_size,
+            &setup,
+            false,
+            0,
+        )
+        .is_err()
+        {
+            return;
+        }
+    }
     // Allocate DMA bounce buffer
-    let bounce_phys = match physical::alloc_frame() {
+    let bounce_phys = match physical::alloc_frame_low() {
         Some(f) => f.as_u64(),
         None => {
             crate::serial_verbose_println!("  CDC-ACM: failed to allocate DMA page");
@@ -235,7 +250,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         }
     };
     unsafe {
-        core::ptr::write_bytes(bounce_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(dma_ptr(bounce_phys), 0, 4096);
     }
 
     let tty_index = alloc_tty_index();
@@ -259,8 +274,16 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     };
 
     // Send initial CDC control requests
-    let _ = set_line_coding(&acm_dev);
-    let _ = set_control_line_state(&acm_dev, true, true); // DTR + RTS
+    // Only send optional PSTN requests when bmCapabilities advertises
+    // them. Unsupported requests could stall EP0 on a composite device.
+    if function.line_control {
+        if (dev.controller == ControllerType::Xhci && set_line_coding(&acm_dev).is_err())
+            || set_control_line_state(&acm_dev, true, true).is_err()
+        {
+            physical::free_frame(PhysAddr::new(acm_dev.bounce_phys));
+            return;
+        }
+    }
 
     crate::serial_verbose_println!("  CDC-ACM: registered as /dev/ttyUSB{}", tty_index);
 
@@ -281,24 +304,30 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
 pub fn poll_all() {
     let mut devs = CDC_ACM_DEVICES.lock();
     for dev in devs.iter_mut() {
-        match super::bulk_transfer(
-            dev.usb_addr,
-            dev.controller,
-            dev.speed,
-            dev.ep_bulk_in,
-            dev.max_packet_in,
-            &mut dev.toggle_in,
-            dev.bounce_phys,
-            dev.max_packet_in as usize,
-        ) {
-            Ok(n) if n > 0 => unsafe {
-                let src = dev.bounce_phys as *const u8;
-                for i in 0..n {
-                    let byte = core::ptr::read_volatile(src.add(i));
-                    dev.rx_ring.push(byte);
-                }
-            },
-            _ => {}
+        let limit = usize::from(dev.max_packet_in);
+        if !(1..=1024).contains(&limit) {
+            continue;
+        }
+        let result = if dev.controller == ControllerType::Xhci {
+            let buffer = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.bounce_phys), 4096) };
+            super::xhci::poll_in(dev.usb_addr, dev.ep_bulk_in, buffer)
+        } else {
+            super::bulk_transfer(
+                dev.usb_addr,
+                dev.controller,
+                dev.speed,
+                dev.ep_bulk_in,
+                dev.max_packet_in,
+                &mut dev.toggle_in,
+                dev.bounce_phys,
+                limit,
+            )
+        };
+        if let Ok(n @ 1..=4096) = result {
+            let bytes = unsafe { core::slice::from_raw_parts(dma_ptr(dev.bounce_phys), n) };
+            for &byte in bytes {
+                dev.rx_ring.push(byte);
+            }
         }
     }
 }
@@ -306,11 +335,12 @@ pub fn poll_all() {
 /// Disconnect handler for hot-unplug.
 pub fn disconnect(port: u8, controller: ControllerType) {
     let mut devs = CDC_ACM_DEVICES.lock();
-    if let Some(idx) = devs
+    while let Some(idx) = devs
         .iter()
         .position(|d| d.port == port && d.controller == controller)
     {
         let dev = devs.remove(idx);
+        physical::free_frame(PhysAddr::new(dev.bounce_phys));
         crate::serial_verbose_println!("  CDC-ACM: /dev/ttyUSB{} removed", dev.tty_index);
     }
 }
@@ -320,7 +350,7 @@ pub fn disconnect(port: u8, controller: ControllerType) {
 use crate::drivers::hal::{Driver, DriverError, DriverType};
 
 struct CdcAcmHalDriver {
-    tty_index: u8,
+    tty_index: u32,
 }
 
 impl Driver for CdcAcmHalDriver {
