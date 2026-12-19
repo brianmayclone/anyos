@@ -114,6 +114,7 @@ fn compute_sibling_ids(
 /// prototype rather than per-instance.  The methods read `vm.current_this`
 /// at call time, so they work identically whether found on instance or prototype.
 pub fn populate_element_prototype(proto: &JsValue) {
+    install_tree_getters(proto, true);
     use libjs::vm::native_fn;
     proto.set_property(String::from("isConnected"), JsValue::Bool(true));
     install_event_handler_accessors_value(proto);
@@ -296,6 +297,7 @@ pub(super) fn install_event_target(obj: &mut JsObject) {
 }
 
 pub fn populate_node_prototype(proto: &JsValue) {
+    install_tree_getters(proto, false);
     proto.set_property("contains".into(), native_fn("contains", el_contains));
     proto.set_property("getRootNode".into(), native_fn("getRootNode", el_get_root_node));
     proto.set_property("isEqualNode".into(), native_fn("isEqualNode", el_is_equal_node));
@@ -319,6 +321,67 @@ pub fn populate_node_prototype(proto: &JsValue) {
         native_fn("replaceChild", el_replace_child),
     );
     install_reflected_accessors_value(proto, NODE_REFLECTED_PROPERTIES);
+}
+
+// DOM libraries save descriptors before installing their own accessors.
+// getter.call(node) has no current property name, so bind it per descriptor.
+fn install_tree_getters(proto: &JsValue, element: bool) {
+    let JsValue::Object(obj) = proto else { return };
+    let mut obj = obj.borrow_mut();
+    macro_rules! getter {
+        ($name:literal, $read:ident) => {{
+            let f = native_fn(concat!("get ", $name), |vm, _| {
+                let current = vm.current_this.get_property($name);
+                if !current.is_undefined() {
+                    return current;
+                }
+                let saved = core::mem::replace(&mut vm.current_property_name, $name.into());
+                let result = $read(vm, &[]);
+                vm.current_property_name = saved;
+                result
+            });
+            obj.properties.insert($name.into(), Property::accessor(Some(f), None));
+        }};
+    }
+    if element {
+        getter!("children", el_lazy_children);
+        getter!("childElementCount", el_lazy_children);
+        getter!("firstElementChild", el_lazy_children);
+        getter!("lastElementChild", el_lazy_children);
+        getter!("previousElementSibling", el_tree_link);
+        getter!("nextElementSibling", el_tree_link);
+    } else {
+        getter!("childNodes", el_lazy_children);
+        getter!("firstChild", el_lazy_children);
+        getter!("lastChild", el_lazy_children);
+        getter!("parentNode", el_tree_link);
+        getter!("parentElement", el_tree_link);
+        getter!("previousSibling", el_tree_link);
+        getter!("nextSibling", el_tree_link);
+    }
+    obj.invalidate_shape();
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn tree_getters_are_callable_on_parsed_and_live_nodes() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main>text<span></span></main>");
+    page.execute_js(&[String::from(r#"
+        const first = Object.getOwnPropertyDescriptor(Node.prototype, "firstChild");
+        const last = Object.getOwnPropertyDescriptor(Node.prototype, "lastChild").get;
+        const next = Object.getOwnPropertyDescriptor(Node.prototype, "nextSibling").get;
+        const parent = Object.getOwnPropertyDescriptor(Node.prototype, "parentNode").get;
+        const element = Object.getOwnPropertyDescriptor(Element.prototype, "firstElementChild").get;
+        const m = document.querySelector("main");
+        const s = document.querySelector("span");
+        console.log(first.configurable, next.call(first.get.call(m)) === s,
+                    element.call(m) === s, parent.call(s) === m);
+        const child = document.createElement("section");
+        m.appendChild(child);
+        console.log(last.call(m) === child, next.call(s) === child, parent.call(child) === m);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true true true true true true true");
 }
 
 const CHILD_PROPERTIES: &[&str] = &[
