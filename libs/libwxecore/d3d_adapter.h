@@ -23,6 +23,7 @@ _Static_assert(sizeof(AdapterDesc) == 304 && sizeof(AdapterDesc1) == 312 &&
 typedef struct {
     Object adapter, factory;
     int gpu;
+    Object *parent;
 } DxBackend;
 static const void *const dx_adapter_methods[11];
 static const void *const dx_factory_methods[14];
@@ -33,18 +34,35 @@ static DxBackend dx_backends[] = {
 static unsigned dx_backend_release(Object *o) {
     return __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
 }
+// A directly created factory embeds a snapshot of the usable adapters.
+// Each outstanding adapter reference pins its factory. The factory owns no
+// adapter references, so releasing the final adapter can free both objects.
+static unsigned dx_adapter_retain(Object *o) {
+    Object *parent = ((DxBackend *)o)->parent;
+    if (parent) retain(parent);
+    return retain(o);
+}
+static unsigned dx_adapter_release(Object *o) {
+    Object *parent = ((DxBackend *)o)->parent;
+    unsigned n = dx_backend_release(o);
+    if (parent) release(parent);
+    return n;
+}
+static Object *dx_factory_of(DxBackend *backend) {
+    return backend->parent ? backend->parent : &backend->factory;
+}
 static Hr dx_adapter_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return POINTER;
     if (!matches(iid, &unknown) && !matches(iid, &object) &&
         !matches(iid, &dx_adapter_id) && !matches(iid, &dx_adapter1_id)) return NO_INTERFACE;
-    retain(o);
+    dx_adapter_retain(o);
     *out = o;
     return 0;
 }
 static Hr dx_adapter_parent(DxBackend *backend, const Guid *iid, void **out) {
-    return query(&backend->factory, iid, out);
+    return query(dx_factory_of(backend), iid, out);
 }
 static Hr dx_adapter_desc(DxBackend *backend, AdapterDesc *out) {
     if (!out) return INVALID_CALL;
@@ -74,13 +92,50 @@ static Hr dx_factory_enum(Object *f, unsigned index, void **out) {
     return dx_adapter_query(&backend->adapter, &dx_adapter_id, out);
 }
 static const void *const dx_adapter_methods[] = {
-    dx_adapter_query, retain, dx_backend_release, private_data, private_interface,
+    dx_adapter_query, dx_adapter_retain, dx_adapter_release, private_data, private_interface,
     read_data, dx_adapter_parent, enumerate, dx_adapter_desc, dx_driver_support, dx_adapter_desc1
 };
 static const void *const dx_factory_methods[] = {
     query, retain, dx_backend_release, private_data, private_interface, read_data, parent,
     dx_factory_enum, associate, association, swapchain, software, dx_factory_enum, current
 };
+
+typedef struct {
+    Object base;
+    unsigned count;
+    DxBackend adapters[2];
+} AdapterList;
+static Hr list_adapter(AdapterList *list, unsigned index, void **out) {
+    if (!out) return INVALID_CALL;
+    *out = NULL;
+    if (index >= list->count) return NOT_FOUND;
+    return dx_adapter_query(&list->adapters[index].adapter,&dx_adapter1_id,out);
+}
+static const void *const list_methods[] = {
+    query, retain, release, private_data, private_interface, read_data, parent,
+    list_adapter, associate, association, swapchain, software, list_adapter, current
+};
+static int d3d_gpu_available(void);
+__declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
+    if (!out) return INVALID_CALL;
+    *out = NULL;
+    if (!id) return INVALID_CALL;
+    AdapterList *list = HeapAlloc(GetProcessHeap(),8,sizeof *list);
+    if (!list) return NO_MEMORY;
+    list->base = (Object){list_methods,1};
+    Hr hr = query(&list->base,id,out);
+    if (!hr) {
+        list->count = d3d_gpu_available() ? 2 : 1;
+        for (unsigned i = 0; i < list->count; ++i) {
+            DxBackend *b = list->adapters+i;
+            b->adapter.methods = dx_adapter_methods;
+            b->gpu = i+1 < list->count;
+            b->parent = &list->base;
+        }
+    }
+    release(&list->base);
+    return hr;
+}
 
 // IDXGIDevice is a tear-off of ID3D11Device. Both sides return the original
 // ID3D11Device pointer for IUnknown and share its one lifetime.
@@ -93,7 +148,7 @@ static Hr dx_device_query(Object *dx, const Guid *iid, void **out) {
 static unsigned dx_device_retain(Object *dx) { return retain(&dx_owner(dx)->base); }
 static unsigned dx_device_release(Object *dx) { return release(&dx_owner(dx)->base); }
 static Hr dx_device_parent(Object *dx, const Guid *iid, void **out) {
-    return dx_adapter_query(&dx_backends[dx_owner(dx)->gpu].adapter, iid, out);
+    return dx_adapter_query(dx_owner(dx)->adapter, iid, out);
 }
 static Hr dx_get_adapter(Object *dx, void **out) {
     if (!out) return INVALID_CALL;

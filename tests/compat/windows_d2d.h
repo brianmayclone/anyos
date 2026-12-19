@@ -133,11 +133,25 @@ static int test_dxgi(void) {
         make(factory1, &f) || !f || D2_QUERY(f, factory, &copy) || copy != f ||
         D2_DROP(copy) != 1 || D2_QUERY(f, unknown, &copy) || copy != f || D2_DROP(copy) != 1)
         return 0;
-    for (unsigned slot = 7; slot <= 12; slot += 5) {
-        copy = (void *)1;
-        if (D2_FN(f, slot, unsigned, unsigned, D2Object **)(f, 0, &copy) != 0x887a0002 || copy)
-            return 0;
+    static const unsigned dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};
+    unsigned count = 0;
+    for (; count <= 2; ++count) {
+        D2Object *adapter = NULL, *dx, *device = NULL;
+        unsigned hr = D2_FN(f,12,unsigned,unsigned,D2Object **)(f,count,&adapter);
+        if (hr == 0x887a0002 && !adapter) break;
+        if (hr || !adapter || D2_FN(f,7,unsigned,unsigned,D2Object **)(f,count,&copy) ||
+            copy != adapter) return 0;
+        D2_DROP(copy);
+        if (create(adapter,0,0,0,NULL,0,7,(void **)&device,NULL,NULL) ||
+            D2_QUERY(device,dxgi,&dx)) return 0;
+        D2_DROP(device);
+        D2_DROP(adapter);
+        if (D2_FN(dx,7,unsigned,D2Object **)(dx,&copy) || copy != adapter ||
+            D2_DROP(dx) || D2_FN(copy,6,unsigned,const void *,D2Object **)(copy,factory1,&device) ||
+            device != f || D2_DROP(copy) || D2_DROP(device) != 1) return 0;
     }
+    if (!count || count > 2 || D2_FN(f,7,unsigned,unsigned,D2Object **)(f,count,&copy) != 0x887a0002 ||
+        copy) return 0;
     copy = (void *)1;
     return D2_FN(f, 13, int)(f) &&
            D2_FN(f, 11, unsigned, uintptr_t, D2Object **)(f, 0, &copy) == 0x887a0004 && !copy &&

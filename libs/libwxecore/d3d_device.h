@@ -8,6 +8,7 @@ typedef struct {
     Object base;
     Object immediate;
     Object dxgi;
+    Object *adapter;
     unsigned flags;
     int gpu;
     unsigned error;
@@ -141,9 +142,10 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         driver > 5 || (adapter && driver != 0) || (!adapter && driver == 0) ||
         ((driver == 4) != (module != 0)))
         return 0x80070057;
-    if (adapter == &dx_backends[0].adapter) driver = 5;
-    else if (adapter == &dx_backends[1].adapter) driver = 1;
-    else if (adapter || (driver != 1 && driver != 5)) return UNSUPPORTED;
+    if (adapter) {
+        if (((Object *)adapter)->methods != dx_adapter_methods) return UNSUPPORTED;
+        driver = ((DxBackend *)adapter)->gpu ? 1 : 5;
+    } else if (driver != 1 && driver != 5) return UNSUPPORTED;
     if (flags & 2) return 0x887a002d; // SDK component missing
     if (flags & ~0xa9u) return UNSUPPORTED;
     int compatible = !levels;
@@ -159,6 +161,8 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         clear_state(&d->immediate);
         d->flags = flags;
         d->gpu = driver == 1;
+        d->adapter = adapter ? adapter : &dx_backends[d->gpu].adapter;
+        dx_adapter_retain(d->adapter);
         if (context) {
             ctx_retain(&d->immediate);
             *context = &d->immediate;

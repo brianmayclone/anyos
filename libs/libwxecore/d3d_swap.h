@@ -179,7 +179,7 @@ __declspec(dllexport) Hr D3D11CreateDeviceAndSwapChain(void *adapter, unsigned d
     Hr hr = D3D11CreateDevice(adapter,driver,module,flags,levels,count,sdk,&dev,&level,
                               context ? &ctx : NULL);
     if (hr) return hr;
-    hr = swapchain(&dx_backends[d3d_uses_gpu(dev)].factory,dev,desc,swap);
+    hr = swapchain(dx_factory_of((DxBackend *)((D3DDevice *)dev)->adapter),dev,desc,swap);
     if (!hr && selected) *selected = level;
     if (!hr && context) *context = ctx;
     else if (ctx) ctx_release(ctx);

@@ -96,23 +96,6 @@ static int current(Object *f) {
     (void)f;
     return 1; // No hotplug-capable adapter provider in WXE yet.
 }
-static const void *const methods[] = {
-    query, retain, release, private_data, private_interface, read_data, parent,
-    enumerate, associate, association, swapchain, software, enumerate, current
-};
-
-__declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
-    if (!out) return INVALID_CALL;
-    *out = NULL;
-    if (!id) return INVALID_CALL;
-    Object *f = HeapAlloc(GetProcessHeap(), 0, sizeof(*f));
-    if (!f) return NO_MEMORY;
-    *f = (Object){methods, 1};
-    Hr hr = query(f, id, out);
-    release(f);
-    return hr;
-}
-
 // D3D10.1 has its own driver enumeration. Unlike D3D11, HARDWARE is 0,
 // SOFTWARE is 3 and the caller requests a single feature level.
 __declspec(dllexport) Hr D3D10CreateDevice1(void *adapter, unsigned driver, uintptr_t module,
