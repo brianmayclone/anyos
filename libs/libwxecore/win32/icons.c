@@ -460,6 +460,15 @@ uintptr_t WIN(LoadImageA, 24) LoadImageA(uintptr_t module, const char *name, u32
         return 0;
     return LoadImageW(module, (uintptr_t)name > 65535 ? label : (const u16 *)name, kind, w, h, flags);
 }
+#ifndef _M_IX86
+// Each call returns an independently owned bitmap at the resource's natural size.
+uintptr_t WIN(LoadBitmapW, 8) LoadBitmapW(uintptr_t module, const u16 *name) {
+    return LoadImageW(module, name, 0, 0, 0, 0);
+}
+uintptr_t WIN(LoadBitmapA, 8) LoadBitmapA(uintptr_t module, const char *name) {
+    return LoadImageA(module, name, 0, 0, 0, 0);
+}
+#endif
 uintptr_t WIN(LoadIconW, 8) LoadIconW(uintptr_t module, const u16 *key) { return load(module, key, 0, 0, 0x8040); }
 uintptr_t WIN(LoadIconA, 8) LoadIconA(uintptr_t module, const char *key) {
     return LoadImageA(module, key, 1, 0, 0, 0x8040);

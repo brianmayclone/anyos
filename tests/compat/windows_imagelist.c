@@ -17,7 +17,27 @@ API H ImageList_GetIcon(H, int, unsigned);
 API int ImageList_Remove(H, int);
 API int ImageList_SetIconSize(H, int, int);
 API int ImageList_Destroy(H);
+#ifdef _WIN64
+API H LoadBitmapA(H, const char *);
+API H LoadBitmapW(H, const uint16_t *);
+API int GetObjectW(H, int, void *);
+API int DeleteObject(H);
+static void check_bitmaps(void) {
+    H module = GetModuleHandleA(0);
+    H named = LoadBitmapW(module, L"LAYOUT"), copy = LoadBitmapA(module, "LAYOUT");
+    H numeric = LoadBitmapW(module, (const uint16_t *)303);
+    int info[8];
+    if (!named || !copy || named == copy || !numeric ||
+        GetObjectW(named, sizeof(info), info) != sizeof(info) || info[1] != 2 || info[2] != 1 ||
+        GetObjectW(numeric, sizeof(info), info) != sizeof(info) || info[1] != 1 || info[2] != 1 ||
+        LoadBitmapA(module, "NOTTHERE") || !DeleteObject(named) || !DeleteObject(copy) || !DeleteObject(numeric))
+        ExitProcess(24);
+}
+#endif
 void mainCRTStartup(void) {
+#ifdef _WIN64
+    check_bitmaps();
+#endif
     H lib = LoadLibraryA("comctl32.dll"), scaled = 0;
     int (__stdcall *load)(H, const uint16_t *, int, int, H *) = GetProcAddress(lib, (const char *)381);
     if (!lib || !load || load != GetProcAddress(lib, "LoadIconWithScaleDown") ||

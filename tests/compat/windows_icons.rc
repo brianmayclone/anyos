@@ -73,3 +73,14 @@ BEGIN
     40L, 2L, 2L, 1, 1, 0L, 0L, 0L, 0L, 1L, 0L,
     0x00000000L, 0x00000080L, 0x00000000L
 END
+// Named and integer RT_BITMAP resources for LoadBitmapA/W.
+LAYOUT 2
+BEGIN
+    40L, 2L, 1L, 1, 32, 0L, 8L, 0L, 0L, 0L, 0L,
+    0x00123456L, 0x00abcdefL
+END
+303 2
+BEGIN
+    40L, 1L, 1L, 1, 24, 0L, 4L, 0L, 0L, 0L, 0L,
+    0x00123456L
+END

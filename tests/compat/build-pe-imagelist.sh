@@ -19,7 +19,12 @@ make_imports() {
 build_imagelist() {
     local out=$1 target=$2 machine=$3 arch=$4
     make_imports kernel32 GetModuleHandleA@4 ExitProcess@4 GetProcAddress@8 LoadLibraryA@4
-    make_imports user32 LoadImageW@24 DestroyIcon@4
+    local -a bitmap=()
+    if [[ $machine == x64 ]]; then
+        bitmap=(LoadBitmapA@8 LoadBitmapW@8)
+        make_imports gdi32 GetObjectW@12 DeleteObject@4
+    fi
+    make_imports user32 LoadImageW@24 DestroyIcon@4 "${bitmap[@]}"
     make_imports comctl32 ImageList_Create@20 ImageList_GetIconSize@12 ImageList_GetImageCount@4 \
         ImageList_ReplaceIcon@12 ImageList_GetIcon@12 ImageList_Remove@8 ImageList_SetIconSize@12 ImageList_Destroy@4
     if [[ $machine == x86 ]]; then
