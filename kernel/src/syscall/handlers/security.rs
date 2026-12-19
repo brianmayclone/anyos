@@ -535,3 +535,20 @@ pub fn is_sessionhost(tid: u32) -> bool {
     let caller_pd = crate::task::scheduler::thread_page_directory(tid);
     sh_pd.is_some() && sh_pd == caller_pd
 }
+
+/// Only the trusted login process (still UID 0) needs directory configuration.
+/// No password is passed through this syscall.
+pub fn sys_directory_profile(uid: u32, ptr: u64, len: u32) -> u32 {
+    if crate::task::scheduler::current_thread_uid() != 0 || uid >= u16::MAX as u32 {
+        return u32::MAX;
+    }
+    if ptr == 0 && len == 0 {
+        return crate::task::users::lookup_uid(uid as u16)
+            .map(|user| user.directory_domain().is_some() as u32)
+            .unwrap_or(u32::MAX);
+    }
+    match crate::task::users::directory_profile(uid as u16) {
+        Some(data) if data.len() <= len as usize && copy_to_user_bytes(ptr, &data, data.len()) => data.len() as u32,
+        _ => u32::MAX,
+    }
+}

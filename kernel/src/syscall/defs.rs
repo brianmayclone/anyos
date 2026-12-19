@@ -52,6 +52,7 @@ pub const SYS_NET_CONFIG: u32 = 40;
 pub const SYS_NET_PING: u32 = 41;
 pub const SYS_NET_DHCP: u32 = 42;
 pub const SYS_NET_DNS: u32 = 43;
+pub const SYS_SMB_DFS: u32 = 721;
 pub const SYS_NET_ARP: u32 = 44;
 
 // Pipes (named IPC)
@@ -209,6 +210,7 @@ pub const SYS_ADDGROUP: u32 = 229;
 pub const SYS_DELGROUP: u32 = 230;
 pub const SYS_LISTGROUPS: u32 = 231;
 pub const SYS_GETUSERNAME: u32 = 232;
+pub const SYS_DIRECTORY_PROFILE: u32 = 722;
 pub const SYS_SET_IDENTITY: u32 = 233;
 pub const SYS_CHPASSWD: u32 = 234;
 pub const SYS_GETHOMEDIR: u32 = 235;

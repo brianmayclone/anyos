@@ -1225,3 +1225,17 @@ pub fn sys_tcp_connect_v6(params_ptr: u64) -> u32 {
     };
     crate::net::tcp::connect_v6(crate::net::types::Ipv6Addr(ip6), port, timeout_ticks)
 }
+
+/// Query only the caller-selected SMB server. The caller must approve any
+/// subsequent connection to a storage target independently.
+pub fn sys_smb_dfs(input: u64, len: usize, output: u64, capacity: usize) -> u32 {
+    if len <= 4 || capacity < 8 || output == 0 { return u32::MAX; }
+    let Some(request) = copy_user_bytes(input, len, 516) else { return u32::MAX; };
+    let Ok(path) = core::str::from_utf8(&request[4..]) else { return u32::MAX; };
+    let ip = [request[0], request[1], request[2], request[3]];
+    let Ok(data) = crate::fs::smbfs::SmbFs::dfs(ip, path) else { return u32::MAX; };
+    if data.len() > capacity || !copy_to_user_bytes(output, &data, capacity) {
+        return u32::MAX;
+    }
+    data.len() as u32
+}

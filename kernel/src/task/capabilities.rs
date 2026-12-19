@@ -120,6 +120,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_AUTHENTICATE
         | syscall::SYS_LISTUSERS
         | syscall::SYS_LISTGROUPS
+        | syscall::SYS_DIRECTORY_PROFILE
         | syscall::SYS_GETUSERNAME
         | syscall::SYS_SET_IDENTITY
         | syscall::SYS_TASK_LIMIT
@@ -181,6 +182,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_NET_PING6
         | syscall::SYS_NET_DHCP
         | syscall::SYS_NET_DNS
+        | syscall::SYS_SMB_DFS
         | syscall::SYS_NET_DNS6
         | syscall::SYS_NET_ARP
         | syscall::SYS_NET_POLL => CAP_NETWORK,

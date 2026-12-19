@@ -116,6 +116,48 @@ pub struct SmbFs {
 }
 
 impl SmbFs {
+    /// MS-SMB2 3.2.4.20.3. Only request referrals from the selected host.
+    /// No filesystem lock is held, and the IPC tree is never mounted.
+    pub fn dfs(ip: [u8; 4], path: &str) -> Result<Vec<u8>, FsError> {
+        if !path.starts_with('\\') || path.starts_with("\\\\") || path.len() > 512
+            || path.contains(['/', '\0']) {
+            return Err(FsError::InvalidPath);
+        }
+        let device = alloc::format!("//{}.{}.{}.{}/IPC$", ip[0], ip[1], ip[2], ip[3]);
+        let mut ipc = Self::connect(&device)?;
+        let result = ipc.get_referrals(path);
+        ipc.disconnect();
+        result
+    }
+
+    fn get_referrals(&mut self, path: &str) -> Result<Vec<u8>, FsError> {
+        const FSCTL_DFS_GET_REFERRALS: u32 = 0x00060194;
+        let mut body = vec![0; 56];
+        put_u16_le(&mut body[0..2], 57);
+        put_u32_le(&mut body[4..8], FSCTL_DFS_GET_REFERRALS);
+        body[8..24].fill(0xff);
+        put_u32_le(&mut body[24..28], 120);
+        let name = to_utf16le(path);
+        put_u32_le(&mut body[28..32], name.len() as u32 + 4);
+        put_u32_le(&mut body[44..48], 65536);
+        put_u32_le(&mut body[48..52], 1); // SMB2_0_IOCTL_IS_FSCTL
+        body.extend(3u16.to_le_bytes()); // MaxReferralLevel
+        body.extend(name);
+        body.extend([0, 0]);
+        let header = self.build_header(11);
+        let reply = self.transact(&header, &body)?;
+        if Self::response_status(&reply) != STATUS_SUCCESS || reply.len() < 112
+            || get_u16_le(&reply[64..]) != 49 || get_u32_le(&reply[68..]) != FSCTL_DFS_GET_REFERRALS {
+            return Err(FsError::IoError);
+        }
+        let start = get_u32_le(&reply[96..]) as usize;
+        let len = get_u32_le(&reply[100..]) as usize;
+        if start < 112 || !(8..=65536).contains(&len) || start > reply.len().saturating_sub(len) {
+            return Err(FsError::IoError);
+        }
+        Ok(reply[start..start + len].to_vec())
+    }
+
     /// Connect to an SMB server and mount a share.
     /// `device` format: `//ip_addr/share_name` (e.g. `//192.168.1.1/shared`)
     pub fn connect(device: &str) -> Result<Self, FsError> {
@@ -148,11 +190,11 @@ impl SmbFs {
             max_write_size: 65536,
         };
 
-        // SMB2 Negotiate
-        fs.negotiate()?;
-
-        // SMB2 Session Setup (anonymous/guest)
-        fs.session_setup()?;
+        // SMB2 negotiation and guest session setup.
+        if let Err(err) = fs.negotiate().and_then(|_| fs.session_setup()) {
+            fs.disconnect();
+            return Err(err);
+        }
 
         // SMB2 Tree Connect
         let tree_path = {
@@ -162,7 +204,10 @@ impl SmbFs {
             s.push_str(share_name);
             s
         };
-        fs.tree_connect(&tree_path)?;
+        if let Err(err) = fs.tree_connect(&tree_path) {
+            fs.disconnect();
+            return Err(err);
+        }
 
         crate::serial_verbose_println!("[SMBFS] Mounted //{}:{}/{}", ip_str, 445, share_name);
         Ok(fs)
@@ -229,22 +274,23 @@ impl SmbFs {
 
         // Send
         let sent = tcp::send(self.socket_id, &packet, SMB_TIMEOUT);
-        if sent == u32::MAX {
+        if sent as usize != packet.len() {
             crate::serial_verbose_println!("[SMBFS] send failed");
             return Err(FsError::IoError);
         }
 
         // Receive response: first read 4-byte NetBIOS header
         let mut nb_hdr = [0u8; 4];
-        let n = tcp::recv(self.socket_id, &mut nb_hdr, SMB_TIMEOUT);
-        if n == u32::MAX || n < 4 {
-            crate::serial_verbose_println!("[SMBFS] recv NetBIOS header failed (got {})", n);
-            return Err(FsError::IoError);
+        let mut offset = 0;
+        while offset < nb_hdr.len() {
+            let n = tcp::recv(self.socket_id, &mut nb_hdr[offset..], SMB_TIMEOUT) as usize;
+            if n == 0 || n > nb_hdr.len() - offset { return Err(FsError::IoError); }
+            offset += n;
         }
 
         let resp_len =
             ((nb_hdr[1] as usize) << 16) | ((nb_hdr[2] as usize) << 8) | (nb_hdr[3] as usize);
-        if resp_len == 0 || resp_len > 1024 * 1024 {
+        if nb_hdr[0] != 0 || resp_len < SMB2_HEADER_SIZE || resp_len > 1024 * 1024 {
             crate::serial_verbose_println!("[SMBFS] invalid response length: {}", resp_len);
             return Err(FsError::IoError);
         }
@@ -265,6 +311,11 @@ impl SmbFs {
             received += n as usize;
         }
 
+        if response[..4] != SMB2_MAGIC || get_u16_le(&response[4..]) != 64
+            || response[12..14] != header[12..14] || response[16] & 1 == 0
+            || response[24..32] != header[24..32] {
+            return Err(FsError::IoError);
+        }
         Ok(response)
     }
 
@@ -315,15 +366,19 @@ impl SmbFs {
             return Err(FsError::IoError);
         }
 
-        // Parse negotiate response for MaxReadSize, MaxWriteSize
-        // Response body starts at offset 64 (after header)
-        if resp.len() >= SMB2_HEADER_SIZE + 65 {
-            let body = &resp[SMB2_HEADER_SIZE..];
-            // Offset 32: MaxTransactSize(4), MaxReadSize(4), MaxWriteSize(4)
-            if body.len() >= 40 {
-                self.max_read_size = get_u32_le(&body[32..36]).min(1024 * 1024);
-                self.max_write_size = get_u32_le(&body[36..40]).min(1024 * 1024);
-            }
+        let negotiated = &resp[SMB2_HEADER_SIZE..];
+        if negotiated.len() < 64 || get_u16_le(negotiated) != 65
+            || get_u16_le(&negotiated[4..]) != 0x0202 {
+            return Err(FsError::IoError);
+        }
+        // Guest sessions cannot provide SMB signing.
+        if get_u16_le(&negotiated[2..]) & 2 != 0 {
+            return Err(FsError::PermissionDenied);
+        }
+        self.max_read_size = get_u32_le(&negotiated[32..]).min(65536);
+        self.max_write_size = get_u32_le(&negotiated[36..]).min(65536);
+        if self.max_read_size == 0 || self.max_write_size == 0 {
+            return Err(FsError::IoError);
         }
 
         crate::serial_verbose_println!(
@@ -453,7 +508,7 @@ impl SmbFs {
         put_u16_le(&mut body[0..2], 57); // StructureSize
         body[2] = 0; // SecurityFlags
         body[3] = 0; // RequestedOplockLevel
-        put_u32_le(&mut body[4..8], 0); // ImpersonationLevel
+        put_u32_le(&mut body[4..8], 2); // ImpersonationLevel
         put_u64_le(&mut body[8..16], 0); // SmbCreateFlags
         put_u64_le(&mut body[16..24], 0); // Reserved
         put_u32_le(&mut body[24..28], access_mask); // DesiredAccess
@@ -468,8 +523,8 @@ impl SmbFs {
         put_u32_le(&mut body[52..56], 0); // CreateContextsLength
         body.extend_from_slice(&path_u16);
 
-        // Pad to even if needed (path_u16 should already be even)
-        if body.len() % 2 != 0 {
+        // CREATE requires a Buffer byte even for the tree root.
+        if path_u16.is_empty() {
             body.push(0);
         }
 
@@ -626,8 +681,11 @@ impl SmbFs {
         let mut entries = Vec::new();
         let pattern = to_utf16le("*");
         let mut first = true;
+        let mut pages = 0;
 
         loop {
+            pages += 1;
+            if pages > 256 || entries.len() > 32768 { return Err(FsError::IoError); }
             let mut body = vec![0u8; 32];
             put_u16_le(&mut body[0..2], 33); // StructureSize
             body[2] = FILE_BOTH_DIR_INFORMATION; // FileInformationClass
@@ -636,17 +694,9 @@ impl SmbFs {
             body[8..24].copy_from_slice(file_id); // FileId
                                                   // FileNameOffset = 96 (header 64 + body 32)
             put_u16_le(&mut body[24..26], 96);
-            put_u16_le(
-                &mut body[26..28],
-                if first { pattern.len() as u16 } else { 0 },
-            ); // FileNameLength
+            put_u16_le(&mut body[26..28], pattern.len() as u16);
             put_u32_le(&mut body[28..32], 65536); // OutputBufferLength
-            if first {
-                body.push(0); // padding byte (StructureSize=33)
-                body.extend_from_slice(&pattern);
-            } else {
-                body.push(0); // padding byte
-            }
+            body.extend_from_slice(&pattern);
 
             let hdr = self.build_header(SMB2_QUERY_DIRECTORY);
             let resp = self.transact(&hdr, &body)?;
@@ -668,8 +718,8 @@ impl SmbFs {
             let out_offset = get_u16_le(&rbody[2..4]) as usize;
             let out_length = get_u32_le(&rbody[4..8]) as usize;
 
-            if out_offset < SMB2_HEADER_SIZE || out_offset + out_length > resp.len() {
-                break;
+            if out_offset < SMB2_HEADER_SIZE + 8 || out_length < 94 || out_offset + out_length > resp.len() {
+                return Err(FsError::IoError);
             }
 
             let dir_data = &resp[out_offset..out_offset + out_length];
@@ -705,7 +755,8 @@ impl SmbFs {
             let name = from_utf16le(name_bytes);
 
             // Skip . and ..
-            if name != "." && name != ".." {
+            if !name.is_empty() && name != "." && name != ".." && file_name_length % 2 == 0
+                && !name.contains(['/', '\\', '\0']) {
                 let file_type = if file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
                     FileType::Directory
                 } else {
@@ -724,7 +775,7 @@ impl SmbFs {
                 });
             }
 
-            if next_offset == 0 {
+            if next_offset < 94 + file_name_length {
                 break;
             }
             offset += next_offset;
@@ -828,9 +879,10 @@ impl SmbFs {
             FILE_NON_DIRECTORY_FILE,
         )?;
 
-        let data = self.smb2_read(&file_id, offset, buf.len() as u32)?;
+        let data = self.smb2_read(&file_id, offset, buf.len() as u32);
         let _ = self.smb2_close(&file_id);
 
+        let data = data?;
         let n = data.len().min(buf.len());
         buf[..n].copy_from_slice(&data[..n]);
         Ok(n)
@@ -848,10 +900,10 @@ impl SmbFs {
             FILE_NON_DIRECTORY_FILE,
         )?;
 
-        let written = self.smb2_write(&file_id, offset, data)?;
+        let written = self.smb2_write(&file_id, offset, data);
         let _ = self.smb2_close(&file_id);
 
-        Ok(written as usize)
+        Ok(written? as usize)
     }
 
     /// Read directory entries.
@@ -866,10 +918,10 @@ impl SmbFs {
             FILE_DIRECTORY_FILE,
         )?;
 
-        let entries = self.smb2_query_directory(&file_id)?;
+        let entries = self.smb2_query_directory(&file_id);
         let _ = self.smb2_close(&file_id);
 
-        Ok(entries)
+        entries
     }
 
     /// Create a new file or directory.
@@ -1013,19 +1065,8 @@ fn to_utf16le(s: &str) -> Vec<u8> {
 
 /// Convert UTF-16LE bytes to a String.
 fn from_utf16le(data: &[u8]) -> String {
-    let mut s = String::new();
-    let mut i = 0;
-    while i + 1 < data.len() {
-        let code = (data[i] as u16) | ((data[i + 1] as u16) << 8);
-        if code == 0 {
-            break;
-        }
-        if let Some(c) = char::from_u32(code as u32) {
-            s.push(c);
-        }
-        i += 2;
-    }
-    s
+    let words = data.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]]));
+    char::decode_utf16(words).collect::<Result<String, _>>().unwrap_or_default()
 }
 
 /// Normalize an SMB path: strip leading slashes, replace double slashes.

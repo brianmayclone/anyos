@@ -767,3 +767,15 @@ impl Drop for LxeStream {
         crate::fs::close(self.0);
     }
 }
+
+/// Query one SMB2 server for DFS storage referrals. No target is contacted.
+/// The path starts with a single backslash. Returns the MS-DFSC response size.
+pub fn smb_dfs(ip: [u8; 4], path: &str, response: &mut [u8]) -> Option<usize> {
+    if path.len() > 512 || response.is_empty() { return None; }
+    let mut request = [0u8; 516];
+    request[..4].copy_from_slice(&ip);
+    request[4..4 + path.len()].copy_from_slice(path.as_bytes());
+    let n = syscall4(SYS_SMB_DFS, request.as_ptr() as u64, (4 + path.len()) as u64,
+                     response.as_mut_ptr() as u64, response.len() as u64) as usize;
+    (n >= 8 && n <= response.len() && n <= 65536).then_some(n)
+}

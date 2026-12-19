@@ -1,0 +1,108 @@
+//! Exercise the real kernel SMB2 wire implementation against an isolated
+//! loopback server. Only the TCP transport and filesystem types are adapted.
+#![allow(dead_code)]
+extern crate alloc;
+#[macro_export]
+macro_rules! serial_verbose_println { ($($arg:tt)*) => { eprintln!($($arg)*) }; }
+mod net {
+    pub mod types {
+        pub struct Ipv4Addr(pub [u8; 4]);
+    }
+    pub mod tcp {
+        use std::{
+            io::{Read, Write},
+            net::TcpStream,
+            sync::Mutex,
+            time::Duration,
+        };
+        static STREAM: Mutex<Option<TcpStream>> = Mutex::new(None);
+        pub fn connect(ip: super::types::Ipv4Addr, port: u16, _: u32) -> u32 {
+            assert_eq!(ip.0, [127, 0, 0, 1]);
+            assert_eq!(port, 445);
+            let s = TcpStream::connect("127.0.0.1:15445").unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            *STREAM.lock().unwrap() = Some(s);
+            1
+        }
+        pub fn recv(_: u32, b: &mut [u8], _: u32) -> u32 {
+            let n = b.len().min(3);
+            STREAM
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .read(&mut b[..n])
+                .unwrap() as u32
+        }
+        pub fn send(_: u32, b: &[u8], _: u32) -> u32 {
+            STREAM
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .write_all(b)
+                .unwrap();
+            b.len() as u32
+        }
+        pub fn close(_: u32) -> u32 {
+            STREAM.lock().unwrap().take();
+            0
+        }
+    }
+}
+mod fs {
+    pub mod file {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub enum FileType {
+            Directory,
+            Regular,
+        }
+        pub struct DirEntry {
+            pub dos_attrs: u8,
+            pub name: String,
+            pub file_type: FileType,
+            pub size: u64,
+            pub is_symlink: bool,
+            pub uid: u16,
+            pub gid: u16,
+            pub mode: u16,
+        }
+    }
+    pub mod vfs {
+        #[derive(Debug)]
+        pub enum FsError {
+            AlreadyExists,
+            InvalidPath,
+            IoError,
+            NotFound,
+            PermissionDenied,
+        }
+    }
+}
+#[path = "../kernel/src/fs/smbfs.rs"]
+mod smbfs;
+#[path = "../system/compositor/finder/src/unc.rs"]
+mod unc;
+#[test]
+#[ignore = "requires local Samba guest fixtures on 127.0.0.1:15445"]
+fn guest() {
+    let mut client = smbfs::SmbFs::connect("//127.0.0.1/public").unwrap();
+    let dir = client.lookup("/").unwrap();
+    assert!(client
+        .read_dir(dir.0)
+        .unwrap()
+        .iter()
+        .any(|entry| entry.name == "hello.txt"));
+    let file = client.lookup("/hello.txt").unwrap();
+    let mut buf = [0; 32];
+    let n = client.read_file(file.0, 0, &mut buf).unwrap();
+    assert_eq!(&buf[..n], b"ok\n");
+    client.disconnect();
+    let q = unc::Share::parse("//127.0.0.1/dfs/link/hello.txt").unwrap();
+    let data = smbfs::SmbFs::dfs([127, 0, 0, 1], &q.request()).unwrap();
+    let targets = q.referrals(&data).unwrap();
+    assert_eq!(
+        targets,
+        [unc::Share::parse("//127.0.0.1/public/hello.txt").unwrap()]
+    );
+}

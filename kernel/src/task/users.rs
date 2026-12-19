@@ -54,6 +54,16 @@ impl UserEntry {
         core::str::from_utf8(&self.homedir[..len]).unwrap_or("/")
     }
 
+    pub fn directory_domain(&self) -> Option<&str> {
+        let marker = self.hash_str().strip_prefix("!directory$")?;
+        let (domain, digest) = marker.split_once('$')?;
+        if domain.is_empty() || domain.len() > 15 || digest.len() != 64 ||
+            !domain.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-') {
+            return None;
+        }
+        Some(domain)
+    }
+
     fn hash_str(&self) -> &str {
         let len = self
             .password_hash
@@ -244,6 +254,8 @@ pub fn authenticate(username: &str, password: &str) -> Option<(u16, u16)> {
             }
 
             let stored_hash = user.hash_str();
+            // Directory records are never passwords, even if a local verifier changes.
+            if stored_hash.starts_with("!directory") { return None; }
             if crate::crypto::password::verify_password(password, stored_hash) {
                 if crate::crypto::password::needs_rehash(stored_hash) && !password.is_empty() {
                     upgrade = Some(String::from(username));
@@ -265,6 +277,42 @@ pub fn authenticate(username: &str, password: &str) -> Option<(u16, u16)> {
     }
 
     result
+}
+
+/// Only administrator-provisioned, unique non-privileged identities may use LDAPS.
+/// The boot database binds a UID to a particular profile, including its TLS pin.
+pub fn directory_profile(uid: u16) -> Option<Vec<u8>> {
+    let entry = lookup_uid(uid)?;
+    if uid < 1000 || uid == u16::MAX || entry.gid != uid { return None; }
+    entry.directory_domain()?;
+    let digest = entry.hash_str().rsplit_once('$')?.1;
+    let name = entry.username_str();
+    if digest.len() != 64 || !name.contains('@') ||
+        !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"@._-".contains(&b)) {
+        return None;
+    }
+    let home = alloc::format!("/Users/{}", name);
+    if entry.homedir_str() != home { return None; }
+    {
+        let users = USERS.lock();
+        if users.iter().filter(|u| u.used && (u.uid == uid || u.gid == uid
+            || u.username_str().eq_ignore_ascii_case(name)
+            || u.homedir_str().eq_ignore_ascii_case(&home))).count() != 1 {
+            return None;
+        }
+    }
+    let st = crate::fs::vfs::stat(&home).ok()?;
+    if st.file_type != crate::fs::file::FileType::Directory || st.is_symlink ||
+        (st.uid, st.gid, st.mode) != (uid, uid, 0xF00) { return None; }
+    let path = alloc::format!("/System/users/directory/{}.conf", uid);
+    let st = crate::fs::vfs::stat(&path).ok()?;
+    if st.size > 4096 || st.uid != 0 || st.is_symlink ||
+        st.file_type != crate::fs::file::FileType::Regular || st.mode & 0xEE != 0 { return None; }
+    let bytes = crate::fs::vfs::read_file_to_vec(&path).ok()?;
+    if bytes.len() > 4096 || crate::crypto::sha256::sha256_hex(&bytes) != digest.as_bytes() {
+        return None;
+    }
+    Some(bytes)
 }
 
 /// Look up a user by UID.
@@ -363,6 +411,7 @@ fn update_password_hash(username: &str, new_hash: &str) -> bool {
     let mut users = USERS.lock();
     for user in users.iter_mut() {
         if user.used && user.username_str() == username {
+            if user.hash_str().starts_with("!directory") { return false; }
             copy_str_to_buf(new_hash, &mut user.password_hash);
             drop(users);
             persist_passwd();

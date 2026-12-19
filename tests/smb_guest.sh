@@ -1,0 +1,64 @@
+#!/bin/bash
+# Linux, smbd on PATH, no administrative privileges required.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+pid=
+cleanup() {
+    if [[ -n "$pid" ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" || true
+    fi
+    rm -r -- "$work"
+}
+trap cleanup EXIT
+mkdir "$work"/{tmp,files,dfs}
+ln -s 'msdfs:127.0.0.1\public' "$work/dfs/link"
+echo ok >"$work/files/hello.txt"
+chmod 755 "$work"/{files,dfs}
+chmod 644 "$work/files/hello.txt"
+(
+cd "$work"
+cat >smb.conf <<END
+[global]
+netbios name = TESTLAB
+security = user
+server role = standalone server
+guest account = $(id -un)
+server min protocol = SMB2_02
+map to guest = Bad User
+smb ports = 15445
+interfaces = 127.0.0.1
+bind interfaces only = yes
+disable netbios = yes
+load printers = no
+printing = bsd
+printcap name = /dev/null
+lock directory = $PWD/tmp
+state directory = $PWD/tmp
+cache directory = $PWD/tmp
+pid directory = $PWD/tmp
+private dir = $PWD/tmp
+ncalrpc dir = $PWD/tmp
+log file = $PWD/tmp/log
+[public]
+path = $PWD/files
+read only = yes
+guest ok = yes
+[dfs]
+path = $PWD/dfs
+guest ok = yes
+msdfs root = yes
+END
+)
+rustc +stable --test --edition 2021 tests/smb_guest.rs -o "$work/guest"
+smbd --configfile="$work/smb.conf" --foreground --debug-stdout -d 2 >"$work/server.log" 2>&1 &
+pid=$!
+for _ in {1..100}; do
+    kill -0 "$pid"
+    if grep -q 'waiting for connections' "$work/server.log"; then break; fi
+    sleep .05
+done
+kill -0 "$pid"
+"$work/guest" --include-ignored

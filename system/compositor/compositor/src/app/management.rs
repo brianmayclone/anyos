@@ -381,6 +381,11 @@ pub(crate) fn management_loop(
                     }
 
                     let uid = process::getuid();
+                    if uid as u32 != exit_uid || username.is_none() {
+                        println!("compositor: refusing session after identity switch failed");
+                        login_failed = true;
+                        continue;
+                    }
                     load_profile(uid);
                     if uid as u32 == exit_uid {
                         process::publish_desktop_session(true);

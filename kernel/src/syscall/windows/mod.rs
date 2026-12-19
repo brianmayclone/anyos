@@ -437,6 +437,17 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         // Return only the effective principal's local name, never a
         // caller-selected account. Win32 spelling and sizing stay in WXE.
+        // Extended identity for GetUserNameExW. The domain comes only from
+        // the administrator-provisioned account bound to the effective UID.
+        0x02ab if a2 as u32 == 0x80000100 => {
+            let uid = super::handlers::sys_getuid() as u16;
+            let Some(user) = crate::task::users::lookup_uid(uid) else { return 0; };
+            let Some(domain) = user.directory_domain() else { return 0; };
+            let value = alloc::format!("{}\0{}", user.username_str(), domain);
+            return if super::handlers::helpers::copy_to_user_bytes(a1, value.as_bytes(), 256) {
+                value.len() as u64
+            } else { 0 };
+        }
         0x02ab => return super::handlers::sys_getusername(
             super::handlers::sys_getuid(), a1, a2 as u32,
         ) as u64,

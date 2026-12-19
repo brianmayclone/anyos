@@ -913,3 +913,14 @@ pub fn task_count() -> u32 {
 pub fn task_denials() -> u32 {
     syscall2(SYS_TASK_LIMIT, 2, 0)
 }
+
+/// Load an administrator-provisioned directory login profile. Root only.
+pub fn directory_profile(uid: u16, buf: &mut [u8]) -> Option<&str> {
+    let n = syscall3(SYS_DIRECTORY_PROFILE, uid as u64, buf.as_mut_ptr() as u64, buf.len() as u64);
+    core::str::from_utf8(buf.get(..n as usize)?).ok()
+}
+
+/// Is this a provisioned directory account? Never infer this from an email address.
+pub fn is_directory_user(uid: u16) -> bool {
+    syscall3(SYS_DIRECTORY_PROFILE, uid as u64, 0, 0) == 1
+}

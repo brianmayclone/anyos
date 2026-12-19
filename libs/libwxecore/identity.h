@@ -25,7 +25,24 @@ static int identity_name(u16 *out, u32 *size, int user, int qualified) {
         return identity_error(87);
     char bytes[514];
     u32 n = 0;
-    if (!user || qualified) {
+    // Only the kernel may mark an effective account as a directory identity.
+    // The extension returns UPN, NUL and the configured NetBIOS domain.
+    char directory[256];
+    u32 length = user ? WxeLocalUserName(directory, 0x80000100u) : 0;
+    u32 split = 0, at = 0;
+    while (split < length && split < 256 && directory[split]) {
+        if (directory[split] == '@') at = split;
+        ++split;
+    }
+    if (length <= 256 && at && split + 1 < length) {
+        if (qualified == 1) {
+            for (u32 i = split + 1; i < length; ++i) bytes[n++] = directory[i];
+            bytes[n++] = 92;
+        }
+        for (u32 i = 0; i < (qualified == 2 ? split : at); ++i) bytes[n++] = directory[i];
+    } else if (qualified == 2) {
+        return identity_error(1332);
+    } else if (!user || qualified) {
         n = WxeLocalHostName(bytes, 256);
         if (!n || n > 256)
             return identity_error(1355);
@@ -43,7 +60,7 @@ static int identity_name(u16 *out, u32 *size, int user, int qualified) {
         if (qualified)
             bytes[n++] = '\\';
     }
-    if (user) {
+    if (user && (!n || bytes[n - 1] == 92)) {
         u32 count = WxeLocalUserName(bytes + n, 256);
         if (!count || count > 256)
             return identity_error(1332);
@@ -66,6 +83,7 @@ int WIN(GetComputerNameW, 8) GetComputerNameW(u16 *out, u32 *size) { return iden
 int WIN(GetUserNameW, 8) GetUserNameW(u16 *out, u32 *size) { return identity_name(out, size, 1, 0); }
 u8 WIN(GetUserNameExW, 12) GetUserNameExW(int format, u16 *out, u32 *size) {
     // A non-domain account has no principal name or AD attributes.
+    if (format == 8) return identity_name(out, size, 1, 2);
     if (format != 2)
         return identity_error(1332);
     return identity_name(out, size, 1, 1);

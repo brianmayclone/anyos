@@ -99,6 +99,8 @@ struct Location {
 }
 
 mod volumes;
+mod unc;
+mod network;
 mod transfers;
 use volumes::{Volume, discover_volumes};
 
@@ -358,6 +360,7 @@ struct AppState {
     volumes: Vec<Volume>,
     volume_item_ids: Vec<u32>,
     // Status bar
+    network_task: Option<process::Thread>,
     sb_items_label: ui::Label,
     sb_sel_label: ui::Label,
     // Context menu
@@ -399,10 +402,14 @@ anyos_std::global_app_state!(AppState);
 // ============================================================================
 
 fn read_directory(path: &str) -> Vec<FileEntry> {
+    read_entries(path).unwrap_or_default()
+}
+
+fn read_entries(path: &str) -> Option<Vec<FileEntry>> {
     let mut buf = [0u8; 256 * 64];
     let count = fs::readdir(path, &mut buf);
-    if count == u32::MAX {
-        return Vec::new();
+    if count as usize > buf.len() / 64 {
+        return None;
     }
 
     let mut entries = Vec::new();
@@ -429,7 +436,7 @@ fn read_directory(path: &str) -> Vec<FileEntry> {
         a.name[..a.name_len].cmp(&b.name[..b.name_len])
     });
 
-    entries
+    Some(entries)
 }
 
 // ============================================================================
@@ -763,13 +770,17 @@ fn navigate(path: &str) {
         return;
     }
 
+    open_directory(path, read_directory(path));
+}
+
+fn open_directory(path: &str, entries: Vec<FileEntry>) {
     clear_selection();
     let s = app();
     if s.history_pos + 1 < s.history.len() {
         s.history.truncate(s.history_pos + 1);
     }
     s.cwd = String::from(path);
-    s.entries = read_directory(path);
+    s.entries = entries;
     s.history.push(s.cwd.clone());
     s.history_pos = s.history.len() - 1;
     sync_sidebar(path);
@@ -3222,6 +3233,7 @@ fn main() {
             quick_access_append: false,
             volumes: Vec::new(),
             volume_item_ids: Vec::new(),
+            network_task: None,
             sb_items_label,
             sb_sel_label,
             ctx_menu,
@@ -3290,6 +3302,14 @@ fn main() {
         if len > 0 {
             if let Ok(typed) = core::str::from_utf8(&buf[..len as usize]) {
                 let typed = typed.trim();
+                if unc::network_path(typed) {
+                    if len as usize >= buf.len() - 1 {
+                        ui::MessageBox::show(ui::MessageBoxType::Alert, "Network path too long.", None);
+                        return;
+                    }
+                    network::open(typed);
+                    return;
+                }
                 if !typed.is_empty() {
                     let mut path = if typed.starts_with('/') { String::from("/") } else { s.cwd.clone() };
                     for part in typed.split('/') {
@@ -3544,6 +3564,7 @@ fn main() {
     let subscription = anyos_std::ipc::evt_sys_subscribe(0);
     let mut ticks = 0;
     ui::set_timer(500, move || {
+        network::poll();
         if app().view_mode == VIEW_ICONS { fit_icon_rows(); }
         ticks += 1;
         if volumes::mounts_changed(subscription) || ticks >= 6 {

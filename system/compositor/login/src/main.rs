@@ -3,6 +3,9 @@
 
 anyos_std::entry!(main);
 
+mod directory;
+mod ldaps;
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -103,6 +106,7 @@ struct Screen {
     prev: ui::IconButton,
     next: ui::IconButton,
     page: usize,
+    pending: Option<ldaps::Pending>,
     selected: Option<usize>,
     focused: Option<usize>,
     transition: Option<Transition>,
@@ -178,7 +182,7 @@ fn main() -> u32 {
 
     // ── Load users (uid:username:fullname per line) ─────────────────────
     let mut list: Vec<(u32, String, String)> = Vec::new();
-    let mut ubuf = [0u8; 1024];
+    let mut ubuf = [0u8; 2048];
     let n = users::listusers(&mut ubuf);
     if n > 0 {
         if let Ok(s) = core::str::from_utf8(&ubuf[..n as usize]) {
@@ -194,7 +198,7 @@ fn main() -> u32 {
                     continue;
                 }
                 let uid: u32 = uid_str.parse().unwrap_or(0);
-                let display = if full.is_empty() { name } else { full };
+                let display = if full.is_empty() || process::is_directory_user(uid as u16) { name } else { full };
                 list.push((uid, name.to_string(), display.to_string()));
             }
         }
@@ -347,6 +351,7 @@ fn main() -> u32 {
             prev,
             next,
             page: current / layout.visible,
+            pending: None,
             selected: None,
             focused: None,
             transition: None,
@@ -359,6 +364,20 @@ fn main() -> u32 {
             ui::quit();
         }
     };
+    ui::set_timer(100, move || {
+        let Some(ok) = screen().pending.as_mut().and_then(ldaps::Pending::poll) else { return };
+        screen().pending = None;
+        if ok {
+            unsafe { LOGIN_UID = process::getuid() as u32; }
+            ui::quit();
+        } else {
+            screen().field.set_enabled(true);
+            screen().submit.set_enabled(true);
+            screen().back.set_enabled(true);
+            set_login_error(i18n::t("Directory login failed"));
+            screen().field.focus();
+        }
+    });
     submit.on_click(move |_| submitted());
     field.on_submit(move |_| submitted());
     field.on_text_changed(|_| set_login_error(""));
@@ -541,6 +560,7 @@ impl Screen {
     }
 
     fn close(&mut self) {
+        if self.pending.is_some() { return; }
         let Some(idx) = self.selected.take() else {
             return;
         };
@@ -664,11 +684,35 @@ fn attempt_login(pf_id: u32) -> bool {
         return false;
     }
 
-    let mut pbuf = [0u8; 128];
-    let plen = ui::Control::from_id(pf_id).get_text(&mut pbuf);
-    let password = core::str::from_utf8(&pbuf[..plen as usize]).unwrap_or("");
-
-    if process::authenticate(username, password) {
+    if screen().pending.is_some() { return false; }
+    let field = ui::Control::from_id(pf_id);
+    let mut pbuf = [0u8; 514];
+    let len = field.get_text(&mut pbuf) as usize;
+    if len > 512 || pbuf[..len].contains(&0) {
+        directory::wipe(&mut pbuf);
+        field.set_text("");
+        return false;
+    }
+    let uid = user_list()[unsafe { CURRENT_USER }].0;
+    if process::is_directory_user(uid as u16) {
+        if len > 0 && (1000..65535).contains(&uid) && process::getuid() == 0 {
+            screen().pending = ldaps::Pending::begin(uid as u16, username, &pbuf[..len]);
+        }
+        directory::wipe(&mut pbuf);
+        field.set_text("");
+        if screen().pending.is_some() {
+            field.set_enabled(false);
+            screen().submit.set_enabled(false);
+            screen().back.set_enabled(false);
+            set_login_error(i18n::t("Checking directory account…"));
+        } else {
+            set_login_error(i18n::t("Directory login failed"));
+        }
+        return false;
+    }
+    let ok = len <= 64 && core::str::from_utf8(&pbuf[..len]).is_ok_and(|pass| process::authenticate(username, pass));
+    directory::wipe(&mut pbuf);
+    if ok {
         // The compositor persists the system-wide last_user exactly once
         // before switching to this user's identity.
         unsafe {
