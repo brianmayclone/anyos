@@ -1776,3 +1776,44 @@ fn tray_manager_advertises_embedding_and_bounds_balloon_messages() {
     assert_eq!(pixels[128],0x80ff0000);
     assert_eq!(pixels.iter().filter(|&&p| p!=0).count(),128);
 }
+
+#[test]
+fn raster_functions_honor_plane_masks_and_keep_depth_24_opaque() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 1, 1)).unwrap();
+    let surface = tree.get_mut(4).unwrap();
+    let mut rect = [0; 8];
+    put16(&mut rect, 4, 1);
+    put16(&mut rect, 6, 1);
+    // Source and destination enumerate all four pairs across their low nibble.
+    for op in 0u32..16 {
+        let mut gc = GraphicsContext::default();
+        gc.change(1, &op.to_le_bytes()).unwrap();
+        gc.change(2, &15u32.to_le_bytes()).unwrap();
+        gc.change(4, &3u32.to_le_bytes()).unwrap();
+        surface.pixels[0] = 0xffabcd05;
+        gc.fill(surface, &rect);
+        assert_eq!(surface.pixels[0], 0xffabcd00 | op);
+    }
+}
+
+#[test]
+fn inverted_outline_draws_each_corner_once_and_erases_without_damage() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 4, 4)).unwrap();
+    let surface = tree.get_mut(4).unwrap();
+    surface.pixels.fill(0xffffffff);
+    let mut rectangle = req(67, 0, 20);
+    put16(&mut rectangle, 16, 3);
+    put16(&mut rectangle, 18, 3);
+    let mut src = GraphicsContext::default();
+    src.change(1, &6u32.to_le_bytes()).unwrap();
+    src.change(2, &0x00ffffffu32.to_le_bytes()).unwrap();
+    src.change(4, &0x00ffffffu32.to_le_bytes()).unwrap();
+    let mut gc = GraphicsContext::default();
+    gc.copy_from(&src, 7);
+    surface.geometry(&rectangle, &gc).unwrap();
+    assert_eq!(surface.pixels.iter().filter(|&&c| c == 0xff000000).count(), 12);
+    surface.geometry(&rectangle, &gc).unwrap();
+    assert!(surface.pixels.iter().all(|&c| c == 0xffffffff));
+}

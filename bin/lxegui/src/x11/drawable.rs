@@ -46,6 +46,9 @@ pub(super) struct GraphicsContext {
     pub color: u32,
     background: u32,
     alpha_mask: u32,
+    function: u8,
+    planes: u32,
+    depth_mask: u32,
     pub exposures: bool,
     winding: bool,
     origin: (i32, i32),
@@ -68,6 +71,9 @@ impl GraphicsContext {
             color: alpha_mask(depth),
             background: 1 | alpha_mask(depth),
             alpha_mask: alpha_mask(depth),
+            function: 3, // GXcopy
+            planes: u32::MAX,
+            depth_mask: if depth == 1 { 1 } else { !alpha_mask(depth) },
             exposures: true,
             winding: false,
             origin: (0, 0),
@@ -76,6 +82,15 @@ impl GraphicsContext {
     }
 
     pub fn change(&mut self, mask: u32, values: &[u8]) -> Result<()> {
+        if let Some(function) = value(mask, values, 1)? {
+            if function > 15 {
+                return Err("invalid raster function");
+            }
+            self.function = function as u8;
+        }
+        if let Some(planes) = value(mask, values, 2)? {
+            self.planes = planes;
+        }
         if let Some(color) = value(mask, values, 4)? {
             self.color = color | self.alpha_mask;
         }
@@ -101,6 +116,12 @@ impl GraphicsContext {
     }
 
     pub fn copy_from(&mut self, other: &Self, mask: u32) {
+        if mask & 1 != 0 {
+            self.function = other.function;
+        }
+        if mask & 2 != 0 {
+            self.planes = other.planes;
+        }
         if mask & 4 != 0 {
             self.color = other.color;
         }
@@ -190,7 +211,11 @@ impl GraphicsContext {
                         };
                         let at = py as usize * dest.w as usize + px as usize;
                         if ink {
-                            dest.pixels[at] = self.color;
+                            dest.pixels[at] = if b[0] >= 76 {
+                                self.color // ImageText always uses GXcopy.
+                            } else {
+                                self.pixel(self.color, dest.pixels[at])
+                            };
                         } else if b[0] >= 76 {
                             dest.pixels[at] = self.background;
                         }
@@ -200,17 +225,56 @@ impl GraphicsContext {
         })
     }
 
+    #[inline]
+    fn plain_copy(&self) -> bool {
+        self.function == 3 && self.planes & self.depth_mask == self.depth_mask
+    }
+
+    /// Core X11 raster functions operate on the drawable planes only.
+    /// The high byte of a depth-24 surface is storage, not an alpha plane.
+    #[inline]
+    fn pixel(&self, src: u32, dst: u32) -> u32 {
+        let result = match self.function {
+            0 => 0,
+            1 => src & dst,
+            2 => src & !dst,
+            3 => src,
+            4 => !src & dst,
+            5 => dst,
+            6 => src ^ dst,
+            7 => src | dst,
+            8 => !(src | dst),
+            9 => !(src ^ dst),
+            10 => !dst,
+            11 => src | !dst,
+            12 => !src,
+            13 => !src | dst,
+            14 => !(src & dst),
+            _ => u32::MAX,
+        };
+        let mask = self.planes & self.depth_mask;
+        (result & mask) | (dst & !mask) | self.alpha_mask
+    }
+
+    fn fill_area(&self, dest: &mut Surface, area: Rect) {
+        let Some(area) = area.intersect(Rect::new(0, 0, dest.w, dest.h)) else { return };
+        self.clipped(area, |r| {
+            if self.plain_copy() {
+                dest.rect(r.x, r.y, (r.right - r.x) as u16, (r.bottom - r.y) as u16, self.color);
+                return;
+            }
+            for y in r.y..r.bottom {
+                let row = y as usize * dest.w as usize;
+                for dst in &mut dest.pixels[row + r.x as usize..row + r.right as usize] {
+                    *dst = self.pixel(self.color, *dst);
+                }
+            }
+        });
+    }
+
     pub fn fill(&self, dest: &mut Surface, rect: &[u8]) {
         let area = Rect::new(coord(rect, 0), coord(rect, 2), word(rect, 4), word(rect, 6));
-        self.clipped(area, |r| {
-            dest.rect(
-                r.x,
-                r.y,
-                (r.right - r.x) as u16,
-                (r.bottom - r.y) as u16,
-                self.color,
-            );
-        });
+        self.fill_area(dest, area);
     }
 }
 
@@ -301,7 +365,8 @@ impl Surface {
         loop {
             if x >= 0 && y >= 0 && x < self.w as i32 && y < self.h as i32 {
                 gc.clipped(Rect::new(x, y, 1, 1), |_| {
-                    self.pixels[y as usize * self.w as usize + x as usize] = gc.color;
+                    let pixel = &mut self.pixels[y as usize * self.w as usize + x as usize];
+                    *pixel = if gc.plain_copy() { gc.color } else { gc.pixel(gc.color, *pixel) };
                 });
             }
             if (x, y) == (tx, ty) {
@@ -330,10 +395,15 @@ impl Surface {
                     let (x, y) = (coord(r, 0), coord(r, 2));
                     let right = x + i32::from(word(r, 4));
                     let bottom = y + i32::from(word(r, 6));
-                    self.line((x, y), (right, y), gc);
-                    self.line((right, y), (right, bottom), gc);
-                    self.line((right, bottom), (x, bottom), gc);
-                    self.line((x, bottom), (x, y), gc);
+                    // Shared vertices must only be combined once for XOR.
+                    if x == right || y == bottom {
+                        self.line((x, y), (right, bottom), gc);
+                    } else {
+                        self.line((x, y), (right - 1, y), gc);
+                        self.line((right, y), (right, bottom - 1), gc);
+                        self.line((right, bottom), (x + 1, bottom), gc);
+                        self.line((x, bottom), (x, y + 1), gc);
+                    }
                 }
                 return Ok(());
             }
@@ -398,9 +468,7 @@ impl Surface {
                     winding ^ 1
                 };
                 if winding == 0 && x > left {
-                    gc.clipped(Rect::new(left, y, (x - left) as u16, 1), |r| {
-                        self.rect(r.x, y, (r.right - r.x) as u16, 1, gc.color);
-                    });
+                    gc.fill_area(self, Rect::new(left, y, (x - left) as u16, 1));
                 }
             }
         }
@@ -441,12 +509,12 @@ impl Surface {
                         } else {
                             set as u32
                         };
-                        *dst = 0xff000000 | (value & 1);
+                        *dst = gc.pixel(value & 1, *dst);
                     }
                 } else {
                     let row = b[src + x * 4..src + (x + count) * 4].chunks_exact(4);
                     for (dst, pixel) in dst.iter_mut().zip(row) {
-                        *dst = id(pixel, 0) | alpha_mask(self.depth);
+                        *dst = gc.pixel(id(pixel, 0), *dst);
                     }
                 }
             }
@@ -845,14 +913,15 @@ impl Drawables {
                     if b[0] == 63 {
                         let plane = id(b, 28);
                         for (dst, src) in out.iter_mut().zip(input) {
-                            *dst = if src & plane != 0 {
-                                gc.color
-                            } else {
-                                gc.background
-                            };
+                            let value = if src & plane != 0 { gc.color } else { gc.background };
+                            *dst = gc.pixel(value, *dst);
                         }
-                    } else {
+                    } else if gc.plain_copy() {
                         out.copy_from_slice(input);
+                    } else {
+                        for (dst, src) in out.iter_mut().zip(input) {
+                            *dst = gc.pixel(*src, *dst);
+                        }
                     }
                 }
             });
