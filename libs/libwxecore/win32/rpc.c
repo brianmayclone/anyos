@@ -38,7 +38,7 @@ enum {
     RESERVE = 1, LISTEN = 2, PROBE = 3, SEND = 4, RECEIVE = 5, REPLY = 6, CANCEL = 7,
     SET_INTERFACE = 8, CHECK_INTERFACE = 9,
     NEGOTIATE = 9, WINNT = 10, GSS_KERBEROS = 16, PRIVACY = 6,
-    MAX_NAME = 128, MAX_BINDINGS = 64, MAX_INTERFACES = 32
+    MAX_NAME = 128, MAX_BINDINGS = 64, MAX_INTERFACES = 32, MAX_WORKERS = 4, CALL_TIMEOUT = 12
 };
 typedef struct {
     WxeRpcSyntax iid;
@@ -49,7 +49,7 @@ _Static_assert(sizeof(WxePacket) == 48, "WXE local RPC packet ABI");
 typedef struct {
     Handle id;
     u16 name[MAX_NAME + 1];
-    u32 service;
+    u32 service, timeout;
 } Binding;
 typedef u32 (__stdcall *Check)(void *, Handle);
 typedef struct {
@@ -173,7 +173,7 @@ u32 WIN(RpcBindingFromStringBindingW, 8) RpcBindingFromStringBindingW(const u16 
             continue;
         __builtin_memcpy(b->name, text + 9, n * 2);
         b->name[n] = 0;
-        b->service = 0;
+        b->service = b->timeout = 0;
         b->id = *out = id;
         leave();
         return 0;
@@ -197,6 +197,29 @@ u32 WIN(RpcBindingFree, 4) RpcBindingFree(Handle *id) {
         b->id = *id = 0;
     leave();
     return b ? 0 : BAD_HANDLE;
+}
+u32 WIN(RpcBindingSetOption, 12) RpcBindingSetOption(Handle id, u32 option, Handle value) {
+    if (option != CALL_TIMEOUT)
+        return UNSUPPORTED;
+    if (value > UINT32_MAX && value != UINTPTR_MAX)
+        return 1709; // RPC_S_INVALID_TIMEOUT
+    enter();
+    Binding *b = lookup(id);
+    if (b)
+        b->timeout = (u32)value;
+    leave();
+    return b ? 0 : BAD_HANDLE;
+}
+u32 WIN(RpcBindingInqOption, 12) RpcBindingInqOption(Handle id, u32 option, Handle *out) {
+    if (!out)
+        return INVALID;
+    if (option != CALL_TIMEOUT)
+        return UNSUPPORTED;
+    Binding b;
+    if (!snapshot(id, &b))
+        return BAD_HANDLE;
+    *out = b.timeout;
+    return 0;
 }
 u32 WIN(RpcBindingSetAuthInfoW, 24)
     RpcBindingSetAuthInfoW(Handle id, const u16 *principal, u32 level, u32 service, void *identity, u32 authz) {
@@ -246,7 +269,10 @@ u32 wxe_rpc_call(Handle id, const WxeRpcSyntax *iid, u32 proc, const void *input
             error = WxeRpc(RECEIVE, p.id, (Handle)&p, (Handle)buffer);
             if (error != PENDING)
                 break;
-            if ((u32)(GetTickCount() - start) >= 120000) {
+            // RPC_C_OPT_CALL_TIMEOUT uses milliseconds. Both zero and
+            // INFINITE leave completion to the server or transport teardown.
+            if (b.timeout && b.timeout != UINT32_MAX &&
+                (u32)(GetTickCount() - start) >= b.timeout) {
                 WxeRpc(CANCEL, p.id, 0, 0);
                 error = 1818; // RPC_S_CALL_CANCELLED
                 break;
@@ -265,14 +291,23 @@ u32 wxe_rpc_call(Handle id, const WxeRpcSyntax *iid, u32 proc, const void *input
 
 typedef struct {
     RPC_MESSAGE *message;
-    void *result;
+    void *input, *result;
     u32 capacity, fault, thread, service, principal;
     int impersonating;
     u16 name[257];
 } Call;
-// This listener serializes calls. Neither binding nor message is valid on
-// another thread, or after the dispatch function returns.
-static Call current;
+// A handler may synchronously enter a second local endpoint. Each worker
+// owns its reply and impersonation state for the lifetime of the dispatch.
+static Call workers[MAX_WORKERS];
+static Call *active_binding(Handle binding) {
+    u32 tid = GetCurrentThreadId();
+    for (unsigned i = 0; i < MAX_WORKERS; ++i) {
+        Call *call = &workers[i];
+        if (tid && __atomic_load_n(&call->thread, __ATOMIC_ACQUIRE) == tid)
+            return call->message && (!binding || call->message->Handle == binding) ? call : NULL;
+    }
+    return NULL;
+}
 // Keep client buffers separate from the listener's input and reply. Only
 // allocations belonging to this message may be freed or sent.
 typedef struct {
@@ -343,29 +378,32 @@ u32 WIN(I_RpcSendReceive, 4) I_RpcSendReceive(RPC_MESSAGE *m) {
     leave();
     return error;
 }
-static int current_call(const RPC_MESSAGE *m) {
-    return __atomic_load_n(&current.thread, __ATOMIC_ACQUIRE) == GetCurrentThreadId() &&
-           m && m == current.message;
+static Call *current_call(const RPC_MESSAGE *m) {
+    Call *call = active_binding(0);
+    return call && call->message == m ? call : NULL;
 }
 void wxe_rpc_fault(RPC_MESSAGE *m, u32 status) {
-    if (current_call(m))
-        current.fault = status ? status : FAILED;
+    Call *current = current_call(m);
+    if (current)
+        current->fault = status ? status : FAILED;
 }
 u32 WIN(I_RpcGetBuffer, 4) I_RpcGetBuffer(RPC_MESSAGE *m) {
-    if (!current_call(m))
+    Call *current = current_call(m);
+    if (!current)
         return allocate_client(m);
     if (m->BufferLength > WXE_RPC_MAX_BYTES)
-        return current.fault = BAD_STUB_DATA;
+        return current->fault = BAD_STUB_DATA;
     void *p = wxe_rpc_alloc(m->BufferLength ? m->BufferLength : 1);
     if (!p)
-        return current.fault = NOMEM;
-    wxe_rpc_free(current.result);
-    current.result = m->Buffer = p;
-    current.capacity = m->BufferLength;
+        return current->fault = NOMEM;
+    wxe_rpc_free(current->result);
+    current->result = m->Buffer = p;
+    current->capacity = m->BufferLength;
     return 0;
 }
 u32 WIN(I_RpcFreeBuffer, 4) I_RpcFreeBuffer(RPC_MESSAGE *m) {
-    if (!current_call(m)) {
+    Call *current = current_call(m);
+    if (!current) {
         enter();
         ClientBuffer *s = m ? client_slot(m) : NULL;
         if (!s || !s->data || s->data != m->Buffer) {
@@ -378,63 +416,63 @@ u32 WIN(I_RpcFreeBuffer, 4) I_RpcFreeBuffer(RPC_MESSAGE *m) {
         leave();
         return 0;
     }
-    wxe_rpc_free(current.result);
-    current.result = m->Buffer = NULL;
-    current.capacity = m->BufferLength = 0;
+    wxe_rpc_free(current->result);
+    current->result = m->Buffer = NULL;
+    current->capacity = m->BufferLength = 0;
     return 0;
-}
-static int active_binding(Handle binding) {
-    return __atomic_load_n(&current.thread, __ATOMIC_ACQUIRE) == GetCurrentThreadId() &&
-           current.message && (!binding || current.message->Handle == binding);
 }
 // ncalrpc supplies the effective uid and gid in the kernel-owned packet,
 // never in NDR data. WXE can expose only a matching local identity.
 // Different credentials would require a kernel-level identity change.
-static int matching_principal(void) {
+static int matching_principal(const Call *current) {
     u32 local;
-    return current.service == WINNT && WxeCurrentPrincipal(&local) && local == current.principal;
+    return current->service == WINNT && WxeCurrentPrincipal(&local) && local == current->principal;
 }
 int wxe_rpc_thread_identity(u32 *out) {
-    if (!active_binding(0) || !current.impersonating || !matching_principal())
+    Call *current = active_binding(0);
+    if (!current || !current->impersonating || !matching_principal(current))
         return 0;
-    *out = current.principal;
+    *out = current->principal;
     return 1;
 }
 void wxe_rpc_revert(void) {
-    if (active_binding(0))
-        current.impersonating = 0;
+    Call *current = active_binding(0);
+    if (current)
+        current->impersonating = 0;
 }
 u32 WIN(RpcBindingInqAuthClientW, 24)
     RpcBindingInqAuthClientW(Handle id, void **privs, u16 **name, u32 *level, u32 *service, u32 *authz) {
-    if (!active_binding(id))
+    Call *current = active_binding(id);
+    if (!current)
         return BAD_HANDLE;
     if (name)
         return UNSUPPORTED; // No registered named server principal.
-    if (!current.service)
+    if (!current->service)
         return 1746; // RPC_S_BINDING_HAS_NO_AUTH
     if (privs) {
-        if (!matching_principal())
+        if (!matching_principal(current))
             return DENIED;
         char local[257];
         u32 n = WxeLocalUserName(local, 256);
         if (!n || n > 256)
             return 1332;
         local[n] = 0;
-        if (!MultiByteToWideChar(65001, 0, local, -1, current.name, 257))
+        if (!MultiByteToWideChar(65001, 0, local, -1, current->name, 257))
             return 1332;
-        *privs = current.name;
+        *privs = current->name;
     }
     if (level) *level = PRIVACY;
-    if (service) *service = current.service;
+    if (service) *service = current->service;
     if (authz) *authz = 0;
     return 0;
 }
 u32 WIN(RpcImpersonateClient, 4) RpcImpersonateClient(Handle id) {
-    if (!active_binding(id))
+    Call *current = active_binding(id);
+    if (!current)
         return id ? BAD_HANDLE : 1725;
-    if (!matching_principal())
+    if (!matching_principal(current))
         return DENIED;
-    current.impersonating = 1;
+    current->impersonating = 1;
     return 0;
 }
 u32 WIN(RpcRevertToSelf, 0) RpcRevertToSelf(void) {
@@ -450,7 +488,7 @@ static int same_syntax(const WxeRpcSyntax *a, const WxeRpcSyntax *b) {
             return 0;
     return a->major == b->major && a->minor == b->minor;
 }
-static u32 deliver(WxePacket *p, void *input) {
+static u32 deliver(WxePacket *p, Call *current) {
     Interface *slot = NULL;
     enter();
     for (unsigned i = 0; i < MAX_INTERFACES; ++i) {
@@ -480,19 +518,19 @@ static u32 deliver(WxePacket *p, void *input) {
     RPC_MESSAGE m = {0};
     m.Handle = 0x57000000u | (p->id & 0x00ffffff);
     m.DataRepresentation = 0x10; // NDR little endian / ASCII / IEEE
-    m.Buffer = input;
+    m.Buffer = current->input;
     m.BufferLength = p->size;
     m.ProcNum = p->proc;
     m.TransferSyntax = &spec->TransferSyntax;
     m.RpcInterfaceInformation = spec;
     m.ManagerEpv = slot->epv ? slot->epv : spec->DefaultManagerEpv;
-    current.message = &m;
-    current.service = p->service;
-    current.principal = p->principal;
-    current.impersonating = 0;
-    current.fault = current.capacity = 0;
-    current.result = NULL;
-    __atomic_store_n(&current.thread, GetCurrentThreadId(), __ATOMIC_RELEASE);
+    current->message = &m;
+    current->service = p->service;
+    current->principal = p->principal;
+    current->impersonating = 0;
+    current->fault = current->capacity = 0;
+    current->result = NULL;
+    __atomic_store_n(&current->thread, GetCurrentThreadId(), __ATOMIC_RELEASE);
     u32 error = 0;
     if (p->size > slot->limit || p->proc >= table->DispatchTableCount || !table->DispatchTable[p->proc])
         error = 1745; // RPC_S_PROCNUM_OUT_OF_RANGE
@@ -502,21 +540,22 @@ static u32 deliver(WxePacket *p, void *input) {
         error = slot->check(spec, m.Handle);
     if (!error) {
         table->DispatchTable[p->proc](&m);
-        error = current.fault;
-        if (!error && (m.Buffer != current.result || m.BufferLength > current.capacity))
+        error = current->fault;
+        if (!error && (m.Buffer != current->result || m.BufferLength > current->capacity))
             error = BAD_STUB_DATA;
     }
-    current.impersonating = 0;
-    current.name[0] = 0;
-    __atomic_store_n(&current.thread, 0, __ATOMIC_RELEASE);
-    current.message = NULL;
+    current->impersonating = 0;
+    current->name[0] = 0;
+    __atomic_store_n(&current->thread, 0, __ATOMIC_RELEASE);
+    current->message = NULL;
     p->size = error ? 0 : m.BufferLength;
     enter();
     --slot->active;
     leave();
     return error;
 }
-static u32 __stdcall serve(void *buffer) {
+static u32 __stdcall serve(void *arg) {
+    Call *current = arg;
     for (;;) {
         enter();
         u32 active = listening;
@@ -524,25 +563,27 @@ static u32 __stdcall serve(void *buffer) {
         if (!active)
             break;
         WxePacket p;
-        u32 status = WxeRpc(RECEIVE, 0, (Handle)&p, (Handle)buffer);
+        u32 status = WxeRpc(RECEIVE, 0, (Handle)&p, (Handle)current->input);
         if (status == PENDING) {
             Sleep(1);
             continue;
         }
         if (status)
             break;
-        p.status = deliver(&p, buffer);
+        p.status = deliver(&p, current);
         if (p.status)
             p.size = 0;
-        WxeRpc(REPLY, (Handle)&p, (Handle)current.result, 0);
-        wxe_rpc_free(current.result);
-        current.result = NULL;
+        WxeRpc(REPLY, (Handle)&p, (Handle)current->result, 0);
+        wxe_rpc_free(current->result);
+        current->result = NULL;
     }
-    wxe_rpc_free(buffer);
+    wxe_rpc_free(current->input);
     enter();
+    current->input = NULL;
     if (listening)
         WxeRpc(LISTEN, 0, 0, 0);
-    listening = running = 0;
+    listening = 0;
+    --running;
     leave();
     return 0;
 }
@@ -661,22 +702,30 @@ u32 WIN(RpcServerListen, 12) RpcServerListen(u32 minimum, u32 maximum, int async
         leave();
         return LISTENING;
     }
-    void *buffer = wxe_rpc_alloc(WXE_RPC_MAX_BYTES);
-    u32 error = buffer ? WxeRpc(LISTEN, 1, 0, 0) : NOMEM;
+    u32 error = WxeRpc(LISTEN, 1, 0, 0);
     if (!error) {
-        listening = running = 1;
-        Handle thread = CreateThread(NULL, 0, serve, buffer, 0, NULL);
-        if (!thread) {
-            WxeRpc(LISTEN, 0, 0, 0);
-            listening = running = 0;
-            error = NOMEM;
-        } else {
+        listening = 1;
+        for (u32 i = 0; i < maximum && i < MAX_WORKERS; ++i) {
+            Call *call = &workers[i];
+            call->input = wxe_rpc_alloc(WXE_RPC_MAX_BYTES);
+            if (!call->input)
+                break;
+            Handle thread = CreateThread(NULL, 0, serve, call, 0, NULL);
+            if (!thread) {
+                wxe_rpc_free(call->input);
+                call->input = NULL;
+                break;
+            }
+            ++running;
             dispatch_close(thread);
+        }
+        if (!running) {
+            WxeRpc(LISTEN, 0, 0, 0);
+            listening = 0;
+            error = NOMEM;
         }
     }
     leave();
-    if (error)
-        wxe_rpc_free(buffer);
     return error || async ? error : RpcMgmtWaitServerListen();
 }
 u32 WIN(RpcMgmtStopServerListening, 4) RpcMgmtStopServerListening(Handle id) {

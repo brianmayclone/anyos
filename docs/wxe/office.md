@@ -336,6 +336,14 @@ and exchanges UTF-16 strings, an output integer and a return value.
 A truncated request fails before the manager runs. The test also checks
 denied endpoints, unsupported authentication and shutdown.
 
+The [local RPC dispatcher](https://github.com/brianmayclone/anyos/issues/815)
+can run up to four calls concurrently, subject to the server's maximum.
+Bindings have no deadline by default. Set `RPC_C_OPT_CALL_TIMEOUT` in
+milliseconds to limit a call, or use zero or `INFINITE` to remove the limit.
+Run both executables built by `tests/compat/build-pe-rpc-timeout.sh rpc32.exe rpc64.exe`
+under WXE. Exit zero verifies nested dispatch, cancellation and reuse
+of a binding while a late reply is pending.
+
 For [`RpcServerRegisterIf3`](https://github.com/brianmayclone/anyos/issues/466)
 the kernel captures the interface descriptor during registration and
 checks the caller identity recorded when the message was sent. The
