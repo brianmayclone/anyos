@@ -857,7 +857,6 @@ int WIN(IsValidSecurityDescriptor, 4) IsValidSecurityDescriptor(const WxeDescrip
     return descriptor_length(d) != 0;
 }
 
-#ifdef _M_IX86
 // A query returns a borrowed pointer into the descriptor or caller storage.
 // An absent ACL is distinct from a present ACL with a null pointer.
 static int sd_query(WxeDescriptor *d, unsigned field, int *present, void **out, int *inferred) {
@@ -895,7 +894,7 @@ int WIN(GetSecurityDescriptorDacl, 16)
 GetSecurityDescriptorDacl(WxeDescriptor *d, int *present, void **out, int *inferred) {
     return sd_query(d, 3, present, out, inferred);
 }
-#else
+#ifndef _M_IX86
 // In-memory, parent-based inheritance for private objects. No token is
 // consulted and no permissions on native kernel objects are changed.
 int WIN(CreatePrivateObjectSecurityWithMultipleInheritance, 36)

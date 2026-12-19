@@ -9,6 +9,13 @@ EVENT_API OpenEventA(unsigned, int, const char *);
 EVENT_API OpenEventW(unsigned, int, const uint16_t *);
 #undef EVENT_API
 
+#ifdef _WIN64
+__declspec(dllimport) int GetSecurityDescriptorOwner(void *, void **, int *);
+__declspec(dllimport) int GetSecurityDescriptorGroup(void *, void **, int *);
+__declspec(dllimport) int GetSecurityDescriptorSacl(void *, int *, void **, int *);
+__declspec(dllimport) int GetSecurityDescriptorDacl(void *, int *, void **, int *);
+#endif
+
 static int test_named_events(void) {
     static const uint16_t name[] = L"WxeRestrictedEvent";
     const unsigned sync = 0x100000, change = 2, full = 0x1f0003;
@@ -61,6 +68,25 @@ static int test_named_events(void) {
     if (CreateEventExW(&sa, absolute_name, 1, full) || GetLastError() != 1338)
         return 2329;
     absolute.control = 4;
+#ifdef _WIN64
+    void *field;
+    int present, inferred;
+    if (!GetSecurityDescriptorDacl(relative, &present, &field, &inferred) ||
+        !present || field != absolute.dacl || inferred ||
+        !GetSecurityDescriptorDacl(&absolute, &present, &field, &inferred) ||
+        !present || field != absolute.dacl || inferred ||
+        !GetSecurityDescriptorSacl(&absolute, &present, &field, &inferred) || present)
+        return 2345;
+    unsigned sid[] = {0x101, 0x01000000, 0};
+    absolute.owner = absolute.group = sid;
+    if (!GetSecurityDescriptorOwner(&absolute, &field, &inferred) || field != sid || inferred ||
+        !GetSecurityDescriptorGroup(&absolute, &field, &inferred) || field != sid || inferred)
+        return 2346;
+    absolute.owner = absolute.group = NULL;
+    unsigned malformed[] = {0x80040001, 0, 0, 0, 8};
+    if (GetSecurityDescriptorDacl(malformed, &present, &field, &inferred) || GetLastError() != 1338)
+        return 2347;
+#endif
     uintptr_t named = CreateEventExW(&sa, absolute_name, 1, full);
     absolute.dacl = NULL;
     sa.descriptor = relative;
