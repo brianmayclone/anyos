@@ -219,3 +219,11 @@ Use `--mixed-hashes` for packages with both versioned and unversioned
 files. The planner verifies each supplied MsiFileHash entry, rejects
 duplicate or unmatched rows, and requires complete coverage of unversioned
 files when the table contains records.
+
+For COM registration, build the test package and client with
+`bash tests/compat/build-msi-com.sh multi.msi com.exe`. Install from
+`C:\multi.msi` in a disposable WXE drive. The probe checks local and
+in-process server paths, AppID references, version-independent ProgIDs
+and removal under three feature selections. WXE stages these values
+alongside Registry rows. Remote activation, service identities, icons
+and custom handlers remain unsupported.

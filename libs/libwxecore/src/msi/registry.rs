@@ -1,6 +1,7 @@
 //! Prepare Registry rows before changing files. Each operation describes
 //! one typed value. Key-tree deletion and multi-string mutation are not
 //! part of this transaction.
+mod com;
 use super::{sequence::identifier, word, Streams};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -77,10 +78,9 @@ pub(super) fn plan(
     all_users: Option<&str>,
     active: impl Fn(&str) -> Option<bool>,
     files: &BTreeMap<&str, String>,
+    features: &BTreeMap<&str, bool>,
 ) -> Option<Vec<Value>> {
-    let Some(table) = db.get("!Registry") else {
-        return Some(Vec::new());
-    };
+    let table = db.get("!Registry").map(Vec::as_slice).unwrap_or_default();
     let n = table.len() / 12;
     if n > 16384 || table.len() != 12 * n {
         return None;
@@ -140,6 +140,7 @@ pub(super) fn plan(
             data,
         });
     }
+    com::plan(db, pool, all_users, &active, files, features, &mut values)?;
     Some(values)
 }
 

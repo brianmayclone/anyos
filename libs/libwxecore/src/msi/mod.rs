@@ -421,7 +421,7 @@ fn targets<'a>(
         let id = text(comp, 2 * r)?;
         let (costed_id, enabled) = *components.get(r)?;
         let active = members.remove(id)? && enabled?;
-        if id != costed_id || id.is_empty() || word(comp, 2 * (3 * count + r))? != 0x8000 {
+        if id != costed_id || id.is_empty() || (active && word(comp, 2 * (3 * count + r))? != 0x8000) {
             return None;
         }
         let key = text(comp, 2 * (5 * count + r))?;
@@ -476,6 +476,10 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!CreateFolder"
                     | "!CustomAction"
                     | "!Registry"
+                    | "!Class"
+                    | "!ProgId"
+                    | "!AppId"
+                    | "!_Validation"
                     | "!RegLocator"
                     | "!DrLocator"
                     | "!AppSearch"
@@ -518,6 +522,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let mut remove_folders = false;
     let mut publish = false;
     let mut unpublish = false;
+    let (mut register_class, mut unregister_class) = (false, false);
+    let (mut register_progid, mut unregister_progid) = (false, false);
     for step in sequence::steps(db, &pool)? {
         let property = preview.property_actions.contains(&step.name);
         if (!property && !step.condition.is_empty()) || step.order <= 0 {
@@ -536,6 +542,10 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             "CreateFolders" if finalized && !install => create_folders = true,
             "RemoveRegistryValues" if !install => unpublish = true,
             "WriteRegistryValues" if install => publish = true,
+            "RegisterClassInfo" if install => register_class = true,
+            "UnregisterClassInfo" if !install => unregister_class = true,
+            "RegisterProgIdInfo" if install => register_progid = true,
+            "UnregisterProgIdInfo" if !install => unregister_progid = true,
             "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
             | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures" | "RemoveFiles"
             | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
@@ -590,6 +600,14 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let (directory, paths, folders) = targets(db, &pool, &selection, &preview.components)?;
     let registry_rows = db.get("!Registry").is_some_and(|t| !t.is_empty());
     if registry_rows && (!options.registry || !publish || !unpublish) {
+        return None;
+    }
+    let classes = db.get("!Class").is_some_and(|t| !t.is_empty());
+    let progids = db.get("!ProgId").is_some_and(|t| !t.is_empty());
+    if (classes && !(options.registry && register_class && unregister_class))
+        || (progids && !(options.registry && register_progid && unregister_progid))
+        || (!classes && db.get("!AppId").is_some_and(|t| !t.is_empty()))
+    {
         return None;
     }
     let mut installed = BTreeMap::new();
@@ -672,7 +690,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             return None;
         }
         if *active {
-            if registry_rows {
+            if registry_rows || classes {
                 let target = alloc::format!(
                     r"C:\Program Files (x86)\{}\{}",
                     directory,
@@ -694,6 +712,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         prop("ALLUSERS"),
         |c| paths.get(c).map(|p| p.2),
         &installed,
+        &selection,
     )?;
     Some(Package {
         registry,
