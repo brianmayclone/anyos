@@ -15,12 +15,14 @@ pub fn preview(input: &[u8], show: impl FnOnce(Preview<'_>)) -> Option<()> {
 mod inflate;
 #[cfg(not(any(feature = "host", test)))]
 pub mod install;
+#[cfg(not(any(feature = "host", test)))]
+pub(crate) mod worker;
 #[cfg(not(feature = "host"))]
 pub(crate) mod transaction;
 
 pub struct Package {
     pub name: String,
-
+    pub code: String,
     pub directory: String,
     pub files: Vec<(String, Vec<u8>)>,
 }
@@ -228,6 +230,19 @@ fn targets<'a>(
     Some((root?.into(), paths))
 }
 
+fn product_code(code: &str) -> bool {
+    code.len() == 38
+        && code.starts_with('{')
+        && code.ends_with('}')
+        && code[1..37].bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
 fn plan(db: &Streams) -> Option<Package> {
     for (key, value) in db {
         if !value.is_empty()
@@ -268,18 +283,7 @@ fn plan(db: &Streams) -> Option<Package> {
     };
     let name = prop("ProductName")?;
     let code = prop("ProductCode")?;
-    if !safe(name)
-        || code.len() != 38
-        || !code.starts_with('{')
-        || !code.ends_with('}')
-        || !code[1..37].bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
-    {
+    if !safe(name) || !product_code(code) {
         return None;
     }
     let mut install = false;
@@ -382,6 +386,7 @@ fn plan(db: &Streams) -> Option<Package> {
     }
     Some(Package {
         name: name.into(),
+        code: code.into(),
         directory,
         files,
     })

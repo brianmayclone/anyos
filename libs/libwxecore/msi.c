@@ -431,4 +431,5 @@ unsigned API MsiProvideQualifiedComponentExW(const Unit *group, const Unit *qual
 
 #ifdef _M_X64
 #include "msi_database.h"
+#include "msi_install.h"
 #endif

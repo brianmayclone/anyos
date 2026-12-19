@@ -392,6 +392,21 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02a1 => return net::lookup(a1, a2, a3),
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0301 => return scheduled_task_command(a1),
+        // Fixed user-mode MSI transaction worker. Both ends must be pipes
+        // owned by this process. No caller-supplied path, arguments or UID.
+        0x0303 => {
+            if ![super::SYS_SPAWN, super::SYS_PIPE2, super::SYS_OPEN, super::SYS_READ,
+                super::SYS_WRITE, super::SYS_MKDIR, super::SYS_UNLINK]
+                .iter().all(|&nr| super::syscall_capability_allowed(nr))
+            {
+                return 0;
+            }
+            let Some(files) = crate::task::scheduler::InheritedFiles::pipe_pair(a1 as u32, a2 as u32)
+            else { return 0 };
+            return crate::task::loader::load_with_files(
+                "/System/bin/wxe", "wxe", "wxe --msi-pipe", files,
+            ).unwrap_or(0) as u64;
+        }
         0x0302 => {
             if !super::syscall_capability_allowed(super::SYS_SPAWN)
                 || !super::syscall_capability_allowed(super::SYS_PIPE2)

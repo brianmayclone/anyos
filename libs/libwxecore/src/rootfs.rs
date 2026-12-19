@@ -925,6 +925,7 @@ kernel32.dll!GetPriorityClass=forward:wxegdi.dll!GetPriorityClass
 kernel32.dll!GetExitCodeProcess=forward:wxegdi.dll!GetExitCodeProcess
 kernel32.dll!WxePipe=win32:pipe:create
 kernel32.dll!WxeLicenseStart=win32:license:start
+kernel32.dll!WxeMsiStart=win32:msi:start
 kernel32.dll!WxeHttpStart=win32:http:start
 kernel32.dll!WxeNetworkInfo=win32:net:info
 iphlpapi.dll!GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo

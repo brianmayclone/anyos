@@ -29,6 +29,10 @@ macro_rules! log_fatal {
 }
 
 pub fn run_cli(raw: &str) {
+    if raw == "--msi-pipe" {
+        crate::msi::worker::run();
+        return;
+    }
     if raw == "--http-pipe" {
         crate::http::run();
         return;
