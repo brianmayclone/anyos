@@ -39,6 +39,16 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     if (!make || make(1, factory, &f) ||
         D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
               const void *, D2Object **)(f, L"Segoe UI", NULL, 400, 0, 5, 16.f, L"de-DE", &fmt)) return 0;
+    // A measurement-only layout with a large pixels-per-DIP value must
+    // retain the font's logical line height even with a capped raster size.
+    D2Object *scaled;
+    struct { unsigned length, spaces, newline; float height, baseline; int trimmed; } line, details[3];
+    unsigned count;
+    if (D2_FN(f, 19, unsigned, const void *, unsigned, D2Object *, float, float, float, void *, int, D2Object **)
+            (f, L"", 0, fmt, 0.f, 0.f, 96.f, NULL, 0, &scaled) ||
+        D2_FN(scaled, 59, unsigned, void *, unsigned, unsigned *)(scaled, &line, 1, &count) ||
+        count != 1 || line.height < 14.f || line.height > 32.f ||
+        line.baseline <= 0 || line.baseline >= line.height || D2_DROP(scaled)) return 0;
     D2Object *hard;
     const uint16_t hard_text[] = {0xd83d, 0xde00, ' ', '\r', '\n', 'A', '\n', 'B'};
     if (D2_FN(f, 18, unsigned, const void *, unsigned, D2Object *, float, float, D2Object **)
@@ -50,8 +60,6 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     text[0] = 0;
     float width;
     struct { float left, top, width, trailing, height, maxw, maxh; unsigned depth, lines; } m;
-    struct { unsigned length, spaces, newline; float height, baseline; int trimmed; } line, details[3];
-    unsigned count;
     if (D2_FN(l, 63, unsigned, float *)(l, &width) || width <= 0 ||
         D2_FN(l, 60, unsigned, void *)(l, &m) || m.width <= width || m.height <= 0 || m.lines != 1 ||
         D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, NULL, 0, &count) != 0x8007007a || count != 1 ||

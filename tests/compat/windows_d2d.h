@@ -224,6 +224,7 @@ int test_d2d(int visible) {
         make(0, factory, NULL, &f) || !f || D2_DROP(f) ||
         make(1, factory1, NULL, &f) || !f)
         return 102;
+    if (!test_wic_target(f)) return 2351;
     if (D2_QUERY(f, factory, &copy) || copy != f || D2_DROP(copy) != 1 ||
         D2_QUERY(f, multi, &m) || !m || !D2_FN(m, 3, int)(m))
         return 103;

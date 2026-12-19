@@ -92,8 +92,10 @@ struct Factory {
     Registration *registry;
 };
 static const void *const context_methods[92], *const bitmap_methods[16];
+typedef struct { Table methods; } WicObject;
 typedef struct Target {
     Object base;
+    WicObject *wic, *wic_lock;
     Device *device;
     struct Target *bound;
     unsigned options, controls[3];
@@ -120,7 +122,7 @@ typedef struct {
 } Brush;
 
 static const void *const factory_methods[27], *const threading_methods[6];
-static const void *const surface_methods[57];
+static const void *const surface_methods[57], *const wic_methods[57];
 static const void *const window_methods[60], *const dc_methods[58], *const brush_methods[10];
 
 static void enter(Threading *m) {
@@ -154,6 +156,39 @@ static Hr unmap_surface(Target *t) {
     t->pixels = NULL;
     return end_mapping(t);
 }
+// Access IWICBitmap and IWICBitmapLock through COM, including foreign
+// implementations. A lock's pixel pointer is only valid until Release.
+#define WIC_CALL(o, i, ...) ((Hr (*)(WicObject *, ##__VA_ARGS__))(o)->methods[i])
+static void finish_wic(Target *t) {
+    WicObject *lock = t->wic_lock;
+    t->pixels = NULL;
+    t->wic_lock = NULL;
+    if (lock) WIC_CALL(lock, 2)(lock);
+}
+static Hr begin_wic(Target *t) {
+    WicObject *lock = NULL;
+    // Foreign WIC implementations may require an explicit WICRect.
+    int area[4] = {0, 0, (int)t->size.w, (int)t->size.h};
+    Hr hr = WIC_CALL(t->wic, 8, const int *, unsigned, WicObject **)(t->wic, area, 3, &lock);
+    if (hr) return hr;
+    if (!lock) return UNBOUND;
+    unsigned pitch = 0, bytes = 0;
+    uint8_t *data = NULL;
+    hr = WIC_CALL(lock, 4, unsigned *)(lock, &pitch);
+    if (!hr) hr = WIC_CALL(lock, 5, unsigned *, uint8_t **)(lock, &bytes, &data);
+    if (!hr && (!data || ((uintptr_t)data & 3) || (pitch & 3) || pitch < t->size.w * 4 ||
+                (uint64_t)(t->size.h - 1) * pitch + t->size.w * 4 > bytes))
+        hr = BAD_FORMAT;
+    if (hr) {
+        WIC_CALL(lock, 2)(lock);
+        return hr;
+    }
+    t->wic_lock = lock;
+    t->pitch = pitch / 4;
+    t->pixels = (Pixel *)data;
+    return 0;
+}
+
 static void release_registry(Factory *);
 static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
@@ -172,6 +207,10 @@ static unsigned release(Object *o) {
         if (t->bound) release(&t->bound->base);
         if (o->methods == bitmap_methods) SURFACE_FN(t->surface, 2)(t->surface);
         release(&t->device->base);
+    } else if (o->methods == wic_methods) {
+        Target *t = (Target *)o;
+        finish_wic(t);
+        WIC_CALL(t->wic, 2)(t->wic);
     } else if (o->methods == surface_methods) {
         Target *t = (Target *)o;
         unmap_surface(t);
@@ -341,6 +380,37 @@ static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned o
     *out = t;
     return 0;
 }
+static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!bitmap) return BAD_ARG;
+    Hr hr = check_properties(p, 0);
+    if (hr) return hr;
+    if (p->usage) return UNSUPPORTED;
+    Size size = {0};
+    Guid format = {0};
+    hr = WIC_CALL(bitmap, 3, unsigned *, unsigned *)(bitmap, &size.w, &size.h);
+    if (hr) return hr;
+    if (!size.w || !size.h || size.w > MAX_EDGE || size.h > MAX_EDGE) return BAD_ARG;
+    hr = WIC_CALL(bitmap, 4, Guid *)(bitmap, &format);
+    if (hr) return hr;
+    static const Guid pbgra = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,16}};
+    static const Guid bgr = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,14}};
+    unsigned alpha = same(&format, &pbgra) ? PREMULTIPLIED : same(&format, &bgr) ? IGNORE_ALPHA : 0;
+    if (!alpha || (p->format.alpha && p->format.alpha != alpha)) return BAD_FORMAT;
+    Target *t = create(f, wic_methods, sizeof *t);
+    if (!t) return NO_MEMORY;
+    WIC_CALL(bitmap, 1)(bitmap);
+    t->wic = bitmap;
+    t->size = size;
+    t->format = (Format){BGRA8, alpha};
+    t->clip[0] = (Rect){0, 0, (int)size.w, (int)size.h};
+    t->matrix = identity;
+    t->dpi = p->dpi.x ? p->dpi : (Point){96, 96};
+    *out = t;
+    return 0;
+}
+#undef WIC_CALL
 static Hr create_surface(Factory *f, Surface *s, const Properties *p, Target **out) {
     return surface_target(f, s, p, 3, out);
 }
@@ -376,6 +446,11 @@ static void begin(Target *t) {
     LOCK(t->base.owner);
     if (t->drawing) { fail(t, WRONG_STATE); return; }
     t->drawing = 1;
+    if (t->wic) {
+        Hr hr = begin_wic(t);
+        if (hr) fail(t, hr);
+        return;
+    }
     if (t->surface) {
         MappedRect rect;
         Hr hr = t->d3d_backend ? wxe_d3d_draw(t->surface, &rect) :
@@ -405,7 +480,9 @@ static Hr present(Target *t, uint64_t *a, uint64_t *b, int end) {
     LOCK(t->base.owner);
     if (!t->drawing) fail(t, WRONG_STATE);
     if (end && t->depth) fail(t, UNBALANCED);
-    if (t->surface) {
+    if (t->wic) {
+        if (end) finish_wic(t);
+    } else if (t->surface) {
         if (end) {
             Hr hr = unmap_surface(t);
             if (hr) fail(t, hr);
@@ -517,7 +594,7 @@ static void get_tags(Target *t, uint64_t *a, uint64_t *b) {
 
 static int ready(Target *t) {
     if (!t->drawing) fail(t, WRONG_STATE);
-    if (!t->pixels || (!t->dest && !t->surface)) fail(t, UNBOUND);
+    if (!t->pixels || (!t->dest && !t->surface && !t->wic)) fail(t, UNBOUND);
     return !t->error;
 }
 static float lower(float a, float b) { return a < b ? a : b; }
@@ -578,7 +655,7 @@ static Pixel over(Pixel src, Pixel dst, int ignore_alpha) {
 // partial failure overwrite the entire rectangle with the same pixels.
 static void solid_fill(Target *t, Rect r, Pixel p) {
     if (r.l >= r.r || r.t >= r.b) return;
-    if (t->d3d_backend != 1 && (r.r - r.l) * (r.b - r.t) >= 16384 &&
+    if ((!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 && (r.r - r.l) * (r.b - r.t) >= 16384 &&
         (uint64_t)t->pitch * t->size.h <= 4 * 1024 * 1024 &&
         WxeGpuFill(t->pixels, (unsigned)t->pitch * 4, t->size.h, &r, p) == 1)
         return;
@@ -770,7 +847,7 @@ static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
     absent1, absent1, absent1, absent3, absent2, absent, absent3, absent2,
-    absent2, create_hwnd, create_surface, create_dc,
+    create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
     create_device, absent3, absent, absent2, absent1,
     register_stream, register_string, unregister_effect, effects, effect_properties
@@ -795,6 +872,7 @@ static const void *const brush_methods[] = {
     /* Clear, BeginDraw, EndDraw, device metrics (47..56). */ \
     clear, begin, end_draw, get_format, set_dpi, get_dpi, get_size, get_pixels, maximum, supported
 
+static const void *const wic_methods[] = {TARGET_METHODS};
 static const void *const surface_methods[] = {TARGET_METHODS};
 static const void *const dc_methods[] = {TARGET_METHODS, bind_dc};
 static const void *const window_methods[] = {TARGET_METHODS, check_window, resize, get_hwnd};

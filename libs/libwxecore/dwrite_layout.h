@@ -33,7 +33,9 @@ static Hr dw_gdi_layout(Object *factory, const uint16_t *text, unsigned n, DwFor
     l->width = width;
     l->height = height;
     l->length = n;
-    l->scale = scale;
+    // The mask service accepts at most 256 pixels per em. Use the same
+    // effective scale for glyphs, wrap widths and conversion back to DIPs.
+    l->scale = f->size * scale > 256.f ? 256.f / f->size : scale;
     *out = l;
     return 0;
 }

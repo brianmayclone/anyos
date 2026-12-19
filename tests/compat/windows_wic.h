@@ -32,3 +32,35 @@ static int test_wic(void) {
     rect[0] = -1;
     return read(b,rect,4,8,out) == 0x80070057 && !D2_DROP(copy) && !D2_DROP(b) && !D2_DROP(f);
 }
+
+// A WIC target holds a bitmap reference, but only owns its write lock
+// between BeginDraw and EndDraw. Check the actual premultiplied bytes.
+static int test_wic_target(D2Object *factory) {
+    static const unsigned pbgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x10c98d76};
+    uintptr_t dll = LoadLibraryA("WindowsCodecs.dll");
+    unsigned (*make)(unsigned,D2Object **) = GetProcAddress(dll,"WICCreateImagingFactory_Proxy");
+    D2Object *wic, *bitmap, *t = (void *)1, *lock;
+    if (!make || make(0x236, &wic) ||
+        D2_FN(wic,17,unsigned,unsigned,unsigned,const void *,unsigned,D2Object **)(
+            wic, 3, 2, pbgra, 2, &bitmap) || D2_DROP(wic)) return 0;
+    D2Props props = {1,87,1,96,96,0,0};
+    unsigned (*target)(D2Object *,D2Object *,D2Props *,D2Object **) =
+        D2_FN(factory,13,unsigned,D2Object *,D2Props *,D2Object **);
+    if (!target(factory,NULL,&props,&t) || t || target(factory,bitmap,&props,&t) || !t)
+        return 0;
+    unsigned pixels[6];
+    unsigned (*read)(D2Object *,const int *,unsigned,unsigned,void *) =
+        D2_FN(bitmap,7,unsigned,const int *,unsigned,unsigned,void *);
+    float color[] = {1.f,0.f,0.f,.5f};
+    D2_BEGIN(t);
+    D2_FN(t,47,void,const float *)(t,color);
+    if (read(bitmap,NULL,12,24,pixels) != 0x88982f0d || D2_END(t,NULL,NULL) ||
+        read(bitmap,NULL,12,24,pixels) || pixels[0] != 0x80800000 || pixels[5] != pixels[0])
+        return 0;
+    if (D2_FN(bitmap,8,unsigned,const int *,unsigned,D2Object **)(bitmap,NULL,1,&lock)) return 0;
+    D2_BEGIN(t);
+    if (D2_END(t,NULL,NULL) != 0x88982f0d || D2_DROP(lock)) return 0;
+    D2_BEGIN(t);
+    if (D2_DROP(t) || read(bitmap,NULL,12,24,pixels) || D2_DROP(bitmap)) return 0;
+    return 1;
+}
