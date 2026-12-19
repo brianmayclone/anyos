@@ -14,6 +14,8 @@ amdvi-guest-test = []
 amdvi-fault-test = ["amdvi-guest-test"]
 
 [dependencies]
+# Kernel code must not dispatch into SIMD implementations.
+sha2 = { version = "0.10.9", default-features = false, features = ["force-soft"] }
 libgpu_abi = { path = "../libs/libgpu_abi" }
 libwifi = { path = "../libs/libwifi" }
 libwxeui = { path = "../libs/libwxeui" }

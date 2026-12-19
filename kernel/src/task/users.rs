@@ -3,6 +3,7 @@
 //! Stores user/group entries parsed from `/System/users/passwd` and `/System/users/group`.
 //! Provides authentication via salted PBKDF2-HMAC-SHA256 password hashing.
 
+mod profile_digest;
 use crate::sync::spinlock::Spinlock;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -309,7 +310,7 @@ pub fn directory_profile(uid: u16) -> Option<Vec<u8>> {
     if st.size > 4096 || st.uid != 0 || st.is_symlink ||
         st.file_type != crate::fs::file::FileType::Regular || st.mode & 0xEE != 0 { return None; }
     let bytes = crate::fs::vfs::read_file_to_vec(&path).ok()?;
-    if bytes.len() > 4096 || crate::crypto::sha256::sha256_hex(&bytes) != digest.as_bytes() {
+    if bytes.len() > 4096 || !profile_digest::matches(&bytes, digest) {
         return None;
     }
     Some(bytes)
