@@ -418,27 +418,55 @@ fn fmt_speed(bps: u32, buf: &mut [u8; 16]) -> usize {
 
 // ── Progress bar ────────────────────────────────────────────────────────────
 
+/// Leave one cell unused. Terminal wraps as soon as the last cell is filled.
+struct ProgressLine {
+    width: usize,
+    tty: bool,
+}
+
+fn progress_line() -> ProgressLine {
+    let mut buf = [0; 12];
+    let len = anyos_std::env::get("COLUMNS", &mut buf) as usize;
+    let cols = buf
+        .get(..len)
+        .and_then(|b| core::str::from_utf8(b).ok())
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(80);
+    ProgressLine {
+        width: cols.saturating_sub(1).min(78),
+        tty: fs::isatty(1) == 1,
+    }
+}
+
 fn draw_progress(
+    display: &ProgressLine,
     filename: &str,
     received: u32,
     total: Option<u32>,
     elapsed_ticks: u32,
     tick_hz: u32,
 ) {
+    let width = display.width;
     // filename     XX%[========>          ] XXX.XK  XX.XKB/s    in Xs
     let mut line = String::new();
     line.push('\r');
 
-    // Filename (padded/truncated to 20 chars)
-    let name_bytes = filename.as_bytes();
-    let name_len = name_bytes.len().min(20);
-    for i in 0..name_len {
-        line.push(name_bytes[i] as char);
+    // Prefer the percentage and byte counters when space is limited.
+    // Count UTF-8 bytes conservatively so wide glyphs stay within budget.
+    let name_width = width.saturating_sub(54).min(20);
+    if name_width > 0 {
+        for c in filename.chars() {
+            if line.len() + c.len_utf8() > name_width + 1 {
+                break;
+            }
+            line.push(if c.is_control() { '?' } else { c });
+        }
+        while line.len() < name_width + 2 {
+            line.push(' ');
+        }
     }
-    for _ in name_len..20 {
-        line.push(' ');
-    }
-    line.push(' ');
+    let bar_width = (width.saturating_sub(line.len() + 34)).min(20) as u32;
 
     // Percentage + bar (if total known)
     if let Some(tot) = total {
@@ -459,8 +487,9 @@ fn draw_progress(
             line.push('%');
 
             // Bar: [====================>]
-            line.push('[');
-            let bar_width: u32 = 20;
+            if bar_width != 0 {
+                line.push('[');
+            }
             let filled = if received >= tot {
                 bar_width
             } else {
@@ -475,12 +504,16 @@ fn draw_progress(
                     line.push(' ');
                 }
             }
-            line.push(']');
+            if bar_width != 0 {
+                line.push(']');
+            }
         }
     } else {
         // Unknown total — just show received
-        line.push_str("    [");
-        line.push_str("<=>                 ");
+        line.push_str("[<=>");
+        for _ in 3..bar_width {
+            line.push(' ');
+        }
         line.push(']');
     }
 
@@ -521,12 +554,21 @@ fn draw_progress(
     }
 
     // Pad to clear previous line
-    let pad_to = 79;
+    // The leading carriage return does not occupy a cell. Any suffix cut
+    // here is ASCII because the whole filename is within the width budget.
+    let pad_to = width + 1;
+    line.truncate(pad_to);
     while line.len() < pad_to {
         line.push(' ');
     }
 
-    print!("{}", line);
+    if display.tty {
+        // COLUMNS is inherited at startup. Keep an in-flight transfer on
+        // one row if the user later narrows the terminal.
+        print!("\x1b[?7l{}\x1b[?7h", line);
+    } else {
+        print!("{}", line);
+    }
 }
 
 // ── Connection abstraction (HTTP / HTTPS) ───────────────────────────────────
@@ -1091,9 +1133,17 @@ fn main() -> u32 {
                 true
             };
 
+        let display = progress_line();
         // Show initial progress
         if !quiet && !to_stdout {
-            draw_progress(&out_filename, existing_size, total_size, 0, tick_hz);
+            draw_progress(
+                &display,
+                &out_filename,
+                existing_size,
+                total_size,
+                0,
+                tick_hz,
+            );
         }
 
         let mut transfer_ok = true;
@@ -1166,6 +1216,7 @@ fn main() -> u32 {
                         let elapsed = sys::uptime().wrapping_sub(start_ticks);
                         let display_received = received + existing_size;
                         draw_progress(
+                            &display,
                             &out_filename,
                             display_received,
                             total_size,
@@ -1229,6 +1280,7 @@ fn main() -> u32 {
                     let elapsed = sys::uptime().wrapping_sub(start_ticks);
                     let display_received = received + existing_size;
                     draw_progress(
+                        &display,
                         &out_filename,
                         display_received,
                         total_size,
@@ -1254,6 +1306,7 @@ fn main() -> u32 {
         if !quiet && !to_stdout {
             let display_received = received + existing_size;
             draw_progress(
+                &display,
                 &out_filename,
                 display_received,
                 total_size,
