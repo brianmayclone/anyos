@@ -4,6 +4,7 @@ EXPORTS
     MsiCreateRecord @17
     MsiDatabaseGetPrimaryKeysW @26
     MsiDatabaseOpenViewW @32
+    MsiDoActionW @34
     MsiEnumClientsW @37
     MsiEnumComponentQualifiersW @39
     MsiEnumProductsW @45

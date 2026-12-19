@@ -108,6 +108,7 @@ database writes remain unsupported. Database files are limited to
 | `MsiRecordGetInteger`, `MsiRecordIsNull`, `MsiRecordSetInteger` | 116, 119, 121 | Signed integers, text conversion and null handling |
 | `MsiRecordSetStringA/W`, `MsiGetPropertyA` | 124, 125, 73 | ANSI and Unicode record values and ANSI session lookups |
 | `MsiRecordReadStream` | 120 | Chunk reads and remaining sizes for single-table binary objects with text keys |
+| `MsiDoActionW` | 34 | Explicit immediate type 1 DLL actions in the caller's x64 package session |
 | `MsiFormatRecordW`, `MsiProcessMessage` | 171, 103 | Field and property expansion and delivery to a subscribed external UI handler |
 | `MsiGetComponentStateW` | 51 | Installed state from the product inventory. A newly opened package has no costed action yet |
 | `MsiInstallProductW`, `MsiConfigureProductExW` | 88, 190 | Install a supported file package and remove it by product code |
@@ -130,6 +131,22 @@ multiple features the receipt binds the selection to the package digest.
 The worker rejects unknown feature names and unsupported transforms before
 writing files. Repair, automatic scheduling of binary custom actions and
 nested features remain unsupported.
+
+An explicit `MsiDoActionW` call can execute a trusted x64 DLL stored in the
+package's Binary table. WXE loads the library with the current process's
+permissions and reuses it across actions from the same source. Other
+architectures, deferred actions and automatic scheduling remain unsupported.
+Opening the package alone does not run DLL actions.
+
+To test this path, use a host with `wixl`, Clang and LLVM tools.
+
+```sh
+bash tests/compat/build-pe-msi-action.sh build/msi-action
+```
+
+Copy the generated `probe.msi` to `C:\probe.msi` in a disposable WXE drive
+and run the generated `action.exe`. The two DLL entry points set a session
+property and return a cancellation code. The probe checks both results.
 
 Two original Office integration actions have completed in isolated guest
 probes with package-backed sessions. The 32-bit tablet check set its

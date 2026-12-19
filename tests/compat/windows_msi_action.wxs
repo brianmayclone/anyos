@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="91BF95C4-EBF5-4826-8C3A-1737054A26AE" Name="anyOS MSI action probe"
+           Language="1033" Version="1.0.0" Manufacturer="anyOS"
+           UpgradeCode="F45F0243-140F-41DE-B0B5-96FE9FA0D87E">
+    <Package InstallerVersion="200" Compressed="yes"/>
+    <Binary Id="Probe" SourceFile="probe.dll"/>
+    <CustomAction Id="SetFlag" BinaryKey="Probe" DllEntry="SetFlag"/>
+    <CustomAction Id="CancelAction" BinaryKey="Probe" DllEntry="CancelAction"/>
+    <Directory Id="TARGETDIR" Name="SourceDir"/>
+  </Product>
+</Wix>

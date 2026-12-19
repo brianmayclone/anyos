@@ -6,7 +6,18 @@ struct Override {
     unsigned units;
     Unit text[];
 };
+#ifdef _M_X64
+IMPORT int FreeLibrary(uintptr_t);
+struct ActionModule {
+    struct ActionModule *next;
+    uintptr_t module;
+    Unit source[128];
+};
+#endif
 struct Session {
+#ifdef _M_X64
+    struct ActionModule *modules;
+#endif
     struct Stream properties;
     struct Override *changes;
     unsigned storage;
@@ -14,6 +25,14 @@ struct Session {
 static void release_session(struct Session *session) {
     if (!session)
         return;
+#ifdef _M_X64
+    while (session->modules) {
+        struct ActionModule *module = session->modules;
+        session->modules = module->next;
+        FreeLibrary(module->module);
+        discard(module);
+    }
+#endif
     while (session->changes) {
         struct Override *node = session->changes;
         session->changes = node->next;

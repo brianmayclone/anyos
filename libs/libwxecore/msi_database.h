@@ -219,7 +219,7 @@ struct Slot {
     struct Session *session;
     struct RecordField *fields;
     unsigned count;
-    unsigned generation, kind, row;
+    unsigned generation, kind, row, action_running;
     struct Database *db;
     struct View *view;
 };
@@ -284,17 +284,20 @@ unsigned API MsiCloseHandle(unsigned h) {
     struct Slot *s = &slots[h % SLOTS];
     if (!s->kind || h / SLOTS != s->generation)
         return finish(BAD_HANDLE);
-    if (s->kind == SESSION) {
-        release_session(s->session);
-        s->session = NULL;
-    }
+    if (s->action_running)
+        return finish(170); // ERROR_BUSY
+    struct Session *session = s->session;
+    s->session = NULL;
     clear_fields(s);
     if (s->view && !--s->view->refs)
         free_view(s->view);
     if (s->db)
         release_db(s->db);
     s->kind = 0;
-    return finish(0);
+    finish(0);
+    // Library detach callbacks may re-enter MSI.
+    release_session(session);
+    return 0;
 }
 
 static unsigned load_storage(const Unit *file, struct Database **out) {
