@@ -339,6 +339,7 @@ fn fetch_request(
             build(&current)
         }
         .into_bytes();
+        let header_len = request.len();
         if !see_other {
             request.extend_from_slice(body);
         }
@@ -374,7 +375,13 @@ fn fetch_request(
         // Keep POST on 301/302 for existing clients. A 303 explicitly
         // requests retrieval of a separate resource.
         see_other |= response.status == 303 && !matches!(method, "GET" | "HEAD");
-        current = resolve_url(&current, location).ok_or(ERR_INVALID_URL)?;
+        let next = resolve_url(&current, location).ok_or(ERR_INVALID_URL)?;
+        let headers = core::str::from_utf8(&request[..header_len])
+            .map_err(|_| ERR_INVALID_URL)?;
+        if !crate::redirect::allowed(&current, &next, headers) {
+            return Err(ERR_INVALID_URL);
+        }
+        current = next;
     }
     Err(ERR_TOO_MANY_REDIRECTS)
 }

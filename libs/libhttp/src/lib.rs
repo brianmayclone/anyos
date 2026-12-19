@@ -32,6 +32,7 @@ pub mod deflate {
     pub use libzip::zlib::zlib_decompress as decompress_zlib;
 }
 pub mod http;
+mod redirect;
 #[cfg(not(test))]
 pub mod syscall;
 #[cfg(test)]
