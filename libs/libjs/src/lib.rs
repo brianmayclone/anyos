@@ -287,6 +287,27 @@ mod tests {
     use alloc::string::String;
 
     #[test]
+    fn super_method_calls_preserve_receiver_key_order_and_spreads() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            let order = "";
+            function key() { order += "k"; return "sum"; }
+            function args() { order += "a"; return [3, 5]; }
+            class Parent { sum(x, y) { return this.base + x + y; } }
+            class Child extends Parent {
+                sum() { return -1; }
+                run() {
+                    this.base = 11;
+                    return [super[key()](...args()), super.sum(...args()),
+                            super["sum"](1, 2), order].join("|");
+                }
+            }
+            new Child().run()
+        "#);
+        assert_eq!(value.to_js_string(), "19|19|14|kaa");
+    }
+
+    #[test]
     fn splitting_long_multiline_text_honors_captures_empty_matches_and_limit() {
         let mut e = JsEngine::new();
         let value = e.eval(r#"

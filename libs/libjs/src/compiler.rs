@@ -4420,21 +4420,22 @@ impl Compiler {
                             self.emit(Op::SuperCall(arguments.len() as u8));
                         }
                     }
-                    Expr::Member {
-                        object, property, ..
-                    } if matches!(object.as_ref(), Expr::Ident(n) if n == "super") => {
-                        // super.method(args) — call parent prototype method with current `this`.
-                        // Stack layout: [..., this, SuperClass.prototype.method, arg1..argN]
+                    Expr::Member { object, .. } | Expr::Index { object, .. }
+                        if matches!(object.as_ref(), Expr::Ident(n) if n == "super") =>
+                    {
+                        // Resolve the method on the parent prototype, but call
+                        // it on the derived instance. Compute the key only once.
                         self.emit(Op::LoadThis);
-                        self.emit_load_name("$$super$$");
-                        let proto_ci = self.add_const(Constant::String(String::from("prototype")));
-                        self.emit(Op::GetPropNamed(proto_ci));
-                        let method_ci = self.add_const(Constant::String(property.clone()));
-                        self.emit(Op::GetPropNamed(method_ci));
-                        for arg in arguments {
-                            self.compile_expr(arg);
+                        self.compile_expr(callee);
+                        if Self::args_have_spread(arguments) {
+                            self.compile_args_as_array(arguments);
+                            self.emit(Op::CallMethodSpread);
+                        } else {
+                            for arg in arguments {
+                                self.compile_expr(arg);
+                            }
+                            self.emit(Op::CallMethod(arguments.len() as u8));
                         }
-                        self.emit(Op::CallMethod(arguments.len() as u8));
                     }
                     Expr::OptionalChain { object, property } => {
                         self.compile_expr(object);
