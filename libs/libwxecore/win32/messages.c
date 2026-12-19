@@ -62,6 +62,26 @@ static int fail(u32 e) {
     SetLastError(e);
     return 0;
 }
+// WXE never wraps timer callbacks in an exception-swallowing handler.
+// UOI_TIMERPROC_EXCEPTION_SUPPRESSION = FALSE is therefore idempotent.
+// Desktop/station mutations and suppressing exceptions remain unsupported.
+int WIN(SetUserObjectInformationW, 16)
+    SetUserObjectInformationW(uintptr_t object, int index, const void *data, u32 bytes) {
+    if (index != 7)
+        return fail(index == 1 ? 50 : 87);
+    if (object != UINTPTR_MAX)
+        return fail(6);
+    if (!data || bytes != sizeof(u32))
+        return fail(87);
+    u32 suppress;
+    __builtin_memcpy(&suppress, data, sizeof suppress);
+    return !suppress || fail(50);
+}
+int WIN(SetUserObjectInformationA, 16)
+    SetUserObjectInformationA(uintptr_t object, int index, const void *data, u32 bytes) {
+    return SetUserObjectInformationW(object, index, data, bytes);
+}
+
 // The WXE desktop has no active input method contexts. Disabling
 // composition is idempotent. Scope a request to this process, the
 // calling thread, or a live UI queue in our own process.

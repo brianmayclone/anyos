@@ -59,6 +59,17 @@ static int test_properties(uintptr_t h, uintptr_t peer) {
     uintptr_t (__stdcall *drop_a)(uintptr_t, const char *) = GetProcAddress(user, "RemovePropA");
     uint16_t (__stdcall *add)(const uint16_t *) = GetProcAddress(kernel, "GlobalAddAtomW");
     uint16_t (__stdcall *release)(uint16_t) = GetProcAddress(kernel, "GlobalDeleteAtom");
+    typedef int (__stdcall *SetInfo)(uintptr_t, int, const void *, unsigned);
+    SetInfo wide_info = GetProcAddress(user, "SetUserObjectInformationW");
+    SetInfo ansi_info = GetProcAddress(user, "SetUserObjectInformationA");
+    unsigned allow = 0, suppress = 1;
+    if (!wide_info || !ansi_info || !wide_info(UINTPTR_MAX, 7, &allow, 4) ||
+        !ansi_info(UINTPTR_MAX, 7, &allow, 4) || wide_info(0, 7, &allow, 4) || GetLastError() != 6 ||
+        ansi_info(UINTPTR_MAX, 7, &allow, 3) || GetLastError() != 87 ||
+        wide_info(UINTPTR_MAX, 7, NULL, 4) || GetLastError() != 87 ||
+        wide_info(UINTPTR_MAX, 7, &suppress, 4) || GetLastError() != 50 ||
+        wide_info(UINTPTR_MAX, 1, &allow, 4) || GetLastError() != 50)
+        return 0;
     if (!test_hooks(user, h) || !test_rectangles(user) || !set || !get || !drop || !set_a || !get_a || !drop_a || !add || !release)
         return 0;
     uint16_t *(__stdcall *upper)(uint16_t *) = GetProcAddress(user, "CharUpperW");
