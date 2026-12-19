@@ -4186,10 +4186,8 @@ impl Shell {
                     }
                 } else {
                     // Foreground: capture output via pipe, poll in main loop
-                    let pipe_name = format!("term:stdout:{}", bg_cmd);
-                    let pipe_id = ipc::pipe_create(&pipe_name);
-                    let stdin_name = format!("term:stdin:{}", bg_cmd);
-                    let stdin_pipe = ipc::pipe_create(&stdin_name);
+                    let pipe_id = anyos_std::shell::create_job_pipe();
+                    let stdin_pipe = anyos_std::shell::create_job_pipe();
 
                     let tid = process::spawn_piped_full(&path, full_args, pipe_id, stdin_pipe);
                     if tid == u32::MAX {
@@ -6409,10 +6407,8 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                         } else {
                             format!("{} {}", prog, args_str)
                         };
-                        let pipe_name = format!("term:stdout:heredoc:{}", prog);
-                        let pipe_id = ipc::pipe_create(&pipe_name);
-                        let stdin_name = format!("term:stdin:heredoc:{}", prog);
-                        let stdin_pipe = ipc::pipe_create(&stdin_name);
+                        let pipe_id = anyos_std::shell::create_job_pipe();
+                        let stdin_pipe = anyos_std::shell::create_job_pipe();
                         let tid = process::spawn_piped_full(&path, &full_args, pipe_id, stdin_pipe);
                         if tid != u32::MAX {
                             // Write heredoc content to stdin and close

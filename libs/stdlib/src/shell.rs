@@ -848,6 +848,15 @@ fn expand_globs_vec(tokens: Vec<String>, cwd: &str) -> Vec<String> {
     result
 }
 
+/// Allocate a pipe for one command, unique across shell instances and panes.
+/// Creating a named pipe replaces any existing pipe with the same name.
+pub fn create_job_pipe() -> u32 {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    ipc::pipe_create(&format!("sh:job:{}:{}", process::getpid(), seq))
+}
+
 // ─── Command substitution ────────────────────────────────────────────────────
 
 /// Spawn `cmd`, capture stdout, return as String (trailing newlines stripped).
@@ -865,8 +874,7 @@ pub fn capture_command_output(cmd: &str) -> String {
     } else {
         format!("{} {}", prog, args_str)
     };
-    let pipe_name = format!("subst:{}:{}", prog, process::getpid());
-    let pipe_id = ipc::pipe_create(&pipe_name);
+    let pipe_id = create_job_pipe();
     let tid = process::spawn_piped(&path, &full_args, pipe_id);
     if tid == u32::MAX {
         ipc::pipe_close(pipe_id);
@@ -915,7 +923,7 @@ pub fn expand_args(raw: &str, cwd: &str) -> Vec<String> {
 /// and returns a [`PipelineResult`] with the display pipe and extra pipes to
 /// clean up.  Returns `None` if any command fails to spawn (pipes are closed).
 ///
-/// `pipe_counter` is a mutable counter used to generate unique pipe names.
+/// `pipe_counter` still tracks allocated pipes for callers. Names are process-wide.
 pub fn run_pipeline(line: &str, cwd: &str, pipe_counter: &mut u32) -> Option<PipelineResult> {
     run_pipeline_err(line, cwd, pipe_counter).ok()
 }
@@ -933,17 +941,15 @@ pub fn run_pipeline_err(
 
     let n = segments.len();
     let mut pipes: Vec<u32> = Vec::new();
-    for i in 0..n {
-        let name = format!("sh:pipe:{}:{}", *pipe_counter, i);
+    for _ in 0..n {
         *pipe_counter = pipe_counter.wrapping_add(1);
-        pipes.push(ipc::pipe_create(&name));
+        pipes.push(create_job_pipe());
     }
     // Stage 0 has no upstream: give it an already-finished (empty) stdin so
     // readers see EOF immediately instead of blocking forever.
     let first_stdin = {
-        let name = format!("sh:pipe:{}:in", *pipe_counter);
         *pipe_counter = pipe_counter.wrapping_add(1);
-        let id = ipc::pipe_create(&name);
+        let id = create_job_pipe();
         ipc::pipe_set_eof(id);
         id
     };
