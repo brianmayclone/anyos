@@ -566,6 +566,29 @@ mod tests {
     use alloc::string::String;
 
     #[test]
+    fn character_data_aliases_share_length_and_commit_in_place() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main>before</main>");
+        page.execute_js(&[String::from(r#"
+            const main = document.querySelector("main");
+            const old = main.firstChild;
+            old.nodeValue = "a";
+            console.log("parsed", old.data, old.textContent, old.length, main.textContent);
+            const t = document.createTextNode("temporary");
+            main.appendChild(t);
+            t.data = "bc";
+            console.log("new", t.nodeValue, t.textContent, t.length, main.textContent);
+            t.textContent = "fter";
+            console.log("final", t.data, t.nodeValue, t.length, t === main.lastChild);
+        "#)]);
+        let output = page.js_console().join(" ");
+        for expected in ["parsed a a 1 a", "new bc bc 2 abc", "final fter fter 4 true"] {
+            assert!(output.contains(expected), "{output}");
+        }
+        assert_eq!(page.dom().unwrap().text_content(0), "after");
+    }
+
+    #[test]
     fn text_content_replaces_live_children_before_fragment_transfer() {
         let mut page = crate::WebView::new(300, 200);
         page.set_html_no_js("<main></main>");

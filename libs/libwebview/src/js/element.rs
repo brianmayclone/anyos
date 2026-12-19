@@ -1243,7 +1243,7 @@ fn live_descendant_text(vm: &mut Vm, root: &JsValue) -> String {
             3 => {
                 let live = get_bridge(vm)
                     .and_then(|b| b.element_wrappers.get(&id))
-                    .map(|node| node.get_property("textContent"));
+                    .map(|node| node.get_property("__dom_prop_textContent"));
                 if let Some(JsValue::String(value)) = live {
                     text.push_str(&value);
                 } else {
@@ -1264,7 +1264,13 @@ fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
         return JsValue::String(live_descendant_text(vm, &vm.current_this.clone()));
     }
-    let stored = vm.current_this.get_property(&reflected_storage_name(&name));
+    let stored = if matches!(name.as_str(), "data" | "nodeValue" | "innerText")
+        && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 3 | 8)
+    {
+        vm.current_this.get_property("__dom_prop_textContent")
+    } else {
+        vm.current_this.get_property(&reflected_storage_name(&name))
+    };
     if name == "src" {
         // URL attributes preserve the literal spelling for getAttribute,
         // while the IDL property resolves against the document.
@@ -1316,6 +1322,22 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     if name == "id" {
         return el_set_attribute(vm, &[JsValue::String(name), value]);
+    }
+    if matches!(name.as_str(), "data" | "nodeValue" | "textContent" | "innerText")
+        && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 3 | 8)
+    {
+        // CharacterData has one backing string, including before insertion.
+        let text = match value {
+            JsValue::Null | JsValue::Undefined if name != "data" => String::new(),
+            _ => value.to_js_string(),
+        };
+        let node_id = this_node_id(vm);
+        vm.current_this.set_property("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
+        vm.current_this.set_property("__dom_prop_textContent".into(), JsValue::String(text.clone()));
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.mutations.push(DomMutation::SetTextContent { node_id, text });
+        }
+        return JsValue::Undefined;
     }
     if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
         // Use the very same Text wrapper for immediate script access and for
@@ -3689,7 +3711,7 @@ fn detached_text_size(el: &JsValue) -> Option<(f64, f64)> {
     if el.get_property("tagName").to_js_string() != "SPAN" {
         return None;
     }
-    let text = el.get_property("firstChild").get_property("textContent");
+    let text = el.get_property("firstChild").get_property("__dom_prop_textContent");
     let JsValue::String(text) = text else { return None };
     if text.is_empty() { return None; }
     Some(measure_element_text(el,&text))

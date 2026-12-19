@@ -770,10 +770,8 @@ pub(super) fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("nodeName"),
         JsValue::String(String::from("#text")),
     );
-    obj.set(String::from("textContent"), JsValue::String(text.clone()));
-    obj.set(String::from("nodeValue"), JsValue::String(text.clone()));
-    obj.set(String::from("data"), JsValue::String(text.clone()));
-    obj.set(String::from("innerText"), JsValue::String(text));
+    obj.set("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
+    obj.set("__dom_prop_textContent".into(), JsValue::String(text));
     obj.set(String::from("ownerDocument"), vm.get_global("document"));
     obj.set(String::from("parentNode"), JsValue::Null);
     obj.set(String::from("nextSibling"), JsValue::Null);
@@ -895,9 +893,8 @@ pub(super) fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("nodeName"),
         JsValue::String(String::from("#comment")),
     );
-    obj.set(String::from("textContent"), JsValue::String(text.clone()));
-    obj.set(String::from("nodeValue"), JsValue::String(text.clone()));
-    obj.set(String::from("data"), JsValue::String(text));
+    obj.set("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
+    obj.set("__dom_prop_textContent".into(), JsValue::String(text));
     obj.set(String::from("ownerDocument"), vm.get_global("document"));
     obj.set(String::from("parentNode"), JsValue::Null);
     obj.set(String::from("nextSibling"), JsValue::Null);
