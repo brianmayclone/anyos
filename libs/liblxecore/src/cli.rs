@@ -648,13 +648,13 @@ fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) -> bool
         run_ldconfig(config);
         fs::sync();
     }
-    if bootstrapped && configure_password {
-        configure_root_password(config, &config.rootfs);
-    } else if configure_password {
+    if configure_password && !bootstrapped {
         log_warn!("lxe init: bootstrap incomplete; skipping root password setup");
     }
+    let success = bootstrapped
+        && (!configure_password || configure_root_password(config, &config.rootfs));
     lease.release();
-    bootstrapped
+    success
 }
 
 fn repair(config: &mut LxeConfig) {
@@ -1047,24 +1047,26 @@ fn verify_bootstrap_integrity(rootfs: &str) -> bool {
     ok
 }
 
-fn configure_root_password(config: &LxeConfig, rootfs: &str) {
+fn configure_root_password(config: &LxeConfig, rootfs: &str) -> bool {
     let Some(passwd) = find_passwd_binary(rootfs) else {
         log_warn!("lxe init: passwd binary not found; root password not configured");
         log_warn!("lxe init: try later after 'lxe apt install passwd'");
-        return;
+        return false;
     };
 
     if fs::isatty(0) != 1 || fs::isatty(1) != 1 {
         log_warn!("lxe init: root password setup needs an interactive terminal");
         log_warn!("lxe init: run later: lxe run {} root", passwd);
-        return;
+        return false;
     }
 
     log_ok!("lxe init: starting passwd for root");
     let code = run_linux_process(config, "lxe passwd", &passwd, "root");
-    if code == Some(0) {
-        log_ok!("lxe init: root password configured");
+    if code != Some(0) {
+        return false;
     }
+    log_ok!("lxe init: root password configured");
+    true
 }
 
 fn find_passwd_binary(rootfs: &str) -> Option<String> {

@@ -157,7 +157,10 @@ Prints the current configuration:
 ## Quick start
 
 `lxe setup` installs the configured base packages without asking for a root
-password. Use `lxe init` for interactive password configuration.
+password. Use `lxe init` in Terminal for interactive password configuration.
+If the base installs but the password prompt cannot run or `passwd` fails,
+`lxe init` exits with status 1. The installed base remains available.
+Retry password configuration with `lxe run /usr/bin/passwd root`.
 LXE takes its DNS server from the active anyOS interface. If DHCP completes
 after setup, the next application launch picks up the server. LXE updates
 only its unchanged fallback or a resolver file with the exact generated
