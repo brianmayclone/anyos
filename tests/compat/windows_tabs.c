@@ -29,6 +29,7 @@ typedef struct {
 API H SetTimer(H, H, U, H);
 API H SetCoalescableTimer(H, H, U, H, U);
 API int KillTimer(H, H);
+API U GetMessageTime(void);
 API int PeekMessageW(TimerMessage *, H, U, U, U);
 API H DispatchMessageW(const TimerMessage *);
 API U MsgWaitForMultipleObjectsEx(U, const H *, U, U, U);
@@ -45,6 +46,9 @@ static void test_timers(H window) {
         !PeekMessageW(&msg, UINTPTR_MAX, 0x113, 0x113, 0) || msg.id != id ||
         !PeekMessageW(&msg, UINTPTR_MAX, 0x113, 0x113, 1) || msg.id != id || timer_id)
         ExitProcess(12);
+    if (!msg.ticks || msg.ticks != GetMessageTime())
+        ExitProcess(15);
+    U first_ticks = msg.ticks;
     DispatchMessageW(&msg);
     if (timer_id != id || !KillTimer(0, id) || KillTimer(0, id))
         ExitProcess(13);
@@ -52,10 +56,14 @@ static void test_timers(H window) {
         SetCoalescableTimer(window, 77, 10, 0, 10) != 77 ||
         MsgWaitForMultipleObjectsEx(0, NULL, 1500, 16, 0) != 0 ||
         !PeekMessageW(&msg, window, 0x113, 0x113, 1) || msg.id != 77 || msg.callback ||
-        MsgWaitForMultipleObjectsEx(0, NULL, 1500, 16, 0) != 0 ||
-        !PeekMessageW(&msg, window, 0x113, 0x113, 0) || !KillTimer(window, 77) ||
+        msg.ticks != GetMessageTime() || msg.ticks == first_ticks)
+        ExitProcess(16);
+    U removed_ticks = msg.ticks;
+    if (MsgWaitForMultipleObjectsEx(0, NULL, 1500, 16, 0) != 0 ||
+        !PeekMessageW(&msg, window, 0x113, 0x113, 0) ||
+        GetMessageTime() != removed_ticks || !KillTimer(window, 77) ||
         !PeekMessageW(&msg, window, 0x113, 0x113, 1) ||
-        MsgWaitForMultipleObjectsEx(0, NULL, 20, 16, 0) != 258)
+        MsgWaitForMultipleObjectsEx(0, NULL, 20, 16, 0) != 258 || msg.ticks != GetMessageTime())
         ExitProcess(14);
 }
 

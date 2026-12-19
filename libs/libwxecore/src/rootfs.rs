@@ -1864,6 +1864,7 @@ user32.dll!SetWindowLongPtrA=forward:wxegdi.dll!SetWindowLongPtrA
 user32.dll!CallWindowProcW=forward:wxegdi.dll!CallWindowProcW
 user32.dll!CallWindowProcA=forward:wxegdi.dll!CallWindowProcA
 user32.dll!GetWindowThreadProcessId=forward:wxegdi.dll!GetWindowThreadProcessId
+user32.dll!GetMessageTime=forward:wxegdi.dll!GetMessageTime
 user32.dll!GetMessageW=forward:wxegdi.dll!GetMessageW
 user32.dll!PeekMessageA=forward:wxegdi.dll!PeekMessageA
 user32.dll!SetWindowsHookExA=forward:wxegdi.dll!SetWindowsHookExA

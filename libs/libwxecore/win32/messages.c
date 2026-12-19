@@ -22,6 +22,7 @@ typedef struct {
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
+static u32 last_message_time[THREADS];
 #ifdef _M_IX86
 #include "accprop.h"
 extern void *calloc(size_t, size_t);
@@ -120,8 +121,10 @@ static int ensure_queue(void) {
         }
     }
 #endif
-    if (free_slot >= 0)
+    if (free_slot >= 0) {
         threads[free_slot] = tid;
+        last_message_time[free_slot] = 0;
+    }
     leave();
     return free_slot >= 0 ? 1 : fail(8);
 }
@@ -775,6 +778,18 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
 }
 #endif
 
+// Queue inspection and sent messages do not advance the last removal time.
+int WIN(GetMessageTime, 0) GetMessageTime(void) {
+    u32 tid = me(), ticks = 0;
+    enter();
+    for (int i = 0; i < THREADS; ++i)
+        if (threads[i] == tid) {
+            ticks = last_message_time[i];
+            break;
+        }
+    leave();
+    return (int)ticks;
+}
 static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask, int waiting) {
     u32 tid = me();
     enter();
@@ -812,6 +827,11 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
 #endif
         m->seen = 1;
         if (flags & 1) {
+            for (int j = 0; j < THREADS; ++j)
+                if (threads[j] == tid) {
+                    last_message_time[j] = out->ticks;
+                    break;
+                }
             if (m->category == 0x400)
                 raw_removed(m->data.l);
             remove_event(i - 1);
