@@ -2831,21 +2831,15 @@ fn dispatch_synthetic_event(
     let default_cancelable = synthetic_event_cancelable(event_name);
     let target = vm.current_this.clone();
     let evt = event_obj.unwrap_or_else(|| {
-        let data = super::EventData::Mouse {
-            client_x: 0.0,
-            client_y: 0.0,
-            page_x: 0.0,
-            page_y: 0.0,
-            screen_x: 0.0,
-            screen_y: 0.0,
-            offset_x: 0.0,
-            offset_y: 0.0,
-            button: 0,
-            buttons: 0,
-            ctrl_key: false,
-            shift_key: false,
-            alt_key: false,
-            meta_key: false,
+        let data = if matches!(event_name, "focus" | "focusin" | "blur" | "focusout") {
+            super::EventData::Focus { related_target_id: None }
+        } else {
+            super::EventData::Mouse {
+                client_x: 0.0, client_y: 0.0, page_x: 0.0, page_y: 0.0,
+                screen_x: 0.0, screen_y: 0.0, offset_x: 0.0, offset_y: 0.0,
+                button: 0, buttons: 0, ctrl_key: false, shift_key: false,
+                alt_key: false, meta_key: false,
+            }
         };
         super::build_event_object(
             vm,
@@ -2936,7 +2930,7 @@ fn synthetic_event_bubbles(event_name: &str) -> bool {
 }
 
 fn synthetic_event_cancelable(event_name: &str) -> bool {
-    !matches!(event_name, "scroll" | "load" | "unload")
+    !matches!(event_name, "focus" | "focusin" | "blur" | "focusout" | "scroll" | "load" | "unload")
 }
 
 pub(super) struct EventPathEntry {

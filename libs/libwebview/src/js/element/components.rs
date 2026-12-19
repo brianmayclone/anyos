@@ -766,6 +766,27 @@ mod tests {
     }
 
     #[test]
+    fn inserted_field_receives_focus_events_instead_of_mouse_events() {
+        let dom = html::parse("<body></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            const input = document.createElement('input');
+            document.body.appendChild(input);
+            var events = [];
+            for (const name of ['focus','focusin','blur','focusout']) {
+                input.addEventListener(name, e => {
+                    if(e instanceof FocusEvent && !(e instanceof MouseEvent) && !e.cancelable) {
+                        events.push(e.type);
+                    }
+                });
+            }
+            input.focus();
+            input.blur();
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("events").to_js_string(), "focus,focusin,blur,focusout");
+    }
+
+    #[test]
     fn composed_custom_events_reach_live_ancestors_and_respect_shadow_boundaries() {
         let dom = html::parse("<body><main></main></body>");
         let mut js = JsRuntime::new();
