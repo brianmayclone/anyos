@@ -1076,6 +1076,12 @@ pub fn run_once() -> u32 {
                                         let click_resp = st.controls[idx2]
                                             .handle_click(local_x, local_y, button);
 
+                                        if control::cast_ref::<crate::controls::toolbar::Toolbar>(
+                                            &st.controls[idx2], ControlKind::Toolbar,
+                                        ).is_some_and(|bar| bar.hits_more(local_x)) {
+                                            crate::controls::toolbar::open(st, target_id);
+                                        }
+
                                         // ── DropDown popup ────────────────────────────────
                                         // If the clicked control is a DropDown with open==true,
                                         // create a popup compositor window with a ContextMenu.
@@ -1561,7 +1567,9 @@ pub fn run_once() -> u32 {
                                     );
                                 }
                             }
-                            if resp.fire_click {
+                            if resp.fire_click && st.controls[idx].kind() == ControlKind::Toolbar {
+                                crate::controls::toolbar::open(st, focus_id);
+                            } else if resp.fire_click {
                                 fire_event_callback(
                                     &st.controls,
                                     focus_id,
@@ -2883,12 +2891,21 @@ fn fire_key_callback(
 /// A stored focus or pointer capture can outlive the panel that owned it.
 /// Walk the same enabled, visible path for keyboard, Tab and captured input.
 fn accepts_input(controls: &[Box<dyn Control>], window: ControlId, mut id: ControlId) -> bool {
+    let mut child_x = None;
     for _ in 0..controls.len() {
         let Some(i) = control::find_idx(controls, id) else { break };
         let current = &controls[i];
         if !current.visible() || current.base().disabled {
             return false;
         }
+        // A toolbar parks overflowed controls beyond its right edge so
+        // they keep their application-defined visibility but leave Tab order.
+        if current.kind() == ControlKind::Toolbar
+            && child_x.is_some_and(|x| x >= current.base().w as i32)
+        {
+            return false;
+        }
+        child_x = Some(current.base().x);
         if current.id() == window {
             return true;
         }
@@ -3440,7 +3457,34 @@ fn accept_popup(
         .split(|&b| b == b'|')
         .nth(selected as usize)
         .unwrap_or_default();
-    if let Some(id) = popup.owner_autocomplete {
+    if let Some((owner, actions)) = control::cast_ref::<crate::controls::context_menu::ContextMenu>(
+        &st.controls[idx], ControlKind::ContextMenu,
+    ).and_then(|menu| menu.toolbar.as_ref()) {
+        let owner = *owner;
+        let target = actions.get(selected as usize).copied();
+        dismiss_popup(st);
+        let Some(parent) = control::find_idx(&st.controls, owner) else { return };
+        if !st.controls[parent].visible() || st.controls[parent].base().disabled { return; }
+        use crate::controls::toolbar::Target;
+        let action = match target {
+            Some(Target::Page(page)) => return crate::controls::toolbar::open_page(st, owner, page),
+            Some(Target::Action(id)) => id,
+            _ => return,
+        };
+        let Some(i) = control::find_idx(&st.controls, action) else { return };
+        let c = &mut st.controls[i];
+        if c.parent_id() != owner || !c.visible() || c.base().disabled { return; }
+        let response = c.handle_click(0, 0, 1);
+        c.base_mut().mark_dirty();
+        let group = crate::controls::radio_group::select(&mut st.controls, i);
+        fire_event_callback(&st.controls, action, control::EVENT_CLICK, pending);
+        if response.fire_change {
+            fire_event_callback(&st.controls, action, control::EVENT_CHANGE, pending);
+        }
+        if let Some(group) = group {
+            fire_event_callback(&st.controls, group, control::EVENT_CHANGE, pending);
+        }
+    } else if let Some(id) = popup.owner_autocomplete {
         let label = item
             .splitn(2, |&b| b == 0x1F)
             .last()
@@ -3557,6 +3601,13 @@ pub(crate) fn dismiss_popup_pub(st: &mut crate::AnyuiState) {
 fn dismiss_popup(st: &mut crate::AnyuiState) {
     if let Some(popup) = st.popup.take() {
         // If this popup was owned by a DropDown, clear its open flag
+        if let Some(i) = control::find_idx(&st.controls, popup.menu_id) {
+            if control::cast_ref::<crate::controls::context_menu::ContextMenu>(
+                &st.controls[i], ControlKind::ContextMenu,
+            ).is_some_and(|menu| menu.toolbar.is_some()) {
+                st.controls.remove(i);
+            }
+        }
         if let Some(dd_id) = popup.owner_dropdown {
             if let Some(dd_idx) = control::find_idx(&st.controls, dd_id) {
                 if let Some(dd) = control::cast_mut::<crate::controls::dropdown::DropDown>(
@@ -4110,6 +4161,11 @@ fn render_tree(
     // ScrollView: offset children by -scroll_y and clip to viewport
     // Expander: offset children by +HEADER_HEIGHT (below header)
     let (child_abs_x, child_abs_y, child_surface, sv_cull) = match controls[idx].kind() {
+        ControlKind::Toolbar => {
+            let p = crate::draw::scale_bounds(0, 0, abs_x, abs_y, cw, ch);
+            (child_abs_x, child_abs_y, surface.with_clip(p.x, p.y, p.w, p.h),
+                Some((abs_x, abs_y, cw as i32, ch as i32)))
+        }
         ControlKind::ScrollView => {
             // Logical coords for the ScrollView viewport
             let sv_x = parent_abs_x + controls[idx].base().x;

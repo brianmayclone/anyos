@@ -3495,13 +3495,14 @@ pub extern "C" fn anyui_open_popup(id: ControlId) {
         Some(m) => m,
         None => return,
     };
-    let mi = match st.controls.iter().position(|c| c.id() == menu_id) {
-        Some(i) => i,
-        None => return,
-    };
+    open_popup(st, id, menu_id, false);
+}
 
-    // Dismiss any existing popup first.
+fn open_popup(st: &mut AnyuiState, id: ControlId, menu_id: ControlId, align_right: bool) {
+    // Removing a previous transient menu can shift the owner and menu indices.
     event_loop::dismiss_popup_pub(st);
+    let Some(ctrl_idx) = control::find_idx(&st.controls, id) else { return };
+    let Some(mi) = control::find_idx(&st.controls, menu_id) else { return };
 
     // Compute absolute position by walking up the parent chain.
     let mut abs_x: i32 = 0;
@@ -3522,7 +3523,11 @@ pub extern "C" fn anyui_open_popup(id: ControlId) {
         }
     }
     // Position the popup below the control.
-    let popup_anchor_x = abs_x;
+    let popup_anchor_x = if align_right {
+        abs_x + st.controls[ctrl_idx].base().w as i32 - st.controls[mi].base().w as i32
+    } else {
+        abs_x
+    };
     let popup_anchor_y = abs_y + ctrl_h as i32;
 
     // Get menu dimensions.

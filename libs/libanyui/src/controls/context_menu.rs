@@ -92,6 +92,8 @@ fn read_file_raw(path: &str) -> Option<alloc::vec::Vec<u8>> {
 pub struct ContextMenu {
     pub(crate) text_base: TextControlBase,
     hovered_item: u32,
+    /// Snapshot of the toolbar owner and original control IDs, one per row.
+    pub(crate) toolbar: Option<(u32, alloc::vec::Vec<super::toolbar::Target>)>,
     /// Whether any item has an icon (detected on recompute_size).
     has_icons: bool,
     /// Cached icon pixels: Vec of (pixels, w, h) per item. Empty vec = no icon.
@@ -103,12 +105,34 @@ impl ContextMenu {
         let mut cm = Self {
             text_base,
             hovered_item: u32::MAX,
+            toolbar: None,
             has_icons: false,
             icon_cache: alloc::vec::Vec::new(),
         };
         cm.text_base.base.visible = false;
         cm.recompute_size();
         cm
+    }
+
+    pub(super) fn toolbar_capacity() -> usize {
+        let (_, h) = crate::compositor::screen_size();
+        // Leave room for the popup shadow, menu padding and desktop bar.
+        let available = crate::theme::unscale_u32(h).saturating_sub(64 + 2 * MENU_PAD as u32);
+        (available / ITEM_H as u32).max(4) as usize
+    }
+
+    pub(super) fn set_toolbar(
+        &mut self,
+        owner: u32,
+        ids: alloc::vec::Vec<super::toolbar::Target>,
+        icons: alloc::vec::Vec<(alloc::vec::Vec<u32>, u32, u32)>,
+    ) {
+        self.toolbar = Some((owner, ids));
+        if icons.iter().any(|(pixels, _, _)| !pixels.is_empty()) {
+            self.has_icons = true;
+            self.icon_cache = icons;
+            self.text_base.base.w += ICON_SZ as u32 + 8;
+        }
     }
 
     /// Recompute w/h from pipe-separated item text. Detect and load icons.
