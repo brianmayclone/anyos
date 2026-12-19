@@ -757,6 +757,41 @@ pub(crate) fn cached_bytes(disk: u8, lba: u32, skip: usize, out: &mut [u8]) -> b
     BLOCK_CACHE.lock().copy_cached_prefix(disk, lba, skip, out) == out.len()
 }
 
+/// Expose a single validated span only for the lifetime of the cache guard.
+/// A partial hit must not change the destination, even if a later read fails.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn try_cached_span(
+    disk: u8, lba: u32, skip: usize, len: usize, copy: impl FnOnce(&[u8]) -> bool,
+) -> bool {
+    if skip >= 512 || !(1..=4096).contains(&len) || !is_ready() {
+        return false;
+    }
+    let Some(mut cache) = BLOCK_CACHE.try_lock() else { return false };
+    let key = BlockCache::make_key(disk, lba);
+    let Some(index) = cache.find_hash_index(key) else { return false };
+    let first = cache.hash_table[index] as usize;
+    let count = (skip + len).div_ceil(512);
+    if first + count > cache.slots.len() || lba.checked_add(count as u32 - 1).is_none() {
+        return false;
+    }
+    for i in 1..count {
+        if cache.slots[first + i].key != key + i as u64 || !cache.slot_key_valid(first + i) {
+            return false;
+        }
+    }
+    let span = cache.data[first..first + count].as_flattened();
+    if !copy(&span[skip..skip + len]) {
+        return false;
+    }
+    let tick = cache.tick;
+    for (i, slot) in cache.slots[first..first + count].iter_mut().enumerate() {
+        slot.tick = tick.wrapping_add(i as u32 + 1);
+    }
+    cache.tick = tick.wrapping_add(count as u32);
+    cache.hits += count as u64;
+    true
+}
+
 /// Overlay cached sectors anywhere in the range onto `buf`.
 ///
 /// Unlike `cached_read`, this intentionally scans the whole range. It is used

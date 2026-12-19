@@ -646,18 +646,19 @@ pub(super) fn linux_pread64(fd: u32, buf_ptr: u64, len: u64, offset: u64) -> u64
     if buf_ptr == 0 || len > usize::MAX as u64 {
         return linux_err(EFAULT);
     }
-    if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
-        if let crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } = entry.kind {
+    use crate::fs::fd_table::FdKind;
+    let global_id = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
+        Some(FdKind::LinuxProc { file, pid, .. }) => {
             if offset > u32::MAX as u64 || len > u32::MAX as u64 {
                 return linux_err(EINVAL);
             }
             return linux_copy_proc_content(file, pid, offset as u32, buf_ptr, len as u32);
         }
-        if let crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } = entry.kind {
-            return linux_fb_pread(buf_ptr, len, offset);
-        }
-    }
-    match linux_read_fd_at(fd, buf_ptr, len as usize, offset) {
+        Some(FdKind::LinuxFramebuffer { .. }) => return linux_fb_pread(buf_ptr, len, offset),
+        Some(FdKind::File { global_id }) => global_id,
+        _ => return linux_err(EBADF),
+    };
+    match linux_pread_file(global_id, buf_ptr, len as usize, offset) {
         Ok(n) => n as u64,
         Err(errno) => linux_err(errno),
     }

@@ -97,6 +97,7 @@ pub fn current_fd_close(fd: u32) -> Option<FdKind> {
 }
 
 /// Look up an FD in the current thread's FD table.
+#[inline]
 pub fn current_fd_get(fd: u32) -> Option<FdEntry> {
     with_current_fd_table(|t| t.get(fd).copied()).flatten()
 }

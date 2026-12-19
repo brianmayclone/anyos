@@ -4055,6 +4055,52 @@ impl ExFatFsDriver {
         (self.stats_total_bytes, free)
     }
 
+    /// Map a resident span using only arithmetic or one in-memory FAT link.
+    /// No chain walk, allocation or blocking driver lock under VFS. The
+    /// caller clamps to EOF and keeps file metadata stable until the copy.
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    pub(super) fn try_resident_read(
+        &self, inode: u32, pos: u64, len: usize, hint: (u64, u32),
+        copy: impl FnOnce(&[u8]) -> bool,
+    ) -> Option<(u64, u32)> {
+        let fs = self.inner.try_lock()?;
+        let (start, contiguous) = decode_inode(inode);
+        if !fs.is_valid_cluster(start) || fs.is_unwritten(start) {
+            return None;
+        }
+        let cs = u64::from(fs.cluster_size());
+        let within = pos & (cs - 1);
+        let base = pos - within;
+        let cluster = if contiguous {
+            let capacity = u64::from(fs.cluster_count - (start - 2)) * cs;
+            if pos >= capacity || len as u64 > capacity - pos {
+                return None;
+            }
+            start + (base / cs) as u32
+        } else {
+            if len as u64 > cs - within {
+                return None;
+            }
+            if base == 0 {
+                start
+            } else if base == cs {
+                fs.next_cluster(start)?
+            } else if fs.is_valid_cluster(hint.1) && hint.0 == base {
+                hint.1
+            } else if fs.is_valid_cluster(hint.1) && hint.0 == base - cs {
+                fs.next_cluster(hint.1)?
+            } else {
+                return None;
+            }
+        };
+        let lba = fs.cluster_to_lba(cluster).ok()?.checked_add((within / 512) as u32)?;
+        let disk = fs.device_id as u8;
+        drop(fs);
+        crate::drivers::storage::try_resident_bytes(disk, lba, (within % 512) as usize, len, copy)
+            .then_some((base, cluster))
+    }
+
     /// Nonblocking plan for use under the VFS metadata lock. NoFatChain
     /// streams are arithmetic. For a FAT chain only the first cluster or
     /// the exact cluster named by a valid seek hint can skip FAT access.

@@ -743,6 +743,27 @@ pub(crate) fn try_cached_bytes(disk: u8, lba: u32, skip: usize, out: &mut [u8]) 
     true
 }
 
+/// Read a resident page without waiting under a filesystem metadata lock.
+/// Only directly addressed, fixed disks with a known capacity qualify.
+/// Removable media and legacy aliases need the full backend checks.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn try_resident_bytes(
+    disk: u8, lba: u32, skip: usize, len: usize, copy: impl FnOnce(&[u8]) -> bool,
+) -> bool {
+    if len == 0 || len > 4096 || skip >= 512 || blockdev::is_removable(disk) {
+        return false;
+    }
+    let count = (skip + len).div_ceil(512) as u64;
+    if u64::from(lba) + count > disk_sector_count(disk)
+        || !crate::fs::blockcache::try_cached_span(disk, lba, skip, len, copy)
+    {
+        return false;
+    }
+    IO_OPS_TOTAL.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
 /// Read `count` sectors from a specific physical disk into `buf`.
 ///
 /// Disk 0 uses the active global backend. Other disks use registered per-device

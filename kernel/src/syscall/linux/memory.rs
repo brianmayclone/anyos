@@ -963,14 +963,29 @@ pub(super) fn linux_fill_mapping_from_fd(
     Ok(())
 }
 
-pub(super) fn linux_read_fd_at(
-    fd: u32,
+/// pread resolves the file once in the syscall dispatcher. The copy below
+/// checks each output page for write access immediately before use. Avoid
+/// faulting in a second time or probing unused pages beyond EOF.
+pub(super) fn linux_pread_file(
+    global_id: u32,
     buf_ptr: u64,
     len: usize,
     offset: u64,
 ) -> Result<usize, i32> {
+    if offset > i64::MAX as u64 {
+        return Err(EINVAL);
+    }
+    if len == 0 {
+        return Ok(0);
+    }
+    if !handlers::helpers::is_valid_user_ptr(buf_ptr, len as u64) {
+        return Err(EFAULT);
+    }
+    if let Some(n) = crate::fs::vfs::try_read_user(global_id, Some(offset), buf_ptr, len) {
+        return Ok(n);
+    }
     handlers::with_read_buffer(len.min(FILE_MAP_COPY_CHUNK), |chunk| {
-        read_fd_at_buffered(fd, buf_ptr, len, offset, chunk)
+        read_global_at_buffered(global_id, buf_ptr, len, offset, chunk)
     })
 }
 

@@ -1800,6 +1800,34 @@ pub(crate) fn user_page_writable(addr: u64) -> bool {
         && (pte & PAGE_WRITABLE != 0 || pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW)
 }
 
+/// A short cache hit can bypass the bounce buffer only when no page fault
+/// is possible. Serialize the permission checks and copy against unmapping.
+/// Never wait here: the caller holds the cache lock. Demand paging and CoW
+/// are handled by the ordinary copy path after releasing filesystem locks.
+#[inline]
+pub(crate) fn try_copy_to_resident_user(ptr: u64, data: &[u8]) -> bool {
+    if ptr == 0 || data.is_empty() || data.len() > 4096 || ptr > (1u64 << 47) - data.len() as u64 {
+        return false;
+    }
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        crate::arch::hal::restore_interrupt_state(saved);
+        return false;
+    }
+    let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE;
+    let writable = ((ptr & !4095)..(ptr + data.len() as u64)).step_by(4096).all(|page| {
+        let pte = read_pte(VirtAddr::new(page));
+        pte & (required | PTE_COW | PTE_COW_READONLY | PAGE_HUGE) == required
+    });
+    if writable {
+        // The source is kernel-owned cache memory. Do not construct a Rust
+        // reference to user memory, which may be shared by sibling threads.
+        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len()) };
+    }
+    unlock_page_table_mutation(saved);
+    writable
+}
+
 /// Exchange resident private read-only pages without exposing a writable
 /// destination to other threads. Both mappings retain their protections.
 /// Caller owns the VMA lock and will unmap the old range after the flush.

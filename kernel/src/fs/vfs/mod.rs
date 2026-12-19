@@ -395,29 +395,45 @@ fn commit_open_exfat_entry(
 // (including its current name) so rename and forced unmount are safe.
 #[derive(Default)]
 struct PendingExfat {
+    // At most 64 words. Readers only visit words with live candidates.
+    occupied: u64,
     words: [u64; MAX_OPEN_FILES.div_ceil(64)],
 }
 
+const _: () = assert!(MAX_OPEN_FILES <= 64 * 64);
+
 impl PendingExfat {
     fn mark(&mut self, slot: usize) {
-        self.words[slot / 64] |= 1u64 << (slot % 64);
+        let word = slot / 64;
+        self.words[word] |= 1u64 << (slot % 64);
+        self.occupied |= 1u64 << word;
     }
 
     fn remove(&mut self, slot: usize) {
-        self.words[slot / 64] &= !(1u64 << (slot % 64));
+        let word = slot / 64;
+        self.words[word] &= !(1u64 << (slot % 64));
+        if self.words[word] == 0 {
+            self.occupied &= !(1u64 << word);
+        }
     }
 
     fn candidates(&self) -> impl Iterator<Item = usize> + '_ {
-        self.words.iter().enumerate().flat_map(|(word, &bits)| {
-            let mut remaining = bits;
-            core::iter::from_fn(move || {
-                if remaining == 0 {
+        let mut occupied = self.occupied;
+        let mut bits = 0u64;
+        let mut base = 0;
+        core::iter::from_fn(move || {
+            if bits == 0 {
+                if occupied == 0 {
                     return None;
                 }
-                let bit = remaining.trailing_zeros();
-                remaining &= remaining - 1;
-                Some(word * 64 + bit as usize)
-            })
+                let word = occupied.trailing_zeros() as usize;
+                occupied &= occupied - 1;
+                base = word * 64;
+                bits = self.words[word];
+            }
+            let slot = base + bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            Some(slot)
         })
     }
 }
@@ -3843,6 +3859,67 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
     }))
 }
 
+/// Complete a short read directly from the block cache when both the
+/// source and destination are resident. No I/O, allocation, or page faults
+/// are allowed under the cache guard. On any miss use normal buffered I/O.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn try_read_user(
+    slot: FileDescriptor, offset: Option<u64>, ptr: u64, len: usize,
+) -> Option<usize> {
+    if !(1..=4096).contains(&len) {
+        return None;
+    }
+    // This path is opportunistic. Never queue behind a metadata writer.
+    // The fallback takes the regular instrumented lock after staging.
+    let mut vfs = VFS.try_lock()?;
+    // A detached writer can own the cursor while outside VFS. Defer to
+    // the serialized path in that case. Otherwise a new writer must take
+    // this same VFS lock before it can observe or change the position.
+    if offset.is_none() && SLOT_WRITERS.get(slot as usize)?.held.load(Ordering::Acquire) {
+        return None;
+    }
+    let state = vfs.as_mut()?;
+    let file = state.open_files.get(slot as usize)?.as_ref()?;
+    if file.fs_id != 3 || state.pending_for(&file.path).next().is_some() {
+        return None;
+    }
+    let pos = offset.unwrap_or(file.position);
+    let n = len.min(file.size.saturating_sub(pos) as usize);
+    if n == 0 {
+        return Some(0);
+    }
+    let next = if offset.is_none() {
+        let mut next = file.readahead;
+        if pos != next.next_offset || pos + n as u64 == file.size {
+            // No speculative window for a discontinuity or the last byte.
+            next.reset(pos + n as u64);
+        } else {
+            let decision = exfat_readahead_decision(
+                next, pos, file.size, n, exfat_readahead_memory_cap(),
+            );
+            if decision.prefetch.is_some() {
+                return None;
+            }
+            next = decision.state;
+        }
+        Some(next)
+    } else {
+        None
+    };
+    let hint = (file.seek_cache_offset, file.seek_cache_cluster);
+    let (base, cluster) = state.exfat_fs.as_ref()?.try_resident_read(
+        file.inode, pos, n, hint, |bytes| crate::memory::virtual_mem::try_copy_to_resident_user(ptr, bytes),
+    )?;
+    if let Some(next) = next {
+        let file = state.open_files[slot as usize].as_mut()?;
+        file.position += n as u64;
+        file.readahead = next;
+        file.seek_cache_offset = base;
+        file.seek_cache_cluster = cluster;
+    }
+    Some(n)
+}
+
 /// Positional reads and mmap must observe buffered writes through other
 /// handles, even if the reader itself is clean. Keep the lock for the
 /// snapshot when no writer needs flushing. A flush can take the slot writer
@@ -6096,23 +6173,30 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
     Ok(())
 }
 
-/// Seek within an open file. `slot_id` is the global open_files index.
-/// Returns new position.
-/// Seek within an open file. Offsets are taken as i64 so callers (notably the
-/// LXE layer) are not artificially limited to 2 GiB; positions cover the full
-/// u64 range — the per-FS drivers bound what they can actually address.
+/// Seek within an open file. A clean seek needs only the metadata lock.
+/// A writer outside VFS may own the cursor, so serialize with it before
+/// flushing a buffered append. Never wait for a slot while holding VFS.
 pub fn lseek(slot_id: FileDescriptor, offset: i64, whence: u32) -> Result<u64, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.seek(offset, whence); }
-    let writer = slot_writer(slot_id)?;
+    let slot = slot_id as usize;
+    let gate = SLOT_WRITERS.get(slot).ok_or(FsError::BadFd)?;
+    if let Some(mut vfs) = VFS.try_lock() {
+        let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        let file = state.open_files.get_mut(slot).and_then(Option::as_mut).ok_or(FsError::BadFd)?;
+        if !gate.held.load(Ordering::Acquire) && file.append_buffer.is_empty() {
+            return seek_locked(file, offset, whence);
+        }
+    }
+
+    let writer = gate.lock();
     let mut vfs = lock_after_append(slot_id, &writer)?;
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    let file = state.open_files.get_mut(slot).and_then(Option::as_mut).ok_or(FsError::BadFd)?;
+    seek_locked(file, offset, whence)
+}
 
-    let file = state
-        .open_files
-        .get_mut(slot_id as usize)
-        .and_then(|e| e.as_mut())
-        .ok_or(FsError::BadFd)?;
-
+#[inline]
+fn seek_locked(file: &mut OpenFile, offset: i64, whence: u32) -> Result<u64, FsError> {
     // Device files don't support seeking
     if file.fs_id == 1 {
         return Ok(0);
