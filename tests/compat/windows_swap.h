@@ -62,6 +62,27 @@ int test_swap(unsigned driver) {
         return 154;
     D2_DROP(view);
     D2_DROP(tex);
+    // A caller can pass the IDXGIDevice tear-off to IDXGIFactory. The
+    // sequential shader-input surface retains its contents after Present.
+    static const unsigned dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};
+    static const unsigned factory[] = {0x7b7166ec,0x44ae21c7,0xaec91ab2,0x69e31a32};
+    D2Object *f, *dx, *shader;
+    if (D2_QUERY(d, dxgi, &dx) ||
+        D2_FN(s,6,unsigned,const void *,D2Object **)(s,factory,&f)) return 155;
+    D2_DROP(s);
+    desc.effect=1; desc.usage=0x30;
+    if (D2_FN(f,10,unsigned,D2Object *,Desc *,D2Object **)(f,dx,&desc,&s)) return 156;
+    D2_DROP(dx); D2_DROP(f);
+    if (D2_FN(s,7,unsigned,const void *,D2Object **)(s,device_id,&owner) || owner != d ||
+        D2_FN(s,9,unsigned,unsigned,const void *,D2Object **)(s,0,tex_id,&tex) ||
+        D2_FN(d,7,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&shader) ||
+        D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&view))
+        return 157;
+    D2_FN(c,50,void,D2Object *,const float *)(c,view,color);
+    if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
+        D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
+        pixel(dc(hwnd),173,93)!=255) return 158;
+    D2_DROP(owner); D2_DROP(view); D2_DROP(shader); D2_DROP(tex);
     D2_DROP(c); D2_DROP(d); D2_DROP(s);
     return DestroyWindow(hwnd) ? 38 : 150;
 }

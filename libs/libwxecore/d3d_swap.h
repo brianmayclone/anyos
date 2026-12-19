@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Windowed DXGI discard-model presentation. The texture and window DC
+// Windowed DXGI discard and sequential presentation. The texture and window DC
 // use independent strides. Presentation always targets the owning HWND.
 #pragma once
 __declspec(dllimport) uintptr_t GetDC(uintptr_t);
@@ -103,7 +103,8 @@ static Hr swap_allocate(Swap *s, unsigned w, unsigned h) {
     if (!wxe_dc_pixels(s->dc,&width,&height,&pitch) || width <= 0 || height <= 0) return INVALID_CALL;
     if (!w) w = width;
     if (!h) h = height;
-    D3DTextureDesc desc = {w,h,1,1,87,1,0,TEX_DEFAULT,TEX_RTV,0,0};
+    unsigned bind = TEX_RTV | ((s->desc.usage & 0x10) ? TEX_SRV : 0);
+    D3DTextureDesc desc = {w,h,1,1,87,1,0,TEX_DEFAULT,bind,0,0};
     void *next = NULL;
     Hr hr = d3d_texture(s->device,&desc,NULL,&next);
     if (!hr) {
@@ -144,10 +145,16 @@ static Hr swapchain(Object *f, void *raw, void *desc, void **out) {
     if (!out) return INVALID_CALL;
     *out = NULL;
     Object *device = raw;
+    // A factory accepts IDXGIDevice as well as the D3D interface. Retain
+    // the canonical device through the swap texture, never the tear-off.
+    if (device && device->methods == dx_device_methods)
+        device = &dx_owner(device)->base;
     SwapDesc *d = desc;
     if (!device || !d || !d->window || (device->methods != d3d_device_methods && !is_ten(device))) return INVALID_CALL;
-    if (!d->windowed || d->format != 87 || d->effect || d->flags || d->samples != 1 ||
-        d->quality || d->buffers != 1 || d->usage != 0x20) return UNSUPPORTED;
+    // The single buffer is preserved across Present. This also supplies
+    // the sequential model's content guarantee without a buffer rotation.
+    if (!d->windowed || d->format != 87 || d->effect > 1 || d->flags || d->samples != 1 ||
+        d->quality || d->buffers != 1 || (d->usage & ~0x10u) != 0x20) return UNSUPPORTED;
     uintptr_t dc = GetDC(d->window);
     if (!dc) return INVALID_CALL;
     Swap *s = HeapAlloc(GetProcessHeap(),8,sizeof(*s));
