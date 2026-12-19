@@ -505,6 +505,11 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
 int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
     if (!msg)
         return 0;
+    if (msg[1] == 0x113 && msg[3]) {
+        typedef void (__stdcall *TimerProc)(u32, u32, u32, u32);
+        ((TimerProc)(uintptr_t)msg[3])(msg[0], msg[1], msg[2], msg[4]);
+        return 0;
+    }
     DialogProc proc = window_proc(msg[0]);
     int result = proc ? proc(msg[0], msg[1], msg[2], msg[3]) : 0;
     if (proc && msg[1] == 15)

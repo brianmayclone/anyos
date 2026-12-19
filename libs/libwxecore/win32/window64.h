@@ -258,6 +258,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         b = binding(h);
         if (b && b->serial == serial) {
             raw_destroy(h);
+            discard(b->tid, h);
             release_children(h);
             release_binding(b);
         }

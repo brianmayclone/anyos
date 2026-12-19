@@ -637,7 +637,24 @@ fn send_message_stub(id: u32) -> Vec<u8> {
 /// Keep the Win64 callback in ring 3. Save MSG in the caller's home
 /// space across SYSCALL, then tail-call WNDPROC(hwnd, msg, wParam, lParam).
 fn dispatch_message_stub() -> Vec<u8> {
-    let mut code = vec![0x48, 0x89, 0x4c, 0x24, 0x08]; // mov [rsp+8],rcx
+    // A TIMERPROC receives the tick count instead of lParam, including
+    // for thread timers with no HWND. Dispatch on the caller's own thread.
+    let mut code = vec![
+        0x48, 0x85, 0xc9, 0x74, 0, // test rcx,rcx; jz regular
+        0x81, 0x79, 0x08, 0x13, 0x01, 0, 0, 0x75, 0, // cmp msg,WM_TIMER; jne regular
+        0x48, 0x8b, 0x41, 0x18, // mov rax,[rcx+24]
+        0x48, 0x85, 0xc0, 0x74, 0, // test rax,rax; jz regular
+        0x44, 0x8b, 0x49, 0x20, // mov r9d,[rcx+32]
+        0x4c, 0x8b, 0x41, 0x10, // mov r8,[rcx+16]
+        0x8b, 0x51, 0x08, // mov edx,[rcx+8]
+        0x48, 0x8b, 0x09, // mov rcx,[rcx]
+        0xff, 0xe0, // jmp rax
+    ];
+    let regular = code.len();
+    for index in [4, 13, 22] {
+        code[index] = (regular - index - 1) as u8;
+    }
+    code.extend_from_slice(&[0x48, 0x89, 0x4c, 0x24, 0x08]); // mov [rsp+8],rcx
     append_syscall(&mut code, libwxeui::PROCEDURE);
     code.extend_from_slice(&[
         0x48, 0x85, 0xc0, 0x75, 0x01, 0xc3, // return if no handler

@@ -466,7 +466,9 @@ uintptr_t WIN(GetAncestor, 8) GetAncestor(uintptr_t hwnd, u32 kind) {
     return result ? result : fail(1400);
 }
 
+#include "user_timers.h"
 static void discard(u32 tid, uintptr_t h) {
+    discard_user_timers(tid, h);
     u32 keep = 0;
     for (u32 i = 0; i < count; i++)
         if (queue[i].tid != tid || (h && queue[i].data.h != h))
@@ -833,7 +835,9 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
         while (dispatch_sent()) {}
         if (!find(out, h, low, high, flags, flags >> 16, 0)) {
             poll_native(0);
-            if (!find(out, h, low, high, flags, flags >> 16, 0))
+            if (!find(out, h, low, high, flags, flags >> 16, 0) &&
+                !(stage_user_timer(h, low, high, flags >> 16) &&
+                  find(out, h, low, high, flags, flags >> 16, 0)))
                 return 0;
         }
 #ifdef _M_X64
@@ -886,7 +890,9 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             return n;
         if (mask) {
             poll_native(0);
-            if (find(NULL, 0, 0, 0, flags, mask, 1))
+            if (find(NULL, 0, 0, 0, flags, mask, 1) ||
+                ((mask & QS_TIMER) && stage_user_timer(0, 0, 0, mask) &&
+                 find(NULL, 0, 0, 0, flags, mask, 1)))
                 return n;
         }
         if (ms != UINT32_MAX && GetTickCount() - start >= ms)

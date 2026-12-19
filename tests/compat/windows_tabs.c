@@ -19,6 +19,46 @@ API int EndDeferWindowPos(H);
 API int GetClientRect(H, int *);
 #endif
 
+typedef struct {
+    H hwnd;
+    U msg;
+    H id, callback;
+    U ticks;
+    int x, y;
+} TimerMessage;
+API H SetTimer(H, H, U, H);
+API H SetCoalescableTimer(H, H, U, H, U);
+API int KillTimer(H, H);
+API int PeekMessageW(TimerMessage *, H, U, U, U);
+API H DispatchMessageW(const TimerMessage *);
+API U MsgWaitForMultipleObjectsEx(U, const H *, U, U, U);
+static volatile H timer_id;
+static void __stdcall fired(H window, U message, H id, U ticks) {
+    if (!window && message == 0x113 && ticks)
+        timer_id = id;
+}
+static void test_timers(H window) {
+    TimerMessage msg;
+    H id = SetCoalescableTimer(0, 0, 10, (H)fired, UINT32_MAX);
+    if (!id || MsgWaitForMultipleObjectsEx(0, NULL, 1500, 16, 0) != 0 ||
+        PeekMessageW(&msg, window, 0x113, 0x113, 1) ||
+        !PeekMessageW(&msg, UINTPTR_MAX, 0x113, 0x113, 0) || msg.id != id ||
+        !PeekMessageW(&msg, UINTPTR_MAX, 0x113, 0x113, 1) || msg.id != id || timer_id)
+        ExitProcess(12);
+    DispatchMessageW(&msg);
+    if (timer_id != id || !KillTimer(0, id) || KillTimer(0, id))
+        ExitProcess(13);
+    if (SetTimer(window, 77, 5000, 0) != 77 ||
+        SetCoalescableTimer(window, 77, 10, 0, 10) != 77 ||
+        MsgWaitForMultipleObjectsEx(0, NULL, 1500, 16, 0) != 0 ||
+        !PeekMessageW(&msg, window, 0x113, 0x113, 1) || msg.id != 77 || msg.callback ||
+        MsgWaitForMultipleObjectsEx(0, NULL, 1500, 16, 0) != 0 ||
+        !PeekMessageW(&msg, window, 0x113, 0x113, 0) || !KillTimer(window, 77) ||
+        !PeekMessageW(&msg, window, 0x113, 0x113, 1) ||
+        MsgWaitForMultipleObjectsEx(0, NULL, 20, 16, 0) != 258)
+        ExitProcess(14);
+}
+
 static H __stdcall proc(H hwnd, U message, H w, H l) {
     return message == 0x81 ? 1 : DefWindowProcW(hwnd, message, w, l);
 }
@@ -98,6 +138,7 @@ void mainCRTStartup(void) {
         EndDeferWindowPos(batch))
         ExitProcess(11);
 #endif
+    test_timers(h);
     DestroyWindow(tip);
     DestroyWindow(h);
     ExitProcess(0);
