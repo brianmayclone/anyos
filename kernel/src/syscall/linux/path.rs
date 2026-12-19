@@ -168,6 +168,20 @@ pub(super) fn linux_resolve_translated_path(
     result
 }
 
+/// Native package managers and file tools have no Linux rootfs. Drop
+/// cached paths for affected roots, including misses for parent directories
+/// and aliases reached via symlinks. Native exFAT paths can differ in case.
+pub(crate) fn invalidate_native_paths(paths: &[&str]) {
+    let unaffected = |root: &str| {
+        !paths.iter().any(|path| {
+            path.get(..root.len()).is_some_and(|s| s.eq_ignore_ascii_case(root))
+                && matches!(path.as_bytes().get(root.len()), None | Some(b'/'))
+        })
+    };
+    LXE_RESOLVE_CACHE.lock().retain(|e| unaffected(&e.rootfs));
+    LXE_NEGATIVE_PATH_CACHE.lock().retain(|e| unaffected(&e.rootfs));
+}
+
 pub(super) fn linux_resolve_cache_invalidate_path(path: &str) {
     let rootfs = current_linux_rootfs();
     let normalized = crate::fs::path::normalize(path);

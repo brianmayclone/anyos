@@ -493,11 +493,15 @@ pub fn sys_open(path_ptr: u64, flags: u32, _arg3: u32) -> u32 {
         }
     }
 
+    let create = file_flags.create;
     // VFS open returns a global slot_id
     let global_id = match crate::fs::vfs::open(&resolved, file_flags) {
         Ok(id) => id,
         Err(e) => return fs_err(e),
     };
+    if create {
+        crate::syscall::linux::invalidate_native_paths(&[&resolved]);
+    }
     if exclusive {
         let mut cookie = 0;
         match crate::fs::vfs::try_file_lock(global_id, Some(true), &mut cookie) {

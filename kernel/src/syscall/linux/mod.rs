@@ -51,6 +51,7 @@ use io::*;
 use ipc::*;
 pub(crate) use ipc::{cancel_semaphore_wait, exec_semaphores, undo_semaphores};
 use memory::*;
+pub(crate) use path::invalidate_native_paths;
 use path::*;
 use process::*;
 use procfs::*;

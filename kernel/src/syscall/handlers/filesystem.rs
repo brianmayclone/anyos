@@ -220,7 +220,10 @@ pub fn sys_symlink(target_ptr: u64, link_path_ptr: u64) -> u32 {
     let link_path = resolve_path(raw_link);
 
     match crate::fs::vfs::create_symlink(&link_path, target) {
-        Ok(()) => 0,
+        Ok(()) => {
+            crate::syscall::linux::invalidate_native_paths(&[&link_path]);
+            0
+        }
         Err(e) => fs_err(e),
     }
 }
@@ -329,7 +332,10 @@ pub fn sys_mkdir(path_ptr: u64) -> u32 {
     }
 
     match crate::fs::vfs::mkdir(&path) {
-        Ok(()) => 0,
+        Ok(()) => {
+            crate::syscall::linux::invalidate_native_paths(&[&path]);
+            0
+        }
         Err(e) => fs_err(e),
     }
 }
@@ -360,7 +366,10 @@ pub fn sys_unlink(path_ptr: u64) -> u32 {
     }
 
     match crate::fs::vfs::delete(&path) {
-        Ok(()) => 0,
+        Ok(()) => {
+            crate::syscall::linux::invalidate_native_paths(&[&path]);
+            0
+        }
         Err(e) => fs_err(e),
     }
 }
@@ -396,7 +405,10 @@ pub fn sys_rename(old_ptr: u64, new_ptr: u64) -> u32 {
     let old_path = resolve_path(unsafe { read_user_str(old_ptr) });
     let new_path = resolve_path(unsafe { read_user_str(new_ptr) });
     match crate::fs::vfs::rename(&old_path, &new_path) {
-        Ok(()) => 0,
+        Ok(()) => {
+            crate::syscall::linux::invalidate_native_paths(&[&old_path, &new_path]);
+            0
+        }
         Err(e) => fs_err(e),
     }
 }

@@ -232,6 +232,24 @@ def verify_bulk(guest):
     print("PASS two X11 connections, 3 x 2,457,600 bytes, red -> blue -> red")
 
 
+def verify_session_install(guest):
+    """Probe absent helpers before native apt publishes them in the running guest."""
+    probe = "lxe run --user /usr/bin/stat /usr/share/dbus-1/session.conf"
+    address = rb"(?m)^DBUS_SESSION_BUS_ADDRESS=([^\r\n]+)"
+    gui = "lxe gui --user /usr/bin/env"
+    check(not re.search(address, guest.command(gui)), "unexpected preinstalled bus")
+    check(b"No such file or directory" in guest.command(probe, expected_status=1),
+          "missing session configuration was not reported")
+    guest.command("lxe apt install -y dbus-daemon dbus-bin dbus-session-bus-common", 600)
+    guest.command(probe)
+    first = re.search(address, guest.command(gui))
+    second = re.search(address, guest.command(gui))
+    check(first and second and first[1] != second[1], "expected independent desktop sessions")
+    check(not re.search(address, guest.command("lxe run --user /usr/bin/env")),
+          "console launch acquired a graphical bus")
+    guest.command("lxe gui --user /usr/bin/false", expected_status=1)
+
+
 def parser(*, output_required=True):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--host-gpu", help="opt in to shared EGL on a specific render node for verification")
@@ -247,12 +265,15 @@ def parser(*, output_required=True):
 def main():
     cli = parser()
     cli.add_argument("--namespace-test", action="store_true", help="run Linux namespace and IPC probes")
+    cli.add_argument("--session-test", action="store_true", help="install D-Bus after a cached miss")
     cli.add_argument("--randr-test", action="store_true", help="query the LXE display through libXrandr")
     cli.add_argument("--sqlite-test", action="store_true", help="run static SQLite mapped-file test")
     cli.add_argument("--startup-test", action="store_true", help="test console exits and delayed X11 startup (122 s)")
     cli.add_argument("--bulk-test", action="store_true", help="test large X11 frames over loopback")
     cli.add_argument("--viewer", choices=["xloadimage", "feh", "both"], default="both")
     args = cli.parse_args()
+    if args.image and args.session_test:
+        cli.error("--session-test requires a fresh image")
     apps = ["xloadimage", "feh"] if args.viewer == "both" else [args.viewer]
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -265,6 +286,8 @@ def main():
             check(b"LXE_EXECVEAT_OK" in guest.command("lxe run /opt/execat"), "descriptor execution failed")
             check(b"LXE_DEVICES_OK" in guest.command("lxe run /opt/devtest"), "device group test failed")
             guest.bootstrap()
+            if args.session_test:
+                verify_session_install(guest)
             guest.command("lxe apt install -y " + " ".join(apps), 900)
             if args.randr_test:
                 guest.command("lxe apt install -y libxrandr2", 300)
