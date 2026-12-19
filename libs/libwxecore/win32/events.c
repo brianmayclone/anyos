@@ -143,7 +143,6 @@ static u32 unregister_provider(Handle h, int classic) {
 }
 u32 WIN(EventUnregister, 8) EventUnregister(Handle h) { return unregister_provider(h, 0); }
 
-#ifdef _M_IX86
 u32 WIN(RegisterTraceGuidsW, 32)
 RegisterTraceGuidsW(Control cb, void *context, const Guid *id, u32 count, TraceClass *classes,
                     const u16 *mof_path, const u16 *resource, Handle *result) {
@@ -160,7 +159,6 @@ RegisterTraceGuidsA(Control cb, void *context, const Guid *id, u32 count, TraceC
                                (const u16 *)resource, result);
 }
 u32 WIN(UnregisterTraceGuids, 8) UnregisterTraceGuids(Handle h) { return unregister_provider(h, 1); }
-#endif
 
 u32 WIN(EventSetInformation, 20) EventSetInformation(Handle h, u32 kind, const u8 *value, u32 n) {
     if (kind != 2)

@@ -216,6 +216,53 @@ API(CompareStringW, 24) int CompareStringW(unsigned locale, unsigned flags,
     return CompareStringEx(NULL, flags, a, na, b, nb, NULL, NULL, 0);
 }
 
+#ifdef _M_IX86
+int __stdcall MultiByteToWideChar(unsigned, unsigned, const char *, int, Unit *, int);
+#else
+IMPORT int MultiByteToWideChar(unsigned, unsigned, const char *, int, Unit *, int);
+#endif
+
+API(CompareStringA, 24) int
+    CompareStringA(unsigned locale, unsigned flags, const char *a, int na, const char *b, int nb) {
+    if (!a || !b || na < -1 || nb < -1) {
+        SetLastError(87);
+        return 0;
+    }
+    int x = na ? MultiByteToWideChar(0, 0, a, na, NULL, 0) : 0;
+    int y = nb ? MultiByteToWideChar(0, 0, b, nb, NULL, 0) : 0;
+    if ((na && !x) || (nb && !y))
+        return 0;
+    size_t units = (size_t)x + y;
+    if (units > SIZE_MAX / 2) {
+        SetLastError(8);
+        return 0;
+    }
+    Unit local[256], *buf = units > 256 ? malloc(units * 2) : local;
+    if (!buf) {
+        SetLastError(8);
+        return 0;
+    }
+    int result = 0;
+    if ((!na || MultiByteToWideChar(0, 0, a, na, buf, x)) &&
+        (!nb || MultiByteToWideChar(0, 0, b, nb, buf + x, y)))
+        result = CompareStringW(locale, flags, buf, x - (na < 0), buf + x, y - (nb < 0));
+    if (buf != local)
+        free(buf);
+    return result;
+}
+
+// lstrcmp variants return the sign of the locale comparison rather
+// than the CSTR_* constants exposed by CompareString.
+API(lstrcmpiW, 8) int lstrcmpiW(const Unit *a, const Unit *b) {
+    return CompareStringW(0x400, 1, a, -1, b, -1) - EQUAL;
+}
+API(lstrcmpiA, 8) int lstrcmpiA(const char *a, const char *b) {
+    return CompareStringA(0x400, 1, a, -1, b, -1) - EQUAL;
+}
+API(lstrcmpA, 8) int lstrcmpA(const char *a, const char *b) {
+    return CompareStringA(0x400, 0, a, -1, b, -1) - EQUAL;
+}
+
 API(StringFromGUID2, 12) int StringFromGUID2(const uint8_t *guid, Unit *out, int capacity) {
     if (!guid || !out || capacity < 39)
         return 0;

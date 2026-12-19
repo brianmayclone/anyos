@@ -125,39 +125,6 @@ CRT const u16 *__pctype_func(void) {
 
 CRT int ___mb_cur_max_func(void) { return 1; } // Single-byte C locale
 
-int __stdcall CompareStringW(u32, u32, const u16 *, int, const u16 *, int);
-void *malloc(size_t);
-void free(void *);
-
-int WIN(CompareStringA, 24)
-    CompareStringA(u32 locale, u32 flags, const char *a, int na, const char *b, int nb) {
-    if (!a || !b || na < -1 || nb < -1) {
-        SetLastError(87);
-        return 0;
-    }
-    int x = na ? MultiByteToWideChar(0, 0, a, na, NULL, 0) : 0;
-    int y = nb ? MultiByteToWideChar(0, 0, b, nb, NULL, 0) : 0;
-    if ((na && !x) || (nb && !y))
-        return 0;
-    size_t units = (size_t)x + y;
-    if (units > SIZE_MAX / 2) {
-        SetLastError(8);
-        return 0;
-    }
-    u16 local[256], *buf = units > 256 ? malloc(units * 2) : local;
-    if (!buf) {
-        SetLastError(8);
-        return 0;
-    }
-    int result = 0;
-    if ((!na || MultiByteToWideChar(0, 0, a, na, buf, x)) &&
-        (!nb || MultiByteToWideChar(0, 0, b, nb, buf + x, y)))
-        result = CompareStringW(locale, flags, buf, x - (na < 0), buf + x, y - (nb < 0));
-    if (buf != local)
-        free(buf);
-    return result;
-}
-
 #include "muldiv.h"
 #include "../system_parameters.h"
 

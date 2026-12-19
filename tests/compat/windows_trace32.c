@@ -4,6 +4,10 @@ typedef uint32_t u32;
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(u32);
 API int SetEnvironmentVariableW(const uint16_t *, const uint16_t *);
+API int CompareStringA(u32, u32, const char *, int, const char *, int);
+API int lstrcmpiW(const uint16_t *, const uint16_t *);
+API int lstrcmpiA(const char *, const char *);
+API int lstrcmpA(const char *, const char *);
 #include "windows_events.h"
 
 typedef u32 (__stdcall *Control)(u32, void *, u32 *, void *);
@@ -23,6 +27,11 @@ void mainCRTStartup(void) {
     Class classes[] = {{first, 0}, {second, 0}};
     uint64_t h, other;
     u32 calls = 0;
+    if (CompareStringA(0x400, 1, "read", 3, "REA", -1) != 2 ||
+        lstrcmpiW(L"ÄBC", L"äbc") || lstrcmpiA("item", "ITEM") ||
+        lstrcmpA("ITEM", "item") == 0 || lstrcmpA("x", "z") >= 0 ||
+        lstrcmpiA("beta", "alpha") <= 0)
+        ExitProcess(5);
     if (!event_test())
         ExitProcess(1);
     if (RegisterTraceGuidsA(0, &calls, provider, 0, 0, 0, 0, &h) != 87 ||
