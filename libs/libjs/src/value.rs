@@ -3,6 +3,9 @@
 //! Uses Rc<RefCell<>> for Object/Array/Function to provide proper
 //! reference semantics — mutations are visible to all holders.
 
+/// Host-only marker for the legacy HTML document.all exotic object (Annex B).
+pub const HTML_DDA_TAG: &str = "HTMLAllCollection";
+
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -1204,7 +1207,8 @@ impl JsValue {
             JsValue::Bool(b) => *b,
             JsValue::Number(n) => *n != 0.0 && !n.is_nan(),
             JsValue::String(s) => !s.is_empty(),
-            JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => true,
+            JsValue::Object(o) => !o.try_borrow().is_ok_and(|o| o.internal_tag.as_deref() == Some(HTML_DDA_TAG)),
+            JsValue::Array(_) | JsValue::Function(_) => true,
             JsValue::BigInt(bi) => !bi.is_zero(),
         }
     }
@@ -1298,6 +1302,7 @@ impl JsValue {
                 let o = obj.borrow();
                 match o.internal_tag.as_deref() {
                     Some("__symbol__") => "symbol",
+                    Some(HTML_DDA_TAG) => "undefined",
                     _ => "object",
                 }
             }
@@ -1324,6 +1329,10 @@ impl JsValue {
             (JsValue::Object(a), JsValue::Object(b)) => Rc::ptr_eq(a, b),
             (JsValue::Array(a), JsValue::Array(b)) => Rc::ptr_eq(a, b),
             (JsValue::Function(a), JsValue::Function(b)) => Rc::ptr_eq(a, b),
+            (JsValue::Object(o), JsValue::Undefined | JsValue::Null)
+            | (JsValue::Undefined | JsValue::Null, JsValue::Object(o)) => {
+                o.borrow().internal_tag.as_deref() == Some(HTML_DDA_TAG)
+            }
             // Object vs primitive: apply ToPrimitive via [[PrimitiveValue]] if present.
             (JsValue::Object(obj), _) => {
                 if let Some(prim) = &obj.borrow().primitive_value {

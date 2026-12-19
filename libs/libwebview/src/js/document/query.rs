@@ -253,3 +253,90 @@ impl<'a> Query<'a> {
         }
     }
 }
+
+// Keep this lazy. A page may compare values to document.all thousands of
+// times without ever needing an element wrapper or a tree traversal.
+pub(super) fn document_all() -> JsValue {
+    use super::{native_fn, Property};
+    let collection = JsValue::new_object();
+    if let JsValue::Object(o) = &collection {
+        let mut o = o.borrow_mut();
+        o.internal_tag = Some(libjs::value::HTML_DDA_TAG.into());
+        o.properties.insert("length".into(), Property::accessor(
+            Some(native_fn("get length", all_length)), None,
+        ));
+        o.set_hidden("item".into(), native_fn("item", all_item));
+        o.set_hidden("namedItem".into(), native_fn("namedItem", all_named));
+        o.set_hidden("\0index".into(), native_fn("get index", |vm, _| {
+            let Ok(index) = vm.current_property_name.parse() else { return JsValue::Undefined };
+            all_index(vm, index).unwrap_or(JsValue::Undefined)
+        }));
+    }
+    collection
+}
+
+fn all_length(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let mut count = 0usize;
+    if let Some(bridge) = get_bridge(vm) {
+        Query::Tag("*").visit(bridge, None, |_| {
+            count += 1;
+            true
+        });
+    }
+    JsValue::Number(count as f64)
+}
+
+fn all_index(vm: &mut Vm, mut index: usize) -> Option<JsValue> {
+    let mut found = None;
+    Query::Tag("*").visit(get_bridge(vm)?, None, |id| {
+        if index == 0 {
+            found = Some(id);
+            return false;
+        }
+        index -= 1;
+        true
+    });
+    found.map(|id| element::make_element(vm, id))
+}
+
+fn all_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(value) = args.first() else { return JsValue::Null };
+    let key = value.to_js_string();
+    if let Ok(index) = key.parse::<u32>() {
+        if index != u32::MAX && alloc::format!("{index}") == key {
+            return all_index(vm, index as usize).unwrap_or(JsValue::Null);
+        }
+    }
+    all_named(vm, args)
+}
+
+fn all_named(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let name = super::arg_string(args, 0);
+    if name.is_empty() {
+        return JsValue::Null;
+    }
+    let item = Query::Id(&name).document(vm, false);
+    if item.is_nullish() {
+        Query::Name(&name).document(vm, false)
+    } else {
+        item
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn legacy_collection_is_falsy_but_distinct_from_missing_values() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main id='results'></main>");
+    page.execute_js(&[alloc::string::String::from(r#"
+        const all = document.all;
+        console.log(typeof all, !all, all == null, undefined == all,
+            all !== undefined, all !== null, all === document.all);
+        const count = all.length;
+        const el = document.createElement('span');
+        document.querySelector("main").appendChild(el);
+        console.log(all.length === count + 1, all.item(count) === el,
+                    all[count] === el, all.namedItem("results") === el.parentNode);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "undefined true true true true true true true true true true");
+}

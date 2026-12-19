@@ -4801,6 +4801,11 @@ impl Vm {
                 }
                 return None; // data property found, no getter
             }
+            if o.internal_tag.as_deref() == Some(crate::value::HTML_DDA_TAG)
+                && try_parse_index(key).is_some()
+            {
+                return o.properties.get("\0index").map(|p| p.value.clone());
+            }
             // Walk prototype chain
             if let Some(ref proto) = o.prototype {
                 let proto_val = JsValue::Object(proto.clone());

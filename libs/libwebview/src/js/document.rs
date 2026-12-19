@@ -373,6 +373,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         String::from("head"),
         Property::accessor(Some(native_fn("get head", doc_get_head)), None),
     );
+    obj.properties.insert("all".into(), Property::readonly(query::document_all()));
     obj.properties.insert(
         String::from("images"),
         Property::accessor(Some(native_fn("get images", doc_get_images)), None),
