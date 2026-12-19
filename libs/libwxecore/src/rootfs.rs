@@ -135,6 +135,10 @@ slc.dll!SLUninstallProofOfPurchase=forward:wxegdi.dll!SLUninstallProofOfPurchase
 slc.dll!SLGenerateOfflineInstallationId=forward:wxegdi.dll!SLGenerateOfflineInstallationId
 slc.dll!SLDepositOfflineConfirmationId=forward:wxegdi.dll!SLDepositOfflineConfirmationId
 slc.dll!SLPersistRTSPayloadOverride=forward:wxegdi.dll!SLPersistRTSPayloadOverride
+slc.dll!SLSetAuthenticationData=forward:wxegdi.dll!SLSetAuthenticationData
+slc.dll!SLReArm=forward:wxegdi.dll!SLReArm
+slc.dll!SLGetAuthenticationResult=forward:wxegdi.dll!SLGetAuthenticationResult
+slc.dll!SLGetServiceInformation=forward:wxegdi.dll!SLGetServiceInformation
 slc.dll!SLGetPKeyId=forward:wxegdi.dll!SLGetPKeyId
 slc.dll!SLGetPolicyInformation=forward:wxegdi.dll!SLGetPolicyInformation
 slc.dll!SLGetPolicyInformationDWORD=forward:wxegdi.dll!SLGetPolicyInformationDWORD
@@ -143,6 +147,7 @@ slc.dll!SLGetApplicationInformation=forward:wxegdi.dll!SLGetApplicationInformati
 slc.dll!SLGetPKeyInformation=forward:wxegdi.dll!SLGetPKeyInformation
 slc.dll!SLGetLicensingStatusInformation=forward:wxegdi.dll!SLGetLicensingStatusInformation
 slc.dll!SLGetSLIDList=forward:wxegdi.dll!SLGetSLIDList
+slc.dll!SLGetInstalledProductKeyIds=forward:wxegdi.dll!SLGetInstalledProductKeyIds
 slc.dll!SLGetLicenseInformation=forward:wxegdi.dll!SLGetLicenseInformation
 slc.dll!SLInstallLicense=forward:wxegdi.dll!SLInstallLicense
 slc.dll!SLUninstallLicense=forward:wxegdi.dll!SLUninstallLicense
@@ -169,6 +174,10 @@ sppc.dll!SLUninstallProofOfPurchase=forward:wxegdi.dll!SLUninstallProofOfPurchas
 sppc.dll!SLGenerateOfflineInstallationId=forward:wxegdi.dll!SLGenerateOfflineInstallationId
 sppc.dll!SLDepositOfflineConfirmationId=forward:wxegdi.dll!SLDepositOfflineConfirmationId
 sppc.dll!SLPersistRTSPayloadOverride=forward:wxegdi.dll!SLPersistRTSPayloadOverride
+sppc.dll!SLSetAuthenticationData=forward:wxegdi.dll!SLSetAuthenticationData
+sppc.dll!SLReArm=forward:wxegdi.dll!SLReArm
+sppc.dll!SLGetAuthenticationResult=forward:wxegdi.dll!SLGetAuthenticationResult
+sppc.dll!SLGetServiceInformation=forward:wxegdi.dll!SLGetServiceInformation
 sppc.dll!SLGetPKeyId=forward:wxegdi.dll!SLGetPKeyId
 sppc.dll!SLGetPolicyInformation=forward:wxegdi.dll!SLGetPolicyInformation
 sppc.dll!SLGetPolicyInformationDWORD=forward:wxegdi.dll!SLGetPolicyInformationDWORD
@@ -177,6 +186,7 @@ sppc.dll!SLGetApplicationInformation=forward:wxegdi.dll!SLGetApplicationInformat
 sppc.dll!SLGetPKeyInformation=forward:wxegdi.dll!SLGetPKeyInformation
 sppc.dll!SLGetLicensingStatusInformation=forward:wxegdi.dll!SLGetLicensingStatusInformation
 sppc.dll!SLGetSLIDList=forward:wxegdi.dll!SLGetSLIDList
+sppc.dll!SLGetInstalledProductKeyIds=forward:wxegdi.dll!SLGetInstalledProductKeyIds
 sppc.dll!SLGetLicenseInformation=forward:wxegdi.dll!SLGetLicenseInformation
 sppc.dll!SLInstallLicense=forward:wxegdi.dll!SLInstallLicense
 sppc.dll!SLUninstallLicense=forward:wxegdi.dll!SLUninstallLicense
@@ -856,6 +866,7 @@ ole32.dll!CoGetMalloc=forward:wxegdi.dll!CoGetMalloc
 ole32.dll!CoTaskMemRealloc=forward:wxegdi.dll!CoTaskMemRealloc
 setupapi.dll!SetupIterateCabinetW=forward:wxegdi.dll!SetupIterateCabinetW
 shell32.dll!Shell_NotifyIconW=forward:wxegdi.dll!Shell_NotifyIconW
+shell32.dll!DragAcceptFiles=forward:wxegdi.dll!DragAcceptFiles
 shell32.dll!Shell_NotifyIconA=forward:wxegdi.dll!Shell_NotifyIconA
 shell32.dll!SHParseDisplayName=forward:wxegdi.dll!SHParseDisplayName
 shell32.dll!SHGetPathFromIDListW=forward:wxegdi.dll!SHGetPathFromIDListW
@@ -1322,6 +1333,9 @@ kernel32.dll!SetErrorMode=forward:wxegdi.dll!SetErrorMode
 kernel32.dll!EncodePointer=forward:wxegdi.dll!EncodePointer
 kernel32.dll!DecodePointer=forward:wxegdi.dll!DecodePointer
 kernel32.dll!MulDiv=forward:wxegdi.dll!MulDiv
+kernel32.dll!GetProfileIntA=forward:wxegdi.dll!GetProfileIntA
+kernel32.dll!GetProfileIntW=forward:wxegdi.dll!GetProfileIntW
+kernel32.dll!GetPrivateProfileIntA=forward:wxegdi.dll!GetPrivateProfileIntA
 kernel32.dll!GetPrivateProfileIntW=forward:wxegdi.dll!GetPrivateProfileIntW
 kernel32.dll!CompareStringEx=forward:wxegdi.dll!CompareStringEx
 kernel32.dll!CompareStringW=forward:wxegdi.dll!CompareStringW
@@ -1546,6 +1560,11 @@ kernel32.dll!WxePlayback=win32:audio:playback
 kernel32.dll!GlobalMemoryStatusEx=forward:kernelbase.dll!GlobalMemoryStatusEx
 kernel32.dll!GetPhysicallyInstalledSystemMemory=forward:kernelbase.dll!GetPhysicallyInstalledSystemMemory
 kernel32.dll!GetSystemPowerStatus=forward:kernelbase.dll!GetSystemPowerStatus
+advapi32.dll!CryptGenKey=forward:wxegdi.dll!CryptGenKey
+advapi32.dll!CryptImportKey=forward:wxegdi.dll!CryptImportKey
+advapi32.dll!CryptDestroyKey=forward:wxegdi.dll!CryptDestroyKey
+advapi32.dll!CryptExportKey=forward:wxegdi.dll!CryptExportKey
+advapi32.dll!CryptAcquireContextA=forward:wxegdi.dll!CryptAcquireContextA
 advapi32.dll!CryptAcquireContextW=forward:wxegdi.dll!CryptAcquireContextW
 advapi32.dll!CryptReleaseContext=forward:wxegdi.dll!CryptReleaseContext
 advapi32.dll!CryptCreateHash=forward:wxegdi.dll!CryptCreateHash
@@ -1834,6 +1853,8 @@ user32.dll!ScreenToClient=anyui:window:screen-to-client
 user32.dll!GetDC=anyui:dc:get
 user32.dll!GetKeyboardLayout=forward:wxegdi.dll!GetKeyboardLayout
 user32.dll!GetKeyboardLayoutList=forward:wxegdi.dll!GetKeyboardLayoutList
+user32.dll!VkKeyScanExW=forward:wxegdi.dll!VkKeyScanExW
+user32.dll!VkKeyScanW=forward:wxegdi.dll!VkKeyScanW
 user32.dll!ReleaseDC=forward:wxegdi.dll!ReleaseDC
 user32.dll!GetClientRect=anyui:window:client-rect
 user32.dll!GetWindowRect=anyui:window:rect
@@ -1909,6 +1930,7 @@ user32.dll!IsDialogMessageA=forward:wxegdi.dll!IsDialogMessageA
 user32.dll!GetWindow=anyui:window:related
 user32.dll!WaitForInputIdle=forward:wxegdi.dll!WaitForInputIdle
 user32.dll!GetForegroundWindow=anyui:window:foreground
+user32.dll!GetActiveWindow=forward:wxegdi.dll!GetActiveWindow
 user32.dll!FindWindowExW=anyui:window:find-ex-w
 user32.dll!FindWindowExA=anyui:window:find-ex-a
 user32.dll!FindWindowW=anyui:window:find-w
@@ -1957,6 +1979,10 @@ user32.dll!AdjustWindowRectEx=forward:wxegdi.dll!AdjustWindowRectEx
 shell32.dll!SHAppBarMessage=forward:wxegdi.dll!SHAppBarMessage
 user32.dll!WxePrimaryInsets=wxe-ui:display:insets
 user32.dll!GetSysColor=wxe-ui:display:color
+user32.dll!IsMenu=forward:wxegdi.dll!IsMenu
+user32.dll!CreateMenu=forward:wxegdi.dll!CreateMenu
+user32.dll!DestroyMenu=forward:wxegdi.dll!DestroyMenu
+user32.dll!GetMenuItemCount=forward:wxegdi.dll!GetMenuItemCount
 user32.dll!GetMenuCheckMarkDimensions=forward:wxegdi.dll!GetMenuCheckMarkDimensions
 user32.dll!GetDoubleClickTime=anyui:profile:double-click-time
 user32.dll!GetSystemMetrics=anyui:profile:system-metrics
@@ -2335,6 +2361,10 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         .is_ok_and(|bytes| bytes.as_slice() == LOCALE_DLL) {
         return false;
     }
+    if !fs::read_to_vec(&installed_dll_path(config, "msi.dll"))
+        .is_ok_and(|bytes| bytes.as_slice() == MSI_DLL) {
+        return false;
+    }
     if !fs::read_to_vec(&installed_dll_path(config, "wxegdi.dll"))
         .is_ok_and(|bytes| bytes.as_slice() == WXEGDI) {
         return false;
@@ -2467,6 +2497,7 @@ pub fn expected_dlls() -> &'static [&'static str] {
 
 const SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
 const LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
+const MSI_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll"));
 const WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
 const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
 
@@ -2536,7 +2567,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         } else if *dll == "ws2_32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()
         } else if *dll == "msi.dll" {
-            include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll")).to_vec()
+            MSI_DLL.to_vec()
         } else {
             crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed)
         };

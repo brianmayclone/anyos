@@ -19,6 +19,7 @@ typedef struct {
     uint16_t names[]; // family, locale, then layout text (all in the same allocation)
 } DwFormat;
 static Hr dw_unsupported(void) { return 0x80004001; }
+#include "dwrite_fonts.h"
 static Hr dw_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -42,7 +43,7 @@ static Hr dw_create_format(Object *factory, const uint16_t *family, void *collec
     *out = NULL;
     if (!family || !locale || !*family || weight < 1 || weight > 999 || style > 2 || stretch > 9 ||
         !(size > 0 && size <= 16384)) return BAD_ARG;
-    if (collection) return dw_unsupported();
+    if (collection && collection != &dw_fonts) return dw_unsupported();
     unsigned n = dw_len(family), m = dw_len(locale);
     if (n == 32768 || m == 32768) return BAD_ARG;
     DwFormat *f = create(NULL, dw_format, sizeof *f + (n + m + 2) * sizeof(uint16_t));
@@ -129,7 +130,7 @@ static Hr dw_locale(DwFormat *f, uint16_t *out, unsigned cap) {
 #define DW_FORMAT_METHODS \
     dw_query, retain, release, dw_set_align, dw_set_paragraph, dw_set_wrap, dw_set_reading, \
     dw_set_flow, dw_set_tab, dw_set_trim, dw_set_line, dw_get_align, dw_get_paragraph, dw_get_wrap, \
-    dw_get_reading, dw_get_flow, dw_get_tab, dw_get_trim, dw_get_line, dw_unsupported, \
+    dw_get_reading, dw_get_flow, dw_get_tab, dw_get_trim, dw_get_line, dw_fonts_collection, \
     dw_get_family_len, dw_family, dw_get_weight, dw_get_style, dw_get_stretch, dw_get_size, \
     dw_get_locale_len, dw_locale
 static const void *const dw_format[] = { DW_FORMAT_METHODS };
@@ -183,11 +184,12 @@ static Hr dw_monitor_params(Object *factory, Handle monitor, DwParams **out) {
     (void)monitor;
     return dw_default_params(factory, out);
 }
+#include "dwrite_services.h"
 #define DW_U dw_unsupported
 static const void *const dw_factory[] = {
-    dw_query, retain, release, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
+    dw_query, retain, release, dw_system_fonts, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
     dw_default_params, dw_monitor_params, dw_custom_params, DW_U, DW_U,
-    dw_create_format, DW_U, DW_U, dw_create_layout, dw_gdi_layout, DW_U, DW_U, DW_U, DW_U
+    dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, DW_U, dw_create_analyzer, DW_U, DW_U
 };
 #undef DW_U
 __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {

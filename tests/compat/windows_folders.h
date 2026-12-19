@@ -50,8 +50,13 @@ static int user_environment_test(void) {
     unsigned (__stdcall *persist_rts)(uintptr_t, const void *, const void *, const void *, unsigned) =
         GetProcAddress(slc, "SLPersistRTSPayloadOverride");
     static const unsigned char rts[] = {15, 255, 255};
+    unsigned (__stdcall *set_auth)(uintptr_t, unsigned, const void *) =
+        GetProcAddress(slc, "SLSetAuthenticationData");
+    unsigned (__stdcall *get_auth)(uintptr_t, unsigned *, void **) =
+        GetProcAddress(slc, "SLGetAuthenticationResult");
     unsigned missing[4] = {23,24,25,26};
     typedef unsigned (__stdcall *PolicyInfo)(uintptr_t, const uint16_t *, unsigned *, unsigned *, void **);
+    PolicyInfo service = GetProcAddress(slc, "SLGetServiceInformation");
     PolicyInfo policy_info = GetProcAddress(slc, "SLGetPolicyInformation");
     unsigned (__stdcall *policy_dword)(uintptr_t, const uint16_t *, unsigned *) =
         GetProcAddress(slc, "SLGetPolicyInformationDWORD");
@@ -65,6 +70,10 @@ static int user_environment_test(void) {
         GetProcAddress(slc, "SLUninstallLicense");
     unsigned (__stdcall *lookup_ids)(uintptr_t,unsigned,const void *,unsigned,unsigned *,void **) =
         GetProcAddress(slc, "SLGetSLIDList");
+    unsigned (__stdcall *rearm)(uintptr_t,const void *,const void *,unsigned) =
+        GetProcAddress(slc, "SLReArm");
+    unsigned (__stdcall *installed_keys)(uintptr_t,const void *,unsigned *,void **) =
+        GetProcAddress(slc, "SLGetInstalledProductKeyIds");
     void *(__stdcall *local_free)(void *) = GetProcAddress(base, "LocalFree");
     unsigned (__stdcall *metadata)(uintptr_t,const void *,const uint16_t *,unsigned *,unsigned *,void **) =
         GetProcAddress(slc, "SLGetLicenseInformation");
@@ -90,6 +99,16 @@ static int user_environment_test(void) {
         dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
         info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
         !finish || !status || connect(0) != 0x80070057u || connect(&context) || !context ||
+        !service || !local_free || service(context,L"Version",&data_type,&size,&data) ||
+        data_type != 1 || size < 4 || !data || ((uint16_t *)data)[size/2 - 1] || local_free(data) ||
+        service(context,L"ActivePlugins",&data_type,&size,&data) ||
+        data_type != 7 || size != 4 || !data || *(unsigned *)data || local_free(data) ||
+        service(context,L"SecureStoreId",0,&size,&data) != 0xc004f012u || size || data ||
+        service(0,L"Version",0,&size,&data) != 0x80070057u ||
+        !set_auth || set_auth(context,1,rts) != 0xc004f016u ||
+        set_auth(context,1,0) != 0x8007000du || set_auth(0,0,0) != 0x80070057u ||
+        !get_auth || get_auth(context,&size,&data) != 0xc004f079u || size || data ||
+        get_auth(0,&size,&data) != 0x80070057u ||
         !persist_rts || persist_rts(context,missing,0,rts,3) != 0xc004f014u ||
         persist_rts(context,missing,0,rts,2) != 0x80070057u ||
         persist_rts(context,missing,0,"bad",3) != 0x80070057u ||
@@ -131,6 +150,12 @@ static int user_environment_test(void) {
         metadata(context,0,L"Version",0,&size,&data)!=0x80070057u ||
         lookup_ids(context,3,document_id,2,&size,&data) ||
         size!=1 || !data || *(unsigned *)data!=document_id[0] || local_free(data) ||
+        !rearm || rearm(context,app,0,0)!=0xc004f016u ||
+        rearm(context,0,0,0)!=0x80070057u || rearm(context,app,0,2)!=0x80070057u ||
+        !installed_keys || installed_keys(context,document_id,&size,&data)!=0xc004f012u || size || data ||
+        installed_keys(context,0,&size,&data)!=0x80070057u ||
+        installed_keys(context,document_id,0,&data)!=0x80070057u ||
+        installed_keys(context,document_id,&size,0)!=0x80070057u ||
         lookup_ids(context,0,0,0,&size,&data)!=0xc004f012u || size || data ||
         status(context,document_id,0,0,&size,&data)!=0xc004f012u || size || data ||
         !sku_info || !app_info || !pkey_info ||
@@ -166,10 +191,15 @@ static int user_environment_test(void) {
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
     finish = GetProcAddress(spp, "SLClose");
+    service = GetProcAddress(spp, "SLGetServiceInformation");
+    get_auth = GetProcAddress(spp, "SLGetAuthenticationResult");
+    set_auth = GetProcAddress(spp, "SLSetAuthenticationData");
     persist_rts = GetProcAddress(spp, "SLPersistRTSPayloadOverride");
     offline_id = GetProcAddress(spp, "SLGenerateOfflineInstallationId");
     offline_deposit = GetProcAddress(spp, "SLDepositOfflineConfirmationId");
     out_id = (uint16_t *)1;
+    rearm = GetProcAddress(spp, "SLReArm");
+    installed_keys = GetProcAddress(spp, "SLGetInstalledProductKeyIds");
     remove_key = GetProcAddress(spp, "SLUninstallProofOfPurchase");
     register_key = GetProcAddress(spp, "SLInstallProofOfPurchase");
     key_id = GetProcAddress(spp, "SLGetPKeyId");
@@ -184,6 +214,16 @@ static int user_environment_test(void) {
     deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
     if (!spp || !finish || !deposit || deposit(0) != 0x80070057u || !connect ||
         connect(&context) || !context || !consume || consume(context,app_id,sku_id,0,0) != 0xc004f015u ||
+        !service || !local_free || service(context,L"Version",&data_type,&size,&data) ||
+        data_type != 1 || size < 4 || !data || ((uint16_t *)data)[size/2 - 1] || local_free(data) ||
+        service(context,L"ActivePlugins",&data_type,&size,&data) ||
+        data_type != 7 || size != 4 || !data || *(unsigned *)data || local_free(data) ||
+        service(context,L"SecureStoreId",0,&size,&data) != 0xc004f012u || size || data ||
+        service(0,L"Version",0,&size,&data) != 0x80070057u ||
+        !set_auth || set_auth(context,1,rts) != 0xc004f016u ||
+        set_auth(context,1,0) != 0x8007000du || set_auth(0,0,0) != 0x80070057u ||
+        !get_auth || get_auth(context,&size,&data) != 0xc004f079u || size || data ||
+        get_auth(0,&size,&data) != 0x80070057u ||
         !persist_rts || persist_rts(context,missing,0,rts,3) != 0xc004f014u ||
         persist_rts(context,missing,0,rts,2) != 0x80070057u ||
         persist_rts(context,missing,0,"bad",3) != 0x80070057u ||
@@ -191,12 +231,16 @@ static int user_environment_test(void) {
         out_id || offline_id(context,0,&out_id) != 0x80070057u ||
         offline_deposit(context,missing,L"test",L"absent") != 0xc004f014u ||
         offline_deposit(context,missing,L"",L"absent") != 0x80070057u ||
+        !rearm || rearm(context,app_id,sku_id,1)!=0xc004f016u ||
+        !installed_keys || installed_keys(context,sku_id,&size,&data)!=0xc004f012u || size || data ||
         !remove_key || remove_key(context,missing) != 0xc004f014u ||
         remove_key(context,0) != 0x80070057u || remove_key(0,missing) != 0x80070057u ||
         !register_key || register_key(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
         register_key(context,L"test",L"",0,0,missing) != 0x80070057u || missing[0] != 23 ||
         !key_id || key_id(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
-        finish(context) || key_id(context,L"test",L"absent",0,0,missing) != 0x80070057u ||
+        finish(context) || rearm(context,app_id,0,0)!=0x80070057u ||
+        installed_keys(context,sku_id,&size,&data)!=0x80070057u || size || data ||
+        key_id(context,L"test",L"absent",0,0,missing) != 0x80070057u ||
         !unload(spp))
         return 0;
     uintptr_t env = load("userenv.dll"), h;

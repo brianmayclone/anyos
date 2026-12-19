@@ -734,6 +734,16 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
     if (key.package) {
         if (!(key.access & ACCESS_QUERY))
             return DENIED;
+        if (is_server(&key)) {
+            if (name && *name) return MISSING;
+            if (filtered && (err = value_filter(1, flags))) return err;
+            unsigned cap = data ? *bytes : 0;
+            if (type) *type = 1;
+            if (bytes) *bytes = server_bytes;
+            if (data && cap < server_bytes) return MORE;
+            if (data) copy(data, server_exe, server_bytes);
+            return 0;
+        }
         if (filtered && (err = value_filter(4, flags)))
             return err;
         for (unsigned i = 0; i < language_count; ++i) {

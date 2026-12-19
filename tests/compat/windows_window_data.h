@@ -246,9 +246,10 @@ static int test_window_data(int visible) {
     if (!read_field || !write_field || !read32 || !write32 || !call_previous || !valid_window)
         return 0;
     uintptr_t (*foreground)(void) = GetProcAddress(user, "GetForegroundWindow");
+    uintptr_t (*active)(void) = GetProcAddress(user, "GetActiveWindow");
     short (*key_state)(int) = GetProcAddress(user, "GetAsyncKeyState");
     unsigned (*double_click)(void) = GetProcAddress(user, "GetDoubleClickTime");
-    if (!foreground || !key_state || !double_click || !double_click() ||
+    if (!foreground || !active || active() || !key_state || !double_click || !double_click() ||
         foreground() || key_state(65) || key_state(-1))
         return 0;
     uintptr_t (*field)(uintptr_t, int) = GetProcAddress(user, "GetClassLongPtrW");
@@ -260,6 +261,8 @@ static int test_window_data(int visible) {
     uint16_t atom = RegisterClassExW(cls);
     if (!atom)
         return 0;
+    void (*accept_files)(uintptr_t, int) = GetProcAddress(LoadLibraryA("shell32.dll"), "DragAcceptFiles");
+    if (!accept_files) return 0;
     unsigned style = visible ? 0x90000000 : 0;
     uintptr_t parent = visible ? 0 : UINTPTR_MAX - 2;
     for (unsigned i = 0; i < 2; ++i) {
@@ -276,6 +279,10 @@ static int test_window_data(int visible) {
             find(0, L"GRÜßE") != h || find((uintptr_t)L"WXE64Storage", 0) != h))
             return 0;
         if (!test_properties(h, 0)) return 0;
+        accept_files(h, 1);
+        if (!(read32(h, -20) & 0x10)) return 0;
+        accept_files(h, 0);
+        if (read32(h, -20) & 0x10) return 0;
         int (*screen)(uintptr_t, int *) = GetProcAddress(user, "ClientToScreen");
         int (*client)(uintptr_t, int *) = GetProcAddress(user, "ScreenToClient");
         int (*rect)(uintptr_t, int *) = GetProcAddress(user, "GetWindowRect");

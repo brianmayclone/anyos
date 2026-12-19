@@ -1,8 +1,16 @@
 # WXE Installer inventory
 
 PE32 and PE32+ clients can query the WXE Windows Installer inventory.
-It records locally registered file components and patches. A missing inventory represents
-an empty installation. A malformed inventory reports a configuration error.
+It records locally registered file components and patches. A malformed inventory reports a configuration error.
+When the inventory file is missing, a Win64 process launched from an App-V
+package can also query that package’s machine Installer component registrations.
+WXE reads the package’s virtual registry hives on demand and keeps the results
+local to the process. It accepts registered executable and library paths
+under the package root and virtual Common Files directory. For an uncached
+product, WXE checks the feature’s registered component IDs against those paths.
+The feature must have a matching file component. A missing registered binary
+reports the feature as absent. WXE leaves the shared inventory untouched.
+Without either source the inventory is empty.
 
 The separate WXE installer for declarative file packages writes a package
 receipt for removal. It does not publish component or upgrade registrations
@@ -18,6 +26,7 @@ registry key paths, repairs and remote sources remain unsupported.
 | `MsiEnumProductsW` | 45 | Enumerate distinct registered product GUIDs |
 | `MsiEnumComponentQualifiersW` | 39 | Enumerate qualifiers and application data for a published group |
 | `MsiGetComponentPathW` | 173 | Resolve the registered product and component and check its key path |
+| `MsiUseFeatureExW` | 193 | Query the Win64 feature state in no-detection mode |
 | `MsiGetPatchInfoW` | 179 | Query the registered local package path of a patch |
 | `MsiProvideQualifiedComponentExW` | 203 | Query existing components in existing, no-detection and no-source-resolution modes |
 

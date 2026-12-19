@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Resolve by name as a delay-loaded USER32 client would.
+static int test_menu_handles(uintptr_t module) {
+    uintptr_t (__stdcall *create)(void) = GetProcAddress(module, "CreateMenu");
+    int (__stdcall *valid)(uintptr_t) = GetProcAddress(module, "IsMenu");
+    int (__stdcall *destroy)(uintptr_t) = GetProcAddress(module, "DestroyMenu");
+    int (__stdcall *count)(uintptr_t) = GetProcAddress(module, "GetMenuItemCount");
+    if (!create || !valid || !destroy || !count || valid(0) || valid(module)) return 0;
+    uintptr_t first = create();
+    if (!first || !valid(first) || count(first) || !destroy(first) || valid(first)) return 0;
+    uintptr_t next = create();
+    return next && next != first && !destroy(first) && GetLastError() == 1401 &&
+           count(first) == -1 && valid(next) && destroy(next);
+}
+
 static int test_window_rect(uintptr_t module) {
+    if (!test_menu_handles(module)) return 0;
     typedef int (__stdcall *Adjust)(int32_t *, unsigned, int);
     typedef int (__stdcall *AdjustEx)(int32_t *, unsigned, int, unsigned);
     typedef int (__stdcall *Metric)(int);

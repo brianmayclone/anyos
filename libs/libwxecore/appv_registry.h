@@ -40,71 +40,100 @@ static int match_prefix(const Unit *path, const Unit *prefix) {
     return 1;
 }
 
-static void read_package_languages(void) {
-    Unit path[260];
-    unsigned n = GetModuleFileNameW(0, path, 260);
-    static const Unit base[] = L"C:\\Program Files\\";
-    unsigned pos = sizeof(base) / 2 - 1;
-    if (!n || n >= 260 || !match_prefix(path, base))
-        return;
-    while (path[pos] && path[pos] != '\\')
-        ++pos;
-    if (!match_prefix(path + pos, L"\\root\\") || pos > 220)
-        return;
-    copy(path + pos, L"\\AppXManifest.xml", sizeof(L"\\AppXManifest.xml"));
-    unsigned attr = GetFileAttributesW(path);
-    if (attr == ~0u || (attr & (16 | 0x400)))
-        return;
-    copy(path + pos, L"\\root\\vreg\\*.vreg.dat", sizeof(L"\\root\\vreg\\*.vreg.dat"));
-    pos += sizeof(L"\\root\\vreg\\") / 2 - 1;
-    FindData item;
-    Handle search = FindFirstFileW(path, &item);
-    if (search == (Handle)-1)
-        return;
-    unsigned budget = 32 * 1024 * 1024, limit = 128;
-    do {
-        unsigned size = item.low;
-        if (item.high || size < 8192 || size > 4194304 || size > budget || (item.attributes & 0x410))
-            continue;
-        n = 0;
-        while (pos + n < 259 && item.name[n] && item.name[n] != '\\' &&
-               item.name[n] != '/' && item.name[n] != ':')
-            ++n;
-        if (item.name[n] || n < 10 || !equal(item.name + n - 9, L".vreg.dat"))
-            continue;
-        copy(path + pos, item.name, 2 * (n + 1));
-        budget -= size;
-        Handle f = CreateFileW(path, 0x80000000u, 7, NULL, 3, 0, 0);
-        if (f == (Handle)-1)
-            continue;
-        uint8_t *data = HeapAlloc(GetProcessHeap(), 0, size);
-        if (data) {
-            unsigned got;
-            if (ReadFile(f, data, size, &got, NULL) && got == size)
-                scan_language_hive(data, size, remember_language);
-            HeapFree(GetProcessHeap(), 0, data);
+#include "appv_files.h"
+
+// Expose only default LocalServer32 registrations naming the running EXE.
+// These are read-only registry values. Never launch servers or import a
+// package-supplied command line, arguments, or COM security settings.
+static Unit server_paths[128][96], server_exe[260];
+static unsigned server_count, server_bytes;
+static void remember_server(LanguageHive *h, const uint8_t *key, void *context) {
+    static const Unit classes[] = L"Software\\Classes\\";
+    static const Unit token[] = L"[{AppVPackageRoot}]\\";
+    const Unit *root = context;
+    if (!server_bytes || server_count == 128 || !appv_prefix(h->path, classes)) return;
+    const Unit *path = h->path + sizeof classes / 2 - 1;
+    if (!appv_prefix(path, L"CLSID\\{")) return;
+    for (unsigned i = 0; i < 36; i++) {
+        Unit c = wxe_uppercase(path[7 + i]);
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return;
+        } else if (!(c >= '0' && c <= '9') && !(c >= 'A' && c <= 'F')) return;
+    }
+    if (!equal(path + 43, L"}\\LocalServer32")) return;
+    unsigned prefix = 0;
+    while (root[prefix]) prefix++;
+    if (!appv_prefix(server_exe, root)) return;
+    unsigned count = hive32(key + 36);
+    if (!count || count > 64) return;
+    const uint8_t *list = hive_cell(h, hive32(key + 40), count * 4);
+    if (!list) return;
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t *v = hive_cell(h, hive32(list + 4 * i), 20);
+        if (!v || hive16(v) != 0x6b76 || hive16(v + 2) || hive32(v + 12) != 1) continue;
+        unsigned len = hive32(v + 4);
+        Unit value[260];
+        if (len <= sizeof token || len > sizeof value || (len & 1)) continue;
+        const uint8_t *data = hive_cell(h, hive32(v + 8), len);
+        if (!data) continue;
+        for (unsigned j = 0; j < len / 2; j++) value[j] = hive16(data + 2 * j);
+        if (value[len / 2 - 1] || !appv_prefix(value, token) ||
+            !equal(value + sizeof token / 2 - 1, server_exe + prefix)) continue;
+        Unit encoded[MAX_PATH_UNITS];
+        unsigned n = 0;
+        while (*path) {
+            if (component(encoded, &n, &path, 0) || n >= 96) return;
+            if (*path) ++path;
         }
-        CloseHandle(f);
-    } while (--limit && budget && FindNextFileW(search, &item));
-    FindClose(search);
+        appv_copy(server_paths[server_count++], encoded, 2 * (n + 1));
+        return;
+    }
+}
+
+#define CLASSES 0x80000000u
+static const Unit *class_path(const Key *key) {
+    if (key->root == CLASSES) return key->path + ROOT_UNITS + 9;
+    static const Unit prefix[] = L"\\KSOFTWARE\\KCLASSES";
+    const Unit *path = key->path + ROOT_UNITS + 10;
+    return match_prefix(path, prefix) ? path + sizeof prefix / 2 - 1 : NULL;
+}
+static int is_server(const Key *key) {
+    const Unit *path = class_path(key);
+    if (path)
+        for (unsigned i = 0; i < server_count; i++)
+            if (equal(server_paths[i], path)) return 1;
+    return 0;
 }
 
 static int package_key(const Key *key) {
-    if (key->root != MACHINE || key->view != VIEW_64 || key->temporary ||
+    if ((key->root != MACHINE && key->root != CLASSES) || key->view != VIEW_64 || key->temporary ||
         (key->access & (ACCESS_SET | ACCESS_CREATE)))
         return 0;
     // The WXE path begins with the disk root and a nine-character hive ID.
     const Unit *path = key->path + ROOT_UNITS + 10;
-    if (!match_prefix(path, L"\\KSOFTWARE"))
+    if (key->root == MACHINE && !match_prefix(path, L"\\KSOFTWARE"))
         return 0;
     unsigned expected = 0;
     if (__atomic_compare_exchange_n(&language_state, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
-        read_package_languages();
+        Unit root[260];
+        unsigned len = GetModuleFileNameW(0, server_exe, 260);
+        if (len > 4 && len < 260 && equal(server_exe + len - 4, L".exe"))
+            server_bytes = (len + 1) * 2;
+        read_package_hives(remember_language, remember_server, root);
         __atomic_store_n(&language_state, 2, __ATOMIC_RELEASE);
     }
     if (__atomic_load_n(&language_state, __ATOMIC_ACQUIRE) != 2)
         return 0;
     unsigned n = 0;
+    const Unit *cls = class_path(key);
+    if (cls) {
+        while (cls[n]) ++n;
+        for (unsigned i = 0; i < server_count; i++) {
+            Unit *p = server_paths[i];
+            if (match_prefix(p, cls) && (!p[n] || p[n] == 92)) return 1;
+        }
+        return 0;
+    }
     while (path[n])
         ++n;
     for (unsigned i = 0; i < language_count; ++i) {
@@ -117,6 +146,15 @@ static int package_key(const Key *key) {
 
 static int package_inventory(const Key *key, Inventory *inv, Selection *pick) {
     const Unit *path = key->path + ROOT_UNITS + 10;
+    if (is_server(key)) {
+        if (pick && !pick->directory && !pick->index) {
+            pick->units = 0;
+            pick->name[0] = 0;
+            pick->found = 1;
+        }
+        add_value(inv, 0, server_bytes);
+        return 0;
+    }
     for (unsigned i = 0; i < language_count; ++i) {
         const PackageValue *v = language_values + i;
         if (!equal(v->path, path))

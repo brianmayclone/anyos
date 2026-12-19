@@ -39,4 +39,20 @@ int KEYBOARD(GetKeyboardLayoutList,8) GetKeyboardLayoutList(int count, uintptr_t
   return 1;
 }
 
+#include "keyboard_tables.h"
+short KEYBOARD(VkKeyScanExW,8) VkKeyScanExW(unsigned short ch, uintptr_t layout) {
+  if (!layout) layout = GetKeyboardLayout(0);
+  switch (ch) {
+    case 8: case 9: case 13: case 27: case 32: return ch;
+  }
+  for (unsigned i = 0; i < sizeof wxe_keys / sizeof wxe_keys[0]; i++)
+    if (wxe_keys[i].lang == (layout & 0xffff) && wxe_keys[i].ch == ch)
+      return wxe_keys[i].vk;
+  if (ch >= 1 && ch <= 26) return 0x200 | ('A' + ch - 1);
+  return -1;
+}
+
+short KEYBOARD(VkKeyScanW,4) VkKeyScanW(unsigned short ch) {
+  return VkKeyScanExW(ch, GetKeyboardLayout(0));
+}
 #undef KEYBOARD

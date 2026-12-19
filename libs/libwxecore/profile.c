@@ -168,10 +168,18 @@ static int matches(const uint8_t *s, const uint8_t *end, const Unit *key) {
   return s == end && !*key;
 }
 // Read a small ANSI INI file. Oversized lines are discarded whole.
-EXPORT unsigned GetPrivateProfileIntW(const Unit *section, const Unit *key,
-                                      unsigned fallback, const Unit *path) {
-  if (!section || !key || !path)
+static unsigned profile_integer(const Unit *section, const Unit *key,
+                                unsigned fallback, const Unit *path, int system) {
+  if (!section || !key || !path || !*path)
     return fallback;
+  // WXE exposes its Windows directory at C:\Windows. A relative profile
+  // name is resolved there, even when an app changes its working directory.
+  Unit absolute[512] = L"C:\\Windows\\";
+  if (path[0] != '\\' && path[0] != '/' && path[1] != ':') {
+    if (wcscat_s(absolute, 512, path))
+      return fallback;
+    path = absolute;
+  }
   uintptr_t f = CreateFileW(path, 0x80000000u, 3, NULL, 3, 0, 0);
   if (!f || f == UINTPTR_MAX)
     return fallback;
@@ -235,7 +243,7 @@ EXPORT unsigned GetPrivateProfileIntW(const Unit *section, const Unit *key,
           p++;
         }
         CloseHandle(f);
-        return negative ? 0 - value : value;
+        return negative ? (system ? 0 : 0 - value) : value;
       }
     }
     if (!n)
@@ -243,6 +251,35 @@ EXPORT unsigned GetPrivateProfileIntW(const Unit *section, const Unit *key,
   }
   CloseHandle(f);
   return fallback;
+}
+
+EXPORT unsigned GetPrivateProfileIntW(const Unit *section, const Unit *key,
+                                      unsigned fallback, const Unit *path) {
+  return profile_integer(section, key, fallback, path, 0);
+}
+
+EXPORT unsigned GetProfileIntW(const Unit *section, const Unit *key, unsigned fallback) {
+  return profile_integer(section, key, fallback, L"win.ini", 1);
+}
+
+static unsigned profile_ansi(const char *section, const char *key,
+                             unsigned fallback, const char *path, int system) {
+  Unit s[512], k[512], p[512];
+  if (!section || !key || !path ||
+      !MultiByteToWideChar(0, 0, section, -1, s, 512) ||
+      !MultiByteToWideChar(0, 0, key, -1, k, 512) ||
+      !MultiByteToWideChar(0, 0, path, -1, p, 512))
+    return fallback;
+  return profile_integer(s, k, fallback, p, system);
+}
+
+EXPORT unsigned GetPrivateProfileIntA(const char *section, const char *key,
+                                      unsigned fallback, const char *path) {
+  return profile_ansi(section, key, fallback, path, 0);
+}
+
+EXPORT unsigned GetProfileIntA(const char *section, const char *key, unsigned fallback) {
+  return profile_ansi(section, key, fallback, "win.ini", 1);
 }
 
 // Per-process registration state. Console input delivery is separate from

@@ -469,6 +469,25 @@ uintptr_t WIN(GetAncestor, 8) GetAncestor(uintptr_t hwnd, u32 kind) {
     return result ? result : fail(1400);
 }
 
+// DragAcceptFiles changes the WS_EX_ACCEPTFILES subscription on an
+// existing process window. Native file drops still need shell transport.
+void WIN(DragAcceptFiles, 8) DragAcceptFiles(uintptr_t hwnd, int accept) {
+    enter();
+#ifdef _M_IX86
+    Owner *window = find_window(hwnd);
+    u32 *style = window ? &window->info.extended : NULL;
+#else
+    Window64 *window = binding(hwnd);
+    u32 *style = window ? &window->extended : NULL;
+#endif
+    if (style) {
+        if (accept) *style |= 0x10;
+        else *style &= ~0x10u;
+    }
+    leave();
+    if (!style) SetLastError(1400);
+}
+
 #include "user_timers.h"
 static void discard(u32 tid, uintptr_t h) {
     discard_user_timers(tid, h);
@@ -549,6 +568,18 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t h, u32 *
 #endif
     return tid;
 }
+// WXE publishes the foreground top-level window for this process.
+// Return it only on the owning input thread.
+#ifdef _M_IX86
+u32 __stdcall GetForegroundWindow(void);
+#else
+DISPATCH_IMPORT uintptr_t GetForegroundWindow(void);
+#endif
+uintptr_t WIN(GetActiveWindow, 0) GetActiveWindow(void) {
+    uintptr_t h = GetForegroundWindow();
+    return h && GetWindowThreadProcessId(h, NULL) == me() ? h : 0;
+}
+
 static int enqueue(u32 tid, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l, u32 category) {
     u32 ticks = GetTickCount();
     enter();

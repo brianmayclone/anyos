@@ -3,6 +3,7 @@
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
 API U GetLastError(void);
+API int CryptAcquireContextA(U *, const char *, const char *, U, U);
 API int CryptAcquireContextW(U *, const uint16_t *, const uint16_t *, U, U);
 API int CryptReleaseContext(U, U);
 API int CryptGenRandom(U, U, void *);
@@ -68,7 +69,12 @@ static void check_descriptor(void) {
         ExitProcess(16);
 }
 
+typedef U HANDLE;
+typedef U DWORD;
+#define IMPORT API
+#include "windows_session_key.h"
 void mainCRTStartup(void) {
+    if (!test_session_keys()) ExitProcess(17);
     check_descriptor();
     check_acl();
     U sid[3] = {0x101, 0x01000000, 0}, *list = 0;
@@ -91,7 +97,9 @@ void mainCRTStartup(void) {
         ExitProcess(8);
     U h = 0, next;
     uint8_t bytes[257];
-    if (CryptAcquireContextW(&h, L"test", 0, 1, 0) || h)
+    if (CryptAcquireContextA(&h, "test", 0, 1, 0xf0000000) || h ||
+        !CryptAcquireContextA(&h, 0, "Microsoft Base Cryptographic Provider v1.0", 1, 0xf0000000) ||
+        !CryptReleaseContext(h, 0) || CryptAcquireContextW(&h, L"test", 0, 1, 0) || h)
         ExitProcess(1);
     if (!CryptAcquireContextW(&h, 0, 0, 1, 0xf0000000) || !h)
         ExitProcess(2);

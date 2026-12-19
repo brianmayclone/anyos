@@ -14,6 +14,7 @@ const INFO: u32 = 6;
 const PERSIST: u32 = 7;
 const PKEY_PROVIDER: u32 = 8;
 const POLICY: u32 = 9;
+const SERVICE_INFO: u32 = 10;
 const INVALID: u32 = 0x80070057;
 const NO_PRODUCT: u32 = 0xc004f012;
 const NOT_INSTALLED: u32 = 0xc004f011;
@@ -247,6 +248,19 @@ fn license_info(query: &[u8]) -> Result<Vec<u8>, u32> {
         .collect())
 }
 
+// Only disclose service properties owned by this worker. In particular,
+// a session nonce or an XrML ID cannot stand in for a trusted store ID.
+fn service_info(key: &[u8]) -> Result<Vec<u8>, u32> {
+    match key {
+        [1] => Ok(concat!(env!("CARGO_PKG_VERSION"), ".0\0")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect()),
+        [2] => Ok(vec![0; 4]), // No plugin host. Empty REG_MULTI_SZ.
+        _ => Err(NO_PRODUCT),
+    }
+}
+
 // SLPersistApplicationPolicies returns the cache update status. Without
 // a trusted policy provider, consumption fails, which invalidates any
 // persisted entry for this exact application and optional SKU. A later
@@ -315,20 +329,27 @@ pub fn serve() {
                     INVALID
                 }
             }
-            (INFO, 20) => match license_info(&data) {
-                Err(hr) => hr,
-                Ok(bytes) => {
-                    if !reply(0) || !reply(bytes.len() as u32) {
-                        return;
-                    }
-                    for chunk in bytes.chunks(512) {
-                        if fs::write(1, chunk) as usize != chunk.len() {
+            (INFO, 20) | (SERVICE_INFO, 1) => {
+                let info = if op == INFO {
+                    license_info(&data)
+                } else {
+                    service_info(&data)
+                };
+                match info {
+                    Err(hr) => hr,
+                    Ok(bytes) => {
+                        if !reply(0) || !reply(bytes.len() as u32) {
                             return;
                         }
+                        for chunk in bytes.chunks(512) {
+                            if fs::write(1, chunk) as usize != chunk.len() {
+                                return;
+                            }
+                        }
+                        continue;
                     }
-                    continue;
                 }
-            },
+            }
             (LIST, 24) => match list_ids(&data) {
                 Err(hr) => hr,
                 Ok(ids) => {

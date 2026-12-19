@@ -42,7 +42,8 @@ DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *
 DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
 
 enum { RPC_ERROR = 0x800706beu, LIMIT = 32, HELLO = 0x534c4301, CLOSE = 1,
-       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6, PERSIST = 7, PKEY_PROVIDER = 8, POLICY = 9 };
+       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6, PERSIST = 7, PKEY_PROVIDER = 8,
+       POLICY = 9, SERVICE_INFO = 10 };
 typedef struct {
     u32 busy;
     Handle id, tx, rx;
@@ -114,7 +115,7 @@ static void free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 #endif
 typedef struct { u32 *count; void **ids; } IdList;
 
-static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id) {
+static u32 lock_session(Handle id, Session **out) {
     Session *s = &sessions[id % LIMIT];
     if (!id) return BAD_ARGUMENT;
     if (__atomic_exchange_n(&s->busy, 1, __ATOMIC_ACQUIRE)) return 0x800700aau;
@@ -122,13 +123,57 @@ static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id
         release(s);
         return BAD_ARGUMENT;
     }
+    *out = s;
+    return 0;
+}
+
+u32 WIN(SLReArm, 16)
+SLReArm(Handle id, const void *app, const void *sku, u32 flags) {
+    (void)sku; // Optional product scope.
+    if (!app || flags > 1) return BAD_ARGUMENT; // 0 or SL_REARM_REBOOT_REQUIRED
+    Session *s;
+    u32 status = lock_session(id, &s);
+    if (status) return status;
+    release(s);
+    // No trusted activation provider can perform a rearm.
+    return 0xc004f016u; // SL_E_NOT_SUPPORTED
+}
+
+u32 WIN(SLSetAuthenticationData, 12)
+SLSetAuthenticationData(Handle id, u32 bytes, const void *data) {
+    // No supported authentication format. Never read or persist opaque
+    // authentication data or transfer it to the document worker.
+    Session *s;
+    u32 status = lock_session(id, &s);
+    if (status) return status;
+    release(s);
+    if (!!bytes != !!data) return 0x8007000du; // ERROR_INVALID_DATA
+    return 0xc004f016u; // SL_E_NOT_SUPPORTED
+}
+
+u32 WIN(SLGetAuthenticationResult, 12)
+SLGetAuthenticationResult(Handle id, u32 *bytes, void **out) {
+    if (!bytes || !out) return BAD_ARGUMENT;
+    *bytes = 0;
+    *out = NULL;
+    Session *s;
+    u32 status = lock_session(id, &s);
+    if (status) return status;
+    release(s);
+    return 0xc004f079u; // SL_E_AUTHN_CHALLENGE_NOT_SET
+}
+
+static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id) {
+    Session *s;
+    u32 status = lock_session(id, &s);
+    if (status) return status;
     u32 header[] = {op, size}, result;
     if (!transfer(s->tx, header, sizeof header, 1) ||
         !transfer(s->tx, (void *)input, size, 1) || !transfer(s->rx, &result, 4, 0) ||
         (!result && op == INSTALL && !transfer(s->rx, file_id, 16, 0))) {
         result = RPC_ERROR;
         dispose(s);
-    } else if (!result && (op == LIST || op == INFO)) {
+    } else if (!result && (op == LIST || op == INFO || op == SERVICE_INFO)) {
         IdList *out = file_id;
         u32 count;
         if (!transfer(s->rx, &count, 4, 0) || !count ||
@@ -151,6 +196,26 @@ static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id
         dispose(s);
     }
     release(s);
+    return result;
+}
+
+u32 WIN(SLGetServiceInformation, 20)
+SLGetServiceInformation(Handle id, const u16 *name, u32 *kind, u32 *size, void **data) {
+    if (!size || !data) return BAD_ARGUMENT;
+    if (kind) *kind = 0;
+    *size = 0;
+    *data = NULL;
+    if (!name || !*name) return BAD_ARGUMENT;
+    const u16 *keys[] = {L"Version", L"ActivePlugins"};
+    unsigned char key = 0;
+    for (u32 i = 0; i < 2; ++i) {
+        u32 j = 0;
+        while (keys[i][j] && keys[i][j] == name[j]) ++j;
+        if (!keys[i][j] && !name[j]) key = i + 1;
+    }
+    IdList out = {size, data};
+    u32 result = request(id, SERVICE_INFO, &key, 1, &out);
+    if (!result && kind) *kind = key == 2 ? 7 : 1; // REG_MULTI_SZ / REG_SZ
     return result;
 }
 
@@ -339,6 +404,14 @@ SLGetSLIDList(Handle id, u32 source, const void *input, u32 target, u32 *count, 
     if (input) __builtin_memcpy(query + 2, input, 16);
     IdList out = {count, ids};
     return request(id, LIST, query, sizeof query, &out);
+}
+
+u32 WIN(SLGetInstalledProductKeyIds, 16)
+SLGetInstalledProductKeyIds(Handle id, const void *sku, u32 *count, void **ids) {
+    if (!sku) return BAD_ARGUMENT;
+    // Use the worker's SKU-to-key relation, never the license file inventory.
+    enum { SL_ID_PRODUCT_SKU = 1, SL_ID_PKEY = 4 };
+    return SLGetSLIDList(id, SL_ID_PRODUCT_SKU, sku, SL_ID_PKEY, count, ids);
 }
 
 // Document identity belongs to the XrML store. A product/application

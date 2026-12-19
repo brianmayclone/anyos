@@ -1,5 +1,56 @@
 // SPDX-License-Identifier: MIT
 // Exercise IDWriteFactory and IDWriteTextFormat through the public Win64 ABI.
+static int test_dwrite_services(D2Object *f) {
+    static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
+    D2Object *gdi, *target, *analyzer, *copy;
+    D2Object *fonts, *family, *names;
+    unsigned index, len;
+    int exists;
+    uint16_t name[7];
+    if (D2_FN(f,3,unsigned,D2Object **,int)(f,&fonts,0) || !fonts ||
+        D2_FN(fonts,3,unsigned)(fonts) != 1 ||
+        D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"sf PRO",&index,&exists) ||
+        index || !exists ||
+        D2_FN(fonts,4,unsigned,unsigned,D2Object **)(fonts,index,&family) || !family ||
+        D2_FN(family,6,unsigned,D2Object **)(family,&names) || !names ||
+        D2_FN(names,7,unsigned,unsigned,unsigned *)(names,0,&len) || len != 6 ||
+        D2_FN(names,8,unsigned,unsigned,void *,unsigned)(names,0,name,6) != 0x8007007a ||
+        D2_FN(names,8,unsigned,unsigned,void *,unsigned)(names,0,name,7) ||
+        name[0] != 'S' || name[5] != 'o' || name[6] ||
+        D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"Missing",&index,&exists) ||
+        exists || index != UINT32_MAX) return 0;
+    D2Object *font, *info;
+    int16_t metrics[10];
+    if (D2_FN(family,5,unsigned,unsigned,D2Object **)(family,0,&font) || !font ||
+        D2_FN(font,4,unsigned)(font) != 400 ||
+        D2_FN(font,9,unsigned,unsigned,D2Object **,int *)(font,11,&info,&exists) ||
+        !exists || info != names) return 0;
+    D2_DROP(info);
+    D2_FN(font,11,void,void *)(font,metrics);
+    if (metrics[0] != 2048 || metrics[1] != 1950 || metrics[2] != 494) return 0;
+    D2_DROP(font);
+    D2_DROP(names);
+    D2_DROP(family);
+    D2_DROP(fonts);
+    unsigned size[2];
+    float matrix[6];
+    if (D2_FN(f,17,unsigned,D2Object **)(f,&gdi) || !gdi ||
+        D2_FN(gdi,7,unsigned,uintptr_t,unsigned,unsigned,D2Object **)(gdi,0,20,10,&target) ||
+        !target || !D2_FN(target,4,uintptr_t)(target) ||
+        D2_FN(target,9,unsigned,void *)(target,size) || size[0] != 20 || size[1] != 10 ||
+        D2_FN(target,10,unsigned,unsigned,unsigned)(target,32,8) ||
+        D2_FN(target,9,unsigned,void *)(target,size) || size[0] != 32 || size[1] != 8 ||
+        D2_DROP(target)) return 0;
+    D2_DROP(gdi);
+    if (D2_FN(f,21,unsigned,D2Object **)(f,&analyzer) || !analyzer ||
+        D2_QUERY(analyzer,analyzer1,&copy) || copy != analyzer || D2_DROP(copy) != 1 ||
+        D2_FN(analyzer,13,unsigned,unsigned,int,float *)(analyzer,1,0,matrix) ||
+        matrix[0] != 0 || matrix[1] != 1 || matrix[2] != -1 || matrix[3] != 0 ||
+        D2_FN(analyzer,13,unsigned,unsigned,int,float *)(analyzer,4,0,matrix) != 0x80070057)
+        return 0;
+    return D2_DROP(analyzer) == 0;
+}
+
 static int test_dwrite(void) {
     static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
     static const unsigned format[] = {0x9c906818,0x4fd331d7,0x5e7c51a1,0x5ab55d22};
@@ -11,6 +62,7 @@ static int test_dwrite(void) {
         make(0, factory, &f) || !f || make(0, factory, &copy) || f != copy ||
         make(1, factory, &other) || other == f || D2_DROP(other)) return 0;
     D2_DROP(copy);
+    if (!test_dwrite_services(f)) return 0;
     if (D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
               const void *, D2Object **)(f, L"Segoe UI", NULL, 600, 0, 5, 21.f, L"de-DE", &t) ||
         !t || D2_QUERY(t, format, &copy) || copy != t || D2_DROP(copy) != 1) return 0;

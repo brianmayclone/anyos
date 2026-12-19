@@ -80,7 +80,7 @@ struct Row {
 struct Index {
     Unit *text;
     struct Row *rows;
-    unsigned count;
+    unsigned count, borrowed;
 };
 
 static Unit upper(Unit c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
@@ -121,7 +121,12 @@ static int key_path(const Unit *s) {
         s++;
     }
 }
+#ifdef _M_X64
+#include "appv_msi.h"
+#endif
+
 static void release(struct Index *index) {
+    if (index->borrowed) return;
     if (index->text)
         HeapFree(GetProcessHeap(), 0, index->text);
     if (index->rows)
@@ -224,12 +229,17 @@ static unsigned load_inventory(struct Index *index, int kind) {
     index->text = NULL;
     index->rows = NULL;
     index->count = 0;
+    index->borrowed = 0;
     const Unit *inventory = kind == 2 ? assembly_path : kind == 1 ? patch_path : path;
     uintptr_t f = CreateFileW(inventory, 0x80000000u, 1, NULL, 3, 0, 0);
     if (f == UINTPTR_MAX) {
         unsigned error = GetLastError();
-        if (error == MISSING_FILE || error == 3)
+        if (error == MISSING_FILE || error == 3) {
+#ifdef _M_X64
+            if (!kind) load_package_components(index);
+#endif
             return 0;
+        }
         return error ? error : BAD_CONFIG;
     }
     unsigned status = BAD_CONFIG;

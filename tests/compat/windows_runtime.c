@@ -81,6 +81,8 @@ IMPORT unsigned CoCancelCall(unsigned, unsigned);
 IMPORT unsigned GetTickCount(void);
 IMPORT uintptr_t GetKeyboardLayout(unsigned);
 IMPORT int GetKeyboardLayoutList(int, uintptr_t *);
+IMPORT short VkKeyScanExW(Unit, uintptr_t);
+IMPORT short VkKeyScanW(Unit);
 IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
 #include "windows_regdelete.h"
 IMPORT long CoCreateGuid(uint8_t *);
@@ -369,7 +371,31 @@ static void test_cpu_times(void) {
         ExitProcess(2335);
 }
 
+static int test_profile_integers(void) {
+    uintptr_t base = GetModuleHandleA("kernel32.dll");
+    unsigned (*ansi)(const char *,const char *,unsigned) = GetProcAddress(base, "GetProfileIntA");
+    unsigned (*wide)(const Unit *,const Unit *,unsigned) = GetProcAddress(base, "GetProfileIntW");
+    unsigned (*read)(const char *,const char *,unsigned,const char *) = GetProcAddress(base, "GetPrivateProfileIntA");
+    uintptr_t (*create)(const Unit *,unsigned,unsigned,void *,unsigned,unsigned,uintptr_t) = GetProcAddress(base, "CreateFileW");
+    int (*write)(uintptr_t,const void *,unsigned,unsigned *,void *) = GetProcAddress(base, "WriteFile");
+    int (*remove)(const Unit *) = GetProcAddress(base, "DeleteFileW");
+    if (!ansi || !wide || !read || !create || !write || !remove ||
+        ansi("wxe-test","missing",17) != 17 || wide(L"wxe-test",L"missing",19) != 19)
+        return 0;
+    static const Unit path[] = L"C:\\Windows\\Temp\\wxe-profile-test.ini";
+    static const char ini[] = "[WXE]\r\n Count = 0x2a\r\nNegative=-5";
+    uintptr_t h = create(path,0x40000000u,0,NULL,1,0,0);
+    if (!h || h == UINTPTR_MAX) return 0;
+    unsigned n = 0;
+    int ok = write(h,ini,sizeof ini - 1,&n,NULL) && n == sizeof ini - 1;
+    ok = CloseHandle(h) && ok &&
+         read("wxe","Count",33,"Temp\\wxe-profile-test.ini") == 42 &&
+         read("wxe","negative",34,"C:\\Windows\\Temp\\wxe-profile-test.ini") == (unsigned)-5;
+    return remove(path) && ok;
+}
+
 void test_runtime(void) {
+    if (!test_profile_integers()) ExitProcess(2336);
     test_cpu_times();
     if (!test_threadpool()) ExitProcess(585);
     uintptr_t userenv = LoadLibraryA("userenv.dll");
@@ -525,6 +551,9 @@ void test_runtime(void) {
     int inventory = test_inventory();
     if (inventory) ExitProcess(inventory);
     uintptr_t layout[2] = {0, 123};
+    if (VkKeyScanW('a') != 'A' || VkKeyScanExW('A', 0x04090409) != 0x141 ||
+        VkKeyScanExW('@', 0x04070407) != 0x651 || VkKeyScanExW('1', 0x040c040c) != 0x131 ||
+        VkKeyScanExW(0xffff, 0x04090409) != -1) ExitProcess(86);
     if (GetKeyboardLayoutList(0, NULL) != 1 || GetKeyboardLayoutList(2, layout) != 1 ||
         !layout[0] || layout[1] != 123 || GetKeyboardLayout(0) != layout[0] ||
         GetKeyboardLayoutList(1, NULL) || GetLastError() != 87 ||

@@ -157,6 +157,80 @@ static int equal_id(const Guid *a, const Guid *b) {
 #include "known_folder_com.h"
 #include "taskbar_com.h"
 
+// IGlobalOptions is process-wide. The exception policy concerns inbound
+// COM/RPC dispatch only. A direct, in-apartment vtable call never enters a
+// proxy. Keep the setting independent of individual object lifetimes.
+static const Guid options_class = {{0x4b, 3, [8] = 0xc0, [15] = 0x46}};
+static const Guid options_iid = {{0x5b, 1, [8] = 0xc0, [15] = 0x46}};
+static uint32_t exception_policy;
+typedef struct {
+    const void *const *vt;
+    uint32_t refs;
+} GlobalOptions;
+static const void *const options_factory[5], *const options_methods[5];
+
+static uint32_t API options_add(GlobalOptions *obj) {
+    return __atomic_add_fetch(&obj->refs, 1, __ATOMIC_RELAXED);
+}
+static uint32_t API options_release(GlobalOptions *obj) {
+    uint32_t refs = __atomic_sub_fetch(&obj->refs, 1, __ATOMIC_ACQ_REL);
+    if (!refs) free(obj);
+    return refs;
+}
+static uint32_t API options_query(GlobalOptions *obj, const Guid *iid, void **out) {
+    static const Guid unknown = {{[8] = 0xc0, [15] = 0x46}};
+    static const Guid factory = {{1, [8] = 0xc0, [15] = 0x46}};
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!iid) return INVALID_ARG;
+    if (!equal_id(iid, &unknown) &&
+        !equal_id(iid, obj->vt == options_factory ? &factory : &options_iid))
+        return 0x80004002u;
+    *out = obj;
+    options_add(obj);
+    return 0;
+}
+static uint32_t options_make(const void *const *vt, const Guid *iid, void **out) {
+    GlobalOptions *obj = malloc(sizeof *obj);
+    if (!obj) return 0x8007000eu;
+    obj->vt = vt;
+    obj->refs = 1;
+    uint32_t hr = options_query(obj, iid, out);
+    options_release(obj);
+    return hr;
+}
+static uint32_t API options_create(GlobalOptions *obj, void *outer, const Guid *iid, void **out) {
+    (void)obj;
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (outer) return 0x80040110u;
+    return options_make(options_methods, iid, out);
+}
+static uint32_t API options_lock(GlobalOptions *obj, int lock) {
+    (void)obj; (void)lock;
+    return 0; // resident COM runtime
+}
+static uint32_t API options_set(GlobalOptions *obj, uint32_t property, uintptr_t value) {
+    (void)obj;
+    if (property != 1) return NOT_IMPL;
+    if (value > 2) return INVALID_ARG;
+    __atomic_store_n(&exception_policy, (uint32_t)value, __ATOMIC_RELEASE);
+    return 0;
+}
+static uint32_t API options_get(GlobalOptions *obj, uint32_t property, uintptr_t *out) {
+    (void)obj;
+    if (!out) return BAD_PTR;
+    if (property != 1) return NOT_IMPL;
+    *out = __atomic_load_n(&exception_policy, __ATOMIC_ACQUIRE);
+    return 0;
+}
+static const void *const options_factory[] = {
+    options_query, options_add, options_release, options_create, options_lock
+};
+static const void *const options_methods[] = {
+    options_query, options_add, options_release, options_set, options_get
+};
+
 // Each STA has a separate thread. All MTA threads share apartment zero.
 static uint32_t caller(uint32_t *apt, uint32_t *owner) {
     int type, qualifier;
@@ -305,15 +379,17 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     if (hr)
         return hr;
     ActivationFilter *filter = __atomic_load_n(&process_filter, __ATOMIC_ACQUIRE);
-    Guid replacement;
+    static const Guid no_replacement = {{0}};
+    Guid replacement = no_replacement;
     if (filter) {
         // Direct class requests are ACTIVATIONTYPE_UNCATEGORIZED. Apply
         // substitutions exactly once, then use the ordinary access checks.
-        replacement = *id;
         hr = filter->methods->handle(filter, 0, id, &replacement);
         if (hr & 0x80000000u)
             return hr;
-        if (!hr)
+        // A successful filter can leave GUID_NULL to keep the original
+        // class. A denied activation returned above must still fail.
+        if (!hr && !equal_id(&replacement, &no_replacement))
             id = &replacement;
         hr = caller(&apt, &owner);
         if (hr)
@@ -345,6 +421,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_xml_schema_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &xsl_template60))
         return wxe_xsl_factory(iid->bytes, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &options_class))
+        return options_make(options_factory, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &taskbar_class))
         return task_make(task_factory, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &kf_class))

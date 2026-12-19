@@ -1236,6 +1236,10 @@ static U __stdcall retain_filter(FilterTest *f) { return ++f->refs; }
 static U __stdcall release_filter(FilterTest *f) { return --f->refs; }
 static U __stdcall filter_request(FilterTest *f, U kind, const U *id, U *out) {
     ++f->calls;
+    if (!kind && id[0] == 0x2933bf90 && f->calls == 3) {
+        out[0] = out[1] = out[2] = out[3] = 0;
+        return 0;
+    }
     if (kind || id[0] != 0x1234)
         return 0x80070005;
     out[0] = 0x2933bf90;
@@ -1462,6 +1466,10 @@ static int run(void) {
     if (CoGetClassObject(cls, 1, NULL, factory, &obj) != 0x80070005 || obj ||
         CoCreateInstance(alias, NULL, 1, doc, &obj) || !obj || first.calls != 2 || second.calls)
         return 215;
+    release(obj);
+    static const U original[4] = {0x2933bf90, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    if (CoCreateInstance(original, NULL, 1, doc, &obj) || !obj || first.calls != 3)
+        return 216;
     release(obj);
     CoUninitialize();
     return result;

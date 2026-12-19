@@ -254,15 +254,14 @@ static int capi_error(u32 code) {
     return 0;
 }
 
-int WIN(CryptAcquireContextW, 20)
-CryptAcquireContextW(uintptr_t *out, const u16 *container, const u16 *name, u32 type, u32 flags) {
+static int acquire_context(uintptr_t *out, int has_container, const u16 *name, u32 type, u32 flags) {
     if (!out) return capi_error(87);
     *out = 0;
     if (type != RSA_AES && type != RSA_FULL) return capi_error(0x80090014u);
     if (name && !equal(name, type == RSA_FULL ? L"Microsoft Base Cryptographic Provider v1.0"
                                               : L"Microsoft Enhanced RSA and AES Cryptographic Provider"))
         return capi_error(0x80090013u);
-    if (container && *container) return capi_error(0x80090016u);
+    if (has_container) return capi_error(0x80090016u);
     if ((flags & ~0x40u) != 0xf0000000u) return capi_error(0x80090009u);
     lock();
     for (u32 i = 0; i < 32; i++) {
@@ -282,11 +281,210 @@ CryptAcquireContextW(uintptr_t *out, const u16 *container, const u16 *name, u32 
     return capi_error(8);
 }
 
+int WIN(CryptAcquireContextW, 20)
+CryptAcquireContextW(uintptr_t *out, const u16 *container, const u16 *name, u32 type, u32 flags) {
+    return acquire_context(out, container && *container, name, type, flags);
+}
+
+int WIN(CryptAcquireContextA, 20)
+CryptAcquireContextA(uintptr_t *out, const char *container, const char *name, u32 type, u32 flags) {
+    // Both supported provider names are ASCII. Nonempty containers are
+    // rejected by the verification-only provider, irrespective of spelling.
+    u16 provider[64];
+    if (!out) return capi_error(87);
+    if (name) {
+        size_t i = 0;
+        while (i + 1 < sizeof provider / sizeof *provider && name[i]) {
+            provider[i] = (unsigned char)name[i];
+            ++i;
+        }
+        provider[i] = 0;
+    }
+    return acquire_context(out, container && *container, name ? provider : NULL, type, flags);
+}
+
+// Ephemeral AES session keys and imported RSA key exchange public keys.
+// AES export requires CRYPT_EXPORTABLE, including wrapped export.
+enum { AES_128 = 0x660e, AES_192 = 0x660f, AES_256 = 0x6610, EXPORTABLE = 1, RSA_KEYX = 0xa400 };
+typedef struct {
+    uintptr_t id, provider;
+    u32 alg, flags, size;
+    uint8_t bytes[20 + 512]; // AES bytes or a validated RSA PUBLICKEYBLOB
+} SessionKey;
+static SessionKey keys[32];
+
+static void erase_key(SessionKey *key) {
+    volatile uint8_t *p = (volatile uint8_t *)key;
+    for (size_t i = 0; i < sizeof *key; i++) p[i] = 0;
+}
+
+static int session_key(uintptr_t h, u32 alg, u32 flags, uintptr_t *out,
+                       const uint8_t *input, u32 length) {
+    if (!out) return capi_error(87);
+    *out = 0;
+    lock();
+    u32 type = h && providers[h & 31].id == h ? providers[h & 31].type : 0;
+    unlock();
+    if (!type) return capi_error(6);
+    u32 size;
+    if (alg == RSA_KEYX && input) {
+        size = length;
+    } else {
+        if (type != RSA_AES || alg < AES_128 || alg > AES_256)
+            return capi_error(0x80090008u);
+        size = 16 + (alg - AES_128) * 8;
+        if (input && length != size) return capi_error(0x80090005u);
+        if ((flags & 0xfffeu) || ((flags >> 16) && (flags >> 16) != size * 8))
+            return capi_error(0x80090009u);
+    }
+    SessionKey key = {0, h, alg, flags, size, {0}};
+    if (input) memcpy(key.bytes, input, size);
+    else if (!SystemFunction036(key.bytes, size)) {
+        erase_key(&key);
+        return capi_error(31);
+    }
+    lock();
+    u32 err = 6;
+    uintptr_t id = 0;
+    if (providers[h & 31].id == h) {
+        err = 8;
+        for (u32 i = 0; i < 32; i++) {
+            if (keys[i].id) continue;
+            id = 0x53800000u | ((++generation & 0x1ffffu) << 5) | i;
+            key.id = id;
+            keys[i] = key;
+            break;
+        }
+    }
+    unlock();
+    erase_key(&key);
+    *out = id;
+    return id ? 1 : capi_error(err);
+}
+
+int WIN(CryptGenKey, 16) CryptGenKey(uintptr_t h, u32 alg, u32 flags, uintptr_t *out) {
+    return session_key(h, alg, flags, out, NULL, 0);
+}
+
+int WIN(CryptImportKey, 24)
+CryptImportKey(uintptr_t h, const uint8_t *blob, u32 length, uintptr_t wrapping, u32 flags,
+               uintptr_t *out) {
+    if (!out) return capi_error(87);
+    *out = 0;
+    if (!blob || length < 12) return capi_error(0x80090005u);
+    u32 header[3];
+    memcpy(header, blob, sizeof header);
+    if (wrapping) return capi_error(0x8009000au);
+    if (flags & ~EXPORTABLE) return capi_error(0x80090009u);
+    if (header[0] == 0x0206 && header[1] == RSA_KEYX) {
+        // PUBLICKEYBLOB with an RSA1 header and a little-endian modulus.
+        if (header[2] != 0x31415352 || length < 20 + 256 || length > 20 + 512)
+            return capi_error(0x80090005u);
+        u32 fields[2];
+        memcpy(fields, blob + 12, sizeof fields);
+        if (fields[0] != (length - 20) * 8 || fields[1] < 3 || !(fields[1] & 1) ||
+            !(blob[20] & 1) || !(blob[length - 1] & 0x80))
+            return capi_error(0x80090005u);
+        return session_key(h, RSA_KEYX, flags, out, blob, length);
+    }
+    if (header[0] != 0x0208 || header[1] == RSA_KEYX) return capi_error(0x8009000au);
+    if (header[2] != length - 12) return capi_error(0x80090005u);
+    return session_key(h, header[1], flags, out, blob + 12, length - 12);
+}
+
+int WIN(CryptDestroyKey, 4) CryptDestroyKey(uintptr_t h) {
+    lock();
+    SessionKey *key = &keys[h & 31];
+    int valid = h && key->id == h;
+    if (valid) erase_key(key);
+    unlock();
+    return valid ? 1 : capi_error(6);
+}
+
+// CryptoAPI SIMPLEBLOB uses a PKCS #1 type 2 block. BearSSL accepts
+// big-endian integers, whereas PUBLICKEYBLOB and SIMPLEBLOB use little endian.
+static void reverse_bytes(uint8_t *dst, const uint8_t *src, u32 n) {
+    for (u32 i = 0; i < n; i++) dst[i] = src[n - i - 1];
+}
+
+static u32 wrap_key(const SessionKey *key, const SessionKey *pub, uint8_t *out) {
+    uint8_t modulus[512], exponent[4], block[512];
+    u32 n = pub->size - 20;
+    reverse_bytes(modulus, pub->bytes + 20, n);
+    reverse_bytes(exponent, pub->bytes + 16, 4);
+    br_rsa_public_key rsa = {modulus, n, exponent, sizeof exponent};
+    u32 padding = n - key->size - 3;
+    block[0] = 0;
+    block[1] = 2;
+    u32 err = 31;
+    if (!SystemFunction036(block + 2, padding)) goto done;
+    for (u32 i = 2; i < padding + 2; i++)
+        while (!block[i])
+            if (!SystemFunction036(block + i, 1)) goto done;
+    block[padding + 2] = 0;
+    memcpy(block + padding + 3, key->bytes, key->size);
+    if (br_rsa_i31_public(block, n, &rsa)) {
+        u32 header[] = {0x0201, key->alg, RSA_KEYX};
+        memcpy(out, header, sizeof header);
+        reverse_bytes(out + sizeof header, block, n);
+        err = 0;
+    }
+done:
+    for (u32 i = 0; i < n; i++) ((volatile uint8_t *)block)[i] = 0;
+    return err;
+}
+
+int WIN(CryptExportKey, 24)
+CryptExportKey(uintptr_t h, uintptr_t wrapping, u32 blob, u32 flags, uint8_t *out, u32 *count) {
+    if (!count) return capi_error(87);
+    if (flags) return capi_error(0x80090009u);
+    lock();
+    SessionKey *key = &keys[h & 31], *pub = &keys[wrapping & 31];
+    u32 err = 0, required = 0;
+    if (!h || key->id != h) err = 6;
+    else if (key->alg == RSA_KEYX) {
+        if (blob != 6 || wrapping) err = 0x8009000au;
+        else required = key->size;
+    } else if (!(key->flags & EXPORTABLE)) err = 0x8009000bu;
+    else if (blob == 8 && !wrapping) required = 12 + key->size;
+    else if (blob == 1) {
+        if (!wrapping || pub->id != wrapping || pub->alg != RSA_KEYX ||
+            pub->provider != key->provider) err = 0x80090003u;
+        else required = 12 + pub->size - 20;
+    } else err = 0x8009000au;
+    if (err) {
+        unlock();
+        return capi_error(err);
+    }
+    if (!out || *count < required) {
+        unlock();
+        *count = required;
+        return out ? capi_error(234) : 1;
+    }
+    SessionKey value = *key, recipient;
+    if (blob == 1) recipient = *pub;
+    unlock();
+    if (blob == 1) err = wrap_key(&value, &recipient, out);
+    else if (blob == 6) memcpy(out, value.bytes, value.size);
+    else {
+        u32 header[] = {0x0208, value.alg, value.size};
+        memcpy(out, header, sizeof header);
+        memcpy(out + sizeof header, value.bytes, value.size);
+    }
+    erase_key(&value);
+    *count = required;
+    return err ? capi_error(err) : 1;
+}
+
 int WIN(CryptReleaseContext, 8) CryptReleaseContext(uintptr_t h, u32 flags) {
     if (flags) return capi_error(0x80090009u);
     lock();
     int valid = h && providers[h & 31].id == h;
-    if (valid) providers[h & 31].id = 0;
+    if (valid) {
+        for (u32 i = 0; i < 32; i++)
+            if (keys[i].provider == h) erase_key(&keys[i]);
+        providers[h & 31].id = 0;
+    }
     unlock();
     return valid ? 1 : capi_error(6);
 }

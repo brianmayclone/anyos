@@ -6,6 +6,7 @@ typedef uint16_t Unit;
 IMPORT unsigned MsiInstallProductW(const Unit *, const Unit *);
 IMPORT unsigned MsiConfigureProductExW(const Unit *, int, int, const Unit *);
 IMPORT int MsiQueryFeatureStateW(const Unit *, const Unit *);
+IMPORT int MsiUseFeatureExW(const Unit *, const Unit *, unsigned, unsigned);
 IMPORT unsigned GetFileAttributesW(const Unit *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #define PRODUCT L"{72EA19D2-8A74-46C9-BDE8-AB876113ADB1}"
@@ -57,7 +58,9 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
         ExitProcess(stage + 2);
     if (GetFileAttributesW(SHARED_BASE L"\\shared.txt") == UINT32_MAX)
         ExitProcess(stage + 3);
-    if (MsiQueryFeatureStateW(PRODUCT, L"Main") != (main ? 3 : 2))
+    if (MsiQueryFeatureStateW(PRODUCT, L"Main") != (main ? 3 : 2) ||
+        MsiUseFeatureExW(PRODUCT, L"Main", -2, 0) != (main ? 3 : 2) ||
+        MsiUseFeatureExW(PRODUCT, L"Main", -2, 1) != -2)
         ExitProcess(stage + 4);
     if (MsiQueryFeatureStateW(PRODUCT, L"Extra") != (extra < 0 ? 1 : extra ? 3 : 2))
         ExitProcess(stage + 5);

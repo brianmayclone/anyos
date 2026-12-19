@@ -2,11 +2,14 @@ use std::{env, path::PathBuf, process::Command};
 
 #[path = "win32/build.rs"]
 mod win32;
+mod keyboard_tables;
 
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-changed=keyboard.h");
     println!("cargo:rerun-if-changed=appv_registry.h");
+    println!("cargo:rerun-if-changed=appv_files.h");
+    println!("cargo:rerun-if-changed=appv_msi.h");
     println!("cargo:rerun-if-changed=appv_language.h");
     println!("cargo:rerun-if-changed=dos_path.h");
     println!("cargo:rerun-if-changed=system_parameters.h");
@@ -19,6 +22,8 @@ fn main() {
     println!("cargo:rerun-if-changed=d2d_bitmap.h");
     println!("cargo:rerun-if-changed=dwrite.h");
     println!("cargo:rerun-if-changed=dwrite_layout.h");
+    println!("cargo:rerun-if-changed=dwrite_services.h");
+    println!("cargo:rerun-if-changed=dwrite_fonts.h");
     println!("cargo:rerun-if-changed=d2d_author.h");
     println!("cargo:rerun-if-changed=dxgi_surface.h");
     println!("cargo:rerun-if-changed=d3d_surface.h");
@@ -45,6 +50,7 @@ fn main() {
         .status()
         .expect("assembling the Win64 CRT requires NASM");
     assert!(status.success(), "failed to assemble WXE CRT");
+    keyboard_tables::generate();
     build_lzx();
     build_graphics();
     win32::build();
@@ -115,7 +121,7 @@ fn build_graphics() {
             "kernel32",
             "GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeExpandProfileEnvironment WxeRandomStrong WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
-        ("user32", "GetSysColor WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi GetDC GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeWindowProgress WxeControlPixels WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
+        ("user32", "GetSysColor GetForegroundWindow WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi GetDC GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeWindowProgress WxeControlPixels WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey RegCreateKeyExW RegSetValueExW RegDeleteValueW"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
@@ -184,6 +190,7 @@ fn build_graphics() {
         "math",
         "strtod",
         "random",
+        "menu",
         "licensing",
         "memory_status",
         "heap_size",
@@ -251,7 +258,7 @@ fn build_graphics() {
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "rstrtmgr" | "msdelta" | "bcrypt"
-            | "math" | "strtod" | "random" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr"
+            | "math" | "strtod" | "random" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr"
             | "xml_parser" | "xml_dom" | "automation" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
             }

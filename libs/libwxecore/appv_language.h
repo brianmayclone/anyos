@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MIT
-// Read-only App-V localization records. Only walk allocated cells reachable
+// Read-only App-V hive traversal. Only walk allocated cells reachable
 // from the hive root. Do not mount the hive or import arbitrary settings.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
 
 typedef void (*LanguageSink)(const uint16_t *subkey, const uint16_t *name, uint32_t data);
-typedef struct {
+typedef struct LanguageHive {
     const uint8_t *base;
     uint32_t length, remaining;
     uint16_t path[384];
     LanguageSink emit;
+    void (*visit)(struct LanguageHive *, const uint8_t *, void *);
+    void *context;
 } LanguageHive;
 
 static uint16_t hive16(const uint8_t *p) {
@@ -126,13 +128,16 @@ static void hive_key(LanguageHive *h, uint32_t off, unsigned depth, unsigned pos
             if (depth == 3 && !hive_match(part, (const uint16_t *)u"Software"))
                 return;
             pos += n;
-            if (language) {
+            if (h->visit) {
+                h->visit(h, key, h->context);
+            }
+            if (h->emit && language) {
                 if (hive_match(part, (const uint16_t *)u"InstalledUICultures"))
                     hive_values(h, key, 1);
                 return;
             }
             language = hive_match(part, (const uint16_t *)u"LanguageResources");
-            if (language)
+            if (h->emit && language)
                 hive_values(h, key, 0);
         }
     }
@@ -140,7 +145,8 @@ static void hive_key(LanguageHive *h, uint32_t off, unsigned depth, unsigned pos
         hive_children(h, hive32(key + 28), depth + 1, pos, language, 3);
 }
 
-static void scan_language_hive(const uint8_t *bytes, uint32_t size, LanguageSink sink) {
+static void scan_appv_hive(const uint8_t *bytes, uint32_t size, LanguageSink sink,
+                           void (*visit)(LanguageHive *, const uint8_t *, void *), void *context) {
     if (size < 8192 || size > 4194304 || hive32(bytes) != 0x66676572 ||
         hive32(bytes + 4) != hive32(bytes + 8))
         return;
@@ -152,5 +158,11 @@ static void scan_language_hive(const uint8_t *bytes, uint32_t size, LanguageSink
     h.length = length;
     h.remaining = 65536;
     h.emit = sink;
+    h.visit = visit;
+    h.context = context;
     hive_key(&h, hive32(bytes + 36), 0, 0, 0);
+}
+
+static inline void scan_language_hive(const uint8_t *bytes, uint32_t size, LanguageSink sink) {
+    scan_appv_hive(bytes, size, sink, NULL, NULL);
 }

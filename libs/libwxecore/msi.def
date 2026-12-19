@@ -42,6 +42,7 @@ EXPORTS
     MsiApplyPatchW @175
     MsiGetPatchInfoW @179
     MsiConfigureProductExW @190
+    MsiUseFeatureExW @193
     MsiProvideQualifiedComponentExW @203
     MsiEnumRelatedProductsW @205
     MsiProvideAssemblyW @226

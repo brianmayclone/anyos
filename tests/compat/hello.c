@@ -5,6 +5,7 @@ typedef unsigned short Unit;
 typedef void *HANDLE;
 #define IMPORT __declspec(dllimport)
 
+IMPORT int CryptAcquireContextA(HANDLE *, const char *, const char *, DWORD, DWORD);
 IMPORT int CryptAcquireContextW(HANDLE *, const Unit *, const Unit *, DWORD, DWORD);
 IMPORT int CryptReleaseContext(HANDLE, DWORD);
 IMPORT int CryptCreateHash(HANDLE, DWORD, HANDLE, DWORD, HANDLE *);
@@ -76,7 +77,9 @@ int test_link_window(int);
 int test_raw_window(void);
 int test_section_child(const Unit *);
 void test_section_inheritance(HANDLE);
+#include "windows_session_key.h"
 void mainCRTStartup(void) {
+  if (!test_session_keys()) ExitProcess(2337);
   const Unit *mode = _get_wide_winmain_command_line();
   if (mode && mode[0] == 'M' && mode[1] == ':')
     ExitProcess(test_section_child(mode + 2));
@@ -285,7 +288,10 @@ void mainCRTStartup(void) {
     0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
     0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad
   };
-  if (CryptAcquireContextW(&provider, 0, L"unknown", 24, 0xf0000040)
+  if (CryptAcquireContextA(&provider, 0, "unknown", 24, 0xf0000040) || provider
+      || !CryptAcquireContextA(&provider, 0, "Microsoft Enhanced RSA and AES Cryptographic Provider", 24, 0xf0000040)
+      || !CryptReleaseContext(provider, 0)
+      || CryptAcquireContextW(&provider, 0, L"unknown", 24, 0xf0000040)
       || !CryptAcquireContextW(&provider, 0, L"Microsoft Enhanced RSA and AES Cryptographic Provider", 24, 0xf0000040)
       || !CryptCreateHash(provider, 0x800c, 0, 0, &hash)
       || !CryptHashData(hash, "a", 1, 0) || !CryptHashData(hash, "bc", 2, 0))

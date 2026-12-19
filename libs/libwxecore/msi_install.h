@@ -344,8 +344,25 @@ int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
     unsigned status = transact(4, code, sizeof(code), NULL, feature);
+#ifdef _M_X64
+    if (status == UNKNOWN_PRODUCT) {
+        struct Index index;
+        if (!load(&index)) {
+            int state = index.borrowed ? package_feature_state(product, feature) : STATE_UNKNOWN;
+            release(&index);
+            return state;
+        }
+    }
+#endif
     return status == 0 ? STATE_LOCAL : status == 1 ? 1 /* INSTALLSTATE_ADVERTISED */ :
            status == 1611 ? STATE_ABSENT : STATE_UNKNOWN;
+}
+
+// INSTALLMODE_NODETECTION is a state query. Never install or repair a
+// feature in response to a use notification.
+int API MsiUseFeatureExW(const Unit *product, const Unit *feature, unsigned mode, unsigned reserved) {
+    if (mode != (unsigned)-2 || reserved) return STATE_INVALID;
+    return MsiQueryFeatureStateW(product, feature);
 }
 
 unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit *out,

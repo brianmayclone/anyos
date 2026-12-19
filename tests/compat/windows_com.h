@@ -57,6 +57,28 @@ static uint32_t __stdcall factory_create(Factory *f, void *outer, const uint8_t 
     return 0;
 }
 
+static int test_global_options(void) {
+    static const uint8_t cls[16] = {0x4b, 3, [8] = 0xc0, [15] = 0x46};
+    static const uint8_t iid[16] = {0x5b, 1, [8] = 0xc0, [15] = 0x46};
+    typedef struct {
+        void *query, *add;
+        uint32_t (__stdcall *release)(void *);
+        uint32_t (__stdcall *set)(void *, uint32_t, uintptr_t);
+        uint32_t (__stdcall *get)(void *, uint32_t, uintptr_t *);
+    } OptionsTable;
+    void *obj = NULL;
+    if (CoCreateInstance(cls, NULL, 1, iid, &obj) || !obj) return 1;
+    const OptionsTable *vt = *(const OptionsTable **)obj;
+    uintptr_t original, value;
+    if (vt->get(obj, 1, &original) || vt->set(obj, 1, 2) ||
+        vt->set(obj, 1, 3) != 0x80070057 || vt->release(obj)) return 2;
+    if (CoCreateInstance(cls, NULL, 1, iid, &obj) || !obj) return 3;
+    vt = *(const OptionsTable **)obj;
+    if (vt->get(obj, 1, &value) || value != 2 || vt->set(obj, 1, original) ||
+        vt->release(obj)) return 4;
+    return 0;
+}
+
 static int test_com(void) {
     static const TestTable methods = {factory_query, factory_add, factory_release, factory_create};
     static Factory f = {&methods};
@@ -75,6 +97,7 @@ static int test_com(void) {
         CoQueryAuthenticationServices(NULL, &list) != 0x80070057 ||
         CoQueryAuthenticationServices(&n, &list) || n || list)
         return 122;
+    if (test_global_options()) return 129;
     void *obj = &f;
     refs = 1;
     if (CoCreateInstance(test_class, NULL, 1, test_iid, &obj) != 0x80040154 || obj ||
