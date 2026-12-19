@@ -10,6 +10,10 @@ static unsigned insets = 0x48009900; // top 25 and bottom 72 logical pixels
 static unsigned error;
 void SetLastError(unsigned code) { error = code; }
 int GetSystemMetrics(int index) { return index == 0 ? 1024 : index == 1 ? 768 : 0; }
+int GetSystemMetricsForDpi(int index, unsigned dpi) {
+  unsigned base = index == 38 ? 104 : index == 39 ? 92 : 17;
+  return (base * dpi + 48) / 96;
+}
 unsigned GetDpiForSystem(void) { return 144; }
 unsigned WxePrimaryInsets(void) { return insets; }
 #include "../../libs/libwxecore/system_parameters.h"
@@ -142,6 +146,16 @@ int main(void) {
   assert(SHAppBarMessage(5, &bar) && bar.edge == 1 && bar.rect[2] == 1024 && bar.rect[3] == 38);
   insets = 0x00308020;
   uint32_t work[4];
+  unsigned x, y, metrics[127] = {504};
+  assert(!GetDpiForMonitor(1, 0, &x, &y) && x == 144 && y == 144);
+  assert(!GetDpiForMonitor(1, 2, &x, &y) && x == 96 && y == 96);
+  assert(GetDpiForMonitor(2, 0, &x, &y) == 0x80070057u);
+  assert(SystemParametersInfoForDpi(0x29, 504, metrics, 0, 192));
+  assert(metrics[2] == 34 && (int)metrics[6] == -24 && (int)metrics[102] == -24);
+  metrics[0] = 108;
+  assert(SystemParametersInfoForDpi(0x2d, 108, metrics, 0, 144));
+  assert(metrics[1] == 156 && metrics[2] == 138 && (int)metrics[4] == -18);
+  assert(!SystemParametersInfoForDpi(0x30, 0, work, 0, 144) && error == 87);
   assert(SystemParametersInfoW(0x30, 0, work, 0));
   assert(work[0] == 48 && work[1] == 0 && work[2] == 952 && work[3] == 768);
   assert(!SHAppBarMessage(5, &bar) && error == 1168 && bar.rect[3] == 38);

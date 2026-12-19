@@ -703,7 +703,8 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
          equals(name, "gdiplus.dll") ||
-         equals(name, "shlwapi.dll") ||
+         equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
+         equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
          equals(name, "powrprof.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
@@ -1232,6 +1233,13 @@ int WIN(SetWindowTextA, 8) SetWindowTextA(u32 win, const char *text) {
 
 int WIN(SetProcessDPIAware, 0) SetProcessDPIAware(void) { return wxe_call(0x141, 0, 0, 0, 0); }
 int WIN(IsProcessDPIAware, 0) IsProcessDPIAware(void) { return wxe_call(0x143, 0, 0, 0, 0); }
+u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(u32 process, int *awareness) {
+    if (!awareness) return 0x80070057u;
+    if (process && process != UINT32_MAX && !wxe_call(0x2dd, process, 1, 0, 0))
+        return GetLastError() == 5 ? 0x80070005u : 0x80070057u;
+    *awareness = IsProcessDPIAware() ? 1 : 0;
+    return 0;
+}
 u32 WIN(GetDpiForSystem, 0) GetDpiForSystem(void) { return wxe_call(0x13e, 0, 0, 0, 0); }
 u32 WIN(GetDpiForWindow, 4) GetDpiForWindow(u32 window) { return wxe_call(0x13f, window, 0, 0, 0); }
 // Same effective double-click interval as libanyui and PE32+.

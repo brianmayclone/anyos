@@ -4,10 +4,12 @@
 #define PARAMETERS(name, bytes) WIN(name, bytes)
 uint32_t __stdcall GetDpiForSystem(void);
 int __stdcall GetSystemMetrics(int);
+int __stdcall GetSystemMetricsForDpi(int, uint32_t);
 #else
 #define PARAMETERS(name, bytes) EXPORT
 IMPORT unsigned GetDpiForSystem(void);
 IMPORT int GetSystemMetrics(int);
+IMPORT int GetSystemMetricsForDpi(int, uint32_t);
 #endif
 #ifdef _M_IX86
 static uint32_t WxePrimaryInsets(void) { return wxe_call(0x154, 0, 0, 0, 0); }
@@ -68,17 +70,27 @@ uintptr_t PARAMETERS(SHAppBarMessage, 8) SHAppBarMessage(uint32_t msg, AppBarDat
     return 1;
 }
 
-static void ui_font(uint32_t *out) {
+// WXE publishes one virtual display. Its unscaled pixels are 96 DPI.
+// The effective DPI incorporates awareness and the desktop scale.
+uint32_t PARAMETERS(GetDpiForMonitor, 16)
+GetDpiForMonitor(uintptr_t monitor, unsigned kind, unsigned *x, unsigned *y) {
+    if (monitor != 1 || kind > 2 || !x || !y || x == y)
+        return 0x80070057u;
+    *x = *y = kind == 0 ? GetDpiForSystem() : 96;
+    return 0;
+}
+
+static void ui_font(uint32_t *out, uint32_t dpi) {
     static const uint16_t family[] = u"Segoe UI";
     for (unsigned i = 0; i < 23; i++)
         out[i] = 0;
-    out[0] = 0u - ((GetDpiForSystem() + 4) / 8); // nine points, nearest pixel
+    out[0] = 0u - ((dpi + 4) / 8); // nine points, nearest pixel
     out[4] = 400;
     ((uint8_t *)out)[23] = 1;
     for (unsigned i = 0; i < sizeof family / 2; i++)
         ((uint16_t *)(out + 7))[i] = family[i];
 }
-int PARAMETERS(SystemParametersInfoW, 16) SystemParametersInfoW(uint32_t action, uint32_t size, uint32_t *out, uint32_t flags) {
+static int parameters_wide(uint32_t action, uint32_t size, uint32_t *out, uint32_t flags, uint32_t dpi) {
     (void)flags;
     if (!out) {
         SetLastError(87);
@@ -88,26 +100,34 @@ int PARAMETERS(SystemParametersInfoW, 16) SystemParametersInfoW(uint32_t action,
     case 0x1f: // SPI_GETICONTITLELOGFONT
         if (size < 92)
             break;
-        ui_font(out);
+        ui_font(out, dpi);
         return 1;
     case 0x29: // SPI_GETNONCLIENTMETRICS
         if ((size != 500 && size != 504) || *out != size)
             break;
-        out[1] = GetSystemMetrics(5);
-        out[2] = GetSystemMetrics(2);
-        out[3] = GetSystemMetrics(3);
-        out[4] = GetSystemMetrics(30);
-        out[5] = GetSystemMetrics(4);
-        ui_font(out + 6);
-        out[29] = GetSystemMetrics(52);
-        out[30] = GetSystemMetrics(51);
-        ui_font(out + 31);
-        out[54] = out[55] = GetSystemMetrics(15);
-        ui_font(out + 56);
-        ui_font(out + 79);
-        ui_font(out + 102);
+        out[1] = GetSystemMetricsForDpi(5, dpi);
+        out[2] = GetSystemMetricsForDpi(2, dpi);
+        out[3] = GetSystemMetricsForDpi(3, dpi);
+        out[4] = GetSystemMetricsForDpi(30, dpi);
+        out[5] = GetSystemMetricsForDpi(4, dpi);
+        ui_font(out + 6, dpi);
+        out[29] = GetSystemMetricsForDpi(52, dpi);
+        out[30] = GetSystemMetricsForDpi(51, dpi);
+        ui_font(out + 31, dpi);
+        out[54] = out[55] = GetSystemMetricsForDpi(15, dpi);
+        ui_font(out + 56, dpi);
+        ui_font(out + 79, dpi);
+        ui_font(out + 102, dpi);
         if (size == 504)
             out[125] = 0;
+        return 1;
+    case 0x2d: // SPI_GETICONMETRICS
+        if (size != 108 || *out != size)
+            break;
+        out[1] = GetSystemMetricsForDpi(38, dpi);
+        out[2] = GetSystemMetricsForDpi(39, dpi);
+        out[3] = 1;
+        ui_font(out + 4, dpi);
         return 1;
     case 0x42: // SPI_GETHIGHCONTRAST
         if (size != 8 + sizeof(void *) || *out != size)
@@ -129,6 +149,20 @@ int PARAMETERS(SystemParametersInfoW, 16) SystemParametersInfoW(uint32_t action,
     return 0;
 }
 
+int PARAMETERS(SystemParametersInfoW, 16)
+SystemParametersInfoW(uint32_t action, uint32_t size, uint32_t *out, uint32_t flags) {
+    return parameters_wide(action, size, out, flags, GetDpiForSystem());
+}
+
+int PARAMETERS(SystemParametersInfoForDpi, 20)
+SystemParametersInfoForDpi(uint32_t action, uint32_t size, uint32_t *out, uint32_t flags, uint32_t dpi) {
+    if (!dpi || (action != 0x1f && action != 0x29 && action != 0x2d)) {
+        SetLastError(87);
+        return 0;
+    }
+    return parameters_wide(action, size, out, flags, dpi);
+}
+
 // LOGFONTA has a 32-byte family field in place of LOGFONTW's 32 WCHARs.
 static void narrow_font(uint32_t *out, const uint32_t *font) {
     for (unsigned i = 0; i < 7; i++)
@@ -137,7 +171,7 @@ static void narrow_font(uint32_t *out, const uint32_t *font) {
         ((uint8_t *)(out + 7))[i] = (uint8_t)((const uint16_t *)(font + 7))[i];
 }
 int PARAMETERS(SystemParametersInfoA, 16) SystemParametersInfoA(uint32_t action, uint32_t size, uint32_t *out, uint32_t flags) {
-    if (action != 0x1f && action != 0x29)
+    if (action != 0x1f && action != 0x29 && action != 0x2d)
         return SystemParametersInfoW(action, size, out, flags);
     uint32_t buf[126];
     if (!out) {
@@ -145,8 +179,17 @@ int PARAMETERS(SystemParametersInfoA, 16) SystemParametersInfoA(uint32_t action,
         return 0;
     }
     if (action == 0x1f && size >= 60) {
-        ui_font(buf);
+        ui_font(buf, GetDpiForSystem());
         narrow_font(out, buf);
+        return 1;
+    }
+    if (action == 0x2d && size == 76 && *out == size) {
+        buf[0] = 108;
+        if (!SystemParametersInfoW(action, buf[0], buf, flags))
+            return 0;
+        for (unsigned i = 1; i < 4; ++i)
+            out[i] = buf[i];
+        narrow_font(out + 4, buf + 4);
         return 1;
     }
     if (action != 0x29 || (size != 340 && size != 344) || *out != size) {

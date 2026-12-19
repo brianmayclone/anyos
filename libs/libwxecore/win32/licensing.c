@@ -42,7 +42,7 @@ DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *
 DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
 
 enum { RPC_ERROR = 0x800706beu, LIMIT = 32, HELLO = 0x534c4301, CLOSE = 1,
-       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6, PERSIST = 7, PKEY_PROVIDER = 8 };
+       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6, PERSIST = 7, PKEY_PROVIDER = 8, POLICY = 9 };
 typedef struct {
     u32 busy;
     Handle id, tx, rx;
@@ -184,6 +184,24 @@ SLLoadApplicationPolicies(const void *app, const void *sku, u32 flags, Handle *o
     return 0xc004f072u; // SL_E_APPLICATION_POLICIES_MISSING
 }
 
+// Policy contexts are distinct from open SLC sessions. Until a trusted
+// policy has been loaded, no handle can name a verified policy context.
+u32 WIN(SLGetApplicationPolicy, 20)
+SLGetApplicationPolicy(Handle policy, const u16 *name, u32 *type, u32 *bytes, void **out) {
+    if (!bytes || !out) return BAD_ARGUMENT;
+    if (type) *type = 0;
+    *bytes = 0;
+    *out = NULL;
+    if (!policy || !name || !*name) return BAD_ARGUMENT;
+    return 0xc004f073u; // SL_E_APPLICATION_POLICIES_NOT_LOADED
+}
+
+u32 WIN(SLUnloadApplicationPolicies, 8)
+SLUnloadApplicationPolicies(Handle policy, u32 flags) {
+    if (!policy || flags) return BAD_ARGUMENT;
+    return 0xc004f073u;
+}
+
 u32 WIN(SLGetLicensingStatusInformation, 24)
 SLGetLicensingStatusInformation(Handle id, const void *app, const void *sku, const u16 *right,
                                 u32 *count, void **status) {
@@ -205,15 +223,54 @@ SLConsumeRight(Handle id, const void *app, const void *sku, const u16 *right, vo
     return 0xc004f013u; // SL_E_RIGHT_NOT_GRANTED
 }
 
-u32 WIN(SLGetPKeyId, 24)
-SLGetPKeyId(Handle id, const u16 *algorithm, const u16 *key, u32 bytes,
-            const void *extra, void *out) {
+static u32 check_key_provider(Handle id, const u16 *algorithm, const u16 *key, u32 bytes,
+                              const void *extra, void *out) {
     if (!out || !algorithm || !*algorithm || !key || !*key || (!!bytes != !!extra))
         return BAD_ARGUMENT;
     // The document worker has no product key store. Only ask whether a
     // provider exists. No key material leaves the calling process.
     u32 result = request(id, PKEY_PROVIDER, NULL, 0, NULL);
     return result ? result : 0x80004001u; // No ID without a provider lookup.
+}
+
+u32 WIN(SLGetPKeyId, 24)
+SLGetPKeyId(Handle id, const u16 *algorithm, const u16 *key, u32 bytes,
+            const void *extra, void *out) {
+    return check_key_provider(id, algorithm, key, bytes, extra, out);
+}
+
+u32 WIN(SLInstallProofOfPurchase, 24)
+SLInstallProofOfPurchase(Handle id, const u16 *algorithm, const u16 *key, u32 bytes,
+                         const void *extra, void *out) {
+    // Registration requires a trusted provider as well. A successful query
+    // alone must never be treated as a completed key installation.
+    return check_key_provider(id, algorithm, key, bytes, extra, out);
+}
+
+// This session has not acquired a trusted application policy. Check the
+// worker rather than interpreting unrelated registry settings as grants.
+static u32 query_policy(Handle id, const u16 *name) {
+    if (!name || !*name) return BAD_ARGUMENT;
+    u32 count = 0;
+    while (count < 32768 && name[count]) ++count;
+    if (count == 32768) return BAD_ARGUMENT;
+    u32 result = request(id, POLICY, name, count * 2, NULL);
+    return result ? result : RPC_ERROR; // No value payload in this protocol.
+}
+
+u32 WIN(SLGetPolicyInformation, 20)
+SLGetPolicyInformation(Handle id, const u16 *name, u32 *type, u32 *bytes, void **out) {
+    if (!bytes || !out) return BAD_ARGUMENT;
+    if (type) *type = 0;
+    *bytes = 0;
+    *out = NULL;
+    return query_policy(id, name);
+}
+
+u32 WIN(SLGetPolicyInformationDWORD, 12)
+SLGetPolicyInformationDWORD(Handle id, const u16 *name, u32 *value) {
+    if (!value) return BAD_ARGUMENT;
+    return query_policy(id, name);
 }
 
 u32 WIN(SLInstallLicense, 16) SLInstallLicense(Handle id, u32 n, const void *data, void *file_id) {
@@ -244,6 +301,40 @@ SLGetSLIDList(Handle id, u32 source, const void *input, u32 target, u32 *count, 
     if (input) __builtin_memcpy(query + 2, input, 16);
     IdList out = {count, ids};
     return request(id, LIST, query, sizeof query, &out);
+}
+
+// Document identity belongs to the XrML store. A product/application
+// identifier must first resolve through the worker's product registry.
+static u32 product_info(Handle id, const void *subject, const u16 *name, u32 *type,
+                        u32 *bytes, void **out, int key) {
+    if (!bytes || !out) return BAD_ARGUMENT;
+    if (type) *type = 0;
+    *bytes = 0;
+    *out = NULL;
+    if (!subject || !name || !*name) return BAD_ARGUMENT;
+    u32 result = key ? request(id, PKEY_PROVIDER, NULL, 0, NULL)
+                     : request(id, STATUS, subject, 16, NULL);
+    // Without a verified metadata provider, never reinterpret an installed
+    // license file as a product, application, or product key.
+    return result ? result : (u32)POLICY_MISSING;
+}
+
+u32 WIN(SLGetProductSkuInformation, 24)
+SLGetProductSkuInformation(Handle id, const void *sku, const u16 *name, u32 *type,
+                           u32 *bytes, void **out) {
+    return product_info(id, sku, name, type, bytes, out, 0);
+}
+
+u32 WIN(SLGetApplicationInformation, 24)
+SLGetApplicationInformation(Handle id, const void *app, const u16 *name, u32 *type,
+                            u32 *bytes, void **out) {
+    return product_info(id, app, name, type, bytes, out, 0);
+}
+
+u32 WIN(SLGetPKeyInformation, 24)
+SLGetPKeyInformation(Handle id, const void *key, const u16 *name, u32 *type,
+                     u32 *bytes, void **out) {
+    return product_info(id, key, name, type, bytes, out, 1);
 }
 
 u32 WIN(SLGetLicenseInformation, 24)

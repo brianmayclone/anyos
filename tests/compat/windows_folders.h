@@ -39,7 +39,12 @@ static int user_environment_test(void) {
     typedef unsigned (__stdcall *Consume)(uintptr_t, const void *, const void *, const uint16_t *, void *);
     typedef unsigned (__stdcall *KeyId)(uintptr_t, const uint16_t *, const uint16_t *, unsigned, const void *, void *);
     KeyId key_id = GetProcAddress(slc, "SLGetPKeyId");
+    KeyId register_key = GetProcAddress(slc, "SLInstallProofOfPurchase");
     unsigned missing[4] = {23,24,25,26};
+    typedef unsigned (__stdcall *PolicyInfo)(uintptr_t, const uint16_t *, unsigned *, unsigned *, void **);
+    PolicyInfo policy_info = GetProcAddress(slc, "SLGetPolicyInformation");
+    unsigned (__stdcall *policy_dword)(uintptr_t, const uint16_t *, unsigned *) =
+        GetProcAddress(slc, "SLGetPolicyInformationDWORD");
     Consume consume = GetProcAddress(slc, "SLConsumeRight");
     SlClose finish = GetProcAddress(slc, "SLClose");
     unsigned (__stdcall *status)(uintptr_t,const void *,const void *,const uint16_t *,unsigned *,void **) =
@@ -53,6 +58,10 @@ static int user_environment_test(void) {
     void *(__stdcall *local_free)(void *) = GetProcAddress(base, "LocalFree");
     unsigned (__stdcall *metadata)(uintptr_t,const void *,const uint16_t *,unsigned *,unsigned *,void **) =
         GetProcAddress(slc, "SLGetLicenseInformation");
+    typedef unsigned (__stdcall *ProductInfo)(uintptr_t, const void *, const uint16_t *, unsigned *, unsigned *, void **);
+    ProductInfo sku_info = GetProcAddress(slc, "SLGetProductSkuInformation");
+    ProductInfo app_info = GetProcAddress(slc, "SLGetApplicationInformation");
+    ProductInfo pkey_info = GetProcAddress(slc, "SLGetPKeyInformation");
     unsigned data_type = 0;
     static unsigned document_id[4];
     // Inert, padded transport fixture. Storing it must never grant rights.
@@ -71,9 +80,15 @@ static int user_environment_test(void) {
         dword(L"anyOS-MissingPolicy", &value) != 0xc004f012u || value != 42 ||
         info(L"anyOS-MissingPolicy", 0, &size, &data) != 0xc004f012u || size || data ||
         !finish || !status || connect(0) != 0x80070057u || connect(&context) || !context ||
+        !register_key || register_key(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
+        register_key(context,L"test",L"",0,0,missing) != 0x80070057u || missing[0] != 23 ||
         !key_id || key_id(context,L"test",L"",0,0,missing) != 0x80070057u ||
         key_id(context,L"test",L"absent",1,0,missing) != 0x80070057u ||
         key_id(context,L"test",L"absent",0,0,missing) != 0xc004f014u || missing[0] != 23 ||
+        !policy_info || !policy_dword || policy_info(context,0,0,&size,&data) != 0x80070057u ||
+        policy_info(context,L"Absent",0,&size,&data) != 0xc004f012u || size || data ||
+        policy_dword(context,L"", &value) != 0x80070057u ||
+        policy_dword(context,L"Absent",&value) != 0xc004f012u ||
         !consume || consume(context,0,0,0,0) != 0x80070057u ||
         consume(context,app,0,L"",0) != 0x80070057u ||
         consume(context,app,0,0,app) != 0x80070057u ||
@@ -99,6 +114,11 @@ static int user_environment_test(void) {
         size!=1 || !data || *(unsigned *)data!=document_id[0] || local_free(data) ||
         lookup_ids(context,0,0,0,&size,&data)!=0xc004f012u || size || data ||
         status(context,document_id,0,0,&size,&data)!=0xc004f012u || size || data ||
+        !sku_info || !app_info || !pkey_info ||
+        sku_info(context,document_id,L"Description",&data_type,&size,&data) != 0xc004f012u ||
+        size || data || data_type || sku_info(context,0,L"Description",0,&size,&data) != 0x80070057u ||
+        app_info(context,app,L"Missing",0,&size,&data) != 0xc004f012u ||
+        pkey_info(context,document_id,L"Missing",0,&size,&data) != 0xc004f014u ||
         consume(context,app,document_id,L"custom",0) != 0xc004f015u ||
         remove_file(context,document_id) || remove_file(context,document_id)!=0xc004f011u ||
         finish(context) || finish(context) != 0x80070057u ||
@@ -109,10 +129,16 @@ static int user_environment_test(void) {
     const unsigned app_id[4] = {0x01020304, 5, 6, 7};
     const unsigned sku_id[4] = {0x0a0b0c0d, 8, 9, 1};
     uintptr_t spp = load("sppc.dll");
+    PolicyInfo app_policy = GetProcAddress(spp, "SLGetApplicationPolicy");
+    unsigned (__stdcall *unload_policy)(uintptr_t, unsigned) =
+        GetProcAddress(spp, "SLUnloadApplicationPolicies");
     Persist persist = GetProcAddress(spp, "SLPersistApplicationPolicies");
     LoadPolicy policy = GetProcAddress(spp, "SLLoadApplicationPolicies");
     uintptr_t ctx = 1;
-    if (!spp || !persist || !policy ||
+    if (!spp || !persist || !policy || !app_policy || !unload_policy ||
+        app_policy(0,L"Absent",0,&size,&data) != 0x80070057u ||
+        app_policy(1,L"Absent",0,&size,&data) != 0xc004f073u || size || data ||
+        unload_policy(1,1) != 0x80070057u || unload_policy(1,0) != 0xc004f073u ||
         persist(0, 0, 0) != 0x80070057u ||
         persist(app_id, 0, 0) || persist(app_id, sku_id, 0) ||
         policy(0, 0, 0, &ctx) != 0x80070057u || ctx ||
@@ -121,11 +147,14 @@ static int user_environment_test(void) {
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
     finish = GetProcAddress(spp, "SLClose");
+    register_key = GetProcAddress(spp, "SLInstallProofOfPurchase");
     key_id = GetProcAddress(spp, "SLGetPKeyId");
     consume = GetProcAddress(spp, "SLConsumeRight");
     deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
     if (!spp || !finish || !deposit || deposit(0) != 0x80070057u || !connect ||
         connect(&context) || !context || !consume || consume(context,app_id,sku_id,0,0) != 0xc004f015u ||
+        !register_key || register_key(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
+        register_key(context,L"test",L"",0,0,missing) != 0x80070057u || missing[0] != 23 ||
         !key_id || key_id(context,L"test",L"absent",0,0,missing) != 0xc004f014u ||
         finish(context) || key_id(context,L"test",L"absent",0,0,missing) != 0x80070057u ||
         !unload(spp))

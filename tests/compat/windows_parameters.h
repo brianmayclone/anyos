@@ -81,13 +81,31 @@ static int test_appbar(const unsigned *work) {
 static int test_parameters(void) {
 #ifdef _WIN64
     uintptr_t module = LoadLibraryA("user32.dll");
+    uintptr_t shcore = LoadLibraryA("shcore.dll");
 #else
     uint32_t module = GetModuleHandleA("user32.dll");
+    uint32_t shcore = GetModuleHandleA("shcore.dll");
 #endif
     typedef int (__stdcall *Parameters)(unsigned, unsigned, void *, unsigned);
     Parameters wide = GetProcAddress(module, "SystemParametersInfoW");
     Parameters narrow = GetProcAddress(module, "SystemParametersInfoA");
     if (!wide || !narrow || !test_window_rect(module))
+        return 0;
+    unsigned (__stdcall *monitor_dpi)(uintptr_t, unsigned, unsigned *, unsigned *) =
+        GetProcAddress(shcore, "GetDpiForMonitor");
+    int (__stdcall *scaled)(unsigned, unsigned, void *, unsigned, unsigned) =
+        GetProcAddress(module, "SystemParametersInfoForDpi");
+    unsigned x, y, metrics[127];
+    metrics[0] = 504;
+    metrics[126] = 0x1234;
+    if (!monitor_dpi || monitor_dpi(1, 2, &x, &y) || x != 96 || y != 96 ||
+        monitor_dpi(2, 0, &x, &y) != 0x80070057u || !scaled ||
+        !scaled(0x29, 504, metrics, 0, 192) || metrics[2] != 34 ||
+        (int)metrics[6] != -24 || metrics[126] != 0x1234)
+        return 0;
+    metrics[0] = 108;
+    if (!scaled(0x2d, 108, metrics, 0, 144) || metrics[1] != 156 || metrics[2] != 138 ||
+        (int)metrics[4] != -18 || scaled(0x30, 0, metrics, 0, 144))
         return 0;
     unsigned (__stdcall *color)(int) = GetProcAddress(module, "GetSysColor");
     if (!color || color(-1) || color(25) || color(31) || color(5) == color(8) ||

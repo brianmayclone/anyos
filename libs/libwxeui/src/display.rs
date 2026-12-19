@@ -39,6 +39,8 @@ impl DisplayMetrics {
             11..=14 => 32,                  // icons, cursors
             15 => 19,                       // menu
             32 | 33 => 4,                   // sizing frame
+            38 => 104, // desktop icon grid, matching Finder's logical cells
+            39 => 92,
             45 | 46 => 2,                   // 3D edge
             49 | 50 => 16,                  // small icons
             71 | 72 => 13,                 // checkmark inside a 19px menu row
@@ -173,6 +175,8 @@ mod tests {
         let d = DisplayMetrics::new((3840, 2160), 150, 100);
         assert_eq!((d.caps(8), d.caps(10)), (2560, 1440));
         assert_eq!(d.metric(11, 144), 48);
+        assert_eq!(d.metric(38, 144), 156);
+        assert_eq!(d.metric(39, 144), 138);
         let pinned = DisplayMetrics::new((3840, 2160), 200, 150);
         assert_eq!((pinned.caps(8), pinned.caps(10)), (2880, 1620));
         assert_eq!((pinned.caps(118), pinned.caps(88)), (3840, 144));

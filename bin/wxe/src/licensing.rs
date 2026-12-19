@@ -13,6 +13,7 @@ const LIST: u32 = 5;
 const INFO: u32 = 6;
 const PERSIST: u32 = 7;
 const PKEY_PROVIDER: u32 = 8;
+const POLICY: u32 = 9;
 const INVALID: u32 = 0x80070057;
 const NO_PRODUCT: u32 = 0xc004f012;
 const NOT_INSTALLED: u32 = 0xc004f011;
@@ -305,6 +306,15 @@ pub fn serve() {
             (STATUS, 16) => NO_PRODUCT,
             // Stored XrML documents cannot establish a product key identity.
             (PKEY_PROVIDER, 0) => 0xc004f014, // SL_E_PKEY_NOT_INSTALLED
+            (POLICY, 2..=65534) if n % 2 == 0 => {
+                let units = data.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]]));
+                if core::char::decode_utf16(units).all(|c| matches!(c, Ok(ch) if ch != '\0')) {
+                    // There is no verified application policy in this session.
+                    0xc004f012 // SL_E_VALUE_NOT_FOUND
+                } else {
+                    INVALID
+                }
+            }
             (INFO, 20) => match license_info(&data) {
                 Err(hr) => hr,
                 Ok(bytes) => {
