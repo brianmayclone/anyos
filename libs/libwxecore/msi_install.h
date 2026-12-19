@@ -16,7 +16,7 @@ static int send_bytes(unsigned fd, const Byte *p, unsigned size) {
     return 1;
 }
 
-static unsigned transact(unsigned action, const Byte *data, unsigned size) {
+static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local) {
     unsigned in[2], out[2], header[2] = {action, size};
     if (WxePipe(in, 0x10))
         return 1601;
@@ -34,6 +34,23 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size) {
     unsigned status = 1601, n = 0;
     if (!ok || !ReadFile(out[0], &status, sizeof(status), &n, NULL) || n != sizeof(status))
         status = 1601;
+    if (!status && local) {
+        Byte path[256];
+        unsigned got = 0;
+        while (got < sizeof(path)) {
+            if (!ReadFile(out[0], path + got, sizeof(path) - got, &n, NULL) || !n ||
+                n > sizeof(path) - got) {
+                status = 1601;
+                break;
+            }
+            got += n;
+        }
+        if (!status) {
+            for (unsigned i = 0; i < sizeof(path); ++i)
+                local[i] = path[i];
+            local[255] = 0;
+        }
+    }
     CloseHandle(out[0]);
     return status;
 }
@@ -60,7 +77,7 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
             got += n;
         }
         if (got == size)
-            status = transact(1, data, got);
+            status = transact(1, data, got, NULL);
         discard(data);
     }
     CloseHandle(f);
@@ -80,5 +97,140 @@ unsigned API MsiConfigureProductExW(const Unit *code, int level, int state,
     Byte guid_bytes[38];
     for (unsigned i = 0; i < 38; ++i)
         guid_bytes[i] = (Byte)code[i];
-    return transact(2, guid_bytes, sizeof(guid_bytes));
+    return transact(2, guid_bytes, sizeof(guid_bytes), NULL);
+}
+
+// Process-global installation UI policy and parent window, protected as one
+// pair so concurrent callers always receive a consistent previous setting.
+static struct {
+    Byte lock;
+    unsigned level;
+    uintptr_t owner;
+} internal_ui = {0, 1, 0};
+unsigned API MsiSetInternalUI(unsigned level, uintptr_t *owner) {
+    if ((level & 15) > 5 || (level & ~0x3ffu))
+        return 0;
+    while (__atomic_test_and_set(&internal_ui.lock, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+    unsigned previous = internal_ui.level;
+    if (level)
+        internal_ui.level = level;
+    if (owner) {
+        uintptr_t old = internal_ui.owner;
+        internal_ui.owner = *owner;
+        *owner = old;
+    }
+    __atomic_clear(&internal_ui.lock, __ATOMIC_RELEASE);
+    return previous;
+}
+
+int API MsiLocateComponentW(const Unit *component, Unit *out, unsigned *size) {
+    if (!guid(component) || (out && !size))
+        return STATE_INVALID;
+    Unit product[39];
+    unsigned status = MsiGetProductCodeW(component, product);
+    if (status)
+        return status == UNKNOWN_COMPONENT ? STATE_UNKNOWN : STATE_BAD_CONFIG;
+    return MsiGetComponentPathW(product, component, out, size);
+}
+
+static unsigned local_package(const Unit *product, Unit *path) {
+    Byte code[38];
+    for (unsigned i = 0; i < 38; ++i)
+        code[i] = (Byte)product[i];
+    return transact(3, code, sizeof(code), path);
+}
+static int indexed_product(const Unit *product) {
+    struct Index index;
+    if (load(&index))
+        return 0;
+    int found = 0;
+    for (unsigned i = 0; i < index.count; ++i)
+        if (!compare(index.rows[i].product, product)) {
+            found = 1;
+            break;
+        }
+    release(&index);
+    return found;
+}
+
+int API MsiQueryProductStateW(const Unit *product) {
+    if (!guid(product))
+        return STATE_INVALID;
+    Unit package[256];
+    return indexed_product(product) || !local_package(product, package) ? 5 : STATE_UNKNOWN;
+}
+
+// Read only from a worker-validated product cache. A random MSI opened with
+// MsiOpenDatabase does not make its product or features installed.
+static unsigned property_row(const Unit *package, const Unit *key, int feature, Unit *out,
+                             unsigned *size) {
+    unsigned db = 0, view = 0, row = 0;
+    unsigned status = MsiOpenDatabaseW(package, NULL, &db);
+    if (!status)
+        status = MsiDatabaseOpenViewW(
+            db, feature ? L"SELECT * FROM `Feature`" : L"SELECT * FROM `Property`", &view);
+    if (!status)
+        status = MsiViewExecute(view, 0);
+    while (!status && !(status = MsiViewFetch(view, &row))) {
+        Unit name[256];
+        unsigned n = 256;
+        status = MsiRecordGetStringW(row, 1, name, &n);
+        if (!status && !compare(name, key)) {
+            if (!feature && size)
+                status = MsiRecordGetStringW(row, 2, out, size);
+            MsiCloseHandle(row);
+            break;
+        }
+        MsiCloseHandle(row);
+    }
+    MsiCloseHandle(view);
+    MsiCloseHandle(db);
+    return status == NO_MORE ? UNKNOWN_PROPERTY : status;
+}
+
+int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
+    if (!guid(product) || !feature || !*feature)
+        return STATE_INVALID;
+    Unit package[256];
+    if (local_package(product, package))
+        return STATE_UNKNOWN;
+    // The declarative installer admits one mandatory local feature.
+    return property_row(package, feature, 1, NULL, NULL) ? STATE_UNKNOWN : STATE_LOCAL;
+}
+
+unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit *out,
+                                unsigned *size) {
+    if (!guid(product) || !property || (out && !size))
+        return INVALID;
+    Unit package[256];
+    unsigned status = local_package(product, package);
+    if (status) {
+        if (!indexed_product(product))
+            return status;
+        if (compare(property, L"State"))
+            return UNKNOWN_PROPERTY;
+    }
+    if (!compare(property, L"State"))
+        return copy(L"5", out, size) ? 0 : MORE_DATA;
+    if (!compare(property, L"LocalPackage"))
+        return copy(package, out, size) ? 0 : MORE_DATA;
+    if (!compare(property, L"InstallLocation")) {
+        unsigned n = 0;
+        while (package[n])
+            n++;
+        while (n && package[n - 1] != '\\')
+            n--;
+        package[n] = 0;
+        return copy(package, out, size) ? 0 : MORE_DATA;
+    }
+    if (!compare(property, L"InstalledProductName"))
+        property = L"ProductName";
+    else if (!compare(property, L"VersionString"))
+        property = L"ProductVersion";
+    else if (!compare(property, L"Publisher"))
+        property = L"Manufacturer";
+    else if (!compare(property, L"Language"))
+        property = L"ProductLanguage";
+    return property_row(package, property, 0, out, size);
 }

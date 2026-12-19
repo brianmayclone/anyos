@@ -50,12 +50,12 @@ fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>)>, u32> {
     Ok(found)
 }
 
-fn request() -> Result<(), u32> {
+fn request(response: &mut [u8; 256]) -> Result<(), u32> {
     let mut header = [0; 8];
     receive(&mut header)?;
     let op = u32::from_le_bytes(header[..4].try_into().unwrap());
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if !matches!((op, size), (1, 512..=MAX_PACKAGE) | (2, 38)) {
+    if !matches!((op, size), (1, 512..=MAX_PACKAGE) | (2 | 3, 38)) {
         return Err(INVALID);
     }
     let mut bytes = vec![0; size];
@@ -65,7 +65,7 @@ fn request() -> Result<(), u32> {
     if check(&drive, 1).is_none() || check(&base, 1).is_none() {
         return Err(FAILED);
     }
-    let existing = if op == 2 {
+    let existing = if op != 1 {
         let code = core::str::from_utf8(&bytes).map_err(|_| INVALID)?;
         if !super::product_code(code) {
             return Err(INVALID);
@@ -85,6 +85,15 @@ fn request() -> Result<(), u32> {
     } else if cached(&base, &package.code)?.is_some() {
         return Err(1638);
     }
+    if op == 3 {
+        let path = format!(
+            "C:\\Program Files (x86)\\{}\\{}",
+            package.directory,
+            cache_name(&package.code)
+        );
+        response[..path.len()].copy_from_slice(path.as_bytes());
+        return Ok(());
+    }
     let dir = format!("{base}/{}", package.directory);
     package.files.push((
         RECEIPT.into(),
@@ -97,6 +106,9 @@ fn request() -> Result<(), u32> {
 }
 
 pub(crate) fn run() {
-    let status = request().err().unwrap_or(0);
-    fs::write(1, &status.to_le_bytes());
+    let mut response = [0; 256];
+    let status = request(&mut response).err().unwrap_or(0);
+    if fs::write(1, &status.to_le_bytes()) == 4 && status == 0 && response[0] != 0 {
+        fs::write(1, &response);
+    }
 }

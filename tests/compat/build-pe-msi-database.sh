@@ -9,6 +9,9 @@ printf '%s\n' 'LIBRARY msi.dll' EXPORTS 'MsiCloseHandle @8 NONAME' \
    'MsiRecordGetStringW @118 NONAME' 'MsiViewExecute @159 NONAME' \
    'MsiViewFetch @160 NONAME' 'MsiDatabaseIsTablePersistentW @165 NONAME' >"$work/msi.def"
 printf '%s\n' 'MsiInstallProductW @88 NONAME' 'MsiConfigureProductExW @190 NONAME' >>"$work/msi.def"
+printf '%s\n' 'MsiGetProductInfoW @70 NONAME' 'MsiLocateComponentW @90 NONAME' \
+    'MsiQueryFeatureStateW @111 NONAME' 'MsiQueryProductStateW @113 NONAME' \
+    'MsiSetInternalUI @141 NONAME' >>"$work/msi.def"
 for dll in kernel32 msi; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done
