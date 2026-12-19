@@ -44,8 +44,9 @@ python3 tests/browser/guest_dialog.py --disk build/surf-dialog.qcow2 \
 Using the same private overlay as the dialog check, run this test in a
 separate guest. It serves a page from a host loopback server and exercises
 a keyboard handler that cancels Enter and schedules a search by timer.
-The server must receive the query exactly once. Its HTTP 429 document
-must replace the search form.
+The server must receive the query exactly once. A body load handler replaces
+the intermediate page, then the destination HTTP 429 document
+must replace the search form. Going Back and Forward must skip the redirect.
 
 ```bash
 python3 tests/browser/guest_search.py --disk build/surf-dialog.qcow2 \

@@ -29,6 +29,9 @@ class Handler(BaseHTTPRequestHandler):
             console.log("SEARCH_READY");
             </script>"""
         elif self.path == "/search?q=rust":
+            status = 200
+            body = b"""<!doctype html><body onload="location.replace('/result')"></body>"""
+        elif self.path == "/result":
             status = 429
             body = b"""<!doctype html><title>Try later</title>
             <body style="background:#16745c">Rate limit reached</body>"""
@@ -67,7 +70,15 @@ def exercise(args):
                 print("PASS one deferred search after Enter", flush=True)
                 with Image.open(args.output / "result.png") as frame:
                     check(frame.getpixel((440, 350)) == (22, 116, 92), "missing HTML error page")
-                print("PASS HTML error document")
+                print("PASS HTML error document", flush=True)
+                mouse((84, 73), "left-down", "left-up")
+                guest.wait(rb"SEARCH_READY", 8)
+                time.sleep(.5)
+                mouse((117, 73), "left-down", "left-up")
+                guest.wait(rb"nav done: tab=0 status=429", 8)
+                check(server.requests.count("/search?q=rust") == 1, "Back replayed the redirect")
+                check(server.requests.count("/result") == 2, "Forward did not reopen the destination")
+                print("PASS history skips the replaced page")
         finally:
             server.shutdown()
             thread.join()

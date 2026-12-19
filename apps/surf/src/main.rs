@@ -854,7 +854,7 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
         if replace { "replace" } else { "navigate" },
         target
     );
-    tab::navigate(&target);
+    tab::navigate_with_history(&target, replace);
     state().tabs[tab_index].script_navigation = Some((target, now, count));
     true
 }
@@ -2531,23 +2531,8 @@ fn handle_nav_done(
         .get_title()
         .unwrap_or_else(String::new);
 
-    // Update navigation history — only push if URL differs from current position.
-    let at_same = if !st.tabs[tab_idx].history.is_empty()
-        && st.tabs[tab_idx].history_pos < st.tabs[tab_idx].history.len()
-    {
-        st.tabs[tab_idx].history[st.tabs[tab_idx].history_pos] == url_str
-    } else {
-        false
-    };
-
-    if !at_same && !libwebview::url_privacy::sign_in(&url_str) {
-        // Truncate any forward history.
-        if !st.tabs[tab_idx].history.is_empty() {
-            let pos = st.tabs[tab_idx].history_pos;
-            st.tabs[tab_idx].history.truncate(pos + 1);
-        }
-        st.tabs[tab_idx].history.push(url_str.clone());
-        st.tabs[tab_idx].history_pos = st.tabs[tab_idx].history.len() - 1;
+    if !libwebview::url_privacy::sign_in(&url_str) {
+        st.tabs[tab_idx].record_history(&url_str);
     }
 
     st.tabs[tab_idx].page_title = title;

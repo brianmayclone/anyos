@@ -359,6 +359,8 @@ pub(crate) struct PageLoadState {
     pub(crate) cancelled: Arc<AtomicBool>,
     /// Generation counter for the current navigation.
     pub(crate) generation: u32,
+    /// Replace the current history entry only after a successful navigation.
+    pub(crate) replace_history: bool,
     /// Coarse-grained page lifecycle phase for the active document.
     pub(crate) phase: PageLoadPhase,
     /// Number of external script fetches still outstanding.
@@ -416,6 +418,7 @@ impl PageLoadState {
         Self {
             generation: 0,
             cancelled: Arc::new(AtomicBool::new(false)),
+            replace_history: false,
             phase: PageLoadPhase::Idle,
             pending_script_count: 0,
             pending_stylesheet_count: 0,
@@ -423,10 +426,11 @@ impl PageLoadState {
         }
     }
 
-    pub(crate) fn begin_navigation(&mut self, generation: u32) {
+    pub(crate) fn begin_navigation(&mut self, generation: u32, replace_history: bool) {
         self.cancelled.store(true, Ordering::Relaxed);
         self.cancelled = Arc::new(AtomicBool::new(false));
         self.generation = generation;
+        self.replace_history = replace_history;
         self.phase = PageLoadPhase::FetchingDocument;
         self.pending_script_count = 0;
         self.pending_stylesheet_count = 0;
@@ -651,6 +655,21 @@ impl TabState {
         }
     }
 
+    pub(crate) fn record_history(&mut self, url: &str) {
+        if let Some(current) = self.history.get_mut(self.history_pos) {
+            if current == url {
+                return;
+            }
+            if self.load_state.replace_history {
+                *current = String::from(url);
+                return;
+            }
+            self.history.truncate(self.history_pos + 1);
+        }
+        self.history.push(String::from(url));
+        self.history_pos = self.history.len() - 1;
+    }
+
     /// Returns `true` when the history has an earlier entry to go back to.
     pub(crate) fn can_go_back(&self) -> bool {
         self.history_pos > 0
@@ -692,6 +711,10 @@ impl TabState {
 /// For `http://` and `https://` URLs the fetch is submitted to the
 /// background network worker and returns immediately.
 pub(crate) fn navigate(url_str: &str) {
+    navigate_with_history(url_str, false);
+}
+
+pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
     crate::surf_log!("[surf] navigating to: {}", url_str);
@@ -699,7 +722,7 @@ pub(crate) fn navigate(url_str: &str) {
 
     // Handle file:// URLs locally — no network needed.
     if url_str.starts_with("file://") {
-        navigate_file(&url_str[7..]);
+        navigate_file(&url_str[7..], replace);
         return;
     }
 
@@ -716,7 +739,7 @@ pub(crate) fn navigate(url_str: &str) {
     let generation = crate::net_worker::new_generation();
     st.tabs[st.active_tab]
         .load_state
-        .begin_navigation(generation);
+        .begin_navigation(generation, replace);
     st.tabs[st.active_tab].favicon_pixels.clear();
     st.tabs[st.active_tab].favicon_w = 0;
     st.tabs[st.active_tab].favicon_h = 0;
@@ -769,7 +792,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     let generation = crate::net_worker::new_generation();
     st.tabs[st.active_tab]
         .load_state
-        .begin_navigation(generation);
+        .begin_navigation(generation, false);
     st.tabs[st.active_tab].favicon_pixels.clear();
     st.tabs[st.active_tab].favicon_w = 0;
     st.tabs[st.active_tab].favicon_h = 0;
@@ -802,14 +825,14 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
 ///
 /// Reads the file at `path` (the part after `file://`) and renders it
 /// directly in the active tab.  No network worker is involved.
-fn navigate_file(path: &str) {
+fn navigate_file(path: &str, replace: bool) {
     let st = crate::state();
     let tab_idx = st.active_tab;
 
     let generation = crate::net_worker::new_generation();
     st.tabs[tab_idx].pending_keys.clear();
     st.tabs[tab_idx].pending_pointer.clear();
-    st.tabs[tab_idx].load_state.begin_navigation(generation);
+    st.tabs[tab_idx].load_state.begin_navigation(generation, replace);
     st.tabs[tab_idx].js_worker_busy = false;
     st.tabs[tab_idx].js_console_logged_len = 0;
     st.tabs[tab_idx].favicon_pixels.clear();
@@ -905,22 +928,7 @@ fn navigate_file(path: &str) {
         .get_title()
         .unwrap_or_else(String::new);
 
-    // Update history.
-    let at_same = if !st.tabs[tab_idx].history.is_empty()
-        && st.tabs[tab_idx].history_pos < st.tabs[tab_idx].history.len()
-    {
-        st.tabs[tab_idx].history[st.tabs[tab_idx].history_pos] == url_str
-    } else {
-        false
-    };
-    if !at_same {
-        if !st.tabs[tab_idx].history.is_empty() {
-            let pos = st.tabs[tab_idx].history_pos;
-            st.tabs[tab_idx].history.truncate(pos + 1);
-        }
-        st.tabs[tab_idx].history.push(url_str.clone());
-        st.tabs[tab_idx].history_pos = st.tabs[tab_idx].history.len() - 1;
-    }
+    st.tabs[tab_idx].record_history(&url_str);
 
     st.tabs[tab_idx].page_title = title;
     st.tabs[tab_idx].url_text = url_str;
