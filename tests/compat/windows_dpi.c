@@ -21,6 +21,11 @@ IMPORT UINT GetDpiForWindow(Handle);
 IMPORT int SetProcessDPIAware(void);
 IMPORT int SetProcessDpiAwarenessContext(Handle);
 IMPORT int IsProcessDPIAware(void);
+IMPORT Handle CreateThread(void *, Handle, UINT (*)(void *), void *, UINT, UINT *);
+IMPORT UINT WaitForSingleObject(Handle, UINT);
+IMPORT int GetExitCodeThread(Handle, UINT *);
+IMPORT Handle SetThreadDpiAwarenessContext(Handle);
+IMPORT int SetThreadDpiHostingBehavior(int);
 IMPORT Handle GetThreadDpiAwarenessContext(void);
 IMPORT int GetThreadDpiHostingBehavior(void);
 IMPORT Handle GetWindowDpiAwarenessContext(Handle);
@@ -39,6 +44,15 @@ IMPORT void PostQuitMessage(int);
 
 static Handle window_proc(Handle window, UINT msg, Handle wp, Handle lp) {
   return msg == 0x81; // Accept WM_NCCREATE.
+}
+
+static UINT check_sibling(void *context) {
+  Handle helper = (Handle)context;
+  if (GetThreadDpiAwarenessContext() != (Handle)-2 ||
+      GetWindowDpiAwarenessContext(helper) != (Handle)-1 ||
+      GetDpiForSystem() != DPI)
+    return 1;
+  return 0;
 }
 
 void mainCRTStartup(void) {
@@ -103,6 +117,29 @@ void mainCRTStartup(void) {
   if (context != (Handle)-2 || GetAwarenessFromDpiAwarenessContext(context) != 1 ||
       !AreDpiAwarenessContextsEqual(context, GetThreadDpiAwarenessContext()))
     ExitProcess(22);
+  if (SetThreadDpiHostingBehavior(0) || SetThreadDpiHostingBehavior(1) != -1 ||
+      SetThreadDpiHostingBehavior(99) != -1 || GetThreadDpiHostingBehavior() ||
+      SetThreadDpiAwarenessContext(0) || SetThreadDpiAwarenessContext((Handle)-4))
+    ExitProcess(26);
+  Handle old = SetThreadDpiAwarenessContext((Handle)-1);
+  if (old != (Handle)-2 || GetThreadDpiAwarenessContext() != (Handle)-1 ||
+      GetDpiForSystem() != 96 || GetSystemMetrics(11) != 32 ||
+      GetDpiForWindow(window) != DPI || GetWindowDpiAwarenessContext(window) != old ||
+      GetProcessDpiAwareness(0, &level) || level != 1)
+    ExitProcess(27);
+  Handle helper = CreateWindowExA(0, name, name, 0, 0, 0, 0, 0,
+                                  (Handle)-3, 0, 0, 0);
+  if (!helper || GetWindowDpiAwarenessContext(helper) != (Handle)-1)
+    ExitProcess(28);
+  Handle worker = CreateThread(0, 0, check_sibling, (void *)helper, 0, 0);
+  UINT code = 123;
+  if (!worker || WaitForSingleObject(worker, 5000) ||
+      !GetExitCodeThread(worker, &code) || code || !CloseHandle(worker))
+    ExitProcess(29);
+  if (SetThreadDpiAwarenessContext(old) != (Handle)-1 ||
+      GetThreadDpiAwarenessContext() != old || GetDpiForSystem() != DPI ||
+      GetWindowDpiAwarenessContext(helper) != (Handle)-1)
+    ExitProcess(30);
   dc = GetDC(window);
   if (!dc || GetDeviceCaps(dc, 90) != DPI || GetDeviceCaps(dc, 8) != SCREEN_W)
     ExitProcess(17);

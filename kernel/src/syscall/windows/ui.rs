@@ -61,6 +61,8 @@ pub(super) struct Desktop {
     colors: Option<(u32, [u32; SYSTEM_COLOR_COUNT])>,
     dpi_policy: Option<u32>,
     manifest_checked: bool,
+    // Explicit overrides are local to the UI thread, not to an HWND.
+    thread_dpi: Vec<(u32, u32)>,
     next_control: u32,
 }
 
@@ -163,6 +165,7 @@ pub(super) fn finish_thread() {
     }
     let mut table = WXE_PROCESSES.lock();
     if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
+        process.ui.thread_dpi.retain(|(owner, _)| *owner != tid);
         for (i, slot) in process.helper_windows.iter_mut().enumerate() {
             if slot.is_some_and(|h| h.owner == tid) {
                 process.ui.captions.retain(|(h, _)| *h != HELPER_BASE + i as u64);
@@ -871,6 +874,60 @@ fn screen_size() -> Option<(u32, u32)> {
     size
 }
 
+fn thread_policy(d: &Desktop, tid: u32) -> Option<u32> {
+    d.thread_dpi.iter().find(|(owner, _)| *owner == tid).map(|(_, scale)| *scale).or(d.dpi_policy)
+}
+
+fn awareness_context(policy: Option<u32>) -> u64 {
+    if policy.unwrap_or_default() == 0 { u64::MAX } else { u64::MAX - 1 }
+}
+
+fn set_thread_dpi(pd: u64, context: u64) -> u64 {
+    let scale = match context as i64 {
+        -1 => 0,
+        -2 => crate::task::dll::ui_scale_percent(),
+        _ => {
+            write_user_u32(last_error_address(), 87);
+            return 0;
+        }
+    };
+    let tid = scheduler::current_tid();
+    let result = desktop(pd, |d| {
+        let old = thread_policy(d, tid);
+        if let Some((_, value)) = d.thread_dpi.iter_mut().find(|(owner, _)| *owner == tid) {
+            *value = scale;
+        } else {
+            if d.thread_dpi.try_reserve(1).is_err() {
+                return 0;
+            }
+            d.thread_dpi.push((tid, scale));
+        }
+        awareness_context(old)
+    }).unwrap_or(0);
+    if result == 0 {
+        write_user_u32(last_error_address(), 8);
+    }
+    result
+}
+
+// The default hosting mode gives child controls their parent's context.
+// Snapshot the root policy at creation so later thread changes do not
+// affect existing windows, including those owned by a different thread.
+fn window_context(pd: u64, hwnd: u64) -> Option<u64> {
+    let table = WXE_PROCESSES.lock();
+    let process = table.iter().find(|p| p.pd == pd)?;
+    if hwnd >= HELPER_BASE {
+        return process.helper_windows.get((hwnd - HELPER_BASE) as usize)?.map(|w| w.dpi_context);
+    }
+    let desktop = &process.ui;
+    let child = desktop.children.iter().find(|c| c.hwnd as u64 == hwnd);
+    let root = desktop.windows.iter().find(|w| {
+        !w.close_sent && w.quit.is_none()
+            && (u64::from(w.shm) == hwnd || child.is_some_and(|c| c.owner == w.owner))
+    })?;
+    Some(awareness_context(root.dpi_policy))
+}
+
 impl WindowState {
     fn metrics(&self, screen: (u32, u32)) -> DisplayMetrics {
         DisplayMetrics::new(
@@ -892,6 +949,7 @@ pub(super) struct HelperWindow {
     procedure: u64,
     owner: u32,
     popup: bool,
+    dpi_context: u64,
     session_watch: bool,
     pointers: Option<pointer_devices::Watch>,
     creation: [u64; 10],
@@ -914,7 +972,8 @@ fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], 
     if index == slots.len() {
         slots.push(None);
     }
-    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation, popup, session_watch: false, pointers: None });
+    let dpi_context = awareness_context(thread_policy(&process.ui, owner));
+    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation, popup, dpi_context, session_watch: false, pointers: None });
     Some(HELPER_BASE + index as u64)
 }
 
@@ -1101,7 +1160,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         if d.captions.try_reserve(1).is_err() {
             return false;
         }
-        window.dpi_policy = d.dpi_policy;
+        window.dpi_policy = s.dpi_policy;
         if let Some(index) = d.windows.iter().position(|w| w.owner == owner) {
             if d.windows[index].quit.is_none() {
                 return false;
@@ -1577,7 +1636,27 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         .unwrap_or(0);
     }
     if nr == IS_DPI_AWARE {
-        return (s.dpi_policy.unwrap_or(0) != 0) as u64;
+        return desktop(pd, |d| (d.dpi_policy.unwrap_or(0) != 0) as u64).unwrap_or(0);
+    }
+    if nr == SET_THREAD_DPI_CONTEXT {
+        return set_thread_dpi(pd, arg);
+    }
+    if nr == WINDOW_DPI_CONTEXT {
+        return window_context(pd, arg).unwrap_or_else(|| {
+            write_user_u32(last_error_address(), 1400);
+            0
+        });
+    }
+    // A thread's coordinate space controls display queries and initial
+    // window sizing. Operations on an existing HWND keep its own scale.
+    if matches!(nr, THREAD_DPI_CONTEXT | SYSTEM_DPI | METRICS | DPI_METRICS | DISPLAY_CAPS)
+        || (matches!(nr, CREATE_A | CREATE_W) && regs.r9 & 0x40000000 == 0)
+    {
+        let tid = scheduler::current_tid();
+        s.dpi_policy = desktop(pd, |d| thread_policy(d, tid)).flatten();
+        if nr == THREAD_DPI_CONTEXT {
+            return awareness_context(s.dpi_policy);
+        }
     }
     if nr == PRIMARY_INSETS {
         return crate::task::dll::ui_primary_insets() as u64;

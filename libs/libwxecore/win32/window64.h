@@ -126,8 +126,7 @@ int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
     return valid;
 }
 
-// All threads currently inherit the process policy. WXE freezes that
-// policy on first window creation and has no thread-specific overrides.
+// Process awareness is independent of per-thread overrides.
 DISPATCH_IMPORT int IsProcessDPIAware(void);
 DISPATCH_IMPORT u32 GetProcessId(uintptr_t);
 DISPATCH_IMPORT u32 GetLastError(void);
@@ -148,20 +147,15 @@ u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(uintptr_t process, int
     return 0;
 }
 
-intptr_t WIN(GetThreadDpiAwarenessContext, 0) GetThreadDpiAwarenessContext(void) {
-    return IsProcessDPIAware() ? -2 : -1;
-}
-
 int WIN(GetThreadDpiHostingBehavior, 0) GetThreadDpiHostingBehavior(void) {
     return 0; // DPI_HOSTING_BEHAVIOR_DEFAULT, no mixed-hosting support.
 }
 
-intptr_t WIN(GetWindowDpiAwarenessContext, 4) GetWindowDpiAwarenessContext(uintptr_t hwnd) {
-    if (!IsWindow(hwnd)) {
-        SetLastError(1400); // ERROR_INVALID_WINDOW_HANDLE
-        return 0;
-    }
-    return GetThreadDpiAwarenessContext();
+int WIN(SetThreadDpiHostingBehavior, 4) SetThreadDpiHostingBehavior(int mode) {
+    if (!mode)
+        return 0; // Default hosting is the only supported mode.
+    SetLastError(mode == 1 ? 50 : 87);
+    return -1;
 }
 
 // Context constants can be inspected even when the corresponding
