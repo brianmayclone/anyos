@@ -134,6 +134,29 @@ int main(void) {
   Handle a = CreateCompatibleDC(window), b = CreateCompatibleDC(0);
   assert(GetDeviceCaps(window, 88) == 144 && GetDeviceCaps(a, 88) == 144);
   assert(!GetDeviceCaps(0, 88) && !GetDeviceCaps(453, 88));
+  {
+    uint8_t bits[] = {0x80, 0, 0x80, 0x55, 0x40, 0, 0, 0xff};
+    Handle mono = CreateBitmap(17, 2, 1, 1, bits);
+    Handle color = CreateBitmap(17, 2, 1, 32, NULL);
+    Handle empty = CreateBitmap(0, 5, 1, 32, NULL);
+    LogicalBitmap bm;
+    assert(mono && color && empty && GetObjectW(mono, sizeof bm, &bm) == sizeof bm &&
+           bm.width == 17 && bm.height == 2 && bm.stride == 4 && bm.depth == 1 && !bm.bits);
+    assert(GetObjectW(empty, sizeof bm, &bm) && bm.width == 1 && bm.height == 1 && bm.depth == 1);
+    assert(DeleteObject(empty) && !CreateBitmap(-1, 2, 1, 1, bits) && !CreateBitmap(1, 1, 2, 1, bits));
+    Handle prev_a = SelectObject(a, mono), prev_b = SelectObject(b, color);
+    assert(prev_a && prev_b && !DeleteObject(mono));
+    Color old_text = SetTextColor(b, 0x112233), old_bg = SetBkColor(b, 0xaaff33);
+    assert(BitBlt(b, 0, 0, 17, 2, a, 0, 0, SRCCOPY));
+    assert(GetPixel(b, 0, 0) == 0xaaff33 && GetPixel(b, 1, 0) == 0x112233 &&
+           GetPixel(b, 16, 0) == 0xaaff33 && GetPixel(b, 1, 1) == 0xaaff33);
+    assert(BitBlt(a, 0, 0, 17, 2, b, 0, 0, SRCCOPY));
+    assert(GetPixel(a, 0, 0) == 0xffffff && GetPixel(a, 1, 0) == 0);
+    SetTextColor(b, old_text);
+    SetBkColor(b, old_bg);
+    assert(SelectObject(a, prev_a) == mono && SelectObject(b, prev_b) == color);
+    assert(DeleteObject(mono) && DeleteObject(color));
+  }
   assert(!CreateCompatibleBitmap(a, -1, 1) &&
          !CreateCompatibleBitmap(b, 1, 8193));
   Rect bounds;

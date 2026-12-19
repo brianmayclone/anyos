@@ -65,6 +65,7 @@ typedef struct {
   uint8_t output, clip, quality, pitch;
   uint16_t face[32];
   Header dib;
+  int monochrome;
   Rect bounds;
   Image image;
 } Object;
@@ -446,6 +447,37 @@ static Handle bitmap(int w, int h, int bottom_up) {
   }
   return o->id;
 }
+// Device-dependent bitmaps match the native 32-bit display or carry a
+// 1-bit mask. Store mask samples in the existing raster as black/white,
+// applying the destination DC colors only when transferring the mask.
+EXPORT Handle CreateBitmap(int w, int h, unsigned planes, unsigned depth, const void *data) {
+  if (w < 0 || h < 0 || planes != 1 || (depth != 1 && depth != 32))
+    return 0;
+  if (!w || !h) {
+    w = h = 1;
+    depth = 1;
+    data = NULL;
+  }
+  Handle id = bitmap(w, h, 0);
+  if (!id)
+    return 0;
+  Object *o = object(id);
+  o->monochrome = depth == 1;
+  if (data) {
+    const uint8_t *src = data;
+    int stride = ((w * depth + 15) / 16) * 2;
+    for (int y = 0; y < h; ++y, src += stride) {
+      Color *line = row(&o->image, y);
+      for (int x = 0; x < w; ++x) {
+        if (depth == 1)
+          line[x] = src[x / 8] & (0x80 >> (x % 8)) ? 0xffffff : 0;
+        else
+          __builtin_memcpy(line + x, src + x * 4, 4);
+      }
+    }
+  }
+  return id;
+}
 EXPORT Handle CreateCompatibleBitmap(Handle id, int w, int h) {
   return context(id) ? bitmap(w, h, 0) : 0;
 }
@@ -544,10 +576,15 @@ static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
 static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
                 int sy, int sw, int sh, int alpha, int premult) {
   Context *d = context(id);
-  Image *target = image(d), *source = image(context(src));
+  Context *s = context(src);
+  Image *target = image(d), *source = image(s);
   if (!target || !source || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 ||
       !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
       !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh))
+    return 0;
+  int src_mono = s->selected[BITMAP]->monochrome;
+  int dst_mono = d->selected[BITMAP]->monochrome;
+  if (alpha >= 0 && (src_mono || dst_mono))
     return 0;
   Rect clip = dc_bounds(d, image_bounds(target));
   int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
@@ -568,16 +605,21 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
     if ((unsigned)v >= (unsigned)source->h)
       continue;
     Color *to = row(target, y), *from = row(source, v);
-    if (alpha < 0 && sw == dw) {
+    if (alpha < 0 && sw == dw && src_mono == dst_mono) {
       int end = min_i(x1, dx + source->w - sx);
       for (int x = max_i(x0, dx - sx); x < end; x++)
         to[x] = from[x - dx + sx];
     } else {
       for (int x = x0; x < x1; x++) {
         int u = sx + (int)((int64_t)(x - dx) * sw / dw);
-        if ((unsigned)u < (unsigned)source->w)
-          to[x] = alpha < 0 ? from[u]
-                            : blend(from[u], to[x], (unsigned)alpha, premult);
+        if ((unsigned)u >= (unsigned)source->w)
+          continue;
+        Color sample = from[u];
+        if (src_mono && !dst_mono)
+          sample = sample ? d->background : d->text;
+        if (!src_mono && dst_mono)
+          sample = (sample & 0xffffff) == s->background ? 0xffffff : 0;
+        to[x] = alpha < 0 ? sample : blend(sample, to[x], (unsigned)alpha, premult);
       }
     }
   }
@@ -1124,8 +1166,8 @@ static int get_object(Handle id, int size, void *out, int wide) {
     b->width = mono ? 1 : o->image.w;
     b->height = mono ? 1 : o->image.h;
     b->planes = 1;
-    b->depth = mono ? 1 : 32;
-    b->stride = mono ? 2 : b->width * 4;
+    b->depth = mono || o->monochrome ? 1 : 32;
+    b->stride = b->depth == 1 ? ((b->width + 15) / 16) * 2 : b->width * 4;
     bytes = sizeof(*b);
     if (o->dib.size) {
       b->bits = o->image.bits;

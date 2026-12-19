@@ -1783,6 +1783,7 @@ user32.dll!DrawTextExW=forward:wxegdi.dll!DrawTextExW
 user32.dll!DrawTextA=forward:wxegdi.dll!DrawTextA
 msimg32.dll!AlphaBlend=forward:wxegdi.dll!AlphaBlend
 gdi32.dll!StretchBlt=forward:wxegdi.dll!StretchBlt
+gdi32.dll!CreateBitmap=forward:wxegdi.dll!CreateBitmap
 gdi32.dll!CreateCompatibleBitmap=forward:wxegdi.dll!CreateCompatibleBitmap
 gdi32.dll!SetPixel=forward:wxegdi.dll!SetPixel
 gdi32.dll!GetPixel=forward:wxegdi.dll!GetPixel
