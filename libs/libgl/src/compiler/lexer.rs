@@ -86,6 +86,9 @@ pub enum Token {
 
 /// Tokenize GLSL source code into a vector of tokens.
 pub fn tokenize(source: &str) -> Result<Vec<Token>, String> {
+    let mut defines = alloc::collections::BTreeMap::new();
+    let mut conditions = Vec::<(bool, bool)>::new();
+    let mut active = true;
     let mut tokens = Vec::new();
     let bytes = source.as_bytes();
     let len = bytes.len();
@@ -118,13 +121,49 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
-        // Skip preprocessor lines (#version, #define, etc.)
+        // A common GLSL ES pattern selects precision aliases when GL_ES
+        // is defined. Limit this subset to empty or single-token aliases.
         if b == b'#' {
-            while i < len && bytes[i] != b'\n' {
-                i += 1;
+            let start = i + 1;
+            while i < len && bytes[i] != b'\n' { i += 1; }
+            let directive = source[start..i].split("//").next().unwrap_or("");
+            let mut fields = directive.split_ascii_whitespace();
+            let command = fields.next().unwrap_or("");
+            let name = fields.next().unwrap_or("");
+            match command {
+                "ifdef" | "ifndef" => {
+                    if name.is_empty() || conditions.len() >= 64 {
+                        return Err("Invalid GLSL conditional".into());
+                    }
+                    let defined = matches!(name, "GL_ES" | "GL_FRAGMENT_PRECISION_HIGH")
+                        || defines.contains_key(name);
+                    conditions.push((active, false));
+                    active &= defined == (command == "ifdef");
+                }
+                "else" => {
+                    let (outer, seen) = conditions.last_mut().ok_or("Unexpected #else")?;
+                    if *seen { return Err("Duplicate #else".into()); }
+                    *seen = true;
+                    active = *outer && !active;
+                }
+                "endif" => { active = conditions.pop().ok_or("Unexpected #endif")?.0; }
+                "define" if active => {
+                    let value = fields.next().unwrap_or("");
+                    if defines.len() >= 256 || name.is_empty() || name.contains('(')
+                        || fields.next().is_some() || !value.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    {
+                        return Err("Unsupported GLSL macro".into());
+                    }
+                    defines.insert(name, value);
+                }
+                "undef" if active => { defines.remove(name); }
+                "if" | "elif" => return Err("Unsupported GLSL condition".into()),
+                "error" if active => return Err(directive.into()),
+                _ => {}
             }
             continue;
         }
+        if !active { i += 1; continue; }
 
         // Numbers
         if b.is_ascii_digit() || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
@@ -175,6 +214,13 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 i += 1;
             }
             let word = core::str::from_utf8(&bytes[start..i]).unwrap_or("");
+            let word = defines.get(word).copied().unwrap_or(word);
+            if word.is_empty() { continue; }
+            if word.as_bytes()[0].is_ascii_digit() {
+                let value = word.parse::<i32>().map_err(|_| "Unsupported integer macro")?;
+                tokens.push(Token::IntLiteral(value));
+                continue;
+            }
             let tok = match word {
                 "attribute" => Token::Attribute,
                 "varying" => Token::Varying,
@@ -261,6 +307,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, String> {
         i += 1;
     }
 
+    if !conditions.is_empty() { return Err("Missing #endif".into()); }
     Ok(tokens)
 }
 

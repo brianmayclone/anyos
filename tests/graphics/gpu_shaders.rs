@@ -128,3 +128,27 @@ fn forger_passes_fit_the_interpreter_and_lower_to_tgsi() {
         assert!(tgsi::compile(&v, true, 0, 0).contains("OUT[0]"), "{name}");
     }
 }
+
+#[test]
+fn guarded_precision_aliases() {
+    let source = "
+        #ifdef GL_ES
+        #define COLOR_QUALIFIER lowp
+        precision mediump float;
+        #else
+        #define COLOR_QUALIFIER
+        #error inactive
+        #endif
+        varying COLOR_QUALIFIER vec4 tint;
+        void main() { gl_FragColor = tint; }";
+    let tokens = lexer::tokenize(source).unwrap();
+    let tree = parser::parse(&tokens, types::GL_FRAGMENT_SHADER).unwrap();
+    let program = lower::lower(&tree, types::GL_FRAGMENT_SHADER).unwrap();
+    assert_eq!(program.varyings[0].name, "tint");
+    assert_eq!(program.varyings[0].components, 4);
+    let nested = "#ifndef GL_ES\n#ifdef GL_ES\nbad\n#else\nbad\n#endif\n#else\nhighp\n#endif";
+    assert_eq!(lexer::tokenize(nested).unwrap(), [lexer::Token::HighP]);
+    for invalid in ["#else", "#endif", "#ifdef X", "#ifdef X\n#else\n#else\n#endif"] {
+        assert!(lexer::tokenize(invalid).is_err());
+    }
+}

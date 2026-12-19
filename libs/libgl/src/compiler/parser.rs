@@ -124,6 +124,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type_spec(&mut self) -> Result<TypeSpec, String> {
+        // Software execution already uses 32-bit components at every precision.
+        if matches!(self.peek(), Some(Token::LowP | Token::MediumP | Token::HighP)) {
+            self.advance();
+        }
         match self.advance() {
             Some(Token::Void) => Ok(TypeSpec::Void),
             Some(Token::Float) => Ok(TypeSpec::Float),
