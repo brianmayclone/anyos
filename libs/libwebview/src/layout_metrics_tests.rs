@@ -966,3 +966,19 @@ fn body_load_handler_runs_once_on_window_and_can_be_replaced() {
         assert!(!view.has_pending_js_work());
     }
 }
+
+#[test]
+fn scripted_visibility_restores_descendants_and_keeps_hidden_siblings() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only(r#"<body style="margin:0;background:white">
+        <div id="results" style="visibility:hidden">
+            <div style="background:#16745c;height:60px"></div>
+            <div style="visibility:hidden;background:red;height:60px"></div>
+        </div></body>"#);
+    view.relayout();
+    view.execute_js(&[String::from("document.getElementById('results').style.visibility='visible';")]);
+    let mut pixels = vec![0; 300 * 180];
+    view.snapshot_viewport_pixels(&mut pixels, 300, 180, 0);
+    assert_eq!(pixels[30 * 300 + 50], 0xff16745c);
+    assert_eq!(pixels[90 * 300 + 50], 0xffffffff);
+}

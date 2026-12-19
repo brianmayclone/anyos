@@ -4263,13 +4263,14 @@ impl WebView {
     }
 
     fn style_property_is_paint_only(property: &str) -> bool {
+        // Visibility is inherited. Restyle the subtree so descendants and
+        // their hit regions follow the parent while explicit overrides survive.
         matches!(
             property.trim().to_ascii_lowercase().as_str(),
             "color"
                 | "background"
                 | "background-color"
                 | "opacity"
-                | "visibility"
                 | "border-color"
                 | "border-top-color"
                 | "border-right-color"
@@ -4321,12 +4322,6 @@ impl WebView {
                     if let Some(opacity) = Self::parse_opacity_value(value) {
                         bx.opacity = opacity;
                     }
-                }
-                "visibility" => {
-                    bx.visibility_hidden = matches!(
-                        value.trim().to_ascii_lowercase().as_str(),
-                        "hidden" | "collapse"
-                    );
                 }
                 "border-color" => {
                     if let Some(c) = crate::css::try_parse_color_pub(value) {
