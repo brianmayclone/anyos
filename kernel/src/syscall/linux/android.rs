@@ -175,7 +175,9 @@ fn open(ptr: u64, flags: u64) -> u64 {
         return linux_err(ENOENT);
     };
     #[cfg(target_arch = "x86_64")]
-    if path == package::SLOT { return package::open(flags).unwrap_or_else(linux_err); }
+    if let Some(spec) = package::resolve(&path) {
+        return package::open(spec, flags).unwrap_or_else(linux_err);
+    }
     if path == STORE_SLOT { return open_store(flags); }
     let native = alloc::format!("/System/axe{}", path);
     if !crate::fs::vfs::tmpfs::native_path(&native)
@@ -200,8 +202,8 @@ fn readlink(ptr: u64, dst: u64, len: u64) -> u64 {
         return linux_err(EINVAL);
     }
     #[cfg(target_arch = "x86_64")]
-    if package::snapshot(u64::from(fd)).is_some() {
-        return linux_copy_readlink_target(package::SLOT, dst, len);
+    if let Some((spec, _)) = package::snapshot(u64::from(fd)) {
+        return linux_copy_readlink_target(spec.path, dst, len);
     }
     if let Some(target) = profile::canonical(fd) {
         return linux_copy_readlink_target(&target, dst, len);
@@ -466,9 +468,9 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
             }
             #[cfg(target_arch = "x86_64")]
             if flags == LINUX_MAP_PRIVATE || flags == LINUX_MAP_SHARED {
-                if let Some(apk) = package::snapshot(regs.r8) {
+                if let Some((spec, apk)) = package::snapshot(regs.r8) {
                     if regs.rdx & LINUX_PROT_EXEC != 0 || flags == LINUX_MAP_SHARED {
-                        return package::map(regs, &apk);
+                        return package::map(regs, spec, &apk);
                     }
                 }
             }

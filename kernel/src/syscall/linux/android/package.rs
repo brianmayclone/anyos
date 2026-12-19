@@ -13,12 +13,47 @@ use crate::{
 };
 use alloc::sync::Arc;
 
-pub(super) const SLOT: &str = "/system/app/AXEStore2/AXEStore2.apk";
-const SIZE: usize = 61_500_372;
+pub(super) struct Spec {
+    pub(super) path: &'static str,
+    name: &'static str,
+    size: usize,
+    pins: &'static str,
+    // PT_LOAD executable offsets and file lengths. No code in a
+    // deflated Android package may be mapped directly from its ZIP.
+    code: &'static [(u64, u64)],
+}
+
+static APK: Spec = Spec {
+    path: "/system/app/AXEStore2/AXEStore2.apk",
+    name: "AXEStore2.apk",
+    size: 61_500_372,
+    pins: include_str!("slot2.sha256"),
+    code: &[(31375360, 0x1ec0), (37306368, 0x1280), (37388288, 0x216b20)],
+};
+static GAME: Spec = Spec {
+    path: "/system/app/AXEStore3/AXEStore3.apk",
+    name: "b7953d1f3142947e17df7e608439225e9682124775d1cd1173824de1e7bb32ad.apk",
+    size: 27_662_625,
+    pins: include_str!("slot3.sha256"),
+    code: &[],
+};
+static LIBRARY: Spec = Spec {
+    path: "/system/lib64/libgdx.so",
+    name: "AXEStore3.so",
+    size: 193_008,
+    pins: "6b8527a3c338cbf9515462ca5fd3ba1a14ef1f92ad94161e1442eb94270653ca",
+    code: &[(0, 0x2e6d0)],
+};
+
+pub(super) fn resolve(path: &str) -> Option<&'static Spec> {
+    [&APK, &GAME, &LIBRARY]
+        .into_iter()
+        .find(|spec| path == spec.path)
+}
 const CHUNK: usize = 1 << 20;
 type Result<T> = core::result::Result<T, i32>;
 
-pub(super) fn snapshot(fd: u64) -> Option<Executable> {
+pub(super) fn snapshot(fd: u64) -> Option<(&'static Spec, Executable)> {
     if !(3..=u32::MAX as u64).contains(&fd) {
         return None;
     }
@@ -27,8 +62,12 @@ pub(super) fn snapshot(fd: u64) -> Option<Executable> {
     };
     let (file, _) = vfs::shm::get(global_id)?;
     let ns = scheduler::current_linux_identity().mounts?;
-    let package = ns.axe_apk.lock().clone()?;
-    Arc::ptr_eq(&file, &package.file).then_some(package)
+    let (path, package) = ns.axe_apk.lock().clone()?;
+    if Arc::ptr_eq(&file, &package.file) {
+        return Some((resolve(path)?, package));
+    }
+    let library = ns.axe_library.lock().clone()?;
+    Arc::ptr_eq(&file, &library.file).then_some((&LIBRARY, library))
 }
 
 struct Slot(u32);
@@ -38,8 +77,8 @@ impl Drop for Slot {
     }
 }
 
-fn capture() -> Result<Executable> {
-    let path = package_file("AXEStore2.apk").ok_or(EACCES)?;
+fn capture(spec: &Spec) -> Result<Executable> {
+    let path = package_file(spec.name).ok_or(EACCES)?;
     for end in path
         .match_indices('/')
         .skip(1)
@@ -53,16 +92,16 @@ fn capture() -> Result<Executable> {
     }
     let src = Slot(vfs::open_posix(&path, FileFlags::READ_ONLY, None).map_err(fs_errno)?);
     let (kind, size, _, _) = vfs::fstat(src.0).map_err(fs_errno)?;
-    if kind != crate::fs::file::FileType::Regular || size != SIZE as u64 {
+    if kind != crate::fs::file::FileType::Regular || size != spec.size as u64 {
         return Err(EACCES);
     }
     let mut object = vfs::shm::Object::zeroed(size).map_err(fs_errno)?;
     let mut buf = alloc::vec::Vec::new();
     buf.try_reserve_exact(CHUNK).map_err(|_| ENOMEM)?;
     buf.resize(CHUNK, 0u8);
-    let mut pins = include_str!("slot2.sha256").lines();
-    for start in (0..SIZE).step_by(CHUNK) {
-        let chunk = &mut buf[..CHUNK.min(SIZE - start)];
+    let mut pins = spec.pins.lines();
+    for start in (0..spec.size).step_by(CHUNK) {
+        let chunk = &mut buf[..CHUNK.min(spec.size - start)];
         let mut used = 0;
         while used < chunk.len() {
             let count =
@@ -87,18 +126,39 @@ fn capture() -> Result<Executable> {
     Executable::sealed_snapshot(object).map_err(fs_errno)
 }
 
-pub(super) fn open(flags: u64) -> Result<u64> {
+pub(super) fn open(spec: &Spec, flags: u64) -> Result<u64> {
     if flags & !(0o2000000 | 0o400000) != 0 {
         return Err(EACCES);
     }
     let ns = scheduler::current_linux_identity().mounts.ok_or(EACCES)?;
     let cached = ns.axe_apk.lock().clone();
-    let package = match cached {
-        Some(pkg) => pkg,
-        None => {
-            let candidate = capture()?;
-            ns.axe_apk.lock().get_or_insert(candidate).clone()
+    let package = if spec.path == LIBRARY.path {
+        if !matches!(cached, Some((path, _)) if path == GAME.path) {
+            return Err(EACCES);
         }
+        let library = ns.axe_library.lock().clone();
+        match library {
+            Some(lib) => lib,
+            None => {
+                let candidate = capture(spec)?;
+                ns.axe_library.lock().get_or_insert(candidate).clone()
+            }
+        }
+    } else {
+        let (path, apk) = match cached {
+            Some(data) => data,
+            None => {
+                let candidate = capture(spec)?;
+                ns.axe_apk
+                    .lock()
+                    .get_or_insert((spec.path, candidate))
+                    .clone()
+            }
+        };
+        if path != spec.path {
+            return Err(EACCES);
+        }
+        apk
     };
     let global_id = package.reopen().map_err(fs_errno)?;
     let attrs = FdFlags {
@@ -113,11 +173,11 @@ pub(super) fn open(flags: u64) -> Result<u64> {
         })
 }
 
-pub(super) fn map(r: &SyscallRegs, package: &Executable) -> u64 {
+pub(super) fn map(r: &SyscallRegs, spec: &Spec, package: &Executable) -> u64 {
     // Only the pinned x86_64 executable PT_LOAD page ranges. No mapping
     // of arbitrary APK data, no writable alias and no second fd resolution.
     let fixed = r.rdx & LINUX_PROT_EXEC != 0;
-    if r.rsi == 0 || r.rsi > SIZE as u64 {
+    if r.rsi == 0 || r.rsi > spec.size as u64 {
         return linux_err(EINVAL);
     }
     if fixed {
@@ -126,12 +186,9 @@ pub(super) fn map(r: &SyscallRegs, package: &Executable) -> u64 {
             || r.rdi.saturating_add(r.rsi) > crate::memory::vma::MMAP64_LIMIT
             || r.r10 != (LINUX_MAP_FIXED | LINUX_MAP_PRIVATE)
             || r.rdx != (LINUX_PROT_READ | LINUX_PROT_EXEC)
-            || !matches!(
-                (r.r9, r.rsi),
-                (31375360, 0x1ec0 | 0x2000)
-                    | (37306368, 0x1280 | 0x2000)
-                    | (37388288, 0x216b20 | 0x217000)
-            )
+            || !spec.code.iter().any(|&(offset, len)| {
+                r.r9 == offset && (r.rsi == len || r.rsi == len.next_multiple_of(4096))
+            })
         {
             return linux_err(EACCES);
         }
@@ -152,7 +209,7 @@ pub(super) fn map(r: &SyscallRegs, package: &Executable) -> u64 {
         None,
     );
     if !linux_is_err(addr) {
-        let path = Arc::from(SLOT);
+        let path = Arc::from(spec.path);
         crate::memory::vma::edit_maps(pd, |maps| {
             maps.insert(addr, r.rsi, r.rdx as u8, !fixed, r.r9, Some(path));
         });

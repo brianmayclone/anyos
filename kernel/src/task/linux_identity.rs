@@ -127,7 +127,9 @@ pub(crate) struct MountNamespace {
     // AXE threads hold a single verified, immutable package snapshot. A
     // newly created namespace never inherits another namespace's package.
     #[cfg(target_arch = "x86_64")]
-    pub axe_apk: Spinlock<Option<crate::fs::vfs::shm::Executable>>,
+    pub axe_apk: Spinlock<Option<(&'static str, crate::fs::vfs::shm::Executable)>>,
+    #[cfg(target_arch = "x86_64")]
+    pub axe_library: Spinlock<Option<crate::fs::vfs::shm::Executable>>,
     pub id: u32,
     pub owner: Option<u32>,
     enabled: AtomicBool,
@@ -311,6 +313,8 @@ impl LinuxIdentity {
                     owner: None,
                     #[cfg(target_arch = "x86_64")]
                     axe_apk: Spinlock::new(None),
+                    #[cfg(target_arch = "x86_64")]
+                    axe_library: Spinlock::new(None),
                     enabled: AtomicBool::new(false),
                     family: Arc::new(Spinlock::new(Vec::new())),
                     bindings: crate::sync::spinlock::Spinlock::new(alloc::vec::Vec::new()),
@@ -465,6 +469,8 @@ impl LinuxIdentity {
             owner,
             #[cfg(target_arch = "x86_64")]
             axe_apk: Spinlock::new(None),
+            #[cfg(target_arch = "x86_64")]
+            axe_library: Spinlock::new(None),
             enabled: AtomicBool::new(true),
             family: family.clone(),
             bindings: Spinlock::new(bindings),
