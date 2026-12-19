@@ -12,10 +12,19 @@ use alloc::{boxed::Box, vec::Vec};
 use preflight::{Family, Layout};
 
 type Location = (u8, u8, u8);
-static PENDING: Spinlock<Vec<Family>> = Spinlock::new(Vec::new());
+#[derive(Clone, Copy)]
+struct Radio {
+    family: Family,
+    location: Location,
+    device: u16,
+    csr: u64,
+    candidate: preflight::Candidate,
+    checked: bool,
+}
+static RADIOS: Spinlock<Vec<Radio>> = Spinlock::new(Vec::new());
 static PROBED: Spinlock<Vec<Location>> = Spinlock::new(Vec::new());
 
-fn identify(p: &PciDevice) -> preflight::Result<Family> {
+fn identify(p: &PciDevice) -> preflight::Result<Radio> {
     let config = |at| pci::pci_config_read32(p.bus, p.device, p.function, at);
     let chip = preflight::candidate(p.device_id, config)?;
     if chip.revision != p.revision_id
@@ -27,18 +36,60 @@ fn identify(p: &PciDevice) -> preflight::Result<Family> {
     let base = virtual_mem::map_mmio(PhysAddr::new(chip.base), 1)
         .ok_or("CSR mapping unavailable")?
         .as_u64();
-    preflight::identify(chip, |reg| {
+    let family = preflight::identify(chip, |reg| {
         // Only aligned read-only CSR identity offsets in this single page.
         debug_assert!(matches!(reg, 0x28 | 0x9c));
         unsafe { core::ptr::read_volatile((base + u64::from(reg)) as *const u32) }
+    })?;
+    Ok(Radio {
+        family,
+        location: (p.bus, p.device, p.function),
+        device: p.device_id,
+        csr: base,
+        candidate: chip,
+        checked: false,
     })
+}
+
+/// Per-radio diagnostic word. Revalidate PCI identity, D0 and the BAR before
+/// sampling the hardware switch. No kernel addresses are exported.
+pub(crate) fn diagnostic(index: usize) -> u32 {
+    let Some(radio) = RADIOS.lock().get(index).copied() else {
+        return 0;
+    };
+    let (b, d, f) = radio.location;
+    let switch = if preflight::candidate(radio.device, |at| pci::pci_config_read32(b, d, f, at))
+        == Ok(radio.candidate)
+    {
+        preflight::radio_blocked(|at| unsafe {
+            core::ptr::read_volatile((radio.csr + u64::from(at)) as *const u32)
+        })
+    } else {
+        None
+    };
+    let model = match radio.family {
+        Family::Ac9260 => 9260,
+        Family::Ax200 => 200,
+        Family::Ax210 => 210,
+        Family::Ax211 => 211,
+    };
+    model
+        | ((radio.checked as u32) << 16)
+        | match switch {
+            None => 0,
+            Some(false) => 1 << 17,
+            Some(true) => 2 << 17,
+        }
 }
 
 pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     if p.vendor_id != 0x8086
         || p.class_code != 2
         || p.subclass != 0x80
-        || !matches!(p.device_id, 0x2723 | 0x2526)
+        || !matches!(
+            p.device_id,
+            0x2723 | 0x2526 | 0x2725 | 0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0
+        )
     {
         return None;
     }
@@ -52,7 +103,7 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
         seen.push(location);
     }
     match identify(p) {
-        Ok(family) => PENDING.lock().push(family),
+        Ok(radio) => RADIOS.lock().push(radio),
         Err(why) => crate::serial_verbose_println!(
             "Intel WLAN {:04x}: {}, radio inactive",
             p.device_id,
@@ -76,11 +127,13 @@ fn check_image(family: Family) -> preflight::Result<Layout> {
 /// Run once, after mounting the root filesystem. No lock is held for file
 /// I/O or hashing. Never keep a firmware allocation alive after inspection.
 pub(crate) fn inspect_installed() {
-    let pending = core::mem::take(&mut *PENDING.lock());
-    for family in pending {
+    let snapshot = RADIOS.lock().clone();
+    for (i, radio) in snapshot.iter().enumerate() {
+        let family = radio.family;
         let filename = family.file().0;
         match check_image(family) {
             Ok(plan) => {
+                RADIOS.lock()[i].checked = true;
                 crate::serial_println!(
                     "Intel WLAN {:?}: {} matches packaged digest, API {}, CPU sections {}/{} ({}+{} bytes), paging {} + CSS {} bytes, radio inactive",
                     family, filename, plan.image.api, plan.image.cpu_sections[0],

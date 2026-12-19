@@ -229,7 +229,7 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 158 | `wifi` | cmd, buf_ptr, buf_len | varies | WiFi management. cmd: 0=is_available (returns 1/0), 1=get_state (0=disconnected, 1=scanning, 2=associating, 3=authenticating, 4=connected), 2=start_scan, 3=read_scan_results (each entry 48 bytes: [bssid:6, ssid:32, ssid_len:1, channel:1, rssi:1, security:1, pad:6]), 4=connect (buf: [ssid_len:1, ssid:32, pw_len:1, pw:64]), 5=disconnect, 6=get_connection_status (48-byte struct) |
+| 158 | `wifi` | cmd, buf_ptr, buf_len | varies | WiFi management. cmd: 0=is_available (returns 1/0), 1=get_state (0=disconnected, 1=scanning, 2=associating, 3=authenticating, 4=connected), 2=start_scan, 3=read_scan_results (each entry 48 bytes: [bssid:6, ssid:32, ssid_len:1, channel:1, rssi:1, security:1, pad:6]), 4=connect (buf: [ssid_len:1, ssid:32, pw_len:1, pw:64]), 5=disconnect, 6=get_connection_status (48-byte struct), 7=radio availability, 8=join, 9=security capability, 10=Intel diagnostics (zero-based index in buf_ptr, zero if absent, model in bits 0–15, packaged digest and layout valid in bit 16, switch in bits 17–18 with 0 unknown, 1 unblocked, 2 blocked) |
 
 ## Pipes / Named IPC
 

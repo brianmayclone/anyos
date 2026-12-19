@@ -6,12 +6,9 @@
 pub const AC9260: (&str, u32) = ("iwlwifi-9260-th-b0-jf-b0-46.ucode", 46);
 pub const AX200: (&str, u32) = ("iwlwifi-cc-a0-77.ucode", 77);
 
-pub const FILES: [(&str, u32); 4] = [
-    AC9260,
-    AX200,
-    ("iwlwifi-so-a0-gf-a0-77.ucode", 77),
-    ("iwlwifi-ty-a0-gf-a0-77.ucode", 77),
-];
+pub const AX210: (&str, u32) = ("iwlwifi-ty-a0-gf-a0-77.ucode", 77);
+pub const AX211: (&str, u32) = ("iwlwifi-so-a0-gf-a0-77.ucode", 77);
+pub const FILES: [(&str, u32); 4] = [AC9260, AX200, AX211, AX210];
 
 #[derive(Debug, PartialEq)]
 pub struct Image {

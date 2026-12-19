@@ -10,6 +10,8 @@ const CSR_HW_RF_ID: u32 = 0x9c;
 pub(super) enum Family {
     Ax200,
     Ac9260,
+    Ax210,
+    Ax211,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +27,8 @@ impl Family {
     pub fn file(self) -> (&'static str, u32) {
         match self {
             Self::Ax200 => iwl_firmware::AX200,
+            Self::Ax210 => iwl_firmware::AX210,
+            Self::Ax211 => iwl_firmware::AX211,
             Self::Ac9260 => iwl_firmware::AC9260,
         }
     }
@@ -32,12 +36,16 @@ impl Family {
     pub fn bytes(self) -> usize {
         match self {
             Self::Ax200 => 1_368_096,
+            Self::Ax210 => 1_594_276,
+            Self::Ax211 => 1_641_260,
             Self::Ac9260 => 1_490_508,
         }
     }
 
     fn digest(self) -> &'static [u8; 64] {
         match self {
+            Self::Ax210 => b"fd8977dbfacfe50b8a6601479aa9ffd21d01e274e4a9efd13935dd9d667fd45b",
+            Self::Ax211 => b"87590ea9535a8939fddb296bc7622f3a900f28f47b45cb4e435a2a1d5f496ccd",
             Self::Ax200 => b"91287279674622f80a89dd31f49a489c74b7316c36f4f0ec57947cd504042341",
             Self::Ac9260 => b"05f4c12514fddfd56fea660b3d2eb6b6e6f4a87a324d5d40464050312ddca911",
         }
@@ -49,6 +57,8 @@ impl Family {
 pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Result<Candidate> {
     let family = match device {
         0x2723 => Family::Ax200,
+        0x2725 => Family::Ax210,
+        0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0 => Family::Ax211,
         0x2526 => Family::Ac9260,
         _ => return Err("unsupported PCI function"),
     };
@@ -61,7 +71,7 @@ pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Resul
     }
     let subsystem = config(0x2c);
     if matches!(subsystem, 0 | u32::MAX)
-        || (device == 0x2526 && matches!(subsystem >> 16, 0x1551 | 0x1552))
+        || matches!(subsystem >> 16, 0x1551 | 0x1552 | 0x1691 | 0x1692)
     {
         return Err("ambiguous subsystem");
     }
@@ -119,7 +129,10 @@ pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) ->
         return Err("unavailable or unstable device identity");
     }
     match (candidate.family, (rev >> 4) & 0xfff, (rf >> 12) & 0xfff) {
-        (Family::Ax200, 0x34, 0x10a) | (Family::Ac9260, 0x32, 0x105) => Ok(candidate.family),
+        (Family::Ax210, 0x42, 0x10d)
+        | (Family::Ax211, 0x37, 0x10d)
+        | (Family::Ax200, 0x34, 0x10a)
+        | (Family::Ac9260, 0x32, 0x105) => Ok(candidate.family),
         _ => Err("MAC or RF family mismatch"),
     }
 }
@@ -175,4 +188,15 @@ pub(super) fn verify(family: Family, data: &[u8]) -> Result<Layout> {
         paging_bytes,
         paging_css_bytes,
     })
+}
+
+// CSR_GP_CNTRL.HW_RF_KILL_SW is active low. Never report an inaccessible
+// function or a switch changing state between samples as an enabled radio.
+pub(super) fn radio_blocked(mut csr: impl FnMut(u32) -> u32) -> Option<bool> {
+    let a = csr(0x24);
+    let b = csr(0x24);
+    if a == u32::MAX || b == u32::MAX || (a ^ b) & (1 << 27) != 0 {
+        return None;
+    }
+    Some(a & (1 << 27) == 0)
 }

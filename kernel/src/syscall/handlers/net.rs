@@ -984,7 +984,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     if crate::net::namespace::current().id() != 0 {
         // Read-only capability and scan-count queries report no radio.
         return match cmd {
-            0 | 1 | 3 | 7 | 9 => 0,
+            0 | 1 | 3 | 7 | 9 | 10 => 0,
             _ => u32::MAX,
         };
     }
@@ -1141,13 +1141,17 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
             0
         }
 
+        #[cfg(target_arch="x86_64")]
+        10 => crate::drivers::network::iwl_wifi::diagnostic(buf_ptr as usize),
+        #[cfg(not(target_arch="x86_64"))]
+        10 => 0,
         7 => {
             if crate::drivers::network::wifi_available() { return 2; }
             #[cfg(target_arch="x86_64")]
             {
                 use crate::drivers::{pci,usb,network::rtl8188eu};
                 if pci::devices().iter().any(|dev| dev.class_code == 2 && dev.subclass == 0x80 &&
-                    matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb))
+                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || (dev.vendor_id, dev.device_id) == (0x10ec, 0x8922)))
                     || usb::devices().iter().any(rtl8188eu::detected) {
                     return 1;
                 }

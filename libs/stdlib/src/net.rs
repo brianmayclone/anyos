@@ -561,6 +561,15 @@ pub fn wifi_detected() -> bool {
     matches!(syscall1(SYS_WIFI, 7), 1 | 2)
 }
 
+/// Intel model number, packaged firmware check and hardware radio block.
+pub fn wifi_intel_diagnostic(index: u32) -> Option<(u16, bool, Option<bool>)> {
+    let flags = syscall2(SYS_WIFI, 10, index as u64);
+    if flags == 0 || flags == u32::MAX { return None; }
+    Some((flags as u16, flags & (1 << 16) != 0, match flags >> 17 {
+        1 => Some(false), 2 => Some(true), _ => None,
+    }))
+}
+
 /// Information about a single scanned access point.
 #[derive(Debug, Clone)]
 pub struct BssInfo {

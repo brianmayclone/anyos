@@ -13,6 +13,7 @@ mod dma;
 pub mod e1000;
 #[path = "../../../../drivers/network/igc.rs"]
 pub mod igc;
+#[path = "../../../../drivers/network/iwl_wifi/mod.rs"]
 pub mod iwl_wifi;
 #[path = "../../../../drivers/network/rtl_ring.rs"]
 mod rtl_ring;

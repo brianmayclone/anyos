@@ -30,6 +30,15 @@ fn main() -> u32 {
         sys::con_write("8 offline WLAN protocol tests passed. No radio used.\n");
         return 0;
     }
+    if args.positional[0] == "status" {
+        for index in 0..8 {
+            let Some((model, checked, blocked)) = net::wifi_intel_diagnostic(index) else { break; };
+            anyos_std::println!("Intel {}{}  firmware: {}  hardware switch: {}",
+                if model == 9260 { "AC " } else { "AX" }, model,
+                if checked { "package verified" } else { "not verified" },
+                match blocked { Some(true) => "blocked", Some(false) => "unblocked", None => "unknown" });
+        }
+    }
     if !net::wifi_available() {
         sys::con_write(if net::wifi_detected() {
             "wifi: adapter detected, radio driver not operational\n"

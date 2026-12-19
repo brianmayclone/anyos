@@ -1,7 +1,7 @@
 # Intel PCIe WLAN preflight
 
 [Issue #23](https://github.com/brianmayclone/anyos/issues/23) tracks radio bring-up.
-The kernel can identify two PCIe families and check the matching files on
+The kernel can identify four Intel families and check the matching files on
 the root filesystem. **Wireless connectivity remains unavailable.** No PCI
 device was accessed in the host tests.
 
@@ -9,6 +9,14 @@ device was accessed in the host tests.
 | --- | --- | --- | --- | --- | --- |
 | 8086:2723 AX200 | 0x34 | 0x10a | iwlwifi-cc-a0-77.ucode | 14 + 15 | 585728 bytes |
 | 8086:2526 AC 9260 | 0x32 | 0x105 | iwlwifi-9260-th-b0-jf-b0-46.ucode | 4 + 4 | 241664 bytes |
+| 8086:2725 AX210 | 0x42 | 0x10d | iwlwifi-ty-a0-gf-a0-77.ucode | 15 + 16 | 720896 bytes |
+| AX211 candidates on 51f0, 51f1, 54f0, 7a70 and 7af0 | 0x37 | 0x10d | iwlwifi-so-a0-gf-a0-77.ucode | 15 + 16 | 749568 bytes |
+
+Run `wifi status` for the matched family, packaged firmware check and live
+hardware switch. The switch is read twice from CSR_GP_CNTRL after rechecking
+the PCI function, BAR and D0 state. A transition or unavailable register
+reports unknown. An unblocked switch does not imply a functioning radio.
+Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
 
 ## Boot sequence
 
@@ -32,7 +40,7 @@ device was accessed in the host tests.
 4. Release the file and buffer. The boot diagnostic ends in
    `radio inactive`. The Ethernet driver retains its slot. The separate
    `wifi firmware` command checks file structure offline for all four
-   images, including families outside this PCIe path.
+   images.
 
 The digest detects divergence from the files already packaged in this
 tree. Vendor signature verification and board compatibility are independent
@@ -48,7 +56,7 @@ rustc +stable --edition 2021 -O --test tests/drivers/intel_wlan.rs -o "$out/iwl"
 "$out/iwl" >"$out/result.log" 2>&1
 ```
 
-The tests use synthetic PCI and CSR values, the two packaged images and a
+The tests use synthetic PCI and CSR values, all four packaged images and a
 modified copy in memory. Confirm read-only identification on physical
 adapters before adding hardware writes. Further work includes board and
 stepping checks, radio disable handling, DMA confinement, firmware transfer,
