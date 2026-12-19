@@ -3,6 +3,7 @@
 extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 mod manifest;
+pub use manifest::package as manifest_package;
 const LIMIT: usize = 32 * 1024 * 1024;
 const MANIFEST_LIMIT: usize = 1024 * 1024;
 pub const RUNTIME: [&str; 3] = [
@@ -10,6 +11,24 @@ pub const RUNTIME: [&str; 3] = [
     "/System/axe/system/lib64/libc.so",
     "/System/axe/system/lib64/libart.so",
 ];
+
+/// Repository state belongs to the account that requested the operation.
+/// Never fall back to a shared writable directory when home lookup fails.
+#[cfg(target_os = "none")]
+pub fn store_dir() -> Option<String> {
+    use anyos_std::process;
+    let uid = process::getuid();
+    if uid == 0 {
+        return Some("/System/axe/store".into());
+    }
+    let mut buffer = [0; 160];
+    let len = process::gethomedir(uid, &mut buffer) as usize;
+    let home = core::str::from_utf8(buffer.get(..len)?).ok()?.trim_end_matches('/');
+    if !home.starts_with('/') || home[1..].split('/').any(|p| matches!(p, "" | "." | "..")) {
+        return None;
+    }
+    Some(format!("{home}/.axe-store"))
+}
 
 pub fn executable(name: &str) -> Option<String> {
     if name.is_empty()
