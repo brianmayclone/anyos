@@ -16,7 +16,7 @@ pub fn builtin_pages() -> Vec<PageEntry> {
     use BuiltinId::*;
     let entries = [
         (Dashboard, "Dashboard", "home", "", "overview system computer übersicht"),
-        (Profile, "Profile", "user", "", "account user password konto benutzer passwort"),
+        (Profile, "Profile", "user", "", "account user password konto benutzer passwort active directory domain domäne ldap sysvol"),
         (General, "General", "settings", "", "language time date hostname sprache zeit datum name"),
         (Update, "Update", "refresh", "", "upgrade version software aktualisieren"),
         (Display, "Display", "device-desktop", "Desktop", "resolution screen monitor scale dpi wallpaper color theme dark light schrift hintergrund auflösung skalierung bildschirm"),

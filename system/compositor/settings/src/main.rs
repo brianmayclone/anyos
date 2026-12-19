@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 use libanyui_client as ui;
 use ui::Widget;
 
+mod directory;
+mod sysvol;
 mod layout;
 mod module_loader;
 mod page_apps;
@@ -71,7 +73,13 @@ fn main() {
     let mut args = [0; 256];
     let len = anyos_std::process::getargs(&mut args);
     let command = core::str::from_utf8(&args[..len]).unwrap_or("");
-    let start_page = match command.split_whitespace().last().unwrap_or("") {
+    let mode = command.split_whitespace().last().unwrap_or("");
+    if matches!(mode, "--directory" | "--directory-setup") && anyos_std::process::getuid() == 0 {
+        directory::run(mode == "--directory-setup");
+        return;
+    }
+    let start_page = match mode {
+        "--profile" => BuiltinId::Profile,
         "--update" => BuiltinId::Update,
         "--sound" => BuiltinId::Sound,
         "--devices" => BuiltinId::Devices,

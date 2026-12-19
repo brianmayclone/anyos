@@ -198,7 +198,11 @@ fn main() -> u32 {
                     continue;
                 }
                 let uid: u32 = uid_str.parse().unwrap_or(0);
-                let display = if full.is_empty() || process::is_directory_user(uid as u16) { name } else { full };
+                let active = process::is_directory_user(uid as u16);
+                if !active && users::directory_domain(uid as u16, &mut [0; 16]).is_some() {
+                    continue;
+                }
+                let display = if full.is_empty() || active { name } else { full };
                 list.push((uid, name.to_string(), display.to_string()));
             }
         }
