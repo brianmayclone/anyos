@@ -96,6 +96,7 @@ typedef struct { Table methods; } WicObject;
 typedef struct Target {
     Object base;
     WicObject *wic, *wic_lock;
+    Object *text_params;
     Device *device;
     struct Target *bound;
     unsigned options, controls[3];
@@ -194,6 +195,11 @@ static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (n) return n;
     Factory *f = o->owner;
+    if (o->methods == window_methods || o->methods == dc_methods || o->methods == wic_methods ||
+        o->methods == surface_methods || o->methods == context_methods) {
+        Object *params = ((Target *)o)->text_params;
+        if (params) ((unsigned (*)(Object *))params->methods[2])(params);
+    }
     if (o->methods == factory_methods) {
         release_registry((Factory *)o);
     } else if (o->methods == device_methods) {
@@ -791,10 +797,20 @@ static void unsupported_draw(Target *t) {
     fail(t, UNSUPPORTED);
 }
 #include "d2d_bitmap.h"
-static void text_params(Target *t, void *p) {
-    if (p) unsupported_draw(t);
+static void text_params(Target *t, Object *p) {
+    LOCK(t->base.owner);
+    if (p) ((unsigned (*)(Object *))p->methods[1])(p);
+    Object *old = t->text_params;
+    t->text_params = p;
+    if (old) ((unsigned (*)(Object *))old->methods[2])(old);
 }
-static void get_text_params(Target *t, void **out) { (void)t; if (out) *out = NULL; }
+static void get_text_params(Target *t, Object **out) {
+    if (!out) return;
+    LOCK(t->base.owner);
+    Object *p = t->text_params;
+    if (p) ((unsigned (*)(Object *))p->methods[1])(p);
+    *out = p;
+}
 
 // A factory creates an independent resource domain on every call, even
 // for the same DXGI device. QueryInterface retains that device until release.

@@ -196,6 +196,9 @@ static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsig
                             (l->align == 1 ? 2 : l->align == 2 ? 1 : 0),
                     .size = dw_size(l->size*l->scale), .width = w, .height = h,
                     .mask = (uintptr_t)mask };
+    Object *params = t->text_params;
+    int aliased = t->text_aa == 3 || (!t->text_aa && params &&
+        ((unsigned (*)(Object *))params->methods[7])(params) == 1);
     Handle dc = GetDC(0);
     for (unsigned top = 0; top < h; top += rows) {
         unsigned count = h-top < rows ? h-top : rows;
@@ -230,7 +233,7 @@ static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsig
                     if (!(sx >= 0 && sx < w && sy >= first && sy < last)) continue;
                     unsigned alpha = mask[((unsigned)sy-top)*w + (unsigned)sx];
                     if (alpha <= 1) continue;
-                    if (t->text_aa == 3) alpha = alpha >= 128 ? 255 : 0;
+                    if (aliased) alpha = alpha >= 128 ? 255 : 0;
                     Pixel src = pack(b->color, b->props.opacity*alpha/255, 0);
                     row[x] = over(src, row[x], t->format.alpha == IGNORE_ALPHA);
                 }

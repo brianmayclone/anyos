@@ -135,9 +135,58 @@ static Hr dw_locale(DwFormat *f, uint16_t *out, unsigned cap) {
 static const void *const dw_format[] = { DW_FORMAT_METHODS };
 #include "dwrite_layout.h"
 #undef DW_FORMAT_METHODS
+typedef struct {
+    Object base;
+    float gamma, contrast, level;
+    unsigned geometry, mode;
+} DwParams;
+static const Guid dw_params_id = {0x2f0da53a,0x2add,0x47cd,{0x82,0xee,0xd9,0xec,0x34,0x68,0x8e,0x75}};
+static Hr params_query(Object *o, const Guid *iid, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid) return BAD_ARG;
+    if (!same(iid, &unknown) && !same(iid, &dw_params_id)) return NO_INTERFACE;
+    retain(o);
+    *out = o;
+    return 0;
+}
+static float params_gamma(DwParams *p) { return p->gamma; }
+static float params_contrast(DwParams *p) { return p->contrast; }
+static float params_level(DwParams *p) { return p->level; }
+static unsigned params_geometry(DwParams *p) { return p->geometry; }
+static unsigned params_mode(DwParams *p) { return p->mode; }
+static const void *const dw_params[] = {
+    params_query, retain, release, params_gamma, params_contrast, params_level, params_geometry, params_mode
+};
+static Hr dw_custom_params(Object *factory, float gamma, float contrast, float level,
+                           unsigned geometry, unsigned mode, DwParams **out) {
+    (void)factory;
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!(gamma > 0 && gamma <= 256) || !(contrast >= 0) || !__builtin_isfinite(contrast) ||
+        !(level >= 0 && level <= 1) || geometry > 2 || mode > 6) return BAD_ARG;
+    DwParams *p = create(NULL, dw_params, sizeof *p);
+    if (!p) return NO_MEMORY;
+    p->gamma = gamma;
+    p->contrast = contrast;
+    p->level = level;
+    p->geometry = geometry;
+    p->mode = mode;
+    *out = p;
+    return 0;
+}
+static Hr dw_default_params(Object *factory, DwParams **out) {
+    // The native mask service returns grayscale coverage on all displays.
+    return dw_custom_params(factory, 2.2f, 0, 0, 0, 0, out);
+}
+static Hr dw_monitor_params(Object *factory, Handle monitor, DwParams **out) {
+    (void)monitor;
+    return dw_default_params(factory, out);
+}
 #define DW_U dw_unsupported
 static const void *const dw_factory[] = {
-    dw_query, retain, release, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
+    dw_query, retain, release, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
+    dw_default_params, dw_monitor_params, dw_custom_params, DW_U, DW_U,
     dw_create_format, DW_U, DW_U, dw_create_layout, dw_gdi_layout, DW_U, DW_U, DW_U, DW_U
 };
 #undef DW_U

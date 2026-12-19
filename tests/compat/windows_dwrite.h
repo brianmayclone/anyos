@@ -39,6 +39,26 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     if (!make || make(1, factory, &f) ||
         D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
               const void *, D2Object **)(f, L"Segoe UI", NULL, 400, 0, 5, 16.f, L"de-DE", &fmt)) return 0;
+    static const unsigned params_id[] = {0x2f0da53a,0x47cd2add,0xecd9ee82,0x758e6834};
+    D2Object *params, *same;
+    if (D2_FN(f,10,unsigned,D2Object **)(f,&params) || !params ||
+        D2_QUERY(params,params_id,&same) || same != params || D2_DROP(same) != 1 ||
+        D2_FN(params,3,float)(params) <= 0.f || D2_DROP(params)) return 0;
+    unsigned (*custom)(D2Object *,float,float,float,unsigned,unsigned,D2Object **) =
+        D2_FN(f,12,unsigned,float,float,float,unsigned,unsigned,D2Object **);
+    if (custom(f,0,0,0,0,0,&params) != 0x80070057 || params ||
+        custom(f,1.5f,.5f,.25f,1,1,&params) ||
+        D2_FN(params,3,float)(params) != 1.5f || D2_FN(params,4,float)(params) != .5f ||
+        D2_FN(params,5,float)(params) != .25f || D2_FN(params,6,unsigned)(params) != 1 ||
+        D2_FN(params,7,unsigned)(params) != 1) return 0;
+    D2_FN(target,36,void,D2Object *)(target,params);
+    if (D2_DROP(params) != 1) return 0;
+    D2_FN(target,37,void,D2Object **)(target,&same);
+    if (same != params) return 0;
+    D2_FN(target,36,void,D2Object *)(target,NULL);
+    if (D2_DROP(same)) return 0;
+    D2_FN(target,37,void,D2Object **)(target,&same);
+    if (same) return 0;
     // A measurement-only layout with a large pixels-per-DIP value must
     // retain the font's logical line height even with a capped raster size.
     D2Object *scaled;
