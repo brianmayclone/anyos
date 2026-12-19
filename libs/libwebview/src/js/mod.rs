@@ -4950,6 +4950,30 @@ mod tests {
     use libjs::JsValue;
 
     #[test]
+    fn fragment_insert_before_refreshes_siblings_after_mutation() {
+        let dom = html::parse("<!doctype html><body></body>");
+        let mut runtime = JsRuntime::new();
+        let script = r#"
+            const frag = document.createDocumentFragment();
+            const one = document.createElement('span');
+            const two = document.createElement('button');
+            frag.appendChild(two);
+            frag.insertBefore(one, two);
+            var linked = frag.firstChild === one && frag.lastChild === two
+                && one.nextSibling === two && two.previousSibling === one
+                && one.parentNode === frag && one.parentElement === null
+                && frag.childElementCount === 2;
+            frag.insertBefore(one, null);
+            var moved = frag.firstChild === two && frag.lastChild === one
+                && frag.childElementCount === 2;
+        "#;
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.to_string()]);
+        let vm = runtime.engine.vm();
+        assert!(vm.get_global("linked").to_boolean());
+        assert!(vm.get_global("moved").to_boolean());
+    }
+
+    #[test]
     fn readiness_callbacks_receive_event_target_and_phase() {
         let dom = html::parse("<!doctype html><body></body>");
         let mut runtime = JsRuntime::new();

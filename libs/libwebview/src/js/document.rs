@@ -1266,6 +1266,7 @@ fn frag_insert_js_before(fragment: &JsValue, child: JsValue, ref_child: &JsValue
         } else {
             arr_mut.push(child);
         }
+        drop(arr_mut);
         refresh_fragment_children_metadata(fragment);
     }
 }
