@@ -57,8 +57,9 @@ static Hr tex_query(D3DTexture *t, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return POINTER;
-    if (matches(iid, &unknown) || matches(iid, &tex_child_id) ||
-        matches(iid, &tex_resource_id) || matches(iid, &tex_id))
+    if (matches(iid, &unknown) || (is_ten(t->device)
+        ? ten_iid(iid, 0) || ten_iid(iid, 1) || ten_iid(iid, 4)
+        : matches(iid, &tex_child_id) || matches(iid, &tex_resource_id) || matches(iid, &tex_id)))
         *out = t;
     else if (matches(iid, &object) || matches(iid, &subobject_id) || matches(iid, &surface_id))
         *out = &t->dxgi;
@@ -156,7 +157,12 @@ static Hr tex_view_query(D3DView *v, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return POINTER;
-    if (!matches(iid, &unknown) && !matches(iid, &tex_child_id) &&
+    if (is_ten(v->texture->device)) {
+        static const Guid view = {0xc902b03f,0x60a7,0x49ba,{0x99,0x36,0x2a,0x3a,0xb3,0x7a,0x7e,0x33}};
+        if (!matches(iid, &unknown) && !ten_iid(iid, 0) && !matches(iid, &view) &&
+            !ten_iid(iid, v->base.methods == tex_srv_methods ? 7 : 8))
+            return NO_INTERFACE;
+    } else if (!matches(iid, &unknown) && !matches(iid, &tex_child_id) &&
         !matches(iid, &tex_view_id) &&
         !matches(iid, v->base.methods == tex_srv_methods ? &tex_srv_id : &tex_rtv_id))
         return NO_INTERFACE;
@@ -235,7 +241,7 @@ static Hr d3d_texture(Object *device, const D3DTextureDesc *d, const D3DInitial 
         release(store);
         return NO_MEMORY;
     }
-    t->base = (Object){tex_methods, 1};
+    t->base = (Object){is_ten(device) ? tex10_methods : tex_methods, 1};
     t->device = device;
     tex_device_ref(device, 1);
     t->dxgi.methods = tex_dxgi_methods;
@@ -249,7 +255,7 @@ static Hr d3d_texture(Object *device, const D3DTextureDesc *d, const D3DInitial 
 }
 
 static int tex_owned(const D3DTexture *t, Object *device) {
-    return t && t->base.methods == tex_methods && t->device == device;
+    return t && (t->base.methods == tex_methods || t->base.methods == tex10_methods) && t->device == device;
 }
 static Hr make_texture_view(D3DTexture *t, const void *const *methods, void **out) {
     if (!out) return 1;

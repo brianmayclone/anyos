@@ -146,7 +146,7 @@ static void clear_state(Object *ctx) {
     set_blend(ctx,NULL,NULL,UINT32_MAX);
 }
 static void d3d_cleanup(Object *o) {
-    if (o->methods != d3d_device_methods) return;
+    if (o->methods != d3d_device_methods && !is_ten(o)) return;
     D3DDevice *d = (D3DDevice *)o;
     if (d->bound) blend_drop_locked(d->bound);
     dx_adapter_release(d->adapter);

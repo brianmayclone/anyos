@@ -13,6 +13,7 @@ typedef struct { unsigned width, height; } D2Size;
 
 #include "windows_d2d_effects.h"
 #include "windows_d3d11.h"
+#include "windows_d3d10.h"
 #include "windows_swap.h"
 
 static int test_context_target(D2Object *device, D2Object *d) {
@@ -113,7 +114,7 @@ static int test_dxgi(void) {
     device = (void *)1;
     if (!d3d10 || !create10 ||
         create10(NULL, 0, 0, 0x20, 0xa100, 32, &device) != 0x887a0004 || device ||
-        create10(NULL, 5, 0, 0, 0x9100, 32, &device) != 0x887a0004 || device ||
+        !test_d3d10(create10) ||
         create10(NULL, 3, d3d10, 0, 0xa000, 32, &device) != 0x887a0004 || device ||
         create10(NULL, 0, 0, 0, 0xa000, 32, NULL) != 0x80070057 ||
         create10(NULL, 4, 0, 0, 0xa000, 32, &device) != 0x80070057 ||

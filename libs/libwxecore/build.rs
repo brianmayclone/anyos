@@ -19,6 +19,7 @@ fn main() {
     println!("cargo:rerun-if-changed=dxgi_surface.h");
     println!("cargo:rerun-if-changed=d3d_surface.h");
     println!("cargo:rerun-if-changed=d3d_device.h");
+    println!("cargo:rerun-if-changed=d3d10.h");
     println!("cargo:rerun-if-changed=d3d_blend.h");
     println!("cargo:rerun-if-changed=d3d_swap.h");
     println!("cargo:rerun-if-changed=d3d_adapter.h");

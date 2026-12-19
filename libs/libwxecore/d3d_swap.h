@@ -145,7 +145,7 @@ static Hr swapchain(Object *f, void *raw, void *desc, void **out) {
     *out = NULL;
     Object *device = raw;
     SwapDesc *d = desc;
-    if (!device || !d || !d->window || device->methods != d3d_device_methods) return INVALID_CALL;
+    if (!device || !d || !d->window || (device->methods != d3d_device_methods && !is_ten(device))) return INVALID_CALL;
     if (!d->windowed || d->format != 87 || d->effect || d->flags || d->samples != 1 ||
         d->quality || d->buffers != 1 || d->usage != 0x20) return UNSUPPORTED;
     uintptr_t dc = GetDC(d->window);

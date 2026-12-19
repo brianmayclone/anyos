@@ -8,6 +8,9 @@ typedef struct {
     Object base;
     Object immediate;
     Object dxgi;
+    Object threading;
+    uint64_t thread_lock[5];
+    unsigned protected;
     Object *adapter;
     unsigned flags;
     int gpu;
@@ -26,6 +29,12 @@ static void d3d_gpu_error(Object *device) {
 }
 static Hr device_error(D3DDevice *device) {
     return __atomic_load_n(&device->error, __ATOMIC_ACQUIRE);
+}
+static const void *const d3d10_device_methods[101], *const tex10_methods[13];
+static int is_ten(const Object *dev) { return dev->methods == d3d10_device_methods; }
+static int ten_iid(const Guid *iid, unsigned code) {
+    const Guid id = {0x9b7e4c00 + code, 0x342c, 0x4106, {0xa1,0x9f,0x4f,0x27,4,0xf6,0x89,0xf0}};
+    return matches(iid, &id);
 }
 #include "d3d_surface.h"
 
@@ -59,7 +68,11 @@ static Hr device_query(Object *dev, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return POINTER;
-    if (matches(iid, &unknown) || matches(iid, &d3d_device_id)) *out = dev;
+    if (matches(iid, &unknown) || (is_ten(dev)
+        ? ten_iid(iid, 0x0f) || ten_iid(iid, 0x8f)
+        : matches(iid, &d3d_device_id))) *out = dev;
+    else if (is_ten(dev) && ten_iid(iid, 0x200))
+        *out = &((D3DDevice *)dev)->threading;
     else if (matches(iid, &dx_device_id) || matches(iid, &object))
         *out = &((D3DDevice *)dev)->dxgi;
     else return NO_INTERFACE;

@@ -96,24 +96,6 @@ static int current(Object *f) {
     (void)f;
     return 1; // No hotplug-capable adapter provider in WXE yet.
 }
-// D3D10.1 has its own driver enumeration. Unlike D3D11, HARDWARE is 0,
-// SOFTWARE is 3 and the caller requests a single feature level.
-__declspec(dllexport) Hr D3D10CreateDevice1(void *adapter, unsigned driver, uintptr_t module,
-    unsigned flags, unsigned level, unsigned sdk, void **device) {
-    enum { HARDWARE = 0, SOFTWARE = 3, WARP = 5, SDK_VERSION = 0x20, KNOWN_FLAGS = 0x6bf };
-    if (device) *device = NULL;
-    if (!device || sdk != SDK_VERSION || (flags & ~KNOWN_FLAGS) ||
-        (driver > SOFTWARE && driver != WARP) || (adapter && driver != HARDWARE) ||
-        ((driver == SOFTWARE) != (module != 0)))
-        return 0x80070057;
-    switch (level) {
-    case 0x9100: case 0x9200: case 0x9300: case 0xa000: case 0xa100:
-        return UNSUPPORTED;
-    default:
-        return 0x80070057;
-    }
-}
-
 // CPU-accessible backing store, also available to standalone D2D targets.
 typedef struct {
     Object base;
@@ -176,3 +158,4 @@ __declspec(dllexport) Hr WxeCreateSoftwareSurface(const SurfaceDesc *desc, void 
 
 #include "d3d_device.h"
 #include "d3d_swap.h"
+#include "d3d10.h"
