@@ -30,7 +30,12 @@ static int test_named_events(void) {
         unsigned char revision, reserved;
         unsigned short control;
         void *owner, *group, *sacl, *dacl;
-    } absolute = {1, 0, 0, NULL, NULL, NULL, NULL};
+    } absolute;
+    // Keep the freestanding fixture independent of compiler-emitted memset.
+    absolute.revision = 1;
+    absolute.reserved = 0;
+    absolute.control = 0;
+    absolute.owner = absolute.group = absolute.sacl = NULL;
     static const uint16_t absolute_name[] = L"WxeAbsoluteEvent";
     absolute.dacl = (unsigned char *)relative + ((unsigned *)relative)[4];
     sa.descriptor = &absolute;
