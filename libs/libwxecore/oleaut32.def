@@ -8,6 +8,7 @@ EXPORTS
     VariantClear @9
     VariantCopy @10
     VariantChangeType @12
+    VariantChangeTypeEx @147
     SysStringByteLen @149
     SysAllocStringByteLen @150
     GetErrorInfo=wxegdi.GetErrorInfo @200

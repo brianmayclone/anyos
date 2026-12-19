@@ -286,6 +286,7 @@ pub fn build() {
                 "/export:VariantClear=_VariantClear@4,@9",
                 "/export:VariantCopy=_VariantCopy@8,@10",
                 "/export:VariantChangeType=_VariantChangeType@16,@12",
+                "/export:VariantChangeTypeEx=_VariantChangeTypeEx@20,@147",
                 "/export:SysStringByteLen=_SysStringByteLen@4,@149",
                 "/export:SysAllocStringByteLen=_SysAllocStringByteLen@8,@150",
                 "/export:GetErrorInfo=_GetErrorInfo@8,@200",

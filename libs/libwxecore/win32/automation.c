@@ -249,3 +249,11 @@ u32 __stdcall VariantChangeType(Variant *dest, const Variant *src, u16 flags, u1
     }
     return replace_variant(dest, result);
 }
+
+// Both entry points support the same locale-independent subset. Keep the
+// LCID argument in the ABI so flags and target are read from the right slots.
+u32 __stdcall VariantChangeTypeEx(Variant *dest, const Variant *src, u32 lcid,
+                                  u16 flags, u16 target) {
+    (void)lcid;
+    return VariantChangeType(dest, src, flags, target);
+}

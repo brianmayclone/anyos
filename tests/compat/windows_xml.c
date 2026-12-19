@@ -48,6 +48,7 @@ IMPORT void __stdcall VariantInit(Value *);
 IMPORT U __stdcall VariantClear(Value *);
 IMPORT U __stdcall VariantCopy(Value *, const Value *);
 IMPORT U __stdcall VariantChangeType(Value *, const Value *, W, W);
+IMPORT U __stdcall VariantChangeTypeEx(Value *, const Value *, U, W, W);
 IMPORT U __stdcall GetTempPathW(U, W *);
 IMPORT U __stdcall GetTempFileNameW(const W *, const W *, U, W *);
 IMPORT uintptr_t __stdcall CreateFileW(const W *, U, U, const U *, U, U, uintptr_t);
@@ -971,6 +972,13 @@ static int variant_test(Dom *doc) {
     U refs = SLOT(doc, 1)(doc);
     if (VariantCopy(&b, &a) || b.object != doc || release(doc) != refs || VariantClear(&b))
         return 142;
+    // In-place integer coercion must replace the payload with a real BSTR.
+    a = (Value){.type = 3, .bits = 1};
+    if (VariantChangeTypeEx(&a, &a, 0x407, 0, 8) || a.type != 8 || !equal(a.s, L"1") ||
+        VariantChangeTypeEx(&a, &a, 0x407, 0, 11) || a.type != 11 || a.b != -1 ||
+        VariantChangeTypeEx(&a, &a, 0x409, 2, 8) || a.type != 8 || !equal(a.s, L"True") ||
+        VariantClear(&a))
+        return 148;
     Value index = {.type = 3, .bits = 123};
     a = (Value){.type = 0x400c, .object = (Dom *)&index};
     if (VariantCopy(&b, &a) || b.type != 0x400c || b.object != a.object ||

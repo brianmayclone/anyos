@@ -37,3 +37,4 @@ void __stdcall VariantInit(Variant *);
 u32 __stdcall VariantClear(Variant *);
 u32 __stdcall VariantCopy(Variant *, const Variant *);
 u32 __stdcall VariantChangeType(Variant *, const Variant *, u16, u16);
+u32 __stdcall VariantChangeTypeEx(Variant *, const Variant *, u32, u16, u16);

@@ -23,7 +23,7 @@ build_xml() {
         CoEnableCallCancellation@4 CoDisableCallCancellation@4 CoCancelCall@8 OleInitialize@4 OleUninitialize@0 CoRegisterActivationFilter@4
     if [[ $machine == x86 ]]; then
         make_imports oleaut32 SysAllocString@4 SysAllocStringLen@8 SysStringLen@4 SysStringByteLen@4 SysFreeString@4 \
-            VariantInit@4 VariantClear@4 VariantCopy@8 VariantChangeType@16 GetErrorInfo@8
+            VariantInit@4 VariantClear@4 VariantCopy@8 VariantChangeType@16 VariantChangeTypeEx@20 GetErrorInfo@8
     else
         # The x64 application imports OLE Automation by ordinal. Exercise
         # that path independently of the DOM's own imports by name.
@@ -38,6 +38,7 @@ EXPORTS
     VariantClear @9 NONAME
     VariantCopy @10 NONAME
     VariantChangeType @12 NONAME
+    VariantChangeTypeEx @147 NONAME
     SysStringByteLen @149 NONAME
     GetErrorInfo @200 NONAME
 DEF
