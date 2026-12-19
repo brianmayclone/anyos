@@ -52,3 +52,24 @@ END
 BEGIN
     0, 1, 1, 0x0202, 0, 1, 32, 98L, 306
 END
+
+// Indexed icon with two color entries. Each 2-pixel row occupies 4 bytes.
+MONOICON 14
+BEGIN
+    0, 1, 1, 0x0102, 2, 1, 1, 56L, 307
+END
+307 3
+BEGIN
+    40L, 2L, 2L, 1, 1, 0L, 0L, 0L, 0L, 0L, 0L,
+    0x00123456L, 0x00ffffffL, 0x00000040L, 0x00000080L
+END
+// The high bit selects index 1 but only index 0 is present.
+BADINDEX 14
+BEGIN
+    0, 1, 1, 0x0102, 2, 1, 1, 52L, 308
+END
+308 3
+BEGIN
+    40L, 2L, 2L, 1, 1, 0L, 0L, 0L, 0L, 1L, 0L,
+    0x00000000L, 0x00000080L, 0x00000000L
+END

@@ -294,21 +294,28 @@ static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
         return icon;
     }
     if (n < 40 || dword(p) != 40 || dword(p + 4) != sw || dword(p + 8) != sh * 2 || word(p + 12) != 1 ||
-        dword(p + 16) || dword(p + 32))
+        dword(p + 16))
         goto invalid;
-    u32 bits = word(p + 14);
-    if (bits != 24 && bits != 32)
+    u32 bits = word(p + 14), colors = dword(p + 32);
+    if (bits == 1 || bits == 4 || bits == 8) {
+        if (colors > (1u << bits))
+            goto invalid;
+        if (!colors)
+            colors = 1u << bits;
+    } else if (colors || (bits != 24 && bits != 32)) {
         goto invalid;
+    }
+    u32 offset = 40 + colors * 4;
     // The directory bounds sw and sh to [1, 256].
     u32 stride = ((sw * bits + 31) / 32) * 4, mask_stride = ((sw + 31) / 32) * 4;
-    if (40 + stride * sh > n)
+    if (offset + stride * sh > n)
         goto invalid;
-    const u8 *bottom = p + 40, *mask = bottom + stride * sh;
+    const u8 *bottom = p + offset, *mask = bottom + stride * sh;
     u32 alpha = 0;
     if (bits == 32)
         for (u32 j = 3; j < stride * sh; j += 4)
             alpha |= bottom[j];
-    if (!alpha && 40 + (stride + mask_stride) * sh > n)
+    if (!alpha && offset + (stride + mask_stride) * sh > n)
         goto invalid;
     Icon *i = malloc(sizeof(Icon) + 4 * w * h);
     if (!i) {
@@ -322,7 +329,19 @@ static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
         u32 row = sh - 1 - y * sh / h;
         for (u32 x = 0; x < w; x++) {
             u32 col = x * sw / w;
-            const u8 *src = bottom + row * stride + col * (bits / 8);
+            const u8 *src = bottom + row * stride;
+            if (colors) {
+                // Packed DIB samples start at the high bit of each byte.
+                u32 bit = col * bits;
+                u32 index = (src[bit / 8] >> (8 - bits - bit % 8)) & ((1u << bits) - 1);
+                if (index >= colors) {
+                    free(i);
+                    goto invalid;
+                }
+                src = p + 40 + 4 * index;
+            } else {
+                src += col * (bits / 8);
+            }
             u32 a = alpha ? src[3] : (mask[row * mask_stride + col / 8] & (128 >> (col % 8)) ? 0 : 255);
             i->pixels[y * w + x] = a << 24 | src[2] << 16 | word(src);
         }
@@ -375,7 +394,7 @@ static uintptr_t load(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags)
         const u8 *e = g + 6 + 14 * k;
         u32 x = e[0] ? e[0] : 256, y = e[1] ? e[1] : 256;
         u32 depth = word(e + 6);
-        if (!word(e + 12) || (depth && depth != 24 && depth != 32))
+        if (!word(e + 12) || (depth && depth != 1 && depth != 4 && depth != 8 && depth != 24 && depth != 32))
             continue;
         u32 diff = (x > w ? x - w : w - x) + (y > h ? y - h : h - y);
         u32 rank = (x < w || y < h ? 1024 : 0) + diff * 2 + (depth != 32);

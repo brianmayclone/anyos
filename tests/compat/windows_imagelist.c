@@ -24,6 +24,9 @@ void mainCRTStartup(void) {
         LoadIconWithScaleDown(GetModuleHandleA(0), L"PNGICON", 1, 1, &scaled) || !scaled || !DestroyIcon(scaled) ||
         load(GetModuleHandleA(0), L"ABSENT", 8, 8, &scaled) >= 0 || scaled)
         ExitProcess(5);
+    if (load(GetModuleHandleA(0), L"MONOICON", 2, 1, &scaled) || !scaled || !DestroyIcon(scaled) ||
+        load(GetModuleHandleA(0), L"BADINDEX", 2, 1, &scaled) >= 0 || scaled)
+        ExitProcess(6);
     H list = ImageList_Create(16, 20, 0x21, 0, 4);
     H icon = LoadImageW(GetModuleHandleA(0), L"APPICON", 1, 2, 2, 0);
     int w, h;
