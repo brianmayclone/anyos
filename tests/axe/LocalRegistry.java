@@ -36,6 +36,8 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         Object endpoint = base.getConstructor().newInstance();
         LocalRegistry registry = new LocalRegistry(endpoint, name);
         if (name.equals("android.os.IServiceManager")) {
+            if (TWO_FAS) registry.services.put("legacy_permission", endpoint("android.permission.ILegacyPermissionManager"));
+            if (TWO_FAS) registry.services.put("permissionmgr", endpoint("android.permission.IPermissionManager"));
             if (TWO_FAS) registry.services.put("content", endpoint("android.content.IContentService"));
             if (TWO_FAS) registry.services.put("input_method", endpoint("com.android.internal.view.IInputMethodManager"));
             if (TWO_FAS) registry.services.put("connectivity", endpoint("android.net.IConnectivityManager"));
@@ -73,7 +75,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
 
     // Android installs direct-boot content providers before Application.onCreate.
     // Use the packaged provider with its manifest authority, not a Play service.
-    private static Object startupProvider, androidxProvider;
+    private static Object startupProvider, androidxProvider, scannerProvider;
     private static final Map<String,Object> providers = new LinkedHashMap<>();
     public static void initializeProvider(Object thread, Object app) throws Exception {
         if (!TWO_FAS || startupProvider != null) throw new IllegalStateException();
@@ -96,6 +98,8 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         field.set(thread, binding);
         startupProvider = installProvider(app, "com.google.firebase.provider.FirebaseInitProvider",
                 ".firebaseinitprovider", 100, true);
+        scannerProvider = installProvider(app, "com.google.mlkit.common.internal.MlKitInitProvider",
+                ".mlkitinitprovider", 99, false);
         androidxProvider = installProvider(app, "androidx.startup.InitializationProvider",
                 ".androidx-startup", 0, false);
     }
@@ -141,7 +145,8 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         boolean camera = name.equals("androidx.camera.core.impl.MetadataHolderService");
         boolean room = name.equals("androidx.room.MultiInstanceInvalidationService");
         boolean firebase = TWO_FAS && name.equals("com.google.firebase.components.ComponentDiscoveryService");
-        if (!tile && !camera && !room && !firebase) return null;
+        boolean scanner = TWO_FAS && name.equals("com.google.mlkit.common.internal.MlKitComponentDiscoveryService");
+        if (!tile && !camera && !room && !firebase && !scanner) return null;
         Class<?> type = Class.forName("android.content.pm.ServiceInfo");
         Object info = type.getConstructor().newInstance();
         type.getField("name").set(info, name);
@@ -150,12 +155,16 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         type.getField("enabled").setBoolean(info, !camera);
         type.getField("exported").setBoolean(info, tile);
         type.getField("directBootAware").setBoolean(info, room);
-        if (firebase) {
+        if (firebase || scanner) {
             type.getField("directBootAware").setBoolean(info, true);
             Class<?> bundle = Class.forName("android.os.Bundle");
             Object metadata = bundle.getConstructor().newInstance();
             Method put = bundle.getMethod("putString", String.class, String.class);
-            String[] registrars = {
+            String[] registrars = scanner ? new String[]{
+                "com.google.mlkit.vision.barcode.internal.BarcodeRegistrar",
+                "com.google.mlkit.vision.common.internal.VisionCommonRegistrar",
+                "com.google.mlkit.common.internal.CommonComponentRegistrar",
+            } : new String[]{
                 "com.google.firebase.messaging.FirebaseMessagingKtxRegistrar",
                 "com.google.firebase.messaging.FirebaseMessagingRegistrar",
                 "com.google.firebase.crashlytics.FirebaseCrashlyticsKtxRegistrar",
@@ -284,6 +293,15 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             identity = (Long) Class.forName("android.os.Binder")
                     .getMethod("clearCallingIdentity").invoke(null);
         }
+        if (permissionReply != null) {
+            Object reply = permissionReply;
+            permissionReply = null;
+            Method dispatch = Class.forName("android.app.Activity").getDeclaredMethod("dispatchActivityResult",
+                String.class,int.class,int.class,Class.forName("android.content.Intent"),String.class);
+            dispatch.setAccessible(true);
+            dispatch.invoke(currentActivity,PERMISSION_REQUEST,permissionRequestCode,-1,reply,"AXE restricted permissions");
+        }
+        for (Layer layer : layers) layer.suppressTraversal();
         vsync();
         drained = false;
         if (!(Boolean) post.invoke(frameHandler, activity)) {
@@ -299,13 +317,167 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         }
         if (!drained) throw new IllegalStateException("Android main queue limit");
     }
+    // Android Dialog.show() publishes a separate DecorView via WindowManagerGlobal.
+    // Keep input and focus with the topmost software window until remove().
+    private static final java.util.ArrayList<Layer> layers = new java.util.ArrayList<>();
+    private static long channelId;
+    private static Object field(Object owner, String name) throws Exception {
+        java.lang.reflect.Field f = owner.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(owner);
+    }
+    private static final class Layer {
+        final Object token, root, decor, channel, params;
+        Object backCallback;
+        long receiver;
+        int drawnSequence;
+        Layer(Object[] args) throws Exception {
+            token = args[0];
+            params = args[1];
+            channel = args[6];
+            root = ((java.lang.ref.Reference<?>)field(token, "mViewAncestor")).get();
+            decor = field(root, "mView");
+            if (decor == null || channel == null) throw new IllegalStateException("Missing software window");
+            suppressTraversal();
+        }
+        void suppressTraversal() throws Exception {
+            Method cancel = root.getClass().getDeclaredMethod("unscheduleTraversals");
+            cancel.setAccessible(true);
+            cancel.invoke(root);
+        }
+        void layout(boolean focused) throws Exception {
+            suppressTraversal();
+            Class<?> view = Class.forName("android.view.View");
+            Object info = field(root, "mAttachInfo");
+            set(info, "mHasWindowFocus", focused);
+            if (!(Boolean)view.getMethod("isAttachedToWindow").invoke(decor)) {
+                set(info, "mWindowVisibility", 0);
+                set(root, "mWidth", WIDTH);
+                set(root, "mHeight", HEIGHT);
+                Method attach = view.getDeclaredMethod("dispatchAttachedToWindow", info.getClass(), int.class);
+                attach.setAccessible(true);
+                attach.invoke(decor, info, 0);
+            }
+            int exact = 1 << 30;
+            view.getMethod("measure", int.class, int.class).invoke(decor, WIDTH | exact, HEIGHT | exact);
+            view.getMethod("layout", int.class, int.class, int.class, int.class)
+                .invoke(decor, 0, 0, WIDTH, HEIGHT);
+            reduceMotion(decor);
+            suppressTraversal();
+        }
+    }
+    private static Layer topLayer() {
+        return layers.isEmpty() ? null : layers.get(layers.size()-1);
+    }
+    public static synchronized long bindInput(Object channel) {
+        for (Layer l : layers) if (l.channel == channel && l.receiver == 0) return l.receiver = ++channelId;
+        throw new IllegalStateException("Unknown channel");
+    }
+    public static synchronized void unbindInput(long id) {
+        for (Layer l : layers) if (l.receiver == id) { l.receiver = 0; break; }
+    }
+    private static Object session() throws Exception {
+        String api = "android.view.IWindowSession";
+        Object binder = endpoint(api);
+        return binder.getClass().getMethod("queryLocalInterface",String.class).invoke(binder, api);
+    }
+    private static Object windowCall(String op, Object[] args) throws Exception {
+        if (op.equals("addToDisplayAsUser") && (Integer)args[3] == 0 && layers.size() < 4) {
+            Layer layer = new Layer(args);
+            Class<?> rect = Class.forName("android.graphics.Rect");
+            Object bounds = rect.getConstructor(int.class,int.class,int.class,int.class)
+                .newInstance(0,0,WIDTH,HEIGHT);
+            args[7].getClass().getMethod("setDisplayFrame", rect).invoke(args[7], bounds);
+            rect.getMethod("set",int.class,int.class,int.class,int.class).invoke(args[9],0,0,-1,-1);
+            ((float[])args[10])[0] = 1f;
+            layers.add(layer);
+            return 3; // ADD_FLAG_IN_TOUCH_MODE | ADD_FLAG_APP_VISIBLE
+        }
+        for (Layer l : layers) if (args != null && args.length != 0 && l.token == args[0]) {
+            if (op.equals("relayout")) {
+                Object frames = args[8];
+                Class<?> rect = Class.forName("android.graphics.Rect");
+                for (String name : new String[]{"frame","displayFrame","parentFrame"}) {
+                    Object r = field(frames,name);
+                    rect.getMethod("set",int.class,int.class,int.class,int.class)
+                        .invoke(r,0,0,WIDTH,HEIGHT);
+                }
+                set(frames,"compatScale",1f);
+                Object config = field(l.root,"mLastReportedMergedConfiguration");
+                Class<?> merged = config.getClass();
+                args[9].getClass().getMethod("setTo",merged).invoke(args[9],config);
+                Object bounds = field(frames,"displayFrame");
+                args[11].getClass().getMethod("setDisplayFrame", rect).invoke(args[11], bounds);
+                return 0; // No surface or configuration change.
+            }
+            if (op.equals("onRectangleOnScreenRequested") && args[1] != null) {
+                Class.forName("android.view.View").getMethod("invalidate",Class.forName("android.graphics.Rect"))
+                    .invoke(l.decor,args[1]);
+                return null;
+            }
+            if (op.equals("cancelDraw")) return l != topLayer();
+            if (op.equals("finishDrawing") && args[1] == null) {
+                l.drawnSequence = (Integer)args[2];
+                return null;
+            }
+            if (op.equals("remove")) {
+                layers.remove(l);
+                activeEditor = editorConnection = null;
+                return null;
+            }
+            if (op.equals("setOnBackInvokedCallbackInfo")) { l.backCallback = args[1]; return null; }
+        }
+        throw new UnsupportedOperationException("Window session " + op);
+    }
+    // Forward text to the active editor using InputConnection. No global
+    // input service, clipboard access, or key logging in the runtime.
+    private static Object activeEditor, editorConnection;
+    private static boolean keyInput(Object owner, int cp, int command) throws Exception {
+        if (!interactive || owner != currentActivity) return false;
+        Class<?> view = Class.forName("android.view.View");
+        Layer layer = topLayer();
+        Object root = layer == null ? field(viewRoot,"mView") : layer.decor;
+        if (command == 3) {
+            Class<?> key = Class.forName("android.view.KeyEvent");
+            Method dispatch = view.getMethod("dispatchKeyEvent",key);
+            boolean handled = false;
+            for (int action : new int[]{0,1}) {
+                Object event = key.getConstructor(int.class,int.class).newInstance(action,4);
+                handled |= (Boolean)dispatch.invoke(root,event);
+            }
+            return handled;
+        }
+        Object focus = view.getMethod("findFocus").invoke(root);
+        if (focus == null) return false;
+        if (activeEditor != focus || editorConnection == null) {
+            Class<?> info = Class.forName("android.view.inputmethod.EditorInfo");
+            activeEditor = focus;
+            editorConnection = view.getMethod("onCreateInputConnection",info)
+                .invoke(focus,info.getConstructor().newInstance());
+        }
+        if (editorConnection == null) return false;
+        Class<?> connection = Class.forName("android.view.inputmethod.InputConnection");
+        if (command == 1) return (Boolean)connection.getMethod("deleteSurroundingText",int.class,int.class)
+            .invoke(editorConnection,1,0);
+        if (command == 2) return (Boolean)connection.getMethod("performEditorAction",int.class)
+            .invoke(editorConnection,6);
+        if (command != 0 || !Character.isValidCodePoint(cp) || Character.isISOControl(cp)
+                || (cp >= 0xd800 && cp <= 0xdfff)) return false;
+        return (Boolean)connection.getMethod("commitText",CharSequence.class,int.class)
+            .invoke(editorConnection,new String(Character.toChars(cp)),1);
+    }
     public static boolean dispatch(Object activity, int kind, int x, int y) throws Exception {
         Class<?> type = Class.forName("android.app.Activity");
+        if (kind == 4 || kind == 3) {
+            activeEditor = null;
+            editorConnection = null;
+        }
         if (kind == 2 || kind == 3) {
             interactive = kind == 2;
             type.getMethod("onWindowFocusChanged", boolean.class).invoke(activity, kind == 2);
             return true;
         }
+        if (kind == 8) return TWO_FAS && keyInput(activity,x,y);
         if (kind != 4 && kind != 5) throw new IllegalArgumentException("Invalid window event");
         Class<?> motion = Class.forName("android.view.MotionEvent");
         long now = (Long) Class.forName("android.os.SystemClock").getMethod("uptimeMillis").invoke(null);
@@ -314,6 +486,12 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 float.class, float.class, int.class).invoke(null, touchStart, now,
                         kind - 4, (float) x, (float) y, 0);
         try {
+            Layer layer = topLayer();
+            if (layer != null) {
+                if (layer.receiver == 0) return false;
+                return (Boolean)Class.forName("android.view.View").getMethod("dispatchTouchEvent", motion)
+                    .invoke(layer.decor, event);
+            }
             return (Boolean) type.getMethod("dispatchTouchEvent", motion).invoke(activity, event);
         } finally {
             motion.getMethod("recycle").invoke(event);
@@ -332,8 +510,19 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             frameCanvas = canvas.getConstructor(bitmap).newInstance(frameImage);
             frameBuffer = java.nio.ByteBuffer.allocateDirect(WIDTH * HEIGHT * 4);
         }
+        if (viewRoot != null)
+            set(field(viewRoot,"mAttachInfo"),"mHasWindowFocus",interactive && layers.isEmpty());
         bitmap.getMethod("eraseColor", int.class).invoke(frameImage, 0);
         Class.forName("android.view.View").getMethod("draw", canvas).invoke(decor, frameCanvas);
+        for (Layer layer : new java.util.ArrayList<>(layers)) {
+            layer.layout(interactive && layer == topLayer());
+            int flags = layer.params.getClass().getField("flags").getInt(layer.params);
+            if ((flags & 2) != 0) {
+                float dim = layer.params.getClass().getField("dimAmount").getFloat(layer.params);
+                canvas.getMethod("drawColor",int.class).invoke(frameCanvas, Math.round(255*dim)<<24);
+            }
+            Class.forName("android.view.View").getMethod("draw",canvas).invoke(layer.decor,frameCanvas);
+        }
         frameBuffer.clear();
         bitmap.getMethod("copyPixelsToBuffer", java.nio.Buffer.class).invoke(frameImage, frameBuffer);
         return frameBuffer;
@@ -407,6 +596,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         int contentId = Class.forName("android.R$id").getField("content").getInt(null);
         Object content = view.getMethod("findViewById", int.class).invoke(decor, contentId);
         if (!Class.forName("android.view.ViewGroup").isInstance(content)) return false;
+        if (TWO_FAS && SECONDARY.equals(activity.getClass().getName())) currentActivity = activity;
         if (TWO_FAS && SECONDARY.equals(activity.getClass().getName()) && viewRoot == null)
             attachView(activity, decor);
         Class<?> spec = Class.forName("android.view.View$MeasureSpec");
@@ -575,6 +765,11 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         return (Integer) detail.getClass().getMethod("getPrimaryColor").invoke(detail);
     }
     private static final String SECONDARY = "com.twofasapp.ui.main.MainActivity";
+    private static final String PERMISSIONS = "org.anyos.axe.permissions";
+    private static final String PERMISSION_REQUEST = "@android:requestPermissions:";
+    private static Object currentActivity;
+    private static Object permissionReply;
+    private static int permissionRequestCode;
     private static Object nextIntent;
     private static boolean finishing;
     public static Object[] nextActivity(Object old, Object instrumentation) throws Exception {
@@ -705,6 +900,11 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             enqueueToast(args);
             return null;
         }
+        if (descriptor.equals("android.permission.IPermissionManager") &&
+                op.equals("shouldShowRequestPermissionRationale") && APP_ID.equals(args[0])) {
+            // No camera or permission-grant activity in this software display.
+            return false;
+        }
         if (descriptor.equals("android.app.IActivityManager") && op.equals("checkPermission")) {
             // No Android permissions are granted to the synthetic test app.
             // Avoid Android's early-boot grant for root/system numeric UIDs.
@@ -792,6 +992,10 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             dynamic.putAll(next);
             return true;
         }
+        if (TWO_FAS && descriptor.equals("android.view.IWindowManager") && op.equals("openSession")) return session();
+        if (TWO_FAS && descriptor.equals("android.view.IWindowManager")
+                && op.equals("isInTouchMode") && (Integer)args[0] == 0) return true;
+        if (TWO_FAS && descriptor.equals("android.view.IWindowSession")) return windowCall(op,args);
         if (descriptor.equals("android.view.IWindowManager") && op.equals("useBLAST")) {
             // Software Canvas uses no SurfaceFlinger buffer queue.
             return false;
@@ -821,6 +1025,25 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             Class<?> type = Class.forName("android.content.Intent");
             Class<?> name = Class.forName("android.content.ComponentName");
             Object component = type.getMethod("getComponent").invoke(args[3]);
+            if (currentActivity != null && permissionReply == null && APP_ID.equals(args[1])
+                    && args[5] == taskToken && PERMISSION_REQUEST.equals(args[6])
+                    && PERMISSIONS.equals(type.getMethod("getPackage").invoke(args[3]))
+                    && "android.content.pm.action.REQUEST_PERMISSIONS".equals(type.getMethod("getAction").invoke(args[3]))) {
+                String extra = "android.content.pm.extra.REQUEST_PERMISSIONS_NAMES";
+                String[] requested = (String[])type.getMethod("getStringArrayExtra",String.class)
+                    .invoke(args[3],extra);
+                if (requested == null || requested.length == 0 || requested.length > 32)
+                    throw new IllegalArgumentException("Invalid permissions");
+                int[] results = new int[requested.length];
+                java.util.Arrays.fill(results,-1); // PERMISSION_DENIED
+                Object reply = type.getConstructor().newInstance();
+                type.getMethod("putExtra",String.class,String[].class).invoke(reply,extra,requested);
+                type.getMethod("putExtra",String.class,int[].class)
+                    .invoke(reply,"android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS",results);
+                permissionRequestCode = (Integer)args[7];
+                permissionReply = reply;
+                return 0;
+            }
             if (component == null || !APP_ID.equals(args[1]) || args[5] != taskToken ||
                     !APP_ID.equals(name.getMethod("getPackageName").invoke(component)) ||
                     !SECONDARY.equals(name.getMethod("getClassName").invoke(component)) ||
@@ -891,6 +1114,8 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             }
             if (op.equals("getInputMethodList") || op.equals("getEnabledInputMethodList"))
                 return java.util.Collections.emptyList();
+            if (op.equals("getImeTrackerService")) return null; // No IME telemetry service.
+            if (op.equals("isImeTraceEnabled")) return false;
             if (op.equals("getCurrentInputMethodInfoAsUser")) return null;
             if (op.equals("isStylusHandwritingAvailableAsUser") || op.equals("showSoftInput")
                     || op.equals("hideSoftInput")) return false;
@@ -933,6 +1158,11 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             if (op.equals("canRunUserInitiatedJobs")) return false;
         }
         if (descriptor.equals("android.content.pm.IPackageManager")) {
+            if (TWO_FAS && op.equals("getPermissionControllerPackageName")) return PERMISSIONS;
+            if (TWO_FAS && op.equals("queryProperty")
+                    && "android.window.PROPERTY_COMPAT_ALLOW_SANDBOXING_VIEW_BOUNDS_APIS".equals(args[0]))
+                return Class.forName("android.content.pm.ParceledListSlice")
+                    .getMethod("emptyList").invoke(null);
             if (TWO_FAS && (op.equals("getComponentEnabledSetting") || op.equals("setComponentEnabledSetting"))) {
                 Object component = args[0];
                 Class<?> c = component.getClass();

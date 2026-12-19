@@ -281,7 +281,24 @@ static int register_sensors(JNIEnv *env) {
 // rendering. There is no SurfaceFlinger here. Leave the client pointer null.
 // The software renderer never creates SurfaceControl children or GPU layers.
 static jlong no_compositor(JNIEnv *e, jclass type) { return 0; }
+static jclass registry_class;
+// Input receivers in this session consume host events directly on the
+// Android main looper. They have no Linux socket or native display queue.
+static jlong bind_channel(JNIEnv *e, jclass type, jobject ref, jobject channel, jobject queue) {
+  jmethodID m = (*e)->GetStaticMethodID(e,registry_class,"bindInput","(Ljava/lang/Object;)J");
+  return m ? (*e)->CallStaticLongMethod(e,registry_class,m,channel) : 0;
+}
+static void unbind_channel(JNIEnv *e, jclass type, jlong id) {
+  jmethodID m = (*e)->GetStaticMethodID(e,registry_class,"unbindInput","(J)V");
+  if (m) (*e)->CallStaticVoidMethod(e,registry_class,m,id);
+}
 static int software_window(JNIEnv *e) {
+  jclass input = (*e)->FindClass(e, "android/view/InputEventReceiver");
+  JNINativeMethod receiver[] = {
+    {"nativeInit", "(Ljava/lang/ref/WeakReference;Landroid/view/InputChannel;Landroid/os/MessageQueue;)J", bind_channel},
+    {"nativeDispose", "(J)V", unbind_channel}
+  };
+  if (!input || (*e)->RegisterNatives(e,input,receiver,2) != JNI_OK) return 0;
   jclass c = (*e)->FindClass(e, "android/view/SurfaceSession");
   JNINativeMethod methods[] = {{"nativeCreate", "()J", no_compositor}};
   return c && (*e)->RegisterNatives(e, c, methods, 1) == JNI_OK;

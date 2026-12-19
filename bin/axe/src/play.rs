@@ -279,6 +279,26 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
         app().focused = false;
         send(3, 0, 0);
     });
+    if package == TWO_FAS {
+        // Host text goes only to the focused Android input connection.
+        win.on_key_down(|key| {
+            if !app().focused || key.ctrl() || key.alt() {
+                return;
+            }
+            match key.keycode {
+                ui::KEY_BACKSPACE => send(8, 0, 1),
+                ui::KEY_ENTER => send(8, 0, 2),
+                ui::KEY_ESCAPE => send(8, 0, 3),
+                _ => {
+                    if let Some(ch) = char::from_u32(key.char_code) {
+                        if !ch.is_control() {
+                            send(8, ch as i32, 0);
+                        }
+                    }
+                }
+            }
+        });
+    }
     win.on_close(|_| ui::quit());
     if toast {
         send(7, 0, 0);

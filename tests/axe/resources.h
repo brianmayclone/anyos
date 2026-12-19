@@ -568,7 +568,7 @@ static jstring resource_name(JNIEnv *e, jclass c, jlong id, jint resid) {
   n += r.entry_len;
   return (*e)->NewString(e, name, n);
 }
-static jclass registry_class;
+
 typedef struct {
   _Alignas(16) unsigned char storage[1024];
 } AxTree;
