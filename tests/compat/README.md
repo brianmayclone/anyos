@@ -466,6 +466,27 @@ cc -O2 -static tests/compat/linux_small_reads.c -o build/anycompare/small
 build/anycompare/small > build/anycompare/small-host.log
 ```
 
+Für die Linux-Referenz in KVM dieselbe statische Binärdatei verwenden.
+Der Test benötigt ein lesbares Ubuntu-Kernelimage, passende installierte
+Zstandard-Kernelmodule, statisches BusyBox, cpio, exfatprogs und QEMU.
+Das zweite Argument ist das Kernelimage, das dritte die zugehörige
+Kernelversion. Der Test läuft als normaler Benutzer mit KVM-Zugriff.
+
+```bash
+tests/compat/linux_kvm_reads.sh build/anycompare/small "$LINUX_KERNEL" "$(uname -r)" > build/anycompare/linux-kvm.log 2>&1
+```
+
+Der Linux-Gast startet mit OVMF, vier Host-vCPUs, 6 GiB RAM und einer
+temporären 16-GiB-qcow2-Platte an AHCI. Nur die Testdatei liegt auf exFAT
+mit 4-KiB-Clustern. Der Linux-Gast nutzt ein kleines initramfs. Der
+anyOS-Gast läuft mit Desktop und LXE. Die Messung erfasst wiederholte
+Zugriffe auf gepufferte Daten. Sie misst keinen SSD-Durchsatz.
+
+Für den Kopiertest `linux_cached_copy.c` wie oben statisch bauen. Der Test
+prüft die Rechte beim Seitenwechsel, kurze Lesezugriffe am Dateiende,
+die Trennung nach `fork` und die gemeinsame Dateiposition. Bei Erfolg
+meldet er `COPY_OK`.
+
 `small` in das private Overlay nach `/System/var/lxe/rootfs/opt/` kopieren.
 Mit `lxe run /opt/small` ausführen. Jede Zeile `SMALL_PREAD` enthält Länge,
 Offset und Millisekunden für 500.000 Aufrufe. Die vier Kombinationen laufen
