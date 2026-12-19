@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The transaction worker accepts only package bytes or a validated product
 // code. Never pass a path, an executable or a native command line to it.
+IMPORT void OutputDebugStringA(const char *);
 IMPORT unsigned WxeMsiStart(unsigned, unsigned);
 IMPORT unsigned WxePipe(unsigned *, unsigned);
 IMPORT int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
@@ -135,8 +136,10 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
                          const Unit *properties) {
     unsigned length = 0;
     while (properties && properties[length]) {
-        if (length == 8192)
+        if (length == 8192) {
+            OutputDebugStringA("[wxe-msi] property list exceeds 8192 UTF-16 units\n");
             return 1639;
+        }
         ++length;
     }
     unsigned in[2], out[2], header[2] = {action | (length << 16), size};
@@ -170,6 +173,8 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
     CloseHandle(in[1]);
     if (!ok)
         status = 1601;
+    if (status == 1639)
+        OutputDebugStringA("[wxe-msi] worker rejected property list\n");
     if (!status && local) {
         Byte path[256];
         unsigned got = 0;

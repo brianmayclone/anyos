@@ -147,16 +147,33 @@ fn request(response: &mut [u8; 256]) -> Result<(), u32> {
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect::<Vec<_>>(),
     )
-    .map_err(|_| 1639u32)?;
+    .map_err(|_| {
+        fs::write(2, b"[wxe-msi] invalid UTF-16 properties\n");
+        1639u32
+    })?;
     let mut options = if op == 4 {
         if !super::sequence::identifier(&line) {
             return Err(INVALID);
         }
         super::options::Options::default()
     } else {
-        super::options::Options::parse(&line)?
+        super::options::Options::parse_detailed(&line).map_err(|reason| {
+            fs::write(
+                2,
+                format!("[wxe-msi] syntax rejected units={units} reason={reason}\n").as_bytes(),
+            );
+            1639u32
+        })?
     };
-    options.validate_install(op == 2)?;
+    options.validate_install(op == 2).inspect_err(|_| {
+        // Never log arbitrary property names, values, product codes or paths.
+        let reason = options.invalid_key(op == 2).unwrap_or("unknown");
+        fs::write(
+            2,
+            format!("[wxe-msi] validation rejected op={op} units={units} key={reason}\n")
+                .as_bytes(),
+        );
+    })?;
     let drive = crate::config::WxeConfig::defaults().drive_c;
     let base = format!("{drive}/Program Files (x86)");
     if check(&drive, 1).is_none() || check(&base, 1).is_none() {

@@ -11,9 +11,13 @@ pub(super) struct Options {
 
 impl Options {
     pub fn parse(line: &str) -> Result<Self, u32> {
+        Self::parse_detailed(line).map_err(|_| 1639)
+    }
+
+    pub(super) fn parse_detailed(line: &str) -> Result<Self, &'static str> {
         let mut result = Self::default();
         if line.len() > 32768 || line.chars().any(|c| c.is_control() && c != '\t') {
-            return Err(1639);
+            return Err("control-or-length");
         }
         let mut chars = line.chars().peekable();
         while chars.peek().is_some() {
@@ -33,7 +37,11 @@ impl Options {
                         || c == '_'
                         || (!key.is_empty() && (c.is_ascii_digit() || c == '.')))
                 {
-                    return Err(1639);
+                    return Err(if c.is_ascii_lowercase() {
+                        "lowercase-key"
+                    } else {
+                        "invalid-key"
+                    });
                 }
                 key.push(c);
                 chars.next();
@@ -42,7 +50,7 @@ impl Options {
                 chars.next();
             }
             if key.is_empty() || chars.next() != Some('=') {
-                return Err(1639);
+                return Err("assignment");
             }
             while matches!(chars.peek(), Some(' ' | '\t')) {
                 chars.next();
@@ -61,7 +69,7 @@ impl Options {
                 }
             }
             if quoted || result.values.len() >= 128 {
-                return Err(1639);
+                return Err(if quoted { "quote" } else { "count" });
             }
             result.values.insert(key, value);
         }
@@ -75,6 +83,14 @@ impl Options {
     /// Keep execution narrower than inspection. The current file engine
     /// cannot repair an existing installation or override target directories.
     pub fn validate_install(&self, remove: bool) -> Result<(), u32> {
+        match self.invalid_key(remove) {
+            Some("REINSTALL") => Err(50),
+            Some(_) => Err(1639),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn invalid_key(&self, remove: bool) -> Option<&str> {
         for (key, value) in &self.values {
             let valid = match key.as_str() {
                 "REBOOT" => matches!(value.as_bytes().first(), Some(b'R' | b'r' | b'S' | b's')),
@@ -96,20 +112,27 @@ impl Options {
                     value.parse::<u16>().is_ok_and(|n| (1..=32767).contains(&n))
                 }
                 "REMOVE" if remove => value.eq_ignore_ascii_case("ALL"),
-                "REINSTALL" => return Err(50),
+                "REINSTALL" => false,
                 "TRANSFORMS" | "PATCH" | "TARGETDIR" | "INSTALLDIR" | "ROOTDRIVE" | "ALLUSERS"
                 | "ADDSOURCE" | "ADVERTISE" | "ADDDEFAULT" | "COMPADDLOCAL" | "COMPADDSOURCE" => {
                     false
                 }
                 // Boolean public flags can participate in costing. Never
                 // interpret them as target paths, actions or launch commands.
-                _ => matches!(value.as_str(), "0" | "1"),
+                _ if matches!(value.as_str(), "0" | "1") => true,
+                _ => return Some("other"),
             };
             if !valid {
-                return Err(1639);
+                return Some(match key.as_str() {
+                    "ADDLOCAL" if value.is_empty() => "ADDLOCAL-empty",
+                    "ADDLOCAL" if value.ends_with(',') => "ADDLOCAL-trailing-comma",
+                    "ADDLOCAL" if value.contains(' ') => "ADDLOCAL-spaces",
+                    "ADDLOCAL" if value.split(',').any(|v| v.len() > 128) => "ADDLOCAL-length",
+                    _ => key,
+                });
             }
         }
-        Ok(())
+        None
     }
 }
 
@@ -131,6 +154,16 @@ mod tests {
         .unwrap();
         assert_eq!(o.validate_install(false), Ok(()));
         assert_eq!(o.validate_install(true), Err(1639));
+        for (line, reason) in [
+            ("PRIVATE_NAME=private", "other"),
+            ("ADDLOCAL=One,", "ADDLOCAL-trailing-comma"),
+            (r#"ADDLOCAL="""#, "ADDLOCAL-empty"),
+            (r#"ADDLOCAL="One, Two""#, "ADDLOCAL-spaces"),
+        ] {
+            let options = Options::parse(line).unwrap();
+            assert_eq!(options.invalid_key(false), Some(reason));
+            assert_eq!(options.validate_install(false), Err(1639));
+        }
         for line in ["=a", "1FOO=x", "NotPublic=yes", "A=\"unclosed", "B=1\nX"] {
             assert!(Options::parse(line).is_err());
         }
