@@ -37,6 +37,10 @@ static jlong local_holder(JNIEnv *env, jclass c) {
   }
   return (jlong)(intptr_t)obj;
 }
+// Android marks these methods CriticalNative. Register the real NDK
+// calling identity entry points without JNI wrapper arguments.
+extern int AIBinder_getCallingPid(void);
+extern unsigned AIBinder_getCallingUid(void);
 static int register_local(JNIEnv *env) {
   local_class = AIBinder_Class_define("org.anyos.axe.LocalBinder", local_create,
                                       local_destroy, local_transact);
@@ -53,10 +57,12 @@ static int register_local(JNIEnv *env) {
   const char done[] = "AXE_BINDER_NDK_OK local lifecycle and ping\n";
   write(1, done, sizeof done - 1);
   JNINativeMethod methods[] = {
+      {"getCallingPid", "()I", AIBinder_getCallingPid},
+      {"getCallingUid", "()I", AIBinder_getCallingUid},
       {"getNativeBBinderHolder", "()J", (void *)local_holder},
       {"getNativeFinalizer", "()J", (void *)finalizer}};
   jclass c = (*env)->FindClass(env, "android/os/Binder");
-  return c && (*env)->RegisterNatives(env, c, methods, 2) == JNI_OK;
+  return c && (*env)->RegisterNatives(env, c, methods, 4) == JNI_OK;
 }
 static jobject check_activity_thread(JNIEnv *env) {
   if (!register_local(env))

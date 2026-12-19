@@ -102,9 +102,9 @@ typedef struct {
   const void *table, *pool;
   atomic_int state;
 } AxApk;
-static AxApk apks[2];
+static AxApk apks[3];
 static AxApk *asset(JNIEnv *e, jlong id) {
-  if (id < 1 || id > 2 || atomic_load(&apks[id - 1].state) != 2) {
+  if (id < 1 || id > 3 || atomic_load(&apks[id - 1].state) != 2) {
     exception(e, "java/lang/IllegalStateException", "Asset handle unavailable");
     return NULL;
   }
@@ -121,15 +121,17 @@ static jlong load_apk(JNIEnv *e, jclass c, jint format, jstring path,
   while (i < 2 && __builtin_strcmp(utf, paths[i]))
     i++;
   (*e)->ReleaseStringUTFChars(e, path, utf);
-  if (i == 2 || flags != i)
+  if (i == 2 || (flags != i && !(i == 0 && flags == 16)))
     goto error;
+  if (i == 0 && atomic_load(&apks[0].state) == 3)
+    i = 2;
   AxApk *a = apks + i;
   int expected = 0;
   if (!atomic_compare_exchange_strong(&a->state, &expected, 1))
     goto error;
   ax_init(&a->mgr);
   AxString8 p;
-  ax_path(&p, paths[i]);
+  ax_path(&p, paths[i % 2]);
   int32_t cookie = 0;
   int ok = ax_add(&a->mgr, &p, &cookie, false, i == 1);
   ax_release(&p);
@@ -153,7 +155,7 @@ static jlong block(JNIEnv *e, jclass c, jlong id) {
   return asset(e, id) ? id : 0;
 }
 static jstring debug_name(JNIEnv *e, jclass c, jlong id) {
-  return asset(e, id) ? (*e)->NewStringUTF(e, paths[id - 1]) : NULL;
+  return asset(e, id) ? (*e)->NewStringUTF(e, paths[(id - 1) % 2]) : NULL;
 }
 static jint pool_size(JNIEnv *e, jclass c, jlong id) {
   AxApk *a = asset(e, id);
@@ -179,8 +181,15 @@ static jintArray pool_style(JNIEnv *e, jclass c, jlong id, jint index) {
               "Styled strings unavailable");
   return NULL;
 }
+extern bool
+ax_uptodate(AxManager *) __asm__("_ZN7android12AssetManager10isUpToDateEv");
+static jboolean current_apk(jlong id) {
+  return id >= 1 && id <= 3 && atomic_load(&apks[id - 1].state) == 2 &&
+         ax_uptodate(&apks[id - 1].mgr);
+}
 static int register_assets(JNIEnv *e) {
   JNINativeMethod defs[] = {
+      {"nativeIsUpToDate", "(J)Z", current_apk},
       {"nativeLoad",
        "(ILjava/lang/String;ILandroid/content/res/loader/AssetsProvider;)J",
        load_apk},
@@ -189,7 +198,7 @@ static int register_assets(JNIEnv *e) {
       {"nativeGetDebugName", "(J)Ljava/lang/String;", debug_name},
       {"nativeDestroy", "(J)V", close_apk}};
   jclass a = (*e)->FindClass(e, "android/content/res/ApkAssets");
-  if (!a || (*e)->RegisterNatives(e, a, defs, 5) != JNI_OK)
+  if (!a || (*e)->RegisterNatives(e, a, defs, 6) != JNI_OK)
     return 0;
   JNINativeMethod pool[] = {
       {"nativeGetSize", "(J)I", pool_size},
@@ -206,51 +215,67 @@ static int register_trace(JNIEnv *e) {
   return c && (*e)->RegisterNatives(e, c, &def, 1) == JNI_OK;
 }
 
-static AxManager system_manager;
-static atomic_int system_state;
-enum { SYSTEM_MANAGER = 3 };
+enum { SYSTEM_MANAGER = 10, MAX_MANAGERS = 4 };
+static AxManager managers[MAX_MANAGERS];
+static atomic_int manager_state[MAX_MANAGERS], next_manager;
+static int valid_manager(jlong id, int state) {
+  return id >= SYSTEM_MANAGER && id < SYSTEM_MANAGER + MAX_MANAGERS &&
+         atomic_load(&manager_state[id - SYSTEM_MANAGER]) == state;
+}
 static jlong new_manager(JNIEnv *e, jclass c) {
-  int expected = 0;
-  if (!atomic_compare_exchange_strong(&system_state, &expected, 1)) {
+  int slot = atomic_fetch_add(&next_manager, 1);
+  if (slot >= MAX_MANAGERS) {
     exception(e, "java/lang/UnsupportedOperationException",
-              "Only one system manager in this probe");
+              "Asset manager limit");
     return 0;
   }
-  ax_init(&system_manager);
-  return SYSTEM_MANAGER;
+  ax_init(&managers[slot]);
+  atomic_store(&manager_state[slot], 1);
+  return SYSTEM_MANAGER + slot;
 }
 static void destroy_manager(JNIEnv *e, jclass c, jlong id) {
-  if (id != SYSTEM_MANAGER || !atomic_exchange(&system_state, 0)) {
+  if (!valid_manager(id, 1) && !valid_manager(id, 2)) {
     exception(e, "java/lang/IllegalStateException", "Invalid asset manager");
     return;
   }
-  ax_finish(&system_manager);
+  if (atomic_exchange(&manager_state[id - SYSTEM_MANAGER], 3) != 3)
+    ax_finish(&managers[id - SYSTEM_MANAGER]);
 }
 static void set_assets(JNIEnv *e, jclass c, jlong id, jobjectArray array,
                        jboolean invalidate) {
-  if (id != SYSTEM_MANAGER || atomic_load(&system_state) != 1 || !array ||
-      (*e)->GetArrayLength(e, array) != 1 || invalidate)
+  if (!valid_manager(id, 1) || !array || invalidate)
     goto unsupported;
-  jobject apk = (*e)->GetObjectArrayElement(e, array, 0);
-  if (!apk)
+  jsize count = (*e)->GetArrayLength(e, array);
+  if (count < 1 || count > 2)
     goto unsupported;
-  jclass cls = (*e)->GetObjectClass(e, apk);
-  if (!cls)
-    return;
-  jfieldID field = (*e)->GetFieldID(e, cls, "mNativePtr", "J");
-  if (!field)
-    return;
-  if ((*e)->GetLongField(e, apk, field) != 2 || !asset(e, 2))
-    goto unsupported;
-  AxString8 p;
-  ax_path(&p, paths[1]);
-  int32_t cookie = 0;
-  int ok = ax_add(&system_manager, &p, &cookie, false, true);
-  ax_release(&p);
-  if (ok && cookie == 1 && ax_resources(&system_manager, false)) {
-    atomic_store(&system_state, 2);
-    const char done[] = "AXE_SYSTEM_ASSETS_OK\n";
-    write(1, done, sizeof done - 1);
+  AxManager *manager = &managers[id - SYSTEM_MANAGER];
+  for (int i = 0; i < count; i++) {
+    jobject apk = (*e)->GetObjectArrayElement(e, array, i);
+    if (!apk)
+      goto unsupported;
+    jclass cls = (*e)->GetObjectClass(e, apk);
+    if (!cls)
+      return;
+    jfieldID field = (*e)->GetFieldID(e, cls, "mNativePtr", "J");
+    if (!field)
+      return;
+    jlong token = (*e)->GetLongField(e, apk, field);
+    if (token != i + 2 || !asset(e, token))
+      goto unsupported;
+    AxString8 p;
+    ax_path(&p, paths[1 - i]);
+    int32_t cookie = 0;
+    int ok = ax_add(manager, &p, &cookie, false, i == 0);
+    ax_release(&p);
+    if (!ok || cookie != i + 1)
+      goto unsupported;
+  }
+  if (ax_resources(manager, false)) {
+    atomic_store(&manager_state[id - SYSTEM_MANAGER], 2);
+    if (id == SYSTEM_MANAGER) {
+      const char done[] = "AXE_SYSTEM_ASSETS_OK\n";
+      write(1, done, sizeof done - 1);
+    }
     return;
   }
 unsupported:
@@ -283,7 +308,7 @@ static void configure(JNIEnv *e, jclass c, jlong id, jint mcc, jint mnc,
                       jint width, jint height, jint smallest_dp, jint width_dp,
                       jint height_dp, jint layout, jint mode, jint color,
                       jint gender, jint sdk) {
-  if (id != SYSTEM_MANAGER || atomic_load(&system_state) != 2) {
+  if (!valid_manager(id, 2)) {
     exception(e, "java/lang/IllegalStateException",
               "System resources not ready");
     return;
@@ -311,9 +336,47 @@ static void configure(JNIEnv *e, jclass c, jlong id, jint mcc, jint mnc,
   const char *s = locale ? (*e)->GetStringUTFChars(e, locale, NULL) : NULL;
   if (locale && !s)
     return;
-  ax_config(&system_manager, &v, s);
+  ax_config(&managers[id - SYSTEM_MANAGER], &v, s);
   if (s)
     (*e)->ReleaseStringUTFChars(e, locale, s);
+}
+extern int32_t
+ax_cookie(const void *,
+          size_t) __asm__("_ZNK7android8ResTable14getTableCookieEm");
+extern long
+ax_resolve(const void *, AxValue *, long, uint32_t *, uint32_t *,
+           AxConfig *) __asm__("_ZNK7android8ResTable16resolveReferenceEPNS_"
+                               "9Res_valueElPjS3_PNS_15ResTable_configE");
+static int set_int_field(JNIEnv *, jclass, jobject, const char *, jint);
+static jint get_value(JNIEnv *e, jclass c, jlong id, jint resid, jshort density,
+                      jobject output, jboolean resolve) {
+  if (!valid_manager(id, 2) || !output)
+    return -1;
+  const void *t = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  if (!t)
+    return -1;
+  AxConfig config = {0};
+  AxValue value = {0};
+  uint32_t flags = 0, final = resid;
+  long block = ax_value(t, resid, &value, false, density, &flags, &config);
+  if (block < 0)
+    return -1;
+  if (resolve)
+    block = ax_resolve(t, &value, block, &final, &flags, &config);
+  if (block < 0)
+    return -1;
+  int32_t cookie = ax_cookie(t, block);
+  jclass type = (*e)->GetObjectClass(e, output);
+  if (!type)
+    return -1;
+  if (!set_int_field(e, type, output, "type", value.type) ||
+      !set_int_field(e, type, output, "data", value.data) ||
+      !set_int_field(e, type, output, "assetCookie", cookie) ||
+      !set_int_field(e, type, output, "resourceId", final) ||
+      !set_int_field(e, type, output, "changingConfigurations", flags) ||
+      !set_int_field(e, type, output, "density", config.density))
+    return -1;
+  return cookie;
 }
 
 typedef struct {
@@ -337,12 +400,13 @@ static jlong theme_finalizer(JNIEnv *e, jclass c) {
 }
 static jlong theme_create(JNIEnv *e, jclass c, jlong ptr) {
   if (!((ptr == 1 && atomic_load(&apks[0].state) == 2) ||
-        (ptr == SYSTEM_MANAGER && atomic_load(&system_state) == 2))) {
+        valid_manager(ptr, 2))) {
     exception(e, "java/lang/IllegalStateException", "No asset manager");
     return 0;
   }
-  const void *t =
-      ptr == 1 ? apks[0].table : ax_resources(&system_manager, false);
+  const void *t = ptr == 1
+                      ? apks[0].table
+                      : ax_resources(&managers[ptr - SYSTEM_MANAGER], false);
   if (!t) {
     exception(e, "java/lang/IllegalStateException", "Missing resource table");
     return 0;
@@ -361,6 +425,7 @@ static int check_theme(JNIEnv *e) {
   if (!c)
     return 0;
   JNINativeMethod methods[] = {
+      {"nativeGetResourceValue", "(JISLandroid/util/TypedValue;Z)I", get_value},
       {"nativeSetConfiguration", "(JIILjava/lang/String;IIIIIIIIIIIIIIII)V",
        configure},
       {"nativeCreate", "()J", new_manager},
@@ -369,7 +434,7 @@ static int check_theme(JNIEnv *e) {
        set_assets},
       {"nativeThemeCreate", "(J)J", (void *)theme_create},
       {"nativeGetThemeFreeFunction", "()J", (void *)theme_finalizer}};
-  if ((*e)->RegisterNatives(e, c, methods, 6) != JNI_OK)
+  if ((*e)->RegisterNatives(e, c, methods, 7) != JNI_OK)
     return 0;
   jmethodID ctor = (*e)->GetStaticMethodID(e, c, "nativeThemeCreate", "(J)J");
   if (!ctor)
@@ -435,7 +500,6 @@ static int check_assets(JNIEnv *e) {
   write(1, done, sizeof done - 1);
   return 1;
 }
-
 // Exercise Android's system resource bootstrap, including the framework
 // package and the configuration supplied by ResourcesImpl.
 static int check_system_resources(JNIEnv *e) {
@@ -447,7 +511,8 @@ static int check_system_resources(JNIEnv *e) {
   if (!get)
     return 0;
   jobject resources = (*e)->CallStaticObjectMethod(e, c, get);
-  if (!resources || (*e)->ExceptionCheck(e) || atomic_load(&system_state) != 2)
+  if (!resources || (*e)->ExceptionCheck(e) ||
+      !valid_manager(SYSTEM_MANAGER, 2))
     return 0;
   jmethodID assets = (*e)->GetMethodID(e, c, "getAssets",
                                        "()Landroid/content/res/AssetManager;");

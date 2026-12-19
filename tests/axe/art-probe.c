@@ -164,12 +164,13 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     goto failure;
   const char aegis_ok[] = "AXE_AEGIS_TOTP_OK RFC6238\n";
   write(1, aegis_ok, sizeof aegis_ok - 1);
+  jobject objects[2];
   if (!check_vault(env, loader, load, account) ||
-      !check_constructors(env, loader, load))
+      !check_constructors(env, loader, load,objects))
     goto failure;
   jobject thread = check_activity_thread(env);
   if (!thread || !check_assets(env) || !check_registry(env) ||
-      !check_system_resources(env) || !check_context(env, thread))
+      !check_system_resources(env) || !check_context(env, thread)|| !check_application(env,thread,loader,objects))
     goto failure;
 #endif
   _exit(0);

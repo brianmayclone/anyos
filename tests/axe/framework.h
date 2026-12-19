@@ -150,24 +150,48 @@ static int register_log(JNIEnv *env) {
 }
 #include <string.h>
 extern long strtol(const char *, char **, int);
-static const char *property(JNIEnv *env, jstring k) {
-  static const struct {
-    const char *key, *value;
-  } props[] = {
+static const struct {
+  const char *key, *value;
+} props[] = {
 #include "props.h"
-  };
+};
+static jlong find_prop(JNIEnv *env, jclass cl, jstring k) {
   const char *name = (*env)->GetStringUTFChars(env, k, NULL);
   if (!name)
-    return NULL;
-  const char *value = NULL;
+    return 0;
+  jlong id = 0;
   for (int i = 0; i < sizeof props / sizeof props[0]; i++) {
     if (!strcmp(props[i].key, name)) {
-      value = props[i].value;
+      id = i + 1;
       break;
     }
   }
   (*env)->ReleaseStringUTFChars(env, k, name);
+  return id;
+}
+static const char *prop_value(jlong id) {
+  return id > 0 && id <= sizeof props / sizeof props[0] ? props[id - 1].value
+                                                        : NULL;
+}
+static const char *property(JNIEnv *env, jstring k) {
+  const char *value = prop_value(find_prop(env, NULL, k));
   return value && *value ? value : NULL;
+}
+static jstring read_prop(JNIEnv *e, jclass c, jlong id) {
+  const char *v = prop_value(id);
+  return (*e)->NewStringUTF(e, v ? v : "");
+}
+static jlong read_long(jlong id, jlong def) {
+  const char *v = prop_value(id);
+  if (!v || !*v)
+    return def;
+  char *end;
+  long n = strtol(v, &end, 0);
+  return *end ? def : n;
+}
+static jint read_int(jlong id, jint def) {
+  jlong n = read_long(id, def);
+  return (jint)n == n ? n : def;
 }
 static jstring get_prop(JNIEnv *env, jclass cl, jstring k, jstring def) {
   const char *value = property(env, k);
@@ -187,8 +211,8 @@ static jint get_int(JNIEnv *env, jclass cl, jstring k, jint def) {
   jlong n = get_long(env, cl, k, def);
   return (jint)n == n ? n : def;
 }
-static jboolean get_bool(JNIEnv *env, jclass cl, jstring k, jboolean def) {
-  const char *value = property(env, k);
+static jboolean read_bool(jlong id, jboolean def) {
+  const char *value = prop_value(id);
   if (!value)
     return def;
   if (!strcmp(value, "true") || !strcmp(value, "1") || !strcmp(value, "yes") ||
@@ -199,8 +223,16 @@ static jboolean get_bool(JNIEnv *env, jclass cl, jstring k, jboolean def) {
     return 0;
   return def;
 }
+static jboolean get_bool(JNIEnv *e, jclass c, jstring k, jboolean def) {
+  return read_bool(find_prop(e, c, k), def);
+}
 static int register_props(JNIEnv *env) {
   JNINativeMethod methods[] = {
+      {"native_find", "(Ljava/lang/String;)J", find_prop},
+      {"native_get", "(J)Ljava/lang/String;", read_prop},
+      {"native_get_long", "(JJ)J", read_long},
+      {"native_get_int", "(JI)I", read_int},
+      {"native_get_boolean", "(JZ)Z", read_bool},
       {"native_get", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
        (void *)get_prop},
       {"native_get_boolean", "(Ljava/lang/String;Z)Z", (void *)get_bool},
@@ -211,8 +243,8 @@ static int register_props(JNIEnv *env) {
          (*env)->RegisterNatives(env, c, methods,
                                  sizeof methods / sizeof methods[0]) == JNI_OK;
 }
-
-static int check_constructors(JNIEnv *env, jobject loader, jmethodID load) {
+static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
+                              jobject objects[2]) {
   if (!register_queue(env) || !register_log(env) || !register_props(env))
     goto failure;
   jclass looper = (*env)->FindClass(env, "android/os/Looper");
@@ -244,6 +276,7 @@ static int check_constructors(JNIEnv *env, jobject loader, jmethodID load) {
     jobject o = (*env)->NewObject(env, cl, init);
     if (!o || (*env)->ExceptionCheck(env))
       goto failure;
+    objects[i] = o;
     const char created[] = "AXE_APP_CONSTRUCTOR_OK\n";
     write(1, created, sizeof created - 1);
   }

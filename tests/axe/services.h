@@ -90,3 +90,179 @@ static int check_context(JNIEnv *e, jobject thread) {
   write(1, done, sizeof done - 1);
   return 1;
 }
+
+// ApplicationInfo metadata belongs to the pinned Aegis release. Reuse the
+// already loaded PathClassLoader when building Android's LoadedApk.
+static int set_string_field(JNIEnv *e, jclass c, jobject o, const char *name,
+                            const char *data) {
+  jfieldID f = (*e)->GetFieldID(e, c, name, "Ljava/lang/String;");
+  if (!f)
+    return 0;
+  jstring v = (*e)->NewStringUTF(e, data);
+  if (!v)
+    return 0;
+  (*e)->SetObjectField(e, o, f, v);
+  return !(*e)->ExceptionCheck(e);
+}
+static int set_int_field(JNIEnv *e, jclass c, jobject o, const char *name,
+                         jint value) {
+  jfieldID f = (*e)->GetFieldID(e, c, name, "I");
+  if (!f)
+    return 0;
+  (*e)->SetIntField(e, o, f, value);
+  return !(*e)->ExceptionCheck(e);
+}
+static jobject app_context(JNIEnv *e, jobject thread, jobject loader,
+                           jobject app) {
+  jclass c = (*e)->FindClass(e, "android/content/pm/ApplicationInfo");
+  if (!c)
+    return NULL;
+  jmethodID ctor = (*e)->GetMethodID(e, c, "<init>", "()V");
+  if (!ctor)
+    return NULL;
+  jobject info = (*e)->NewObject(e, c, ctor);
+  if (!info || (*e)->ExceptionCheck(e))
+    return NULL;
+  const char *package = "com.beemdevelopment.aegis";
+  if (!set_string_field(e, c, info, "dataDir",
+                        "/data/user/0/com.beemdevelopment.aegis") ||
+      !set_string_field(e, c, info, "credentialProtectedDataDir",
+                        "/data/user/0/com.beemdevelopment.aegis") ||
+      !set_string_field(e, c, info, "packageName", package) ||
+      !set_string_field(e, c, info, "processName", package) ||
+      !set_string_field(e, c, info, "className",
+                        "com.beemdevelopment.aegis.AegisApplication") ||
+      !set_string_field(e, c, info, "sourceDir", paths[0]) ||
+      !set_string_field(e, c, info, "publicSourceDir", paths[0]) ||
+      !set_int_field(e, c, info, "uid", getuid()) ||
+      !set_int_field(e, c, info, "minSdkVersion", 23) ||
+      !set_int_field(e, c, info, "targetSdkVersion", 36))
+    return NULL;
+  jclass cc = (*e)->FindClass(e, "android/content/res/CompatibilityInfo");
+  if (!cc)
+    return NULL;
+  jfieldID d =
+      (*e)->GetStaticFieldID(e, cc, "DEFAULT_COMPATIBILITY_INFO",
+                             "Landroid/content/res/CompatibilityInfo;");
+  if (!d)
+    return NULL;
+  jobject compat = (*e)->GetStaticObjectField(e, cc, d);
+  if (!compat)
+    return NULL;
+  jclass loaded = (*e)->FindClass(e, "android/app/LoadedApk");
+  if (!loaded)
+    return NULL;
+  jmethodID init =
+      (*e)->GetMethodID(e, loaded, "<init>",
+                        "(Landroid/app/ActivityThread;Landroid/content/pm/"
+                        "ApplicationInfo;Landroid/content/res/"
+                        "CompatibilityInfo;Ljava/lang/ClassLoader;ZZZ)V");
+  if (!init)
+    return NULL;
+  jobject apk = (*e)->NewObject(e, loaded, init, thread, info, compat, loader,
+                                JNI_FALSE, JNI_TRUE, JNI_FALSE);
+  if (!apk || (*e)->ExceptionCheck(e))
+    return NULL;
+  jfieldID l =
+      (*e)->GetFieldID(e, loaded, "mClassLoader", "Ljava/lang/ClassLoader;");
+  if (!l)
+    return NULL;
+  (*e)->SetObjectField(e, apk, l, loader);
+  if ((*e)->ExceptionCheck(e))
+    return NULL;
+  jclass ctx = (*e)->FindClass(e, "android/app/ContextImpl");
+  if (!ctx)
+    return NULL;
+  jmethodID make =
+      (*e)->GetStaticMethodID(e, ctx, "createAppContext",
+                              "(Landroid/app/ActivityThread;Landroid/app/"
+                              "LoadedApk;)Landroid/app/ContextImpl;");
+  if (!make)
+    return NULL;
+  jobject result = (*e)->CallStaticObjectMethod(e, ctx, make, thread, apk);
+  if (!result || (*e)->ExceptionCheck(e))
+    return NULL;
+  const char done[] = "AXE_APP_CONTEXT_OK\n";
+  write(1, done, sizeof done - 1);
+  jclass application = (*e)->FindClass(e, "android/app/Application");
+  if (!application)
+    return NULL;
+  jmethodID attach = (*e)->GetMethodID(e, application, "attach",
+                                       "(Landroid/content/Context;)V");
+  if (!attach)
+    return NULL;
+  (*e)->CallVoidMethod(e, app, attach, result);
+  if ((*e)->ExceptionCheck(e))
+    return NULL;
+  jmethodID outer = (*e)->GetMethodID(e, ctx, "setOuterContext",
+                                      "(Landroid/content/Context;)V");
+  if (!outer)
+    return NULL;
+  (*e)->CallVoidMethod(e, result, outer, app);
+  if ((*e)->ExceptionCheck(e))
+    return NULL;
+  jfieldID instance =
+      (*e)->GetFieldID(e, loaded, "mApplication", "Landroid/app/Application;");
+  if (!instance)
+    return NULL;
+  (*e)->SetObjectField(e, apk, instance, app);
+  if ((*e)->ExceptionCheck(e))
+    return NULL;
+  jclass at = (*e)->GetObjectClass(e, thread);
+  if (!at)
+    return NULL;
+  jfieldID initial = (*e)->GetFieldID(e, at, "mInitialApplication",
+                                      "Landroid/app/Application;");
+  if (!initial)
+    return NULL;
+  (*e)->SetObjectField(e, thread, initial, app);
+  if ((*e)->ExceptionCheck(e))
+    return NULL;
+  jmethodID current = (*e)->GetMethodID(e, ctx, "getApplicationContext",
+                                        "()Landroid/content/Context;");
+  if (!current)
+    return NULL;
+  jobject own = (*e)->CallObjectMethod(e, result, current);
+  if (!own || (*e)->ExceptionCheck(e) || !(*e)->IsSameObject(e, own, app))
+    return NULL;
+  jmethodID permission =
+      (*e)->GetMethodID(e, ctx, "checkSelfPermission", "(Ljava/lang/String;)I");
+  if (!permission)
+    return NULL;
+  jstring name = (*e)->NewStringUTF(e, "android.permission.STATUS_BAR_SERVICE");
+  if (!name)
+    return NULL;
+  jint result_code = (*e)->CallIntMethod(e, result, permission, name);
+  if ((*e)->ExceptionCheck(e) || result_code != -1)
+    return NULL;
+  const char linked[] = "AXE_APP_ATTACHED\n";
+  write(1, linked, sizeof linked - 1);
+  return result;
+}
+static int check_application(JNIEnv *env, jobject thread, jobject loader,
+                             jobject objects[2]) {
+  jobject base = app_context(env, thread, loader, objects[0]);
+  if (!base)
+    return 0;
+  jclass ct = (*env)->GetObjectClass(env, objects[0]);
+  if (!ct)
+    return 0;
+  jmethodID fetch =
+      (*env)->GetMethodID(env, ct, "getString", "(I)Ljava/lang/String;");
+  if (!fetch)
+    return 0;
+  jstring axe_title =
+      (*env)->CallObjectMethod(env, objects[0], fetch, (jint)0x7f130030);
+  if (!axe_title || (*env)->ExceptionCheck(env))
+    return 0;
+  const char *txt = (*env)->GetStringUTFChars(env, axe_title, NULL);
+  if (!txt)
+    return 0;
+  int mismatch = __builtin_strcmp(txt, "Aegis");
+  (*env)->ReleaseStringUTFChars(env, axe_title, txt);
+  if (mismatch)
+    return 0;
+  const char title_ok[] = "AXE_APP_TITLE_OK\n";
+  write(1, title_ok, sizeof title_ok - 1);
+  return 1;
+}

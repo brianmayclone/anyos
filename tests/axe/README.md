@@ -160,8 +160,9 @@ NativeAllocationRegistry. Resources.getSystem() then loads the framework
 package and applies Android's resource configuration. Expect
 `AXE_RESOURCES_OK`, `AXE_SYSTEM_ASSETS_OK` and `AXE_SYSTEM_RESOURCES_OK`.
 
-The test supports one load of each pinned package, unstyled strings and
-one system asset manager. It does not inflate the main layout or attach
+The test supports one framework package load, two Aegis loads (the
+standalone table test and the application), unstyled strings and four
+asset managers. It does not inflate the main layout or attach
 an Activity. The helper also stages 21 client JARs from SDK
 modules for Android's SystemServiceRegistry.
 
@@ -174,4 +175,18 @@ limit and only handles local objects in this test process. It does not
 publish services across processes or emulate a display server.
 `AXE_SERVICE_MANAGER_OK` confirms the lookup test. `AXE_CONTEXT_OK system`
 confirms that two ActivityThread.getSystemContext calls returned the same
-real system context. An app context and UI are separate steps.
+real system context.
+
+The separate application probe seeds ApplicationInfo from the pinned
+release, gives LoadedApk the same PathClassLoader and creates an Android
+ContextImpl. It calls Application.attach on AegisApplication, verifies
+getApplicationContext identity and checks the title via getString.
+The local ActivityManager endpoint denies Android permission requests
+including STATUS_BAR_SERVICE, even when the guest runs under UID 0.
+The NDK provides the Binder calling identity. Expect `AXE_APP_CONTEXT_OK`,
+`AXE_APP_ATTACHED` and `AXE_APP_TITLE_OK`.
+
+A data directory name in ApplicationInfo grants no access to the guest
+filesystem. The test stops before Application.onCreate. A separate probe
+reached SharedPreferences, where credential-protected app storage and
+the Android user service are still required.
