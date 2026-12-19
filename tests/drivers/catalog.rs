@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Host-side checks of the kernel's native class and external package rules.
 extern crate alloc;
+#[allow(dead_code)]
+#[path = "../../kernel/src/drivers/kdrv/abi.rs"]
+mod abi;
 #[path = "../../kernel/src/drivers/kdrv/catalog.rs"]
 mod catalog;
 #[path = "../../drivers/usb/class.rs"]
@@ -54,5 +57,45 @@ fn interfaces_have_independent_probe_candidates() {
     ] {
         assert_eq!(Class::identify(triple.0, triple.1, triple.2), kind);
         assert!(kind.name().len() < 20);
+    }
+}
+
+#[test]
+fn legacy_packages_defer_to_image_and_explicit_abi_must_match() {
+    let legacy = catalog::parse("exec=d\nmatch=1:2").unwrap();
+    assert!(legacy.accepts_image(1) && legacy.accepts_image(2));
+    let explicit = catalog::parse("exec=d\nmatch=1:2\nabi=1.0").unwrap();
+    assert!(explicit.accepts_image(1));
+    assert!(!explicit.accepts_image(2));
+    #[cfg(target_arch = "x86_64")]
+    {
+        let sample = catalog::parse(include_str!(
+            "../../examples/drivers/pci_identity/Info.conf"
+        ))
+        .unwrap();
+        assert!(sample.accepts_image(2));
+        assert!(!sample.accepts_image(1));
+    }
+}
+
+#[test]
+fn unsupported_incomplete_and_conflicting_metadata_is_skipped() {
+    for metadata in [
+        "schema=3",
+        "schema=2\nabi=2",
+        "schema=2\narch=x86_64",
+        "arch=aarch64",
+        "abi=2.1",
+        "abi=3",
+        "abi=",
+        "abi=1\nabi=2",
+        "arch=x86_64\narch=x86_64",
+        "schema=1\nschema=1",
+        "exec=second",
+    ] {
+        assert!(
+            catalog::parse(&format!("exec=d\nmatch=1:2\n{metadata}")).is_none(),
+            "{metadata}"
+        );
     }
 }

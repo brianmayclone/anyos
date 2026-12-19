@@ -29,7 +29,7 @@ Der [xHCI-Test](../tests/drivers/xhci.py) prüft Tastatur, Maus, Tablet und zwei
 
 ## Geplanter Ausbau des Paketkatalogs
 
-Ein Paket besteht weiterhin aus einem Verzeichnis mit `Info.conf`, einem KDRV-Abbild und optionaler Firmware. Das Manifest ist die einzige Quelle für Gerätezuordnungen. Das Beispiel für den Piloten verwendet die bestehende Regel `match` und die vorgeschlagenen Felder `schema`, `id`, `arch` und `abi`.
+Ein Paket besteht weiterhin aus einem Verzeichnis mit `Info.conf`, einem KDRV-Abbild und optionaler Firmware. Das Manifest ist die einzige Quelle für Gerätezuordnungen. Für `schema=2` sind `arch=x86_64` und die Aufruf-ABI erforderlich. Der Loader unterstützt `abi=1.0` und `abi=2.0`. Bei einem Widerspruch zum Binärkopf überspringt er das Paket vor der Speicherzuordnung und versucht den nächsten Kandidaten. Ältere Manifeste ohne Versionsangaben verwenden weiterhin die ABI aus dem Binärkopf. Das Feld `id` ist für den Paketindex vorgesehen.
 
 ```ini
 schema=2

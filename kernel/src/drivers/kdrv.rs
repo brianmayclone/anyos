@@ -260,15 +260,19 @@ impl Drop for PendingImage {
 /// Validate, relocate, map and probe exactly one device instance.
 fn load_kdrv(
     bundle: &str,
-    exec: &str,
+    info: &catalog::DriverBundleInfo,
     dev: &PciDevice,
 ) -> Result<(DriverExports, String), &'static str> {
     use crate::memory::{address::VirtAddr, physical, physmap, virtual_mem};
+    let exec = info.exec.as_str();
     let path = alloc::format!("{}/{}", bundle, exec);
     let mut data = crate::fs::vfs::read_file_to_vec(&path).map_err(|_| "read failed")?;
     let mut next = NEXT_KDRV_VA.lock();
     let base = *next;
     let layout = image::prepare(&mut data, base, KDRV_LOAD_END)?;
+    if !info.accepts_image(layout.abi) {
+        return Err("manifest and image ABI differ");
+    }
     let end = base + layout.pages as u64 * PAGE_SIZE;
     *next = end;
     drop(next);
@@ -526,7 +530,7 @@ pub fn probe_external_drivers() {
                 pci_dev.device_id
             );
 
-            let (exports, driver_name) = match load_kdrv(bundle_path, &info.exec, pci_dev) {
+            let (exports, driver_name) = match load_kdrv(bundle_path, info, pci_dev) {
                 Ok(driver) => driver,
                 Err(error) => {
                     crate::serial_verbose_println!("  KDRV: {}: {}", bundle_path, error);

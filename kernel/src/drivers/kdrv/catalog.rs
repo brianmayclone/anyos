@@ -17,6 +17,7 @@ enum DriverMatchRule {
 pub(super) struct DriverBundleInfo {
     pub(super) exec: String,
     pub(super) driver_type_str: String,
+    required_abi: Option<u32>,
     match_rules: Vec<DriverMatchRule>,
 }
 
@@ -24,6 +25,9 @@ pub(super) struct DriverBundleInfo {
 pub(super) fn parse(text: &str) -> Option<DriverBundleInfo> {
     let mut exec: Option<String> = None;
     let mut dtype = String::new();
+    let mut schema = None;
+    let mut arch = None;
+    let mut required_abi = None;
     let mut matches = Vec::new();
 
     for line in text.split('\n') {
@@ -34,12 +38,29 @@ pub(super) fn parse(text: &str) -> Option<DriverBundleInfo> {
         if let Some(idx) = line.find('=') {
             let key = line[..idx].trim();
             let val = line[idx + 1..].trim();
-            if val.is_empty() {
-                continue;
+            if val.is_empty()
+                && matches!(
+                    key,
+                    "exec" | "type" | "schema" | "arch" | "abi" | "match" | "match_class"
+                )
+            {
+                return None;
             }
 
             match key {
-                "exec" => exec = Some(String::from(val)),
+                "schema" if schema.is_none() && matches!(val, "1" | "2") => schema = Some(val),
+                "arch" if arch.is_none() && val == "x86_64" && cfg!(target_arch = "x86_64") => {
+                    arch = Some(val)
+                }
+                "abi" if required_abi.is_none() => {
+                    required_abi = Some(match val {
+                        "1" | "1.0" => super::abi::KDRV_ABI_VERSION,
+                        "2" | "2.0" => super::abi::ABI_V2,
+                        _ => return None,
+                    });
+                }
+                "exec" if exec.is_none() => exec = Some(String::from(val)),
+                "schema" | "arch" | "abi" | "exec" => return None,
                 "type" => dtype = String::from(val),
                 "match" => {
                     // Format: "VVVV:DDDD" (vendor:device in hex)
@@ -76,6 +97,10 @@ pub(super) fn parse(text: &str) -> Option<DriverBundleInfo> {
         }
     }
 
+    // A legacy manifest can defer ABI selection to the binary header.
+    if schema == Some("2") && (arch.is_none() || required_abi.is_none()) {
+        return None;
+    }
     let exec_name = exec?;
 
     // Security: exec must be a plain filename — no path separators or ".."
@@ -90,11 +115,16 @@ pub(super) fn parse(text: &str) -> Option<DriverBundleInfo> {
     Some(DriverBundleInfo {
         exec: exec_name,
         driver_type_str: dtype,
+        required_abi,
         match_rules: matches,
     })
 }
 
 impl DriverBundleInfo {
+    pub(super) fn accepts_image(&self, abi: u32) -> bool {
+        self.required_abi.map_or(true, |required| required == abi)
+    }
+
     /// Specific IDs outrank interface triples, then generic class pairs.
     pub(super) fn rank(&self, id: (u16, u16), kind: (u8, u8, u8)) -> Option<u8> {
         self.match_rules

@@ -80,6 +80,10 @@ def test_driver(args, tmp):
     # Category order is deterministic even when readdir order is not.
     # The failing module maps the same number of pages as the valid one.
     shutil.copyfile(sample / "Info.conf", manifest)
+    mismatch = drivers / "gpu/Mismatch.ddv"
+    shutil.copytree(sample, mismatch)
+    metadata = mismatch / "Info.conf"
+    metadata.write_text(metadata.read_text().replace("abi=2.0", "abi=1.0"))
     bad = drivers / "storage/Invalid.ddv"
     shutil.copytree(sample, bad)
     with (bad / "driver.kdrv").open("r+b") as output:
@@ -90,13 +94,15 @@ def test_driver(args, tmp):
     make_image(args, root, tmp / "matched.img", "matched")
     with desktop(args, extra_devices=DEVICES) as (guest, _):
         log = guest.log.read_bytes()
+        check(log.count(b"Mismatch.ddv: manifest and image ABI differ") == 2,
+              "manifest ABI mismatch not rejected")
         check(log.count(b"Invalid.ddv: unsupported KDRV") == 2, "wrong ABI not rejected")
         check(log.count(b"Decline.ddv init returned -2") == 2, "failed probe not retried")
         check(log.count(b"pci_identity: config ID verified") == 2, "missing PCI probes")
         check(b"Duplicate.ddv" not in log, "duplicate driver bound")
         addresses = re.findall(rb"KDRV: mapped .*?\.ddv/driver.kdrv at (0x[0-9a-f]+)", log)
-        check(len(addresses) == 4 and addresses[0] == addresses[1] == addresses[2]
-              and addresses[2] != addresses[3], f"wrong reuse or instance layout {addresses!r}")
+        check(len(addresses) == 4 and addresses[0] == addresses[1] and addresses[2] == addresses[3]
+              and addresses[0] != addresses[2], f"wrong reuse or instance layout {addresses!r}")
         devices = guest.command("ai devices", 30)
         check(b"PCI 1b36:0005" not in devices, "stale advisory")
         out = guest.command("probe", 30)
