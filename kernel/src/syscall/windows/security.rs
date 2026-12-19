@@ -22,6 +22,7 @@ pub(super) enum Kind {
     Port,
     Service,
     Thread,
+    Section,
 }
 
 impl Kind {
@@ -32,6 +33,7 @@ impl Kind {
             Self::Port => 0x1f0001,
             Self::Service => 0xf01ff,
             Self::Thread => 0x1fffff,
+            Self::Section => 0xf001f,
         }
     }
 
@@ -45,6 +47,18 @@ impl Kind {
         let mut mask = bits & 0x0fff_ffff;
         if bits & 0x1000_0000 != 0 {
             mask |= self.all();
+        }
+        if self == Self::Section {
+            if bits & 0x8000_0000 != 0 {
+                mask |= READ_CONTROL | 5; // SECTION_QUERY | SECTION_MAP_READ
+            }
+            if bits & 0x4000_0000 != 0 {
+                mask |= READ_CONTROL | 2; // SECTION_MAP_WRITE
+            }
+            if bits & 0x2000_0000 != 0 {
+                mask |= READ_CONTROL | 8; // SECTION_MAP_EXECUTE
+            }
+            return mask;
         }
         if self == Self::Thread {
             if bits & 0x8000_0000 != 0 {
@@ -202,7 +216,34 @@ impl Policy {
         }
         let header = copy_user_bytes(sd, 20, 20).ok_or(INVALID_DESCRIPTOR)?;
         let control = u16::from_le_bytes([header[2], header[3]]);
-        if header[0] != 1 || header[1] != 0 || control & 0x8000 == 0 {
+        if header[0] != 1 || header[1] != 0 {
+            return Err(INVALID_DESCRIPTOR);
+        }
+        if control & 0x8000 == 0 && kind == Kind::Section {
+            // Absolute SECURITY_DESCRIPTOR stores four native pointers
+            // after the aligned header. Copy once before following the DACL.
+            let narrow = crate::task::scheduler::current_thread_abi()
+                == crate::task::abi::AbiPersonality::WindowsI386;
+            let slot = if narrow { 4 } else { 8 };
+            let bytes = copy_user_bytes(sd, slot * 5, 40).ok_or(INVALID_DESCRIPTOR)?;
+            if bytes[..4] != header[..4] {
+                return Err(INVALID_DESCRIPTOR);
+            }
+            if control & !0x150c != 0 || bytes[slot..4 * slot].iter().any(|b| *b != 0) {
+                return Err(NOT_SUPPORTED);
+            }
+            let mut raw = [0; 8];
+            raw[..slot].copy_from_slice(&bytes[4 * slot..]);
+            let acl = u64::from_le_bytes(raw);
+            if acl == 0 {
+                return Ok(Self::default());
+            }
+            if control & 4 == 0 || acl % 4 != 0 {
+                return Err(INVALID_DESCRIPTOR);
+            }
+            return Self::capture_acl(acl, kind, 0);
+        }
+        if control & 0x8000 == 0 {
             return Err(INVALID_DESCRIPTOR);
         }
         // Only the default owner and primary group are supported.
@@ -232,6 +273,10 @@ impl Policy {
             return Err(INVALID_DESCRIPTOR);
         }
         let acl = sd.checked_add(offset as u64).ok_or(INVALID_DESCRIPTOR)?;
+        Self::capture_acl(acl, kind, port_integrity)
+    }
+
+    fn capture_acl(acl: u64, kind: Kind, port_integrity: u32) -> Result<Self, u32> {
         let size = acl
             .checked_add(2)
             .and_then(read_user_u16)

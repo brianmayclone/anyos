@@ -20,6 +20,10 @@ fn pair(hi: u64, lo: u64) -> u64 {
 }
 
 pub(super) struct Section {
+    // Keep the descriptor on the object, as for events and mutexes.
+    // The creator receives a full-access handle. Only a new open would
+    // evaluate this DACL. Named opens are not supported for sections yet.
+    _policy: security::Policy,
     data: vfs::shm::Object,
     writer: Option<Writer>,
     writable: bool,
@@ -51,9 +55,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
     }
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let (descriptor, inherit) = security::attributes(regs.rdx)?;
-    if descriptor != 0 {
-        return Err(50);
-    }
+    let policy = security::Policy::capture(descriptor, security::Kind::Section)?;
     let limit = pair(regs.r9, stack_arg(regs, 5).ok_or(87u32)?);
     let invalid_handle = if narrow { u32::MAX as u64 } else { u64::MAX };
     let writable = protection == 4;
@@ -66,6 +68,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
         file_section(regs.r10, limit, writable)?
     };
     let section = Arc::new(Section {
+        _policy: policy,
         data,
         writer,
         writable,
@@ -152,6 +155,8 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
             return None;
         }
     };
+    // MapViewOfFile uses the existing handle. All current duplicates
+    // and inherited handles retain its access and protection ceiling.
     if offset % GRANULARITY != 0 || bytes == 0 || bytes > remain {
         write_user_u32(last_error_address(), 87);
         return None;

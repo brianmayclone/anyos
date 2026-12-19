@@ -235,6 +235,27 @@ void mainCRTStartup(void) {
 
   file = CreateFileA(path, 0xc0000000, 0, 0, 3, 0, 0);
   struct { DWORD size; void *descriptor; int inherit; } sa = {sizeof sa, 0, 1};
+  // Self-relative descriptor with one GENERIC_READ allow ACE for Everyone.
+  static DWORD section_sd[] = {0x80040001, 0, 0, 0, 20, 0x001c0002, 1,
+                             0x00140000, 0x80000000, 0x0101, 0x01000000, 0};
+  sa.descriptor = section_sd;
+  section = CreateFileMappingA(file, &sa, 4, 0, 0, 0);
+  // The creator can map its own writable file. A DACL controls later
+  // opens, not views through an already granted handle.
+  if (!section || !(view = MapViewOfFile(section, 2, 0, 0, 0)) ||
+      !UnmapViewOfFile(view) || !CloseHandle(section)) ExitProcess(244);
+  section_sd[8] = 0x10000000;
+  section = CreateFileMappingA(file, &sa, 2, 0, 0, 0);
+  if (!section || MapViewOfFile(section, 2, 0, 0, 0) || GetLastError() != 5 ||
+      !CloseHandle(section)) ExitProcess(246);
+  static struct { DWORD header; void *owner, *group, *sacl, *dacl; } absolute = {
+      0x40001, 0, 0, 0, section_sd + 5
+  };
+  sa.descriptor = &absolute;
+  section_sd[5] = 0x00040002;
+  if (CreateFileMappingA(file, &sa, 4, 0, 0, 0) || GetLastError() != 1336)
+    ExitProcess(245);
+  section_sd[5] = 0x001c0002;
   section = CreateFileMappingA(file, &sa, 4, 0, 0, 0);
   char *edit = (char *)MapViewOfFile(section, 2, 0, 0, 0);
   view = MapViewOfFile(section, 4, 0, 0, 0);
