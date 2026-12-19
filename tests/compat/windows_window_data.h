@@ -62,7 +62,13 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
         return 0;
     uintptr_t dc = get_dc(h);
     uintptr_t face = font(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, L"Segoe UI");
+    uintptr_t (*current)(uintptr_t, unsigned) = GetProcAddress(gdi, "GetCurrentObject");
+    if (!current || !current(dc, 1) || !current(dc, 2) || current(0, 6) || current(dc, 0xffff))
+        return 0;
+    uintptr_t before = current(dc, 6);
     uintptr_t old = select(dc, face);
+    if (!before || before != old || current(dc, 6) != face || destroy(face))
+        return 0;
     int (*query_w)(uintptr_t, int, void *) = GetProcAddress(gdi, "GetObjectW");
     int (*query_a)(uintptr_t, int, void *) = GetProcAddress(gdi, "GetObjectA");
     unsigned data[24];

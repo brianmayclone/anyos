@@ -410,6 +410,20 @@ EXPORT int DeleteObject(Handle id) {
   o->kind = NONE;
   return 1;
 }
+// Win32 OBJ_* values differ from our private selection indices. A display
+// backing store is not an application-selectable HBITMAP.
+EXPORT Handle GetCurrentObject(Handle id, unsigned type) {
+  Context *d = context(id);
+  if (!d)
+    return 0;
+  switch (type) {
+  case 1: return d->selected[PEN]->id;
+  case 2: return d->selected[BRUSH]->id;
+  case 6: return d->selected[FONT]->id;
+  case 7: return d->screen || d->window ? 0 : d->selected[BITMAP]->id;
+  default: return 0;
+  }
+}
 EXPORT Handle SelectObject(Handle id, Handle obj) {
   Context *d = context(id);
   Object *o = object(obj);

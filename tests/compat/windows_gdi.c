@@ -158,7 +158,12 @@ int main(void) {
   assert(GetRgnBox(r, &bounds) == 1 && !bounds.left && !bounds.bottom);
   assert(DeleteObject(other_region) && DeleteObject(r) && !GetRgnBox(r, &bounds));
   Handle small = CreateCompatibleBitmap(window, 3, 2);
+  assert(GetCurrentObject(a, 1) == GetStockObject(7) && GetCurrentObject(a, 2) == GetStockObject(0));
+  assert(GetCurrentObject(a, 6) == GetStockObject(13) && !GetCurrentObject(a, 3));
+  assert(!GetCurrentObject(0, 7) && !GetCurrentObject(window, 7));
+  Handle original = GetCurrentObject(a, 7);
   Handle a0 = SelectObject(a, small);
+  assert(original && a0 == original && GetCurrentObject(a, 7) == small && GetCurrentObject(b, 7) == original);
   assert(GetClipBox(a, &clip_bounds) == 2 && clip_bounds.right == 3 && clip_bounds.bottom == 2);
   assert(a0 && !DeleteObject(small) && !SelectObject(b, small));
   Handle red = CreateSolidBrush(255);

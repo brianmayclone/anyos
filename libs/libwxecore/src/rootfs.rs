@@ -1774,6 +1774,7 @@ gdi32.dll!SetDCPenColor=forward:wxegdi.dll!SetDCPenColor
 gdi32.dll!GetObjectA=forward:wxegdi.dll!GetObjectA
 gdi32.dll!GetObjectW=forward:wxegdi.dll!GetObjectW
 gdi32.dll!GetStockObject=forward:wxegdi.dll!GetStockObject
+gdi32.dll!GetCurrentObject=forward:wxegdi.dll!GetCurrentObject
 gdi32.dll!SelectObject=forward:wxegdi.dll!SelectObject
 gdi32.dll!DeleteObject=forward:wxegdi.dll!DeleteObject
 gdi32.dll!CreateSolidBrush=forward:wxegdi.dll!CreateSolidBrush
