@@ -354,7 +354,7 @@ pub(crate) fn test_zero_stream(ctx: &mut crate::kunit::TestContext) {
         disk_id: 0,
         hint_offset: 0,
         hint_cluster: 0,
-        runs: Vec::new(),
+        runs: Default::default(),
     };
     let mut buf = [0xaa; 8];
     ctx.expect_eq(

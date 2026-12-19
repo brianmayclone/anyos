@@ -3,6 +3,7 @@
 //! Designed to coexist with the FAT16 driver — VFS auto-detects which to use.
 
 mod overwrite;
+mod runs;
 mod swap;
 mod timestamps;
 use crate::fs::timestamps::{FileTimes, TimeUpdate};
@@ -511,7 +512,7 @@ pub struct ExFatFs {
 pub struct ExFatReadPlan {
     zero_filled: bool,
     /// Contiguous (absolute_lba, sector_count) runs covering the file.
-    pub runs: Vec<(u32, u32)>,
+    pub runs: runs::Runs,
     /// File offset of the first byte covered by `runs`, rounded down to a
     /// cluster boundary. Full-file plans use zero.
     pub base_offset: u64,
@@ -544,7 +545,7 @@ impl ExFatReadPlan {
         let mut buf = vec![0u8; total_sector_bytes];
         let mut offset = 0usize;
 
-        for &(abs_lba, sector_count) in &self.runs {
+        for &(abs_lba, sector_count) in self.runs.iter() {
             let bytes = sector_count as usize * 512;
             if !disk_read_sectors(
                 self.disk_id,
@@ -603,7 +604,7 @@ impl ExFatReadPlan {
         let mut copied = 0usize;
         let mut run_file_start = self.base_offset;
 
-        for &(abs_lba, sector_count) in &self.runs {
+        for &(abs_lba, sector_count) in self.runs.iter() {
             let run_bytes = sector_count as u64 * 512;
             let run_file_end = run_file_start + run_bytes;
 
@@ -679,7 +680,7 @@ impl ExFatReadPlan {
 
         let mut run_file_start = self.base_offset;
 
-        for &(abs_lba, sector_count) in &self.runs {
+        for &(abs_lba, sector_count) in self.runs.iter() {
             let run_bytes = sector_count as u64 * 512;
             let run_file_end = run_file_start + run_bytes;
 
@@ -2758,7 +2759,7 @@ impl ExFatFs {
         let (start_cluster, contiguous) = decode_inode(inode);
         let zero_filled = self.is_unwritten(start_cluster);
         let spc = self.sectors_per_cluster();
-        let mut runs = Vec::new();
+        let mut runs = runs::Runs::default();
 
         if zero_filled || file_size == 0 || start_cluster < 2 {
             return ExFatReadPlan {
@@ -2782,7 +2783,7 @@ impl ExFatFs {
                     // Corrupt start cluster: file is unreadable. Return an empty
                     // plan (short read upstream) rather than panicking.
                     return ExFatReadPlan {
-                        runs: Vec::new(),
+                        runs: runs::Runs::default(),
                         base_offset: 0,
                         zero_filled,
                         file_size,
@@ -2852,7 +2853,7 @@ impl ExFatFs {
         let zero_filled = self.is_unwritten(start_cluster);
         let spc = self.sectors_per_cluster();
         let cs = self.cluster_size() as u64;
-        let mut runs = Vec::new();
+        let mut runs = runs::Runs::default();
 
         if zero_filled || file_size == 0 || start_cluster < 2 || len == 0 || offset >= file_size {
             return ExFatReadPlan {
@@ -2898,7 +2899,7 @@ impl ExFatFs {
                 Ok(l) => l,
                 Err(_) => {
                     return ExFatReadPlan {
-                        runs: Vec::new(),
+                        runs: runs::Runs::default(),
                         base_offset,
                         zero_filled,
                         file_size,
@@ -3003,7 +3004,7 @@ impl ExFatFs {
         let heap = self.partition_start_lba + self.cluster_heap_offset;
         let spc = self.sectors_per_cluster();
         let cache = unsafe { &mut *self.cluster_cache.get() };
-        for &(lba, sectors) in &plan.runs {
+        for &(lba, sectors) in plan.runs.iter() {
             let first = (lba - heap) / spc + 2;
             for i in 0..sectors / spc {
                 cache.invalidate(first + i);
