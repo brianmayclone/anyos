@@ -181,26 +181,25 @@ impl StatusIcon {
     /// changes and reuse the scaled raster on unrelated menu redraws.
     pub(super) fn refresh_raster(&mut self) {
         let size = status_icon_size() as u32;
-        if size == 16 {
-            self.scaled.clear();
-            return;
-        }
         let count = (size * size) as usize;
-        if self.scaled.len() == count {
+        if self.scaled.len() == count { return; }
+        self.scaled.resize(count, 0);
+        let (w,h) = super::layout::artwork_size(&self.pixels, size);
+        if w == 0 { return; }
+        if !libimage_client::trim_and_scale(&self.pixels, 16, 16, &mut self.scaled, w, h) {
+            self.scaled.clear();
             return;
         }
-        self.scaled.resize(count, 0);
-        if !libimage_client::scale_image(
-            &self.pixels,
-            16,
-            16,
-            &mut self.scaled,
-            size,
-            size,
-            libimage_client::MODE_COVER,
-        ) {
-            self.scaled.clear();
+        // Expand tightly packed rows in reverse, retaining transparent margins.
+        let (dx,dy) = ((size-w)/2,(size-h)/2);
+        for y in (0..h).rev() {
+            let from = (y*w) as usize;
+            let to = ((y+dy)*size+dx) as usize;
+            self.scaled.copy_within(from..from+w as usize,to);
+            self.scaled[to-dx as usize..to].fill(0);
+            self.scaled[to+w as usize..((y+dy+1)*size) as usize].fill(0);
         }
+        self.scaled[..(dy*size) as usize].fill(0);
     }
 }
 

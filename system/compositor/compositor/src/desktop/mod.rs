@@ -79,23 +79,6 @@ pub(crate) fn read_file_bounded(path: &str, max_size: usize) -> Option<Vec<u8>> 
     }
 }
 
-fn scale_logo_rgba(src: &[u32], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u32> {
-    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
-        return Vec::new();
-    }
-    let mut dst = vec![0u32; (dst_w * dst_h) as usize];
-    for dy in 0..dst_h {
-        let sy = ((dy as u64) * (src_h as u64) / (dst_h as u64)).min((src_h - 1) as u64) as u32;
-        let src_row = (sy * src_w) as usize;
-        let dst_row = (dy * dst_w) as usize;
-        for dx in 0..dst_w {
-            let sx = ((dx as u64) * (src_w as u64) / (dst_w as u64)).min((src_w - 1) as u64) as u32;
-            dst[dst_row + dx as usize] = src[src_row + sx as usize];
-        }
-    }
-    dst
-}
-
 // ── Desktop ────────────────────────────────────────────────────────────────
 
 pub struct Desktop {
@@ -217,9 +200,7 @@ pub struct Desktop {
     /// Set by the system menu, consumed by the management loop.
     pub(crate) shutdown_mode: u8,
 
-    /// Keep the originals for live rescaling without I/O on the render lock.
-    logo_sources: [Vec<u32>; 2],
-    logo_source_size: (u32, u32),
+    logo_renderer: bool,
     /// Menu logo (white variant for dark mode, ARGB pixels).
     pub(crate) logo_white: Vec<u32>,
     /// Menu logo (black variant for light mode, ARGB pixels).
@@ -345,8 +326,7 @@ impl Desktop {
             frame_ack_queue: Vec::new(),
             logout_requested: false,
             shutdown_mode: 0,
-            logo_sources: [Vec::new(), Vec::new()],
-            logo_source_size: (0, 0),
+            logo_renderer: false,
             logo_white: Vec::new(),
             logo_black: Vec::new(),
             logo_w: 0,
@@ -501,101 +481,27 @@ impl Desktop {
         self.compositor.damage_all();
     }
 
-    /// Load menu logo PNGs from /System/media/ and scale to fit the menubar.
     fn load_menu_logos(&mut self) {
-        anyos_std::println!("compositor: load_menu_logos begin");
-        self.load_one_logo("/System/media/menulogo_white.png", true);
-        self.load_one_logo("/System/media/menulogo_black.png", false);
+        self.logo_renderer = libsvg_client::init();
         self.rescale_menu_logos();
-        anyos_std::println!("compositor: load_menu_logos done");
     }
 
-    fn load_one_logo(&mut self, path: &str, is_white: bool) {
-        anyos_std::println!("compositor: load_logo read '{}'", path);
-        let Some(data) = read_file_bounded(path, 32 * 1024) else {
-            return;
-        };
-
-        anyos_std::println!(
-            "compositor: load_logo decode '{}' ({} bytes)",
-            path,
-            data.len()
-        );
-        #[cfg(target_arch = "aarch64")]
-        let (pixels, src_w, src_h) = match minipng::decode_png_argb32(&data) {
-            Some(decoded) => decoded,
-            None => return,
-        };
-        #[cfg(not(target_arch = "aarch64"))]
-        let (pixels, src_w, src_h) = {
-            let exports = libimage_client::raw::exports();
-            anyos_std::println!(
-                "compositor: libimage exports magic={:02x}{:02x}{:02x}{:02x} ver={} num={} probe={:#x} decode={:#x} scale={:#x}",
-                exports.magic[0], exports.magic[1], exports.magic[2], exports.magic[3],
-                exports.version,
-                exports.num_exports,
-                exports.image_probe as usize,
-                exports.image_decode as usize,
-                exports.scale_image as usize,
-            );
-            anyos_std::println!(
-                "compositor: load_logo probe '{}' ({} bytes)",
-                path,
-                data.len()
-            );
-            let info = match libimage_client::probe(&data) {
-                Some(i) => i,
-                None => return,
-            };
-            let src_w = info.width;
-            let src_h = info.height;
-            let pixel_count = (src_w * src_h) as usize;
-            if pixel_count == 0 || pixel_count > 4096 {
-                return;
-            }
-
-            let mut pixels = vec![0u32; pixel_count];
-            let mut scratch = vec![0u8; info.scratch_needed as usize];
-            anyos_std::println!(
-                "compositor: load_logo decode '{}' ({}x{}, scratch={})",
-                path,
-                src_w,
-                src_h,
-                info.scratch_needed
-            );
-            if libimage_client::decode(&data, &mut pixels, &mut scratch).is_err() {
-                return;
-            }
-            (pixels, src_w, src_h)
-        };
-        let pixel_count = (src_w * src_h) as usize;
-        if pixel_count == 0 || pixel_count > 4096 {
-            return;
-        }
-
-        if self.logo_source_size != (0, 0) && self.logo_source_size != (src_w, src_h) {
-            return;
-        }
-        self.logo_source_size = (src_w, src_h);
-        self.logo_sources[is_white as usize] = pixels;
-    }
-
+    /// Keep the vector source in the executable. No I/O while changing scale.
     fn rescale_menu_logos(&mut self) {
-        let (w, h) = self.logo_source_size;
-        if h == 0 || self.logo_h == scale(14) {
+        let h = scale(14);
+        if !self.logo_renderer || self.logo_h == h { return; }
+        let w = (h * 28 + 11) / 22;
+        let mut mask = vec![0; (w*h) as usize];
+        if !libsvg_client::render_to_size(include_bytes!("menulogo.svg"), &mut mask, w, h, 0) {
             return;
         }
-        self.logo_h = scale(14);
-        self.logo_w = ((w * self.logo_h + h / 2) / h).max(1);
-        let resize = |pixels: &[u32]| {
-            if pixels.is_empty() {
-                Vec::new()
-            } else {
-                scale_logo_rgba(pixels, w, h, self.logo_w, self.logo_h)
-            }
-        };
-        self.logo_black = resize(&self.logo_sources[0]);
-        self.logo_white = resize(&self.logo_sources[1]);
+        self.logo_w = w;
+        self.logo_h = h;
+        self.logo_black = mask.iter().map(|p| p & 0xff000000).collect();
+        for p in &mut mask {
+            *p |= 0x00ffffff;
+        }
+        self.logo_white = mask;
     }
 
     // ── Wallpaper ──────────────────────────────────────────────────────

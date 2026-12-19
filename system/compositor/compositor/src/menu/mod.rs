@@ -2,6 +2,7 @@
 
 mod dropdown;
 mod layout;
+#[path = "../../../shared/src/panel.rs"]
 mod panel;
 pub(crate) mod rendering;
 pub(crate) mod types;

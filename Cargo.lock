@@ -737,6 +737,7 @@ dependencies = [
  "libgpu",
  "libimage_client",
  "librender_client",
+ "libsvg_client",
 ]
 
 [[package]]

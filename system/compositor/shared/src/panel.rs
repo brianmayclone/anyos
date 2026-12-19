@@ -1,6 +1,8 @@
-//! A dropdown owns its transparent layer. Resolve the one-pixel stroke and
+//! A panel owns its transparent layer. Resolve the one-pixel stroke and
 //! interior together so coverage is applied only once at the silhouette.
-use crate::compositor::corners::arc;
+#[allow(dead_code)]
+#[path = "../../../../libs/librender/src/coverage.rs"]
+mod arc;
 
 pub(super) fn paint(
     pixels: &mut [u32],

@@ -46,131 +46,25 @@ const INPUTMON_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
 );
 const INPUTMON_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("inputmon", &INPUTMON_MANIFEST);
 
-// ── Minimal 5x7 bitmap font for tray icon ────────────────────────────────────
-
-static MINI_FONT: [[u8; 7]; 26] = [
-    [
-        0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-    ],
-    [
-        0b11110, 0b10001, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110,
-    ],
-    [
-        0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
-    ],
-    [
-        0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100,
-    ],
-    [
-        0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
-    ],
-    [
-        0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
-    ],
-    [
-        0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110,
-    ],
-    [
-        0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-    ],
-    [
-        0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-    ],
-    [
-        0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100,
-    ],
-    [
-        0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
-    ],
-    [
-        0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
-    ],
-    [
-        0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
-    ],
-    [
-        0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
-    ],
-    [
-        0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-    ],
-    [
-        0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
-    ],
-    [
-        0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
-    ],
-    [
-        0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
-    ],
-    [
-        0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
-    ],
-    [
-        0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
-    ],
-    [
-        0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-    ],
-    [
-        0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
-    ],
-    [
-        0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010,
-    ],
-    [
-        0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
-    ],
-    [
-        0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
-    ],
-    [
-        0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
-    ],
-];
-
-fn draw_mini_char(pixels: &mut [u32; 256], x0: usize, y0: usize, ch: u8, color: u32) {
-    let c = ch.to_ascii_uppercase();
-    if c < b'A' || c > b'Z' {
-        return;
-    }
-    let idx = (c - b'A') as usize;
-    let glyph = &MINI_FONT[idx];
-    for (dy, &row) in glyph.iter().enumerate() {
-        for dx in 0..5usize {
-            if row & (1 << (4 - dx)) != 0 {
-                let px = x0 + dx;
-                let py = y0 + dy;
-                if px < 16 && py < 16 {
-                    pixels[py * 16 + px] = color;
-                }
-            }
-        }
-    }
-}
-
-// ── Icon drawing ─────────────────────────────────────────────────────────────
-
 fn draw_layout_icon(
     pixels: &mut [u32; 256],
     layouts: &[anyos_std::kbd::LayoutInfo],
     current_id: u32,
 ) {
-    for p in pixels.iter_mut() {
-        *p = 0;
+    pixels.fill(0);
+    let dark = anyos_std::ui::window::get_theme() == 0;
+    let (tile, ink) = if dark { (0xffe6e6ec,0xff292932) } else { (0xff34343b,0xfff9f9ff) };
+    let code = core::str::from_utf8(find_label(layouts, current_id)).unwrap_or("?");
+    let label = code.get(..2).unwrap_or(code);
+    let mut surface = tray::Surface::icon(pixels);
+    surface.fill_rounded_rect_aa(0, 1, 16, 14, 3, tile);
+    let mut size = 10;
+    while size > 7 && surface.text_width(1, size, label) > 14 {
+        size -= 1;
     }
-    let ink = if anyos_std::ui::window::get_theme() == 0 {
-        0xFFE0E0E0
-    } else {
-        0xFF20232A
-    };
-    let label = find_label(layouts, current_id);
-    if label.len() >= 1 {
-        draw_mini_char(pixels, 2, 5, label[0], ink);
-    }
-    if label.len() >= 2 {
-        draw_mini_char(pixels, 9, 5, label[1], ink);
-    }
+    let x = (16 - surface.text_width(1, size, label) as i32) / 2;
+    let y = anyos_std::ui::window::font_caption_y(16, 1, size);
+    surface.text(x, y, ink, 1, size, label);
 }
 
 fn find_label(layouts: &[anyos_std::kbd::LayoutInfo], id: u32) -> &[u8] {

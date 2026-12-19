@@ -18,12 +18,7 @@ fn keep_short_titles_and_reserve_the_status_area() {
 
 #[path = "../libs/librender/src/coverage.rs"]
 pub mod coverage;
-mod compositor {
-    pub mod corners {
-        pub use crate::coverage as arc;
-    }
-}
-#[path = "../system/compositor/compositor/src/menu/panel.rs"]
+#[path = "../system/compositor/shared/src/panel.rs"]
 mod panel;
 
 #[test]
@@ -50,5 +45,21 @@ fn rounded_panel_has_symmetric_coverage_and_no_dark_fringe() {
         }
         assert_eq!(at(r, 0), 0xffffffff);
         assert_eq!(at(r, 1), 0xf0ffffff);
+    }
+}
+
+#[test]
+fn status_icon_padding_does_not_change_visual_scale() {
+    assert_eq!(layout::artwork_size(&[0; 256], 16), (0, 0));
+    for size in [16, 20, 24, 32, 48] {
+        for (x, y, w, h) in [(0, 0, 16, 8), (3, 7, 12, 6), (0, 0, 6, 12), (4, 5, 8, 8)] {
+            let mut pixels = [0; 256];
+            for row in y..y + h {
+                pixels[row * 16 + x..row * 16 + x + w].fill(0xff000000);
+            }
+            let (dw, dh) = layout::artwork_size(&pixels, size);
+            assert_eq!(dw.max(dh), size);
+            assert_eq!(dw * h as u32, dh * w as u32);
+        }
     }
 }
