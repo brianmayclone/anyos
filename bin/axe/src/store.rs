@@ -186,13 +186,24 @@ fn installed(dir: &str, p: &Package) -> bool {
     info(&target).is_some_and(|s| s[1] as usize == p.size)
         && read(&target, p.size).is_ok_and(|bytes| repo::verify_apk(bytes, p).is_ok())
 }
-fn runtime_ready() -> bool {
-    read("/System/axe/system/bin/axe-profiles", 1024)
-        .is_ok_and(|data| data == b"org.anyos.axe.fdroid.aegis\n")
-        && libaxe::probe("/System/axe/system/bin/axe-runtime") == Some(true)
+fn runtime_ready(profile: &str) -> bool {
+    read("/System/axe/system/bin/axe-profiles", 1024).is_ok_and(|data| {
+        core::str::from_utf8(&data).is_ok_and(|text| text.lines().any(|line| line == profile))
+    }) && libaxe::probe("/System/axe/system/bin/axe-runtime") == Some(true)
 }
 fn launchable(p: &Package) -> bool {
-    p.id == AEGIS && p.digest == PIN && p.signer == SIGNER && p.size == APP_SIZE && runtime_ready()
+    if p.id == TWO_FAS {
+        let trusted = original();
+        return p.digest == trusted.digest
+            && p.signer == trusted.signer
+            && p.size == trusted.size
+            && runtime_ready(crate::play::TWO_FAS);
+    }
+    p.id == AEGIS
+        && p.digest == PIN
+        && p.signer == SIGNER
+        && p.size == APP_SIZE
+        && runtime_ready(crate::play::AEGIS)
 }
 fn render(dir: &str, packages: &[Package]) -> Result<()> {
     println!("AXE-PROGRESS 92 Updating Android catalog");
@@ -245,7 +256,15 @@ pub fn run(action: &str, id: &str) -> Result<()> {
     if action == "open" {
         // The fixed profile has its own release pin. An expired catalog
         // does not prevent offline launch of an already verified release.
-        if id != AEGIS || !runtime_ready() {
+        if id == TWO_FAS && runtime_ready(crate::play::TWO_FAS) {
+            println!("AXE: test session only. Data is discarded on exit. Use synthetic accounts.");
+            let package = original();
+            repo::verify_apk(read(&path(&dir, id), package.size)?, &package)?;
+            drop(_guard);
+            crate::play::store_twofas();
+            return Ok(());
+        }
+        if id != AEGIS || !runtime_ready(crate::play::AEGIS) {
             return Err("No verified AXE launch profile for this package");
         }
         let bytes = read(&path(&dir, id), APP_SIZE)?;

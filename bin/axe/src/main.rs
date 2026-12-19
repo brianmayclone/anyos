@@ -69,6 +69,7 @@ fn check_runtime(report: bool) -> bool {
         "/System/axe/system/bin/axe-runtime",
         "/System/axe/system/lib64/libbinder.so",
         "/System/axe/system/lib64/libhwui.so",
+        "/System/axe/system/lib64/libframework-connectivity-tiramisu-jni.so",
     ]) {
         let ready = libaxe::probe(path) == Some(true);
         if report || !ready {

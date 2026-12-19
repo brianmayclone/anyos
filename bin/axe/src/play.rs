@@ -19,6 +19,7 @@ struct State {
     pending: bool,
     focused: bool,
     frame: u32,
+    notification: &'static str,
 }
 anyos_std::global_app_state!(State);
 
@@ -55,7 +56,7 @@ fn pointer(kind: i32, x: i32, y: i32) {
 }
 // One fixed record per toast. The title is supplied by the registered
 // host profile, never by the Android application.
-fn show_toast(fd: u32) {
+fn show_toast(fd: u32, title: &'static str) {
     let count = ipc::pipe_bytes_available_fd(fd);
     if !(256..=u32::MAX - 2).contains(&count) {
         return;
@@ -75,16 +76,12 @@ fn show_toast(fd: u32) {
         return;
     }
     println!("AXE_TOAST_RECEIVED");
-    anyos_std::ui::window::show_notification(
-        "Aegis · AXE",
-        body,
-        if packet[0] == 0 { 2000 } else { 3500 },
-    );
+    anyos_std::ui::window::show_notification(title, body, if packet[0] == 0 { 2000 } else { 3500 });
 }
 fn poll() {
     let a = app();
     if let Some(session) = &a.session {
-        show_toast(session.notifications);
+        show_toast(session.notifications, a.notification);
     }
     let status = process::try_waitpid(a.tid);
     if status != process::STILL_RUNNING {
@@ -182,8 +179,13 @@ fn native(sample: libaxe::Sample) -> (u32, u32, u32) {
     }
     (input, output, tid)
 }
+pub const TWO_FAS: &str = "org.anyos.axe.upstream.twofas";
+pub const AEGIS: &str = "org.anyos.axe.fdroid.aegis";
+pub fn store_twofas() {
+    window(None, false, TWO_FAS)
+}
 pub fn store_aegis() {
-    window(None, false, "org.anyos.axe.fdroid.aegis")
+    window(None, false, AEGIS)
 }
 fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
     let java = sample.is_none();
@@ -201,6 +203,7 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
     }
     let win = ui::Window::new(
         match sample {
+            None if package == TWO_FAS => "2FAS · AXE (temporary test)",
             None => "Aegis · AXE (experimental)",
             Some(libaxe::Sample::Orbit) => "Orbit · AXE (experimental) — Tap the planet",
             Some(libaxe::Sample::Colors) => "NDK Native Activity · AXE (experimental)",
@@ -224,7 +227,7 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
         (input, output, tid, None)
     } else {
         let Some(streams) = process::axe_window(package) else {
-            println!("axe: cannot start Aegis window");
+            println!("axe: cannot start Android window");
             process::exit(1)
         };
         (0, 0, streams.tid, Some(streams))
@@ -247,6 +250,11 @@ fn window(sample: Option<libaxe::Sample>, toast: bool, package: &str) {
             pending: false,
             focused: true,
             frame: 0,
+            notification: if package == TWO_FAS {
+                "2FAS Auth · AXE"
+            } else {
+                "Aegis · AXE"
+            },
         });
     }
     win.on_resize(|event| {
