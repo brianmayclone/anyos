@@ -56,3 +56,16 @@ the restored token row. The visual check detects rendered digits and does
 not compare their value. Screenshots stay in the selected output directory.
 
 Track compatibility work in [issue #846](https://github.com/brianmayclone/anyos/issues/846).
+
+For offline error handling checks, supply a clean **raw** UEFI image and
+the official 6.1.0 APK. Install FATtools as described in the
+[compatibility VM guide](../compat-vms.md). The test verifies the APK hash
+and stages a private copy in a disposable overlay. It opens an empty profile
+as the guest administrator, tries a second writer, interrupts the Android
+process and blocks the staging path with a directory. Each failure must
+leave the previously saved profile usable.
+
+```sh
+python3 tests/compat/axe_profile_fault.py --image build/anyos-uefi.img \
+  --apk TwoFas-6.1.0-41.apk --output build/axe/twofas-faults
+```
