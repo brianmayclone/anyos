@@ -45,10 +45,76 @@ static LIBRARY: Spec = Spec {
     code: &[(0, 0x2e6d0)],
 };
 
+static GAME4: Spec = Spec {
+    path: "/system/app/AXEStore4/AXEStore4.apk",
+    name: "0b3c7c5352cbee5d5952a3d411ce1357546dba14709162b499e4a441356b28df.apk",
+    size: 9_855_266,
+    pins: include_str!("slot4.sha256"),
+    code: &[],
+};
+static GDX4: Spec = Spec {
+    path: "/system/lib64/libgdx.so",
+    name: "AXEStore4.so",
+    size: 193_008,
+    pins: "5a4c83c5c2dae70aadbd6ed81e023fe7562b9b29927e10ae6fa399f7c12238fd",
+    code: &[(0, 0x2e6d0)],
+};
+static FREETYPE4: Spec = Spec {
+    path: "/system/lib64/libgdx-freetype.so",
+    name: "AXEStore4-freetype.so",
+    size: 888_928,
+    pins: "2d5c92f093aace92c13ae0ee1369c7f3cda325454582178dd8c1936784e34654",
+    code: &[(0, 0xd2410)],
+};
+static GAME5: Spec = Spec {
+    path: "/system/app/AXEStore5/AXEStore5.apk",
+    name: "462cd3365cbb18c029805d140db31261043626a842c14d6fe156f8e843addaf4.apk",
+    size: 30_517_605,
+    pins: include_str!("slot5.sha256"),
+    code: &[],
+};
+static GDX5: Spec = Spec {
+    path: "/system/lib64/libgdx.so",
+    name: "AXEStore5.so",
+    size: 193_008,
+    pins: "6b8527a3c338cbf9515462ca5fd3ba1a14ef1f92ad94161e1442eb94270653ca",
+    code: &[(0, 0x2e6d0)],
+};
+static FREETYPE5: Spec = Spec {
+    path: "/system/lib64/libgdx-freetype.so",
+    name: "AXEStore5-freetype.so",
+    size: 910_952,
+    pins: "7194bab4ed6b2a9d4e4cb1d3d539b48bf3130b60679f6076166bad380ca9f597",
+    code: &[(0, 0xd7460)],
+};
+
+// Identical sonames in different APKs never share an executable snapshot.
+// The immutable APK selected by this namespace determines the digest and
+// executable segment ranges for each library.
+static LIBRARIES: &[(&Spec, &[&Spec])] = &[
+    (&GAME, &[&LIBRARY]),
+    (&GAME4, &[&GDX4, &FREETYPE4]),
+    (&GAME5, &[&GDX5, &FREETYPE5]),
+];
+fn libraries(path: &str) -> &'static [&'static Spec] {
+    LIBRARIES
+        .iter()
+        .find(|(apk, _)| apk.path == path)
+        .map_or(&[], |(_, libs)| *libs)
+}
+
 pub(super) fn resolve(path: &str) -> Option<&'static Spec> {
-    [&APK, &GAME, &LIBRARY]
+    [&APK, &GAME, &GAME4, &GAME5]
         .into_iter()
-        .find(|spec| path == spec.path)
+        .find(|spec| spec.path == path)
+        .or_else(|| {
+            let ns = scheduler::current_linux_identity().mounts?;
+            let (apk, _) = ns.axe_apk.lock().clone()?;
+            libraries(apk)
+                .iter()
+                .copied()
+                .find(|spec| spec.path == path)
+        })
 }
 const CHUNK: usize = 1 << 20;
 type Result<T> = core::result::Result<T, i32>;
@@ -66,8 +132,15 @@ pub(super) fn snapshot(fd: u64) -> Option<(&'static Spec, Executable)> {
     if Arc::ptr_eq(&file, &package.file) {
         return Some((resolve(path)?, package));
     }
-    let library = ns.axe_library.lock().clone()?;
-    Arc::ptr_eq(&file, &library.file).then_some((&LIBRARY, library))
+    let cached = ns.axe_libraries.lock();
+    for (spec, item) in libraries(path).iter().zip(cached.iter()) {
+        if let Some(lib) = item {
+            if Arc::ptr_eq(&file, &lib.file) {
+                return Some((*spec, lib.clone()));
+            }
+        }
+    }
+    None
 }
 
 struct Slot(u32);
@@ -132,16 +205,20 @@ pub(super) fn open(spec: &Spec, flags: u64) -> Result<u64> {
     }
     let ns = scheduler::current_linux_identity().mounts.ok_or(EACCES)?;
     let cached = ns.axe_apk.lock().clone();
-    let package = if spec.path == LIBRARY.path {
-        if !matches!(cached, Some((path, _)) if path == GAME.path) {
-            return Err(EACCES);
-        }
-        let library = ns.axe_library.lock().clone();
+    let package = if spec.path.starts_with("/system/lib64/") {
+        let (path, _) = cached.ok_or(EACCES)?;
+        let index = libraries(path)
+            .iter()
+            .position(|lib| core::ptr::eq(*lib, spec))
+            .ok_or(EACCES)?;
+        let library = ns.axe_libraries.lock().get(index).ok_or(EACCES)?.clone();
         match library {
             Some(lib) => lib,
             None => {
                 let candidate = capture(spec)?;
-                ns.axe_library.lock().get_or_insert(candidate).clone()
+                ns.axe_libraries.lock()[index]
+                    .get_or_insert(candidate)
+                    .clone()
             }
         }
     } else {

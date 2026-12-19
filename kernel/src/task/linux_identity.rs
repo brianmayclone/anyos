@@ -129,7 +129,7 @@ pub(crate) struct MountNamespace {
     #[cfg(target_arch = "x86_64")]
     pub axe_apk: Spinlock<Option<(&'static str, crate::fs::vfs::shm::Executable)>>,
     #[cfg(target_arch = "x86_64")]
-    pub axe_library: Spinlock<Option<crate::fs::vfs::shm::Executable>>,
+    pub axe_libraries: Spinlock<[Option<crate::fs::vfs::shm::Executable>; 2]>,
     pub id: u32,
     pub owner: Option<u32>,
     enabled: AtomicBool,
@@ -314,7 +314,7 @@ impl LinuxIdentity {
                     #[cfg(target_arch = "x86_64")]
                     axe_apk: Spinlock::new(None),
                     #[cfg(target_arch = "x86_64")]
-                    axe_library: Spinlock::new(None),
+                    axe_libraries: Spinlock::new([None, None]),
                     enabled: AtomicBool::new(false),
                     family: Arc::new(Spinlock::new(Vec::new())),
                     bindings: crate::sync::spinlock::Spinlock::new(alloc::vec::Vec::new()),
@@ -470,7 +470,7 @@ impl LinuxIdentity {
             #[cfg(target_arch = "x86_64")]
             axe_apk: Spinlock::new(None),
             #[cfg(target_arch = "x86_64")]
-            axe_library: Spinlock::new(None),
+            axe_libraries: Spinlock::new([None, None]),
             enabled: AtomicBool::new(true),
             family: family.clone(),
             bindings: Spinlock::new(bindings),
