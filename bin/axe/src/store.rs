@@ -1,6 +1,8 @@
 //! Install only signed APKs bound to F-Droid metadata or a pinned release. A catalog
 //! row is display data and is never an authority for a download or launch.
 extern crate alloc;
+#[path = "store_cache.rs"]
+mod cache;
 #[path = "store_desktop.rs"]
 mod desktop;
 #[path = "store_profile.rs"]
@@ -299,6 +301,7 @@ pub fn run(action: &str, id: &str) -> Result<()> {
     packages.retain(|p| p.id != TWO_FAS);
     packages.push(original());
     if id.is_empty() {
+        cache::prune(&dir, &packages, None);
         return render(&dir, &packages);
     }
     let Some(p) = packages.iter().find(|p| p.id == id) else {
@@ -308,15 +311,21 @@ pub fn run(action: &str, id: &str) -> Result<()> {
     match action {
         "install" => {
             if !installed(&dir, p) {
-                let url = if p.id == TWO_FAS {
-                    p.path.clone()
+                if let Some(bytes) = cache::lookup(&dir, p) {
+                    println!("AXE-PROGRESS 87 Restoring verified Android package");
+                    publish(&file, &bytes)?;
                 } else {
-                    format!("{BASE}{}", p.path)
-                };
-                let download = fetch(&url, &file, p.size)?;
-                println!("AXE-PROGRESS 87 Checking Android signer");
-                repo::verify_apk(read(&download.0, p.size)?, p)?;
-                download.publish(&file)?;
+                    let url = if p.id == TWO_FAS {
+                        p.path.clone()
+                    } else {
+                        format!("{BASE}{}", p.path)
+                    };
+                    let download = fetch(&url, &file, p.size)?;
+                    println!("AXE-PROGRESS 87 Checking Android signer");
+                    let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
+                    download.publish(&file)?;
+                    cache::remember(&dir, &packages, p, &verified);
+                }
             }
         }
         "remove" => {
