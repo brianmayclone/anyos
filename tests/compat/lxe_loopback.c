@@ -14,22 +14,24 @@ static int verify(int family, struct sockaddr *addr, socklen_t size) {
     CHECK(service >= 0);
     CHECK(bind(service, addr, size) == 0);
 
-    int client = socket(family, SOCK_STREAM | SOCK_NONBLOCK, 0);
-    CHECK(client >= 0);
-    CHECK(connect(client, addr, size) == -1);
-    if (errno == EINPROGRESS) {
-        struct pollfd fd = { .fd = client, .events = POLLOUT };
-        CHECK(poll(&fd, 1, 1500) == 1);
-        int error = 0;
-        socklen_t len = sizeof(error);
-        CHECK(getsockopt(client, SOL_SOCKET, SO_ERROR, &error, &len) == 0);
-        CHECK(error == ECONNREFUSED);
-    } else {
-        CHECK(errno == ECONNREFUSED);
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        int client = socket(family, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        CHECK(client >= 0);
+        CHECK(connect(client, addr, size) == -1);
+        if (errno == EINPROGRESS) {
+            struct pollfd fd = { .fd = client, .events = POLLOUT };
+            CHECK(poll(&fd, 1, 1500) == 1);
+            int error = 0;
+            socklen_t len = sizeof(error);
+            CHECK(getsockopt(client, SOL_SOCKET, SO_ERROR, &error, &len) == 0);
+            CHECK(error == ECONNREFUSED);
+        } else {
+            CHECK(errno == ECONNREFUSED);
+        }
+        close(client);
     }
-    close(client);
     CHECK(listen(service, 1) == 0);
-    client = socket(family, SOCK_STREAM, 0);
+    int client = socket(family, SOCK_STREAM, 0);
     CHECK(client >= 0 && connect(client, addr, size) == 0);
     int accepted = accept(service, NULL, NULL);
     CHECK(accepted >= 0);
