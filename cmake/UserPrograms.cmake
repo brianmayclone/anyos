@@ -1018,7 +1018,7 @@ if(ANYOS_ARCH STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
       COMMAND ${CMAKE_COMMAND} -E make_directory ${AXE_ROOT}/bin ${AXE_ROOT}/app/Orbit
       COMMAND ${CMAKE_COMMAND} -E copy ${AXE_OUTPUT}/activity ${AXE_ACTIVITY}
       COMMAND ${CMAKE_COMMAND} -E copy ${AXE_OUTPUT}/Orbit.apk ${AXE_ORBIT}
-      DEPENDS ${AXE_SOURCE}/build.sh ${AXE_SOURCE}/activity.c ${AXE_SOURCE}/linker.h
+      DEPENDS ${AXE_SOURCE}/build.sh ${AXE_SOURCE}/activity.c ${AXE_SOURCE}/linker.h ${AXE_SOURCE}/looper.h
               ${AXE_SOURCE}/ndk.h ${AXE_SOURCE}/orbit.c ${AXE_SOURCE}/package.py
               ${AXE_SOURCE}/AndroidManifest.xml
       COMMENT "Building experimental AXE NativeActivity and Orbit system APK"

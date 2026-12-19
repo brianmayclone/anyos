@@ -1,4 +1,4 @@
-use libaxe::{executable, inspect, orbit_range, x86_64_shared_header};
+use libaxe::{executable, inspect, x86_64_shared_header, Sample};
 use libzip::zip::ZipWriter;
 
 #[test]
@@ -80,7 +80,7 @@ fn orbit_package() {
     let apk = std::fs::read(root.join("Orbit.apk")).unwrap();
     let library = std::fs::read(root.join("liborbit.so")).unwrap();
     std::fs::remove_dir_all(root).unwrap();
-    let (offset, length) = orbit_range(apk.clone()).unwrap();
+    let (offset, length) = Sample::Orbit.range(apk.clone()).unwrap();
     assert_eq!(&apk[offset as usize..(offset + length) as usize], library);
     let report = inspect(apk.clone()).unwrap();
     assert!(report.contains("org.anyos.axe.orbit"));
@@ -88,9 +88,9 @@ fn orbit_package() {
     for i in [offset as usize - 1, offset as usize + 500] {
         let mut bad = apk.clone();
         bad[i] ^= 1;
-        assert!(orbit_range(bad).is_none());
+        assert!(Sample::Orbit.range(bad).is_none());
     }
     let mut w = ZipWriter::new();
     w.add("lib/x86_64/liborbit.so", &library, true);
-    assert!(orbit_range(w.finish()).is_none());
+    assert!(Sample::Orbit.range(w.finish()).is_none());
 }

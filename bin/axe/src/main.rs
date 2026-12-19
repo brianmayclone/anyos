@@ -21,7 +21,8 @@ fn main() {
                 process::exit(1)
             }
         },
-        ["play"] => play::start(),
+        ["play"] => play::start(libaxe::Sample::Orbit),
+        ["sample"] => play::start(libaxe::Sample::Colors),
         ["doctor"] => {
             println!("AXE experimental. Runtime ELF headers only.");
             let mut ok = true;
@@ -55,7 +56,7 @@ fn main() {
             process::exit(process::waitpid(tid));
         }
         _ => {
-            println!("Usage: axe doctor | inspect FILE.apk | run NAME | play");
+            println!("Usage: axe doctor | inspect FILE.apk | run NAME | play | sample");
             process::exit(2)
         }
     }

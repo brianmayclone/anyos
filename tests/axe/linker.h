@@ -27,6 +27,20 @@ static uintptr_t resolve(const char *s, size_t left) {
   BIND(AMotionEvent_getY);
   BIND(ANativeWindow_lock);
   BIND(ANativeWindow_unlockAndPost);
+  BIND(ANativeWindow_setBuffersGeometry);
+  BIND(ALooper_pollOnce);
+  BIND(AChoreographer_getInstance);
+  BIND(AChoreographer_postFrameCallback);
+  if (matches(s, "_ZNSt6chrono3_V212steady_clock3nowEv", left))
+    return (uintptr_t)monotonic_ns;
+  if (matches(s, "__android_log_print", left))
+    return (uintptr_t)unsupported_log;
+  if (matches(s, "vasprintf", left))
+    return (uintptr_t)unsupported_format;
+  if (matches(s, "android_set_abort_message", left))
+    return (uintptr_t)abort_message;
+  if (matches(s, "abort", left))
+    return (uintptr_t)abort_activity;
 #undef BIND
   return 0;
 }

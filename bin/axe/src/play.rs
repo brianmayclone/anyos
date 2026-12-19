@@ -75,9 +75,9 @@ fn poll() {
         send(1, 0, 0);
     }
 }
-pub fn start() {
-    let Some((offset, length)) = libaxe::orbit_library() else {
-        println!("axe: missing or invalid system Orbit APK");
+pub fn start(sample: libaxe::Sample) {
+    let Some((offset, length)) = sample.library() else {
+        println!("axe: missing or invalid system APK");
         process::exit(1)
     };
     if !ui::init() {
@@ -85,7 +85,10 @@ pub fn start() {
         process::exit(1)
     }
     let win = ui::Window::new(
-        "Orbit · AXE (experimental) — Tap the planet",
+        match sample {
+            libaxe::Sample::Orbit => "Orbit · AXE (experimental) — Tap the planet",
+            libaxe::Sample::Colors => "NDK Native Activity · AXE (experimental)",
+        },
         -1,
         -1,
         512,
@@ -106,7 +109,14 @@ pub fn start() {
     let tid = if input == 0 || output == 0 {
         0
     } else {
-        process::axe_spawn_activity(libaxe::ACTIVITY, "Orbit", offset, length, input, output)
+        process::axe_spawn_activity(
+            libaxe::ACTIVITY,
+            sample.name(),
+            offset,
+            length,
+            input,
+            output,
+        )
     };
     if tid == 0 || tid == u32::MAX {
         if input != 0 {
@@ -115,7 +125,7 @@ pub fn start() {
         if output != 0 {
             ipc::pipe_close(output);
         }
-        println!("axe: cannot start Orbit");
+        println!("axe: cannot start activity");
         process::exit(1)
     }
     canvas.on_mouse_down(|x, y, _| pointer(4, x, y));

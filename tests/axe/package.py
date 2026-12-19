@@ -17,7 +17,7 @@ def chunk(kind, header, payload):
     return pack("<HHI", kind, 8 + len(header), 8 + len(header) + len(payload)) + header + payload
 
 
-def manifest():
+def manifest(label):
     strings = list(IDS)
 
     def idx(s):
@@ -47,7 +47,9 @@ def manifest():
         return node(0x102, start) + b"".join(map(element, tag)) + node(0x103, name)
 
     ns = pack("<II", idx("android"), idx(ANDROID))
-    tree = node(0x100, ns) + element(ET.parse(Path(__file__).with_name("AndroidManifest.xml")).getroot()) + node(0x101, ns)
+    template = Path(__file__).with_name("AndroidManifest.xml").read_text()
+    xml = template.replace("Orbit", label).replace("orbit", label.lower())
+    tree = node(0x100, ns) + element(ET.fromstring(xml)) + node(0x101, ns)
     offsets, data = bytearray(), bytearray()
     for s in strings:
         assert s.isascii() and len(s) < 128
@@ -61,6 +63,8 @@ def manifest():
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])
-    with zipfile.ZipFile(out / "Orbit.apk", "w") as archive:
-        archive.writestr(zipfile.ZipInfo("AndroidManifest.xml"), manifest())
-        archive.writestr(zipfile.ZipInfo("lib/x86_64/liborbit.so"), (out / "liborbit.so").read_bytes())
+    label = "Colors" if sys.argv[2:] == ["--colors"] else "Orbit"
+    library = f"lib{label.lower()}.so"
+    with zipfile.ZipFile(out / f"{label}.apk", "w") as archive:
+        archive.writestr(zipfile.ZipInfo("AndroidManifest.xml"), manifest(label))
+        archive.writestr(zipfile.ZipInfo(f"lib/x86_64/{library}"), (out / library).read_bytes())

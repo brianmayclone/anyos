@@ -17,6 +17,15 @@ struct AInputQueue {
   unsigned head, tail;
 };
 static ANativeWindow window;
+static int format = WINDOW_FORMAT_RGBA_8888;
+int32_t ANativeWindow_setBuffersGeometry(ANativeWindow *w, int32_t width,
+                                         int32_t height, int32_t mode) {
+  if (w != &window || w->locked || (width || height) ||
+      (mode != 1 && mode != 2))
+    return -1;
+  format = mode;
+  return 0;
+}
 static AInputQueue queue;
 static ANativeActivityCallbacks callbacks;
 static ANativeActivity activity;
@@ -54,7 +63,7 @@ int32_t ANativeWindow_lock(ANativeWindow *w, ANativeWindow_Buffer *buf,
   w->locked = 1;
   buf->width = buf->stride = 256;
   buf->height = 160;
-  buf->format = WINDOW_FORMAT_RGBA_8888;
+  buf->format = format;
   buf->bits = pixels;
   return 0;
 }
@@ -62,6 +71,9 @@ int32_t ANativeWindow_unlockAndPost(ANativeWindow *w) {
   if (w != &window || !w->locked)
     return -1;
   w->locked = 0;
+  if (format == 2)
+    for (unsigned i = 0; i < 256 * 160; i++)
+      pixels[i] |= 0xff000000;
   if (transfer(1, pixels, sizeof pixels))
     terminate(2);
   return 0;
@@ -83,14 +95,15 @@ int32_t AMotionEvent_getAction(const AInputEvent *e) { return e->action; }
 float AMotionEvent_getX(const AInputEvent *e, size_t index) { return e->x; }
 float AMotionEvent_getY(const AInputEvent *e, size_t index) { return e->y; }
 
-#ifdef AXE_DYNAMIC
-#include "linker.h"
-#endif
 #define CALL(name, ...)                                                        \
   do {                                                                         \
     if (callbacks.name)                                                        \
       callbacks.name(&activity, ##__VA_ARGS__);                                \
   } while (0)
+#include "looper.h"
+#ifdef AXE_DYNAMIC
+#include "linker.h"
+#endif
 __attribute__((force_align_arg_pointer)) void _start(void) {
   activity.callbacks = &callbacks;
 #ifdef AXE_DYNAMIC
@@ -101,45 +114,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
 #else
   ANativeActivity_onCreate(&activity, 0, 0);
 #endif
-  CALL(onStart);
-  CALL(onResume);
-  CALL(onInputQueueCreated, &queue);
-  CALL(onNativeWindowCreated, &window);
-  int focused = 1;
-  CALL(onWindowFocusChanged, 1);
-  int32_t event[3];
-  while (!transfer(0, event, sizeof event)) {
-    int kind = event[0];
-    if (kind == 6)
-      break;
-    if (kind == 2 && !focused) {
-      focused = 1;
-      CALL(onResume);
-      CALL(onWindowFocusChanged, 1);
-    }
-    if (kind == 3 && focused) {
-      focused = 0;
-      CALL(onWindowFocusChanged, 0);
-      CALL(onPause);
-      queue.head = queue.tail;
-    }
-    if (!focused)
-      continue;
-    if (kind == 1)
-      CALL(onNativeWindowRedrawNeeded, &window);
-    if ((kind == 4 || kind == 5) && queue.tail - queue.head < 16 &&
-        (unsigned)event[1] < 256 && (unsigned)event[2] < 160) {
-      queue.items[queue.tail++ % 16] =
-          (AInputEvent){kind - 4, event[1], event[2]};
-    }
-  }
-  if (focused) {
-    CALL(onWindowFocusChanged, 0);
-    CALL(onPause);
-  }
-  CALL(onNativeWindowDestroyed, &window);
-  CALL(onInputQueueDestroyed, &queue);
-  CALL(onStop);
-  CALL(onDestroy);
+  while (!finished)
+    poll_event();
   terminate(0);
 }

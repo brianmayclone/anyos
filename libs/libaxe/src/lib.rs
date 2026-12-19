@@ -76,43 +76,63 @@ pub fn inspect_file(path: &str) -> Result<String, &'static str> {
     inspect(read_apk(path)?)
 }
 
-#[cfg(target_os = "none")]
-pub fn orbit_library() -> Option<(u32, u32)> {
-    orbit_range(read_apk(ORBIT).ok()?)
+#[derive(Clone, Copy)]
+pub enum Sample {
+    Orbit,
+    Colors,
 }
+impl Sample {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Orbit => "Orbit",
+            Self::Colors => "Colors",
+        }
+    }
+    #[cfg(target_os = "none")]
+    pub fn library(self) -> Option<(u32, u32)> {
+        let path = match self {
+            Self::Orbit => ORBIT,
+            Self::Colors => "/System/axe/system/app/Colors/Colors.apk",
+        };
+        self.range(read_apk(path).ok()?)
+    }
 
-/// Only the protected system fixture is eligible to start. Validate the
-/// stored member against both ZIP directories before requesting a mapping.
-pub fn orbit_range(data: Vec<u8>) -> Option<(u32, u32)> {
-    if data.len() > LIMIT {
-        return None;
+    /// The kernel independently validates the fixed system path and ZIP member.
+    pub fn range(self, data: Vec<u8>) -> Option<(u32, u32)> {
+        let (name, id) = match self {
+            Self::Orbit => ("lib/x86_64/liborbit.so", "org.anyos.axe.orbit"),
+            Self::Colors => ("lib/x86_64/libcolors.so", "org.anyos.axe.colors"),
+        };
+        if data.len() > LIMIT {
+            return None;
+        }
+        let zip = libzip::zip::ZipReader::parse(data)?;
+
+        let mut entries = zip.entries.iter().filter(|e| e.name == name);
+        let e = entries.next()?;
+        if entries.next().is_some() || e.method != 0 || e.compressed_size != e.uncompressed_size {
+            return None;
+        }
+        let h = zip.data.get(e.local_header_offset as usize..)?;
+        if h.get(..4)? != b"PK\x03\x04"
+            || h.get(6..10)? != [0; 4]
+            || h.get(14..18)? != e.crc32.to_le_bytes()
+            || h.get(18..22)? != e.compressed_size.to_le_bytes()
+            || h.get(22..26)? != e.uncompressed_size.to_le_bytes()
+            || h.get(26..28)? != (name.len() as u16).to_le_bytes()
+            || h.get(30..30 + name.len())? != name.as_bytes()
+        {
+            return None;
+        }
+        let off = e.data_offset as usize;
+        let bytes = zip.data.get(off..off + e.uncompressed_size as usize)?;
+        if !x86_64_shared_header(bytes) || libzip::crc32::crc32(bytes) != e.crc32 {
+            return None;
+        }
+        let location = (e.data_offset, e.uncompressed_size);
+        let package = metadata(&zip).ok()?.0;
+        (package == id).then_some(location)
     }
-    let zip = libzip::zip::ZipReader::parse(data)?;
-    let name = "lib/x86_64/liborbit.so";
-    let mut entries = zip.entries.iter().filter(|e| e.name == name);
-    let e = entries.next()?;
-    if entries.next().is_some() || e.method != 0 || e.compressed_size != e.uncompressed_size {
-        return None;
-    }
-    let h = zip.data.get(e.local_header_offset as usize..)?;
-    if h.get(..4)? != b"PK\x03\x04"
-        || h.get(6..10)? != [0; 4]
-        || h.get(14..18)? != e.crc32.to_le_bytes()
-        || h.get(18..22)? != e.compressed_size.to_le_bytes()
-        || h.get(22..26)? != e.uncompressed_size.to_le_bytes()
-        || h.get(26..28)? != (name.len() as u16).to_le_bytes()
-        || h.get(30..30 + name.len())? != name.as_bytes()
-    {
-        return None;
-    }
-    let off = e.data_offset as usize;
-    let bytes = zip.data.get(off..off + e.uncompressed_size as usize)?;
-    if !x86_64_shared_header(bytes) || libzip::crc32::crc32(bytes) != e.crc32 {
-        return None;
-    }
-    let location = (e.data_offset, e.uncompressed_size);
-    let package = metadata(&zip).ok()?.0;
-    (package == "org.anyos.axe.orbit").then_some(location)
 }
 
 pub fn inspect(bytes: Vec<u8>) -> Result<String, &'static str> {
