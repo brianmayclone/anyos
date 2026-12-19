@@ -7,7 +7,8 @@ Normal images can continue to use network setup.
 ## Test a preinstalled image
 
 Use a Linux build host with Python 3.11+, curl, dpkg-deb and the anyOS
-build and VM prerequisites. The shared build uses the committed tree.
+[shared VM prerequisites](../compat-vms.md), including FATtools for the
+C fixture overlay. The shared build uses the committed tree.
 The first refresh fetches pinned packages. Subsequent refreshes reuse
 the verified package cache.
 
