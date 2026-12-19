@@ -389,7 +389,12 @@ fn relative_dir<'a>(
     Some(parts.join("/"))
 }
 
-type ComponentPaths<'a> = BTreeMap<&'a str, (String, &'a str, bool)>;
+// Component attributes that affect key paths and registry view.
+const REG_KEY: usize = 4;
+const SHARED_DLL: usize = 8;
+const TRANSITIVE: usize = 64;
+const WIN64: usize = 256;
+type ComponentPaths<'a> = BTreeMap<&'a str, (String, &'a str, bool, usize)>;
 
 /// Resolve each component into a single new application tree.
 /// The MSI Directory identifiers are references, never filesystem names.
@@ -466,12 +471,23 @@ fn targets<'a>(
         let id = text(comp, 2 * r)?;
         let (costed_id, enabled) = *components.get(r)?;
         let active = members.remove(id)? && enabled?;
-        if id != costed_id || id.is_empty() || (active && word(comp, 2 * (3 * count + r))? != 0x8000) {
+        let flags = word(comp, 2 * (3 * count + r))? ^ 0x8000;
+        // Reinstall is not supported. Transitive conditions are evaluated
+        // during fresh costing and verified again on receipt replay.
+        if id != costed_id
+            || id.is_empty()
+            || (active && flags & !(REG_KEY | SHARED_DLL | TRANSITIVE | WIN64) != 0)
+        {
             return None;
         }
         let key = text(comp, 2 * (5 * count + r))?;
+        if flags & (REG_KEY | SHARED_DLL) != 0
+            && (key.is_empty() || flags & (REG_KEY | SHARED_DLL) == (REG_KEY | SHARED_DLL))
+        {
+            return None;
+        }
         let dir = text(comp, 2 * (2 * count + r))?;
-        paths.insert(id, (resolve(dir, &mut root)?, key, active));
+        paths.insert(id, (resolve(dir, &mut root)?, key, active, flags));
     }
     if !members.is_empty() {
         return None;
@@ -485,7 +501,7 @@ fn targets<'a>(
             let dir = text(table, 2 * r)?;
             let component = text(table, 2 * (n + r))?;
             if !keys.insert((dir, component)) { return None; }
-            let (_, _, active) = paths.get(component)?;
+            let (_, _, active, _) = paths.get(component)?;
             let path = resolve(dir, &mut root)?;
             if *active && !path.is_empty() { folders.insert(path); }
         }
@@ -629,6 +645,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         let mut replay = options::Options::default();
         replay.search = options.search.clone();
         replay.immediate = options.immediate;
+        replay.registry = options.registry;
         replay.deferred = options.deferred;
         replay.replay = true;
         replay.empty_native_schedule = options.empty_native_schedule;
@@ -687,11 +704,27 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     }
     let mut installed = BTreeMap::new();
     let mut missing = paths.clone();
+    if let Some(table) = db.get("!Registry") {
+        let n = table.len() / 12;
+        if n > 16384 || n * 12 != table.len() {
+            return None;
+        }
+        for r in 0..n {
+            let id = text(table, 2 * r)?;
+            let component = text(table, 2 * (5 * n + r))?;
+            let (_, key, _, flags) = paths.get(component)?;
+            if flags & REG_KEY != 0 && *key == id {
+                missing.remove(component);
+            }
+        }
+    }
     if let Some(table) = db.get("!CreateFolder") {
         // A null KeyPath can designate the component directory itself.
-        for r in 0..table.len()/4 {
-            let owner = text(table, table.len()/2 + 2*r)?;
-            if paths.get(owner)?.1.is_empty() { missing.remove(owner); }
+        for r in 0..table.len() / 4 {
+            let owner = text(table, table.len() / 2 + 2 * r)?;
+            if paths.get(owner)?.1.is_empty() {
+                missing.remove(owner);
+            }
         }
     }
     let media = db.get("!Media")?;
@@ -735,8 +768,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
         let id = text(table, 2 * r)?;
         let file = target_name(text(table, 4 * rows + 2 * r)?, false)?;
         let owner = text(table, 2 * rows + 2 * r)?;
-        let (subdir, key, active) = paths.get(owner)?;
-        if key.is_empty() || *key == id {
+        let (subdir, key, active, flags) = paths.get(owner)?;
+        if flags & REG_KEY == 0 && (key.is_empty() || *key == id) {
             missing.remove(owner);
         }
         let path = if subdir.is_empty() {
@@ -745,10 +778,10 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             alloc::format!("{subdir}/{file}")
         };
         if path.len() > 220
-            || files.iter().any(|(s, _)| s.eq_ignore_ascii_case(&path))
+            || (*active && files.iter().any(|(s, _)| s.eq_ignore_ascii_case(&path)))
             || !matches!(
                 word(table, 14 * rows + 2 * r)?,
-                0 | 0x8000 | 0x8200 | 0xc000 | 0xc200
+                0 | 0x8000 | 0x8200 | 0x8400 | 0xc000 | 0xc200 | 0xc400
             )
         {
             return None;
@@ -765,7 +798,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             return None;
         }
         if *active {
-            if registry_rows || classes || assemblies {
+            if registry_rows || classes || assemblies || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
                     alloc::format!(r"C:\{}", path.replace('/', "\\"))
                 } else {
@@ -785,14 +818,67 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     if files.is_empty() || !missing.is_empty() || !hashes.is_empty() {
         return None;
     }
+    let mut directories = BTreeMap::new();
+    let mut component_dirs = BTreeMap::new();
+    if registry_rows {
+        let table = db.get("!Directory")?;
+        let n = table.len() / 6;
+        let mut tree = BTreeMap::new();
+        for row in 0..n {
+            tree.insert(
+                text(table, 2 * row)?,
+                (text(table, 2 * (n + row))?, text(table, 2 * (2 * n + row))?),
+            );
+        }
+        for &id in tree.keys() {
+            if let Some(path) = drive_dir(&tree, &preview.aliases, id) {
+                let mut value = alloc::format!("C:\\{}", path.replace('/', "\\"));
+                if !value.ends_with('\\') {
+                    value.push('\\');
+                }
+                directories.insert(id, value);
+            }
+        }
+        for (&id, (path, _, active, _)) in &paths {
+            if *active {
+                let full = if multi_root {
+                    path.clone()
+                } else {
+                    alloc::format!("Program Files (x86)/{directory}/{path}")
+                };
+                component_dirs.insert(
+                    id,
+                    alloc::format!("C:\\{}", full.trim_end_matches('/').replace('/', "\\")),
+                );
+            }
+        }
+    }
     let mut registry = registry::plan(
         db,
         &pool,
         prop("ALLUSERS"),
-        |c| paths.get(c).map(|p| p.2),
+        &paths,
+        &directories,
+        &component_dirs,
         &installed,
         &selection,
     )?;
+    for (_, key, active, flags) in paths.values() {
+        if *active && flags & SHARED_DLL != 0 {
+            if !options.registry {
+                return None;
+            }
+            // Only a new DLL can be installed. Existing files or counters
+            // conflict, so a first-owner count of one is the only safe write.
+            registry.push(registry::Value {
+                root: if flags & WIN64 != 0 { 18 } else { 2 },
+                key: r"Software\Microsoft\Windows\CurrentVersion\SharedDLLs".into(),
+                name: installed.get(key)?.clone(),
+                kind: 4,
+                data: 1u32.to_le_bytes().to_vec(),
+            });
+        }
+    }
     if assemblies {
         assembly::publish(db, &pool, prop("ALLUSERS"), &paths, &selection, &installed, &mut registry)?;
     }

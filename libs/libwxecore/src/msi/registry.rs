@@ -19,7 +19,17 @@ pub(super) struct Value {
     pub data: Vec<u8>,
 }
 
+#[cfg(test)]
 fn encode(text: &str, files: &BTreeMap<&str, String>) -> Option<(u32, Vec<u8>)> {
+    encode_value(text, files, &BTreeMap::new(), &BTreeMap::new())
+}
+
+fn encode_value(
+    text: &str,
+    files: &BTreeMap<&str, String>,
+    directories: &BTreeMap<&str, String>,
+    components: &BTreeMap<&str, String>,
+) -> Option<(u32, Vec<u8>)> {
     if text.contains('\0') || text.len() > 8192 {
         return None;
     }
@@ -49,12 +59,26 @@ fn encode(text: &str, files: &BTreeMap<&str, String>) -> Option<(u32, Vec<u8>)> 
     };
     let mut expanded = String::new();
     while let Some((literal, next)) = rest.split_once('[') {
-        let (file, tail) = next.strip_prefix('#')?.split_once(']')?;
-        if literal.contains(']') || !identifier(file) {
+        let (token, tail) = next.split_once(']')?;
+        let (id, values) = if let Some(id) = token.strip_prefix('#') {
+            (id, files)
+        } else if let Some(id) = token.strip_prefix('$') {
+            (id, components)
+        } else {
+            (token, directories)
+        };
+        if literal.contains(']') || !identifier(id) {
             return None;
         }
         expanded.push_str(literal);
-        expanded.push_str(files.get(file)?);
+        let value = values.get(id).map(String::as_str).or_else(|| {
+            if id == token {
+                super::folders::resolve(super::folders::canonical(id)?)
+            } else {
+                None
+            }
+        })?;
+        expanded.push_str(value);
         if expanded.len() > 8192 {
             return None;
         }
@@ -76,7 +100,9 @@ pub(super) fn plan(
     db: &Streams,
     pool: &[&str],
     all_users: Option<&str>,
-    active: impl Fn(&str) -> Option<bool>,
+    paths: &super::ComponentPaths,
+    directories: &BTreeMap<&str, String>,
+    components: &BTreeMap<&str, String>,
     files: &BTreeMap<&str, String>,
     features: &BTreeMap<&str, bool>,
 ) -> Option<Vec<Value>> {
@@ -96,7 +122,8 @@ pub(super) fn plan(
         if !identifier(id) || !ids.insert(id) {
             return None;
         }
-        if !active(text(5)?)? {
+        let (_, _, active, flags) = paths.get(text(5)?)?;
+        if !active {
             continue;
         }
         let mut root = (entry(1)? ^ 0x8000) as i16;
@@ -112,8 +139,6 @@ pub(super) fn plan(
                 _ => return None,
             };
         }
-        // All executable file components currently target Program Files (x86).
-        // HKCU is shared between views. Other roots use the 32-bit view.
         if !(1..=3).contains(&root)
             || key.is_empty()
             || key.len() >= 480
@@ -125,12 +150,19 @@ pub(super) fn plan(
             || key
                 .split('\\')
                 .any(|p| p.is_empty() || matches!(p, "." | ".."))
-            || entry(4)? == 0
-            || !destinations.insert((root, key.to_ascii_uppercase(), name.to_ascii_uppercase()))
+            // The unnamed default value can contain an empty string. Never
+            // reinterpret special key creation/deletion markers as values.
+            || (entry(4)? == 0 && !name.is_empty())
         {
             return None;
         }
-        let (kind, data) = encode(text(4)?, files)?;
+        if root != 1 && flags & super::WIN64 != 0 {
+            root |= 16;
+        }
+        if !destinations.insert((root, key.to_ascii_uppercase(), name.to_ascii_uppercase())) {
+            return None;
+        }
+        let (kind, data) = encode_value(text(4)?, files, directories, components)?;
         remaining = remaining.checked_sub(key.len() + name.len() + data.len())?;
         values.push(Value {
             root: root as u32,
@@ -140,7 +172,7 @@ pub(super) fn plan(
             data,
         });
     }
-    com::plan(db, pool, all_users, &active, files, features, &mut values)?;
+    com::plan(db, pool, all_users, paths, files, features, &mut values)?;
     Some(values)
 }
 
@@ -231,6 +263,58 @@ mod tests {
             "Registry: {} total, {} strings, {} expanded, {} binary, {} DWORDs, {} unresolved",
             n, count[1], count[2], count[3], count[4], count[0]
         );
+    }
+
+    #[test]
+    #[ignore = "requires WiX 4 NetFx integration fixture"]
+    fn mixed_component_plan() {
+        use super::super::{appsearch, compound, options::Options, plan};
+        let msi = std::fs::read(std::env::var("WXE_TEST_NETFX_MSI").unwrap()).unwrap();
+        let mut db = compound::decode(&msi).unwrap();
+        let mut opts = Options::parse("ADDLOCAL=ALL ADVERTISE=VSTOCLR40").unwrap();
+        opts.search = Some(appsearch::query(&db, &opts, |_, _, _| Ok(None)).unwrap());
+        opts.registry = true;
+        opts.immediate = true;
+        opts.deferred = true;
+        opts.empty_native_schedule = true;
+        let package = plan(&db, &opts).unwrap();
+        assert!(package.multi_root);
+        assert!(package.registry.iter().any(|v| v.root == 18));
+        assert!(package.registry.iter().any(|v| v.root == 2));
+        assert!(package
+            .registry
+            .iter()
+            .any(|v| v.key.ends_with(r"\SharedDLLs") && v.kind == 4));
+        assert_eq!(package.script.len(), 2);
+
+        // A registry key path must reference a row owned by this component.
+        let table = db.get_mut("!Component").unwrap();
+        let count = table.len() / 12;
+        let registry_row = (0..count)
+            .find(|i| word(table, 2 * (3 * count + i)).unwrap() & 4 != 0)
+            .unwrap();
+        let offset = 2 * (5 * count + registry_row);
+        table[offset..offset + 2].fill(0);
+        assert!(plan(&db, &opts).is_none());
+    }
+
+    #[test]
+    fn registry_directory_references() {
+        let dirs = BTreeMap::from([("Root", String::from("C:\\Demo\\"))]);
+        let components = BTreeMap::from([("Cmp", String::from("C:\\Common"))]);
+        let expanded = encode_value(
+            "[$Cmp];[Root]file.txt",
+            &BTreeMap::new(),
+            &dirs,
+            &components,
+        )
+        .unwrap();
+        let expected = "C:\\Common;C:\\Demo\\file.txt\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        assert_eq!(expanded, (1, expected));
+        assert!(encode_value("[MISSING]", &BTreeMap::new(), &dirs, &components).is_none());
     }
 
     #[test]

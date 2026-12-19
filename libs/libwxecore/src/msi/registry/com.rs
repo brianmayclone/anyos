@@ -52,7 +52,7 @@ pub(super) fn plan(
     db: &Streams,
     pool: &[&str],
     all_users: Option<&str>,
-    active: &impl Fn(&str) -> Option<bool>,
+    paths: &super::super::ComponentPaths,
     files: &BTreeMap<&str, String>,
     features: &BTreeMap<&str, bool>,
     values: &mut Vec<Value>,
@@ -128,7 +128,7 @@ pub(super) fn plan(
             v.name.to_ascii_uppercase(),
         ));
     }
-    let mut publish = |key: &str, name: &str, text: &str| {
+    let mut emit = |root, key: &str, name: &str, text: &str| {
         let key = format!(r"Software\Classes\{key}");
         if key.len() >= 480
             || text.len() > 8192
@@ -183,9 +183,16 @@ pub(super) fn plan(
             Some((desc, aliases.remove(prog)))
         };
         let key = *key_files.get(component)?;
-        if !*features.get(feature)? || !active(component)? {
+        let (_, _, active, flags) = paths.get(component)?;
+        if !*features.get(feature)? || !active {
             continue;
         }
+        let view = if root != 1 && flags & super::super::WIN64 != 0 {
+            root | 16
+        } else {
+            root
+        };
+        let mut publish = |key: &str, name: &str, text: &str| emit(view, key, name, text);
         let path = files.get(key)?;
         let cls = format!(r"CLSID\{id}");
         if !description.is_empty() {

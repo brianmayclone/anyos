@@ -555,6 +555,21 @@ pub(super) fn cost<'a>(
         if !identifier(key) {
             return None;
         }
+        // Once the worker has finished its searches and immediate actions,
+        // absent public properties have the MSI empty-string value. Keep
+        // read-only previews and unknown component state tokens unresolved.
+        if strict && options.registry {
+            for word in expr.split([' ', '(', ')']) {
+                if word.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+                    && word
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                    && !matches!(word, "AND" | "OR" | "NOT")
+                {
+                    props.entry(word).or_insert("");
+                }
+            }
+        }
         components.push((key, condition(expr, &props)));
     }
     let mut features = selected(db, &pool, &props)?;

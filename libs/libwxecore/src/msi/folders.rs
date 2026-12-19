@@ -19,7 +19,11 @@ pub(super) fn reference(s: &str) -> Option<&'static str> {
     if s == r"[%USERPROFILE]\AppData\Roaming" {
         return Some("AppDataFolder");
     }
-    let mut fields = s.strip_prefix('[')?.strip_suffix(']')?.split('.');
+    canonical(s.strip_prefix('[')?.strip_suffix(']')?)
+}
+
+pub(super) fn canonical(id: &str) -> Option<&'static str> {
+    let mut fields = id.split('.');
     let name = fields.next()?;
     if !fields.all(module_suffix) {
         return None;

@@ -129,7 +129,7 @@ pub(super) fn publish(
         used.insert(v.name.to_ascii_uppercase());
     }
     for entry in entries(db, pool)? {
-        let (_, key, active) = paths.get(entry.component)?;
+        let (_, key, active, _) = paths.get(entry.component)?;
         if !active || !*selected.get(entry.feature)? {
             continue;
         }
