@@ -9,10 +9,18 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bash "$src/build-pe-msi-database.sh" "$out/action.exe" --action
 cd "$work"
-printf '%s\n' 'LIBRARY msi.dll' EXPORTS 'MsiSetPropertyW @145 NONAME' > msi.def
-llvm-dlltool -m i386:x86-64 -d msi.def -l msi.lib
-clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
+arch=${2:-x64}
+case $arch in
+    x64) target=x86_64; machine=i386:x86-64; options=(); suffix=''; get='' ;;
+    x86) target=i686; machine=i386; suffix=@12; get=@16
+         options=('/export:SetFlag=_SetFlag@4' '/export:CancelAction=_CancelAction@4') ;;
+    *) exit 2 ;;
+esac
+printf '%s\n' 'LIBRARY msi.dll' EXPORTS "MsiSetPropertyW$suffix @145 NONAME" \
+    "MsiGetPropertyW$get @74 NONAME" > msi.def
+llvm-dlltool -m "$machine" -k -d msi.def -l msi.lib
+clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$src/windows_msi_action_dll.c" -o probe.obj
-lld-link /machine:x64 /nodefaultlib /dll /noentry /out:probe.dll probe.obj msi.lib
+lld-link /machine:"$arch" /nodefaultlib /dll /noentry /out:probe.dll "${options[@]}" probe.obj msi.lib
 cp "$src/windows_msi_action.wxs" probe.wxs
 wixl -a x64 -o "$out/probe.msi" probe.wxs

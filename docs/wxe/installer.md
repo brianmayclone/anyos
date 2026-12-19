@@ -132,10 +132,14 @@ The worker rejects unknown feature names and unsupported transforms before
 writing files. Repair, automatic scheduling of binary custom actions and
 nested features remain unsupported.
 
-An explicit `MsiDoActionW` call can execute a trusted x64 DLL stored in the
-package's Binary table. WXE loads the library with the current process's
-permissions and reuses it across actions from the same source. Other
-architectures, deferred actions and automatic scheduling remain unsupported.
+An explicit `MsiDoActionW` call from a 64-bit application can execute a
+trusted DLL stored in the package's Binary table. WXE loads x64 libraries
+in the current process and reuses them across actions from the same source.
+For x86 actions it launches a separate PE32 helper with the caller's
+permissions. The helper receives the package and session overrides through
+pipes. The caller accepts property changes only after a successful action
+and rejects a stale snapshot. Each x86 call gets a fresh helper process.
+Deferred actions and automatic scheduling remain unsupported.
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.
@@ -144,9 +148,10 @@ To test this path, use a host with `wixl`, Clang and LLVM tools.
 
 ```sh
 bash tests/compat/build-pe-msi-action.sh build/msi-action
+bash tests/compat/build-pe-msi-action.sh build/msi-action-x86 x86
 ```
 
-Copy the generated `probe.msi` to `C:\probe.msi` in a disposable WXE drive
+For each build, copy the generated `probe.msi` to `C:\probe.msi` in a disposable WXE drive
 and run the generated `action.exe`. The two DLL entry points set a session
 property and return a cancellation code. The probe checks both results.
 

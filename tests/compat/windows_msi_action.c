@@ -6,6 +6,7 @@ typedef uint16_t Unit;
 IMPORT unsigned MsiOpenPackageW(const Unit *, unsigned *);
 IMPORT unsigned MsiDoActionW(unsigned, const Unit *);
 IMPORT unsigned MsiCloseHandle(unsigned);
+IMPORT unsigned MsiSetPropertyW(unsigned, const Unit *, const Unit *);
 IMPORT unsigned MsiGetPropertyW(unsigned, const Unit *, Unit *, unsigned *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #ifndef PACKAGE
@@ -36,6 +37,8 @@ void mainCRTStartup(void) {
         if (path[i] != expected[i])
             ExitProcess(15);
 #endif
+    if (MsiSetPropertyW(package, L"Seed", L"3"))
+        ExitProcess(16);
     status = MsiDoActionW(package, ACTION);
     if (status)
         ExitProcess(status);
@@ -46,6 +49,13 @@ void mainCRTStartup(void) {
         ExitProcess(11);
     if (MsiDoActionW(package, L"CancelAction") != 1602)
         ExitProcess(12);
+#endif
+#ifdef CHECK_BOOLEAN
+    Unit checked[8];
+    unsigned n_checked = 8;
+    if (MsiGetPropertyW(package, CHECK_BOOLEAN, checked, &n_checked) || n_checked != 1 ||
+        (checked[0] != '0' && checked[0] != '1'))
+        ExitProcess(17);
 #endif
     if (MsiCloseHandle(package) || MsiDoActionW(package, ACTION) != 6)
         ExitProcess(13);

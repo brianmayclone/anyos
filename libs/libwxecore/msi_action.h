@@ -31,21 +31,13 @@ static unsigned action_row(unsigned db, const Unit *query, const Unit *key, unsi
     return status;
 }
 
-static unsigned load_action(struct ActionModule *out, const Byte *image, unsigned size) {
-    if (size < 64 || u16(image) != 0x5a4d)
-        return OPEN_FAILED;
-    unsigned pe = u32(image + 60);
-    if (pe > size - 26 || u32(image + pe) != 0x4550 || !(u16(image + pe + 22) & 0x2000))
-        return OPEN_FAILED;
-    if (u16(image + pe + 4) != 0x8664 || u16(image + pe + 24) != 0x20b)
-        return BAD_PLATFORM;
+static unsigned action_path(Unit *path) {
     // The package cannot control the staging path. Require a fresh name and
     // exclusive creation, and keep the writer open without delete/write sharing.
     static const Unit prefix[] = L"C:\\Windows\\Temp\\msi-";
-    Unit path[64];
     Byte nonce[16];
     if (WxeRandomStrong(nonce, sizeof nonce) != sizeof nonce)
-        return ACTION_FAILED;
+        return 0;
     unsigned n = 0;
     while (prefix[n]) {
         path[n] = prefix[n];
@@ -55,11 +47,14 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
         path[n++] = "0123456789abcdef"[nonce[i] >> 4];
         path[n++] = "0123456789abcdef"[nonce[i] & 15];
     }
-    for (unsigned i = 0; i < 5; ++i)
-        path[n++] = L".dll"[i];
+    path[n] = 0;
+    return n;
+}
+
+static uintptr_t stage_action(const Unit *path, const Byte *image, unsigned size) {
     uintptr_t file = CreateFileW(path, 0x40000000u, 1, NULL, 1, 0, 0);
     if (file == UINTPTR_MAX)
-        return ACTION_FAILED;
+        return UINTPTR_MAX;
     unsigned done = 0;
     while (done < size) {
         unsigned written = 0;
@@ -68,7 +63,66 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
             break;
         done += written;
     }
-    uintptr_t module = done == size && FlushFileBuffers(file) ? LoadLibraryW(path) : 0;
+    if (done == size && FlushFileBuffers(file))
+        return file;
+    CloseHandle(file);
+    DeleteFileW(path);
+    return UINTPTR_MAX;
+}
+
+static unsigned run_host32(unsigned session, const char *entry, const Byte *image, unsigned size) {
+    Unit directory[64], host[80], dll[80];
+    unsigned n = action_path(directory);
+    if (!n || !CreateDirectoryW(directory, NULL))
+        return ACTION_FAILED;
+    for (unsigned i = 0; i < n; ++i)
+        host[i] = dll[i] = directory[i];
+    for (unsigned i = 0; i < sizeof(L"\\Host.exe") / sizeof(Unit); ++i)
+        host[n+i] = L"\\Host.exe"[i];
+    for (unsigned i = 0; i < sizeof(L"\\Action.dll") / sizeof(Unit); ++i)
+        dll[n+i] = L"\\Action.dll"[i];
+    unsigned result = ACTION_FAILED;
+    uintptr_t binary = stage_action(dll, image, size);
+    if (binary != UINTPTR_MAX) {
+        uintptr_t program = stage_action(host, host32, sizeof host32);
+        if (program != UINTPTR_MAX) {
+            result = exchange_action(session, host, entry);
+            CloseHandle(program);
+            if (!DeleteFileW(host))
+                result = ACTION_FAILED;
+        }
+        CloseHandle(binary);
+        if (!DeleteFileW(dll))
+            result = ACTION_FAILED;
+    }
+    if (!RemoveDirectoryW(directory))
+        result = ACTION_FAILED;
+    return result;
+}
+
+static unsigned load_action(struct ActionModule *out, const Byte *image, unsigned size,
+                            unsigned session, const char *entry, int *hosted) {
+    if (size < 64 || u16(image) != 0x5a4d)
+        return OPEN_FAILED;
+    unsigned pe = u32(image + 60);
+    if (pe > size - 26 || u32(image + pe) != 0x4550 || !(u16(image + pe + 22) & 0x2000))
+        return OPEN_FAILED;
+    if (u16(image + pe + 4) == 0x14c && u16(image + pe + 24) == 0x10b) {
+        *hosted = 1;
+        return run_host32(session, entry, image, size);
+    }
+    if (u16(image + pe + 4) != 0x8664 || u16(image + pe + 24) != 0x20b)
+        return BAD_PLATFORM;
+    Unit path[64];
+    unsigned n = action_path(path);
+    if (!n)
+        return ACTION_FAILED;
+    for (unsigned i = 0; i < 5; ++i)
+        path[n++] = L".dll"[i];
+    uintptr_t file = stage_action(path, image, size);
+    if (file == UINTPTR_MAX)
+        return ACTION_FAILED;
+    uintptr_t module = LoadLibraryW(path);
     CloseHandle(file);
     if (!DeleteFileW(path) || !module) {
         if (module)
@@ -117,13 +171,19 @@ static unsigned run_dll_action(unsigned session, struct Session *state, unsigned
         if (!result) {
             module = allocate(sizeof(*module));
             Byte *payload = allocate(n);
+            int hosted = 0;
             if (!module || !payload)
                 result = NO_MEMORY;
             else
                 result = MsiRecordReadStream(binary, 1, payload, &n);
             if (!result)
-                result = load_action(module, payload, n);
+                result = load_action(module, payload, n, session, entry, &hosted);
             discard(payload);
+            if (hosted) {
+                MsiCloseHandle(binary);
+                discard(module);
+                return result;
+            }
             if (result)
                 discard(module);
             else {

@@ -3,20 +3,6 @@
 // code. Never pass a path, an executable or a native command line to it.
 IMPORT void OutputDebugStringA(const char *);
 IMPORT unsigned WxeMsiStart(unsigned, unsigned);
-IMPORT unsigned WxePipe(unsigned *, unsigned);
-IMPORT int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
-
-static int send_bytes(unsigned fd, const Byte *p, unsigned size) {
-    while (size) {
-        unsigned n = 0;
-        if (!WriteFile(fd, p, size, &n, NULL) || !n || n > size)
-            return 0;
-        p += n;
-        size -= n;
-    }
-    return 1;
-}
-
 // AppSearch and value publication stay in the caller's registry context.
 // Use the ordinary Reg APIs so WOW64 views and user rights are enforced.
 IMPORT long RegOpenKeyExW(uintptr_t, const Unit *, unsigned, unsigned, uintptr_t *);
@@ -27,18 +13,6 @@ IMPORT long RegCreateKeyExW(uintptr_t, const Unit *, unsigned, Unit *, unsigned,
 IMPORT long RegSetValueExW(uintptr_t, const Unit *, unsigned, unsigned, const void *, unsigned);
 IMPORT long RegDeleteValueW(uintptr_t, const Unit *);
 enum { REG_QUERY = 0x52564731, REG_PUBLISH, REG_REMOVE, LOCATE, MAX_REG_DATA = 8192 };
-
-static int read_bytes(unsigned fd, void *target, unsigned size) {
-    Byte *p = target;
-    while (size) {
-        unsigned n = 0;
-        if (!ReadFile(fd, p, size, &n, NULL) || !n || n > size)
-            return 0;
-        p += n;
-        size -= n;
-    }
-    return 1;
-}
 
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *,Unit *,unsigned);
 

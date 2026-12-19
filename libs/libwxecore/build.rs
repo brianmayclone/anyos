@@ -46,6 +46,7 @@ fn build_graphics() {
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
     println!("cargo:rerun-if-env-changed=LLD_LINK");
     println!("cargo:rerun-if-env-changed=CLANG");
+    build_msi_host(&dir);
     let font = "../../kernel/src/graphics/font_8x16.bin";
     println!("cargo:rerun-if-changed={font}");
     let nls = Command::new("python3")
@@ -356,4 +357,38 @@ fn build_lzx() {
     println!("cargo:rustc-link-search=native={}", dir.display());
     println!("cargo:rustc-link-lib=static=wxelzx");
     println!("cargo:rustc-cfg=wxe_native_lzx");
+}
+
+// A fixed PE32 process entry and normal import descriptors. Package data
+// never becomes executable code in the PE64 caller or the native worker.
+fn build_msi_host(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=win32/msi_host.asm");
+    println!("cargo:rerun-if-changed=msi_host.h");
+    println!("cargo:rerun-if-changed=msi_io.h");
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    for (dll, name) in [
+        ("Action", ""),
+        ("kernel32", "ExitProcess"),
+        ("msi", "WxeMsiActionHost"),
+    ] {
+        let def = format!("host-{dll}.def");
+        std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{name}\n")).unwrap();
+        assert!(Command::new(&linker)
+            .current_dir(dir)
+            .args(["/lib", "/machine:x86", &format!("/def:{def}"), &format!("/out:host-{dll}.lib")])
+            .status().expect("linking the PE32 MSI host imports").success());
+    }
+    assert!(Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
+        .args(["-f", "win32", "win32/msi_host.asm", "-o"])
+        .arg(dir.join("host.obj"))
+        .status().expect("assembling the PE32 MSI host").success());
+    assert!(Command::new(&linker)
+        .current_dir(dir)
+        .args(["/machine:x86", "/nodefaultlib", "/entry:entry", "/safeseh:no",
+               "/timestamp:0", "/subsystem:console", "/include:__IMPORT_DESCRIPTOR_Action",
+               "/out:host.exe", "host.obj", "host-Action.lib", "host-msi.lib", "host-kernel32.lib"])
+        .status().expect("linking the PE32 MSI host").success());
+    let bytes = std::fs::read(dir.join("host.exe")).unwrap();
+    let data = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+    std::fs::write(dir.join("msi_host.inc"), format!("static const Byte host32[] = {{{data}}};")).unwrap();
 }

@@ -229,6 +229,7 @@ pub fn build() {
                 "token32.obj",
                 "sddl32.obj",
                 "msi32.obj",
+                "/export:WxeMsiActionHost=_WxeMsiActionHost@0",
                 "/export:MsiSetPropertyW=_MsiSetPropertyW@12,@145",
                 "/export:MsiOpenPackageW=_MsiOpenPackageW@8,@94",
                 "/export:MsiGetPropertyW=_MsiGetPropertyW@16,@74",

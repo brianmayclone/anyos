@@ -20,7 +20,7 @@ struct Session {
 #endif
     struct Stream properties;
     struct Override *changes;
-    unsigned storage;
+    unsigned storage, revision;
 };
 static void release_session(struct Session *session) {
     if (!session)
@@ -42,14 +42,7 @@ static void release_session(struct Session *session) {
     discard(session);
 }
 
-unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
-    if (!out || !file || !*file)
-        return INVALID;
-    *out = 0;
-    struct Database *db;
-    unsigned result = load_storage(file, &db);
-    if (result)
-        return result;
+static unsigned open_session(struct Database *db, unsigned *out) {
     struct Session *session = allocate(sizeof(*session));
     if (!session || !decode_db(db) || !stream(db, L"Property", &session->properties) ||
         !session->properties.n || session->properties.n % 4 || session->properties.n > 65536 * 4) {
@@ -68,6 +61,17 @@ unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
     slots[handle % SLOTS].session = session;
     *out = handle;
     return finish(0);
+}
+
+unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
+    if (!out || !file || !*file)
+        return INVALID;
+    *out = 0;
+    struct Database *db;
+    unsigned result = load_storage(file, &db);
+    if (result)
+        return result;
+    return open_session(db, out);
 }
 
 unsigned API MsiGetActiveDatabase(unsigned handle) {
@@ -122,6 +126,7 @@ unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *valu
     change->next = old ? old->next : NULL;
     *link = change;
     session->storage = total;
+    ++session->revision;
     discard(old);
     return finish(0);
 }
