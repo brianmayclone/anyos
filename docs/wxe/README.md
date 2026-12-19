@@ -43,10 +43,11 @@ SumatraPDF, Notepad++ and WinMerge.
 
 The [Microsoft Office installer diagnostic](office.md) covers the PE32
 bootstrapper and separate x64 Click-to-Run components. The German x64 deployment
-completed staging and package configuration. Setup reaches **92%** with
-the [task scheduler](cli.md#scheduled-tasks). The installer reaches the
-WXE licensing worker and stops during license integration. Word and Excel load from
-a preserved copy of the published files. Neither has opened an editor.
+completed staging, package configuration and installation of the three
+integration packages. Setup reached **95%** before the service exited.
+[The registry investigation](https://github.com/brianmayclone/anyos/issues/986)
+tracks the remaining failure. Word and Excel reached initialization in
+separate runs. Neither has opened an editor.
 
 [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570)
 opens its bootstrapper and requests .NET Framework 4.7.2 or later.

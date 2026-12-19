@@ -4,7 +4,7 @@
 
 ## anyOS - your choice - your freedom!
 
-[Download anyOS](https://github.com/brianmayclone/anyos/releases/latest) · [Take the tour](#one-desktop-four-app-formats) · [System MCP](#local-ai-and-system-mcp) · [Performance](#performance) · [Check compatibility](#app-compatibility) · [Documentation](docs/README.md)
+[Download anyOS](https://github.com/brianmayclone/anyos/releases/latest) · [Take the tour](#one-desktop-four-app-formats) · [System MCP](#local-ai-and-system-mcp) · [Performance](#performance) · [Tested apps](docs/app-compatibility.md) · [Documentation](docs/README.md)
 
 </div>
 
@@ -20,7 +20,7 @@ This tour shows the development build in virtual machines. Features can arrive o
 
 ## One desktop, four app formats
 
-Native apps, compatible Linux and Windows programs and the first Android game share the anyOS kernel.
+Native apps and selected Linux, Windows and Android apps share the anyOS kernel.
 LXE and WXE translate system calls and provide the libraries and services these
 apps expect. AVM can boot a separate guest kernel from an ISO image.
 
@@ -29,7 +29,7 @@ apps expect. AVM can boot a separate guest kernel from an ISO image.
 | [Native anyOS](docs/applications.md) | AnyCode Studio, Surf, Assistant | Apps use the anyOS system interfaces and the anyui toolkit. |
 | [LXE](docs/lxe/README.md) · Beta testing | Blender, GIMP, LibreOffice | The Linux Experience Extension loads Linux ELF programs from a Debian environment. |
 | [WXE](docs/wxe/README.md) · Alpha testing | The Windows edition of Mosaic Studio | The Windows Experience Extension loads PE applications and provides Win32 APIs. |
-| [AXE](docs/axe/README.md) · Experimental | Orbit | Android Extension Experience loads the game’s native x86-64 library from a bundled APK. |
+| [AXE](docs/axe/README.md) · Experimental | Orbit, Unciv, Feudal Tactics | Android Extension Experience opens supported APKs in desktop windows. |
 | [AVM](docs/avm-control-center.md) | An Ubuntu live session | Anywhere Virtual Machine gives the guest its own virtual CPU, memory, disks and display. |
 
 ## Desktop
@@ -45,9 +45,11 @@ mode in Settings before you commit to it. The desktop has been
 
 ### Play Orbit on the desktop
 
-Open **App Store → Discover → Orbit · AXE test** and click the moving planet to
-score. Switch to another window and return through the Dock. This first
-[AXE preview](docs/axe/README.md) runs one bundled game on x86-64.
+Run `axe play` in Terminal and click the moving planet to score. Switch to
+another window and return through the Dock. For a longer session, explore
+the Android section in the App Store. [AXE](docs/axe/README.md) has also run
+the Feudal Tactics tutorial and the opening of Shattered Pixel Dungeon.
+Game progress may disappear when you quit.
 
 [![Orbit running in an anyOS window over the App Store](assets/screenshots/anyos-axe-orbit.png)](assets/screenshots/anyos-axe-orbit.png)
 
@@ -216,33 +218,32 @@ an isolated network because it lacks NLA.
 
 ### Directory accounts and shared folders
 
-Administrators can [provision LDAP or Active Directory accounts](docs/directory-login.md)
-with private home directories and a required group. The login screen checks
-the directory over LDAPS. WXE can report the signed-in user's domain name
-without passing their password to Windows apps.
+Administrators can [set up LDAP or Active Directory accounts](docs/directory-login.md)
+with private home directories. Sign in with a directory password and use
+the same account name in compatible Windows apps. The login screen checks
+group membership and can enforce AD sign-in hours and
+[imported console sign-in rights](docs/directory-login.md#import-interactive-logon-rights).
+WXE receives the account identity without the password.
 
 In Finder, press **Ctrl+L** and enter `\\server\share` to open a
 [network folder](docs/smb.md). Private SMB2 connections require signing.
-Public guest mounts are visible to all local users. Finder asks before
-following a guest DFS referral.
+Finder asks before following a DFS referral and requests a separate sign-in
+for a private destination. Guest mounts are visible to all local accounts.
 
 ## App compatibility
 
-Check each [Store listing](docs/app-store.md#installing-software) for the tested
-workflow and known limits. The [guest tests](tests/compat/README.md) cover
-specific operations for each app.
+[**Browse the tested app list**](docs/app-compatibility.md) to see which
+workflows succeeded, which apps opened and where testing stopped.
+Results are specific to the edition and build tested.
 
-| App or environment | What works today |
-|---|---|
-| [Linux Experience Extension](docs/lxe/README.md) | LXE runs selected Linux x86-64 and i386 programs. Both the Store and LXE Manager recovered from an incomplete Debian package list and installed the base environment. |
-| [LibreOffice](docs/lxe/cli.md#libreoffice) | Writer saved and reopened an ODT document. Calc saved and reopened the same formula in both ODS and XLSX files. |
-| [Chrome and Firefox](tests/compat/linux_gui.md) | Both browsers ran interactive local pages. Chrome also rendered WebGL 2 with VirGL. Linux sandbox support is incomplete. |
-| [Podman](docs/app-store.md#container-tools) | Podman pulled and unpacked the official `hello-world` image. It remained available after reboot. Podman creates a private loopback network. Startup stops when the [CNI plugin requests a bridge](https://github.com/brianmayclone/anyos/issues/372). With `--network none`, [Podman ran the container](https://github.com/brianmayclone/anyos/issues/476), printed `Hello from Docker!` and exited with code 0. |
-| [Docker Engine](docs/app-store.md#container-tools) | Stock Docker requires Linux ABI 3.10 or newer. A diagnostic guest pulled and registered the image. The furthest run stopped while [loading the seccomp filter](https://github.com/brianmayclone/anyos/issues/477). |
-| [Snap](docs/lxe/cli.md#inspect-a-local-snap) | Inspect a local archive and list its files. Installing and running Snap apps remains unsupported. |
-| [Android Extension Experience](docs/axe/README.md) | Orbit supports animation, pointer input and window focus. The Store can inspect external APKs. Installing them and running Android authenticators remain open. |
-| [Windows Experience Extension](docs/wxe/README.md) | Finder opens compatible Windows programs and installs [simple MSI packages](docs/wxe/README.md#windows-installer-packages) through WXE. [Microsoft Office](docs/wxe/office.md) setup extracts files but installation remains incomplete. |
-| [Steam](https://github.com/brianmayclone/anyos/issues/81) and [Minecraft Launcher](docs/lxe/minecraft.md) | Steam reaches its loading screen. Minecraft Launcher reaches sign-in. Gameplay remains unverified. |
+| Platform | Try it | Current limits |
+|---|---|---|
+| [Linux](docs/app-compatibility.md#linux-apps) | Edit and reopen a spreadsheet in LibreOffice Calc or render a scene in Blender. | DaVinci Resolve reached the editor. A complete editing and export workflow is still open. |
+| [Windows](docs/app-compatibility.md#windows-apps) | Page through a PDF in SumatraPDF or extract an archive with 7-Zip. | [Microsoft Office](docs/wxe/office.md) setup reached 95%. Word and Excel have yet to open an editor. |
+| [Android](docs/app-compatibility.md#android-apps) | Recruit a unit in Feudal Tactics or try Orbit offline. | Only supported release profiles can launch. Use synthetic data for authenticator tests. |
+
+Windows and Linux audio can play together. A [shared playback test](tests/audio/README.md)
+recorded both applications in one AC97 output stream.
 
 ## Try anyOS
 
